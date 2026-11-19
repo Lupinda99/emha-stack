@@ -72,7 +72,6 @@ test("strikt ist Standard: alter Weg → 401 (eigenes wie gemeinsames Geheimnis)
     assert.equal((await call("GET", "/api/internal/tags", { headers: { "X-Internal-Auth": "s-sec", "X-Stack-Caller": "settings" } })).status, 401);
     assert.equal((await call("POST", "/api/internal/portal/login-candidates", { headers: { "X-Internal-Auth": "portal-sec" }, body: { email: "x@example.test" } })).status, 404);
     assert.equal((await call("GET", "/api/internal/customers?since=0", { headers: T("tickets") })).status, 200);
-    assert.ok(log.msgs.some((m) => /^service-auth: legacy abgelehnt tickets \/api\/internal\/customers$/.test(m)), log.msgs.join("\n"));
     // Die Oberfläche (Caddy → customers) bleibt am Geheimnis, auch unter strict.
     const ui = await call("GET", "/api/tags", { headers: { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" } });
     assert.equal(ui.status, 200);

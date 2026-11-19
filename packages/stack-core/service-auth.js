@@ -142,7 +142,7 @@ function startupCheck({ app, env = process.env, log = console } = {}) {
   } else if (publicKeys(env).size === 0) {
     warnOnce(`start:pub:${me}`, `service-auth (${me}): SERVICE_PUBKEYS fehlt — eingehende Tokens sind nicht prüfbar, Dienst-Routen lehnen alles ab.`, log);
   } else {
-    log.log(`service-auth (${me}): eingerichtet — Dienst-Routen nur per Token.`);
+    if (typeof log.log === "function") log.log(`service-auth (${me}): eingerichtet — Dienst-Routen nur per Token.`);
   }
 }
 

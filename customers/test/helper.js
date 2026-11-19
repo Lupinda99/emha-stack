@@ -44,13 +44,19 @@ function asToken(method, url, headers) {
   const route = matchRoute(method, p.slice("/api/internal".length) || "/");
   const named = String(lower["x-stack-caller"] || lower["x-origin-app"] || "").toLowerCase();
   const apps = route ? route.apps : [];
+  // Pfade, die laut Allowlist kein Dienst aufrufen darf (Ansprechpartner schreiben): früher ging das
+  // anonym mit dem gemeinsamen Geheimnis. Die Tests nehmen dafür den gleichwertigen Weg der Oberfläche.
+  if (route && !apps.length) return { ui: url.replace(/^\/api\/internal\//, "/api/"), headers: { ...AUTH, ...headers } };
   const iss = named && (!route || apps.includes(named)) ? named : apps.includes("tickets") ? "tickets" : apps[0] || named || "tickets";
   return require("@emha/stack-core/service-auth-testkit").headers(iss, "customers", headers);
 }
 
 function caller(getBase) {
   return async function call(method, url, { body, headers = AUTH, raw = false, contentType, legacy = false } = {}) {
-    if (!legacy) headers = asToken(method, url, headers);
+    if (!legacy) {
+      const t = asToken(method, url, headers);
+      if (t && t.ui) { url = t.ui; headers = t.headers; } else headers = t;
+    }
     const isText = typeof body === "string";
     const res = await fetch(getBase() + url, {
       method,

@@ -55,7 +55,7 @@ async function call(method, url, { body, headers = AUTH } = {}) {
 // Jede Meldung kommt von Durchlauf 7 (newTicket verknüpft ihn wie ein Start aus der Ticketakte).
 const LINKED_RUN = 7;
 const note = (id, body, secret = "rueckkanal-geheim") =>
-  call("POST", `/api/internal/tickets/${id}/runbook-note`, { body: { runId: LINKED_RUN, ...body }, headers: secret ? require("@emha/stack-core/service-auth-testkit").headers("runbooks", "tickets") : {} });
+  call("POST", `/api/internal/tickets/${id}/runbook-note`, { body: { runId: LINKED_RUN, ...body }, headers: secret === "rueckkanal-geheim" ? require("@emha/stack-core/service-auth-testkit").headers("runbooks", "tickets") : secret ? { "X-Internal-Auth": secret } : {} }); // Standard = Dienst-Token
 
 before(async () => {
   await new Promise((r) => fakeRunbooks.listen(0, "127.0.0.1", r));

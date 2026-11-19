@@ -24,7 +24,7 @@ const PERMS = require("../lib/permissions").PERMS;
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };
 const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"); // Dienst-Token (vf-w3b-auth)
-const as = (actor, groups = "") => ({ ...CONSOLE, "X-Console-Actor": actor, "X-Console-Groups": groups });
+const as = (actor, groups = "") => require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { "X-Console-Actor": actor, "X-Console-Groups": groups });
 const ADMIN = as("a.schmidt", "admins");
 const CENTRAL = "11111111-2222-3333-4444-555555555555";
 

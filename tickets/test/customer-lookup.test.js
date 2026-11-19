@@ -3,7 +3,7 @@
 // zuerst dort nach (nur wenn `opts.secret` gesetzt ist), erst danach lokal. Die Tests unten ohne
 // `opts` decken die rein lokale Suche ab (wie vor dem Kundenstamm); die Tests am Ende decken die
 // zentrale Suche und ihren Rückfall auf lokal ab.
-require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel (vf-w3b-auth); Bibliothekstest mit Geheimnis-Parameter: alle Anbindungen an
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 

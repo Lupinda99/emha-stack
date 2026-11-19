@@ -380,30 +380,22 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
   const r2 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: {} });
   assert.equal(r2.status, 404);
   // INTERNAL_SECRET (Caddy) reicht NICHT — der Eingang gehört settings.
-  const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
+  const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "test" } });
   assert.equal(r3.status, 404);
-  // SETTINGS_INTERNAL_SECRET reicht ebenfalls NICHT — das kennen auch status/share/doku.
-  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
+  // Ein anderer Dienst (früher: SETTINGS_INTERNAL_SECRET, das auch status/share/doku kannten) reicht NICHT.
+  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: require("@emha/stack-core/service-auth-testkit").headers("status", "tickets") });
   assert.equal(r4.status, 404);
   const r5 = await call("GET", "/api/internal/mail/inbound", { headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
   assert.equal(r5.status, 404);
 });
 
-test("Eingang: ohne TICKETS_INBOUND_SECRET ist der Endpunkt zu (404), auch mit leerem Header", async () => {
-  const saved = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
-  const closedApp = createApp();
-  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
-  const closed = closedApp.listen(3533);
-  await new Promise((r) => closed.once("listening", r));
-  try {
+test("Eingang: ohne Dienst-Schlüssel ist der Endpunkt zu (404), auch mit leerem Header oder altem Geheimnis", async () => {
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => {
     for (const headers of [{}, { "X-Internal-Auth": "" }, SETTINGS, { "X-Internal-Auth": "settings-geheim" }]) {
-      const res = await fetch("http://127.0.0.1:3533/api/internal/mail/inbound", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(inboundMail()) });
+      const res = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers });
       assert.equal(res.status, 404);
     }
-  } finally {
-    closed.close();
-  }
+  });
 });
 
 test("Eingang: Wiederholung einer Mail OHNE Message-ID ergibt kein zweites Ticket", async () => {

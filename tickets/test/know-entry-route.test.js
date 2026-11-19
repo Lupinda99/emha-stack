@@ -119,7 +119,7 @@ test("Happy Path mit Kunde: Beschreibung + Kommentar gehen an know, nie Zeitbuch
   const sent = knowCalls[0];
   assert.equal(sent.path, "/api/internal/entries/from-ticket");
   assert.match(String(sent.headers["X-Service-Token"] || sent.headers["x-service-token"] || ""), /^v1\./);
-  assert.equal(sent.headers["x-origin-app"], "tickets");
+  assert.equal(sent.headers["x-origin-app"], undefined, "kein alter Absendername");
   assert.equal(sent.body.title, "3CX – Trunk registriert sich nicht");
   assert.match(sent.body.description, /Papierstau|Trunk/); // aus newTicket()'s description
   assert.equal(sent.body.comments.length, 1, "genau der eine Kommentar, keine Zeitbuchung");

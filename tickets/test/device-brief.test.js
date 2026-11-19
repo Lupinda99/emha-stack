@@ -289,7 +289,7 @@ test("Route: Ticket mit Gerät liefert die bereinigte Karte; doku bekommt Nutzer
   assert.equal(dokuCalls[0].method, "GET");
   assert.equal(dokuCalls[0].url, `/api/internal/devices/g12/brief?user=a.schmidt&customer=${CENTRAL}`);
   assert.equal(dokuCalls[0].headers["x-console-groups"], "tool-tickets|admins");
-  assert.equal(dokuCalls[0].headers["x-stack-caller"], "tickets");
+  assert.equal(dokuCalls[0].headers["x-stack-caller"], undefined, "kein alter Absendername");
 });
 
 test("Route: zweiter Aufruf desselben Nutzers kommt aus dem Zwischenspeicher, ein anderer Nutzer fragt neu", async () => {

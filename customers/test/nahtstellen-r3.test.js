@@ -52,7 +52,7 @@ test("Bug 4: offene Anonymisierung im Service Desk steht in der Queue, ohne Gehe
   const [noSecret] = scrubItems(db, { env: {} });
   assert.equal(noSecret.severity, "error");
   assert.equal(noSecret.problem, "Anonymisierung im Service Desk offen");
-  assert.match(noSecret.impact, /CONTACT_SCRUB_SECRET fehlt/);
+  assert.match(noSecret.impact, /SERVICE_KEY_CUSTOMERS\) fehlt/);
   assert.equal(noSecret.object.label, "2 Kontakte");
   assert.doesNotMatch(JSON.stringify(noSecret), /ct-1|ct-2/, "keine Kennungen");
   const [withSecret] = scrubItems(db, { env: { CONTACT_SCRUB_SECRET: "x" } });

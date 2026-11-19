@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel (vf-w3b-auth); Bibliothekstest mit Geheimnis-Parameter: alle Anbindungen an
 const test = require("node:test");
 const assert = require("node:assert/strict");
 

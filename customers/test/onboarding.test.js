@@ -19,7 +19,7 @@ function json(status, body) {
 async function fakeFetch(url, init = {}) {
   const u = new URL(url);
   const headers = init.headers || {};
-  fake.calls.push({ host: u.hostname, path: u.pathname, method: init.method || "GET", auth: headers["X-Internal-Auth"], origin: headers["X-Origin-App"] });
+  fake.calls.push({ host: u.hostname, path: u.pathname, method: init.method || "GET", auth: headers["X-Service-Token"], origin: headers["X-Origin-App"] });
   const summary = /^\/api\/internal\/customers\/[^/]+\/summary$/.test(u.pathname);
   if (u.hostname === "doku" && summary) return fake.doku ? json(200, { items: [{ kind: "count", label: "Geräte", value: 0 }] }) : json(404, { error: "Nicht gefunden" });
   if (u.hostname === "tickets" && summary) return json(200, { items: fake.contract ? [{ kind: "contract", label: "Standard-Wartung", value: "10 h" }] : [] });
