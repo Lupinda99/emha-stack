@@ -6,6 +6,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 
 function dataDir() {
   return process.env.PORTAL_DATA_DIR || "/data";
@@ -116,6 +117,9 @@ function migrate(db) {
       insert.run(m.version, Date.now());
     })();
   }
+  // MIGRATIONS oben ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // portal/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "..", "migrations") });
 }
 
 let dbInstance = null;
