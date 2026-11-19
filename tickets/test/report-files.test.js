@@ -4,6 +4,7 @@
 // Traversal), Freigabe/Zurücknahme/Ersetzen räumen Dateien mit, Download liest die Datei und meldet
 // eine fehlende sauber mit 404.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-report-files-"));
 delete process.env.TICKETS_REPORTS_DIR;
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 delete process.env.TICKETS_SMTP_HOST;
 

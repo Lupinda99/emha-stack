@@ -6,12 +6,13 @@
 // SETTINGS_INTERNAL_SECRET (Dienst nicht angebunden) bleibt es still — ein Zeitplan darf nie
 // daran scheitern, dass der Mail-Konnektor fehlt. Wirft nie, damit der Zeitplan-Job weiterläuft.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 const stackMail = require("@emha/stack-core/stack-mail");
 
 const EVENT = "runbooks.run_auto_started";
 
 function centralEnabled() {
-  return !!process.env.SETTINGS_INTERNAL_SECRET;
+  return serviceAuth.isReady();
 }
 
 // trigger: "schedule" (Vorgabe) oder "new_customer" (Regel „Neuer Kunde → Vorlage“, 2026-09-29).

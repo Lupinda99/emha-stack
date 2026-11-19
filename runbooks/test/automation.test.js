@@ -1,5 +1,6 @@
 // Paket J (Ausbau-Runde 2026-09-24): Zeitpläne, Regeln Kategorie -> Vorlage, interne Endpunkte für
 // tickets, und der Zeitplan-Job selbst (app.runDueSchedules — idempotent über schedule_runs).
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -8,7 +9,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-automation-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("runbooks");
 // Kein SETTINGS_INTERNAL_SECRET gesetzt: die Benachrichtigung bei automatisch gestarteten
 // Durchläufen bleibt in diesem Testlauf still (lib/notify.js centralEnabled() === false) — genau
 // das wird unten mitgeprüft (der Job darf daran nie scheitern).

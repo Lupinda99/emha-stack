@@ -1,10 +1,9 @@
 // Nahtstellen R3 (S2-Audit Bug 7): seit der zweiten Glocke in tickets (shell-ux) landen Meldungen
-// nur noch im zentralen Posteingang, und dorthin kommt tickets nur über settings mit
-// SETTINGS_INTERNAL_SECRET. Fehlt es im Dienst, wären Zuweisungen, Kundenantworten, Termine und
-// SLA-Warnungen still unsichtbar. Ebenso muss CONTACT_SCRUB_SECRET bei customers UND tickets
-// ankommen, sonst bleibt die DSGVO-Anonymisierung im Service Desk liegen (customers zeigt das
+// nur noch im zentralen Posteingang, und dorthin kommt tickets nur über settings (Dienst-Token). Fehlt es im Dienst, wären Zuweisungen, Kundenantworten, Termine und
+// SLA-Warnungen still unsichtbar. Ebenso müssen customers UND tickets eingerichtet sein, sonst bleibt die DSGVO-Anonymisierung im Service Desk liegen (customers zeigt das
 // zusätzlich in „Heute" an).
 "use strict";
+const R = String.raw;
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -25,14 +24,21 @@ function serviceBlock(name) {
   return out.join("\n");
 }
 
-test("tickets bekommt SETTINGS_INTERNAL_SECRET (zentraler Posteingang)", () => {
+// Seit vf-w3b-auth (2026-11-19) laufen beide Wege nur noch per Dienst-Token: tickets und customers
+// brauchen ihren eigenen Schlüssel und SERVICE_PUBKEYS, kein geteiltes Geheimnis mehr.
+const hasKeys = (app, block) => new RegExp(R`^\s+SERVICE_KEY_${app.toUpperCase()}:\s*\$\{SERVICE_KEY_${app.toUpperCase()}`, "m").test(block) && /^\s+SERVICE_PUBKEYS:\s*\$\{SERVICE_PUBKEYS/m.test(block);
+
+test("tickets hat Dienst-Schlüssel (zentraler Posteingang über settings)", () => {
   const block = serviceBlock("tickets");
   assert.ok(block, "Dienst tickets fehlt");
-  assert.match(block, /^\s+SETTINGS_INTERNAL_SECRET:\s*\$\{SETTINGS_INTERNAL_SECRET\}/m);
+  assert.ok(hasKeys("tickets", block), "SERVICE_KEY_TICKETS/SERVICE_PUBKEYS fehlt");
+  assert.doesNotMatch(block.replace(/^\s*#.*$/gm, ""), /SETTINGS_INTERNAL_SECRET|CONTACT_SCRUB_SECRET/, "kein altes Dienst-Geheimnis");
 });
 
-test("customers und tickets bekommen dasselbe CONTACT_SCRUB_SECRET", () => {
+test("customers und tickets haben Dienst-Schlüssel (DSGVO-Anonymisierung customers → tickets)", () => {
   for (const app of ["customers", "tickets"]) {
-    assert.match(serviceBlock(app) || "", /^\s+CONTACT_SCRUB_SECRET:\s*\$\{CONTACT_SCRUB_SECRET(:-)?\}/m, app);
+    const block = serviceBlock(app) || "";
+    assert.ok(hasKeys(app, block), app);
+    assert.doesNotMatch(block.replace(/^\s*#.*$/gm, ""), /CONTACT_SCRUB_SECRET/, app);
   }
 });

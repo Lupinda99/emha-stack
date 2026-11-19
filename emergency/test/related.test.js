@@ -1,6 +1,7 @@
 // „Verknüpft" (Paket objektref): GET /api/internal/related — Kunde → Notfallkarte vorhanden und
 // Stand der letzten Freigabe. Auth wie attention (CUSTOMERS_INTERNAL_SECRET, sonst 404), ohne
 // Aufrufer leer, ungültige Referenz 400.
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-related-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 process.env.PUBLIC_BASE_URL = "https://emergency.example.test";
 
 const { createApp } = require("../server");
@@ -18,7 +19,7 @@ const db = require("../lib/db").getDb();
 
 const A = "aaaaaaaa-0000-0000-0000-000000000001";
 const B = "bbbbbbbb-0000-0000-0000-000000000002";
-const ACTOR = { "X-Internal-Auth": "console-secret", "X-Console-Actor": "m.muster", "X-Console-Groups": "tool-emergency" };
+const ACTOR = require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency", { "X-Console-Actor": "m.muster", "X-Console-Groups": "tool-emergency" }); // Dienst-Token (vf-w3b-auth)
 let server;
 let base;
 let idA;

@@ -141,16 +141,8 @@ const INTERNAL_CALLERS = [
 ];
 const internalCallersFor = (p) => (INTERNAL_CALLERS.find(([re]) => re.test(p)) || [null, undefined])[1];
 
-function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", customersSecret = process.env.CUSTOMERS_INTERNAL_SECRET || "", settings, publicDir } = {}) {
+function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", settings, publicDir } = {}) {
   if (!pool) throw new Error("createApp: pool fehlt");
-  // Tiefe-Audit T2, Befund 6 ("Secrets paarweise verschieden"): internalSecret (Caddy, App-Gate)
-  // und customersSecret (Kundenstamm, /api/internal/*) sichern zwei verschiedene Vertrauensstufen.
-  // Wären sie gleich, käme JEDER Aufrufer mit dem einen Geheimnis auch durch die andere Sperre --
-  // das app-eigene Caddy-Secret würde plötzlich auch die internen Lesepfade öffnen. Laut beim
-  // Start scheitern statt eine stillschweigend zu schwache Absicherung zu betreiben.
-  if (internalSecret && customersSecret && internalSecret === customersSecret) {
-    throw new Error("PROFILE_INTERNAL_SECRET und CUSTOMERS_INTERNAL_SECRET dürfen nicht gleich sein.");
-  }
   const settingsClient = settings || createSettingsClient();
   const app = express();
 
@@ -192,7 +184,7 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
   // und nur, was der Nutzer ausdrücklich freigegeben hat.
   // Seit Paket service-auth: Dienst-Token mit Absender je Pfad, CUSTOMERS_INTERNAL_SECRET nur Übergang.
   app.use("/api/internal", (req, res, next) => {
-    if (!serviceAuth.authenticateService(req, { app: "profile", allow: internalCallersFor(req.path), legacy: customersSecret }).ok) return res.status(404).end();
+    if (!serviceAuth.authenticateService(req, { app: "profile", allow: internalCallersFor(req.path) }).ok) return res.status(404).end();
     res.set("Cache-Control", "no-store");
     next();
   });

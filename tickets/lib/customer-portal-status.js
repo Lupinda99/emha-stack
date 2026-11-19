@@ -5,7 +5,7 @@
 // Sicherheitsrelevantes. Deshalb: kein Zwischenspeicher in der DB, kurze Zeitüberschreitung, und
 // bei jeder Störung still "nein" -- eine Ticketakte darf daran nie scheitern.
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 
 // Review 2026-09-24, Befund 7: contactLinkFor()/notifyPortalContactOfReply() in server.js brauchen
 // zusätzlich zum reinen Ja/Nein den Stichtag (portalEnabledAt) -- ohne ihn ließe sich VISIBLE_SQL
@@ -13,8 +13,8 @@ const { serviceFetch } = require("@emha/stack-core/service-auth");
 // ein Ticket zeigen, das der Kontakt im Portal (noch) gar nicht sehen kann. Fail soft: bei jeder
 // Störung {enabled:false, enabledAt:null} -- nie werfen, eine Ticketakte/Benachrichtigung darf
 // daran nicht scheitern.
-async function customerPortalInfo(centralId, { baseUrl, secret, fetchImpl, timeoutMs = 2500 } = {}) {
-  if (!centralId || !secret) return { enabled: false, enabledAt: null };
+async function customerPortalInfo(centralId, { baseUrl, fetchImpl, timeoutMs = 2500 } = {}) {
+  if (!centralId || !isReady()) return { enabled: false, enabledAt: null };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "http://customers:3000").replace(/\/+$/, "");
   const controller = new AbortController();
@@ -23,7 +23,6 @@ async function customerPortalInfo(centralId, { baseUrl, secret, fetchImpl, timeo
     const res = await serviceFetch("customers", `${root}/api/internal/customers/${encodeURIComponent(centralId)}`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

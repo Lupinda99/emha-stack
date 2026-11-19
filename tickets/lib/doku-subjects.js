@@ -9,7 +9,7 @@
 //
 // Übernommen werden ausschließlich Anzeigefelder. Selbst wenn doku mehr schicken sollte
 // (Zugangsdaten o. Ä.), wird es hier weggeworfen, bevor es den Browser erreicht.
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const dokuDevices = require("./doku-devices");
 
 const DEFAULT_TIMEOUT_MS = 4000;
@@ -24,8 +24,8 @@ function cleanUser(raw) {
   return { id, name, username: s(raw.username, 150), email: s(raw.email, 254), department: s(raw.department, 120) };
 }
 
-async function fetchUsers(centralId, { baseUrl = dokuDevices.DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!secret) return { available: false, reason: "kein-secret", users: [] };
+async function fetchUsers(centralId, { baseUrl = dokuDevices.DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!isReady()) return { available: false, reason: "kein-secret", users: [] };
   if (!centralId) return { available: false, reason: "keine-central-id", users: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || dokuDevices.DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -35,7 +35,6 @@ async function fetchUsers(centralId, { baseUrl = dokuDevices.DEFAULT_BASE_URL, s
     const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/users`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

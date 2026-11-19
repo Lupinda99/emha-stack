@@ -2,6 +2,7 @@
 // und ihr Verlauf der letzten 90 Tage als JSON + CSV. Zwei Kunden: nichts vom anderen; kein
 // Heartbeat-Token, keine Monitor-Konfiguration, kein Statusseiten-Token im Umschlag.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-export-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 

@@ -12,7 +12,7 @@ if (!enabled) {
   test("doku-events-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   process.env.PUBLIC_BASE_URL = "https://doku.example.test";
-  delete process.env.TICKETS_ALERTS_SECRET; // flush() meldet nichts an tickets — nur Ereignisse
+  require("@emha/stack-core/service-auth-testkit").uninstall("doku"); // flush() meldet nichts an tickets — nur Ereignisse
   const lib = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./lib/doku-events");
   const alertTickets = require("./lib/alert-tickets");

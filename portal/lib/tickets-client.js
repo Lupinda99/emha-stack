@@ -6,10 +6,10 @@
 // filtert selbst in SQL auf den darin enthaltenen Kunden/Kontakt.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 function config() {
   return {
-    secret: process.env.PORTAL_API_SECRET || "",
     baseUrl: String(process.env.TICKETS_URL || "http://tickets:3000").replace(/\/+$/, ""),
   };
 }
@@ -19,11 +19,10 @@ function ctxHeaders(ctx) {
 }
 
 async function call(ctx, method, path, { timeoutMs = 5000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
-      legacySecret: secret,
       method,
       headers: { Accept: "application/json", ...ctxHeaders(ctx) },
       signal: AbortSignal.timeout(timeoutMs),
@@ -54,11 +53,10 @@ function ticketsList(ctx, { state, page, number, q, status, mine, sort } = {}) {
 
 // JSON-POST (Bestätigen/Schließen, Bewertung). Fehlertext von tickets (400/409) wird mitgegeben.
 async function postJson(ctx, path, body, { timeoutMs = 8000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
-      legacySecret: secret,
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", ...ctxHeaders(ctx) },
       body: JSON.stringify(body || {}),
@@ -104,14 +102,13 @@ function ticketMeta(ctx) {
 // bzw. body), tickets validiert sie selbst noch einmal (nie dem Absender vertrauen, auch nicht dem
 // eigenen Portal-Prozess).
 async function postMultipart(ctx, path, fields, files, { timeoutMs = 15000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const form = new FormData();
     for (const [key, value] of Object.entries(fields || {})) if (value != null) form.append(key, String(value));
     for (const f of files || []) form.append("files", new Blob([f.buffer], { type: f.mimetype || "application/octet-stream" }), f.originalname || "datei");
     const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
-      legacySecret: secret,
       method: "POST",
       headers: { Accept: "application/json", ...ctxHeaders(ctx) },
       body: form,
@@ -138,11 +135,10 @@ function postReply(ctx, ref, { body }, files) {
 // Streamt den Anhang direkt weiter (kein res.json()) -- der Aufrufer bekommt die rohe Response,
 // um sie 1:1 an den Browser durchzureichen (Content-Disposition/Content-Type kommen aus tickets).
 async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("tickets", `${baseUrl}/api/internal/portal/attachments/${encodeURIComponent(ref)}`, {
-      legacySecret: secret,
       headers: { ...ctxHeaders(ctx) },
       signal: AbortSignal.timeout(timeoutMs),
     });

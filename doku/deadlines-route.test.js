@@ -3,6 +3,7 @@
 // Garantie in der Attention Queue. Gemockter Pool und ein Attrappen-Request ohne express, damit die
 // Datei in jedem `node --test`-Lauf läuft (auch im nackten Container ohne node_modules).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -163,17 +164,17 @@ function router(extra = {}) {
   });
 }
 
-test("Route: ohne oder mit falschem Secret 404, nie 403; leeres Secret lehnt alles ab", async () => {
+test("Route: ohne oder mit falschem Secret 404, nie 403; leeres Secret lehnt alles ab", () => require("@emha/stack-core/service-auth-testkit").without("doku", async () => {
   const mw = router();
   assert.equal((await call(mw, { query: { customer: CENTRAL_A } })).status, 404);
   assert.equal((await call(mw, { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
   const closed = router({ secret: "" });
   assert.equal((await call(closed, { headers: { "X-Internal-Auth": "" } })).status, 404);
-});
+}));
 
 test("Route: Parameter werden geprüft (customer, days), gültig kommt die Normalform zurück", async () => {
   const mw = router();
-  const auth = { "X-Internal-Auth": "geheim" };
+  const auth = require("@emha/stack-core/service-auth-testkit").headers("customers", "doku");
   assert.equal((await call(mw, { headers: auth, query: { customer: "<script>" } })).status, 400);
   assert.equal((await call(mw, { headers: auth, query: { customer: CENTRAL_A, days: "abc" } })).status, 400);
   assert.equal((await call(mw, { headers: auth, query: { customer: CENTRAL_A, days: "0" } })).status, 400);
@@ -188,7 +189,7 @@ test("Route: Parameter werden geprüft (customer, days), gültig kommt die Norma
 
 test("Route: X-Console-Groups mit doku-no-secrets blendet Zugangsdaten aus, ohne Header bleiben sie (Systemaufruf)", async () => {
   const mw = router();
-  const auth = { "X-Internal-Auth": "geheim" };
+  const auth = require("@emha/stack-core/service-auth-testkit").headers("customers", "doku");
   const normal = await call(mw, { headers: { ...auth, "X-Console-Groups": "tool-doku" }, query: { customer: CENTRAL_A } });
   assert.ok(normal.body.items.some((i) => i.kind === "credential"));
   const limited = await call(mw, { headers: { ...auth, "X-Console-Groups": "tool-doku|doku-no-secrets" }, query: { customer: CENTRAL_A } });
@@ -199,8 +200,8 @@ test("Route: X-Console-Groups mit doku-no-secrets blendet Zugangsdaten aus, ohne
 
 test("Route: andere Pfade und Methoden gehen unverändert an die nächste Middleware", async () => {
   const mw = router();
-  assert.equal((await call(mw, { path: "/etwas-anderes", headers: { "X-Internal-Auth": "geheim" } })).next, true);
-  assert.equal((await call(mw, { method: "POST", headers: { "X-Internal-Auth": "geheim" } })).next, true);
+  assert.equal((await call(mw, { path: "/etwas-anderes", headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "doku") })).next, true);
+  assert.equal((await call(mw, { method: "POST", headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "doku") })).next, true);
 });
 
 // --- Attention: Garantie -------------------------------------------------------------------------

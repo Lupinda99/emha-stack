@@ -2,6 +2,7 @@
 // jährliche Prüfung der Notfallkarte, „Gültig bis“ des Handbuchs und die jährliche Übung in der
 // Normalform {kind, title, due, daysLeft, url, severity}. Kundenfilter, Zeitraum, Papierkorb.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const http = require("http");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-deadlines-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 
 const stub = http.createServer((req, res) => {
   res.writeHead(req.headers["x-internal-auth"] === "console-secret" ? 200 : 404, { "content-type": "application/json" });
@@ -22,7 +23,7 @@ const D = require("../lib/deadlines");
 
 const CENTRAL_A = "aaaaaaaa-1111-0000-0000-000000000001";
 const CENTRAL_B = "bbbbbbbb-2222-0000-0000-000000000002";
-const CONSOLE = { "X-Internal-Auth": "console-secret" };
+const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency"); // Dienst-Token (vf-w3b-auth)
 const DAY = 86400000;
 
 let app;

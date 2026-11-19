@@ -7,6 +7,7 @@
 // den Kundenstamm nicht bei jedem Klick erneut anfragt.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -44,19 +45,18 @@ function directoryOf(rows) {
 }
 const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set() };
 
-function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_CACHE_MS, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, now = () => Date.now() } = {}) {
+function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, now = () => Date.now() } = {}) {
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   let cache = { at: 0, customers: [] };
 
   async function list() {
-    if (!secret) return { customers: [], available: false };
+    if (!serviceAuth.isReady()) return { customers: [], available: false };
     if (cache.at && Date.now() - cache.at < cacheMs) return { customers: cache.customers, available: true };
     try {
       const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
         fetch: doFetch,
         iss: app,
-        legacySecret: secret,
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -110,7 +110,6 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
         const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
           fetch: doFetch,
           iss: app,
-          legacySecret: secret,
           headers: { accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });
@@ -132,7 +131,7 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
   }
 
   async function trashedIds() {
-    if (!secret) return new Set();
+    if (!serviceAuth.isReady()) return new Set();
     if (trash.loaded && now() - trash.at < cacheMs) return trash.ids;
     if (trash.loaded) {
       refreshTrash().catch(() => {});
@@ -143,7 +142,7 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
 
   // Kundenstand für Listen (directoryOf oben), gleicher Abruf und Cache wie trashedIds().
   async function directory() {
-    if (!secret) return EMPTY_DIRECTORY;
+    if (!serviceAuth.isReady()) return EMPTY_DIRECTORY;
     if (!trash.loaded || now() - trash.at >= cacheMs) await trashedIds();
     return trash.dir;
   }
@@ -158,7 +157,6 @@ function sharedCustomersProxy() {
   if (!shared) {
     shared = createCustomersProxy({
       baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-      secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
       app: "go",
     });
   }

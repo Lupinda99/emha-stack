@@ -2,19 +2,20 @@
 // Eigenes, enges Geheimnis (PORTAL_API_SECRET, NICHT SETTINGS_INTERNAL_SECRET), Rumpf nur
 // {to, link}, Betreff/Text baut settings selbst, `link` wird streng geprüft, eigene Mengenbremse.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-portal-mail-");
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("settings");
 const { createApp } = require("../server");
 
 const directory = H.fakeDirectory({
   users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
 });
 const nm = H.fakeNodemailer();
-const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("portal", "settings"); // Dienst-Token (vf-w3b-auth)
 const VALID_TOKEN = "a".repeat(43);
 const VALID_LINK = `https://portal.example.test/anmelden#t=${VALID_TOKEN}`;
 

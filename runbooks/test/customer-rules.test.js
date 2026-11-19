@@ -1,6 +1,7 @@
 // Regel „Neuer Kunde → Vorlage“ (2026-09-29, Auftrag „offene Punkte aus Automatisierungen“):
 // startet für jeden NEUEN Kunden einmal einen Durchlauf (Onboarding) und hält ihn beim Kunden
 // sichtbar offen (Kundenakte über /summary, „Heute“ über /attention), bis er erledigt ist.
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-customer-rules-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("runbooks");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

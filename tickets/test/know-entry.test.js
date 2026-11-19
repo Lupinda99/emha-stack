@@ -2,6 +2,7 @@
 // (dokuDevices/knowSearch), aber hier ein SCHREIBENDER Aufruf: Fehler kommen als { ok: false, ... }
 // zurück, damit die Route sie dem Nutzer melden kann statt sie wie bei den Vorschlagskästen still
 // zu schlucken.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const knowEntry = require("../lib/know-entry");
@@ -17,13 +18,13 @@ function fakeFetch(handler) {
 }
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-test("ohne Secret wird gar nicht erst gefragt", async () => {
+test("ohne Secret wird gar nicht erst gefragt", () => require("@emha/stack-core/service-auth-testkit").without("tickets", async () => {
   const impl = fakeFetch(() => json(200, {}));
   const r = await knowEntry.createFromTicket({ title: "x" }, { secret: "", fetchImpl: impl });
   assert.equal(r.ok, false);
   assert.equal(r.reason, "kein-secret");
   assert.equal(impl.calls.length, 0);
-});
+}));
 
 test("richtiger Pfad, richtige Header, Body als JSON, UTF-8-Name im X-Asked-By-Header lesbar zurückkodiert", async () => {
   const impl = fakeFetch(() => json(200, { entry: { id: 42, title: "3CX – Trunk down", url: "https://know.example/?entry=42" } }));
@@ -36,8 +37,8 @@ test("richtiger Pfad, richtige Header, Body als JSON, UTF-8-Name im X-Asked-By-H
   const call = impl.calls[0];
   assert.equal(call.url, "http://know:3000/api/internal/entries/from-ticket");
   assert.equal(call.options.method, "POST");
-  assert.equal(call.options.headers["X-Internal-Auth"], "s3cret");
-  assert.equal(call.options.headers["X-Origin-App"], "tickets");
+  assert.match(String(call.options.headers["X-Service-Token"] || call.options.headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(call.options.headers["X-Origin-App"], undefined);
   // Der Header selbst ist latin1-kodiertes UTF-8 (siehe headerUtf8() auf der Empfangsseite) --
   // zurückdekodiert muss wieder der Originalname herauskommen.
   assert.equal(Buffer.from(call.options.headers["X-Asked-By"], "latin1").toString("utf8"), "Bärbel Müller");

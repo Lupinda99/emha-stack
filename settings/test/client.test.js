@@ -1,6 +1,7 @@
 // Client-Bibliothek client/stack-mail.js (Vertrag 5) gegen den echten Server: nie werfen,
 // { ok:false, reason } statt Fehler. Konfiguration liest der Client bei jedem Aufruf aus der Umgebung.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");
@@ -18,15 +19,15 @@ let server;
 before(async () => {
   server = await H.listen(createApp({ directory: H.fakeDirectory({ users: { ben: { username: "ben", email: "ben@x.de", isActive: true } } }), deps: { lookup: H.fakeLookup, nodemailer: nm } }));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
-  process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
+  require("@emha/stack-core/service-auth-testkit").install("settings");
 });
 after(() => server && server.close());
 
 test("Ohne Secret: { ok:false, reason:'kein-secret' }", async () => {
-  process.env.SETTINGS_INTERNAL_SECRET = "";
+  require("@emha/stack-core/service-auth-testkit").uninstall("settings");
   assert.deepEqual(await stackMail.sendMail({ to: "a@b.de", subject: "x", text: "y" }), { ok: false, reason: "kein-secret" });
   assert.equal((await stackMail.mailStatus()).ok, false);
-  process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
+  require("@emha/stack-core/service-auth-testkit").install("settings");
 });
 
 test("Nicht erreichbar: nicht-erreichbar statt Ausnahme", async () => {

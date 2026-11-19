@@ -7,6 +7,7 @@
 // (know/test/customer-portal-db, emergency/test/portal-content, runbooks/test/portal-nachweis,
 // tickets/test/portal-inhalte, customers/test/portal-profile).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -16,8 +17,7 @@ const http = require("http");
 
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-inhalte-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
-process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
+require("@emha/stack-core/service-auth-testkit").install("portal");
 process.env.BRAND_NAME = "Beispiel IT";
 
 const { getDb } = require("../lib/db");
@@ -39,7 +39,7 @@ const fake = http.createServer((req, res) => {
   req.on("data", (c) => (raw += c));
   req.on("end", () => {
     const url = new URL(req.url, "http://x");
-    seen.push({ method: req.method, path: url.pathname + url.search, auth: req.headers["x-internal-auth"], ctx: req.headers["x-portal-context"], body: raw });
+    seen.push({ method: req.method, path: url.pathname + url.search, auth: req.headers["x-service-token"], ctx: req.headers["x-portal-context"], body: raw });
     if (req.headers["x-internal-auth"] !== "portal-api-secret") return send(res, 404, {});
     if (req.method === "GET" && url.pathname === "/api/internal/portal/contacts/k-1") {
       return send(res, 200, {
@@ -155,7 +155,7 @@ test("Kontext der Sitzung wird unverändert weitergereicht, mit PORTAL_API_SECRE
   assert.ok(calls.length >= 2);
   for (const c of calls) {
     assert.equal(c.ctx, CONTEXT);
-    assert.equal(c.auth, "portal-api-secret");
+    assert.match(String(c.auth), /^v1\./);
   }
   assert.ok(calls.some((c) => c.path === "/api/internal/portal/entries?q=Drucker"));
 });

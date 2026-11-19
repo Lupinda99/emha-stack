@@ -11,7 +11,7 @@ const centralCustomers = require("../central-customers");
 const trash = require("../trash");
 
 module.exports = function register(app, deps) {
-  const { CUSTOMERS_INTERNAL_SECRET, CUSTOMERS_URL, CustomersUnavailableError, UPLOAD_DIR, currentUser,
+  const { SERVICE_READY, CUSTOMERS_URL, CustomersUnavailableError, UPLOAD_DIR, currentUser,
     deleteAttachmentsFor, isAdminReq, logAudit, pool, requirePermission, sync } = deps;
 
   // --- Customers ---
@@ -24,7 +24,7 @@ module.exports = function register(app, deps) {
   app.get("/api/customers", async (req, res) => {
     // Vor jeder Kundenliste (Design 2026-09-21): holt nach, wenn der letzte Abgleich älter als 30 s
     // ist. Ein Fehler dabei wird von der Bibliothek selbst geschluckt — der Cache bleibt stehen.
-    if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
+    if (SERVICE_READY) await sync.ensureFresh();
     const { rows } = await pool.query(
       `SELECT c.id, c.name, c.notes, c.created_at, c.central_id, c.number, c.active, count(r.id)::int AS rack_count
      FROM customers c LEFT JOIN racks r ON r.customer_id = c.id
@@ -42,7 +42,7 @@ module.exports = function register(app, deps) {
     // ohne CUSTOMERS_INTERNAL_SECRET stillschweigend Kunden an, die es im Kundenstamm nie gab —
     // genau die Dubletten, die der Abgleich hinterher nicht auflösen kann. Ohne Kundenstamm gibt es
     // in doku keinen neuen Kunden mehr, sondern eine klare Ansage.
-    if (!CUSTOMERS_INTERNAL_SECRET) {
+    if (!SERVICE_READY) {
       return res.status(503).json({
         error: "Kundenstamm nicht konfiguriert — neue Kunden werden im Kundenstamm angelegt und hier angebunden.",
       });
@@ -113,7 +113,7 @@ module.exports = function register(app, deps) {
   // zentralen Kunden — diese Route frischt ihn auf und liefert die Auswahlliste mitsamt der
   // Information, ob in doku zu diesem Kunden schon etwas dokumentiert ist.
   app.get("/api/customers/anbindbar", async (req, res) => {
-    if (!CUSTOMERS_INTERNAL_SECRET) {
+    if (!SERVICE_READY) {
       return res.status(503).json({ error: "Kundenstamm nicht konfiguriert." });
     }
     try {
@@ -147,7 +147,7 @@ module.exports = function register(app, deps) {
   // Kundenstamm, nicht in ein zweites Anlageformular hier.
   app.post("/api/customers/anbinden", async (req, res) => {
     if (!requirePermission(req, res, "doku.write")) return;
-    if (!CUSTOMERS_INTERNAL_SECRET) {
+    if (!SERVICE_READY) {
       return res.status(503).json({ error: "Kundenstamm nicht konfiguriert." });
     }
     const centralId = String(req.body?.centralId || "").trim();
@@ -453,7 +453,7 @@ module.exports = function register(app, deps) {
     const before = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
     if (before.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const renamed = before.rows[0].name !== name;
-    if (CUSTOMERS_INTERNAL_SECRET) {
+    if (SERVICE_READY) {
       try {
         // Nur bei einer echten Namensänderung geht ein Aufruf zum Kundenstamm raus (gleiches Muster
         // wie tickets/server.js) — reines Notizen-Bearbeiten bleibt so unabhängig vom Dienst.
@@ -491,7 +491,7 @@ module.exports = function register(app, deps) {
   const CUSTOMER_PURGE_DAYS = 30;
   app.delete("/api/customers/:id", async (req, res) => {
     if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Kunden löschen." });
-    if (CUSTOMERS_INTERNAL_SECRET) {
+    if (SERVICE_READY) {
       try {
         // Deaktiviert zentral (Soft-Delete im Kundenstamm) und setzt die lokale Zeile auf inaktiv —
         // dokus EIGENER Papierkorb (deleted_at, unten) bleibt zusätzlich bestehen, siehe Auftrag.
@@ -559,7 +559,7 @@ module.exports = function register(app, deps) {
     rmmMonitor.invalidateGroupCache();
     // Ein Kunde, der schon vor der Kundenstamm-Anbindung im Papierkorb lag, hat noch keine
     // central_id (die Adoption laesst geloeschte Zeilen aus) — jetzt nachholen, dann reaktivieren.
-    if (CUSTOMERS_INTERNAL_SECRET && !restored.central_id) {
+    if (SERVICE_READY && !restored.central_id) {
       try {
         await sync.adopt();
         const { rows: again } = await pool.query(`SELECT central_id FROM customers WHERE id = $1`, [restored.id]);
@@ -568,14 +568,14 @@ module.exports = function register(app, deps) {
         console.warn(`doku: Uebernahme in den Kundenstamm beim Wiederherstellen fehlgeschlagen (Kunde ${restored.id}):`, err.message);
       }
     }
-    if (CUSTOMERS_INTERNAL_SECRET && restored.central_id) {
+    if (SERVICE_READY && restored.central_id) {
       try {
         // Die Client-Bibliothek kennt kein "reaktivieren" (nur create/rename/remove) — direkter
         // Aufruf über central-customers.js. Best-effort: dokus eigener Papierkorb bleibt die
         // verlässliche Quelle für diese Aktion, ein nicht erreichbarer Kundenstamm darf das lokale
         // Wiederherstellen nicht verhindern (siehe central-customers.js für die bekannte Grenze:
         // ein zentral bereits gelöschter Kunde bleibt dort trotzdem gelöscht).
-        await centralCustomers.reactivateCentral({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, centralId: restored.central_id, actor: currentUser(req) });
+        await centralCustomers.reactivateCentral({ baseUrl: CUSTOMERS_URL, centralId: restored.central_id, actor: currentUser(req) });
         await pool.query(`UPDATE customers SET active = true WHERE id = $1`, [restored.id]);
       } catch (err) {
         console.warn(`doku: Reaktivierung im Kundenstamm fehlgeschlagen (Kunde ${restored.id}):`, err.message);

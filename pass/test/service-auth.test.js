@@ -1,6 +1,7 @@
 // Paket service-auth: pass nimmt keine Dienstaufrufe an (nur die App-Sperre, Caddy-Geheimnis),
 // fragt aber settings nach Rechten — mit Dienst-Token (iss pass, aud settings).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("pass"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -17,7 +18,6 @@ function pair() {
 const K = { pass: pair(), settings: pair() };
 process.env.SERVICE_KEY_PASS = K.pass.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
-process.env.SETTINGS_PERMS_SECRET = "perms";
 process.env.SETTINGS_URL = "http://settings:3000";
 
 test("Rechte aus settings: Token (iss pass, aud settings) ohne altes Geheimnis", async () => {

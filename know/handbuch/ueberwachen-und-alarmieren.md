@@ -150,8 +150,8 @@ So verhält es sich:
 > meldet. Statt „Auflösen“ steht dort der passende Weg. Bestätigen und Unterdrücken gehen. Diese
 > internen Alarme erscheinen auch nicht im Monatsbericht für den Kunden.
 
-> [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt
-> es, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Einstellungen wirken
+> [!hinweis] Die Anbindung braucht die Dienst-Schlüssel der Apps (`SERVICE_KEY_*`, `SERVICE_PUBKEYS`).
+> Fehlen sie, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Einstellungen wirken
 > nicht.
 
 # Heartbeats für Backups und Skripte

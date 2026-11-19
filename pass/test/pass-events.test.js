@@ -1,6 +1,7 @@
 // Ereignis secret.viewed (Ereignis-Rückgrat, 2026-10-01): beim Abruf eines Einmal-Geheimnisses
 // landet ein Ereignis in der Outbox — nur Hash der Link-Kennung, Bezeichnung und Zähler.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("pass"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");
@@ -27,8 +28,8 @@ test("secret.viewed: Hash statt Link-Kennung, Bezeichnung, Zähler, verbraucht",
   assert.ok(!row.payload_json.includes(id), "die Link-Kennung ist der Zugang und gehört nie ins Ereignis");
 });
 
-test("Ohne eigenes Geheimnis keine Ereignisse, kein Wurf", () => {
+test("Ohne Dienst-Schlüssel keine Ereignisse, kein Wurf", () => require("@emha/stack-core/service-auth-testkit").without("pass", async () => {
   passEvents.useForTests({ emitter: null });
   assert.equal(passEvents.viewed({ id: "x", read_count: 1 }), null);
-  assert.equal(passEvents.start(new Database(":memory:"), { secret: "", log: quiet }), null);
-});
+  assert.equal(passEvents.start(new Database(":memory:"), { log: quiet }), null);
+}));

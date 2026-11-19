@@ -7,19 +7,19 @@
 // Kandidaten" (Login) ist.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 function config() {
   return {
-    secret: process.env.PORTAL_API_SECRET || "",
     baseUrl: String(process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, ""),
   };
 }
 
 async function call(method, path, { body, timeoutMs = 4000, headers = {} } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
   try {
-    const init = { method, legacySecret: secret, headers: { Accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) };
+    const init = { method, headers: { Accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) };
     if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
@@ -59,11 +59,10 @@ async function liveContact(contactId) {
 // eine vom Client gelieferte Kennung (server.js übergibt ausschließlich die Kundenkennung der
 // eigenen Sitzung, nie einen Pfad-Parameter -- sonst ließe sich das Logo jedes Kunden erraten).
 async function customerLogo(customerId) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false };
   try {
     const res = await serviceFetch("customers", `${baseUrl}/api/internal/portal/customers/${encodeURIComponent(customerId)}/logo`, {
-      legacySecret: secret,
       headers: {},
       signal: AbortSignal.timeout(4000),
     });

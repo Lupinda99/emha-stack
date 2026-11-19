@@ -2,6 +2,7 @@
 // bei jedem Zustandswechsel, und der E-Mail-Kanal mit der Reihenfolge Umgebungs-SMTP → zentraler
 // Konnektor → nichts. Eine Attrappe von settings läuft auf Port 3532.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-mail
 process.env.INTERNAL_SECRET = "app-secret";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 process.env.BRAND_NAME = "Beispiel IT";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-geheim";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.SETTINGS_URL = "http://127.0.0.1:3532";
 for (const k of ["STATUS_SMTP_HOST", "STATUS_SMTP_PORT", "STATUS_SMTP_FROM", "CUSTOMERS_INTERNAL_SECRET"]) delete process.env[k];
 
@@ -32,7 +33,7 @@ const fake = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
   req.on("end", () => {
-    calls.push({ path: req.url, auth: req.headers["x-internal-auth"], body: raw ? JSON.parse(raw) : null });
+    calls.push({ path: req.url, auth: req.headers["x-service-token"], body: raw ? JSON.parse(raw) : null });
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/api/internal/mail/status") return res.end(JSON.stringify(statusReply));
     if (req.url === "/api/internal/mail/send") { res.statusCode = sendReply.status; return res.end(JSON.stringify(sendReply.body)); }
@@ -109,15 +110,15 @@ test("Wartungsfenster: kein Zustandswechsel, also keine Mail", async () => {
 });
 
 test("Ohne SETTINGS_INTERNAL_SECRET: kein Aufruf an settings", async () => {
-  const secret = process.env.SETTINGS_INTERNAL_SECRET;
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").uninstall("status");
   try {
     const id = heartbeatMonitor("Ohne Secret");
     await evaluateMonitor(db, db.prepare("SELECT * FROM monitors WHERE id = ?").get(id), Date.now(), []);
     await mailNotify.settle();
     assert.equal(calls.length, 0);
   } finally {
-    process.env.SETTINGS_INTERNAL_SECRET = secret;
+    require("@emha/stack-core/service-auth-testkit").install("status");
   }
 });
 
@@ -129,7 +130,7 @@ test("E-Mail-Kanal: Umgebungs-SMTP → zentraler Konnektor → nicht verfügbar"
   await alerts.sendEmail("noc@firma.example", "GESTÖRT: Web", "Text");
   const send = calls.find((c) => c.path === "/api/internal/mail/send");
   assert.deepEqual(send.body, { app: "status", to: ["noc@firma.example"], subject: "GESTÖRT: Web", text: "Text" });
-  assert.equal(send.auth, "settings-geheim");
+  assert.match(String(send.auth), /^v1\./);
 
   // Fehler aus settings wird zur zeigbaren Meldung (landet im Alarmprotokoll).
   sendReply = { status: 502, body: { error: "smtp-abgelehnt" } };

@@ -1,5 +1,5 @@
 // Einfache Mengenbremse für die interne API (Sicherheitsreview 2026-09-23): ein Nachbarcontainer mit
-// SETTINGS_INTERNAL_SECRET soll über den zentralen Konnektor keinen Massenversand auslösen können.
+// Ein berechtigter Dienst soll über den zentralen Konnektor keinen Massenversand auslösen können.
 //
 // Fenster von 60 s je Schlüssel. Zwei Stufen je Route:
 //   je App   (Schlüssel "<route>:<app>")  — Vorgabe 60 Aufrufe/min

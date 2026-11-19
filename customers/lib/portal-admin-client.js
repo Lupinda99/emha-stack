@@ -1,30 +1,26 @@
 // Client für die engen Verwaltungs-Endpunkte im Kundenportal (App `portal`), Kundenportal
 // Schritt 4: "Einladung senden", "Sitzungen beenden", Portal-Aktivität/CSV, DSGVO-Purge.
 //
-// Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_ADMIN_SECRET, NICHT PORTAL_API_SECRET --
-// das öffnet in portal auch die lesenden Endpunkte, die customers/tickets für jede Portal-Anfrage
-// aufrufen. Ein kompromittiertes customers soll für "Sitzungen beenden"/DSGVO-Purge nicht auch
-// noch das breitere Geheimnis mitbekommen.
+// Auth: Dienst-Token (iss customers); portal lässt diese Pfade nur für customers zu (Allowlist).
+// Ohne eigenen Dienst-Schlüssel gibt es keinen Aufruf (reason "kein-secret").
 //
 // Grundsatz wie die übrigen internen Clients im Stack: NIE werfen. Ein nicht erreichbares Portal
 // ergibt {ok:false, reason}, der Aufrufer entscheidet über die Fehlermeldung.
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 function config() {
   return {
-    secret: process.env.PORTAL_ADMIN_SECRET || "",
     baseUrl: String(process.env.PORTAL_URL || "http://portal:3000").replace(/\/+$/, ""),
   };
 }
 
 async function call(method, path, { timeoutMs = 5000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("portal", `${baseUrl}${path}`, {
       method,
-      legacySecret: secret,
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });

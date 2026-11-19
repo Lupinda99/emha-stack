@@ -55,7 +55,6 @@ function createApp(opts = {}) {
   const INBOX_DIR = opts.inboxDir ?? (process.env.INBOX_DIR || '');
   // Attention Queue des Kundenstamms (T-S2, Tiefe-Audit T2) -- eigenes Geheimnis, NICHT
   // SETTINGS_INTERNAL_SECRET (Mail-Konnektor oben): der Kundenstamm kennt das nicht.
-  const CUSTOMERS_INTERNAL_SECRET = opts.customersInternalSecret ?? (process.env.CUSTOMERS_INTERNAL_SECRET || '');
 
   const app = express();
   app.disable('x-powered-by');
@@ -75,7 +74,7 @@ function createApp(opts = {}) {
   // wie die Console-Routen in tickets/status/runbooks/…).
   // Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
   function consoleAuthOk(req) {
-    return serviceAuth.authenticateService(req, { app: 'sites', allow: ['customers'], legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: 'sites', allow: ['customers'] }).ok;
   }
   app.get('/api/internal/attention', (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();

@@ -1,19 +1,13 @@
 // routes/internal.js — Kunden-Cockpit-Endpunkt für den zentralen Kundenstamm.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isAuthorized, buildSummary, buildAttention, buildSearch } = require("../../routes/internal");
+const { buildSummary, buildAttention, buildSearch } = require("../../routes/internal");
 
-test("isAuthorized: leeres CUSTOMERS_INTERNAL_SECRET in der Umgebung -> immer false", () => {
-  assert.equal(isAuthorized("irgendwas", ""), false);
-  assert.equal(isAuthorized("", ""), false);
-  assert.equal(isAuthorized(undefined, ""), false);
-});
-
-test("isAuthorized: nur der exakte CUSTOMERS_INTERNAL_SECRET zählt (nicht go's eigenes INTERNAL_SECRET)", () => {
-  assert.equal(isAuthorized("geheim", "geheim"), true);
-  assert.equal(isAuthorized("falsch", "geheim"), false);
-  assert.equal(isAuthorized(undefined, "geheim"), false);
-  assert.equal(isAuthorized("geheim-aber-länger", "geheim"), false);
+test("kein Geheimnis-Vergleich mehr: der Endpunkt prüft nur Dienst-Tokens (vf-w3b-auth)", () => {
+  assert.equal(require("../../routes/internal").isAuthorized, undefined);
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "routes", "internal.js"), "utf8");
+  assert.doesNotMatch(src, /CUSTOMERS_INTERNAL_SECRET =|legacy:/);
+  assert.ok(src.includes('authenticateService(req, { app: "go", allow: ["customers"] })'));
 });
 
 test("buildSummary: zwei Kacheln (Kampagnen, Links) mit Deep-Link auf die zentrale Kunden-ID", async () => {

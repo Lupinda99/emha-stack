@@ -5,6 +5,7 @@
 // Reihenfolge ist wichtig: der Stub muss laufen und CUSTOMERS_URL gesetzt sein, BEVOR server.js
 // geladen wird (liest die Umgebung beim require). Der Seed-Kunde ohne central_id wird direkt in
 // die DB geschrieben, bevor sync.start() (Adoption + erster Pull) läuft.
+require("@emha/stack-core/service-auth-testkit").install("speak"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -15,7 +16,7 @@ const { makeCustomersStub } = require("./customers-stub");
 
 process.env.SPEAK_LIBRARY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "speak-sync-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("speak");
 
 let stub;
 let server;
@@ -106,7 +107,7 @@ test("GET .../summary schließt getrashte Ansagen aus beiden Zählern aus", asyn
   const libraryDb = require("../library");
   const item = libraryDb.insertLibraryItem(serverModule.db, { customerId: created.data.item.id, name: "Wird getrasht", text: "…", engine: "piper", voice: "de" });
 
-  const before = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, { headers: { "X-Internal-Auth": "central-secret" } });
+  const before = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "speak") } });
   const beforeData = await before.json();
   const beforeActive = beforeData.items.find((i) => i.label === "Ansagen in der Bibliothek").value;
   const beforeTotal = beforeData.items.find((i) => i.label === "Versionen insgesamt").value;
@@ -114,7 +115,7 @@ test("GET .../summary schließt getrashte Ansagen aus beiden Zählern aus", asyn
 
   libraryDb.trashLibraryItem(serverModule.db, item.id);
 
-  const after = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, { headers: { "X-Internal-Auth": "central-secret" } });
+  const after = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "speak") } });
   const afterData = await after.json();
   assert.equal(afterData.items.find((i) => i.label === "Ansagen in der Bibliothek").value, beforeActive - 1);
   assert.equal(afterData.items.find((i) => i.label === "Versionen insgesamt").value, beforeTotal - 1);
@@ -138,10 +139,10 @@ test("GET /api/internal/search: falsches Secret 404, unter 2 Zeichen leer, Treff
   const wrong = await fetch(base + "/api/internal/search?q=feiertag", { headers: { "X-Internal-Auth": "falsch" } });
   assert.equal(wrong.status, 404);
 
-  const short = await fetch(base + "/api/internal/search?q=f", { headers: { "X-Internal-Auth": "central-secret" } });
+  const short = await fetch(base + "/api/internal/search?q=f", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "speak") } });
   assert.deepEqual(await short.json(), { results: [] });
 
-  const hit = await fetch(base + "/api/internal/search?q=feiertag", { headers: { "X-Internal-Auth": "central-secret" } });
+  const hit = await fetch(base + "/api/internal/search?q=feiertag", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "speak") } });
   assert.equal(hit.status, 200);
   const data = await hit.json();
   assert.ok(data.results.some((r) => r.type === "speak-announcement" && r.label === "Feiertagsansage Weihnachten"));

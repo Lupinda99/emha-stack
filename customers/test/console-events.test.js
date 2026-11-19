@@ -12,7 +12,7 @@ const { getDb } = require("../lib/db");
 const { purgeOldEvents } = require("../lib/console/events");
 
 const CONSOLE = { ...AUTH, "X-Console-Auth": "console-geheim" };
-const APP_AUTH = { "X-Internal-Auth": "test", "X-Origin-App": "tickets" };
+const APP_AUTH = require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers"); // Dienst-Token (vf-w3b-auth)
 const AZUBI = { ...CONSOLE, "X-Authentik-Username": "l.lehrling", "X-Authentik-Groups": "tool-lookup" };
 
 let server;

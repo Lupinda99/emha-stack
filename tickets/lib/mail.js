@@ -4,13 +4,14 @@
 // Versandweg in fester Reihenfolge (Vertrag Einstellungen, Abschnitt 5):
 //   1. eigener Umgebungs-SMTP (TICKETS_SMTP_HOST, _PORT, _FROM) — bestehende Installationen
 //      bleiben genau so, wie sie sind;
-//   2. zentraler Konnektor im Dienst `settings` (lib/stack-mail.js, SETTINGS_INTERNAL_SECRET);
+//   2. zentraler Konnektor im Dienst `settings` (lib/stack-mail.js, Dienst-Token);
 //   3. kein Versand — jeder Versandaufruf ist dann ein stilles Nichts.
 // Ob der zentrale Konnektor eingerichtet ist, fragt refreshCentralStatus() ab und merkt es sich,
 // weil emailAvailable() synchron an vielen Stellen gefragt wird (Oberfläche, Validierung).
 const fs = require("fs");
 const nodemailer = require("nodemailer");
 const stackMail = require("@emha/stack-core/stack-mail");
+const { isReady } = require("@emha/stack-core/service-auth");
 const ssrf = require("@emha/stack-core/ssrf-guard");
 
 const CENTRAL_STATUS_INTERVAL_MS = 60 * 1000;
@@ -40,7 +41,7 @@ function envSmtpAvailable() {
 }
 
 function centralConfigured() {
-  return !!process.env.SETTINGS_INTERNAL_SECRET && central.configured;
+  return isReady() && central.configured;
 }
 
 // "umgebung" | "zentral" | null — für Oberfläche, Benachrichtigungen und Tests.
@@ -81,7 +82,7 @@ function setCentralStatus(next) {
 
 // Takt für den Abgleich (unref'd, hält den Prozess nicht am Leben). Ohne Secret gar nicht erst.
 function startCentralStatusPolling(intervalMs = CENTRAL_STATUS_INTERVAL_MS) {
-  if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+  if (!isReady()) return null;
   const tick = () => refreshCentralStatus().catch(() => {});
   tick();
   const timer = setInterval(tick, intervalMs);
@@ -208,7 +209,7 @@ async function sendMail(message, context, { mailbox = null } = {}) {
       return null;
     }
   }
-  if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+  if (!isReady()) return null;
   const r = await stackMail.sendMail(toCentralMessage(message));
   if (!r.ok) {
     // „kein-konnektor" ist der Normalfall einer Installation ohne Mail — kein Fehlerlärm im Log.

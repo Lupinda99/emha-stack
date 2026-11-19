@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Paket service-auth: interne Routen von emergency per Dienst-Token mit Absender je Route
 // (Console customers, Systeme je Quelle und Vorfälle doku, Portal portal), alter Weg nur ohne
 // strict, X-Doku-Actor nur vom legitimen Absender, App-Sperre am Caddy-Geheimnis.
@@ -21,8 +22,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-service-auth-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
-process.env.EMERGENCY_INCIDENT_SECRET = "incident-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 process.env.SERVICE_KEY_EMERGENCY = KEYS.emergency.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 

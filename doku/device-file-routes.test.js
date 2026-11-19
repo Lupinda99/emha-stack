@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // device-file-routes.js — Geräteakte (Paket T, 2026-09-24): kombinierte Geräteliste eines Kunden
 // und der Fan-out zu tickets/status. Ohne echten Pool/HTTP: ein Pool-Double schreibt nur die
 // Abfragen mit (wie central-customers.test.js), die Routen werden aus einem Fake-`app` direkt
@@ -76,7 +77,7 @@ const json = (status, body) => ({ ok: status >= 200 && status < 300, status, jso
 
 test("fetchDeviceTickets: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
-  assert.equal((await fetchDeviceTickets({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await fetchDeviceTickets({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false); });
   assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
   assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
   assert.equal(impl.calls.length, 0);
@@ -89,7 +90,7 @@ test("fetchDeviceTickets: richtiger Pfad, richtige Header, offene/erledigte durc
   assert.deepEqual(r.open, [{ id: 1 }]);
   assert.deepEqual(r.closed, [{ id: 2 }]);
   assert.equal(impl.calls[0].url, "http://tickets:3000/api/internal/devices/tickets?customer=c-7&device=r5");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
 });
 
 test("fetchDeviceTickets: 404/500/Ausfall enden in available=false, nie in einer Ausnahme", async () => {
@@ -111,7 +112,7 @@ test("fetchDeviceTickets: canCreate kommt nur bei ausdrücklichem true durch (fa
 
 test("fetchDeviceRecurrences: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { items: [] }));
-  assert.deepEqual(await fetchDeviceRecurrences({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl }), { available: false, items: [] });
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.deepEqual(await fetchDeviceRecurrences({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl }), { available: false, items: [] }); });
   assert.equal((await fetchDeviceRecurrences({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
   assert.equal((await fetchDeviceRecurrences({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
   assert.equal(impl.calls.length, 0);
@@ -123,7 +124,7 @@ test("fetchDeviceRecurrences: richtiger Pfad (Kunde + Gerät), Aufrufer-Header, 
   const r = await fetchDeviceRecurrences({ ticketsUrl: "http://tickets:3000", secret: "s3cret", centralId: "c-7", deviceKey: "r5", caller: { actor: "a.schmidt", groups: ["admins"] }, fetchImpl: impl });
   assert.deepEqual(r, { available: true, items: [item] });
   assert.equal(impl.calls[0].url, "http://tickets:3000/api/internal/recurrences?customer=c-7&device=r5");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
   assert.equal(impl.calls[0].options.headers["X-Console-Actor"], "a.schmidt");
 });
 
@@ -136,7 +137,7 @@ test("fetchDeviceRecurrences: 404/500/Ausfall/Unsinn enden in available=false bz
 });
 
 test("device-file/:key/tickets: hängt die Muster wiederkehrender Störungen an (auch alte Schlüssel, entdoppelt)", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, [{ old_id: 7 }]]]);
   const app = fakeApp();
   const impl = fakeFetch((url) => (/\/recurrences\?/.test(url) ? json(200, { items: [{ id: 9, countText: "3× in 30 Tagen" }] }) : json(200, { open: [], closed: [] })));
@@ -146,14 +147,14 @@ test("device-file/:key/tickets: hängt die Muster wiederkehrender Störungen an 
   assert.deepEqual(impl.calls.filter((c) => /\/recurrences\?/.test(c.url)).map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
   assert.deepEqual(res.body.recurrences, [{ id: 9, countText: "3× in 30 Tagen" }]);
   assert.equal(res.body.available, true);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 // --- fetchDeviceRuns (Ausbau-Runde 2026-09-24 "Rückverweise") -------------------------------
 
 test("fetchDeviceRuns: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { runs: [] }));
-  assert.equal((await fetchDeviceRuns({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await fetchDeviceRuns({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false); });
   assert.equal((await fetchDeviceRuns({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
   assert.equal((await fetchDeviceRuns({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
   assert.equal(impl.calls.length, 0);
@@ -165,7 +166,7 @@ test("fetchDeviceRuns: richtiger Pfad, richtige Header, Durchläufe durchgereich
   assert.equal(r.available, true);
   assert.deepEqual(r.runs, [{ id: 1, title: "Wartung" }]);
   assert.equal(impl.calls[0].url, "http://runbooks:3000/api/internal/devices/runs?customer=c-7&device=r5");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
 });
 
 test("fetchDeviceRuns: 404/500/Ausfall enden in available=false, nie in einer Ausnahme", async () => {
@@ -179,7 +180,7 @@ test("fetchDeviceRuns: 404/500/Ausfall enden in available=false, nie in einer Au
 
 test("fetchEmergencySystem: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { system: null }));
-  assert.equal((await fetchEmergencySystem({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await fetchEmergencySystem({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false); });
   assert.equal((await fetchEmergencySystem({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
   assert.equal((await fetchEmergencySystem({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
   assert.equal(impl.calls.length, 0);
@@ -191,7 +192,7 @@ test("fetchEmergencySystem: richtiger Pfad, richtige Header, System durchgereich
   assert.equal(r.available, true);
   assert.equal(r.system.criticality, "hoch");
   assert.equal(impl.calls[0].url, "http://emergency:3000/api/internal/customers/c-7/systems/by-source?key=g9");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
 });
 
 test("fetchEmergencySystem: kein System / 404 / Ausfall enden in system=null, nie in einer Ausnahme", async () => {
@@ -205,7 +206,7 @@ test("fetchEmergencySystem: kein System / 404 / Ausfall enden in system=null, ni
 
 test("fetchMonitorsByTarget: ohne Secret oder ohne Ziele wird nicht gefragt", async () => {
   const impl = fakeFetch(() => json(200, { items: [] }));
-  assert.equal((await fetchMonitorsByTarget({ secret: "", targets: ["10.0.0.5"], fetchImpl: impl })).available, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await fetchMonitorsByTarget({ secret: "", targets: ["10.0.0.5"], fetchImpl: impl })).available, false); });
   assert.equal((await fetchMonitorsByTarget({ secret: "s", targets: [], fetchImpl: impl })).available, true, "kein Fehler, nur keine Ziele");
   assert.deepEqual((await fetchMonitorsByTarget({ secret: "s", targets: [], fetchImpl: impl })).items, []);
   assert.equal(impl.calls.length, 0);
@@ -287,7 +288,7 @@ test("device-file/:key/tickets: ohne central_id (unbekannter Kunde) trotzdem ein
 });
 
 test("device-file/:key/runbooks: leitet centralId/deviceKey an fetchDeviceRuns weiter", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { runs: [{ id: 5 }] }));
@@ -297,11 +298,11 @@ test("device-file/:key/runbooks: leitet centralId/deviceKey an fetchDeviceRuns w
   assert.equal(res.body.available, true);
   assert.deepEqual(res.body.runs, [{ id: 5 }]);
   assert.match(impl.calls[0].url, /customer=c-1&device=g2$/);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 test("device-file/:key/emergency: leitet centralId/deviceKey an fetchEmergencySystem weiter", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { system: { id: 1, name: "Fileserver", criticality: "hoch", restartOrder: 2 } }));
@@ -311,13 +312,13 @@ test("device-file/:key/emergency: leitet centralId/deviceKey an fetchEmergencySy
   assert.equal(res.body.available, true);
   assert.equal(res.body.system.criticality, "hoch");
   assert.equal(impl.calls[0].url, "http://emergency:3000/api/internal/customers/c-1/systems/by-source?key=g2");
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 // Tiefen-Audit A1: nach einer Gerätezusammenführung liegen Tickets/Läufe/Notfallplan-Einträge
 // noch unter dem alten Schlüssel g<alt> — die Akte des Behalters fragt ihn mit ab.
 test("device-file/:key/tickets: fragt auch alte Schlüssel zusammengeführter Geräte ab und entdoppelt", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, [{ old_id: 7 }]]]);
   const app = fakeApp();
   const impl = fakeFetch((url) =>
@@ -331,11 +332,11 @@ test("device-file/:key/tickets: fragt auch alte Schlüssel zusammengeführter Ge
   assert.deepEqual(impl.calls.filter((c) => /\/devices\/tickets\?/.test(c.url)).map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
   assert.deepEqual(res.body.open.map((t) => t.id), [1, 2]);
   assert.deepEqual(res.body.closed.map((t) => t.id), [3]);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 test("device-file/:key/emergency: findet den Eintrag auch unter dem alten Schlüssel", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, [{ old_id: 7 }]]]);
   const app = fakeApp();
   const impl = fakeFetch((url) => (/key=g7$/.test(url) ? json(200, { system: { id: 4, name: "Alt" } }) : json(200, { system: null })));
@@ -343,7 +344,7 @@ test("device-file/:key/emergency: findet den Eintrag auch unter dem alten Schlü
   const res = mockRes();
   await app.routes.get["/api/customers/:id/device-file/:key/emergency"]({ params: { id: "1", key: "g2" } }, res);
   assert.equal(res.body.system.name, "Alt");
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 test("device-file/:key/resolve: g<alt> leitet auf den Behalter weiter, eine existierende Zeile gewinnt", async () => {
@@ -368,7 +369,7 @@ test("device-file/:key/resolve: g<alt> leitet auf den Behalter weiter, eine exis
 });
 
 test("device-file-monitors: targets aus der Query werden aufgesplittet und weitergereicht", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { items: [{ id: 3 }] }));
@@ -378,14 +379,14 @@ test("device-file-monitors: targets aus der Query werden aufgesplittet und weite
   assert.equal(res.body.items.length, 1);
   const url = new URL(impl.calls[0].url);
   assert.deepEqual(url.searchParams.get("targets").split(","), ["10.0.0.9", "SRV-01"]);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 // --- createDeviceMonitor --------------------------------------------------------------------
 
 test("createDeviceMonitor: ohne Secret oder ohne Ziel wird nicht gefragt", async () => {
   const impl = fakeFetch(() => json(201, { monitor: { id: 1 }, existing: false }));
-  assert.equal((await createDeviceMonitor({ secret: "", host: "10.0.0.9", fetchImpl: impl })).ok, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await createDeviceMonitor({ secret: "", host: "10.0.0.9", fetchImpl: impl })).ok, false); });
   assert.equal((await createDeviceMonitor({ secret: "s", host: "", fetchImpl: impl })).ok, false);
   assert.equal(impl.calls.length, 0);
 });
@@ -408,7 +409,7 @@ test("createDeviceMonitor: Fehlerantwort/Ausfall wird als { ok: false, error } g
 });
 
 test("device-file/:key/monitor (POST): ruft createDeviceMonitor mit host/deviceName aus dem Body auf", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-7" }]]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(201, { monitor: { id: 9, name: "Ping SRV-01" }, existing: false }));
@@ -421,7 +422,7 @@ test("device-file/:key/monitor (POST): ruft createDeviceMonitor mit host/deviceN
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.monitor.name, "Ping SRV-01");
   assert.deepEqual(JSON.parse(impl.calls[0].options.body), { host: "10.0.0.9", deviceName: "SRV-01", customerCentralId: "c-7" });
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 test("device-file/:key/monitor (POST): Fehler vom status-Fan-out wird als 502 gemeldet", async () => {
@@ -438,7 +439,7 @@ test("device-file/:key/monitor (POST): Fehler vom status-Fan-out wird als 502 ge
 // --- device-file-monitors: Deckel für die Geräteliste (Paket T2) ------------------------------
 
 test("device-file-monitors: bis zu 200 Ziele werden weitergereicht (Geräteliste), nicht nur 10", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { items: [] }));
@@ -448,14 +449,14 @@ test("device-file-monitors: bis zu 200 Ziele werden weitergereicht (Geräteliste
   await app.routes.get["/api/customers/:id/device-file-monitors"]({ params: { id: "7" }, query: { targets } }, res);
   const url = new URL(impl.calls[0].url);
   assert.equal(url.searchParams.get("targets").split(",").length, 50);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 // --- fetchTicketCountsByDevice ------------------------------------------------------------------
 
 test("fetchTicketCountsByDevice: ohne Secret/centralId/Schlüssel wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { items: [] }));
-  assert.equal((await fetchTicketCountsByDevice({ secret: "", centralId: "c-1", deviceKeys: ["g1"], fetchImpl: impl })).available, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await fetchTicketCountsByDevice({ secret: "", centralId: "c-1", deviceKeys: ["g1"], fetchImpl: impl })).available, false); });
   assert.equal((await fetchTicketCountsByDevice({ secret: "s", centralId: "", deviceKeys: ["g1"], fetchImpl: impl })).available, false);
   assert.equal((await fetchTicketCountsByDevice({ secret: "s", centralId: "c-1", deviceKeys: [], fetchImpl: impl })).available, true);
   assert.equal(impl.calls.length, 0);
@@ -482,7 +483,7 @@ test("fetchTicketCountsByDevice: 404/500/Ausfall enden in available=false, nie i
 
 test("fetchKnowledge: ohne Secret oder ohne Suchtext wird nicht gefragt", async () => {
   const impl = fakeFetch(() => json(200, { items: [] }));
-  assert.equal((await fetchKnowledge({ secret: "", query: "FW-01", fetchImpl: impl })).available, false);
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => { assert.equal((await fetchKnowledge({ secret: "", query: "FW-01", fetchImpl: impl })).available, false); });
   assert.equal((await fetchKnowledge({ secret: "s", query: "", fetchImpl: impl })).available, true);
   assert.equal(impl.calls.length, 0);
 });
@@ -536,7 +537,7 @@ test("device-file/:key/rack-link: verknüpftes Schrankgerät liefert Schrank/HE/
 // --- register(): /api/customers/:id/device-file-tickets-batch ---------------------------------
 
 test("device-file-tickets-batch: leitet Schlüssel aus der Query weiter", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-7" }]]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { items: [{ device: "g1", open: 1 }] }));
@@ -546,13 +547,13 @@ test("device-file-tickets-batch: leitet Schlüssel aus der Query weiter", async 
   assert.deepEqual(res.body.items, [{ device: "g1", open: 1 }]);
   const url = new URL(impl.calls[0].url);
   assert.deepEqual(url.searchParams.get("devices").split(","), ["g1", "r2"]);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 // --- queryDeviceFileItemsAllCustomers (Paket T2, "Alle Geräte") -------------------------------
 
 test("device-file-monitors-all: leitet Ziele weiter, ohne Kundenbezug in der Route selbst", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { items: [{ id: 1, target: "10.0.0.5", state: "up" }] }));
@@ -562,7 +563,7 @@ test("device-file-monitors-all: leitet Ziele weiter, ohne Kundenbezug in der Rou
   assert.equal(res.body.items.length, 1);
   const url = new URL(impl.calls[0].url);
   assert.deepEqual(url.searchParams.get("targets").split(","), ["10.0.0.5", "10.0.0.6"]);
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 test("queryDeviceFileItemsAllCustomers: EIN UNION über general/rack, Papierkorb raus, Filter und Seite als Parameter", async () => {
@@ -730,7 +731,7 @@ test("device-file-list-all: ohne rmm.view wird auch der Merker-Filter (flag) ign
 });
 
 test("device-file/:key/tickets: reicht den Aufrufer als X-Console-Actor/-Groups an tickets weiter", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
@@ -739,7 +740,7 @@ test("device-file/:key/tickets: reicht den Aufrufer als X-Console-Actor/-Groups 
   const h = impl.calls[0].options.headers;
   assert.equal(Buffer.from(h["X-Console-Actor"], "latin1").toString("utf8"), "moritz.häberle");
   assert.equal(h["X-Console-Groups"], "admins|x");
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
 });
 
 // --- Live-Check B3: Typ-Filter ohne Beachtung der Schreibweise, Auswahlliste ohne Doppelte -------------------------

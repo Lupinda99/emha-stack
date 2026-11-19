@@ -2,6 +2,7 @@
 // (internalCallersFor), Portal-Pfade nur iss portal, Übergang und strict. Ohne Datenbank: die
 // Middleware wird wie in server.js vor schlichte Test-Routen gehängt.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("know"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -27,7 +28,7 @@ let server;
 let base;
 before(async () => {
   const app = express();
-  app.use("/api/internal", createInternalAuthMiddleware("cust-secret", internalCallersFor));
+  app.use("/api/internal", createInternalAuthMiddleware(internalCallersFor));
   app.all("/api/internal/*", (req, res) => res.json({ caller: sa.callerApp(req) }));
   server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
@@ -51,7 +52,7 @@ test("Absender je Pfad: search tickets/doku, assistant doku, Console customers, 
   assert.equal((await call("GET", "/api/internal/customers/c-1/summary", T("doku"))).status, 403);
 }));
 
-test("strikt ist Standard: CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr, Token schon", () => quiet(async () => {
+test("nur Tokens: das alte CUSTOMERS_INTERNAL_SECRET allein öffnet nichts (403), Token schon", () => quiet(async () => {
   assert.equal((await call("GET", "/api/internal/attention", { "X-Internal-Auth": "cust-secret", "X-Origin-App": "customers" })).status, 403);
   assert.equal((await call("GET", "/api/internal/attention", { "X-Internal-Auth": "falsch" })).status, 403);
   assert.equal((await call("GET", "/api/internal/attention", T("customers"))).status, 200);

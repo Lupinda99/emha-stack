@@ -107,9 +107,9 @@ function cachePut(id, result, ttl, now) {
 // UTF-8-Bytes als Latin-1 verpackt (Gegenstück headerUtf8, wie doku/device-file-routes callerHeaders).
 const latin1 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
 
-// args: { key, customerCentralId, user, groups[] }. opts: baseUrl, secret (Übergang), fetchImpl,
+// args: { key, customerCentralId, user, groups[] }. opts: baseUrl, fetchImpl,
 // timeoutMs, now() — für Tests.
-async function fetchBrief({ key, customerCentralId, user, groups } = {}, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = {}) {
+async function fetchBrief({ key, customerCentralId, user, groups } = {}, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = {}) {
   const name = str(user, 150);
   if (!KEY_RE.test(String(key || "")) || !CENTRAL_RE.test(String(customerCentralId || "")) || !name) return { available: false, reason: "ungueltig" };
   // Mit Kunde im Schlüssel: dasselbe Gerät an einem Ticket eines anderen Kunden fragt doku neu
@@ -127,7 +127,6 @@ async function fetchBrief({ key, customerCentralId, user, groups } = {}, { baseU
     const res = await serviceFetch("doku", `${root}/api/internal/devices/${key}/brief?user=${encodeURIComponent(name)}&customer=${encodeURIComponent(customerCentralId)}`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret || undefined,
       headers: { accept: "application/json", "X-Console-Groups": latin1((groups || []).join("|")) },
       signal: controller.signal,
     });

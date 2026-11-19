@@ -5,6 +5,7 @@
 // (Auth-Header X-Internal-Auth = CUSTOMERS_INTERNAL_SECRET, kein neues Geheimnis), was ohne
 // zentrale Kundenkennung still bleibt, der Verlaufseintrag beim Start, und dass "Kein automatisches
 // Starten ohne Klick" gilt — die Route wird nie von selbst aufgerufen, nur durch diesen Test.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +15,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-runbook-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "kunden-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // absichtlich nicht erreichbar, der Sync-Pull ist hier nicht das Thema
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -164,7 +165,7 @@ test("Start: legt den Durchlauf über runbooks an, verknüpft ihn im Verlauf, sc
   const sent = runbooksCalls[0];
   assert.equal(sent.method, "POST");
   assert.equal(sent.path, "/api/internal/runs");
-  assert.equal(sent.headers["x-internal-auth"], "kunden-geheim");
+  assert.match(String(sent.headers["X-Service-Token"] || sent.headers["x-service-token"] || ""), /^v1\./);
   assert.equal(sent.body.templateId, 7);
   assert.equal(sent.body.customerCentralId, central);
   assert.equal(sent.body.ticket.id, id);

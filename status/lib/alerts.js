@@ -1,3 +1,4 @@
+const serviceAuth = require("@emha/stack-core/service-auth");
 // Alert channel senders. Webhook types need no extra configuration; email becomes usable once
 // every STATUS_SMTP_* variable is set OR the central connector in `settings` is configured (see
 // mailRoute() below) — with neither this module simply reports email as unavailable rather than
@@ -53,7 +54,7 @@ function setCentralConfigured(value) {
 }
 
 function startCentralStatusPolling(intervalMs = 60 * 1000) {
-  if (!process.env.SETTINGS_INTERNAL_SECRET || smtpConfig()) return null;
+  if (!serviceAuth.isReady() || smtpConfig()) return null;
   const tick = () => refreshCentralStatus().catch(() => {});
   tick();
   const timer = setInterval(tick, intervalMs);
@@ -64,7 +65,7 @@ function startCentralStatusPolling(intervalMs = 60 * 1000) {
 // "umgebung" | "zentral" | null
 function mailRoute() {
   if (smtpConfig()) return "umgebung";
-  if (process.env.SETTINGS_INTERNAL_SECRET && centralConfigured) return "zentral";
+  if (serviceAuth.isReady() && centralConfigured) return "zentral";
   return null;
 }
 
@@ -79,7 +80,7 @@ async function sendEmail(to, subject, text) {
     await transporter.sendMail({ from: cfg.from, to, subject, text });
     return;
   }
-  if (!process.env.SETTINGS_INTERNAL_SECRET) throw new UserError("E-Mail-Versand ist nicht eingerichtet (STATUS_SMTP_* fehlt, kein zentraler Konnektor)");
+  if (!serviceAuth.isReady()) throw new UserError("E-Mail-Versand ist nicht eingerichtet (STATUS_SMTP_* fehlt, kein zentraler Konnektor)");
   const r = await stackMail.sendMail({ app: "status", to: [to], subject, text });
   if (r.ok) return;
   if (r.reason === "kein-konnektor") {

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { setup, caller, listen } = require("./helper");
 
 setup("customers-nahtstellen-r3-");
-delete process.env.CONTACT_SCRUB_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("customers");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const { nextNumber, setNumberPrefix } = require("../lib/numbers");

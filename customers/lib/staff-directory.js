@@ -1,6 +1,5 @@
 // Wer als „Zuständig" eines Kunden in Frage kommt: die aktiven Benutzer aus Authentik, gelesen über
-// settings GET /api/internal/users mit dem Kundenstamm-Geheimnis (SETTINGS_PERMS_SECRET =
-// CUSTOMERS_INTERNAL_SECRET). settings gibt auf diesem Weg nur Kennung und Namen aktiver Konten
+// settings GET /api/internal/users per Dienst-Token (iss customers). settings gibt auf diesem Weg nur Kennung und Namen aktiver Konten
 // heraus — keine Mail, keine UID.
 //
 // Vorher kannte die Auswahl nur den Angemeldeten und die schon vergebenen Zuständigen; auf einem
@@ -10,25 +9,23 @@
 // (die Oberfläche fällt dann auf die bekannten Namen zurück). Ergebnis 5 Minuten im Speicher.
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const CACHE_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 4000;
 
 function createStaffDirectory({
   url = process.env.SETTINGS_URL || "http://settings:3000",
-  secret = process.env.SETTINGS_PERMS_SECRET || "",
   fetchImpl = fetch,
   cacheMs = CACHE_MS,
   now = Date.now,
 } = {}) {
   let cache = null;
   async function list() {
-    if (!secret) return null;
+    if (!isReady()) return null;
     if (cache && now() - cache.at < cacheMs) return cache.users;
     try {
       const res = await serviceFetch("settings", `${String(url).replace(/\/+$/, "")}/api/internal/users`, {
         fetch: fetchImpl,
-        legacySecret: secret,
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });

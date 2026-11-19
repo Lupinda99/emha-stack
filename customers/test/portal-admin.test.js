@@ -4,16 +4,14 @@
 // (Auth: PORTAL_INVITE_SECRET, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
 // HTTP-Doubles dafür, kein separater Mock-Pfad.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
 const { setup, caller, listen, AUTH, USER } = require("./helper");
 
 setup("customers-portal-admin-");
-process.env.PORTAL_API_SECRET = "portal-test-secret";
-process.env.PORTAL_ADMIN_SECRET = "portal-admin-test-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
-process.env.PORTAL_INVITE_SECRET = "portal-invite-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("customers");
 
 const state = { inviteLinks: [], revokes: [], purges: [], activity: { lastLoginAt: 1700000000000, events: [{ ts: 1700000000000, kind: "login", label: "Anmeldung" }] }, invitesSent: [], addressMails: [] };
 
@@ -211,7 +209,7 @@ test("DELETE /api/contacts/:id: ist das Portal gerade unerreichbar, landet der K
 });
 
 // --- Tiefe-Audit A4 (customers, Befunde 1-5): Portal-Rechte an interner API, Adresse, Merge ------
-const INTERNAL = { "X-Internal-Auth": "test", "X-Origin-App": "doku", "X-Actor": "doku" };
+const INTERNAL = require("@emha/stack-core/service-auth-testkit").headers("doku", "customers", { "X-Actor": "doku" }); // Dienst-Token (vf-w3b-auth)
 async function waitFor(fn, ms = 1000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {

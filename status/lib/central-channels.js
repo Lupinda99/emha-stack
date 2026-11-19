@@ -20,16 +20,14 @@ const SEVERITY = { down: "critical", escalation: "critical", warn: "warning", up
 function config() {
   return {
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
-    secret: process.env.SETTINGS_INTERNAL_SECRET || "",
   };
 }
 
 async function call(method, path, body, deps = {}) {
-  const { baseUrl, secret } = config();
+  const { baseUrl } = config();
   const res = await serviceFetch("settings", `${baseUrl}${path}`, {
     method,
     iss: "status",
-    legacySecret: secret,
     headers: { accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     timeoutMs: TIMEOUT_MS,

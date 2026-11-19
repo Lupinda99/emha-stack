@@ -3,6 +3,7 @@
 // `attention`/`search`, Alarmbearbeitung (Quittieren/Zuweisen/Eskalieren/Ticket) samt Eintrag im
 // Änderungslog, Assistent-Profil, Deep-Link-Konvention.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-ops-console-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // wird in diesen Tests nie angesprochen
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 

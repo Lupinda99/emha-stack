@@ -3,6 +3,7 @@
 // /api/internal/customers/:centralId/summary. Kein echter Kundenstamm nötig — ein kleiner
 // HTTP-Stub in dieser Datei beantwortet die vereinbarten /api/internal/customers-Routen
 // (match/since/create/rename/remove), wie in der Auftragsdatei für die Seed-Adoption verlangt.
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -135,7 +136,7 @@ before(async () => {
   stubHandle = await listen(stub.app);
 
   process.env.CUSTOMERS_URL = stubHandle.base;
-  process.env.CUSTOMERS_INTERNAL_SECRET = CENTRAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").install("runbooks");
 
   db = getDb();
   // seed-demo legt Kunden rein lokal an (läuft auch ohne Kundenstamm) — die drei liegen jetzt ohne

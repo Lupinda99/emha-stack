@@ -118,11 +118,11 @@ function createApp() {
   // — deshalb vor der allgemeinen Internal-Auth-Sperre registriert, sonst käme der Kundenstamm nie
   // durch, weil er dieses Geheimnis nicht kennt. Ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung
   // oder mit unbekannter central_id: 404, nie 403 — die Route soll nicht verraten, ob es sie gibt.
-  const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  const SERVICE_READY = serviceAuth.isReady();
   // Seit Paket service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App
   // aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang (strict → abgelehnt).
   function consoleSecretOk(req, allow) {
-    return serviceAuth.authenticateService(req, { app: "status", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: "status", allow }).ok;
   }
   // Fehlersemantik einheitlich (Vertrag 2.2): falsches/fehlendes Geheimnis und unbekannter Kunde
   // sind beide 404 — die Routen verraten weder ihre Existenz noch den Kundenbestand.
@@ -1171,11 +1171,10 @@ function createApp() {
   // keinen Kundenstamm).
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
   let sync = null;
-  if (CUSTOMERS_INTERNAL_SECRET) {
+  if (SERVICE_READY) {
     sync = createCustomerSync({
       app: "status",
       baseUrl: CUSTOMERS_URL,
-      secret: CUSTOMERS_INTERNAL_SECRET,
       adapter: sqliteAdapter(db, {
         table: "customers",
         refs: [
@@ -1191,7 +1190,7 @@ function createApp() {
     // Pull laufen im Hintergrund; Fehler werden von der Bibliothek selbst geloggt und geschluckt.
     sync.start();
   } else {
-    console.warn("customers-sync (status): CUSTOMERS_INTERNAL_SECRET fehlt — Sync aus, lokaler Kundenbestand bleibt maßgeblich.");
+    console.warn("customers-sync (status): Dienst-Schlüssel SERVICE_KEY_STATUS fehlt — Sync aus, lokaler Kundenbestand bleibt maßgeblich.");
   }
   // Tests brauchen einen deterministischen Zeitpunkt für Adoption/Pull statt des Hintergrundlaufs
   // oben — deshalb über app.locals erreichbar (createApp().locals.sync), niemals über eine Route.

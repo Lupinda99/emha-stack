@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Paket secret-hygiene (2026-10-01): Einstellungen → System zeigt je Geheimnis die letzte Rotation aus
 // dem Rotationsprotokoll (nur Namen und Daten, gemountet read-only; nie die .env), markiert Fällige
 // mit Wort und meldet sie als einen Eintrag in der Aufmerksamkeit der Console (nur für Superuser).
@@ -10,7 +11,7 @@ const path = require("node:path");
 const H = require("./helper");
 
 H.setup("settings-secret-rotation-");
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test";
+require("@emha/stack-core/service-auth-testkit").install("settings");
 const R = require("../lib/secret-rotation");
 const { createApp } = require("../server");
 
@@ -170,7 +171,7 @@ test("GET /api/internal/attention: Fällige nur für Superuser, nur vom Kundenst
   // Gruppen-Kopfzeile allein reicht nicht: entscheidend ist die frische Superuser-Auskunft.
   const nonAdmin = await call("GET", "/api/internal/attention", { headers: CONSOLE("b.keller") });
   assert.deepEqual(nonAdmin.data, { items: [] });
-  const noActor = await call("GET", "/api/internal/attention", { headers: { "X-Internal-Auth": "customers-test" } });
+  const noActor = await call("GET", "/api/internal/attention", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") } });
   assert.deepEqual(noActor.data, { items: [] });
   // Das breite SETTINGS_INTERNAL_SECRET der App-Backends öffnet diesen Pfad nicht.
   const other = await call("GET", "/api/internal/attention", { headers: { ...H.INTERNAL, "X-Console-Actor": "a.schmidt" } });

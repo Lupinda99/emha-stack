@@ -3,6 +3,7 @@
 // 20 neue Alarm-Tickets je Kunde und Quelle und Stunde → Sammelticket + Attention-Eintrag
 // „Alarmflut", Migration 48 (alert_floods).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,8 +12,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-auto-vorgaenge-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.TICKETS_ALERTS_SECRET = "alerts-test-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.DOMAIN = "example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -22,8 +22,8 @@ const { getDb, MIGRATIONS } = require("../lib/db");
 const ALERTS = require("../lib/alerts");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
-const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };
-const CONSOLE = { "X-Internal-Auth": "console-secret" };
+const ALERT_AUTH = require("@emha/stack-core/service-auth-testkit").headers("status", "tickets"); // Dienst-Token (vf-w3b-auth)
+const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"); // Dienst-Token (vf-w3b-auth)
 
 // Kundenschalter je zentraler Kennung, wie customers sie liefern würde (Ausfall: „default").
 const switches = new Map();

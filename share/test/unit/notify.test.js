@@ -37,7 +37,7 @@ function fakeStackMail({ configured = true } = {}) {
 
 test("Reihenfolge: Umgebungs-SMTP hat Vorrang vor dem zentralen Konnektor", () => {
   const stackMail = fakeStackMail();
-  const n = createNotifier({ SHARE_SMTP_HOST: "smtp.example.com", SETTINGS_INTERNAL_SECRET: "x" }, { stackMail });
+  const n = createNotifier({ SHARE_SMTP_HOST: "smtp.example.com", ...require("@emha/stack-core/service-auth-testkit").envFor("share") }, { stackMail });
   assert.equal(n.via, "umgebung");
   assert.equal(n.enabled, true);
 });
@@ -50,12 +50,12 @@ test("ohne SMTP und ohne Secret: kein Versand, inert", async () => {
 });
 
 test("zentral: erst nach Statusabfrage mit eingerichtetem Konnektor aktiv", async () => {
-  const off = createNotifier({ SETTINGS_INTERNAL_SECRET: "x" }, { stackMail: fakeStackMail({ configured: false }) });
+  const off = createNotifier({ ...require("@emha/stack-core/service-auth-testkit").envFor("share") }, { stackMail: fakeStackMail({ configured: false }) });
   assert.equal(off.via, "zentral");
   assert.equal(off.enabled, false);
   await off.refresh();
   assert.equal(off.enabled, false);
-  const on = createNotifier({ SETTINGS_INTERNAL_SECRET: "x" }, { stackMail: fakeStackMail() });
+  const on = createNotifier({ ...require("@emha/stack-core/service-auth-testkit").envFor("share") }, { stackMail: fakeStackMail() });
   assert.equal(on.enabled, false);
   await on.refresh();
   assert.equal(on.enabled, true);
@@ -63,7 +63,7 @@ test("zentral: erst nach Statusabfrage mit eingerichtetem Konnektor aktiv", asyn
 
 test("zentral: share.activity an den Ersteller (Benutzername), mit Link und dedupeKey", async () => {
   const stackMail = fakeStackMail();
-  const n = createNotifier({ SETTINGS_INTERNAL_SECRET: "x" }, { stackMail });
+  const n = createNotifier({ ...require("@emha/stack-core/service-auth-testkit").envFor("share") }, { stackMail });
   await n.notify({ to: "anna@example", username: "a.schmidt", subject: "Neue Datei", text: "Text", url: "https://share.example", dedupeKey: "share.activity:1:upload:2" });
   assert.deepEqual(stackMail.calls, [{
     app: "share", event: "share.activity", recipients: { users: ["a.schmidt"] }, subject: "Neue Datei", text: "Text",
@@ -77,7 +77,7 @@ test("zentral: share.activity an den Ersteller (Benutzername), mit Link und dedu
 
 test("P9: zentral an Gruppen (Kundenportal-Eingang ohne Ersteller)", async () => {
   const stackMail = fakeStackMail();
-  const n = createNotifier({ SETTINGS_INTERNAL_SECRET: "x" }, { stackMail });
+  const n = createNotifier({ ...require("@emha/stack-core/service-auth-testkit").envFor("share") }, { stackMail });
   await n.notify({ groups: ["admins", "tool-share", ""], subject: "Neue Datei aus dem Kundenportal", text: "Text", event: "share.upload.received", dedupeKey: "k" });
   assert.deepEqual(stackMail.calls, [{
     app: "share", event: "share.upload.received", recipients: { users: [], groups: ["admins", "tool-share"] }, subject: "Neue Datei aus dem Kundenportal", text: "Text", dedupeKey: "k",

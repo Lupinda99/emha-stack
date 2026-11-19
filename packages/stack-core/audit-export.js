@@ -10,13 +10,12 @@
 // password/secret/token/key im Namen, mit entfernten Geheimnismustern (dieselben Muster wie der
 // Scrubber aus P8, hier als lokale Kopie) und ohne IP-Adressen genauer als /24 (IPv6: /48).
 //
-// Aufrufer: nur settings. Mit Dienst-Token (P1) entscheidet req.serviceCaller, im Kundenstamm die
-// geprüfte Absenderkennung req.stackCaller, sonst (Übergang) die Kopfzeile X-Stack-Caller. Das
-// Geheimnis prüft vorher die App selbst — die Route hängt neben ihren übrigen internen Routen.
+// Aufrufer: nur settings. Es entscheidet der per Dienst-Token bestätigte Absender (req.serviceCaller,
+// im Kundenstamm req.stackCaller). Das Token prüft vorher die App selbst — die Route hängt neben ihren
+// übrigen internen Routen.
 "use strict";
 
 const net = require("net");
-const serviceAuth = require("./service-auth");
 
 const MAX_LIMIT = 500;
 const DETAIL_MAX_BYTES = 1024;
@@ -228,12 +227,11 @@ function parseQuery(query, { tables }) {
 }
 
 // --- Aufrufer -----------------------------------------------------------------------------------
-// Per Dienst-Token bestätigt (req.serviceCaller), im Kundenstamm die geprüfte Absenderkennung, sonst
-// (Übergang) der alte, unbestätigte Name aus der Bibliothek (lib/service-auth.js callerApp).
+// Per Dienst-Token bestätigt (req.serviceCaller), im Kundenstamm die geprüfte Absenderkennung.
 function callerOf(req) {
   if (req.serviceCaller) return String(req.serviceCaller).toLowerCase();
   if (req.stackCaller && req.stackCaller.app) return String(req.stackCaller.app).toLowerCase();
-  return String(serviceAuth.callerApp(req) || "").toLowerCase();
+  return "";
 }
 function callerAllowed(req) {
   return callerOf(req) === ALLOWED_CALLER;

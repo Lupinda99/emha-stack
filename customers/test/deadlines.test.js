@@ -3,6 +3,7 @@
 // die Routen /api/customers/:id/deadlines und /api/console/deadlines und die Darstellung der Tabelle
 // (Wörter statt nur Zahlen/Farbe). Alles ohne Netz: das Fan-out bekommt ein gemocktes fetch.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");
@@ -60,7 +61,7 @@ test("deadlines(): vier Module in einer Liste, nach Fälligkeit sortiert, mit Mo
   assert.equal(asked.length, 4);
   for (const a of asked) {
     assert.match(a.url, /\/api\/internal\/deadlines\?customer=0f9a1c2d-3e4b-4a5c-8d9e-0a1b2c3d4e5f&days=90$/);
-    assert.equal(a.headers["X-Internal-Auth"], "s");
+    assert.match(String(a.headers["X-Service-Token"] || a.headers["x-service-token"] || ""), /^v1\./);
   }
 });
 

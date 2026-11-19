@@ -1088,7 +1088,7 @@ function ticketFeedbackFactHtml(run, report, locked) {
     ? `<ul class="feedback-list">${list
         .map((f) => `<li><span class="${f.state === "fehlgeschlagen" ? "status-warn" : f.state === "zugestellt" ? "status-ok" : ""}">${FEEDBACK_MARK[f.state] || ""} ${escapeHtml(f.label)} — ${escapeHtml(f.state)}</span> <span class="muted">${fmtDate(f.deliveredAt || f.failedAt || f.createdAt)}${f.error && f.state !== "zugestellt" ? ` · ${escapeHtml(f.error)}` : ""}</span></li>`)
         .join("")}</ul>`
-    : `<span class="hint">${report.ticketFeedbackEnabled ? "Noch keine Rückmeldung — Beginn, Abschluss und Abbruch erscheinen als interner Kommentar im Ticket." : "Rückkanal ins Ticket ist nicht eingerichtet (TICKETS_RUNBOOKS_SECRET fehlt)."}</span>`;
+    : `<span class="hint">${report.ticketFeedbackEnabled ? "Noch keine Rückmeldung — Beginn, Abschluss und Abbruch erscheinen als interner Kommentar im Ticket." : "Rückkanal ins Ticket ist nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_RUNBOOKS fehlt)."}</span>`;
   return `<div class="fact"><dt>Bei Abschluss</dt><dd><label class="sr-only" for="rd-close-status">Ticket-Status bei Abschluss</label><select id="rd-close-status" ${locked ? "disabled" : ""} class="mw-260">${selectOptions(
     [{ value: "", label: "Ticket-Status nicht ändern" }, { value: "geloest", label: "Ticket auf „gelöst“ setzen" }, { value: "geschlossen", label: "Ticket auf „geschlossen“ setzen" }],
     run.ticketStatusOnComplete || ""

@@ -118,7 +118,7 @@ function settle() {
 // Bug 7): mit eigenem Umgebungs-SMTP verschickt tickets die Mails weiter selbst und meldet an
 // settings nur channels ["inapp"], sonst landete keine Meldung im Posteingang.
 function inboxReachable() {
-  return !!process.env.SETTINGS_INTERNAL_SECRET;
+  return require("@emha/stack-core/service-auth").isReady();
 }
 // Mail UND Posteingang über settings.
 function centralEnabled() {

@@ -26,7 +26,7 @@ const TECH = {
   "X-Authentik-Email": "t.technik@example",
   "X-Authentik-Groups": "tool-lookup",
 };
-const SETTINGS_ORIGIN = { "X-Internal-Auth": "test", "X-Origin-App": "settings" };
+const SETTINGS_ORIGIN = require("@emha/stack-core/service-auth-testkit").headers("settings", "customers"); // Dienst-Token (vf-w3b-auth)
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -201,7 +201,7 @@ test("POST /api/console/attention/state: ungültig → 400, ohne Console-Geheimn
 // --- Posteingang --------------------------------------------------------------------------------
 test("POST /api/internal/inbox: nur settings, Form wird geprüft, Dubletten sind ein No-Op", async () => {
   const body = { app: "tickets", event: "tickets.assigned", label: "Ticket mir zugewiesen", title: "[T-2] Ihnen zugewiesen", text: "Drucker druckt nicht", url: "https://tickets.beispiel.test/#/tickets/2", users: ["t.technik", "a.schmidt"], dedupeKey: "tickets.assigned:2:t" };
-  const foreign = await call("POST", "/api/internal/inbox", { headers: { "X-Internal-Auth": "test", "X-Origin-App": "tickets" }, body });
+  const foreign = await call("POST", "/api/internal/inbox", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") }, body });
   assert.equal(foreign.status, 403, "eine App schreibt nicht an settings vorbei");
   const noSecret = await call("POST", "/api/internal/inbox", { headers: { "X-Origin-App": "settings" }, body });
   assert.equal(noSecret.status, 401);

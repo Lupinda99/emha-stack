@@ -1,6 +1,7 @@
 // Paket service-auth: /api/internal/* von go nur per Dienst-Token vom Kundenstamm (im Übergang
 // CUSTOMERS_INTERNAL_SECRET), Kundenliste an customers mit Token. Ohne Datenbank: hinter die
 // Sperre aus routes/internal.js wird eine Testroute gehängt.
+require("@emha/stack-core/service-auth-testkit").install("go"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -15,7 +16,6 @@ function pair() {
 const K = { go: pair(), customers: pair(), tickets: pair() };
 process.env.SERVICE_KEY_GO = K.go.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust";
 
 const express = require("express");
 const sa = require("@emha/stack-core/service-auth");

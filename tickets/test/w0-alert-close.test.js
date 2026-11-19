@@ -3,6 +3,7 @@
 // rief tickets doku nie auf und der Alarm blieb offen. Seit W0-5 ist die Vorgabe AN; eine
 // ausdrücklich gespeicherte Einstellung gilt weiter, und Tickets ohne doku-Alarm (RMM-Regel-Tickets)
 // lösen keinen Leeraufruf aus.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,7 +13,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-w0-alertclose-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.TICKETS_ALERTS_SECRET = "alerts-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.DOMAIN = "example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -22,7 +23,7 @@ const { getDb } = require("../lib/db");
 const ALERTS = require("../lib/alerts");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
-const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };
+const ALERT_AUTH = require("@emha/stack-core/service-auth-testkit").headers("status", "tickets"); // Dienst-Token (vf-w3b-auth)
 
 let server;
 let base;
@@ -48,7 +49,7 @@ before(async () => {
     let raw = "";
     req.on("data", (c) => { raw += c; });
     req.on("end", () => {
-      got.push({ url: req.url, auth: req.headers["x-internal-auth"], body: JSON.parse(raw) });
+      got.push({ url: req.url, auth: req.headers["x-service-token"], body: JSON.parse(raw) });
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ resolved: 1, skipped: [] }));
     });
@@ -83,7 +84,7 @@ test("Ticket aus einem doku-Alarm lösen: doku wird aufgerufen, der Alarm gilt a
   assert.ok(await waitFor(() => comments(t).some((c) => /1 Alarm\(e\) in RMM \(doku\) aufgelöst/.test(c))), comments(t).join(" | "));
   assert.equal(got.length, 1);
   assert.equal(got[0].url, "/api/internal/rmm/alert-ticket-closed");
-  assert.equal(got[0].auth, "alerts-test-secret");
+  assert.match(String(got[0].auth), /^v1\./);
   assert.deepEqual(got[0].body.externalIds, ["check:1:device:512"]);
   assert.equal(got[0].body.status, "geloest");
 });

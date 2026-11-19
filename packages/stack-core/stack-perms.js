@@ -29,10 +29,8 @@
 //   - Ob jemand eine App überhaupt öffnen darf, bleibt der App-Zugang (Authentik-Gruppe
 //     tool-<app>) — die Rollen regeln, was er darin tun darf.
 //
-// Keine npm-Abhängigkeiten. Umgebung: SETTINGS_INTERNAL_SECRET oder — für Apps, die das breite
-// Geheimnis nicht haben sollen (customers, know, lookup, labels) — SETTINGS_PERMS_SECRET (=
-// CUSTOMERS_INTERNAL_SECRET, bei pass = PERMS_READ_SECRET; öffnet in settings nur diesen einen
-// lesenden Pfad); ohne beide: Standardrechte.
+// Keine npm-Abhängigkeiten. Auth per Dienst-Token (eigener SERVICE_KEY_<APP>; settings lässt
+// GET /api/internal/permissions für alle Apps zu); ohne Schlüssel: Standardrechte (Produktion: gesperrt).
 // SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen. Antwort-Form:
 // { source: "rollen"|"standard"|"gesperrt", roles, permissions: Set, reason?, cachedAt? }.
 "use strict";
@@ -373,7 +371,8 @@ function keysOfApp(app) {
 }
 
 // Dienst-Token für settings (Paket service-auth 2026-10-01); service-auth.js liegt daneben.
-const { serviceFetch } = require("./service-auth");
+const serviceAuth = require("./service-auth");
+const { serviceFetch } = serviceAuth;
 const DEFAULT_URL = "http://settings:3000";
 const TIMEOUT_MS = 3000;
 const FRESH_MS = 60 * 1000;
@@ -390,7 +389,6 @@ function strictMode() {
 
 function config() {
   return {
-    secret: process.env.SETTINGS_INTERNAL_SECRET || process.env.SETTINGS_PERMS_SECRET || "",
     baseUrl: String(process.env.SETTINGS_URL || DEFAULT_URL).replace(/\/+$/, ""),
   };
 }
@@ -417,10 +415,10 @@ function warnOnce(text) {
 // gesperrte Zustand — nie die Standardrechte (fail-closed, siehe Kopf).
 async function permissionsFor(username) {
   const user = String(username || "");
-  const { secret, baseUrl } = config();
-  if (!secret || typeof fetch !== "function") {
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady() || typeof fetch !== "function") {
     if (!strictMode()) return standardAnswer("kein-secret");
-    warnOnce("stack-perms: SETTINGS_INTERNAL_SECRET/SETTINGS_PERMS_SECRET fehlt in Produktion — alle Nutzer ohne Admin-Gruppe sind gesperrt (nur lesen).");
+    warnOnce("stack-perms: Dienst-Schlüssel (SERVICE_KEY_<APP>) fehlt in Produktion — alle Nutzer ohne Admin-Gruppe sind gesperrt (nur lesen).");
     return lockedAnswer("kein-secret");
   }
   if (!user) return lockedAnswer("kein-nutzer");
@@ -429,7 +427,6 @@ async function permissionsFor(username) {
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}`, {
       headers: { Accept: "application/json" },
-      legacySecret: secret,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`http-${res.status}`);
@@ -550,8 +547,8 @@ function createGuard({ isAdmin, username }) {
 }
 
 // Lauter Hinweis schon beim Start, nicht erst bei der ersten Anfrage.
-if (strictMode() && !config().secret) {
-  console.error("stack-perms: KEIN Geheimnis für die Rollenverwaltung (SETTINGS_INTERNAL_SECRET oder SETTINGS_PERMS_SECRET) — Produktion ist fail-closed, Rechte bleiben gesperrt, bis es gesetzt ist.");
+if (strictMode() && !serviceAuth.isReady()) {
+  console.error("stack-perms: KEIN Dienst-Schlüssel für die Rollenverwaltung (SERVICE_KEY_<APP>) — Produktion ist fail-closed, Rechte bleiben gesperrt, bis es gesetzt ist.");
 }
 
 module.exports = {

@@ -112,7 +112,7 @@ function domainOf(website) {
 }
 
 // --- Fan-out (gleiches Geheimnis und Muster wie das Cockpit) -----------------------------------------
-async function callApp(slug, pathname, { method = "GET", body, fetchImpl, secret, timeoutMs = PROBE_TIMEOUT_MS }) {
+async function callApp(slug, pathname, { method = "GET", body, fetchImpl, timeoutMs = PROBE_TIMEOUT_MS }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -120,7 +120,6 @@ async function callApp(slug, pathname, { method = "GET", body, fetchImpl, secret
     const res = await serviceFetch(slug, `http://${slug}:3000${pathname}`, {
       fetch: fetchImpl,
       iss: "customers",
-      legacySecret: secret || "",
       method,
       headers: {
         accept: "application/json",
@@ -189,7 +188,7 @@ const REMOTE = {
 };
 
 // --- Ablauf -------------------------------------------------------------------------------------------
-function createOnboarding({ db, fetchImpl, secret, logChange, emit, enablePortal, setPortalAccess, invite, now = () => Date.now(), log = console }) {
+function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPortalAccess, invite, now = () => Date.now(), log = console }) {
   const q = {
     all: db.prepare("SELECT key, state, detail, done_at, by, updated_at FROM onboarding_steps WHERE customer_id = ?"),
     upsert: db.prepare(
@@ -266,7 +265,7 @@ function createOnboarding({ db, fetchImpl, secret, logChange, emit, enablePortal
   async function checkRemote(customer, key, by) {
     const spec = REMOTE[key];
     if (!spec) return;
-    const r = await callApp(spec.slug, `/api/internal/customers/${encodeURIComponent(customer.id)}/summary`, { fetchImpl, secret });
+    const r = await callApp(spec.slug, `/api/internal/customers/${encodeURIComponent(customer.id)}/summary`, { fetchImpl });
     const res = interpretSummary(key, r, spec.label);
     const map = states(customer.id);
     const cur = map.get(key);
@@ -313,12 +312,12 @@ function createOnboarding({ db, fetchImpl, secret, logChange, emit, enablePortal
     if (cur && cur.state === "done") return { ok: true, already: true };
     const d = domainOf(customer.website);
     if (!d) return { status: 400, error: "Im Stammsatz steht keine gültige Website — Domain fehlt." };
-    const known = await callApp("status", `/api/internal/customers/${encodeURIComponent(customer.id)}/summary`, { fetchImpl, secret });
+    const known = await callApp("status", `/api/internal/customers/${encodeURIComponent(customer.id)}/summary`, { fetchImpl });
     if (known.status === 404) return { status: 409, error: "status kennt den Kunden noch nicht (Abgleich läuft). Bitte in ein paar Minuten erneut ausführen." };
     if (!known.ok) return { status: 503, error: "status ist gerade nicht erreichbar." };
     const made = [];
     for (const [type, host, label] of [["domain", d.domain, "Domain-Ablauf"], ["ssl", d.host, "Zertifikat"]]) {
-      const r = await callApp("status", "/api/internal/monitors/from-lookup", { method: "POST", body: { type, host, customerCentralId: customer.id }, fetchImpl, secret });
+      const r = await callApp("status", "/api/internal/monitors/from-lookup", { method: "POST", body: { type, host, customerCentralId: customer.id }, fetchImpl });
       if (!r.ok) return { status: 502, error: `status hat „${label} ${host}“ abgelehnt${r.data && r.data.error ? `: ${r.data.error}` : ""}.` };
       made.push(`${label} ${host}${r.data && r.data.existing ? " (schon da)" : ""}`);
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Hängt fehlende Kundenstamm-Geheimnisse an die .env an (Härtung 2026-09-26):
-#   CUSTOMERS_SECRET_<APP>  je aufrufendem Dienst (customers/lib/caller-auth.js)
-#   CUSTOMERS_UI_SECRET     Oberfläche von customers, kennen nur Caddy und customers
+# Hängt ein fehlendes CUSTOMERS_UI_SECRET an die .env an (App-Sperre der customers-Oberfläche,
+# kennen nur Caddy und customers; Härtung 2026-09-26). Die früheren CUSTOMERS_SECRET_<APP> gibt es
+# seit Paket vf-w3b-auth (2026-11-19) nicht mehr — Dienstaufrufe laufen nur per Token.
 # Idempotent: vorhandene Schlüssel bleiben unangetastet. Gibt KEINE Werte aus, nur Namen.
 # Neu ergänzte Schlüssel landen im Rotationsprotokoll (scripts/secrets/rotation-log.sh).
 #
@@ -9,10 +9,8 @@
 #
 # Danach ALLE betroffenen Dienste in EINEM Aufruf neu erzeugen (Caddy braucht bei geänderter
 # Umgebung einen neuen Container, kein reload):
-#   docker compose up -d caddy customers doku emergency go know labels lookup pass runbooks settings share speak status tickets
-# Werden sie einzeln erzeugt, scheitert dazwischen alles, was schon das neue Geheimnis schickt,
-# an einem customers, der es noch nicht kennt (401/403) — bzw. die customers-Oberfläche, wenn
-# customers vor Caddy neu startet. Der Code muss vorher überall ausgerollt sein.
+#   docker compose up -d caddy customers
+# Sonst scheitert die customers-Oberfläche, wenn customers vor Caddy neu startet. Der Code muss vorher überall ausgerollt sein.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -24,9 +22,7 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 command -v openssl >/dev/null || { echo "openssl fehlt." >&2; exit 1; }
 
-APPS="DOKU EMERGENCY GO KNOW LABELS LOOKUP PASS RUNBOOKS SETTINGS SHARE SPEAK STATUS TICKETS"
 VARS="CUSTOMERS_UI_SECRET"
-for app in $APPS; do VARS="$VARS CUSTOMERS_SECRET_${app}"; done
 added=""
 # Letzte Zeile ohne Zeilenumbruch? Dann erst einen anhängen, sonst klebt der Schlüssel dran.
 if [ -s "$ENV_FILE" ] && [ -n "$(tail -c1 "$ENV_FILE")" ]; then printf '\n' >> "$ENV_FILE"; fi

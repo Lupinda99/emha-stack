@@ -3,6 +3,7 @@
 // createCatalogClient aus client/assistant-handoff.js — nicht mehr aus dem Browser-Request.
 // Ohne Netz: die Module antworten über ein fetch-Double, der Kundenstamm läuft auf Port 0.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
@@ -68,7 +69,7 @@ test("createCatalogClient: Nutzer als X-Console-Actor (UTF-8 als Latin-1), Über
     const evil = { app: "evil", actions: [act("x")] };
     return new Response(JSON.stringify({ catalog: [{ app: "know", label: "Wissen", host: "know.x", actions: [act("create_entry"), { name: "BAD NAME" }] }, evil] }), { status: 200 });
   };
-  const client = H.createCatalogClient({ app: "tickets", env: { CUSTOMERS_URL: "http://customers:3000/", CUSTOMERS_INTERNAL_SECRET: "alt" }, fetchImpl, now: () => now, log: { warn() {} } });
+  const client = H.createCatalogClient({ app: "tickets", env: require("@emha/stack-core/service-auth-testkit").envFor("tickets", { CUSTOMERS_URL: "http://customers:3000/" }), fetchImpl, now: () => now, log: { warn() {} } });
   const a = await client.forUser("łukasz", ["tool-know", "admins"]);
   assert.deepEqual(a.map((e) => e.app), ["know"], "unbekannte App und kaputte Aktion fallen weg");
   assert.deepEqual(a[0].actions.map((x) => x.name), ["create_entry"]);
@@ -76,7 +77,7 @@ test("createCatalogClient: Nutzer als X-Console-Actor (UTF-8 als Latin-1), Über
   assert.equal(calls[0].url, "http://customers:3000/api/internal/assistant-catalog");
   assert.equal(Buffer.from(calls[0].headers["X-Console-Actor"], "latin1").toString("utf8"), "łukasz");
   assert.equal(calls[0].headers["X-Console-Groups"], "admins|tool-know");
-  assert.equal(calls[0].headers["X-Internal-Auth"], "alt");
+  assert.match(String(calls[0].headers["X-Service-Token"] || calls[0].headers["x-service-token"] || ""), /^v1\./);
   assert.equal(calls[0].redirect, "manual");
   await client.forUser("łukasz", ["admins", "tool-know"]);
   assert.equal(calls.length, 1, "gleicher Nutzer, gleiche Gruppen → Zwischenspeicher");

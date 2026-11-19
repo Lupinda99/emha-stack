@@ -1,6 +1,7 @@
 // GET /api/internal/export?customer=<central> (Paket P13 on-offboarding): Durchläufe eines Kunden
 // mit Schritten als JSON + CSV für das Export-Paket der Kundenakte. Zwei Kunden: nichts vom anderen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-export-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("runbooks");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 
 const { createApp } = require("../server");

@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Exportvorlagen der Abrechnung (Tiefe-Audit A3 Paket 2): Formate, Verwaltung, Geheimnis, interne Liste.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");

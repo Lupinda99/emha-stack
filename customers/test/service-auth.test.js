@@ -1,4 +1,5 @@
-// client/service-auth.js: signierte Kurzzeit-Tokens für Dienst-zu-Dienst-Aufrufe (Paket service-auth).
+// @emha/stack-core/service-auth: signierte Kurzzeit-Tokens für Dienst-zu-Dienst-Aufrufe (Paket service-auth).
+// Seit vf-w3b-auth (2026-11-19) nur noch Tokens — kein Rückfall auf ein Dienst-Geheimnis.
 "use strict";
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -129,10 +130,10 @@ test("Rotation: zwei öffentliche Schlüssel für dieselbe App gelten beide", ()
   assert.equal(sa.verifyServiceToken(newTok, { aud: "tickets", env }).ok, true);
 });
 
-test("fehlender Schlüssel: kein Token, nur die alten Header; ungültiger Schlüssel ebenso", () => {
+test("fehlender Schlüssel: kein Token und kein altes Geheimnis; ungültiger Schlüssel ebenso", () => {
   assert.equal(sa.signServiceToken({ iss: "doku", aud: "tickets", env: {} }), null);
-  const h = sa.serviceHeaders("tickets", { legacySecret: "alt", iss: "doku", env: {}, headers: { accept: "application/json", "x-internal-auth": "vom Aufrufer" } });
-  assert.deepEqual(h, { accept: "application/json", "X-Internal-Auth": "alt", "X-Stack-Caller": "doku", "X-Origin-App": "doku" });
+  const h = sa.serviceHeaders("tickets", { iss: "doku", env: {}, headers: { accept: "application/json", "x-internal-auth": "vom Aufrufer", "X-Origin-App": "x" } });
+  assert.deepEqual(h, { accept: "application/json" }, "alte Header fliegen raus, ohne Schlüssel geht nur der Rest");
   const log = quietLog();
   const orig = console.warn;
   console.warn = log.warn;
@@ -142,10 +143,13 @@ test("fehlender Schlüssel: kein Token, nur die alten Header; ungültiger Schlü
   assert.match(log.lines.join("\n"), /kein gültiger Ed25519-Schlüssel/);
 });
 
-test("eigene Identität: configure > SERVICE_APP > einziges SERVICE_KEY_<APP>", () => {
+test("eigene Identität: configure > SERVICE_APP > einziges SERVICE_KEY_<APP>; isReady", () => {
   assert.equal(sa.currentApp({ SERVICE_KEY_SITES_ADMIN: "x" }), "sites-admin");
   assert.equal(sa.currentApp({ SERVICE_KEY_A: "x", SERVICE_KEY_B: "y" }), "");
   assert.equal(sa.currentApp({ SERVICE_APP: "doku", SERVICE_KEY_TICKETS: "x" }), "doku");
+  assert.equal(sa.isReady(envOf("doku")), true);
+  assert.equal(sa.isReady({ SERVICE_PUBKEYS: PUBKEYS }), false);
+  assert.equal(sa.isReady({ SERVICE_KEY_DOKU: "kaputt" }), false);
   sa.configure({ app: "status", env: {}, log: quietLog() });
   assert.equal(sa.currentApp({ SERVICE_APP: "doku" }), "status");
 });
@@ -154,79 +158,65 @@ test("authenticateService: gültiges Token → via token, req.serviceCaller gese
   const log = quietLog();
   const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
   const req = fakeReq({ "X-Service-Token": token });
-  const r = sa.authenticateService(req, { app: "tickets", allow: ["doku"], legacy: "alt", env: envOf("tickets"), log });
+  const r = sa.authenticateService(req, { app: "tickets", allow: ["doku"], env: envOf("tickets"), log });
   assert.deepEqual(r, { ok: true, iss: "doku", via: "token" });
   assert.equal(req.serviceCaller, "doku");
   assert.equal(req.serviceAuthVia, "token");
   assert.equal(log.lines.length, 0);
 });
 
-test("strikt ist Standard: eingerichteter Empfänger lehnt das alte Geheimnis ab (401, Log); Token gilt", () => {
+test("nur Tokens: das alte Geheimnis allein öffnet nichts — weder eingerichtet noch ohne Schlüssel", () => {
   const log = quietLog();
-  const env = envOf("tickets");
-  assert.equal(sa.isStrict("tickets", env), true);
-  const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt", "X-Stack-Caller": "status" }), { app: "tickets", legacy: ["anderes", "alt"], env, log });
-  assert.deepEqual(r, { ok: false, status: 401, reason: "legacy" });
-  assert.match(log.lines[0], /^service-auth: legacy abgelehnt status \/api\/internal\/x$/);
-  const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
-  assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": token, "X-Internal-Auth": "alt" }), { app: "tickets", legacy: "alt", env, log }).via, "token");
-  // Der frühere Schalter ändert nichts mehr.
-  assert.equal(sa.isStrict("tickets", envOf("tickets", { SERVICE_AUTH_STRICT: "" })), true);
-});
-
-test("ohne eigenen Schlüssel oder ohne SERVICE_PUBKEYS (Entwicklung): prüft nur alt und protokolliert", () => {
-  const log = quietLog();
-  for (const env of [{ SERVICE_PUBKEYS: PUBKEYS }, { SERVICE_KEY_TICKETS: K.tickets.priv }]) {
-    assert.equal(sa.isStrict("tickets", env), false);
-    const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt", "X-Origin-App": "doku" }), { app: "tickets", legacy: "alt", env, log });
-    assert.deepEqual(r, { ok: true, iss: "doku", via: "legacy" });
+  for (const env of [envOf("tickets"), { SERVICE_PUBKEYS: PUBKEYS }, { SERVICE_KEY_TICKETS: K.tickets.priv }, {}]) {
+    const r = sa.authenticateService(fakeReq({ "X-Internal-Auth": "alt", "X-Stack-Caller": "status", "X-Origin-App": "doku" }), { app: "tickets", legacy: "alt", env, log });
+    assert.deepEqual(r, { ok: false, status: 401, reason: "missing" });
   }
-  assert.match(log.lines[0], /^service-auth: legacy akzeptiert \(würde ablehnen\) 10\.0\.0\.9 \/api\/internal\/x$/);
-  // Zweite gleiche Anfrage: kein neuer Logeintrag (höchstens alle 10 Minuten je Pfad).
-  assert.equal(log.lines.length, 1);
+  const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
+  assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": token, "X-Internal-Auth": "alt" }), { app: "tickets", env: envOf("tickets"), log }).via, "token");
+  assert.equal(sa.isStrict, undefined, "kein Übergangsschalter mehr");
+  assert.equal(sa.admitLegacy, undefined);
 });
 
 test("Allowlist: fremder iss → 403, kein Rückfall auf das alte Geheimnis", () => {
   const log = quietLog();
   const mk = () => sa.signServiceToken({ iss: "customers", aud: "tickets", env: envOf("customers") });
-  assert.deepEqual(sa.authenticateService(fakeReq({ "X-Service-Token": mk(), "X-Internal-Auth": "alt" }), { app: "tickets", allow: ["doku"], legacy: "alt", env: envOf("tickets"), log }),
+  assert.deepEqual(sa.authenticateService(fakeReq({ "X-Service-Token": mk(), "X-Internal-Auth": "alt" }), { app: "tickets", allow: ["doku"], env: envOf("tickets"), log }),
     { ok: false, status: 403, reason: "not-allowed", iss: "customers" });
   assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": mk() }), { app: "tickets", allow: ["doku"], env: envOf("tickets"), log }).status, 403);
   assert.ok(log.lines.some((l) => /customers darf .* nicht aufrufen/.test(l)));
 });
 
-test("Absender mit eigenem Schlüssel schickt nur das Token, ohne Schlüssel nur die alten Header", () => {
-  const withKey = sa.serviceHeaders("tickets", { legacySecret: "alt", iss: "doku", env: envOf("doku"), headers: { "X-Internal-Auth": "vom Aufrufer", "X-Origin-App": "x", accept: "a" } });
+test("Absender schickt nur das Token; vom Aufrufer gesetzte alte Header fliegen raus", () => {
+  const withKey = sa.serviceHeaders("tickets", { iss: "doku", env: envOf("doku"), headers: { "X-Internal-Auth": "vom Aufrufer", "X-Origin-App": "x", "X-Stack-Caller": "y", accept: "a" } });
   assert.deepEqual(Object.keys(withKey).sort(), ["X-Service-Token", "accept"]);
-  const without = sa.serviceHeaders("tickets", { legacySecret: "alt", iss: "doku", env: {} });
-  assert.equal(without["X-Internal-Auth"], "alt");
-  assert.equal(without["X-Service-Token"], undefined);
+  const without = sa.serviceHeaders("tickets", { iss: "doku", env: {} });
+  assert.deepEqual(without, {});
 });
 
-test("weder Token noch Geheimnis → 401; leeres Geheimnis öffnet nie", () => {
+test("weder Token noch gültiges Token → 401; leeres Geheimnis öffnet die App-Sperre nie", () => {
   const log = quietLog();
-  assert.deepEqual(sa.authenticateService(fakeReq({}), { app: "tickets", legacy: "alt", env: envOf("tickets"), log }), { ok: false, status: 401, reason: "missing" });
-  assert.equal(sa.authenticateService(fakeReq({ "X-Internal-Auth": "" }), { app: "tickets", legacy: "", env: {}, log }).ok, false);
+  assert.deepEqual(sa.authenticateService(fakeReq({}), { app: "tickets", env: envOf("tickets"), log }), { ok: false, status: 401, reason: "missing" });
   assert.equal(sa.hasLegacySecret(fakeReq({ "X-Internal-Auth": "" }), [""]), false);
-  const bad = sa.authenticateService(fakeReq({ "X-Service-Token": "v1.a.b" }), { app: "tickets", legacy: "alt", env: envOf("tickets"), log });
+  assert.equal(sa.hasLegacySecret(fakeReq({ "X-Internal-Auth": "caddy" }), ["caddy"]), true, "App-Sperre (Caddy → App) bleibt");
+  const bad = sa.authenticateService(fakeReq({ "X-Service-Token": "v1.a.b" }), { app: "tickets", env: envOf("tickets"), log });
   assert.equal(bad.status, 401);
   assert.equal(bad.reason, "malformed");
 });
 
-test("trustCallerContext: Nutzer-Kopfzeilen nur vom legitimen Absender", () => {
+test("trustCallerContext: Nutzer-Kopfzeilen nur vom per Token bestätigten Absender", () => {
   const log = quietLog();
   assert.equal(sa.trustCallerContext({ serviceAuthVia: "token", serviceCaller: "customers", get: () => "" }, ["customers"], { log }), true);
   const req = fakeReq({ "X-Console-Groups": "admins" });
   Object.assign(req, { serviceAuthVia: "token", serviceCaller: "status" });
   assert.equal(sa.trustCallerContext(req, ["customers"], { log }), false);
   assert.match(log.lines[0], /Nutzer-Kopfzeilen von status ignoriert/);
-  assert.equal(sa.trustCallerContext({ serviceAuthVia: "legacy", get: () => "" }, ["customers"], { log }), true);
+  assert.equal(sa.trustCallerContext({ serviceAuthVia: "legacy", get: () => "" }, ["customers"], { log }), false, "alter Weg zählt nicht mehr");
   assert.equal(sa.trustCallerContext({ get: () => "" }, ["customers"], { log }), false);
 });
 
-test("callerApp: per Token bestätigt vor dem alten Namen", () => {
+test("callerApp: nur der per Token bestätigte Absender", () => {
   assert.equal(sa.callerApp({ serviceCaller: "doku", get: () => "tickets" }), "doku");
-  assert.equal(sa.callerApp(fakeReq({ "X-Origin-App": "Tickets" })), "tickets");
+  assert.equal(sa.callerApp(fakeReq({ "X-Origin-App": "Tickets" })), "", "unbestätigter Name zählt nicht");
   assert.equal(sa.callerApp(fakeReq({})), "");
 });
 
@@ -236,31 +226,26 @@ function listen(app) {
   });
 }
 
-test("serviceAuth + serviceFetch Ende zu Ende über HTTP (Token, Entwicklung, strikt, 404-Modus)", async () => {
+test("serviceAuth + serviceFetch Ende zu Ende über HTTP (Token, ohne Schlüssel, altes Geheimnis, 404-Modus)", async () => {
   const log = quietLog();
-  const recvEnv = { SERVICE_PUBKEYS: PUBKEYS }; // erst ohne eigenen Schlüssel: Entwicklungsmodus
+  const recvEnv = envOf("tickets");
   const app = express();
-  app.get("/api/internal/ping", sa.serviceAuth({ app: "tickets", allow: ["doku"], legacy: () => ["alt"], env: recvEnv, log }), (req, res) => res.json({ caller: req.serviceCaller, via: req.serviceAuthVia }));
-  app.get("/api/internal/hidden", sa.serviceAuth({ app: "tickets", allow: ["doku"], legacy: "alt", rejectStatus: 404, env: recvEnv, log }), (req, res) => res.json({ ok: true }));
+  app.get("/api/internal/ping", sa.serviceAuth({ app: "tickets", allow: ["doku"], env: recvEnv, log }), (req, res) => res.json({ caller: req.serviceCaller, via: req.serviceAuthVia }));
+  app.get("/api/internal/hidden", sa.serviceAuth({ app: "tickets", allow: ["doku"], rejectStatus: 404, env: recvEnv, log }), (req, res) => res.json({ ok: true }));
   app.get("/redirect", (req, res) => res.redirect(302, "/api/internal/ping"));
   const server = await listen(app);
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    const viaToken = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", legacySecret: "alt", env: envOf("doku") });
+    const viaToken = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", env: envOf("doku") });
     assert.deepEqual(await viaToken.json(), { caller: "doku", via: "token" });
-    const viaLegacy = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", legacySecret: "alt", env: {} });
-    assert.deepEqual(await viaLegacy.json(), { caller: "doku", via: "legacy" });
     const none = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", env: {} });
     assert.equal(none.status, 401);
+    const oldSecret = await fetch(`${base}/api/internal/ping`, { headers: { "X-Internal-Auth": "alt", "X-Stack-Caller": "doku" } });
+    assert.equal(oldSecret.status, 401, "altes Geheimnis allein → 401");
     const hidden = await sa.serviceFetch("tickets", `${base}/api/internal/hidden`, { iss: "doku", env: {} });
     assert.equal(hidden.status, 404);
     const redirected = await sa.serviceFetch("tickets", `${base}/redirect`, { iss: "doku", env: {} });
     assert.equal(redirected.status, 302, "kein Redirect wird verfolgt");
-    recvEnv.SERVICE_KEY_TICKETS = K.tickets.priv; // eingerichtet → strikt, ohne Schalter
-    const strictLegacy = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", legacySecret: "alt", env: {} });
-    assert.equal(strictLegacy.status, 401);
-    const strictToken = await sa.serviceFetch("tickets", `${base}/api/internal/ping`, { iss: "doku", legacySecret: "alt", env: envOf("doku") });
-    assert.equal(strictToken.status, 200);
   } finally {
     server.close();
   }

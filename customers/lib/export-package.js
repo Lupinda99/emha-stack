@@ -79,7 +79,7 @@ function sha256File(file) {
   return hash.digest("hex");
 }
 
-async function fetchAppExport(app, centralId, { fetchImpl, secret, timeoutMs = APP_TIMEOUT_MS }) {
+async function fetchAppExport(app, centralId, { fetchImpl, timeoutMs = APP_TIMEOUT_MS }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -87,7 +87,6 @@ async function fetchAppExport(app, centralId, { fetchImpl, secret, timeoutMs = A
     const res = await serviceFetch(app.slug, `http://${app.slug}:3000/api/internal/export?customer=${encodeURIComponent(centralId)}`, {
       fetch: fetchImpl,
       iss: "customers",
-      legacySecret: secret || "",
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
@@ -128,7 +127,7 @@ const CONTACT_CSV = [
   [(k) => (k.isPrimary ? "ja" : ""), "Hauptkontakt"], [(k) => (k.roles || []).join(", "), "Rollen"], ["portalAccess", "Portalzugang"],
 ];
 
-async function buildExportPackage({ customer, customerData, contacts, changes, actor, dir, fetchImpl, secret, version = "", apps = EXPORT_APPS, now = Date.now(), log = console, timeoutMs }) {
+async function buildExportPackage({ customer, customerData, contacts, changes, actor, dir, fetchImpl, version = "", apps = EXPORT_APPS, now = Date.now(), log = console, timeoutMs }) {
   ensureDir(dir);
   const file = `${customer.id}-${stamp(now)}.zip`;
   const target = path.join(dir, file);
@@ -149,7 +148,7 @@ async function buildExportPackage({ customer, customerData, contacts, changes, a
     put("kundenstamm/aenderungen.json", Buffer.from(JSON.stringify(changes, null, 2)), "application/json");
 
     for (const app of apps) {
-      const r = await fetchAppExport(app, customer.id, { fetchImpl, secret, timeoutMs });
+      const r = await fetchAppExport(app, customer.id, { fetchImpl, timeoutMs });
       const entry = { app: app.slug, label: app.label, status: "fehler", statusWord: "✕ fehlt", reason: null, version: null, generatedAt: null, files: 0, bytes: 0, skipped: [], notes: [] };
       if (!r.ok) {
         entry.reason = r.reason;

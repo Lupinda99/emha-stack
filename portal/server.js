@@ -96,7 +96,7 @@ function createApp(options = {}) {
   // Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr (das öffnet
   // in settings den ganzen Mailversand). Fürs Firmenlogo genügt PORTAL_API_SECRET -- settings nimmt
   // dieses Geheimnis für GENAU diesen einen lesenden Pfad zusätzlich an (settings/server.js).
-  const branding = createBranding({ app: "portal", settingsSecret: process.env.PORTAL_API_SECRET || "" });
+  const branding = createBranding({ app: "portal" });
 
   ["get", "post", "put", "patch", "delete"].forEach((method) => {
     const original = app[method].bind(app);
@@ -126,7 +126,7 @@ function createApp(options = {}) {
     router.use(express.json({ limit: "8kb" }));
     // Seit Paket service-auth: Dienst-Token von customers, PORTAL_ADMIN_SECRET nur Übergang.
     function adminAuthOk(req) {
-      return serviceAuth.authenticateService(req, { app: "portal", allow: ["customers"], legacy: process.env.PORTAL_ADMIN_SECRET || "" }).ok;
+      return serviceAuth.authenticateService(req, { app: "portal", allow: ["customers"] }).ok;
     }
     router.use((req, res, next) => {
       if (!adminAuthOk(req)) return res.status(404).end();
@@ -219,7 +219,7 @@ function createApp(options = {}) {
   // wie der Verwaltungsrouter darüber. Seit Welle C: Dienst-Token mit Absender nur settings
   // (lib/service-auth.js); im Übergang zusätzlich PORTAL_AUDIT_SECRET (leer = nur noch per Token).
   function auditAuthOk(req, allow = ["settings"]) {
-    return serviceAuth.authenticateService(req, { app: "portal", allow, legacy: process.env.PORTAL_AUDIT_SECRET || "" }).ok;
+    return serviceAuth.authenticateService(req, { app: "portal", allow }).ok;
   }
   app.get("/api/internal/audit-export", createAuditExport({ app: "portal", auth: auditAuthOk, sources: auditSources(db) }));
 
@@ -297,11 +297,9 @@ function createApp(options = {}) {
   // Quelle der Wahrheit; bei jeder Stoerung bleibt der Link einfach weg, nie ein Absturz.
   const SETTINGS_URL = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
   async function fetchPrivacyUrl() {
-    const secret = process.env.PORTAL_API_SECRET || "";
-    if (!secret) return null;
+    if (!serviceAuth.isReady()) return null;
     try {
       const res = await serviceAuth.serviceFetch("settings", `${SETTINGS_URL}/api/internal/company/privacy-url`, {
-        legacySecret: secret,
         headers: {},
         signal: AbortSignal.timeout(3000),
       });

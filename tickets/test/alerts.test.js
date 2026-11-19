@@ -1,6 +1,7 @@
 // Alarm → Ticket (Paket alarm-ticket): POST /api/internal/alerts mit eigenem Geheimnis, Dedupe je
 // (Quelle, externe ID), „erneut ausgelöst", Erholung, Auto-Lösen, Sturmschutz/Sammelticket,
 // Einstellungen und die Anzeige in der Ticketakte.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-alerts-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.TICKETS_ALERTS_SECRET = "alerts-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.DOMAIN = "example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -19,7 +20,7 @@ const { getDb } = require("../lib/db");
 const ALERTS = require("../lib/alerts");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
-const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };
+const ALERT_AUTH = require("@emha/stack-core/service-auth-testkit").headers("status", "tickets"); // Dienst-Token (vf-w3b-auth)
 
 let server;
 let base;
@@ -330,7 +331,7 @@ test("N9 Rückkanal: Ticket von Hand gelöst → offene doku-Alarme an doku, Erg
     let raw = "";
     req.on("data", (c) => { raw += c; });
     req.on("end", () => {
-      got.push({ url: req.url, auth: req.headers["x-internal-auth"], body: JSON.parse(raw) });
+      got.push({ url: req.url, auth: req.headers["x-service-token"], body: JSON.parse(raw) });
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(reply));
     });
@@ -355,7 +356,7 @@ test("N9 Rückkanal: Ticket von Hand gelöst → offene doku-Alarme an doku, Erg
     assert.ok(await waitFor(() => comments(t).some((c) => /in RMM \(doku\) aufgelöst/.test(c))), comments(t).join(" | "));
     assert.equal(got.length, 1);
     assert.equal(got[0].url, "/api/internal/rmm/alert-ticket-closed");
-    assert.equal(got[0].auth, "alerts-test-secret");
+    assert.match(String(got[0].auth), /^v1\./);
     assert.deepEqual(got[0].body.externalIds, ["alert:9002"]);
     assert.equal(got[0].body.status, "geloest");
     assert.equal(got[0].body.actor, "a.schmidt");

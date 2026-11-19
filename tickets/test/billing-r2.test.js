@@ -1,5 +1,6 @@
 // Re-Audit R2, Paket R-T2: Übertragen × Storno (Sperre, externe Kennung, Storno drüben),
 // Kunden-Zusammenführung × Abrechnungsläufe/Nachzügler, Exportrecht und Exporthinweise.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,8 +10,8 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-billing-r2-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.SETTINGS_INTERNAL_SECRET;
-delete process.env.BILLING_PUSH_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const { getDb } = require("../lib/db");
 const B = require("../lib/billing");
@@ -153,7 +154,7 @@ test("Vorlagen-Client: ohne BILLING_PUSH_SECRET kein Übertragen; Zeitüberschre
   const tpl = { id: 3, name: "lex", kind: "lexoffice", capabilities: { push: true }, config: {} };
   const seen = [];
   const fetchImpl = async (url, opts) => {
-    seen.push({ url, auth: opts.headers["X-Internal-Auth"] });
+    seen.push({ url, auth: opts.headers["X-Service-Token"] });
     if (url.includes("/templates/")) return { ok: true, status: 200, json: async () => ({ template: tpl }) };
     throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
   };

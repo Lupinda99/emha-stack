@@ -4,6 +4,7 @@
 // Zugangsdaten nur mit doku.secrets. Gegen eine Pool-Attrappe (wie central-customers.test.js) —
 // ohne node_modules ladbar.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { buildRelated, relatedRouter } = require("./lib/related");
@@ -137,7 +138,7 @@ test("Middleware: falsches Secret 404, ungültig 400, ohne Recht leer, sonst Gru
   const pool = fakePool(CUSTOMER_FIXTURES);
   let perms = ALL;
   const mw = relatedRouter({ getPool: () => pool, secret: "s", domain: "example.test", permissionsOf: async () => perms });
-  const ok = { "X-Internal-Auth": "s" };
+  const ok = require("@emha/stack-core/service-auth-testkit").headers("customers", "doku");
   assert.equal((await call(mw, { url: `/?ref=emha:customers:customer:${C}`, headers: { "X-Internal-Auth": "falsch" } })).status, 404);
   assert.equal((await call(mw, { url: "/?ref=emha:doku:device:x", headers: ok })).status, 400);
   assert.equal((await call(mw, { url: "/anders", headers: ok })).status, "next");

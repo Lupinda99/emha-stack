@@ -1,6 +1,7 @@
 // API-Schlüssel (Welle 4, Migration 44): Format, Hash, zeitkonstanter Vergleich, IP-Freigaben,
 // Prüfung der Eingaben, Rate-Limit, Idempotenz-Speicher, Besitzerprüfung (fail-closed) und die
 // Geräte-Route mit Positivliste (Seriennummer/IP nur mit devices:details, nie Zugangsdaten).
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -105,7 +106,7 @@ test("Idempotenz-Speicher: frisch, Wiederholung, Abweichung, laufend; 5xx wird n
 });
 
 test("Besitzer aktiv? settings-Antworten, Zwischenspeicher, fail-closed", async () => {
-  process.env.SETTINGS_INTERNAL_SECRET = "s";
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
   process.env.SETTINGS_URL = "http://settings.test";
   let t = 0;
   let mode = "ok";
@@ -129,7 +130,7 @@ test("Besitzer aktiv? settings-Antworten, Zwischenspeicher, fail-closed", async 
   assert.equal(await check("neu"), null); // nie gesehen → unbekannt
   t = 9 * 3600 * 1000;
   assert.equal(await check("a.schmidt"), null);
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
   process.env.STACK_PERMS_STRICT = "1";
   assert.equal(await K.createOwnerCheck({ fetchImpl })("a.schmidt"), null);
   delete process.env.STACK_PERMS_STRICT;
@@ -162,7 +163,7 @@ test("Geräte: Positivliste; Seriennummer/IP nur mit devices:details; doku weg �
   let down = false;
   const seen = [];
   const fetchImpl = async (url, opts) => {
-    seen.push({ url, auth: opts.headers["X-Internal-Auth"] });
+    seen.push({ url, auth: opts.headers["X-Service-Token"] });
     if (down) throw new Error("down");
     return {
       ok: true, status: 200,
@@ -183,7 +184,7 @@ test("Geräte: Positivliste; Seriennummer/IP nur mit devices:details; doku weg �
     assert.ok(!JSON.stringify(b.data).includes("geheim"));
     assert.ok(!("username" in b.data.data[0]));
     assert.equal(seen[0].url, "http://doku.test/api/internal/customers/c-geraete/devices");
-    assert.equal(seen[0].auth, "cs");
+    assert.match(String(seen[0].auth), /^v1\./);
     down = true;
     const c = await get(detail.apiKey);
     assert.equal(c.status, 503);

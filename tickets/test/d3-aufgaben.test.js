@@ -3,6 +3,7 @@
 // erledigen“ und aktiv an der Vorlage; Aufgaben nachträglich aus einer Vorlage; Verlaufseintrag beim
 // Abhaken; Reihenfolge per Befehl; Rückfrage/Sperre beim Schließen; Portal sieht nichts davon;
 // API v1 (GET /tickets/:id/tasks, POST /tickets/:id/tasks/:taskId/done).
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,10 +14,10 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-d3b-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.SETTINGS_URL = "http://127.0.0.1:3572";
 process.env.API_RATE_MAX = "1000";
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 
@@ -294,7 +295,7 @@ test("Portal und Statuslink zeigen keine Aufgaben", async () => {
   await call("PATCH", `/api/checklist/${first.id}`, { headers: TECH, body: { done: true } });
   const ref = db.prepare("SELECT portal_ref, public_token FROM tickets WHERE id = ?").get(t);
   const ctx = portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cust-central-1", scope: "all", portalEnabledAt: 1, name: null, email: null }, process.env.PORTAL_CONTEXT_SECRET);
-  const portal = await call("GET", `/api/internal/portal/tickets/${ref.portal_ref}`, { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctx } });
+  const portal = await call("GET", `/api/internal/portal/tickets/${ref.portal_ref}`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets"), "X-Portal-Context": ctx } });
   assert.equal(portal.status, 200, portal.text);
   const pub = await call("GET", `/api/public/ticket/${ref.public_token}`, { headers: CADDY });
   assert.equal(pub.status, 200, pub.text);

@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`). Kopie von
 // know/lib/customersProxy.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): share
 // bekommt wie know KEINE lokale Kundentabelle/Kopie von customers/client/customers-sync.js --
@@ -50,7 +51,6 @@ const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set() };
 
 function createCustomersProxy({
   baseUrl = "http://customers:3000",
-  secret,
   fetchImpl,
   cacheMs = DEFAULT_CACHE_MS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -64,7 +64,6 @@ function createCustomersProxy({
   async function fetchCustomers() {
     const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
       fetch: doFetch,
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -103,7 +102,7 @@ function createCustomersProxy({
   const isFresh = (now) => cache && now - cache.at < cacheMs;
 
   async function cachedPart(key, empty, now) {
-    if (!secret) return empty();
+    if (!serviceAuth.isReady()) return empty();
     if (isFresh(now)) return cache[key];
     const recentFailure = failedAt !== null && now - failedAt < cacheMs;
     if (cache) {
@@ -120,7 +119,7 @@ function createCustomersProxy({
 
   return {
     async list(now = Date.now()) {
-      if (!secret) return { customers: [], available: false };
+      if (!serviceAuth.isReady()) return { customers: [], available: false };
       try {
         const { customers } = isFresh(now) ? cache : await refresh(now);
         return { customers, available: true };

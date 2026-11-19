@@ -6,7 +6,8 @@
 // erledigte" kleine Leistungen; ein Kunde hat das Meldeformular aktiv. Idempotent über den Kundennamen bzw. den Tickettitel je Kunde: ein zweiter Lauf legt
 // nichts doppelt an. Läuft im Container per `node seed-demo.js`.
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { serviceFetch } = serviceAuth;
 
 // Wie server.js: jeder fetch() an customers bekommt das dienst-eigene Kundenstamm-Geheimnis
 // (lib/customers-caller.js). Ohne das lehnt customers die Kontaktliste mit 401 ab.
@@ -1394,11 +1395,10 @@ function printSummary(summary, dryRun) {
 // Kontaktliste aus dem Kundenstamm (nur lesen). Ohne Secret oder bei Fehler: null -- der Seed laeuft
 // dann ohne Kontakt-Verknuepfung weiter und meldet das.
 async function fetchContacts() {
-  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
-  if (!secret) return null;
+  if (!serviceAuth.isReady()) return null;
   try {
     const base = String(process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
-    const res = await serviceFetch("customers", `${base}/api/internal/customers?since=0`, { iss: "tickets", legacySecret: secret, headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    const res = await serviceFetch("customers", `${base}/api/internal/customers?since=0`, { iss: "tickets", headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return Array.isArray(data.contacts) ? data.contacts : null;
@@ -1412,10 +1412,9 @@ async function fetchContacts() {
 // Kunden (der Kundenstamm hat noch nicht synchronisiert) oder bei Fehler: null — der Seed läuft dann ohne
 // Geräte-Verknüpfung weiter und meldet das; ein späterer Lauf holt sie nach.
 async function fetchDemoDevices() {
-  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
   const customer = getDb().prepare("SELECT central_id FROM customers WHERE name = ? AND central_id IS NOT NULL").get(PORTAL_DEMO_CUSTOMER);
-  if (!secret || !customer) return null;
-  const r = await dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret });
+  if (!serviceAuth.isReady() || !customer) return null;
+  const r = await dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000" });
   if (!r.available) {
     console.warn(`  Hinweis: Geräte nicht abrufbar (${r.reason}) — Geräte-Verknüpfung der Demo-Tickets übersprungen.`);
     return null;
@@ -1427,11 +1426,10 @@ async function fetchDemoDevices() {
 // der Ticketakte sie macht. Ohne Secret oder wenn know nicht antwortet: null — der Seed läuft dann ohne
 // Verweis weiter und meldet das; ein späterer Lauf holt ihn nach.
 async function fetchDemoKnowEntries() {
-  const secret = process.env.CUSTOMERS_INTERNAL_SECRET;
-  if (!secret) return null;
+  if (!serviceAuth.isReady()) return null;
   const found = [];
   for (const title of new Set(DEMO_KNOW_TICKETS.map((s) => s.entry))) {
-    const r = await knowSearch.search(title, { baseUrl: process.env.KNOW_URL || "http://know:3000", secret });
+    const r = await knowSearch.search(title, { baseUrl: process.env.KNOW_URL || "http://know:3000" });
     if (!r.available) {
       console.warn(`  Hinweis: Wissensdatenbank nicht abrufbar (${r.reason}) — Verweis auf Demo-Eintrag übersprungen.`);
       return null;

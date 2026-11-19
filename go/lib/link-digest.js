@@ -6,6 +6,7 @@
 // Muster: doku/lib/deadline-digest.js (Berlin-Kalender, ISO-Kalenderwoche, Sendefenster, Merker je
 // Woche im Speicher, dedupeKey). Kein eigener Zustand in der Datenbank, kein Schema-Zuwachs.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 const WINDOW_DAYS = 7;
 const TOP_N = 3;
 const EVENT = "go.links_weekly";
@@ -115,7 +116,7 @@ function createDigestJob({ pool, notify, baseUrl, brandName, log = console }) {
   let lastWeek = null;
   let running = false;
   async function runOnce({ now = Date.now(), force = false } = {}) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
     if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const week = isoWeek(now);
     if (!force && lastWeek === week) return { skipped: "schon-gesendet" };
@@ -151,7 +152,7 @@ function createDigestJob({ pool, notify, baseUrl, brandName, log = console }) {
     }
   }
   function start(intervalMs = TICK_MS) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+    if (!serviceAuth.isReady()) return null;
     const timer = setInterval(() => {
       runOnce().catch(() => {});
     }, intervalMs);

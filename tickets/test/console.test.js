@@ -2,6 +2,7 @@
 // der gespeicherten Ansichten, die Merge-Vorschau, das Audit beim Löschen einer Zeitbuchung und
 // die SLA-Wache. Alles ohne Netz: der Kundenstamm wird nicht angefragt, die zentrale Kennung wird
 // direkt in die lokale Tabelle geschrieben (genau das täte der Pull auch).
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-console-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 // Zeigt ins Leere: der Abgleich scheitert leise, das ist für diesen Test genau richtig.
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
@@ -21,7 +22,7 @@ const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };
-const CONSOLE_AUTH = { "X-Internal-Auth": "console-secret" };
+const CONSOLE_AUTH = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"); // Dienst-Token (vf-w3b-auth)
 const HOUR = 60 * 60 * 1000;
 const CENTRAL = "11111111-2222-3333-4444-555555555555";
 

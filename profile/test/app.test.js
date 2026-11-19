@@ -1,3 +1,4 @@
+require("@emha/stack-core/service-auth-testkit").install("profile"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createApp, validateProfileBody, escapeVcardField, buildVcardQrContent, MAX_FIELD_LEN } = require("../lib/app");
@@ -66,7 +67,7 @@ function fakeSettings(overrides = {}) {
 }
 
 async function withServer(pool, fn, opts = {}) {
-  const app = createApp({ pool, internalSecret: SECRET, customersSecret: CUSTOMERS_SECRET, settings: opts.settings || fakeSettings() });
+  const app = createApp({ pool, internalSecret: SECRET, settings: opts.settings || fakeSettings() });
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -95,6 +96,7 @@ function authHeaders(extra = {}) {
 }
 
 async function call(base, path, { method = "GET", headers = {}, body } = {}) {
+  if (typeof headers === "function") headers = headers(path);
   const res = await fetch(base + path, {
     method,
     headers: body ? { ...headers, "Content-Type": "application/json" } : headers,
@@ -111,14 +113,8 @@ test("createApp hat keine Nebenwirkung und verlangt einen Pool", () => {
   assert.equal(typeof createApp({ pool: fakePool(), internalSecret: SECRET }), "function");
 });
 
-// Befund 6 (Tiefe-Audit T2, "Secrets paarweise verschieden"): INTERNAL_SECRET (Caddy) und
-// CUSTOMERS_INTERNAL_SECRET (Kundenstamm) sichern unterschiedliche Vertrauensstufen -- wären sie
-// gleich, käme jeder Aufrufer mit dem einen auch durch die andere Sperre.
-test("createApp: internalSecret und customersSecret dürfen nicht gleich sein", () => {
-  assert.throws(() => createApp({ pool: fakePool(), internalSecret: "geheim", customersSecret: "geheim" }), /dürfen nicht gleich sein/);
-  assert.doesNotThrow(() => createApp({ pool: fakePool(), internalSecret: "a", customersSecret: "b" }));
-  assert.doesNotThrow(() => createApp({ pool: fakePool(), internalSecret: "", customersSecret: "" }), "beide leer ist kein Vergleichsfall");
-});
+// Befund 6 (Tiefe-Audit T2) verglich INTERNAL_SECRET mit CUSTOMERS_INTERNAL_SECRET — seit vf-w3b-auth
+// gibt es kein Dienst-Geheimnis mehr, die internen Pfade prüfen nur Dienst-Tokens (Test unten).
 
 test("ohne X-Internal-Auth: 403 auf jeder Route ausser /healthz und /readyz", async () => {
   const pool = fakePool();
@@ -398,14 +394,17 @@ test("validateProfileBody: Abwesenheit und Vertretung werden ablehnend geprüft"
   assert.equal(validateProfileBody({ abwesendVon: "", abwesendBis: "" }).values.abwesendVon, null);
 });
 
-test("interne Lesepfade: nur mit CUSTOMERS_INTERNAL_SECRET (sonst 404), liefern nur Freigegebenes", async () => {
+test("interne Lesepfade: nur mit Dienst-Token des erlaubten Absenders (sonst 404), liefern nur Freigegebenes", async () => {
   const pool = fakePool();
   pool.rows.set("jmueller", { telefon: "0731 1", mobil: "0171 2", signatur_freigabe: false, notfall_freigabe: true, anzeige_name: "Jörg Müller", email: "j@x.test", abwesend_von: "2026-09-20", abwesend_bis: "2026-09-30", vertreter: "akeller" });
   pool.rows.set("akeller", { telefon: "0731 9", mobil: "", signatur_freigabe: true, notfall_freigabe: false, anzeige_name: "Anna Keller", email: "a@x.test", abwesend_von: "2026-09-01", abwesend_bis: "2026-09-10", vertreter: "" });
   await withServer(pool, async (base) => {
-    const H = { "X-Internal-Auth": CUSTOMERS_SECRET };
+    // Dienst-Token je Pfad: Profile/Abwesenheiten nur tickets, Notfallkontakte nur emergency.
+    const H = (p) => require("@emha/stack-core/service-auth-testkit").headers(/staff-contacts/.test(p) ? "emergency" : "tickets", "profile");
     assert.equal((await call(base, "/api/internal/profiles/jmueller")).status, 404);
     assert.equal((await call(base, "/api/internal/profiles/jmueller", { headers: { "X-Internal-Auth": SECRET } })).status, 404, "App-Geheimnis öffnet die internen Pfade nicht");
+    assert.equal((await call(base, "/api/internal/profiles/jmueller", { headers: { "X-Internal-Auth": CUSTOMERS_SECRET } })).status, 404, "altes Kundenstamm-Geheimnis allein öffnet nichts");
+    assert.equal((await call(base, "/api/internal/profiles/jmueller", { headers: require("@emha/stack-core/service-auth-testkit").headers("emergency", "profile") })).status, 404, "fremder Absender");
 
     let r = await call(base, "/api/internal/profiles/jmueller", { headers: H });
     assert.deepEqual(r.json, { username: "jmueller", telefon: "", mobil: "", freigegeben: false }, "ohne Signatur-Freigabe keine Nummern");
@@ -431,7 +430,8 @@ test("T-P1: Ausgeschiedene (in Authentik deaktiviert) erscheinen nicht als Notfa
   pool.rows.set("jmueller", { telefon: "0731 1", mobil: "0171 2", notfall_freigabe: true, anzeige_name: "Jörg Müller", email: "j@x.test", abwesend_von: "2026-09-20", abwesend_bis: "2026-09-30", vertreter: "alt" });
   pool.rows.set("alt", { telefon: "0731 9", mobil: "0171 9", notfall_freigabe: true, anzeige_name: "Alt", email: "alt@x.test", abwesend_von: "2026-09-01", abwesend_bis: "2026-09-10", vertreter: "" });
   await withServer(pool, async (base) => {
-    const H = { "X-Internal-Auth": CUSTOMERS_SECRET };
+    // Dienst-Token je Pfad: Profile/Abwesenheiten nur tickets, Notfallkontakte nur emergency.
+    const H = (p) => require("@emha/stack-core/service-auth-testkit").headers(/staff-contacts/.test(p) ? "emergency" : "tickets", "profile");
     let r = await call(base, "/api/internal/staff-contacts", { headers: H });
     assert.deepEqual(r.json.contacts.map((c) => c.username), ["jmueller"], "'alt' bleibt draußen, obwohl notfall_freigabe gesetzt ist");
 
@@ -448,7 +448,8 @@ test("T-P1: ohne settings-Verbindung liefern staff-contacts/absences leer statt 
   pool.rows.set("jmueller", { telefon: "0731 1", mobil: "0171 2", notfall_freigabe: true, anzeige_name: "Jörg Müller", abwesend_bis: "2026-09-30" });
   const offline = fakeSettings({ async users() { return { ok: false, reason: "nicht-erreichbar" }; } });
   await withServer(pool, async (base) => {
-    const H = { "X-Internal-Auth": CUSTOMERS_SECRET };
+    // Dienst-Token je Pfad: Profile/Abwesenheiten nur tickets, Notfallkontakte nur emergency.
+    const H = (p) => require("@emha/stack-core/service-auth-testkit").headers(/staff-contacts/.test(p) ? "emergency" : "tickets", "profile");
     assert.deepEqual((await call(base, "/api/internal/staff-contacts", { headers: H })).json, { contacts: [] });
     assert.deepEqual((await call(base, "/api/internal/absences", { headers: H })).json, { absences: [] });
   }, { settings: offline });

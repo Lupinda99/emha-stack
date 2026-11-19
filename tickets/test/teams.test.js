@@ -10,7 +10,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-teams-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
-delete process.env.CUSTOMERS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 

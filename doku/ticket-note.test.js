@@ -5,6 +5,7 @@
 // zählen, dass nur 2xx meldet, die Angaben der Meldung (Gerät, Kunde, Nutzer, Skriptname, Modus),
 // dass ein Ausfall von tickets die Handlung nie berührt und dass der Kopf streng geprüft wird.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -154,8 +155,8 @@ test("notifyTicket: POST an tickets mit JSON, Dienst-Absender doku und dem alten
   assert.equal(calls[0].url, "http://tickets.test:3000/api/internal/tickets/17/rmm-note");
   assert.equal(calls[0].opts.method, "POST");
   assert.equal(calls[0].opts.headers["content-type"], "application/json");
-  assert.equal(calls[0].opts.headers["X-Stack-Caller"], "doku");
-  assert.equal(calls[0].opts.headers["X-Internal-Auth"], "alt");
+  assert.equal(calls[0].opts.headers["X-Stack-Caller"], undefined);
+  assert.match(String(calls[0].opts.headers["X-Service-Token"] || calls[0].opts.headers["x-service-token"] || ""), /^v1\./);
   assert.deepEqual(JSON.parse(calls[0].opts.body), { kind: "reboot", outcome: "done", deviceKey: "g12", customer: C, actor: "a.schmidt" });
   assert.equal(calls[0].opts.redirect, "manual");
 });

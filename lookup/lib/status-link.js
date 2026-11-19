@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Watchlist-Eintrag → dauerhafter Monitor in status (Ausbau-Playbook 2026-09-24, Paket F).
 // Spricht status intern an (POST /api/internal/monitors/from-lookup, gesichert mit
@@ -21,13 +22,12 @@ const TRANSFER_TYPES = {
 };
 const MAX_BULK = 50;
 
-function createStatusLink({ baseUrl = "http://status:3000", secret, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+function createStatusLink({ baseUrl = "http://status:3000", timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   async function createMonitor({ host, type, customerCentralId, createTicket = false }) {
-    if (!secret) return { ok: false, error: "status ist nicht angebunden (CUSTOMERS_INTERNAL_SECRET fehlt)" };
+    if (!serviceAuth.isReady()) return { ok: false, error: "status ist nicht angebunden (Dienst-Schlüssel fehlt)" };
     let res;
     try {
       res = await serviceFetch("status", `${baseUrl}/api/internal/monitors/from-lookup`, {
-        legacySecret: secret,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ host, type, customerCentralId: customerCentralId || null, createTicket: !!createTicket }),
@@ -62,7 +62,7 @@ function createStatusLink({ baseUrl = "http://status:3000", secret, timeoutMs = 
   // heißt „in status gelöscht“. Bei jedem Fehler { ok: false }: dann ändert lookup NICHTS (ein
   // nicht erreichbares status darf keine Übernahme zurücknehmen).
   async function monitorStates(ids) {
-    if (!secret) return { ok: false, error: "status ist nicht angebunden" };
+    if (!serviceAuth.isReady()) return { ok: false, error: "status ist nicht angebunden" };
     const unique = [...new Set((ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     const states = new Map();
     for (let i = 0; i < unique.length; i += 200) {
@@ -70,7 +70,6 @@ function createStatusLink({ baseUrl = "http://status:3000", secret, timeoutMs = 
       let data = null;
       try {
         const res = await serviceFetch("status", `${baseUrl}/api/internal/monitors/states?ids=${chunk.join(",")}`, {
-          legacySecret: secret,
           headers: { accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });

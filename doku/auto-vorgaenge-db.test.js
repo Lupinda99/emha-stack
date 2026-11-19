@@ -4,6 +4,7 @@
 // (PUT …/ticket-rule), Kundenschalter für den Editor (GET /api/rmm/customer-automation) und der
 // Gerätezustand für tickets (keine Doppel-Tickets). Läuft nur mit TEST_DB=1 (test-db.js).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -14,7 +15,7 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   process.env.TICKETS_URL = "http://tickets.test:3000";
-  process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   process.env.PUBLIC_BASE_URL = "https://doku.example.test";
   const express = require("express");
   const alertTickets = require("./lib/alert-tickets");

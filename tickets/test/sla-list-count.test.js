@@ -1,6 +1,7 @@
 // Zahl = Liste für „SLA gerissen“ (Seitenleiste, Dashboard) und den Listenfilter ?sla=: beide klassifizieren mit
 // lib/sla.js (ticketSla → worst). Früher rechnete die Liste in SQL und wich bei pausierten Tickets (Bewertung zum
 // Pausenbeginn) und bei verspäteter erster Antwort von der Zahl ab.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -50,7 +51,7 @@ const listIds = async (query, headers) => (await call("GET", `/api/tickets?${que
 before(async () => {
   settings.listen(0);
   await new Promise((r) => settings.once("listening", r));
-  process.env.SETTINGS_INTERNAL_SECRET = "s";
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   server = createApp().listen(0);
   await new Promise((r) => server.once("listening", r));

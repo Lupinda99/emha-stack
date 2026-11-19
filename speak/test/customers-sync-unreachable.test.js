@@ -1,6 +1,7 @@
 // CUSTOMERS_INTERNAL_SECRET ist gesetzt, aber CUSTOMERS_URL zeigt auf einen geschlossenen Port
 // (ECONNREFUSED statt Timeout — hält den Test schnell). Anlegen muss dann 503 liefern statt
 // irgendeinen anderen Fehler oder gar zu hängen.
+require("@emha/stack-core/service-auth-testkit").install("speak"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const fs = require("fs");
 const os = require("os");
@@ -10,7 +11,7 @@ const assert = require("node:assert/strict");
 
 process.env.SPEAK_LIBRARY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "speak-unreachable-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("speak");
 
 let server;
 let base;

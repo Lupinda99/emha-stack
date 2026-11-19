@@ -8,7 +8,7 @@ const L = require("@emha/stack-core/audit-export");
 const { createCollector, DEFAULT_SOURCES } = require("../lib/audit-collector");
 
 const T0 = Date.parse("2026-09-15T08:00:00Z");
-const ENV = { CUSTOMERS_INTERNAL_SECRET: "fanout-test", PORTAL_AUDIT_SECRET: "portal-audit-test" };
+const ENV = require("@emha/stack-core/service-auth-testkit").envFor("settings");
 const users = {
   async listUsers() {
     return [{ username: "a.schmidt", email: "Anna.Schmidt@example.test", active: true }, { username: "b.keller", email: "", active: true }];
@@ -36,11 +36,10 @@ function fakeApps(data, { page = 2, calls = [] } = {}) {
   };
 }
 
-test("Standardquellen: alle Apps laut Spec, pass fehlt mangels Protokoll, portal mit eigenem Geheimnis", () => {
+test("Standardquellen: alle Apps laut Spec, pass fehlt mangels Protokoll, kein Geheimnis je Quelle", () => {
   const apps = DEFAULT_SOURCES.map((s) => s.app);
   assert.deepEqual(apps.sort(), ["customers", "doku", "emergency", "know", "lookup", "portal", "runbooks", "status", "tickets"]);
-  assert.equal(DEFAULT_SOURCES.find((s) => s.app === "portal").secretEnv, "PORTAL_AUDIT_SECRET");
-  assert.ok(DEFAULT_SOURCES.filter((s) => s.app !== "portal").every((s) => s.secretEnv === "CUSTOMERS_INTERNAL_SECRET"));
+  assert.ok(DEFAULT_SOURCES.every((s) => s.secretEnv === undefined), "seit vf-w3b-auth nur Dienst-Token");
 });
 
 test("runOnce: holt alle Seiten, setzt Kopfzeilen, merkt den Cursor, normalisiert Akteure", async () => {
@@ -48,14 +47,14 @@ test("runOnce: holt alle Seiten, setzt Kopfzeilen, merkt den Cursor, normalisier
   const calls = [];
   const c = createCollector({
     db, env: ENV, usersDirectory: users, now: () => T0,
-    sources: [{ app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }],
+    sources: [{ app: "tickets" }],
     fetch: fakeApps({ tickets: [row("tickets", 1), row("tickets", 2), row("tickets", 3, { actorRaw: "b.keller" }), row("tickets", 4, { actorRaw: "fremd" })] }, { calls }),
   });
   const r = await c.runOnce();
   assert.equal(r.tickets.imported, 4);
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].headers["X-Internal-Auth"], "fanout-test");
-  assert.equal(calls[0].headers["X-Stack-Caller"], "settings");
+  assert.match(String(calls[0].headers["X-Service-Token"] || calls[0].headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(calls[0].headers["X-Stack-Caller"], undefined);
   assert.match(calls[0].url, /^http:\/\/tickets:3000\/api\/internal\/audit-export\?limit=500$/);
   assert.match(calls[1].url, /since=/);
   const actors = db.prepare("SELECT actor_username FROM audit_central ORDER BY id").all().map((x) => x.actor_username);
@@ -73,7 +72,7 @@ test("runOnce: holt alle Seiten, setzt Kopfzeilen, merkt den Cursor, normalisier
 test("Dedupe: dieselbe Zeile zweimal geliefert (Cursor verloren) landet einmal", async () => {
   const db = openDb(":memory:");
   const data = { doku: [row("doku", 1), row("doku", 2)] };
-  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "doku", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: fakeApps(data, { page: 5 }) });
+  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "doku" }], fetch: fakeApps(data, { page: 5 }) });
   await c.runOnce();
   db.prepare("UPDATE audit_cursors SET cursor = '' WHERE app = 'doku'").run();
   const r = await c.runOnce();
@@ -86,7 +85,7 @@ test("Prüfschritt: ungültige Zeilen werden abgelehnt und gezählt, fremde App-
   const db = openDb(":memory:");
   const bad = { ...row("know", 2), ts: "gestern" };
   const foreign = row("doku", 3);
-  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "know", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: fakeApps({ know: [row("know", 1), bad, foreign] }, { page: 5 }) });
+  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "know" }], fetch: fakeApps({ know: [row("know", 1), bad, foreign] }, { page: 5 }) });
   const r = await c.runOnce();
   assert.equal(r.know.imported, 1);
   assert.equal(r.know.rejected, 2);
@@ -96,27 +95,30 @@ test("Prüfschritt: ungültige Zeilen werden abgelehnt und gezählt, fremde App-
 test("Detail wird in settings noch einmal bereinigt (Geheimnisfeld, Muster)", async () => {
   const db = openDb(":memory:");
   const raw = { ...row("runbooks", 1), detail: { password: "x", note: "token=abc123" } };
-  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "runbooks", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: fakeApps({ runbooks: [raw] }) });
+  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "runbooks" }], fetch: fakeApps({ runbooks: [raw] }) });
   await c.runOnce();
   assert.deepEqual(JSON.parse(db.prepare("SELECT detail FROM audit_central").get().detail), { note: "token=[entfernt]" });
 });
 
-test("Fehlerstand: Geheimnis fehlt, nicht erreichbar, HTTP-Fehler, kaputte Antwort", async () => {
+test("Fehlerstand: nicht erreichbar, HTTP-Fehler, kaputte Antwort; ohne Dienst-Schlüssel nicht angebunden", async () => {
   const db = openDb(":memory:");
+  const none = createCollector({ db: openDb(":memory:"), env: {}, usersDirectory: users, now: () => T0, sources: [{ app: "portal" }], fetch: fakeApps({}) });
+  await none.runOnce();
+  assert.equal(none.status().sources.find((x) => x.app === "portal").configured, false);
+  assert.match(none.status().sources.find((x) => x.app === "portal").lastError, /nicht angebunden/);
   const c = createCollector({
-    db, env: { CUSTOMERS_INTERNAL_SECRET: "fanout-test" }, usersDirectory: users, now: () => T0,
+    db, env: require("@emha/stack-core/service-auth-testkit").envFor("settings"), usersDirectory: users, now: () => T0,
     sources: [
-      { app: "portal", secretEnv: "PORTAL_AUDIT_SECRET" },
-      { app: "status", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-      { app: "lookup", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-      { app: "emergency", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
+      { app: "portal" },
+      { app: "status" },
+      { app: "lookup" },
+      { app: "emergency" },
     ],
     fetch: fakeApps({ lookup: "fehler", emergency: "kaputt" }),
   });
   await c.runOnce();
   const st = Object.fromEntries(c.status().sources.map((s) => [s.app, s]));
-  assert.equal(st.portal.configured, false);
-  assert.match(st.portal.lastError, /nicht angebunden/);
+  assert.equal(st.portal.configured, true);
   assert.match(st.status.lastError, /nicht erreichbar/);
   assert.match(st.lookup.lastError, /HTTP 500/);
   assert.match(st.emergency.lastError, /ungültig/);
@@ -125,7 +127,7 @@ test("Fehlerstand: Geheimnis fehlt, nicht erreichbar, HTTP-Fehler, kaputte Antwo
 test("URL-Override je App über <APP>_URL", async () => {
   const db = openDb(":memory:");
   const calls = [];
-  const c = createCollector({ db, env: { ...ENV, STATUS_URL: "http://status-staging:3000/" }, usersDirectory: users, now: () => T0, sources: [{ app: "status", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: async (url, init) => {
+  const c = createCollector({ db, env: { ...ENV, STATUS_URL: "http://status-staging:3000/" }, usersDirectory: users, now: () => T0, sources: [{ app: "status" }], fetch: async (url, init) => {
     calls.push(url);
     return new Response(JSON.stringify({ app: "status", entries: [], cursor: "", hasMore: false }), { status: 200 });
   } });
@@ -151,7 +153,7 @@ test("Tagesjobs: Anker nach dem Abholen, Aufbewahrung einmal je Tag — ausdrüc
   const db = openDb(":memory:");
   kvSet(db, "audit_central_delete_enabled", false);
   let now = T0;
-  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => now, sources: [{ app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: fakeApps({ tickets: [row("tickets", 1, { ts: T0 - 900 * 86400000 })] }) });
+  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => now, sources: [{ app: "tickets" }], fetch: fakeApps({ tickets: [row("tickets", 1, { ts: T0 - 900 * 86400000 })] }) });
   await c.runOnce();
   await c.runOnce();
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_anchors").get().n, 1);
@@ -172,7 +174,7 @@ test("Überlappende Läufe werden übersprungen", async () => {
   const db = openDb(":memory:");
   let release;
   const gate = new Promise((r) => (release = r));
-  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }], fetch: async () => {
+  const c = createCollector({ db, env: ENV, usersDirectory: users, now: () => T0, sources: [{ app: "tickets" }], fetch: async () => {
     await gate;
     return new Response(JSON.stringify({ app: "tickets", entries: [], cursor: "", hasMore: false }), { status: 200 });
   } });
@@ -189,7 +191,7 @@ test("settings (lokale Quelle) wird im selben Takt abgeholt wie die anderen — 
   let t = T0;
   const c = createCollector({
     db, env: ENV, usersDirectory: users, now: () => t,
-    sources: [{ app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" }],
+    sources: [{ app: "tickets" }],
     fetch: fakeApps({ tickets: [row("tickets", 1)] }),
   });
   await c.runOnce();

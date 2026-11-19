@@ -189,7 +189,7 @@ diese Werte bewusst nicht, sie verweist hierher:
 | Eigenes Eingangs-Konto (IMAP), das den zentralen Konnektor ersetzt | `TICKETS_IMAP_HOST`, `TICKETS_IMAP_USER`, `TICKETS_IMAP_PASS`, optional `TICKETS_IMAP_PORT`, `TICKETS_IMAP_SECURE`, `TICKETS_IMAP_FOLDER` |
 | Eigener Versand (SMTP) | `TICKETS_SMTP_HOST`, `TICKETS_SMTP_PORT`, `TICKETS_SMTP_FROM` |
 | Passwörter der Postfächer speichern | `TICKETS_MAILBOX_KEY` |
-| Alarme aus Monitoring, RMM und Watchlist als Tickets, RMM-Regeln | `TICKETS_ALERTS_SECRET` (in Service Desk und IT-Dokumentation gleich) |
+| Alarme aus Monitoring, RMM und Watchlist als Tickets, RMM-Regeln | Dienst-Schlüssel `SERVICE_KEY_TICKETS` und `SERVICE_PUBKEYS` (richtet die Installation ein) |
 | Webhooks anlegen und zustellen | `TICKETS_WEBHOOK_KEY` |
 | KI-Einordnung neuer Tickets | `ANTHROPIC_API_KEY` |
 

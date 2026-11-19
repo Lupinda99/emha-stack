@@ -11,7 +11,8 @@
 // (policy_evaluated.dkim/spf im Bericht — die Ausrichtung hat der Berichtende schon geprüft).
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { serviceFetch } = serviceAuth;
 const PULL_INTERVAL_MS = 10 * 60 * 1000;
 const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
 const CURSOR_KEY = "dmarc.cursor";
@@ -123,10 +124,9 @@ function writeCursor(db, id) {
   db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(CURSOR_KEY, String(id));
 }
 
-// Ein Abruf. Ohne SETTINGS_INTERNAL_SECRET: nichts tun.
-async function pullOnce(db, { fetchImpl, settingsUrl, secret } = {}) {
-  const key = secret !== undefined ? secret : process.env.SETTINGS_INTERNAL_SECRET || "";
-  if (!key) return { skipped: "kein SETTINGS_INTERNAL_SECRET" };
+// Ein Abruf. Ohne eigenen Dienst-Schlüssel: nichts tun.
+async function pullOnce(db, { fetchImpl, settingsUrl } = {}) {
+  if (!serviceAuth.isReady()) return { skipped: "kein Dienst-Schlüssel" };
   const root = String(settingsUrl || process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   ensureSchema(db);
@@ -138,7 +138,6 @@ async function pullOnce(db, { fetchImpl, settingsUrl, secret } = {}) {
     const res = await serviceFetch("settings", `${root}/api/internal/dmarc/reports?after=${after}&limit=200`, {
       fetch: f,
       iss: "status",
-      legacySecret: key,
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(15000),
     });

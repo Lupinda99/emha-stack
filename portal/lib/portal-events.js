@@ -8,6 +8,7 @@
 // Outbox in der Portal-Datenbank (Migration 5). In `data` nur die Ticketnummer — kein Titel, keine
 // Beschreibung, keine E-Mail-Adresse; der Kontakt erscheint mit seinem Namen als Betreff.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 
@@ -21,7 +22,7 @@ try {
 const state = { emitter: null };
 
 // transport(body) → { ok, status, body } (customers-client.postEvents).
-function start(db, { transport, enabled = !!process.env.PORTAL_API_SECRET, log = console } = {}) {
+function start(db, { transport, enabled = serviceAuth.isReady(), log = console } = {}) {
   if (!lib || !enabled || typeof transport !== "function") return null;
   try {
     const adapter = lib.sqliteOutbox(db);

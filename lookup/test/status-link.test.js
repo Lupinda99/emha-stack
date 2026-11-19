@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("lookup"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -10,7 +11,7 @@ async function fakeStatus(handler) {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      seen.push({ url: req.url, auth: req.headers["x-internal-auth"], body: body ? JSON.parse(body) : null });
+      seen.push({ url: req.url, auth: req.headers["x-service-token"], body: body ? JSON.parse(body) : null });
       handler(req, res);
     });
   });
@@ -33,7 +34,7 @@ test("legt an und reicht Host/Typ/Kunde samt Geheimnis weiter", async () => {
     const r = await createStatusLink({ baseUrl: base, secret: "s" }).createMonitor({ host: "a.org", type: "ssl", customerCentralId: "c1" });
     assert.deepEqual(r, { ok: true, monitor: { id: 7, name: "Zertifikat a.org" }, existing: false });
     assert.equal(seen[0].url, "/api/internal/monitors/from-lookup");
-    assert.equal(seen[0].auth, "s");
+    assert.match(String(seen[0].auth), /^v1\./);
     assert.deepEqual(seen[0].body, { host: "a.org", type: "ssl", customerCentralId: "c1", createTicket: false });
   } finally {
     server.close();

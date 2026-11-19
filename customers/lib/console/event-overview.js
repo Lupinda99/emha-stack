@@ -13,6 +13,7 @@
 
 const { PRODUCERS, PRODUCER_LABELS } = require("@emha/stack-core/stack-events");
 const { callModule, postModule } = require("./fanout");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const producers = require("./producers");
 const { subscriptionStatus, reviveDeliveries } = require("./dispatch");
 const { recentRejects } = require("./events");
@@ -30,14 +31,14 @@ function clean(s) {
   };
 }
 
-async function overview(db, { secret, fetchImpl, now = Date.now(), timeoutMs = 3000 } = {}) {
+async function overview(db, { fetchImpl, now = Date.now(), timeoutMs = 3000 } = {}) {
   const reported = new Map(producers.listProducers(db, { now }).map((p) => [p.app, p]));
   const apps = PRODUCERS.filter((p) => p !== "customers");
   const rows = await Promise.all(apps.map(async (app) => {
     const rep = reported.get(app) || null;
     const base = { app, label: PRODUCER_LABELS[app] || app, retryRequestedAt: rep ? rep.retryRequestedAt : null };
-    if (LIVE_APPS.includes(app) && secret) {
-      const r = await callModule(app, STATUS_PATH, { secret, timeoutMs, fetchImpl });
+    if (LIVE_APPS.includes(app) && serviceAuth.isReady()) {
+      const r = await callModule(app, STATUS_PATH, { timeoutMs, fetchImpl });
       if (r.ok && r.data && typeof r.data === "object") {
         if (r.data.enabled === false) return { ...base, source: "off", pending: 0, dead: 0, lastError: null, lastDeadAt: null, at: now };
         return { ...base, source: "live", ...clean(r.data), at: now };
@@ -57,12 +58,12 @@ async function overview(db, { secret, fetchImpl, now = Date.now(), timeoutMs = 3
 }
 
 // Liefert { status, body }. app = "customers" → tote Zustellungen an Abonnenten.
-async function retry(db, app, { secret, fetchImpl, now = Date.now() } = {}) {
+async function retry(db, app, { fetchImpl, now = Date.now() } = {}) {
   const slug = String(app || "").trim();
   if (slug === "customers") return { status: 200, body: { app: slug, mode: "direct", revived: reviveDeliveries(db, { now }) } };
   if (!PRODUCERS.includes(slug)) return { status: 400, body: { error: "Unbekannte App" } };
-  if (LIVE_APPS.includes(slug) && secret) {
-    const r = await postModule(slug, RETRY_PATH, {}, { secret, fetchImpl });
+  if (LIVE_APPS.includes(slug) && serviceAuth.isReady()) {
+    const r = await postModule(slug, RETRY_PATH, {}, { fetchImpl });
     if (r.ok) return { status: 200, body: { app: slug, mode: "direct", revived: Number(r.data && r.data.revived) || 0 } };
   }
   if (producers.requestRetry(db, slug, { now })) return { status: 202, body: { app: slug, mode: "queued" } };

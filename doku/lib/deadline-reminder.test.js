@@ -4,6 +4,7 @@
 // (Sperre, Einstellungen, Überschreibungen, Protokoll lesen/schreiben) versteht, die
 // createReminderJob tatsächlich stellt; central-customers.test.js' fakePool ist das Vorbild.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const R = require("./deadline-reminder");
@@ -65,12 +66,12 @@ function item(overrides) {
 
 let secret;
 beforeEach(() => {
-  secret = process.env.SETTINGS_INTERNAL_SECRET;
-  process.env.SETTINGS_INTERNAL_SECRET = "x";
+  secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 afterEach(() => {
-  if (secret === undefined) delete process.env.SETTINGS_INTERNAL_SECRET;
-  else process.env.SETTINGS_INTERNAL_SECRET = secret;
+  if (secret === undefined) require("@emha/stack-core/service-auth-testkit").uninstall("doku");
+  else require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 
 function job({ items, state = {}, replies } = {}) {

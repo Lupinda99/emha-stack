@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Watchlist-Befund → Ticket (Tiefe-Runde, Paket alarm-ticket). Je Eintrag schaltbar
 // („Ticket bei Befund", entry.ticketOnFinding, Vorgabe aus). Nach jeder Prüfung (Stundenlauf,
@@ -106,7 +107,7 @@ function transitionsOf(entry, { disable = false, reason = "Ticket bei Befund wur
 
 // outboxFile: Pfad der Outbox-Datei (optional). onDelivered(body, out): nach einer nachgeholten
 // Zustellung aus der Outbox (z. B. Ticketnummer am Eintrag vermerken).
-function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile = null, onDelivered = null, now = () => Date.now() } = {}) {
+function createWatchTickets({ baseUrl, publicBase, fetchImpl, outboxFile = null, onDelivered = null, now = () => Date.now() } = {}) {
   const root = String(baseUrl || "http://tickets:3000").replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const link = `${String(publicBase || "").replace(/\/+$/, "")}/#watchlist`;
@@ -152,7 +153,6 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile
       const res = await serviceFetch("tickets", `${root}/api/internal/alerts`, {
         fetch: doFetch,
         iss: "lookup",
-        legacySecret: secret,
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -171,7 +171,7 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile
   // Meldet die Wechsel eines frisch geprüften Eintrags und schreibt entry.ticketAlerts fort. Ein
   // fehlgeschlagener Aufruf lässt den Zustand stehen — der nächste Lauf versucht es erneut.
   async function process(entry, { disable = false, reason } = {}) {
-    if (!secret) return entry;
+    if (!serviceAuth.isReady()) return entry;
     const transitions = transitionsOf(entry, { disable, reason });
     if (!transitions.length) return entry;
     const next = { ...(entry.ticketAlerts || {}) };
@@ -205,7 +205,7 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile
     return retrying;
   }
   async function retryPendingOnce() {
-    if (!secret || !outboxFile) return 0;
+    if (!serviceAuth.isReady() || !outboxFile) return 0;
     let list = readOutbox();
     if (!list.length) return 0;
     const blocked = new Set();
@@ -244,7 +244,7 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile
     return sent;
   }
 
-  return { process, send, retryPending, pending: () => readOutbox(), enabled: !!secret };
+  return { process, send, retryPending, pending: () => readOutbox(), enabled: !!serviceAuth.isReady() };
 }
 
 module.exports = { findingsOf, transitionsOf, createWatchTickets, outboxBackoffMs, SSL_WARN_DAYS, DOMAIN_WARN_DAYS };

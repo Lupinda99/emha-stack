@@ -1,9 +1,8 @@
 // Interne Endpunkte für das Kundenportal (App `portal`), Spec
 // docs/superpowers/specs/2026-09-24-kundenportal-design.md §1.2, Schritt 1.
 //
-// Eigenes Geheimnis PORTAL_API_SECRET: server.js prüft es für /api/internal/portal/* VOR der
-// allgemeinen X-Internal-Auth-Sperre (CUSTOMERS_INTERNAL_SECRET) und lässt CUSTOMERS_INTERNAL_SECRET
-// hier nie durch (siehe server.js). Ein kompromittiertes Portal bekommt über diesen Router NIE
+// Eigene Prüfung: server.js lässt /api/internal/portal/* nur mit einem Dienst-Token von portal zu,
+// VOR der allgemeinen Aufrufer-Prüfung (siehe server.js). Ein kompromittiertes Portal bekommt über diesen Router NIE
 // mehr als: Login-Kandidaten zu einer eingegebenen Adresse, den eigenen Kontakt-/Kundendatensatz
 // beim Live-Check, das Kundenlogo — nie den ganzen Kundenstamm, nie Schreibzugriff.
 //
@@ -130,7 +129,7 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
 
   // PATCH /contacts/:id/profile {name?, phone?, mobile?, notify?} — „Mein Profil“ im Kundenportal
   // (Tiefe-Runde portal-inhalte). Der EINZIGE schreibende Portal-Weg in customers, deshalb doppelt
-  // gebunden: PORTAL_API_SECRET (server.js) UND ein von customers selbst ausgestellter, gerade
+  // gebunden: Dienst-Token von portal (server.js) UND ein von customers selbst ausgestellter, gerade
   // gültiger Kontext (X-Portal-Context), dessen Kontakt genau :id ist -- ein kompromittiertes Portal
   // kann so nur den Kontakt ändern, der gerade angemeldet ist, und nur diese vier Felder. E-Mail,
   // Zugang, Rolle und Kunde sind hier nie änderbar. Jede Änderung steht im Protokoll der Kundenakte.

@@ -4,10 +4,10 @@
 // dann löscht der Aufräumlauf NICHTS wegen Authentik, lieber zu spät als ein aktives Konto zu früh.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
-  const secret = process.env.SETTINGS_INTERNAL_SECRET || "";
-  if (!secret || !fetchImpl) return null;
+  if (!serviceAuth.isReady() || !fetchImpl) return null;
   const base = (process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -15,7 +15,6 @@ async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {
     const res = await serviceFetch("settings", `${base}/api/internal/users`, {
       fetch: fetchImpl,
       iss: "doku",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: ctrl.signal,
     });

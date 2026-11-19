@@ -3,6 +3,7 @@
 // (CUSTOMERS_INTERNAL_SECRET, 404). Gemockter Pool wie in console-api.test.js: geprüft wird die
 // Abfrage und was aus dem Ergebnis wird; die echte SQL prüft audit-export-db.test.js (TEST_DB).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -49,13 +50,14 @@ function router(pool = fakePool()) {
   return internalConsoleRouter({ getPool: () => pool, secret: "geheim", domain: "example.test", search: async () => [], auditExport: L.createExportHandler({ app: "doku", sources: auditSources(() => pool) }) });
 }
 
-test("hinter dem Console-Geheimnis (404), nur settings (403)", async () => {
+test("hinter der Console-Sperre: nur ein Token von settings, sonst 404", async () => {
   assert.equal((await call(router(), { headers: { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" } })).status, 404);
-  assert.equal((await call(router(), { headers: { "X-Internal-Auth": "geheim", "X-Stack-Caller": "tickets" } })).status, 403);
+  assert.equal((await call(router(), { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "doku") })).status, 404, "fremder Absender scheitert schon an der Sperre");
+  assert.equal((await call(router(), { headers: { "X-Internal-Auth": "geheim", "X-Stack-Caller": "settings" } })).status, 404, "altes Geheimnis allein → 404");
 });
 
 test("Normalform: Kunde zentral, IP-Präfix, Scrub, Kennung des Datensatzes, keine Kundennamen", async () => {
-  const r = await call(router(), { headers: { "X-Internal-Auth": "geheim", "X-Stack-Caller": "settings" } });
+  const r = await call(router(), { headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "doku") });
   assert.equal(r.status, 200);
   assert.equal(r.body.app, "doku");
   assert.deepEqual(r.body.entries.map((e) => e.sourceId), ["audit_log:11", "audit_log:12"], "Zeile 13 ist zu jung, 14 kommt erst nach ihr");
@@ -71,11 +73,11 @@ test("Normalform: Kunde zentral, IP-Präfix, Scrub, Kennung des Datensatzes, kei
 
 test("Abfrage: Cursor, Wartezeit und Seitengröße als Parameter", async () => {
   const pool = fakePool();
-  await call(router(pool), { headers: { "X-Internal-Auth": "geheim", "X-Stack-Caller": "settings" }, query: { limit: "50", since: L.encodeCursor({ audit_log: 3 }) } });
+  await call(router(pool), { headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "doku"), query: { limit: "50", since: L.encodeCursor({ audit_log: 3 }) } });
   assert.deepEqual(pool.calls[0].params, [3, SETTLE_SECONDS, 50]);
 });
 
 test("andere Pfade laufen unverändert weiter", async () => {
-  const r = await call(router(), { path: "/sonstwas", headers: { "X-Internal-Auth": "geheim" } });
+  const r = await call(router(), { path: "/sonstwas", headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "doku") });
   assert.equal(r.nextCalled, true);
 });

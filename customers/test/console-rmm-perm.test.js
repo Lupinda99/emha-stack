@@ -4,6 +4,7 @@
 // (Cockpit, Probleme eines Kunden). Getestet mit BEIDEN Rollen: ohne Recht sieht der Nutzer nichts davon,
 // mit Recht (und als Admin) bleibt alles wie vorher.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -101,7 +102,7 @@ const fakeFetch = async (url) => {
 
 before(async () => {
   await new Promise((r) => settings.listen(0, "127.0.0.1", r));
-  process.env.SETTINGS_PERMS_SECRET = "perms-secret";
+  require("@emha/stack-core/service-auth-testkit").install("customers");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   const { createApp } = require("../server");
   server = await listen(createApp({ fetch: fakeFetch, consoleTimeoutMs: 500, cockpitTimeoutMs: 500, cockpitApps: [{ slug: "doku", label: "Dokumentation" }, { slug: "tickets", label: "Service Desk" }] }));
@@ -111,7 +112,7 @@ before(async () => {
 after(() => {
   server.close();
   settings.close();
-  delete process.env.SETTINGS_PERMS_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("customers");
   delete process.env.SETTINGS_URL;
 });
 

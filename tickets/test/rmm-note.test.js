@@ -4,6 +4,7 @@
 // Absender nur doku (nur Dienst-Token), Validierung als eigener
 // ablehnender Schritt, Bindung an Gerät und Kunde des Tickets, Wortlaut baut tickets selbst, keine
 // Wirkung auf Status, Reaktionszeit oder Benachrichtigungen, Obergrenze je Ticket.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -23,7 +24,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-rmm-note-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.SERVICE_KEY_TICKETS = KEYS.tickets.priv;

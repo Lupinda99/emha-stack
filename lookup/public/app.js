@@ -840,7 +840,7 @@ async function renderWatchlistTab() {
           return;
         }
         if (enabled && !body.intake) {
-          await window.stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+          await window.stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (Dienst-Schlüssel fehlt) — bis dahin entsteht kein Ticket.");
         }
         await loadList();
       });

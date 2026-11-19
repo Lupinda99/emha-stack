@@ -1,8 +1,7 @@
 // Härtung 2026-09-26 (haert-secrets): eigenes Kundenstamm-Geheimnis je Dienst. Die Kette muss an
 // allen Stellen zusammenpassen, sonst fällt ein Dienst nach dem Setzen der Geheimnisse mit 401 aus:
 //   Allowlist (customers/lib/caller-auth.js) ⇔ @emha/stack-core/customers-caller + install() in server.js
-//   ⇔ compose (CUSTOMERS_CALLER_SECRET beim Aufrufer, CUSTOMERS_SECRET_<APP> bei customers)
-//   ⇔ scripts/secrets/add-customers-secrets.sh ⇔ Installer (scripts/install/lib.sh) ⇔ .env.example.
+//   (seit vf-w3b-auth nur noch Dienst-Tokens; die früheren CUSTOMERS_SECRET_<APP> sind überall entfernt).
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -50,28 +49,15 @@ test("server.js jeder App installiert den Wrapper mit dem eigenen Namen, vor exp
   }
 });
 
-test("compose: Aufrufer bekommt CUSTOMERS_CALLER_SECRET, customers alle CUSTOMERS_SECRET_<APP>", () => {
-  const cust = serviceBlock("customers");
-  for (const app of KNOWN_CALLERS) {
-    const v = `CUSTOMERS_SECRET_${upper(app)}`;
-    const block = serviceBlock(app);
-    assert.ok(block, `${app}: kein Dienst`);
-    assert.match(block, new RegExp(`^\\s+CUSTOMERS_CALLER_SECRET: \\$\\{${v}:-\\}\\s*$`, "m"), app);
-    assert.match(cust, new RegExp(`^\\s+${v}: \\$\\{${v}:-\\}\\s*$`, "m"), `customers: ${v}`);
-  }
-});
-
-test("Nachrüst-Skript, Installer und .env.example kennen jeden Schlüssel", () => {
-  const script = read("scripts/secrets/add-customers-secrets.sh");
-  const lib = read("scripts/install/lib.sh");
-  const example = read(".env.example");
-  const appsLine = /APPS="([^"]+)"/.exec(script)[1].split(/\s+/);
-  for (const app of KNOWN_CALLERS) {
-    const v = `CUSTOMERS_SECRET_${upper(app)}`;
-    assert.ok(appsLine.includes(upper(app)), `Skript: ${app}`);
-    assert.ok((lib.match(new RegExp(`\\b${v}\\b`, "g")) || []).length >= 2, `lib.sh (Pflicht + Hex): ${v}`);
-    assert.match(example, new RegExp(`^${v}=$`, "m"), `.env.example: ${v}`);
-  }
+// Seit vf-w3b-auth (2026-11-19) gibt es keine Kundenstamm-Geheimnisse je Dienst mehr: Aufrufe an
+// customers laufen nur per Dienst-Token. Kein Container, kein Skript, kein Installer kennt sie noch.
+const OLD = /\b(CUSTOMERS_SECRET_[A-Z_]+|CUSTOMERS_CALLER_SECRET|CUSTOMERS_INTERNAL_SECRET)\b/;
+test("compose, Nachrüst-Skript, Installer und .env.example kennen keine Kundenstamm-Dienstgeheimnisse mehr", () => {
+  const code = (txt) => txt.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.doesNotMatch(code(compose), OLD, "docker-compose.yml");
+  assert.doesNotMatch(code(read("scripts/secrets/add-customers-secrets.sh")), OLD, "add-customers-secrets.sh");
+  assert.doesNotMatch(read("scripts/install/lib.sh"), OLD, "lib.sh");
+  assert.doesNotMatch(code(read(".env.example")), OLD, ".env.example");
 });
 
 // Folgeauftrag: Oberflächen-Geheimnis des Kundenstamms. Kennt ein App-Container es, kann er mit
@@ -80,8 +66,10 @@ test("CUSTOMERS_UI_SECRET: nur Caddy und customers, Caddy stempelt es für custo
   const services = compose.split("\n").map((l) => /^  ([a-z0-9-]+):\s*$/.exec(l)).filter(Boolean).map((m) => m[1]);
   const holders = services.filter((s) => /CUSTOMERS_UI_SECRET/.test(serviceBlock(s) || ""));
   assert.deepEqual(holders.sort(), ["caddy", "customers"]);
-  assert.match(serviceBlock("customers"), /^\s+UI_SECRET: \$\{CUSTOMERS_UI_SECRET:-\}\s*$/m);
-  assert.match(serviceBlock("caddy"), /^\s+CUSTOMERS_UI_SECRET: \$\{CUSTOMERS_UI_SECRET:-\$\{CUSTOMERS_INTERNAL_SECRET\}\}\s*$/m);
+  // Pflicht, ohne Rückfall auf das frühere gemeinsame Geheimnis (vf-w3b-auth).
+  assert.match(serviceBlock("customers"), /^\s+UI_SECRET: \$\{CUSTOMERS_UI_SECRET\}\s*$/m);
+  assert.match(serviceBlock("caddy"), /^\s+CUSTOMERS_UI_SECRET: \$\{CUSTOMERS_UI_SECRET\}\s*$/m);
+  assert.doesNotMatch(serviceBlock("customers"), /^\s+INTERNAL_SECRET:/m, "customers braucht kein INTERNAL_SECRET mehr");
   assert.doesNotMatch(serviceBlock("caddy"), /CUSTOMERS_INTERNAL_SECRET: /, "Caddy braucht das gemeinsame Geheimnis nicht mehr");
   const caddyfile = read("caddy/Caddyfile");
   assert.doesNotMatch(caddyfile, /\{env\.CUSTOMERS_INTERNAL_SECRET\}/);

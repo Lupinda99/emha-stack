@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Rollen (Rechtegruppen): Vorlagen, Kippschalter-Pflege, Zuordnung und die interne Auskunft.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");

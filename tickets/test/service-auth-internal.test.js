@@ -2,6 +2,7 @@
 // customers, Geräteakte/Offboarding nur doku, Alarme status/doku/lookup, Mail-Eingang settings,
 // Anonymisieren customers, Runbook-Notiz runbooks, Portal portal), alter Weg nur ohne strict,
 // Nutzer-Kopfzeilen nur vom legitimen Absender, App-Sperre bleibt am Caddy-Geheimnis.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -21,15 +22,13 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-service-auth-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
-process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.SERVICE_KEY_TICKETS = KEYS.tickets.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
-delete process.env.TICKETS_INBOUND_SECRET;
 
 const { createApp } = require("../server");
 const sa = require("@emha/stack-core/service-auth");

@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // „Verknüpft" (Paket objektref): GET /api/internal/related — Kunde → Monitore mit Zustand als Wort.
 // Auth wie attention (CUSTOMERS_INTERNAL_SECRET, sonst 404), ohne Aufrufer leer, ungültige Referenz 400.
 const { test, before, after } = require("node:test");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-related-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 
@@ -18,7 +19,7 @@ const { createApp } = require("../server");
 
 const db = getDb();
 const C = "11111111-2222-3333-4444-555555555555";
-const ACTOR = { "X-Internal-Auth": "cust-secret", "X-Console-Actor": "m.muster", "X-Console-Groups": "tool-status" };
+const ACTOR = require("@emha/stack-core/service-auth-testkit").headers("customers", "status", { "X-Console-Actor": "m.muster", "X-Console-Groups": "tool-status" }); // Dienst-Token (vf-w3b-auth)
 let server;
 let base;
 const ids = {};

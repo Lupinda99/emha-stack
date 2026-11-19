@@ -146,7 +146,7 @@ function createApp() {
   // Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Sync aus: die App läuft lokal weiter wie bisher,
   // Tests brauchen keinen Kundenstamm. refs sind alle Tabellen mit Fremdschlüssel auf customers.id.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-  const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  const SERVICE_READY = serviceAuth.isReady();
   // „Aus doku übernehmen" (Paket K): dasselbe Geheimnis wie beim Kundenstamm-Abgleich, kein neues
   // — doku prüft seine /api/internal/customers/*-Routen ebenfalls gegen CUSTOMERS_INTERNAL_SECRET
   // (siehe doku/central-customers.js). DOKU_URL folgt derselben Konvention wie CUSTOMERS_URL: fester
@@ -157,14 +157,13 @@ function createApp() {
   // definiert, weil sowohl customerRow() (Knopf ein-/ausblenden) als auch die doku-Import-Routen
   // weiter unten sie brauchen.
   function dokuAvailableFor(customer) {
-    return !!(customerSync && CUSTOMERS_INTERNAL_SECRET && customer.central_id);
+    return !!(customerSync && SERVICE_READY && customer.central_id);
   }
   let customerSync = null;
-  if (CUSTOMERS_INTERNAL_SECRET) {
+  if (SERVICE_READY) {
     customerSync = createCustomerSync({
       app: "emergency",
       baseUrl: CUSTOMERS_URL,
-      secret: CUSTOMERS_INTERNAL_SECRET,
       // Feinschliff A (E12): Zusammenführen ohne Dubletten (lib/merge-dedupe.js).
       adapter: withMergeDedupe(db, sqliteAdapter(db, {
         table: "customers",
@@ -189,7 +188,7 @@ function createApp() {
       log: console,
     });
   } else {
-    console.warn("customers-sync (emergency): CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich aus, Kunden bleiben lokal.");
+    console.warn("customers-sync (emergency): Dienst-Schlüssel SERVICE_KEY_EMERGENCY fehlt — Kundenstamm-Abgleich aus, Kunden bleiben lokal.");
   }
   app.locals.customerSync = customerSync;
   // start() wirft laut Bibliothek nie (adopt()/pull() fangen ihre Fehler selbst ab) — trotzdem mit
@@ -206,7 +205,7 @@ function createApp() {
   // Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
   // SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
   function customersAuthOk(req, allow) {
-    return serviceAuth.authenticateService(req, { app: "emergency", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: "emergency", allow }).ok;
   }
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
     if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
@@ -540,10 +539,9 @@ function createApp() {
   // Kennungen nicht erreichbar (404). Wer gehandelt hat, schickt doku im Kopf X-Doku-Actor (dort
   // angemeldet und mit rmm.incident geprüft); emergency übernimmt ihn nur über den geprüften doku-Weg
   // und kennzeichnet ihn im Protokoll als „über doku: <Name>“ — ein Body-Feld zählt nicht.
-  const EMERGENCY_INCIDENT_SECRET = process.env.EMERGENCY_INCIDENT_SECRET || "";
   // Seit Paket service-auth: Dienst-Token von doku, EMERGENCY_INCIDENT_SECRET nur Übergang.
   function incidentAuthOk(req) {
-    return serviceAuth.authenticateService(req, { app: "emergency", allow: ["doku"], legacy: EMERGENCY_INCIDENT_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: "emergency", allow: ["doku"] }).ok;
   }
   const internalJson = express.json({ limit: "32kb" });
   function internalCustomer(req, res) {
@@ -673,12 +671,11 @@ function createApp() {
   // UND es gibt eine freigegebene Fassung -- geliefert wird ausschließlich deren festgeschriebener
   // Stand, nie der Entwurf, nie das Änderungsprotokoll mit Mitarbeiternamen. Jede Form von „nicht
   // berechtigt“ ist 404 bzw. {available:false}.
-  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
   const portalContext = require("@emha/stack-core/portal-context");
   // Seit Paket service-auth: Dienst-Token von portal, PORTAL_API_SECRET nur Übergang.
   function portalAuthOk(req) {
-    return serviceAuth.authenticateService(req, { app: "emergency", allow: ["portal"], legacy: PORTAL_API_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: "emergency", allow: ["portal"] }).ok;
   }
   // Liefert die freigegebene Fassung für den Kunden des Kontexts oder null. Filter in SQL: Kunde über
   // die signierte zentrale Kennung, aktiv, Schalter an, jüngste Freigabe. Re-Audit R3 E-R1: NIE eine
@@ -1207,13 +1204,12 @@ function createApp() {
   // Feinschliff A (E13): der Kontakt merkt sich seitdem die Person (source_username); zieht sie die
   // Einwilligung zurück, entfernt der Abgleich unten die kopierten Nummern (lib/staff-consent.js).
   async function fetchStaffContacts({ limit = 200 } = {}) {
-    if (!CUSTOMERS_INTERNAL_SECRET) return { available: false, contacts: [] };
+    if (!SERVICE_READY) return { available: false, contacts: [] };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     try {
       const r = await serviceAuth.serviceFetch("profile", `${PROFILE_URL}/api/internal/staff-contacts`, {
         iss: "emergency",
-        legacySecret: CUSTOMERS_INTERNAL_SECRET,
         headers: { accept: "application/json" },
         signal: controller.signal,
       });
@@ -1772,7 +1768,7 @@ function createApp() {
   app.patch("/api/customers/:id/processes/order", loadCustomer, reorder({ table: "processes", column: "order_index", label: "Geschäftsprozesse" }));
 
   // --- Übungen mit Nachweis (emergency-tiefe E6) -----------------------------------------------------
-  const runbooks = createRunbooksClient({ baseUrl: RUNBOOKS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+  const runbooks = createRunbooksClient({ baseUrl: RUNBOOKS_URL });
   const RUN_FINAL = ["erledigt", "abgebrochen"];
   const RUN_REFRESH_MS = 60 * 1000;
   const exerciseQ = {
@@ -1977,7 +1973,7 @@ function createApp() {
     if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
     let facts;
     try {
-      facts = await fetchDokuFacts({ baseUrl: DOKU_URL, secret: CUSTOMERS_INTERNAL_SECRET, centralId: req.customer.central_id });
+      facts = await fetchDokuFacts({ baseUrl: DOKU_URL, centralId: req.customer.central_id });
     } catch (err) {
       if (err instanceof DokuUnavailableError) return res.status(503).json({ error: err.message });
       throw err;
@@ -1995,7 +1991,6 @@ function createApp() {
     try {
       const facts = await fetchDokuFacts({
         baseUrl: DOKU_URL,
-        secret: CUSTOMERS_INTERNAL_SECRET,
         centralId: req.customer.central_id,
         timeoutMs: 3000,
       });
@@ -2030,7 +2025,7 @@ function createApp() {
 
     let facts;
     try {
-      facts = await fetchDokuFacts({ baseUrl: DOKU_URL, secret: CUSTOMERS_INTERNAL_SECRET, centralId: req.customer.central_id });
+      facts = await fetchDokuFacts({ baseUrl: DOKU_URL, centralId: req.customer.central_id });
     } catch (err) {
       if (err instanceof DokuUnavailableError) return res.status(503).json({ error: err.message });
       throw err;
@@ -2306,7 +2301,7 @@ function createApp() {
   // überfällige Prüfungen, an tool-emergency. Läuft nur mit SETTINGS_INTERNAL_SECRET; ob die Mail
   // wirklich rausgeht, entscheidet settings (Ereignis emergency.review_due, Vorgabe aus). Wirft nie.
   async function runReminders(now = Date.now()) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { sent: false, reason: "kein-secret" };
+    if (!serviceAuth.isReady()) return { sent: false, reason: "kein-secret" };
     const month = new Date(now).toISOString().slice(0, 7);
     const key = `${REMINDER_EVENT}:${month}`;
     if (db.prepare("SELECT 1 FROM reminder_log WHERE key = ?").get(key)) return { sent: false, reason: "schon-verschickt" };

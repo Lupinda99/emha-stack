@@ -19,7 +19,6 @@
 //   const sync = createCustomerSync({
 //     app: "tickets",
 //     baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-//     secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 //     adapter: sqliteAdapter(db, { table: "customers", refs: [["tickets", "customer_id"]] }),
 //   });
 //   await sync.start();
@@ -201,7 +200,6 @@ function quoteIdent(name) {
 function createCustomerSync({
   app,
   baseUrl = "http://customers:3000",
-  secret,
   adapter,
   intervalMs = DEFAULT_INTERVAL_MS,
   freshMs = DEFAULT_FRESH_MS,
@@ -222,7 +220,7 @@ function createCustomerSync({
   function headers(actor) {
     const h = { accept: "application/json" };
     if (actor) h["X-Actor"] = String(actor).slice(0, 150);
-    return serviceHeaders("customers", { legacySecret: secret, iss: app, headers: h });
+    return serviceHeaders("customers", { iss: app, headers: h });
   }
 
   // Ein Aufruf des Kundenstamms. Netzfehler und Timeout werden zu CustomersUnavailableError;

@@ -1,3 +1,4 @@
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen } = require("./helper");
@@ -40,7 +41,7 @@ before(async () => {
   // Gemocktes fetch: eine App antwortet, eine mit Fehler, eine kennt den Kunden nicht,
   // eine verweigert den Dienst.
   const fakeFetch = async (url, opts) => {
-    calls.push({ url, auth: opts.headers["X-Internal-Auth"] });
+    calls.push({ url, auth: opts.headers["X-Service-Token"] });
     if (url.includes("//tickets:")) return new Response(JSON.stringify({ items: [{ label: "Offene Tickets", value: 3, url: "https://tickets.example/#/tickets" }] }), { headers: { "content-type": "application/json" } });
     if (url.includes("//doku:")) return new Response("{}", { status: 404 });
     if (url.includes("//status:")) return new Response("kaputt", { status: 500 });
@@ -76,7 +77,7 @@ test("Cockpit einer Kundenakte: jede App eine Kachel, Fehler nur in der Kachel",
   assert.equal(byApp.know.ok, false);
   assert.equal(byApp.know.error, "nicht erreichbar");
 
-  assert.ok(calls.every((c) => c.auth === "test"), "jede App bekommt dasselbe Geheimnis");
+  assert.ok(calls.every((c) => /^v1\./.test(String(c.auth))), "jede App bekommt dasselbe Geheimnis");
   assert.ok(calls.some((c) => c.url.startsWith(`http://tickets:3000/api/internal/customers/${customer.id}/summary`)));
 });
 

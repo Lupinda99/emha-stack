@@ -265,13 +265,12 @@ function groupScope(groups, actor = "") {
 // "error" (alles andere: 5xx, kaputtes JSON, Verbindung abgelehnt).
 // `slug` ist der Docker-Dienstname, `aud` der App-Name im Dienst-Token (Vorgabe: derselbe; bei
 // sites heißt der Dienst sites-gateway). Header setzt serviceFetch (lib/service-auth.js).
-async function callModule(slug, pathname, { secret, actor = "", groups = [], timeoutMs = TIMEOUT_MS, fetchImpl = fetch, aud = slug } = {}) {
+async function callModule(slug, pathname, { actor = "", groups = [], timeoutMs = TIMEOUT_MS, fetchImpl = fetch, aud = slug } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await serviceFetch(aud, internalUrl(slug, pathname), {
       fetch: fetchImpl,
-      legacySecret: secret,
       iss: "customers",
       headers: {
         // Header-Werte sind Byte-Folgen: fetch wirft bei Zeichen über U+00FF (etwa „ł" im
@@ -299,13 +298,12 @@ async function callModule(slug, pathname, { secret, actor = "", groups = [], tim
 // zustellen"). Dieselben Kopfzeilen wie callModule, aber ohne Nutzerkontext — hier spricht der
 // Kundenstamm selbst, kein Mensch. Wirft nie; Rückgabe wie callModule. Header (Dienst-Token, im
 // Übergang das alte Geheimnis) setzt serviceFetch (lib/service-auth.js); `aud` wie bei callModule.
-async function postModule(slug, pathname, body, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, aud = slug } = {}) {
+async function postModule(slug, pathname, body, { timeoutMs = TIMEOUT_MS, fetchImpl = fetch, aud = slug } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await serviceFetch(aud, internalUrl(slug, pathname), {
       fetch: fetchImpl,
-      legacySecret: secret,
       iss: "customers",
       method: "POST",
       headers: {
@@ -331,7 +329,7 @@ async function postModule(slug, pathname, body, { secret, timeoutMs = TIMEOUT_MS
 // Fan-out an mehrere Module. `mods` sind bereits auf die Rechte des Nutzers gefiltert — was hier
 // ankommt, darf angefragt werden. Nicht berechtigte Module tauchen weder in `results` noch in
 // `degraded` auf (Sicherheitsbericht 3.8: „kein Zugriff" ist nicht „nicht erreichbar").
-async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret, actor, groups, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
+async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, actor, groups, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
   const results = [];
   const degraded = [];
   // Der Aufrufer-Kontext steckt im Schlüssel, weil er auch im Aufruf steckt (siehe groupScope).
@@ -354,7 +352,7 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
     }
     // `mod.containerName` überschreibt den Docker-Dienstnamen, wenn er vom Slug abweicht (siehe
     // "sites" in modules.js -- es gibt keinen Dienst, der so heißt).
-    const r = await callModule(mod.containerName || mod.slug, typeof pathname === "function" ? pathname(mod) : pathname, { secret, actor, groups, timeoutMs, fetchImpl, aud: mod.slug });
+    const r = await callModule(mod.containerName || mod.slug, typeof pathname === "function" ? pathname(mod) : pathname, { actor, groups, timeoutMs, fetchImpl, aud: mod.slug });
     if (!r.ok) {
       if (r.reason === "unavailable" && cache) cache.markMissing(mod.slug, capability);
       if (r.reason === "timeout" && cache) cache.noteTimeout(mod.slug);

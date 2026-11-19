@@ -1,12 +1,13 @@
 // Re-Audit R2, Paket R-T3: die Anonymisierung eines Ansprechpartners erreicht den Service Desk —
 // über die Warteschlange pending_ticket_scrubs (Wiederholung bis tickets bestätigt).
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
 const { setup, caller, listen } = require("./helper");
 
 setup("customers-ticket-scrub-");
-process.env.CONTACT_SCRUB_SECRET = "scrub-test";
+require("@emha/stack-core/service-auth-testkit").install("customers");
 process.env.TICKETS_INTERNAL_URL = "http://tickets.test";
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
@@ -17,7 +18,7 @@ const sent = [];
 let ticketsUp = true;
 const fakeFetch = async (url, opts = {}) => {
   if (String(url).includes("/anonymize")) {
-    sent.push({ url: String(url), auth: opts.headers["X-Internal-Auth"], body: JSON.parse(opts.body || "{}") });
+    sent.push({ url: String(url), auth: opts.headers["X-Service-Token"], body: JSON.parse(opts.body || "{}") });
     if (!ticketsUp) throw Object.assign(new Error("ECONNREFUSED"), { name: "TypeError" });
     return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
   }
@@ -44,7 +45,7 @@ test("Sofort anonymisieren: tickets bekommt Kennung und Adress-Hash (nie die Adr
   await new Promise((r) => setTimeout(r, 50));
   const hit = sent.find((s) => s.url.endsWith(`/api/internal/contacts/${encodeURIComponent(k.id)}/anonymize`));
   assert.ok(hit, JSON.stringify(sent));
-  assert.equal(hit.auth, "scrub-test");
+  assert.match(String(hit.auth), /^v1\./);
   assert.equal(hit.body.emailHash, hash("petra@scrub.example"));
   assert.ok(!JSON.stringify(sent).includes("scrub.example"), "Adresse geht nicht im Klartext hinaus");
   assert.equal(pending().length, 0);
@@ -82,13 +83,13 @@ test("Anonymisierung nach Frist (Papierkorb) legt den Auftrag an; zusammengefüh
 });
 
 test("ohne CONTACT_SCRUB_SECRET: kein Aufruf, Auftrag bleibt", async () => {
-  const before = process.env.CONTACT_SCRUB_SECRET;
-  delete process.env.CONTACT_SCRUB_SECRET;
+  const before = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").uninstall("customers");
   sent.length = 0;
   ticketScrub.queue(getDb(), "ct-ohne", "x@y.example");
   const r = await ticketScrub.retry(getDb(), { fetchImpl: fakeFetch, log: null });
   assert.equal(r.done, 0);
   assert.equal(sent.length, 0);
   assert.ok(pending().some((p) => p.contact_central_id === "ct-ohne"));
-  process.env.CONTACT_SCRUB_SECRET = before;
+  require("@emha/stack-core/service-auth-testkit").install("customers");
 });

@@ -126,11 +126,10 @@ const customerAdapter = {
     return baseCustomerAdapter.findByLocalId(id);
   },
 };
-const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const SERVICE_READY = serviceAuth.isReady();
 const sync = createCustomerSync({
   app: "speak",
   baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-  secret: CUSTOMERS_INTERNAL_SECRET,
   adapter: customerAdapter,
 });
 
@@ -141,7 +140,7 @@ const sync = createCustomerSync({
 // schon mit 403 abweisen, bevor er hier ankommt.
 const customersInternalRouter = express.Router();
 // Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
-customersInternalRouter.use(serviceAuth.serviceAuth({ app: "speak", allow: ["customers"], legacy: () => CUSTOMERS_INTERNAL_SECRET, rejectStatus: 404 }));
+customersInternalRouter.use(serviceAuth.serviceAuth({ app: "speak", allow: ["customers"], rejectStatus: 404 }));
 customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
   const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
   if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
@@ -637,7 +636,7 @@ app.get("/api/pricing", (req, res) => res.json(pricingMod.PRICING));
 // verhalten sich wie vor der Anbindung (lokale Anlage/Löschung, keine Netzabhängigkeit — so
 // braucht die bestehende Testsuite keinen erreichbaren Kundenstamm).
 app.get("/api/customers", async (req, res) => {
-  if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
+  if (SERVICE_READY) await sync.ensureFresh();
   // Standard: nur aktive Kunden (Papierkorb ausgeblendet). Der "Inaktive anzeigen"-Bereich der
   // Bibliothek ruft mit ?includeInactive=1 nach, um sie mit dem Wort "im Papierkorb" zu zeigen.
   const includeInactive = req.query.includeInactive === "1" || req.query.includeInactive === "true";
@@ -645,7 +644,7 @@ app.get("/api/customers", async (req, res) => {
 });
 
 app.post("/api/customers", async (req, res) => {
-  if (!CUSTOMERS_INTERNAL_SECRET) {
+  if (!SERVICE_READY) {
     try {
       const c = libraryDb.createCustomer(db, req.body.name);
       return res.status(201).json({ item: c });
@@ -666,7 +665,7 @@ app.post("/api/customers", async (req, res) => {
 // Umbenennen gab es vor der Anbindung nicht als eigene Route (nur Anlegen/Löschen) — Namensänderung
 // ist jetzt immer eine Änderung des Kundenstamms, es gibt dafür keinen lokalen Fallback.
 app.put("/api/customers/:id", async (req, res) => {
-  if (!CUSTOMERS_INTERNAL_SECRET) return res.status(503).json({ error: "Kundenstamm nicht erreichbar" });
+  if (!SERVICE_READY) return res.status(503).json({ error: "Kundenstamm nicht erreichbar" });
   try {
     const row = await sync.rename(req.params.id, req.body.name, currentUser(req));
     res.json({ item: { id: row.id, name: row.name, centralId: row.central_id, number: row.number, active: !!row.active } });
@@ -679,7 +678,7 @@ app.put("/api/customers/:id", async (req, res) => {
 });
 
 app.delete("/api/customers/:id", async (req, res) => {
-  if (!CUSTOMERS_INTERNAL_SECRET) {
+  if (!SERVICE_READY) {
     const ok = libraryDb.deleteCustomer(db, req.params.id);
     if (!ok) return res.status(404).json({ error: "Nicht gefunden" });
     return res.status(204).end();
@@ -1287,12 +1286,12 @@ process.on("unhandledRejection", (err) => {
 // `sync` zurück und steuert beides selbst (eigener Port, eigener Zeitpunkt für sync.start()).
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
-  if (CUSTOMERS_INTERNAL_SECRET) {
+  if (SERVICE_READY) {
     sync.start().catch((err) => console.error("customers-sync: Start fehlgeschlagen", err));
   } else {
-    console.warn("customers-sync: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Abgleich mit dem Kundenstamm deaktiviert.");
+    console.warn("customers-sync: Dienst-Schlüssel SERVICE_KEY_SPEAK fehlt — Abgleich mit dem Kundenstamm deaktiviert.");
   }
   app.listen(PORT, () => console.log(`speak listening on ${PORT}`));
 }
 
-module.exports = { app, db, sync, CustomersUnavailableError, CUSTOMERS_INTERNAL_SECRET };
+module.exports = { app, db, sync, CustomersUnavailableError, SERVICE_READY };

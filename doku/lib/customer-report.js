@@ -120,10 +120,10 @@ async function buildCustomerSummary(db, customerId, monthKey, { now = Date.now()
   return summarize(report, { coverage, alertsOpenAtEnd: openAtEnd, bounds });
 }
 
-function monthlyReportRouter({ getPool, secret, secretMatches, findLocalId, buildReport, coverageFor, alertsOpenAtEnd, now = () => Date.now() }) {
+function monthlyReportRouter({ getPool, secretMatches, findLocalId, buildReport, coverageFor, alertsOpenAtEnd, now = () => Date.now() }) {
   return function monthlyReportMiddleware(req, res, next) {
     if (req.method !== "GET" || req.path !== "/monthly") return next();
-    if (!secretMatches(req, secret)) return res.status(404).end();
+    if (!secretMatches(req)) return res.status(404).end();
     const centralId = String(req.query.customer || "").trim();
     const month = String(req.query.month || "");
     const pool = getPool();

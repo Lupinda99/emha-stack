@@ -2,12 +2,12 @@
 // Anonymisierung im Kundenstamm (lib/contacts.js anonymizeContactRow) trägt queue() den Kontakt in
 // `pending_ticket_scrubs` ein — mit dem SHA-256 seiner (bis eben bekannten) Adresse, nie der Adresse
 // selbst; tickets findet damit auch Tickets, auf denen er nur als Melder-Adresse steht. retry()
-// ruft POST /api/internal/contacts/:id/anonymize in tickets auf (Geheimnis CONTACT_SCRUB_SECRET,
-// nur customers und tickets kennen es) und löscht den Eintrag erst nach Erfolg — ein gerade nicht
+// ruft POST /api/internal/contacts/:id/anonymize in tickets auf (Dienst-Token, tickets lässt
+// dort nur customers zu) und löscht den Eintrag erst nach Erfolg — ein gerade nicht
 // erreichbarer Service Desk verliert den Auftrag also nicht (täglicher Aufräumlauf, lib/trash.js).
 // Ohne Geheimnis bleibt der Eintrag liegen, bis es gesetzt ist. Wirft nie.
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const crypto = require("crypto");
 
 function emailHash(email) {
@@ -30,20 +30,18 @@ function queue(db, contactCentralId, email = null) {
 
 function config() {
   return {
-    secret: process.env.CONTACT_SCRUB_SECRET || "",
     baseUrl: String(process.env.TICKETS_INTERNAL_URL || "http://tickets:3000").replace(/\/+$/, ""),
   };
 }
 
 async function scrub(contactCentralId, hash, { fetchImpl = null, timeoutMs = 5000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!isReady()) return { ok: false, reason: "kein-secret" };
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   try {
     const res = await serviceFetch("tickets", `${baseUrl}/api/internal/contacts/${encodeURIComponent(contactCentralId)}/anonymize`, {
       fetch: doFetch,
       method: "POST",
-      legacySecret: secret,
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(hash ? { emailHash: hash } : {}),
       signal: AbortSignal.timeout(timeoutMs),

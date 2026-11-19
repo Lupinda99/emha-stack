@@ -14,10 +14,10 @@
 // der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen und gehört nicht ins Protokoll).
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 function config() {
   return {
-    secret: process.env.PORTAL_API_SECRET || "",
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
   };
 }
@@ -35,11 +35,10 @@ function reasonFor(status) {
 // `code` (Nahtstellen R3): 6-stelliger Code für den Browser, in dem die Anmeldung angefordert
 // wurde — settings baut ihn in den Text ein (prüft das Format selbst).
 async function sendLoginMail({ to, link, code = null }, { timeoutMs = 10000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/login-mail`, {
-      legacySecret: secret,
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(code ? { to, link, code } : { to, link }),

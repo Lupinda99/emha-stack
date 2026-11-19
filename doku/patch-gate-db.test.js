@@ -4,6 +4,7 @@
 // Notbremse bricht wartende Installationen ab → Rückzug einer Freigabe. Dazu am Offline-Alarm
 // „zuletzt installiert". Läuft nur mit TEST_DB=1 (test-db.js).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("./test-db");
@@ -146,7 +147,7 @@ if (!enabled) {
     // Re-Audit R1 (N9): Tor-Alarme mit Ticket melden das Aufheben als resolved mit Notiz.
     const alertTickets = require("./lib/alert-tickets");
     const sent = [];
-    process.env.TICKETS_ALERTS_SECRET = "gate-secret";
+    require("@emha/stack-core/service-auth-testkit").install("doku");
     alertTickets.setFetch(async (_u, o) => { sent.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => ({ ok: true, action: "resolved" }) }; });
     await q(`UPDATE rmm_alerts SET ticket_label = 'T-5', ticket_url = 'https://t.example.test/#/tickets/5' WHERE kind = 'patch-gate'`);
     try {
@@ -155,7 +156,7 @@ if (!enabled) {
       }
     } finally {
       alertTickets.setFetch(null);
-      delete process.env.TICKETS_ALERTS_SECRET;
+      require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
     }
     assert.ok(sent.length >= 1, "Tor-Alarm mit Ticket gemeldet");
     assert.ok(sent.every((b) => b.state === "resolved" && /^Halt aufgehoben von /.test(b.note)));

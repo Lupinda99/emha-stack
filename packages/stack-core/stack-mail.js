@@ -7,14 +7,14 @@
 // Keine npm-Abhängigkeiten, nur das eingebaute `fetch` (Node >= 18) über serviceFetch aus
 // service-auth.js (Dienst-Token, liegt daneben, Paket service-auth 2026-10-01). Konfiguration aus der
 // Umgebung, bei jedem Aufruf frisch gelesen (Tests und Neustarts ohne Modul-Cache-Falle):
-//   SETTINGS_INTERNAL_SECRET   Pflicht; ohne ihn ist jeder Aufruf ein stilles {ok:false}
+//   SERVICE_KEY_<APP>          Pflicht (Dienst-Token); ohne ihn ist jeder Aufruf ein stilles {ok:false}
 //   SETTINGS_URL               Vorgabe http://settings:3000 (Docker-Netz)
 //
 // Grundsatz: NIE werfen. Ein fehlender Konnektor, ein nicht erreichbarer Dienst oder eine
 // kaputte Antwort ergibt {ok:false, reason}, damit der Aufrufer (Ticketanlage, Prüflauf,
 // Freigabe) nie an einer Mail scheitert.
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch, isReady } = require("./service-auth");
 
 const DEFAULT_URL = "http://settings:3000";
 const TIMEOUT_STATUS_MS = 5000;
@@ -22,21 +22,19 @@ const TIMEOUT_SEND_MS = 35000; // settings selbst gibt dem Versand 30 s
 const TIMEOUT_NOTIFY_MS = 35000;
 
 function config() {
-  const secret = process.env.SETTINGS_INTERNAL_SECRET || "";
   const baseUrl = String(process.env.SETTINGS_URL || DEFAULT_URL).replace(/\/+$/, "");
-  return { secret, baseUrl };
+  return { baseUrl };
 }
 
 async function call(method, path, body, timeoutMs) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!isReady()) return { ok: false, reason: "kein-secret" };
   if (typeof fetch !== "function") return { ok: false, reason: "kein-fetch" };
   let res;
   try {
     const init = {
       method,
       headers: { Accept: "application/json" },
-      legacySecret: secret,
       signal: AbortSignal.timeout(timeoutMs),
     };
     if (body !== undefined) {

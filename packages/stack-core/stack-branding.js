@@ -3,8 +3,8 @@
 // Zwei Logos: das des IT-Betriebs (Einstellungen → Unternehmen, liegt in settings) und das des
 // Kunden (Kundenakte, liegt im Kundenstamm customers). Jede App mit PDF-Export holt beide über die
 // internen Pfade, merkt sie sich 5 Minuten und setzt sie in die Kopfzeile ihrer PDFs:
-//   GET http://settings:3000/api/internal/company/logo        Dienst-Token (Übergang: SETTINGS_INTERNAL_SECRET)
-//   GET http://customers:3000/api/internal/customers/:id/logo Dienst-Token (Übergang: CUSTOMERS_INTERNAL_SECRET)
+//   GET http://settings:3000/api/internal/company/logo        Dienst-Token
+//   GET http://customers:3000/api/internal/customers/:id/logo Dienst-Token
 // Header setzt service-auth.js (liegt daneben, Paket service-auth 2026-10-01).
 // Fehlt ein Geheimnis, ein Logo oder ein Dienst, gibt es eben kein Logo — ein PDF scheitert nie
 // an seinem Schmuck.
@@ -12,7 +12,7 @@
 // Liegt einmal in packages/stack-core (Paket @emha/stack-core); die Apps laden sie mit
 // require("@emha/stack-core/stack-branding") — keine Kopien mehr (Architektur-Review M1, 2026-11-19).
 "use strict";
-const { serviceHeaders } = require("./service-auth");
+const { serviceHeaders, isReady } = require("./service-auth");
 
 const MAX_LOGO_BYTES = 1024 * 1024;
 const MAX_LOGO_DIM = 4000;
@@ -55,9 +55,7 @@ function checkLogo(buf) {
 
 function createBranding({
   settingsUrl = process.env.SETTINGS_URL || "http://settings:3000",
-  settingsSecret = process.env.SETTINGS_INTERNAL_SECRET || "",
   customersUrl = process.env.CUSTOMERS_URL || "http://customers:3000",
-  customersSecret = process.env.CUSTOMERS_INTERNAL_SECRET || "",
   app = "",
   fetchImpl,
   cacheMs = 5 * 60 * 1000,
@@ -67,11 +65,11 @@ function createBranding({
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const cache = new Map(); // key → { at, value }
 
-  async function fetchLogo(url, secret, target) {
-    if (!secret) return null;
+  async function fetchLogo(url, target) {
+    if (!isReady()) return null;
     try {
       const res = await doFetch(url, {
-        headers: serviceHeaders(target, { legacySecret: secret, iss: app }),
+        headers: serviceHeaders(target, { iss: app }),
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return null;
@@ -93,9 +91,8 @@ function createBranding({
   }
 
   const root = (u) => String(u).replace(/\/+$/, "");
-  // settings nimmt für genau diesen Lesepfad auch das Kundenstamm-Geheimnis an — Apps ohne
-  // SETTINGS_INTERNAL_SECRET (know, lookup …) kommen so ans Firmenlogo, nicht aber an den Mailversand.
-  const companyLogo = () => cached("company", () => fetchLogo(`${root(settingsUrl)}/api/internal/company/logo`, settingsSecret || customersSecret, "settings"));
+  // settings lässt diesen Lesepfad für alle Apps mit Firmenlogo im PDF zu (lib/internal-callers.js).
+  const companyLogo = () => cached("company", () => fetchLogo(`${root(settingsUrl)}/api/internal/company/logo`, "settings"));
   const customerLogo = (centralId) => {
     const id = String(centralId || "").trim();
     if (!id || !/^[\w-]{1,100}$/.test(id)) return Promise.resolve(null);

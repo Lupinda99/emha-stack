@@ -2,6 +2,7 @@
 // werden die Verdrahtung (interne Pfade nur vom Kundenstamm, App-Sperre am Caddy-Geheimnis) und
 // die Absender (Monitor-Übernahme an status mit Token).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("lookup"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -23,7 +24,8 @@ const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 
 test("Verdrahtung: /api/internal per Token (Kachel und attention nur customers, Protokoll nur settings), App-Sperre am Caddy-Geheimnis", () => {
   assert.match(src, /INTERNAL_CALLERS = \[\[\/\^\\\/customers\\\/\[\^\/\]\+\\\/summary\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/attention\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/audit-export\\\/\?\$\/, \["settings"\]\]\]/);
-  assert.match(src, /serviceAuth\.authenticateService\(req, \{ app: "lookup", allow: hit \? hit\[1\] : undefined, legacy: CUSTOMERS_SECRET \}\)/);
+  assert.match(src, /serviceAuth\.authenticateService\(req, \{ app: "lookup", allow: hit \? hit\[1\] : undefined \}\)/);
+  assert.doesNotMatch(src.replace(/^\s*\/\/.*$/gm, ""), /legacy:|CUSTOMERS_INTERNAL_SECRET/, "kein Rückfall auf ein Dienst-Geheimnis");
   // App-Sperre aus @emha/stack-core/http (appLock = serviceAuth.hasLegacySecret, packages/stack-core/test).
   assert.match(src, /app\.use\(appLock\(INTERNAL_SECRET\)\);/);
   const internalUse = src.indexOf('app.use("/api/internal"');

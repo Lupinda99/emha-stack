@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("lookup"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed } = require("../lib/customer-trash");
@@ -44,12 +45,12 @@ test("trashedIds(): gelöschte Kunden, geteilter Cache mit list()", async () => 
   assert.equal(calls, 1);
 });
 
-test("trashedIds(): Kundenstamm weg oder ohne Secret -> nichts ausblenden", async () => {
+test("trashedIds(): Kundenstamm weg oder ohne Secret -> nichts ausblenden", () => require("@emha/stack-core/service-auth-testkit").without("lookup", async () => {
   const down = createCustomersProxy({ app: "lookup", secret: "s", fetchImpl: async () => { throw new Error("x"); }, log: quiet });
   assert.equal((await down.trashedIds()).size, 0);
   const none = createCustomersProxy({ app: "lookup", secret: "", fetchImpl: async () => { throw new Error("nie"); }, log: quiet });
   assert.equal((await none.trashedIds()).size, 0);
-});
+}));
 
 test("runRefreshPass mit skip: übersprungene Einträge bleiben unverändert in der Liste", async () => {
   let list = [{ id: "a", customerCentralId: "c1", n: 0 }, { id: "b", n: 0 }];

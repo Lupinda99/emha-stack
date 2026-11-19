@@ -2,6 +2,7 @@
 // pass) landen beim Update in den bestehenden Rollen — sonst verlöre jeder Nicht-Admin z. B. das
 // Lesen in know. Dazu der Express-Baustein createGuard (erlaubt / verboten / gesperrt).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -88,7 +89,7 @@ before(async () => {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
-  process.env.SETTINGS_INTERNAL_SECRET = "perms-secret";
+  require("@emha/stack-core/service-auth-testkit").install("settings");
 });
 after(() => server.close());
 beforeEach(() => {

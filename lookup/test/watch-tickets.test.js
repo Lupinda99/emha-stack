@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("lookup"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Watchlist-Befund → Ticket (Paket alarm-ticket): Befunde, Wechsel, Meldung an tickets und der
 // gemerkte Zustand je Eintrag.
 const test = require("node:test");
@@ -53,7 +54,7 @@ test("process: meldet an tickets, merkt Ticket und Zustand; Fehler lässt den Zu
   const e = await wt.process(sslEntry(5));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "http://tickets.test:3000/api/internal/alerts");
-  assert.equal(calls[0].headers["X-Internal-Auth"], "s");
+  assert.match(String(calls[0].headers["X-Service-Token"] || calls[0].headers["x-service-token"] || ""), /^v1\./);
   assert.deepEqual(
     { source: calls[0].body.source, externalId: calls[0].body.externalId, state: calls[0].body.state, customer: calls[0].body.customerCentralId, url: calls[0].body.url },
     { source: "lookup", externalId: "watch:e1:expiry", state: "firing", customer: "cent-1", url: "https://lookup.example.test/#watchlist" }
@@ -93,10 +94,12 @@ test("process: meldet an tickets, merkt Ticket und Zustand; Fehler lässt den Zu
   assert.equal(offed.ticketAlerts.expiry.state, "resolved");
   assert.deepEqual(transitionsOf({ ...offed, ticketOnFinding: false }, { disable: true }), []);
 
-  const off = createWatchTickets({ secret: "", fetchImpl: async () => { throw new Error("darf nicht"); } });
-  const untouched = await off.process(sslEntry(1));
-  assert.equal(untouched.ticketAlerts, undefined);
-  assert.equal(off.enabled, false);
+  await require("@emha/stack-core/service-auth-testkit").without("lookup", async () => {
+    const off = createWatchTickets({ fetchImpl: async () => { throw new Error("darf nicht"); } });
+    const untouched = await off.process(sslEntry(1));
+    assert.equal(untouched.ticketAlerts, undefined);
+    assert.equal(off.enabled, false);
+  });
 });
 
 // --- Re-Audit R3 L-R1 ------------------------------------------------------------------------------

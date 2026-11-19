@@ -2,26 +2,25 @@
 // passender Ticket-Kategorie, den Durchlauf tatsächlich anlegen (nur auf Klick, nie von selbst),
 // und die mit einem Ticket verknüpften Durchläufe samt Fortschritt anzeigen.
 //
-// Wie lib/doku-devices.js: braucht CUSTOMERS_INTERNAL_SECRET (kein neues Geheimnis — runbooks kennt
-// dasselbe Secret, siehe dessen /api/internal/customers/:centralId/summary). Alles, was schiefgehen
-// kann (kein Secret, runbooks nicht erreichbar, Zeitüberschreitung), endet in { available: false,
+// Wie lib/doku-devices.js: Dienst-Token (runbooks lässt tickets zu, siehe dessen
+// /api/internal/customers/:centralId/summary). Alles, was schiefgehen
+// kann (kein Dienst-Schlüssel, runbooks nicht erreichbar, Zeitüberschreitung), endet in { available: false,
 // reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://runbooks:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 
 function config(overrides) {
   return {
     baseUrl: (overrides && overrides.baseUrl) || process.env.RUNBOOKS_URL || DEFAULT_BASE_URL,
-    secret: (overrides && overrides.secret) || process.env.CUSTOMERS_INTERNAL_SECRET || "",
     timeoutMs: (overrides && overrides.timeoutMs) || DEFAULT_TIMEOUT_MS,
     fetchImpl: (overrides && overrides.fetchImpl) || ((...args) => globalThis.fetch(...args)),
   };
 }
 
 async function doCall(path, { method = "GET", body, ...overrides } = {}) {
-  const { baseUrl, secret, timeoutMs, fetchImpl } = config(overrides);
-  if (!secret) return { available: false, reason: "kein-secret" };
+  const { baseUrl, timeoutMs, fetchImpl } = config(overrides);
+  if (!isReady()) return { available: false, reason: "kein-secret" };
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -29,7 +28,6 @@ async function doCall(path, { method = "GET", body, ...overrides } = {}) {
     const res = await serviceFetch("runbooks", `${root}${path}`, {
       fetch: fetchImpl,
       iss: "tickets",
-      legacySecret: secret,
       method,
       headers: { accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,

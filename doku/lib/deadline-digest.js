@@ -1,3 +1,4 @@
+const serviceAuth = require("@emha/stack-core/service-auth");
 // Wöchentlicher Fristen-Digest (Vertrag Einstellungen, Abschnitt 4: `doku.deadlines_weekly`).
 // Montags früh geht an die Mitglieder der Gruppe tool-doku eine Mail mit allen Fristen der
 // nächsten 30 Tage (und den bereits überfälligen), gruppiert nach Kunde, mit Link auf die
@@ -143,7 +144,7 @@ function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = consol
   let lastWeek = null;
   let running = false;
   async function runOnce({ now = Date.now(), force = false } = {}) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
     if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const week = isoWeek(now);
     if (!force && lastWeek === week) return { skipped: "schon-gesendet" };
@@ -182,7 +183,7 @@ function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = consol
     }
   }
   function start(intervalMs = TICK_MS) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+    if (!serviceAuth.isReady()) return null;
     const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs);
     if (typeof timer.unref === "function") timer.unref();
     return timer;

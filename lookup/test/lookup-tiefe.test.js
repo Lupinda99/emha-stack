@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("lookup"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Tiefe-Paket lookup-go-tiefe: L-2 Verlauf in SQLite, L-3 Kundenkontext und Kundenakte,
 // L-1 Stapelübernahme nach status.
 const test = require("node:test");

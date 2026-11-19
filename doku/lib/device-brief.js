@@ -178,12 +178,12 @@ async function buildBrief(pool, key, { perms, customer = null, now = Date.now(),
 // Dienst-Endpunkte: Dienst-Token von tickets (im Übergang CUSTOMERS_INTERNAL_SECRET), sonst 404.
 // permissionsOf(req) → Promise<Set|null>; ?customer= (zentrale Kundenkennung) bindet das Gerät an den
 // Kunden des Tickets, passt es nicht, ist die Antwort `{}`.
-function briefRouter({ getPool, secret, permissionsOf, activityOf, healthOf }) {
+function briefRouter({ getPool, permissionsOf, activityOf, healthOf }) {
   return function briefMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const m = /^\/([^/]+)\/brief\/?$/.exec(req.path || "");
     if (!m) return next();
-    if (!secretMatches(req, secret, ["tickets"])) return res.status(404).end();
+    if (!secretMatches(req, ["tickets"])) return res.status(404).end();
     if (!KEY_RE.test(m[1])) return res.status(400).json({ error: "Ungültiger Geräteschlüssel." });
     const customer = req.query && req.query.customer ? String(req.query.customer).trim().slice(0, 64) : null;
     Promise.resolve(permissionsOf(req))

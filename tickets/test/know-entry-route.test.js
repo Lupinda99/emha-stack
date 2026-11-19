@@ -5,6 +5,7 @@
 // know_entry_id, Verlaufseintrag) und die Fehlerantwort, wenn know scheitert. Gleiche Bauart wie
 // test/central-mail.test.js (fremde App als http.createServer-Attrappe) bzw. test/events.test.js
 // (schlanker Aufbau, direkte DB-Inserts statt über die API).
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +15,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-know-entry-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "kunden-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // absichtlich nicht erreichbar, der Sync-Pull ist hier nicht das Thema
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -117,7 +118,7 @@ test("Happy Path mit Kunde: Beschreibung + Kommentar gehen an know, nie Zeitbuch
 
   const sent = knowCalls[0];
   assert.equal(sent.path, "/api/internal/entries/from-ticket");
-  assert.equal(sent.headers["x-internal-auth"], "kunden-geheim");
+  assert.match(String(sent.headers["X-Service-Token"] || sent.headers["x-service-token"] || ""), /^v1\./);
   assert.equal(sent.headers["x-origin-app"], "tickets");
   assert.equal(sent.body.title, "3CX – Trunk registriert sich nicht");
   assert.match(sent.body.description, /Papierstau|Trunk/); // aus newTicket()'s description

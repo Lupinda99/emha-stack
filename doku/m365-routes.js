@@ -92,7 +92,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const customerId = idOf(req.params.id);
     if (!customerId) return res.status(400).json({ error: "Ungültige ID" });
     if (!(await liveCustomer(customerId))) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!settings.configured()) return res.status(409).json({ error: "Der Abgleich ist auf dem Server nicht eingerichtet (M365_SYNC_SECRET fehlt)." });
+    if (!settings.configured()) return res.status(409).json({ error: "Der Abgleich ist auf dem Server nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_DOKU fehlt)." });
     let result;
     try {
       result = await sync.runAll({ trigger: "manuell", actor: currentUser(req), customerId });

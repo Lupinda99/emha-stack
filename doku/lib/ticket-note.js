@@ -97,7 +97,7 @@ function viaTicketMiddleware({ getPool, currentUser, notify, log = (m) => consol
 }
 
 // POST an tickets. Wirft nie: Netzfehler, Zeitüberschreitung und Fehlerstatus kommen als Ergebnis zurück.
-async function notifyTicket({ ticketId, payload }, { ticketsUrl = "http://tickets:3000", secret, fetchImpl, timeoutMs = TIMEOUT_MS } = {}) {
+async function notifyTicket({ ticketId, payload }, { ticketsUrl = "http://tickets:3000", fetchImpl, timeoutMs = TIMEOUT_MS } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -105,7 +105,6 @@ async function notifyTicket({ ticketId, payload }, { ticketsUrl = "http://ticket
       method: "POST",
       iss: "doku",
       fetch: fetchImpl,
-      legacySecret: secret || undefined,
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(payload),
       signal: controller.signal,

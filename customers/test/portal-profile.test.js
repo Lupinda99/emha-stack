@@ -2,12 +2,13 @@
 // customers. Doppelt gebunden -- PORTAL_API_SECRET UND ein gültiger, selbst ausgestellter Kontext,
 // dessen Kontakt genau :id ist. Nur Name, Telefon, Mobil, Benachrichtigungen; nie E-Mail/Zugang.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");
 
 setup("customers-portal-profile-");
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("customers");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 const { createApp } = require("../server");
 const portalContext = require("@emha/stack-core/portal-context");
@@ -16,7 +17,7 @@ const { getDb } = require("../lib/db");
 let server;
 let base = "";
 const call = caller(() => base);
-const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("portal", "customers"); // Dienst-Token (vf-w3b-auth)
 
 let custA, custB, petra, kolja, bernd;
 

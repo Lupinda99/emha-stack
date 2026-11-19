@@ -2,6 +2,7 @@
 // (voll / degraded / leer), Fristen aus Verträgen und doku, PDF mit allen Abschnitten, Management-CSV
 // und die HTTP-Routen. Die Quellen selbst (status, doku) testen ihre eigenen Routen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-ku
 process.env.INTERNAL_SECRET = "test";
 process.env.BRAND_NAME = "Beispiel IT";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const MR = require("../lib/monthly-report");
 const CR = require("../lib/customer-report");
@@ -161,13 +162,13 @@ test("fetchAvailability: Aufruf mit Geheimnis, zentraler Kennung und Monat; Antw
   assert.equal(r.monitors.length, 2, "ungültige Monitorzeile fliegt raus");
   assert.equal(r.extra, undefined);
   assert.equal(f.calls[0].url, `http://status:3000/api/internal/report/monthly?customer=${CENTRAL}&month=2026-09`);
-  assert.equal(f.calls[0].headers["X-Internal-Auth"], "geheim");
-  assert.equal(f.calls[0].headers["X-Origin-App"], "tickets");
+  assert.match(String(f.calls[0].headers["X-Service-Token"] || f.calls[0].headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(f.calls[0].headers["X-Origin-App"], undefined);
 });
 
 test("Fan-out-Clients: jeder Fehlerfall wird zu {available:false, reason} — nie ein Fehler, nie geraten", async () => {
   const opts = (fetchImpl) => ({ baseUrl: "http://x", secret: "s", fetchImpl });
-  assert.deepEqual(await RS.fetchAvailability(CENTRAL, "2026-09", { baseUrl: "http://x", secret: "", fetchImpl: fakeFetch(() => json(200, AVAIL)) }), { available: false, reason: "kein-secret" });
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.deepEqual(await RS.fetchAvailability(CENTRAL, "2026-09", { baseUrl: "http://x", secret: "", fetchImpl: fakeFetch(() => json(200, AVAIL)) }), { available: false, reason: "kein-secret" }); });
   assert.deepEqual(await RS.fetchAvailability(null, "2026-09", opts(fakeFetch(() => json(200, AVAIL)))), { available: false, reason: "keine-central-id" });
   assert.deepEqual(await RS.fetchAvailability(CENTRAL, "2026-09", opts(fakeFetch(() => json(404, {})))), { available: false, reason: "nicht-gefunden" });
   assert.deepEqual(await RS.fetchAvailability(CENTRAL, "2026-09", opts(fakeFetch(() => json(500, {})))), { available: false, reason: "http-500" });

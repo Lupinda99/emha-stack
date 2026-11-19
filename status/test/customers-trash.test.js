@@ -3,6 +3,7 @@
 // Pull) entfernt Kunde und alle Kinddaten. Siehe docs/superpowers/plans/
 // 2026-09-21-kundenstamm-papierkorb-app-auftrag.md.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -97,7 +98,7 @@ function jsonRoute(status, body) {
 }
 
 test("Ausblenden: inaktiver Kunde verschwindet aus der Monitor-Liste und den Kennzahlen", async () => {
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("status");
   const db = getDb();
   const active = insertCustomer(db, "Aktiv GmbH", { active: 1 });
   const trashed = insertCustomer(db, "Papierkorb GmbH", { active: 0 });
@@ -246,7 +247,7 @@ test("Purge über den Pull entfernt den Kunden und alle Kinddaten (Zähler vorhe
       handle: jsonRoute(200, { version: 1, customers: [{ id: "central-purge-1", purgedAt: Date.now(), version: 1 }], contacts: [] }),
     },
   ]);
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = stubBase(stub);
   const { app, server } = await listenApp();
   try {

@@ -1,6 +1,7 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export liefert das Änderungsprotokoll
 // (changes) an settings — Allowlist nur settings, Cursor, keine Kontaktwerte, Geheimnisfelder weg.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen } = require("./helper");
@@ -14,7 +15,7 @@ const { matchRoute } = require("../lib/caller-auth");
 let server;
 let base;
 const call = caller(() => base);
-const SETTINGS = { "X-Internal-Auth": "s-sec", "X-Stack-Caller": "settings" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "customers"); // Dienst-Token (vf-w3b-auth)
 
 before(async () => {
   const app = createApp({ appSecrets: new Map([["settings", "s-sec"], ["tickets", "t-sec"]]), log: { warn() {}, log() {}, error() {} } });
@@ -42,7 +43,7 @@ test("settings bekommt die Normalform, fremder Dienst 403, falsches Geheimnis 40
   assert.equal(first.actorRaw, "a.schmidt");
   assert.equal(first.entityType, "customer");
   assert.deepEqual(first.detail, { quelle: "customers", zusammenfassung: "Geändert: Ort", felder: ["Ort"] });
-  assert.equal((await call("GET", "/api/internal/audit-export", { headers: { "X-Internal-Auth": "t-sec", "X-Stack-Caller": "tickets" } })).status, 403);
+  assert.equal((await call("GET", "/api/internal/audit-export", { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") })).status, 403);
   assert.equal((await call("GET", "/api/internal/audit-export", { headers: { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" } })).status, 401);
 });
 

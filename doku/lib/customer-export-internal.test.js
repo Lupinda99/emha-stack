@@ -3,6 +3,7 @@
 // Schrank-PDFs), aber IMMER ohne Passwörter — das breite Fan-out-Geheimnis darf nie Klartext-
 // Zugangsdaten öffnen. Läuft ohne node_modules und ohne Datenbank (gefälschter Pool).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -66,8 +67,8 @@ test("Export: IT-Doku + Schränke als PDF, Audit, nur mit Geheimnis und nur für
     logAudit: async (pool, entry) => audits.push(entry),
   });
   assert.equal((await call(handler, { "X-Internal-Auth": "falsch", "X-Origin-App": "customers" }, { customer: A })).status, 404);
-  assert.equal((await call(handler, { "X-Internal-Auth": "fanout", "X-Origin-App": "status" }, { customer: A })).status, 403);
-  const r = await call(handler, { "X-Internal-Auth": "fanout", "X-Origin-App": "customers" }, { customer: A });
+  assert.equal((await call(handler, require("@emha/stack-core/service-auth-testkit").headers("status", "doku"), { customer: A })).status, 404, "fremder Absender wie ein unbekannter Pfad");
+  const r = await call(handler, require("@emha/stack-core/service-auth-testkit").headers("customers", "doku"), { customer: A });
   assert.equal(r.status, 200);
   const parsed = KIT.parseEnvelope(r.body, { app: "doku", customer: A });
   assert.equal(parsed.error, undefined);
@@ -88,10 +89,10 @@ test("unbekannter Kunde → found=false; PDF-Fehler → übersprungen statt 500"
     buildRackPdf: async () => { throw new Error("kaputt"); },
     logAudit: async () => {},
   });
-  const none = await call(handler, { "X-Internal-Auth": "fanout", "X-Origin-App": "customers" }, { customer: "cccccccc-3333-4333-8333-cccccccccccc" });
+  const none = await call(handler, require("@emha/stack-core/service-auth-testkit").headers("customers", "doku"), { customer: "cccccccc-3333-4333-8333-cccccccccccc" });
   assert.equal(none.status, 200);
   assert.equal(none.body.found, false);
-  const r = await call(handler, { "X-Internal-Auth": "fanout", "X-Origin-App": "customers" }, { customer: A });
+  const r = await call(handler, require("@emha/stack-core/service-auth-testkit").headers("customers", "doku"), { customer: A });
   assert.equal(r.status, 200);
   assert.equal(r.body.files.length, 0);
   assert.equal(r.body.skipped.length, 3);

@@ -31,12 +31,13 @@ test("es gibt Apps mit stack-perms (sonst prüft dieser Test nichts)", () => {
   assert.ok(apps.length >= 10, apps.join(", "));
 });
 
-test("jede App mit stack-perms hat ein Geheimnis für die Rollenabfrage und STACK_ENV", () => {
+test("jede App mit stack-perms hat Dienst-Schlüssel für die Rollenabfrage und STACK_ENV", () => {
   const missing = [];
   for (const app of [...apps, "settings"]) {
     const block = serviceBlock(app);
     if (!block) { missing.push(`${app}: kein Dienst in docker-compose.yml`); continue; }
-    if (!/^\s+(SETTINGS_INTERNAL_SECRET|SETTINGS_PERMS_SECRET):\s*\$\{/m.test(block)) missing.push(`${app}: SETTINGS_INTERNAL_SECRET/SETTINGS_PERMS_SECRET fehlt`);
+    const key = `SERVICE_KEY_${(app === "sites" ? "sites" : app).toUpperCase().replace(/-/g, "_")}`;
+    if (!new RegExp(`^\\s+${key}:\\s*\\$\\{${key}`, "m").test(block) || !/^\s+SERVICE_PUBKEYS:\s*\$\{/m.test(block)) missing.push(`${app}: ${key}/SERVICE_PUBKEYS fehlt (Rollenabfrage per Dienst-Token)`);
     if (!/<<:\s*\*branding-env/.test(block)) missing.push(`${app}: <<: *branding-env (STACK_ENV) fehlt`);
   }
   assert.deepEqual(missing, []);

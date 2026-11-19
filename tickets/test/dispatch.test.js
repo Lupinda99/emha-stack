@@ -14,7 +14,7 @@ process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.TICKETS_TZ = "Europe/Berlin";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.ICAL_FAIL_MAX = "5";
-delete process.env.CUSTOMERS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 

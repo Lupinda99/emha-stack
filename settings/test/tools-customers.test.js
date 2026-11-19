@@ -1,6 +1,7 @@
 // Reiter „Werkzeuge": Kundenstamm-Einstellungen über die interne API von customers.
 // Ein kleiner Stub spielt customers und merkt sich, was ankommt (Geheimnis, Akteur, Nutzlast).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
@@ -27,8 +28,10 @@ function customersStub() {
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => {
-    seen.push({ method: req.method, path: req.path, auth: req.header("x-internal-auth"), actor: req.header("x-actor"), app: req.header("x-origin-app"), body: req.body });
-    if (req.header("x-internal-auth") !== "cust-secret") return res.status(401).send("Unauthorized"); // wie customers seit haert-secrets
+    seen.push({ method: req.method, path: req.path, auth: req.header("x-service-token"), actor: req.header("x-actor"), app: req.header("x-origin-app"), body: req.body });
+    // wie customers seit vf-w3b-auth: nur ein gültiges Dienst-Token von settings
+    const v = require("@emha/stack-core/service-auth").verifyServiceToken(req.header("x-service-token") || "", { aud: "customers" });
+    if (stubMode === "reject" || !v.ok || v.iss !== "settings") return res.status(401).send("Unauthorized");
     if (stubMode === "boom") return res.status(500).json({ error: "SQLITE_BUSY: interne Details" });
     next();
   });
@@ -119,7 +122,7 @@ test("lesen: Einstellungen und Tags in einer Antwort", async () => {
   assert.deepEqual(r.data.settings.tagColors, ["grau", "rot"]);
   assert.equal(r.data.tags[0].name, "Bau");
   assert.equal(r.data.fields[0].label, "Vertragsart");
-  assert.equal(seen.at(-1).auth, "cust-secret");
+  assert.match(String(seen.at(-1).auth), /^v1\./);
   assert.equal(seen.at(-1).app, "settings");
 });
 
@@ -190,7 +193,7 @@ test("Umlaute im Benutzernamen kommen heil als X-Actor an", async () => {
   }
 });
 
-test("Fehler im Kundenstamm: 502 ohne interne Details; falsches Geheimnis und fehlende Anbindung klar benannt", async () => {
+test("Fehler im Kundenstamm: 502 ohne interne Details; abgelehntes Token und fehlende Anbindung klar benannt", async () => {
   stubMode = "boom";
   try {
     const r = await call("GET", "/api/tools/customers");
@@ -199,12 +202,17 @@ test("Fehler im Kundenstamm: 502 ohne interne Details; falsches Geheimnis und fe
   } finally {
     stubMode = "ok";
   }
-  const wrong = createCustomersClient({ baseUrl: `http://127.0.0.1:${stub.address().port}`, secret: "falsch" });
-  const w = await wrong.settings();
-  assert.equal(w.status, 502);
-  assert.match(w.data.error, /CUSTOMERS_INTERNAL_SECRET/);
-  const none = await createCustomersClient({ baseUrl: "http://127.0.0.1:1", secret: "" }).settings();
+  stubMode = "reject";
+  try {
+    const w = await createCustomersClient({ baseUrl: `http://127.0.0.1:${stub.address().port}` }).settings();
+    assert.equal(w.status, 502);
+    assert.match(w.data.error, /Dienst-Token ungültig/);
+  } finally {
+    stubMode = "ok";
+  }
+  const none = await require("@emha/stack-core/service-auth-testkit").without("settings", () => createCustomersClient({ baseUrl: "http://127.0.0.1:1" }).settings());
   assert.equal(none.status, 503);
-  const down = await createCustomersClient({ baseUrl: "http://127.0.0.1:1", secret: "x", timeoutMs: 500 }).settings();
+  assert.match(none.data.error, /SERVICE_KEY_SETTINGS/);
+  const down = await createCustomersClient({ baseUrl: "http://127.0.0.1:1", timeoutMs: 500 }).settings();
   assert.equal(down.status, 502);
 });

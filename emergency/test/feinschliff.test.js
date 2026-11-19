@@ -1,6 +1,7 @@
 // Feinschliff A (Tiefe-Audit T1): E11 Vorfall-Lebenszyklus (Abschluss aus doku, „Heute“),
 // E12 Kundenzusammenführung ohne Dubletten, E13 Einwilligungs-Abgleich der Mitarbeiterkontakte.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,9 +11,7 @@ const http = require("http");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-feinschliff-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
-process.env.EMERGENCY_INCIDENT_SECRET = "incident-secret";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-secret";
 
 // profile-/Kundenstamm-Attrappe: wer hat der Übernahme zugestimmt?
@@ -36,8 +35,8 @@ let db;
 let idA;
 const CENTRAL_A = "aaaaaaaa-1111-0000-0000-000000000001";
 const STAFF = { "X-Internal-Auth": "test", "X-Authentik-Username": "tester", "X-Authentik-Name": "Tina Tester", "X-Authentik-Groups": "admins|tool-emergency" };
-const CONSOLE = { "X-Internal-Auth": "console-secret" };
-const DOKU = { "X-Internal-Auth": "incident-secret", "X-Doku-Actor": encodeURIComponent("Max Technik") };
+const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency"); // Dienst-Token (vf-w3b-auth)
+const DOKU = require("@emha/stack-core/service-auth-testkit").headers("doku", "emergency", { "X-Doku-Actor": encodeURIComponent("Max Technik") }); // Dienst-Token (vf-w3b-auth)
 
 async function call(method, urlPath, { body, headers = STAFF } = {}) {
   const res = await fetch(base + urlPath, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });

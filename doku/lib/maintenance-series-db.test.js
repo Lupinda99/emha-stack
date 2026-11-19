@@ -4,6 +4,7 @@
 // einmal), und: ein Fund des Virenschutzes im Serienfenster öffnet Alarm und Ticket.
 // Läuft nur mit TEST_DB=1 (test-db.js), in der CI über scripts/ci.sh.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -502,7 +503,7 @@ if (!enabled) {
     const avEngine = require("../rmm/av-engine");
     const parse = require("./av-parse");
     process.env.TICKETS_URL = "http://tickets.test:3000";
-    process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+    require("@emha/stack-core/service-auth-testkit").install("doku");
     const posted = [];
     alertTickets.setFetch(async (url, opts) => {
       const body = JSON.parse(opts.body);
@@ -552,7 +553,7 @@ if (!enabled) {
     } finally {
       alertTickets.setFetch(null);
       alertTickets.setAutomation(null);
-      delete process.env.TICKETS_ALERTS_SECRET;
+      require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
     }
   });
 

@@ -2,6 +2,7 @@
 // runbooks-Attrappe), Vorfall-Schnittstelle für doku (Fristen-Uhr, Meldeprotokoll), Attention mit
 // dueAt, Freigabe-Snapshot, Portal (Gültigkeit abgelaufen, Alarmierungsstufen), PDF.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,9 +12,7 @@ const http = require("http");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-tiefe-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
-process.env.EMERGENCY_INCIDENT_SECRET = "incident-secret";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-secret";
 
 // runbooks-Attrappe: Vorlagen, Durchlauf anlegen, Stand abfragen.
@@ -22,7 +21,7 @@ const fakeRunbooks = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
-    runbooksCalls.push({ method: req.method, url: req.url, auth: req.headers["x-internal-auth"], body: body ? JSON.parse(body) : null });
+    runbooksCalls.push({ method: req.method, url: req.url, auth: req.headers["x-service-token"], body: body ? JSON.parse(body) : null });
     res.setHeader("content-type", "application/json");
     if (req.headers["x-internal-auth"] !== "console-secret") return res.writeHead(404).end("{}");
     if (req.url === "/api/internal/exercise-templates") return res.end(JSON.stringify({ templates: [{ id: 7, name: "Notfallübung Ransomware" }] }));
@@ -45,9 +44,9 @@ const STAFF = {
   "X-Authentik-Name": "Tina Tester",
   "X-Authentik-Groups": "admins|tool-emergency",
 };
-const CONSOLE = { "X-Internal-Auth": "console-secret" };
+const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency"); // Dienst-Token (vf-w3b-auth)
 // Review: eigenes Geheimnis nur doku ↔ emergency; wer handelt, steht im Kopf X-Doku-Actor.
-const DOKU = { "X-Internal-Auth": "incident-secret", "X-Doku-Actor": encodeURIComponent("Max Technik") };
+const DOKU = require("@emha/stack-core/service-auth-testkit").headers("doku", "emergency", { "X-Doku-Actor": encodeURIComponent("Max Technik") }); // Dienst-Token (vf-w3b-auth)
 
 async function call(method, urlPath, { body, headers = STAFF } = {}) {
   const res = await fetch(base + urlPath, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -177,7 +176,7 @@ test("Übungen: planen, durchführen, runbooks-Durchlauf starten und Stand nachz
   const started = await call("POST", `/api/customers/${idA}/exercises/${ex.id}/run`, { body: { templateId: 7 } });
   assert.equal(started.status, 201);
   const sent = runbooksCalls.find((c) => c.url === "/api/internal/exercise-runs");
-  assert.equal(sent.auth, "console-secret");
+  assert.match(String(sent.auth), /^v1\./);
   assert.equal(sent.body.customerCentralId, CENTRAL_A);
   assert.match(sent.body.exerciseUrl, /customer=aaaaaaaa/);
   // Stand wurde beim Anlegen mitgeliefert (offen) und wird beim nächsten Laden nachgezogen.

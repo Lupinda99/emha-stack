@@ -1,3 +1,4 @@
+const serviceAuth = require("@emha/stack-core/service-auth");
 // Mail-Benachrichtigungen über den zentralen Dienst `settings` (Vertrag Einstellungen, Abschnitt 4):
 // `status.outage` / `status.recovered` an die Mitglieder der Gruppe tool-status. settings löst die
 // Gruppe auf, prüft die Vorlieben je Nutzer (Vorgabe: Störung an, Entwarnung aus) und versendet.
@@ -68,7 +69,7 @@ function buildMessage({ transition, monitorName, customerName, detail, now, sinc
 
 // transition: "down" | "up". `since` = Beginn des gerade beendeten Vorfalls (nur bei "up").
 function notifyTransition({ monitor, transition, detail, customerName, now, since, baseUrl, brandName }) {
-  if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+  if (!serviceAuth.isReady()) return null;
   if (transition !== "down" && transition !== "up") return null;
   const event = transition === "down" ? EVENTS.outage : EVENTS.recovered;
   const url = baseUrl ? `${baseUrl}/#/monitors?monitor=${monitor.id}` : null;

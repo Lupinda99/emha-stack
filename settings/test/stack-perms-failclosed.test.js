@@ -2,6 +2,7 @@
 // erreichbar, gilt die zuletzt bekannte Antwort höchstens CACHE_MAX_AGE_MS lang, danach (oder ohne
 // jede Antwort) der gesperrte Zustand -- nie die Standardrechte.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
@@ -30,11 +31,11 @@ beforeEach(() => {
   state.up = true;
   state.status = 200;
   state.answers = {};
-  process.env.SETTINGS_INTERNAL_SECRET = "perms-secret";
+  require("@emha/stack-core/service-auth-testkit").install("settings");
 });
 
 test("ohne konfiguriertes Geheimnis: Standardrechte (Einrichtungszustand, kein Ausfall)", async () => {
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("settings");
   const r = await PERMS.permissionsFor("azubi");
   assert.equal(r.source, "standard");
   assert.equal(r.reason, "kein-secret");
@@ -53,7 +54,7 @@ test("settings nicht erreichbar, keine bekannte Rolle: gesperrt statt Standardre
 test("settings antwortet mit Fehler (500/403): ebenfalls gesperrt", async () => {
   state.status = 500;
   assert.equal((await PERMS.permissionsFor("azubi")).source, "gesperrt");
-  process.env.SETTINGS_INTERNAL_SECRET = "falsch";
+  require("@emha/stack-core/service-auth-testkit").install("settings");
   PERMS.clearCache();
   assert.equal((await PERMS.permissionsFor("azubi")).source, "gesperrt");
 });
@@ -98,8 +99,8 @@ test("settings wieder erreichbar: frische Antwort ersetzt den gesperrten Zustand
 
 // Re-Audit R2, Paket R-S2: in Produktion auch ohne Geheimnis gesperrt.
 test("ohne Geheimnis in Produktion (STACK_ENV, NODE_ENV oder STACK_PERMS_STRICT): gesperrt, nicht Standard", async () => {
-  delete process.env.SETTINGS_INTERNAL_SECRET;
-  delete process.env.SETTINGS_PERMS_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("settings");
+  require("@emha/stack-core/service-auth-testkit").uninstall("settings");
   for (const [name, value] of [["STACK_ENV", "production"], ["NODE_ENV", "production"], ["STACK_PERMS_STRICT", "1"]]) {
     const before = process.env[name];
     process.env[name] = value;

@@ -3,6 +3,7 @@
 // eigener Server beantwortet genau die Pfade, die customers-sync.js bzw. lib/doku-import.js
 // aufrufen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ const http = require("http");
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-doku-import-"));
 process.env.INTERNAL_SECRET = "test";
 const SECRET = "kundenstamm-test-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = SECRET;
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 
 // --- Minimaler Kundenstamm-Stub: nur, was customers-sync.js für create()/pull() braucht. -------
 function createCustomersStub() {

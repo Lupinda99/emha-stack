@@ -3,7 +3,7 @@
 // Ist „Eingehende Mails als Tickets übernehmen" eingeschaltet (und nicht durch TICKETS_IMAP_* in
 // der Umgebung gesperrt), holt settings alle 60 s die ungelesenen Nachrichten ab — per IMAP oder
 // Microsoft Graph — und reicht jede geparst an tickets weiter:
-//   POST http://tickets:3000/api/internal/mail/inbound   Dienst-Token (Übergang: TICKETS_INBOUND_SECRET, nur settings + tickets)
+//   POST http://tickets:3000/api/internal/mail/inbound   Dienst-Token (tickets lässt nur settings zu)
 //   2xx → verarbeitet (auch „verworfen"): als gelesen markieren
 //   4xx → dauerhaft kaputt: als gelesen markieren und ins Protokoll
 //         (außer 401/403/404 = Secret/Einrichtung falsch → ungelesen, Durchlauf endet)
@@ -138,16 +138,15 @@ function retrySkipped(db, key) {
   return db.prepare("DELETE FROM inbound_failures WHERE key = ? AND skipped = 1").run(String(key)).changes > 0;
 }
 
-// Ein Durchlauf. options: { deps, fetch, ticketsUrl, secret, audit(entry), parse }
+// Ein Durchlauf. options: { deps, fetch, ticketsUrl, audit(entry), parse }
 async function pollOnce(db, options = {}) {
-  const secret = options.secret !== undefined ? options.secret : process.env.TICKETS_INBOUND_SECRET || "";
   const ticketsUrl = options.ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000";
   const fetchImpl = options.fetch || ((...a) => globalThis.fetch(...a));
   // Erst fragen, ob tickets überhaupt annimmt (TICKETS_IMAP_* belegt → gesperrt). Das hält auch
   // die Anzeige „durch Umgebung belegt" in der Oberfläche aktuell.
   const cfg = connector.stored(db);
   if (cfg.inboundToTickets) {
-    const t = await connector.refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl, secret });
+    const t = await connector.refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl });
     if (t.accepting === false) return { skipped: `tickets nimmt nicht an (${t.reason})` };
   }
   const src = connector.inboundSource(db, options.deps || {});
@@ -188,7 +187,6 @@ async function pollOnce(db, options = {}) {
       res = await serviceFetch("tickets", `${ticketsUrl}/api/internal/mail/inbound`, {
         fetch: fetchImpl,
         iss: "settings",
-        legacySecret: secret,
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
@@ -202,12 +200,12 @@ async function pollOnce(db, options = {}) {
       result.forwarded += 1;
       return "done";
     }
-    // 401/403/404 heißt bei tickets „falsches oder fehlendes Secret" bzw. Endpunkt fehlt — ein
+    // 401/403/404 heißt bei tickets „Dienst-Token abgelehnt" bzw. Endpunkt fehlt — ein
     // Einrichtungsfehler, kein kaputter Brief. Nicht als gelesen markieren, sonst gingen bei einem
-    // vertauschten Secret alle Mails verloren.
+    // falschen Schlüssel alle Mails verloren.
     if (res.status === 401 || res.status === 403 || res.status === 404) {
       result.retry += 1;
-      throw new Error(`tickets lehnt ab (${res.status}) — TICKETS_INBOUND_SECRET bei tickets und settings gleich?`);
+      throw new Error(`tickets lehnt ab (${res.status}) — Dienst-Schlüssel (SERVICE_PUBKEYS) bei tickets und settings aktuell?`);
     }
     if (res.status >= 400 && res.status < 500) {
       const body = await res.text().catch(() => "");

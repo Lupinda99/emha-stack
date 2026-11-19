@@ -28,7 +28,7 @@ test("jede interne Route prüft ein Dienst-Token mit ihrer Absenderliste", () =>
   const routes = [...src.matchAll(/app\.(get|post|put|delete)\("(\/api\/internal[^"]*)"[^\n]*\n\s*if \(!customersAuthOk\(req, (\[[^\]]*\])\)\)/g)];
   assert.deepEqual(Object.fromEntries(routes.map((m) => [m[2], m[3]])), expected);
   assert.equal((src.match(/app\.(get|post|put|delete)\("\/api\/internal/g) || []).length, Object.keys(expected).length, "keine interne Route ohne Prüfung");
-  assert.match(src, /function customersAuthOk\(req, allow\) \{\n\s*return serviceAuth\.authenticateService\(req, \{ app: "share", allow, legacy: CUSTOMERS_INTERNAL_SECRET \}\)\.ok;/);
+  assert.match(src, /function customersAuthOk\(req, allow\) \{\n\s*return serviceAuth\.authenticateService\(req, \{ app: "share", allow \}\)\.ok;/);
 });
 
 test("Nutzer-Kopfzeilen nur vom Kundenstamm, App-Sperre dauerhaft am Caddy-Geheimnis", () => {

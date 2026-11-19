@@ -31,13 +31,13 @@ function hostOf(slug, env) {
   }
 }
 
-async function assistantCatalog({ groups = [], actor = "", secret, fetchImpl, cache, timeoutMs, env = process.env, permissionsFor } = {}) {
+async function assistantCatalog({ groups = [], actor = "", fetchImpl, cache, timeoutMs, env = process.env, permissionsFor } = {}) {
   const mods = allowedWithCapability("assistant", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "assistant",
     pathname: "/api/internal/assistant-catalog",
     cache, ttlMs: TTL_MS, keyOf: (m) => `assistant:${m.slug}`,
-    secret, actor, groups, timeoutMs, fetchImpl,
+    actor, groups, timeoutMs, fetchImpl,
   });
 
   const raw = [];

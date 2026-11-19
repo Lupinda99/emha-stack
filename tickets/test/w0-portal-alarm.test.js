@@ -1,6 +1,7 @@
 // Welle 0, Punkt 6: Alarm-Tickets im Kundenportal. Wird ein Alarm- oder RMM-Regel-Ticket freigegeben,
 // liest der Kunde einen verständlichen Text in Sie-Form statt des rohen Alarmtexts (Quelle, Schwere,
 // Prüfschlüssel). Hat ein Techniker Titel oder Beschreibung selbst geändert, gilt sein Text.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,8 +10,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-w0-portal-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.TICKETS_ALERTS_SECRET = "alerts-test-secret";
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
@@ -22,7 +22,7 @@ const { getDb } = require("../lib/db");
 const portalContext = require("@emha/stack-core/portal-context");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
-const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };
+const ALERT_AUTH = require("@emha/stack-core/service-auth-testkit").headers("status", "tickets"); // Dienst-Token (vf-w3b-auth)
 // Der Portal-Kontext läuft nach 30 s ab -- unter einer festen Uhr (mock.timers) neu ausstellen.
 const portalHeaders = () => ({ "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cent-portal", scope: "all", portalEnabledAt: 1, name: "Petra Musterfrau", email: null }, process.env.PORTAL_CONTEXT_SECRET) });
 const PORTAL = portalHeaders();

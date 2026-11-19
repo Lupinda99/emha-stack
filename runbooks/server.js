@@ -76,8 +76,8 @@ function authUser(req) {
 // Dienstaufruf prüfen (Paket service-auth 2026-10-01): Dienst-Token, dessen Absender in `allow`
 // steht (ohne allow: jede App aus SERVICE_PUBKEYS); das alte Geheimnis nur noch Übergang
 // (zeitkonstant; leer passt nie; im strikten Betrieb — Standard — abgelehnt).
-function internalAuthOk(req, secret, allow) {
-  return serviceAuth.authenticateService(req, { app: "runbooks", allow, legacy: secret }).ok;
+function internalAuthOk(req, allow) {
+  return serviceAuth.authenticateService(req, { app: "runbooks", allow }).ok;
 }
 
 function parseSteps(json) {
@@ -117,7 +117,6 @@ function createApp() {
   // fast jede App kennt. Leer = Rückkanal aus (es entstehen keine Outbox-Einträge).
   const outbox = createTicketOutbox(db, {
     baseUrl: process.env.TICKETS_URL || "http://tickets:3000",
-    secret: () => process.env.TICKETS_RUNBOOKS_SECRET || "",
   });
   app.locals.outbox = outbox;
   // Ereignis-Rückgrat (2026-10-01): runbook.started/runbook.finished (lib/runbook-events.js). Ohne
@@ -131,12 +130,10 @@ function createApp() {
   // läuft mit der lokalen Liste wie bisher weiter, Kunden anlegen/umbenennen/löschen antwortet 503.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 
-  const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-  const sync = CUSTOMERS_INTERNAL_SECRET
+  const sync = SERVICE_READY
     ? createCustomerSync({
         app: "runbooks",
         baseUrl: CUSTOMERS_URL,
-        secret: CUSTOMERS_INTERNAL_SECRET,
         // customers.created_at ist NOT NULL ohne eigenen DEFAULT; `defaults` lässt die Bibliothek
         // sie beim Anlegen trotzdem mitschreiben (kein Tabellen-Rebuild nötig).
         // Re-Audit R3 R-R1: Protokoll nur beim ENDGÜLTIGEN Löschen (lib/db.js withPurgeMarker).
@@ -150,7 +147,7 @@ function createApp() {
         })), FILES_DIR),
       })
     : null;
-  if (!sync) console.warn("runbooks: CUSTOMERS_INTERNAL_SECRET fehlt — Kundenstamm-Sync ist aus, lokale Kundenliste bleibt wie bisher.");
+  if (!sync) console.warn("runbooks: Dienst-Schlüssel SERVICE_KEY_RUNBOOKS fehlt — Kundenstamm-Sync ist aus, lokale Kundenliste bleibt wie bisher.");
   app.locals.sync = sync;
 
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
@@ -168,7 +165,7 @@ function createApp() {
   // CUSTOMERS_INTERNAL_SECRET (nicht das app-eigene INTERNAL_SECRET). Ohne konfiguriertes Secret oder
   // mit falschem Header antwortet die Route mit 404, nie mit 403 (sie verrät nicht, dass es sie gibt).
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     const row = db.prepare("SELECT id, active FROM customers WHERE central_id = ?").get(req.params.centralId);
     // Kunde im Papierkorb: keine Kennzahlen (wie emergency) — seine Durchläufe gelten als nicht vorhanden.
     if (!row || !row.active) return res.status(404).json({ error: "Nicht gefunden" });
@@ -235,26 +232,26 @@ function createApp() {
   // über customers) — dieselbe Prüfung wie attention/search.
   const eventOutboxRoutes = runbookEvents.outboxHandlers();
   app.get("/api/internal/events/outbox-status", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]) || !eventOutboxRoutes) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"]) || !eventOutboxRoutes) return res.status(404).end();
     eventOutboxRoutes.status(req, res);
   });
   app.post("/api/internal/events/outbox-retry", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]) || !eventOutboxRoutes) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"]) || !eventOutboxRoutes) return res.status(404).end();
     eventOutboxRoutes.retry(req, res);
   });
 
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App, gleicher Schutz.
   app.get("/api/internal/assistant-catalog", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
 
   // Zentrales Protokoll (P12): settings holt audit_log ab — dieselbe Prüfung wie /attention, dazu
   // die Aufrufer-Allowlist (nur settings) in lib/audit-export.js; Feld-Allowlist in lib/audit-source.js.
-  app.get("/api/internal/audit-export", createAuditExport({ app: "runbooks", auth: (req, allow) => internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, allow), sources: auditSources(db) }));
+  app.get("/api/internal/audit-export", createAuditExport({ app: "runbooks", auth: (req, allow) => internalAuthOk(req, allow), sources: auditSources(db) }));
 
   app.get("/api/internal/attention", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     const now = Date.now();
     const items = [];
     // Vertrag (Lead, Korrekturrunde 1): `owner` = Username (maschinenlesbar, filterbar über
@@ -443,7 +440,7 @@ function createApp() {
   });
 
   app.get("/api/internal/search", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     const qText = String(req.query.q || "").trim();
     const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
     if (qText.length < 2) return res.json({ results: [] });
@@ -498,7 +495,7 @@ function createApp() {
   // "Automatisierung"). Nur aktive Regeln auf nicht archivierte Vorlagen, Groß-/Kleinschreibung
   // ignoriert (wie tickets/lib/automations.js sameText()).
   app.get("/api/internal/rules", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["tickets"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["tickets"])) return res.status(404).end();
     const category = String(req.query.category || "").trim();
     if (!category) return res.json({ templates: [] });
     const rows = q.rulesByCategory.all(category);
@@ -514,7 +511,7 @@ function createApp() {
   // app-eigenen Secret), braucht aber als einzige hier einen Body. Deshalb ein eigener, lokaler
   // Parser nur für diese Route statt die globale Reihenfolge anzufassen.
   app.post("/api/internal/runs", express.json({ limit: "16kb" }), (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["tickets"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["tickets"])) return res.status(404).end();
     const body = req.body || {};
     const templateId = Number(body.templateId);
     if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });
@@ -551,7 +548,7 @@ function createApp() {
   // Welche Durchläufe sind mit diesem Ticket verknüpft (mit Fortschritt) — tickets zeigt sie in der
   // Ticketakte. Nur sichtbare Durchläufe (Kunde nicht im Papierkorb), wie überall sonst.
   app.get("/api/internal/tickets/:ticketId/runs", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["tickets"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["tickets"])) return res.status(404).end();
     const ticketId = Number(req.params.ticketId);
     if (!Number.isInteger(ticketId) || ticketId <= 0) return res.json({ runs: [] });
     const now = Date.now();
@@ -569,7 +566,7 @@ function createApp() {
   // Notfallübungen aus emergency (emergency-tiefe E6): Vorlagen, Durchlauf anlegen, Stand abfragen.
   // q/createRun/runDetail werden weiter unten definiert — deshalb als späte Aufrufe übergeben.
   require("./lib/exercise-api").register(app, {
-    express, db, secret: CUSTOMERS_INTERNAL_SECRET, internalAuthOk, getQ: () => q,
+    express, db, internalAuthOk, getQ: () => q,
     createRun: (...a) => createRun(...a), runDetail: (id) => runDetail(id), runUrl,
   });
 
@@ -577,7 +574,7 @@ function createApp() {
   // Technikers (`user` = Anmeldename, wie runs.assignee). Nur lesend, dieselbe Auth/Antwortregel
   // wie oben; umgehängt wird in runbooks selbst (Link auf die gefilterte Liste).
   app.get("/api/internal/offboarding", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["doku"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["doku"])) return res.status(404).end();
     const user = String(req.query.user || "").trim().slice(0, 150);
     if (!user) return res.status(404).end();
     const runs = db
@@ -611,7 +608,7 @@ function createApp() {
     build: async (centralId, envelope) => buildRunbooksExport(db, centralId, envelope),
   });
   app.get("/api/internal/export", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     return exportCustomer(req, res);
   });
 
@@ -620,7 +617,7 @@ function createApp() {
   // oben (CUSTOMERS_INTERNAL_SECRET, 404 statt 403/400), `customer` ist die ZENTRALE Kundenkennung
   // (doku kennt runbooks' lokale IDs nicht), `device` der Geräteakte-Schlüssel (g<id>/r<id>).
   app.get("/api/internal/devices/runs", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["doku"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["doku"])) return res.status(404).end();
     const centralId = String(req.query.customer || "").trim();
     const deviceKey = String(req.query.device || "").trim().slice(0, 40);
     if (!centralId || !deviceKey) return res.json({ runs: [] });
@@ -638,7 +635,7 @@ function createApp() {
   // Dieselbe Auth wie oben (CUSTOMERS_INTERNAL_SECRET, sonst 404); Abfrage als eigener, ablehnender
   // Schritt (ungültig: 400); ohne Aufrufer (X-Console-Actor) leer — nie 403 mit Details.
   app.get("/api/internal/related", (req, res) => {
-    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     const query = OBJECT_REF.parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     if (!headerUtf8(req, "X-Console-Actor")) return res.json({ groups: [] });
@@ -651,7 +648,6 @@ function createApp() {
   // „alle Tickets“: abgeschlossene Durchläufe (status erledigt) eines AKTIVEN Kunden, bei denen ein
   // Mitarbeiter „Im Kundenportal zeigen“ eingeschaltet hat (runs.portal_visible, Vorgabe aus). Filter
   // in SQL; nach außen nur die opake runs.portal_ref und die Felder aus lib/portal-nachweis.js.
-  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
   const portalContext = require("@emha/stack-core/portal-context");
   const portalNachweis = require("./lib/portal-nachweis");
@@ -664,7 +660,7 @@ function createApp() {
   // Re-Audit R3 R-R1: nach außen NUR die beim Freigeben festgeschriebene Kopie (runs.portal_snapshot,
   // aus dem run_completed-Snapshot), nie der Live-Stand der Schritte.
   function portalCustomer(req) {
-    if (!internalAuthOk(req, PORTAL_API_SECRET, ["portal"]) || !PORTAL_CONTEXT_SECRET) return null;
+    if (!internalAuthOk(req, ["portal"]) || !PORTAL_CONTEXT_SECRET) return null;
     const ctx = portalContext.verify(req.header("X-Portal-Context"), PORTAL_CONTEXT_SECRET);
     return ctx && ctx.scope === "all" ? ctx.customerCentralId : null;
   }
@@ -676,7 +672,7 @@ function createApp() {
   }
   const portalRouter = express.Router();
   portalRouter.use((req, res, next) => {
-    if (!internalAuthOk(req, PORTAL_API_SECRET, ["portal"])) return res.status(404).end();
+    if (!internalAuthOk(req, ["portal"])) return res.status(404).end();
     res.set("Cache-Control", "no-store");
     next();
   });
@@ -1116,7 +1112,6 @@ function createApp() {
     if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
     const result = await dokuDevices.fetchDevices(customer.central_id || null, {
       baseUrl: process.env.DOKU_URL || "http://doku:3000",
-      secret: CUSTOMERS_INTERNAL_SECRET,
     });
     res.json(result);
   });
@@ -2308,7 +2303,7 @@ function createApp() {
   // idempotent (run_reminders bzw. ticket_outbox) und werfen nie.
   const stackMail = require("@emha/stack-core/stack-mail");
   app.sendReminders = (now = Date.now()) =>
-    reminders.sendReminders(db, { now, notify: stackMail.notify, runUrl, enabled: !!process.env.SETTINGS_INTERNAL_SECRET });
+    reminders.sendReminders(db, { now, notify: stackMail.notify, runUrl, enabled: serviceAuth.isReady() });
   app.flushTicketOutbox = (now = Date.now()) => outbox.flush(now);
 
   // Central error handler (4-arg signature, registered last as Express requires). It never returns

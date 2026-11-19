@@ -3,6 +3,7 @@
 // die Oberfläche weiter. Geprüft: Aufruf (Dienst-Token, Nutzer, Gruppen UTF-8, Kundenbindung),
 // Zwischenspeicher (30 s je Gerät und Nutzer), Ausfall → Wort „nicht verfügbar“, Bereinigung (nie
 // ein Feld, das doku nicht kennt oder das ein Geheimnis wäre) und die Route der Ticketakte.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,7 +13,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-device-brief-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "kunden-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -126,7 +127,7 @@ test("fetchBrief: Aufruf mit Schlüssel, Nutzer und Kunde in der Adresse, Gruppe
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].url, `http://doku.test:3000/api/internal/devices/g12/brief?user=a.schmidt&customer=${CENTRAL}`);
   const h = f.calls[0].opts.headers;
-  assert.equal(h["X-Stack-Caller"], "tickets");
+  assert.equal(h["X-Stack-Caller"], undefined);
   assert.equal(h["X-Internal-Auth"], "kunden-geheim", "Übergang: altes Geheimnis neben dem Token");
   assert.equal(Buffer.from(h["X-Console-Groups"], "latin1").toString("utf8"), "tool-tickets|Gruppe Ä");
   assert.equal(f.calls[0].opts.redirect, "manual");

@@ -86,7 +86,7 @@ test("Kopfzeile jeder App: Name aus APP_NAMES über data-brand=\"app\"", () => {
 // das Kundenportal „portal“, weil es in APP_NAMES fehlte. Jede abgeholte Quelle braucht einen Namen.
 test("Quellen des zentralen Protokolls haben einen Anzeigenamen (nie der Slug)", () => {
   const src = read("settings/lib/audit-collector.js");
-  const slugs = [...src.matchAll(/\{ app: "([\w-]+)", secretEnv:/g)].map((m) => m[1]);
+  const slugs = [...src.matchAll(/\{ app: "([\w-]+)" \}/g)].map((m) => m[1]);
   assert.ok(slugs.includes("portal") && slugs.length >= 8, `Quellen gefunden: ${slugs.join(", ")}`);
   for (const slug of [...slugs, "settings"]) {
     assert.ok(NAMES[slug], `${slug}: kein Name in APP_NAMES (shared/links.js)`);

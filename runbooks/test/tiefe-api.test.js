@@ -1,6 +1,7 @@
 // Tiefe-Runde runbooks-tiefe über die HTTP-Schnittstelle: Formularfelder + Uploads (R4),
 // Bedingungen + Gruppe je Schritt (R8), Liste in SQL + Massenaktionen + CSV (R6), Rückkanal ins
 // Ticket über die Outbox (R3, Attrappe von tickets), Erinnerungen + „Heute“ (R7).
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,8 +11,7 @@ const http = require("http");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-tiefe-api-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
-process.env.TICKETS_RUNBOOKS_SECRET = "rueckkanal-geheim";
+require("@emha/stack-core/service-auth-testkit").install("runbooks");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
@@ -305,7 +305,7 @@ test("R3: Beginn und Abschluss melden sich als Kommentar im Ticket (Outbox, Secr
   await app.flushTicketOutbox(Date.now() + 1000);
   const notes = ticketCalls.filter((c) => c.path === "/api/internal/tickets/77/runbook-note");
   assert.deepEqual(notes.map((c) => c.body.kind), ["started", "completed"]);
-  assert.equal(notes[0].headers["x-internal-auth"], "rueckkanal-geheim");
+  assert.match(String(notes[0].headers["X-Service-Token"] || notes[0].headers["x-service-token"] || ""), /^v1\./);
   assert.equal(notes[1].body.setStatus, "geloest");
   assert.match(notes[1].body.text, /Durchlauf abgeschlossen/);
   assert.match(notes[1].body.text, /2 von 2/);

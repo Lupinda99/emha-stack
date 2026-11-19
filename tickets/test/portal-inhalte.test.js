@@ -2,6 +2,7 @@
 // selbst schließen, Zufriedenheit, freigegebene Monatsberichte. Schwerpunkt Mandantentrennung:
 // Kunde A sieht nichts von Kunde B, nicht Freigegebenes bleibt unsichtbar -- auch per Direkt-Kennung.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-portal-inhalte-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";

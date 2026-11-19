@@ -1,6 +1,7 @@
 // Nahtstellen R3 (S2-Audit Bug 2): ein Reverse-Charge-Lauf lässt sich mit einer alten DATEV-Vorlage
 // ohne Erlöskonto für den Steuerfall nicht mehr festschreiben — vorher ging das, der Export
 // scheiterte aber für immer, weil die Vorlage im unveränderlichen Snapshot hängt.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-datev-sonderkonto-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const F = require("@emha/stack-core/billing-formats");
 
@@ -58,7 +59,7 @@ function describeRoute() {
     });
     await new Promise((r) => customersMock.listen(0, "127.0.0.1", r));
     process.env.CUSTOMERS_URL = `http://127.0.0.1:${customersMock.address().port}`;
-    process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+    require("@emha/stack-core/service-auth-testkit").install("tickets");
     const { createApp } = require("../server");
     const app = createApp();
     const templates = {

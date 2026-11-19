@@ -21,12 +21,11 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // konfigurierte Installation soll nicht verraten, dass es diese Route überhaupt gibt.
 //
 // Seit Paket service-auth (2026-10-01) zuerst ein Dienst-Token (lib/service-auth.js); `allowFor(req)`
-// nennt die erlaubten Absender je Pfad (undefined = jede App aus SERVICE_PUBKEYS). Das Geheimnis
-// ist nur noch Übergang (im strikten Betrieb — Standard — abgelehnt).
-function createInternalAuthMiddleware(secret, allowFor = () => undefined) {
+// nennt die erlaubten Absender je Pfad (undefined = jede App aus SERVICE_PUBKEYS). Nur Tokens.
+function createInternalAuthMiddleware(allowFor = () => undefined) {
   return function internalAuth(req, res, next) {
-    if (serviceAuth.authenticateService(req, { app: "know", allow: allowFor(req), legacy: secret }).ok) return next();
-    if (!secret) return res.status(404).end();
+    if (serviceAuth.authenticateService(req, { app: "know", allow: allowFor(req) }).ok) return next();
+    if (!serviceAuth.isReady()) return res.status(404).end();
     return res.status(403).type("text/plain").send("Forbidden");
   };
 }

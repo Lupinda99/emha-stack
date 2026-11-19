@@ -6,6 +6,7 @@
 // source 'api', Sonderalarm → not_resolvable, Quittieren mit „via api (<Name>)" im Verlauf,
 // Joblauf auf einer Teilmenge, Cursor-Liste, Inventar/Richtlinie/Kundenzähler. Nur mit TEST_DB=1.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");

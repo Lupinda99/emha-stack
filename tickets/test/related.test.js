@@ -2,6 +2,7 @@
 // Kunde → offene/zuletzt gelöste Tickets und Verträge; Gerät → Tickets mit diesem Gerät; Ticket →
 // Kunde, Gerät, Angebot, Projekt; Wissenseintrag → verknüpfte Tickets. Immer nach den Rechten des
 // Aufrufers (X-Console-Actor/-Groups), ohne Aufrufer leer.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-related-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.DOMAIN = "example.test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
@@ -22,7 +23,7 @@ const { getDb } = require("../lib/db");
 const PERMS = require("../lib/permissions").PERMS;
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };
-const CONSOLE = { "X-Internal-Auth": "console-secret" };
+const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"); // Dienst-Token (vf-w3b-auth)
 const as = (actor, groups = "") => ({ ...CONSOLE, "X-Console-Actor": actor, "X-Console-Groups": groups });
 const ADMIN = as("a.schmidt", "admins");
 const CENTRAL = "11111111-2222-3333-4444-555555555555";

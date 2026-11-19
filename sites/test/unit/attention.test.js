@@ -4,6 +4,7 @@
 // (nicht in sites-admin), weil der Kundenstamm das Modul "sites" über den Docker-Dienst
 // `sites-gateway` anspricht (`containerName` in customers/lib/console/modules.js) -- es gibt
 // keinen Dienst, der "sites" heißt.
+require("@emha/stack-core/service-auth-testkit").install("sites");
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -85,7 +86,7 @@ test('GET /api/internal/attention: eine Karte je Website mit gescheiterter Sendu
   fs.writeFileSync(path.join(dir, '1700000002000-cccccccccccc.json'), JSON.stringify({ id: '1700000002000-cccccccccccc', receivedAt: '2026-09-03T00:00:00.000Z', message: 'z' }));
   fs.writeFileSync(path.join(dir, '1700000002000-cccccccccccc.mail.json'), JSON.stringify({ mail: 'fehlgeschlagen', mailError: 'x' }));
 
-  const r = await api('/api/internal/attention', { 'X-Internal-Auth': SECRET });
+  const r = await api('/api/internal/attention', require("@emha/stack-core/service-auth-testkit").headers('customers', 'sites'));
   assert.equal(r.status, 200);
   assert.equal(r.json.items.length, 1);
   assert.equal(r.json.items[0].id, 'sites:inbox-failed-kaputt');

@@ -55,7 +55,7 @@ Aufruf:
   --dry-run   zeigt nur, welcher Demo-Kontakt genommen würde, ohne einen Token zu erzeugen
   --help, -h  diese Hilfe anzeigen
 
-Umgebung (wie bei server.js): PORTAL_DATA_DIR, CUSTOMERS_URL, PORTAL_API_SECRET, DOMAIN,
+Umgebung (wie bei server.js): PORTAL_DATA_DIR, CUSTOMERS_URL, SERVICE_KEY_PORTAL/SERVICE_PUBKEYS, DOMAIN,
 PUBLIC_BASE_URL.
 `;
 

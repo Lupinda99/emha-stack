@@ -3,6 +3,7 @@
 // customers/server.js ist im Image nicht verfügbar — hier steht ein kleiner HTTP-Stub, der
 // GET …/customers?since=, POST …/customers, POST …/customers/match, PUT/DELETE …/customers/:id
 // so beantwortet, wie es customers-sync.js erwartet.
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ const http = require("http");
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-sync-"));
 process.env.INTERNAL_SECRET = "test";
 const STUB_SECRET = "kundenstamm-test-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = STUB_SECRET;
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 
 function createCentralStub() {
   const customers = new Map();
@@ -236,8 +237,8 @@ test("Kunde löschen (mit Kundenstamm) ist ein Soft-Delete: Zeilen bleiben in de
 
 // --- /api/internal/customers/:centralId/summary -------------------------------------------------
 test("summary: ohne konfiguriertes CUSTOMERS_INTERNAL_SECRET 404", async () => {
-  const savedSecret = process.env.CUSTOMERS_INTERNAL_SECRET;
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  const savedSecret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").uninstall("emergency");
   const noSecretApp = createApp();
   await noSecretApp.locals.customerSyncReady;
   const noSecretServer = noSecretApp.listen(0);
@@ -250,7 +251,7 @@ test("summary: ohne konfiguriertes CUSTOMERS_INTERNAL_SECRET 404", async () => {
   } finally {
     noSecretApp.locals.customerSync?.stop();
     noSecretServer.close();
-    process.env.CUSTOMERS_INTERNAL_SECRET = savedSecret;
+    require("@emha/stack-core/service-auth-testkit").install("emergency");
   }
 });
 

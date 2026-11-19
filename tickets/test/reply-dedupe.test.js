@@ -8,6 +8,7 @@
 // Hinweis entfällt für genau diesen Fall. Antwortet der Techniker dagegen NUR im Portal/als
 // Kommentar (kein sendMail), bleibt der Hinweis wie bisher der einzige Weg.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -18,8 +19,7 @@ const http = require("http");
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-reply-dedupe-"));
 process.env.TICKETS_DATA_DIR = DATA_DIR;
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
-process.env.PORTAL_NOTIFY_SECRET = "notify-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.TICKETS_SMTP_HOST = "smtp.example";
 process.env.TICKETS_SMTP_PORT = "587";
 process.env.TICKETS_SMTP_FROM = "service@example";
@@ -79,7 +79,7 @@ before(async () => {
   // ist (lib/portal-link.js ticketVisibleInPortal()).
   customersSvc = http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== process.env.CUSTOMERS_INTERNAL_SECRET) { res.statusCode = 403; res.end(); return; }
+    if (!require("@emha/stack-core/service-auth").verifyServiceToken(String(req.headers["x-service-token"] || ""), { aud: "customers" }).ok) { res.statusCode = 403; res.end(); return; }
     const url = new URL(req.url, "http://x");
     if (req.method === "GET" && url.pathname === "/api/internal/customers") {
       res.end(JSON.stringify({
@@ -105,7 +105,7 @@ before(async () => {
     for await (const chunk of req) body += chunk;
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/api/internal/portal/reply-notify" && req.method === "POST") {
-      if (req.headers["x-internal-auth"] !== process.env.PORTAL_NOTIFY_SECRET) { res.statusCode = 403; res.end(); return; }
+      if (!require("@emha/stack-core/service-auth").verifyServiceToken(String(req.headers["x-service-token"] || ""), { aud: "settings" }).ok) { res.statusCode = 403; res.end(); return; }
       notifyCalls.push(JSON.parse(body || "{}"));
       res.statusCode = 200;
       res.end(JSON.stringify({ ok: true }));

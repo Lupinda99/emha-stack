@@ -2,6 +2,7 @@
 // Tickets, IDOR, CSRF, Header. Läuft gegen echte lokale HTTP-Doubles für customers/tickets/settings
 // (test/helpers/fake-services.js) -- derselbe Client-Code wie live, kein separater Mock-Pfad.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,10 +12,10 @@ const crypto = require("crypto");
 
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-test-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
+require("@emha/stack-core/service-auth-testkit").install("portal");
 // Review 2026-09-24, Befund 6: die Verwaltungs-Endpunkte (/api/internal/contacts/*, nur customers
 // ruft sie auf) bekommen ein EIGENES Geheimnis -- NICHT mehr PORTAL_API_SECRET.
-process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
+require("@emha/stack-core/service-auth-testkit").install("portal");
 // Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr -- der
 // Mailversand läuft über PORTAL_API_SECRET (oben) an den engen Pfad in settings.
 process.env.BRAND_NAME = "Beispiel IT";
@@ -750,7 +751,7 @@ async function internalAdminCall(method, url, { body, secret = "portal-admin-sec
 }
 
 test("Verwaltungs-Endpunkte: ohne/mit falschem Geheimnis -> 404 (nicht 403 -- wie jeder andere Portal-interne Pfad)", async () => {
-  assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "" })).status, 404);
+  await require("@emha/stack-core/service-auth-testkit").without("portal", async () => { assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "" })).status, 404); });
   assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "falsch" })).status, 404);
   assert.equal((await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity", { secret: "test" })).status, 404, "das App-Gate-Secret öffnet diesen Pfad nicht");
   // Review 2026-09-24, Befund 6: PORTAL_API_SECRET öffnete diese Verwaltungs-Endpunkte vorher --

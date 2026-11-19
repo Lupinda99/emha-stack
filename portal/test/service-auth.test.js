@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Paket service-auth: Verwaltungs-Endpunkte des Portals (/api/internal/contacts/*) nur per
 // Dienst-Token von customers (PORTAL_ADMIN_SECRET öffnet nichts mehr), App-Sperre am Caddy-Geheimnis;
 // das Portal schickt seine Aufrufe an customers/tickets/know … mit Token für das jeweilige Ziel.
@@ -19,8 +20,7 @@ function pair() {
 const K = { portal: pair(), customers: pair(), tickets: pair() };
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-service-auth-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
-process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
+require("@emha/stack-core/service-auth-testkit").install("portal");
 process.env.SERVICE_KEY_PORTAL = K.portal.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
 

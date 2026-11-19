@@ -7,6 +7,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 let lib = null;
 try {
@@ -17,13 +18,13 @@ try {
 
 // Liefert den Emitter oder null (Ereignisse aus). Der Versandtimer startet erst mit start(), damit
 // Tests und createApp() ohne Netz auskommen.
-function createRunbookEvents(db, { secret = process.env.CUSTOMERS_INTERNAL_SECRET || "", baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
+function createRunbookEvents(db, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
   let emitter = null;
-  if (lib && secret) {
+  if (lib && serviceAuth.isReady()) {
     try {
       const adapter = lib.sqliteOutbox(db);
       adapter.init();
-      emitter = lib.createEventEmitter({ app: "runbooks", baseUrl, secret, adapter, log });
+      emitter = lib.createEventEmitter({ app: "runbooks", baseUrl, adapter, log });
     } catch (err) {
       log.warn("runbooks: Ereignis-Outbox nicht verfügbar:", err.message);
       emitter = null;

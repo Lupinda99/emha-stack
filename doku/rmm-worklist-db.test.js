@@ -3,6 +3,7 @@
 // Geltungsbereich, Ausnahmen und Vorlagen (R5).
 // Läuft nur mit TEST_DB=1 (siehe test-db.js).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -143,7 +144,7 @@ if (!enabled) {
   test("N10/N9: Sonderalarme nicht von Hand auflösbar; von Hand aufgelöst meldet das Ticket mit Notiz", async () => {
     const alertTickets = require("./lib/alert-tickets");
     const sent = [];
-    process.env.TICKETS_ALERTS_SECRET = "wl-secret";
+    require("@emha/stack-core/service-auth-testkit").install("doku");
     alertTickets.setFetch(async (_url, opts) => {
       sent.push(JSON.parse(opts.body));
       return { ok: true, status: 200, json: async () => ({ ok: true, action: "resolved", ticket: { label: "T-1", url: "https://t.example.test/#/tickets/1" } }) };
@@ -182,7 +183,7 @@ if (!enabled) {
       assert.equal(list.body.items.find((a) => a.id === incident).incident_id, inc);
     } finally {
       alertTickets.setFetch(null);
-      delete process.env.TICKETS_ALERTS_SECRET;
+      require("@emha/stack-core/service-auth-testkit").install("doku"); // Grundzustand der Datei wiederherstellen
     }
   });
 

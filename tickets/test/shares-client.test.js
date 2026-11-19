@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // lib/shares-client.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): welche
 // Freigaben sind mit einem Ticket verknüpft.
 const { test } = require("node:test");
@@ -18,7 +19,7 @@ const json = (status, body) => ({ ok: status >= 200 && status < 300, status, jso
 
 test("sharesForTicket: ohne Secret oder ohne Ticketnummer wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { shares: [] }));
-  assert.deepEqual(await sharesForTicket("1023", { secret: "", fetchImpl: impl }), { available: false, shares: [] });
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.deepEqual(await sharesForTicket("1023", { secret: "", fetchImpl: impl }), { available: false, shares: [] }); });
   assert.deepEqual(await sharesForTicket("", { secret: "s", fetchImpl: impl }), { available: false, shares: [] });
   assert.equal(impl.calls.length, 0);
 });
@@ -32,7 +33,7 @@ test("sharesForTicket: richtiger Pfad, richtige Header, Treffer werden bereinigt
   assert.equal(r.shares.length, 1);
   assert.equal(r.shares[0].title, "Rechnung");
   assert.equal(impl.calls[0].url, "http://share:3000/api/internal/tickets/1023/shares");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
 });
 
 test("sharesForTicket: 404/500/Ausfall enden in available=false, nie in einer Ausnahme", async () => {

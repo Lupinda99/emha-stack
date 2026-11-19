@@ -22,6 +22,7 @@
 "use strict";
 
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const commandQueue = require("./rmm/command-queue");
 const commandState = require("./rmm/command-state");
 const agentLifecycle = require("./rmm/agent-lifecycle");
@@ -557,13 +558,12 @@ function externalFetcher({ fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}
     runbooks: process.env.RUNBOOKS_URL || "http://runbooks:3000",
   };
   return async (app, username) => {
-    const secret = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-    if (!secret || !urls[app] || !fetchImpl) return { available: false };
+    if (!serviceAuth.isReady() || !urls[app] || !fetchImpl) return { available: false };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await serviceFetch(app, `${urls[app].replace(/\/+$/, "")}/api/internal/offboarding?user=${encodeURIComponent(username)}`, {
-        fetch: fetchImpl, iss: "doku", legacySecret: secret, headers: { accept: "application/json" }, signal: ctrl.signal,
+        fetch: fetchImpl, iss: "doku", headers: { accept: "application/json" }, signal: ctrl.signal,
       });
       if (!res.ok) return { available: false };
       const data = await res.json().catch(() => null);

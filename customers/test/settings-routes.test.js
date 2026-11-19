@@ -11,7 +11,7 @@ let server;
 let base = "";
 const call = caller(() => base);
 // So ruft settings: nur das Kundenstamm-Geheimnis, dazu der echte Nutzer und die Herkunft.
-const SETTINGS = { "X-Internal-Auth": "test", "X-Actor": "m.haeberle", "X-Origin-App": "settings" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "customers", { "X-Actor": "m.haeberle", "X-Origin-App": "settings" }); // Dienst-Token (vf-w3b-auth)
 
 before(async () => {
   server = await listen(createApp());

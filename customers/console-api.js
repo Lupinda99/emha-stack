@@ -124,7 +124,7 @@ function liveCustomer(db, id) {
   return row;
 }
 
-function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
+function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
   const router = express.Router();
 
   // Fail-closed: ohne konfiguriertes Console-Geheimnis antwortet die Console gar nicht. Das ist
@@ -153,7 +153,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const user = authUser(req);
     return { user, groups: user.groups, username: user.username };
   };
-  const fanoutOpts = (c) => ({ secret, fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username });
+  const fanoutOpts = (c) => ({ fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username });
 
   // Rechte des Aufrufers aus den Rollen (Einstellungen), für Einträge mit eigenem Recht: die Queue, "Heute", die
   // Glocke und die Timeline lassen weg, was er ohne dieses Recht nicht sehen darf (z. B. rmm.view). Admins:
@@ -210,7 +210,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     const cached = cache.get(key);
     if (cached !== undefined) return res.json(cached);
     const pathname = `/api/internal/my-tickets${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`;
-    const r = await callModule("tickets", pathname, { secret, actor: c.username, groups: c.groups, timeoutMs, fetchImpl });
+    const r = await callModule("tickets", pathname, { actor: c.username, groups: c.groups, timeoutMs, fetchImpl });
     const d = r.ok && r.data && typeof r.data === "object" ? r.data : null;
     const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
     if (!d || count(d.assigned) === null || count(d.groups) === null) return res.status(502).json({ error: "Service Desk nicht erreichbar" });
@@ -272,7 +272,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
       customer = row.id;
     }
     const mods = allowedWithCapability("deadlines", c.groups);
-    const result = await fristenDeadlines({ mods, customer, days: parsed.days, secret, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups });
+    const result = await fristenDeadlines({ mods, customer, days: parsed.days, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups });
     if (req.query.count === "1" || req.query.count === "true") {
       return res.json({ due30: result.due30, overdue: result.overdue, total: result.total, degraded: result.degraded, days: result.days, checkedAt: result.checkedAt });
     }
@@ -403,7 +403,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
 // Interne Endpunkte der Console-Grundlage. Sie hängen an der Aufrufer-Prüfung (lib/caller-auth.js)
 // und ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch. Der Absender ist
 // callerApp(req): per Dienst-Token bestätigt, im Übergang der alte Name.
-function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "", fetchImpl, cache = createCache(), timeoutMs, env = process.env, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
+function createInternalConsoleRouter({ db, headerUtf8, log = console, fetchImpl, cache = createCache(), timeoutMs, env = process.env, permissionsFor = STACK_PERMS.permissionsFor } = {}) {
   const router = express.Router();
 
   // Sammel-Katalog für den Assistenten einer App (Welle A, Nacharbeit P5): doku und tickets holen
@@ -415,7 +415,7 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "
     const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
     if (!actor) return res.json({ catalog: [], degraded: [] });
     try {
-      res.json(await assistantCatalog({ secret, fetchImpl, cache, timeoutMs, env, groups, actor, permissionsFor }));
+      res.json(await assistantCatalog({ fetchImpl, cache, timeoutMs, env, groups, actor, permissionsFor }));
     } catch (err) {
       log.error("customers: Sammel-Katalog für eine App fehlgeschlagen:", err && err.message);
       res.status(500).json({ error: "Katalog nicht verfügbar" });
@@ -434,7 +434,7 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "
   // Karte „Ereignisse" in settings (Allowlist: nur settings, lib/caller-auth.js).
   router.get("/events/overview", async (req, res) => {
     try {
-      res.json(await overview(db, { secret, fetchImpl }));
+      res.json(await overview(db, { fetchImpl }));
     } catch (err) {
       log.error("customers: Ereignis-Übersicht fehlgeschlagen:", err && err.message);
       res.status(500).json({ error: "Übersicht nicht verfügbar" });
@@ -445,7 +445,7 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console, secret = "
     const app = req.body && typeof req.body.app === "string" ? req.body.app.trim().slice(0, 32) : "";
     if (!app) return res.status(400).json({ error: "Feld app erforderlich" });
     try {
-      const r = await retryOutbox(db, app, { secret, fetchImpl });
+      const r = await retryOutbox(db, app, { fetchImpl });
       res.status(r.status).json(r.body);
     } catch (err) {
       log.error("customers: Erneut zustellen fehlgeschlagen:", err && err.message);

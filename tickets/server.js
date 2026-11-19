@@ -13,7 +13,7 @@ require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem ander
 //   POST /api/public/ticket/:token     Antwort des Melders als öffentlicher Kommentar
 //
 // GET /api/internal/customers/:centralId/summary läuft VOR der normalen Internal-Auth-Sperre und
-// prüft ausschließlich CUSTOMERS_INTERNAL_SECRET (Cockpit-Kachel für den zentralen Kundenstamm,
+// prüft ausschließlich ein Dienst-Token (Cockpit-Kachel für den zentralen Kundenstamm,
 // siehe docs/module/customers.md); alle anderen /api/*-Pfade bleiben hinter INTERNAL_SECRET.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
@@ -242,14 +242,14 @@ function createApp(options = {}) {
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
   // --- Kundenstamm: Cockpit-Endpunkt für customers -----------------------------------------------
-  // Eigene, frühe Middleware/Route NUR für /api/internal/*: geprüft wird ausschließlich
-  // CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET weiter unten), und sie läuft
+  // Eigene, frühe Middleware/Route NUR für /api/internal/*: geprüft wird ausschließlich ein
+  // Dienst-Token (nicht das App-eigene INTERNAL_SECRET weiter unten), und sie läuft
   // VOR der normalen Internal-Auth-Sperre — sonst käme der Kundenstamm nie durch, er kennt das
-  // App-eigene Secret nicht. Antwortet immer 404, nie 403: ohne Secret in der Umgebung, bei
-  // falschem/fehlendem Header oder bei unbekannter central_id — ein falscher Aufrufer kann so
+  // App-eigene Secret nicht. Antwortet immer 404, nie 403: ohne gültiges Token, bei
+  // fremdem Absender oder bei unbekannter central_id — ein falscher Aufrufer kann so
   // nicht unterscheiden, was genau nicht passte.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-  const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  const CENTRAL_READY = serviceAuth.isReady(); // eigener Dienst-Schlüssel → Kundenstamm & Co. angebunden
 
   // Ansprechpartner liegen nur im Arbeitsspeicher der Sync-Bibliothek. Solange der erste
   // vollstaendige Abgleich nach einem Neustart nicht fertig ist, wartet jede API-Anfrage darauf
@@ -257,15 +257,15 @@ function createApp(options = {}) {
   // obwohl der Kontakt im Kundenstamm steht (Live-Test 2026-09-30, B1). Wirft nie; ist der
   // Kundenstamm nicht erreichbar, geht die Anfrage nach hoechstens einem Timeout weiter.
   app.use("/api", (req, res, next) => {
-    if (!CUSTOMERS_INTERNAL_SECRET || !app.customerSync || app.customerSync.status().contactsLoaded) return next();
+    if (!CENTRAL_READY || !app.customerSync || app.customerSync.status().contactsLoaded) return next();
     app.customerSync.ensureContacts().then(() => next(), () => next());
   });
 
   // Dieselbe Prüfung für alle Console-Endpunkte. Immer 404, nie 403 (siehe oben). Seit Paket
   // service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App aus
-  // SERVICE_PUBKEYS); im Übergang weiter CUSTOMERS_INTERNAL_SECRET (im strikten Betrieb — Standard — nicht).
+  // SERVICE_PUBKEYS). Kein anderer Weg.
   function consoleAuthOk(req, allow) {
-    return serviceAuth.authenticateService(req, { app: "tickets", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: "tickets", allow }).ok;
   }
   // Nutzer/Gruppen (X-Console-Actor/-Groups) gelten nur vom legitimen Absender: customers (Console)
   // und doku (reicht sie für die Geräteakte durch). Von jedem anderen Dienst: ignoriert und protokolliert.
@@ -313,7 +313,7 @@ function createApp(options = {}) {
   });
 
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleicher Schutz wie
-  // attention/search (CUSTOMERS_INTERNAL_SECRET, sonst 404); customers sammelt die Kataloge ein.
+  // attention/search (Dienst-Token, sonst 404); customers sammelt die Kataloge ein.
   app.get("/api/internal/assistant-catalog", (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
@@ -360,9 +360,9 @@ function createApp(options = {}) {
     res.json({ results });
   });
 
-  // Kundenportal (Spec §1.2, Schritt 1+2): nur lesende Endpunkte, eigenes Geheimnis
-  // PORTAL_API_SECRET, in lib/portal-internal.js geprüft — NICHT INTERNAL_SECRET (das App-Gate
-  // hinter Caddy, siehe unten) und nicht CUSTOMERS_INTERNAL_SECRET (consoleAuthOk oben). Muss VOR
+  // Kundenportal (Spec §1.2, Schritt 1+2): nur lesende Endpunkte, nur Dienst-Token von portal,
+  // in lib/portal-internal.js geprüft — NICHT INTERNAL_SECRET (das App-Gate hinter Caddy, siehe
+  // unten). Muss VOR
   // der allgemeinen INTERNAL_SECRET-Sperre weiter unten registriert werden, sonst würde die den
   // Aufruf des Portal-Containers (der TICKETS_INTERNAL_SECRET gar nicht kennt) schon abweisen,
   // bevor der eigene Router überhaupt prüfen kann — dasselbe Muster wie die Endpunkte oben.
@@ -383,7 +383,7 @@ function createApp(options = {}) {
     portalEnabledFor: async (customerId) => {
       const c = q.customer.get(customerId);
       if (!c || !c.central_id) return false;
-      const info = await PORTAL_STATUS.customerPortalInfo(c.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+      const info = await PORTAL_STATUS.customerPortalInfo(c.central_id, { baseUrl: CUSTOMERS_URL });
       return !!(info && info.enabled);
     },
     createTicket: (...args) => createTicket(...args),
@@ -428,7 +428,7 @@ function createApp(options = {}) {
   const fetchUnitCounts = options.fetchUnitCounts || (async (customerId) => {
     const customer = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(customerId);
     if (!customer || !customer.central_id) return { available: false, reason: "keine-central-id" };
-    return dokuDevices.fetchBillingCounts(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET, timeoutMs: 5000 });
+    return dokuDevices.fetchBillingCounts(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", timeoutMs: 5000 });
   });
 
   app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
@@ -553,7 +553,7 @@ function createApp(options = {}) {
 
   // --- Geräteakte (doku, Paket T 2026-09-24): Tickets eines Geräts --------------------------------
   //
-  // Dieselbe Auth wie die drei Console-Endpunkte oben (CUSTOMERS_INTERNAL_SECRET, immer 404 statt
+  // Dieselbe Auth wie die drei Console-Endpunkte oben (Dienst-Token, immer 404 statt
   // 403/400 bei jedem Fehlschlag — auch bei unbekanntem Kunden oder fehlendem Parameter, aus
   // demselben Grund: die Route soll nicht verraten, was genau nicht passte).
   //
@@ -730,7 +730,7 @@ function createApp(options = {}) {
   // --- Wissensdatenbank (know, Ausbau-Runde 2026-09-24 "Rückverweise"): welche(s) Ticket(s) hat
   // diesen Wissensartikel erzeugt ("Verwendet in Tickets" in der know-Artikelansicht) -----------
   //
-  // Dieselbe Auth/Antwortregel wie oben (CUSTOMERS_INTERNAL_SECRET, immer 404 statt 403/400).
+  // Dieselbe Auth/Antwortregel wie oben (Dienst-Token, immer 404 statt 403/400).
   // know_entry_id ist heute 1:1 (ein Ticket erzeugt höchstens einen Artikel über
   // POST /api/tickets/:id/know-entry, siehe unten) -- die Route liefert trotzdem eine Liste, damit
   // sich daran künftig nichts ändern müsste, sollte ein Artikel einmal von mehreren Tickets aus
@@ -756,10 +756,8 @@ function createApp(options = {}) {
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
   // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
   // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist
-  // sich mit TICKETS_INBOUND_SECRET aus — einem Geheimnis, das NUR settings und tickets kennen.
-  // Nicht SETTINGS_INTERNAL_SECRET: das haben auch status/share/doku, die sonst Kundenmails
-  // einschleusen könnten (Sicherheitsreview 2026-09-23). Ohne gesetztes Secret ist der Endpunkt
-  // zu (404, wie ein unbekannter Pfad). Die Antwort steuert, was settings mit der Nachricht tut:
+  // sich mit seinem Dienst-Token aus; nur iss settings ist zugelassen — keine andere App kann
+  // Kundenmails einschleusen (Sicherheitsreview 2026-09-23). Ohne gültiges Token 404. Die Antwort steuert, was settings mit der Nachricht tut:
   //   2xx  verarbeitet (auch „verworfen" — Dublette, Auto-Antwort, Schleife …) → als gelesen markieren
   //   4xx  dauerhaft kaputt (Format) → als gelesen markieren, im Protokoll vermerken
   //   5xx  später erneut (Datenbank klemmt; oder Eingang „durch Umgebung belegt", s. u.)
@@ -767,10 +765,8 @@ function createApp(options = {}) {
   // der zentrale Eingang wird NICHT angenommen. Bewusst 503 statt 4xx: settings lässt die Nachricht
   // dann ungelesen liegen — zeigen beide auf dasselbe Postfach, holt der eigene Abruf sie ab, statt
   // dass settings sie als gelesen markiert und sie so dem eigenen Abruf entzieht.
-  const TICKETS_INBOUND_SECRET = process.env.TICKETS_INBOUND_SECRET || "";
-  // Seit Paket service-auth: Dienst-Token von settings, im Übergang TICKETS_INBOUND_SECRET.
   function settingsAuth(req, res) {
-    if (!serviceAuth.authenticateService(req, { app: "tickets", allow: ["settings"], legacy: TICKETS_INBOUND_SECRET }).ok) {
+    if (!serviceAuth.authenticateService(req, { app: "tickets", allow: ["settings"] }).ok) {
       res.status(404).end();
       return false;
     }
@@ -805,14 +801,12 @@ function createApp(options = {}) {
   });
 
   // --- Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket; lib/alerts.js) ------------------------------
-  // status, doku (RMM) und lookup melden Alarme hierher. Eigenes Geheimnis TICKETS_ALERTS_SECRET,
-  // das nur diese vier Dienste kennen — nicht CUSTOMERS_INTERNAL_SECRET (das kennen fast alle Apps)
-  // und nicht INTERNAL_SECRET (das App-Gate hinter Caddy). Wie die Endpunkte oben VOR der
-  // allgemeinen Sperre und immer 404 statt 403: ohne Secret ist der Endpunkt schlicht nicht da.
-  // Erst das Secret, dann der (kleine) Rumpf; dazu eine Mengenbremse je Aufrufer.
-  const TICKETS_ALERTS_SECRET = process.env.TICKETS_ALERTS_SECRET || "";
-  // Seit Paket service-auth: Dienst-Token von status, doku oder lookup, im Übergang TICKETS_ALERTS_SECRET.
-  const alertsAuthFirst = serviceAuth.serviceAuth({ app: "tickets", allow: ["status", "doku", "lookup"], legacy: () => TICKETS_ALERTS_SECRET, rejectStatus: 404 });
+  // status, doku (RMM) und lookup melden Alarme hierher. Nur Dienst-Tokens dieser drei
+  // Dienste — nicht INTERNAL_SECRET (das App-Gate hinter Caddy). Wie die Endpunkte oben VOR der
+  // allgemeinen Sperre und immer 404 statt 403.
+  // Erst das Token, dann der (kleine) Rumpf; dazu eine Mengenbremse je Aufrufer.
+  const ALERTS_READY = serviceAuth.isReady();
+  const alertsAuthFirst = serviceAuth.serviceAuth({ app: "tickets", allow: ["status", "doku", "lookup"], rejectStatus: 404 });
   const alertIntake = ALERTS.createAlertIntake({
     db,
     createTicket: (...args) => createTicket(...args),
@@ -844,13 +838,10 @@ function createApp(options = {}) {
   });
 
   // --- DSGVO: Kontakt anonymisieren (Re-Audit R2, Paket R-T3; lib/contact-scrub.js) --------------
-  // Der Kundenstamm meldet einen anonymisierten Ansprechpartner. Eigenes Geheimnis
-  // CONTACT_SCRUB_SECRET (kennen nur customers und tickets) — ein schreibender Löschpfad gehört
-  // nicht an CUSTOMERS_INTERNAL_SECRET, das fast jede App kennt. Wie die Endpunkte oben VOR der
+  // Der Kundenstamm meldet einen anonymisierten Ansprechpartner. Nur ein
+  // Dienst-Token von customers — ein schreibender Löschpfad gehört keiner anderen App. Wie die Endpunkte oben VOR der
   // allgemeinen Sperre und immer 404 statt 403. Rumpf: { emailHash } (SHA-256 der Adresse, optional).
-  const CONTACT_SCRUB_SECRET = process.env.CONTACT_SCRUB_SECRET || "";
-  // Seit Paket service-auth: Dienst-Token von customers, im Übergang CONTACT_SCRUB_SECRET.
-  app.post("/api/internal/contacts/:contactId/anonymize", serviceAuth.serviceAuth({ app: "tickets", allow: ["customers"], legacy: () => CONTACT_SCRUB_SECRET, rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
+  app.post("/api/internal/contacts/:contactId/anonymize", serviceAuth.serviceAuth({ app: "tickets", allow: ["customers"], rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
     const contactId = String(req.params.contactId || "").trim().slice(0, 64);
     const hash = (req.body || {}).emailHash;
     if (!contactId) return res.status(400).json({ error: "Kontakt fehlt" });
@@ -864,13 +855,11 @@ function createApp(options = {}) {
   // Ein aus diesem Ticket gestarteter Durchlauf meldet Beginn, Abschluss, erneutes Öffnen und Abbruch
   // als INTERNEN Kommentar (runbooks/lib/ticket-feedback.js, geordnete Outbox dort). Beim Abschluss
   // setzt er auf Wunsch den Status (gelöst/geschlossen; Einstellung am Durchlauf, Vorgabe aus).
-  // Eigenes Geheimnis TICKETS_RUNBOOKS_SECRET (kennen nur tickets und runbooks), wie die Endpunkte
-  // oben VOR der allgemeinen Sperre und ohne Secret immer 404. Idempotent über `key` (Verlauf).
+  // Nur Dienst-Token von runbooks, wie die Endpunkte
+  // oben VOR der allgemeinen Sperre und sonst immer 404. Idempotent über `key` (Verlauf).
   // Antwort 410, wenn es das Ticket nicht (mehr) gibt — runbooks versucht es dann nicht erneut.
-  const TICKETS_RUNBOOKS_SECRET = process.env.TICKETS_RUNBOOKS_SECRET || "";
   const RUNBOOK_NOTE_KINDS = ["started", "completed", "reopened", "cancelled", "resumed"];
-  // Seit Paket service-auth: Dienst-Token von runbooks, im Übergang TICKETS_RUNBOOKS_SECRET.
-  app.post("/api/internal/tickets/:id/runbook-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["runbooks"], legacy: () => TICKETS_RUNBOOKS_SECRET, rejectStatus: 404 }), express.json({ limit: "16kb" }), (req, res) => {
+  app.post("/api/internal/tickets/:id/runbook-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["runbooks"], rejectStatus: 404 }), express.json({ limit: "16kb" }), (req, res) => {
     const b = req.body || {};
     const key = typeof b.key === "string" ? b.key.trim().slice(0, 120) : "";
     const text = typeof b.text === "string" ? b.text.trim().slice(0, 4000) : "";
@@ -912,13 +901,13 @@ function createApp(options = {}) {
   // --- Rückkanal doku → Ticket (Paket rmm-im-ticket, D4) ------------------------------------------
   // Wer in doku aus einer Ticket-Übergabe heraus handelt (Neustart anfragen, Skript starten,
   // Fernzugriff öffnen), lässt doku hier eine interne Notiz anlegen. Absender nur doku (Dienst-Token,
-  // im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der App-Sperre, ohne Ausweis immer 404. Den Wortlaut baut
+  // nichts anderes), VOR der App-Sperre, ohne Ausweis immer 404. Den Wortlaut baut
   // tickets selbst aus Art, Ausgang und Nutzer (doku liefert keinen Freitext), die Notiz gilt nur für das
   // Gerät und den Kunden dieses Tickets, zählt nicht als Reaktion, ändert nichts am Status und löst keine
   // Benachrichtigung aus. Höchstens 40 Notizen je Ticket und Stunde.
   const RMM_NOTE_KINDS = ["reboot", "script", "remote"];
   const RMM_NOTE_LIMIT_PER_HOUR = 40;
-  app.post("/api/internal/tickets/:id/rmm-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["doku"], legacy: () => CUSTOMERS_INTERNAL_SECRET, rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
+  app.post("/api/internal/tickets/:id/rmm-note", serviceAuth.serviceAuth({ app: "tickets", allow: ["doku"], rejectStatus: 404 }), express.json({ limit: "4kb" }), (req, res) => {
     const id = /^[1-9]\d{0,9}$/.test(req.params.id) ? Number(req.params.id) : 0;
     if (!id) return res.status(404).end();
     // Prüfung: eigener, ablehnender Schritt vor dem Schreiben.
@@ -1102,7 +1091,6 @@ function createApp(options = {}) {
   const sync = createCustomerSync({
     app: "tickets",
     baseUrl: CUSTOMERS_URL,
-    secret: CUSTOMERS_INTERNAL_SECRET,
     adapter: customerAdapter,
     log: console,
   });
@@ -1110,17 +1098,17 @@ function createApp(options = {}) {
   // Der Adapter ist der Weg, auf dem der Pull endgültig löscht — für Tests (und eine spätere
   // Aufräumroutine) direkt erreichbar, ohne customers-sync.js dafür anzufassen.
   app.customerAdapter = customerAdapter;
-  if (CUSTOMERS_INTERNAL_SECRET) {
+  if (CENTRAL_READY) {
     // Fire-and-forget: createApp() ist synchron (server.js ruft .listen() direkt im Anschluss
     // auf). start() wirft nie (Fehler werden intern geloggt), das .catch() ist nur zur Sicherheit.
     // Tests, die eine abgeschlossene Übernahme brauchen, rufen sync.start()/sync.adopt() erneut
     // selbst und awaiten es (idempotent).
     sync
       .start()
-      .then(() => deactivateUnassignedCentrally(db, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, log: console }))
+      .then(() => deactivateUnassignedCentrally(db, { baseUrl: CUSTOMERS_URL, log: console }))
       .catch((err) => console.warn("tickets: customers-sync konnte nicht starten:", err.message));
   } else {
-    console.warn("tickets: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
+    console.warn("tickets: Dienst-Schlüssel SERVICE_KEY_TICKETS fehlt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
   }
 
   // --- Ereignisse (stack.event/1, Vertrag 2.3) -----------------------------------------------------
@@ -1128,12 +1116,11 @@ function createApp(options = {}) {
   // im Hintergrund mit Backoff. Fehlt die Bibliothek (der Customers-Agent legt sie an), bleibt
   // `events` null und jeder Emit ist ein no-op — tickets läuft dann unverändert weiter.
   let events = null;
-  if (stackEvents && CUSTOMERS_INTERNAL_SECRET) {
+  if (stackEvents && CENTRAL_READY) {
     try {
       events = stackEvents.createEventEmitter({
         app: "tickets",
         baseUrl: CUSTOMERS_URL,
-        secret: CUSTOMERS_INTERNAL_SECRET,
         adapter: stackEvents.sqliteOutbox(db),
         log: console,
       });
@@ -1201,7 +1188,7 @@ function createApp(options = {}) {
     setStatus: (...args) => setStatus(...args),
     addEvent: (...args) => addEvent(...args),
     announceNewTicket: (...args) => announceNewTicket(...args),
-    knowSearch: (query) => knowSearch.search(query, { baseUrl: process.env.KNOW_URL || "http://know:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+    knowSearch: (query) => knowSearch.search(query, { baseUrl: process.env.KNOW_URL || "http://know:3000" }),
   });
   // Tageslauf: höchstens einmal am Tag alle Muster neu bewerten (Zeitfenster rücken weiter).
   const recurrenceJob = { day: null, running: false };
@@ -1696,7 +1683,7 @@ function createApp(options = {}) {
         const now = db.prepare("SELECT status FROM tickets WHERE id = ?").get(row.id);
         if (!now || now.status !== status) return;
         alertIntake.closeSourceAlerts(row, status, actor, {
-          baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: process.env.TICKETS_ALERTS_SECRET || "",
+          baseUrl: process.env.DOKU_URL || "http://doku:3000",
         }).catch(() => {});
       });
     }
@@ -1986,7 +1973,7 @@ function createApp(options = {}) {
     fetchDevices: async (customerId) => {
       const customer = q.customer.get(customerId);
       if (!customer || !customer.central_id) return { available: false, devices: [] };
-      return dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET, timeoutMs: 3000 });
+      return dokuDevices.fetchDevices(customer.central_id, { baseUrl: process.env.DOKU_URL || "http://doku:3000", timeoutMs: 3000 });
     },
     applyAuto: (ticketId, suggestion, cfg) => {
       const row = q.ticket.get(ticketId);
@@ -2808,7 +2795,7 @@ function createApp(options = {}) {
       .map(AU.fromRow);
     if (rules.length === 0) return [];
     const fetched = await DOKU_RMM.fetchRmmDevices({
-      baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: TICKETS_ALERTS_SECRET, fetchImpl: options.dokuRmmFetch,
+      baseUrl: process.env.DOKU_URL || "http://doku:3000", fetchImpl: options.dokuRmmFetch,
     });
     lastRmmRun = { at: now, available: fetched.available, reason: fetched.reason || null, devices: fetched.devices.length, opened: 0, closed: 0 };
     if (!fetched.available) return [];
@@ -3046,7 +3033,7 @@ function createApp(options = {}) {
   let monthlyReportSendRunning = false;
   async function runMonthlyReportSend(now = Date.now()) {
     if (!settings.reportMonthlyAuto(db)) return { skipped: "aus" };
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
     if (!MR.inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const month = MR.previousMonthKey(now);
     if (REPORT_RUNS.hasRun(db, month, REPORT_RUNS.KIND_MONTHLY_SEND)) return { skipped: "schon-gesendet" };
@@ -3131,7 +3118,7 @@ function createApp(options = {}) {
     isDemoCustomer: (database, customerId) => BILLING.isDemoCustomer(database, customerId),
   });
   app.runContractReminderJob = async (now = Date.now(), opts = {}) => {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
     return contractReminderJob.runOnce({ now, ...opts });
   };
 
@@ -3329,7 +3316,7 @@ function createApp(options = {}) {
       mail: { outbound: emailAvailable(), inbound: inbound.imapConfigured() },
       // Die Oberfläche blendet Geräte- und Wissensbaustein aus, wenn der jeweilige Dienst gar
       // nicht verdrahtet ist — ein Kasten, der immer „nicht verfügbar" sagt, hilft niemandem.
-      integrations: { devices: !!CUSTOMERS_INTERNAL_SECRET, knowledge: !!CUSTOMERS_INTERNAL_SECRET, assistant: anthropicGuard.isConfigured() },
+      integrations: { devices: CENTRAL_READY, knowledge: CENTRAL_READY, assistant: anthropicGuard.isConfigured() },
     });
   });
 
@@ -3562,14 +3549,14 @@ function createApp(options = {}) {
       reopenWindowDays: settings.reopenWindowDays(db),
       aiTriage: aiSettingsPayload(),
       // Alarm → Ticket: Zuordnung Schwere → Priorität, Auto-Lösen, Sturmschutz; `intake` sagt, ob
-      // der Eingang überhaupt offen ist (TICKETS_ALERTS_SECRET gesetzt).
-      alerts: { ...ALERTS.readSettings(db), intake: !!TICKETS_ALERTS_SECRET },
+      // der Eingang überhaupt offen ist (Dienst-Schlüssel eingerichtet).
+      alerts: { ...ALERTS.readSettings(db), intake: ALERTS_READY },
       mail: {
         // via: "umgebung" (TICKETS_SMTP_*), "zentral" (Konnektor in Einstellungen) oder null.
         outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
         // Zentraler Eingang (settings → POST /api/internal/mail/inbound) nur, wenn KEIN eigener
         // IMAP-Abruf läuft — sonst ist er „durch Umgebung belegt".
-        centralInbound: { accepting: !inbound.imapConfigured() && !!process.env.TICKETS_INBOUND_SECRET, blockedByEnv: inbound.imapConfigured() },
+        centralInbound: { accepting: !inbound.imapConfigured() && serviceAuth.isReady(), blockedByEnv: inbound.imapConfigured() },
         inbound: imap.configured
           ? { configured: true, host: imap.host, port: imap.port, secure: imap.secure, user: imap.user, folder: imap.folder }
           : { configured: false, host: imap.host || null, folder: imap.folder || null },
@@ -3626,7 +3613,7 @@ function createApp(options = {}) {
     const v = ALERTS.validateSettings(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     ALERTS.writeSettings(db, v.value, authUser(req).username);
-    res.json({ ok: true, alerts: { ...ALERTS.readSettings(db), intake: !!TICKETS_ALERTS_SECRET } });
+    res.json({ ok: true, alerts: { ...ALERTS.readSettings(db), intake: ALERTS_READY } });
   });
 
   // Kundenantwort auf ein geschlossenes Ticket (Tiefe-Audit A3, Paket 4): bis zu N Tage nach dem
@@ -3776,12 +3763,12 @@ function createApp(options = {}) {
   });
 
   // --- Customers ------------------------------------------------------------------------------------
-  // Schreiben (anlegen/umbenennen/deaktivieren) läuft über sync.* NUR, wenn CUSTOMERS_INTERNAL_SECRET
-  // gesetzt ist — sonst ist der Abgleich komplett aus ("App läuft wie bisher", siehe Auftrag
+  // Schreiben (anlegen/umbenennen/deaktivieren) läuft über sync.* NUR, wenn der Dienst-Schlüssel
+  // eingerichtet ist — sonst ist der Abgleich komplett aus ("App läuft wie bisher", siehe Auftrag
   // Kundenstamm-Integration Variante A Punkt 3) und diese Routen bleiben rein lokal wie vor der
   // Anbindung. So bleibt tickets ohne den Kundenstamm-Dienst voll benutzbar (auch alle Tests).
   app.get("/api/customers", async (req, res) => {
-    if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
+    if (CENTRAL_READY) await sync.ensureFresh();
     const rows = db.prepare("SELECT * FROM customers ORDER BY name COLLATE NOCASE ASC").all();
     // Die Zähler zählen nur Datensätze sichtbarer Kunden — ein Kunde im Papierkorb steht damit
     // überall auf 0, auch wenn seine Zeilen bis zum endgültigen Löschen noch in der Datei liegen.
@@ -3807,7 +3794,7 @@ function createApp(options = {}) {
   app.post("/api/customers", async (req, res) => {
     const v = V.validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    if (!CUSTOMERS_INTERNAL_SECRET) {
+    if (!CENTRAL_READY) {
       try {
         const info = db
           .prepare("INSERT INTO customers (name, contact_name, contact_email, notes, form_enabled, created_at) VALUES (?, ?, ?, ?, 0, ?)")
@@ -3839,7 +3826,7 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    if (!CUSTOMERS_INTERNAL_SECRET) {
+    if (!CENTRAL_READY) {
       try {
         db.prepare("UPDATE customers SET name = ?, contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
         if (v.value.csatEnabled !== undefined) db.prepare("UPDATE customers SET csat_enabled = ? WHERE id = ?").run(v.value.csatEnabled ? 1 : 0, row.id);
@@ -3868,7 +3855,7 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(row.id).n;
     if (tickets > 0) return res.status(409).json({ error: `Kunde hat ${tickets} Ticket(s) und kann nicht gelöscht werden` });
-    if (!CUSTOMERS_INTERNAL_SECRET) {
+    if (!CENTRAL_READY) {
       db.prepare("DELETE FROM customers WHERE id = ?").run(row.id);
       return res.json({ ok: true });
     }
@@ -4318,7 +4305,7 @@ function createApp(options = {}) {
     // als auch den Stichtag -- daraus berechnet portalVisibilityState() (lib/portal-link.js) den
     // vollstaendigen Anzeigezustand des Schalters, nicht nur den rohen Merker portal_visible.
     const portalInfo = t.customerCentralId
-      ? await PORTAL_STATUS.customerPortalInfo(t.customerCentralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
+      ? await PORTAL_STATUS.customerPortalInfo(t.customerCentralId, { baseUrl: CUSTOMERS_URL })
       : { enabled: false, enabledAt: null };
     t.customerPortalEnabled = portalInfo.enabled;
     t.portalVisibility = PORTAL_LINK.portalVisibilityState(row, { portalEnabled: portalInfo.enabled, portalEnabledAt: portalInfo.enabledAt });
@@ -4530,7 +4517,7 @@ function createApp(options = {}) {
     const customer = q.customer.get(ticket.customer_id);
     const centralId = customer && customer.central_id;
     if (!centralId) return null;
-    const info = await PORTAL_STATUS.customerPortalInfo(centralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+    const info = await PORTAL_STATUS.customerPortalInfo(centralId, { baseUrl: CUSTOMERS_URL });
     const contacts = sync.listContacts(centralId);
     return PORTAL_LINK.portalContactForTicket(ticket, { contacts, portalEnabled: info.enabled, portalEnabledAt: info.enabledAt });
   }
@@ -5198,7 +5185,6 @@ function createApp(options = {}) {
     if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
     const result = await dokuDevices.fetchDevices(customer.central_id || null, {
       baseUrl: process.env.DOKU_URL || "http://doku:3000",
-      secret: CUSTOMERS_INTERNAL_SECRET,
     });
     res.json(result);
   });
@@ -5246,7 +5232,7 @@ function createApp(options = {}) {
     res.set("Cache-Control", "no-store");
     return res.json(await deviceBrief.fetchBrief(
       { key: dokuDevices.normalizeKey(ref.key, ref.deviceId), customerCentralId: centralId, user: u.username, groups: u.groups },
-      { baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: CUSTOMERS_INTERNAL_SECRET }
+      { baseUrl: process.env.DOKU_URL || "http://doku:3000" }
     ));
   });
 
@@ -5270,7 +5256,6 @@ function createApp(options = {}) {
   function subjectsFor(customer) {
     return dokuSubjects.fetchSubjects(customer.central_id || null, {
       baseUrl: process.env.DOKU_URL || "http://doku:3000",
-      secret: CUSTOMERS_INTERNAL_SECRET,
     });
   }
 
@@ -5280,14 +5265,13 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const result = await knowSearch.search(row.title, {
       baseUrl: process.env.KNOW_URL || "http://know:3000",
-      secret: CUSTOMERS_INTERNAL_SECRET,
     });
     res.json(result);
   });
 
   // --- Runbook (Paket J, Ausbau-Runde 2026-09-24): "Runbook R starten" bei passender Kategorie ----
   // tickets kennt selbst keine Runbook-Vorlagen; runbooks entscheidet über die Regel
-  // Kategorie -> Vorlage (Auth CUSTOMERS_INTERNAL_SECRET, wie doku/know oben). Ohne zentrale
+  // Kategorie -> Vorlage (Auth Dienst-Token, wie doku/know oben). Ohne zentrale
   // Kundenkennung gibt es keinen Vorschlag -- runbooks könnte den Durchlauf sonst keinem Kunden
   // zuordnen (die Route dort verlangt central_id zwingend).
   app.get("/api/tickets/:id/runbook-suggestion", async (req, res) => {
@@ -5415,7 +5399,6 @@ function createApp(options = {}) {
     const u = authUser(req);
     const result = await knowEntry.createFromTicket(payload, {
       baseUrl: process.env.KNOW_URL || "http://know:3000",
-      secret: CUSTOMERS_INTERNAL_SECRET,
       askedBy: u.name || u.username || "",
     });
     if (!result.ok) {
@@ -5999,9 +5982,9 @@ function createApp(options = {}) {
     // Abrechnungsstamm aus customers (GET /api/internal/customers/:id/billing). Ohne Anbindung
     // (kein Secret) null; bei Ausfall oder unerwarteter Antwort wirft es — die Route antwortet
     // dann 503 statt ohne Stamm festzuschreiben. 410 (endgültig gelöscht) trägt die Debitorennummer.
-    centralBilling: CUSTOMERS_INTERNAL_SECRET ? async (centralId) => {
+    centralBilling: CENTRAL_READY ? async (centralId) => {
       const r = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL}/api/internal/customers/${encodeURIComponent(centralId)}/billing`, {
-        iss: "tickets", legacySecret: CUSTOMERS_INTERNAL_SECRET, signal: AbortSignal.timeout(5000),
+        iss: "tickets", signal: AbortSignal.timeout(5000),
       });
       if (!r.ok && r.status !== 410) throw new Error(`customers antwortet ${r.status}`);
       const data = await r.json();
@@ -6179,7 +6162,7 @@ function createApp(options = {}) {
   };
   app.get("/api/automations/rmm-status", (req, res) => {
     if (!mayReadRules(req, res)) return undefined;
-    res.json({ configured: !!TICKETS_ALERTS_SECRET, lastRun: lastRmmRun });
+    res.json({ configured: ALERTS_READY, lastRun: lastRmmRun });
   });
 
   app.get("/api/automations", (req, res) => {
@@ -6422,9 +6405,9 @@ function createApp(options = {}) {
     if (options.reportSources) return options.reportSources;
     const dokuUrl = process.env.DOKU_URL || "http://doku:3000";
     return {
-      availability: (central, month) => REPORT_SOURCES.fetchAvailability(central, month, { baseUrl: process.env.STATUS_URL || "http://status:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
-      security: (central, month) => REPORT_SOURCES.fetchSecurity(central, month, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET }),
-      deadlines: (central, days) => REPORT_SOURCES.fetchDeadlines(central, days, { baseUrl: dokuUrl, secret: CUSTOMERS_INTERNAL_SECRET, today: CUSTOMER_REPORT.berlinToday(Date.now()) }),
+      availability: (central, month) => REPORT_SOURCES.fetchAvailability(central, month, { baseUrl: process.env.STATUS_URL || "http://status:3000" }),
+      security: (central, month) => REPORT_SOURCES.fetchSecurity(central, month, { baseUrl: dokuUrl }),
+      deadlines: (central, days) => REPORT_SOURCES.fetchDeadlines(central, days, { baseUrl: dokuUrl, today: CUSTOMER_REPORT.berlinToday(Date.now()) }),
       csat: ({ customerId, from }) => {
         const bounds = MR.monthBounds(String(from || "").slice(0, 7));
         if (!bounds) return { available: false, reason: "antwort-ungueltig" };
@@ -6494,8 +6477,8 @@ function createApp(options = {}) {
     const ids = report.tickets.list.map((t) => t.ticketId);
     if (!ids.length) return new Set();
     const centralId = report.customer.centralId;
-    const info = centralId && CUSTOMERS_INTERNAL_SECRET
-      ? await PORTAL_STATUS.customerPortalInfo(centralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET }).catch(() => null)
+    const info = centralId && CENTRAL_READY
+      ? await PORTAL_STATUS.customerPortalInfo(centralId, { baseUrl: CUSTOMERS_URL }).catch(() => null)
       : null;
     const enabledAt = info && Number.isFinite(Number(info.enabledAt)) && info.enabledAt != null ? Number(info.enabledAt) : null;
     const rows = db.prepare(
@@ -6696,7 +6679,6 @@ function createApp(options = {}) {
     brand: BRAND_NAME,
     customersUrl: CUSTOMERS_PUBLIC_URL,
     customersBase: CUSTOMERS_URL,
-    customersSecret: CUSTOMERS_INTERNAL_SECRET,
     rateMax: Number(process.env.THREECX_RATE_MAX) || 240,
     failMax: Number(process.env.THREECX_FAIL_MAX) || 10,
   });
@@ -6714,9 +6696,9 @@ function createApp(options = {}) {
       return snap ? addressLine(snap.address) : "";
     },
     // Adressen kommen aus dem Kundenstamm (der lokale Kundenspiegel kennt sie nicht).
-    customersFetch: CUSTOMERS_INTERNAL_SECRET || options.ortungCustomersFetch
+    customersFetch: CENTRAL_READY || options.ortungCustomersFetch
       ? options.ortungCustomersFetch || (async () => {
-        const r = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers?since=0`, { legacySecret: CUSTOMERS_INTERNAL_SECRET, iss: "tickets", timeoutMs: 15000 });
+        const r = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers?since=0`, { iss: "tickets", timeoutMs: 15000 });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const data = await r.json();
         return Array.isArray(data.customers) ? data.customers : [];
@@ -6733,8 +6715,7 @@ function createApp(options = {}) {
   const API_KEYS = require("./lib/api-keys");
   const apiOwnerActive = options.apiOwnerActive || API_KEYS.createOwnerCheck();
   const publicApi = require("./lib/public-api").install(app, {
-    db, VIS, PERMISSIONS, sync, baseUrl: PUBLIC_BASE_URL, internalSecret: INTERNAL_SECRET,
-    customersSecret: CUSTOMERS_INTERNAL_SECRET, dokuUrl: process.env.DOKU_URL || "http://doku:3000",
+    db, VIS, PERMISSIONS, sync, baseUrl: PUBLIC_BASE_URL, internalSecret: INTERNAL_SECRET, dokuUrl: process.env.DOKU_URL || "http://doku:3000",
     rateMax: Number(process.env.API_RATE_MAX) || 120, failMax: Number(process.env.API_FAIL_MAX) || 20,
     actionRateMax: Number(process.env.API_ACTION_RATE_MAX) || 60,
     ownerActive: apiOwnerActive, fetchImpl: options.apiFetch,
@@ -6845,7 +6826,7 @@ function createApp(options = {}) {
     // den Statuslink hat, muss noch lange kein Portal-Kontakt sein).
     const statusCustomer = q.customer.get(ticket.customer_id);
     const portalAvailable = statusCustomer && statusCustomer.central_id
-      ? await PORTAL_STATUS.customerHasPortal(statusCustomer.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
+      ? await PORTAL_STATUS.customerHasPortal(statusCustomer.central_id, { baseUrl: CUSTOMERS_URL })
       : false;
     const comments = db
       .prepare("SELECT author, origin, origin_contact_id, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
@@ -7053,8 +7034,7 @@ function createApp(options = {}) {
     lookupCustomer: async (email) => {
       const hit = await lookupCustomerByEmail(db, email, {
         baseUrl: CUSTOMERS_URL,
-        secret: CUSTOMERS_INTERNAL_SECRET,
-        pull: CUSTOMERS_INTERNAL_SECRET ? () => sync.pull() : undefined,
+        pull: CENTRAL_READY ? () => sync.pull() : undefined,
       });
       // Ein Treffer auf einen Kunden im Papierkorb gilt als kein Treffer.
       if (hit && hit.customerId && !VIS.isActiveCustomerId(db, hit.customerId)) return null;
@@ -7230,7 +7210,7 @@ function start() {
   reportFilesJob();
   setInterval(reportFilesJob, 24 * 3600 * 1000).unref();
   // Der Mail-Abruf ordnet Absender ueber den Ansprechpartner-Cache zu: erst abrufen, wenn er voll ist.
-  const contactsReady = process.env.CUSTOMERS_INTERNAL_SECRET && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
+  const contactsReady = CENTRAL_READY && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
   // E-Mail-Abruf nur, wenn ein IMAP-Host gesetzt ist. Der Timer ist unref'd: er hält den Prozess
   // nicht am Leben und verhindert kein sauberes Beenden.
   if (inbound.imapConfigured()) {
@@ -7248,7 +7228,7 @@ function start() {
   app.companySource.start();
   // Nahtstellen R3 (S2-Audit Bug 7): ohne dieses Geheimnis erreicht keine Meldung den zentralen
   // Posteingang — und eine zweite, lokale Glocke gibt es seit shell-ux nicht mehr.
-  if (!N.inboxReachable()) console.warn("tickets: SETTINGS_INTERNAL_SECRET fehlt — Meldungen (Zuweisung, Kundenantwort, Termine, SLA) erreichen den zentralen Posteingang nicht.");
+  if (!N.inboxReachable()) console.warn("tickets: Dienst-Schlüssel SERVICE_KEY_TICKETS fehlt — Meldungen (Zuweisung, Kundenantwort, Termine, SLA) erreichen den zentralen Posteingang nicht.");
   // Minutenjob: fällige Wartungspläne und Regeln mit Auslöser „inaktiv". Ebenfalls unref'd — er
   // hält den Prozess nicht am Leben und blockiert kein sauberes Beenden. Ein Fehler wird geloggt
   // und der nächste Durchlauf versucht es erneut; der Dienst darf daran nie sterben.

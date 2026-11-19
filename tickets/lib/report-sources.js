@@ -12,7 +12,7 @@
 // den Abschnitt weg.
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const SEVERITIES = new Set(["info", "warning", "critical"]);
@@ -26,7 +26,7 @@ const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 
 // GET <baseUrl><path>?<query> an den Dienst `target` (Dienst-Token, im Übergang zusätzlich das
 // Geheimnis; lib/service-auth.js) → { ok: true, data } | { ok: false, reason }
-async function getJson(target, baseUrl, path, query, { secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+async function getJson(target, baseUrl, path, query, { fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const qs = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
@@ -36,7 +36,6 @@ async function getJson(target, baseUrl, path, query, { secret, fetchImpl, timeou
     const res = await serviceFetch(target, `${root}${path}?${qs}`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
@@ -54,8 +53,8 @@ async function getJson(target, baseUrl, path, query, { secret, fetchImpl, timeou
   }
 }
 
-function preflight(centralId, secret) {
-  if (!secret) return { available: false, reason: "kein-secret" };
+function preflight(centralId) {
+  if (!isReady()) return { available: false, reason: "kein-secret" };
   if (!centralId) return { available: false, reason: "keine-central-id" };
   return null;
 }
@@ -76,10 +75,10 @@ function cleanAvailability(data) {
   };
 }
 
-async function fetchAvailability(centralId, month, { baseUrl, secret, fetchImpl, timeoutMs } = {}) {
-  const pre = preflight(centralId, secret);
+async function fetchAvailability(centralId, month, { baseUrl, fetchImpl, timeoutMs } = {}) {
+  const pre = preflight(centralId);
   if (pre) return pre;
-  const r = await getJson("status", baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { secret, fetchImpl, timeoutMs });
+  const r = await getJson("status", baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { fetchImpl, timeoutMs });
   if (!r.ok) return { available: false, reason: r.reason };
   return cleanAvailability(r.data) || { available: false, reason: "antwort-ungueltig" };
 }
@@ -123,10 +122,10 @@ function cleanSecurity(data) {
   };
 }
 
-async function fetchSecurity(centralId, month, { baseUrl, secret, fetchImpl, timeoutMs } = {}) {
-  const pre = preflight(centralId, secret);
+async function fetchSecurity(centralId, month, { baseUrl, fetchImpl, timeoutMs } = {}) {
+  const pre = preflight(centralId);
   if (pre) return pre;
-  const r = await getJson("doku", baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { secret, fetchImpl, timeoutMs });
+  const r = await getJson("doku", baseUrl, "/api/internal/report/monthly", { customer: centralId, month }, { fetchImpl, timeoutMs });
   if (!r.ok) return { available: false, reason: r.reason };
   return cleanSecurity(r.data) || { available: false, reason: "antwort-ungueltig" };
 }
@@ -166,10 +165,10 @@ function normalizeDeadlines(raw, { days = 90, today } = {}) {
   return out.slice(0, MAX_DEADLINES);
 }
 
-async function fetchDeadlines(centralId, days, { baseUrl, secret, fetchImpl, timeoutMs, today } = {}) {
-  const pre = preflight(centralId, secret);
+async function fetchDeadlines(centralId, days, { baseUrl, fetchImpl, timeoutMs, today } = {}) {
+  const pre = preflight(centralId);
   if (pre) return { ...pre, items: [] };
-  const r = await getJson("doku", baseUrl, "/api/internal/deadlines", { customer: centralId, days: String(days) }, { secret, fetchImpl, timeoutMs });
+  const r = await getJson("doku", baseUrl, "/api/internal/deadlines", { customer: centralId, days: String(days) }, { fetchImpl, timeoutMs });
   if (!r.ok) return { available: false, reason: r.reason, items: [] };
   const looksRight = Array.isArray(r.data) || (isObj(r.data) && (Array.isArray(r.data.items) || Array.isArray(r.data.deadlines)));
   if (!looksRight) return { available: false, reason: "antwort-ungueltig", items: [] };

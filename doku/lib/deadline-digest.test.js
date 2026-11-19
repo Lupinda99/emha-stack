@@ -1,5 +1,6 @@
 // Wöchentlicher Fristen-Digest (doku.deadlines_weekly): Zeitfenster, Empfänger, Inhalt ohne
 // Geheimnisse, einmal je Woche. Ohne Datenbank — die drei Abfragen werden als Attrappen gereicht.
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const D = require("./deadline-digest");
@@ -33,12 +34,12 @@ function deps() {
 
 let secret;
 beforeEach(() => {
-  secret = process.env.SETTINGS_INTERNAL_SECRET;
-  process.env.SETTINGS_INTERNAL_SECRET = "x";
+  secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 afterEach(() => {
-  if (secret === undefined) delete process.env.SETTINGS_INTERNAL_SECRET;
-  else process.env.SETTINGS_INTERNAL_SECRET = secret;
+  if (secret === undefined) require("@emha/stack-core/service-auth-testkit").uninstall("doku");
+  else require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 
 function job(calls, reply = { ok: true, sent: 2, skipped: [] }) {
@@ -103,7 +104,7 @@ test("Inhalt: je Kunde, mit Links, ohne Geheimnisse (keine Lizenzschlüssel, kei
 test("Außerhalb des Fensters und ohne Secret: nichts", async () => {
   const calls = [];
   assert.equal((await job(calls).runOnce({ now: SUNDAY_0630 })).skipped, "ausserhalb-fenster");
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("doku");
   assert.equal((await job(calls).runOnce({ now: MONDAY_0630 })).skipped, "kein-secret");
   assert.equal(calls.length, 0);
 });

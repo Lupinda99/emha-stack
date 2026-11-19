@@ -103,9 +103,9 @@ test("P9: Portal-Markierung der Musterbau-Freigabe, idempotent, ohne Demo-Kunden
   assert.equal(runSeed(store, { dryRun: false, portalCustomerId: "cent-musterbau" }).portalMarked, 0, "zweiter Lauf ändert nichts");
 
   const answer = (customers) => async () => ({ ok: true, json: async () => ({ customers }) });
-  const env = { CUSTOMERS_INTERNAL_SECRET: "x", CUSTOMERS_URL: "http://customers.test" };
+  const env = require("@emha/stack-core/service-auth-testkit").envFor("share", { CUSTOMERS_URL: "http://customers.test" });
   assert.equal(await findPortalDemoCustomer({ env, fetchImpl: answer([{ id: "c1", name: "Musterbau GmbH", originApp: "seed-demo" }]) }), "c1");
   assert.equal(await findPortalDemoCustomer({ env, fetchImpl: answer([{ id: "c2", name: "Musterbau GmbH", originApp: "customers" }]) }), null, "echter Kunde gleichen Namens");
-  assert.equal(await findPortalDemoCustomer({ env: {}, fetchImpl: answer([]) }), null, "ohne Geheimnis");
+  assert.equal(await findPortalDemoCustomer({ env: {}, fetchImpl: answer([]) }), null, "ohne Dienst-Schlüssel");
   assert.equal(await findPortalDemoCustomer({ env, fetchImpl: async () => { throw new Error("weg"); } }), null);
 });

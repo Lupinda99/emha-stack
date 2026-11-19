@@ -12,7 +12,7 @@
 //   DELETE /api/m365/customers/:id                 Verbindung trennen (nur hier; die Zustimmung im
 //                                                  Kunden-Tenant entfernt dessen Admin selbst)
 //   GET    /m365/callback                          Rücksprung von Microsoft (state = Einmalwert)
-// Intern (NUR M365_SYNC_SECRET, das kennen settings und doku — nicht das breite interne Geheimnis):
+// Intern (nur Dienst-Token von doku, lib/internal-callers.js):
 //   GET    /api/internal/m365/tenants              verbundene, eingeschaltete Tenants
 //   GET    /api/internal/m365/tenants/:tid/snapshot  normalisierter Schnappschuss (lib/m365/snapshot.js)
 "use strict";
@@ -23,6 +23,7 @@ const secrets = require("../lib/secrets");
 
 const { store } = m365;
 const crypto = require("crypto");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Browser-Bindung des Admin-Consents: ein Zufallswert im Cookie des Browsers, der den Link erzeugt.
 // SameSite=Lax, weil Microsoft per Top-Level-GET zurückspringt; Pfad nur der Rücksprung.
@@ -77,7 +78,7 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
       tenants,
       customers: custs.list,
       customersError: custs.error,
-      syncSecretSet: !!String(env.M365_SYNC_SECRET || ""),
+      syncSecretSet: serviceAuth.isReady(env) && serviceAuth.publicKeys(env).has("doku"),
     };
   }
 
@@ -254,7 +255,7 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
     return back(`${check.ok ? "verbunden" : "pruefen"}/${encodeURIComponent(centralId)}`);
   });
 
-  // --- Intern: für doku (M365_SYNC_SECRET) --------------------------------------------------------
+  // --- Intern: für doku (Dienst-Token) -----------------------------------------------------------
   app.get("/api/internal/m365/tenants", (req, res) => {
     res.set("Cache-Control", "no-store");
     const tenants = store

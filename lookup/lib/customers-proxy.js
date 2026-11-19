@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Server-Proxy zum zentralen Kundenstamm (Variante B, siehe
 // docs/superpowers/specs/2026-09-21-kundenstamm-design.md und docs/module/customers.md).
@@ -74,7 +75,6 @@ const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set() };
 function createCustomersProxy({
   app,
   baseUrl = "http://customers:3000",
-  secret,
   cacheMs = DEFAULT_CACHE_MS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl,
@@ -92,7 +92,6 @@ function createCustomersProxy({
     const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
       fetch: doFetch,
       iss: app,
-      legacySecret: secret || "",
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -136,7 +135,7 @@ function createCustomersProxy({
   const isFresh = () => cache && now() - cache.at < cacheMs;
 
   async function cachedPart(key, empty) {
-    if (!secret) return empty();
+    if (!serviceAuth.isReady()) return empty();
     if (isFresh()) return cache[key];
     const recentFailure = failedAt !== null && now() - failedAt < cacheMs;
     if (cache) {
@@ -156,7 +155,7 @@ function createCustomersProxy({
     // (die App läuft ohne Kundenstamm weiter, das Auswahlfeld degradiert zu Freitext). Ein
     // Fehlschlag wird hier nicht gecacht: der nächste Aufruf versucht es erneut.
     async list() {
-      if (!secret) return { customers: [], available: false };
+      if (!serviceAuth.isReady()) return { customers: [], available: false };
       try {
         return (isFresh() ? cache : await refresh()).data;
       } catch {

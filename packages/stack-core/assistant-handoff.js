@@ -848,7 +848,6 @@ function createCatalogClient({ app = "", env = process.env, fetchImpl, ttlMs = C
       fetch: fetchImpl,
       env,
       iss: app || undefined,
-      legacySecret: env.CUSTOMERS_INTERNAL_SECRET || "",
       timeoutMs,
       headers: { accept: "application/json", "X-Console-Actor": latin1(username), "X-Console-Groups": latin1(groups.join("|")) },
     });
