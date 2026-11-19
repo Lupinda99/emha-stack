@@ -12,7 +12,7 @@ process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-re
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
 
-const { createCustomerSync } = require("../lib/customers-sync");
+const { createCustomerSync } = require("@emha/stack-core/customers-sync");
 
 const CUSTOMER = { id: "c-1", number: "K-1001", name: "Musterbau GmbH", version: 5, deletedAt: null, mergedInto: null };
 const PETRA = { id: "k-petra", customerId: "c-1", name: "Petra Musterfrau", email: "it@musterbau.example", version: 3 };

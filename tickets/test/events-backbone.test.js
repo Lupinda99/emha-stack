@@ -20,7 +20,7 @@ process.env.SETTINGS_URL = "http://127.0.0.1:3563";
 process.env.TICKETS_WEBHOOK_KEY = "test-webhook-key";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "STACK_PERMS_STRICT"]) delete process.env[k];
 
-const PERMS = require("../lib/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 const W = require("../lib/webhooks");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

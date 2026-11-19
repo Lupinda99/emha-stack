@@ -4,7 +4,7 @@
 // Solange know den Endpunkt noch nicht hat, kommt ein 404 zurück — dann ist { available: false }
 // die Antwort und die Oberfläche blendet den Kasten aus. Ein Wissensvorschlag ist Beiwerk; er
 // darf ein Ticketdetail niemals aufhalten oder mit einer Fehlermeldung zumüllen.
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://know:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_HITS = 5;

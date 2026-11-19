@@ -12,7 +12,7 @@
 // den Abschnitt weg.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const SEVERITIES = new Set(["info", "warning", "critical"]);

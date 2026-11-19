@@ -20,7 +20,7 @@
 // die Handlung nur weiter, wenn er hier sichtbar ist — fremder Kunde → 404 ohne Seiteneffekt (Review
 // rl-w1, Befund 3; vorher prüfte erst die Antwort, also nach getaner Handlung).
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const DEVICE_REF = /^(?:[ga])?[1-9]\d{0,9}$/;
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;

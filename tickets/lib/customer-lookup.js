@@ -15,7 +15,7 @@
 // Ist der Kundenstamm nicht erreichbar, kein Secret konfiguriert oder liefert er keinen Treffer,
 // läuft die lokale Suche unverändert wie bisher — E-Mail-Zuordnung bleibt also auch ohne
 // Kundenstamm voll funktionsfähig.
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const GENERIC_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch",

@@ -17,7 +17,7 @@ delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 const { KINDS, SETTLE_MS } = require("../lib/audit-source");
 
 const SETTINGS = { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "settings" };

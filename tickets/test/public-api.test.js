@@ -16,7 +16,7 @@ process.env.SETTINGS_URL = "http://127.0.0.1:3561";
 process.env.API_RATE_MAX = "1000";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 
-const PERMS = require("../lib/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 

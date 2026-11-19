@@ -10,7 +10,7 @@
 //   webhook_admin_log  Webhook angelegt/geändert/gelöscht
 //   automation_log     Ausführungen der Workflow-Regeln (nur Regel, Auslöser, Ergebnis, Schrittzahl)
 "use strict";
-const L = require("./audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 const FIELD_CHANGE = ["from", "to", "auto", "bulk", "regel"];
 const KIND_ALLOW = {

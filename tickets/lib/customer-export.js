@@ -9,7 +9,7 @@
 // (Zugangsdaten-Klartexte → „[entfernt]").
 "use strict";
 const PDFDocument = require("pdfkit");
-const KIT = require("./customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 const protocolPdf = require("./protocol-pdf");
 const { STATUS_WORDS, PRIORITY_WORDS } = require("./console");
 const { ticketLabel } = require("./api-dto");

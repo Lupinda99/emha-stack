@@ -19,15 +19,15 @@
 // Rate-Limit je Schlüssel (X-RateLimit-*, 429 mit Retry-After), Idempotency-Key für POST,
 // Audit-Log je Aufruf (Methode, Routenmuster, Status, IP, Dauer — ohne Nutzdaten).
 "use strict";
-const { serviceHeaders } = require("./service-auth");
-const { serviceFetch } = require("./service-auth");
+const { serviceHeaders } = require("@emha/stack-core/service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const K = require("./api-keys");
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 const { createDto } = require("./api-dto");
 
 const BASE = "/api/public/v1";

@@ -16,7 +16,7 @@
 //   GET    /api/public/ical/<schlüssel>.ics           der Kalender selbst (ohne SSO, Caddy-Zweig /api/public/*)
 "use strict";
 
-const BC = require("./business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const APPT = require("./appointments");
 const ICAL = require("./ical");
 const VIS = require("./visibility");

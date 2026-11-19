@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const BC = require("../lib/business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const { computeDueDates, ticketSla, slaState, keepBreaches, calendarModeFor, slaBaseOf } = require("../lib/sla");
 
 const HOUR = 3600 * 1000;

@@ -1,4 +1,4 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // tickets — Service Desk mit Zeiterfassung, Wartungsverträgen und Leistungsnachweis. Routen und
 // Verdrahtung; die Logik (SLA, Periodenfenster, Validierung, Bericht) liegt in lib/.
 //
@@ -17,9 +17,9 @@ require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/be
 // siehe docs/module/customers.md); alle anderen /api/*-Pfade bleiben hinter INTERNAL_SECRET.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "tickets" });
+require("@emha/stack-core/customers-caller").install({ app: "tickets" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -29,11 +29,11 @@ const multer = require("multer");
 const PDFDocument = require("pdfkit");
 
 const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER } = require("./lib/db");
-const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
-const { createCustomerAutomation } = require("./lib/customer-automation");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
+const { createCustomerAutomation } = require("@emha/stack-core/customer-automation");
 const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours, calendarModeFor, remainingOf } = require("./lib/sla");
-const BC = require("./lib/business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const CONTRACT_REMINDERS = require("./lib/contract-reminders");
 const V = require("./lib/validate");
@@ -86,17 +86,17 @@ const CUSTOMER_REPORT = require("./lib/customer-report");
 const REPORT_SOURCES = require("./lib/report-sources");
 const REPORT_RUNS = require("./lib/report-runs");
 const { buildZip } = require("./lib/simple-zip");
-const stackMail = require("./lib/stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 const assistant = require("./lib/assistant");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
-const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
+const ASSISTANT_HANDOFF = require("@emha/stack-core/assistant-handoff");
 const anthropicGuard = require("./lib/anthropic-guard");
 const AI = require("./lib/ai-triage");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
-const OBJECT_REF = require("./lib/object-ref");
+const OBJECT_REF = require("@emha/stack-core/object-ref");
 const RELATED = require("./lib/related");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const APPT = require("./lib/appointments");
 const DISPATCH = require("./lib/dispatch");
@@ -104,7 +104,7 @@ const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
 const PROJECTS = require("./lib/projects");
 const { createProfileClient } = require("./lib/profile-client");
-const { createCompanySource, renderSignature, hasPlaceholders, addressLine } = require("./lib/stack-company");
+const { createCompanySource, renderSignature, hasPlaceholders, addressLine } = require("@emha/stack-core/stack-company");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
@@ -116,7 +116,7 @@ const TXT = require("./lib/text-templates");
 const REPLY = require("./lib/reply-templates");
 const ALERTS = require("./lib/alerts");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
-const EXPORT_KIT = require("./lib/customer-export-kit");
+const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildTicketsExport } = require("./lib/customer-export");
 const RECUR = require("./lib/recurrence");
 const { createRecurrenceApi } = require("./lib/recurrence-routes");
@@ -125,14 +125,14 @@ const { createRecurrenceApi } = require("./lib/recurrence-routes");
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
 let stackEvents = null;
 try {
-  stackEvents = require("./lib/stack-events");
+  stackEvents = require("@emha/stack-core/stack-events");
 } catch {
   stackEvents = null;
 }
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
-const { createBranding, drawLogos } = require("./lib/stack-branding");
+const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "tickets" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://tickets.${DOMAIN}`;

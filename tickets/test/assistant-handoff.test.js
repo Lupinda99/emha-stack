@@ -253,7 +253,7 @@ test("Fremd-Vorschläge zählen auf das Limit der Route (15 je Minute)", async (
 });
 
 test("resolveHandoff-Anbindung: die Bibliothek ist die kanonische Fassung (Kopie liegt in lib/)", () => {
-  const H = require("../lib/assistant-handoff");
+  const H = require("@emha/stack-core/assistant-handoff");
   assert.equal(typeof H.resolveHandoff, "function");
   assert.ok(assistant.handoffResolvers, "tickets stellt seine Auflösung (Kunde, Ticket) bereit");
 });

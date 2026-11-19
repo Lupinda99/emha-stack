@@ -6,7 +6,7 @@
 // dasselbe Secret, siehe dessen /api/internal/customers/:centralId/summary). Alles, was schiefgehen
 // kann (kein Secret, runbooks nicht erreichbar, Zeitüberschreitung), endet in { available: false,
 // reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://runbooks:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 

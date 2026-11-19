@@ -21,7 +21,7 @@ process.env.TICKETS_MAILBOX_KEY = MAILBOX_KEY;
 const { createApp } = require("../server");
 const mail = require("../lib/mail");
 const MB = require("../lib/mailboxes");
-const ssrf = require("../lib/ssrf-guard");
+const ssrf = require("@emha/stack-core/ssrf-guard");
 // Namensauflösung ersetzt: *.beispiel-it.example ist öffentlich, die übrigen Namen zeigen nach innen.
 const INTERNAL_NAMES = { "localtest.me": ["127.0.0.1"], "intern.example": ["172.18.0.5"], "zehn.example": ["10.1.2.3"], "heim.example": ["192.168.1.9"], "v6.example": ["::1"], "ula.example": ["fd00::5"], "mapped.example": ["::ffff:10.0.0.1"], "gemischt.example": ["203.0.113.10", "10.0.0.7"] };
 ssrf.setResolverForTests(async (h) => (h.endsWith(".beispiel-it.example") ? ["203.0.113.10"] : INTERNAL_NAMES[h] || []));

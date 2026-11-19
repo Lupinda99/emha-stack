@@ -13,7 +13,7 @@
 // — nie in einem Fehler, der die Ticketakte sprengt.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 4000;

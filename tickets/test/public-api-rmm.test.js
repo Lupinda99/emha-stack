@@ -20,7 +20,7 @@ process.env.API_ACTION_RATE_MAX = "20";
 process.env.DOKU_URL = "http://doku.test:3000";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 
-const PERMS = require("../lib/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 const K = require("../lib/api-keys");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

@@ -6,7 +6,7 @@
 // Abwesenheitshinweis. profile liefert Nummern nur, wenn der Techniker sie für die Signatur
 // freigegeben hat. Kleiner Cache (60 s), damit eine Antwortserie nicht jedes Mal fragt.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://profile:3000";
 const DEFAULT_TIMEOUT_MS = 1500;
 const CACHE_MS = 60 * 1000;
@@ -71,6 +71,6 @@ function createProfileClient(overrides = {}) {
 }
 
 // Platzhalter der Signatur: gemeinsam mit settings in lib/stack-company.js (renderSignature).
-const { renderSignature } = require("./stack-company");
+const { renderSignature } = require("@emha/stack-core/stack-company");
 
 module.exports = { createProfileClient, renderSignature };

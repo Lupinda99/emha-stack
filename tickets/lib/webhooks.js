@@ -41,10 +41,10 @@
 const crypto = require("crypto");
 const https = require("https");
 const net = require("net");
-const SSRF = require("./ssrf-guard");
-const PERMS = require("./stack-perms");
+const SSRF = require("@emha/stack-core/ssrf-guard");
+const PERMS = require("@emha/stack-core/stack-perms");
 const { createDto } = require("./api-dto");
-const STACK = require("./stack-events");
+const STACK = require("@emha/stack-core/stack-events");
 
 // Aus den eigenen Tabellen (Takt collect()). `alias`: bisheriger Name ohne eigenen Katalogtyp.
 const LOCAL_EVENTS = [

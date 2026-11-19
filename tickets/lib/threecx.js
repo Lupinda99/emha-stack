@@ -5,7 +5,7 @@
 //
 // Diese Datei enthält die Fachlogik ohne Express: Schlüssel, Rate-Limit, Suche, Journal, Vorlage.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const { normalizePhone, matchNumber } = require("./phone");

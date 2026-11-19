@@ -31,7 +31,7 @@ process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 

@@ -38,7 +38,7 @@
 //   • Deep-Links nur http(s) auf der eigenen Domain (DOMAIN bzw. *.DOMAIN).
 //   • Priorität aus der Schwere (in der Verwaltung einstellbar), Kategorie „Alarm", Quelle
 //     „monitoring"; Vertrag und SLA wie bei jedem Ticket (createTicket → resolveContract).
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { PRIORITIES } = require("./sla");
 
 const SOURCES = ["status", "doku-rmm", "lookup"];

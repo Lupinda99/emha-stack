@@ -6,8 +6,8 @@
 // nicht. Ohne CSV-Vorlage gibt es ein eingebautes Standard-CSV; DATEV braucht immer eine Vorlage
 // (Berater-/Mandantennummer, Erlöskonten).
 "use strict";
-const { serviceFetch } = require("./service-auth");
-const F = require("./billing-formats");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
+const F = require("@emha/stack-core/billing-formats");
 const S = require("./settings");
 
 const CACHE_KEY = "billing.templates.cache";

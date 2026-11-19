@@ -20,7 +20,7 @@ for (const k of ["TICKETS_SMTP_HOST", "TICKETS_SMTP_PORT", "TICKETS_SMTP_FROM", 
 const { createApp } = require("../server");
 const mail = require("../lib/mail");
 const N = require("../lib/notify");
-const stackMail = require("../lib/stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 const { getDb } = require("../lib/db");
 
 // --- Attrappe settings -------------------------------------------------------------------------

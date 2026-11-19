@@ -6,7 +6,7 @@
 // eigene Ansichten, Benachrichtigungen, Lesen), braucht kein eigenes Recht.
 "use strict";
 
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));
 const WRITE = /^(POST|PUT|PATCH|DELETE)$/;

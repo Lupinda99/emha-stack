@@ -5,7 +5,7 @@
 // Sicherheitsrelevantes. Deshalb: kein Zwischenspeicher in der DB, kurze Zeitüberschreitung, und
 // bei jeder Störung still "nein" -- eine Ticketakte darf daran nie scheitern.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 // Review 2026-09-24, Befund 7: contactLinkFor()/notifyPortalContactOfReply() in server.js brauchen
 // zusätzlich zum reinen Ja/Nein den Stichtag (portalEnabledAt) -- ohne ihn ließe sich VISIBLE_SQL

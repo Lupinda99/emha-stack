@@ -19,7 +19,7 @@
 // Ältere Regeln (eine flache Bedingungsebene, feste Aktionsfelder) liest fromLegacy() verlustfrei als
 // eine Gruppe und Schrittliste; die Migration 41 schreibt sie ebenso um.
 const RMM = require("./rmm-rules");
-const BC = require("./business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 
 const TICKET_TRIGGERS = ["anlage", "geaendert", "kunden_kommentar", "inaktiv", "zeit"];
 const TRIGGERS = [...TICKET_TRIGGERS, ...RMM.TRIGGERS];

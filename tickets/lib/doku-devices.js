@@ -8,7 +8,7 @@
 //
 // Alles, was schiefgehen kann (kein Secret, doku nicht erreichbar, 404, Zeitüberschreitung),
 // endet in { available: false, reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_DEVICES = 200;

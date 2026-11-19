@@ -4,7 +4,7 @@
 // das hier — und nur hier — geparst wird. Fehlt oder bricht ein Wert, gilt der eingebaute
 // Standard: eine kaputte Zeile darf den Service Desk nicht lahmlegen.
 const { DEFAULT_SLA } = require("./sla");
-const BC = require("./business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 
 const KEYS = {
   slaResponse: "sla_default_response",

@@ -19,7 +19,7 @@ delete process.env.TICKETS_SMTP_HOST;
 
 const RF = require("../lib/report-files");
 const { openDb, migrate, SCHEMA, MIGRATIONS, getDb } = require("../lib/db");
-const portalContext = require("../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 
 const PDF = Buffer.from("%PDF-1.4\n% Testbericht\n%%EOF\n");
 const REF = "AbCdEfGhIjKlMnOpQrStUvWx"; // 24 Zeichen base64url wie crypto.randomBytes(18)

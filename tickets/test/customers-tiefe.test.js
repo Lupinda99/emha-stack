@@ -13,7 +13,7 @@ process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 
-const F = require("../lib/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const express = require("express");

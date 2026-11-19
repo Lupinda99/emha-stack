@@ -20,8 +20,8 @@ process.env.PORTAL_API_SECRET = "portal-test-secret";
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 
-const PERMS = require("../lib/stack-perms");
-const portalContext = require("../lib/portal-context");
+const PERMS = require("@emha/stack-core/stack-perms");
+const portalContext = require("@emha/stack-core/portal-context");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 

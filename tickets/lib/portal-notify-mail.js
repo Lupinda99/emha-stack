@@ -15,7 +15,7 @@
 // NIE werfen. Ein Fehler ergibt {ok:false, reason} mit einer groben Klasse -- nie der rohe Text der
 // Gegenstelle (der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen).
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 function config() {
   return {

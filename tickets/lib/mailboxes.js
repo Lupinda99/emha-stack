@@ -10,7 +10,7 @@
 // Abruf (lib/mailbox-poll.js) und handleMail() (lib/mail-inbound.js) benutzen decideRoute() und
 // findByRecipients(). Zugangsdaten gehen nie in eine Antwort an den Browser (public()).
 const secrets = require("./mailbox-secrets");
-const ssrf = require("./ssrf-guard");
+const ssrf = require("@emha/stack-core/ssrf-guard");
 
 const PRIORITIES = ["niedrig", "normal", "hoch", "kritisch"];
 const RULE_KINDS = { sender_domain: "Absender-Domain", subject_contains: "Betreff enthält" };

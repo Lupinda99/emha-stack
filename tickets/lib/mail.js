@@ -10,8 +10,8 @@
 // weil emailAvailable() synchron an vielen Stellen gefragt wird (Oberfläche, Validierung).
 const fs = require("fs");
 const nodemailer = require("nodemailer");
-const stackMail = require("./stack-mail");
-const ssrf = require("./ssrf-guard");
+const stackMail = require("@emha/stack-core/stack-mail");
+const ssrf = require("@emha/stack-core/ssrf-guard");
 
 const CENTRAL_STATUS_INTERVAL_MS = 60 * 1000;
 // Summe der Anhänge, die zum zentralen Konnektor gehen dürfen (Vertrag 5.2).

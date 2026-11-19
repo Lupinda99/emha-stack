@@ -13,11 +13,11 @@
 //   - Deaktivierter Besitzer (Authentik) = Schlüssel ungültig. Geprüft über settings
 //     /api/internal/user-security (60 s zwischengespeichert, fail-closed).
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const net = require("net");
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const KEY_PREFIX = "sdk_";
 const KEY_RE = /^sdk_([0-9a-f]{12})_([A-Za-z0-9_-]{43})$/;

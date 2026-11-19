@@ -26,7 +26,7 @@ delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const portalContext = require("../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example.test", "X-Authentik-Groups": "admins|tool-tickets" };
 const who = (username) => ({ "X-Internal-Auth": "test", "X-Authentik-Username": username, "X-Authentik-Name": username, "X-Authentik-Email": `${username}@example.test`, "X-Authentik-Groups": "tool-tickets" });
@@ -110,7 +110,7 @@ before(async () => {
     const url = new URL(req.url, "http://x");
     if (req.method === "GET" && url.pathname === "/api/internal/permissions") {
       const permissions = ROLES[url.searchParams.get("user")];
-      res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("../lib/stack-perms").STANDARD_KEYS }));
+      res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/internal/portal/csat-request") {

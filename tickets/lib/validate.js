@@ -8,7 +8,7 @@ const { TRIGGERS } = AUTOMATIONS;
 const TRAVEL = require("./travel");
 const AT = require("./activity-types");
 const RMM_RULES = require("./rmm-rules");
-const BC = require("./business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 
 const STATUSES = ["neu", "offen", "wartet_kunde", "geloest", "geschlossen"];
 const CATEGORY_SUGGESTIONS = ["Störung", "Anfrage", "Änderung", "Projekt"];

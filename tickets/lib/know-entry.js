@@ -5,7 +5,7 @@
 // zurück statt ihn zu verschlucken, der Nutzer soll es erneut versuchen können. Gemeinsam mit
 // know-search.js bleibt aber dieselbe Bauart (Zeitlimit per AbortController, kein Wurf nach außen,
 // ein Ergebnisobjekt mit `ok`/`reason`).
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://know:3000";
 // Die KI-Strukturierung braucht spürbar länger als eine reine Suche (know ruft dafür Anthropic
 // auf, siehe dort /api/structure) -- ein Zeitlimit wie bei know-search.js (4s) würde hier fast

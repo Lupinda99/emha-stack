@@ -18,7 +18,7 @@ process.env.SETTINGS_URL = "http://127.0.0.1:3562";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 process.env.TICKETS_WEBHOOK_KEY = "test-webhook-key";
 
-const PERMS = require("../lib/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 const W = require("../lib/webhooks");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
@@ -51,7 +51,7 @@ const fakeSettings = http.createServer((req, res) => {
 // DNS-Attrappe und Zustellungs-Attrappe (kein echtes Netz).
 const DNS = { "hooks.example.test": ["203.0.113.10"], "rebind.example.test": ["203.0.113.11"], "internal.example.test": ["10.0.0.5"] };
 async function fakeResolve(host) {
-  const { isBlockedIp } = require("../lib/ssrf-guard");
+  const { isBlockedIp } = require("@emha/stack-core/ssrf-guard");
   const net = require("net");
   if (net.isIP(host)) {
     if (isBlockedIp(host)) throw Object.assign(new Error("blocked"), { code: "EBLOCKEDTARGET" });

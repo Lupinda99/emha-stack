@@ -14,7 +14,7 @@
 // bestehende Tickets und Verträge ändern ihre Fristen nicht. Die SLA-Pause zählt dann in
 // Geschäftszeit: sla_paused_ms ist bei „business"-Tickets die pausierte GESCHÄFTSZEIT, und eine
 // Pause über ein Wochenende verschiebt die Frist nur um die Geschäftszeit, die darin lag.
-const BC = require("./business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 
 const PRIORITIES = ["niedrig", "normal", "hoch", "kritisch"];
 

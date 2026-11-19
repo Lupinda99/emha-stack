@@ -8,7 +8,7 @@
 // Vorlieben je Nutzer, Selbstausschluss und Dedupe übernimmt — hier wird nur entschieden, WELCHES
 // Ereignis es ist und wer grundsätzlich in Frage kommt. Die Glocke bleibt in beiden Fällen gleich.
 const { envSmtpAvailable, sendStaffNotice, staffNoticeMessage } = require("./mail");
-const stackMail = require("./stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 
 const MAIL_THROTTLE_MS = 10 * 60 * 1000;
 const EVENTS = {

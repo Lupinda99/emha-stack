@@ -18,13 +18,13 @@ const settings = http.createServer((req, res) => {
   const user = new URL(req.url, "http://x").searchParams.get("user");
   const permissions = ROLES[user];
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("../lib/stack-perms").STANDARD_KEYS }));
+  res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
 });
 
 const { getDb } = require("../lib/db");
 const UP = require("../lib/unit-pricing");
 const B = require("../lib/billing");
-const F = require("../lib/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 const { createApp } = require("../server");
 
 const who = (username, groups = "tool-tickets") => ({

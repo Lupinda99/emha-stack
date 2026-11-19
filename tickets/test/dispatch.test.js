@@ -23,7 +23,7 @@ const { getDb } = require("../lib/db");
 const APPT = require("../lib/appointments");
 const DISPATCH = require("../lib/dispatch");
 const ICAL = require("../lib/ical");
-const BC = require("../lib/business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const CORE = require("../public/dispatch-core");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };

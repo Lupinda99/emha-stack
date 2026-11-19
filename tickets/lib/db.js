@@ -2,7 +2,7 @@
 // die Liste der gesehenen Nutzer (Zuweisungsliste). Zeitstempel sind Unix-Millisekunden, Datums-
 // felder (period_start, renews_at, worked_on) sind ISO-Tage "YYYY-MM-DD" — die vergleicht man als
 // Text, ohne Zeitzonenfragen.
-const { serviceHeaders } = require("./service-auth");
+const { serviceHeaders } = require("@emha/stack-core/service-auth");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");

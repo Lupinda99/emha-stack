@@ -3,7 +3,7 @@
 // (dasselbe wie Alarm-Eingang und Rückkanal; kennen nur tickets, status, doku und lookup) —
 // kein neues Secret. Fehlt es oder antwortet doku nicht, liefert fetchRmmDevices
 // { available: false } und der Minutenlauf tut NICHTS (vor allem: er löst keine Tickets).
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 8000;
 const MAX_DEVICES = 20000;

@@ -24,7 +24,7 @@ process.env.TICKETS_SMTP_PORT = "587";
 process.env.TICKETS_SMTP_FROM = "service@example.test";
 
 // Nachgebautes settings: Rechte je Nutzer und Firmendaten.
-const STANDARD = require("../lib/stack-perms").STANDARD_KEYS;
+const STANDARD = require("@emha/stack-core/stack-perms").STANDARD_KEYS;
 const ROLES = {
   "s.leser": ["angebote.sehen", "preise.sehen", "tickets.alle-sehen"],
   "s.ohneangebote": ["tickets.alle-sehen", "preise.sehen"],
@@ -49,7 +49,7 @@ const { getDb } = require("../lib/db");
 const mail = require("../lib/mail");
 const Q = require("../lib/quotes");
 const P = require("../lib/permissions");
-const portalContext = require("../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 
 const who = (username, groups = "tool-tickets") => ({ "X-Internal-Auth": "test", "X-Authentik-Username": username, "X-Authentik-Name": username, "X-Authentik-Email": `${username}@example.test`, "X-Authentik-Groups": groups });
 const ADMIN = who("a.schmidt", "admins");
@@ -620,8 +620,8 @@ test("Regeltabelle: Angebote brauchen Sehen, Bearbeiten, Versenden und Preise", 
   assert.deepEqual(P.ruleFor("PUT", "/api/quotes/5/procurement"), ["angebote.bearbeiten", "preise.sehen"]);
   assert.deepEqual(P.ruleFor("POST", "/api/quotes/5/send"), ["angebote.versenden", "preise.sehen"]);
   assert.deepEqual(P.ruleFor("POST", "/API/Quotes/5/Send/"), ["angebote.versenden", "preise.sehen"], "Groß-/Kleinschreibung und Schrägstrich");
-  for (const key of ["angebote.sehen", "angebote.bearbeiten", "angebote.versenden"]) assert.ok(require("../lib/stack-perms").ALL_KEYS.includes(key), key);
-  assert.ok(!require("../lib/stack-perms").STANDARD_KEYS.includes("angebote.versenden"), "Versenden ist kein Standardrecht");
+  for (const key of ["angebote.sehen", "angebote.bearbeiten", "angebote.versenden"]) assert.ok(require("@emha/stack-core/stack-perms").ALL_KEYS.includes(key), key);
+  assert.ok(!require("@emha/stack-core/stack-perms").STANDARD_KEYS.includes("angebote.versenden"), "Versenden ist kein Standardrecht");
 });
 
 test("Rechte: ohne Sehen 403; Leser darf nicht schreiben; ohne Preise weder schreiben noch PDF, Beträge fehlen in Antworten", async () => {

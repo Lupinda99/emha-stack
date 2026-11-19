@@ -11,7 +11,7 @@ process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
 
 const { getDb, openDb, migrate, SCHEMA, MIGRATIONS } = require("../lib/db");
-const BC = require("../lib/business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const settings = require("../lib/settings");
 const { computeDueDates, ticketSla } = require("../lib/sla");
 const CONSOLE = require("../lib/console");

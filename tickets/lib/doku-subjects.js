@@ -9,7 +9,7 @@
 //
 // Übernommen werden ausschließlich Anzeigefelder. Selbst wenn doku mehr schicken sollte
 // (Zugangsdaten o. Ä.), wird es hier weggeworfen, bevor es den Browser erreicht.
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const dokuDevices = require("./doku-devices");
 
 const DEFAULT_TIMEOUT_MS = 4000;

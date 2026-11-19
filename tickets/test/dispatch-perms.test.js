@@ -54,7 +54,7 @@ test("Feed: nur mit Ticketrechten ausgeliefert, sonst 404 — ohne die Fehlversu
   assert.equal(await feed(good), 200, "gültiger Feed bleibt erreichbar");
   // Rechte kommen zurück → Feed lebt wieder (der Schlüssel selbst blieb gültig)
   ROLES["f.raus"] = ["tickets.planen"];
-  const { clearCache } = require("../lib/stack-perms");
+  const { clearCache } = require("@emha/stack-core/stack-perms");
   if (clearCache) clearCache();
   assert.equal(await feed(gone), 200);
 });

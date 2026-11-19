@@ -19,7 +19,7 @@ delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const portalContext = require("../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
 const ALERT_AUTH = { "X-Internal-Auth": "alerts-test-secret" };

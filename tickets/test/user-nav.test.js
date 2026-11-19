@@ -96,7 +96,7 @@ if (createApp) {
     const user = new URL(req.url, "http://x").searchParams.get("user");
     const permissions = ROLES[user];
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("../lib/stack-perms").STANDARD_KEYS }));
+    res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
   });
   const who = (username, groups = "tool-tickets") => ({ "X-Internal-Auth": "test", "X-Authentik-Username": username, "X-Authentik-Name": username, "X-Authentik-Groups": groups });
   const ANNA = who("a.schmidt", "admins");

@@ -33,7 +33,7 @@ const settings = http.createServer((req, res) => {
   const user = new URL(req.url, "http://x").searchParams.get("user");
   res.setHeader("content-type", "application/json");
   const permissions = ROLES[user];
-  res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("../lib/stack-perms").STANDARD_KEYS }));
+  res.end(JSON.stringify(permissions ? { source: "rollen", roles: ["Test"], permissions } : { source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
 });
 // Nachgebautes know: merkt sich die Suchanfrage.
 const knowQueries = [];
@@ -46,7 +46,7 @@ const know = http.createServer((req, res) => {
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const R = require("../lib/recurrence");
 
 const who = (username, groups = "tool-tickets") => ({

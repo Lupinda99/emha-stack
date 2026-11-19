@@ -7,7 +7,7 @@
 // 404/500), endet in { available: false, shares: [] } — nie in einem Fehler, der die Ticketansicht
 // sprengt.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://share:3000";
 const DEFAULT_TIMEOUT_MS = 3000;
 

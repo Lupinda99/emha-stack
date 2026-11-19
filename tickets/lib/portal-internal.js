@@ -27,7 +27,7 @@
 // Mitarbeiterantwort verwechselt (Autor ist der lesbare Kontaktname, kein "@", kein "melder" —
 // ohne diese Markierung griffe die alte Heuristik "kein @, nicht 'melder' ⇒ Mitarbeiter").
 "use strict";
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const REPORT_FILES = require("./report-files");
 const express = require("express");
 const fs = require("fs");
@@ -36,7 +36,7 @@ const VIS = require("./visibility");
 const A = require("./attachments");
 const V = require("./validate");
 const N = require("./notify");
-const portalContext = require("./portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 const { STATUS_WORDS, PRIORITY_WORDS } = require("./console");
 const CSAT = require("./csat");
 

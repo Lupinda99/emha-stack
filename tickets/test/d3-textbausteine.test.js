@@ -20,7 +20,7 @@ for (const k of ["TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_
 
 const mail = require("../lib/mail");
 mail.setTransportFactory(() => ({ sendMail: async () => ({ messageId: "<d3a@example>" }) }));
-const PERMS = require("../lib/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 

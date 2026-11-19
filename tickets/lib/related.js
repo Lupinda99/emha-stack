@@ -13,7 +13,7 @@
 // ansehen". Ein unsichtbares Ticket liefert gar nichts — auch nicht seinen Kunden.
 "use strict";
 
-const { deepLinkFor, plural } = require("./object-ref");
+const { deepLinkFor, plural } = require("@emha/stack-core/object-ref");
 const { STATUS_WORDS, absUrl } = require("./console");
 const QUOTES = require("./quotes");
 const PROJECTS = require("./projects");

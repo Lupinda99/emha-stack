@@ -32,7 +32,7 @@ delete process.env.ANTHROPIC_API_KEY;
 delete process.env.TICKETS_INBOUND_SECRET;
 
 const { createApp } = require("../server");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "tickets", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: KEYS[iss].priv } }) });
 let server;

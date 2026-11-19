@@ -18,7 +18,7 @@ process.env.ANTHROPIC_API_KEY = "test-key";
 delete process.env.TICKETS_SMTP_HOST;
 
 const assistant = require("../lib/assistant");
-const H = require("../lib/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 const { createApp } = require("../server");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };

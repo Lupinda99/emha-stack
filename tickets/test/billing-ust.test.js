@@ -12,7 +12,7 @@ delete process.env.SETTINGS_INTERNAL_SECRET;
 
 const { getDb } = require("../lib/db");
 const B = require("../lib/billing");
-const F = require("../lib/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 const PRICING = require("../lib/pricing");
 const { createApp } = require("../server");
 

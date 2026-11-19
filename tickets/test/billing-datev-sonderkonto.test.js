@@ -13,7 +13,7 @@ process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.SETTINGS_INTERNAL_SECRET;
 
-const F = require("../lib/billing-formats");
+const F = require("@emha/stack-core/billing-formats");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
 let server;
