@@ -4,6 +4,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 const { ensureCertMonitorsSeeded, ensureBackupHeartbeatSeeded } = require("./seed");
 const { INTERNAL_SERVICES } = require("./internal-checks");
 
@@ -463,6 +464,9 @@ function migrate(db) {
     migrateCustomersCreatedAtDefault(db);
     db.prepare("INSERT INTO schema_version (version) VALUES (3)").run();
   }
+  // MIGRATIONS oben ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // status/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "..", "migrations") });
 }
 
 const LEGACY_LABELS = {
