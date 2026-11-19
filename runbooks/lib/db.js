@@ -4,6 +4,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 
 const DATA_DIR = process.env.RUNBOOKS_DATA_DIR || "/data";
 
@@ -488,6 +489,9 @@ function migrate(db) {
   for (const step of MIGRATIONS) {
     if (step.version > current) apply(step);
   }
+  // MIGRATIONS oben ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // runbooks/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "..", "migrations") });
   return current;
 }
 
