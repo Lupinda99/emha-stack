@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Logos für PDFs (client/stack-branding.js) und die Logo-Routen von settings.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -44,7 +45,7 @@ test("checkLogo: PNG und JPEG mit Maßen, alles andere abgelehnt", () => {
   assert.ok(checkLogo(Buffer.alloc(1024 * 1024 + 1)).error);
 });
 
-test("createBranding: lädt beide Logos mit Geheimnis, merkt sie sich, scheitert still", async () => {
+test("createBranding: lädt beide Logos mit Geheimnis, merkt sie sich, scheitert still", () => require("@emha/stack-core/service-auth-testkit").without("settings", async () => {
   const calls = [];
   const logo = png(10, 10);
   const fetchImpl = async (url, opts) => {
@@ -61,7 +62,7 @@ test("createBranding: lädt beide Logos mit Geheimnis, merkt sie sich, scheitert
   assert.equal(calls.length, 2, "5-Minuten-Cache");
   assert.equal((await b.load("kaputt")).customer, null);
   assert.equal((await b.load("../x")).customer, null, "ungültige Kennung wird gar nicht erst angefragt");
-});
+}));
 
 test("drawLogos: links IT-Betrieb, rechts Kunde, Platzbedarf zurück; kaputtes Bild übersprungen", () => {
   const ops = [];

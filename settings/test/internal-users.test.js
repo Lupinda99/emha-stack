@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // GET /api/internal/users (Paket rmm-p1-offboarding): doku fragt, wer in Authentik aktiv ist —
 // nur mit dem internen Geheimnis, nur Kennung/Name/Mail/aktiv, keine Dienstkonten.
 const { test, before, after } = require("node:test");
@@ -6,7 +7,7 @@ const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-internal-users-");
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test";
+require("@emha/stack-core/service-auth-testkit").install("settings");
 const { createApp } = require("../server");
 const { createClient, createDirectory } = require("../lib/authentik");
 const { createFakeAuthentik } = require("../lib/authentik/fake");
@@ -49,7 +50,7 @@ test("interne Nutzerliste: ohne oder mit Proxy-Geheimnis gesperrt", async () => 
 });
 
 test("interne Nutzerliste: Kundenstamm-Geheimnis bekommt nur Kennung und Namen aktiver Konten", async () => {
-  const r = await call("GET", "/api/internal/users", { headers: { "X-Internal-Auth": "customers-test" } });
+  const r = await call("GET", "/api/internal/users", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") } });
   assert.equal(r.status, 200);
   assert.ok(r.data.users.length > 0);
   assert.ok(!r.data.users.some((u) => u.username === "c.wagner"), "deaktiviertes Konto fehlt");
@@ -58,5 +59,5 @@ test("interne Nutzerliste: Kundenstamm-Geheimnis bekommt nur Kennung und Namen a
   assert.ok(r.data.users.some((u) => u.username === "b.keller"));
   for (const u of r.data.users) assert.deepEqual(Object.keys(u).sort(), ["name", "username"]);
   // Nur lesend und nur dieser Pfad.
-  assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": "customers-test" } })).status, 403);
+  assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": "customers-test" } })).status, 401);
 });

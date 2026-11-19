@@ -1,6 +1,7 @@
 // Gemeinsame Bausteine der Export-Route GET /api/internal/audit-export (P12 „protokoll"):
 // Geheimnis-Scrubber, IP-Präfix, Feld-Allowlist, 1-KB-Grenze, Cursor, Aufrufer-Allowlist.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const L = require("@emha/stack-core/audit-export");

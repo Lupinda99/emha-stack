@@ -7,26 +7,23 @@
 // Schalter audit_central_delete_enabled, per Vorgabe an seit Paket H1 — nicht gesetzt = an).
 //
 // Aufruf settings → App über serviceFetch (Dienst-Token, Paket service-auth): die Route lässt nur den
-// Absender settings zu (req.serviceCaller). Im Übergang zusätzlich das Geheimnis, das die Route heute
-// prüft (CUSTOMERS_INTERNAL_SECRET wie die übrigen Fan-out-Routen; portal: PORTAL_AUDIT_SECRET) und
-// der eigene Name; der Aufruf an customers läuft über den installierten Wrapper
-// lib/customers-caller.js, der ihn mit CUSTOMERS_CALLER_SECRET umstempelt.
+// Absender settings zu (req.serviceCaller). Ohne eigenen Dienst-Schlüssel ist keine Quelle angebunden.
 "use strict";
 const L = require("@emha/stack-core/audit-export");
 const AC = require("./audit-central");
 const { kvGet, kvSet } = require("./db");
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_SOURCES = [
-  { app: "doku", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "customers", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "tickets", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "runbooks", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "know", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "portal", secretEnv: "PORTAL_AUDIT_SECRET" },
-  { app: "lookup", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "status", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
-  { app: "emergency", secretEnv: "CUSTOMERS_INTERNAL_SECRET" },
+  { app: "doku" },
+  { app: "customers" },
+  { app: "tickets" },
+  { app: "runbooks" },
+  { app: "know" },
+  { app: "portal" },
+  { app: "lookup" },
+  { app: "status" },
+  { app: "emergency" },
   // pass: kein Prüfprotokoll vorhanden (pass/lib/db.js kennt nur die Geheimnisse) — bewusst nicht dabei.
 ];
 const LOCAL_APP = "settings";
@@ -91,9 +88,8 @@ function createCollector({
 
   async function collectApp(src) {
     const { app } = src;
-    const secret = env[src.secretEnv] || "";
-    if (!secret) {
-      record(app, { error: `nicht angebunden (${src.secretEnv} fehlt bei settings)` });
+    if (!isReady(env)) {
+      record(app, { error: "nicht angebunden (Dienst-Schlüssel SERVICE_KEY_SETTINGS fehlt)" });
       return { imported: 0, skipped: 0, rejected: 0, error: "nicht-angebunden" };
     }
     const resolve = await resolver();
@@ -106,7 +102,6 @@ function createCollector({
         res = await serviceFetch(app, url, {
           fetch: f,
           iss: LOCAL_APP,
-          legacySecret: secret,
           headers: { accept: "application/json" },
           redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),
@@ -219,7 +214,7 @@ function createCollector({
 
   function status() {
     const rows = new Map(db.prepare("SELECT * FROM audit_cursors").all().map((r) => [r.app, r]));
-    const list = [...sources.map((s) => ({ app: s.app, configured: !!env[s.secretEnv] })), { app: LOCAL_APP, configured: true }];
+    const list = [...sources.map((s) => ({ app: s.app, configured: isReady(env) })), { app: LOCAL_APP, configured: true }];
     return {
       sources: list.map((s) => {
         const r = rows.get(s.app) || {};

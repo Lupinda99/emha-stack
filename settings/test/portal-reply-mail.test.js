@@ -6,23 +6,22 @@
 // ein kompromittiertes Portal diesen Pfad also selbst erreichen können), NICHT
 // SETTINGS_INTERNAL_SECRET, NICHT CUSTOMERS_INTERNAL_SECRET.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-portal-reply-");
-process.env.PORTAL_API_SECRET = "portal-test-secret";
-process.env.PORTAL_NOTIFY_SECRET = "portal-notify-test-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("settings");
 const { createApp } = require("../server");
 
 const directory = H.fakeDirectory({
   users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
 });
 const nm = H.fakeNodemailer();
-const PORTAL = { "X-Internal-Auth": "portal-notify-test-secret" };
-const PORTAL_LOGIN = { "X-Internal-Auth": "portal-test-secret" };
-const CUSTOMERS = { "X-Internal-Auth": "customers-test-secret" };
+const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"); // Dienst-Token (vf-w3b-auth)
+const PORTAL_LOGIN = require("@emha/stack-core/service-auth-testkit").headers("portal", "settings"); // Dienst-Token (vf-w3b-auth)
+const CUSTOMERS = require("@emha/stack-core/service-auth-testkit").headers("customers", "settings"); // Dienst-Token (vf-w3b-auth)
 const VALID_REF = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const VALID_LINK = `https://portal.example.test/ticket.html?ref=${VALID_REF}`;
 

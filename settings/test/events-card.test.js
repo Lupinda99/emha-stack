@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Ereignis-Rückgrat (2026-10-01), Seite settings: user.role_changed bei echter Rollenänderung,
 // Karte „Ereignisse" (GET /api/events, POST /api/events/retry) über einen gefälschten Kundenstamm,
 // Katalog der Benachrichtigungen kennt die zwei früheren Lücken.

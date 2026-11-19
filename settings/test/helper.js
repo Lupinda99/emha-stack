@@ -1,5 +1,6 @@
 // Gemeinsame Hilfen der Tests. KEIN *.test.js.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -10,7 +11,7 @@ const KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 function setup(prefix = "settings-test-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   process.env.SETTINGS_DATA_DIR = dir;
-  process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
+  require("@emha/stack-core/service-auth-testkit").install("settings");
   process.env.SETTINGS_PROXY_SECRET = "proxy-test";
   process.env.SETTINGS_ENCRYPTION_KEY = KEY;
   process.env.DOMAIN = "example.test";
@@ -30,7 +31,7 @@ const ADMIN = {
   "Sec-Fetch-Site": "same-origin",
 };
 const USER = { ...ADMIN, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "b.keller@example.test", "X-Authentik-Groups": "tool-tickets" };
-const INTERNAL = { "X-Internal-Auth": "internal-test" };
+const INTERNAL = require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"); // Dienst-Token (vf-w3b-auth)
 
 function caller(getBase) {
   return async function call(method, url, { body, headers = ADMIN } = {}) {

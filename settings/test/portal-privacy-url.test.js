@@ -3,19 +3,20 @@
 // Geheimnis (PORTAL_API_SECRET, dasselbe wie fuers Firmenlogo) -- kein neues Geheimnis, und dieser
 // Pfad liefert NUR die eine URL, nie den Rest der Unternehmensdaten.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-portal-privacy-");
-process.env.PORTAL_API_SECRET = "portal-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("settings");
 const { createApp } = require("../server");
 
 const directory = H.fakeDirectory({
   users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
 });
 const nm = H.fakeNodemailer();
-const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("portal", "settings"); // Dienst-Token (vf-w3b-auth)
 
 let server;
 let base;

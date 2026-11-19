@@ -47,12 +47,11 @@ function ticketsInboundState() {
   return { ...ticketsInbound };
 }
 
-async function refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl, secret } = {}) {
+async function refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl } = {}) {
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   const url = `${ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000"}/api/internal/mail/inbound`;
-  const key = secret !== undefined ? secret : process.env.TICKETS_INBOUND_SECRET || "";
   try {
-    const res = await serviceFetch("tickets", url, { fetch: f, iss: "settings", legacySecret: key, headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    const res = await serviceFetch("tickets", url, { fetch: f, iss: "settings", headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
     const data = await res.json().catch(() => ({}));
     if (res.ok && typeof data.accepting === "boolean") {
       ticketsInbound = { accepting: data.accepting, reason: data.reason || null, checkedAt: Date.now() };

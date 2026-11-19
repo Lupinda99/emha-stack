@@ -6,23 +6,22 @@
 // für einen Mailversand-Pfad) und NICHT PORTAL_API_SECRET (das Portal selbst darf diesen Pfad nie
 // erreichen: es kennt weder die Klartext-Adresse noch soll es eigenmächtig Einladungen verschicken).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-portal-invite-");
-process.env.PORTAL_API_SECRET = "portal-test-secret";
-process.env.PORTAL_INVITE_SECRET = "portal-invite-test-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("settings");
 const { createApp } = require("../server");
 
 const directory = H.fakeDirectory({
   users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
 });
 const nm = H.fakeNodemailer();
-const CUSTOMERS = { "X-Internal-Auth": "customers-test-secret" };
-const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
-const INVITE = { "X-Internal-Auth": "portal-invite-test-secret" };
+const CUSTOMERS = require("@emha/stack-core/service-auth-testkit").headers("customers", "settings"); // Dienst-Token (vf-w3b-auth)
+const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("portal", "settings"); // Dienst-Token (vf-w3b-auth)
+const INVITE = require("@emha/stack-core/service-auth-testkit").headers("customers", "settings"); // Dienst-Token (vf-w3b-auth)
 const VALID_TOKEN = "a".repeat(43);
 const VALID_LINK = `https://portal.example.test/anmelden#t=${VALID_TOKEN}`;
 

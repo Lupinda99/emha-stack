@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // P2: Rechnungsentwurf nach lexoffice/sevDesk (Tiefe-Audit A3 Paket 2) — mit Attrappe statt echter
 // API: Demo-Modus, feste Hosts, Kontaktsuche ohne stilles Anlegen, Sperre gegen doppelte Übertragung.
 const { test, before, after } = require("node:test");
@@ -7,8 +8,8 @@ const H = require("./helper");
 
 H.setup("settings-billing-push-");
 // Re-Audit R2, Paket R-S1: push/cancel nur mit dem eigenen Geheimnis (kennt allein tickets).
-process.env.BILLING_PUSH_SECRET = "billing-push-test";
-const PUSH_AUTH = { "X-Internal-Auth": "billing-push-test" };
+require("@emha/stack-core/service-auth-testkit").install("settings");
+const PUSH_AUTH = require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"); // Dienst-Token (vf-w3b-auth)
 const { createApp } = require("../server");
 const F = require("@emha/stack-core/billing-formats");
 
@@ -176,7 +177,7 @@ test("R-S1: push/cancel nur mit BILLING_PUSH_SECRET — das breite interne Gehei
   assert.equal((await call("POST", "/api/internal/billing/push/", { body, headers: H.INTERNAL })).status, 403, "Schrägstrich am Ende");
   assert.equal((await call("POST", "/API/Internal/Billing/Push", { body, headers: H.INTERNAL })).status, 403, "Großschreibung");
   assert.equal((await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-01-0001" }, headers: H.INTERNAL })).status, 403);
-  assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: { "X-Internal-Auth": "billing-push-tesT" } })).status, 403);
+  assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: { "X-Internal-Auth": "billing-push-tesT" } })).status, 401);
   // Die Vorlagen bleiben am breiten Geheimnis lesbar, das Push-Geheimnis öffnet sonst nichts.
   assert.equal((await call("GET", "/api/internal/billing/templates", { headers: H.INTERNAL })).status, 200);
   assert.equal((await call("GET", "/api/internal/billing/templates", { headers: PUSH_AUTH })).status, 403);

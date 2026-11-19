@@ -7,15 +7,14 @@
 //
 // PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth bzw. ein Dienst-Token.
 //
-// Zwei APIs hinter ZWEI getrennten Geheimnissen (beide im Header X-Internal-Auth; /api/internal/*
-// seit Paket service-auth zuerst per Dienst-Token, lib/internal-callers.js):
-//   /api/internal/*  nur mit SETTINGS_INTERNAL_SECRET — die App-Backends im Docker-Netz (Mail-Status,
-//                    Versand, notify, Firmendaten). Caddy beantwortet diesen Pfad von außen mit 404.
-//   alles andere     nur mit SETTINGS_PROXY_SECRET — die Oberfläche hinter Authentik; das kennen
-//                    ausschließlich Caddy und settings.
-// Warum getrennt: tickets/status/share/doku kennen SETTINGS_INTERNAL_SECRET. Öffnete es auch die
-// Oberflächen-Routen, könnte jeder dieser Container mit selbst gesetzten X-Authentik-Groups: admins
-// Nutzer und Rechte verwalten. Kein Geheimnis öffnet den Bereich des anderen.
+// Zwei getrennte Wege:
+//   /api/internal/*  nur mit Dienst-Token (X-Service-Token, Allowlist je Pfad in lib/internal-callers.js)
+//                    — die App-Backends im Docker-Netz (Mail-Status, Versand, notify, Firmendaten).
+//                    Caddy beantwortet diesen Pfad von außen mit 404.
+//   alles andere     nur mit SETTINGS_PROXY_SECRET (X-Internal-Auth) — die Oberfläche hinter
+//                    Authentik; das kennen ausschließlich Caddy und settings.
+// Kein Weg öffnet den anderen: ein Dienst-Token öffnet nie die Oberfläche (dort könnte ein Container
+// mit selbst gesetzten X-Authentik-Groups: admins Nutzer und Rechte verwalten).
 // Admin-Routen prüft der Server selbst, ausschließlich über die frische Authentik-Auskunft
 // is_superuser (lib/directory.js → lib/authentik, Cache ≤ 60 s), nicht über X-Authentik-Groups.
 "use strict";
@@ -96,34 +95,11 @@ function createApp(options = {}) {
   const deps = options.deps || {};
   // Adapter über lib/authentik (kein zweiter Client), siehe lib/directory.js.
   const directory = options.directory || createDirectory();
-  const internalSecretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.SETTINGS_INTERNAL_SECRET || "");
   const proxySecretOf = () => (options.proxySecret !== undefined ? options.proxySecret : process.env.SETTINGS_PROXY_SECRET || "");
-  const customersSecretOf = () => (options.customersSecret !== undefined ? options.customersSecret : process.env.CUSTOMERS_INTERNAL_SECRET || "");
-  // Review 2026-09-24, Befund 3: das Kundenportal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr (das
-  // öffnet den ganzen Mailversand und den Benachrichtigungsversand an jede Gruppe). Sein eigenes,
-  // engeres Geheimnis PORTAL_API_SECRET öffnet hier unten NUR zwei ganz schmale, LESENDE/vom Portal
-  // selbst ausgelöste Pfade (Firmenlogo, Anmeldemail).
-  const portalSecretOf = () => (options.portalSecret !== undefined ? options.portalSecret : process.env.PORTAL_API_SECRET || "");
-  // Review 2026-09-24, Befund 6: reply-notify (ausgelöst von TICKETS, nie vom Portal selbst) und
-  // invite-mail (ausgelöst von CUSTOMERS) bekommen je ein EIGENES Geheimnis statt PORTAL_API_SECRET
-  // bzw. CUSTOMERS_INTERNAL_SECRET -- sonst könnte das Portal (kennt PORTAL_API_SECRET) diese Wege
-  // selbst auslösen, bzw. jeder Aufrufer mit CUSTOMERS_INTERNAL_SECRET (mehrere Apps) Einladungsmails
-  // verschicken.
-  const notifySecretOf = () => (options.notifySecret !== undefined ? options.notifySecret : process.env.PORTAL_NOTIFY_SECRET || "");
-  const inviteSecretOf = () => (options.inviteSecret !== undefined ? options.inviteSecret : process.env.PORTAL_INVITE_SECRET || "");
-  // M365-Import (2026-09-26): /api/internal/m365/* liefert Benutzer, Lizenzen und MFA-Stände fremder
-  // Tenants. Dafür reicht das breite SETTINGS_INTERNAL_SECRET (kennen tickets/status/share/doku)
-  // ausdrücklich NICHT — nur M365_SYNC_SECRET, das allein doku hat. Ohne gesetztes Geheimnis ist
-  // der Pfad zu (fail-closed).
-  const m365SecretOf = () => (options.m365Secret !== undefined ? options.m365Secret : process.env.M365_SYNC_SECRET || "");
-  // Rechte-Katalog 2026-09-26: Apps, die weder SETTINGS_INTERNAL_SECRET noch
-  // CUSTOMERS_INTERNAL_SECRET haben (pass), fragen ihre Rechte mit PERMS_READ_SECRET — öffnet NUR
-  // GET /api/internal/permissions. Leer = zu.
-  const permsReadSecretOf = () => (options.permsReadSecret !== undefined ? options.permsReadSecret : process.env.PERMS_READ_SECRET || "");
-  // Re-Audit R2, Paket R-S1: Übertragen/Zurücknehmen von Rechnungsentwürfen beim
-  // Buchhaltungsanbieter (POST /api/internal/billing/push|cancel) NUR mit BILLING_PUSH_SECRET, das
-  // allein tickets kennt — vorher genügte SETTINGS_INTERNAL_SECRET (neun Container). Leer = zu.
-  const billingPushSecretOf = () => (options.billingPushSecret !== undefined ? options.billingPushSecret : process.env.BILLING_PUSH_SECRET || "");
+  // Die Dienst-Geheimnisse für /api/internal/* (SETTINGS_INTERNAL_SECRET, PORTAL_API_SECRET,
+  // PORTAL_NOTIFY_SECRET, PORTAL_INVITE_SECRET, M365_SYNC_SECRET, PERMS_READ_SECRET,
+  // BILLING_PUSH_SECRET, CUSTOMERS_INTERNAL_SECRET) sind seit Paket vf-w3b-auth entfernt: es gilt nur
+  // noch das Dienst-Token mit der Allowlist je Pfad (lib/internal-callers.js).
   // Rotationsprotokoll (Paket secret-hygiene): Pfad im Container, leer = Reiter „System“ aus.
   const secretRotationLogOf = () => (options.secretRotationLog !== undefined ? options.secretRotationLog : process.env.SECRETS_ROTATION_LOG || "").trim();
   const settingsPublicBase = () => (options.publicBase !== undefined ? options.publicBase
@@ -143,90 +119,29 @@ function createApp(options = {}) {
 
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
-  // Internal-Auth als erste Middleware (Bauregel 13). Welches Geheimnis gilt, entscheidet allein
-  // der Pfad; das jeweils andere wird abgelehnt, auch wenn es gültig wäre.
-  // Seit Paket service-auth (2026-10-01) öffnet /api/internal/* zuerst ein Dienst-Token, dessen
-  // Absender laut lib/internal-callers.js diesen Pfad nutzen darf. Die Geheimnis-Matrix darunter
-  // ist nur noch Übergang (im strikten Betrieb — Standard — 401). Die Oberfläche bleibt dauerhaft am
-  // Proxy-Geheimnis (Caddy).
-  // Alte Geheimnis-Matrix für /api/internal/* (Übergang): true, wenn das Geheimnis diesen Pfad öffnet.
-  function legacyInternalAllowed(req, p, matches) {
-    // Paket H1: Schwärzen im zentralen Protokoll nur mit Dienst-Token — der Absender (doku oder
-    // Kundenstamm) bestimmt den Umfang; ein geteiltes Geheimnis sagt nicht, wer fragt.
-    if (/^\/api\/internal\/audit\/redact\/*$/.test(p)) return false;
-    // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
-    if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) return req.method === "GET" && matches(m365SecretOf());
-    // Aufmerksamkeit der Console (Paket secret-hygiene): nur der Fan-out des Kundenstamms.
-    if (p === "/api/internal/attention") return req.method === "GET" && matches(customersSecretOf());
-    // Dasselbe für den Buchhaltungsweg (R-S1): nur BILLING_PUSH_SECRET, timing-safe (matches).
-    // Auch mit Schrägstrich am Ende (Express routet /push/ auf /push) — sonst ginge es am Gate vorbei.
-    if (/^\/api\/internal\/billing\/(push|cancel)\/*$/.test(p)) return req.method === "POST" && matches(billingPushSecretOf());
-    if (matches(internalSecretOf())) return true;
-    // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
-    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return true;
-    // Rollen/Rechte (client/stack-perms.js): customers hat bewusst nicht das breite interne
-    // Geheimnis und fragt mit dem Kundenstamm-Geheimnis — nur lesend und nur dieser eine Pfad.
-    if (req.method === "GET" && p === "/api/internal/permissions" && (matches(customersSecretOf()) || matches(permsReadSecretOf()))) return true;
-    // Zuständigen-Auswahl im Kundenstamm (customers/lib/staff-directory.js): dieselbe Stufe, nur
-    // lesend und nur die Nutzerliste — die Route gibt dann nur Kennung und Namen aktiver Konten
-    // heraus (keine Mail, keine UID), siehe req.staffOnly unten.
-    if (req.method === "GET" && p === "/api/internal/users" && matches(customersSecretOf())) {
-      req.staffOnly = true;
-      return true;
-    }
-    // Review 2026-09-24, Befund 3: das Kundenportal öffnet mit PORTAL_API_SECRET ausschließlich
-    // diese zwei Pfade -- nie den allgemeinen internen Bereich (Mailversand, Benachrichtigungen,
-    // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge
-    // Mailversand-Pfad für die Anmeldemail (Betreff/Text baut settings selbst, siehe unten).
-    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return true;
-    // Bugfix 2026-09-24: derselbe enge, lesende Weg wie das Firmenlogo -- der Datenschutz-Link
-    // im Fuss des Kundenportals braucht nur diese eine URL, kein neues Geheimnis.
-    if (req.method === "GET" && p === "/api/internal/company/privacy-url" && matches(portalSecretOf())) return true;
-    if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return true;
-    // Kundenportal Schritt 3: tickets benachrichtigt einen Portal-Kontakt über eine neue
-    // Techniker-Antwort. Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_NOTIFY_SECRET --
-    // NICHT PORTAL_API_SECRET, sonst könnte das Portal (kennt PORTAL_API_SECRET für login-mail)
-    // diesen Pfad ebenfalls selbst erreichen.
-    if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(notifySecretOf())) return true;
-    // P16 csat: dieselbe Seite (tickets) und dasselbe enge Geheimnis für die Zufriedenheitsabfrage.
-    if (req.method === "POST" && p === "/api/internal/portal/csat-request" && matches(notifySecretOf())) return true;
-    // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt. Review
-    // 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET
-    // (das kennen mehrere Apps fürs Firmenlogo) und NICHT das breite SETTINGS_INTERNAL_SECRET.
-    if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(inviteSecretOf())) return true;
-    // Tiefe-Audit A4 (customers, Befund 2): Hinweis an die bisherige Adresse eines Portal-Kontakts
-    // nach einer Adressänderung -- derselbe Aufrufer (customers) und dasselbe enge Geheimnis.
-    if (req.method === "POST" && p === "/api/internal/portal/address-changed-mail" && matches(inviteSecretOf())) return true;
-    return false;
-  }
+  // Erste Middleware (Bauregel 13). Welcher Weg gilt, entscheidet allein der Pfad:
+  //   Oberfläche/API  → App-Sperre: X-Internal-Auth = SETTINGS_PROXY_SECRET (nur Caddy kennt es).
+  //   /api/internal/* → nur ein Dienst-Token, dessen Absender laut lib/internal-callers.js diesen
+  //                     Pfad nutzen darf (sonst 401 ohne/mit ungültigem Token, 403 bei fremdem Absender).
   app.use((req, res, next) => {
     // Kleingeschrieben vergleichen: Express routet ohne Rücksicht auf Groß-/Kleinschreibung, sonst
     // erreichte /API/Internal/… die interne Route mit dem Proxy-Geheimnis.
     const p = req.path.toLowerCase();
     const internal = p === "/api/internal" || p.startsWith("/api/internal/");
-    const matches = (secret) => serviceAuth.hasLegacySecret(req, secret);
     if (!internal) {
-      if (matches(proxySecretOf())) return next();
+      if (serviceAuth.hasLegacySecret(req, proxySecretOf())) return next();
       return res.status(403).type("text/plain").send("Forbidden");
     }
-    const route = matchInternal(req.method, p.slice("/api/internal".length) || "/");
     const token = serviceAuth.verifyRequestToken(req, { app: "settings" });
-    if (token && token.ok) {
-      if (route && route.apps.includes(token.iss)) {
-        req.serviceCaller = token.iss;
-        req.serviceAuthVia = "token";
-        if (route.staffOnly && route.staffOnly.includes(token.iss)) req.staffOnly = true;
-        return next();
-      }
-      if (serviceAuth.isStrict("settings")) {
-        serviceAuth.logLimited(`deny:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} darf ${req.method} ${p} nicht aufrufen — abgelehnt.`);
-        return res.status(403).type("text/plain").send("Forbidden");
-      }
-      serviceAuth.logLimited(`would:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} steht nicht in der Allowlist von ${req.method} ${p} (würde ablehnen).`);
+    if (!token || !token.ok) return res.status(401).type("text/plain").send("Unauthorized");
+    const route = matchInternal(req.method, p.slice("/api/internal".length) || "/");
+    if (!route || !route.apps.includes(token.iss)) {
+      serviceAuth.logLimited(`deny:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} darf ${req.method} ${p} nicht aufrufen — abgelehnt.`);
+      return res.status(403).type("text/plain").send("Forbidden");
     }
-    if (!legacyInternalAllowed(req, p, matches)) return res.status(403).type("text/plain").send("Forbidden");
-    if (!serviceAuth.admitLegacy(req, { app: "settings" })) return res.status(401).type("text/plain").send("Unauthorized");
-    req.serviceAuthVia = "legacy";
+    req.serviceCaller = token.iss;
+    req.serviceAuthVia = "token";
+    if (route.staffOnly && route.staffOnly.includes(token.iss)) req.staffOnly = true;
     next();
   });
   app.set("trust proxy", true);
@@ -307,7 +222,7 @@ function createApp(options = {}) {
   // Wer in Authentik existiert und aktiv ist (Paket rmm-p1-offboarding): doku löscht damit die
   // MeshCentral-Konten deaktivierter Techniker und zeigt im Offboarding den Kontostand. Nur
   // Kennung, Name, Mail, aktiv — keine Gruppen, keine Rechte, keine internen Dienstkonten. Nur mit
-  // dem breiten SETTINGS_INTERNAL_SECRET (Middleware oben), das die Apps im Docker-Netz haben.
+  // einem Dienst-Token (Middleware oben, Allowlist lib/internal-callers.js).
   app.get("/api/internal/users", async (req, res) => {
     try {
       const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
@@ -327,7 +242,7 @@ function createApp(options = {}) {
 
   // „Mein Konto" in profile (Re-Audit S4): dieselben Benachrichtigungs-Vorlieben wie
   // /api/me/notifications, aber für den Benutzer, den profile aus SEINEM vertrauten Header
-  // X-Authentik-Username nennt. Nur mit dem breiten SETTINGS_INTERNAL_SECRET (Middleware oben) —
+  // X-Authentik-Username nennt. Nur mit Dienst-Token (Middleware oben) —
   // dieselbe Stufe, mit der Apps ohnehin im Namen jedes Nutzers benachrichtigen dürfen.
   const internalUserOf = (req) => {
     const user = String((req.query && req.query.user) || "").trim();
@@ -525,7 +440,7 @@ function createApp(options = {}) {
   });
 
   // Review 2026-09-24, Befund 3: der EINZIGE Pfad, über den das Kundenportal Mail verschicken darf
-  // (Auth: PORTAL_API_SECRET, siehe oben). Rumpf NUR {to, link} -- Betreff/Text kommen aus
+  // (Auth: Dienst-Token von portal, lib/internal-callers.js). Rumpf NUR {to, link} -- Betreff/Text kommen aus
   // lib/portal-login-mail.js, nie aus der Anfrage. `link` wird streng geprüft: nur
   // "https://portal.<domain>/anmelden#t=<Token>", sonst 400 -- ein kompromittiertes Portal könnte
   // sonst über dieses Feld jede beliebige URL im Namen des Betriebs verschicken lassen. Eigene,
@@ -558,7 +473,7 @@ function createApp(options = {}) {
 
   // Kundenportal Schritt 3: derselbe enge Aufbau wie login-mail oben, nur mit eigenem Text
   // (lib/portal-reply-mail.js) und eigener Link-Prüfung (portal.<domain>/ticket.html?ref=<uuid>).
-  // Ausgelöst von tickets (Auth: PORTAL_API_SECRET), NIE vom Portal selbst -- das Portal kennt
+  // Ausgelöst von tickets (Auth: Dienst-Token von tickets), NIE vom Portal selbst -- das Portal darf
   // diesen Pfad nicht und hat auch keinen Grund, ihn aufzurufen.
   const portalReplyMailLimiter = options.portalReplyMailLimiter || createLimiter({ perApp: 10, total: 300, windowMs: 60 * 60 * 1000 });
   app.post("/api/internal/portal/reply-notify", async (req, res) => {
@@ -604,7 +519,7 @@ function createApp(options = {}) {
   });
 
   // Kundenportal Schritt 4: "Einladung senden" je Kontakt in der Kundenakte. Ausgelöst von
-  // customers (Auth: CUSTOMERS_INTERNAL_SECRET, dasselbe wie beim Firmenlogo oben), `link` kommt
+  // customers (Auth: Dienst-Token von customers), `link` kommt
   // von einem engen Endpunkt im Portal selbst (portal/server.js, POST
   // /api/internal/contacts/:id/invite-link) und wird hier ebenso streng geprüft wie eine Anmeldemail.
   const portalInviteMailLimiter = options.portalInviteMailLimiter || createLimiter({ perApp: 10, total: 300, windowMs: 60 * 60 * 1000 });
@@ -1133,7 +1048,7 @@ function createApp(options = {}) {
   // System (Paket secret-hygiene): Rotationsstand der Geheimnisse, Aufmerksamkeit für Fällige.
   require("./routes/system").register(app, {
     requireAdmin, directory, logFileOf: secretRotationLogOf, publicBase: settingsPublicBase(),
-    isCustomersCaller: (req) => req.serviceCaller === "customers" || (req.serviceAuthVia === "legacy" && serviceAuth.hasLegacySecret(req, customersSecretOf())),
+    isCustomersCaller: (req) => req.serviceCaller === "customers",
   });
 
   app.get("*", (req, res) => {
