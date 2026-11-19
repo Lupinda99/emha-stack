@@ -22,9 +22,9 @@
 "use strict";
 
 const { serviceFetch } = require("@emha/stack-core/service-auth");
-const commandQueue = require("./command-queue");
-const commandState = require("./command-state");
-const agentLifecycle = require("./agent-lifecycle");
+const commandQueue = require("./rmm/command-queue");
+const commandState = require("./rmm/command-state");
+const agentLifecycle = require("./rmm/agent-lifecycle");
 const { meshUserFor } = require("./lib/mesh-control");
 // Paket P13 on-offboarding: Export-Schritt ↔ Export-Paket der Kundenakte, Ereignis customer.offboarded.
 const decommissionExport = require("./lib/decommission-export");
@@ -456,7 +456,7 @@ function register(app, {
          FROM rmm_agents WHERE customer_id = $1 ORDER BY hostname`, [c.id])).rows;
     const out = [];
     for (const a of agents) {
-      const why = a.status !== "active" ? require("./command-queue").agentStatusSentence(a)
+      const why = a.status !== "active" ? require("./rmm/command-queue").agentStatusSentence(a)
         : !commandState.agentKnows(a.agent_version, "UNINSTALL_AGENT") ? `Agent ${a.agent_version || "?"} kann sich erst ab 2.7.0 selbst deinstallieren.`
         : await commandQueue.refusal(pool, a, "UNINSTALL_AGENT");
       out.push({

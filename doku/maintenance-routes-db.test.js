@@ -40,7 +40,7 @@ if (!enabled) {
       if (denied === perm) { res.status(403).json({ error: `Recht fehlt: ${perm}` }); return false; }
       return true;
     };
-    require("./rmm-routes").register(app, { pool: db.pool, requirePermission, hasPermission: () => true, logAudit, currentUser: () => "tester", isAdminReq: () => true });
+    require("./rmm/rmm-routes").register(app, { pool: db.pool, requirePermission, hasPermission: () => true, logAudit, currentUser: () => "tester", isAdminReq: () => true });
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -320,7 +320,7 @@ if (!enabled) {
   });
 
   test("RMM-Verwaltung zählt aktive Fenster ohne Serienzeilen und nennt die Serien extra", async () => {
-    const { summary } = require("./rmm-admin-routes");
+    const { summary } = require("./rmm/rmm-admin-routes");
     const cid = await customer("Zähler GmbH");
     const dev = await device(cid, "SRV-ZAEHLER");
     assert.deepEqual([(await summary(db.pool, cid)).maintenanceActive, (await summary(db.pool, cid)).maintenanceSeries], [0, 0]);

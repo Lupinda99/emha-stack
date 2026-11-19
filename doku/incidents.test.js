@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const incidents = require("./lib/incidents");
-const library = require("./script-library");
+const library = require("./rmm/script-library");
 
 test("allowHosts: eigener Server und MeshCentral bleiben erreichbar, doppelt nur einmal", () => {
   const r = incidents.allowHosts({ DOMAIN: "emha.example", REMOTE_HOST: "remote.emha.example" });
@@ -70,7 +70,7 @@ test("buildTimeline: neueste zuerst, Vorfall-Befehle nicht doppelt, Alarm-Ende a
 test("Szenario 1: Beweis-Snapshot nutzt vorhandene Werkzeuge des Agenten", () => {
   const types = incidents.EVIDENCE_TOOLS.map((t) => t.type);
   assert.deepEqual([...new Set(types)].sort(), ["EVENTLOG_QUERY", "PROCESS_LIST"]);
-  const cs = require("./command-state");
+  const cs = require("./rmm/command-state");
   for (const t of incidents.EVIDENCE_TOOLS) assert.ok(!cs.validateParams(t.type, t.params), t.role);
 });
 

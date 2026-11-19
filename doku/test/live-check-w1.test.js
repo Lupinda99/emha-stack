@@ -41,7 +41,7 @@ test("B12: Werkzeuge mit sofortigem Leseauftrag fragen bei Offline-Agent erst na
 });
 
 test("B14: 403/404 einer Route mit Seitenkopf (H1)", () => {
-  const app = require("../test/app-source").appSource();
+  const app = require("./app-source").appSource();
   assert.match(fnBody(app, "routeNoticeHtml"), /<div class="view-header"><div><h1>\$\{title\}<\/h1>/);
   // Seit Runde 3 nennt der Titel die Ansicht („Kein Zugriff auf die Alarme“), weiter über routeNoticeHtml mit H1 (route-notice.test.js prüft den Text).
   assert.match(fnBody(app, "accessOrMissingHtml"), /routeNoticeHtml\(403, `Kein Zugriff auf \$\{escapeHtml\(routeAreaName\(window\.location\.hash\)\)\}`/);

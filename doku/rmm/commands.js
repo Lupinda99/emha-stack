@@ -2,13 +2,13 @@
 // Aus server.js ausgelagert (Vereinfachung Welle 3, M7). Registriert an genau der Stelle, an der der
 // Block in server.js stand (Routen- und Middleware-Reihenfolge unverändert). Abhängigkeiten kommen
 // über `deps` (Getter in server.js); `deps.X` = erst beim Aufruf aufgelöst (dort später angelegt).
-const commandState = require("../command-state");
+const commandState = require("./command-state");
 const commandBus = require("../lib/command-bus");
-const commandQueue = require("../command-queue");
+const commandQueue = require("./command-queue");
 const signing = require("../lib/signing");
 const enrollGuard = require("../lib/enroll-guard");
-const policyStore = require("../policy-store");
-const policies = require("../policies");
+const policyStore = require("./policy-store");
+const policies = require("./policies");
 const featureFlags = require("../feature-flags");
 const rateLimit = require("../rate-limit");
 const commandSource = require("../lib/rmm-api").commandSource;

@@ -5,7 +5,7 @@
 // Die Wege gegen echte Zeilen (Schlüssel, Liste, Agent) prüft signing-db.test.js.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const routes = require("./signing-routes");
+const routes = require("./rmm/signing-routes");
 
 // So sieht die Exportdatei aus (GET /api/rmm/signing-keys/trustlist.json, lib/signing.js buildTrustlist).
 const EXPORT = {

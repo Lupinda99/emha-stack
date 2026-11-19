@@ -3,7 +3,7 @@
 // Liste ohne Geheimnis für alle mit rmm.view; das Geheimnis selbst nur mit doku.secrets (dasselbe
 // Recht wie für Kennwörter in der Doku) — jeder Abruf mit Zeitpunkt und Person im Verlauf.
 const { decryptField } = require("./crypto-fields");
-const { secretAad } = require("./agent-extras");
+const { secretAad } = require("./rmm/agent-extras");
 const rateLimit = require("./rate-limit");
 const { REVEAL_PER_MINUTE } = require("./secret-routes");
 

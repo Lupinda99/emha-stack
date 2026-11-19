@@ -12,7 +12,7 @@ const { enabled, freshDb } = require("./test-db");
 // Braucht keine Datenbank und läuft deshalb immer. Der Befund: m.disks landete ungeprüft im
 // JSONB, und der Aufräumjob castet daraus (d->>'freeGb')::real. Ein Agent, der "pwn" schickt,
 // legte damit die gesamte Aufbewahrung dauerhaft lahm — einschließlich aller Löschungen.
-const { normalizeDisks } = require("./agent-api");
+const { normalizeDisks } = require("./rmm/agent-api");
 
 test("Laufwerke: Zahlenfelder werden Zahl oder NULL, nie ein Text", () => {
   const out = normalizeDisks([
@@ -39,7 +39,7 @@ test("Laufwerke: alles, was kein Objekt-Array ist, fällt weg; höchstens 16 Ein
 });
 
 test("collectedAt: Unbrauchbares und Zukunft werden NULL, gültige Zeit bleibt", () => {
-  const { collectedAtOrNull } = require("./agent-api");
+  const { collectedAtOrNull } = require("./rmm/agent-api");
   assert.equal(collectedAtOrNull("kaputt"), null);
   assert.equal(collectedAtOrNull(12345), null);
   assert.equal(collectedAtOrNull(new Date(Date.now() + 86400000).toISOString()), null);
@@ -56,7 +56,7 @@ if (!enabled) {
 } else {
   // Abhängigkeiten erst hier: ohne node_modules bleibt die Datei ladbar (siehe test-db.js).
   const express = require("express");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   let db, server, base;
   const audit = [];
   const metricsStub = { inc() {}, observeRequest() {} };
@@ -69,7 +69,7 @@ if (!enabled) {
       deviceMatch: require("./device-match"),
       logAudit: async (_db, entry) => { audit.push(entry); },
       syncSuggestions: require("./sync-suggestions"),
-      commandState: require("./command-state"),
+      commandState: require("./rmm/command-state"),
       metrics: metricsStub,
       // Für GET /api/agent/v1/update (AP-3): currentMsi() liest die Datei und hasht sie. Welche
       // Datei das ist, ist für den Test gleichgültig — es geht um den Zugang, nicht um den Inhalt.
@@ -493,7 +493,7 @@ if (!enabled) {
   });
 
   test("der Hintergrundjob räumt auch ohne Poll auf — der tote Agent fragt nie wieder", async () => {
-    const monitor = require("./rmm-monitor");
+    const monitor = require("./rmm/rmm-monitor");
     const c = await customer("ZO2");
     const a = await enroll(c);
     const id = await queue(c, a.agentId, "RESTART_SERVICE", "1 hour");

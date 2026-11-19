@@ -1,6 +1,6 @@
 # Agent-API — Prüfvorlage
 
-Stand 2026-09-16, Collector 1.3.0. Beschreibt `doku/agent-api.js` (348 Zeilen), den Caddy-Block
+Stand 2026-09-16, Collector 1.3.0. Beschreibt `doku/rmm/agent-api.js` (348 Zeilen), den Caddy-Block
 für `doku.emha.app` und die Client-Seite in `agent/Emha.Collector/`.
 
 ## Vertrauensmodell

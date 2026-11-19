@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const library = require("./script-library");
+const library = require("./rmm/script-library");
 
 const DIR = library.DIR;
 

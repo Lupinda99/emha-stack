@@ -5,8 +5,11 @@
 "use strict";
 
 const NOTIFY_CHANNELS = {
-  email: "E-Mail", teams: "Microsoft Teams", ntfy: "Push (ntfy)", webhook: "Webhook", sms: "SMS",
+  email: "E-Mail", teams: "Microsoft Teams", ntfy: "Push (ntfy)", webhook: "Webhook", sms: "SMS", settings: "Zentraler Kanal",
 };
+// Neue Regeln: E-Mail (Adressen/Gruppen), SMS oder ein zentraler Kanal. Eigene Adressen (Teams/ntfy/Webhook) gibt es
+// nur noch bei Regeln, die noch nicht übernommen sind.
+const NOTIFY_NEW_CHANNELS = ["settings", "email", "sms"];
 const NOTIFY_SEVERITY = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
 // Kanäle, deren Ziel in `recipients` steht (Adressen/Gruppen bzw. Rufnummern) statt in einer geheimen Adresse.
 const NOTIFY_RECIPIENT_CHANNELS = ["email", "sms"];
@@ -18,6 +21,7 @@ function notifyChannelHint(channel) {
     teams: "In Teams: Kanal → Workflows → „Benachrichtigungen erhalten, wenn eine Webhookanforderung empfangen wird“ → die erzeugte Adresse hier eintragen.",
     ntfy: "Push aufs Handy mit der App ntfy: ein schwer zu erratendes Thema abonnieren (z. B. https://ntfy.sh/emha-a8f3k2…) oder den eigenen ntfy-Server. Token nur bei geschütztem Thema.",
     webhook: "Beliebiger Empfänger, der JSON per POST annimmt (event, title, text, url, severity, alert). Optional mit Bearer-Token.",
+    settings: "Teams, Slack, Discord, ntfy, E-Mail-Verteiler und Webhook pflegt der ganze Stack unter Einstellungen › Kanäle. Hier wird nur der Kanal gewählt; Adresse und Format liegen dort.",
     sms: "Rufnummern im internationalen Format (+491701234567), durch Komma getrennt, höchstens 5. Kurztext bis 160 Zeichen. Jede SMS kostet Geld: Erinnerungen gehen höchstens alle 6 Stunden raus, je Regel gibt es einen Tagesdeckel. Das Gateway richtet der Administrator ein.",
   }[channel] || "";
 }
@@ -41,7 +45,9 @@ async function renderRmmNotifications() {
     <section class="card stack">
       <p class="m-0">Offene Alarme gehen je Regel per E-Mail, SMS, Teams, Push (ntfy) oder Webhook raus — sobald sie entstehen, bei Eskalation,
         auf Wunsch als Erinnerung, solange niemand sie bestätigt hat, und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
-      <p class="callout m-0">Kanäle (Teams, Slack, Discord, ntfy, E-Mail-Verteiler, Webhook) pflegt der ganze Stack zentral unter <a href="${escapeHtml(window.stack && window.stack.url ? `${window.stack.url("settings")}/#/chat` : "#")}">Einstellungen › Kanäle ↗</a> — dort auch für Monitoring-Alarme. Die Ziele hier stehen noch je Regel; die Umstellung auf die zentralen Kanäle folgt.</p>
+      <p class="callout m-0">Kanäle (Teams, Slack, Discord, ntfy, E-Mail-Verteiler, Webhook) pflegt der ganze Stack zentral unter <a href="${escapeHtml(window.stack && window.stack.url ? `${window.stack.url("settings")}/#/chat` : "#")}">Einstellungen › Kanäle ↗</a> — dort auch für Monitoring-Alarme. Eine Regel wählt hier nur noch einen Kanal von dort; E-Mail mit Authentik-Gruppen und SMS stehen weiter in der Regel selbst.</p>
+      ${data.channelsError ? `<div class="callout callout-warn"><strong>Kanäle nicht ladbar.</strong> ${escapeHtml(data.channelsError)} Bestehende Regeln senden weiter, sobald die Einstellungen wieder antworten.</div>` : ""}
+      ${data.items.some((x) => ["teams", "ntfy", "webhook"].includes(x.channel)) ? `<div class="callout callout-warn"><strong>Noch nicht übernommen:</strong> Regeln mit eigener Teams-, ntfy- oder Webhook-Adresse werden beim Start automatisch nach Einstellungen › Kanäle übernommen. Regeln mit Token (Bearer) bleiben, bis du sie dort als Kanal anlegst und hier wählst.</div>` : ""}
       ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
       ${data.smsConfigured || !data.items.some((r) => r.channel === "sms") ? "" : `<div class="callout callout-warn"><strong>SMS: nicht eingerichtet.</strong> Es ist kein SMS-Gateway hinterlegt. SMS-Regeln bleiben gespeichert, gesendet wird nichts — im Versandprotokoll steht „übersprungen“, bis der Administrator das Gateway einrichtet.</div>`}
     </section>
@@ -51,8 +57,8 @@ async function renderRmmNotifications() {
         <caption class="sr-only">Alarmregeln</caption>
         <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((r) => `<tr data-customer-id="${r.customer_id || ""}">
-          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}</div></th>
-          <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}${r.channel === "sms" ? `<div class="text-xs">${data.smsConfigured ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "nicht eingerichtet")}</div>` : ""}</td>
+          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.channel === "settings" ? r.settings_channel_name : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}</div></th>
+          <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}${r.channel === "settings" ? `<div class="text-xs">${escapeHtml(r.settings_channel_name || "")}</div>` : ""}${r.channel === "sms" ? `<div class="text-xs">${data.smsConfigured ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "nicht eingerichtet")}</div>` : ""}</td>
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
           <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
           <td data-label="Ruhezeit">${escapeHtml(quiet(r))}</td>
@@ -80,8 +86,8 @@ async function renderRmmNotifications() {
 
   // querySelectorAll statt querySelector (Design-Runde 4, Paket d4-rest): der Leerzustand hat jetzt
   // einen eigenen „Regel anlegen"-Knopf mit demselben Attribut wie der im Kopf.
-  view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => editNotifyRule(null, customers)));
-  view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers)));
+  view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => editNotifyRule(null, customers, data.channels || [])));
+  view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers, data.channels || [])));
   view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.del));
     if (!await stackDialog.confirm(`Regel „${r.name}" löschen?`)) return;
@@ -90,7 +96,7 @@ async function renderRmmNotifications() {
   }));
   view.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {
     const rule = data.items.find((x) => x.id === Number(b.dataset.test));
-    const target = rule ? (NOTIFY_RECIPIENT_CHANNELS.includes(rule.channel) ? rule.recipients : rule.target_host) : "";
+    const target = rule ? (NOTIFY_RECIPIENT_CHANNELS.includes(rule.channel) ? rule.recipients : rule.channel === "settings" ? rule.settings_channel_name : rule.target_host) : "";
     if (!await stackDialog.confirm(`Testnachricht der Regel „${rule ? rule.name : ""}" jetzt senden?${target ? `
 
 Empfänger: ${target}` : ""}`, { title: "Test senden", confirmLabel: "Senden" })) return;
@@ -106,17 +112,20 @@ Empfänger: ${target}` : ""}`, { title: "Test senden", confirmLabel: "Senden" })
   }));
 }
 
-async function editNotifyRule(rule, customers) {
-  const r = rule || { enabled: true, channel: "email", min_severity: "error", quiet_except_critical: true, notify_resolved: true, repeat_minutes: 0 };
+async function editNotifyRule(rule, customers, channels = []) {
+  const r = rule || { enabled: true, channel: "settings", min_severity: "error", quiet_except_critical: true, notify_resolved: true, repeat_minutes: 0 };
   const hours = (sel) => `<option value="">–</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${sel === h ? "selected" : ""}>${h} Uhr</option>`).join("")}`;
   const saved = await rmmDialog(`
     <h2>${rule ? "Regel bearbeiten" : "Regel anlegen"}</h2>
     <form id="nr-form" class="stack">
       <div class="field"><label for="nr-name">Name</label><input id="nr-name" required maxlength="120" value="${escapeHtml(r.name || "")}" placeholder="z. B. Bereitschaft kritisch"></div>
       <div class="field-row">
-        <div class="field"><label for="nr-channel">Kanal</label><select id="nr-channel">${Object.entries(NOTIFY_CHANNELS).map(([k, l]) => `<option value="${k}" ${r.channel === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="nr-channel">Zustellung über</label><select id="nr-channel">${Object.entries(NOTIFY_CHANNELS).filter(([k]) => NOTIFY_NEW_CHANNELS.includes(k) || k === r.channel).map(([k, l]) => `<option value="${k}" ${r.channel === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label for="nr-sev">Ab Schwere</label><select id="nr-sev">${Object.entries(NOTIFY_SEVERITY).map(([k, l]) => `<option value="${k}" ${r.min_severity === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       </div>
+      <div class="field" data-for="settings"><label for="nr-settings-channel">Kanal</label><select id="nr-settings-channel">
+        <option value="">– wählen –</option>${channels.map((c) => `<option value="${escapeHtml(c.id)}" ${r.settings_channel_id === c.id ? "selected" : ""}>${escapeHtml(c.name)} (${escapeHtml(c.kindLabel || c.kind)}${c.active ? "" : ", abgeschaltet"})</option>`).join("")}</select>
+        ${channels.length ? "" : `<p class="hint m-0">Noch kein Kanal angelegt oder die Einstellungen antworten nicht. Kanäle entstehen unter Einstellungen › Kanäle.</p>`}</div>
       <div class="field" data-for="email"><label for="nr-recipients" data-recipients-label>Empfänger</label><input id="nr-recipients" maxlength="1000" value="${escapeHtml(r.recipients || "")}" placeholder="bereitschaft@firma.de, rmm-admin"></div>
       <div class="field" data-for="url"><label for="nr-url">Adresse${rule && r.channel !== "email" && r.target_host ? ` (gespeichert: ${escapeHtml(r.target_host)} — leer lassen zum Behalten)` : ""}</label>
         <div class="input-with-actions"><input id="nr-url" type="password" class="mono" autocomplete="off" maxlength="1000" placeholder="https://…">
@@ -144,7 +153,7 @@ async function editNotifyRule(rule, customers) {
     const v = (id) => form.querySelector(id).value;
     const body = {
       name: v("#nr-name"), channel: v("#nr-channel"), minSeverity: v("#nr-sev"), recipients: v("#nr-recipients"),
-      url: v("#nr-url"), token: v("#nr-token"), customerId: v("#nr-customer") || null,
+      settingsChannelId: v("#nr-settings-channel"), url: v("#nr-url"), token: v("#nr-token"), customerId: v("#nr-customer") || null,
       quietStart: v("#nr-qs"), quietEnd: v("#nr-qe"), quietExceptCritical: form.querySelector("#nr-qc").checked,
       repeatMinutes: Number(v("#nr-repeat")), notifyResolved: form.querySelector("#nr-resolved").checked,
       enabled: form.querySelector("#nr-enabled").checked,
@@ -168,7 +177,8 @@ async function editNotifyRule(rule, customers) {
       // style.display statt hidden: .field setzt display selbst und gewinnt sonst gegen [hidden].
       const show = (sel, on) => { form.querySelector(sel).style.display = on ? "" : "none"; };
       show('[data-for="email"]', NOTIFY_RECIPIENT_CHANNELS.includes(ch));
-      show('[data-for="url"]', !NOTIFY_RECIPIENT_CHANNELS.includes(ch));
+      show('[data-for="settings"]', ch === "settings");
+      show('[data-for="url"]', !NOTIFY_RECIPIENT_CHANNELS.includes(ch) && ch !== "settings");
       show('[data-for="token"]', ch === "ntfy" || ch === "webhook");
     };
     form.querySelector("#nr-channel").addEventListener("change", sync);

@@ -17,7 +17,7 @@
 // zu legen (patch-engine.js). Der Gesundheitsscore zieht Fensterzeiten vom Offline-Anteil ab.
 "use strict";
 
-const schedule = require("../job-schedule");
+const schedule = require("../rmm/job-schedule");
 
 const SCOPES = ["device", "location", "customer"];
 const SCOPE_LABELS = { device: "Gerät", location: "Standort", customer: "Kunde" };

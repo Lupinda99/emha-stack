@@ -8,8 +8,8 @@
 //   Netzwerksuche: Ping + ARP + Namensauflösung (+ optional SNMP) über das lokale Netz des Agenten.
 //     Das Ergebnis wird gegen die Doku abgeglichen (MAC, sonst IP) — was dort fehlt, zeigt die
 //     Oberfläche als "nicht dokumentiert". Übernommen wird nichts automatisch (Kap. 54).
-const commandQueue = require("./command-queue");
-const commandState = require("./command-state");
+const commandQueue = require("./rmm/command-queue");
+const commandState = require("./rmm/command-state");
 const { lookupMacVendor } = require("./lib/mac-vendor");
 
 // Letzter Kontakt — derselbe Ausdruck wie in rmm-routes.js/central-customers.js (Dienstmodus

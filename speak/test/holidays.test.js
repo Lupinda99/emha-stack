@@ -54,3 +54,17 @@ test("result is sorted by date", () => {
   const list = computeHolidays("BY", 2026);
   for (let i = 1; i < list.length; i++) assert.ok(list[i - 1].date <= list[i].date);
 });
+
+test("Rechnung kommt aus stack-core (eine Quelle): gleiche Liste wie der Geschäftszeiten-Kalender", () => {
+  const BC = require("@emha/stack-core/business-calendar");
+  for (const state of Object.keys(BC.STATES)) {
+    for (const year of [2026, 2027]) assert.deepEqual(computeHolidays(state, year), BC.holidayList(year, state));
+  }
+});
+
+test("Bundesland-Sonderfälle der gemeinsamen Quelle: Frauentag in MV, Oster-/Pfingstsonntag in BB", () => {
+  const mv = computeHolidays("MV", 2026).map((h) => h.name);
+  const bb = computeHolidays("BB", 2026).map((h) => h.name);
+  assert.ok(mv.includes("Internationaler Frauentag"));
+  assert.ok(bb.includes("Ostersonntag") && bb.includes("Pfingstsonntag"));
+});

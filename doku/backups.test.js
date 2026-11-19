@@ -3,8 +3,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const b = require("./backups");
-const policies = require("./policies");
+const b = require("./rmm/backups");
+const policies = require("./rmm/policies");
 
 const H = 3600000;
 const at = (iso) => new Date(iso);
@@ -189,7 +189,7 @@ test("Alarmtext: Titel stabil je Job, Text mit Grund, Produkt, Ziel, Gerät", ()
 test("doppelt überwacht: nur Checks der Vorlage „Backup-Überwachung Server“ auf überwachten Geräten schweigen", () => {
   const covered = new Set([7]);
   // Echte Schlüssel aus der Vorlage (so legt rmm-routes.js die Checks an), nicht die Vorlagen-ID.
-  const keys = require("./checks").CHECK_TEMPLATES.backup.checks.map((c) => c.key);
+  const keys = require("./rmm/checks").CHECK_TEMPLATES.backup.checks.map((c) => c.key);
   assert.ok(keys.length >= 1);
   for (const key of keys) assert.equal(b.supersedes({ template_key: key }, 7, covered), true, key);
   assert.equal(b.supersedes({ template_key: keys[0] }, 8, covered), false, "Gerät ohne Datensicherung: alter Check alarmiert weiter");
@@ -201,11 +201,11 @@ test("doppelt überwacht: nur Checks der Vorlage „Backup-Überwachung Server�
   assert.equal(v.failed, false);
   assert.match(v.value, /^unterdrückt: /);
   assert.equal(v.sampleAt.toISOString(), "2026-09-30T08:00:00.000Z");
-  assert.equal(require("./checks").CHECK_TEMPLATES[b.LEGACY_TEMPLATE].label, "Backup-Überwachung Server");
+  assert.equal(require("./rmm/checks").CHECK_TEMPLATES[b.LEGACY_TEMPLATE].label, "Backup-Überwachung Server");
 });
 
 test("Letzte erfolgreiche Sicherung = Start des letzten Erfolgs; Warnungen stehen getrennt (B7)", () => {
-  const b = require("./backups");
+  const b = require("./rmm/backups");
   // Drei Warnungen nach dem letzten Erfolg: Erfolg bleibt der ältere, die Warnung wird gemeldet.
   const v = b.successView({ clean: "2026-09-26T19:30:00Z", warn: "2026-09-29T19:00:00Z" }, "2026-09-29T19:22:00Z");
   assert.equal(v.lastSuccessAt.toISOString(), "2026-09-26T19:30:00.000Z");

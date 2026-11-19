@@ -12,7 +12,7 @@ if (!enabled) {
 } else {
   const express = require("express");
   const text = require("./lib/rmm-overview-text");
-  const { nameKey } = require("./software-inventory");
+  const { nameKey } = require("./rmm/software-inventory");
 
   let db, server, base;
   const ids = {};
@@ -33,7 +33,7 @@ if (!enabled) {
       res.status(403).json({ error: "Dafür fehlt das Recht." });
       return false;
     };
-    require("./rmm-overview-routes").register(app, { pool: db.pool, requirePermission, canViewHistory: (req) => req.get("x-history") !== "0" });
+    require("./rmm/rmm-overview-routes").register(app, { pool: db.pool, requirePermission, canViewHistory: (req) => req.get("x-history") !== "0" });
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;

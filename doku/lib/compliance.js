@@ -24,7 +24,7 @@
 // nicht „erfüllt“, sondern unbekannt).
 "use strict";
 
-const { SCOPES } = require("../policies");
+const { SCOPES } = require("../rmm/policies");
 const { compareVersions } = require("./rmm-overview-text");
 
 const STALE_DAYS = 30;

@@ -55,13 +55,13 @@ const RETRY_SAFE = new Set(["add_tag", "remove_tag", "create_ticket"]);
 // Abhängigkeiten — im Dienst aus den echten Modulen, in Tests ersetzbar (configure).
 const deps = {};
 const lazy = {
-  commandQueue: () => require("../command-queue"),
-  jobEngine: () => require("../job-engine"),
+  commandQueue: () => require("../rmm/command-queue"),
+  jobEngine: () => require("../rmm/job-engine"),
   commandGuard: () => require("./command-guard"),
   incidents: () => require("./incidents"),
   demoCustomers: () => require("./demo-customers"),
   maintenance: () => require("./maintenance"),
-  policyStore: () => require("../policy-store"),
+  policyStore: () => require("../rmm/policy-store"),
   alertTickets: () => require("./alert-tickets"),
   notifier: () => require("./alert-notifier"),
   sms: () => require("./sms"),
@@ -69,7 +69,7 @@ const lazy = {
   crypto: () => require("../crypto-fields"),
   network: () => require("../network-routes"),
   stackMail: () => require("@emha/stack-core/stack-mail"),
-  openNotifySecret: () => require("../notification-routes").openSecret,
+  openNotifySecret: () => require("../rmm/notification-routes").openSecret,
 };
 function dep(name) {
   if (deps[name] !== undefined && deps[name] !== null) return deps[name];
@@ -609,7 +609,7 @@ async function execute(db, { action, run, rule, ctx, secret, step = null }) {
             `SELECT * FROM rmm_notification_rules WHERE id = $1 AND (customer_id IS NULL OR customer_id = $2)`, [p.ruleId, run.customer_id])).rows[0];
           if (!target) return { status: "failed", error: "Benachrichtigungsregel nicht gefunden oder bei einem anderen Kunden." };
           if (!target.enabled) return { status: "skipped", error: "Die Benachrichtigungsregel ist ausgeschaltet." };
-          if (target.channel !== "email" && target.channel !== "sms") targetSecret = dep("openNotifySecret")(target) || {};
+          if (target.channel !== "email" && target.channel !== "sms" && !require("./central-channels").settingsChannelOf(target)) targetSecret = dep("openNotifySecret")(target) || {};
         } else {
           target = { id: null, channel: p.channel, recipients: p.recipients || "" };
           targetSecret = secret || {};
@@ -618,7 +618,7 @@ async function execute(db, { action, run, rule, ctx, secret, step = null }) {
           // SMS-Regel (Review rl-w1): keine Adresse, aber Gateway-Prüfung und Tagesdeckel wie beim Alarmversand.
           const why = await dep("sms").skipReason(db, target);
           if (why) return { status: "skipped", error: clip(why) };
-        } else if (target.channel !== "email" && !targetSecret.url) return { status: "failed", error: "Zieladresse fehlt." };
+        } else if (target.channel !== "email" && !require("./central-channels").settingsChannelOf(target) && !targetSecret.url) return { status: "failed", error: "Zieladresse fehlt." };
         const device = deviceName(ctx);
         const what = ctx.alert ? ctx.alert.title : R.triggerLabel(run.event_type);
         const msg = {

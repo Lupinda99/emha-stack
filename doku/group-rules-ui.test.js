@@ -7,7 +7,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const deviceGroups = require("./device-groups");
+const deviceGroups = require("./rmm/device-groups");
 
 function load() {
   const src = require("./test/app-source").appSource();
@@ -73,7 +73,7 @@ test("Formular → Regel: die Auswahl wird true/false, „bitte wählen“ leer 
 });
 
 test("die Gruppen-Route schickt die Ja/Nein-Vergleiche mit, der Editor tauscht das Wertfeld beim Feldwechsel", () => {
-  const routes = fs.readFileSync(path.join(__dirname, "rmm-routes.js"), "utf8");
+  const routes = fs.readFileSync(path.join(__dirname, "rmm", "rmm-routes.js"), "utf8");
   assert.match(routes, /booleanOperators: deviceGroups\.BOOLEAN_OPERATORS/);
   const app = require("./test/app-source").appSource();
   assert.match(app, /const \[\{ items, fields, operators, booleanOperators = \[\] \}, \{ customers \}\]/);

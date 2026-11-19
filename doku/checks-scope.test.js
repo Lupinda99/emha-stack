@@ -3,8 +3,8 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const checks = require("./checks");
-const policies = require("./policies");
+const checks = require("./rmm/checks");
+const policies = require("./rmm/policies");
 const maintenance = require("./lib/maintenance");
 
 const base = { id: 1, customer_id: 5, type: "cpu_percent", name: "CPU", params: { greaterThan: 90 }, severity: "warning", failure_threshold: 3 };

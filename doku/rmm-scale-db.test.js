@@ -14,7 +14,7 @@ if (!enabled) {
   test("rmm-scale (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   const express = require("express");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   const retention = require("./retention");
   const rateLimit = require("./rate-limit");
   let db, server, base;
@@ -29,7 +29,7 @@ if (!enabled) {
       deviceMatch: require("./device-match"),
       logAudit: async (_db, entry) => { audit.push(entry); },
       syncSuggestions: require("./sync-suggestions"),
-      commandState: require("./command-state"),
+      commandState: require("./rmm/command-state"),
       metrics: { inc(name, label) { counters.push(`${name}:${label || ""}`); }, observeRequest() {} },
       agentFileInfo: () => null,
     });

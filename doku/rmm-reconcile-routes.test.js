@@ -30,7 +30,7 @@ before(async () => {
     res.status(403).json({ error: "Dafür fehlt das Recht." });
     return false;
   };
-  require("./rmm-reconcile-routes").register(app, {
+  require("./rmm/rmm-reconcile-routes").register(app, {
     pool: pool(), requirePermission, hasPermission: (req, name) => perms(req).includes(name),
     logAudit: async () => {}, currentUser: () => "tester@example.test",
   });

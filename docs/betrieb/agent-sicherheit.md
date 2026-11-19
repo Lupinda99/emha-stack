@@ -35,7 +35,7 @@ Notfallhebel, nicht Sorgfalt.
 Der Agent läuft als `LocalSystem` auf Kundenrechnern und spricht **ausschließlich ausgehend** mit
 `doku.emha.app` über HTTPS. Es gibt keinen Listener, keinen eingehenden Port, keinen Weg, einen
 Agenten von außen anzusprechen: der Server legt Befehle in eine Warteschlange, der Agent holt sie
-ab. Ausgeführt werden kann nur, was in `doku/command-state.js` **und** in
+ab. Ausgeführt werden kann nur, was in `doku/rmm/command-state.js` **und** in
 `agent/Emha.Collector/CommandRunner.cs` steht — vier Typen, kein generisches „führe diese
 Zeichenkette aus". Die realistischen Angriffswege sind deshalb: (a) ein gestohlenes
 Agent-Credential, (b) ein abgeflossener Enrollment-Token, (c) ein übernommenes Technikerkonto in
@@ -126,7 +126,7 @@ bekamen „Ausstellung + 90 Tage, mindestens Update + 7 Tage“ mit Verlaufseint
    sofort für neue Registrierungen. **Achtung:** bereits registrierte Agenten bleiben davon
    unberührt — das ist Absicht und meistens richtig.
 2. **Massenwiderruf**, wenn man genau das nicht will: alle mit diesem Profil registrierten
-   Agenten sperren. Die Logik steht in `doku/agent-api.js` als
+   Agenten sperren. Die Logik steht in `doku/rmm/agent-api.js` als
    `revokeAgentsByProfile(pool, profileId, { dryRun })`; `dryRun: true` liefert die Vorschau
    („37 Agenten betroffen") und ändert nichts. Die Bedienoberfläche dazu ist noch nicht gebaut
    (offener Punkt, Abschnitt 9) — bis dahin über den Betreiber.

@@ -16,7 +16,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const commandQueue = require("./command-queue");
+const commandQueue = require("./rmm/command-queue");
 const commandGuard = require("./lib/command-guard");
 
 const MAX_BYTES = 512 * 1024 * 1024;       // 512 MB je Übertragung

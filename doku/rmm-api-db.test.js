@@ -16,17 +16,17 @@ if (!enabled) {
 } else {
   const express = require("express");
   const crypto = require("crypto");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   const rmmHold = require("./lib/rmm-hold");
   const api = require("./lib/rmm-api");
   const requestContext = require("./request-context");
   const commandGuard = require("./lib/command-guard");
   const featureFlags = require("./feature-flags");
-  const policyStore = require("./policy-store");
-  const policies = require("./policies");
-  const commandQueue = require("./command-queue");
-  const commandState = require("./command-state");
-  const jobEngine = require("./job-engine");
+  const policyStore = require("./rmm/policy-store");
+  const policies = require("./rmm/policies");
+  const commandQueue = require("./rmm/command-queue");
+  const commandState = require("./rmm/command-state");
+  const jobEngine = require("./rmm/job-engine");
   const demoCustomers = require("./lib/demo-customers");
 
   const NONCE = crypto.randomBytes(24).toString("base64url");
@@ -71,7 +71,7 @@ if (!enabled) {
       },
       customerHealth: (pool, id) => require("./lib/health-score-store").customerHealth(pool, id),
       resolveJobTargets: (pool, job, { groupId } = {}) => jobEngine.resolveTargets(pool, groupId ? { ...job, target: { groupId } } : job, {}),
-      scheduleText: (s) => require("./job-schedule").describe(s),
+      scheduleText: (s) => require("./rmm/job-schedule").describe(s),
     };
     app.use("/api/internal/rmm/api", express.json(), api.rmmApiRouter(deps));
     app.use(express.json());
@@ -92,10 +92,10 @@ if (!enabled) {
       pool: db.pool, express, deviceMatch: require("./device-match"), logAudit: routeDeps.logAudit,
       syncSuggestions: require("./sync-suggestions"), commandState, metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
-    require("./scripts-routes").register(app, routeDeps);
-    require("./jobs-routes").register(app, routeDeps);
-    require("./rmm-routes").register(app, routeDeps);
-    require("./patch-routes").register(app, routeDeps);
+    require("./rmm/scripts-routes").register(app, routeDeps);
+    require("./rmm/jobs-routes").register(app, routeDeps);
+    require("./rmm/rmm-routes").register(app, routeDeps);
+    require("./rmm/patch-routes").register(app, routeDeps);
     rmmHold.configure({ logAudit: routeDeps.logAudit, pool: db.pool, notify: async () => ({ ok: true }) });
     loopback = api.createLoopback(app, { secret: "x", nonce: NONCE });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });

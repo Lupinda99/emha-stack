@@ -155,7 +155,7 @@ async function loadInputs(db, agents, { now = Date.now() } = {}) {
     threats.get(t.agent_id).push(t);
   }
   // Virenschutz wie die Überwachung selbst: wirksame Richtlinie je Agent (eine Abfrage für alle) und av.evaluate.
-  const av = require("../av");
+  const av = require("../rmm/av");
   const { bulkPolicyResolver } = require("./rmm-health");
   const effectiveOf = bulkPolicyResolver(policyRes.rows);
   const avRows = new Map(avRes.rows.map((r) => [r.agent_id, r]));

@@ -4,7 +4,7 @@
 // über `deps` (Getter in server.js); `deps.X` = erst beim Aufruf aufgelöst (dort später angelegt).
 const fs = require("fs");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
-const agentApi = require("../agent-api");
+const agentApi = require("./agent-api");
 const archiver = require("archiver");
 
 module.exports = function register(app, deps) {
@@ -91,7 +91,7 @@ module.exports = function register(app, deps) {
   // Solche Profile werden übergangen — gibt es kein anderes, stellt der Aufrufer einen neuen aus.
   const STALE_TOKEN_ERROR = "Dieser Token hat ein veraltetes Format und würde bei der Registrierung abgewiesen — bitte einen neuen ausstellen.";
 
-  const { packageAvailability: packageAvailabilityOf } = require("../package-availability");
+  const { packageAvailability: packageAvailabilityOf } = require("./package-availability");
   const packageAvailability = (row) => packageAvailabilityOf(row, {
     decrypt: (r) => decryptField(r.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", r.customer_id)),
     isEnrollmentToken: (t) => agentApi.isEnrollmentToken(t),

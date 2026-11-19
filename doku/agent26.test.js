@@ -2,11 +2,11 @@
 // Update-Freigaben für Treiber und Funktionsupdates, Eingangstür der Messwerte.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const checks = require("./checks");
-const patches = require("./patches");
-const inventory = require("./software-inventory");
-const extras = require("./agent-extras");
-const reboot = require("./reboot-requests");
+const checks = require("./rmm/checks");
+const patches = require("./rmm/patches");
+const inventory = require("./rmm/software-inventory");
+const extras = require("./rmm/agent-extras");
+const reboot = require("./rmm/reboot-requests");
 
 test("Probe-Schlüssel: gleiche Frage = gleicher Schlüssel, Schwellen zählen nicht", () => {
   const a = checks.probeKey({ type: "cert_expiry", params: { host: "mail.firma.de", days: 21 } });
@@ -128,7 +128,7 @@ test("Neustart-Rückfrage: offline wie in der Agentenliste, offene Rückfragen i
   assert.equal(reboot.OFFLINE_SQL, `(${contact} IS NULL OR ${contact} < now() - interval '1 hour')`);
   assert.match(central, /OFFLINE_WHERE_SQL\("a", "1 hour"\)/);
   assert.deepEqual(reboot.OPEN_PROMPT_STATUSES, ["queued", "delivered", "running", "held", "awaiting_signature"]);
-  const src = fs.readFileSync(path.join(__dirname, "reboot-requests.js"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "rmm", "reboot-requests.js"), "utf8");
   const loop = src.slice(src.indexOf("for (const r of due)"), src.indexOf("commandQueue.enqueue(client"));
   assert.match(loop, /if \(r\.a_offline \|\| r\.open_prompt\) \{/, "die Prüfung steht vor dem Einreihen");
   assert.match(loop, /continue;/);

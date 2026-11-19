@@ -1,7 +1,7 @@
 // Tests für patches.js — Freigaberegeln, Ringe, Eingangsnormalisierung (Kap. 90–94).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const p = require("./patches");
+const p = require("./rmm/patches");
 
 const ID = "0a1b2c3d-1111-2222-3333-444455556666";
 

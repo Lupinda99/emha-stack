@@ -4,7 +4,7 @@
 // der Satz „Keine Anschaffungsdaten gepflegt." Ohne Datenbank (Attrappen wie rmm-monthly-report-routes.test.js).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const RR = require("./rmm-monthly-report-routes");
+const RR = require("./rmm/rmm-monthly-report-routes");
 const A = require("./public/device-age.js");
 
 const TODAY = "2026-10-02";

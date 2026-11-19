@@ -17,10 +17,10 @@ if (!enabled) {
   // Geheime Skriptparameter (CMD-Regel, Review Welle H) werden verschlüsselt eingereiht.
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   const signing = require("./lib/signing");
   const V = require("./lib/webauthn-verify");
-  const commandQueue = require("./command-queue");
+  const commandQueue = require("./rmm/command-queue");
   const rmmHold = require("./lib/rmm-hold");
 
   const RP = "example.test";
@@ -56,17 +56,17 @@ if (!enabled) {
     };
     agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"), logAudit,
-      syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
+      syncSuggestions: require("./sync-suggestions"), commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
-    require("./signing-routes").register(app, {
+    require("./rmm/signing-routes").register(app, {
       ...deps,
       commandForClient: async (id) => (await db.pool.query(`SELECT id, status, signed_by, signature_kid FROM rmm_commands WHERE id = $1`, [id])).rows[0],
       waitForCommand: async () => {},
     });
-    require("./scripts-routes").register(app, deps);
-    require("./policy-routes").register(app, deps);
-    require("./agent-lifecycle").register(app, deps);
+    require("./rmm/scripts-routes").register(app, deps);
+    require("./rmm/policy-routes").register(app, deps);
+    require("./rmm/agent-lifecycle").register(app, deps);
     signing.configure({ domain: RP, baseUrl: ORIGIN, releasePem: RELEASE_PEM, brandName: "Muster" });
     rmmHold.configure({ logAudit, pool: db.pool, notify: async () => ({ ok: true }) });
     app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
@@ -453,7 +453,7 @@ if (!enabled) {
   // Review Welle H: die Neustart-Steuerung baute sich ein Agent-Objekt ohne Betriebssystem und MachineGuid —
   // jedes Gerät galt als Server, und in „erzwingen" scheiterte jede Rückfrage an „keine MachineGuid gemeldet".
   test("Neustart-Steuerung in erzwingen: Rückfrage an einen Arbeitsplatz geht raus, an einen Server nicht", async () => {
-    const reboot = require("./reboot-requests");
+    const reboot = require("./rmm/reboot-requests");
     const pc = await agent(enforceCustomer);
     const srv = await agent(enforceCustomer, { os: "Microsoft Windows Server 2022 Standard" });
     for (const a of [pc, srv]) assert.ok((await reboot.create(db.pool, a, { reason: "Windows-Updates", requestedBy: ALICE })).id);

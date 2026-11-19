@@ -5,7 +5,7 @@
 // Der erste Teil braucht keine Datenbank. Der zweite läuft nur mit TEST_DB=1 (siehe test-db.js).
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const commandState = require("./command-state");
+const commandState = require("./rmm/command-state");
 const { enabled, freshDb } = require("./test-db");
 
 // --- ohne Datenbank -------------------------------------------------------------------------
@@ -90,7 +90,7 @@ test("Recht rmm.agent.uninstall: rmm-admin ja, rmm-operator nein, im Rollen-Kata
 });
 
 test("Rechnername: Groß/klein und Domain-Suffix zählen nicht", () => {
-  const { sameHost } = require("./agent-lifecycle");
+  const { sameHost } = require("./rmm/agent-lifecycle");
   assert.equal(sameHost("pc-0815", "PC-0815"), true);
   assert.equal(sameHost(" PC-0815.firma.local ", "PC-0815"), true);
   assert.equal(sameHost("PC-0816", "PC-0815"), false);
@@ -103,8 +103,8 @@ if (!enabled) {
   test("agent27 (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   const express = require("express");
-  const agentApi = require("./agent-api");
-  const lifecycle = require("./agent-lifecycle");
+  const agentApi = require("./rmm/agent-api");
+  const lifecycle = require("./rmm/agent-lifecycle");
   let db, server, base;
   const audit = [];
   const logAudit = async (_db, entry) => { audit.push(entry); };

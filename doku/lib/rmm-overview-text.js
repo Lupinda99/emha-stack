@@ -3,7 +3,7 @@
 // und datenbankfrei, deshalb ohne Datenbank testbar. Alles, was ein Mensch liest, entsteht hier auf
 // Deutsch und in ganzen Sätzen: keine Befehlstypen, Statuscodes oder Tabellennamen in der
 // Oberfläche (Vorbild: der Reiter „Verlauf" der Geräteakte).
-const commandState = require("../command-state");
+const commandState = require("../rmm/command-state");
 const { explainWuError } = require("./wu-errors");
 
 const TZ = "Europe/Berlin";

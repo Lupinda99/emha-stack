@@ -247,7 +247,7 @@ if (!enabled) {
   });
 
   test("Review S5: verschärfte Richtlinie und Agent außer Betrieb entziehen laufende Rechte (revokeByPolicy)", async () => {
-    const remote = require("./remote-routes");
+    const remote = require("./rmm/remote-routes");
     const HANS = { uid: "777777777777bbbb", username: "hans", email: "hans@example.test", name: "Hans" };
     for (const mode of ["desktop", "terminal", "files"]) {
       await meshUsers.openGrant(db.pool, fakeMesh(), { identity: HANS, agent: agentB, mode, sessionId: await session(agentB, HANS, mode) });
@@ -315,7 +315,7 @@ if (!enabled) {
 
       // Review 2026-10-01: die Vorgabe erlaubt keine Konsole — ein reines Bildschirm-Recht darf der
       // Aufräumlauf (revokeByPolicy) weder entziehen noch trennen.
-      const remote = require("./remote-routes");
+      const remote = require("./rmm/remote-routes");
       const JO = { uid: "10101010101010aa", username: "jo", email: "jo@example.test", name: "Jo" };
       await meshUsers.openGrant(db.pool, fakeMesh(), { identity: JO, agent: agentA, mode: "desktop", sessionId: await session(agentA, JO, "desktop") });
       const beforePolicy = calls.length;

@@ -14,7 +14,7 @@ if (!enabled) {
 } else {
   const express = require("express");
   const PDFDocument = require("pdfkit");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   const store = require("./lib/compliance-store");
   let db, server, base;
   const audit = [];
@@ -59,11 +59,11 @@ if (!enabled) {
     const deps = { pool: db.pool, requirePermission, logAudit: async (_db, entry) => { audit.push(entry); }, currentUser: () => "alice" };
     agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"), logAudit: deps.logAudit,
-      syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
+      syncSuggestions: require("./sync-suggestions"), commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
       onInventory: (agent) => inventoried.push(agent.id),
     });
-    require("./policy-routes").register(app, { ...deps, onRulesChanged: (info) => rulesChanged.push(info) });
+    require("./rmm/policy-routes").register(app, { ...deps, onRulesChanged: (info) => rulesChanged.push(info) });
     require("./lib/compliance-routes").register(app, { ...deps, pdf });
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });

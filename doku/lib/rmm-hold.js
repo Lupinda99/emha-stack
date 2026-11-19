@@ -25,7 +25,7 @@
 // hold_until auf 'queued'; ein abgebrochener wird 'cancelled' und nie zugestellt.
 "use strict";
 
-const commandState = require("../command-state");
+const commandState = require("../rmm/command-state");
 const commandGuard = require("./command-guard");
 const commandBus = require("./command-bus");
 
@@ -317,7 +317,7 @@ async function cancelHold(db, id, { user, reason = "", logAudit = state.logAudit
     await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE hold_id = $1 AND status = 'held'`,
       [hold.id, note]);
   } else if (hold.kind === "job_run" && hold.job_run_id) {
-    await require("../job-engine").cancelRun(db, hold.job_run_id, { actor: user, logAudit });
+    await require("../rmm/job-engine").cancelRun(db, hold.job_run_id, { actor: user, logAudit });
   } else if (hold.kind === "job" && hold.job_id) {
     await db.query(
       `UPDATE rmm_jobs SET hold_id = NULL, enabled = false, next_run_at = NULL, paused_reason = $3, updated_at = now()
@@ -347,7 +347,7 @@ async function cancelHold(db, id, { user, reason = "", logAudit = state.logAudit
 async function releaseCommandRow(db, cmd) {
   if (!cmd || cmd.status !== "held") return { error: `Befehl steht nicht mehr auf „gehalten" (${cmd ? cmd.status : "gelöscht"}).` };
   const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [cmd.agent_id])).rows[0];
-  const why = await require("../command-queue").refusal(db, agent, cmd.type, { source: cmd.source, params: cmd.params || {} });
+  const why = await require("../rmm/command-queue").refusal(db, agent, cmd.type, { source: cmd.source, params: cmd.params || {} });
   if (why) {
     await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE id = $1 AND status = 'held'`,
       [cmd.id, `Nach der Bedenkzeit abgewiesen: ${why}`]);
@@ -379,7 +379,7 @@ async function runAction(db, hold, { logAudit }) {
       if (!wake.length) return { error: refused[0] || "Keine gehaltenen Befehle mehr." };
       return { wake, note: `${wake.length} von ${cmds.length} eingereiht${refused.length ? `, ${refused.length} abgewiesen (${refused[0]})` : ""}` };
     }
-    case "job_run": return require("../job-engine").releaseRunHold(db, hold.job_run_id, { logAudit });
+    case "job_run": return require("../rmm/job-engine").releaseRunHold(db, hold.job_run_id, { logAudit });
     case "job": {
       const r = await db.query(`UPDATE rmm_jobs SET hold_id = NULL WHERE id = $1 AND hold_id = $2`, [hold.job_id, hold.id]);
       return r.rowCount ? {} : { error: "Job inzwischen gelöscht oder erneut geändert." };
@@ -443,7 +443,7 @@ async function releaseOne(db, id, { logAudit = state.logAudit } = {}) {
   }
   for (const agentId of out.wake || []) commandBus.notifyAgent(agentId);
   if (out.invalidateWatch) {
-    try { require("../agent-api").invalidateWatchCache(); } catch { /* nur Cache */ }
+    try { require("../rmm/agent-api").invalidateWatchCache(); } catch { /* nur Cache */ }
   }
   if (logAudit) {
     await logAudit(db, {

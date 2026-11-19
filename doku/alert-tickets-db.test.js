@@ -15,7 +15,7 @@ if (!enabled) {
   process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
   process.env.PUBLIC_BASE_URL = "https://doku.example.test";
   const express = require("express");
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const alertTickets = require("./lib/alert-tickets");
   let db, server, base;
   let calls = [];

@@ -29,7 +29,7 @@ if (!enabled) {
     const app = express();
     app.use(express.json());
     const logAudit = async (_db, e) => { audit.push(e); };
-    require("./automation-routes").register(app, {
+    require("./rmm/automation-routes").register(app, {
       pool: db.pool, logAudit, currentUser: () => "tester@example.com",
       hasPermission: (_req, p) => perms.has(p),
       requirePermission: (_req, res, p) => (perms.has(p) ? true : (res.status(403).json({ error: `Recht fehlt: ${p}` }), false)),

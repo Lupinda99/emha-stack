@@ -2,10 +2,10 @@
 // Compliance-Bericht (rmm-report.js) und die neuen Befehlstypen.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const software = require("./software-routes");
+const software = require("./rmm/software-routes");
 const network = require("./network-routes");
-const report = require("./rmm-report");
-const commandState = require("./command-state");
+const report = require("./rmm/rmm-report");
+const commandState = require("./rmm/command-state");
 
 test("Katalogeintrag: WinGet-ID, Version und Kunde werden geprüft", () => {
   assert.deepEqual(software.cleanEntry({ name: " Firefox ", wingetId: "Mozilla.Firefox" }),
@@ -46,7 +46,7 @@ test("Ergebnisdaten: Nullzeichen fallen weg (Postgres nimmt sie in JSONB nicht a
 });
 
 test("Jobschritte: Befehle mit eigener Route nur als Skript oder Katalogpaket", async () => {
-  const jobEngine = require("./job-engine");
+  const jobEngine = require("./rmm/job-engine");
   const noVersion = async () => null;
   for (const type of ["FILE_PUSH", "TERMINAL_OPEN", "REMOTE_INSTALL", "WAKE_ON_LAN", "NETWORK_SCAN"]) {
     const r = await jobEngine.prepareSteps([{ type, params: {} }], noVersion, commandState);

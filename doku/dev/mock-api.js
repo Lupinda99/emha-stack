@@ -72,7 +72,7 @@ function customerById(id) {
 
 function apiGet(p, q) {
   let m;
-  if (p === "/api/me") return { isAdmin: true, canWrite: true, canViewSecrets: true, permissions: ["doku.secrets", "doku.write", "doku.admin"], user: { name: "Max Mustermann" } };
+  if (p === "/api/me") return { isAdmin: true, canWrite: true, canViewSecrets: true, permissions: ["doku.secrets", "doku.write", "doku.admin", "rmm.view", "rmm.notifications.edit"], user: { name: "Max Mustermann" } };
   if (p === "/api/customers") return { customers };
   if (p === "/api/customer-risks") return { risks };
   if (p === "/api/customer-completeness") return { items: [{ customer_id: 1, score: 72 }, { customer_id: 2, score: 45 }, { customer_id: 3, score: 18 }, { customer_id: 4, score: 90 }] };
@@ -141,6 +141,26 @@ function apiGet(p, q) {
   if (p === "/api/rmm/overview")
     return { agents: { total: 5, online: 4, offline: 1, service_mode: 3, pending_reboot: 0, unlinked: 1 }, alerts: { warning: 2 }, checks: 4, groups: [] };
   if (p === "/api/rmm/alerts") return { items: [] };
+  if (p === "/api/rmm/notification-rules") {
+    // Alarmregeln (Welle 3b): ein zentraler Kanal, eine noch nicht übernommene Teams-Regel, E-Mail mit Gruppe, SMS.
+    const base = { enabled: true, customer_id: null, customer_name: null, quiet_start: null, quiet_end: null, quiet_except_critical: true, repeat_minutes: 0, notify_resolved: true, target_host: "", has_token: false, settings_channel_id: null, settings_channel_name: null };
+    return {
+      items: [
+        { ...base, id: 1, name: "Bereitschaft kritisch", min_severity: "critical", channel: "settings", recipients: "", settings_channel_id: "ch-teams", settings_channel_name: "Teams IT-Bereitschaft", repeat_minutes: 60 },
+        { ...base, id: 2, name: "Alle Fehler per Mail", min_severity: "error", channel: "email", recipients: "bereitschaft@example.test, rmm-admin", quiet_start: 22, quiet_end: 7 },
+        { ...base, id: 3, name: "Altregel Teams", min_severity: "error", channel: "teams", recipients: "", target_host: "flow.example.test" },
+        { ...base, id: 4, name: "Notfall-SMS", min_severity: "critical", channel: "sms", recipients: "+491701234567", sms_today: 0, sms_cap_reached: false },
+      ],
+      channels: [
+        { id: "ch-teams", name: "Teams IT-Bereitschaft", kind: "teams", kindLabel: "Microsoft Teams", hint: "flow.example.test", active: true },
+        { id: "ch-ntfy", name: "Push Handy", kind: "ntfy", kindLabel: "ntfy (Push aufs Handy)", hint: "ntfy.example.test", active: true },
+        { id: "ch-old", name: "Discord alt", kind: "discord", kindLabel: "Discord", hint: "discord.example.test", active: false },
+      ],
+      channelsError: "", mailConfigured: true, smsConfigured: false, smsDailyCap: 20,
+    };
+  }
+  if (p === "/api/rmm/notification-log")
+    return { items: [{ id: 1, kind: "opened", ok: true, skipped: false, detail: "Einstellungen › Kanäle", created_at: new Date().toISOString(), rule_name: "Bereitschaft kritisch", channel: "webhook", alert_title: "Festplatte voll", device_name: "DC01" }] };
   if (p === "/api/rmm/flags") return { flags: [] };
   if (p === "/api/search") return { results: [] };
   return { items: [], results: [], tags: [], locations: [], domains: [], risks: [], customers: [], folders: [], types: [] };

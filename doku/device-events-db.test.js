@@ -14,7 +14,7 @@ const { enabled, freshDb } = require("./test-db");
 if (!enabled) {
   test("device-events-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
-  const inventory = require("./software-inventory");
+  const inventory = require("./rmm/software-inventory");
   const deviceEvents = require("./lib/device-events");
   const data = require("./lib/rmm-overview-data");
   const retention = require("./retention");

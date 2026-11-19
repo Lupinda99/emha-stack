@@ -16,7 +16,7 @@ if (!enabled) {
   const queries = require("./lib/device-search-queries");
   const deviceFile = require("./device-file-routes");
   const hardwareAge = require("./lib/hardware-age");
-  const routes = require("./rmm-monthly-report-routes");
+  const routes = require("./rmm/rmm-monthly-report-routes");
   const age = require("./public/device-age.js");
 
   let db;
@@ -239,7 +239,7 @@ if (!enabled) {
   // --- Routen: Recht je Aufruf, Zahlen im Dashboard -------------------------------------------
   async function withApp(rmmAllowed, fn) {
     const express = require("express");
-    const rmmRoutes = require("./rmm-routes");
+    const rmmRoutes = require("./rmm/rmm-routes");
     const app = express();
     ["get", "post", "put", "patch", "delete"].forEach((method) => {
       const original = app[method].bind(app);

@@ -19,11 +19,11 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const alertTickets = require("./lib/alert-tickets");
   const clockSkew = require("./lib/clock-skew");
   const agentRecovery = require("./lib/agent-recovery");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   let db, server, base;
   const audit = [];
   const tickets = [];
@@ -40,7 +40,7 @@ if (!enabled) {
       deviceMatch: require("./device-match"),
       logAudit: async (_db, entry) => { audit.push(entry); },
       syncSuggestions: require("./sync-suggestions"),
-      commandState: require("./command-state"),
+      commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} },
       agentFileInfo: () => null,
     });
@@ -49,7 +49,7 @@ if (!enabled) {
       app[method] = (routePath, ...handlers) =>
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
-    require("./rmm-routes").register(app, {
+    require("./rmm/rmm-routes").register(app, {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true,
       logAudit: async (_db, entry) => { audit.push(entry); }, currentUser: () => "tester", isAdminReq: () => true,
     });

@@ -36,7 +36,7 @@ before(async () => {
     res.status(403).json({ error: "Dafür fehlt das Recht." });
     return false;
   };
-  require("./rmm-overview-routes").register(app, { pool: pool(), requirePermission, canViewHistory: (req) => req.get("x-history") !== "0" });
+  require("./rmm/rmm-overview-routes").register(app, { pool: pool(), requirePermission, canViewHistory: (req) => req.get("x-history") !== "0" });
   app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
   await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -126,7 +126,7 @@ test("Seitengröße und Versatz landen als Parameter in der Abfrage", { skip: SK
 });
 
 test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, alles andere mit rmm.view", { skip: SKIP_ROUTES }, async () => {
-  const { RIGHTS } = require("./rmm-overview-routes");
+  const { RIGHTS } = require("./rmm/rmm-overview-routes");
   assert.deepEqual(RIGHTS, { patching: "rmm.view", software: "rmm.software.read", activity: "rmm.view", summary: "rmm.view" });
   calls.length = 0;
   const only = { "x-perms": "rmm.view" };
@@ -143,7 +143,7 @@ test("Rechte lassen sich je Route ändern (Option rights), ohne die übrigen zu 
     res.status(403).json({ error: "Dafür fehlt das Recht." });
     return false;
   };
-  require("./rmm-overview-routes").register(app, { pool: pool(), requirePermission, rights: { patching: "rmm.patch.approve" } });
+  require("./rmm/rmm-overview-routes").register(app, { pool: pool(), requirePermission, rights: { patching: "rmm.patch.approve" } });
   const srv = await new Promise((res) => { const s = app.listen(0, "127.0.0.1", () => res(s)); });
   try {
     const url = (p) => `http://127.0.0.1:${srv.address().port}${p}`;

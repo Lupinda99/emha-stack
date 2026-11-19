@@ -1,7 +1,7 @@
 // Tests für checks.js — Auswertung und Fehlerschwellen (Kap. 66/68).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { evaluateCheck, validateCheck } = require("./checks");
+const { evaluateCheck, validateCheck } = require("./rmm/checks");
 const now = new Date("2026-09-16T12:00:00Z");
 
 test("Disk-Check schlägt fehl, wenn C: unter der Schwelle liegt", () => {
@@ -54,7 +54,7 @@ test("validateCheck lehnt Unsinn ab und nimmt Gültiges an", () => {
 
 // --- Agent 2.9: Hardware-Checks aus dem täglichen Inventar, BitLocker aus den Messwerten ----------------
 test("Hardware-Checks: TPM, Secure Boot, Akku — ohne Wert kein Fehlschlag", () => {
-  const C = require("./checks");
+  const C = require("./rmm/checks");
   const chk = (type, params = {}) => ({ type, params });
   const hw = (over) => ({ tpm: { present: true, version: "2.0", ready: true }, secureBoot: true, battery: { present: false }, ...over });
   assert.deepEqual(C.evaluateCheck(chk("tpm_missing"), { hardware: hw({}) }), { failed: false, value: "TPM 2.0 bereit" });
@@ -73,7 +73,7 @@ test("Hardware-Checks: TPM, Secure Boot, Akku — ohne Wert kein Fehlschlag", ()
 });
 
 test("Hardware-Checks: gezählt je Inventar; nie gemeldet = kein Urteil, älter als drei Tage = unbekannt", () => {
-  const C = require("./checks");
+  const C = require("./rmm/checks");
   const check = { type: "tpm_missing", params: {} };
   const t = new Date("2026-10-05T12:00:00Z");
   const fresh = C.verdict(check, { now: t, hardware: { tpm: { present: false }, collected_at: "2026-10-05T06:00:00Z" } });
@@ -87,7 +87,7 @@ test("Hardware-Checks: gezählt je Inventar; nie gemeldet = kein Urteil, älter 
 });
 
 test("bitlocker_off: aus den Messwerten, wie die Grundschutz-Regel", () => {
-  const C = require("./checks");
+  const C = require("./rmm/checks");
   const ev = (v) => C.evaluateCheck({ type: "bitlocker_off", params: {} }, { metrics: { bitlocker: v } });
   assert.deepEqual(ev("Aktiviert"), { failed: false, value: "an" });
   assert.deepEqual(ev("Nicht aktiviert"), { failed: true, value: "aus" });

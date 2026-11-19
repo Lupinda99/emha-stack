@@ -11,7 +11,7 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "d".repeat(64);
   const demoCustomers = require("./lib/demo-customers");
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const notifier = require("./lib/alert-notifier");
   const reminder = require("./lib/deadline-reminder");
   let db, demo, real;

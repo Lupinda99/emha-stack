@@ -6,7 +6,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const guard = require("./lib/intake-guard");
-const checks = require("./checks");
+const checks = require("./rmm/checks");
 const clockSkew = require("./lib/clock-skew");
 
 const MIN = 60000;

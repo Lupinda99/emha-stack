@@ -111,7 +111,7 @@ test("alles maskiert — auch Werte, die vom Gerät kommen", () => {
 // Hinweis b (Nachzug rp): Geräteseite und Compliance-Bericht zeigen für TPM und Secure Boot dasselbe Zeichen je Zustand —
 // der Bericht stuft „kein TPM“/„aus“ als „warn“ (prüfen, nie Verstoß), die Seite jetzt ebenso („!“).
 test("TPM und Secure Boot: dieselbe Stufe auf der Geräteseite wie im Compliance-Bericht", () => {
-  const report = require("./rmm-report");
+  const report = require("./rmm/rmm-report");
   const base = { last_contact: new Date().toISOString(), hw_at: "2026-10-05T05:00:00Z", hw_firmware: "UEFI" };
   const cases = [
     [{ present: false }, false],

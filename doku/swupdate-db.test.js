@@ -13,8 +13,8 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const engine = require("./swupdate-engine");
-  const schedule = require("./job-schedule");
+  const engine = require("./rmm/swupdate-engine");
+  const schedule = require("./rmm/job-schedule");
   const { cancelQueuedSwUpdates } = require("./lib/patch-brake");
   let db, server, base;
   const audit = [];
@@ -34,7 +34,7 @@ if (!enabled) {
       res.status(403).json({ error: `Recht fehlt: ${perm}` });
       return false;
     };
-    require("./swupdate-routes").register(app, { pool: db.pool, requirePermission, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com" });
+    require("./rmm/swupdate-routes").register(app, { pool: db.pool, requirePermission, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com" });
     app.use((err, _req, res, _next) => { res.status(500).json({ error: err.message }); });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;

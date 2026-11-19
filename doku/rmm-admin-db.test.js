@@ -10,7 +10,7 @@ const { enabled, freshDb } = require("./test-db");
 // eigene Kundenzeile je Notaus-Schalter. Läuft ohne Postgres über ein Pool-Double — geprüft wird,
 // dass die Abfrage auf Kunde + Notaus-Schalter eingegrenzt ist und fehlende Zeilen null ergeben.
 test("summary je Kunde: customerFlags aus der Kundenzeile, global ohne", async () => {
-  const admin = require("./rmm-admin-routes");
+  const admin = require("./rmm/rmm-admin-routes");
   const calls = [];
   const fake = {
     query: async (sql, params = []) => {
@@ -36,7 +36,7 @@ test("summary je Kunde: customerFlags aus der Kundenzeile, global ohne", async (
 if (!enabled) {
   test("rmm-admin-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
-  const admin = require("./rmm-admin-routes");
+  const admin = require("./rmm/rmm-admin-routes");
   let db;
   const q = (sql, params) => db.pool.query(sql, params);
 

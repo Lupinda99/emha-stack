@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { packageAvailability } = require("./package-availability");
+const { packageAvailability } = require("./rmm/package-availability");
 
 const deps = { decrypt: (r) => r.token_enc, isEnrollmentToken: (t) => t.startsWith("emha_") };
 

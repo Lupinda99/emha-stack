@@ -13,7 +13,7 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const notifier = require("./lib/alert-notifier");
   let db, server, base;
   const audit = [];
@@ -35,12 +35,12 @@ if (!enabled) {
       app[method] = (routePath, ...handlers) =>
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
-    require("./rmm-routes").register(app, {
+    require("./rmm/rmm-routes").register(app, {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true,
       logAudit, currentUser: () => "tester", isAdminReq: () => true,
     });
-    require("./patch-routes").register(app, { pool: db.pool, requirePermission: () => true, logAudit, currentUser: () => "tester" });
-    require("./jobs-routes").register(app, {
+    require("./rmm/patch-routes").register(app, { pool: db.pool, requirePermission: () => true, logAudit, currentUser: () => "tester" });
+    require("./rmm/jobs-routes").register(app, {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true, logAudit, currentUser: () => "tester",
     });
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
@@ -336,7 +336,7 @@ if (!enabled) {
   });
 
   // --- R9: stufenweise Ausrollung, Abbrechen, Fehlgeschlagene erneut ---------------------------
-  const jobEngine = require("./job-engine");
+  const jobEngine = require("./rmm/job-engine");
   const runTargets = (runId) => q(`SELECT agent_id, status, detail FROM rmm_job_run_targets WHERE run_id = $1 ORDER BY hostname`, [runId]).then((r) => r.rows);
   async function finishCommands(runId, status) {
     await q(`UPDATE rmm_commands SET status = $2, finished_at = now() WHERE job_run_id = $1 AND status IN ('queued', 'delivered', 'running')`, [runId, status]);

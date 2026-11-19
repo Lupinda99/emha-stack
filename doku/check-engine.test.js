@@ -3,7 +3,7 @@
 // und führt den lebenden Alarm so, wie rmm-monitor.js ihn führt (öffnen, wieder öffnen, schließen).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { verdict, snmpVerdict, combineVerdicts, stepCheck, UNKNOWN_RESOLVE_MS } = require("./checks");
+const { verdict, snmpVerdict, combineVerdicts, stepCheck, UNKNOWN_RESOLVE_MS } = require("./rmm/checks");
 
 const T0 = new Date("2026-09-26T08:00:00Z").getTime();
 const MIN = 60000;
@@ -196,7 +196,7 @@ test("Prüfskript bei dauerhaft ausgeschaltetem Gerät: unbekannt nach drei Inte
 });
 
 test("Schnappschuss (Agent 2.9): hw/sw für Gruppen, hardware für die Checks — nur wenn ein Block gespeichert ist", () => {
-  const { snapshotOf } = require("./rmm-monitor");
+  const { snapshotOf } = require("./rmm/rmm-monitor");
   const base = { id: 1, customer_id: 2, name: "PC", agent_id: 3, agent_status: "active", collected_at: null, os: "Windows 11 Pro" };
   const none = snapshotOf(base);
   assert.deepEqual(none.hw, {});

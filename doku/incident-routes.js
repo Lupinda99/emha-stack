@@ -19,13 +19,13 @@
 const incidents = require("./lib/incidents");
 const { ensureLibraryVersion } = require("./lib/library-adopt");
 const alertTickets = require("./lib/alert-tickets");
-const commandQueue = require("./command-queue");
-const policyStore = require("./policy-store");
-const policies = require("./policies");
-const scripts = require("./scripts");
+const commandQueue = require("./rmm/command-queue");
+const policyStore = require("./rmm/policy-store");
+const policies = require("./rmm/policies");
+const scripts = require("./rmm/scripts");
 const { alive } = require("./lib/alive-customer");
 const commandGuard = require("./lib/command-guard");
-const library = require("./script-library");
+const library = require("./rmm/script-library");
 const { createDutiesClient } = require("./lib/emergency-duties");
 
 const PERM = "rmm.incident";

@@ -13,9 +13,9 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const patchEngine = require("./patch-engine");
-  const commandQueue = require("./command-queue");
-  const schedule = require("./job-schedule");
+  const patchEngine = require("./rmm/patch-engine");
+  const commandQueue = require("./rmm/command-queue");
+  const schedule = require("./rmm/job-schedule");
   let db, server, base;
   const audit = [];
 
@@ -30,8 +30,8 @@ if (!enabled) {
     });
     const sso = { pool: db.pool, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com",
       requirePermission: () => true, hasPermission: () => true, isAdminReq: () => true };
-    require("./patch-routes").register(app, sso);
-    require("./rmm-routes").register(app, sso);
+    require("./rmm/patch-routes").register(app, sso);
+    require("./rmm/rmm-routes").register(app, sso);
     app.use((err, _req, res, _next) => { res.status(500).json({ error: err.message }); });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -255,7 +255,7 @@ if (!enabled) {
   });
 
   // --- Re-Audit R1: N7 (hängendes „wird installiert"), N5 (Eingangslücke), N6 (Wartung) ---------
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const intakeGuard = require("./lib/intake-guard");
   const patchRow = async (agentId, updateId) => (await q(
     `SELECT status, attempts, last_result, last_attempt_at FROM rmm_device_patches WHERE agent_id = $1 AND update_id = $2`, [agentId, updateId])).rows[0];

@@ -21,7 +21,7 @@
 // waren 1.000 Neustarts auf einmal).
 const BC = require("@emha/stack-core/business-calendar");
 const featureFlags = require("../feature-flags");
-const policyStore = require("../policy-store");
+const policyStore = require("../rmm/policy-store");
 
 // CANCEL_COMMAND (Agent 2.7): einen laufenden Befehl samt Prozessbaum beenden — das eigentliche
 // Gegenmittel. Wird nur an Agenten ab 2.7 angelegt (minAgent), älteren fehlt es also nie.

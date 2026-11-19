@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const p = require("./backup-parse");
-const commandState = require("../command-state");
+const commandState = require("../rmm/command-state");
 
 const NOW = Date.parse("2026-09-30T08:00:00Z");
 const u = (iso) => Math.floor(Date.parse(iso) / 1000);
@@ -234,7 +234,7 @@ test("backup-monitor.ps1: nur lesend, ohne Parameter, Markierung wie im Parser",
   assert.match(body, new RegExp(`'${p.MARKER}'`), "Markierung wie im Parser");
   // Nur ASCII: Windows PowerShell 5.1 liest Dateien ohne BOM als ANSI.
   assert.ok(/^[\x00-\x7f]*$/.test(body), "nur ASCII-Zeichen");
-  const entry = require("../script-library").get("backup-monitor");
+  const entry = require("../rmm/script-library").get("backup-monitor");
   assert.equal(entry.changesSystem, false);
   assert.deepEqual(entry.parameters, []);
 });

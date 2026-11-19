@@ -27,7 +27,7 @@ const fs = require("fs");
 const path = require("path");
 const verify = require("./webauthn-verify");
 const register = require("./webauthn-register");
-const commandState = require("../command-state");
+const commandState = require("../rmm/command-state");
 
 const MODES = ["off", "warn", "enforce"];
 const MODE_RANK = { off: 0, warn: 1, enforce: 2 };
@@ -420,7 +420,7 @@ function identityOf(agent) {
 // Nutzlast eines eben angelegten Befehls im Zustand awaiting_signature (command-queue.enqueue).
 async function prepareAwaiting(db, { id, agent, notBefore = new Date() }) {
   const row = (await db.query(`SELECT * FROM rmm_commands WHERE id = $1`, [id])).rows[0];
-  const delivered = await require("../command-queue").deliveryForm(db, row);
+  const delivered = await require("../rmm/command-queue").deliveryForm(db, row);
   const payload = commandPayload({ delivered, agent, nonce: newNonce(), notBefore, expiresAt: row.expires_at });
   await db.query(`UPDATE rmm_commands SET signature_payload = $2 WHERE id = $1`, [id, payload]);
   return payload;
@@ -506,7 +506,7 @@ async function acceptCommandSignature(db, { commandId, user, signature, logAudit
   if (key.username !== user) return reject("unknown_key", "Schlüssel gehört einem anderen Benutzer");
   if (key.revoked_at) return reject("unknown_key", "Schlüssel ist widerrufen");
   const trust = await serverTrust(db);
-  const delivered = await require("../command-queue").deliveryForm(db, cmd);
+  const delivered = await require("../rmm/command-queue").deliveryForm(db, cmd);
   const res = verify.verifyCommand({ ...delivered, signature }, identityOf(agent), trust, now, { originHost: originHost() });
   if (res.cls !== "ok") return reject(res.cls, res.reason);
   const sc = verify.signCountCheck(key.sign_count, verify.authCounter(verify.b64Decode(signature.authenticator_data, 1024)));
@@ -571,7 +571,7 @@ async function releaseUnsigned(db, { commandId, user, logAudit = null }) {
   if (cmd.status !== "awaiting_signature") return { status: 409, error: `Der Befehl wartet nicht (mehr) auf eine Signatur (${cmd.status}).` };
   const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [cmd.agent_id])).rows[0];
   if (!agent) return { status: 404, error: "Agent nicht gefunden." };
-  const mode = await effectiveMode(db, await require("../policy-store").effectiveForAgent(db, agent));
+  const mode = await effectiveMode(db, await require("../rmm/policy-store").effectiveForAgent(db, agent));
   if (mode !== "warn") return { status: 409, error: `Ohne Signatur geht es nur im Modus „warnen" — hier gilt „${MODE_WORDS[mode]}".` };
   const rmmHold = require("./rmm-hold");
   const risk = await rmmHold.decideCommand(db, { agent, type: cmd.type, params: cmd.params || {}, source: cmd.source || "manual" });
