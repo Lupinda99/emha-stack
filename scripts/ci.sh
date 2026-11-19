@@ -52,7 +52,7 @@ echo "== Compose: Syntax und Netz-Segmentierung (docs/betrieb/netze.md) =="
 # YAML-Leser, den scripts/test/compose-networks.test.js unten ohne Docker benutzt.
 ( set -a; source .env; set +a; ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" docker compose -f docker-compose.yml config -q )
 docker compose -f docker-compose.yml config --no-interpolate --format json \
-  | docker run --rm -i -v "$PWD:/repo:ro" -w /repo node:24-alpine \
+  | docker run --rm -i -e NODE_PATH=/opt/core "${CORE_MOUNT[@]}" -v "$PWD:/repo:ro" -w /repo node:24-alpine \
       node scripts/netze/pruefen.js --compose-json - docker-compose.yml
 
 echo "== Statische Prüfungen: ESLint (Fehler blockieren) und tsc --noEmit (nur gezählt) =="
