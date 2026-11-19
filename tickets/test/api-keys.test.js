@@ -159,6 +159,9 @@ async function serve(app, fn) {
 }
 
 test("Geräte: Positivliste; Seriennummer/IP nur mit devices:details; doku weg → 503", async () => {
+  // Geräte kommen von doku: die Anbindung tickets → doku ist für diesen Test an (früher genügte das Kundenstamm-Geheimnis).
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  kit.on("tickets", "doku");
   const cid = db.prepare("INSERT INTO customers (name, central_id, created_at) VALUES ('Geräte GmbH', 'c-geraete', 1)").run().lastInsertRowid;
   let down = false;
   const seen = [];
@@ -191,6 +194,7 @@ test("Geräte: Positivliste; Seriennummer/IP nur mit devices:details; doku weg �
     assert.equal(c.data.error.code, "upstream_unavailable");
   });
   api.dispatcher.close();
+  kit.off("tickets", "doku");
 });
 
 test("Rate-Limit je Schlüssel: 429 mit Retry-After, anderer Schlüssel unberührt", async () => {

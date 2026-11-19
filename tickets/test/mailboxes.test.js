@@ -14,7 +14,7 @@ process.env.BRAND_NAME = "Beispiel IT";
 process.env.TICKETS_SMTP_HOST = "smtp.example";
 process.env.TICKETS_SMTP_PORT = "587";
 process.env.TICKETS_SMTP_FROM = "service@example";
-require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
+// Eingang von settings: tickets prüft das Token von settings; ausgehend bleibt settings aus (wie früher ohne SETTINGS_INTERNAL_SECRET).
 for (const k of ["TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET", "SETTINGS_INTERNAL_SECRET"]) delete process.env[k];
 const MAILBOX_KEY = "test-postfach-schluessel";
 process.env.TICKETS_MAILBOX_KEY = MAILBOX_KEY;
@@ -331,7 +331,7 @@ test("Regel auf deaktivierten Bestand lässt das Ticket nicht scheitern", async 
 test("zentraler Eingang: Empfänger im Vertrag (to) ordnet das Postfach zu", async () => {
   const res = await fetch(`${base}/api/internal/mail/inbound`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-internal-auth": "eingang-geheim" },
+    headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets", { "content-type": "application/json" }),
     body: JSON.stringify({ messageId: "<zentral-1@fremd.example>", from: { address: "hans@fremd.example", name: "Hans" }, to: [{ address: "rechnung@beispiel-it.example" }], subject: "Über den Konnektor", text: "Hallo" }),
   });
   const body = await res.json();

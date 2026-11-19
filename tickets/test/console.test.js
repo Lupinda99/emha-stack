@@ -534,7 +534,8 @@ test("my-tickets: ohne Secret oder ohne Aufrufer 404, ungültiger Kunde 400", as
 });
 
 test("my-tickets: zählt offene Tickets mir zugewiesen und in meinen aktiven Gruppen, optional je Kunde", async () => {
-  const ME = { ...CONSOLE_AUTH, "X-Console-Actor": "m.meier" };
+  // headers() statt Spread: ME wird mehrfach benutzt, jedes Lesen braucht ein frisches Token.
+  const ME = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { "X-Console-Actor": "m.meier" });
   const now = Date.now();
   const team = db.prepare("INSERT INTO teams (name, sort_order, active, created_at) VALUES ('Meine-Gruppe-Test', 90, 1, ?)").run(now).lastInsertRowid;
   const inactive = db.prepare("INSERT INTO teams (name, sort_order, active, created_at) VALUES ('Alte-Gruppe-Test', 91, 0, ?)").run(now).lastInsertRowid;
@@ -570,7 +571,8 @@ test("devices/tickets: filtert nach den Rechten des Aufrufers (X-Console-Actor/-
     body: { customerId, title: "Nur für Beteiligte", deviceRef: { deviceId: "4242", customerCentralId: CENTRAL, name: "PC-4242", key: "g4242" } },
   })).data.id;
   const url = `/api/internal/devices/tickets?customer=${CENTRAL}&device=g4242`;
-  const by = (actor, groups = "") => ({ headers: { ...CONSOLE_AUTH, "X-Console-Actor": actor, "X-Console-Groups": groups } });
+  // Die Geräteakte fragt doku (Allowlist der Route: nur doku).
+  const by = (actor, groups = "") => ({ headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets", { "X-Console-Actor": actor, "X-Console-Groups": groups }) });
   // Ersteller sieht es, Admin sieht es, ein Fremder ohne „Alle Tickets sehen“ nicht (weder Liste noch Zahl).
   assert.deepEqual((await call("GET", url, by("a.schmidt"))).data.open.map((t) => t.id), [id]);
   assert.deepEqual((await call("GET", url, by("x.admin", "admins"))).data.open.map((t) => t.id), [id]);

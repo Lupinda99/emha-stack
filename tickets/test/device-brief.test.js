@@ -128,7 +128,8 @@ test("fetchBrief: Aufruf mit Schlüssel, Nutzer und Kunde in der Adresse, Gruppe
   assert.equal(f.calls[0].url, `http://doku.test:3000/api/internal/devices/g12/brief?user=a.schmidt&customer=${CENTRAL}`);
   const h = f.calls[0].opts.headers;
   assert.equal(h["X-Stack-Caller"], undefined);
-  assert.equal(h["X-Internal-Auth"], "kunden-geheim", "Übergang: altes Geheimnis neben dem Token");
+  assert.equal(h["X-Internal-Auth"], undefined, "kein altes Geheimnis mehr neben dem Token");
+  assert.match(String(h["X-Service-Token"] || ""), /^v1\./);
   assert.equal(Buffer.from(h["X-Console-Groups"], "latin1").toString("utf8"), "tool-tickets|Gruppe Ä");
   assert.equal(f.calls[0].opts.redirect, "manual");
 });

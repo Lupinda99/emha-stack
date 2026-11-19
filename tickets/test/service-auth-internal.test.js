@@ -89,7 +89,7 @@ test("App-Sperre bleibt am Caddy-Geheimnis: ein Dienst-Token öffnet die Oberfl�
   assert.equal((await call("GET", "/api/me", { headers: { ...user, "X-Internal-Auth": "test" } })).status, 200);
 });
 
-test("strikt ist Standard: CUSTOMERS_INTERNAL_SECRET und TICKETS_ALERTS_SECRET öffnen nichts mehr, Tokens schon", async () => {
+test("nur Tokens: die alten Geheimnisse (CUSTOMERS_INTERNAL_SECRET, TICKETS_ALERTS_SECRET) öffnen nichts mehr, Tokens schon", async () => {
   const warn = console.warn;
   const lines = [];
   console.warn = (m) => lines.push(String(m));
@@ -97,7 +97,6 @@ test("strikt ist Standard: CUSTOMERS_INTERNAL_SECRET und TICKETS_ALERTS_SECRET �
     assert.equal((await call("GET", "/api/internal/attention", { headers: { "X-Internal-Auth": "console-secret" } })).status, 404);
     assert.equal((await call("POST", "/api/internal/alerts", { headers: { "X-Internal-Auth": "alerts-secret" }, body: {} })).status, 404);
     assert.equal((await call("GET", "/api/internal/attention", { headers: T("customers") })).status, 200);
-    assert.ok(lines.some((l) => /^service-auth: legacy abgelehnt \? \/api\/internal\/attention$/.test(l)), lines.join("\n"));
     // Die App-Sperre (Caddy, Selbstaufruf der öffentlichen API) ist kein Übergang.
     assert.equal((await call("GET", "/api/me", { headers: { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" } })).status, 200);
   } finally {

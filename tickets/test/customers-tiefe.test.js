@@ -65,7 +65,9 @@ test("Auskunft: Tickets je Kontakt-Id und Melder-Adresse, nur mit Kundenstamm-Se
   db.prepare("INSERT INTO tickets (number, customer_id, title, status, created_at, updated_at) VALUES (5003, ?, 'Fremd', 'neu', 0, 0)").run(cid);
   const url = `${base}/api/internal/contacts/k-1/auskunft?email=petra%40example.test`;
   assert.equal((await fetch(url, { headers: { "X-Internal-Auth": "test" } })).status, 404, "App-eigenes Secret reicht nicht");
-  const res = await fetch(url, { headers: { "X-Internal-Auth": "console-secret" } });
+  assert.equal((await fetch(url, { headers: { "X-Internal-Auth": "console-secret" } })).status, 404, "altes Kundenstamm-Geheimnis allein reicht nicht");
+  assert.equal((await fetch(url, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") })).status, 404, "Token eines anderen Dienstes reicht nicht");
+  const res = await fetch(url, { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") });
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.deepEqual(data.tickets.map((t) => [t.nummer, t.rolle.join(",")]), [[5001, "Ansprechpartner"], [5002, "Melder"]]);

@@ -385,7 +385,8 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
   // Ein anderer Dienst (früher: SETTINGS_INTERNAL_SECRET, das auch status/share/doku kannten) reicht NICHT.
   const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: require("@emha/stack-core/service-auth-testkit").headers("status", "tickets") });
   assert.equal(r4.status, 404);
-  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") });
+  // Altes Dienst-Geheimnis allein öffnet auch die Abfrage nicht.
+  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: { "X-Internal-Auth": "settings-geheim" } });
   assert.equal(r5.status, 404);
 });
 
