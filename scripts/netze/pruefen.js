@@ -230,6 +230,37 @@ function verzeichnisse(m, root = ROOT) {
   return out;
 }
 
+const KERN_REQUIRE_RE = /require\(\s*["'`]@emha\/stack-core\/([\w.-]+?)(?:\.js)?["'`]\s*\)/g;
+
+// packages/stack-core: Zeilen (ohne Kommentare) je Bibliothek und die Hülle der internen
+// require("./x")-Verweise (customers-sync lädt service-auth …).
+function kernBibliotheken(root) {
+  const dir = path.join(root, "packages", "stack-core");
+  const zeilenCache = new Map();
+  const zeilen = (lib) => {
+    if (!zeilenCache.has(lib)) {
+      let text = "";
+      try { text = fs.readFileSync(path.join(dir, `${lib}.js`), "utf8"); } catch { /* fehlt: keine Kanten */ }
+      zeilenCache.set(lib, text.split(/\r?\n/).map((zeile, i) => ({ zeile, nr: i + 1 })).filter((z) => !KOMMENTARZEILE.test(z.zeile)));
+    }
+    return zeilenCache.get(lib);
+  };
+  const huelle = (start) => {
+    const out = new Set();
+    const offen = [start];
+    while (offen.length) {
+      const lib = offen.pop();
+      if (out.has(lib)) continue;
+      out.add(lib);
+      for (const { zeile } of zeilen(lib)) {
+        for (const t of zeile.matchAll(/require\(\s*["']\.\/([\w.-]+?)(?:\.js)?["']\s*\)/g)) offen.push(t[1]);
+      }
+    }
+    return out;
+  };
+  return { zeilen, huelle };
+}
+
 function codeKanten(m, plan, root = ROOT) {
   const dienste = new Set(Object.keys(m.services));
   const dirs = verzeichnisse(m, root);
@@ -240,6 +271,15 @@ function codeKanten(m, plan, root = ROOT) {
     const k = `${von}→${nach}`;
     if (!kanten.has(k)) kanten.set(k, { von, nach, quelle });
   };
+
+  const codeZeile = (dienst, zeile, quelle) => {
+    for (const t of zeile.matchAll(URL_RE)) if (dienste.has(t[1])) add(dienst, t[1], quelle);
+    for (const t of zeile.matchAll(FETCH_RE)) add(dienst, alsDienst(t[1]) || t[1], quelle);
+    for (const t of zeile.matchAll(ALLOW_RE)) {
+      for (const a of t[2].matchAll(NAME_RE)) add(alsDienst(a[1]) || a[1], alsDienst(t[1]) || t[1], quelle);
+    }
+  };
+  const kern = kernBibliotheken(root);
 
   for (const [dir, { dienst, nurCaddyfile }] of dirs) {
     for (const datei of dateienUnter(path.join(root, dir), nurCaddyfile)) {
@@ -252,10 +292,13 @@ function codeKanten(m, plan, root = ROOT) {
           for (const t of zeile.replace(/\s#.*$/, "").matchAll(UPSTREAM_RE)) if (dienste.has(t[1])) add(dienst, t[1], quelle);
           return;
         }
-        for (const t of zeile.matchAll(URL_RE)) if (dienste.has(t[1])) add(dienst, t[1], quelle);
-        for (const t of zeile.matchAll(FETCH_RE)) add(dienst, alsDienst(t[1]) || t[1], quelle);
-        for (const t of zeile.matchAll(ALLOW_RE)) {
-          for (const a of t[2].matchAll(NAME_RE)) add(alsDienst(a[1]) || a[1], alsDienst(t[1]) || t[1], quelle);
+        codeZeile(dienst, zeile, quelle);
+        // Gemeinsame Bibliotheken (@emha/stack-core, packages/stack-core): ihre Verbindungen gehören
+        // dem Dienst, der sie lädt — früher lag dafür eine Kopie in <app>/lib/ und wurde dort gezählt.
+        for (const t of zeile.matchAll(KERN_REQUIRE_RE)) {
+          for (const lib of kern.huelle(t[1])) {
+            for (const { zeile: kz, nr } of kern.zeilen(lib)) codeZeile(dienst, kz, `${quelle} → packages/stack-core/${lib}.js:${nr}`);
+          }
         }
       });
     }

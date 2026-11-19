@@ -7,9 +7,9 @@
 // `GET /api/console/related` (customers) und die Module (`GET /api/internal/related`) benutzen sie,
 // der Chip „Verknüpft" im Browser ebenfalls.
 //
-// VERTEILUNG: Server-Fassung einmal in packages/stack-core (require("@emha/stack-core/object-ref")),
-// Browser-Fassung unter shared/ (window.stackObjectRef). Geprüft von
-// scripts/test/object-ref-copies.test.js.
+// VERTEILUNG: kanonisch hier in customers/client/, byte-identische Kopien unter <app>/lib/ und
+// als Browser-Fassung unter shared/ (window.stackObjectRef). Geprüft von
+// scripts/test/object-ref-copies.test.js. Nie eine Kopie einzeln ändern — hier ändern, kopieren.
 //
 // Sicherheit: eine Referenz ist eine Zeichenkette aus fremder Hand (Browser, andere App). Sie wird
 // nur über parseRef() gelesen, nie als Pfad, SQL oder HTML verwendet. Die Kennung ist je Typ auf

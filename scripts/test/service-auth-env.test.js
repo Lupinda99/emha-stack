@@ -1,7 +1,7 @@
 // Paket service-auth (2026-10-01): Dienst-zu-Dienst-Tokens. Die Kette muss überall zusammenpassen:
 //   Schlüssel-Liste (scripts/secrets/service-keys.js APPS) ⇔ compose (SERVICE_KEY_<APP> nur im eigenen
 //   Container, SERVICE_PUBKEYS überall; SERVICE_AUTH_STRICT gibt es seit 2026-11-18 nicht mehr — strikt ist Standard) ⇔ .env.example ⇔ Installer ⇔
-//   byte-identische Kopien von customers/client/service-auth.js ⇔ Identität in jeder App.
+//   eine Bibliothek packages/stack-core/service-auth.js (@emha/stack-core, keine Kopien) ⇔ Identität in jeder App.
 // Und: die alten Header-Namen stehen nur noch in der Bibliothek (Übergangs-Logik).
 "use strict";
 const test = require("node:test");
@@ -15,7 +15,7 @@ const root = path.join(__dirname, "..", "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const compose = read("docker-compose.yml");
 const { APPS, SERVICE_OF, processEnv } = require(path.join(root, "scripts", "secrets", "service-keys.js"));
-const sa = require(path.join(root, "customers", "client", "service-auth.js"));
+const sa = require(path.join(root, "packages", "stack-core", "service-auth.js"));
 const upper = (a) => a.toUpperCase().replace(/-/g, "_");
 
 function serviceBlock(name) {
@@ -69,10 +69,9 @@ test("Schlüsselskript, Installer und .env.example kennen jeden Schlüssel", () 
   assert.match(read("scripts/secrets/add-service-keys.sh"), /service-keys\.js/);
 });
 
-const canonical = fs.readFileSync(path.join(root, "customers", "client", "service-auth.js"));
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === "node_modules" || e.name === ".git" || e.name === ".claude") continue;
+    if (e.name === "node_modules" || e.name === ".git" || e.name === ".claude" || e.name === "packages") continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
     else out.push(p);
@@ -80,19 +79,22 @@ function walk(dir, out = []) {
   return out;
 }
 
-test("Kopien von service-auth.js sind byteweise identisch, jede App der Liste hat eine", () => {
+test("service-auth.js gibt es nur in packages/stack-core, jede App der Liste lädt es von dort", () => {
   const copies = walk(root).filter((p) => path.basename(p) === "service-auth.js");
-  for (const p of copies) assert.ok(fs.readFileSync(p).equals(canonical), path.relative(root, p));
-  for (const app of APPS) assert.ok(fs.existsSync(path.join(root, app, "lib", "service-auth.js")), `${app}/lib/service-auth.js fehlt`);
-  assert.ok(fs.existsSync(path.join(root, "settings", "client", "service-auth.js")), "settings/client/service-auth.js fehlt");
+  assert.deepEqual(copies.map((p) => path.relative(root, p)), [], "Kopie gefunden — @emha/stack-core/service-auth benutzen");
+  for (const app of APPS) {
+    const uses = walk(path.join(root, app)).some((p) => p.endsWith(".js") && !/[\\/](test|tests)[\\/]|\.test\.js$/.test(p)
+      && /require\(["']@emha\/stack-core\/(service-auth|customers-caller)["']\)/.test(fs.readFileSync(p, "utf8")));
+    assert.ok(uses, `${app} lädt @emha/stack-core/service-auth nicht`);
+  }
 });
 
 test("jede App nennt ihre Identität (install bzw. configure mit dem eigenen Namen)", () => {
   for (const app of APPS) {
     const files = ["server.js", "lib/app.js"].map((f) => path.join(root, app, f)).filter((f) => fs.existsSync(f));
     const src = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
-    const ok = src.includes(`require("./lib/customers-caller").install({ app: "${app}" })`)
-      || new RegExp(`(require\\(["']\\./(lib/)?service-auth["']\\)|serviceAuth)\\.configure\\(\\{ app: ["']${app}["'] \\}\\)`).test(src);
+    const ok = src.includes(`require("@emha/stack-core/customers-caller").install({ app: "${app}" })`)
+      || new RegExp(`(require\\(["']@emha/stack-core/service-auth["']\\)|serviceAuth)\\.configure\\(\\{ app: ["']${app}["'] \\}\\)`).test(src);
     assert.ok(ok, `${app}: weder customers-caller.install noch service-auth.configure mit „${app}"`);
   }
 });

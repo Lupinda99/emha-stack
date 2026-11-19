@@ -33,7 +33,10 @@ test("doku-Tests laufen ohne Dateiliste: kein einzelner *.test.js-Name im Aufruf
 test("doku-Tests laufen mit Datenbank, Abhängigkeiten aus dem Image und dem ganzen Arbeitsbaum", () => {
   const run = dokuRun();
   assert.match(run, /-e TEST_DB=1\b/);
-  assert.match(run, /-e NODE_PATH=\/app\/node_modules\b/);
+  // Abhängigkeiten aus dem Image, @emha/stack-core aus dem Arbeitsbaum (packages/stack-core).
+  assert.match(run, /-e NODE_PATH=\/opt\/core:\/app\/node_modules\b/);
+  assert.match(run, /"\$\{CORE_MOUNT\[@\]\}"/);
+  assert.match(ci, /CORE_MOUNT=\(-v "\$PWD\/packages\/stack-core:\/opt\/core\/@emha\/stack-core:ro"\)/);
   assert.match(run, /-v "\$PWD\/doku:\/src:ro" -w \/src\b/);
   assert.doesNotMatch(ci, /doku\/[\w./-]+\.test\.js:\/app\//, "keine Einzel-Einhängungen von Testdateien mehr");
 });

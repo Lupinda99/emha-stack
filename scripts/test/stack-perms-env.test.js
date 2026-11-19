@@ -1,5 +1,5 @@
 // Re-Audit R2, Paket R-S2: stack-perms ist in Produktion auch ohne Geheimnis fail-closed. Damit
-// das nicht jede Rolle sperrt, muss JEDE App mit einer Kopie von stack-perms.js in
+// das nicht jede Rolle sperrt, muss JEDE App, die stack-perms lädt (@emha/stack-core, seit M1), in
 // docker-compose.yml ein Geheimnis für die Rollenabfrage bekommen (SETTINGS_INTERNAL_SECRET oder
 // SETTINGS_PERMS_SECRET) und über den Anker branding-env STACK_ENV=production. Fehlt eines, bricht
 // die CI — statt dass nach dem Deploy alle Nutzer ohne Admin-Gruppe gesperrt sind.
@@ -24,7 +24,8 @@ function serviceBlock(name) {
   return out.join("\n");
 }
 
-const apps = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, "lib", "stack-perms.js")));
+// settings selbst steht unten ohnehin in der Liste (Katalog-Eigentümer).
+const apps = require("./lib/stack-core").appsUsing("stack-perms").filter((a) => a !== "settings");
 
 test("es gibt Apps mit stack-perms (sonst prüft dieser Test nichts)", () => {
   assert.ok(apps.length >= 10, apps.join(", "));

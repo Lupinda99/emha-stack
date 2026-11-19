@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..", "..");
-const H = require(path.join(ROOT, "customers", "client", "assistant-handoff.js"));
+const H = require(path.join(ROOT, "packages", "stack-core", "assistant-handoff.js"));
 const { ACTIONS } = require(path.join(ROOT, "tickets", "lib", "assistant-catalog.js"));
 
 const CREATE = ACTIONS.find((a) => a.name === "create_ticket");

@@ -16,7 +16,7 @@ const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const manifestText = read("scripts/secrets/manifest.json");
 const manifest = JSON.parse(manifestText);
 const { parse, containerEnv } = require(path.join(root, "scripts", "secrets", "compose-refs.js"));
-const { isSecretName } = require(path.join(root, "customers", "client", "log-scrub.js"));
+const { isSecretName } = require(path.join(root, "packages", "stack-core", "log-scrub.js"));
 const compose = read("docker-compose.yml");
 const { refs } = parse(compose);
 const S = manifest.geheimnisse;

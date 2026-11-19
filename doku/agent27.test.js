@@ -85,7 +85,7 @@ test("Recht rmm.agent.uninstall: rmm-admin ja, rmm-operator nein, im Rollen-Kata
   assert.equal(permissions.permissionsFor(["rmm-operator"]).has("rmm.agent.uninstall"), false);
   assert.equal(permissions.permissionsFor(["rmm-admin", "doku-readonly"]).has("rmm.agent.uninstall"), false);
   assert.equal(permissions.permissionsFor(["admins"]).has("rmm.agent.uninstall"), true);
-  const src = require("fs").readFileSync(require("path").join(__dirname, "lib", "stack-perms.js"), "utf8");
+  const src = require("fs").readFileSync(require.resolve("@emha/stack-core/stack-perms"), "utf8");
   assert.match(src, /key: "rmm\.agent\.uninstall"/);
 });
 

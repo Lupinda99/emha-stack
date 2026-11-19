@@ -1,6 +1,6 @@
 // Härtung 2026-09-26 (haert-secrets): eigenes Kundenstamm-Geheimnis je Dienst. Die Kette muss an
 // allen Stellen zusammenpassen, sonst fällt ein Dienst nach dem Setzen der Geheimnisse mit 401 aus:
-//   Allowlist (customers/lib/caller-auth.js) ⇔ Kopie von customers-caller.js + install() in server.js
+//   Allowlist (customers/lib/caller-auth.js) ⇔ @emha/stack-core/customers-caller + install() in server.js
 //   ⇔ compose (CUSTOMERS_CALLER_SECRET beim Aufrufer, CUSTOMERS_SECRET_<APP> bei customers)
 //   ⇔ scripts/secrets/add-customers-secrets.sh ⇔ Installer (scripts/install/lib.sh) ⇔ .env.example.
 "use strict";
@@ -27,21 +27,23 @@ function serviceBlock(name) {
   return out.join("\n");
 }
 
-const canonical = fs.readFileSync(path.join(root, "customers", "client", "customers-caller.js"));
-const withCopy = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, "lib", "customers-caller.js"))).sort();
+// Seit M1 (2026-11-19) liegt customers-caller.js einmal in packages/stack-core; „angebunden" heißt,
+// die App lädt @emha/stack-core/customers-caller (scripts/test/lib/stack-core.js).
+const { appsUsing, copiesOf } = require("./lib/stack-core");
+const withCopy = appsUsing("customers-caller");
 
-test("jede App der Allowlist hat eine Kopie, und nur diese", () => {
+test("jede App der Allowlist lädt den Wrapper, und nur diese", () => {
   assert.deepEqual(withCopy, [...KNOWN_CALLERS].sort());
 });
 
-test("Kopien sind byteweise identisch mit customers/client/customers-caller.js", () => {
-  for (const app of withCopy) assert.ok(fs.readFileSync(path.join(root, app, "lib", "customers-caller.js")).equals(canonical), app);
+test("customers-caller.js gibt es nur in packages/stack-core (keine Kopien)", () => {
+  assert.deepEqual(copiesOf("customers-caller.js"), []);
 });
 
 test("server.js jeder App installiert den Wrapper mit dem eigenen Namen, vor express", () => {
   for (const app of withCopy) {
     const src = read(`${app}/server.js`);
-    const at = src.indexOf(`require("./lib/customers-caller").install({ app: "${app}" });`);
+    const at = src.indexOf(`require("@emha/stack-core/customers-caller").install({ app: "${app}" });`);
     assert.ok(at >= 0, `${app}: install fehlt`);
     const expressAt = src.indexOf('require("express")');
     assert.ok(expressAt < 0 || at < expressAt, `${app}: install muss vor den übrigen Modulen stehen`);

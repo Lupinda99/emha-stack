@@ -11,7 +11,7 @@ const path = require("node:path");
 const root = path.join(__dirname, "..", "..");
 const { buildSummary } = require(path.join(root, "doku", "central-customers"));
 const { sanitizeItems, withoutGatedItems } = require(path.join(root, "customers", "lib", "cockpit"));
-const { ALL_KEYS } = require(path.join(root, "customers", "lib", "stack-perms"));
+const { ALL_KEYS } = require(path.join(root, "packages", "stack-core", "stack-perms"));
 
 // Pool-Attrappe wie in doku/central-customers.test.js: nur die Zeilen, die buildSummary braucht.
 function fakePool(devicesRow) {

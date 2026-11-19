@@ -10,8 +10,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..", "..");
-const H = require(path.join(ROOT, "customers", "client", "assistant-handoff.js"));
-const PERMS = require(path.join(ROOT, "customers", "lib", "stack-perms.js"));
+const H = require(path.join(ROOT, "packages", "stack-core", "assistant-handoff.js"));
+const PERMS = require(path.join(ROOT, "packages", "stack-core", "stack-perms.js"));
 
 // Alle Apps mit Katalog. `fanout`: erreicht customers die Route? pass kennt kein Fan-out-Geheimnis
 // (bewusst isoliert) — dort steht die Route nur hinter der eigenen App-Sperre.

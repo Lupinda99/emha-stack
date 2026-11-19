@@ -1,6 +1,8 @@
-// Paket P13 on-offboarding: Der Exportvertrag customers/client/customer-export-kit.js liegt
-// BYTE-IDENTISCH in jeder App, die GET /api/internal/export?customer= anbietet. Driftet eine Kopie,
-// verstehen Kundenstamm und App den Umschlag verschieden — dieser Wächter bricht dann die CI.
+// Paket P13 on-offboarding: Der Exportvertrag customer-export-kit.js liegt seit M1 (2026-11-19)
+// einmal in packages/stack-core; jede App, die GET /api/internal/export?customer= anbietet, lädt ihn
+// von dort (@emha/stack-core/customer-export-kit), der Kundenstamm ebenso. Früher hielt jede App eine
+// byteidentische Kopie — eine Kopie darf es nicht mehr geben, sonst können Kundenstamm und App den
+// Umschlag wieder verschieden verstehen.
 // Zusätzlich: jede dieser Apps registriert die Route wirklich, und der Kundenstamm fragt genau
 // diese Apps ab (EXPORT_APPS in customers/lib/export-package.js).
 "use strict";
@@ -8,18 +10,16 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { appsUsing, copiesOf } = require("./lib/stack-core");
 
 const root = path.join(__dirname, "..", "..");
 const EXPORT_APPS = ["doku", "emergency", "know", "runbooks", "share", "status", "tickets"];
-const canonical = fs.readFileSync(path.join(root, "customers", "client", "customer-export-kit.js"));
 
-test("jede Export-App hält eine byte-identische Kopie, keine andere App", () => {
-  const withCopy = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, "lib", "customer-export-kit.js"))).sort();
-  assert.deepEqual(withCopy, EXPORT_APPS);
-  for (const app of EXPORT_APPS) {
-    const copy = fs.readFileSync(path.join(root, app, "lib", "customer-export-kit.js"));
-    assert.ok(copy.equals(canonical), `${app}/lib/customer-export-kit.js weicht von customers/client/ ab — neu kopieren`);
-  }
+test("jede Export-App lädt den Exportvertrag aus @emha/stack-core, außer dem Kundenstamm keine andere", () => {
+  const users = appsUsing("customer-export-kit");
+  assert.ok(users.includes("customers"), "customers lädt den Exportvertrag nicht");
+  assert.deepEqual(users.filter((a) => a !== "customers"), EXPORT_APPS);
+  assert.deepEqual(copiesOf("customer-export-kit.js"), [], "Kopie gefunden — @emha/stack-core/customer-export-kit benutzen");
 });
 
 test("jede Export-App registriert GET /api/internal/export", () => {

@@ -28,8 +28,8 @@ function outbox() {
   }
 }
 
-test("lib/stack-events.js ist vorhanden und der Emitter startet", () => {
-  assert.ok(fs.existsSync(path.join(__dirname, "..", "lib", "stack-events.js")), "Kopie der Ereignisbibliothek liegt in status/lib/");
+test("@emha/stack-core/stack-events ist vorhanden und der Emitter startet", () => {
+  assert.ok(fs.existsSync(require.resolve("@emha/stack-core/stack-events")), "Ereignisbibliothek aus @emha/stack-core ist auffindbar");
   assert.equal(emitterAvailable(db), true, "mit CUSTOMERS_INTERNAL_SECRET wird ein Emitter gebaut");
 });
 

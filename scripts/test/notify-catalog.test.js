@@ -14,7 +14,7 @@ const path = require("node:path");
 
 const root = path.join(__dirname, "..", "..");
 const { EVENTS } = require(path.join(root, "settings", "lib", "events.js"));
-const { ALL_KEYS } = require(path.join(root, "settings", "client", "stack-perms.js"));
+const { ALL_KEYS } = require(path.join(root, "packages", "stack-core", "stack-perms.js"));
 
 const APPS = ["tickets", "status", "doku", "share", "runbooks", "emergency", "go", "know", "pass", "portal", "customers", "lookup", "labels", "speak", "profile", "sites"];
 const NAME_RE = new RegExp(`["'\`]((?:${APPS.join("|")})\\.[a-z][a-z_]*(?:\\.[a-z][a-z_]*)?)["'\`]`, "g");

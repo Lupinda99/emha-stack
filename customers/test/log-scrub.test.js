@@ -107,7 +107,7 @@ test("install: zweiter Aufruf wickelt nicht doppelt", () => {
 });
 
 test("echter Prozess: console.error(err) mit Geheimnis landet bereinigt auf stderr", () => {
-  const lib = path.join(__dirname, "..", "client", "log-scrub.js");
+  const lib = require.resolve("@emha/stack-core/log-scrub");
   const code = `require(${JSON.stringify(lib)}).install();
     console.error(new Error("kaputt: " + process.env.DEMO_INTERNAL_SECRET));
     console.log("Authorization: Bearer " + process.env.DEMO_INTERNAL_SECRET);
