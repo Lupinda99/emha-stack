@@ -7,7 +7,7 @@
 // Einstellungen (Aufbewahrung, Datenschutztext) vorher fest nur Gruppe admins, jetzt ein Recht.
 "use strict";
 
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const RULES = [
   [/^POST$/, /^\/api\/(conversions|beacon(\/[^/]+\/engagement)?|hits\/[^/]+\/(client|gps))$/, []],

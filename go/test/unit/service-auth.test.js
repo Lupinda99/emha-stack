@@ -18,7 +18,7 @@ process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`)
 process.env.CUSTOMERS_INTERNAL_SECRET = "cust";
 
 const express = require("express");
-const sa = require("../../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const internal = require("../../routes/internal");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "go", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: K[iss].priv } }) });
 

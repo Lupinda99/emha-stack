@@ -6,7 +6,7 @@
 // Anlegen-Dialogen der Carrier/Kampagnen. Gecacht für 60s, damit ein mehrfach geöffnetes Formular
 // den Kundenstamm nicht bei jedem Klick erneut anfragt.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 3000;

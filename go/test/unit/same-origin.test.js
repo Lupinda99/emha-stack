@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isCrossSite, sameOriginGuard } = require("../../lib/same-origin");
+const { isCrossSite, sameOriginGuard } = require("@emha/stack-core/same-origin");
 
 const req = (method, headers) => ({ method, get: (n) => headers[n.toLowerCase()] });
 const res = () => ({ code: 0, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });

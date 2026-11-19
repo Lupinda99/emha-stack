@@ -1,13 +1,13 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // go.emha.app — multi-carrier tracking service. Short codes live at the site root, so the admin
 // SPA + its API are namespaced under /app and /api; see caddy/Caddyfile's go.emha.app block for the
 // public/authenticated split. This file only wires middleware + routers and starts the jobs; all
 // logic lives in lib/ (unit-tested) and routes/ (integration-tested inside the container).
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "go" });
+require("@emha/stack-core/customers-caller").install({ app: "go" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const path = require("path");
 const { pool, initDb, getSetting } = require("./lib/db");
@@ -20,16 +20,16 @@ const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
 const internal = require("./routes/internal");
 const reports = require("./routes/reports");
-const { sameOriginGuard } = require("./lib/same-origin");
+const { sameOriginGuard } = require("@emha/stack-core/same-origin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { BASE_URL, BRAND_NAME } = require("./lib/util");
-const { notify } = require("./lib/stack-mail");
+const { notify } = require("@emha/stack-core/stack-mail");
 const { createDigestJob } = require("./lib/link-digest");
 const { runRetention: retentionPass } = require("./lib/retention");
 const { createHealthJob } = require("./lib/link-health");
 // Logos für die Druckansicht der Berichte (G-5): /api/branding/company-logo und …/customer-logo/:id,
 // Kopie von settings/client/stack-branding.js.
-const { createBranding } = require("./lib/stack-branding");
+const { createBranding } = require("@emha/stack-core/stack-branding");
 
 const app = express();
 

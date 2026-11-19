@@ -14,7 +14,7 @@
 // wenn go schlicht noch keine Kampagnen/Links für diesen Kunden hat — siehe Abgabe/Befunde.
 "use strict";
 
-const serviceAuth = require("../lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const crypto = require("crypto");
 const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
