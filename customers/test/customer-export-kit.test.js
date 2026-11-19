@@ -17,14 +17,15 @@ test("parseCentralId: nur Kennungen aus Hex und Bindestrich", () => {
   assert.equal(KIT.parseCentralId(["a", "b"]), null);
 });
 
-test("isCustomersCaller: nur der Kundenstamm", () => {
-  const req = (h) => ({ get: (n) => h[n.toLowerCase()] });
-  assert.equal(KIT.isCustomersCaller(req({ "x-origin-app": "customers" })), true);
-  assert.equal(KIT.isCustomersCaller(req({ "x-stack-caller": "customers" })), true);
-  assert.equal(KIT.isCustomersCaller(req({ "x-origin-app": "doku" })), false);
-  // Der umgestempelte Name zählt vor dem selbst erklärten.
-  assert.equal(KIT.isCustomersCaller(req({ "x-stack-caller": "doku", "x-origin-app": "customers" })), false);
-  assert.equal(KIT.isCustomersCaller(req({})), false);
+test("isCustomersCaller: nur der per Token bestätigte Kundenstamm", () => {
+  // serviceCaller setzt die Token-Prüfung (serviceAuth); Absender-Header allein zählen nicht mehr.
+  const req = (caller, h = {}) => ({ serviceCaller: caller, get: (n) => h[n.toLowerCase()] });
+  assert.equal(KIT.isCustomersCaller(req("customers")), true);
+  assert.equal(KIT.isCustomersCaller(req("doku")), false);
+  assert.equal(KIT.isCustomersCaller(req(undefined, { "x-origin-app": "customers" })), false);
+  assert.equal(KIT.isCustomersCaller(req(undefined, { "x-stack-caller": "customers" })), false);
+  assert.equal(KIT.isCustomersCaller(req("doku", { "x-origin-app": "customers" })), false);
+  assert.equal(KIT.isCustomersCaller(req(undefined)), false);
 });
 
 test("createExportLimiter: 3 je Kunde und Stunde, danach Retry-After", () => {
@@ -191,7 +192,7 @@ test("exportHandler: Aufrufer, Kennung, Rate-Limit, Fehler", async () => {
         set(k, v) { this.headers[k] = v; return this; },
         json(b) { resolve({ status: this.statusCode, body: b, headers: this.headers }); },
       };
-      handler({ get: (n) => headers[n.toLowerCase()], query }, res);
+      handler({ serviceCaller: headers["x-origin-app"], get: (n) => headers[n.toLowerCase()], query }, res);
     });
   }
   assert.equal((await run({ "x-origin-app": "doku" }, { customer: "abcdef12" })).status, 403);

@@ -11,7 +11,7 @@ let server;
 let base = "";
 const call = caller(() => base);
 const ADMIN = { ...AUTH, "X-Authentik-Username": "admin", "X-Authentik-Groups": "admins|tool-customers" };
-const INTERNAL = require("@emha/stack-core/service-auth-testkit").headers("settings", "customers", { "X-Actor": "system", "X-Origin-App": "import" }); // Dienst-Token (vf-w3b-auth)
+const INTERNAL = require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers", { "X-Actor": "system", "X-Origin-App": "import" }); // Dienst-Token (vf-w3b-auth)
 
 before(async () => {
   server = await listen(createApp());

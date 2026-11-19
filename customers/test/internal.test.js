@@ -147,8 +147,9 @@ test("lookup findet über Kontakt- und Kundenadresse, unabhängig von Groß/Klei
 
 test("Kontakt entfernen ist ein Tombstone im Pull", async () => {
   const before = (await call("GET", "/api/internal/customers?since=0", { headers: APP })).data.version;
-  const del = await call("DELETE", `/api/internal/contacts/${contactId}`, { headers: APP, raw: true });
-  assert.equal(del.status, 204);
+  // Kein Dienst darf Ansprechpartner intern löschen (Allowlist leer) — der Weg ist die Oberfläche.
+  const del = await call("DELETE", `/api/contacts/${contactId}`, { headers: AUTH, raw: true });
+  assert.equal(del.status, 200);
   const delta = await call("GET", `/api/internal/customers?since=${before}`, { headers: APP });
   const tomb = delta.data.contacts.find((c) => c.id === contactId);
   assert.ok(tomb, "gelöschter Kontakt muss im Pull auftauchen");
@@ -171,7 +172,8 @@ test("DELETE ist ein Soft-Delete und erscheint als Tombstone", async () => {
 test("Unbekannte Kennung ergibt 404, unbekannter API-Pfad ebenfalls", async () => {
   assert.equal((await call("GET", "/api/internal/customers/gibtsnicht", { headers: APP })).status, 404);
   assert.equal((await call("PUT", "/api/internal/contacts/gibtsnicht", { body: { name: "X" }, headers: APP })).status, 404);
-  assert.equal((await call("GET", "/api/internal/quatsch", { headers: APP })).status, 404);
+  // Unbekannter interner Pfad: keine Allowlist → abgelehnt (403), seit nur noch Tokens gelten.
+  assert.equal((await call("GET", "/api/internal/quatsch", { headers: APP })).status, 403);
 });
 
 // --- Endgültiges Löschen: was die interne API (Apps) davon mitbekommt --------------------------------

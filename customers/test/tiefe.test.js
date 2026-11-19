@@ -10,6 +10,10 @@ const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const { purgeExpired } = require("../lib/trash");
 const reconcile = require("../lib/reconcile");
+const CONTACTS = require("../lib/contacts");
+// Die interne Auflöse-Route GET /api/internal/contacts/:id hat keine Dienst-Allowlist (kein Aufrufer im
+// Code) — die Tests prüfen die Auflösung direkt an der Funktion, die die Route beantwortet.
+const resolve = (id) => ({ data: CONTACTS.resolveContact(getDb(), id) });
 
 let server;
 let base = "";
@@ -129,7 +133,7 @@ test("Kontakt entfernen → Papierkorb → wiederherstellen; nach Frist anonymis
   await call("DELETE", `/api/contacts/${k.id}`);
   let trash = await call("GET", "/api/contacts/trash");
   assert.ok(trash.data.contacts.some((c) => c.id === k.id && c.customerName === kunde.name));
-  let res = await call("GET", `/api/internal/contacts/${k.id}`);
+  let res = resolve(k.id);
   assert.equal(res.data.label, "Rita Weg (ehemaliger Kontakt)");
   assert.equal((await call("POST", `/api/contacts/${k.id}/restore`)).status, 200);
   assert.ok((await call("GET", `/api/customers/${kunde.id}/contacts`)).data.contacts.some((c) => c.id === k.id));
@@ -144,7 +148,7 @@ test("Kontakt entfernen → Papierkorb → wiederherstellen; nach Frist anonymis
   assert.equal(row.email, null);
   assert.equal(row.phone, null);
   assert.ok(row.purged_at > 0);
-  res = await call("GET", `/api/internal/contacts/${k.id}`);
+  res = resolve(k.id);
   assert.equal(res.data.label, "Ehemaliger Kontakt");
   assert.equal(res.data.state, "anonymisiert");
   // Protokoll: kein Name, keine Adresse mehr.
@@ -193,7 +197,7 @@ test("Kontakt-Dubletten: Befund bei gleicher Adresse/Nummer, Zusammenführen mit
   const tlog = (await call("GET", `/api/customers/${kunde.id}/changes?contactId=${b.id}`)).data.changes;
   const dropped = tlog.find((c) => c.summary.startsWith("Beim Zusammenführen nicht übernommen"));
   assert.ok(dropped && dropped.diff.some((d) => d.from === "Chef" && d.to === "IT-Leitung"), JSON.stringify(tlog));
-  const res = await call("GET", `/api/internal/contacts/${a.id}`);
+  const res = resolve(a.id);
   assert.equal(res.data.state, "zusammengefuehrt");
   assert.equal(res.data.resolved.id, b.id);
   assert.equal(res.data.label, "M. Muster");
@@ -263,7 +267,8 @@ test("Auskunft: Kontakt, Protokoll und Service Desk; selbst protokolliert", asyn
   assert.deepEqual(r.data.serviceDesk.tickets[0].number, 1001);
   const call0 = fetchCalls.find((c) => c.url.includes(`/api/internal/contacts/${petra.id}/auskunft`));
   assert.ok(call0 && call0.url.includes("email=petra%40keller.example"));
-  assert.equal(call0.headers["X-Internal-Auth"], "test");
+  assert.match(String(call0.headers["X-Service-Token"] || ""), /^v1\./, "Dienst-Token statt Geheimnis");
+  assert.equal(call0.headers["X-Internal-Auth"], undefined);
   const log = await call("GET", `/api/customers/${kunde.id}/changes?contactId=${petra.id}`);
   assert.ok(log.data.changes.some((c) => c.summary.startsWith("Datenauskunft")));
 });

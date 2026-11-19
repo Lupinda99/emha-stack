@@ -196,7 +196,7 @@ test("CSRF: ändernde Anfragen von fremder Seite werden abgelehnt, interne und g
   assert.equal((await call("POST", "/api/import?dryRun=1", { body: csv, contentType: "text/plain", headers: { ...AUTH, "Sec-Fetch-Site": "same-origin" } })).status, 200);
   // Lesen bleibt erlaubt; Server-zu-Server-Aufrufe unter /api/internal/* sind ausgenommen.
   assert.equal((await call("GET", "/api/customers", { headers: { ...AUTH, "Sec-Fetch-Site": "cross-site" } })).status, 200);
-  const internal = await call("POST", "/api/internal/customers/match", { body: { name: "Intern GmbH" }, headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "customers", { "Sec-Fetch-Site": "cross-site" }) });
+  const internal = await call("POST", "/api/internal/customers/match", { body: { name: "Intern GmbH" }, headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers", { "Sec-Fetch-Site": "cross-site" }) });
   assert.equal(internal.status, 200);
 });
 

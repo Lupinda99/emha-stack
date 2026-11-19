@@ -80,15 +80,16 @@ test("Ingest: fremder Typ, fehlendes Pflichtfeld und langer Text werden abgewies
 });
 
 test("Ingest: Herkunft muss ein Erzeuger des Katalogs sein; portal nur über seinen eigenen Pfad", async () => {
+  // Seit vf-w3b-auth: Herkunft = Token-Aussteller; Nicht-Erzeuger weist schon die Allowlist ab (403).
   const lookup = await call("POST", "/api/internal/events", { headers: app("lookup"), body: { events: [] } });
-  assert.equal(lookup.status, 400);
+  assert.equal(lookup.status, 403);
   const portal = await call("POST", "/api/internal/events", { headers: app("portal"), body: { events: [ev("portal.login")] } });
-  assert.equal(portal.status, 400);
+  assert.equal(portal.status, 403);
 
-  const wrong = await call("POST", "/api/internal/portal/events", { headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "customers"), body: { events: [ev("portal.login")] } });
-  assert.equal(wrong.status, 404, "Kundenstamm-Geheimnis öffnet den Portal-Pfad nicht");
+  const wrong = await call("POST", "/api/internal/portal/events", { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers"), body: { events: [ev("portal.login")] } });
+  assert.equal(wrong.status, 404, "Token eines anderen Dienstes öffnet den Portal-Pfad nicht");
   const ok = await call("POST", "/api/internal/portal/events", {
-    headers: { "X-Internal-Auth": "portal-geheim" },
+    headers: require("@emha/stack-core/service-auth-testkit").headers("portal", "customers"),
     body: { events: [ev("portal.login"), ev("ticket.created")] },
   });
   assert.equal(ok.status, 200);
@@ -206,6 +207,9 @@ test("settings: Übersicht je Erzeuger (live oder Bericht), Abonnenten, Abweisun
     "GET status/api/internal/events/outbox-status": { app: "status", enabled: false },
     "POST doku/api/internal/events/outbox-retry": { app: "doku", enabled: true, revived: 2 },
   };
+  // Früher genügte das gemeinsame Geheimnis für alle Live-Abfragen; jetzt braucht customers die Schlüssel.
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  kit.on("customers", ...require("../lib/console/event-overview").LIVE_APPS);
   const r = await call("GET", "/api/internal/events/overview", { headers: app("settings") });
   assert.equal(r.status, 200);
   const by = Object.fromEntries(r.data.producers.map((p) => [p.app, p]));
@@ -229,6 +233,7 @@ test("settings: Übersicht je Erzeuger (live oder Bericht), Abonnenten, Abweisun
   const bad = await call("POST", "/api/internal/events/outbox-retry", { headers: app("settings"), body: { app: "quatsch" } });
   assert.equal(bad.status, 400);
   appReplies = {};
+  kit.off("customers", ...require("../lib/console/event-overview").LIVE_APPS);
 });
 
 test("Attention: „Ereignisse nicht zugestellt: n“ nur für admins, Kennung mit Tagesanteil", () => {

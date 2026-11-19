@@ -1,6 +1,6 @@
 // Export eines festgeschriebenen Laufs über die Vorlagen aus settings (Tiefe-Audit A3 Paket 2):
 // Vorlagenwahl, Zwischenspeicher bei Ausfall, eingebautes CSV, DATEV nur mit Vorlage.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel (vf-w3b-auth); Bibliothekstest mit Geheimnis-Parameter: alle Anbindungen an
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

@@ -113,9 +113,12 @@ test("Ein Batch über 100 Ereignisse und eine unbekannte Herkunfts-App werden ab
   assert.equal(big.status, 400);
   assert.match(big.data.error, /Höchstens 100/);
 
-  const fremd = await call("POST", "/api/internal/events", { headers: { ...APP_AUTH, "X-Origin-App": "botnetz" }, body: { events: [ticketEvent()] } });
-  assert.equal(fremd.status, 400);
-  assert.match(fremd.data.error, /Herkunfts-App/);
+  // Herkunft ist der Token-Aussteller: ein Dienst außerhalb der Erzeuger wird abgewiesen …
+  const fremd = await call("POST", "/api/internal/events", { headers: require("@emha/stack-core/service-auth-testkit").headers("lookup", "customers"), body: { events: [ticketEvent()] } });
+  assert.equal(fremd.status, 403);
+  // … und ein selbst gesetzter X-Origin-App-Header ändert die Herkunft nicht.
+  const vorgetaeuscht = await call("POST", "/api/internal/events", { headers: { ...APP_AUTH, "X-Origin-App": "botnetz" }, body: { events: [ticketEvent()] } });
+  assert.equal(vorgetaeuscht.status, 200);
 });
 
 test("Die Ereignis-Annahme hängt am Kundenstamm-Secret, nicht an Identitätsheadern", async () => {
@@ -128,7 +131,7 @@ test("Die Ereignis-Annahme hängt am Kundenstamm-Secret, nicht an Identitätshea
 
 test("Die Timeline filtert serverseitig auf die Module des Nutzers", async () => {
   // Seit dem Ereignis-Rückgrat (2026-10-01) sendet jede App nur ihre eigenen Katalogtypen.
-  await call("POST", "/api/internal/events", { headers: { ...APP_AUTH, "X-Origin-App": "doku" }, body: { events: [ticketEvent({ type: "device.offline", data: { device: "sw-core-01" }, subject: { type: "device", id: "7", label: "sw-core-01", url: "https://doku.beispiel.test/" } })] } });
+  await call("POST", "/api/internal/events", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "customers"), body: { events: [ticketEvent({ type: "device.offline", data: { device: "sw-core-01" }, subject: { type: "device", id: "7", label: "sw-core-01", url: "https://doku.beispiel.test/" } })] } });
   const admin = await call("GET", `/api/console/timeline?customer=${customerId}`, { headers: CONSOLE });
   assert.ok(admin.data.events.some((e) => e.app === "doku"));
 

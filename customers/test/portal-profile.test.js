@@ -21,7 +21,8 @@ const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("portal"
 let custA, custB, petra, kolja, bernd;
 
 function withCtx(contact, customer, { secret = process.env.PORTAL_CONTEXT_SECRET } = {}) {
-  return { ...PORTAL, "X-Portal-Context": portalContext.sign({ contactCentralId: contact.id, customerCentralId: customer.id, scope: "all" }, secret) };
+  // headers() statt Spread: jedes Lesen liefert ein frisches Token (wiederverwendetes h wäre ein Replay).
+  return require("@emha/stack-core/service-auth-testkit").headers("portal", "customers", { "X-Portal-Context": portalContext.sign({ contactCentralId: contact.id, customerCentralId: customer.id, scope: "all" }, secret) });
 }
 
 before(async () => {

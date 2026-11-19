@@ -45,8 +45,11 @@ test("mergeStaff: keine Doppelten, Angemeldeter ergänzt", () => {
   assert.deepEqual(list.map((u) => u.username), ["a", "b", "c"]);
 });
 
-test("createStaffDirectory: ohne Geheimnis null, Antwort gefiltert und zwischengespeichert", async () => {
-  await require("@emha/stack-core/service-auth-testkit").without("customers", async () => { assert.equal(await createStaffDirectory({ secret: "" }).list(), null); });
+test("createStaffDirectory: ohne Anbindung null, Antwort gefiltert und zwischengespeichert", async () => {
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  await kit.without("customers", async () => { assert.equal(await createStaffDirectory().list(), null); });
+  assert.equal(await createStaffDirectory().list(), null, "settings abgeschaltet (SERVICE_OFF) → null");
+  kit.on("customers", "settings");
   let calls = 0;
   const fetchImpl = async (url, opts) => {
     calls++;
@@ -54,10 +57,11 @@ test("createStaffDirectory: ohne Geheimnis null, Antwort gefiltert und zwischeng
     assert.match(String(opts.headers["X-Service-Token"] || opts.headers["x-service-token"] || ""), /^v1\./);
     return new Response(JSON.stringify({ users: [{ username: "a", name: "A" }, { username: "", name: "leer" }, { username: "d", active: false }] }), { status: 200 });
   };
-  const dir = createStaffDirectory({ secret: "s", url: "http://settings:3000/", fetchImpl });
+  const dir = createStaffDirectory({ url: "http://settings:3000/", fetchImpl });
   assert.deepEqual(await dir.list(), [{ username: "a", name: "A" }]);
   await dir.list();
   assert.equal(calls, 1);
-  const down = createStaffDirectory({ secret: "s", fetchImpl: async () => { throw new Error("weg"); } });
+  const down = createStaffDirectory({ fetchImpl: async () => { throw new Error("weg"); } });
   assert.equal(await down.list(), null);
+  kit.off("customers", "settings");
 });

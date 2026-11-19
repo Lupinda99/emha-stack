@@ -101,7 +101,7 @@ test("/api/internal/* ignoriert X-Authentik-Groups: admins (zwei Vertrauensmodel
   const r = await call("GET", "/api/console/nav", { headers: { ...AUTH, "X-Authentik-Groups": "admins" } });
   assert.equal(r.status, 401);
   // Und umgekehrt: die interne Route arbeitet ohne jeden Identitätsheader.
-  const pull = await call("GET", "/api/internal/customers?since=0", { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "customers") });
+  const pull = await call("GET", "/api/internal/customers?since=0", { headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "customers") });
   assert.equal(pull.status, 200);
   assert.ok(pull.data.customers.length >= 1);
 });

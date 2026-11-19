@@ -55,7 +55,7 @@ test("Bug 4: offene Anonymisierung im Service Desk steht in der Queue, ohne Gehe
   assert.match(noSecret.impact, /SERVICE_KEY_CUSTOMERS\) fehlt/);
   assert.equal(noSecret.object.label, "2 Kontakte");
   assert.doesNotMatch(JSON.stringify(noSecret), /ct-1|ct-2/, "keine Kennungen");
-  const [withSecret] = scrubItems(db, { env: { CONTACT_SCRUB_SECRET: "x" } });
+  const [withSecret] = scrubItems(db, { env: require("@emha/stack-core/service-auth-testkit").envFor("customers", { SERVICE_APP: "customers" }) });
   assert.match(withSecret.impact, /Seit 1 Tag nicht bestätigt/);
   const today = selectToday([withSecret], { now: Date.now() });
   assert.equal(today.items.length, 1);

@@ -47,8 +47,11 @@ function asToken(method, url, headers) {
   // Pfade, die laut Allowlist kein Dienst aufrufen darf (Ansprechpartner schreiben): früher ging das
   // anonym mit dem gemeinsamen Geheimnis. Die Tests nehmen dafür den gleichwertigen Weg der Oberfläche.
   if (route && !apps.length) return { ui: url.replace(/^\/api\/internal\//, "/api/"), headers: { ...AUTH, ...headers } };
-  const iss = named && (!route || apps.includes(named)) ? named : apps.includes("tickets") ? "tickets" : apps[0] || named || "tickets";
-  return require("@emha/stack-core/service-auth-testkit").headers(iss, "customers", headers);
+  // Ein genannter Dienst ruft als er selbst (auch wenn die Allowlist ihn ablehnt → 403);
+  // Pseudo-Absender wie „import" oder ein fehlender Name nehmen einen erlaubten Dienst.
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  const iss = kit.APPS.includes(named) ? named : apps.includes("tickets") ? "tickets" : apps[0] || "tickets";
+  return kit.headers(iss, "customers", headers);
 }
 
 function caller(getBase) {

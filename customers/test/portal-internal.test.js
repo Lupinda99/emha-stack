@@ -168,11 +168,11 @@ test("Live-Check sperrt sofort: Kontakt gelöscht", async () => {
   assert.equal(r.status, 404);
 });
 
-test("Geheimnisse sind strikt getrennt: CUSTOMERS_INTERNAL_SECRET öffnet Portal-Endpunkte nicht, PORTAL_API_SECRET öffnet die übrige interne API nicht", async () => {
+test("Zugänge sind strikt getrennt: das alte Geheimnis öffnet Portal-Endpunkte nicht, das Portal-Token öffnet die übrige interne API nicht", async () => {
   const withCustomersSecret = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: AUTH });
   assert.equal(withCustomersSecret.status, 404);
   const withPortalSecret = await call("GET", `/api/internal/customers/${customer.id}`, { headers: PORTAL });
-  assert.equal(withPortalSecret.status, 401);
+  assert.equal(withPortalSecret.status, 403, "gültiges Token, aber portal steht auf keiner Allowlist");
   const noAuth = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: {} });
   assert.equal(noAuth.status, 404);
   const wrongAuth = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: { "X-Internal-Auth": "falsch" } });

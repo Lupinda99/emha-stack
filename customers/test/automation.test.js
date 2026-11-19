@@ -16,15 +16,15 @@ const { openDb, migrate } = require("../lib/db");
 const { matchRoute } = require("../lib/caller-auth");
 const P = require("../lib/permissions");
 
-const APP_SECRETS = new Map([["doku", "d-sec"], ["status", "s-sec"], ["tickets", "t-sec"], ["go", "g-sec"], ["settings", "set-sec"]]);
-const as = (app) => ({ "X-Internal-Auth": APP_SECRETS.get(app), "X-Stack-Caller": app });
+// Dienst-Token des jeweiligen Aufrufers (früher je Dienst ein eigenes Geheimnis).
+const as = (app) => require("@emha/stack-core/service-auth-testkit").headers(app, "customers");
 
 let server;
 let base = "";
 const call = caller(() => base);
 
 before(async () => {
-  server = await listen(createApp({ appSecrets: APP_SECRETS, log: { warn: () => {} } }));
+  server = await listen(createApp({ log: { warn: () => {} } }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server.close());

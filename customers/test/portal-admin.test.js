@@ -71,6 +71,12 @@ async function startFakeSettings() {
       res.end();
       return;
     }
+    // Rechte-Auskunft: mit Dienst-Schlüssel fragt customers settings — Standardrechte wie früher
+    // ohne PERMS_READ_SECRET (customers.portal ist kein Standardrecht → Nicht-Admins 403).
+    if (req.method === "GET" && url.pathname === "/api/internal/permissions") {
+      res.end(JSON.stringify({ source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/internal/portal/address-changed-mail") {
       state.addressMails.push(await readJson(req));
       res.end(JSON.stringify({ ok: true }));
