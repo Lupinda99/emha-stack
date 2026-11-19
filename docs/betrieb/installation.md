@@ -210,85 +210,26 @@ gehen bei Nutzung der jeweiligen Funktion Daten an den externen Anbieter:
 Ohne `ELEVENLABS_API_KEY`/`AZURE_SPEECH_KEY` fällt `speak` auf Piper zurück — läuft vollständig
 lokal auf dem Server, ohne Netzwerkzugriff pro Anfrage, mit zwei mitgelieferten deutschen Stimmen.
 
-### Interne Geheimnisse zwischen den Apps
+### Aufrufe zwischen den Apps
 
-Zusätzlich zu den App-eigenen `*_INTERNAL_SECRET` (ein Geheimnis je App, prüft nur
-`X-Internal-Auth` gegen den eigenen Wert) haben einzelne, eng geschnittene Verbindungen zwischen
-zwei Apps ein **eigenes** Geheimnis, statt das breite `*_INTERNAL_SECRET` einer der beiden
-mitzubenutzen — eine kompromittierte App soll nie mehr können als genau diesen einen Pfad. Sieben
-davon kamen mit der Runde vom 2026-09-25/26 dazu:
+Apps rufen einander (`/api/internal/*`) nur mit signierten Dienst-Tokens auf: je App ein Ed25519-Paar
+`SERVICE_KEY_<APP>` plus `SERVICE_PUBKEYS` in jedem Container, Allowlist je Route beim Empfänger
+(docs/betrieb/service-auth.md). `install.sh` erzeugt die Schlüssel mit
+`scripts/secrets/add-service-keys.sh`; ohne sie funktioniert keine Verbindung zwischen den Apps
+(Kundenstamm-Abgleich, Mail über die Einstellungen, Alarm → Ticket …). Die früheren Kanten-Geheimnisse
+(`CUSTOMERS_INTERNAL_SECRET`, `CUSTOMERS_SECRET_<APP>`, `SETTINGS_INTERNAL_SECRET`, `PORTAL_*_SECRET`,
+`TICKETS_ALERTS_SECRET` u. a.) gibt es seit 2026-11-19 nicht mehr.
 
-| Geheimnis (`.env`) | Zwischen | Wofür | Leer bedeutet |
-|---|---|---|---|
-| `TICKETS_ALERTS_SECRET` | tickets ↔ status, doku, lookup | Alarm → Ticket (`POST /api/internal/alerts`) | Schalter „Ticket bei Störung/Alarm/Befund“ bleiben wirkungslos |
-| `TICKETS_RUNBOOKS_SECRET` | tickets ↔ runbooks | Rückkanal Durchlauf → Ticket (interner Kommentar, optional Status beim Abschluss) | Rückkanal aus |
-| `EMERGENCY_INCIDENT_SECRET` | doku ↔ emergency | Vorfall-Modus → Fristen-Uhr und Meldeprotokoll im Notfallhandbuch | Karte „Meldepflichten und Fristen“ zeigt nur einen Hinweis |
-| `M365_SYNC_SECRET` | settings ↔ doku | doku holt Benutzer, Lizenzen und MFA-Stand verbundener Microsoft-365-Tenants | Abgleich aus (zusätzlich nötig: eine einmalige App-Registrierung in Entra ID, [m365.md](m365.md) — das Geheimnis allein reicht nicht) |
-| `PERMS_READ_SECRET` | settings ↔ pass | pass fragt seine Rechte aus den Rollen ab | pass nutzt die Standardrechte |
-| `BILLING_PUSH_SECRET` | tickets ↔ settings | Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. beim Storno zurücknehmen | „Übertragen …“ ist aus, der Export (PDF/CSV/DATEV) geht weiter |
-| `CONTACT_SCRUB_SECRET` | customers ↔ tickets | customers meldet einen DSGVO-anonymisierten Ansprechpartner an tickets weiter | Aufträge warten in customers, bis das Geheimnis gesetzt ist |
+Davon getrennt bleibt die App-Sperre Caddy → App: je App ein `*_INTERNAL_SECRET` (bei customers
+`CUSTOMERS_UI_SECRET`, Pflicht; bei settings `SETTINGS_PROXY_SECRET`), das nur Caddy und die App kennen.
 
-Alle sieben erzeugt `install.sh` bei einer **Neuinstallation** automatisch
-(`ENV_SECRET_HEX` in `scripts/install/lib.sh`, `openssl rand -hex 32`), genau wie die
-App-INTERNAL_SECRETs. Bei einer **bestehenden Installation**, die nur `./update.sh` fährt, kommen
-sie nicht von selbst dazu — `update.sh` fasst `.env` bewusst nicht an, das übernimmt ausschließlich
-`install.sh`. Zwei Wege, das nachzuziehen:
-
-1. `./install.sh` erneut laufen lassen (siehe oben „Installation“, Schritt 3 — ungefährlich:
-   vorhandene Werte, Rollen und Cron-Einträge bleiben unangetastet, nur fehlende
-   `.env`-Schlüssel werden ergänzt), oder
-2. von Hand je fehlendem Schlüssel `echo "TICKETS_ALERTS_SECRET=$(openssl rand -hex 32)" >> .env`
-   (Wert und Name anpassen) und danach nur die betroffenen Dienste neu erstellen, z. B.
-   `docker compose up -d tickets status doku lookup`. Ohne diesen Schritt bleibt die jeweilige
-   Funktion einfach abgeschaltet (siehe Tabelle), kein Dienst startet deswegen nicht.
-
-### Kundenstamm: ein Geheimnis je aufrufendem Dienst (seit 2026-09-26)
-
-Die interne API des Kundenstamms (`customers`, `/api/internal/*`) war bisher mit einem einzigen,
-von zwölf Diensten geteilten `CUSTOMERS_INTERNAL_SECRET` geschützt. Jetzt hat jeder aufrufende
-Dienst ein eigenes Geheimnis `CUSTOMERS_SECRET_<APP>` und darf nur die Endpunkte aufrufen, die er
-wirklich braucht (Allowlist in `customers/lib/caller-auth.js`, Übersicht in
-[docs/module/customers.md](../module/customers.md#interne-api-aufrufer-und-allowlist)):
-
-| `.env` | Dienst (bekommt es als `CUSTOMERS_CALLER_SECRET`) |
-|---|---|
-| `CUSTOMERS_SECRET_DOKU`, `_EMERGENCY`, `_RUNBOOKS`, `_SPEAK`, `_STATUS`, `_TICKETS` | Kundenstamm-Sync (lesen und schreiben) |
-| `CUSTOMERS_SECRET_GO`, `_KNOW`, `_LABELS`, `_LOOKUP`, `_SHARE` | nur Kundenliste (und Logos) lesen |
-| `CUSTOMERS_SECRET_SETTINGS` | Tags, Zusatzfelder, Einstellungen, Glocke |
-
-Dazu kommt `CUSTOMERS_UI_SECRET`: das Geheimnis, das Caddy auf die **Oberfläche** von customers
-(Kundenstamm-Host und `/api/console/*`) stempelt. Es kennen nur Caddy und customers — bisher war es
-dasselbe `CUSTOMERS_INTERNAL_SECRET`, das jede App hat, und ein kompromittierter Dienst hätte sich
-mit gefälschten Authentik-Headern als Administrator ausgeben können.
-
-`install.sh` erzeugt sie bei Neuinstallationen. Bestehende Installation nachrüsten:
-
-```bash
-scripts/secrets/add-customers-secrets.sh        # hängt nur fehlende Schlüssel an, zeigt keine Werte
-docker compose up -d caddy customers doku emergency go know labels lookup runbooks settings share speak status tickets
-```
-
-Alle in **einem** Aufruf (Caddy braucht einen neuen Container, kein `reload`). Bis
-`CUSTOMERS_UI_SECRET` gesetzt ist, stempelt Caddy den alten Wert (`${CUSTOMERS_UI_SECRET:-${CUSTOMERS_INTERNAL_SECRET}}`)
-und customers akzeptiert ihn (Warnung „CUSTOMERS_UI_SECRET fehlt“).
-
-Übergang ohne Ausfall: Solange ein Dienst sein Geheimnis noch nicht hat, akzeptiert customers für
-ihn weiter `CUSTOMERS_INTERNAL_SECRET` und schreibt einmalig „… nutzt noch das gemeinsame
-CUSTOMERS_INTERNAL_SECRET“ ins Log (`docker compose logs customers | grep CUSTOMERS_SECRET_`).
-„Allowlist würde … ablehnen“ im Log heißt: dieser Aufruf wird nach dem Nachrüsten mit 403
-abgewiesen — vorher klären. Sind alle zwölf gesetzt, öffnet das gemeinsame Geheimnis
-`/api/internal/*` nicht mehr (401). `CUSTOMERS_INTERNAL_SECRET` bleibt trotzdem nötig: Caddy
-stempelt es auf die Oberfläche von customers, und die Apps nutzen es untereinander weiter.
-Nach dem Setzen customers, Caddy und die Aufrufer immer gemeinsam neu erstellen — ein Aufrufer mit
-neuem Geheimnis gegen ein customers mit alter Umgebung bekommt 401.
-
-Vor der **ersten echten** Übertragung über `BILLING_PUSH_SECRET` nach lexoffice oder sevDesk einmal
+Vor der **ersten echten** Übertragung („Übertragen“) nach lexoffice oder sevDesk einmal
 gegen einen Sandbox-/Testzugang prüfen — bisher nur im Demo-Modus und gegen Attrappen getestet,
 nicht gegen die echten Schnittstellen (Details im Handbuch, Kapitel „Zeiten und Abrechnung“).
 
 `STACK_ENV` steht bewusst **nicht** in `.env`: Es ist im `x-branding-env`-Anker in
 `docker-compose.yml` fest auf `production` gesetzt (Re-Audit R2, R-S2) und gilt für jede
-Installation gleich — damit verweigern die Apps ohne gesetztes Geheimnis grundsätzlich alle Rechte
+Installation gleich — damit verweigern die Apps ohne Dienst-Schlüssel grundsätzlich alle Rechte
 (fail-closed), statt versehentlich Standardrechte für eine vermeintliche Testumgebung zu vergeben.
 
 ## Betrieb

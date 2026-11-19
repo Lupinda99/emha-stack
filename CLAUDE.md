@@ -43,7 +43,12 @@ Ursprung (Express) setzen, nicht in Caddy.
 Node/Express:
 - Authentik-Header UTF-8 dekodieren (`headerUtf8()`), kein `window.__USER__`.
 - `app.set("trust proxy", true)`, sobald absolute URLs gebaut werden.
-- Internal-Auth-Middleware (`X-Internal-Auth`) als erste Middleware.
+- Erste Middleware jeder App ist die App-Sperre `app.use(appLock(INTERNAL_SECRET))` aus
+  `@emha/stack-core/http` (`X-Internal-Auth`, nur Caddy kennt das Geheimnis). App-zu-App-Aufrufe
+  (`/api/internal/*`) nur über `serviceFetch`/`serviceAuth` aus `@emha/stack-core/service-auth`
+  (Ed25519-Token, Allowlist je Route) — nie ein geteiltes Dienst-Geheimnis; „angebunden?" prüft
+  `serviceAuth.isReady()`. Tests: `@emha/stack-core/service-auth-testkit`. Gemeinsamer Servercode
+  liegt nur in `packages/stack-core`, nie als Kopie in `<app>/lib`.
 - Keine Inline-Scripts, keine `onclick=` (CSP `script-src 'self'`).
 - `package-lock.json` committen, Build mit `npm ci --omit=dev`.
 - Dockerfiles kopieren mit `COPY . .`; was nicht ins Image darf (Tests, Daten, Secrets), steht in
