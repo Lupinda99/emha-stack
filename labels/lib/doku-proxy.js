@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 // Server-Proxy zu doku: liefert die Geräte eines Kunden für "Aus doku übernehmen" (Paket C,
 // docs/plans/2026-09-24-ausbau-playbook.md). Kein Cache wie lib/customers-proxy.js — das ist kein

@@ -18,7 +18,7 @@ function pair() {
 const K = { labels: pair(), doku: pair() };
 process.env.SERVICE_KEY_LABELS = K.labels.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 
 test("Geräte aus doku: Token (iss labels, aud doku), kein altes Geheimnis", async () => {
   const { createDokuProxy } = require("../lib/doku-proxy");

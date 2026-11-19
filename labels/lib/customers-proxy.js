@@ -1,5 +1,5 @@
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 // Server-Proxy zum zentralen Kundenstamm (Variante B, siehe
 // docs/superpowers/specs/2026-09-21-kundenstamm-design.md und docs/module/customers.md).

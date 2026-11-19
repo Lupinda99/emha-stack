@@ -1,4 +1,4 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // labels.emha.app — printable QR/barcode asset-label generator. Stateless per request, like
 // convert: nothing uploaded or generated here is kept beyond the response — mit EINER bewussten
 // Ausnahme, dem Druckprotokoll (lib/printLog.js, Tiefe-Audit A7/S4 "Druckprotokoll je Kunde"): es
@@ -6,10 +6,10 @@ require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/be
 // Etiketteninhalt.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "labels" });
+require("@emha/stack-core/customers-caller").install({ app: "labels" });
 // Dienst-Tokens (Paket service-auth 2026-10-01); labels nimmt nur den Aktionskatalog als
 // Dienstaufruf an (vom Kundenstamm, siehe /api/internal/assistant-catalog unten).
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");

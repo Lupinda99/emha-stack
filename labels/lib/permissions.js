@@ -8,7 +8,7 @@
 // ändert oder das Druckprotokoll einsieht, braucht jetzt eines der beiden Rechte.
 "use strict";
 
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const RULES = [
   // Drucken/Erzeugen: PDF-/ZPL-Ausgabe, Patch-Panel-Beschriftung, CSV-Import als Vorstufe dazu.
