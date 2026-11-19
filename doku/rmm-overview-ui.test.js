@@ -313,7 +313,7 @@ test("Ladeanzeige: aria-busy bleibt nie stehen (Patching, Software, Aktivitäten
 // --- Einbindung ----------------------------------------------------------------------------------
 
 test("app.js: Routen der drei Reiter auf RMM- und Kundenebene über die Rahmen-Funktionen", () => {
-  const app = read("app.js");
+  const app = require("./test/app-source").appSource();
   for (const [seg, key, fn] of [["patching", "patching", "renderRmmPatching"], ["programme", "programme", "renderRmmProgramme"], ["aktivitaeten", "aktivitaeten", "renderRmmActivity"]]) {
     assert.ok(app.includes(`parts[1] === "${seg}") return dispatchRoute(withRmmTabs("${key}", ${fn}(query)))`), `RMM ${seg}`);
   }
@@ -414,7 +414,7 @@ test("index.html: Skript nach device-table-ui.js, alle mit Cache-Kennung", () =>
   const html = read("index.html");
   const at = (name) => html.indexOf(`/${name}?v=`);
   assert.ok(at("rmm-overview-ui.js") > at("device-table-ui.js") && at("device-table-ui.js") > 0);
-  assert.ok(at("rmm-overview-ui.js") > at("app.js"));
+  assert.ok(at("rmm-overview-ui.js") > at("rmm.js") && at("rmm.js") > at("app.js")); // nach dem ganzen App-Block (app.js … rmm.js)
   // Die Kennung setzt seit 2026-11-18 der Build ein (?v=__BUILD__, Architektur-Review S4) — im
   // Arbeitsbaum steht der Platzhalter, im Image die Build-Kennung. Von Hand wird nichts mehr hochgezählt.
   for (const f of ["app.js", "device-page-ui.js", "styles.css", "rmm-overview-ui.js"]) {

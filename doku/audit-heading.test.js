@@ -69,8 +69,9 @@ test("Seite: ein älterer Server ohne label verhält sich wie vorher", () => {
 });
 
 test("Server: Geräte-Detail und Scan-Seite schicken die Überschrift aus derselben Quelle mit", () => {
-  // Die Detailroute steht seit der Nachbesserung Welle H in lib/device-detail-routes.js (server.js registriert sie nur).
-  assert.match(read("server.js"), /require\("\.\/lib\/device-detail-routes"\)\.register\(app,/);
+  // Die Detailroute steht seit der Nachbesserung Welle H in lib/device-detail-routes.js (routes/devices-overview.js
+  // registriert sie nur, seit Welle 3 M7 an der Stelle, an der sie vorher in server.js stand).
+  assert.match(read("routes", "devices-overview.js"), /require\("\.\.\/lib\/device-detail-routes"\)\.register\(app,/);
   assert.match(read("lib", "device-detail-routes.js"), /audit: audit\.map\(\(r\) => \(\{ \.\.\.r, label: auditActionHeading\(r\.action\), detail: auditDetailText\(r\) \}\)\)/);
   assert.match(read("lib", "scan-routes.js"), /label: auditActionHeading\(r\.action\)/);
 });

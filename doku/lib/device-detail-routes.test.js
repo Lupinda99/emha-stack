@@ -240,8 +240,8 @@ test("Verlauf trägt je Eintrag das Wort aus lib/rmm-overview-text.js (label), m
   }
 });
 
-test("GET /api/general-devices/:id/suggestions (server.js): Vorschläge ohne Rechnernamen des Agenten, wie die Geräteseite", () => {
-  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "server.js"), "utf8");
+test("GET /api/general-devices/:id/suggestions (routes/devices-overview.js): Vorschläge ohne Rechnernamen des Agenten, wie die Geräteseite", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "routes", "devices-overview.js"), "utf8");
   const start = src.indexOf('app.get("/api/general-devices/:id/suggestions"');
   assert.ok(start > 0, "Route gefunden");
   const block = src.slice(start, src.indexOf("});", start));

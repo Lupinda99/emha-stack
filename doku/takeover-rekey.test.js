@@ -369,12 +369,13 @@ test("encryptedSampleRows: wlans wird über den Standort gelesen, nie über cust
 });
 
 test("beide Verwender in server.js holen die Liste an genau einer Stelle", () => {
-  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  // Seit Welle 3 (M7): gesamter Server-Quelltext (server.js + routes/ + rmm/, test/server-source.js).
+  const src = require("./test/server-source").serverSource();
 
   // Genau eine Definition, und sie delegiert an die gemeinsame Quelle.
   const defs = src.match(/function takeoverEncryptedColumns\(\)/g) || [];
   assert.equal(defs.length, 1, "takeoverEncryptedColumns darf es nur einmal geben");
-  assert.match(src, /function takeoverEncryptedColumns\(\)\s*\{\s*return centralCustomers\.encryptedColumnsFor\(RECORD_TYPE_REGISTRY\);\s*\}/);
+  assert.match(src, /function takeoverEncryptedColumns\(\)\s*\{\s*return centralCustomers\.encryptedColumnsFor\((deps\.)?RECORD_TYPE_REGISTRY\);\s*\}/);
 
   // Verwender 1: der Selbsttest beim Start (frueher eine eigene `probes`-Liste).
   const selfTest = src.slice(src.indexOf("async function encryptionSelfTest()"), src.indexOf("async function initDb()"));
@@ -397,7 +398,8 @@ test("beide Verwender in server.js holen die Liste an genau einer Stelle", () =>
 // mehr gibt (genau die Warnung "relation providers does not exist" aus dem ersten Rollout), und
 // die Uebernahme wuerde ein Archiv umschluesseln, das niemand mehr entschluesselt.
 test("weder die Registry noch die Umschluesselung fassen die Legacy-Tabellen an", () => {
-  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  // Seit Welle 3 (M7): gesamter Server-Quelltext (server.js + routes/ + rmm/, test/server-source.js).
+  const src = require("./test/server-source").serverSource();
   assert.ok(!/table:\s*"providers"/.test(src), "registerRecordType(providers) ist wieder da");
   // Nur echte Abfragen, nicht die Kommentare, die erklaeren WARUM die Tabellen noch da sind.
   assert.ok(

@@ -242,7 +242,7 @@ test("Nicht gefunden: .view-header mit H1, Erklärung, Weg zurück — und nie �
 // --- Einbindung und Konventionen ---------------------------------------------------------------
 
 test("Einbindung: Route #/scan/<token> in app.js, Skript in index.html, Stil am Ende von styles.css", () => {
-  assert.match(read("app.js"), /parts\[0\] === "scan" && parts\.length === 2\) return dispatchRoute\(renderScanPage\(parts\[1\]\)\)/);
+  assert.match(require("./test/app-source").appSource(), /parts\[0\] === "scan" && parts\.length === 2\) return dispatchRoute\(renderScanPage\(parts\[1\]\)\)/);
   assert.match(read("index.html"), /<script src="\/scan-ui\.js\?v=[^"]+"><\/script>/);
   assert.match(read("styles.css"), /\.scan-actions/);
 });
@@ -367,7 +367,7 @@ test("Browser: wurde inzwischen eine andere Seite geöffnet, schreibt die späte
 // Bei der Anmeldung über Authentik geht der #-Teil einer Adresse verloren, die Query nicht: der Block am
 // Anfang von route() in app.js macht aus …/?scan=<token> wieder #/scan/<token>.
 function scanQueryOutcome(search, hash, pathname = "/") {
-  const app = read("app.js");
+  const app = require("./test/app-source").appSource();
   const start = app.indexOf("const q = new URLSearchParams(window.location.search);\n    const scanParam");
   assert.ok(start > 0, "Block in route() nicht gefunden");
   const end = app.indexOf("const [rawHash, queryString]", start);

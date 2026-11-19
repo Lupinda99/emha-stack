@@ -196,8 +196,8 @@ test("promptRules: dieselbe Regel für den Regelblock von server.js — nur mit 
   assert.equal(foreign.promptRules(know), "");
 });
 
-test("server.js: Regel im Prompt und Umwandlung vor der Übergabe-Auflösung verdrahtet", () => {
-  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+test("routes/assistant.js: Regel im Prompt und Umwandlung vor der Übergabe-Auflösung verdrahtet", () => {
+  const src = fs.readFileSync(path.join(__dirname, "routes", "assistant.js"), "utf8");
   assert.match(src, /assistantForeign\.promptRules\(assistantEntries\)/, "Regel fehlt im Regelblock");
   const rescue = src.indexOf("assistantForeign.ticketHandoffFromQuestion(");
   const handoff = src.indexOf("assistantForeign.handoffResponse(");

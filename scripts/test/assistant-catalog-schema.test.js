@@ -51,7 +51,8 @@ for (const app of APPS) {
 
   test(`${app}: server.js hängt GET /api/internal/assistant-catalog ein`, () => {
     // customers hängt seine Route als Teil der Console-API ein (liefert den eigenen Katalog lokal).
-    const serverFile = app === "customers" ? "console-api.js" : "server.js";
+    // doku: die internen Routen stehen seit Welle 3 (M7) in routes/internal.js (an derselben Stelle eingehängt).
+    const serverFile = app === "customers" ? "console-api.js" : app === "doku" ? "routes/internal.js" : "server.js";
     const src = fs.readFileSync(path.join(ROOT, app, serverFile), "utf8");
     if (app === "customers") {
       // assert.ok statt assert.match: bei einem Fehlschlag gäbe match den ganzen Quelltext aus.
@@ -59,7 +60,7 @@ for (const app of APPS) {
       return;
     }
     assert.ok(/["'`]\/api\/internal\/assistant-catalog["'`]/.test(src), `${app}/server.js hat die Route nicht`);
-    assert.ok(/require\(["']\.\/lib\/assistant-catalog["']\)/.test(src), `${app}/server.js bindet lib/assistant-catalog nicht ein`);
+    assert.ok(/require\(["']\.\.?\/lib\/assistant-catalog["']\)/.test(src), `${app}/${serverFile} bindet lib/assistant-catalog nicht ein`);
   });
 }
 

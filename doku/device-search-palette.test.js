@@ -40,8 +40,8 @@ test("Palette: der Grund ist die einzige Neuerung, Zugangsdaten bleiben gesperrt
 });
 
 test("globalSearch ruft die Zusatzsuche mit dem Recht des Aufrufers (rmm.view) für Benutzer und Seriennummer", () => {
-  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "routes", "search.js"), "utf8");
   assert.match(src, /extraDeviceHits\(pool, q, \{ rmm: includeAgents, serial: includeAgents \}\)/);
   // Die Kundenliste fragt das Recht je Aufruf, nie fest.
-  assert.match(src, /devicesOverview\(pool, req\.params\.id, \{ q, limit, offset, rmm: hasPermission\(req, "rmm\.view"\) \}\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, "routes", "devices-overview.js"), "utf8"), /devicesOverview\(pool, req\.params\.id, \{ q, limit, offset, rmm: hasPermission\(req, "rmm\.view"\) \}\)/);
 });

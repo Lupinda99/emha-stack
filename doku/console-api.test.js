@@ -148,7 +148,7 @@ test("entityType steht in keiner Console-Antwort", () => {
 // Die Sperre greift nur, wenn globalSearch() den Bezeichner überhaupt mitschickt. Ohne diese
 // Prüfung wäre der Umbau oben eine tote Zeile, und niemand würde es merken.
 test("globalSearch schickt entityType an der Redaktion vorbei mit", () => {
-  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "routes", "search.js"), "utf8");
   const fn = src.slice(src.indexOf("async function globalSearch("), src.indexOf('app.get("/api/search"'));
   assert.ok(fn.length > 0, "globalSearch nicht gefunden");
   assert.match(fn, /entityType:\s*rt\.entityType/);

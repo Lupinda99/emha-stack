@@ -58,7 +58,9 @@ test("unlinkAttachmentFile nimmt nur den Basisnamen — ein '../'-Anteil führt 
 
 // --- Statische Prüfung der server.js-Aufrufstellen -----------------------------------------------
 
-const serverSource = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+// Seit Welle 3 (M7) stehen die Routen in routes/ und rmm/: der gesamte Server-Quelltext in
+// Registrierreihenfolge (test/server-source.js).
+const serverSource = require("./test/server-source").serverSource();
 
 function registerRecordTypeBlock(source, table) {
   const re = new RegExp(`registerRecordType\\(app,\\s*\\{[^}]*table:\\s*"${table}"[^}]*\\}\\s*\\);`, "s");
@@ -112,7 +114,7 @@ test("purgeDeletedCustomers() räumt Anhänge über RECORD_TYPE_REGISTRY, Dokume
   const start = serverSource.indexOf("async function purgeDeletedCustomers()");
   assert.ok(start !== -1, "purgeDeletedCustomers() nicht gefunden");
   const body = serverSource.slice(start, start + 3000);
-  assert.match(body, /for \(const rt of RECORD_TYPE_REGISTRY\)/, "die fünf registerRecordType()-Typen fehlen im Aufräumen");
+  assert.match(body, /for \(const rt of (deps\.)?RECORD_TYPE_REGISTRY\)/, "die fünf registerRecordType()-Typen fehlen im Aufräumen");
   assert.match(body, /FROM documents WHERE customer_id = \$1/, "Dokument-Anhänge fehlen im Aufräumen");
   assert.match(body, /FROM assets WHERE customer_id = \$1/, "Asset-Anhänge fehlen im Aufräumen");
   assert.match(body, /FROM record_trash WHERE customer_id = \$1/, "Papierkorb-Payload-Anhänge fehlen im Aufräumen");

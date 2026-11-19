@@ -100,9 +100,11 @@ test("Skript ausführen (Werkzeug Skripte): ebenfalls ohne wait im POST, danach 
 });
 
 test("Server unverändert: die Route wartet nur, wenn die Oberfläche wait schickt – und antwortet sonst sofort mit dem Hinweis", () => {
-  const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  // Befehlsroute seit Welle 3 (M7) in rmm/commands.js, im register()-Rumpf um zwei Stellen eingerückt.
+  const server = fs.readFileSync(path.join(__dirname, "..", "rmm", "commands.js"), "utf8");
   const i = server.indexOf("const signatureNotice = out.signatureNotice");
-  const block = server.slice(i, server.indexOf("\n});", i));
+  assert.ok(i > 0, "Befehlsroute gefunden");
+  const block = server.slice(i, server.indexOf("\n  });", i));
   assert.match(block, /const wait = Math\.min\(30, Math\.max\(0, parseInt\(req\.body\?\.wait, 10\) \|\| 0\)\);/);
   assert.match(block, /if \(wait > 0\) \{[\s\S]*waitForCommand[\s\S]*\}/);
   assert.match(block, /res\.json\(\{ id: out\.id, expiresAt: out\.expiresAt, \.\.\.signatureNotice \}\);/, "ohne wait: sofort, mit Hinweis");

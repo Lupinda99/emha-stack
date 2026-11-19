@@ -25,7 +25,8 @@ test("Agent ohne Doku-Gerät: Treffer führt auf agent-<id>, ohne Umleitung", ()
 
 test("globalSearch: Agent-Suche nur mit Recht, nur ohne verknüpftes Gerät", () => {
   const fs = require("node:fs");
-  const src = fs.readFileSync(require("node:path").join(__dirname, "server.js"), "utf8");
+  // Seit Welle 3 (M7): Suche in routes/search.js, Console-Weiche in routes/internal.js (gesamter Server-Quelltext).
+  const src = require("./test/server-source").serverSource();
   const fn = src.slice(src.indexOf("async function globalSearch("), src.indexOf('app.get("/api/search"'));
   assert.match(fn, /includeAgents = false/);
   assert.match(fn, /a\.general_device_id IS NULL/);

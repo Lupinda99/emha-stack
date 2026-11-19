@@ -22,7 +22,7 @@ test("jedes der vier Module hat eine Route GET /api/internal/deadlines (doku in 
   assert.match(read("status", "server.js"), /app\.get\("\/api\/internal\/deadlines"/);
   assert.match(read("emergency", "server.js"), /app\.get\("\/api\/internal\/deadlines"/);
   assert.match(read("doku", "central-customers.js"), /path !== "\/deadlines"/);
-  assert.match(read("doku", "server.js"), /collectAblauf: \(opts\) => assetsRoutes\.collectAblaufItems/);
+  assert.match(read("doku", "routes", "internal.js"), /collectAblauf: \(opts\) => assetsRoutes\.collectAblaufItems/);
 });
 
 test("Alle vier Routen liefern dieselbe Normalform: kind, title, due, daysLeft, url, severity", () => {

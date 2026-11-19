@@ -18,12 +18,14 @@ const fs = require("fs");
 const path = require("path");
 
 const read = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
-const server = read("server.js");
+// Seit Welle 3 (M7) stehen die Routen in routes/ und rmm/: geprüft wird der gesamte Server-Quelltext
+// in Registrierreihenfolge (test/server-source.js), die Module im register()-Rumpf eingerückt.
+const server = require("./test/server-source").serverSource();
 
 const SECRET_TABLES = ["access_credentials", "general_devices", "it_users", "licenses", "wlans", "network_overview"];
 
 // Route-Stücke: vom Beginn eines app.<methode>(-Aufrufs bis zum schließenden `});` in derselben
-// Einrückung (server.js ist durchgehend so formatiert, auch im registerRecordType-Rumpf).
+// Einrückung (server.js und routes/ sind durchgehend so formatiert, auch im registerRecordType-Rumpf).
 function routeChunks(src) {
   const re = /^([ \t]*)app\.(get|post|put|patch|delete)\(\s*(["`])([^"`]+)\3/gm;
   const out = [];
@@ -38,7 +40,9 @@ function routeChunks(src) {
 function functionBody(src, name) {
   const start = src.indexOf(`function ${name}(`);
   assert.ok(start >= 0, `Funktion ${name} nicht gefunden`);
-  const next = src.slice(start + 10).search(/\n(async )?function |\napp\.(get|post|put|patch|delete)\(/);
+  // Ende: nächste Funktion bzw. Route in derselben Einrückung wie die Funktion selbst.
+  const indent = /^[ \t]*/.exec(src.slice(src.lastIndexOf("\n", start) + 1))[0];
+  const next = src.slice(start + 10).search(new RegExp(`\\n${indent}(async )?function |\\n${indent}app\\.(get|post|put|patch|delete)\\(`));
   return { start, end: next < 0 ? src.length : start + 10 + next };
 }
 
@@ -50,6 +54,8 @@ test("decryptIfAllowed nur noch in den Exporten", () => {
   const outside = [];
   while ((m = re.exec(server))) {
     if (m.index === def + "function ".length) continue;
+    // Getter im deps-Kontext von server.js (`get decryptIfAllowed() { … }`) reicht nur weiter, ruft nicht auf.
+    if (server.slice(m.index - 4, m.index) === "get ") continue;
     if (m.index >= pdf.start && m.index < pdf.end) continue;
     outside.push(server.slice(0, m.index).split("\n").length);
   }
@@ -85,7 +91,7 @@ test("Routen mit vollständig gelesener Geheimnis-Zeile antworten maskiert", () 
 });
 
 test("generische Datensatzrouten (Liste, Anlegen, Ändern) antworten über publicRecord", () => {
-  const rt = server.slice(server.indexOf("function registerRecordType("), server.indexOf("\nregisterRecordType(app, {"));
+  const rt = server.slice(server.indexOf("function registerRecordType("), server.search(/\n[ \t]*registerRecordType\(app, \{/));
   const list = rt.slice(rt.indexOf("app.get(`/api/customers/:id/${urlSegment}`"), rt.indexOf("app.post(`/api/customers/:id/${urlSegment}`"));
   assert.match(list, /publicRecord\(rt, r,/);
   const patch = rt.slice(rt.indexOf("app.patch(`/api/${urlSegment}/:id`"), rt.indexOf("app.delete(`/api/${urlSegment}/:id`"));
@@ -99,10 +105,10 @@ test("generische Datensatzrouten (Liste, Anlegen, Ändern) antworten über publi
 
 function secretRegistrations() {
   const out = [];
-  const re = /\nregisterRecordType\(app, \{([\s\S]*?)\n\}\);/g;
+  const re = /\n([ \t]*)registerRecordType\(app, \{([\s\S]*?)\n\1\}\);/g;
   let m;
   while ((m = re.exec(server))) {
-    const body = m[1];
+    const body = m[2];
     const get = (k) => (new RegExp(`\\b${k}: "([^"]+)"`).exec(body) || [])[1];
     out.push({ table: get("table"), urlSegment: get("urlSegment"), encryptedField: get("encryptedField"), secret: /\bsecret: true/.test(body) });
   }
@@ -127,7 +133,7 @@ test("Registry, Historien-Ziele und Test-Registry passen zu server.js", () => {
 });
 
 test("Oberfläche: kein Passwort aus Listendaten, jedes Auge mit Abruf-URL", () => {
-  for (const file of ["public/app.js", "public/device-file-ui.js"]) {
+  for (const file of [...require("./test/app-source").appFiles(), "public/device-file-ui.js"]) {
     const src = read(file);
     // Früher: resolveValue las den Klartext aus dem Listeneintrag.
     assert.ok(!/\?\.passwort \|\| ""|item\.passwort;|d\.passwort \|\| ""/.test(src), `${file}: liest ein Passwort aus Listendaten`);

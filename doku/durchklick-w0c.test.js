@@ -9,9 +9,9 @@ const { pendingPatchCountSql, PENDING_PATCH_SQL } = require("./lib/patch-states"
 const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), "utf8");
 
 test("N1: „Token geleakt“ erlaubt leere Eingabe (= seit dem Anlegen), der Server nimmt sie an", () => {
-  const app = read("public", "app.js");
+  const app = require("./test/app-source").appSource();
   assert.match(app, /title: "Token geleakt", value: "", confirmLabel: "Weiter", required: false/);
-  assert.match(read("server.js"), /req\.body\?\.since \? new Date\(req\.body\.since\) : new Date\(prof\.created_at\)/);
+  assert.match(read("rmm", "agent-download.js"), /req\.body\?\.since \? new Date\(req\.body\.since\) : new Date\(prof\.created_at\)/);
 });
 
 test("N2: Neustart anfragen nennt den Rechnernamen, der Grund ist Pflicht und nicht vorbelegt", () => {

@@ -10,7 +10,7 @@ const path = require("node:path");
 const deviceGroups = require("./device-groups");
 
 function load() {
-  const src = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
+  const src = require("./test/app-source").appSource();
   const part = src.slice(src.indexOf("const GROUP_OPERATOR_LABELS"), src.indexOf("async function renderRmmGroups"));
   assert.ok(part.length > 500, "Gruppen-Bausteine in app.js nicht gefunden");
   const escapeHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -75,7 +75,7 @@ test("Formular → Regel: die Auswahl wird true/false, „bitte wählen“ leer 
 test("die Gruppen-Route schickt die Ja/Nein-Vergleiche mit, der Editor tauscht das Wertfeld beim Feldwechsel", () => {
   const routes = fs.readFileSync(path.join(__dirname, "rmm-routes.js"), "utf8");
   assert.match(routes, /booleanOperators: deviceGroups\.BOOLEAN_OPERATORS/);
-  const app = fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8");
+  const app = require("./test/app-source").appSource();
   assert.match(app, /const \[\{ items, fields, operators, booleanOperators = \[\] \}, \{ customers \}\]/);
   assert.match(app, /rules\.addEventListener\("change", \(e\) => \{\s+const sel = e\.target\.closest\("\.rule-field"\);/);
 });
