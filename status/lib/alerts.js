@@ -11,7 +11,7 @@ const nodemailer = require("nodemailer");
 const { Agent, fetch: undiciFetch } = require("undici");
 const { resolveGuardedTarget, isBlockedIp, isBlockedHostname, BlockedTargetError } = require("./ssrf");
 const { UserError } = require("./errors");
-const stackMail = require("./stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 const central = require("./central-channels");
 const { fmtDateTime } = require("./time");
 

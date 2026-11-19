@@ -4,7 +4,7 @@
 // status ordnet Monitore Kunden zu, nicht Geräten (die Gerätezuordnung fragt doku selbst an).
 // Gestörte zuerst, pausierte Monitore zählen nicht mit. Kunden im Papierkorb: nichts.
 
-const { plural } = require("./object-ref");
+const { plural } = require("@emha/stack-core/object-ref");
 
 const WORDS = { down: "gestört", flapping: "instabil", up: "erreichbar", unknown: "unbekannt" };
 const TONES = { down: "danger", flapping: "warn", up: "ok" };

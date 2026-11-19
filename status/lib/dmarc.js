@@ -11,7 +11,7 @@
 // (policy_evaluated.dkim/spf im Bericht — die Ausrichtung hat der Berichtende schon geprüft).
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const PULL_INTERVAL_MS = 10 * 60 * 1000;
 const KEEP_MS = 180 * 24 * 60 * 60 * 1000;
 const CURSOR_KEY = "dmarc.cursor";

@@ -24,7 +24,7 @@
 // GLEICHEM Zustand wie die letzte wartende ersetzt diese (Dedupe). Zugestellt wird je externer ID
 // immer nur die älteste Meldung; neue Meldungen überholen wartende nie.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 20;
@@ -34,7 +34,7 @@ const BATCH = 20;
 // Meldung bleiben, die Abfolge firing/resolved bleibt gültig.
 const MAX_QUEUED_PER_ID = 20;
 
-const { createCustomerAutomation, decide, normalizeTicketMode } = require("./customer-automation");
+const { createCustomerAutomation, decide, normalizeTicketMode } = require("@emha/stack-core/customer-automation");
 
 let fetchImpl = (...args) => globalThis.fetch(...args);
 // Nur für Tests: Netzaufruf ersetzen.

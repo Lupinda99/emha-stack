@@ -14,6 +14,6 @@ test("ticketDraftUrl liefert ohne Recht tickets.anlegen keinen Link", () => {
 });
 
 test("Die Statusseite bekommt die Rechte aller Apps (tickets.anlegen kommt in /api/me an)", () => {
-  const perms = require("../lib/stack-perms");
+  const perms = require("@emha/stack-core/stack-perms");
   assert.ok(perms.ALL_KEYS.includes("tickets.anlegen"));
 });

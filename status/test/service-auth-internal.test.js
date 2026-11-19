@@ -28,7 +28,7 @@ process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 delete process.env.DOKU_INTERNAL_SECRET;
 
 const { createApp } = require("../server");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { runInternalCheck } = require("../lib/internal-checks");
 
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "status", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: KEYS[iss].priv } }) });

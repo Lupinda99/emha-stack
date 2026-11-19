@@ -8,7 +8,7 @@
 // settings-Kennung ein; ab dann geht auch ihr Versand über settings. Bis dahin (settings nicht
 // erreichbar) senden sie wie bisher selbst.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { UserError } = require("./errors");
 
 const TIMEOUT_MS = 8000;

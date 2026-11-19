@@ -2,7 +2,7 @@
 // input, so it needs none of lib/ssrf.js's guard (see server.js's original header comment, kept
 // below). Now just one more "kind" of monitor feeding the same monitors/checks_raw tables, but
 // the list of which services exist is still hardcoded here, not editable via the UI.
-const { serviceFetch, hasOwnKey } = require("./service-auth");
+const { serviceFetch, hasOwnKey } = require("@emha/stack-core/service-auth");
 const INTERNAL_SERVICES = [
   { name: "dashboard", label: "dashboard", url: "http://dashboard:80/" },
   { name: "authbrand", label: "auth (Login-UI)", url: "http://authbrand:80/" },

@@ -356,7 +356,7 @@ test("Alarmbearbeitung braucht das Recht „status.quittieren“ und kennt keine
   // Seit dem Rechte-Katalog 2026-09-26 nicht mehr nur Gruppe admins: eine Rolle ohne das Recht
   // bekommt 403 (settings nachgebildet), Admins dürfen weiter alles.
   const { app, server, base } = await listenApp();
-  const PERMS = require("../lib/stack-perms");
+  const PERMS = require("@emha/stack-core/stack-perms");
   const savedEnv = { ...process.env };
   const fake = await startFakeSettings(PERMS);
   try {

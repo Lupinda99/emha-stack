@@ -16,7 +16,7 @@ process.env.PUBLIC_BASE_URL = "https://status.example.test";
 
 const { getDb } = require("../lib/db");
 const { createApp } = require("../server");
-const KIT = require("../lib/customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 
 const A = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
 const B = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb";

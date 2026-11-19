@@ -16,7 +16,7 @@ process.env.PUBLIC_BASE_URL = "https://status.example.test";
 const { getDb } = require("../lib/db");
 const { createApp } = require("../server");
 const { actorFrom } = require("../lib/audit-source");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 const SETTINGS = { "X-Internal-Auth": "cust-secret", "X-Stack-Caller": "settings" };
 let server;

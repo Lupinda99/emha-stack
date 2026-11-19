@@ -14,8 +14,8 @@
 // Kunden), laufende und künftige Wartungsfenster. NIE Ziel, URL, Art, Fehlertext, Ursache, IDs.
 "use strict";
 const express = require("express");
-const portalContext = require("./portal-context");
-const serviceAuth = require("./service-auth");
+const portalContext = require("@emha/stack-core/portal-context");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const { summarizeMonitors } = require("./availability");
 const { loadActiveWindows, windowIsActive } = require("./maintenance");
 

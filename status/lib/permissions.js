@@ -9,7 +9,7 @@
 // Kundenstamm selbst.
 "use strict";
 
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const ID = "[^/]+";
 const RULES = [

@@ -16,7 +16,7 @@ const {
   checkDkimSelectors,
   evaluateDkim,
   evaluateDmarc,
-} = require("../email-security");
+} = require("@emha/stack-core/email-security");
 
 const DKIM_SELECTOR_RE = /^[a-z0-9._-]{1,63}$/i;
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;

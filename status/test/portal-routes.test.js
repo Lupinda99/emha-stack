@@ -19,7 +19,7 @@ delete process.env.SETTINGS_INTERNAL_SECRET;
 
 const { getDb } = require("../lib/db");
 const { createApp } = require("../server");
-const portalContext = require("../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 const { stateWord } = require("../lib/portal-routes");
 
 const db = getDb();

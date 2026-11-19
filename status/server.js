@@ -1,22 +1,22 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // status.emha.app — internal + external monitoring for the whole stack and its customers'
 // endpoints. See lib/ for the actual logic; this file is routes + wiring only.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "status" });
+require("@emha/stack-core/customers-caller").install({ app: "status" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
 const ticketAlerts = require("./lib/ticket-alerts");
-const { normalizeTicketMode, ticketModeFromLegacy } = require("./lib/customer-automation");
+const { normalizeTicketMode, ticketModeFromLegacy } = require("@emha/stack-core/customer-automation");
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
 const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
@@ -33,23 +33,23 @@ const { renderSlaPdf } = require("./lib/sla");
 const monthlyReport = require("./lib/monthly-report");
 const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
-const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
 const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
 const { deadlineItems } = require("./lib/deadlines");
 const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
-const OBJECT_REF = require("./lib/object-ref");
+const OBJECT_REF = require("@emha/stack-core/object-ref");
 const RELATED = require("./lib/related");
-const { sameOriginGuard } = require("./lib/sameOrigin");
+const { sameOriginGuard } = require("@emha/stack-core/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
-const EXPORT_KIT = require("./lib/customer-export-kit");
+const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildStatusExport } = require("./lib/customer-export");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
-const { createBranding, drawLogos } = require("./lib/stack-branding");
+const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "status" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}`;

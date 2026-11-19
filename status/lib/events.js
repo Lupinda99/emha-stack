@@ -21,7 +21,7 @@ function loadEmitter(db) {
   let lib;
   try {
     // Absichtlich dynamisch: die Datei darf fehlen, ohne dass der Dienst kippt.
-    lib = require("./stack-events");
+    lib = require("@emha/stack-core/stack-events");
   } catch {
     return emitter; // Bibliothek noch nicht ausgerollt — Ereignisse bleiben aus, alles andere läuft
   }
@@ -97,7 +97,7 @@ function currentEmitter(db) {
 // Handler der Bibliothek (lib/stack-events.js outboxHandlers) — ohne Bibliothek null.
 function outboxHandlers(db) {
   try {
-    return require("./stack-events").outboxHandlers({ app: "status", getEmitter: () => loadEmitter(db) });
+    return require("@emha/stack-core/stack-events").outboxHandlers({ app: "status", getEmitter: () => loadEmitter(db) });
   } catch {
     return null;
   }

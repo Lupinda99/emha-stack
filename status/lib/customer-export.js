@@ -9,7 +9,7 @@
 // Hostnamen bleiben lesbar. Wie in tickets und runbooks (Review Welle C, Q1).
 "use strict";
 
-const KIT = require("./customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 
 const DAYS = 90;
 const DAY_MS = 24 * 3600 * 1000;

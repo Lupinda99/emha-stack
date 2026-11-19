@@ -9,7 +9,7 @@
 //
 // Der Aufruf blockiert die Prüfschleife nicht: das Versprechen läuft im Hintergrund, settle()
 // wartet (Tests, geordnetes Beenden) auf alle offenen.
-const stackMail = require("./stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 
 const EVENTS = { outage: "status.outage", recovered: "status.recovered" };
 const pending = new Set();
