@@ -6,7 +6,7 @@
 // Änderungsprotokoll. Caddy beantwortet /api/internal/* von außen mit 404.
 "use strict";
 
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const TIMEOUT_MS = 5000;
 
 // HTTP-Header sind Latin-1; customers dekodiert sie mit headerUtf8() zurück (Bauregel 11).
@@ -21,7 +21,7 @@ function createCustomersClient({ baseUrl, fetch: fetchImpl, timeoutMs = TIMEOUT_
   const urlOf = () => (baseUrl !== undefined ? baseUrl : process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
 
   async function request(method, path, { actor = "", body } = {}) {
-    if (!isReady()) return { status: 503, data: { error: "Kundenstamm nicht angebunden (Dienst-Schlüssel SERVICE_KEY_SETTINGS fehlt)." } };
+    if (!canCall("customers")) return { status: 503, data: { error: "Kundenstamm nicht angebunden (Dienst-Schlüssel SERVICE_KEY_SETTINGS fehlt)." } };
     const headers = { accept: "application/json" };
     if (actor) headers["x-actor"] = latin1(actor);
     if (body !== undefined) headers["content-type"] = "application/json";

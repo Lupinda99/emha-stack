@@ -8,7 +8,7 @@
 // Hinweis entfällt für genau diesen Fall. Antwortet der Techniker dagegen NUR im Portal/als
 // Kommentar (kein sendMail), bleibt der Hinweis wie bisher der einzige Weg.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

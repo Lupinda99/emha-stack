@@ -6,7 +6,7 @@
 // nicht. Ohne CSV-Vorlage gibt es ein eingebautes Standard-CSV; DATEV braucht immer eine Vorlage
 // (Berater-/Mandantennummer, Erlöskonten).
 "use strict";
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const F = require("@emha/stack-core/billing-formats");
 const S = require("./settings");
 
@@ -36,7 +36,7 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
   }
 
   async function call(method, path, body, { timeoutMs = TIMEOUT_MS } = {}) {
-    if (!isReady()) throw Object.assign(new Error("Dienst-Schlüssel SERVICE_KEY_TICKETS fehlt — Vorlagen und Übertragen über die Einstellungen sind nicht eingerichtet"), { status: 503, notConfigured: true });
+    if (!canCall("settings")) throw Object.assign(new Error("Dienst-Schlüssel SERVICE_KEY_TICKETS fehlt — Vorlagen und Übertragen über die Einstellungen sind nicht eingerichtet"), { status: 503, notConfigured: true });
     const res = await serviceFetch("settings", `${root}${path}`, {
       fetch: doFetch,
       iss: "tickets",
@@ -103,7 +103,7 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
   // P2: Rechnungsentwurf über settings anlegen (lexoffice/sevDesk). Die Vorlage muss aktuell in
   // settings existieren und übertragen können — ein zwischengespeicherter Stand reicht hier nicht.
   async function push(snapshot, { templateId, actor }) {
-    if (!isReady()) return { status: 503, error: "Übertragen ist nicht eingerichtet (Dienst-Schlüssel fehlt) — bitte den Beleg exportieren." };
+    if (!canCall("settings")) return { status: 503, error: "Übertragen ist nicht eingerichtet (Dienst-Schlüssel fehlt) — bitte den Beleg exportieren." };
     let template;
     try {
       template = ((await call("GET", `/api/internal/billing/templates/${encodeURIComponent(templateId)}`)) || {}).template;
@@ -127,11 +127,11 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
   // Storno eines übertragenen Laufs drüben (sevDesk-Entwurf löschen, sonst Hinweis). Ohne
   // Dienst-Schlüssel: null (die Route gibt dann den Hinweis zum Stornieren von Hand).
   async function cancelPush(runNo) {
-    if (!isReady()) return null;
+    if (!canCall("settings")) return null;
     return call("POST", "/api/internal/billing/cancel", { runNo });
   }
 
-  return { list, get, pick, render, call, push, cancelPush, pushConfigured: () => isReady() };
+  return { list, get, pick, render, call, push, cancelPush, pushConfigured: () => canCall("settings") };
 }
 
 module.exports = { createTemplateClient, BUILTIN_CSV, FORMAT_KIND };

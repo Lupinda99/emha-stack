@@ -6,7 +6,7 @@
 // Ein nachgebauter Kundenstamm liefert Kontakte und Portalstatus, ein nachgebautes settings die Rechte
 // und den engen Mailpfad csat-request.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -16,7 +16,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-csat-http-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.PORTAL_PUBLIC_URL = "https://portal.example.test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";

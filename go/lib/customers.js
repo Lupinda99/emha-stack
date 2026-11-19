@@ -51,7 +51,7 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
   let cache = { at: 0, customers: [] };
 
   async function list() {
-    if (!serviceAuth.isReady()) return { customers: [], available: false };
+    if (!serviceAuth.canCall("customers")) return { customers: [], available: false };
     if (cache.at && Date.now() - cache.at < cacheMs) return { customers: cache.customers, available: true };
     try {
       const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
@@ -131,7 +131,7 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
   }
 
   async function trashedIds() {
-    if (!serviceAuth.isReady()) return new Set();
+    if (!serviceAuth.canCall("customers")) return new Set();
     if (trash.loaded && now() - trash.at < cacheMs) return trash.ids;
     if (trash.loaded) {
       refreshTrash().catch(() => {});
@@ -142,7 +142,7 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
 
   // Kundenstand für Listen (directoryOf oben), gleicher Abruf und Cache wie trashedIds().
   async function directory() {
-    if (!serviceAuth.isReady()) return EMPTY_DIRECTORY;
+    if (!serviceAuth.canCall("customers")) return EMPTY_DIRECTORY;
     if (!trash.loaded || now() - trash.at >= cacheMs) await trashedIds();
     return trash.dir;
   }

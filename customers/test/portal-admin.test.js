@@ -4,7 +4,7 @@
 // (Auth: PORTAL_INVITE_SECRET, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
 // HTTP-Doubles dafür, kein separater Mock-Pfad.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: [] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");

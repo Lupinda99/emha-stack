@@ -78,7 +78,7 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
       tenants,
       customers: custs.list,
       customersError: custs.error,
-      syncSecretSet: serviceAuth.isReady(env) && serviceAuth.publicKeys(env).has("doku"),
+      syncSecretSet: serviceAuth.canCall("doku", env),
     };
   }
 

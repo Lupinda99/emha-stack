@@ -249,7 +249,7 @@ function createApp(options = {}) {
   // fremdem Absender oder bei unbekannter central_id — ein falscher Aufrufer kann so
   // nicht unterscheiden, was genau nicht passte.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-  const CENTRAL_READY = serviceAuth.isReady(); // eigener Dienst-Schlüssel → Kundenstamm & Co. angebunden
+  const CENTRAL_READY = serviceAuth.canCall("customers"); // eigener Dienst-Schlüssel → Kundenstamm & Co. angebunden
 
   // Ansprechpartner liegen nur im Arbeitsspeicher der Sync-Bibliothek. Solange der erste
   // vollstaendige Abgleich nach einem Neustart nicht fertig ist, wartet jede API-Anfrage darauf
@@ -805,7 +805,7 @@ function createApp(options = {}) {
   // Dienste — nicht INTERNAL_SECRET (das App-Gate hinter Caddy). Wie die Endpunkte oben VOR der
   // allgemeinen Sperre und immer 404 statt 403.
   // Erst das Token, dann der (kleine) Rumpf; dazu eine Mengenbremse je Aufrufer.
-  const ALERTS_READY = serviceAuth.isReady();
+  const ALERTS_READY = serviceAuth.isReady(); // Empfänger: eigener Schlüssel genügt
   const alertsAuthFirst = serviceAuth.serviceAuth({ app: "tickets", allow: ["status", "doku", "lookup"], rejectStatus: 404 });
   const alertIntake = ALERTS.createAlertIntake({
     db,
@@ -3033,7 +3033,7 @@ function createApp(options = {}) {
   let monthlyReportSendRunning = false;
   async function runMonthlyReportSend(now = Date.now()) {
     if (!settings.reportMonthlyAuto(db)) return { skipped: "aus" };
-    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
+    if (!serviceAuth.canCall("settings")) return { skipped: "kein-secret" };
     if (!MR.inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const month = MR.previousMonthKey(now);
     if (REPORT_RUNS.hasRun(db, month, REPORT_RUNS.KIND_MONTHLY_SEND)) return { skipped: "schon-gesendet" };
@@ -3118,7 +3118,7 @@ function createApp(options = {}) {
     isDemoCustomer: (database, customerId) => BILLING.isDemoCustomer(database, customerId),
   });
   app.runContractReminderJob = async (now = Date.now(), opts = {}) => {
-    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
+    if (!serviceAuth.canCall("settings")) return { skipped: "kein-secret" };
     return contractReminderJob.runOnce({ now, ...opts });
   };
 
@@ -7210,7 +7210,7 @@ function start() {
   reportFilesJob();
   setInterval(reportFilesJob, 24 * 3600 * 1000).unref();
   // Der Mail-Abruf ordnet Absender ueber den Ansprechpartner-Cache zu: erst abrufen, wenn er voll ist.
-  const contactsReady = serviceAuth.isReady() && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
+  const contactsReady = serviceAuth.canCall("customers") && app.customerSync ? () => app.customerSync.ensureContacts() : undefined;
   // E-Mail-Abruf nur, wenn ein IMAP-Host gesetzt ist. Der Timer ist unref'd: er hält den Prozess
   // nicht am Leben und verhindert kein sauberes Beenden.
   if (inbound.imapConfigured()) {

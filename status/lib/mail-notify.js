@@ -69,7 +69,7 @@ function buildMessage({ transition, monitorName, customerName, detail, now, sinc
 
 // transition: "down" | "up". `since` = Beginn des gerade beendeten Vorfalls (nur bei "up").
 function notifyTransition({ monitor, transition, detail, customerName, now, since, baseUrl, brandName }) {
-  if (!serviceAuth.isReady()) return null;
+  if (!serviceAuth.canCall("settings")) return null;
   if (transition !== "down" && transition !== "up") return null;
   const event = transition === "down" ? EVENTS.outage : EVENTS.recovered;
   const url = baseUrl ? `${baseUrl}/#/monitors?monitor=${monitor.id}` : null;

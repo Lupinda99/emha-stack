@@ -5,7 +5,7 @@
 // alle seine Notfalldaten über adapter.purge() aus customers-sync.js (NICHT verändert). emergency
 // hat keine Hintergrundjobs und keine öffentlichen Seiten (siehe docs/module/emergency.md) — diese
 // Punkte aus dem Auftrag sind hier nicht anwendbar.
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -16,7 +16,7 @@ const http = require("http");
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-trash-"));
 process.env.INTERNAL_SECRET = "test";
 const STUB_SECRET = "kundenstamm-trash-secret";
-require("@emha/stack-core/service-auth-testkit").install("emergency");
+require("@emha/stack-core/service-auth-testkit").on("emergency", "customers", "doku", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 
 // Derselbe Stub wie in customers-sync.test.js, zusätzlich mit direktem Zugriff auf die
 // Kunden-Map: `purgedAt` setzt die Bibliothek nicht über eine eigene Route, sondern liest es aus

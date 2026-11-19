@@ -38,7 +38,7 @@
 //   • Deep-Links nur http(s) auf der eigenen Domain (DOMAIN bzw. *.DOMAIN).
 //   • Priorität aus der Schwere (in der Verwaltung einstellbar), Kategorie „Alarm", Quelle
 //     „monitoring"; Vertrag und SLA wie bei jedem Ticket (createTicket → resolveContract).
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const { PRIORITIES } = require("./sla");
 
 const SOURCES = ["status", "doku-rmm", "lookup"];
@@ -498,7 +498,7 @@ function createAlertIntake(deps) {
       if (!row || !["geloest", "geschlossen"].includes(status) || !actor) return { skipped: "kein-anlass" };
       const settings = readSettings(db);
       if (!settings.resolveSourceOnClose) return { skipped: "aus" };
-      if (!isReady()) return { skipped: "kein-secret" };
+      if (!canCall("doku")) return { skipped: "kein-secret" };
       const ids = q.unresolvedFor.all(row.id, "doku-rmm").map((r) => r.external_id);
       if (!ids.length) return { skipped: "keine-alarme" };
       const doFetch = opts.fetchImpl || ((...args) => globalThis.fetch(...args));

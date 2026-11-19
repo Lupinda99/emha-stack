@@ -39,7 +39,7 @@ function createNotifier(env = process.env, deps = {}) {
     return { enabled: true, via: "umgebung", notify, from };
   }
 
-  if (!serviceAuth.isReady(env)) {
+  if (!serviceAuth.canCall("settings", env)) {
     return { enabled: false, via: null, notify: async () => {}, refresh: async () => false, start: () => null };
   }
 

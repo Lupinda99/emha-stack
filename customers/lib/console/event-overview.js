@@ -37,7 +37,7 @@ async function overview(db, { fetchImpl, now = Date.now(), timeoutMs = 3000 } = 
   const rows = await Promise.all(apps.map(async (app) => {
     const rep = reported.get(app) || null;
     const base = { app, label: PRODUCER_LABELS[app] || app, retryRequestedAt: rep ? rep.retryRequestedAt : null };
-    if (LIVE_APPS.includes(app) && serviceAuth.isReady()) {
+    if (LIVE_APPS.includes(app) && serviceAuth.canCall(app)) {
       const r = await callModule(app, STATUS_PATH, { timeoutMs, fetchImpl });
       if (r.ok && r.data && typeof r.data === "object") {
         if (r.data.enabled === false) return { ...base, source: "off", pending: 0, dead: 0, lastError: null, lastDeadAt: null, at: now };
@@ -62,7 +62,7 @@ async function retry(db, app, { fetchImpl, now = Date.now() } = {}) {
   const slug = String(app || "").trim();
   if (slug === "customers") return { status: 200, body: { app: slug, mode: "direct", revived: reviveDeliveries(db, { now }) } };
   if (!PRODUCERS.includes(slug)) return { status: 400, body: { error: "Unbekannte App" } };
-  if (LIVE_APPS.includes(slug) && serviceAuth.isReady()) {
+  if (LIVE_APPS.includes(slug) && serviceAuth.canCall(slug)) {
     const r = await postModule(slug, RETRY_PATH, {}, { fetchImpl });
     if (r.ok) return { status: 200, body: { app: slug, mode: "direct", revived: Number(r.data && r.data.revived) || 0 } };
   }

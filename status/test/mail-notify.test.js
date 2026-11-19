@@ -2,7 +2,7 @@
 // bei jedem Zustandswechsel, und der E-Mail-Kanal mit der Reihenfolge Umgebungs-SMTP → zentraler
 // Konnektor → nichts. Eine Attrappe von settings läuft auf Port 3532.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +14,7 @@ process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-mail
 process.env.INTERNAL_SECRET = "app-secret";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 process.env.BRAND_NAME = "Beispiel IT";
-require("@emha/stack-core/service-auth-testkit").install("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "settings");
 process.env.SETTINGS_URL = "http://127.0.0.1:3532";
 for (const k of ["STATUS_SMTP_HOST", "STATUS_SMTP_PORT", "STATUS_SMTP_FROM", "CUSTOMERS_INTERNAL_SECRET"]) delete process.env[k];
 
@@ -111,14 +111,14 @@ test("Wartungsfenster: kein Zustandswechsel, also keine Mail", async () => {
 
 test("Ohne SETTINGS_INTERNAL_SECRET: kein Aufruf an settings", async () => {
   const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("status");
+  require("@emha/stack-core/service-auth-testkit").off("status", "settings");
   try {
     const id = heartbeatMonitor("Ohne Secret");
     await evaluateMonitor(db, db.prepare("SELECT * FROM monitors WHERE id = ?").get(id), Date.now(), []);
     await mailNotify.settle();
     assert.equal(calls.length, 0);
   } finally {
-    require("@emha/stack-core/service-auth-testkit").install("status");
+    require("@emha/stack-core/service-auth-testkit").on("status", "settings");
   }
 });
 

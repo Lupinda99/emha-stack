@@ -2,7 +2,7 @@
 // `backup.heartbeat.missed` — einmal je Zustandswechsel, mit der zentralen Kunden-uuid.
 // Geprüft wird die Outbox, nicht der Versand: der Kundenstamm läuft hier nicht.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +11,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-events-"));
 process.env.INTERNAL_SECRET = "app-secret";
-require("@emha/stack-core/service-auth-testkit").install("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // absichtlich tot — Versand darf scheitern
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 

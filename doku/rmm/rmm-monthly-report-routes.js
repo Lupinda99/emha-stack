@@ -577,7 +577,7 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
   let running = false;
 
   async function runOnce({ now = Date.now(), force = false } = {}) {
-    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
+    if (!serviceAuth.canCall("settings")) return { skipped: "kein-secret" };
     if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const month = R.previousMonthKey(now);
     if (!force && lastMonth === month) return { skipped: "schon-gesendet" };
@@ -643,7 +643,7 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
   }
 
   function start(intervalMs = TICK_MS) {
-    if (!serviceAuth.isReady()) return null;
+    if (!serviceAuth.canCall("settings")) return null;
     const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs);
     if (typeof timer.unref === "function") timer.unref();
     return timer;

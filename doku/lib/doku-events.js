@@ -106,7 +106,7 @@ function publicBase() {
 // Im Dienst: Emitter mit Postgres-Outbox (Migration 059). Ohne Geheimnis oder Bibliothek aus.
 function start(pool, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
   state.pool = pool;
-  if (!lib || !serviceAuth.isReady()) {
+  if (!lib || !serviceAuth.canCall("customers")) {
     if (log && typeof log.warn === "function") log.warn("doku: Ereignisse aus (Dienst-Schlüssel oder lib/stack-events.js fehlt).");
     return null;
   }

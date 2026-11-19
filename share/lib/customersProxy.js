@@ -102,7 +102,7 @@ function createCustomersProxy({
   const isFresh = (now) => cache && now - cache.at < cacheMs;
 
   async function cachedPart(key, empty, now) {
-    if (!serviceAuth.isReady()) return empty();
+    if (!serviceAuth.canCall("customers")) return empty();
     if (isFresh(now)) return cache[key];
     const recentFailure = failedAt !== null && now - failedAt < cacheMs;
     if (cache) {
@@ -119,7 +119,7 @@ function createCustomersProxy({
 
   return {
     async list(now = Date.now()) {
-      if (!serviceAuth.isReady()) return { customers: [], available: false };
+      if (!serviceAuth.canCall("customers")) return { customers: [], available: false };
       try {
         const { customers } = isFresh(now) ? cache : await refresh(now);
         return { customers, available: true };

@@ -1,7 +1,7 @@
 // „Verknüpft" (Paket objektref): GET /api/internal/related — Kunde → laufende und zuletzt erledigte
 // Durchläufe, Gerät → Durchläufe mit diesem Gerät. Auth wie attention (CUSTOMERS_INTERNAL_SECRET),
 // ohne Aufrufer leer, ungültige Referenz 400.
-require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +10,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-related-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("runbooks");
+require("@emha/stack-core/service-auth-testkit").on("runbooks", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "share", "sites", "speak", "status", "tickets");
 process.env.PUBLIC_BASE_URL = "https://runbooks.example.test";
 
 const { createApp } = require("../server");

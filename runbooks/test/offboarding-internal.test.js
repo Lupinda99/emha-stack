@@ -2,7 +2,7 @@
 // Technikers seine offenen Durchläufe und aktiven Zeitpläne. Nur lesend, nur mit dem
 // Kundenstamm-Geheimnis, sonst 404.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +11,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-offboarding-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("runbooks");
+require("@emha/stack-core/service-auth-testkit").on("runbooks", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "share", "sites", "speak", "status", "tickets");
 process.env.DOKU_URL = "http://127.0.0.1:1";
 
 const { createApp } = require("../server");

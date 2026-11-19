@@ -5,7 +5,7 @@
 // (Auth-Header X-Internal-Auth = CUSTOMERS_INTERNAL_SECRET, kein neues Geheimnis), was ohne
 // zentrale Kundenkennung still bleibt, der Verlaufseintrag beim Start, und dass "Kein automatisches
 // Starten ohne Klick" gilt — die Route wird nie von selbst aufgerufen, nur durch diesen Test.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -15,7 +15,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-runbook-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // absichtlich nicht erreichbar, der Sync-Pull ist hier nicht das Thema
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;

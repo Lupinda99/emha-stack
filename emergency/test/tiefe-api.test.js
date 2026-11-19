@@ -2,7 +2,7 @@
 // runbooks-Attrappe), Vorfall-Schnittstelle für doku (Fristen-Uhr, Meldeprotokoll), Attention mit
 // dueAt, Freigabe-Snapshot, Portal (Gültigkeit abgelaufen, Alarmierungsstufen), PDF.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

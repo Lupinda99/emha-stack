@@ -32,7 +32,7 @@ class EmergencyUnavailableError extends Error {
 }
 
 function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://emergency:3000", fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  const enabled = !!baseUrl && serviceAuth.isReady();
+  const enabled = !!baseUrl && serviceAuth.canCall("emergency");
   const pathOf = (centralId, incidentId) => `/api/internal/customers/${encodeURIComponent(centralId)}/incidents/doku/${encodeURIComponent(incidentId)}`;
 
   async function call(method, path, body, actor = "") {

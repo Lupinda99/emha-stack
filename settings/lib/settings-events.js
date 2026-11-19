@@ -17,7 +17,7 @@ const state = { emitter: null, base: "" };
 
 function start(db, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
   state.base = String(publicBase || "").replace(/\/+$/, "");
-  if (!lib || !require("@emha/stack-core/service-auth").isReady()) return null;
+  if (!lib || !require("@emha/stack-core/service-auth").canCall("customers")) return null;
   try {
     const adapter = lib.sqliteOutbox(db);
     adapter.init();

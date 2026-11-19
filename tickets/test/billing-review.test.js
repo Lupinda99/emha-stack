@@ -9,7 +9,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-billing-review-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
 
 const { getDb } = require("../lib/db");
 const B = require("../lib/billing");

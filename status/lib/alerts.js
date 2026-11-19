@@ -54,7 +54,7 @@ function setCentralConfigured(value) {
 }
 
 function startCentralStatusPolling(intervalMs = 60 * 1000) {
-  if (!serviceAuth.isReady() || smtpConfig()) return null;
+  if (!serviceAuth.canCall("settings") || smtpConfig()) return null;
   const tick = () => refreshCentralStatus().catch(() => {});
   tick();
   const timer = setInterval(tick, intervalMs);
@@ -65,7 +65,7 @@ function startCentralStatusPolling(intervalMs = 60 * 1000) {
 // "umgebung" | "zentral" | null
 function mailRoute() {
   if (smtpConfig()) return "umgebung";
-  if (serviceAuth.isReady() && centralConfigured) return "zentral";
+  if (serviceAuth.canCall("settings") && centralConfigured) return "zentral";
   return null;
 }
 
@@ -80,7 +80,7 @@ async function sendEmail(to, subject, text) {
     await transporter.sendMail({ from: cfg.from, to, subject, text });
     return;
   }
-  if (!serviceAuth.isReady()) throw new UserError("E-Mail-Versand ist nicht eingerichtet (STATUS_SMTP_* fehlt, kein zentraler Konnektor)");
+  if (!serviceAuth.canCall("settings")) throw new UserError("E-Mail-Versand ist nicht eingerichtet (STATUS_SMTP_* fehlt, kein zentraler Konnektor)");
   const r = await stackMail.sendMail({ app: "status", to: [to], subject, text });
   if (r.ok) return;
   if (r.reason === "kein-konnektor") {

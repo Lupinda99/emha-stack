@@ -1,6 +1,6 @@
 // Anbindung an den Kundenstamm aus der Tiefe-Runde 2026-09-26 (customers Pakete 3 und 5):
 // Abrechnungsstamm im DATEV-/CSV-Export und im Beleg, Auskunft-Endpunkt, „Ehemaliger Kontakt".
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +9,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-customers-tiefe-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;

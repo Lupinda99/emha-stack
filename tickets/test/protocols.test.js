@@ -12,7 +12,7 @@ const zlib = require("zlib");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-protocols-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

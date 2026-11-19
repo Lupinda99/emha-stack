@@ -1,14 +1,14 @@
 // Kundenportal — interne Endpunkte in customers (Spec §1.2, Schritt 1). Sicherheitsorientiert:
 // eigenes Geheimnis, Felder-Whitelist, Mandantengrenze über die üblichen Sperren (Papierkorb,
 // inaktiv, zusammengeführt, Portal aus, Zugang "kein").
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const crypto = require("crypto");
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");
 
 setup("customers-portal-");
-require("@emha/stack-core/service-auth-testkit").install("customers");
+require("@emha/stack-core/service-auth-testkit").on("customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 const { createApp } = require("../server");
 const portalContext = require("@emha/stack-core/portal-context");

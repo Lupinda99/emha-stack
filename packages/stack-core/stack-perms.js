@@ -416,7 +416,7 @@ function warnOnce(text) {
 async function permissionsFor(username) {
   const user = String(username || "");
   const { baseUrl } = config();
-  if (!serviceAuth.isReady() || typeof fetch !== "function") {
+  if (!serviceAuth.canCall("settings") || typeof fetch !== "function") {
     if (!strictMode()) return standardAnswer("kein-secret");
     warnOnce("stack-perms: Dienst-Schlüssel (SERVICE_KEY_<APP>) fehlt in Produktion — alle Nutzer ohne Admin-Gruppe sind gesperrt (nur lesen).");
     return lockedAnswer("kein-secret");
@@ -547,7 +547,7 @@ function createGuard({ isAdmin, username }) {
 }
 
 // Lauter Hinweis schon beim Start, nicht erst bei der ersten Anfrage.
-if (strictMode() && !serviceAuth.isReady()) {
+if (strictMode() && !serviceAuth.canCall("settings")) {
   console.error("stack-perms: KEIN Dienst-Schlüssel für die Rollenverwaltung (SERVICE_KEY_<APP>) — Produktion ist fail-closed, Rechte bleiben gesperrt, bis es gesetzt ist.");
 }
 

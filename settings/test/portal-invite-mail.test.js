@@ -6,7 +6,7 @@
 // für einen Mailversand-Pfad) und NICHT PORTAL_API_SECRET (das Portal selbst darf diesen Pfad nie
 // erreichen: es kennt weder die Klartext-Adresse noch soll es eigenmächtig Einladungen verschicken).
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");

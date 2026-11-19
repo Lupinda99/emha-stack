@@ -3,7 +3,7 @@
 // Schlüsselname), Kunden-ID statt zentraler Kennung, fremder Kunde → 404, Seriennummer/IP nur mit
 // devices:details, Fehlercodes (policy_denied, not_resolvable, held), Idempotency-Key, engeres
 // Rate-Limit für Handlungen, OpenAPI. doku ist eine Attrappe (options.apiFetch).
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +14,7 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-papi-rmm-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 process.env.SETTINGS_URL = "http://127.0.0.1:3571";
 process.env.API_RATE_MAX = "1000";
 process.env.API_ACTION_RATE_MAX = "20";

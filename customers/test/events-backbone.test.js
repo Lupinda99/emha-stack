@@ -1,7 +1,7 @@
 // Ereignis-Rückgrat (2026-10-01), zentrale Seite: ablehnender Ingest (Erzeuger, Pflichtfelder,
 // Rate) mit Reject-Protokoll, Outbox-Meldung der Apps, Zustellung an Abonnenten (Dispatcher),
 // Portal-Pfad, Übersicht/Erneut zustellen für settings, Attention und Timeline-Anzeige.
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");
@@ -9,7 +9,7 @@ const { setup, caller, listen, AUTH } = require("./helper");
 setup("customers-backbone-");
 process.env.DOMAIN = "beispiel.test";
 process.env.CONSOLE_PROXY_SECRET = "console-geheim";
-require("@emha/stack-core/service-auth-testkit").install("customers");
+require("@emha/stack-core/service-auth-testkit").on("customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const events = require("../lib/console/events");

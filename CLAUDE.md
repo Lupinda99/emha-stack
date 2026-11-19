@@ -49,7 +49,7 @@ Node/Express:
   `@emha/stack-core/http` (`X-Internal-Auth`, nur Caddy kennt das Geheimnis). App-zu-App-Aufrufe
   (`/api/internal/*`) nur über `serviceFetch`/`serviceAuth` aus `@emha/stack-core/service-auth`
   (Ed25519-Token, Allowlist je Route) — nie ein geteiltes Dienst-Geheimnis; „angebunden?" prüft
-  `serviceAuth.isReady()`. Tests: `@emha/stack-core/service-auth-testkit`. Gemeinsamer Servercode
+  `serviceAuth.canCall(<ziel>)`. Tests: `@emha/stack-core/service-auth-testkit`. Gemeinsamer Servercode
   liegt nur in `packages/stack-core`, nie als Kopie in `<app>/lib`.
 - Keine Inline-Scripts, keine `onclick=` (CSP `script-src 'self'`).
 - `package-lock.json` committen, Build mit `npm ci --omit=dev`.

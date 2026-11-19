@@ -171,7 +171,7 @@ function createWatchTickets({ baseUrl, publicBase, fetchImpl, outboxFile = null,
   // Meldet die Wechsel eines frisch geprüften Eintrags und schreibt entry.ticketAlerts fort. Ein
   // fehlgeschlagener Aufruf lässt den Zustand stehen — der nächste Lauf versucht es erneut.
   async function process(entry, { disable = false, reason } = {}) {
-    if (!serviceAuth.isReady()) return entry;
+    if (!serviceAuth.canCall("tickets")) return entry;
     const transitions = transitionsOf(entry, { disable, reason });
     if (!transitions.length) return entry;
     const next = { ...(entry.ticketAlerts || {}) };
@@ -205,7 +205,7 @@ function createWatchTickets({ baseUrl, publicBase, fetchImpl, outboxFile = null,
     return retrying;
   }
   async function retryPendingOnce() {
-    if (!serviceAuth.isReady() || !outboxFile) return 0;
+    if (!serviceAuth.canCall("tickets") || !outboxFile) return 0;
     let list = readOutbox();
     if (!list.length) return 0;
     const blocked = new Set();
@@ -244,7 +244,7 @@ function createWatchTickets({ baseUrl, publicBase, fetchImpl, outboxFile = null,
     return sent;
   }
 
-  return { process, send, retryPending, pending: () => readOutbox(), enabled: !!serviceAuth.isReady() };
+  return { process, send, retryPending, pending: () => readOutbox(), enabled: !!serviceAuth.canCall("tickets") };
 }
 
 module.exports = { findingsOf, transitionsOf, createWatchTickets, outboxBackoffMs, SSL_WARN_DAYS, DOMAIN_WARN_DAYS };

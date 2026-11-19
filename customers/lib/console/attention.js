@@ -105,7 +105,7 @@ function scrubItems(db, { env = process.env } = {}) {
     return [];
   }
   if (!row || !row.n) return [];
-  const noSecret = !serviceAuth.isReady(env);
+  const noSecret = !serviceAuth.canCall("tickets", env);
   const days = Math.floor((Date.now() - row.oldest) / SCRUB_DUE_MS);
   const base = moduleUrl("customers", env);
   return [{

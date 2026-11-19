@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // GET /api/internal/users (Paket rmm-p1-offboarding): doku fragt, wer in Authentik aktiv ist —
 // nur mit dem internen Geheimnis, nur Kennung/Name/Mail/aktiv, keine Dienstkonten.
 const { test, before, after } = require("node:test");
@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-internal-users-");
-require("@emha/stack-core/service-auth-testkit").install("settings");
+require("@emha/stack-core/service-auth-testkit").on("settings", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 const { createApp } = require("../server");
 const { createClient, createDirectory } = require("../lib/authentik");
 const { createFakeAuthentik } = require("../lib/authentik/fake");

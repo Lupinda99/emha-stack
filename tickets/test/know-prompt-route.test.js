@@ -5,7 +5,7 @@
 //  - POST /api/tickets/:id/know-entry/preview nennt, was entfernt würde, ohne know zu fragen,
 //  - POST /api/tickets/:id/know-entry schickt know nur noch bereinigte Texte (kein Rohwert).
 // Eine Attrappe von know läuft auf eigenem Port (Bauart wie test/know-entry-route.test.js).
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -15,7 +15,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-know-prompt-route-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;

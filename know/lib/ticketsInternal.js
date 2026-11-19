@@ -29,7 +29,7 @@ function cleanTicket(raw) {
 
 async function ticketsForEntry(entryId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const id = Number(entryId);
-  if (!serviceAuth.isReady() || !Number.isInteger(id) || id <= 0) return { available: false, tickets: [] };
+  if (!serviceAuth.canCall("tickets") || !Number.isInteger(id) || id <= 0) return { available: false, tickets: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();

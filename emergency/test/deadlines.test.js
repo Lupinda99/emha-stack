@@ -2,7 +2,7 @@
 // jährliche Prüfung der Notfallkarte, „Gültig bis“ des Handbuchs und die jährliche Übung in der
 // Normalform {kind, title, due, daysLeft, url, severity}. Kundenfilter, Zeitraum, Papierkorb.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,7 +12,7 @@ const http = require("http");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-deadlines-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("emergency");
+require("@emha/stack-core/service-auth-testkit").on("emergency", "customers", "doku", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 
 const stub = http.createServer((req, res) => {
   res.writeHead(req.headers["x-internal-auth"] === "console-secret" ? 200 : 404, { "content-type": "application/json" });

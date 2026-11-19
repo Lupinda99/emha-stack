@@ -12,7 +12,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-activities-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 
 const { openDb, migrate, SCHEMA, MIGRATIONS } = require("../lib/db");
 const AT = require("../lib/activity-types");

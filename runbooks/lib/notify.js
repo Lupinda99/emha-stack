@@ -12,7 +12,7 @@ const stackMail = require("@emha/stack-core/stack-mail");
 const EVENT = "runbooks.run_auto_started";
 
 function centralEnabled() {
-  return serviceAuth.isReady();
+  return serviceAuth.canCall("settings");
 }
 
 // trigger: "schedule" (Vorgabe) oder "new_customer" (Regel „Neuer Kunde → Vorlage“, 2026-09-29).

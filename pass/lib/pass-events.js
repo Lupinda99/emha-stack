@@ -23,7 +23,7 @@ try {
 const state = { emitter: null };
 
 function start(db, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
-  if (!lib || !serviceAuth.isReady()) {
+  if (!lib || !serviceAuth.canCall("customers")) {
     if (log && typeof log.warn === "function") log.warn("pass: Ereignisse aus (Dienst-Schlüssel SERVICE_KEY_PASS oder lib/stack-events.js fehlt).");
     return null;
   }

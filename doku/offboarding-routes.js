@@ -558,7 +558,7 @@ function externalFetcher({ fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}
     runbooks: process.env.RUNBOOKS_URL || "http://runbooks:3000",
   };
   return async (app, username) => {
-    if (!serviceAuth.isReady() || !urls[app] || !fetchImpl) return { available: false };
+    if (!serviceAuth.canCall(app) || !urls[app] || !fetchImpl) return { available: false };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {

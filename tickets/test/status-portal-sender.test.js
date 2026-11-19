@@ -16,7 +16,7 @@ process.env.INTERNAL_SECRET = "test";
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

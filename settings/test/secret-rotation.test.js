@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Paket secret-hygiene (2026-10-01): Einstellungen → System zeigt je Geheimnis die letzte Rotation aus
 // dem Rotationsprotokoll (nur Namen und Daten, gemountet read-only; nie die .env), markiert Fällige
 // mit Wort und meldet sie als einen Eintrag in der Aufmerksamkeit der Console (nur für Superuser).
@@ -11,7 +11,7 @@ const path = require("node:path");
 const H = require("./helper");
 
 H.setup("settings-secret-rotation-");
-require("@emha/stack-core/service-auth-testkit").install("settings");
+require("@emha/stack-core/service-auth-testkit").on("settings", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 const R = require("../lib/secret-rotation");
 const { createApp } = require("../server");
 

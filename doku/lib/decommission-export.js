@@ -29,7 +29,7 @@ function config(env = process.env) {
 async function latestExportPackage(centralId, { fetchImpl = globalThis.fetch, env = process.env, timeoutMs = TIMEOUT_MS, now = Date.now() } = {}) {
   const { baseUrl } = config(env);
   if (!centralId) return { available: false, reason: "nicht mit dem Kundenstamm verknüpft" };
-  if (!serviceAuth.isReady(env) || !fetchImpl) return { available: false, reason: "Kundenstamm nicht angebunden" };
+  if (!serviceAuth.canCall("customers", env) || !fetchImpl) return { available: false, reason: "Kundenstamm nicht angebunden" };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

@@ -6,7 +6,7 @@
 // Abwesenheitshinweis. profile liefert Nummern nur, wenn der Techniker sie für die Signatur
 // freigegeben hat. Kleiner Cache (60 s), damit eine Antwortserie nicht jedes Mal fragt.
 "use strict";
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://profile:3000";
 const DEFAULT_TIMEOUT_MS = 1500;
 const CACHE_MS = 60 * 1000;
@@ -21,7 +21,7 @@ function createProfileClient(overrides = {}) {
   const cache = new Map();
 
   async function getJson(path) {
-    if (!isReady()) return null;
+    if (!canCall("profile")) return null;
     const hit = cache.get(path);
     if (hit && now() - hit.at < CACHE_MS) return hit.data;
     const controller = new AbortController();

@@ -3,7 +3,7 @@
 // Versand mit Rückfrage und Mailkopie, Annahme im Portal (nur eigener Kunde, nur adressierter Kontakt),
 // Übergang in Ticket und Material, Beschaffung, Rechte (auch Preise).
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,11 +14,11 @@ const { execFile } = require("child_process");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-quotes-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.TICKETS_SMTP_HOST = "smtp.example.test";
 process.env.TICKETS_SMTP_PORT = "587";
@@ -84,7 +84,7 @@ const ITEMS = [
 before(async () => {
   settings.listen(0);
   await new Promise((r) => settings.once("listening", r));
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   server = createApp().listen(0);
   await new Promise((r) => server.once("listening", r));

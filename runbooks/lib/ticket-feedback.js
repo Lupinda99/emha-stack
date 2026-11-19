@@ -52,7 +52,7 @@ function buildNote({ kind, title, progressLabel, url, reason, actor, setStatus, 
 }
 
 function createTicketOutbox(db, { baseUrl, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, log = console } = {}) {
-  const enabled = () => serviceAuth.isReady();
+  const enabled = () => serviceAuth.canCall("tickets");
   const insert = db.prepare(
     `INSERT OR IGNORE INTO ticket_outbox (run_id, ticket_id, kind, payload_json, dedupe_key, created_at, attempts, next_attempt_at)
      VALUES (?, ?, ?, ?, ?, ?, 0, ?)`

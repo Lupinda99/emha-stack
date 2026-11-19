@@ -297,7 +297,7 @@ function createApp(options = {}) {
   // Quelle der Wahrheit; bei jeder Stoerung bleibt der Link einfach weg, nie ein Absturz.
   const SETTINGS_URL = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
   async function fetchPrivacyUrl() {
-    if (!serviceAuth.isReady()) return null;
+    if (!serviceAuth.canCall("settings")) return null;
     try {
       const res = await serviceAuth.serviceFetch("settings", `${SETTINGS_URL}/api/internal/company/privacy-url`, {
         headers: {},

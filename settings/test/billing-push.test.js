@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // P2: Rechnungsentwurf nach lexoffice/sevDesk (Tiefe-Audit A3 Paket 2) — mit Attrappe statt echter
 // API: Demo-Modus, feste Hosts, Kontaktsuche ohne stilles Anlegen, Sperre gegen doppelte Übertragung.
 const { test, before, after } = require("node:test");

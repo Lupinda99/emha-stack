@@ -49,7 +49,7 @@ function normalizeFacts(data) {
 // werden zu DokuUnavailableError (status 503), damit der Aufrufer sie von "nichts da" unterscheiden
 // kann.
 async function fetchDokuFacts({ baseUrl, centralId, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!serviceAuth.isReady()) throw new DokuUnavailableError("doku-Anbindung nicht konfiguriert (kein Dienst-Schlüssel)");
+  if (!serviceAuth.canCall("doku")) throw new DokuUnavailableError("doku-Anbindung nicht konfiguriert (kein Dienst-Schlüssel)");
   if (!centralId) throw new DokuUnavailableError("Kunde ist nicht mit dem Kundenstamm verknüpft");
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const root = String(baseUrl || "").replace(/\/+$/, "");

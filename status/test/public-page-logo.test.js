@@ -4,7 +4,7 @@
 // Token, ein unbekannter Token und ein Kunde ohne Logo müssen sich von außen nicht unterscheiden
 // lassen (alle 404, ohne Rumpf).
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

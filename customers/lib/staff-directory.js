@@ -9,7 +9,7 @@
 // (die Oberfläche fällt dann auf die bekannten Namen zurück). Ergebnis 5 Minuten im Speicher.
 "use strict";
 
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const CACHE_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 4000;
 
@@ -21,7 +21,7 @@ function createStaffDirectory({
 } = {}) {
   let cache = null;
   async function list() {
-    if (!isReady()) return null;
+    if (!canCall("settings")) return null;
     if (cache && now() - cache.at < cacheMs) return cache.users;
     try {
       const res = await serviceFetch("settings", `${String(url).replace(/\/+$/, "")}/api/internal/users`, {

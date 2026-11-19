@@ -87,7 +87,7 @@ function config() {
 }
 
 function enabled() {
-  return serviceAuth.isReady();
+  return serviceAuth.canCall("tickets");
 }
 
 function backoffMs(attempts) {

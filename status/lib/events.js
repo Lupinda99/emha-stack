@@ -17,7 +17,7 @@ function loadEmitter(db) {
   if (loaded) return emitter;
   loaded = true;
   emitter = null;
-  if (!serviceAuth.isReady()) return emitter;
+  if (!serviceAuth.canCall("customers")) return emitter;
   let lib;
   try {
     // Absichtlich dynamisch: die Datei darf fehlen, ohne dass der Dienst kippt.

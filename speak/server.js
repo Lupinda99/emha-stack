@@ -126,7 +126,7 @@ const customerAdapter = {
     return baseCustomerAdapter.findByLocalId(id);
   },
 };
-const SERVICE_READY = serviceAuth.isReady();
+const SERVICE_READY = serviceAuth.canCall("customers");
 const sync = createCustomerSync({
   app: "speak",
   baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",

@@ -2,7 +2,7 @@
 // customers, Geräteakte/Offboarding nur doku, Alarme status/doku/lookup, Mail-Eingang settings,
 // Anonymisieren customers, Runbook-Notiz runbooks, Portal portal), alter Weg nur ohne strict,
 // Nutzer-Kopfzeilen nur vom legitimen Absender, App-Sperre bleibt am Caddy-Geheimnis.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");

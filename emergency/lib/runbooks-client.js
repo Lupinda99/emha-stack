@@ -13,7 +13,7 @@ class RunbooksUnavailableError extends Error {
 }
 
 function createRunbooksClient({ baseUrl, fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}) {
-  const enabled = !!baseUrl && serviceAuth.isReady();
+  const enabled = !!baseUrl && serviceAuth.canCall("runbooks");
 
   async function call(method, path, body, { timeout = timeoutMs } = {}) {
     if (!enabled) throw new RunbooksUnavailableError("Prozesse (runbooks) sind nicht angebunden.");

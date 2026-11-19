@@ -17,7 +17,7 @@ function config() {
 
 async function call(method, path, { body, timeoutMs = 4000, headers = {} } = {}) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall("customers")) return { ok: false, reason: "kein-secret" };
   try {
     const init = { method, headers: { Accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) };
     if (body !== undefined) {
@@ -60,7 +60,7 @@ async function liveContact(contactId) {
 // eigenen Sitzung, nie einen Pfad-Parameter -- sonst ließe sich das Logo jedes Kunden erraten).
 async function customerLogo(customerId) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false };
+  if (!serviceAuth.canCall("customers")) return { ok: false };
   try {
     const res = await serviceFetch("customers", `${baseUrl}/api/internal/portal/customers/${encodeURIComponent(customerId)}/logo`, {
       headers: {},

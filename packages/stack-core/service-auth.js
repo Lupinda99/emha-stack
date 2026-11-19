@@ -123,6 +123,16 @@ function hasOwnKey(app, env = process.env) {
 function isReady(env = process.env) {
   return hasOwnKey(currentApp(env), env);
 }
+// „Anbindung an <target> eingerichtet": isReady() UND der Zieldienst steht in SERVICE_PUBKEYS UND er
+// ist nicht per SERVICE_OFF (Kommaliste, z. B. "customers,settings") gezielt abgeschaltet. Ersetzt die
+// früheren Einzel-Schalter je Geheimnis (CUSTOMERS_INTERNAL_SECRET gesetzt? …); SERVICE_OFF nutzen
+// vor allem Tests, im Betrieb ist es leer.
+function canCall(target, env = process.env) {
+  const t = normalizeApp(target) === "sites-gateway" ? "sites" : normalizeApp(target);
+  if (!t || !isReady(env)) return false;
+  const off = String(env.SERVICE_OFF || "").split(",").map(normalizeApp).filter(Boolean);
+  return !off.includes(t) && publicKeys(env).has(t);
+}
 
 function startupCheck({ app, env = process.env, log = console } = {}) {
   const me = normalizeApp(app) || currentApp(env);
@@ -380,6 +390,7 @@ module.exports = {
   callerApp,
   hasOwnKey,
   isReady,
+  canCall,
   startupCheck,
   publicKeys,
   logLimited,

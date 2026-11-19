@@ -1,7 +1,7 @@
 // Feinschliff A (Tiefe-Audit T1): E11 Vorfall-Lebenszyklus (Abschluss aus doku, „Heute“),
 // E12 Kundenzusammenführung ohne Dubletten, E13 Einwilligungs-Abgleich der Mitarbeiterkontakte.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

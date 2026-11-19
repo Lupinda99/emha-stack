@@ -58,7 +58,7 @@ function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIM
 
   return {
     async devices(centralId) {
-      if (!serviceAuth.isReady() || !centralId) return { devices: [], available: false };
+      if (!serviceAuth.canCall("doku") || !centralId) return { devices: [], available: false };
       let res;
       try {
         res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {

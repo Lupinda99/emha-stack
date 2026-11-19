@@ -2,7 +2,7 @@
 // Alarm-Eingang, Marker in der Ticketakte, Übersicht, Problem-Ticket anlegen / hinzufügen,
 // Eltern/Kind, Mitlösen, Ignorieren, Wissenssuche, Rechte (tickets.bearbeiten), interne Route für
 // doku (Absender doku, Kundenfilter), Cockpit-Zahl, Attention und Ereignis.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -20,7 +20,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-recurrence-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.SERVICE_KEY_TICKETS = KEYS.tickets.priv;

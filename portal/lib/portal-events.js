@@ -22,7 +22,7 @@ try {
 const state = { emitter: null };
 
 // transport(body) → { ok, status, body } (customers-client.postEvents).
-function start(db, { transport, enabled = serviceAuth.isReady(), log = console } = {}) {
+function start(db, { transport, enabled = serviceAuth.canCall("customers"), log = console } = {}) {
   if (!lib || !enabled || typeof transport !== "function") return null;
   try {
     const adapter = lib.sqliteOutbox(db);

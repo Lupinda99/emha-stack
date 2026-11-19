@@ -5,7 +5,7 @@
 // je Kontakt bremst (10/min), (4) „Datei an uns senden“ ungepuffert an share streamt, mit CSRF,
 // Größen- und Mengengrenzen, und (5) die Seiten in Sie-Form mit Zeichen + Wort anzeigen.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("portal", { off: ["doku", "go", "labels", "lookup", "pass", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

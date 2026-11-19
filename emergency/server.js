@@ -146,7 +146,7 @@ function createApp() {
   // Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Sync aus: die App läuft lokal weiter wie bisher,
   // Tests brauchen keinen Kundenstamm. refs sind alle Tabellen mit Fremdschlüssel auf customers.id.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-  const SERVICE_READY = serviceAuth.isReady();
+  const SERVICE_READY = serviceAuth.canCall("customers");
   // „Aus doku übernehmen" (Paket K): dasselbe Geheimnis wie beim Kundenstamm-Abgleich, kein neues
   // — doku prüft seine /api/internal/customers/*-Routen ebenfalls gegen CUSTOMERS_INTERNAL_SECRET
   // (siehe doku/central-customers.js). DOKU_URL folgt derselben Konvention wie CUSTOMERS_URL: fester
@@ -2301,7 +2301,7 @@ function createApp() {
   // überfällige Prüfungen, an tool-emergency. Läuft nur mit SETTINGS_INTERNAL_SECRET; ob die Mail
   // wirklich rausgeht, entscheidet settings (Ereignis emergency.review_due, Vorgabe aus). Wirft nie.
   async function runReminders(now = Date.now()) {
-    if (!serviceAuth.isReady()) return { sent: false, reason: "kein-secret" };
+    if (!serviceAuth.canCall("settings")) return { sent: false, reason: "kein-secret" };
     const month = new Date(now).toISOString().slice(0, 7);
     const key = `${REMINDER_EVENT}:${month}`;
     if (db.prepare("SELECT 1 FROM reminder_log WHERE key = ?").get(key)) return { sent: false, reason: "schon-verschickt" };

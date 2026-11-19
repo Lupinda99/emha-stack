@@ -5,7 +5,7 @@
 // Annahme mitgibt und (5) Fehler der Ziel-App (400/409/404) richtig abbildet. Die Mandantentrennung
 // selbst testet tickets/test/quotes.test.js.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("portal", { off: ["doku", "go", "labels", "lookup", "pass", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

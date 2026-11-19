@@ -3,7 +3,7 @@
 // dem Recht „Kundenportal freischalten“ in der Kundenakte einschaltet. Der Live-Check liefert die
 // freigeschalteten Abschnitte im signierten Kontext UND im Klartext (nur für die Navigation).
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const fs = require("fs");
 const path = require("path");
 const { test, before, after } = require("node:test");
@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH, USER } = require("./helper");
 
 setup("customers-portal-sections-");
-require("@emha/stack-core/service-auth-testkit").install("customers");
+require("@emha/stack-core/service-auth-testkit").on("customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

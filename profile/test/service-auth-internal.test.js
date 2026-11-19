@@ -13,7 +13,7 @@ function pair() {
     pub: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
   };
 }
-const APPS = ["profile", "tickets", "emergency", "doku"];
+const APPS = ["profile", "tickets", "emergency", "doku", "settings"]; // settings: Ziel des Clients (canCall)
 const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 process.env.SERVICE_KEY_PROFILE = KEYS.profile.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");

@@ -1,7 +1,7 @@
 // Alarm → Ticket (Paket alarm-ticket): POST /api/internal/alerts mit eigenem Geheimnis, Dedupe je
 // (Quelle, externe ID), „erneut ausgelöst", Erholung, Auto-Lösen, Sturmschutz/Sammelticket,
 // Einstellungen und die Anzeige in der Ticketakte.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +10,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-alerts-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "doku");
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.DOMAIN = "example.test";
 delete process.env.TICKETS_SMTP_HOST;

@@ -10,7 +10,7 @@
 // Grundsatz wie die übrigen internen Clients: NIE werfen.
 "use strict";
 
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 function config() {
   return {
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
@@ -26,7 +26,7 @@ function reasonFor(status) {
 
 async function post(path, body, { timeoutMs = 8000 } = {}) {
   const { baseUrl } = config();
-  if (!isReady()) return { ok: false, reason: "kein-secret" };
+  if (!canCall("settings")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}${path}`, {
       method: "POST",

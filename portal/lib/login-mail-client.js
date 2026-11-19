@@ -36,7 +36,7 @@ function reasonFor(status) {
 // wurde — settings baut ihn in den Text ein (prüft das Format selbst).
 async function sendLoginMail({ to, link, code = null }, { timeoutMs = 10000 } = {}) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall("settings")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/login-mail`, {
       method: "POST",

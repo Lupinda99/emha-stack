@@ -2,7 +2,7 @@
 // Übernahme alter Kanäle (idempotent, Adresse bleibt stehen), Versand über settings, Regeln mit
 // settings-Kanal (lokale Spiegelzeile), Anlegen/Löschen hier nur noch 410.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,7 +12,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-central-ch-"));
 process.env.INTERNAL_SECRET = "app-secret";
-require("@emha/stack-core/service-auth-testkit").install("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 delete process.env.STATUS_SMTP_HOST;
@@ -49,7 +49,7 @@ before(async () => {
   });
   await new Promise((r) => fakeServer.listen(0, "127.0.0.1", r));
   process.env.SETTINGS_URL = `http://127.0.0.1:${fakeServer.address().port}`;
-  require("@emha/stack-core/service-auth-testkit").install("status");
+  require("@emha/stack-core/service-auth-testkit").on("status", "settings");
 });
 after(() => fakeServer && fakeServer.close());
 

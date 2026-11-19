@@ -2,7 +2,7 @@
 // Tickets, IDOR, CSRF, Header. Läuft gegen echte lokale HTTP-Doubles für customers/tickets/settings
 // (test/helpers/fake-services.js) -- derselbe Client-Code wie live, kein separater Mock-Pfad.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("portal", { off: ["doku", "go", "labels", "lookup", "pass", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,7 +12,7 @@ const crypto = require("crypto");
 
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-test-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("portal");
+require("@emha/stack-core/service-auth-testkit").on("portal", "customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 // Review 2026-09-24, Befund 6: die Verwaltungs-Endpunkte (/api/internal/contacts/*, nur customers
 // ruft sie auf) bekommen ein EIGENES Geheimnis -- NICHT mehr PORTAL_API_SECRET.
 require("@emha/stack-core/service-auth-testkit").install("portal");

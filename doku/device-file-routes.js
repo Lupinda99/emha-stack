@@ -101,7 +101,7 @@ function callerHeaders(caller) {
 }
 
 async function fetchDeviceTickets({ ticketsUrl, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, open: [], closed: [], canCreate: false };
+  if (!serviceAuth.canCall("tickets") || !centralId || !deviceKey) return { available: false, open: [], closed: [], canCreate: false };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
@@ -127,7 +127,7 @@ async function fetchDeviceTickets({ ticketsUrl, centralId, deviceKey, caller, fe
 // (Paket D2 wiederkehrend, 2026-10-01): „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Nur Anzeige;
 // dieselbe Rückwärtsregel wie fetchDeviceTickets — nie eine Ausnahme, die die Akte sprengt.
 async function fetchDeviceRecurrences({ ticketsUrl, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, items: [] };
+  if (!serviceAuth.canCall("tickets") || !centralId || !deviceKey) return { available: false, items: [] };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/recurrences?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
@@ -149,7 +149,7 @@ async function fetchDeviceRecurrences({ ticketsUrl, centralId, deviceKey, caller
 // Ziele einer Seite in einem Aufruf ab. Dieselbe Rückwärtsregel bei Ausfall wie oben.
 async function fetchMonitorsByTarget({ statusUrl, targets, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, maxTargets = 10 }) {
   const list = (targets || []).map((t) => String(t || "").trim()).filter(Boolean).slice(0, maxTargets);
-  if (!serviceAuth.isReady() || list.length === 0) return { available: !!serviceAuth.isReady(), items: [] };
+  if (!serviceAuth.canCall("status") || list.length === 0) return { available: !!serviceAuth.canCall("status"), items: [] };
   try {
     const res = await timeoutFetch(
       `${statusUrl}/api/internal/monitors/by-target?targets=${encodeURIComponent(list.join(","))}`,
@@ -170,7 +170,7 @@ async function fetchMonitorsByTarget({ statusUrl, targets, fetchImpl, timeoutMs 
 // Rückwärtsregel bei Ausfall wie oben — der Aufruf-Ort in device-file-ui.js zeigt dann eine
 // eigene Fehlermeldung statt eines allgemeinen Absturzes.
 async function createDeviceMonitor({ statusUrl, host, deviceName, centralId, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!serviceAuth.isReady() || !host) return { ok: false, error: "Kein Ziel für einen Monitor (Gerät hat keine IP)." };
+  if (!serviceAuth.canCall("status") || !host) return { ok: false, error: "Kein Ziel für einen Monitor (Gerät hat keine IP)." };
   try {
     const res = await timeoutFetch(
       `${statusUrl}/api/internal/monitors/from-device`,
@@ -195,7 +195,7 @@ async function createDeviceMonitor({ statusUrl, host, deviceName, centralId, fet
 // 2026-09-24 "Rückverweise", Auftrag Punkt 2, Karte "Runbooks" der Akte). Dieselbe
 // Rückwärtsregel bei Ausfall wie fetchDeviceTickets oben — nie eine Ausnahme, die die Akte sprengt.
 async function fetchDeviceRuns({ runbooksUrl, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, runs: [] };
+  if (!serviceAuth.canCall("runbooks") || !centralId || !deviceKey) return { available: false, runs: [] };
   try {
     const res = await timeoutFetch(
       `${runbooksUrl}/api/internal/devices/runs?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
@@ -217,7 +217,7 @@ async function fetchDeviceRuns({ runbooksUrl, centralId, deviceKey, fetchImpl, t
 // Schlüssel (siehe emergency/server.js "Aus doku übernehmen", Paket K). Dieselbe Rückwärtsregel
 // bei Ausfall wie oben -- { available: false, system: null }, nie eine Ausnahme.
 async function fetchEmergencySystem({ emergencyUrl, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, system: null };
+  if (!serviceAuth.canCall("emergency") || !centralId || !deviceKey) return { available: false, system: null };
   try {
     const res = await timeoutFetch(
       `${emergencyUrl}/api/internal/customers/${encodeURIComponent(centralId)}/systems/by-source?key=${encodeURIComponent(deviceKey)}`,
@@ -238,7 +238,7 @@ async function fetchEmergencySystem({ emergencyUrl, centralId, deviceKey, fetchI
 // Geräteliste. Dieselbe Rückwärtsregel bei Ausfall wie oben (nie eine Ausnahme).
 async function fetchTicketCountsByDevice({ ticketsUrl, centralId, deviceKeys, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const keys = (deviceKeys || []).map((k) => String(k || "").trim()).filter(Boolean).slice(0, LIST_TARGET_LIMIT);
-  if (!serviceAuth.isReady() || !centralId) return { available: false, items: [] };
+  if (!serviceAuth.canCall("tickets") || !centralId) return { available: false, items: [] };
   if (keys.length === 0) return { available: true, items: [] };
   try {
     const res = await timeoutFetch(
@@ -259,7 +259,7 @@ async function fetchTicketCountsByDevice({ ticketsUrl, centralId, deviceKeys, ca
 // dasselbe Muster wie tickets/lib/know-search.js). Dieselbe Rückwärtsregel bei Ausfall wie oben.
 async function fetchKnowledge({ knowUrl, query, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const q = String(query || "").trim().slice(0, 200);
-  if (!serviceAuth.isReady() || !q) return { available: !!serviceAuth.isReady(), items: [] };
+  if (!serviceAuth.canCall("know") || !q) return { available: !!serviceAuth.canCall("know"), items: [] };
   try {
     const res = await timeoutFetch(
       `${knowUrl}/api/internal/search?q=${encodeURIComponent(q)}`,

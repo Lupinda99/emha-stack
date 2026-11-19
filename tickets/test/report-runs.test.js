@@ -2,7 +2,7 @@
 // Versand merkt sich den Monat in der Tabelle report_runs statt im Speicher — ein Neustart im
 // Sendefenster verschickt nicht noch einmal. Mit einer Attrappe von settings (Mail-Dienst).
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,8 +12,8 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-report-runs-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_SMTP_PORT", "TICKETS_SMTP_FROM", "TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS"]) delete process.env[k];
 
 const RR = require("../lib/report-runs");
@@ -171,7 +171,7 @@ test("Schalter aus oder kein Geheimnis: wie bisher übersprungen", async () => {
   assert.deepEqual(await app.runMonthlyReportSend(T("2026-12-01T05:00:00Z")), { skipped: "aus" });
   await fetch(`${base}/api/settings/report-monthly-auto`, { method: "PUT", headers: { ...ADMIN, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
   const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+  require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
   assert.deepEqual(await app.runMonthlyReportSend(T("2026-12-01T05:00:00Z")), { skipped: "kein-secret" });
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 });

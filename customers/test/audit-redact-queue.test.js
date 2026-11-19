@@ -3,7 +3,7 @@
 // Schreibvorgang vor (meta), retry() meldet sie mit Dienst-Token (nie mit einem Geheimnis) und trägt
 // erst nach Bestätigung aus. Ohne eigenen Dienstschlüssel wird gar nicht erst gefragt.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -28,7 +28,7 @@ before(() => {
   const { privateKey } = crypto.generateKeyPairSync("ed25519");
   process.env.SERVICE_KEY_CUSTOMERS = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
   process.env.SETTINGS_URL = "http://settings.test:3000";
-  require("@emha/stack-core/service-auth-testkit").install("customers");
+  require("@emha/stack-core/service-auth-testkit").on("customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 });
 after(() => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 

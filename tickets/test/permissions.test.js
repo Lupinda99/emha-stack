@@ -1,6 +1,6 @@
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js): ein nachgebauter settings-Dienst
 // liefert je Nutzer die Rechte, tickets setzt sie durch.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -48,7 +48,7 @@ async function call(method, url, { body, headers = ADMIN } = {}) {
 before(async () => {
   settings.listen(0);
   await new Promise((r) => settings.once("listening", r));
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   server = createApp().listen(0);
   await new Promise((r) => server.once("listening", r));

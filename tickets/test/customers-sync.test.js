@@ -2,7 +2,7 @@
 // im fertigen Image nicht daneben verfügbar — deshalb baut diese Datei einen kleinen HTTP-Stub,
 // der genau die Pfade beantwortet, die lib/customers-sync.js und lib/customer-lookup.js anfragen
 // (siehe docs/superpowers/specs/2026-09-21-kundenstamm-design.md, Abschnitt "Interne API").
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +14,7 @@ process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-cu
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.CUSTOMERS_URL;
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 
 const { createApp } = require("../server");
 const { getDb, openDb, migrate, UNASSIGNED_CUSTOMER, deactivateUnassignedCentrally } = require("../lib/db");
@@ -109,8 +109,8 @@ after(() => stubServer.close());
 async function bootApp(env = {}) {
   if (env.customersUrl !== undefined) process.env.CUSTOMERS_URL = env.customersUrl;
   else delete process.env.CUSTOMERS_URL;
-  if (env.customersSecret !== undefined) require("@emha/stack-core/service-auth-testkit").install("tickets");
-  else require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+  if (env.customersSecret !== undefined) require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
+  else require("@emha/stack-core/service-auth-testkit").off("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
   const app = createApp();
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));

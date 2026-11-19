@@ -40,7 +40,7 @@ function deviceList(data) {
 }
 
 async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!serviceAuth.isReady()) return { available: false, reason: "kein-secret", devices: [] };
+  if (!serviceAuth.canCall("doku")) return { available: false, reason: "kein-secret", devices: [] };
   if (!centralId) return { available: false, reason: "keine-central-id", devices: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");

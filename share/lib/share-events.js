@@ -22,7 +22,7 @@ const state = { emitter: null, base: "" };
 
 function start({ dataDir, baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
   state.base = String(publicBase || "").replace(/\/+$/, "");
-  if (!lib || !serviceAuth.isReady() || !dataDir) {
+  if (!lib || !serviceAuth.canCall("customers") || !dataDir) {
     if (log && typeof log.warn === "function") log.warn("share: Ereignisse aus (Dienst-Schlüssel oder lib/stack-events.js fehlt).");
     return null;
   }

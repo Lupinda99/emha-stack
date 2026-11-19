@@ -130,7 +130,7 @@ function createApp() {
   // läuft mit der lokalen Liste wie bisher weiter, Kunden anlegen/umbenennen/löschen antwortet 503.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 
-  const SERVICE_READY = serviceAuth.isReady();
+  const SERVICE_READY = serviceAuth.canCall("customers");
   const sync = SERVICE_READY
     ? createCustomerSync({
         app: "runbooks",
@@ -2304,7 +2304,7 @@ function createApp() {
   // idempotent (run_reminders bzw. ticket_outbox) und werfen nie.
   const stackMail = require("@emha/stack-core/stack-mail");
   app.sendReminders = (now = Date.now()) =>
-    reminders.sendReminders(db, { now, notify: stackMail.notify, runUrl, enabled: serviceAuth.isReady() });
+    reminders.sendReminders(db, { now, notify: stackMail.notify, runUrl, enabled: serviceAuth.canCall("settings") });
   app.flushTicketOutbox = (now = Date.now()) => outbox.flush(now);
 
   // Central error handler (4-arg signature, registered last as Express requires). It never returns

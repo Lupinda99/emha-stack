@@ -13,7 +13,7 @@ const TIMEOUT_MS = 4000;
 
 function createSettingsClient({ url = process.env.SETTINGS_URL || "http://settings:3000", fetchImpl = fetch, timeoutMs = TIMEOUT_MS } = {}) {
   async function call(method, path, body) {
-    if (!serviceAuth.isReady()) return { ok: false, reason: "nicht-verbunden" };
+    if (!serviceAuth.canCall("settings")) return { ok: false, reason: "nicht-verbunden" };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -39,7 +39,7 @@ function createSettingsClient({ url = process.env.SETTINGS_URL || "http://settin
   }
   const q = (user) => `?user=${encodeURIComponent(user)}`;
   return {
-    connected: !!serviceAuth.isReady(),
+    connected: !!serviceAuth.canCall("settings"),
     notifications: (user) => call("GET", `/api/internal/user-notifications${q(user)}`),
     setNotifications: (user, changes) => call("PUT", `/api/internal/user-notifications${q(user)}`, changes),
     security: (user) => call("GET", `/api/internal/user-security${q(user)}`),

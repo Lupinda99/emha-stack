@@ -6,7 +6,7 @@
 // /api/internal/customers/:centralId/summary). Alles, was schiefgehen
 // kann (kein Dienst-Schlüssel, runbooks nicht erreichbar, Zeitüberschreitung), endet in { available: false,
 // reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://runbooks:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 
@@ -20,7 +20,7 @@ function config(overrides) {
 
 async function doCall(path, { method = "GET", body, ...overrides } = {}) {
   const { baseUrl, timeoutMs, fetchImpl } = config(overrides);
-  if (!isReady()) return { available: false, reason: "kein-secret" };
+  if (!canCall("runbooks")) return { available: false, reason: "kein-secret" };
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

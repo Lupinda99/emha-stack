@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Paket service-auth: interne Routen von emergency per Dienst-Token mit Absender je Route
 // (Console customers, Systeme je Quelle und Vorfälle doku, Portal portal), alter Weg nur ohne
 // strict, X-Doku-Actor nur vom legitimen Absender, App-Sperre am Caddy-Geheimnis.

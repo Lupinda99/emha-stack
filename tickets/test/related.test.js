@@ -2,7 +2,7 @@
 // Kunde → offene/zuletzt gelöste Tickets und Verträge; Gerät → Tickets mit diesem Gerät; Ticket →
 // Kunde, Gerät, Angebot, Projekt; Wissenseintrag → verknüpfte Tickets. Immer nach den Rechten des
 // Aufrufers (X-Console-Actor/-Groups), ohne Aufrufer leer.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +11,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-related-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.DOMAIN = "example.test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";

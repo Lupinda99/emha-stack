@@ -20,7 +20,7 @@ try {
 // Tests und createApp() ohne Netz auskommen.
 function createRunbookEvents(db, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
   let emitter = null;
-  if (lib && serviceAuth.isReady()) {
+  if (lib && serviceAuth.canCall("customers")) {
     try {
       const adapter = lib.sqliteOutbox(db);
       adapter.init();

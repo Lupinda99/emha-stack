@@ -3,7 +3,7 @@
 // erledigen“ und aktiv an der Vorlage; Aufgaben nachträglich aus einer Vorlage; Verlaufseintrag beim
 // Abhaken; Reihenfolge per Befehl; Rückfrage/Sperre beim Schließen; Portal sieht nichts davon;
 // API v1 (GET /tickets/:id/tasks, POST /tickets/:id/tasks/:taskId/done).
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,10 +14,10 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-d3b-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 process.env.SETTINGS_URL = "http://127.0.0.1:3572";
 process.env.API_RATE_MAX = "1000";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "settings", "know", "runbooks", "emergency", "share", "status");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 

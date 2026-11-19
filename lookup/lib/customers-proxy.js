@@ -135,7 +135,7 @@ function createCustomersProxy({
   const isFresh = () => cache && now() - cache.at < cacheMs;
 
   async function cachedPart(key, empty) {
-    if (!serviceAuth.isReady()) return empty();
+    if (!serviceAuth.canCall("customers")) return empty();
     if (isFresh()) return cache[key];
     const recentFailure = failedAt !== null && now() - failedAt < cacheMs;
     if (cache) {
@@ -155,7 +155,7 @@ function createCustomersProxy({
     // (die App läuft ohne Kundenstamm weiter, das Auswahlfeld degradiert zu Freitext). Ein
     // Fehlschlag wird hier nicht gecacht: der nächste Aufruf versucht es erneut.
     async list() {
-      if (!serviceAuth.isReady()) return { customers: [], available: false };
+      if (!serviceAuth.canCall("customers")) return { customers: [], available: false };
       try {
         return (isFresh() ? cache : await refresh()).data;
       } catch {

@@ -7,7 +7,7 @@ const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");
 
 async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
-  if (!serviceAuth.isReady() || !fetchImpl) return null;
+  if (!serviceAuth.canCall("settings") || !fetchImpl) return null;
   const base = (process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);

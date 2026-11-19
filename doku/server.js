@@ -193,7 +193,7 @@ app.get("/readyz", async (req, res) => {
 // tatsächlichen Request ausgewertet, zu dem Zeitpunkt ist `pool` längst zugewiesen (dasselbe
 // Hoisting, auf das sich /metrics weiter unten schon verlässt).
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-const SERVICE_READY = serviceAuth.isReady();
+const SERVICE_READY = serviceAuth.canCall("customers");
 
 // Interne Dienst-Endpunkte vor der App-Sperre (Kundenstamm, Console, Bericht, Rückkanäle) → routes/internal.js
 require("./routes/internal")(app, deps);

@@ -59,7 +59,7 @@ function createCustomerAutomation({ app = "", env = process.env, fetchImpl = nul
   const warned = new Set();
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const baseUrl = () => String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
-  const configured = () => serviceAuth.isReady(env);
+  const configured = () => serviceAuth.canCall("customers", env);
   const out = (v, source) => ({ autoTickets: v.autoTickets, autoResolve: v.autoResolve, source });
 
   async function load(id) {

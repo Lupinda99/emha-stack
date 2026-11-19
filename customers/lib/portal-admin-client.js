@@ -8,7 +8,7 @@
 // ergibt {ok:false, reason}, der Aufrufer entscheidet über die Fehlermeldung.
 "use strict";
 
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 function config() {
   return {
     baseUrl: String(process.env.PORTAL_URL || "http://portal:3000").replace(/\/+$/, ""),
@@ -17,7 +17,7 @@ function config() {
 
 async function call(method, path, { timeoutMs = 5000 } = {}) {
   const { baseUrl } = config();
-  if (!isReady()) return { ok: false, reason: "kein-secret" };
+  if (!canCall("portal")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("portal", `${baseUrl}${path}`, {
       method,

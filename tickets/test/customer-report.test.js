@@ -14,7 +14,7 @@ process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-ku
 process.env.INTERNAL_SECRET = "test";
 process.env.BRAND_NAME = "Beispiel IT";
 delete process.env.TICKETS_SMTP_HOST;
-require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
 
 const MR = require("../lib/monthly-report");
 const CR = require("../lib/customer-report");

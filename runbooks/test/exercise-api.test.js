@@ -1,7 +1,7 @@
 // Notfallübungen aus emergency als Durchlauf (emergency-tiefe E6): nur Übungsvorlagen, nur aktive
 // Kunden, 404 ohne CUSTOMERS_INTERNAL_SECRET, Rückverweis auf die Übung, Stand abfragen.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +10,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-exercise-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("runbooks");
+require("@emha/stack-core/service-auth-testkit").on("runbooks", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "share", "sites", "speak", "status", "tickets");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

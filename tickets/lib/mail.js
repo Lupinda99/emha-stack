@@ -11,7 +11,7 @@
 const fs = require("fs");
 const nodemailer = require("nodemailer");
 const stackMail = require("@emha/stack-core/stack-mail");
-const { isReady } = require("@emha/stack-core/service-auth");
+const { canCall } = require("@emha/stack-core/service-auth");
 const ssrf = require("@emha/stack-core/ssrf-guard");
 
 const CENTRAL_STATUS_INTERVAL_MS = 60 * 1000;
@@ -41,7 +41,7 @@ function envSmtpAvailable() {
 }
 
 function centralConfigured() {
-  return isReady() && central.configured;
+  return canCall("settings") && central.configured;
 }
 
 // "umgebung" | "zentral" | null — für Oberfläche, Benachrichtigungen und Tests.
@@ -82,7 +82,7 @@ function setCentralStatus(next) {
 
 // Takt für den Abgleich (unref'd, hält den Prozess nicht am Leben). Ohne Secret gar nicht erst.
 function startCentralStatusPolling(intervalMs = CENTRAL_STATUS_INTERVAL_MS) {
-  if (!isReady()) return null;
+  if (!canCall("settings")) return null;
   const tick = () => refreshCentralStatus().catch(() => {});
   tick();
   const timer = setInterval(tick, intervalMs);
@@ -209,7 +209,7 @@ async function sendMail(message, context, { mailbox = null } = {}) {
       return null;
     }
   }
-  if (!isReady()) return null;
+  if (!canCall("settings")) return null;
   const r = await stackMail.sendMail(toCentralMessage(message));
   if (!r.ok) {
     // „kein-konnektor" ist der Normalfall einer Installation ohne Mail — kein Fehlerlärm im Log.

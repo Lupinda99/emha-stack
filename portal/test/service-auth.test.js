@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("portal"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("portal", { off: ["doku", "go", "labels", "lookup", "pass", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Paket service-auth: Verwaltungs-Endpunkte des Portals (/api/internal/contacts/*) nur per
 // Dienst-Token von customers (PORTAL_ADMIN_SECRET öffnet nichts mehr), App-Sperre am Caddy-Geheimnis;
 // das Portal schickt seine Aufrufe an customers/tickets/know … mit Token für das jeweilige Ziel.

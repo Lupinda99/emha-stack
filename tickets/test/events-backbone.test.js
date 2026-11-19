@@ -2,7 +2,7 @@
 // externe Webhooks (Katalogtypen, Signatur, Idempotenz je Webhook × event_id, Rechte des
 // Besitzers, Aliase ohne Doppel-Zustellung), Relais für ticket.assigned/ticket.commented und die
 // Outbox-Routen.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
@@ -13,10 +13,10 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-backbone-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 process.env.SETTINGS_URL = "http://127.0.0.1:3563";
 process.env.TICKETS_WEBHOOK_KEY = "test-webhook-key";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "STACK_PERMS_STRICT"]) delete process.env[k];

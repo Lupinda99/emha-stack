@@ -1,7 +1,7 @@
 // RMM-Automationen (Auftrag 2026-09-29): Regeln gegen den Gerätezustand aus doku — Auswertung
 // (lib/rmm-rules.js), Validierung, und der Minutenlauf über HTTP mit gestellter doku-Antwort:
 // Ticket mit Priorität/Gruppe, keine Doppelten, automatisch lösen, Wartung/Herunterfahren, doku weg.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +10,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-rmm-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("tickets");
+require("@emha/stack-core/service-auth-testkit").on("tickets", "doku");
 delete process.env.TICKETS_SMTP_HOST;
 
 const RMM = require("../lib/rmm-rules");

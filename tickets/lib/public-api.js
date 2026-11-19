@@ -20,7 +20,7 @@
 // Audit-Log je Aufruf (Methode, Routenmuster, Status, IP, Dauer — ohne Nutzdaten).
 "use strict";
 const { serviceHeaders } = require("@emha/stack-core/service-auth");
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const fs = require("fs");
@@ -504,7 +504,7 @@ function install(app, deps) {
 
   // --- Kunden (lokaler Spiegel des Kundenstamms, vorher frisch abgeglichen) ---
   async function freshCustomers() {
-    if (!isReady() || !sync) return;
+    if (!canCall("customers") || !sync) return;
     try { await sync.ensureFresh(); } catch { /* Spiegel bleibt, wie er ist */ }
   }
   function openCounts(req, ids) {
@@ -544,7 +544,7 @@ function install(app, deps) {
   app.get(`${BASE}/customers/:id/devices`, route("/customers/:id/devices"), need("devices:read"), async (req, res) => {
     const row = visibleCustomer(req.params.id);
     if (!row) return fail(res, 404, "not_found", "Kunde nicht gefunden.");
-    if (!row.central_id || !isReady()) return res.json({ data: [], available: false, reason: !row.central_id ? "nicht-im-kundenstamm" : "keine-anbindung" });
+    if (!row.central_id || !canCall("doku")) return res.json({ data: [], available: false, reason: !row.central_id ? "nicht-im-kundenstamm" : "keine-anbindung" });
     const details = req.apiKey.scopes.has("devices:details");
     let data;
     try {

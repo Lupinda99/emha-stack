@@ -126,7 +126,7 @@ function writeCursor(db, id) {
 
 // Ein Abruf. Ohne eigenen Dienst-Schlüssel: nichts tun.
 async function pullOnce(db, { fetchImpl, settingsUrl } = {}) {
-  if (!serviceAuth.isReady()) return { skipped: "kein Dienst-Schlüssel" };
+  if (!serviceAuth.canCall("settings")) return { skipped: "kein Dienst-Schlüssel" };
   const root = String(settingsUrl || process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   ensureSchema(db);

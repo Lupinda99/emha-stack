@@ -12,7 +12,7 @@
 const L = require("@emha/stack-core/audit-export");
 const AC = require("./audit-central");
 const { kvGet, kvSet } = require("./db");
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 
 const DEFAULT_SOURCES = [
   { app: "doku" },
@@ -88,7 +88,7 @@ function createCollector({
 
   async function collectApp(src) {
     const { app } = src;
-    if (!isReady(env)) {
+    if (!canCall(app, env)) {
       record(app, { error: "nicht angebunden (Dienst-Schlüssel SERVICE_KEY_SETTINGS fehlt)" });
       return { imported: 0, skipped: 0, rejected: 0, error: "nicht-angebunden" };
     }
@@ -214,7 +214,7 @@ function createCollector({
 
   function status() {
     const rows = new Map(db.prepare("SELECT * FROM audit_cursors").all().map((r) => [r.app, r]));
-    const list = [...sources.map((s) => ({ app: s.app, configured: isReady(env) })), { app: LOCAL_APP, configured: true }];
+    const list = [...sources.map((s) => ({ app: s.app, configured: canCall(s.app, env) })), { app: LOCAL_APP, configured: true }];
     return {
       sources: list.map((s) => {
         const r = rows.get(s.app) || {};

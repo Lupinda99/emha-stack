@@ -8,7 +8,7 @@
 //
 // Alles, was schiefgehen kann (kein Secret, doku nicht erreichbar, 404, Zeitüberschreitung),
 // endet in { available: false, reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_DEVICES = 200;
@@ -45,7 +45,7 @@ function deviceList(data) {
 }
 
 async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!isReady()) return { available: false, reason: "kein-secret", devices: [] };
+  if (!canCall("doku")) return { available: false, reason: "kein-secret", devices: [] };
   if (!centralId) return { available: false, reason: "keine-central-id", devices: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -77,7 +77,7 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, 
 // dokumentierten Geräte OHNE aktiven Agenten (Name, Typ), die Benutzerzahlen (dokumentiert,
 // M365 lizenziert) und ob der Kunde dort ein Demo-Kunde ist. Nie ein Fehler nach außen — wie oben.
 async function fetchBillingCounts(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!isReady()) return { available: false, reason: "kein-secret" };
+  if (!canCall("doku")) return { available: false, reason: "kein-secret" };
   if (!centralId) return { available: false, reason: "keine-central-id" };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");

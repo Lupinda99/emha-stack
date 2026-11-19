@@ -6,7 +6,7 @@
 // ein kompromittiertes Portal diesen Pfad also selbst erreichen können), NICHT
 // SETTINGS_INTERNAL_SECRET, NICHT CUSTOMERS_INTERNAL_SECRET.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");

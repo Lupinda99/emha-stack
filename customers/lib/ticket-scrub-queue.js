@@ -7,7 +7,7 @@
 // erreichbarer Service Desk verliert den Auftrag also nicht (täglicher Aufräumlauf, lib/trash.js).
 // Ohne Geheimnis bleibt der Eintrag liegen, bis es gesetzt ist. Wirft nie.
 "use strict";
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const crypto = require("crypto");
 
 function emailHash(email) {
@@ -36,7 +36,7 @@ function config() {
 
 async function scrub(contactCentralId, hash, { fetchImpl = null, timeoutMs = 5000 } = {}) {
   const { baseUrl } = config();
-  if (!isReady()) return { ok: false, reason: "kein-secret" };
+  if (!canCall("tickets")) return { ok: false, reason: "kein-secret" };
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   try {
     const res = await serviceFetch("tickets", `${baseUrl}/api/internal/contacts/${encodeURIComponent(contactCentralId)}/anonymize`, {

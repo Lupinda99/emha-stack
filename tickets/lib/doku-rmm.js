@@ -3,7 +3,7 @@
 // (dasselbe wie Alarm-Eingang und Rückkanal; kennen nur tickets, status, doku und lookup) —
 // kein neues Secret. Fehlt es oder antwortet doku nicht, liefert fetchRmmDevices
 // { available: false } und der Minutenlauf tut NICHTS (vor allem: er löst keine Tickets).
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 8000;
 const MAX_DEVICES = 20000;
@@ -40,7 +40,7 @@ function cleanDevice(raw) {
 }
 
 async function fetchRmmDevices({ baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!isReady()) return { available: false, reason: "kein-secret", devices: [] };
+  if (!canCall("doku")) return { available: false, reason: "kein-secret", devices: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();

@@ -1,7 +1,7 @@
 // Live-Befund Welle B: „Offene Alarme" und „RMM-Abdeckung" der Doku-Kachel nur mit dem Recht
 // „RMM ansehen" (rmm.view) — gefiltert schon in GET /api/customers/:id/cockpit, nicht erst im Browser.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -36,7 +36,7 @@ const call = caller(() => base);
 
 before(async () => {
   await new Promise((r) => settings.listen(0, "127.0.0.1", r));
-  require("@emha/stack-core/service-auth-testkit").install("customers");
+  require("@emha/stack-core/service-auth-testkit").on("customers", "settings");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   const { createApp } = require("../server");
   const fakeFetch = async (url) => {
@@ -50,7 +50,7 @@ before(async () => {
 after(() => {
   server.close();
   settings.close();
-  require("@emha/stack-core/service-auth-testkit").uninstall("customers");
+  require("@emha/stack-core/service-auth-testkit").off("customers", "settings");
   delete process.env.SETTINGS_URL;
 });
 

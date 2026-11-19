@@ -48,8 +48,8 @@ vf-w2-h); seit 2026-11-19 sind die alten Dienst-Geheimnisse ganz entfernt (Paket
 - Ein **Absender** schickt NUR `X-Service-Token`. `serviceHeaders`/`serviceFetch` und der
   customers-caller-Wrapper entfernen `X-Internal-Auth`, `X-Stack-Caller` und `X-Origin-App`, auch
   wenn eine Aufrufstelle sie selbst setzt.
-- **Ohne eigenen Schlüssel** geht nichts: die Aufrufstellen prüfen `serviceAuth.isReady()` (eigener
-  gültiger `SERVICE_KEY_<APP>`) statt früher „Geheimnis gesetzt?" und schalten die jeweilige
+- **Ohne eigenen Schlüssel** geht nichts: die Aufrufstellen prüfen `serviceAuth.canCall(<ziel>)` (eigener
+  gültiger `SERVICE_KEY_<APP>`, Ziel in `SERVICE_PUBKEYS`, nicht in `SERVICE_OFF`) statt früher „Geheimnis gesetzt?" und schalten die jeweilige
   Anbindung ab (Kundenstamm-Abgleich, Mail über settings, Alarm → Ticket …). Beim Start warnt die
   App (`… fehlt — Dienstaufrufe von und zu dieser App schlagen fehl`). In Prod darf das nie erscheinen.
 - Tests richten Schlüssel mit `@emha/stack-core/service-auth-testkit` ein (`install(app)`,

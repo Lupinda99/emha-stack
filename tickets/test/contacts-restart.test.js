@@ -1,7 +1,7 @@
 // Ansprechpartner-Cache nach einem Neustart (Live-Test 2026-09-30, B1): die Kontakte liegen nur im
 // Arbeitsspeicher, der Pull-Zeiger `since` aber aus der persistierten Kundentabelle. Nach dem Start
 // muss deshalb ein VOLLSTAENDIGER Abgleich laufen, und bis er fertig ist, wartet jeder Zugriff darauf.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -94,7 +94,7 @@ test("HTTP: eine Anfrage direkt nach dem Neustart wartet auf die Kontakte und fi
   const stubServer = stub.listen(0);
   await new Promise((r) => stubServer.once("listening", r));
   process.env.CUSTOMERS_URL = `http://127.0.0.1:${stubServer.address().port}`;
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status");
   const { createApp } = require("../server");
   const { getDb } = require("../lib/db");
   // Persistierter Stand vor dem "Neustart": Kunde mit central_id und central_version.
@@ -114,6 +114,6 @@ test("HTTP: eine Anfrage direkt nach dem Neustart wartet auf die Kontakte und fi
     await new Promise((r) => server.close(r));
     stubServer.close();
     delete process.env.CUSTOMERS_URL;
-    require("@emha/stack-core/service-auth-testkit").install("tickets"); // Grundzustand der Datei wiederherstellen
+    require("@emha/stack-core/service-auth-testkit").on("tickets", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status"); // Grundzustand der Datei wiederherstellen
   }
 });

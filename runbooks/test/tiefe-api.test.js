@@ -1,7 +1,7 @@
 // Tiefe-Runde runbooks-tiefe über die HTTP-Schnittstelle: Formularfelder + Uploads (R4),
 // Bedingungen + Gruppe je Schritt (R8), Liste in SQL + Massenaktionen + CSV (R6), Rückkanal ins
 // Ticket über die Outbox (R3, Attrappe von tickets), Erinnerungen + „Heute“ (R7).
-require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

@@ -6,7 +6,7 @@
 // 404/500), endet in { available: false, shares: [] } — nie in einem Fehler, der die Ticketansicht
 // sprengt.
 "use strict";
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://share:3000";
 const DEFAULT_TIMEOUT_MS = 3000;
 
@@ -27,7 +27,7 @@ async function sharesForTicket(number, overrides = {}) {
   const baseUrl = overrides.baseUrl || process.env.SHARE_URL || DEFAULT_BASE_URL;
   const timeoutMs = overrides.timeoutMs || DEFAULT_TIMEOUT_MS;
   const doFetch = overrides.fetchImpl || ((...args) => globalThis.fetch(...args));
-  if (!isReady() || !num) return { available: false, shares: [] };
+  if (!canCall("share") || !num) return { available: false, shares: [] };
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

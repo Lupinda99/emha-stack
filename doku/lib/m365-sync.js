@@ -41,7 +41,7 @@ function createSettingsM365Client({ fetch: fetchImpl, env = process.env } = {}) 
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   async function get(path, timeoutMs) {
     const { baseUrl } = settingsConfig(env);
-    if (!serviceAuth.isReady()) throw Object.assign(new Error("Dienst-Schlüssel SERVICE_KEY_DOKU fehlt — der Abgleich mit Microsoft 365 ist nicht eingerichtet."), { status: 503, code: "nicht-eingerichtet" });
+    if (!serviceAuth.canCall("settings")) throw Object.assign(new Error("Dienst-Schlüssel SERVICE_KEY_DOKU fehlt — der Abgleich mit Microsoft 365 ist nicht eingerichtet."), { status: 503, code: "nicht-eingerichtet" });
     let res;
     try {
       res = await serviceFetch("settings", `${baseUrl}/api/internal/m365${path}`, { fetch: f, headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
@@ -54,7 +54,7 @@ function createSettingsM365Client({ fetch: fetchImpl, env = process.env } = {}) 
     return data;
   }
   return {
-    configured: () => serviceAuth.isReady(env),
+    configured: () => serviceAuth.canCall("settings", env),
     tenants: () => get("/tenants", 15000),
     snapshot: (tenantId) => get(`/tenants/${encodeURIComponent(tenantId)}/snapshot`, 180000),
   };

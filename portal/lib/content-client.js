@@ -36,7 +36,7 @@ function headers(ctx, extra = {}) {
 }
 
 async function getJson(target, ctx, path, { timeoutMs = 5000 } = {}) {
-  if (!serviceAuth.isReady() || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall(target) || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch(target, urlFor(target, path), { headers: headers(ctx, { Accept: "application/json" }), signal: AbortSignal.timeout(timeoutMs) });
     if (res.status === 404) return { ok: false, status: 404 };
@@ -51,7 +51,7 @@ async function getJson(target, ctx, path, { timeoutMs = 5000 } = {}) {
 
 // Rohe Antwort für Downloads (PDF, Anhang) -- der Aufrufer streamt sie an den Browser weiter.
 async function stream(target, ctx, path, { timeoutMs = 20000 } = {}) {
-  if (!serviceAuth.isReady() || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall(target) || !TARGETS[target]) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch(target, urlFor(target, path), { headers: headers(ctx), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return { ok: false, status: res.status };
@@ -67,7 +67,7 @@ async function stream(target, ctx, path, { timeoutMs = 20000 } = {}) {
 const MAX_ANSWER_BYTES = 64 * 1024;
 function upload(target, ctx, path, source, { length, headers = {}, timeoutMs = 120000 } = {}) {
   return new Promise((resolve) => {
-    if (!serviceAuth.isReady() || !TARGETS[target]) return resolve({ ok: false, reason: "kein-secret" });
+    if (!serviceAuth.canCall(target) || !TARGETS[target]) return resolve({ ok: false, reason: "kein-secret" });
     let url;
     try {
       url = new URL(urlFor(target, path));

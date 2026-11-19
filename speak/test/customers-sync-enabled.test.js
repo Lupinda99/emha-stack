@@ -5,7 +5,7 @@
 // Reihenfolge ist wichtig: der Stub muss laufen und CUSTOMERS_URL gesetzt sein, BEVOR server.js
 // geladen wird (liest die Umgebung beim require). Der Seed-Kunde ohne central_id wird direkt in
 // die DB geschrieben, bevor sync.start() (Adoption + erster Pull) läuft.
-require("@emha/stack-core/service-auth-testkit").install("speak"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("speak", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -16,7 +16,7 @@ const { makeCustomersStub } = require("./customers-stub");
 
 process.env.SPEAK_LIBRARY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "speak-sync-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("speak");
+require("@emha/stack-core/service-auth-testkit").on("speak", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "status", "tickets");
 
 let stub;
 let server;
@@ -89,7 +89,7 @@ test("409-Dublette liefert existing", async () => {
 test("GET /api/internal/customers/:centralId/summary mit richtigem Secret liefert 200, nie 403", async () => {
   const created = await call("POST", "/api/customers", { name: "Summary GmbH" });
   const res = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, {
-    headers: { "X-Internal-Auth": "central-secret" },
+    headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "speak"),
   });
   assert.equal(res.status, 200);
   const data = await res.json();
@@ -123,7 +123,7 @@ test("GET .../summary schließt getrashte Ansagen aus beiden Zählern aus", asyn
 
 test("GET .../summary bei unbekannter central_id -> 404", async () => {
   const res = await fetch(base + "/api/internal/customers/does-not-exist/summary", {
-    headers: { "X-Internal-Auth": "central-secret" },
+    headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "speak"),
   });
   assert.equal(res.status, 404);
 });

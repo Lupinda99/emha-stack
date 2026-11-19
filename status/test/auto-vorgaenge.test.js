@@ -2,7 +2,7 @@
 // nie, monitors.ticket_mode, Migration 15) statt an/aus; „Kundenvorgabe" folgt dem Kundenschalter
 // „Automatische Vorgänge" aus customers (lib/customer-automation.js), Monitor ohne Kunde nur „immer".
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["customers", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,11 +11,11 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-auto-vorgaenge-"));
 process.env.INTERNAL_SECRET = "app-secret";
-require("@emha/stack-core/service-auth-testkit").uninstall("status");
+require("@emha/stack-core/service-auth-testkit").off("status", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "tickets");
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 process.env.TICKETS_URL = "http://tickets.test:3000";
-require("@emha/stack-core/service-auth-testkit").install("status");
-require("@emha/stack-core/service-auth-testkit").uninstall("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "tickets", "doku");
+require("@emha/stack-core/service-auth-testkit").off("status", "settings");
 delete process.env.STATUS_SMTP_HOST;
 
 const Database = require("better-sqlite3");

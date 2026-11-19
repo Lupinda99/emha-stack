@@ -20,7 +20,7 @@ function ctxHeaders(ctx) {
 
 async function call(ctx, method, path, { timeoutMs = 5000 } = {}) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall("tickets")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
       method,
@@ -54,7 +54,7 @@ function ticketsList(ctx, { state, page, number, q, status, mine, sort } = {}) {
 // JSON-POST (Bestätigen/Schließen, Bewertung). Fehlertext von tickets (400/409) wird mitgegeben.
 async function postJson(ctx, path, body, { timeoutMs = 8000 } = {}) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall("tickets")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("tickets", `${baseUrl}${path}`, {
       method: "POST",
@@ -103,7 +103,7 @@ function ticketMeta(ctx) {
 // eigenen Portal-Prozess).
 async function postMultipart(ctx, path, fields, files, { timeoutMs = 15000 } = {}) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall("tickets")) return { ok: false, reason: "kein-secret" };
   try {
     const form = new FormData();
     for (const [key, value] of Object.entries(fields || {})) if (value != null) form.append(key, String(value));
@@ -136,7 +136,7 @@ function postReply(ctx, ref, { body }, files) {
 // um sie 1:1 an den Browser durchzureichen (Content-Disposition/Content-Type kommen aus tickets).
 async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
   const { baseUrl } = config();
-  if (!serviceAuth.isReady()) return { ok: false, reason: "kein-secret" };
+  if (!serviceAuth.canCall("tickets")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("tickets", `${baseUrl}/api/internal/portal/attachments/${encodeURIComponent(ref)}`, {
       headers: { ...ctxHeaders(ctx) },

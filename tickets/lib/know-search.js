@@ -4,7 +4,7 @@
 // Solange know den Endpunkt noch nicht hat, kommt ein 404 zurück — dann ist { available: false }
 // die Antwort und die Oberfläche blendet den Kasten aus. Ein Wissensvorschlag ist Beiwerk; er
 // darf ein Ticketdetail niemals aufhalten oder mit einer Fehlermeldung zumüllen.
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://know:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_HITS = 5;
@@ -23,7 +23,7 @@ function cleanHit(raw) {
 
 async function search(query, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, limit = MAX_HITS } = {}) {
   const q = String(query || "").trim().slice(0, MAX_QUERY);
-  if (!isReady()) return { available: false, reason: "kein-secret", items: [] };
+  if (!canCall("know")) return { available: false, reason: "kein-secret", items: [] };
   if (!q) return { available: true, items: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");

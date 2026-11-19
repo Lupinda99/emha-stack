@@ -9,7 +9,7 @@
 //
 // Übernommen werden ausschließlich Anzeigefelder. Selbst wenn doku mehr schicken sollte
 // (Zugangsdaten o. Ä.), wird es hier weggeworfen, bevor es den Browser erreicht.
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const dokuDevices = require("./doku-devices");
 
 const DEFAULT_TIMEOUT_MS = 4000;
@@ -25,7 +25,7 @@ function cleanUser(raw) {
 }
 
 async function fetchUsers(centralId, { baseUrl = dokuDevices.DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!isReady()) return { available: false, reason: "kein-secret", users: [] };
+  if (!canCall("doku")) return { available: false, reason: "kein-secret", users: [] };
   if (!centralId) return { available: false, reason: "keine-central-id", users: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || dokuDevices.DEFAULT_BASE_URL).replace(/\/+$/, "");

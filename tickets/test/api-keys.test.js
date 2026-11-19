@@ -1,7 +1,7 @@
 // API-Schlüssel (Welle 4, Migration 44): Format, Hash, zeitkonstanter Vergleich, IP-Freigaben,
 // Prüfung der Eingaben, Rate-Limit, Idempotenz-Speicher, Besitzerprüfung (fail-closed) und die
 // Geräte-Route mit Positivliste (Seriennummer/IP nur mit devices:details, nie Zugangsdaten).
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -106,7 +106,7 @@ test("Idempotenz-Speicher: frisch, Wiederholung, Abweichung, laufend; 5xx wird n
 });
 
 test("Besitzer aktiv? settings-Antworten, Zwischenspeicher, fail-closed", async () => {
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
   process.env.SETTINGS_URL = "http://settings.test";
   let t = 0;
   let mode = "ok";
@@ -130,7 +130,7 @@ test("Besitzer aktiv? settings-Antworten, Zwischenspeicher, fail-closed", async 
   assert.equal(await check("neu"), null); // nie gesehen → unbekannt
   t = 9 * 3600 * 1000;
   assert.equal(await check("a.schmidt"), null);
-  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+  require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
   process.env.STACK_PERMS_STRICT = "1";
   assert.equal(await K.createOwnerCheck({ fetchImpl })("a.schmidt"), null);
   delete process.env.STACK_PERMS_STRICT;

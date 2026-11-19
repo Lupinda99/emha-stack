@@ -2,7 +2,7 @@
 // an settings geht, an wen, ohne den Auslöser; Reihenfolge Umgebungs-SMTP → Konnektor → nichts;
 // und der zentrale Eingang POST /api/internal/mail/inbound (2xx/4xx/5xx).
 // Eine Attrappe von settings läuft auf Port 3530, tickets selbst auf 3531.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -139,13 +139,13 @@ test("Versandweg: ohne Umgebungs-SMTP gilt der zentrale Konnektor, mit ihm die U
 
   // Ohne Secret wird settings gar nicht erst angesprochen.
   const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+  require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
   try {
     calls.length = 0;
     assert.equal(await mail.sendMail({ to: "kunde@example", subject: "x", text: "y" }, "test"), null);
     assert.equal(calls.length, 0);
   } finally {
-    require("@emha/stack-core/service-auth-testkit").install("tickets");
+    require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
   }
   statusReply = { configured: true, kind: "smtp", from: "service@firma.example", inbound: true };
   await mail.refreshCentralStatus();
@@ -154,9 +154,9 @@ test("Versandweg: ohne Umgebungs-SMTP gilt der zentrale Konnektor, mit ihm die U
 
 test("stack-mail wirft nie: kein Secret, nicht erreichbar, Fehlerstatus", async () => {
   const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+  require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
   assert.deepEqual(await stackMail.mailStatus(), { ok: false, reason: "kein-secret" });
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
 
   const url = process.env.SETTINGS_URL;
   process.env.SETTINGS_URL = "http://127.0.0.1:3539";
@@ -391,9 +391,9 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
 
 test("Eingang: ohne TICKETS_INBOUND_SECRET ist der Endpunkt zu (404), auch mit leerem Header", async () => {
   const saved = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
+  require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
   const closedApp = createApp();
-  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
   const closed = closedApp.listen(3533);
   await new Promise((r) => closed.once("listening", r));
   try {

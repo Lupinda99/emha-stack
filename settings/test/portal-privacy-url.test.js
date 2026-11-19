@@ -3,13 +3,13 @@
 // Geheimnis (PORTAL_API_SECRET, dasselbe wie fuers Firmenlogo) -- kein neues Geheimnis, und dieser
 // Pfad liefert NUR die eine URL, nie den Rest der Unternehmensdaten.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["doku", "go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-portal-privacy-");
-require("@emha/stack-core/service-auth-testkit").install("settings");
+require("@emha/stack-core/service-auth-testkit").on("settings", "customers", "tickets", "know", "runbooks", "emergency", "share", "status");
 const { createApp } = require("../server");
 
 const directory = H.fakeDirectory({

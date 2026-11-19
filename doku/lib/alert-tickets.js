@@ -54,7 +54,7 @@ function config() {
 }
 
 function enabled() {
-  return serviceAuth.isReady();
+  return serviceAuth.canCall("tickets");
 }
 
 function backoffMs(attempts) {
@@ -176,7 +176,7 @@ async function loadAlert(db, alertId) {
 // Ein Zustellversuch. Wirft nie; { ok, action, ticket } oder { ok: false, retry, error }.
 async function report(db, alert, state, { now = Date.now(), note = "" } = {}) {
   const { baseUrl, publicBase } = config();
-  if (!serviceAuth.isReady()) return { ok: false, retry: false, error: "Die Ticket-Anbindung ist nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_DOKU fehlt)." };
+  if (!serviceAuth.canCall("tickets")) return { ok: false, retry: false, error: "Die Ticket-Anbindung ist nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_DOKU fehlt)." };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {

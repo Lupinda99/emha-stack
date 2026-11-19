@@ -14,7 +14,7 @@
 // kaputte Antwort ergibt {ok:false, reason}, damit der Aufrufer (Ticketanlage, Prüflauf,
 // Freigabe) nie an einer Mail scheitert.
 
-const { serviceFetch, isReady } = require("./service-auth");
+const { serviceFetch, canCall } = require("./service-auth");
 
 const DEFAULT_URL = "http://settings:3000";
 const TIMEOUT_STATUS_MS = 5000;
@@ -28,7 +28,7 @@ function config() {
 
 async function call(method, path, body, timeoutMs) {
   const { baseUrl } = config();
-  if (!isReady()) return { ok: false, reason: "kein-secret" };
+  if (!canCall("settings")) return { ok: false, reason: "kein-secret" };
   if (typeof fetch !== "function") return { ok: false, reason: "kein-fetch" };
   let res;
   try {

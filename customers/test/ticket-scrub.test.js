@@ -1,13 +1,13 @@
 // Re-Audit R2, Paket R-T3: die Anonymisierung eines Ansprechpartners erreicht den Service Desk —
 // über die Warteschlange pending_ticket_scrubs (Wiederholung bis tickets bestätigt).
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
 const { setup, caller, listen } = require("./helper");
 
 setup("customers-ticket-scrub-");
-require("@emha/stack-core/service-auth-testkit").install("customers");
+require("@emha/stack-core/service-auth-testkit").on("customers", "tickets");
 process.env.TICKETS_INTERNAL_URL = "http://tickets.test";
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
@@ -84,12 +84,12 @@ test("Anonymisierung nach Frist (Papierkorb) legt den Auftrag an; zusammengefüh
 
 test("ohne CONTACT_SCRUB_SECRET: kein Aufruf, Auftrag bleibt", async () => {
   const before = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("customers");
+  require("@emha/stack-core/service-auth-testkit").off("customers", "tickets");
   sent.length = 0;
   ticketScrub.queue(getDb(), "ct-ohne", "x@y.example");
   const r = await ticketScrub.retry(getDb(), { fetchImpl: fakeFetch, log: null });
   assert.equal(r.done, 0);
   assert.equal(sent.length, 0);
   assert.ok(pending().some((p) => p.contact_central_id === "ct-ohne"));
-  require("@emha/stack-core/service-auth-testkit").install("customers");
+  require("@emha/stack-core/service-auth-testkit").on("customers", "tickets");
 });

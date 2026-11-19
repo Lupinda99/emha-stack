@@ -1,7 +1,7 @@
 // Welle 0, Punkt 6: Alarm-Tickets im Kundenportal. Wird ein Alarm- oder RMM-Regel-Ticket freigegeben,
 // liest der Kunde einen verständlichen Text in Sie-Form statt des rohen Alarmtexts (Quelle, Schwere,
 // Prüfschlüssel). Hat ein Techniker Titel oder Beschreibung selbst geändert, gilt sein Text.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["go", "labels", "lookup", "pass", "portal", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

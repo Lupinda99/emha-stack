@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { setup, caller, listen } = require("./helper");
 
 setup("customers-nahtstellen-r3-");
-require("@emha/stack-core/service-auth-testkit").uninstall("customers");
+require("@emha/stack-core/service-auth-testkit").off("customers", "tickets");
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const { nextNumber, setNumberPrefix } = require("../lib/numbers");

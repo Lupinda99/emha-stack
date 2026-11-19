@@ -12,7 +12,7 @@
 // Liegt einmal in packages/stack-core (Paket @emha/stack-core); die Apps laden sie mit
 // require("@emha/stack-core/stack-branding") — keine Kopien mehr (Architektur-Review M1, 2026-11-19).
 "use strict";
-const { serviceHeaders, isReady } = require("./service-auth");
+const { serviceHeaders, canCall } = require("./service-auth");
 
 const MAX_LOGO_BYTES = 1024 * 1024;
 const MAX_LOGO_DIM = 4000;
@@ -66,7 +66,7 @@ function createBranding({
   const cache = new Map(); // key → { at, value }
 
   async function fetchLogo(url, target) {
-    if (!isReady()) return null;
+    if (!canCall(target)) return null;
     try {
       const res = await doFetch(url, {
         headers: serviceHeaders(target, { iss: app }),

@@ -1,7 +1,7 @@
 // Tiefe-Runde 2026-09-26: Freigabe mit festgeschriebenem Versionsstand (E1), Änderungsprotokoll mit
 // alten/neuen Werten und Ablauf-/Prüf-Erinnerungen (E2).
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,9 +12,9 @@ process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergenc
 process.env.INTERNAL_SECRET = "test";
 // Attention-Route braucht das Kundenstamm-Geheimnis; der Kundenstamm selbst ist hier absichtlich
 // nicht erreichbar (Verbindung sofort abgelehnt) — Kunden werden direkt in der DB angelegt.
-require("@emha/stack-core/service-auth-testkit").install("emergency");
+require("@emha/stack-core/service-auth-testkit").on("emergency", "customers", "doku", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
-require("@emha/stack-core/service-auth-testkit").uninstall("emergency");
+require("@emha/stack-core/service-auth-testkit").off("emergency", "settings");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
@@ -238,7 +238,7 @@ test("E2: Sammelmail geht einmal je Monat an tool-emergency (Ereignis emergency.
     });
   });
   await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
-  require("@emha/stack-core/service-auth-testkit").install("emergency");
+  require("@emha/stack-core/service-auth-testkit").on("emergency", "settings");
   process.env.SETTINGS_URL = `http://127.0.0.1:${stub.address().port}`;
   try {
     const now = Date.UTC(2031, 0, 15);
@@ -254,7 +254,7 @@ test("E2: Sammelmail geht einmal je Monat an tool-emergency (Ereignis emergency.
     assert.deepEqual(second, { sent: false, reason: "schon-verschickt" });
     assert.equal(received.length, 1);
   } finally {
-    require("@emha/stack-core/service-auth-testkit").uninstall("emergency");
+    require("@emha/stack-core/service-auth-testkit").off("emergency", "settings");
     delete process.env.SETTINGS_URL;
     stub.close();
   }

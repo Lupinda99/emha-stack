@@ -30,20 +30,40 @@ function pair(app) {
 
 // Richtet `self` als eingerichtete App ein: SERVICE_KEY_<SELF>, SERVICE_APP und SERVICE_PUBKEYS
 // mit allen Apps (plus `extra`). Liefert env zurück.
-function install(self, { env = process.env, extra = [] } = {}) {
+function install(self, { env = process.env, extra = [], off } = {}) {
   const apps = [...new Set([...APPS, ...extra, self].filter(Boolean))];
   env.SERVICE_PUBKEYS = apps.map((a) => `${a}:${pair(a).pub}`).join(",");
   if (self) {
     env[`SERVICE_KEY_${envName(self)}`] = pair(self).priv;
     env.SERVICE_APP = self;
   }
+  if (off !== undefined) setOff(env, off);
   return env;
+}
+
+// Einzelne Anbindungen gezielt aus- bzw. wieder einschalten (SERVICE_OFF, serviceAuth.canCall) —
+// so bilden Tests ab, dass früher nur ein Teil der Dienst-Geheimnisse gesetzt war.
+function setOff(env, list) {
+  const v = [...new Set([].concat(list).filter(Boolean))].sort().join(",");
+  if (v) env.SERVICE_OFF = v; else delete env.SERVICE_OFF;
+}
+const offList = (env) => String(env.SERVICE_OFF || "").split(",").filter(Boolean);
+function on(self, ...peers) {
+  const env = process.env;
+  // Noch nicht eingerichtet: nur die genannten Anbindungen an, alle übrigen aus.
+  if (!serviceAuth.hasOwnKey(self, env)) install(self, { env, off: APPS.filter((a) => a !== self && !peers.includes(a)) });
+  setOff(env, offList(env).filter((p) => !peers.includes(p)));
+}
+function off(self, ...peers) {
+  const env = process.env;
+  setOff(env, [...offList(env), ...peers]);
 }
 
 // Entfernt, was install() gesetzt hat (für Tests, die den Zustand „nicht eingerichtet" prüfen).
 function uninstall(self, { env = process.env } = {}) {
   delete env.SERVICE_PUBKEYS;
   delete env.SERVICE_APP;
+  delete env.SERVICE_OFF;
   if (self) delete env[`SERVICE_KEY_${envName(self)}`];
   serviceAuth._reset();
 }
@@ -51,7 +71,7 @@ function uninstall(self, { env = process.env } = {}) {
 // Führt fn im Zustand „nicht eingerichtet" aus (ohne SERVICE_KEY_<SELF>) und richtet danach wieder
 // ein — für Tests des Rückfalls „Anbindung aus". fn darf async sein.
 async function without(self, fn, { env = process.env } = {}) {
-  const saved = { key: env[`SERVICE_KEY_${envName(self)}`], app: env.SERVICE_APP, pub: env.SERVICE_PUBKEYS };
+  const saved = { key: env[`SERVICE_KEY_${envName(self)}`], app: env.SERVICE_APP, pub: env.SERVICE_PUBKEYS, off: env.SERVICE_OFF };
   uninstall(self, { env });
   try {
     return await fn();
@@ -59,6 +79,7 @@ async function without(self, fn, { env = process.env } = {}) {
     if (saved.key !== undefined) env[`SERVICE_KEY_${envName(self)}`] = saved.key;
     if (saved.app !== undefined) env.SERVICE_APP = saved.app;
     if (saved.pub !== undefined) env.SERVICE_PUBKEYS = saved.pub;
+    if (saved.off !== undefined) env.SERVICE_OFF = saved.off;
   }
 }
 
@@ -81,4 +102,4 @@ function envFor(iss, base = {}) {
   return { ...base, [`SERVICE_KEY_${envName(iss)}`]: pair(iss).priv, SERVICE_PUBKEYS: install(null, { env: {} }).SERVICE_PUBKEYS };
 }
 
-module.exports = { APPS, install, uninstall, without, token, headers, envFor, pair };
+module.exports = { APPS, install, uninstall, on, off, without, token, headers, envFor, pair };

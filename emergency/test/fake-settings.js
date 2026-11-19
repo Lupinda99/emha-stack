@@ -5,7 +5,7 @@
 // down() bricht jede Verbindung ab — Ausfall ohne bekannte Antwort ist nach lib/stack-perms.js der
 // gesperrte Zustand. Setzt SETTINGS_URL und SETTINGS_PERMS_SECRET für diesen Testprozess.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["customers", "doku", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const fs = require("fs");
 const http = require("http");
 
@@ -23,8 +23,8 @@ async function startFakeSettings(PERMS) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
-  require("@emha/stack-core/service-auth-testkit").uninstall("emergency");
-  require("@emha/stack-core/service-auth-testkit").install("emergency");
+  require("@emha/stack-core/service-auth-testkit").off("emergency", "settings");
+  require("@emha/stack-core/service-auth-testkit").on("emergency", "settings");
   return {
     set(user, perms) {
       state.answers[user] = perms;

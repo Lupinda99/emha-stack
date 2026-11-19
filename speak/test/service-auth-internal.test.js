@@ -1,6 +1,6 @@
 // Paket service-auth: Kachel und Suche von speak nur per Dienst-Token vom Kundenstamm (im
 // CUSTOMERS_INTERNAL_SECRET öffnet nichts mehr), App-Sperre am Caddy-Geheimnis.
-require("@emha/stack-core/service-auth-testkit").install("speak"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("speak", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -18,7 +18,7 @@ function pair() {
 const K = { speak: pair(), customers: pair(), tickets: pair() };
 process.env.SPEAK_LIBRARY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "speak-service-auth-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("speak");
+require("@emha/stack-core/service-auth-testkit").on("speak", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "status", "tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.SERVICE_KEY_SPEAK = K.speak.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");

@@ -2,7 +2,7 @@
 // (Console customers, Regeln/Durchläufe tickets, Geräteakte/Offboarding doku, Übungen emergency,
 // Portal portal), alter Weg nur ohne strict, App-Sperre am Caddy-Geheimnis; Rückkanal an tickets
 // mit Token.
-require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -22,7 +22,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-service-auth-"));
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").install("runbooks");
+require("@emha/stack-core/service-auth-testkit").on("runbooks", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "share", "sites", "speak", "status", "tickets");
 process.env.SERVICE_KEY_RUNBOOKS = KEYS.runbooks.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 

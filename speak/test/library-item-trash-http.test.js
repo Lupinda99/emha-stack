@@ -13,7 +13,7 @@ const path = require("path");
 const LIBRARY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "speak-item-trash-http-"));
 process.env.SPEAK_LIBRARY_DIR = LIBRARY_DIR;
 process.env.INTERNAL_SECRET = "test";
-require("@emha/stack-core/service-auth-testkit").uninstall("speak");
+require("@emha/stack-core/service-auth-testkit").off("speak", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "status", "tickets");
 delete process.env.CUSTOMERS_URL;
 
 const { app, db } = require("../server");

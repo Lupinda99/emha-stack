@@ -201,7 +201,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
   let running = false;
 
   async function runOnce({ now = Date.now(), force = false } = {}) {
-    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
+    if (!serviceAuth.canCall("settings")) return { skipped: "kein-secret" };
     if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const day = berlinDay(now);
     if (!force && lastDay === day) return { skipped: "schon-gelaufen" };
@@ -302,7 +302,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
   }
 
   function start(intervalMs = TICK_MS) {
-    if (!serviceAuth.isReady()) return null;
+    if (!serviceAuth.canCall("settings")) return null;
     const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs);
     if (typeof timer.unref === "function") timer.unref();
     return timer;

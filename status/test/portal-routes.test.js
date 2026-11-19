@@ -3,7 +3,7 @@
 // „Im Kundenportal zeigen“, Zustand als Wort, nie Ziel/URL/Fehlertext. Ohne Abschnitt „status“ im
 // Kontext: 404 wie ein unbekannter Pfad.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,11 +12,11 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-portal-"));
 process.env.INTERNAL_SECRET = "app-secret";
-require("@emha/stack-core/service-auth-testkit").install("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
-require("@emha/stack-core/service-auth-testkit").install("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "customers", "tickets", "settings", "know", "runbooks", "emergency", "share");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-secret";
-require("@emha/stack-core/service-auth-testkit").uninstall("status");
+require("@emha/stack-core/service-auth-testkit").off("status", "settings");
 
 const { getDb } = require("../lib/db");
 const { createApp } = require("../server");

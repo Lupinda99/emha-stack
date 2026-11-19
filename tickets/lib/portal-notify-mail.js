@@ -13,7 +13,7 @@
 // NIE werfen. Ein Fehler ergibt {ok:false, reason} mit einer groben Klasse -- nie der rohe Text der
 // Gegenstelle (der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen).
 "use strict";
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 
 function config() {
   return {
@@ -30,7 +30,7 @@ function reasonFor(status) {
 
 async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
   const { baseUrl } = config();
-  if (!isReady()) return { ok: false, reason: "kein-secret" };
+  if (!canCall("settings")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/reply-notify`, {
       method: "POST",
@@ -52,7 +52,7 @@ async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
 // settings kann { ok: true, skipped: "abgeschaltet" } sein (Admin hat die Mail global abgeschaltet).
 async function sendCsatRequest({ to, link, number, subject }, { timeoutMs = 8000 } = {}) {
   const { baseUrl } = config();
-  if (!isReady()) return { ok: false, reason: "kein-secret" };
+  if (!canCall("settings")) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/csat-request`, {
       method: "POST",

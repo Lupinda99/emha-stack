@@ -25,7 +25,7 @@ const state = { emitter: null, pool: null, base: "" };
 function start(pool, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
   state.pool = pool;
   state.base = String(publicBase || "").replace(/\/+$/, "");
-  if (!lib || !serviceAuth.isReady()) {
+  if (!lib || !serviceAuth.canCall("customers")) {
     if (log && typeof log.warn === "function") log.warn("know: Ereignisse aus (Dienst-Schlüssel oder lib/stack-events.js fehlt).");
     return null;
   }

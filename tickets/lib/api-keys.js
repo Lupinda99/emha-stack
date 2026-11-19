@@ -13,7 +13,7 @@
 //   - Deaktivierter Besitzer (Authentik) = Schlüssel ungültig. Geprüft über settings
 //     /api/internal/user-security (60 s zwischengespeichert, fail-closed).
 "use strict";
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const net = require("net");
@@ -232,7 +232,7 @@ function createOwnerCheck({ fetchImpl, now = () => Date.now() } = {}) {
   return async function ownerActive(username) {
     const user = String(username || "");
     if (!user) return false;
-    if (!isReady()) return PERMS.strictMode() ? null : true;
+    if (!canCall("settings")) return PERMS.strictMode() ? null : true;
     const hit = cache.get(user);
     if (hit && now() - hit.at < FRESH) return hit.active;
     const base = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");

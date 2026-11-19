@@ -3,7 +3,7 @@
 // im Wartungsfenster, nicht für Folgestörungen, nicht ohne Geheimnis. Heartbeat-Monitore brauchen
 // kein Netz (heartbeatFreshness ist rein); der Aufruf an tickets ist per setFetch ersetzt.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["customers", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,11 +12,11 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-ticket-alerts-"));
 process.env.INTERNAL_SECRET = "app-secret";
-require("@emha/stack-core/service-auth-testkit").uninstall("status");
+require("@emha/stack-core/service-auth-testkit").off("status", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "tickets");
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 process.env.TICKETS_URL = "http://tickets.test:3000";
-require("@emha/stack-core/service-auth-testkit").install("status");
-require("@emha/stack-core/service-auth-testkit").uninstall("status");
+require("@emha/stack-core/service-auth-testkit").on("status", "tickets", "doku");
+require("@emha/stack-core/service-auth-testkit").off("status", "settings");
 delete process.env.STATUS_SMTP_HOST;
 
 const { getDb } = require("../lib/db");
@@ -166,14 +166,14 @@ test("Ablehnung (4xx) wird nicht wiederholt", async () => {
 
 test("ohne TICKETS_ALERTS_SECRET ist die Meldung aus", async () => {
   const saved = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
-  require("@emha/stack-core/service-auth-testkit").uninstall("status");
+  require("@emha/stack-core/service-auth-testkit").off("status", "tickets", "doku");
   try {
     const id = insertMonitor("Ohne Geheimnis");
     await evaluateMonitor(db, { id }, Date.now(), []);
     assert.equal(calls.length, 0);
     assert.equal(ticketAlerts.enabled(), false);
   } finally {
-    require("@emha/stack-core/service-auth-testkit").install("status");
+    require("@emha/stack-core/service-auth-testkit").on("status", "tickets", "doku");
   }
 });
 

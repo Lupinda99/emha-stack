@@ -118,7 +118,7 @@ function createApp() {
   // — deshalb vor der allgemeinen Internal-Auth-Sperre registriert, sonst käme der Kundenstamm nie
   // durch, weil er dieses Geheimnis nicht kennt. Ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung
   // oder mit unbekannter central_id: 404, nie 403 — die Route soll nicht verraten, ob es sie gibt.
-  const SERVICE_READY = serviceAuth.isReady();
+  const SERVICE_READY = serviceAuth.canCall("customers");
   // Seit Paket service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App
   // aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang (strict → abgelehnt).
   function consoleSecretOk(req, allow) {

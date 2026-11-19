@@ -15,7 +15,7 @@
 // Ist der Kundenstamm nicht erreichbar, kein Secret konfiguriert oder liefert er keinen Treffer,
 // läuft die lokale Suche unverändert wie bisher — E-Mail-Zuordnung bleibt also auch ohne
 // Kundenstamm voll funktionsfähig.
-const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
+const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 
 const GENERIC_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch",
@@ -70,7 +70,7 @@ async function lookupCustomerByEmail(db, email, opts = {}) {
   const addr = normalizeEmail(email);
   if (!addr) return null;
 
-  if (isReady()) {
+  if (canCall("customers")) {
     const central = await lookupCentral(addr, opts);
     if (central) {
       let local = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(central.centralId);
