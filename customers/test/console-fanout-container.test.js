@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 // Regressionstest für einen Nebenbefund beim Anschließen von sites an die Attention Queue
 // (Tiefe-Audit T2, T-S2): der Modul-Slug "sites" in modules.js entspricht KEINEM Docker-Dienst
 // (docker-compose.yml kennt nur `sites-gateway` und `sites-admin`) -- ohne `containerName` hätte

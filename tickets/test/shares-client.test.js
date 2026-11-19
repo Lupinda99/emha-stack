@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 // lib/shares-client.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): welche
 // Freigaben sind mit einem Ticket verknüpft.
 const { test } = require("node:test");

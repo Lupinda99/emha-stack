@@ -1,7 +1,7 @@
 // Auflöser „Verknüpft" (Paket objektref): GET /api/console/related?ref=… fächert an alle Module
 // mit der Fähigkeit `related` aus, die der Nutzer sehen darf, liest die Antworten misstrauisch,
 // cacht 30 s je (Nutzer, ref) und weist Ausfälle als `degraded` aus.
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");

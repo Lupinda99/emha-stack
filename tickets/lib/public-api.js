@@ -85,6 +85,8 @@ function createDispatcher(app, secret) {
         Accept: "application/json",
       },
     });
+    // App-Sperre (Caddy → App) erst nach serviceHeaders setzen — die entfernt X-Internal-Auth bewusst.
+    headers["X-Internal-Auth"] = secret;
     if (payload) {
       headers["Content-Type"] = "application/json";
       headers["Content-Length"] = String(payload.length);

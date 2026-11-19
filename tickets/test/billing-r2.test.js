@@ -1,6 +1,6 @@
 // Re-Audit R2, Paket R-T2: Übertragen × Storno (Sperre, externe Kennung, Storno drüben),
 // Kunden-Zusammenführung × Abrechnungsläufe/Nachzügler, Exportrecht und Exporthinweise.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,8 +10,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-billing-r2-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
-require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: require("@emha/stack-core/service-auth-testkit").APPS.filter((a) => a !== "tickets") }); // früher: weder SETTINGS_INTERNAL_SECRET noch BILLING_PUSH_SECRET noch der Kundenstamm
 
 const { getDb } = require("../lib/db");
 const B = require("../lib/billing");
@@ -150,27 +149,33 @@ test("settings kennt den Lauf schon als übertragen: Kennung wird übernommen", 
   assert.equal(r.data.recovered, true);
 });
 
-test("Vorlagen-Client: ohne BILLING_PUSH_SECRET kein Übertragen; Zeitüberschreitung heißt „unklar“", async () => {
+test("Vorlagen-Client: ohne Anbindung an settings kein Übertragen; Zeitüberschreitung heißt „unklar“", async () => {
   const tpl = { id: 3, name: "lex", kind: "lexoffice", capabilities: { push: true }, config: {} };
   const seen = [];
   const fetchImpl = async (url, opts) => {
-    seen.push({ url, auth: opts.headers["X-Service-Token"] });
+    seen.push({ url, auth: opts.headers["X-Service-Token"], old: opts.headers["X-Internal-Auth"] });
     if (url.includes("/templates/")) return { ok: true, status: 200, json: async () => ({ template: tpl }) };
     throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
   };
   const snap = B.snapshotOf(runRow((await finalizedRun("2026-08")).runId));
-  const without = createTemplateClient({ db: db(), secret: "breit", pushSecret: "", fetchImpl, log: null });
+  const without = createTemplateClient({ db: db(), fetchImpl, log: null });
   const r0 = await without.push(snap, { templateId: 3, actor: "x" });
   assert.equal(r0.status, 503);
-  assert.match(r0.error, /BILLING_PUSH_SECRET/);
+  assert.match(r0.error, /nicht eingerichtet/);
   assert.equal(await without.cancelPush("AB-2026-08-0001"), null);
   assert.equal(seen.length, 0);
-  const withSecret = createTemplateClient({ db: db(), secret: "breit", pushSecret: "eng", fetchImpl, log: null });
-  const r1 = await withSecret.push(snap, { templateId: 3, actor: "x" });
-  assert.equal(r1.unclear, true);
-  assert.equal(seen[0].auth, "breit", "Vorlage lesen: breites Geheimnis");
-  assert.equal(seen[1].auth, "eng", "Übertragen: nur das enge Geheimnis");
-  assert.ok(seen[1].url.endsWith("/api/internal/billing/push"));
+  require("@emha/stack-core/service-auth-testkit").on("tickets", "settings");
+  try {
+    const withKeys = createTemplateClient({ db: db(), fetchImpl, log: null });
+    const r1 = await withKeys.push(snap, { templateId: 3, actor: "x" });
+    assert.equal(r1.unclear, true);
+    assert.match(String(seen[0].auth), /^v1./, "Vorlage lesen: Dienst-Token");
+    assert.match(String(seen[1].auth), /^v1./, "Übertragen: Dienst-Token");
+    assert.ok(seen.every((x) => x.old === undefined), "kein altes Geheimnis");
+    assert.ok(seen[1].url.endsWith("/api/internal/billing/push"));
+  } finally {
+    require("@emha/stack-core/service-auth-testkit").off("tickets", "settings");
+  }
 });
 
 test("Kunden-Zusammenführung: Läufe ziehen zum Ziel, Entwürfe der Quelle gehen, Nachzügler bleiben nicht liegen", async () => {

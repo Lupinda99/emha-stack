@@ -1,7 +1,7 @@
 // Ereignis-Rückgrat (Ausbau 2026-10-01): Katalogschema, schärfere Validierung (Erzeuger,
 // Pflichtfelder, lange Texte, ref), Outbox-Meldung + Herzschlag, „Erneut zustellen", Datei-Outbox
 // und die Express-Handler der internen Outbox-Routen.
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 require("@emha/stack-core/service-auth-testkit").keys("tickets", "doku", "pass", "portal", "share", "status"); // Bibliotheken sprechen hier als andere Apps
 const { test } = require("node:test");
 const assert = require("node:assert/strict");

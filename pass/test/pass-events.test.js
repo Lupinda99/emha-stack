@@ -1,7 +1,7 @@
 // Ereignis secret.viewed (Ereignis-Rückgrat, 2026-10-01): beim Abruf eines Einmal-Geheimnisses
 // landet ein Ereignis in der Outbox — nur Hash der Link-Kennung, Bezeichnung und Zähler.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("pass"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("pass", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel (vf-w3b-auth); früher war hier kein Dienst-Geheimnis gesetzt
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Database = require("better-sqlite3");

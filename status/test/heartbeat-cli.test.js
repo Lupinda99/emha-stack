@@ -3,7 +3,7 @@
 // `/h/<token>`. Beide Wege laufen durch recordBeat() (lib/heartbeat.js); „gescheitert“ meldet den
 // Monitor sofort als gestört, ein späteres Erfolgssignal setzt ihn zurück.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("status", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

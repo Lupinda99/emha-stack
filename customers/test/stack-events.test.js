@@ -1,6 +1,6 @@
 // Ereignis-Bibliothek: Validierung (Allowlist, Katalog, Geheimnis-Schlüssel, Größe/Tiefe),
 // Outbox-Adapter gegen eine In-Memory-SQLite und der Versandlauf mit gefälschtem fetch.
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 require("@emha/stack-core/service-auth-testkit").keys("tickets", "doku", "pass", "portal", "share", "status"); // Bibliotheken sprechen hier als andere Apps
 const { test } = require("node:test");
 const assert = require("node:assert/strict");

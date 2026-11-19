@@ -2,7 +2,7 @@
 // (dokuDevices/knowSearch), aber hier ein SCHREIBENDER Aufruf: Fehler kommen als { ok: false, ... }
 // zurück, damit die Route sie dem Nutzer melden kann statt sie wie bei den Vorschlagskästen still
 // zu schlucken.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const knowEntry = require("../lib/know-entry");

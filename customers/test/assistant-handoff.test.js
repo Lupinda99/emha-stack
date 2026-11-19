@@ -2,7 +2,7 @@
 // Reine Funktionen, kein Netz: Schema, Aufräumen eines fremden Katalogs, Prompt-Abschnitt,
 // Parameterprüfung, URL-Bau und der ganze Weg von der Modellantwort zur Übergabe.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const H = require("@emha/stack-core/assistant-handoff");

@@ -3,7 +3,7 @@
 // die Routen /api/customers/:id/deadlines und /api/console/deadlines und die Darstellung der Tabelle
 // (Wörter statt nur Zahlen/Farbe). Alles ohne Netz: das Fan-out bekommt ein gemocktes fetch.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen, AUTH } = require("./helper");

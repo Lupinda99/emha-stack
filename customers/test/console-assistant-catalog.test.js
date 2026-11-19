@@ -2,7 +2,7 @@
 // GET /api/internal/assistant-catalog, Rechtefilter nach Gruppen UND Rechten (stack-perms), 5 min
 // Cache, misstrauisches Lesen der Antworten. Alles ohne Netz und ohne Datenbank.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { assistantCatalog, TTL_MS } = require("../lib/console/assistant-catalog");

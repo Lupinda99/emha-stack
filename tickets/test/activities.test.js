@@ -2,7 +2,7 @@
 // Zeitarten-Migration aus dem Altbestand, Rundung/Faktor, Vorgabe-Zeitart, Zeitarten-API,
 // Tätigkeiten mit allen Feldern, Kontingent nur über counts_quota, „Schon erledigt" beim Anlegen,
 // „Betrifft" aus doku (Benutzer-Endpunkt tolerant gegen 404, keine Geheimfelder), Übersicht.
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

@@ -1,5 +1,5 @@
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 // lib/doku-devices.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2) — Kopie der
 // Leseseite von tickets/lib/doku-devices.js, hier nur fetchDevices/cleanDevice.
 const { test } = require("node:test");

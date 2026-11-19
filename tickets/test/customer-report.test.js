@@ -2,7 +2,7 @@
 // (voll / degraded / leer), Fristen aus Verträgen und doku, PDF mit allen Abschnitten, Management-CSV
 // und die HTTP-Routen. Die Quellen selbst (status, doku) testen ihre eigenen Routen.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

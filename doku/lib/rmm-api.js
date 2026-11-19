@@ -567,7 +567,8 @@ function createLoopback(app, { secret, nonce }) {
     const s = await server();
     const mail = String(email || "").trim();
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
-    // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — gesetzt von serviceHeaders.
+    // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — nach serviceHeaders gesetzt,
+    // die X-Internal-Auth bewusst entfernt.
     const headers = require("@emha/stack-core/service-auth").serviceHeaders("doku", {
       iss: "doku",
       headers: {
@@ -580,6 +581,7 @@ function createLoopback(app, { secret, nonce }) {
         Accept: "application/json",
       },
     });
+    headers["X-Internal-Auth"] = secret;
     if (requestId) headers["X-Request-Id"] = String(requestId).slice(0, 64);
     if (payload) {
       headers["Content-Type"] = "application/json";
