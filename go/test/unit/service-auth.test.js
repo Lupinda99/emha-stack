@@ -16,7 +16,6 @@ function pair() {
 const K = { go: pair(), customers: pair(), tickets: pair() };
 process.env.SERVICE_KEY_GO = K.go.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
-require("@emha/stack-core/service-auth-testkit").install("go");
 
 const express = require("express");
 const sa = require("@emha/stack-core/service-auth");

@@ -19,7 +19,6 @@ const KEYS = Object.fromEntries(["customers", "tickets", "settings", "portal", "
 setup("customers-serviceauth-");
 process.env.SERVICE_KEY_CUSTOMERS = KEYS.customers.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(KEYS).map(([a, k]) => `${a}:${k.pub}`).join(",");
-require("@emha/stack-core/service-auth-testkit").install("customers");
 const { createApp } = require("../server");
 const sa = require("@emha/stack-core/service-auth");
 const { callModule } = require("../lib/console/fanout");

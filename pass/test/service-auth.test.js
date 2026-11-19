@@ -18,7 +18,6 @@ function pair() {
 const K = { pass: pair(), settings: pair() };
 process.env.SERVICE_KEY_PASS = K.pass.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(K).map(([a, k]) => `${a}:${k.pub}`).join(",");
-require("@emha/stack-core/service-auth-testkit").install("pass");
 process.env.SETTINGS_URL = "http://settings:3000";
 
 test("Rechte aus settings: Token (iss pass, aud settings) ohne altes Geheimnis", async () => {
