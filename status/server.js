@@ -50,6 +50,7 @@ const { buildStatusExport } = require("./lib/customer-export");
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
 const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 const branding = createBranding({ app: "status" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}`;
@@ -452,12 +453,7 @@ function createApp() {
 
   // App-Sperre (Caddy → status): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-  app.use((req, res, next) => {
-    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    next();
-  });
+  app.use(appLock(INTERNAL_SECRET));
   app.set("trust proxy", true);
   // /h/<token> ist ein Heartbeat-Empfänger für fremde Systeme (cron, Uptime-Tools, auch ein
   // fetch() aus einer Kundenseite): dort gibt es keine Sitzung zu schützen, der Token ist das Recht.
@@ -470,10 +466,6 @@ function createApp() {
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
-  function headerUtf8(req, name) {
-    const val = req.header(name);
-    return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-  }
   function authUser(req) {
     const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
     // `username` gehört mit in die Antwort von /api/me: die Oberfläche muss „gehört mir" gegen

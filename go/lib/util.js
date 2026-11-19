@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -7,10 +8,6 @@ const RESERVED_CODES = new Set(["app", "api", "pixel.js", "t.js", "gps-redirect.
 const CODE_RE = /^[A-Za-z0-9_-]{3,32}$/;
 const CODE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
 }

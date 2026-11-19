@@ -8,11 +8,7 @@
 //   GET /api/internal/attention      (nur customers, Console-Fan-out) → { items } — Fällige nur für Superuser
 "use strict";
 const R = require("../lib/secret-rotation");
-
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 function register(app, { requireAdmin, directory, logFileOf, publicBase = "", isCustomersCaller }) {
   app.get("/api/system/secret-rotation", requireAdmin, (req, res) => {

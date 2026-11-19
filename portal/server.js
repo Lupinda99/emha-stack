@@ -30,6 +30,7 @@ const portalEvents = require("./lib/portal-events");
 const ticketsClient = require("./lib/tickets-client");
 const content = require("./lib/content-client");
 const { createBranding } = require("@emha/stack-core/stack-branding");
+const { appLock } = require("@emha/stack-core/http");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -227,12 +228,7 @@ function createApp(options = {}) {
   // tatsächlich über Caddy kam und nicht direkt gegen den Container im Docker-Netz.
   // App-Sperre (Caddy → portal): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-  app.use((req, res, next) => {
-    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    next();
-  });
+  app.use(appLock(INTERNAL_SECRET));
 
   // Nur den unmittelbaren Hop (Caddy) als Absender einer weitergereichten Adresse vertrauen (Spec
   // §2.3: "IP ist die von Caddy gesetzte Client-Adresse") -- kein Client kann sich über

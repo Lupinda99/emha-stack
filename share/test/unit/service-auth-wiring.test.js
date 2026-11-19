@@ -33,7 +33,8 @@ test("jede interne Route prüft ein Dienst-Token mit ihrer Absenderliste", () =>
 
 test("Nutzer-Kopfzeilen nur vom Kundenstamm, App-Sperre dauerhaft am Caddy-Geheimnis", () => {
   assert.match(src, /async function consoleVisibility\(req\) \{\n[^\n]*\n\s*if \(!serviceAuth\.trustCallerContext\(req, \["customers"\]\)\) return \(\) => false;/);
-  assert.match(src, /if \(!serviceAuth\.hasLegacySecret\(req, INTERNAL_SECRET\)\) \{/);
+  // App-Sperre aus @emha/stack-core/http (appLock = serviceAuth.hasLegacySecret, packages/stack-core/test).
+  assert.match(src, /app\.use\(appLock\(INTERNAL_SECRET\)\);/);
 });
 
 test("Prüfung mit der Bibliothekskopie: customers ja, tickets nur für Ticket-Freigaben", () => {

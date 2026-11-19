@@ -13,6 +13,7 @@ const { publishVersion, rollbackVersion } = require('./publish');
 const trash = require('./trash');
 const inbox = require('./inbox');
 const { appendLog, readLog } = require('./audit-log');
+const { headerUtf8 } = require('@emha/stack-core/http');
 
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -41,13 +42,6 @@ function validateLabel(label) {
 
 function validatePassword(password) {
   return typeof password === 'string' && password.length >= PASSWORD_MIN && password.length <= PASSWORD_MAX;
-}
-
-// Authentik sendet UTF-8-Werte, Node dekodiert Header aber als latin1 (gleiche Korrektur wie
-// convert/server.js und share/server.js).
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, 'latin1').toString('utf8') : '';
 }
 
 // Wirft eine Route innerhalb von withRegistry() einen Fehler mit .status (z. B. "Kunde nicht

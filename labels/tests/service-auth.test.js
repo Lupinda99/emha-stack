@@ -31,7 +31,8 @@ test("Geräte aus doku: Token (iss labels, aud doku), kein altes Geheimnis", asy
 
 test("App-Sperre bleibt am Caddy-Geheimnis (hasLegacySecret), einzige Dienst-Route ist der Aktionskatalog", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
-  assert.match(src, /if \(!serviceAuth\.hasLegacySecret\(req, INTERNAL_SECRET\)\) \{/);
+  // App-Sperre aus @emha/stack-core/http (appLock = serviceAuth.hasLegacySecret, packages/stack-core/test).
+  assert.match(src, /app\.use\(appLock\(INTERNAL_SECRET\)\);/);
   const routes = [...src.matchAll(/app\.(get|post|put|delete|use)\(\s*"(\/api\/internal[^"]*)"/g)].map((m) => m[2]);
   assert.deepEqual(routes, ["/api/internal/assistant-catalog"]);
   assert.match(src, /serviceAuth\.serviceAuth\(\{ app: "labels", allow: \["customers"\], legacy: \(\) => process\.env\.CUSTOMERS_INTERNAL_SECRET \|\| "", rejectStatus: 404 \}\)/);

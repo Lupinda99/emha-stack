@@ -21,6 +21,7 @@ const dataformats = require("./dataformats");
 const imagepresets = require("./imagepresets");
 const rateLimit = require("./lib/ratelimit");
 const { requireDiskSpace, tmpPath, rmrf, sniffOk, childEnv, looksLikeMediaPlaylist } = require("./lib");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 const app = express();
 
@@ -67,13 +68,6 @@ app.use(express.json());
 // TMP_DIR, requireDiskSpace (a shared free-space gate, since every tool below writes through
 // /tmp/convert-jobs too) now live in lib.js, shared by every conversion module.
 const TMP_DIR = require("./lib").TMP_DIR;
-
-// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
-// re-decode to fix mangled umlauts etc. in names.
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";

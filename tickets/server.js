@@ -76,6 +76,7 @@ const { registerBillingRoutes } = require("./lib/billing-routes");
 const QUOTES = require("./lib/quotes");
 const QUOTE_ROUTES = require("./lib/quotes-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
 const MR = require("./lib/monthly-report");
@@ -179,10 +180,6 @@ function pdfToBuffer(doc) {
   });
 }
 
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 // true, wenn der Browser die Anfrage erkennbar von einer fremden Origin schickt.
 function crossSite(req) {
   const site = String(req.get("sec-fetch-site") || "").toLowerCase();
@@ -990,12 +987,7 @@ function createApp(options = {}) {
   // App-Sperre (Caddy → tickets; auch der Selbstaufruf der öffentlichen API): dauerhaft das
   // Geheimnis INTERNAL_SECRET, kein Dienst-Token (Nutzer-Auth, nicht Übergang).
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-  app.use((req, res, next) => {
-    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    next();
-  });
+  app.use(appLock(INTERNAL_SECRET));
   app.set("trust proxy", true);
   // CSRF-Schutz (Muster settings/server.js): eine ändernde Anfrage aus dem Browser muss von dieser
   // Origin kommen. Ohne diese Sperre könnte eine Seite derselben Site (z. B. eine Kundenwebsite

@@ -16,6 +16,7 @@ const express = require("express");
 const path = require("path");
 const QRCode = require("qrcode");
 const { createSettingsClient } = require("./settings-client");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 
 const MAX_FIELD_LEN = 200;
 const PROFILE_FIELDS = ["strasse", "plz", "ort", "telefon", "mobil"];
@@ -43,13 +44,6 @@ const FIELD_PATTERN_HINTS = {
   telefon: "Telefonnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt, max. 30 Zeichen).",
   mobil: "Mobilnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt, max. 30 Zeichen).",
 };
-
-// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
-// re-decode to fix mangled umlauts etc. in names.
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 // The row key is ALWAYS derived from this trusted, Caddy-set header — never from a client-
 // supplied id/param anywhere in this file. That makes reading/editing another user's profile
@@ -276,12 +270,7 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
   // direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
   // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
   // App-Sperre (Caddy → profile): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
-  app.use((req, res, next) => {
-    if (!serviceAuth.hasLegacySecret(req, internalSecret)) {
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    next();
-  });
+  app.use(appLock(internalSecret));
   app.set("trust proxy", true);
   app.use(express.json({ limit: "16kb" }));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.

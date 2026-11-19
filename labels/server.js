@@ -31,6 +31,7 @@ const { buildZplDocument } = require("./lib/zpl");
 const archiver = require("archiver");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 const {
   renderQrCell,
   renderTextCell,
@@ -93,12 +94,7 @@ app.get(
 
 // App-Sperre (Caddy → labels): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-    return res.status(403).type("text/plain").send("Forbidden");
-  }
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 app.set("trust proxy", true);
 // 1 MB statt der Voreinstellung 100 kB: ein Vorlagen-Export mit Logo (bis 500 kB, base64 ~670 kB)
 // liess sich sonst nicht wieder importieren (413).
@@ -110,10 +106,6 @@ app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeader
 // den Routen der Oberfläche; fail-closed: ohne Auskunft von settings (nach Cache) 503.
 app.use("/api", perms.middleware(PERM_RULES));
 
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 app.get("/api/me", async (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   res.json({

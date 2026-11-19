@@ -6,8 +6,6 @@ require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem ander
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("@emha/stack-core/customers-caller").install({ app: "go" });
-// Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const path = require("path");
 const { pool, initDb, getSetting } = require("./lib/db");
@@ -30,6 +28,7 @@ const { createHealthJob } = require("./lib/link-health");
 // Logos für die Druckansicht der Berichte (G-5): /api/branding/company-logo und …/customer-logo/:id,
 // Kopie von settings/client/stack-branding.js.
 const { createBranding } = require("@emha/stack-core/stack-branding");
+const { appLock } = require("@emha/stack-core/http");
 
 const app = express();
 
@@ -71,10 +70,7 @@ internal.mount(app);
 // handle block, including the public ones.
 // App-Sperre (Caddy → go): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) return res.status(403).type("text/plain").send("Forbidden");
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 app.set("trust proxy", true);
 
 // Public routes register their own per-route body parsers (json 16kb / raw). Register them before

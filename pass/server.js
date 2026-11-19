@@ -29,6 +29,7 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -54,12 +55,7 @@ if (!INTERNAL_SECRET) {
   console.error("pass: PASS_INTERNAL_SECRET ist nicht gesetzt — jede Anfrage wird mit 403 abgelehnt, bis das nachgeholt wird.");
 }
 // App-Sperre (Caddy → pass): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-    return res.status(403).type("text/plain").send("Forbidden");
-  }
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 app.set("trust proxy", true);
 app.use(express.json({ limit: "256kb" }));
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
@@ -68,12 +64,6 @@ app.use(perms.middleware(PERM_RULES));
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
-// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
-// re-decode to fix mangled umlauts etc. in names (same fix as share/convert/server.js).
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   return {

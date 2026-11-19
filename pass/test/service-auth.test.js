@@ -38,6 +38,7 @@ test("Rechte aus settings: Token (iss pass, aud settings) ohne altes Geheimnis",
 
 test("App-Sperre bleibt am Caddy-Geheimnis, Identität per configure", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
-  assert.match(src, /if \(!serviceAuth\.hasLegacySecret\(req, INTERNAL_SECRET\)\) \{/);
+  // App-Sperre aus @emha/stack-core/http (appLock = serviceAuth.hasLegacySecret, packages/stack-core/test).
+  assert.match(src, /app\.use\(appLock\(INTERNAL_SECRET\)\);/);
   assert.match(src, /serviceAuth\.configure\(\{ app: "pass" \}\)/);
 });

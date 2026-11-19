@@ -64,6 +64,7 @@ const { createCallerAuth, parseAppSecrets } = require("./lib/caller-auth");
 const ONBOARDING = require("./lib/onboarding");
 const EXPORT_PKG = require("./lib/export-package");
 const KIT = require("@emha/stack-core/customer-export-kit");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -73,10 +74,6 @@ const PAGE_SIZES = [25, 50, 100, 200];
 const BULK_MAX = 500;
 const TICKETS_INTERNAL_URL = String(process.env.TICKETS_INTERNAL_URL || "http://tickets:3000").replace(/\/+$/, "");
 
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 // true, wenn der Browser die Anfrage erkennbar von einer fremden Origin schickt. Sec-Fetch-Site
 // kann keine Webseite fälschen; fehlt er, entscheidet Origin gegen den Host. Ohne beide Header
 // (Server-zu-Server, Tests) ist es kein Browser-Formular und bleibt erlaubt.

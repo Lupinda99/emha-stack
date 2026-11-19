@@ -15,7 +15,10 @@ const path = require("node:path");
 const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 
 test("jobOwner liest den Authentik-Nutzernamen UTF-8-dekodiert (Bauregel 11)", () => {
-  assert.match(src, /function headerUtf8\(req, name\) \{\n\s*const val = req\.header\(name\);\n\s*return val \? Buffer\.from\(val, "latin1"\)\.toString\("utf8"\) : "";/);
+  // headerUtf8 kommt seit M1 aus @emha/stack-core/http (eine Fassung für alle Apps).
+  assert.match(src, /^const \{ headerUtf8 \} = require\("@emha\/stack-core\/http"\);$/m);
+  const { headerUtf8 } = require("@emha/stack-core/http");
+  assert.equal(headerUtf8({ header: () => Buffer.from("Häberle", "utf8").toString("latin1") }, "X-Authentik-Username"), "Häberle");
   assert.match(src, /function jobOwner\(req\) \{\n\s*return headerUtf8\(req, "X-Authentik-Username"\) \|\| currentUser\(req\);/);
 });
 

@@ -24,7 +24,8 @@ const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 test("Verdrahtung: /api/internal per Token (Kachel und attention nur customers, Protokoll nur settings), App-Sperre am Caddy-Geheimnis", () => {
   assert.match(src, /INTERNAL_CALLERS = \[\[\/\^\\\/customers\\\/\[\^\/\]\+\\\/summary\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/attention\\\/\?\$\/, \["customers"\]\], \[\/\^\\\/audit-export\\\/\?\$\/, \["settings"\]\]\]/);
   assert.match(src, /serviceAuth\.authenticateService\(req, \{ app: "lookup", allow: hit \? hit\[1\] : undefined, legacy: CUSTOMERS_SECRET \}\)/);
-  assert.match(src, /if \(!serviceAuth\.hasLegacySecret\(req, INTERNAL_SECRET\)\) \{/);
+  // App-Sperre aus @emha/stack-core/http (appLock = serviceAuth.hasLegacySecret, packages/stack-core/test).
+  assert.match(src, /app\.use\(appLock\(INTERNAL_SECRET\)\);/);
   const internalUse = src.indexOf('app.use("/api/internal"');
   for (const route of ["/api/internal/customers/:centralId/summary", "/api/internal/attention"]) {
     assert.ok(src.indexOf(`app.get("${route}"`) > internalUse, `${route} hinter der Prüfung`);

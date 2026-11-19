@@ -49,6 +49,7 @@ const { buildShareExport } = require("./lib/customer-export");
 const sharePortal = require("./lib/portal");
 const shareRelated = require("./lib/related");
 const OBJECT_REF = require("@emha/stack-core/object-ref");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -268,12 +269,7 @@ app.get("/api/internal/related", async (req, res) => {
 // zu laufen.
 // App-Sperre (Caddy → share): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-    return res.status(403).type("text/plain").send("Forbidden");
-  }
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 // Caddy terminates TLS and proxies plain HTTP internally, setting X-Forwarded-Proto — without
 // this, req.protocol always reports "http" and generated share links would be wrong/insecure.
 // Härtung Welle 2: nur Caddy im Docker-Netz (private Adressen) und localhost gelten als Proxy.
@@ -281,13 +277,6 @@ app.use((req, res, next) => {
 // ein Proxy davor den Kopf durchreicht; jede Anfrage mit neuem Fantasie-Eintrag bekam einen
 // frischen Topf im Rate-Limit (Passwort-Raten, Upload-Init). So zählt der Eintrag, den Caddy anhängt.
 app.set("trust proxy", "loopback, uniquelocal");
-
-// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
-// re-decode to fix mangled umlauts etc. in names (same fix as convert/server.js).
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 const DATA_DIR = "/data/shares";
 const store = createStore(DATA_DIR);

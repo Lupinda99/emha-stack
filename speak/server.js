@@ -29,6 +29,7 @@ const pausesMod = require("./lib/pauses");
 const mixingMod = require("./lib/mixing");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
@@ -197,12 +198,7 @@ app.use("/api/internal", customersInternalRouter);
 // zu laufen.
 // App-Sperre (Caddy → speak): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-    return res.status(403).type("text/plain").send("Forbidden");
-  }
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 app.use(express.json());
 
 const TMP_DIR = "/tmp/speak-jobs";
@@ -232,11 +228,6 @@ const ELEVENLABS_DEFAULT_VOICE_LABEL = elevenlabsMod.DEFAULT_VOICE_LABEL;
 
 function sanitizeFilename(name) {
   return String(name || "").replace(/[^a-zA-Z0-9-_ äöüÄÖÜß]/g, "").trim();
-}
-
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
 }
 
 function currentUser(req) {

@@ -9,6 +9,7 @@
 "use strict";
 
 const PERMS = require("@emha/stack-core/stack-perms");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 const RULES = [
   // Drucken/Erzeugen: PDF-/ZPL-Ausgabe, Patch-Panel-Beschriftung, CSV-Import als Vorstufe dazu.
@@ -23,11 +24,6 @@ const RULES = [
   // wie die Vorlagenpflege: beides ist "Verwaltung/Einblick", nicht das eigentliche Drucken.
   [/^GET$/, /^\/api\/labels\/print-log$/, "labels.vorlagen"],
 ];
-
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 const guard = PERMS.createGuard({
   isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"),

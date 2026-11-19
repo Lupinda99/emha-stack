@@ -8,6 +8,7 @@
 "use strict";
 
 const PERMS = require("@emha/stack-core/stack-perms");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 const ID = "[^/]+";
 const NACHWEIS = "runbooks.nachweis-zuruecksetzen";
@@ -33,11 +34,6 @@ const RULES = [
   [/^PATCH$/, new RegExp(`^/api/runs/${ID}/portal$`), "runbooks.portal"],
   [/^GET$/, /^\/api\/audit-log$/, "runbooks.protokoll"],
 ];
-
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 const guard = PERMS.createGuard({
   isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"),

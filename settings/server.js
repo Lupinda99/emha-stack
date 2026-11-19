@@ -56,11 +56,8 @@ const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
 const { csatMail, validNumber: validCsatNumber, validSubject: validCsatSubject } = require("./lib/portal-csat-mail");
 const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
 const { addressChangedMail } = require("./lib/portal-address-mail");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   const username = headerUtf8(req, "X-Authentik-Username");

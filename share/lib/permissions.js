@@ -9,6 +9,7 @@
 "use strict";
 
 const PERMS = require("@emha/stack-core/stack-perms");
+const { headerUtf8 } = require("@emha/stack-core/http");
 
 const ID = "[^/]+";
 const RULES = [
@@ -18,11 +19,6 @@ const RULES = [
   [/^(POST|PUT|PATCH|DELETE)$/, new RegExp(`^/api/shares/${ID}(/.*)?$`), "share.anlegen"],
   [/^GET$/, new RegExp(`^/api/shares/${ID}/uploads/${ID}$`), "share.anlegen"],
 ];
-
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 const guard = PERMS.createGuard({
   isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"),

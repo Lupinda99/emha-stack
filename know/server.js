@@ -64,6 +64,7 @@ const ticketsInternal = require("./lib/ticketsInternal");
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
 const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 const branding = createBranding({ app: "know" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
@@ -521,12 +522,7 @@ app.post(
 // zu laufen.
 // App-Sperre (Caddy → know): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-    return res.status(403).type("text/plain").send("Forbidden");
-  }
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 app.use(sameOriginGuard());
 app.use(express.json({ limit: "2mb" }));
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
@@ -570,13 +566,6 @@ function freeDiskBytes() {
 async function initDb() {
   const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
   await pool.query(schema);
-}
-
-// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
-// re-decode to fix mangled umlauts etc. in names.
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
 }
 
 function currentUser(req) {

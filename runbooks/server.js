@@ -55,14 +55,10 @@ const SCHEDULE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
 const { createBranding } = require("@emha/stack-core/stack-branding");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 const branding = createBranding({ app: "runbooks" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://runbooks.${DOMAIN}`;
-
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
@@ -714,11 +710,8 @@ function createApp() {
   app.use("/api/internal/portal", portalRouter);
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-  app.use((req, res, next) => {
-    // App-Sperre (Caddy → runbooks): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
-    if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) return res.status(403).type("text/plain").send("Forbidden");
-    next();
-  });
+  // App-Sperre (Caddy → runbooks): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
+  app.use(appLock(INTERNAL_SECRET));
   app.set("trust proxy", true);
   app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));

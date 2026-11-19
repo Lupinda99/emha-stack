@@ -45,6 +45,7 @@ const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/cus
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
 const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
+const { headerUtf8, appLock } = require("@emha/stack-core/http");
 const branding = createBranding({ app: "lookup" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
@@ -118,12 +119,7 @@ app.get("/api/internal/audit-export", createAuditExport({ app: "lookup", sources
 // zu laufen.
 // App-Sperre (Caddy → lookup): dauerhaft das Geheimnis INTERNAL_SECRET, kein Dienst-Token.
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
-app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET)) {
-    return res.status(403).type("text/plain").send("Forbidden");
-  }
-  next();
-});
+app.use(appLock(INTERNAL_SECRET));
 app.use(express.json());
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
 // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
@@ -135,13 +131,6 @@ app.use(perms.middleware(PERM_RULES));
 // tighter bucket: a human clicking "Prüfen" never reaches 10/min, a script does.
 const batchRateLimiter = createRateLimiter(60, 60000);
 const expensiveCheckLimiter = createRateLimiter(10, 60000);
-
-// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
-// re-decode to fix mangled umlauts etc. in names.
-function headerUtf8(req, name) {
-  const val = req.header(name);
-  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
-}
 
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
