@@ -5,7 +5,7 @@
 "use strict";
 
 const NOTIFY_CHANNELS = {
-  email: "E-Mail", teams: "Microsoft Teams", ntfy: "Push (ntfy)", webhook: "Webhook", sms: "SMS", settings: "Kanal aus Einstellungen",
+  email: "E-Mail", teams: "Microsoft Teams", ntfy: "Push (ntfy)", webhook: "Webhook", sms: "SMS", settings: "Zentraler Kanal",
 };
 // Neue Regeln: E-Mail (Adressen/Gruppen), SMS oder ein zentraler Kanal. Eigene Adressen (Teams/ntfy/Webhook) gibt es
 // nur noch bei Regeln, die noch nicht übernommen sind.
@@ -120,7 +120,7 @@ async function editNotifyRule(rule, customers, channels = []) {
     <form id="nr-form" class="stack">
       <div class="field"><label for="nr-name">Name</label><input id="nr-name" required maxlength="120" value="${escapeHtml(r.name || "")}" placeholder="z. B. Bereitschaft kritisch"></div>
       <div class="field-row">
-        <div class="field"><label for="nr-channel">Kanal</label><select id="nr-channel">${Object.entries(NOTIFY_CHANNELS).filter(([k]) => NOTIFY_NEW_CHANNELS.includes(k) || k === r.channel).map(([k, l]) => `<option value="${k}" ${r.channel === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="nr-channel">Zustellung über</label><select id="nr-channel">${Object.entries(NOTIFY_CHANNELS).filter(([k]) => NOTIFY_NEW_CHANNELS.includes(k) || k === r.channel).map(([k, l]) => `<option value="${k}" ${r.channel === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label for="nr-sev">Ab Schwere</label><select id="nr-sev">${Object.entries(NOTIFY_SEVERITY).map(([k, l]) => `<option value="${k}" ${r.min_severity === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       </div>
       <div class="field" data-for="settings"><label for="nr-settings-channel">Kanal</label><select id="nr-settings-channel">
