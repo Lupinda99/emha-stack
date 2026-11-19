@@ -1,4 +1,4 @@
-"use strict"; require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+"use strict"; require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // customers — zentraler Kundenstamm des Werkzeug-Stacks: die eine Kundenakte, aus der sich alle
 // anderen Apps bedienen. Routen und Verdrahtung; die Logik (Validierung, Nummernkreis, Cockpit,
 // Zusammenführen, CSV) liegt in lib/.
@@ -11,7 +11,7 @@
 //   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
 "use strict";
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 serviceAuth.configure({ app: "customers" });
 const express = require("express");
 const PERMISSIONS = require("./lib/permissions");
@@ -45,11 +45,11 @@ const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
 const CONTACTS = require("./lib/contacts");
 const CHANGES = require("./lib/changes");
-const { createExportHandler } = require("./lib/audit-export");
+const { createExportHandler } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const CONTACTS_CSV = require("./lib/contacts-csv");
 const PREFS = require("./lib/console/prefs");
-const { ALL_KEYS: CATALOG_KEYS } = require("./lib/stack-perms");
+const { ALL_KEYS: CATALOG_KEYS } = require("@emha/stack-core/stack-perms");
 
 // Die Kundenakte darf öfter geladen werden als die Attention Queue (man klickt sich durch
 // mehrere Kunden), aber nicht in einer Schleife.
@@ -63,7 +63,7 @@ const { createCallerAuth, parseAppSecrets } = require("./lib/caller-auth");
 // P13 on-offboarding: „Kunde einrichten" und Export-Paket der Kundenakte.
 const ONBOARDING = require("./lib/onboarding");
 const EXPORT_PKG = require("./lib/export-package");
-const KIT = require("./client/customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;

@@ -26,7 +26,7 @@
 // Deep-Links tragen keinen Hostnamen: { app, path, params } — die Oberfläche baut daraus mit
 // window.stack.url(app) die Adresse (Bauregel: kein Hostname im Code).
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const STEPS = [
   { key: "stammdaten", label: "Stammdaten vollständig", required: true, mode: "check", skippable: false, hint: "Name, Straße, PLZ, Ort und E-Mail oder Telefon im Stammsatz." },

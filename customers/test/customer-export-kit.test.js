@@ -5,7 +5,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const KIT = require("../client/customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 
 test("parseCentralId: nur Kennungen aus Hex und Bindestrich", () => {
   assert.equal(KIT.parseCentralId("3f2a9c1e-0000-4000-8000-1234567890ab"), "3f2a9c1e-0000-4000-8000-1234567890ab");

@@ -25,7 +25,7 @@
 // (strikt ist Standard) nicht mehr (401, Log „legacy abgelehnt"), sonst mit Log „legacy akzeptiert (würde ablehnen)".
 "use strict";
 const crypto = require("crypto");
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const SYNC = ["doku", "emergency", "runbooks", "speak", "status", "tickets"];
 const PULL = [...SYNC, "go", "know", "labels", "lookup", "share", "settings"];

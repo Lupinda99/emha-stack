@@ -14,7 +14,7 @@ process.env.PORTAL_API_SECRET = "portal-test-secret";
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const portalContext = require("../lib/portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 const S = require("../lib/portal-sections");
 
 let server;

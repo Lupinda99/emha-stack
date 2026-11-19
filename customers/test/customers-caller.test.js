@@ -2,7 +2,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { install, wrapFetch } = require("../client/customers-caller");
+const { install, wrapFetch } = require("@emha/stack-core/customers-caller");
 
 function recorder() {
   const calls = [];
@@ -85,7 +85,7 @@ test("install(): mit eigenem Geheimnis genau einmal gewickelt", async () => {
 // Paket service-auth: der Wrapper setzt zusätzlich das Dienst-Token (aud customers), wenn die
 // Aufrufstelle keins mitgibt, und legt die Identität für service-auth.js fest.
 const crypto = require("node:crypto");
-const sa = require("../client/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 function keyEnv(app) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
   return {

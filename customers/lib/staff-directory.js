@@ -10,7 +10,7 @@
 // (die Oberfläche fällt dann auf die bekannten Namen zurück). Ergebnis 5 Minuten im Speicher.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const CACHE_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 4000;
 

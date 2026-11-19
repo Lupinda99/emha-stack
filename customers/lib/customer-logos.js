@@ -7,7 +7,7 @@
 //     Logo eines zusammengeführten Quellkunden (so geht beim Zusammenführen nichts verloren).
 //   - Papierkorb: nicht ausgeliefert (404); endgültig gelöscht: das Logo wird mit entfernt.
 "use strict";
-const { checkLogo } = require("./stack-branding");
+const { checkLogo } = require("@emha/stack-core/stack-branding");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS customer_logos (

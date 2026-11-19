@@ -6,7 +6,7 @@ const Database = require("better-sqlite3");
 
 const {
   createEventEmitter, sqliteOutbox, validateEvent, EVENT_TYPES, EVENT_CATALOG, MAX_ATTEMPTS, SCHEMA,
-} = require("../client/stack-events");
+} = require("@emha/stack-core/stack-events");
 
 const QUIET = { log() {}, warn() {}, error() {} };
 

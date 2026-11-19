@@ -6,7 +6,7 @@
 // Zusatzfeld-Katalog und Einstellungen weiter nur für Admins über requireAdmin).
 "use strict";
 
-const PERMS = require("./stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 const LOCKED_MESSAGE = "Die Rechteverwaltung (Einstellungen) ist gerade nicht erreichbar. Ändern ist vorübergehend gesperrt, bitte gleich noch einmal versuchen.";
 const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));

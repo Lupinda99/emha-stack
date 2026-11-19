@@ -11,7 +11,7 @@
 //   „Erneut zustellen" wartet, bis sie sich das nächste Mal melden (höchstens 5 min).
 "use strict";
 
-const { PRODUCERS, PRODUCER_LABELS } = require("../../client/stack-events");
+const { PRODUCERS, PRODUCER_LABELS } = require("@emha/stack-core/stack-events");
 const { callModule, postModule } = require("./fanout");
 const producers = require("./producers");
 const { subscriptionStatus, reviveDeliveries } = require("./dispatch");

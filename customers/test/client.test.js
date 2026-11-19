@@ -8,7 +8,7 @@ const { setup, caller, listen, AUTH } = require("./helper");
 
 const dataDir = setup("customers-client-");
 const { createApp } = require("../server");
-const { createCustomerSync, sqliteAdapter, pgAdapter, CustomersUnavailableError } = require("../client/customers-sync");
+const { createCustomerSync, sqliteAdapter, pgAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 
 let server;
 let base = "";

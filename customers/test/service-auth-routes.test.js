@@ -20,7 +20,7 @@ process.env.SERVICE_KEY_CUSTOMERS = KEYS.customers.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(KEYS).map(([a, k]) => `${a}:${k.pub}`).join(",");
 process.env.PORTAL_API_SECRET = "portal-sec";
 const { createApp } = require("../server");
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { callModule } = require("../lib/console/fanout");
 
 const quietLog = () => { const msgs = []; return { msgs, warn: (m) => msgs.push(String(m)), log: () => {} }; };

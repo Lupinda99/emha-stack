@@ -10,7 +10,7 @@
 // ergibt {ok:false, reason}, der Aufrufer entscheidet über die Fehlermeldung.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 function config() {
   return {
     secret: process.env.PORTAL_ADMIN_SECRET || "",

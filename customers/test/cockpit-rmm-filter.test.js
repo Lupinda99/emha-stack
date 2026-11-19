@@ -7,7 +7,7 @@ const http = require("node:http");
 const { setup, caller, listen, AUTH, USER } = require("./helper");
 
 setup("customers-cockpit-rmm-");
-const { ALL_KEYS } = require("../lib/stack-perms");
+const { ALL_KEYS } = require("@emha/stack-core/stack-perms");
 
 // Attrappe settings: b.keller hat jedes Recht außer rmm.view, c.rmm jedes Recht (ohne Admin zu sein).
 const settings = http.createServer((req, res) => {

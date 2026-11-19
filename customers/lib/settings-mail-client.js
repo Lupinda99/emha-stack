@@ -12,7 +12,7 @@
 // Grundsatz wie die übrigen internen Clients: NIE werfen.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 function config() {
   return {
     secret: process.env.PORTAL_INVITE_SECRET || "",

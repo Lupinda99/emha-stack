@@ -7,7 +7,7 @@
 // erreichbarer Service Desk verliert den Auftrag also nicht (täglicher Aufräumlauf, lib/trash.js).
 // Ohne Geheimnis bleibt der Eintrag liegen, bis es gesetzt ist. Wirft nie.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const crypto = require("crypto");
 
 function emailHash(email) {

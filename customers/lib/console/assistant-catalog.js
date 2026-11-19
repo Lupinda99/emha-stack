@@ -16,7 +16,7 @@
 // fallen weg, solche ohne Recht (z. B. nur öffnen) bleiben.
 "use strict";
 
-const H = require("../../client/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 const { fanout } = require("./fanout");
 const { allowedWithCapability, bySlug, isAllowed, moduleUrl } = require("./modules");
 const LOCAL = require("../assistant-catalog");

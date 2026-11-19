@@ -9,7 +9,7 @@ const { setup, caller, listen, AUTH } = require("./helper");
 
 const dataDir = setup("customers-groups-compat-");
 const { createApp } = require("../server");
-const { createCustomerSync, sqliteAdapter } = require("../client/customers-sync");
+const { createCustomerSync, sqliteAdapter } = require("@emha/stack-core/customers-sync");
 
 let server;
 let base = "";

@@ -4,7 +4,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const H = require("../client/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 
 const KNOW = {
   name: "create_entry",

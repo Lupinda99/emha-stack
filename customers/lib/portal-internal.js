@@ -14,7 +14,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { normalizeEmail } = require("./normalize");
 const logos = require("./customer-logos");
-const portalContext = require("./portal-context");
+const portalContext = require("@emha/stack-core/portal-context");
 const portalSections = require("./portal-sections");
 const { nextVersion, logChange } = require("./db");
 

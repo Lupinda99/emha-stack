@@ -19,8 +19,8 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const KIT = require("../client/customer-export-kit");
-const { serviceFetch } = require("./service-auth");
+const KIT = require("@emha/stack-core/customer-export-kit");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { createZipWriter } = require("./zip");
 
 const EXPORT_APPS = [

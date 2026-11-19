@@ -6,7 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const scrubLib = require("../client/log-scrub");
+const scrubLib = require("@emha/stack-core/log-scrub");
 
 const ENV = {
   CUSTOMERS_INTERNAL_SECRET: "c0ffee-internal-secret-4711",

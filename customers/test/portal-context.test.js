@@ -3,7 +3,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { sign, verify, hasSection } = require("../lib/portal-context");
+const { sign, verify, hasSection } = require("@emha/stack-core/portal-context");
 
 const SECRET = "test-geheimnis-eins";
 const OTHER_SECRET = "test-geheimnis-zwei";

@@ -10,7 +10,7 @@
 // (wie lib/portal-purge-queue.js). Nur Kennungen, nie Namen. Wirft nie.
 "use strict";
 
-const { serviceFetch, signServiceToken } = require("./service-auth");
+const { serviceFetch, signServiceToken } = require("@emha/stack-core/service-auth");
 const { getMeta, setMeta } = require("./db");
 
 const KEY = "audit_redact_pending";

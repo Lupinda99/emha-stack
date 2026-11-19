@@ -8,7 +8,7 @@ const os = require("os");
 const path = require("path");
 const Database = require("better-sqlite3");
 
-const lib = require("../client/stack-events");
+const lib = require("@emha/stack-core/stack-events");
 const {
   createEventEmitter, sqliteOutbox, fileOutbox, validateEvent, outboxHandlers, catalogEntry,
   EVENT_CATALOG, EVENT_TYPES, PRODUCERS, SEVERITIES, PRODUCER_LABELS,

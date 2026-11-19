@@ -3,7 +3,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const A = require("../client/customer-automation");
+const A = require("@emha/stack-core/customer-automation");
 
 const ENV = { CUSTOMERS_URL: "http://customers.test:3000", CUSTOMERS_INTERNAL_SECRET: "shared" };
 const quiet = { warn: () => {} };

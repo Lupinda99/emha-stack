@@ -4,7 +4,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const R = require("../client/object-ref");
+const R = require("@emha/stack-core/object-ref");
 
 const C = "11111111-2222-3333-4444-555555555555";
 

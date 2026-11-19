@@ -9,7 +9,7 @@ const express = require("express");
 const { createInternalConsoleRouter } = require("../console-api");
 const { createCache } = require("../lib/console/cache");
 const { matchRoute } = require("../lib/caller-auth");
-const H = require("../client/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 
 const act = (name, extra = {}) => ({
   name, title: `Titel ${name}`, description: `Beschreibung ${name}.`,

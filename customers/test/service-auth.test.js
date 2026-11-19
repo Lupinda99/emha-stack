@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const http = require("node:http");
 const express = require("express");
-const sa = require("../client/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 
 function pair() {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");

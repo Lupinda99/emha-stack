@@ -6,7 +6,7 @@
 "use strict";
 
 const { allowedSlugs } = require("./modules");
-const { catalogEntry, PRODUCER_LABELS, EVENT_CATALOG } = require("../../client/stack-events");
+const { catalogEntry, PRODUCER_LABELS, EVENT_CATALOG } = require("@emha/stack-core/stack-events");
 
 // Erzeuger ohne eigenes Console-Modul: ihre Ereignisse sieht, wer das genannte Modul sehen darf.
 // Das Portal ist Teil der Kundenpflege (Kundenakte › Portal) — wer Kunden sieht, sieht Portal-Anmeldungen.

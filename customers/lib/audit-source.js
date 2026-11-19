@@ -5,7 +5,7 @@
 // Zusammenfassung (enthält den Kontaktnamen): die zentrale Kopie ist hash-verkettet und wird beim
 // Anonymisieren eines Kontakts (lib/changes.js scrubContact) nicht nachgezogen.
 "use strict";
-const L = require("./audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 function changedFields(detailJson) {
   let diff;

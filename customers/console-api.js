@@ -17,7 +17,7 @@
 
 const express = require("express");
 const crypto = require("crypto");
-const { callerApp } = require("./lib/service-auth");
+const { callerApp } = require("@emha/stack-core/service-auth");
 
 const { listModules, allowedSlugs, bySlug, isAllowed, moduleUrl, allowedWithCapability } = require("./lib/console/modules");
 const { deadlines: fristenDeadlines, parseDays: parseFristenDays } = require("./lib/console/deadlines");
@@ -35,9 +35,9 @@ const { zoneOf } = require("./lib/console/clock");
 const { recordSyncStatus } = require("./lib/reconcile");
 const { callModule } = require("./lib/console/fanout");
 const { related } = require("./lib/console/related");
-const { parseRelatedQuery } = require("./client/object-ref");
+const { parseRelatedQuery } = require("@emha/stack-core/object-ref");
 const { assistantCatalog } = require("./lib/console/assistant-catalog");
-const STACK_PERMS = require("./lib/stack-perms");
+const STACK_PERMS = require("@emha/stack-core/stack-perms");
 
 const QUICK_TTL_MS = 15000;
 // Startseite „Meine Tickets": zwei Zahlen je Nutzer, das Dashboard fragt sie einmal je Minute ab.

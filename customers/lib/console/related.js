@@ -16,7 +16,7 @@
 
 const { fanout, text, httpUrl } = require("./fanout");
 const { allowedWithCapability } = require("./modules");
-const { parseRef } = require("../../client/object-ref");
+const { parseRef } = require("@emha/stack-core/object-ref");
 
 const TTL_MS = 30000;
 const MAX_ITEMS = 5;

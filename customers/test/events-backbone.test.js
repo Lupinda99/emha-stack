@@ -14,7 +14,7 @@ const { getDb } = require("../lib/db");
 const events = require("../lib/console/events");
 const dispatch = require("../lib/console/dispatch");
 const { eventItems } = require("../lib/console/attention");
-const { catalogEntry } = require("../client/stack-events");
+const { catalogEntry } = require("@emha/stack-core/stack-events");
 
 const CONSOLE = { ...AUTH, "X-Console-Auth": "console-geheim" };
 const app = (name) => ({ "X-Internal-Auth": "test", "X-Origin-App": name });

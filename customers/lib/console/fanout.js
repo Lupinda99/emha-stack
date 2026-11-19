@@ -15,7 +15,7 @@
 
 const crypto = require("crypto");
 const { internalUrl } = require("./modules");
-const { serviceFetch } = require("../service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const TIMEOUT_MS = 3000;
 const MAX_ITEMS = 25;

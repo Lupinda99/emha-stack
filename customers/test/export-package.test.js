@@ -15,7 +15,7 @@ setup("customers-export-");
 const EXPORT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "customers-export-dir-"));
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
-const KIT = require("../client/customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 const PKG = require("../lib/export-package");
 const { readZip } = require("../lib/zip");
 

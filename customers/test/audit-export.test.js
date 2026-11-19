@@ -4,7 +4,7 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { setup, caller, listen } = require("./helper");
-const L = require("../lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 setup("customers-auditexport-");
 const { createApp } = require("../server");

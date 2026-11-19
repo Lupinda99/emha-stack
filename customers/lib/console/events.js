@@ -24,7 +24,7 @@
 //     (producers.js); eine dort angeforderte Wiederholung geht als `retryDead: true` zurück.
 "use strict";
 
-const { validateEvent, EVENT_TYPES, PRODUCERS, catalogEntry } = require("../../client/stack-events");
+const { validateEvent, EVENT_TYPES, PRODUCERS, catalogEntry } = require("@emha/stack-core/stack-events");
 const { createDeliveries, purgeDeliveries } = require("./dispatch");
 const producers = require("./producers");
 

@@ -12,7 +12,7 @@ const { setup, caller, listen, AUTH } = require("./helper");
 setup("customers-rmm-perm-");
 process.env.DOMAIN = "beispiel.test";
 process.env.CONSOLE_PROXY_SECRET = "console-geheim";
-const { ALL_KEYS, clearCache: clearPermsCache } = require("../lib/stack-perms");
+const { ALL_KEYS, clearCache: clearPermsCache } = require("@emha/stack-core/stack-perms");
 const { sanitizeAttentionItems, sanitizeSummaryItems, permOf } = require("../lib/console/fanout");
 const { visibleItems, permissionSet, GATED_PERMS } = require("../lib/console/attention");
 const { withoutGatedItems } = require("../lib/cockpit");
