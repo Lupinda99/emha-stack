@@ -9,11 +9,11 @@
 // Zeile. Die wirksame Richtlinie (Freigabe „Automatisch") rechnet die Anwendung aus EINER Abfrage
 // aller Richtlinien-Ebenen, gemerkt je Rolle/Kunde/Standort/Gerät. Verschlüsselte Felder kommen
 // nirgends vor; Skriptausgaben und Befehlsparameter mit Geheimnissen ebenfalls nicht.
-const patches = require("../patches");
-const policies = require("../policies");
-const policyStore = require("../policy-store");
+const patches = require("../rmm/patches");
+const policies = require("../rmm/policies");
+const policyStore = require("../rmm/policy-store");
 const text = require("./rmm-overview-text");
-const { nameKey } = require("../software-inventory");
+const { nameKey } = require("../rmm/software-inventory");
 
 // --- Bausteine ---------------------------------------------------------------------------------------
 

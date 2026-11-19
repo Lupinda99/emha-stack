@@ -21,7 +21,7 @@ if (!enabled) {
   delete process.env.PUBLIC_BASE_URL;
   delete process.env.INCIDENT_ALLOW_HOSTS;
   const express = require("express");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   const alertTickets = require("./lib/alert-tickets");
   const lib = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./lib/doku-events");
@@ -38,10 +38,10 @@ if (!enabled) {
     const logAudit = async (_db, e) => { audit.push(e); };
     const channels = agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"), logAudit,
-      syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
+      syncSuggestions: require("./sync-suggestions"), commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
-    require("./agent-extras").register(app, { pool: db.pool, express, requireAgent: channels.requireAgent, logAudit });
+    require("./rmm/agent-extras").register(app, { pool: db.pool, express, requireAgent: channels.requireAgent, logAudit });
     app.use(express.json());
     ["get", "post", "put", "patch", "delete"].forEach((method) => {
       const original = app[method].bind(app);
@@ -55,7 +55,7 @@ if (!enabled) {
       hasPermission: (req, p) => req.headers["x-deny"] !== p,
     };
     require("./incident-routes").register(app, sso);
-    require("./rmm-routes").register(app, sso);
+    require("./rmm/rmm-routes").register(app, sso);
     require("./lib/canary-routes").register(app, sso);
     app.use((err, _req, res, _next) => { res.status(500).json({ error: err.message }); });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });

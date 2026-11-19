@@ -214,7 +214,7 @@ components:
         type:
           type: string
           description: |
-            Katalog in doku/command-state.js (seit dem Agent-Ausbau weit mehr als die ersten vier
+            Katalog in doku/rmm/command-state.js (seit dem Agent-Ausbau weit mehr als die ersten vier
             Typen). Ab 1.4 zusätzlich CANCEL_COMMAND ({commandId, requestedBy?}: laufenden Befehl
             samt Prozessbaum beenden) und UNINSTALL_AGENT ({hostname}: Agent entfernen, Name muss zum
             Rechner passen). Ein Typ mit minAgent über der Agent-Version wird nie angelegt.

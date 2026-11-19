@@ -12,7 +12,7 @@ if (!enabled) {
   test("rmm-hold-routes-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   const express = require("express");
-  const agentApi = require("./agent-api");
+  const agentApi = require("./rmm/agent-api");
   const rmmHold = require("./lib/rmm-hold");
   let db, server, base;
   const audit = [];
@@ -31,15 +31,15 @@ if (!enabled) {
     };
     agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"), logAudit,
-      syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
+      syncSuggestions: require("./sync-suggestions"), commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
-    require("./jobs-routes").register(app, deps);
-    require("./rmm-routes").register(app, deps);
-    require("./terminal-routes").register(app, { ...deps, requireAgent: () => (req, res) => res.status(401).end() });
-    require("./reboot-requests").register(app, deps);
-    require("./patch-routes").register(app, deps);
-    require("./agent-revoke-routes").register(app, deps);
+    require("./rmm/jobs-routes").register(app, deps);
+    require("./rmm/rmm-routes").register(app, deps);
+    require("./rmm/terminal-routes").register(app, { ...deps, requireAgent: () => (req, res) => res.status(401).end() });
+    require("./rmm/reboot-requests").register(app, deps);
+    require("./rmm/patch-routes").register(app, deps);
+    require("./rmm/agent-revoke-routes").register(app, deps);
     require("./hold-routes").register(app, deps);
     rmmHold.configure({ logAudit, pool: db.pool, notify: async () => ({ ok: true }) });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
@@ -252,7 +252,7 @@ if (!enabled) {
   // Nachzug rp, Befund F3: PC-VOGEL (Agent seit 9 Tagen still) bekam etwa alle 90 Minuten eine neue „Neustart-Rückfrage n
   // (Frist erreicht)“ — n = 141. Zeitsteuerung über die Zeitstempel in der Datenbank (der Takt rechnet mit now()).
   test("Neustart-Rückfrage (Befund F3): offline keine neue, keine zweite neben einer offenen; erst wieder, wenn das Gerät sich meldet", async () => {
-    const reboot = require("./reboot-requests");
+    const reboot = require("./rmm/reboot-requests");
     const c = await customer("Vogel GmbH", { hold: false });
     const pc = await agent(c);
     const setContact = (ago) => q(`UPDATE rmm_agents SET last_seen_at = now() - $2::interval, last_heartbeat_at = now() - $2::interval WHERE id = $1`, [pc.id, ago]);

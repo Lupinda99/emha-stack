@@ -221,7 +221,7 @@ async function cancelQueuedAutomation(db, deviceId, { onCancelled = null } = {})
 async function pauseAutomation(db, incidentId, deviceId, { logAudit = null } = {}) {
   const n = await cancelQueuedAutomation(db, deviceId, {
     // Erst hier geladen: job-engine hängt an command-queue und damit an diesem Modul.
-    onCancelled: (c) => require("../job-engine").onCommandFinished(db, c, { logAudit, reason: "Wegen Vorfall abgebrochen" }),
+    onCancelled: (c) => require("../rmm/job-engine").onCommandFinished(db, c, { logAudit, reason: "Wegen Vorfall abgebrochen" }),
   });
   if (n) {
     await addEvent(db, incidentId, { kind: "automation", title: `${n} wartende${n === 1 ? "r" : ""} Automatik-Befehl${n === 1 ? "" : "e"} storniert`,

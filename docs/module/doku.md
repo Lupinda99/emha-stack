@@ -194,7 +194,7 @@ Was sich am 22.09.2026 dafür geändert hat:
 - **Massenwiderruf**: `POST /api/enrollment-profiles/:id/revoke-agents` sperrt alle Agenten eines
   Zugangs. Zwei Schritte — ohne `confirm: true` kommt nur die Vorschau („n Agenten betroffen",
   bis zu 20 Rechnernamen), mit `confirm` ist eine Begründung Pflicht und landet im Verlauf.
-  Die Zustandslogik ist `revokeAgentsByProfile()` aus `doku/agent-api.js`, dieselbe Funktion wie
+  Die Zustandslogik ist `revokeAgentsByProfile()` aus `doku/rmm/agent-api.js`, dieselbe Funktion wie
   bei der Abmeldung durch den Agenten.
 - **Notaus sichtbar**: steht das Feature Flag `agent_commands` (Standard **an**) irgendwo auf aus,
   zeigen RMM-Überblick und Agentenliste die Leiste „Befehlsauslieferung angehalten" mit Wort und
@@ -336,9 +336,9 @@ Was sich am 22.09.2026 dafür geändert hat:
 **Ein gelöschter Kunde ist auch im RMM-Bereich wirklich weg** (nachgezogen 21.09.2026, Befund: ein
 am 18.09.2026 gelöschter Kunde tauchte im RMM weiter auf): Agentenliste, Alerts, Checks, dynamische
 Gruppen, Sync-Vorschläge und das RMM-Dashboard (`#/rmm`) schließen einen Kunden mit gesetztem
-`deleted_at` aus — zentral über `doku/rmm-monitor.js`' `loadSnapshots()` (die eine Quelle für
+`deleted_at` aus — zentral über `doku/rmm/rmm-monitor.js`' `loadSnapshots()` (die eine Quelle für
 Geräteliste, Gruppen-Mitgliedschaft und Check-Auswertung) sowie über `doku/lib/alive-customer.js`
-in `doku/rmm-routes.js`. Ein Agent, dessen Kunde gelöscht ist, bekommt auf Heartbeat/Metrics/
+in `doku/rmm/rmm-routes.js`. Ein Agent, dessen Kunde gelöscht ist, bekommt auf Heartbeat/Metrics/
 Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehmen; offene Alarme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
@@ -370,7 +370,7 @@ Format und alle Regeln: `docs/rmm/signatur-format.md` (§8 = Umsetzung im Server
 
 ## Check-Engine (Stand 26.09.2026, Tiefe-Runde R2)
 
-`doku/rmm-monitor.js` `runChecks()` läuft jede Minute (server.js), der Agent misst alle fünf
+`doku/rmm/rmm-monitor.js` `runChecks()` läuft jede Minute (server.js), der Agent misst alle fünf
 Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine Funktion
 `checks.stepCheck()`, das Urteil samt Messzeitpunkt `checks.verdict()` bzw. `snmpVerdict()`:
 
@@ -1123,7 +1123,7 @@ PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats)
 RMM-Tabellen (Migrationen 003–030), keine eigene Tabelle. Abrufbar einzeln in der RMM-Ansicht eines
 Kunden ("Monatsbericht" im Mehr-Menü, `GET /api/customers/:id/rmm-monthly-report?month=JJJJ-MM`,
 Vormonat als Vorgabe) und als ZIP für alle Kunden mit Agenten (`GET
-/api/rmm/monthly-reports.zip?month=JJJJ-MM`, `doku/rmm-monthly-report-routes.js`,
+/api/rmm/monthly-reports.zip?month=JJJJ-MM`, `doku/rmm/rmm-monthly-report-routes.js`,
 `doku/lib/rmm-monthly-report.js`).
 
 **Abschnitt Sicherheit** zeigt neben Virenschutz und Verschlüsselung jetzt auch die
@@ -1167,7 +1167,7 @@ eingegebenes Skript.
 - `doku/data/script-library/*.ps1` — der eigentliche Text, referenziert über `file`. Jedes Skript:
   `#Requires -Version 5.1`, `$ErrorActionPreference = 'Stop'`, try/catch, eine kurze
   `ERGEBNIS:`-Zeile gefolgt von `Details:`, Exit 0/1/2 (ok/Warnung/Fehler). Server (`command-state.js`
-  `normalizeResultStatus`, `doku/agent-api.js`, `job-engine.js`, `checks.js`, `rmm-monitor.js`,
+  `normalizeResultStatus`, `doku/rmm/agent-api.js`, `job-engine.js`, `checks.js`, `rmm-monitor.js`,
   `retention.js`) und Oberfläche (`rmm-tools-ui.js`/`rmm-automation-ui.js` `runBadge`, `app.js`
   `COMMAND_STATUS_LABELS`) kennen seit dieser Vorbereitung einen eigenen Endzustand `warning`
   (Anzeige „! Warnung"): Exitcode 1 bei einem RUN_SCRIPT-Befehl gilt als Warnung, Exitcode ≥ 2
@@ -1187,11 +1187,11 @@ eingegebenes Skript.
   bei jedem übernommenen Skript als vorab gesetzte Variablen herein, kein `param()`-Block — ohne
   Übernahme (z. B. beim reinen Syntaxtest) sind sie leer, jedes Skript fällt dann auf einen
   sicheren Standardwert zurück.
-- `doku/script-library.js` — liest und prüft `index.json` + `*.ps1` (Schema, Bijektion Datei↔
+- `doku/rmm/script-library.js` — liest und prüft `index.json` + `*.ps1` (Schema, Bijektion Datei↔
   Eintrag, verbotene Muster wie `Invoke-WebRequest`/`iwr`/`curl`/`wget`/`DownloadString`/
   `Invoke-Expression`/`iex`/Klartext-Kennwörter, und lässt jeden Text zusätzlich durch
   `scripts.validateVersionInput` laufen), zwischengespeichert nach dem ersten Laden.
-- `doku/script-library-routes.js` — `GET /api/rmm/script-library` (Liste, `rmm.view`),
+- `doku/rmm/script-library-routes.js` — `GET /api/rmm/script-library` (Liste, `rmm.view`),
   `GET /api/rmm/script-library/:id` (Detail, Code nur mit `rmm.script.run`/`rmm.scripts.edit`),
   `POST /api/rmm/script-library/:id/adopt` (**Admin-Pflicht `rmm.scripts.edit`**) — ohne
   `targetScriptId` legt das ein neues `rmm_scripts`-Objekt an, mit `targetScriptId` veröffentlicht
@@ -1902,7 +1902,7 @@ hinter der Internal-Auth-Prüfung (`X-Internal-Auth`).
 
 ## Fernsteuerung (MeshCentral unter `remote.<domain>`, abgesichert seit 26.09.2026)
 
-doku entscheidet, wer ein Gerät fernsteuern darf (`doku/remote-routes.js`); die Sitzung selbst läuft
+doku entscheidet, wer ein Gerät fernsteuern darf (`doku/rmm/remote-routes.js`); die Sitzung selbst läuft
 zwischen Browser und MeshCentral. Drei Schranken:
 
 1. **Sitzungsstart in doku** (`POST /api/agents/:id/remote/session`): Recht

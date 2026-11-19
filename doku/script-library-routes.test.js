@@ -6,8 +6,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { register } = require("./script-library-routes");
-const library = require("./script-library");
+const { register } = require("./rmm/script-library-routes");
+const library = require("./rmm/script-library");
 
 function fakePool(rowsByPattern) {
   const calls = [];

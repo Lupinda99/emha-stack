@@ -15,13 +15,13 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const agentApi = require("./agent-api");
-  const commandQueue = require("./command-queue");
-  const jobEngine = require("./job-engine");
-  const scripts = require("./scripts");
+  const agentApi = require("./rmm/agent-api");
+  const commandQueue = require("./rmm/command-queue");
+  const jobEngine = require("./rmm/job-engine");
+  const scripts = require("./rmm/scripts");
   const enrollGuard = require("./lib/enroll-guard");
   const { encryptField } = require("./crypto-fields");
-  const { snmpAad } = require("./agent-extras");
+  const { snmpAad } = require("./rmm/agent-extras");
   let db, server, base;
   const audit = [];
   let perms = new Set();
@@ -32,20 +32,20 @@ if (!enabled) {
     const channels = agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"),
       logAudit: async (_db, e) => { audit.push(e); },
-      syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
+      syncSuggestions: require("./sync-suggestions"), commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
-    require("./agent-extras").register(app, { pool: db.pool, express, requireAgent: channels.requireAgent, logAudit: async (_db, e) => { audit.push(e); } });
+    require("./rmm/agent-extras").register(app, { pool: db.pool, express, requireAgent: channels.requireAgent, logAudit: async (_db, e) => { audit.push(e); } });
     app.use(express.json());
     const sso = {
       pool: db.pool, express, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "tester@example.com",
       requirePermission: (req, res, p) => (perms.has(p) ? true : (res.status(403).json({ error: `Recht ${p} fehlt` }), false)),
       hasPermission: (req, p) => perms.has(p), requireAgent: channels.requireAgent,
     };
-    require("./terminal-routes").register(app, sso);
+    require("./rmm/terminal-routes").register(app, sso);
     require("./files-routes").register(app, { ...sso, uploadDir: require("os").tmpdir() });
-    require("./patch-routes").register(app, sso);
-    require("./jobs-routes").register(app, {
+    require("./rmm/patch-routes").register(app, sso);
+    require("./rmm/jobs-routes").register(app, {
       pool: db.pool, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "tester@example.com",
       requirePermission: (req, res, p) => (perms.has(p) ? true : (res.status(403).json({ error: `Recht ${p} fehlt` }), false)),
       hasPermission: (req, p) => perms.has(p),

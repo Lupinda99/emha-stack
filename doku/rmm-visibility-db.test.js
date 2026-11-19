@@ -22,8 +22,8 @@ if (!enabled) {
   test("RMM-Sichtbarkeit nach Kunden-Löschung (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   const express = require("express");
-  const rmmRoutes = require("./rmm-routes");
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmRoutes = require("./rmm/rmm-routes");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const attachmentsRoutes = require("./attachments-routes");
   const fs = require("fs");
   const os = require("os");

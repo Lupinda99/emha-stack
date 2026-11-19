@@ -3,7 +3,7 @@
 // Eigene Datei statt weiterer Zeilen in app.js (Hausregel). Geladen NACH app.js; `api`,
 // `escapeHtml`, `can`, `loadingHtml`, `openDialog`, `closeDialog` kommen von dort.
 //
-// Jedes Werkzeug ist ein Befehl aus dem Katalog (doku/command-state.js). Die Oberfläche legt ihn mit
+// Jedes Werkzeug ist ein Befehl aus dem Katalog (doku/rmm/command-state.js). Die Oberfläche legt ihn mit
 // `wait` an und bekommt das Ergebnis in derselben Antwort, sobald der Agent es geliefert hat — über
 // den Long-Poll des Agenten dauert das typischerweise eine bis zwei Sekunden.
 "use strict";

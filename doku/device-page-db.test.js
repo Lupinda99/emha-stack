@@ -19,7 +19,7 @@ if (!enabled) {
     db = await freshDb();
     const app = express();
     app.use(express.json());
-    require("./software-inventory").register(app, {
+    require("./rmm/software-inventory").register(app, {
       pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester",
     });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });

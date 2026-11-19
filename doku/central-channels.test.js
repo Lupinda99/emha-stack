@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const central = require("./lib/central-channels");
 const notifier = require("./lib/alert-notifier");
-const routes = require("./notification-routes");
+const routes = require("./rmm/notification-routes");
 
 const base = { name: "x", minSeverity: "error" };
 const okResponse = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });

@@ -42,7 +42,7 @@ module.exports = function register(app, deps) {
   // PDF-Farbkonstanten). Geräte/Patchstand/Alarme/Speicherplatz je Kunde als PDF mit Logos — Route
   // in der RMM-Ansicht eines Kunden und als ZIP für alle Kunden; automatischer Versand am 1. jedes
   // Monats (Muster wie deadlineDigest oben, hier mit eigenen PDF-Abhängigkeiten).
-  const rmmMonthlyReportRoutes = require("../rmm-monthly-report-routes");
+  const rmmMonthlyReportRoutes = require("../rmm/rmm-monthly-report-routes");
   const RMM_MONTHLY_REPORT_PDF = {
     newDoc: pdfNewDoc,
     headerBand: pdfHeaderBand,

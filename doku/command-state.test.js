@@ -1,7 +1,7 @@
 // Tests für command-state.js — Katalog, Zustandsautomat, Versionsvergleich.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const cs = require("./command-state");
+const cs = require("./rmm/command-state");
 
 test("Datei- und Registry-Parameter: absolute Pfade, keine Jokerzeichen, gültige Namen", () => {
   assert.equal(cs.validateParams("FILE_LIST", {}), null);

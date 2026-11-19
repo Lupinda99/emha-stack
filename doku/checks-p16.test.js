@@ -3,8 +3,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const checks = require("./checks");
-const library = require("./script-library");
+const checks = require("./rmm/checks");
+const library = require("./rmm/script-library");
 
 const server = {
   disks: [

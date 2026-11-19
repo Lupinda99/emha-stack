@@ -9,11 +9,11 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const agentApi = require("./agent-api");
-  const commandQueue = require("./command-queue");
-  const jobEngine = require("./job-engine");
-  const scripts = require("./scripts");
-  const rmmMonitor = require("./rmm-monitor");
+  const agentApi = require("./rmm/agent-api");
+  const commandQueue = require("./rmm/command-queue");
+  const jobEngine = require("./rmm/job-engine");
+  const scripts = require("./rmm/scripts");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   let db, server, base;
   const audit = [];
 
@@ -23,7 +23,7 @@ if (!enabled) {
     const channels = agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"),
       logAudit: async (_db, e) => { audit.push(e); },
-      syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
+      syncSuggestions: require("./sync-suggestions"), commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
     // Browserseite ohne SSO: ein fester Benutzer mit allen Rechten (die Rechteprüfung selbst testet
@@ -34,9 +34,9 @@ if (!enabled) {
       requirePermission: () => true, hasPermission: () => true, currentUser: () => "tester@example.com",
       requireAgent: channels.requireAgent,
     };
-    require("./terminal-routes").register(app, sso);
+    require("./rmm/terminal-routes").register(app, sso);
     require("./files-routes").register(app, { ...sso, uploadDir: require("os").tmpdir() });
-    require("./agent-releases").register(app, { ...sso, uploadDir: require("os").tmpdir(), multer: require("multer") });
+    require("./rmm/agent-releases").register(app, { ...sso, uploadDir: require("os").tmpdir(), multer: require("multer") });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
   });
@@ -256,7 +256,7 @@ if (!enabled) {
     const va = await script(customerId, "Write-Output A", [{ name: "Kennwort", type: "secret", required: true }]);
     const vb = await script(customerId, "Write-Output B", [{ name: "Kennwort", type: "secret" }]);
     const lookup = async (id) => (await db.pool.query(`SELECT * FROM rmm_script_versions WHERE id = $1`, [id])).rows[0] || null;
-    const cs = require("./command-state");
+    const cs = require("./rmm/command-state");
     const first = await jobEngine.prepareSteps([
       { type: "RUN_SCRIPT", scriptVersionId: va.id, args: { Kennwort: "A-geheim" } },
       { type: "RUN_SCRIPT", scriptVersionId: vb.id, args: {} },
@@ -281,7 +281,7 @@ if (!enabled) {
   });
 
   test("Patches: Scan übernehmen, im Wartungsfenster freigegebene installieren, Ergebnis verbuchen", async () => {
-    const patchEngine = require("./patch-engine");
+    const patchEngine = require("./rmm/patch-engine");
     const { customerId, agent, credential } = await setup("P1", { scripts: false });
     const U1 = "11111111-aaaa-bbbb-cccc-000000000001", U2 = "11111111-aaaa-bbbb-cccc-000000000002";
     // Richtlinie: automatisch, nur kritische, Fenster täglich ab der aktuellen Berliner Stunde, Ring 0.
@@ -408,7 +408,7 @@ if (!enabled) {
 
   test("Selbstupdate: Angebot nur für neuere Version, passenden Kanal und erreichten Ring", async () => {
     const { credential } = await setup("U1");
-    const rel = require("./agent-releases");
+    const rel = require("./rmm/agent-releases");
     assert.equal(rel.verifyManifest('{"a":1}', "AAAA"), false);
     await db.pool.query(
       `INSERT INTO rmm_agent_releases (version, channel, sha256, size, manifest, signature, rollout_ring)

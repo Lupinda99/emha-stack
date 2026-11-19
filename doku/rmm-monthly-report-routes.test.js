@@ -3,7 +3,7 @@
 // Seit rmm-bericht2: EINE Sammelmail mit allen Kunden-PDFs statt einer Mail je Kunde.
 const { test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const RR = require("./rmm-monthly-report-routes");
+const RR = require("./rmm/rmm-monthly-report-routes");
 
 // 1. Oktober 2026, 06:30 Berlin (MESZ = UTC+2) → 04:30 UTC.
 const OCT1_0630 = Date.UTC(2026, 9, 1, 4, 30);
@@ -264,7 +264,7 @@ test("Monatsbericht Virenschutz: Einzahl/Mehrzahl und dieselbe Gerätezählung w
   assert.match(line(1, 1), /^Virenschutz: 1 von 1 Gerät wirksam geschützt,/);
   assert.match(line(14, 10), /^Virenschutz: 10 von 14 Geräten wirksam geschützt,/);
   // avStats zählt wie GET /api/rmm/av: alle aktiven Geräte, auch ohne Ergebnis und ohne „aus“-Filter.
-  const src = require("fs").readFileSync(require("path").join(__dirname, "rmm-monthly-report-routes.js"), "utf8");
+  const src = require("fs").readFileSync(require("path").join(__dirname, "rmm", "rmm-monthly-report-routes.js"), "utf8");
   const stats = src.slice(src.indexOf("async function avStats"), src.indexOf("async function buildMonthlyReport"));
   assert.doesNotMatch(stats, /EXISTS \(SELECT 1 FROM rmm_av_agents/);
   assert.doesNotMatch(stats, /status !== "off"/);

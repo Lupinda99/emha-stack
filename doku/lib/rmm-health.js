@@ -14,8 +14,8 @@
 "use strict";
 
 const fleet = require("./rmm-fleet");
-const policies = require("../policies");
-const policyStore = require("../policy-store");
+const policies = require("../rmm/policies");
+const policyStore = require("../rmm/policy-store");
 const { alive } = require("./alive-customer");
 const { PENDING_PATCH_SQL } = require("./patch-states");
 const map = require("../public/rmm-health-map");
@@ -258,7 +258,7 @@ async function loadExtras(pool, log = console) {
   });
   await Promise.all([
     safe("backup", async () => {
-      const backupRoutes = require("../backup-routes");
+      const backupRoutes = require("../rmm/backup-routes");
       const agents = (await pool.query(
         `SELECT a.*, gd.name AS device_name, gd.location_id AS device_location_id, c.name AS customer_name FROM rmm_agents a
            JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -273,7 +273,7 @@ async function loadExtras(pool, log = console) {
       out.available.backup = jobs.length > 0;
     }),
     safe("av", async () => {
-      const avRoutes = require("../av-routes");
+      const avRoutes = require("../rmm/av-routes");
       const agents = (await pool.query(
         `SELECT a.*, gd.name AS device_name, gd.location_id AS device_location_id, c.name AS customer_name FROM rmm_agents a
            JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -287,7 +287,7 @@ async function loadExtras(pool, log = console) {
       out.available.av = list.length > 0;
     }),
     safe("sw", async () => {
-      const swupdates = require("../swupdates");
+      const swupdates = require("../rmm/swupdates");
       const rows = (await pool.query(
         `SELECT s.agent_id, a.customer_id, s.status, s.source, s.package_id, s.available, s.truncated, s.pinned
            FROM rmm_swupdate_state s

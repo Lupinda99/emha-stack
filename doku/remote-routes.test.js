@@ -12,8 +12,8 @@ process.env.REMOTE_LOGIN_KEY = KEY_HEX;
 process.env.REMOTE_MESH_UNATTENDED = "mesh%24u%40x";
 process.env.REMOTE_MESH_CONSENT = "mesh-c";
 
-const policyStore = require("./policy-store");
-const remote = require("./remote-routes");
+const policyStore = require("./rmm/policy-store");
+const remote = require("./rmm/remote-routes");
 
 // Nachbau von MeshCentral 1.2.5 meshcentral.js decodeCookieAESGCM + Einmal-Tabelle aus decodeCookie
 // (nur die Teile, die für ?login= gelten; Aufruf dort mit timeout 60).
@@ -92,9 +92,9 @@ test("Server mit der Vorgabe: ohne Rückfrage; ausdrücklich gesetzte Zustimmung
 
 test("wantedGroup: Vorgabe erkennt man an der Herkunft \"default\", nicht am Fehlen der Herkunft", () => {
   const server = { os: "Microsoft Windows Server 2022 Standard", device_type: "Server" };
-  const eff = require("./policies").effectivePolicy([]);
+  const eff = require("./rmm/policies").effectivePolicy([]);
   assert.equal(remote.wantedGroup(eff, server), "unattended");
-  const set = require("./policies").effectivePolicy([{ scope: "customer", label: "K", settings: { remoteConsent: "user-consent-if-logged-in" } }]);
+  const set = require("./rmm/policies").effectivePolicy([{ scope: "customer", label: "K", settings: { remoteConsent: "user-consent-if-logged-in" } }]);
   assert.equal(remote.wantedGroup(set, server), "consent");
 });
 
@@ -546,8 +546,8 @@ test("Review S5: disallowedModes — was eine verschärfte Richtlinie bzw. der A
 
 // ---- Offene Sitzungen trennen (REMOTE_RESET, Nutzerentscheidung 2026-10-01) --------------------
 
-const commandQueue = require("./command-queue");
-const commandStateMod = require("./command-state");
+const commandQueue = require("./rmm/command-queue");
+const commandStateMod = require("./rmm/command-state");
 const commandGuardMod = require("./lib/command-guard");
 
 test("REMOTE_RESET: nur von doku selbst, ab Agent 2.7.4, auch bei Notaus und in der Quarantäne", () => {
@@ -647,7 +647,7 @@ test("resetSessions: ein Fehler bei einem Gerät hält die übrigen nicht auf; A
 });
 
 test("Trennen lässt sich nicht abbrechen (auch nicht vom Techniker, dem gerade entzogen wurde)", async () => {
-  const lifecycle = require("./agent-lifecycle");
+  const lifecycle = require("./rmm/agent-lifecycle");
   const out = await lifecycle.requestCancel({ query: async () => assert.fail("keine Datenbank nötig") },
     { cmd: { id: "x", type: "REMOTE_RESET", status: "queued" }, agent: null, user: "tech" });
   assert.equal(out.status, 409);

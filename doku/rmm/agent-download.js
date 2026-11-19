@@ -8,7 +8,7 @@ const fs = require("fs");
 const { encryptField, fieldAad } = require("../crypto-fields");
 const enrollGuard = require("../lib/enroll-guard");
 const rateLimit = require("../rate-limit");
-const agentApi = require("../agent-api");
+const agentApi = require("./agent-api");
 
 module.exports = function register(app, deps) {
   const { currentUser, logAudit, pool, requirePermission } = deps;
@@ -159,7 +159,7 @@ module.exports = function register(app, deps) {
 
   // Agenten sperren (einzeln und Massenwiderruf je Registrierungsprofil) samt Bedenkzeit-Weiche:
   // agent-revoke-routes.js.
-  require("../agent-revoke-routes").register(app, {
+  require("./agent-revoke-routes").register(app, {
     pool, requirePermission, logAudit, currentUser,
     revokeRemoteForLock: (...a) => revokeRemoteForLock(...a), revokeRemoteForAgents: (...a) => revokeRemoteForAgents(...a),
   });

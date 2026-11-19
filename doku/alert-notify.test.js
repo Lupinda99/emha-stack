@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const notifier = require("./lib/alert-notifier");
-const routes = require("./notification-routes");
+const routes = require("./rmm/notification-routes");
 
 const rule = (o = {}) => ({
   id: 1, enabled: true, customer_id: null, min_severity: "error", channel: "email", quiet_start: null, quiet_end: null,

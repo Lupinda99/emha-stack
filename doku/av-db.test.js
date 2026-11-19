@@ -15,7 +15,7 @@ if (!enabled) {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
   const crypto = require("crypto");
-  const engine = require("./av-engine");
+  const engine = require("./rmm/av-engine");
   const parse = require("./lib/av-parse");
   const alertTickets = require("./lib/alert-tickets");
   let db, server, base;
@@ -36,7 +36,7 @@ if (!enabled) {
       res.status(403).json({ error: `Recht fehlt: ${perm}` });
       return false;
     };
-    require("./av-routes").register(app, { pool: db.pool, requirePermission, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com" });
+    require("./rmm/av-routes").register(app, { pool: db.pool, requirePermission, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com" });
     app.use((err, _req, res, _next) => { res.status(500).json({ error: err.message }); });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -303,7 +303,7 @@ if (!enabled) {
   });
 
   test("Check-Art „Defender deaktiviert“ schweigt auf überwachten Geräten, sonst alarmiert sie", async () => {
-    const rmmMonitor = require("./rmm-monitor");
+    const rmmMonitor = require("./rmm/rmm-monitor");
     await report(pc, output());
     const fresh = await agent(kunde);
     const covered = await engine.coveredDevices(db.pool);
@@ -323,7 +323,7 @@ if (!enabled) {
 
     // Ereignis-Check der Vorlage „Sicherheit“ (echter Vorlageneintrag, wie rmm-routes.js ihn anlegt)
     // alarmiert auch auf dem überwachten Gerät weiter — binnen 15 Minuten, nie später als vorher.
-    const checks = require("./checks");
+    const checks = require("./rmm/checks");
     const t = checks.CHECK_TEMPLATES.security.checks.find((c) => c.key === "sec-defender-threat");
     const params = checks.normalizeParams(t.type, t.params);
     const evCheck = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
@@ -353,7 +353,7 @@ if (!enabled) {
   });
 
   test("Monatsbericht: Virenschutz mit Stand je Gerät und den Erkennungen im Monat", async () => {
-    const RR = require("./rmm-monthly-report-routes");
+    const RR = require("./rmm/rmm-monthly-report-routes");
     const R = require("./lib/rmm-monthly-report");
     const now = new Date();
     const key = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;

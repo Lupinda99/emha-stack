@@ -3,7 +3,7 @@
 // Fake-App, Fake-Rechte, Pool-Double.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { register } = require("./patch-routes");
+const { register } = require("./rmm/patch-routes");
 
 function setup(rights) {
   const routes = {};

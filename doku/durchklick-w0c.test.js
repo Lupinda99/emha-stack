@@ -31,7 +31,7 @@ test("N4: Lagebild und Kunde › RMM zählen ausstehende Windows-Updates mit der
   assert.ok(sql.includes(`p.status IN (${PENDING_PATCH_SQL})`));
   assert.ok(sql.includes("a.customer_id = c.id"));
   assert.match(sql, /a\.status IN \('active', 'quarantined'\)/);
-  assert.match(read("rmm-routes.js"), /pendingPatchCountSql\("a\.customer_id = c\.id"\)/);
-  assert.match(read("rmm-admin-routes.js"), /pendingPatchCountSql\(/);
+  assert.match(read("rmm", "rmm-routes.js"), /pendingPatchCountSql\("a\.customer_id = c\.id"\)/);
+  assert.match(read("rmm", "rmm-admin-routes.js"), /pendingPatchCountSql\(/);
   assert.match(read("public", "rmm-admin-ui.js"), /<dt>Ausstehend<\/dt>/);
 });

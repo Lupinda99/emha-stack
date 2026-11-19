@@ -60,7 +60,7 @@ test("jede Abfrage auf audit_log ist eingeordnet (Befund F1: kein Feed vergessen
     "routes/search.js": 2, // Änderungsverlauf (Zählung + Seite, beide mit feedWhere)
     "lib/device-audit.js": 1, // Geräteseite und Scan-Seite: RMM-Zweig nur mit rmm.view
     "lib/rmm-overview-data.js": 1, // Aktivitäten: Route verlangt rmm.view
-    "rmm-routes.js": 1, // Alarm-Verlauf: requirePermission rmm.view
+    "rmm/rmm-routes.js": 1, // Alarm-Verlauf: requirePermission rmm.view
     "rack-routes.js": 1, // Schrankgerät: nur entity_type 'device'
     "lib/scan-routes.js": 1, // Schrankgerät auf der Scan-Seite: nur entity_type 'device'
     "offboarding-routes.js": 1, // angesehene Kennwörter eines ausscheidenden Kontos (Offboarding-Recht)
@@ -82,8 +82,8 @@ test("jede Abfrage auf audit_log ist eingeordnet (Befund F1: kein Feed vergessen
     if (n) found[f] = n;
   }
   assert.deepEqual(found, known);
-  const rmmRoutes = read("rmm-routes.js");
+  const rmmRoutes = read("rmm", "rmm-routes.js");
   const alertHistory = rmmRoutes.slice(rmmRoutes.indexOf('app.get("/api/alerts/:id/history"'), rmmRoutes.indexOf("FROM audit_log"));
   assert.match(alertHistory, /requirePermission\(req, res, "rmm\.view"\)/);
-  assert.match(read("rmm-overview-routes.js"), /activity: "rmm\.view"/);
+  assert.match(read("rmm", "rmm-overview-routes.js"), /activity: "rmm\.view"/);
 });

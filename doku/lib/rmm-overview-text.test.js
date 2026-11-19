@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const t = require("./rmm-overview-text");
-const commandState = require("../command-state");
+const commandState = require("../rmm/command-state");
 
 test("Kategorien: deutsch angezeigt, Klasse vor Produkt, Filter über alle Schreibweisen", () => {
   assert.equal(t.categoryLabel("Security Updates"), "Sicherheitsupdates");

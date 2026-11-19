@@ -15,7 +15,7 @@ if (!enabled) {
 } else {
   const demoCustomers = require("./demo-customers");
   const { queueGauges } = require("./queue-metrics");
-  const monitor = require("../rmm-monitor");
+  const monitor = require("../rmm/rmm-monitor");
 
   let db;
   const ids = {};

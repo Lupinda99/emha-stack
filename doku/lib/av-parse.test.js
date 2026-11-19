@@ -186,7 +186,7 @@ test("av-monitor.ps1: nur lesend, ohne Parameter, Markierung wie im Parser, nur 
   assert.doesNotMatch(body, /\b(Add-Content|New-Item|Copy-Item|Move-Item|Rename-Item)\b/i);
   assert.match(body, new RegExp(`'${p.MARKER}'`), "Markierung wie im Parser");
   assert.ok(/^[\x00-\x7f]*$/.test(body), "nur ASCII-Zeichen");
-  const entry = require("../script-library").get("av-monitor");
+  const entry = require("../rmm/script-library").get("av-monitor");
   assert.equal(entry.changesSystem, false);
   assert.deepEqual(entry.parameters, []);
 });

@@ -255,7 +255,7 @@ const BACKUPS = {
 async function seedBackupRows(w, { c, agents, at, alertTime, customerId }) {
   const bk = BACKUPS[c.name];
   if (!bk) return;
-  const backups = require("./backups");
+  const backups = require("./rmm/backups");
   const DAYM = 24 * 60;
   const stamps = AGENT_STAMPS[c.name] || {};
   for (const [host, products] of Object.entries(bk.agents)) {
@@ -363,7 +363,7 @@ function avDemoParsed(kind, { sigAgeDays = 0 } = {}) {
 async function seedAvRows(w, { c, agents, at, alertTime, customerId }) {
   const sc = AV[c.name];
   if (!sc) return;
-  const av = require("./av");
+  const av = require("./rmm/av");
   const DAYM = 24 * 60;
   for (const [host, x] of Object.entries(sc.devices)) {
     const a = agents.get(host);
@@ -463,7 +463,7 @@ async function seedHealthRows(w, { c, customerId, agents, at, alertTime, now }) 
   const sc = HEALTH[c.name];
   if (!sc) return;
   const hs = require("./lib/health-score");
-  const av = require("./av");
+  const av = require("./rmm/av");
   const crit = agents.get(sc.critical.host);
   if (crit) {
     const p = sc.critical.patch;
@@ -557,7 +557,7 @@ async function seedGrundschutzRows(w, { c, customerId, agents, at, now }) {
     }, { skipConflict: true });
   }
   if (!w.dry) await ensureCanaryDemo(w, c, customerId);
-  const nameKey = w.dry ? () => "" : require("./software-inventory").nameKey;
+  const nameKey = w.dry ? () => "" : require("./rmm/software-inventory").nameKey;
   const fa = agents.get(sc.forbidden.host);
   if (fa) {
     for (const [name, version, publisher] of sc.forbidden.software) {
@@ -984,7 +984,7 @@ async function seedSignaturRows(w, { c, customerId, agents, at }) {
   for (const cm of sc.commands) {
     const a = agents.get(cm.host);
     if (!a) continue;
-    const err = require("./command-state").validateParams(cm.type, cm.params);
+    const err = require("./rmm/command-state").validateParams(cm.type, cm.params);
     if (err) throw new Error(`Demo-Befehl ${cm.type}: ${err}`);
     const created = at(cm.min);
     await w.ins("rmm_commands", {
@@ -1546,11 +1546,11 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   // braucht keinen Schlüssel und verschlüsselt nichts.
   const seal = (table, field, value) => (w.dry ? "" : encryptField(String(value ?? ""), fieldAad(table, field, customerId)));
   // Späte Module: nur im Schreiblauf nötig bzw. ohne npm-Pakete ladbar (siehe Kopf von seed-demo.js).
-  const policies = require("./policies");
-  const deviceGroups = require("./device-groups");
-  const scriptsLib = require("./scripts");
-  const jobSchedule = require("./job-schedule");
-  const commandState = require("./command-state");
+  const policies = require("./rmm/policies");
+  const deviceGroups = require("./rmm/device-groups");
+  const scriptsLib = require("./rmm/scripts");
+  const jobSchedule = require("./rmm/job-schedule");
+  const commandState = require("./rmm/command-state");
   const maintenanceLib = require("./lib/maintenance");
   const secretHistory = require("./lib/secret-history");
 
@@ -2015,7 +2015,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
   }
 
   // --- Software ----------------------------------------------------------------------------------
-  const nameKey = w.dry ? () => "" : require("./software-inventory").nameKey;
+  const nameKey = w.dry ? () => "" : require("./rmm/software-inventory").nameKey;
   for (const [host, list] of Object.entries(sc.software)) {
     const a = agents.get(host);
     if (!a) continue;

@@ -17,8 +17,8 @@ const AGENT_VECTORS = path.join(ROOT, "agent", "Emha.Collector.Tests", "vectors"
 const DOKU_VECTORS = path.join(ROOT, "doku", "test", "vectors");
 const POLICY_CS = path.join(ROOT, "agent", "Emha.Collector", "Core", "SignaturePolicy.cs");
 const AGENT_POLICY_CS = path.join(ROOT, "agent", "Emha.Collector", "Policy.cs");
-const commandState = require(path.join(ROOT, "doku", "command-state.js"));
-const policies = require(path.join(ROOT, "doku", "policies.js"));
+const commandState = require(path.join(ROOT, "doku", "rmm", "command-state.js"));
+const policies = require(path.join(ROOT, "doku", "rmm", "policies.js"));
 
 const FILES = ["canonical.json", "trustlist.json", "commands.json"];
 

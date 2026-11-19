@@ -8,7 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const U = require("./public/canary-ui.js");
-const policies = require("./policies");
+const policies = require("./rmm/policies");
 const canary = require("./lib/canary");
 
 const P = (s) => s.replace(/\//g, String.fromCharCode(92));

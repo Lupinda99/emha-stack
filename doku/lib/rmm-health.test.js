@@ -165,7 +165,7 @@ test("jede Zeile des Katalogs hat einen Wert in valuesOf, ausgenommen Konfigurat
 
 // --- Review Welle 2: Richtlinien gesammelt (N1), frischer Aufbau (N5) ------------------------------------------------
 test("bulkPolicyResolver: fünf Ebenen, Standort des Geräts geht vor, gleiches Ergebnis für gleiche Schlüssel", () => {
-  const policies = require("../policies");
+  const policies = require("../rmm/policies");
   const rows = [
     { scope: "global", role: null, customer_id: null, location_id: null, general_device_id: null, settings: { avMonitor: "on" } },
     { scope: "role", role: "windows-server", customer_id: null, location_id: null, general_device_id: null, settings: { backupMonitor: "off" } },
@@ -216,7 +216,7 @@ test("Alarme zählen überall gleich: offen + bestätigt, unterdrückte ruhen (A
   assert.match(read("lib", "rmm-health.js"), two, "Zahlen je Kunde (Gerätegesundheit)");
   assert.match(read("lib", "rmm-health-routes.js"), two, "Reiter Alarme (tab-counts)");
   assert.match(read("customer-tab-counts.js"), two, "Reiter Alarme beim Kunden");
-  assert.match(read("rmm-routes.js"), /active: "al\.status IN \('open','acknowledged'\)"/, "Liste: status=active");
+  assert.match(read("rmm", "rmm-routes.js"), /active: "al\.status IN \('open','acknowledged'\)"/, "Liste: status=active");
   // Seitenleiste: zwei Abfragen, offen + bestätigt.
   const shell = read("public", "work-shell-ui.js");
   assert.match(shell, /status=open/);

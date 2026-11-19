@@ -1,8 +1,8 @@
 // Tests für scripts.js (Kap. 87, 88) und job-schedule.js (Kap. 67, 93).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const scripts = require("./scripts");
-const schedule = require("./job-schedule");
+const scripts = require("./rmm/scripts");
+const schedule = require("./rmm/job-schedule");
 
 test("Skripttext: Zeilenenden werden CRLF, der Hash hängt am normalisierten Text", () => {
   const a = scripts.validateVersionInput({ language: "powershell", body: "Write-Output 1\nWrite-Output 2" });

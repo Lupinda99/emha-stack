@@ -11,8 +11,8 @@
 // die letzte Version hat schon denselben Text (dann nur library_version nachziehen). Kundeneigene
 // Übernahmen bleiben unberührt. Nebenläufig sicher über eine Advisory-Sperre je Bibliotheks-ID.
 "use strict";
-const library = require("../script-library");
-const scripts = require("../scripts");
+const library = require("../rmm/script-library");
+const scripts = require("../rmm/scripts");
 
 const LOCK_BASE = 7745000;
 

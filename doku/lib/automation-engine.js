@@ -55,13 +55,13 @@ const RETRY_SAFE = new Set(["add_tag", "remove_tag", "create_ticket"]);
 // Abhängigkeiten — im Dienst aus den echten Modulen, in Tests ersetzbar (configure).
 const deps = {};
 const lazy = {
-  commandQueue: () => require("../command-queue"),
-  jobEngine: () => require("../job-engine"),
+  commandQueue: () => require("../rmm/command-queue"),
+  jobEngine: () => require("../rmm/job-engine"),
   commandGuard: () => require("./command-guard"),
   incidents: () => require("./incidents"),
   demoCustomers: () => require("./demo-customers"),
   maintenance: () => require("./maintenance"),
-  policyStore: () => require("../policy-store"),
+  policyStore: () => require("../rmm/policy-store"),
   alertTickets: () => require("./alert-tickets"),
   notifier: () => require("./alert-notifier"),
   sms: () => require("./sms"),
@@ -69,7 +69,7 @@ const lazy = {
   crypto: () => require("../crypto-fields"),
   network: () => require("../network-routes"),
   stackMail: () => require("@emha/stack-core/stack-mail"),
-  openNotifySecret: () => require("../notification-routes").openSecret,
+  openNotifySecret: () => require("../rmm/notification-routes").openSecret,
 };
 function dep(name) {
   if (deps[name] !== undefined && deps[name] !== null) return deps[name];

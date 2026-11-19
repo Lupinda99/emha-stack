@@ -14,7 +14,7 @@ if (!enabled) {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
   const crypto = require("crypto");
-  const engine = require("./backup-engine");
+  const engine = require("./rmm/backup-engine");
   const parse = require("./lib/backup-parse");
   const alertTickets = require("./lib/alert-tickets");
   let db, server, base;
@@ -35,7 +35,7 @@ if (!enabled) {
       res.status(403).json({ error: `Recht fehlt: ${perm}` });
       return false;
     };
-    require("./backup-routes").register(app, { pool: db.pool, requirePermission, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com" });
+    require("./rmm/backup-routes").register(app, { pool: db.pool, requirePermission, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "anna@example.com" });
     app.use((err, _req, res, _next) => { res.status(500).json({ error: err.message }); });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -347,7 +347,7 @@ if (!enabled) {
   });
 
   test("doppelt überwacht: die alte Vorlage „Backup-Überwachung Server“ schweigt auf Geräten mit Datensicherung, sonst alarmiert sie", async () => {
-    const rmmMonitor = require("./rmm-monitor");
+    const rmmMonitor = require("./rmm/rmm-monitor");
     // Frisches Ergebnis für srv (überwacht); pc hat keine Jobs.
     await report(srv, output(T0));
     await q(`UPDATE rmm_backup_jobs SET monitored = true WHERE agent_id = $1`, [srv.id]);
@@ -356,7 +356,7 @@ if (!enabled) {
     assert.ok(!covered.has(pc.general_device_id));
     // Echter Vorlageneintrag (so legt rmm-routes.js „Vorlage anwenden“ ihn an: template_key =
     // Schlüssel des Eintrags), dazu eine Messung, in der das Ereignis vorkommt.
-    const checks = require("./checks");
+    const checks = require("./rmm/checks");
     const t = checks.CHECK_TEMPLATES.backup.checks.find((c) => c.key === "bak-wsb-failed");
     const params = checks.normalizeParams(t.type, t.params);
     const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)

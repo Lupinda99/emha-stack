@@ -38,7 +38,7 @@ if (!enabled) {
       res.status(403).json({ error: "Dafür fehlt das Recht." });
       return false;
     };
-    require("./rmm-reconcile-routes").register(app, {
+    require("./rmm/rmm-reconcile-routes").register(app, {
       pool: db.pool, requirePermission, hasPermission: (req, name) => perms(req).includes(name),
       logAudit, currentUser: () => "tester@example.test",
     });

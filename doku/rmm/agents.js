@@ -3,7 +3,7 @@
 // Block in server.js stand (Routen- und Middleware-Reihenfolge unverändert). Abhängigkeiten kommen
 // über `deps` (Getter in server.js); `deps.X` = erst beim Aufruf aufgelöst (dort später angelegt).
 const deviceMatch = require("../device-match");
-const commandState = require("../command-state");
+const commandState = require("./command-state");
 
 module.exports = function register(app, deps) {
   const { currentUser, customerNameOf, hasPermission, logAudit, pool, requirePermission } = deps;

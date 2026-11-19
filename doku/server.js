@@ -18,16 +18,16 @@ const { headerUtf8 } = require("@emha/stack-core/http");
 const fieldValidate = require("./lib/field-validate");
 const secretRoutes = require("./secret-routes");
 const { maskSecret } = secretRoutes;
-const commandState = require("./command-state");
+const commandState = require("./rmm/command-state");
 const commandGuard = require("./lib/command-guard");
 const ASSISTANT_HANDOFF = require("@emha/stack-core/assistant-handoff");
-const commandQueue = require("./command-queue");
-const policyStore = require("./policy-store");
-const policies = require("./policies");
+const commandQueue = require("./rmm/command-queue");
+const policyStore = require("./rmm/policy-store");
+const policies = require("./rmm/policies");
 const featureFlags = require("./feature-flags");
 const metrics = require("./metrics");
 const queueMetrics = require("./lib/queue-metrics");
-const rmmMonitor = require("./rmm-monitor");
+const rmmMonitor = require("./rmm/rmm-monitor");
 const attachmentsRoutes = require("./attachments-routes");
 const userNavRoutes = require("./user-nav-routes");
 const registerRackRoutes = require("./rack-routes");
@@ -238,7 +238,7 @@ app.use(
     },
     customerHealth: (db, customerId) => require("./lib/health-score-store").customerHealth(db, customerId),
     resolveJobTargets: (db, job, { groupId } = {}) => jobEngine.resolveTargets(db, groupId ? { ...job, target: { groupId } } : job, { groupMembers: rmmMonitor.groupMembers }),
-    scheduleText: (schedule) => require("./job-schedule").describe(schedule),
+    scheduleText: (schedule) => require("./rmm/job-schedule").describe(schedule),
   })
 );
 

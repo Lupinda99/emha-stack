@@ -12,9 +12,9 @@ if (!enabled) {
   test("rmm-hold-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   const express = require("express");
-  const agentApi = require("./agent-api");
-  const commandQueue = require("./command-queue");
-  const jobEngine = require("./job-engine");
+  const agentApi = require("./rmm/agent-api");
+  const commandQueue = require("./rmm/command-queue");
+  const jobEngine = require("./rmm/job-engine");
   const rmmHold = require("./lib/rmm-hold");
   let db, server, base;
   const audit = [];
@@ -31,7 +31,7 @@ if (!enabled) {
       deviceMatch: require("./device-match"),
       logAudit,
       syncSuggestions: require("./sync-suggestions"),
-      commandState: require("./command-state"),
+      commandState: require("./rmm/command-state"),
       metrics: { inc() {}, observeRequest() {} },
       agentFileInfo: () => null,
     });

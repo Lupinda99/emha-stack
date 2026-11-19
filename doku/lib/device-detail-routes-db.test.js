@@ -296,7 +296,7 @@ if (!enabled) {
   // Hinweis a (Nachzug rp): der Compliance-Bericht nannte für DESKTOP-4DNMTAB den Standort des Installationsprofils
   // („Bauhof Neu-Ulm“), Geräteliste und Geräteseite den des Doku-Geräts („Zentrale Ulm“). Jetzt wie die Liste.
   test("Compliance-Bericht: Standort des Doku-Geräts vor dem des Agenten, ohne Gerät der des Agenten", async () => {
-    const report = require("../rmm-report");
+    const report = require("../rmm/rmm-report");
     const q = (sql, params) => db.pool.query(sql, params);
     const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Standort GmbH', 'central-standort') RETURNING id`)).rows[0].id;
     const loc = async (name) => (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, $2) RETURNING id`, [c, name])).rows[0].id;

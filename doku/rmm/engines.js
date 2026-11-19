@@ -7,19 +7,19 @@ const multer = require("multer");
 const deviceMatch = require("../device-match");
 const syncSuggestions = require("../sync-suggestions");
 const secretHistory = require("../lib/secret-history");
-const commandState = require("../command-state");
+const commandState = require("./command-state");
 const commandBus = require("../lib/command-bus");
 const rmmHold = require("../lib/rmm-hold");
-const commandQueue = require("../command-queue");
+const commandQueue = require("./command-queue");
 const signing = require("../lib/signing");
 const auditRedact = require("../lib/audit-redact");
-const policyStore = require("../policy-store");
-const policies = require("../policies");
+const policyStore = require("./policy-store");
+const policies = require("./policies");
 const rateLimit = require("../rate-limit");
 const metrics = require("../metrics");
-const rmmMonitor = require("../rmm-monitor");
-const rmmRoutes = require("../rmm-routes");
-const agentApi = require("../agent-api");
+const rmmMonitor = require("./rmm-monitor");
+const rmmRoutes = require("./rmm-routes");
+const agentApi = require("./agent-api");
 const assetsRoutes = require("../assets-routes");
 const trash = require("../trash");
 const commandSource = require("../lib/rmm-api").commandSource;
@@ -68,12 +68,12 @@ module.exports = function register(app, deps) {
     onInventory: (agent) => grundschutzQueue.push(agent.id),
   });
   rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
-  require("../policy-routes").register(app, {
+  require("./policy-routes").register(app, {
     pool, requirePermission, logAudit, currentUser,
     onRulesChanged: ({ scope, customerId }) => grundschutzRecheck.request(scope === "global" || scope === "role" ? {} : { customerId }),
     onPolicyChanged: (actor) => {
       if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
-      const remote = require("../remote-routes");
+      const remote = require("./remote-routes");
       remote.revokeByPolicy(pool, meshClient, meshUsers, { actor })
         .then((r) => r.requested && console.log(`Fernsteuerung: ${r.requested} Rechte nach Richtlinienänderung entzogen`))
         .catch((err) => console.error("Fernsteuerung (Richtlinie):", err.message));
@@ -88,12 +88,12 @@ module.exports = function register(app, deps) {
       }
     },
   });
-  require("../scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource });
-  require("../script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
-  require("../jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource });
+  require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
   // Automatik „Ereignis → Bedingung → Aktionen“ (Paket P5, Migration 075): Routen, Engine an den
   // Ereignissen von doku (lib/doku-events.js, in-process), Minutentakt unten.
-  require("../automation-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  require("./automation-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
   const automationEngine = require("../lib/automation-engine");
   automationEngine.configure({
     pool, logAudit, groupMembers: rmmMonitor.groupMembers,
@@ -109,11 +109,11 @@ module.exports = function register(app, deps) {
     logAudit, pool,
     baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   });
-  require("../patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, commandSource });
+  require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, commandSource });
   // Reiter Patching · Software · Aktivitäten und Karte „Ausgeführte Aktionen“ (lesend, Paket D).
-  require("../rmm-overview-routes").register(app, { pool, requirePermission });
+  require("./rmm-overview-routes").register(app, { pool, requirePermission });
   // RMM › Abgleich (Paket P6): unverknüpfte Agenten, verwaiste Geräte, Konflikte (rmm-reconcile-routes.js).
-  require("../rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  require("./rmm-reconcile-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
   // Betriebszustand und Gerätegesundheit für RMM-Dashboard und Kunden-Überblick (Paket C).
   require("../lib/rmm-health-routes").register(app, { pool, requirePermission });
   // Gesundheitsscore je Gerät und Kunde (Paket D1): Geräteseite, Kundenakte, Lagebild.
@@ -123,10 +123,10 @@ module.exports = function register(app, deps) {
     pool, requirePermission, hasPermission, logAudit, currentUser,
     revokeRemote: (deviceId, actor) => revokeRemoteForLock({ scope: "device", id: deviceId, level: "all", reason: "vorfall", actor }, { deviceId, entityName: `Gerät ${deviceId}` }),
   });
-  require("../terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
+  require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
   // Signierte RMM-Befehle (Paket H2): Signierschlüssel, Vertrauensliste, Signaturen (signing-routes.js).
   signing.configure({ domain: DOMAIN, brandName: BRAND_NAME, baseUrl: process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}` });
-  require("../signing-routes").register(app, {
+  require("./signing-routes").register(app, {
     pool, requirePermission, logAudit, currentUser, isAdminReq, headerUtf8,
     commandForClient: (id) => commandForClient(id), waitForCommand: (id, ms) => commandBus.waitForCommand(id, ms),
   });
@@ -149,11 +149,11 @@ module.exports = function register(app, deps) {
   // Offene Sitzungen trennen, wenn Rechte mit endSessions entzogen werden (Notaus, Quarantäne,
   // Rechte entziehen, Offboarding, verschärfte Richtlinie): REMOTE_RESET an den EMHA-Agenten.
   meshUsers.onSessionReset((db, agentIds, ctx) =>
-    require("../remote-routes").resetSessions(db, agentIds, { ...ctx, logAudit }).then((r) => r.commandIds.length));
-  require("../remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, isAdminReq, mesh: meshClient, meshUsers });
+    require("./remote-routes").resetSessions(db, agentIds, { ...ctx, logAudit }).then((r) => r.commandIds.length));
+  require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, isAdminReq, mesh: meshClient, meshUsers });
   // Schnellaktionen am Gerät (lib/quick-actions.js): was von den häufigen Befehlen gerade wirklich geht.
   require("../lib/quick-actions").register(app, {
-    pool, requirePermission, hasPermission, commandQueue, policyStore, policies, remoteRoutes: require("../remote-routes"),
+    pool, requirePermission, hasPermission, commandQueue, policyStore, policies, remoteRoutes: require("./remote-routes"),
   });
   // Scan-Seite (Paket P11): Token vom Geräte-Etikett (QR → go /d/<token> → #/scan/<token>) → Gerät.
   require("../lib/scan-routes").register(app, { pool, hasPermission, rateLimit, currentUser });
@@ -167,7 +167,7 @@ module.exports = function register(app, deps) {
       const directory = await require("../lib/settings-users").fetchUsers();
       const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit });
       // Review (S5): Rechte, die die heutige Richtlinie bzw. der Agent-Status nicht mehr erlauben.
-      const p = await require("../remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor: "Aufräumlauf" });
+      const p = await require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor: "Aufräumlauf" });
       if (p.requested) console.log(`Fernsteuerung: ${p.requested} Rechte entzogen (Richtlinie/Agent-Status)`);
       if (r.expired || r.retried || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.retried} nachgezogen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
       // Paket H1: je Gerät mit Grund (ohne Geheimnisse); Paare ohne Knoten in MeshCentral nicht mehr alle
@@ -181,7 +181,7 @@ module.exports = function register(app, deps) {
     }
     // Gerätegruppe (mit/ohne Rückfrage) gegen die heutige Richtlinie, auch was beim Speichern scheiterte.
     try {
-      const remote = require("../remote-routes");
+      const remote = require("./remote-routes");
       if (!remote.configured()) return;
       const g = await remote.syncGroups(pool, meshClient, meshUsers, { logAudit, actor: "Aufräumlauf" });
       if (g.moved) console.log(`Fernsteuerung: ${g.moved} Geräte in die von der Richtlinie verlangte Gruppe verschoben`);
@@ -205,35 +205,35 @@ module.exports = function register(app, deps) {
   }
   setInterval(runJobOwnerGuard, 60 * 60 * 1000).unref();
   // Agent 2.7: Befehl abbrechen (auch laufend) und Agent deinstallieren.
-  require("../agent-lifecycle").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("../software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./agent-lifecycle").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Software-Updates (Drittanbieter, WinGet) als Richtlinie (Welle 1, 2026-09-30): Übersicht je
   // Kunde, Freigaben, „Jetzt suchen". Takt unten neben Windows Update.
-  require("../swupdate-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./swupdate-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Backup-Überwachung als Integration (Welle 2, 2026-09-30): Kunde › RMM › Datensicherung,
   // Geräteansicht, Lagebild-Kachel. Takt unten neben den Software-Updates.
-  require("../backup-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./backup-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Virenschutz-Überwachung (Welle 4, 2026-09-30): Kunde › RMM › Virenschutz, Geräteansicht,
   // Lagebild-Kachel, Defender-Schnellscan. Takt unten neben der Datensicherung.
-  require("../av-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./av-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   require("../network-routes").register(app, { pool, requirePermission, logAudit, currentUser, commandSource });
   // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
-  require("../rmm-admin-routes").register(app, { pool, requirePermission });
-  require("../rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("../notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./rmm-admin-routes").register(app, { pool, requirePermission });
+  require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Ziele alter Alarmregeln (Teams/ntfy/Webhook) einmalig nach Einstellungen › Kanäle übernehmen (idempotent);
   // verzögert, damit Migrationen und settings schon laufen.
-  setTimeout(() => require("../lib/central-channels").startLegacyImport(pool, require("../notification-routes").openSecret), 20 * 1000).unref();
+  setTimeout(() => require("../lib/central-channels").startLegacyImport(pool, require("./notification-routes").openSecret), 20 * 1000).unref();
   require("../customer-groups-routes").register(app, { pool });
   // Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP
-  require("../agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });
+  require("./agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });
   // Alarm → Ticket (Paket alarm-ticket): Knopf am Alarm, Auto-Regel je Check (lib/alert-tickets.js).
   require("../lib/alert-tickets").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("../reboot-requests").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("../software-inventory").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./reboot-requests").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./software-inventory").register(app, { pool, requirePermission, logAudit, currentUser });
   require("../device-secrets-routes").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("../snmp-routes").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("../agent-releases").register(app, {
+  require("./snmp-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./agent-releases").register(app, {
     pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR, multer,
   });
   setInterval(() => {
@@ -307,7 +307,7 @@ module.exports = function register(app, deps) {
         ? { kind: "intake-gap", severity: "critical", title: "Agent-Eingang gestört — Offline-Alarme angehalten", text: a.detail }
         : { kind: "intake-restored", severity: "info", title: "Agent-Eingang wieder da", text: a.detail };
       require("../lib/alert-notifier").notifyInternal(pool, event, {
-        openSecret: require("../notification-routes").openSecret, stackMail: require("@emha/stack-core/stack-mail"), baseUrl,
+        openSecret: require("./notification-routes").openSecret, stackMail: require("@emha/stack-core/stack-mail"), baseUrl,
       }).catch((err) => console.error("Meldung Agent-Eingang fehlgeschlagen:", err.message));
     }
   }
@@ -329,7 +329,7 @@ module.exports = function register(app, deps) {
   setTimeout(() => setInterval(async () => {
     try {
       const r = await alertNotifier.run(pool, {
-        openSecret: require("../notification-routes").openSecret,
+        openSecret: require("./notification-routes").openSecret,
         stackMail: require("@emha/stack-core/stack-mail"),
         baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
       });
@@ -341,7 +341,7 @@ module.exports = function register(app, deps) {
   // Neustart-Rückfragen (reboot-requests.js): jede Minute.
   setInterval(async () => {
     try {
-      const r = await require("../reboot-requests").tick(pool, { logAudit });
+      const r = await require("./reboot-requests").tick(pool, { logAudit });
       if (r && (r.prompted || r.done)) console.log(`Neustart-Steuerung: ${r.prompted} Rückfragen, ${r.done} erledigt`);
     } catch (err) {
       console.error("Neustart-Steuerung fehlgeschlagen:", err.message);
@@ -366,7 +366,7 @@ module.exports = function register(app, deps) {
   // ist; Schwachstellenabgleich mit der NVD alle 2 Stunden (begrenzt, Ratenlimit der NVD).
   setInterval(async () => {
     try {
-      const r = await require("../software-inventory").tick(pool, { logAudit });
+      const r = await require("./software-inventory").tick(pool, { logAudit });
       if (r && r.enqueued) console.log(`Softwarebestand: ${r.enqueued} Abfragen angestoßen`);
     } catch (err) {
       console.error("Softwarebestand fehlgeschlagen:", err.message);
@@ -375,7 +375,7 @@ module.exports = function register(app, deps) {
   setTimeout(() => {
     const runCve = async () => {
       try {
-        const r = await require("../software-inventory").runCve(pool);
+        const r = await require("./software-inventory").runCve(pool);
         if (r && !r.skipped) console.log(`Schwachstellen: ${r.mapped} Zuordnungen, ${r.checked} Versionen geprüft, ${r.cves} Treffer, ${r.errors} Fehler`);
       } catch (err) {
         console.error("Schwachstellenabgleich fehlgeschlagen:", err.message);
@@ -395,7 +395,7 @@ module.exports = function register(app, deps) {
   }
   setInterval(runHealthScore, 10 * 60 * 1000).unref();
   // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
-  const jobEngine = require("../job-engine");
+  const jobEngine = require("./job-engine");
   setInterval(async () => {
     try {
       const r = await jobEngine.tick(pool, { logAudit, groupMembers: rmmMonitor.groupMembers });
@@ -425,7 +425,7 @@ module.exports = function register(app, deps) {
   }, 30 * 1000).unref();
   // Windows Update (patch-engine.js): alle fünf Minuten fällige Suchen anstoßen und im Wartungsfenster
   // installieren.
-  const patchEngine = require("../patch-engine");
+  const patchEngine = require("./patch-engine");
   setInterval(async () => {
     try {
       // intakeState: das Gesundheits-Tor kennt den Fehlalarm-Schutz des Check-Laufs (Re-Audit R1, N5).
@@ -441,7 +441,7 @@ module.exports = function register(app, deps) {
   // freigegebene WinGet-Pakete einreihen, hängende Aktualisierungen zurücksetzen.
   setInterval(async () => {
     try {
-      const r = await require("../swupdate-engine").tick(pool, { logAudit });
+      const r = await require("./swupdate-engine").tick(pool, { logAudit });
       if (r && (r.installs || r.released)) console.log(`Software-Updates: ${r.installs} Aktualisierungen angestoßen, ${r.released} hängende zurückgesetzt`);
     } catch (err) {
       console.error("Software-Update-Lauf fehlgeschlagen:", err.message);
@@ -451,7 +451,7 @@ module.exports = function register(app, deps) {
   // und Überfällig-/Fehler-Alarme nachziehen — Überfällig entsteht durch Zeitablauf.
   setInterval(async () => {
     try {
-      const r = await require("../backup-engine").tick(pool, { logAudit });
+      const r = await require("./backup-engine").tick(pool, { logAudit });
       if (r && (r.polls || r.opened || r.resolved)) console.log(`Datensicherung: ${r.polls} Abfragen, ${r.opened} Alarme geöffnet, ${r.resolved} geschlossen`);
     } catch (err) {
       console.error("Backup-Überwachung fehlgeschlagen:", err.message);
@@ -461,7 +461,7 @@ module.exports = function register(app, deps) {
   // und Zustandsalarme nachziehen — Signaturen veralten durch Zeitablauf.
   setInterval(async () => {
     try {
-      const r = await require("../av-engine").tick(pool, { logAudit });
+      const r = await require("./av-engine").tick(pool, { logAudit });
       if (r && (r.polls || r.opened || r.resolved)) console.log(`Virenschutz: ${r.polls} Abfragen, ${r.opened} Alarme geöffnet, ${r.resolved} geschlossen`);
     } catch (err) {
       console.error("Virenschutz-Überwachung fehlgeschlagen:", err.message);

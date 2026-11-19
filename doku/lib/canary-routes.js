@@ -16,7 +16,7 @@ const ID_RE = /^\d{1,9}$/;
 const idOf = (raw) => (ID_RE.test(String(raw)) && Number(raw) >= 1 ? Number(raw) : null);
 const AGENT_MIN_VERSION = "2.8.0";
 
-function register(app, { pool, requirePermission, store = require("./canary-store"), policyStore = require("../policy-store") }) {
+function register(app, { pool, requirePermission, store = require("./canary-store"), policyStore = require("../rmm/policy-store") }) {
   app.get("/api/rmm/customers/:id/canary", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = idOf(req.params.id);

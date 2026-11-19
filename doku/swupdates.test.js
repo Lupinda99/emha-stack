@@ -5,9 +5,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const winget = require("./lib/winget");
-const swupdates = require("./swupdates");
-const policies = require("./policies");
-const schedule = require("./job-schedule");
+const swupdates = require("./rmm/swupdates");
+const policies = require("./rmm/policies");
+const schedule = require("./rmm/job-schedule");
 
 // --- Echte Ausgaben ---------------------------------------------------------------------------
 

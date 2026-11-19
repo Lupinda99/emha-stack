@@ -13,7 +13,7 @@ if (!enabled) {
   const R = require("./lib/rmm-monthly-report");
   const CR = require("./lib/customer-report");
   const reconcile = require("./lib/rmm-reconcile");
-  const routes = require("./rmm-monthly-report-routes");
+  const routes = require("./rmm/rmm-monthly-report-routes");
 
   let db;
   const ids = {};

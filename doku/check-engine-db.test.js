@@ -14,7 +14,7 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
-  const rmmMonitor = require("./rmm-monitor");
+  const rmmMonitor = require("./rmm/rmm-monitor");
   const { queryDeviceFileItemsAllCustomers } = require("./device-file-routes");
   let db, server, base;
   const audit = [];
@@ -28,10 +28,10 @@ if (!enabled) {
       app[method] = (routePath, ...handlers) =>
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
-    require("./software-routes").register(app, {
+    require("./rmm/software-routes").register(app, {
       pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester",
     });
-    require("./rmm-routes").register(app, {
+    require("./rmm/rmm-routes").register(app, {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true,
       logAudit: async () => {}, currentUser: () => "tester", isAdminReq: () => true,
     });
@@ -204,7 +204,7 @@ if (!enabled) {
     assert.equal(res.status, 200, await res.text());
 
     // Paket gehört jetzt nur Kunde B → nicht auf ein Gerät von A.
-    const commandQueue = require("./command-queue");
+    const commandQueue = require("./rmm/command-queue");
     const devA = await device(a, "PC-PAKET-A");
     await q(`UPDATE rmm_agents SET agent_version = '2.6.0' WHERE id = $1`, [devA.agentId]);
     await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"softwareEnabled":true}')`, [a]);

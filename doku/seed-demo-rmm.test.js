@@ -124,7 +124,7 @@ test("Demo-Registrierungstoken haben die Form, die die Agent-API annimmt", () =>
 
 test("Software-Updates der Demo: Geräte mit Agent, gültige Paket-IDs, Richtlinie besteht die Prüfung", () => {
   const winget = require("./lib/winget");
-  const policies = require("./policies");
+  const policies = require("./rmm/policies");
   for (const [name, sw] of Object.entries(rmm.SW_UPDATES)) {
     const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[name] || {}));
     const hosts = [...sw.rows.map((r) => r[0]), ...sw.log.map((r) => r[0]), sw.alert.device];
@@ -137,7 +137,7 @@ test("Software-Updates der Demo: Geräte mit Agent, gültige Paket-IDs, Richtlin
 });
 
 test("Datensicherung der Demo: Server mit Agent, 1 ok, 1 Warnung, 1 überfällig (Veeam) plus Windows-Server-Sicherung", () => {
-  const backups = require("./backups");
+  const backups = require("./rmm/backups");
   const DAY = 86400000;
   for (const [name, bk] of Object.entries(rmm.BACKUPS)) {
     const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[name] || {}));
@@ -224,7 +224,7 @@ test("Grundschutz-Demo: Vorlage an der Kundenrichtlinie, AnyDesk auf einem Gerä
 // Paket H4: Köderdateien an der Demo-Kundenrichtlinie (nur melden) — gültig wie im Editor, schonend gesetzt
 // (vorhandene Werte gewinnen, nur solange noch nichts zu Köderdateien dasteht); Treffer werden nie erfunden.
 test("Köderdateien-Demo: gültige Einstellung, schonend gesetzt, keine erfundenen Treffer", async () => {
-  const policies = require("./policies");
+  const policies = require("./rmm/policies");
   for (const [name, g] of Object.entries(rmm.GRUNDSCHUTZ)) {
     if (!g.canary) continue;
     assert.equal(policies.validateLayer(g.canary).error, undefined, name);
@@ -327,8 +327,8 @@ test("Geräte-Ereignisse der Demo (P2 timeline): je Gerät 10–20 über 60 Tage
 // Paket H2 signierte Befehle: Musterbau steht auf „warnen“, zwei frühere Ad-hoc-Befehle sind „unsigniert“ — keine
 // Schlüssel, keine Vertrauensliste (WebAuthn braucht einen echten Authenticator).
 test("Signatur-Demo: Musterbau auf „warnen“, zwei unsignierte Ad-hoc-Befehle an Geräten mit Agent, keine Schlüssel", async () => {
-  const commandState = require("./command-state");
-  const policies = require("./policies");
+  const commandState = require("./rmm/command-state");
+  const policies = require("./rmm/policies");
   const sc = rmm.SIGNATUR["Musterbau GmbH"];
   assert.ok(sc);
   assert.equal(sc.mode, "warn");

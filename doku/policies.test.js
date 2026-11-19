@@ -1,7 +1,7 @@
 // Tests für policies.js — Vererbung der Richtlinien (Masterplan Kap. 58–62).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const p = require("./policies");
+const p = require("./rmm/policies");
 
 test("ohne Ebenen gilt die Stufe Standard — Terminal aus, Dateien und Registry nur lesen", () => {
   const { values, sources } = p.effectivePolicy([]);

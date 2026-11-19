@@ -4,7 +4,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const av = require("./av");
+const av = require("./rmm/av");
 const parse = require("./lib/av-parse");
 const seed = require("./seed-demo-rmm");
 
@@ -153,7 +153,7 @@ test("Richtlinie: Vorgaben und Grenzen", () => {
   assert.deepEqual(av.settingsFrom({}), { mode: "on", intervalMinutes: 240, maxSigAgeDays: 3, ticket: true });
   assert.deepEqual(av.settingsFrom({ avMonitor: "off", avIntervalMinutes: 5, avMaxSignatureAgeDays: 99, avTicket: false }),
     { mode: "off", intervalMinutes: 240, maxSigAgeDays: 3, ticket: false });
-  const policies = require("./policies");
+  const policies = require("./rmm/policies");
   for (const k of ["avMonitor", "avIntervalMinutes", "avMaxSignatureAgeDays", "avTicket"]) assert.equal(policies.SETTINGS[k].group, "Virenschutz", k);
   assert.equal(policies.effectivePolicy([]).values.avMonitor, "on");
 });

@@ -30,7 +30,7 @@ test("auditActionHeading: unbekannt heißt „Geändert“, abgelehnte Anfragen 
 
 test("jede Wartungsaktion, die der Server in den Verlauf schreibt, hat ein Wort (kein Rückfall auf „Geändert“)", () => {
   const written = new Set();
-  for (const file of [["rmm-routes.js"], ["lib", "automation-engine.js"], ["lib", "maintenance.js"], ["lib", "maintenance-series.js"]]) {
+  for (const file of [["rmm", "rmm-routes.js"], ["lib", "automation-engine.js"], ["lib", "maintenance.js"], ["lib", "maintenance-series.js"]]) {
     for (const m of read(...file).matchAll(/action: "(maintenance-[a-z-]+)"/g)) written.add(m[1]);
   }
   assert.ok(written.size >= 4, `zu wenige Wartungsaktionen gefunden: ${[...written]}`);

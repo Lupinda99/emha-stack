@@ -19,7 +19,7 @@
 "use strict";
 
 const serviceAuth = require("@emha/stack-core/service-auth");
-const policyStore = require("../policy-store");
+const policyStore = require("../rmm/policy-store");
 const { alive } = require("./alive-customer");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 const alertTickets = require("./alert-tickets");

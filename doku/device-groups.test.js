@@ -1,7 +1,7 @@
 // Tests für device-groups.js — Regeln aus Kap. 64 gegen einen Geräteschnappschuss.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { matchesGroup, validateRules } = require("./device-groups");
+const { matchesGroup, validateRules } = require("./rmm/device-groups");
 
 const now = new Date("2026-09-16T12:00:00Z").getTime();
 const dev = {
@@ -70,7 +70,7 @@ test("Inventar-Tiefe (Agent 2.9): hw.* und sw.* aus dem Schnappschuss; ohne Bloc
 // Nachzug rp, Befund F2: „Secure Boot an ist gleich ja“ fand die Geräte mit Secure Boot AUS — jedes Wort außer „true“
 // galt still als falsch. Jetzt ja/nein/an/aus/true/false/1/0 (auch echte Wahrheitswerte und Zahlen), Unbekanntes trifft
 // nie und wird beim Speichern abgelehnt; Ja/Nein-Felder nur mit „ist gleich“, „ist nicht“, „ist leer“.
-const { parseBool, BOOLEAN_OPERATORS } = require("./device-groups");
+const { parseBool, BOOLEAN_OPERATORS } = require("./rmm/device-groups");
 
 test("parseBool: ja/nein, an/aus, true/false, 1/0 — sonst null", () => {
   for (const v of [true, "true", "TRUE", " ja ", "Ja", "an", "AN", "1", 1]) assert.equal(parseBool(v), true, String(v));

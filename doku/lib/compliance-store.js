@@ -20,8 +20,8 @@
 const C = require("./compliance");
 const hs = require("./health-score");
 const { PENDING_PATCH_SQL } = require("./patch-states");
-const policies = require("../policies");
-const policyStore = require("../policy-store");
+const policies = require("../rmm/policies");
+const policyStore = require("../rmm/policy-store");
 
 const LOCK = 74265067;
 const RUN_AT_MINUTES = 5 * 60 + 45;
@@ -143,7 +143,7 @@ async function loadPictures(db, agents, { now = Date.now(), policyRows = [] } = 
   const security = new Map(secRes.rows.map((r) => [r.agent_id, r]));
   const hardware = new Map(hwRes.rows.map((r) => [r.agent_id, r]));
   // Virenschutz wie die Überwachung selbst: wirksame Richtlinie je Agent und av.evaluate.
-  const av = require("../av");
+  const av = require("../rmm/av");
   const { bulkPolicyResolver } = require("./rmm-health");
   const effectiveOf = bulkPolicyResolver(policyRows);
 

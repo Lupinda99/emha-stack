@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const sms = require("./lib/sms");
 const notifier = require("./lib/alert-notifier");
-const routes = require("./notification-routes");
+const routes = require("./rmm/notification-routes");
 
 const ENV = { SMS_GATEWAY_URL: "https://gateway.example.test/sms", SMS_GATEWAY_TOKEN: "tok-geheim-123", SMS_GATEWAY_FROM: "EMHAAlarmieung" };
 const rule = (o = {}) => ({

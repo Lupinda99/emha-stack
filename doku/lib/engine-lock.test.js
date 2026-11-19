@@ -50,14 +50,14 @@ test("Beide Engines werten eingehende Ergebnisse unter ihrer Takt-Sperre aus (ke
   const fs = require("fs");
   const path = require("path");
   for (const file of ["av-engine.js", "backup-engine.js"]) {
-    const src = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+    const src = fs.readFileSync(path.join(__dirname, "..", "rmm", file), "utf8");
     const ingest = src.slice(src.indexOf("async function ingestIfOwn"), src.indexOf("\n}\n", src.indexOf("async function ingestIfOwn")));
     assert.match(ingest, /evaluateLocked\(db, agent/, `${file}: ingestIfOwn bewertet unter der Sperre`);
     assert.doesNotMatch(ingest, /await evaluateAgent\(/, `${file}: kein ungesperrter Aufruf in ingestIfOwn`);
     assert.match(src, /withXactLock\(pool, LOCK,/, `${file}: dieselbe LOCK-Konstante wie der Takt`);
     assert.match(src, /ON CONFLICT DO NOTHING RETURNING id/, `${file}: Anlegen scheitert nicht am Eindeutigkeitsindex`);
   }
-  const routes = fs.readFileSync(path.join(__dirname, "..", "backup-routes.js"), "utf8");
+  const routes = fs.readFileSync(path.join(__dirname, "..", "rmm", "backup-routes.js"), "utf8");
   assert.doesNotMatch(routes, /engine\.evaluateAgent\(pool/, "backup-routes: Neubewertung nach Änderung ebenfalls gesperrt");
   const mig = fs.readFileSync(path.join(__dirname, "..", "migrations", "055_rmm_alert_engine_unique.sql"), "utf8");
   assert.match(mig, /CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_engine_open_unique\s+ON rmm_alerts \(kind, ticket_external_id\)/);

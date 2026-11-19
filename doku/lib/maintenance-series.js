@@ -19,7 +19,7 @@
 "use strict";
 
 const crypto = require("crypto");
-const schedule = require("../job-schedule");
+const schedule = require("../rmm/job-schedule");
 const maintenance = require("./maintenance");
 
 const TZ = "Europe/Berlin";

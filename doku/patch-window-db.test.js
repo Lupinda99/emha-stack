@@ -13,8 +13,8 @@ if (!enabled) {
   test("patch-window-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
-  const patchEngine = require("./patch-engine");
-  const schedule = require("./job-schedule");
+  const patchEngine = require("./rmm/patch-engine");
+  const schedule = require("./rmm/job-schedule");
   const maintenanceSeries = require("./lib/maintenance-series");
   let db;
   const audit = [];

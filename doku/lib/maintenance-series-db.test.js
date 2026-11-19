@@ -19,7 +19,7 @@ if (!enabled) {
   const series = require("./maintenance-series");
   const stackEvents = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./doku-events");
-  const schedule = require("../job-schedule");
+  const schedule = require("../rmm/job-schedule");
   let db, q, emitter;
   const quiet = { log() {}, warn() {}, error() {} };
   const HOUR = 3600000;
@@ -468,7 +468,7 @@ if (!enabled) {
   // --- Wirkung im Betrieb ------------------------------------------------------------------------------------------
 
   test("Termin einer Serie wirkt wie ein gewöhnliches Fenster: kein Alarm, die 'immer melden'-Prüfung öffnet trotzdem", async () => {
-    const rmmMonitor = require("../rmm-monitor");
+    const rmmMonitor = require("../rmm/rmm-monitor");
     await q(`UPDATE rmm_checks SET enabled = false`);
     const cid = await customer("Wirkung GmbH");
     const dev = await device(cid, "SRV-WIRKUNG");
@@ -498,8 +498,8 @@ if (!enabled) {
   });
 
   test("Fund des Virenschutzes im Serienfenster: Alarm UND Ticket (die Wartung macht die Erkennung nicht blind)", async () => {
-    const alertTickets = require("../lib/alert-tickets");
-    const avEngine = require("../av-engine");
+    const alertTickets = require("./alert-tickets");
+    const avEngine = require("../rmm/av-engine");
     const parse = require("./av-parse");
     process.env.TICKETS_URL = "http://tickets.test:3000";
     process.env.TICKETS_ALERTS_SECRET = "alerts-secret";

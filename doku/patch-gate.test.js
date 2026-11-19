@@ -3,7 +3,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const patches = require("./patches");
+const patches = require("./rmm/patches");
 
 const now = new Date("2026-09-26T12:00:00Z");
 const ago = (min) => new Date(now.getTime() - min * 60000);
@@ -152,7 +152,7 @@ test("heldFor: globaler Halt gilt für jeden Kunden, Kundenhalt nur für ihn", (
 });
 
 test("Notbremse: PATCH_INSTALL hängt am Flag patch_rollout, das wie der Notaus als Veto wirkt", () => {
-  const cs = require("./command-state");
+  const cs = require("./rmm/command-state");
   const ff = require("./feature-flags");
   assert.equal(cs.commandDef("PATCH_INSTALL").flag, "patch_rollout");
   assert.equal(cs.commandDef("PATCH_SCAN").flag, undefined, "Suchen laufen weiter");
@@ -166,7 +166,7 @@ test("Notbremse: PATCH_INSTALL hängt am Flag patch_rollout, das wie der Notaus 
 });
 
 test("Richtlinie patchGateHours: nur Server, Vorgabe 24 Stunden", () => {
-  const policies = require("./policies");
+  const policies = require("./rmm/policies");
   const def = policies.SETTINGS.patchGateHours;
   assert.equal(def.default, 24);
   assert.ok(!def.agent, "geht nicht an den Agenten");

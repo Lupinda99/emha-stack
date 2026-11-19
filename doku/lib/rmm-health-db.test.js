@@ -100,7 +100,7 @@ if (!enabled) {
     assert.equal(a.customers, undefined);
   });
   test("Richtlinien gesammelt = Richtlinie je Agent (Review N1)", async () => {
-    const policyStore = require("../policy-store");
+    const policyStore = require("../rmm/policy-store");
     // Eine Richtlinie je Ebene, damit jede Auswahl im Speicher gegen die Datenbankabfrage geprüft wird.
     await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"avIntervalMinutes":30}')`, [ids.A]);
     await q(`UPDATE rmm_policies SET settings = settings || '{"backupMonitor":"off"}'::jsonb WHERE scope = 'role' AND role = 'windows-server'`);
