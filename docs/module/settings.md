@@ -109,8 +109,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 - **Abrechnung** (Exportvorlagen, Tiefe-Audit A3 Paket 2 / A4 Paket 1, nur Admins): Tabellen
   `billing_templates` und `billing_pushes` (additiv, `CREATE TABLE IF NOT EXISTS`). Arten
   `datev_csv`, `csv`, `pdf`, `lexoffice`, `sevdesk`; `config_json` nie geheim, geprüft mit
-  `client/billing-formats.js` (`normalizeConfig`; byteidentische Kopie in `tickets/lib/`, Drift-Test
-  in `test/client-copies.test.js`). API-Schlüssel über `lib/secrets.js` (AAD
+  `packages/stack-core/billing-formats.js` (`normalizeConfig`; tickets lädt dieselbe Datei,
+  `@emha/stack-core`). API-Schlüssel über `lib/secrets.js` (AAD
   `billing_templates.secret:<id>`, Ablage „billing“ für Inventur und Umschlüsselung), nie
   ausgeliefert, beim Wechsel der Art verworfen; ohne Schlüssel bzw. mit unlesbaren Altwerten kein
   neues Geheimnis (503/409 wie beim Konnektor). Beispieldatei je DATEV-/CSV-Vorlage, jede Änderung
@@ -137,9 +137,9 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 
 ### Rechte aus Rollen: fail-closed
 
-`client/stack-perms.js` (byteidentische Kopien in tickets, customers, doku, know, runbooks, emergency,
-status, lookup, go, share, pass; Drift-Test
-`test/client-copies.test.js`) fragt die Rechte eines Nutzers hier ab (frisch 60 s). Ist settings
+`packages/stack-core/stack-perms.js` (geladen von tickets, customers, doku, know, runbooks, emergency,
+status, lookup, go, share, pass, labels; Anbindung prüft
+`packages/stack-core/test/core.test.js`) fragt die Rechte eines Nutzers hier ab (frisch 60 s). Ist settings
 nicht erreichbar, gilt die **zuletzt bekannte Antwort** dieses Nutzers noch höchstens **8 Stunden**
 (`CACHE_MAX_AGE_MS`), danach oder ohne jede Antwort der **gesperrte Zustand** (`source: "gesperrt"`,
 keine Rechte) — nie die Standardrechte (Tiefe-Audit A4, settings Befund 1). Begründung: eine

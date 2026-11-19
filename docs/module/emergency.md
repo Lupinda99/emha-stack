@@ -334,7 +334,7 @@ Schlüssel (gelesen wird die jüngste Zeile).
 `customers` ist zugleich der Cache des Kundenstamms: `central_id` (eindeutig, über einen eigenen
 Index statt einer Spalten-UNIQUE-Klausel — SQLite erlaubt UNIQUE nicht per `ADD COLUMN`),
 `number`, `active`, `central_version` (`lib/customers-sync.js`, byteidentische Kopie aus
-`customers/client/customers-sync.js`). Löschen mit angebundenem Kundenstamm ist ein Soft-Delete
+`packages/stack-core/customers-sync.js`). Löschen mit angebundenem Kundenstamm ist ein Soft-Delete
 (`active = 0`, alles darunter bleibt); ohne Kundenstamm entfernt es per `ON DELETE CASCADE`
 weiterhin alles darunter. `contacts`/`systems` tragen seit der doku-Übernahme zusätzlich
 `source_key` (doku-Schlüssel, je Kunde eindeutig sofern nicht leer — erkennt eine erneute

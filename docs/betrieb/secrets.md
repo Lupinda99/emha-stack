@@ -99,8 +99,8 @@ Zugangsdaten bei den Anbietern zusätzlich erneuern.
 
 ## Log-Wächter
 
-- **Zur Laufzeit**: `lib/log-scrub.js` (kanonisch `customers/client/log-scrub.js`, byte-identische
-  Kopien in jeder App, Wächter `scripts/test/log-scrub-env.test.js`) ist die erste Zeile jeder
+- **Zur Laufzeit**: `packages/stack-core/log-scrub.js` (`require("@emha/stack-core/log-scrub")`, keine
+  Kopien, Wächter `scripts/test/log-scrub-env.test.js`) ist die erste Zeile jeder
   `server.js`. Es umhüllt `console.log/info/warn/error/debug/trace` und ersetzt durch `[entfernt]`:
   Werte aller Umgebungsvariablen, deren Name ein Geheimnis bezeichnet (`…_SECRET`, `…_KEY`, `…_PASS`,
   `…_PASSWORD`, `…_TOKEN`, auch `SERVICE_KEY_DOKU`, `CUSTOMERS_SECRET_*`, `PGPASSWORD`,

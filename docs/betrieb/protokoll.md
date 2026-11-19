@@ -2,8 +2,8 @@
 
 Stand 2026-10-01 (Nachtlauf „Verbundenheit“, Paket P12). Code: `settings/lib/audit-central.js`
 (Speicher, Kette, Prüfung, Anker, Aufbewahrung), `settings/lib/audit-collector.js` (Sammler),
-`settings/client/audit-export.js` (gemeinsame Bibliothek der Export-Routen, byte-identische Kopien
-unter `<app>/lib/audit-export.js`), je App `lib/audit-source.js` (Feld-Allowlist).
+`packages/stack-core/audit-export.js` (gemeinsame Bibliothek der Export-Routen,
+`require("@emha/stack-core/audit-export")`), je App `lib/audit-source.js` (Feld-Allowlist).
 
 ## Was es ist
 

@@ -371,7 +371,7 @@ Kein eigener E-Mail-Versand — Benachrichtigungen laufen über den zentralen Ko
 
 ### Zentraler Kundenstamm
 
-Die Tabelle `customers` ist der Cache des Dienstes `customers` (`customers/client/customers-sync.js`,
+Die Tabelle `customers` ist der Cache des Dienstes `customers` (`packages/stack-core/customers-sync.js`,
 byteweise identische Kopie unter `lib/customers-sync.js`). Gelesen wird lokal (`ensureFresh()` holt
 bei Bedarf nach, spätestens alle 60 s im Hintergrund), geschrieben wird immer zuerst zentral. Beim
 Start ordnet die Adoption vorhandene Zeilen ohne `central_id` (z. B. aus `seed-demo.js`) dem

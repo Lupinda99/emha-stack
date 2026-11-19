@@ -640,7 +640,7 @@ Seite **Abrechnung** (`#/abrechnung`, Auswertung → Abrechnung; Rechte `abrechn
   „✓ festgeschrieben“ in der Akte. „Gelöst, nicht abgerechnet“ = `billing_run_id IS NULL`.
 - **Export** aus dem Snapshot: PDF-Beleg (`lib/billing-pdf.js`), CSV und DATEV über die
   Exportvorlagen aus settings (`lib/billing-templates.js`, gemeinsamer Baustein
-  `lib/billing-formats.js` = Kopie von `settings/client/billing-formats.js`). Ohne settings gilt die
+  `lib/billing-formats.js` = Kopie von `packages/stack-core/billing-formats.js`). Ohne settings gilt die
   zuletzt bekannte Vorlagenliste (Tabelle `settings`, Schlüssel `billing.templates.cache`); CSV hat
   eine eingebaute Vorgabe, DATEV braucht eine Vorlage. Dateien sind deterministisch (Zeitstempel
   = Festschreiben).
@@ -715,7 +715,7 @@ Vertragsliste, Abrechnung → Geräteklassen).
   `copied_from`) statt neu zu zählen. Nummernkreis, Snapshot und Storno-Ablauf sind unverändert.
 - **Export**: CSV (Art „Geräte-Pauschale“/„Benutzer-Pauschale“, Artikel je Klasse), DATEV (über die
   Steuersatz-Summen), lexoffice/sevDesk (Positionen) ohne Sonderfall. `KIND_WORDS` in
-  `settings/client/billing-formats.js` (Kopie in `tickets/lib/`).
+  `packages/stack-core/billing-formats.js` (Kopie in `tickets/lib/`).
 - **Zählliste**: `GET /api/billing/runs/:id/zaehlliste` (CSV: Gerätename, Klasse, Quelle, Typ),
   am Vertrag `GET /api/contracts/:id/unit-count` (JSON mit Liste), `POST …/unit-count` zählt den
   laufenden Monat neu (`vertraege.verwalten`, nur offene Zählungen).
@@ -845,7 +845,7 @@ Portal `portal/public/angebote.{html,js}`. Handbuch: Kapitel „Angebote und Bes
   `GET /:id/pdf?version=`, `GET /:id/mail-preview`, `POST /:id/send` (verlangt `confirm: true`),
   `POST /:id/decision` (intern annehmen/ablehnen), `POST /:id/cancel`, `POST /:id/order` (Auftrag
   idempotent wiederholen), `PUT /:id/procurement`.
-- **Rechte** (Katalog in `settings/client/stack-perms.js`, Kopien in allen Apps): `angebote.sehen`
+- **Rechte** (Katalog in `packages/stack-core/stack-perms.js`, Kopien in allen Apps): `angebote.sehen`
   (Standard, lesend), `angebote.bearbeiten` (Standard), `angebote.versenden` (kein Standard).
   Schreiben, Versenden, PDF und Mailvorschau zusätzlich mit `preise.sehen`; ohne `preise.sehen`
   fallen alle Beträge aus den JSON-Antworten (`stripPrices`, neue Schlüssel `grossCents`, `taxCents`,

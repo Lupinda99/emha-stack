@@ -20,8 +20,8 @@ App-Sperre Caddy → App (`<APP>_INTERNAL_SECRET`), Caddy → customers (`CUSTOM
   NUR ein Token von tickets an — kein altes Geheimnis, auch nicht vor `SERVICE_AUTH_STRICT=1`, weil der
   Aufrufer dort den handelnden Nutzer (`X-Api-Actor`) nennt. Fehlt `SERVICE_KEY_TICKETS`, antworten die
   RMM-Routen der öffentlichen API mit `503 upstream_unavailable`.
-- Code: `lib/service-auth.js` (kanonisch `customers/client/service-auth.js`, byte-identische Kopien,
-  Wächter `scripts/test/service-auth-env.test.js`). Nur `node:crypto`, kein Token-Dienst.
+- Code: `packages/stack-core/service-auth.js`, in den Apps `require("@emha/stack-core/service-auth")`
+  (keine Kopien mehr seit M1, 2026-11-19; Wächter `scripts/test/service-auth-env.test.js`). Nur `node:crypto`, kein Token-Dienst.
 
 ## Einrichten (einmalig, nach dem Ausrollen des Codes)
 

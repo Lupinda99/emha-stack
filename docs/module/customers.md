@@ -34,7 +34,7 @@ alle Werkzeuge gleichzeitig.
   IT-Dokumentation, SLA-Bericht, Wissenseintrag); links steht das Logo des IT-Betriebs aus den
   Einstellungen. Die Apps holen es über `GET /api/internal/customers/:id/logo` (folgt
   Zusammenführungen, Papierkorb → 404) mit der gemeinsamen Bibliothek
-  `settings/client/stack-branding.js`.
+  `packages/stack-core/stack-branding.js`.
 
 ### Kundenliste
 Suche über Name, Kurzname, Nummer, Ort, E-Mail, Debitorennummer und Ansprechpartner; Filter nach
@@ -224,21 +224,21 @@ Jede App behält ihre lokale Kundentabelle als Cache und synchronisiert sie übe
 Bibliothek. Gelesen wird lokal (die App läuft weiter, wenn der Kundenstamm steht), geschrieben wird
 immer erst zentral.
 
-1. **Bibliothek kopieren**: `customers/client/customers-sync.js` → `<app>/lib/customers-sync.js`,
-   byteweise identisch. `customers/test/client-copies.test.js` vergleicht die Kopien; Drift bricht
-   die CI. Keine npm-Abhängigkeit nötig.
+1. **Bibliothek einbinden**: `require("@emha/stack-core/customers-sync")` (liegt einmal in
+   `packages/stack-core/`, keine Kopie). Dafür im Dockerfile `COPY --from=core …` und in compose
+   `build.additional_contexts: { core: ./packages/stack-core }` wie bei den anderen Apps
+   (`packages/stack-core/test/core.test.js` prüft beides). Keine npm-Abhängigkeit nötig.
 2. **Lokale Tabelle erweitern** (nur `ADD COLUMN`, bestehende Spalten bleiben):
    `central_id TEXT UNIQUE NULL`, `number TEXT`, `active INTEGER NOT NULL DEFAULT 1`,
    `central_version INTEGER`. Die Namensspalte heißt `name`.
 3. **Umgebung**: `CUSTOMERS_URL` (im Stack `http://customers:3000`) und
    `CUSTOMERS_INTERNAL_SECRET` ins Compose-Environment der App, dazu das eigene Geheimnis
    `CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_<APP>:-}` und in `server.js` ganz oben
-   `require("./lib/customers-caller").install({ app: "<app>" })` (Kopie von
-   `customers/client/customers-caller.js`). Die App in die Allowlist von
+   `require("@emha/stack-core/customers-caller").install({ app: "<app>" })`. Die App in die Allowlist von
    `customers/lib/caller-auth.js` eintragen, `CUSTOMERS_SECRET_<APP>` bei customers durchreichen
    und in `scripts/secrets/add-customers-secrets.sh` ergänzen — `scripts/test/customers-secrets-env.test.js`
-   prüft die ganze Kette. Seit 2026-10-01 außerdem Dienst-Tokens: Kopie von
-   `customers/client/service-auth.js` nach `<app>/lib/`, die App in `scripts/secrets/service-keys.js`
+   prüft die ganze Kette. Seit 2026-10-01 außerdem Dienst-Tokens
+   (`@emha/stack-core/service-auth`), die App in `scripts/secrets/service-keys.js`
    (`APPS`) und compose (`SERVICE_KEY_<APP>`, `SERVICE_PUBKEYS`) eintragen —
    `scripts/test/service-auth-env.test.js`; Betrieb in `docs/betrieb/service-auth.md`.
 4. **Sync beim Start**: `await sync.start()` — Übernahme der vorhandenen Zeilen, erster Pull,
@@ -468,7 +468,7 @@ Einträge in den „Zuletzt geöffnet"-Listen aller Nutzer weg.
 
 customers schreibt seine eigenen Ereignisse direkt (Erzeuger und Speicher sind dieselbe Datenbank):
 `customer.created|updated|merged|deleted|restored|purged`. Andere Apps benutzen
-`customers/client/stack-events.js` — byte-identische Kopien unter `<app>/lib/stack-events.js`, mit
+`packages/stack-core/stack-events.js` — jede App lädt `@emha/stack-core/stack-events`, mit
 lokaler Outbox-Tabelle `event_outbox`, Versand im Batch alle 15 s, Backoff 15 s → 1 min → 5 min →
 30 min, nach acht Versuchen `dead_at`. Tote Einträge werden nicht gelöscht; sie sind ein Befund des
 Abgleichs. Ein Ereignis darf eine Fachänderung nie scheitern lassen: `emit()` verwirft und
@@ -569,8 +569,8 @@ genutzt in lookup, Portal-Kandidaten, Tag-Filter und Debitor-Prüfung.
 - `PATCH /api/internal/portal/contacts/:id/profile`: einziger schreibender Portalweg; verlangt
   `PORTAL_API_SECRET` UND einen gültigen, selbst signierten Kontext genau dieses Kontakts (und
   Kunden); nur `name`, `phone`, `mobile`, `notify`; Protokoll „Kundenportal: …" (app `portal`).
-- `lib/portal-context.js` ist die kanonische Datei; Kopien in tickets, know, runbooks, emergency
-  (Kopie-Test `test/portal-context-copy.test.js`).
+- `packages/stack-core/portal-context.js` (`@emha/stack-core/portal-context`), geladen von customers,
+  tickets, know, runbooks, emergency, status und share (`packages/stack-core/test/core.test.js`).
 
 ## Nahtstellen Runde 3 (S2-Audit, Paket nahtstellen-r3)
 
@@ -677,6 +677,6 @@ Demo-Daten nur in leere Felder.
   ergänzt höchstens leere Felder. Massenänderungen gibt es nur für Tags, Status, Zuständigen und
   Papierkorb.
 - **Keine Standorte je Kunde** (Audit-Paket 10, offen).
-- **Rechte** (Rechte-Katalog, `settings/client/stack-perms.js`, alle Standard aus):
+- **Rechte** (Rechte-Katalog, `packages/stack-core/stack-perms.js`, alle Standard aus):
   `customers.abrechnung` (Vorlage Buchhaltung), `customers.export` (Vorlagen Techniker,
   Buchhaltung), `customers.auskunft` (nur Admins, bis ein Admin es einer Rolle gibt).
