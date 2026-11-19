@@ -96,6 +96,11 @@ docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
 DB_NETZ="$(db_netz_des_postgres "$DB_NETZ")"
 PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -e NODE_PATH=/opt/core:/app/node_modules "${CORE_MOUNT[@]}" -v "$PWD/doku:/src:ro" -w /src stack-doku node --test
+# Postgres-Teil des gemeinsamen Migrationsrunners (packages/stack-core/migrate.js, Architektur-Review
+# M3): braucht pg und eine echte Datenbank — beides hat nur dieser Container. Eigene Wegwerf-DB.
+echo "== stack-core: Migrationsrunner gegen Postgres =="
+PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
+  -e NODE_PATH=/opt/core:/app/node_modules "${CORE_MOUNT[@]}" -w /opt/core/@emha/stack-core stack-doku node --test test/migrate-pg.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
@@ -168,6 +173,39 @@ docker compose exec -T postgresql psql -U authentik -d doku -Atc "SELECT version
      actual="$(sha256sum "doku/migrations/$v" | cut -d' ' -f1)"
      [ "$actual" = "$c" ] || { echo "GEÄNDERT nach Anwendung: $v (Kap. 150 verletzt)"; exit 1; }
    done
+
+# Gemeinsamer Runner (Architektur-Review M3, docs/betrieb/migrationen.md): Tabelle stack_migrations
+# in jeder Postgres-App, sobald sie einmal mit dem Runner gestartet ist. Prüfsumme wie checksumOf()
+# in packages/stack-core/migrate.js: sha256 mit CRLF → LF.
+for mig_db in doku go know profile; do
+  vorhanden="$(docker compose exec -T postgresql psql -U authentik -d "$mig_db" -Atc "SELECT to_regclass('public.stack_migrations') IS NOT NULL")"
+  [ "$vorhanden" = "t" ] || continue
+  docker compose exec -T postgresql psql -U authentik -d "$mig_db" -Atc "SELECT name, checksum FROM stack_migrations ORDER BY name" \
+   | while IFS='|' read -r n c; do
+       [ -n "$n" ] || continue
+       [ -f "$mig_db/migrations/$n" ] || { echo "FEHLT im Repo: $mig_db/migrations/$n"; exit 1; }
+       actual="$(sed 's/\r$//' "$mig_db/migrations/$n" | sha256sum | cut -d' ' -f1)"
+       [ "$actual" = "$c" ] || { echo "GEÄNDERT nach Anwendung: $mig_db/migrations/$n"; exit 1; }
+     done
+done
+
+echo "== Migrationen: ausgerollte Dateien unveränderlich (git gegen ${MIG_BASE:-origin/main}) =="
+# Gilt für alle Apps, auch die SQLite-Apps, deren Datenbank hier nicht erreichbar ist: eine Datei unter
+# */migrations/, die schon im ausgerollten Stand liegt, darf weder geändert noch gelöscht noch umbenannt
+# werden (--no-renames: eine Umbenennung erscheint als Löschung). Format, Eindeutigkeit und die
+# eingefrorenen Altmechanismen prüft scripts/test/migrations.test.js oben. Verglichen wird ab der
+# Abzweigung (A...B): was main inzwischen neu hat, zählt nicht als Löschung.
+MIG_BASE="${MIG_BASE:-origin/main}"
+if git rev-parse -q --verify "${MIG_BASE}^{commit}" >/dev/null; then
+  mig_geaendert="$(git diff --name-status --no-renames --diff-filter=MD "$MIG_BASE...HEAD" -- '*/migrations/*')"
+  if [ -n "$mig_geaendert" ]; then
+    echo "$mig_geaendert"
+    echo "Migration geändert oder gelöscht, die schon in $MIG_BASE steht — Änderung gehört in eine neue Datei."
+    exit 1
+  fi
+else
+  echo "$MIG_BASE nicht vorhanden — übersprungen (MIG_BASE=<ref> setzt einen anderen Vergleichspunkt)"
+fi
 
 echo "== Backup-Umfang: kein Volume und keine Datenbank ohne Sicherung =="
 # Nur die Vollständigkeitsprüfung aus dem Restore-Test (kein echter Restore — der läuft monatlich

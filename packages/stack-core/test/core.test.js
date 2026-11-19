@@ -140,6 +140,7 @@ const WIRED = {
   "portal-context": ["customers", "tickets", "know", "runbooks", "emergency", "status", "share"],
   "assistant-handoff": ["customers", "doku", "tickets"],
   "email-security": ["lookup", "status"],
+  migrate: ["customers", "tickets", "portal", "settings", "emergency", "status", "runbooks", "pass", "speak", "lookup", "doku", "go", "know", "profile"],
 };
 for (const [lib, list] of Object.entries(WIRED)) {
   test(`${lib}: angebunden in ${list.join(", ")}`, () => {
