@@ -16,7 +16,7 @@
 // Kein express (wie central-customers.js): eine gewöhnliche Middleware, ladbar ohne node_modules.
 "use strict";
 
-const { parseRelatedQuery, plural } = require("./object-ref");
+const { parseRelatedQuery, plural } = require("@emha/stack-core/object-ref");
 const { secretMatches } = require("../central-customers");
 
 const MAX_ITEMS = 5;

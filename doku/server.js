@@ -1,9 +1,9 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
-require("./lib/customers-caller").install({ app: "doku" });
+require("@emha/stack-core/customers-caller").install({ app: "doku" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
-const serviceAuth = require("./lib/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const nodeCrypto = require("crypto");
 const path = require("path");
@@ -23,7 +23,7 @@ const deviceMatch = require("./device-match");
 const deviceMerge = require("./device-merge");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
-const stackPerms = require("./lib/stack-perms");
+const stackPerms = require("@emha/stack-core/stack-perms");
 const fieldValidate = require("./lib/field-validate");
 const secretRoutes = require("./secret-routes");
 const secretHistory = require("./lib/secret-history");
@@ -35,7 +35,7 @@ const rmmHold = require("./lib/rmm-hold");
 const overviewText = require("./lib/rmm-overview-text");
 const deviceAudit = require("./lib/device-audit");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
-const ASSISTANT_HANDOFF = require("./lib/assistant-handoff");
+const ASSISTANT_HANDOFF = require("@emha/stack-core/assistant-handoff");
 const assistantForeign = require("./lib/assistant-foreign");
 const commandQueue = require("./command-queue");
 // Signierte RMM-Befehle (Paket H2): WebAuthn-Signaturen, Vertrauensliste, Modi (lib/signing.js).
@@ -60,11 +60,11 @@ const registerRackRoutes = require("./rack-routes");
 const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
 const dokuEvents = require("./lib/doku-events");
-const { createExportHandler: createAuditExport } = require("./lib/audit-export");
+const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const { runDataMigrations } = require("./data-migrations");
 const searchLinks = require("./lib/search-links");
-const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 const { createGroupsSync } = require("./lib/customer-groups-sync");
 const requestContext = require("./request-context");
 const trash = require("./trash");
@@ -82,7 +82,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 // haben einen Default, damit die App auch ohne gesetzte Variablen startet.
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
-const { createBranding, drawLogos } = require("./lib/stack-branding");
+const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
 const branding = createBranding({ app: "doku" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
@@ -4600,8 +4600,8 @@ setInterval(runGrundschutz, 10 * 60 * 1000).unref();
 // Hinweis „Es ist Geschäftszeit“ bei Massen-Neustarts rechnet damit. Alle 5 Minuten nachladen; ohne
 // Antwort gilt der zuletzt bekannte Stand, ganz ohne Stand die frühere Faustregel.
 {
-  const companySource = require("./lib/stack-company").createCompanySource({ app: "doku" });
-  const BCAL = require("./lib/business-calendar");
+  const companySource = require("@emha/stack-core/stack-company").createCompanySource({ app: "doku" });
+  const BCAL = require("@emha/stack-core/business-calendar");
   let compiled = { at: null, cal: null };
   require("./lib/command-guard").setBusinessCalendarSource(() => {
     const snap = companySource.current();
@@ -4810,7 +4810,7 @@ const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
     // Garantieende der Geräte (Paket P17 fristen).
     expiringWarranties: (days) => require("./lib/warranty").expiringWarranties(pool, { days }),
   },
-  notify: require("./lib/stack-mail").notify,
+  notify: require("@emha/stack-core/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   brandName: BRAND_NAME,
   excludeCustomers: (ids) => require("./lib/demo-customers").among(pool, ids),
@@ -4834,7 +4834,7 @@ const deadlineReminder = require("./lib/deadline-reminder").createReminderJob({
       activeOnly: true,
     }),
   },
-  notify: require("./lib/stack-mail").notify,
+  notify: require("@emha/stack-core/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   brandName: BRAND_NAME,
 });
@@ -4856,7 +4856,7 @@ function notifyIntake(events) {
       ? { kind: "intake-gap", severity: "critical", title: "Agent-Eingang gestört — Offline-Alarme angehalten", text: a.detail }
       : { kind: "intake-restored", severity: "info", title: "Agent-Eingang wieder da", text: a.detail };
     require("./lib/alert-notifier").notifyInternal(pool, event, {
-      openSecret: require("./notification-routes").openSecret, stackMail: require("./lib/stack-mail"), baseUrl,
+      openSecret: require("./notification-routes").openSecret, stackMail: require("@emha/stack-core/stack-mail"), baseUrl,
     }).catch((err) => console.error("Meldung Agent-Eingang fehlgeschlagen:", err.message));
   }
 }
@@ -4879,7 +4879,7 @@ setTimeout(() => setInterval(async () => {
   try {
     const r = await alertNotifier.run(pool, {
       openSecret: require("./notification-routes").openSecret,
-      stackMail: require("./lib/stack-mail"),
+      stackMail: require("@emha/stack-core/stack-mail"),
       baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
     });
     if (r && (r.sent || r.failed)) console.log(`Alarm-Benachrichtigungen: ${r.sent} gesendet, ${r.failed} fehlgeschlagen`);
@@ -7722,7 +7722,7 @@ async function pdfBrandingFor(customerId) {
     const { rows } = await pool.query("SELECT central_id FROM customers WHERE id = $1", [customerId]);
     const [b, companyName] = await Promise.all([
       branding.load(rows[0] ? rows[0].central_id : null),
-      require("./lib/stack-mail").companyName(),
+      require("@emha/stack-core/stack-mail").companyName(),
     ]);
     return b ? { ...b, companyName } : { companyName };
   } catch {
@@ -8058,7 +8058,7 @@ const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
   buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),
   buildPdf: (report) => rmmMonthlyReportRoutes.buildReportPdf(RMM_MONTHLY_REPORT_PDF, report),
-  notify: require("./lib/stack-mail").notify,
+  notify: require("@emha/stack-core/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
 });
 rmmMonthlyReportJob.start();

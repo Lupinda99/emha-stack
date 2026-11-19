@@ -6,7 +6,7 @@
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 
-const lib = require("./stack-events");
+const lib = require("@emha/stack-core/stack-events");
 const dokuEvents = require("./doku-events");
 
 function memoryAdapter() {

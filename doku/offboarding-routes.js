@@ -21,7 +21,7 @@
 // Alles hier nur für Admins (Gruppe admins): es greift in fremde Zuständigkeiten ein.
 "use strict";
 
-const { serviceFetch } = require("./lib/service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const commandQueue = require("./command-queue");
 const commandState = require("./command-state");
 const agentLifecycle = require("./agent-lifecycle");

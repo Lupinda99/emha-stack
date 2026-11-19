@@ -10,7 +10,7 @@
 // Rest-Risiko: eine Transaktion, die länger als SETTLE_SECONDS offen ist und erst dann ihre
 // Protokollzeile festschreibt — die fehlte dann zentral (in doku bleibt sie vollständig).
 "use strict";
-const L = require("./audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 const SETTLE_SECONDS = 300;
 

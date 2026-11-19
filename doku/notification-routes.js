@@ -5,7 +5,7 @@
 // den Kunden der Regel gebunden, bei Kundenübernahme umgeschlüsselt: central-customers.js) und
 // geht nie zurück an die Oberfläche; angezeigt wird nur der Host.
 const notifier = require("./lib/alert-notifier");
-const stackMail = require("./lib/stack-mail");
+const stackMail = require("@emha/stack-core/stack-mail");
 const sms = require("./lib/sms");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 

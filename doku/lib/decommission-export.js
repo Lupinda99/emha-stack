@@ -12,8 +12,8 @@
 //    Schritt wieder geöffnet, fällt der Merker weg.
 // Nur Node-Bordmittel (läuft im nackten Testcontainer).
 "use strict";
-const { validateEvent } = require("./stack-events");
-const { serviceFetch } = require("./service-auth");
+const { validateEvent } = require("@emha/stack-core/stack-events");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const FRESH_MS = 7 * 24 * 3600 * 1000;
 const DONE_MARKER = "abgeschlossen";

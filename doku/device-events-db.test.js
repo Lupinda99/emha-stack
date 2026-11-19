@@ -18,7 +18,7 @@ if (!enabled) {
   const deviceEvents = require("./lib/device-events");
   const data = require("./lib/rmm-overview-data");
   const retention = require("./retention");
-  const lib = require("./lib/stack-events");
+  const lib = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./lib/doku-events");
   const demoCustomers = require("./lib/demo-customers");
   let db, q, emitter;

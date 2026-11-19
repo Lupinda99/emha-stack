@@ -18,7 +18,7 @@
 //   failedChecks [{ checkId, name, type, severity }], openAlerts [{ id, severity, title, kind }].
 "use strict";
 
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const policyStore = require("../policy-store");
 const { alive } = require("./alive-customer");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");

@@ -68,7 +68,7 @@ const lazy = {
   dokuEvents: () => require("./doku-events"),
   crypto: () => require("../crypto-fields"),
   network: () => require("../network-routes"),
-  stackMail: () => require("./stack-mail"),
+  stackMail: () => require("@emha/stack-core/stack-mail"),
   openNotifySecret: () => require("../notification-routes").openSecret,
 };
 function dep(name) {

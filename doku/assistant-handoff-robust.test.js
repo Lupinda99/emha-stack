@@ -8,7 +8,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const foreign = require("./lib/assistant-foreign");
-const H = require("./lib/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 
 // Katalogeintrag wie tickets/lib/assistant-catalog.js (keine Imports über App-Grenzen).
 const CREATE_TICKET = {

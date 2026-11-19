@@ -8,7 +8,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { internalConsoleRouter } = require("./central-customers");
 const { auditSources, SETTLE_SECONDS } = require("./lib/audit-source");
-const L = require("./lib/audit-export");
+const L = require("@emha/stack-core/audit-export");
 
 const ROWS = [
   { id: 11, created_at: new Date("2026-09-30T10:00:00Z"), actor: "a.schmidt@example.test", entity_type: "device", entity_name: "Drucker Empfang", action: "update", detail: "IP 192.168.1.20 → 192.168.1.21, Passwort: Sommer2026!", result: "ok", source_ip: "198.51.100.23", device_id: 7, agent_id: null, record_table: null, record_id: null, central_id: "kunde-zentral-1", settled: true },

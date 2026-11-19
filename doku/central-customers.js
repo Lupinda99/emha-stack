@@ -14,8 +14,8 @@
 // längst geladen, wenn es diese Funktion per `app.use(pfad, fn)` einhängt.
 "use strict";
 
-const serviceAuth = require("./lib/service-auth");
-const { CustomersUnavailableError } = require("./lib/customers-sync");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 // Tiefen-Audit A1, Befund 18: die Garantie-Wache castete „2026-02-30" und lieferte einen 500er.
 const { safeDateSql } = require("./lib/field-validate");
 const trash = require("./trash");

@@ -21,7 +21,7 @@ const KEYS = { doku: pair(), tickets: pair(), status: pair() };
 process.env.SERVICE_KEY_DOKU = KEYS.doku.priv;
 process.env.SERVICE_PUBKEYS = Object.entries(KEYS).map(([a, k]) => `${a}:${k.pub}`).join(",");
 
-const sa = require("./service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const api = require("./rmm-api");
 const rmmHold = require("./rmm-hold");
 

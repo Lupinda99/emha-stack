@@ -8,6 +8,6 @@
 // und nachgestellte Kommas; eine abgeschnittene Antwort bleibt hier null.
 "use strict";
 
-const { parseModelJson } = require("./lib/assistant-handoff");
+const { parseModelJson } = require("@emha/stack-core/assistant-handoff");
 
 module.exports = { parseModelJson };

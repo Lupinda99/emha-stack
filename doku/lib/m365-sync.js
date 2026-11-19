@@ -15,7 +15,7 @@
 // Wann: täglich ab 03:00 Berlin (Takt 15 min, Advisory-Lock gegen Mehrfachstart, „schon gelaufen"
 // steht in der Datenbank und übersteht Neustarts) und per Knopf „Jetzt abgleichen" je Kunde.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const { computeSuggestions } = require("./m365-match");
 const { berlinParts } = require("./deadline-digest");

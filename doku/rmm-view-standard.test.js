@@ -13,7 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const { resolvePermissions } = require("./permissions");
-const PERMS = require("./lib/stack-perms");
+const PERMS = require("@emha/stack-core/stack-perms");
 
 let express = null;
 try { express = require("express"); } catch { /* ohne node_modules */ }

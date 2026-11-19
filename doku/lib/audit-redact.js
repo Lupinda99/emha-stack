@@ -12,7 +12,7 @@
 // Grundsatz: nie werfen — das endgültige Löschen in doku hängt nicht an settings.
 "use strict";
 
-const { serviceFetch, signServiceToken } = require("./service-auth");
+const { serviceFetch, signServiceToken } = require("@emha/stack-core/service-auth");
 
 const CENTRAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const PATH = "/api/internal/audit/redact";

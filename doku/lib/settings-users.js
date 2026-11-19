@@ -3,7 +3,7 @@
 // Grundsatz: nie werfen. null = unbekannt (settings nicht erreichbar oder nicht eingerichtet) —
 // dann löscht der Aufräumlauf NICHTS wegen Authentik, lieber zu spät als ein aktives Konto zu früh.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
   const secret = process.env.SETTINGS_INTERNAL_SECRET || "";

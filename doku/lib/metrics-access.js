@@ -3,7 +3,7 @@
 // (die ganze App-Sperre) liegt seitdem nicht mehr im status-Container. Nur GET, nur dieser Pfad;
 // alles andere bleibt an der App-Sperre (Caddy-Geheimnis) in server.js.
 "use strict";
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 function metricsByService(req, { customersSecret = process.env.CUSTOMERS_INTERNAL_SECRET || "", env = process.env } = {}) {
   if (req.method !== "GET" || req.path !== "/metrics") return false;

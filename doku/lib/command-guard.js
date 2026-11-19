@@ -19,7 +19,7 @@
 // Neustart-Bremse — REBOOT/SHUTDOWN zählen je Kunde UND global, offen oder in den letzten
 // POWER_WINDOW_MINUTES angelegt (vorher: nur offene, nur je Kunde — „alle Geräte" × 50 Kunden
 // waren 1.000 Neustarts auf einmal).
-const BC = require("./business-calendar");
+const BC = require("@emha/stack-core/business-calendar");
 const featureFlags = require("../feature-flags");
 const policyStore = require("../policy-store");
 

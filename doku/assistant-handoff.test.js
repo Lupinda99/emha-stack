@@ -5,7 +5,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const foreign = require("./lib/assistant-foreign");
-const H = require("./lib/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 const CATALOG = require("./lib/assistant-catalog");
 
 const KNOW = {

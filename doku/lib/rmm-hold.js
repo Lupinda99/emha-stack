@@ -256,7 +256,7 @@ async function announce(db, hold, { logAudit = state.logAudit, minutes = holdMin
 // gehalten und läuft trotzdem erst nach hold_until.
 async function notifyAdmins(db, hold) {
   try {
-    const notify = state.notify || require("./stack-mail").notify;
+    const notify = state.notify || require("@emha/stack-core/stack-mail").notify;
     const names = (await db.query(
       `SELECT c.name AS customer_name, a.hostname
          FROM (SELECT $1::int AS customer_id, $2::int AS agent_id) x

@@ -29,11 +29,11 @@
 // Dedupe-Schlüssel: je Check×Gerät (`check:<id>:device:<id>`) — ein wieder aufgehender Alarm
 // desselben Checks landet im offenen Ticket; Hilfe-Anfragen je Gerät, sonst je Alarm.
 "use strict";
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const { serviceFetch } = serviceAuth;
 
 const alertKinds = require("./alert-kinds");
-const { createCustomerAutomation, decide, normalizeTicketMode, ticketModeFromLegacy } = require("./customer-automation");
+const { createCustomerAutomation, decide, normalizeTicketMode, ticketModeFromLegacy } = require("@emha/stack-core/customer-automation");
 
 const TIMEOUT_MS = 5000;
 const PARALLEL = 4;

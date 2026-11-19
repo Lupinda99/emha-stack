@@ -32,7 +32,7 @@ const { AsyncLocalStorage } = require("async_hooks");
 
 let lib = null;
 try {
-  lib = require("./stack-events");
+  lib = require("@emha/stack-core/stack-events");
 } catch {
   lib = null;
 }

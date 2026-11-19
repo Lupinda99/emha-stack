@@ -19,7 +19,7 @@
 // Hintergrund an (fehlertolerant), die Anzeige holt mit kurzem Zeitlimit und meldet bei Bedarf nach.
 "use strict";
 
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 const DEFAULT_TIMEOUT_MS = 3000;
 
 class EmergencyUnavailableError extends Error {

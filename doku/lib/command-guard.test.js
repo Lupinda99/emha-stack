@@ -83,7 +83,7 @@ test("Geschäftszeit: Mo–Fr 7–18 Uhr deutscher Zeit", () => {
 });
 
 test("Geschäftszeit aus settings › Unternehmen: Zeiten und Feiertage von dort, ohne Stand die Faustregel", () => {
-  const BC = require("./business-calendar");
+  const BC = require("@emha/stack-core/business-calendar");
   const company = { hours: { mon: { closed: false, from: "08:00", to: "12:00" }, tue: { closed: false, from: "08:00", to: "17:00" }, wed: { closed: true }, thu: { closed: true }, fri: { closed: false, from: "08:00", to: "15:00" }, sat: { closed: true }, sun: { closed: true } }, holidayState: "BW", freeDays: [] };
   const cal = BC.compileCalendar({ ...BC.fromCompany(company), defaultMode: "business" });
   g.setBusinessCalendarSource(() => cal);

@@ -15,7 +15,7 @@ if (!enabled) {
   process.env.PUBLIC_BASE_URL = "https://doku.example.test";
   const hs = require("./health-score");
   const store = require("./health-score-store");
-  const lib = require("./stack-events");
+  const lib = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./doku-events");
   let db, q, emitter;
   const ids = {};

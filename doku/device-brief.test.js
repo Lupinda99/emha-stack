@@ -21,7 +21,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 process.env.SERVICE_KEY_DOKU = KEYS.doku.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 
-const sa = require("./lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { buildBrief, briefRouter, activityFor, agentWord, KEY_RE } = require("./lib/device-brief");
 
 const C = "11111111-2222-3333-4444-555555555555";

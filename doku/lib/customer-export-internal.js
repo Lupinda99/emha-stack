@@ -14,8 +14,8 @@
 // Läuft VOR der App-Sperre (eigenes Geheimnis wie die Cockpit-Routen, 404 bei falschem), danach
 // nur der Kundenstamm als Aufrufer, 3 Exporte je Kunde und Stunde. Ohne node_modules ladbar.
 "use strict";
-const KIT = require("./customer-export-kit");
-const serviceAuth = require("./service-auth");
+const KIT = require("@emha/stack-core/customer-export-kit");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Dienst-Token (Paket service-auth) nur vom Kundenstamm; im Übergang das Fan-out-Geheimnis.
 function secretMatches(req, secret) {

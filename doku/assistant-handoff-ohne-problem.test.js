@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const foreign = require("./lib/assistant-foreign");
-const H = require("./lib/assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 
 // Katalogeintrag wie tickets/lib/assistant-catalog.js (keine Imports über App-Grenzen; scripts/test/
 // assistant-create-ticket-ohne-titel.test.js prüft die echte Datei gegen dieselben Aussagen).

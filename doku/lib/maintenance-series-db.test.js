@@ -17,7 +17,7 @@ if (!enabled) {
   const crypto = require("crypto");
   const maintenance = require("./maintenance");
   const series = require("./maintenance-series");
-  const stackEvents = require("./stack-events");
+  const stackEvents = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./doku-events");
   const schedule = require("../job-schedule");
   let db, q, emitter;

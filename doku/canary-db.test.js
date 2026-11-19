@@ -23,7 +23,7 @@ if (!enabled) {
   const express = require("express");
   const agentApi = require("./agent-api");
   const alertTickets = require("./lib/alert-tickets");
-  const lib = require("./lib/stack-events");
+  const lib = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./lib/doku-events");
   const demo = require("./lib/demo-customers");
   let db, server, base;

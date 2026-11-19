@@ -14,7 +14,7 @@ if (!enabled) {
   test("Zentrales Protokoll, Export-Abfrage (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
   const { auditSources } = require("./lib/audit-source");
-  const L = require("./lib/audit-export");
+  const L = require("@emha/stack-core/audit-export");
   let db;
 
   before(async () => {

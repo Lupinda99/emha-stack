@@ -26,7 +26,7 @@
 // Pool und ruft app.listen() auf — nicht `node --test`-fähig): dieselbe Begründung wie
 // rack-routes.js.
 "use strict";
-const { serviceFetch } = require("./lib/service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");

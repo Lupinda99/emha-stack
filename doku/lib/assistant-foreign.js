@@ -18,7 +18,7 @@
 // ticketHandoffFromQuestion() wandelt die Rückfrage serverseitig um, falls es trotzdem nachfragt.
 "use strict";
 
-const H = require("./assistant-handoff");
+const H = require("@emha/stack-core/assistant-handoff");
 
 const SELF = "doku";
 const TICKET_ACTION = "tickets.create_ticket";

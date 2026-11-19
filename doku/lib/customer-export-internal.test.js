@@ -6,7 +6,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const KIT = require("./customer-export-kit");
+const KIT = require("@emha/stack-core/customer-export-kit");
 const { customerExportHandler, noSecretsRequest } = require("./customer-export-internal");
 const permissions = require("../permissions");
 

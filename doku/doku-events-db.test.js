@@ -13,7 +13,7 @@ if (!enabled) {
 } else {
   process.env.PUBLIC_BASE_URL = "https://doku.example.test";
   delete process.env.TICKETS_ALERTS_SECRET; // flush() meldet nichts an tickets — nur Ereignisse
-  const lib = require("./lib/stack-events");
+  const lib = require("@emha/stack-core/stack-events");
   const dokuEvents = require("./lib/doku-events");
   const alertTickets = require("./lib/alert-tickets");
   let db, q, emitter;

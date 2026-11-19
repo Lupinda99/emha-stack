@@ -20,7 +20,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 process.env.SERVICE_KEY_DOKU = KEYS.doku.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 
-const sa = require("./lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { secretMatches, internalCustomersRouter, internalConsoleRouter } = require("./central-customers");
 const { metricsByService } = require("./lib/metrics-access");
 

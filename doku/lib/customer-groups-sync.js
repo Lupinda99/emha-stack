@@ -20,7 +20,7 @@
 // doku ändert Gruppen nie selbst. Fehler bleiben im Log, der Cache bleibt stehen.
 "use strict";
 
-const { serviceHeaders } = require("./service-auth");
+const { serviceHeaders } = require("@emha/stack-core/service-auth");
 
 const COLORS = ["grau", "blau", "gruen", "gelb", "rot"];
 const NAME_MAX = 60;
