@@ -2,6 +2,7 @@
 // sichtbar" nur wenn der Kunde das Portal hat (lib/customer-portal-status.js, Live-Abfrage, fail
 // soft), plus der Merker selbst (tickets.portal_visible, Migration 15).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-portal-ui-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins|tool-tickets" };

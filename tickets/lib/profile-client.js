@@ -1,12 +1,12 @@
 // Client für profile („Mein Konto", Re-Audit S4): Telefon/Mobil eines Technikers für die
 // Platzhalter der Mail-Signatur und laufende Abwesenheiten (Hinweis beim Zuweisen).
 //
-// Wie lib/shares-client.js: CUSTOMERS_INTERNAL_SECRET (kein neues Geheimnis), kurze Zeitgrenze,
+// Wie lib/shares-client.js: Dienst-Token, kurze Zeitgrenze,
 // nie werfen — ist profile nicht erreichbar, bleiben die Platzhalter leer bzw. es gibt keinen
 // Abwesenheitshinweis. profile liefert Nummern nur, wenn der Techniker sie für die Signatur
 // freigegeben hat. Kleiner Cache (60 s), damit eine Antwortserie nicht jedes Mal fragt.
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://profile:3000";
 const DEFAULT_TIMEOUT_MS = 1500;
 const CACHE_MS = 60 * 1000;
@@ -15,14 +15,13 @@ const PHONE_MAX = 40;
 
 function createProfileClient(overrides = {}) {
   const baseUrl = String(overrides.baseUrl || process.env.PROFILE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const secret = overrides.secret ?? (process.env.CUSTOMERS_INTERNAL_SECRET || "");
   const timeoutMs = overrides.timeoutMs || DEFAULT_TIMEOUT_MS;
   const doFetch = overrides.fetchImpl || ((...args) => globalThis.fetch(...args));
   const now = overrides.now || (() => Date.now());
   const cache = new Map();
 
   async function getJson(path) {
-    if (!secret) return null;
+    if (!isReady()) return null;
     const hit = cache.get(path);
     if (hit && now() - hit.at < CACHE_MS) return hit.data;
     const controller = new AbortController();
@@ -31,7 +30,6 @@ function createProfileClient(overrides = {}) {
       const res = await serviceFetch("profile", `${baseUrl}${path}`, {
         fetch: doFetch,
         iss: "tickets",
-        legacySecret: secret,
         headers: { accept: "application/json" },
         signal: controller.signal,
       });

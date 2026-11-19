@@ -1,13 +1,12 @@
 // Client für share (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): welche Freigaben
 // sind mit einem Ticket verknüpft ("Freigaben zu diesem Ticket", Karte "Hilfen" der Ticketakte).
 //
-// Wie lib/doku-devices.js/lib/runbooks-client.js: braucht CUSTOMERS_INTERNAL_SECRET (kein neues
-// Geheimnis — share kennt dasselbe Secret über dessen neuen /api/internal/customers/:centralId/
-// summary). Alles, was schiefgehen kann (kein Secret, share nicht erreichbar, Zeitüberschreitung,
+// Wie lib/doku-devices.js/lib/runbooks-client.js: Dienst-Token (share lässt
+// tickets über /api/internal/customers/:centralId/summary zu). Alles, was schiefgehen kann (kein Schlüssel, share nicht erreichbar, Zeitüberschreitung,
 // 404/500), endet in { available: false, shares: [] } — nie in einem Fehler, der die Ticketansicht
 // sprengt.
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://share:3000";
 const DEFAULT_TIMEOUT_MS = 3000;
 
@@ -26,10 +25,9 @@ function cleanShare(raw) {
 async function sharesForTicket(number, overrides = {}) {
   const num = String(number || "").trim();
   const baseUrl = overrides.baseUrl || process.env.SHARE_URL || DEFAULT_BASE_URL;
-  const secret = overrides.secret || process.env.CUSTOMERS_INTERNAL_SECRET || "";
   const timeoutMs = overrides.timeoutMs || DEFAULT_TIMEOUT_MS;
   const doFetch = overrides.fetchImpl || ((...args) => globalThis.fetch(...args));
-  if (!secret || !num) return { available: false, shares: [] };
+  if (!isReady() || !num) return { available: false, shares: [] };
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -37,7 +35,6 @@ async function sharesForTicket(number, overrides = {}) {
     const res = await serviceFetch("share", `${root}/api/internal/tickets/${encodeURIComponent(num)}/shares`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

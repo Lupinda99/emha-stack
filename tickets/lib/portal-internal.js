@@ -2,8 +2,8 @@
 // docs/superpowers/specs/2026-09-24-kundenportal-design.md §1.2, Schritt 1+2 (nur lesend) und
 // Schritt 3 (Schreiben: neues Ticket, Antworten, Anhänge).
 //
-// Eigenes Geheimnis PORTAL_API_SECRET, geprüft in dieser Datei — nicht INTERNAL_SECRET (das
-// App-Gate hinter Caddy) und nicht CUSTOMERS_INTERNAL_SECRET (die übrige interne API). Immer 404
+// Eigene Prüfung in dieser Datei: nur ein Dienst-Token von portal — nicht INTERNAL_SECRET (das
+// App-Gate hinter Caddy) und keine andere App. Immer 404
 // bei jeder Form von "nicht berechtigt", nie 403/400: ein falscher Aufrufer soll sich wie vor
 // einem unbekannten Pfad fühlen.
 //
@@ -98,12 +98,11 @@ function registerPortalRoutes(
     onRated = () => {},
   }
 ) {
-  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const router = express.Router();
 
-  // Seit Paket service-auth: Dienst-Token von portal, im Übergang PORTAL_API_SECRET.
+  // Nur ein Dienst-Token von portal.
   function authOk(req) {
-    return serviceAuth.authenticateService(req, { app: "tickets", allow: ["portal"], legacy: PORTAL_API_SECRET }).ok;
+    return serviceAuth.authenticateService(req, { app: "tickets", allow: ["portal"] }).ok;
   }
 
   // Kontext aus dem signierten X-Portal-Context-Header (server-zu-server, das Portal reicht ihn nur
@@ -394,7 +393,7 @@ function registerPortalRoutes(
     storage: multer.memoryStorage(),
     // Review 2026-09-24, Befund 1 (Speicher-DoS): dieselben zusätzlichen Grenzen wie im Portal
     // (portal/server.js) -- fields/fieldSize/parts gegen sehr viele/sehr große Formularfelder,
-    // unabhängig von der Dateigröße. Dieser Endpunkt ist nur über PORTAL_API_SECRET erreichbar,
+    // unabhängig von der Dateigröße. Dieser Endpunkt ist nur mit einem Dienst-Token von portal erreichbar,
     // trotzdem NIE auf die Begrenzung des vorgelagerten Portals verlassen (Gürtel und Hosenträger).
     limits: { fileSize: A.MAX_FILE_BYTES, files: A.MAX_FILES_PER_REQUEST, fields: 10, fieldSize: 64 * 1024, parts: 15 },
     // Befund 5: wie im Portal -- busboy dekodiert Dateinamen sonst als Latin-1, was eine vom Portal

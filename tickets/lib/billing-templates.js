@@ -6,7 +6,7 @@
 // nicht. Ohne CSV-Vorlage gibt es ein eingebautes Standard-CSV; DATEV braucht immer eine Vorlage
 // (Berater-/Mandantennummer, Erlöskonten).
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const F = require("@emha/stack-core/billing-formats");
 const S = require("./settings");
 
@@ -16,14 +16,13 @@ const FORMAT_KIND = { datev: "datev_csv", csv: "csv" };
 const BUILTIN_CSV = { id: "builtin-csv", name: "Standard-CSV (eingebaut)", kind: "csv", isDefault: false, config: {} };
 
 // Übertragen/Zurücknehmen (POST /api/internal/billing/push|cancel) laufen seit dem Re-Audit R2
-// (Paket R-S1) über ein EIGENES Geheimnis BILLING_PUSH_SECRET, das nur tickets und settings kennen —
-// nicht über das breite SETTINGS_INTERNAL_SECRET (das kennen neun Container). Ohne dieses
-// Geheimnis ist Übertragen aus (503 mit Hinweis); Lesen der Vorlagen bleibt am breiten Geheimnis.
+// (Paket R-S1) über eigene Pfade, die settings nur für tickets zulässt (Dienst-Token,
+// settings/lib/internal-callers.js). Ohne eigenen Dienst-Schlüssel ist beides aus (503 mit Hinweis).
 // Der Übertragungsaufruf wartet länger als die übrigen (settings fragt drüben bis zu drei Mal je
 // 10 s an); läuft er trotzdem ab, ist der Ausgang UNKLAR (unclear), nicht „fehlgeschlagen".
 const PUSH_TIMEOUT_MS = 45000;
 
-function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http://settings:3000", secret = process.env.SETTINGS_INTERNAL_SECRET || "", pushSecret = process.env.BILLING_PUSH_SECRET || "", fetchImpl = null, log = console } = {}) {
+function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http://settings:3000", fetchImpl = null, log = console } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
 
@@ -36,12 +35,11 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
     }
   }
 
-  async function call(method, path, body, { auth = secret, timeoutMs = TIMEOUT_MS, name = "SETTINGS_INTERNAL_SECRET" } = {}) {
-    if (!auth) throw Object.assign(new Error(`${name} fehlt — ${name === "BILLING_PUSH_SECRET" ? "Übertragen an das Buchhaltungssystem ist nicht eingerichtet" : "Vorlagen aus den Einstellungen sind nicht erreichbar"}`), { status: 503, notConfigured: true });
+  async function call(method, path, body, { timeoutMs = TIMEOUT_MS } = {}) {
+    if (!isReady()) throw Object.assign(new Error("Dienst-Schlüssel SERVICE_KEY_TICKETS fehlt — Vorlagen und Übertragen über die Einstellungen sind nicht eingerichtet"), { status: 503, notConfigured: true });
     const res = await serviceFetch("settings", `${root}${path}`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: auth,
       method,
       headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -105,7 +103,7 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
   // P2: Rechnungsentwurf über settings anlegen (lexoffice/sevDesk). Die Vorlage muss aktuell in
   // settings existieren und übertragen können — ein zwischengespeicherter Stand reicht hier nicht.
   async function push(snapshot, { templateId, actor }) {
-    if (!pushSecret) return { status: 503, error: "Übertragen ist nicht eingerichtet (BILLING_PUSH_SECRET fehlt) — bitte den Beleg exportieren." };
+    if (!isReady()) return { status: 503, error: "Übertragen ist nicht eingerichtet (Dienst-Schlüssel fehlt) — bitte den Beleg exportieren." };
     let template;
     try {
       template = ((await call("GET", `/api/internal/billing/templates/${encodeURIComponent(templateId)}`)) || {}).template;
@@ -116,7 +114,7 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
     const cfg = F.normalizeConfig(template.kind, template.config);
     if (cfg.errors) return { status: 400, error: `Die Vorlage „${template.name}“ ist unvollständig` };
     try {
-      const r = await call("POST", "/api/internal/billing/push", { runNo: snapshot.runNo, templateId: template.id, document: F.document(snapshot, cfg.value), actor }, { auth: pushSecret, timeoutMs: PUSH_TIMEOUT_MS, name: "BILLING_PUSH_SECRET" });
+      const r = await call("POST", "/api/internal/billing/push", { runNo: snapshot.runNo, templateId: template.id, document: F.document(snapshot, cfg.value), actor }, { timeoutMs: PUSH_TIMEOUT_MS });
       return { ...r, template };
     } catch (err) {
       // Kein HTTP-Status (Zeitüberschreitung, Netz) oder 5xx: drüben kann trotzdem ein Entwurf
@@ -127,13 +125,13 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
   }
 
   // Storno eines übertragenen Laufs drüben (sevDesk-Entwurf löschen, sonst Hinweis). Ohne
-  // BILLING_PUSH_SECRET: null (die Route gibt dann den Hinweis zum Stornieren von Hand).
+  // Dienst-Schlüssel: null (die Route gibt dann den Hinweis zum Stornieren von Hand).
   async function cancelPush(runNo) {
-    if (!pushSecret) return null;
-    return call("POST", "/api/internal/billing/cancel", { runNo }, { auth: pushSecret, name: "BILLING_PUSH_SECRET" });
+    if (!isReady()) return null;
+    return call("POST", "/api/internal/billing/cancel", { runNo });
   }
 
-  return { list, get, pick, render, call, push, cancelPush, pushConfigured: () => !!pushSecret };
+  return { list, get, pick, render, call, push, cancelPush, pushConfigured: () => isReady() };
 }
 
 module.exports = { createTemplateClient, BUILTIN_CSV, FORMAT_KIND };

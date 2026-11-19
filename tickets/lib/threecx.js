@@ -167,7 +167,7 @@ function buildTemplateXml({ baseUrl, brand = "Service Desk" }) {
 
 // --- Fachlogik --------------------------------------------------------------------------------------
 // deps: db, sync (listContacts), createTicket({value,source,actor,now}), addEvent, baseUrl, customersUrl,
-//       fetchImpl (optional), customersSecret, customersBase, now()
+//       fetchImpl (optional), customersBase, now()
 function createThreecx(deps) {
   const { db, sync, createTicket, addEvent, baseUrl } = deps;
   const now = deps.now || (() => Date.now());
@@ -290,7 +290,6 @@ function createThreecx(deps) {
       res = await serviceFetch("customers", `${String(deps.customersBase || "http://customers:3000").replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(customer.central_id)}/contacts`, {
         fetch: doFetch,
         iss: "tickets",
-        legacySecret: deps.customersSecret || "",
         method: "POST",
         headers: { "content-type": "application/json", "X-Actor": "3cx" },
         body: JSON.stringify(payload),

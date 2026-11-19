@@ -1,6 +1,7 @@
 // RMM-Automationen (Auftrag 2026-09-29): Regeln gegen den Gerätezustand aus doku — Auswertung
 // (lib/rmm-rules.js), Validierung, und der Minutenlauf über HTTP mit gestellter doku-Antwort:
 // Ticket mit Priorität/Gruppe, keine Doppelten, automatisch lösen, Wartung/Herunterfahren, doku weg.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-rmm-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.TICKETS_ALERTS_SECRET = "alerts-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 
 const RMM = require("../lib/rmm-rules");
@@ -49,7 +50,7 @@ const device = (over = {}) => ({
 before(async () => {
   app = createApp({
     dokuRmmFetch: async (url, opts) => {
-      dokuCalls.push({ url, auth: opts.headers["X-Internal-Auth"] });
+      dokuCalls.push({ url, auth: opts.headers["X-Service-Token"] });
       if (dokuDown) throw new Error("ECONNREFUSED");
       return { ok: true, status: 200, json: async () => ({ devices: dokuDevices }) };
     },
@@ -113,7 +114,7 @@ test("Server 20 min offline → ein Ticket kritisch mit Gruppe, keine Doppelten,
 
   dokuDevices = [device(), device({ deviceId: 8, key: "g8", name: "PC-01", server: false, role: "windows-workstation", kind: "PC" })];
   let run = await app.runMinuteJob(NOW);
-  assert.equal(dokuCalls.at(-1).auth, "alerts-test");
+  assert.match(String(dokuCalls.at(-1).auth), /^v1\./);
   assert.match(dokuCalls.at(-1).url, /\/api\/internal\/rmm\/devices$/);
   assert.equal(run.rmmAutomations.length, 1);
   const ticketId = run.rmmAutomations[0].ticketId;

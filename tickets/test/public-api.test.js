@@ -1,6 +1,7 @@
 // Öffentliche REST-API v1 (Welle 4, Migration 44): Anmeldung, Bereiche × Rollenrechte des Besitzers
 // (fail-closed), Sichtbarkeit, Besitzer deaktiviert, Widerruf/Ablauf, IP-Freigaben, einheitliche
 // Fehler, Paginierung per Cursor, Idempotency-Key, Audit ohne Nutzdaten, Schreiben als Besitzer.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-papi-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.SETTINGS_URL = "http://127.0.0.1:3561";
 process.env.API_RATE_MAX = "1000";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];

@@ -2,6 +2,7 @@
 // an settings geht, an wen, ohne den Auslöser; Reihenfolge Umgebungs-SMTP → Konnektor → nichts;
 // und der zentrale Eingang POST /api/internal/mail/inbound (2xx/4xx/5xx).
 // Eine Attrappe von settings läuft auf Port 3530, tickets selbst auf 3531.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,8 +12,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-central-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-geheim";
-process.env.TICKETS_INBOUND_SECRET = "eingang-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.SETTINGS_URL = "http://127.0.0.1:3530";
 process.env.PUBLIC_BASE_URL = "https://tickets.example";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_SMTP_PORT", "TICKETS_SMTP_FROM", "TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET"]) delete process.env[k];
@@ -34,7 +34,7 @@ const fake = http.createServer((req, res) => {
   req.on("data", (c) => { raw += c; });
   req.on("end", () => {
     const body = raw ? JSON.parse(raw) : null;
-    calls.push({ method: req.method, path: req.url, auth: req.headers["x-internal-auth"], body });
+    calls.push({ method: req.method, path: req.url, auth: req.headers["x-service-token"], body });
     res.setHeader("Content-Type", "application/json");
     if (req.headers["x-internal-auth"] !== "settings-geheim") { res.statusCode = 403; return res.end("{}"); }
     if (req.url === "/api/internal/mail/status") return res.end(JSON.stringify(statusReply));
@@ -56,7 +56,7 @@ let app;
 let base;
 const ANNA = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "anna@example", "X-Authentik-Groups": "admins|tool-tickets" };
 const BEN = { ...ANNA, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "ben@example", "X-Authentik-Groups": "tool-tickets" };
-const SETTINGS = { "X-Internal-Auth": "eingang-geheim" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets"); // Dienst-Token (vf-w3b-auth)
 
 async function call(method, url, { body, headers = ANNA } = {}) {
   const res = await fetch(base + url, {
@@ -138,14 +138,14 @@ test("Versandweg: ohne Umgebungs-SMTP gilt der zentrale Konnektor, mit ihm die U
   assert.equal(await mail.sendMail({ to: "kunde@example", subject: "x", text: "y" }, "test"), null);
 
   // Ohne Secret wird settings gar nicht erst angesprochen.
-  const secret = process.env.SETTINGS_INTERNAL_SECRET;
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
   try {
     calls.length = 0;
     assert.equal(await mail.sendMail({ to: "kunde@example", subject: "x", text: "y" }, "test"), null);
     assert.equal(calls.length, 0);
   } finally {
-    process.env.SETTINGS_INTERNAL_SECRET = secret;
+    require("@emha/stack-core/service-auth-testkit").install("tickets");
   }
   statusReply = { configured: true, kind: "smtp", from: "service@firma.example", inbound: true };
   await mail.refreshCentralStatus();
@@ -153,10 +153,10 @@ test("Versandweg: ohne Umgebungs-SMTP gilt der zentrale Konnektor, mit ihm die U
 });
 
 test("stack-mail wirft nie: kein Secret, nicht erreichbar, Fehlerstatus", async () => {
-  const secret = process.env.SETTINGS_INTERNAL_SECRET;
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  const secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
   assert.deepEqual(await stackMail.mailStatus(), { ok: false, reason: "kein-secret" });
-  process.env.SETTINGS_INTERNAL_SECRET = secret;
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
 
   const url = process.env.SETTINGS_URL;
   process.env.SETTINGS_URL = "http://127.0.0.1:3539";
@@ -380,20 +380,20 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
   const r2 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: {} });
   assert.equal(r2.status, 404);
   // INTERNAL_SECRET (Caddy) reicht NICHT — der Eingang gehört settings.
-  const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "test" } });
+  const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { ...require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") } });
   assert.equal(r3.status, 404);
   // SETTINGS_INTERNAL_SECRET reicht ebenfalls NICHT — das kennen auch status/share/doku.
-  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "settings-geheim" } });
+  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { ...require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") } });
   assert.equal(r4.status, 404);
-  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: { "X-Internal-Auth": "settings-geheim" } });
+  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets") } });
   assert.equal(r5.status, 404);
 });
 
 test("Eingang: ohne TICKETS_INBOUND_SECRET ist der Endpunkt zu (404), auch mit leerem Header", async () => {
-  const saved = process.env.TICKETS_INBOUND_SECRET;
-  delete process.env.TICKETS_INBOUND_SECRET;
+  const saved = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
   const closedApp = createApp();
-  process.env.TICKETS_INBOUND_SECRET = saved;
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
   const closed = closedApp.listen(3533);
   await new Promise((r) => closed.once("listening", r));
   try {

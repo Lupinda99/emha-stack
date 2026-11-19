@@ -15,7 +15,7 @@ const vm = require("vm");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-w0-billing-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const { getDb } = require("../lib/db");
 const { createApp } = require("../server");

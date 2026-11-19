@@ -2,6 +2,7 @@
 // Kürzel, Kategorie, aktiv, Zähler; Rechte (Team nur mit „Stammdaten verwalten“, persönliche nur
 // eigene, fremde sind für alle anderen nicht vorhanden), serverseitige Auflösung der Variablen mit
 // Vorschau, Zähler beim Einfügen.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-d3a-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.SETTINGS_URL = "http://127.0.0.1:3571";
 process.env.TICKETS_SMTP_HOST = "smtp.example";
 process.env.TICKETS_SMTP_PORT = "587";

@@ -2,6 +2,7 @@
 // Ereignisse aus Verlauf/Kommentaren/Alarmen, Sichtbarkeit des Besitzers, interne Notizen nur mit
 // Schalter, HMAC-Signatur, Wiederholung mit Backoff, Abschalten nach Dauerfehlern + Glockenmeldung,
 // Test senden, Zustell-Log, Geheimnis verschlüsselt, fail-closed ohne Rechte, Demo-Seed.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
@@ -13,7 +14,7 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-hooks-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.SETTINGS_URL = "http://127.0.0.1:3562";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "CUSTOMERS_INTERNAL_SECRET", "STACK_PERMS_STRICT"]) delete process.env[k];
 process.env.TICKETS_WEBHOOK_KEY = "test-webhook-key";

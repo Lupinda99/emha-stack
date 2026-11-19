@@ -20,7 +20,7 @@
 // Audit-Log je Aufruf (Methode, Routenmuster, Status, IP, Dauer — ohne Nutzdaten).
 "use strict";
 const { serviceHeaders } = require("@emha/stack-core/service-auth");
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const fs = require("fs");
@@ -77,7 +77,6 @@ function createDispatcher(app, secret) {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
     // Selbstaufruf: App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) plus Dienst-Token.
     const headers = serviceHeaders("tickets", {
-      legacySecret: secret,
       iss: "tickets",
       headers: {
         "X-Authentik-Username": enc(user.username),
@@ -153,7 +152,7 @@ function parseIsoTime(raw) {
 function install(app, deps) {
   const {
     db, VIS, PERMISSIONS, sync, baseUrl, internalSecret,
-    customersSecret = "", dokuUrl = "http://doku:3000", fetchImpl,
+    dokuUrl = "http://doku:3000", fetchImpl,
     rateMax = 120, failMax = 20, actionRateMax = 60, ownerActive: ownerActiveOverride,
   } = deps;
   const store = K.createStore(db);
@@ -505,7 +504,7 @@ function install(app, deps) {
 
   // --- Kunden (lokaler Spiegel des Kundenstamms, vorher frisch abgeglichen) ---
   async function freshCustomers() {
-    if (!customersSecret || !sync) return;
+    if (!isReady() || !sync) return;
     try { await sync.ensureFresh(); } catch { /* Spiegel bleibt, wie er ist */ }
   }
   function openCounts(req, ids) {
@@ -545,14 +544,13 @@ function install(app, deps) {
   app.get(`${BASE}/customers/:id/devices`, route("/customers/:id/devices"), need("devices:read"), async (req, res) => {
     const row = visibleCustomer(req.params.id);
     if (!row) return fail(res, 404, "not_found", "Kunde nicht gefunden.");
-    if (!row.central_id || !customersSecret) return res.json({ data: [], available: false, reason: !row.central_id ? "nicht-im-kundenstamm" : "keine-anbindung" });
+    if (!row.central_id || !isReady()) return res.json({ data: [], available: false, reason: !row.central_id ? "nicht-im-kundenstamm" : "keine-anbindung" });
     const details = req.apiKey.scopes.has("devices:details");
     let data;
     try {
       const r = await serviceFetch("doku", `${String(dokuUrl).replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(row.central_id)}/devices`, {
         fetch: doFetch,
         iss: "tickets",
-        legacySecret: customersSecret,
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(5000),
       });

@@ -2,6 +2,7 @@
 // Zeiten, Verträge, Angebote (JSON + CSV) und Einsatzprotokolle (PDF) GENAU EINES Kunden für das
 // Export-Paket der Kundenakte. Zwei Kunden: vom anderen darf nichts im Umschlag stehen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-export-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -109,7 +110,7 @@ test("unbekannter Kunde: found=false, keine Dateien", async () => {
 });
 
 test("Schutz: falsches Geheimnis 404, fremder Aufrufer 403, ungültige Kennung 400, viertes Mal 429", async () => {
-  assert.equal((await get(`/api/internal/export?customer=${B}`, { secret: "" })).status, 404);
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.equal((await get(`/api/internal/export?customer=${B}`, { secret: "" })).status, 404); });
   assert.equal((await get(`/api/internal/export?customer=${B}`, { secret: "test" })).status, 404);
   assert.equal((await get(`/api/internal/export?customer=${B}`, { caller: "doku" })).status, 403);
   assert.equal((await get("/api/internal/export?customer=x")).status, 400);

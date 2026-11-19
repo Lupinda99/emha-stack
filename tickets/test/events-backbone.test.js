@@ -2,6 +2,7 @@
 // externe Webhooks (Katalogtypen, Signatur, Idempotenz je Webhook × event_id, Rechte des
 // Besitzers, Aliase ohne Doppel-Zustellung), Relais für ticket.assigned/ticket.commented und die
 // Outbox-Routen.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
@@ -12,10 +13,10 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-backbone-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.SETTINGS_URL = "http://127.0.0.1:3563";
 process.env.TICKETS_WEBHOOK_KEY = "test-webhook-key";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_IMAP_HOST", "STACK_PERMS_STRICT"]) delete process.env[k];
@@ -49,7 +50,7 @@ async function fakeTransport(req) { sent.push(req); return { status: 200 }; }
 async function fakeResolve() { return "203.0.113.10"; }
 
 const H = (user) => ({ "X-Internal-Auth": "test", "X-Authentik-Username": user, "X-Authentik-Name": user, "X-Authentik-Groups": "admins" });
-const CUST = { "X-Internal-Auth": "cust-secret", "X-Origin-App": "customers" };
+const CUST = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"); // Dienst-Token (vf-w3b-auth)
 const CENTRAL = "77777777-6666-5555-4444-333333333333";
 let app, server, base, db, custA;
 

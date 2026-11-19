@@ -6,6 +6,7 @@
 // Ein nachgebauter Kundenstamm liefert Kontakte und Portalstatus, ein nachgebautes settings die Rechte
 // und den engen Mailpfad csat-request.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -15,13 +16,11 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-csat-http-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
-process.env.PORTAL_NOTIFY_SECRET = "notify-test-secret";
-process.env.PORTAL_API_SECRET = "portal-api-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.PORTAL_PUBLIC_URL = "https://portal.example.test";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-test-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
@@ -30,9 +29,9 @@ const portalContext = require("@emha/stack-core/portal-context");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example.test", "X-Authentik-Groups": "admins|tool-tickets" };
 const who = (username) => ({ "X-Internal-Auth": "test", "X-Authentik-Username": username, "X-Authentik-Name": username, "X-Authentik-Email": `${username}@example.test`, "X-Authentik-Groups": "tool-tickets" });
-const CONSOLE_ADMIN = { "X-Internal-Auth": "customers-test-secret", "X-Console-Actor": "a.schmidt", "X-Console-Groups": "admins|tool-tickets" };
-const CONSOLE_LESER = { "X-Internal-Auth": "customers-test-secret", "X-Console-Actor": "e.leser", "X-Console-Groups": "tool-tickets" };
-const CONSOLE_FREMD = { "X-Internal-Auth": "customers-test-secret", "X-Console-Actor": "f.fremd", "X-Console-Groups": "tool-tickets" };
+const CONSOLE_ADMIN = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { "X-Console-Actor": "a.schmidt", "X-Console-Groups": "admins|tool-tickets" }); // Dienst-Token (vf-w3b-auth)
+const CONSOLE_LESER = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { "X-Console-Actor": "e.leser", "X-Console-Groups": "tool-tickets" }); // Dienst-Token (vf-w3b-auth)
+const CONSOLE_FREMD = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets", { "X-Console-Actor": "f.fremd", "X-Console-Groups": "tool-tickets" }); // Dienst-Token (vf-w3b-auth)
 
 const CENTRAL = "cust-csat-1";
 const CONTACTS = {
@@ -83,7 +82,7 @@ const ticketRow = (id) => db.prepare("SELECT * FROM tickets WHERE id = ?").get(i
 before(async () => {
   customersSvc = http.createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== process.env.CUSTOMERS_INTERNAL_SECRET) { res.statusCode = 403; res.end(); return; }
+    if (!require("@emha/stack-core/service-auth").verifyServiceToken(String(req.headers["x-service-token"] || ""), { aud: "customers" }).ok) { res.statusCode = 403; res.end(); return; }
     const url = new URL(req.url, "http://x");
     if (req.method === "GET" && url.pathname === "/api/internal/customers") {
       res.end(JSON.stringify({
@@ -114,7 +113,7 @@ before(async () => {
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/internal/portal/csat-request") {
-      if (req.headers["x-internal-auth"] !== process.env.PORTAL_NOTIFY_SECRET) { res.statusCode = 403; res.end("{}"); return; }
+      if (!require("@emha/stack-core/service-auth").verifyServiceToken(String(req.headers["x-service-token"] || ""), { aud: "settings" }).ok) { res.statusCode = 403; res.end("{}"); return; }
       csatCalls.push(JSON.parse(body || "{}"));
       if (csatMode === "fail") { res.statusCode = 500; res.end("{}"); return; }
       res.end(JSON.stringify(csatMode === "skipped" ? { ok: true, skipped: "abgeschaltet" } : { ok: true }));

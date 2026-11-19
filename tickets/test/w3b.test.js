@@ -1,5 +1,6 @@
 // Welle 3b (Live-Test Welle 3): Regelinhalte nur für Verwalter, Retry-After bei 429, doppelte
 // Anzeigenamen in der Tafel, und die Layout-/Loslass-Regeln der Dispositionstafel (B1/B2/B4/B5/B6).
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -34,7 +35,7 @@ let base;
 before(async () => {
   settings.listen(0);
   await new Promise((r) => settings.once("listening", r));
-  process.env.SETTINGS_INTERNAL_SECRET = "s";
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
   process.env.SETTINGS_URL = `http://127.0.0.1:${settings.address().port}`;
   server = createApp().listen(0);
   await new Promise((r) => server.once("listening", r));

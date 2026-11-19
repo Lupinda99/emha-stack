@@ -5,21 +5,18 @@
 // Text selbst aus festem Text (settings/lib/portal-reply-mail.js) -- tickets kann darüber also nie
 // einen eigenen Betreff/Text an eine beliebige Adresse schicken lassen.
 //
-// Auth: PORTAL_NOTIFY_SECRET (Review 2026-09-24, Befund 6) -- EIGENES Geheimnis, NICHT
-// PORTAL_API_SECRET: das kennt auch das Portal selbst (für seine eigenen Aufrufe an customers/
-// tickets/settings' login-mail) -- mit PORTAL_API_SECRET könnte ein kompromittiertes Portal diesen
-// Pfad also selbst erreichen und Benachrichtigungsmails an beliebige hinterlegte Adressen auslösen.
-// PORTAL_NOTIFY_SECRET kennen NUR tickets und settings.
+// Auth: Dienst-Token (iss tickets). settings lässt diese Pfade NUR für tickets zu, nie für das
+// Portal selbst (settings/lib/internal-callers.js) -- ein kompromittiertes Portal kann so keine
+// Benachrichtigungsmails an beliebige hinterlegte Adressen auslösen.
 //
 // Grundsatz wie die übrigen internen Clients (customers-client.js im Portal, stack-mail.js hier):
 // NIE werfen. Ein Fehler ergibt {ok:false, reason} mit einer groben Klasse -- nie der rohe Text der
 // Gegenstelle (der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen).
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 
 function config() {
   return {
-    secret: process.env.PORTAL_NOTIFY_SECRET || "",
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
   };
 }
@@ -32,11 +29,10 @@ function reasonFor(status) {
 }
 
 async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/reply-notify`, {
-      legacySecret: secret,
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ to, link }),
@@ -55,11 +51,10 @@ async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
 // (lib/portal-csat-mail.js), vom Ticket stehen darin Nummer und Betreff, sonst nichts. Antwort von
 // settings kann { ok: true, skipped: "abgeschaltet" } sein (Admin hat die Mail global abgeschaltet).
 async function sendCsatRequest({ to, link, number, subject }, { timeoutMs = 8000 } = {}) {
-  const { secret, baseUrl } = config();
-  if (!secret) return { ok: false, reason: "kein-secret" };
+  const { baseUrl } = config();
+  if (!isReady()) return { ok: false, reason: "kein-secret" };
   try {
     const res = await serviceFetch("settings", `${baseUrl}/api/internal/portal/csat-request`, {
-      legacySecret: secret,
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ to, link, number, subject }),

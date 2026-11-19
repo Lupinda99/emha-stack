@@ -1,4 +1,5 @@
 // Geräteliste aus doku und Wissensvorschläge aus know — beide mit gemocktem fetch, ohne Netz.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -21,7 +22,7 @@ const json = (status, body) => ({ ok: status >= 200 && status < 300, status, jso
 
 test("Geräte: ohne Secret und ohne central_id wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { devices: [] }));
-  assert.equal((await dokuDevices.fetchDevices("c-1", { secret: "", fetchImpl: impl })).reason, "kein-secret");
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.equal((await dokuDevices.fetchDevices("c-1", { secret: "", fetchImpl: impl })).reason, "kein-secret"); });
   assert.equal((await dokuDevices.fetchDevices(null, { secret: "s3cret", fetchImpl: impl })).reason, "keine-central-id");
   assert.equal(impl.calls.length, 0, "es darf kein Aufruf hinausgehen");
 });
@@ -31,8 +32,8 @@ test("Geräte: richtiger Pfad, richtiger Header, Ergebnis auf die eigene Form ge
   const r = await dokuDevices.fetchDevices("c-7", { secret: "s3cret", fetchImpl: impl, baseUrl: "http://doku:3000/" });
   assert.equal(r.available, true);
   assert.equal(impl.calls[0].url, "http://doku:3000/api/internal/customers/c-7/devices");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
-  assert.equal(impl.calls[0].options.headers["X-Origin-App"], "tickets");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(impl.calls[0].options.headers["X-Origin-App"], undefined);
   assert.equal(r.devices.length, 1, "ein Gerät ohne Kennung ist unbrauchbar und fliegt raus");
   // Kein `key` in der Antwort (ältere doku-Fassung ohne Geräteakte, Paket T 2026-09-24): key/source
   // bleiben null, statt zu crashen — sanitizeRef fängt das beim Speichern über normalizeKey auf.
@@ -94,7 +95,7 @@ test("Wissen: Suchbegriff wird kodiert, höchstens fünf Treffer kommen zurück"
   const r = await knowSearch.search("Drucker & Scanner", { secret: "s3cret", fetchImpl: impl });
   assert.equal(r.available, true);
   assert.equal(impl.calls[0].url, "http://know:3000/api/internal/search?q=Drucker%20%26%20Scanner");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
   assert.equal(r.items.length, 5);
   assert.deepEqual(r.items[0], { id: "0", title: "Eintrag 0", url: "https://know.example/e/0" });
 });
@@ -112,7 +113,7 @@ test("Wissen: 404 (know hat den Endpunkt noch nicht) blendet den Kasten aus, lee
 });
 
 test("Wissen: ohne Secret und bei Ausfall bleibt es still", async () => {
-  assert.equal((await knowSearch.search("x", { secret: "", fetchImpl: fakeFetch(() => json(200, {})) })).reason, "kein-secret");
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.equal((await knowSearch.search("x", { secret: "", fetchImpl: fakeFetch(() => json(200, {})) })).reason, "kein-secret"); });
   const boom = await knowSearch.search("x", { secret: "s", fetchImpl: fakeFetch(() => { throw new Error("down"); }) });
   assert.equal(boom.available, false);
   assert.deepEqual(boom.items, []);

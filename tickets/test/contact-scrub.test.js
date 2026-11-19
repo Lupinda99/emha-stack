@@ -1,4 +1,5 @@
 // Re-Audit R2, Paket R-T3: die DSGVO-Anonymisierung eines Kontakts im Kundenstamm erreicht tickets.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -7,7 +8,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-contact-scrub-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CONTACT_SCRUB_SECRET = "scrub-test";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 
 const { getDb } = require("../lib/db");
@@ -71,7 +72,7 @@ before(async () => {
 });
 after(() => server.close());
 
-const scrub = (id, body = {}, secret = "scrub-test") => call("POST", `/api/internal/contacts/${id}/anonymize`, { body, headers: { "X-Internal-Auth": secret } });
+const scrub = (id, body = {}, secret = "scrub-test") => call("POST", `/api/internal/contacts/${id}/anonymize`, { body, headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
 
 test("ohne bzw. mit falschem Geheimnis: 404, nichts passiert", async () => {
   assert.equal((await scrub(CONTACT, {}, "")).status, 404);

@@ -1,6 +1,7 @@
 // Kundenakte (Kundenstamm-Cockpit, GET /api/internal/customers/:centralId/summary): Verträge mit
 // Pauschalen je Gerät/Benutzer zeigen die aktuelle Zählung und — nur mit „Preise sehen" des
 // Aufrufers — den voraussichtlichen Monatsbetrag (Welle 3).
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,11 +10,11 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-unit-summary-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");

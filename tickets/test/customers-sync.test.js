@@ -2,6 +2,7 @@
 // im fertigen Image nicht daneben verfügbar — deshalb baut diese Datei einen kleinen HTTP-Stub,
 // der genau die Pfade beantwortet, die lib/customers-sync.js und lib/customer-lookup.js anfragen
 // (siehe docs/superpowers/specs/2026-09-21-kundenstamm-design.md, Abschnitt "Interne API").
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-cu
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
 delete process.env.CUSTOMERS_URL;
-delete process.env.CUSTOMERS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const { createApp } = require("../server");
 const { getDb, openDb, migrate, UNASSIGNED_CUSTOMER, deactivateUnassignedCentrally } = require("../lib/db");
@@ -108,8 +109,8 @@ after(() => stubServer.close());
 async function bootApp(env = {}) {
   if (env.customersUrl !== undefined) process.env.CUSTOMERS_URL = env.customersUrl;
   else delete process.env.CUSTOMERS_URL;
-  if (env.customersSecret !== undefined) process.env.CUSTOMERS_INTERNAL_SECRET = env.customersSecret;
-  else delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  if (env.customersSecret !== undefined) require("@emha/stack-core/service-auth-testkit").install("tickets");
+  else require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
   const app = createApp();
   const server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
@@ -198,14 +199,14 @@ test("summary-Endpunkt ist 403-frei: ohne Header, ohne konfiguriertes Secret und
 test("summary: unbekannte central_id liefert 404, bekannte liefert Zahlen mit Deep-Links", async () => {
   const boot = await bootApp({ customersUrl: stubBase, customersSecret: CUSTOMERS_SECRET });
   try {
-    const unknown = await call(boot.base, "GET", "/api/internal/customers/central-does-not-exist/summary", { headers: { "X-Internal-Auth": CUSTOMERS_SECRET } });
+    const unknown = await call(boot.base, "GET", "/api/internal/customers/central-does-not-exist/summary", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
     assert.equal(unknown.status, 404);
 
     const created = await call(boot.base, "POST", "/api/customers", { body: { name: "Summary-Kunde GmbH" } });
     assert.equal(created.status, 201);
     const centralId = created.data.centralId;
     assert.ok(centralId);
-    const r = await call(boot.base, "GET", `/api/internal/customers/${centralId}/summary`, { headers: { "X-Internal-Auth": CUSTOMERS_SECRET } });
+    const r = await call(boot.base, "GET", `/api/internal/customers/${centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets") } });
     assert.equal(r.status, 200);
     // Seit dem Console-Vertrag (2026-09-22, Abschnitt 2.2): jedes Element hat ein `kind`, und der
     // Deep-Link trägt die ZENTRALE Kennung (uuid), nicht mehr die lokale Zahl.

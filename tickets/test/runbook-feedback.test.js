@@ -3,6 +3,7 @@
 //     interner Kommentar + Verlaufseintrag, idempotent über `key`, beim Abschluss optional Status
 //     „gelöst“/„geschlossen“ (nur vorwärts), 410 für unbekannte Tickets, ohne Secret 404.
 //   - POST /api/tickets/:id/runbook-start gibt Zuständigen, Frist, Gerät und die Abschluss-Option mit.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,10 +13,10 @@ const http = require("http");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-runbook-feedback-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "kunden-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
-process.env.TICKETS_RUNBOOKS_SECRET = "rueckkanal-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
@@ -54,7 +55,7 @@ async function call(method, url, { body, headers = AUTH } = {}) {
 // Jede Meldung kommt von Durchlauf 7 (newTicket verknüpft ihn wie ein Start aus der Ticketakte).
 const LINKED_RUN = 7;
 const note = (id, body, secret = "rueckkanal-geheim") =>
-  call("POST", `/api/internal/tickets/${id}/runbook-note`, { body: { runId: LINKED_RUN, ...body }, headers: secret ? { "X-Internal-Auth": secret } : {} });
+  call("POST", `/api/internal/tickets/${id}/runbook-note`, { body: { runId: LINKED_RUN, ...body }, headers: secret ? { ...require("@emha/stack-core/service-auth-testkit").headers("runbooks", "tickets") } : {} });
 
 before(async () => {
   await new Promise((r) => fakeRunbooks.listen(0, "127.0.0.1", r));

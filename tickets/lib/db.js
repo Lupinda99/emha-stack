@@ -2,7 +2,7 @@
 // die Liste der gesehenen Nutzer (Zuweisungsliste). Zeitstempel sind Unix-Millisekunden, Datums-
 // felder (period_start, renews_at, worked_on) sind ISO-Tage "YYYY-MM-DD" — die vergleicht man als
 // Text, ohne Zeitzonenfragen.
-const { serviceHeaders } = require("@emha/stack-core/service-auth");
+const { serviceHeaders, isReady } = require("@emha/stack-core/service-auth");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -1551,14 +1551,14 @@ function unassignedCustomerId(db) {
 // Integration", Besonderheiten tickets). Wirkt erst, sobald die Zeile per Übernahme eine
 // central_id hat; ist der Kundenstamm gerade nicht erreichbar oder kein Secret gesetzt, wird das
 // geschluckt und beim nächsten Start erneut versucht — der Dienst darf dafür nie hängen bleiben.
-async function deactivateUnassignedCentrally(db, { baseUrl, secret, fetchImpl, timeoutMs = 5000, log = console } = {}) {
-  if (!secret) return;
+async function deactivateUnassignedCentrally(db, { baseUrl, fetchImpl, timeoutMs = 5000, log = console } = {}) {
+  if (!isReady()) return;
   const row = db.prepare("SELECT central_id FROM customers WHERE name = ?").get(UNASSIGNED_CUSTOMER);
   if (!row || !row.central_id) return;
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "http://customers:3000").replace(/\/+$/, "");
   // Je Aufruf neu (das Dienst-Token gilt nur einmal).
-  const headers = () => serviceHeaders("customers", { legacySecret: secret, iss: "tickets", headers: { accept: "application/json" } });
+  const headers = () => serviceHeaders("customers", { iss: "tickets", headers: { accept: "application/json" } });
   const warn = (msg) => { if (log && typeof log.warn === "function") log.warn(msg); };
   try {
     const getController = new AbortController();

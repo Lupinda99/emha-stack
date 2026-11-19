@@ -15,7 +15,7 @@
 // Ist der Kundenstamm nicht erreichbar, kein Secret konfiguriert oder liefert er keinen Treffer,
 // läuft die lokale Suche unverändert wie bisher — E-Mail-Zuordnung bleibt also auch ohne
 // Kundenstamm voll funktionsfähig.
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 
 const GENERIC_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch",
@@ -38,7 +38,7 @@ function domainOf(email) {
 // Ein Aufruf des zentralen Kundenstamms. Netzfehler, Zeitüberschreitung, 404 (kein Treffer) oder
 // eine Antwort ohne verwertbaren Kunden liefern still `null` — der Aufrufer fällt dann auf die
 // lokale Suche zurück, nie auf einen Fehler.
-async function lookupCentral(addr, { baseUrl, secret, fetchImpl, timeoutMs = 3000 } = {}) {
+async function lookupCentral(addr, { baseUrl, fetchImpl, timeoutMs = 3000 } = {}) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "http://customers:3000").replace(/\/+$/, "");
   const controller = new AbortController();
@@ -47,7 +47,6 @@ async function lookupCentral(addr, { baseUrl, secret, fetchImpl, timeoutMs = 300
     const res = await serviceFetch("customers", `${root}/api/internal/lookup?email=${encodeURIComponent(addr)}`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
@@ -65,13 +64,13 @@ async function lookupCentral(addr, { baseUrl, secret, fetchImpl, timeoutMs = 300
 // Liefert { customerId, source } oder null. `source` sagt, welcher Schritt getroffen hat — das
 // steht später im Verlauf des Tickets und macht eine falsche Zuordnung erklärbar.
 //
-// opts: { baseUrl, secret, fetchImpl, pull, timeoutMs } — alle optional; ohne `secret` wird die
-// zentrale Suche komplett übersprungen (kein Netzaufruf), die lokale Suche läuft wie bisher.
+// opts: { baseUrl, fetchImpl, pull, timeoutMs } — alle optional; ohne eigenen Dienst-Schlüssel
+// (isReady) wird die zentrale Suche komplett übersprungen (kein Netzaufruf), die lokale Suche läuft wie bisher.
 async function lookupCustomerByEmail(db, email, opts = {}) {
   const addr = normalizeEmail(email);
   if (!addr) return null;
 
-  if (opts.secret) {
+  if (isReady()) {
     const central = await lookupCentral(addr, opts);
     if (central) {
       let local = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(central.centralId);

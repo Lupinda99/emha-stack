@@ -38,7 +38,7 @@
 //   • Deep-Links nur http(s) auf der eigenen Domain (DOMAIN bzw. *.DOMAIN).
 //   • Priorität aus der Schwere (in der Verwaltung einstellbar), Kategorie „Alarm", Quelle
 //     „monitoring"; Vertrag und SLA wie bei jedem Ticket (createTicket → resolveContract).
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const { PRIORITIES } = require("./sla");
 
 const SOURCES = ["status", "doku-rmm", "lookup"];
@@ -492,13 +492,13 @@ function createAlertIntake(deps) {
   // doku-Alarme des Tickets an doku (POST /api/internal/rmm/alert-ticket-closed, Geheimnis
   // TICKETS_ALERTS_SECRET); doku löst normale Alarme auf und meldet Sonderalarme (Vorfall,
   // Gesundheits-Tor, Standort) als übersprungen. Beides landet als interne Notiz im Ticket.
-  // Läuft nach dem Commit, wirft nie. opts: { baseUrl, secret, fetchImpl, timeoutMs, now }.
+  // Läuft nach dem Commit, wirft nie. opts: { baseUrl, fetchImpl, timeoutMs, now }.
   async function closeSourceAlerts(row, status, actor, opts = {}) {
     try {
       if (!row || !["geloest", "geschlossen"].includes(status) || !actor) return { skipped: "kein-anlass" };
       const settings = readSettings(db);
       if (!settings.resolveSourceOnClose) return { skipped: "aus" };
-      if (!opts.secret) return { skipped: "kein-secret" };
+      if (!isReady()) return { skipped: "kein-secret" };
       const ids = q.unresolvedFor.all(row.id, "doku-rmm").map((r) => r.external_id);
       if (!ids.length) return { skipped: "keine-alarme" };
       const doFetch = opts.fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -509,7 +509,6 @@ function createAlertIntake(deps) {
         const res = await serviceFetch("doku", `${root}/api/internal/rmm/alert-ticket-closed`, {
           fetch: doFetch,
           iss: "tickets",
-          legacySecret: opts.secret,
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ externalIds: ids, status, ticketLabel: deps.ticketLabel(row.number), actor: String(actor).slice(0, 200) }),

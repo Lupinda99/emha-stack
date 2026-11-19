@@ -2,6 +2,7 @@
 // Änderungscharakter, erst nach dem Zusammenführungsfenster), api_audit, webhook_admin_log,
 // automation_log. Nur settings, hinter derselben Prüfung wie die Console-Routen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-auditexport-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 process.env.DOMAIN = "example.test";
 delete process.env.TICKETS_SMTP_HOST;
@@ -20,7 +21,7 @@ const { getDb } = require("../lib/db");
 const L = require("@emha/stack-core/audit-export");
 const { KINDS, SETTLE_MS } = require("../lib/audit-source");
 
-const SETTINGS = { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "settings" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "tickets"); // Dienst-Token (vf-w3b-auth)
 let server;
 let base;
 
@@ -61,7 +62,7 @@ test("Arten-Liste im Code: Status, Zuweisung, Löschen, Zusammenführen, Abrechn
 
 test("ohne Console-Geheimnis 404, fremder Aufrufer 403", async () => {
   assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" })).status, 404);
-  assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "doku" })).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets"))).status, 403);
 });
 
 test("Normalform: gefilterte Arten, Feld-Allowlist, junge Einträge warten, alle vier Tabellen", async () => {

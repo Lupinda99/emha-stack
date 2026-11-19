@@ -1,5 +1,6 @@
 // Mehrere Eingangs-Postfächer, Routing-Regeln, Zitate kürzen, Schleifenschutz, Verbindung prüfen.
 // Kein echtes Postfach: IMAP-Client (imapflow) und SMTP-Transport sind Attrappen.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ process.env.BRAND_NAME = "Beispiel IT";
 process.env.TICKETS_SMTP_HOST = "smtp.example";
 process.env.TICKETS_SMTP_PORT = "587";
 process.env.TICKETS_SMTP_FROM = "service@example";
-process.env.TICKETS_INBOUND_SECRET = "eingang-geheim";
+require("@emha/stack-core/service-auth-testkit").install("tickets");
 for (const k of ["TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET", "SETTINGS_INTERNAL_SECRET"]) delete process.env[k];
 const MAILBOX_KEY = "test-postfach-schluessel";
 process.env.TICKETS_MAILBOX_KEY = MAILBOX_KEY;

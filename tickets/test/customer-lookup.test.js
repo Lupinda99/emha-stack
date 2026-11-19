@@ -3,6 +3,7 @@
 // zuerst dort nach (nur wenn `opts.secret` gesetzt ist), erst danach lokal. Die Tests unten ohne
 // `opts` decken die rein lokale Suche ab (wie vor dem Kundenstamm); die Tests am Ende decken die
 // zentrale Suche und ihren Rückfall auf lokal ab.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 

@@ -1,5 +1,6 @@
 // Export eines festgeschriebenen Laufs über die Vorlagen aus settings (Tiefe-Audit A3 Paket 2):
 // Vorlagenwahl, Zwischenspeicher bei Ausfall, eingebautes CSV, DATEV nur mit Vorlage.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-billing-export-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const { getDb } = require("../lib/db");
 const { createTemplateClient } = require("../lib/billing-templates");

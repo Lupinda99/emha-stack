@@ -8,7 +8,7 @@
 //
 // Alles, was schiefgehen kann (kein Secret, doku nicht erreichbar, 404, Zeitüberschreitung),
 // endet in { available: false, reason } — nie in einem Fehler, der eine Ticketansicht sprengt.
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { serviceFetch, isReady } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";
 const DEFAULT_TIMEOUT_MS = 4000;
 const MAX_DEVICES = 200;
@@ -44,8 +44,8 @@ function deviceList(data) {
   return [];
 }
 
-async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!secret) return { available: false, reason: "kein-secret", devices: [] };
+async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!isReady()) return { available: false, reason: "kein-secret", devices: [] };
   if (!centralId) return { available: false, reason: "keine-central-id", devices: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -55,7 +55,6 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
     const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
@@ -77,8 +76,8 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
 // unter /billing-counts die aktiven, freigegebenen RMM-Agenten (Name, Rolle, Gerätetyp, OS), die
 // dokumentierten Geräte OHNE aktiven Agenten (Name, Typ), die Benutzerzahlen (dokumentiert,
 // M365 lizenziert) und ob der Kunde dort ein Demo-Kunde ist. Nie ein Fehler nach außen — wie oben.
-async function fetchBillingCounts(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!secret) return { available: false, reason: "kein-secret" };
+async function fetchBillingCounts(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!isReady()) return { available: false, reason: "kein-secret" };
   if (!centralId) return { available: false, reason: "keine-central-id" };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -88,7 +87,6 @@ async function fetchBillingCounts(centralId, { baseUrl = DEFAULT_BASE_URL, secre
     const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/billing-counts`, {
       fetch: doFetch,
       iss: "tickets",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

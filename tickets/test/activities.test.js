@@ -2,6 +2,7 @@
 // Zeitarten-Migration aus dem Altbestand, Rundung/Faktor, Vorgabe-Zeitart, Zeitarten-API,
 // Tätigkeiten mit allen Feldern, Kontingent nur über counts_quota, „Schon erledigt" beim Anlegen,
 // „Betrifft" aus doku (Benutzer-Endpunkt tolerant gegen 404, keine Geheimfelder), Übersicht.
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-activities-"));
 process.env.INTERNAL_SECRET = "test";
 delete process.env.TICKETS_SMTP_HOST;
-delete process.env.CUSTOMERS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
 
 const { openDb, migrate, SCHEMA, MIGRATIONS } = require("../lib/db");
 const AT = require("../lib/activity-types");
@@ -158,13 +159,13 @@ test("doku-Benutzer: 404 (Endpunkt fehlt noch) heißt nur Geräte; Geheimfelder 
   const u = await dokuSubjects.fetchSubjects("c-9", { secret: "s3", fetchImpl: withUsers, baseUrl: "http://doku:3000/" });
   const usersCall = calls.find((c) => c.url.endsWith("/users"));
   assert.equal(usersCall.url, "http://doku:3000/api/internal/customers/c-9/users");
-  assert.equal(usersCall.options.headers["X-Internal-Auth"], "s3");
+  assert.match(String(usersCall.options.headers["X-Service-Token"] || usersCall.options.headers["x-service-token"] || ""), /^v1\./);
   assert.deepEqual(u.users, [{ id: "7", name: "Anna Muster", username: "amuster", email: "anna@musterbau.example", department: "Empfang" }]);
   assert.equal(JSON.stringify(u).includes("geheim"), false);
 
   const down = await dokuSubjects.fetchSubjects("c-1", { secret: "s", fetchImpl: async () => { throw new Error("ECONNREFUSED"); } });
   assert.deepEqual({ available: down.available, devices: down.devices, users: down.users }, { available: false, devices: [], users: [] });
-  assert.equal((await dokuSubjects.fetchUsers("c-1", { secret: "" })).reason, "kein-secret");
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.equal((await dokuSubjects.fetchUsers("c-1", { secret: "" })).reason, "kein-secret"); });
 });
 
 // --- HTTP ----------------------------------------------------------------------------------------

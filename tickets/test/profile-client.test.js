@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("tickets"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // lib/profile-client.js („Mein Konto", Re-Audit S4): Signatur-Platzhalter und Abwesenheiten.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -21,7 +22,7 @@ test("phones: fragt mit CUSTOMERS-Geheimnis, cacht 60 s, ohne Secret oder bei Fe
     secret: "s",
     now: () => t,
     fetchImpl: async (url, opts) => {
-      calls.push({ url, auth: opts.headers["X-Internal-Auth"] });
+      calls.push({ url, auth: opts.headers["X-Service-Token"] });
       return json(200, { username: "anna", telefon: "0731 1", mobil: "0171 2", freigegeben: true });
     },
   });
@@ -29,12 +30,12 @@ test("phones: fragt mit CUSTOMERS-Geheimnis, cacht 60 s, ohne Secret oder bei Fe
   await client.phones("anna");
   assert.equal(calls.length, 1, "zweiter Aufruf aus dem Cache");
   assert.match(calls[0].url, /\/api\/internal\/profiles\/anna$/);
-  assert.equal(calls[0].auth, "s");
+  assert.match(String(calls[0].auth), /^v1\./);
   t += 61000;
   await client.phones("anna");
   assert.equal(calls.length, 2);
 
-  assert.deepEqual(await createProfileClient({ secret: "" }).phones("anna"), { telefon: "", mobil: "" });
+  await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.deepEqual(await createProfileClient({ secret: "" }).phones("anna"), { telefon: "", mobil: "" }); });
   const broken = createProfileClient({ secret: "s", fetchImpl: async () => { throw new Error("ECONNREFUSED"); } });
   assert.deepEqual(await broken.phones("anna"), { telefon: "", mobil: "" });
   assert.deepEqual(await client.phones(""), { telefon: "", mobil: "" });
