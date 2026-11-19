@@ -9,21 +9,20 @@
 // autoTickets, „always" legt immer ein Ticket an, „never" nie (decide() unten).
 //
 // Abfrage: GET <CUSTOMERS_URL>/api/internal/customers/:centralId/automation → { autoTickets,
-// autoResolve }. Das Geheimnis des Aufrufers stempelt lib/customers-caller.js um; hier steht wie bei
-// allen anderen Aufrufen an customers das gemeinsame CUSTOMERS_INTERNAL_SECRET. Header (Dienst-Token,
-// Paket service-auth) setzt serviceFetch aus service-auth.js daneben.
+// autoResolve }. Header (Dienst-Token, Paket service-auth) setzt serviceFetch aus service-auth.js daneben.
 //
 // Regeln:
 //   • Zwischenspeicher je Kunde 60 s; gleichzeitige Abfragen desselben Kunden teilen sich einen Aufruf.
 //   • customers nicht erreichbar oder Antwort unbrauchbar → letzter bekannter Wert (auch abgelaufen),
 //     sonst die Vorgabe (beide an). `source` sagt, woher der Wert kommt:
 //     fresh | cache | stale | default | unconfigured | none.
-//   • Nicht eingerichtet (weder CUSTOMERS_INTERNAL_SECRET noch CUSTOMERS_CALLER_SECRET) → Vorgabe
+//   • Nicht eingerichtet (kein eigener Dienst-Schlüssel, serviceAuth.isReady) → Vorgabe
 //     ohne Netzaufruf, `source: "unconfigured"` (tickets nimmt dann seine globale Einstellung).
 //   • Ohne gültige Kundenkennung → Vorgabe, `source: "none"`.
 //   • get() wirft nie.
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const serviceAuth = require("./service-auth");
+const { serviceFetch } = serviceAuth;
 
 const TTL_MS = 60 * 1000;
 const TIMEOUT_MS = 3000;
@@ -60,14 +59,12 @@ function createCustomerAutomation({ app = "", env = process.env, fetchImpl = nul
   const warned = new Set();
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const baseUrl = () => String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
-  const secret = () => env.CUSTOMERS_INTERNAL_SECRET || env.CUSTOMERS_CALLER_SECRET || "";
-  const configured = () => !!secret();
+  const configured = () => serviceAuth.isReady(env);
   const out = (v, source) => ({ autoTickets: v.autoTickets, autoResolve: v.autoResolve, source });
 
   async function load(id) {
     const res = await serviceFetch("customers", `${baseUrl()}/api/internal/customers/${encodeURIComponent(id)}/automation`, {
       fetch: doFetch,
-      legacySecret: secret(),
       iss: app || undefined,
       env,
       timeoutMs,

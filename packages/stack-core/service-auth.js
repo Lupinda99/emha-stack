@@ -10,21 +10,20 @@
 //         SERVICE_PUBKEYS=app1:<base64 SPKI-DER>,app2:… überall (eine App darf zweimal stehen:
 //         Rotation). Erzeugt von scripts/secrets/add-service-keys.sh.
 //
-// Strikt ist Standard (seit 2026-11-18, Paket vf-w2-h; vorher Schalter SERVICE_AUTH_STRICT=1, in
-// Prod seit 10-02/10-05 ohne einen einzigen Rückfall): Ein Empfänger mit eigenem Schlüssel und
-// SERVICE_PUBKEYS nimmt NUR Tokens an, ein Absender mit eigenem Schlüssel schickt NUR das Token.
-// Den alten Weg (Geheimnis im Header X-Internal-Auth, Name in X-Stack-Caller/X-Origin-App) gibt es
-// nur noch ohne eingerichtete Schlüssel (lokale Entwicklung, Tests): dann sendet und prüft eine App
-// alt und warnt beim Start. NUR diese Datei (und der customers-caller-Wrapper) kennt die alten
-// Header-Namen — Aufrufstellen geben das Geheimnis als `legacySecret` mit, Empfänger als `legacy`.
+// Nur Tokens (seit 2026-11-19, Paket vf-w3b-auth; strikt seit 2026-11-18, vorher Übergang mit
+// SERVICE_AUTH_STRICT und den alten Dienst-Geheimnissen): Ein Empfänger nimmt auf Dienst-Routen NUR
+// ein gültiges Token eines erlaubten Absenders an, ein Absender schickt NUR das Token. Ohne eigenen
+// Schlüssel geht nichts raus (die Gegenseite antwortet 401/404) und nichts rein; Tests richten
+// Schlüssel mit ./service-auth-testkit.js ein.
 //
-// Die App-Sperre (Caddy → App, Geheimnis INTERNAL_SECRET) ist KEIN Übergang: hasLegacySecret()
-// bleibt dafür dauerhaft, auch im strikten Betrieb.
+// Die App-Sperre (Caddy → App, Geheimnis INTERNAL_SECRET im Header X-Internal-Auth) ist davon
+// getrennt und bleibt dauerhaft: hasLegacySecret() bzw. appLock() in ./http.js.
 "use strict";
 const crypto = require("node:crypto");
 
 const TOKEN_HEADER = "X-Service-Token";
 const LEGACY_HEADER = "X-Internal-Auth";
+// Alte Absender-Header: werden beim Senden entfernt, nie mehr ausgewertet.
 const LEGACY_CALLER_HEADERS = ["X-Stack-Caller", "X-Origin-App"];
 const OWN_HEADERS = new Set([TOKEN_HEADER, LEGACY_HEADER, ...LEGACY_CALLER_HEADERS].map((h) => h.toLowerCase()));
 const MAX_TTL = 300;
@@ -85,7 +84,7 @@ function privateKeyFor(app, env = process.env) {
     key = crypto.createPrivateKey({ key: Buffer.from(b64, "base64"), format: "der", type: "pkcs8" });
     if (key.asymmetricKeyType !== "ed25519") key = null;
   } catch { key = null; }
-  if (!key) warnOnce(`badpriv:${app}`, `service-auth (${app}): ${keyVar(app)} ist kein gültiger Ed25519-Schlüssel — es gehen nur die alten Header raus.`);
+  if (!key) warnOnce(`badpriv:${app}`, `service-auth (${app}): ${keyVar(app)} ist kein gültiger Ed25519-Schlüssel — Dienstaufrufe gehen ohne Token raus und werden abgelehnt.`);
   if (privCache.size > 50) privCache.clear();
   privCache.set(b64, key);
   return key;
@@ -119,20 +118,21 @@ function publicKeys(env = process.env) {
 function hasOwnKey(app, env = process.env) {
   return !!privateKeyFor(normalizeApp(app), env);
 }
-// Strikt, sobald der Empfänger eingerichtet ist (eigener Schlüssel + SERVICE_PUBKEYS) — ohne Schalter.
-function isStrict(app, env = process.env) {
-  return hasOwnKey(app, env) && publicKeys(env).size > 0;
+// „Dienstaufrufe eingerichtet": diese App (configure/SERVICE_APP) hat einen gültigen eigenen
+// Schlüssel. Ersetzt die alten Prüfungen „Geheimnis gesetzt?" an den Aufrufstellen.
+function isReady(env = process.env) {
+  return hasOwnKey(currentApp(env), env);
 }
 
 function startupCheck({ app, env = process.env, log = console } = {}) {
   const me = normalizeApp(app) || currentApp(env);
   if (!me) return;
   if (!hasOwnKey(me, env)) {
-    warnOnce(`start:key:${me}`, `service-auth (${me}): ${keyVar(me)} fehlt — sende nur die alten Header und prüfe nur alt (scripts/secrets/add-service-keys.sh).`, log);
+    warnOnce(`start:key:${me}`, `service-auth (${me}): ${keyVar(me)} fehlt — Dienstaufrufe von und zu dieser App schlagen fehl (scripts/secrets/add-service-keys.sh).`, log);
   } else if (publicKeys(env).size === 0) {
-    warnOnce(`start:pub:${me}`, `service-auth (${me}): SERVICE_PUBKEYS fehlt — eingehende Tokens sind nicht prüfbar, es gilt nur der alte Weg.`, log);
+    warnOnce(`start:pub:${me}`, `service-auth (${me}): SERVICE_PUBKEYS fehlt — eingehende Tokens sind nicht prüfbar, Dienst-Routen lehnen alles ab.`, log);
   } else {
-    log.log(`service-auth (${me}): strikt — alte Geheimnisse öffnen keine Dienst-Routen mehr.`);
+    log.log(`service-auth (${me}): eingerichtet — Dienst-Routen nur per Token.`);
   }
 }
 
@@ -211,8 +211,8 @@ function safeEqual(a, b) {
 const listOf = (v) => (typeof v === "function" ? v() : v) || [];
 const secretsOf = (v) => [].concat(listOf(v)).map((s) => String(s || "")).filter(Boolean);
 
-// Altes Geheimnis im Header (zeitkonstant, alle Kandidaten werden verglichen). Auch für die
-// App-Sperre (Caddy → App), die dauerhaft so bleibt.
+// Geheimnis der App-Sperre (Caddy → App) im Header X-Internal-Auth (zeitkonstant, alle Kandidaten
+// werden verglichen). Nur noch dafür — Dienst-Routen prüfen ausschließlich Tokens.
 function hasLegacySecret(req, secrets) {
   const got = headerOf(req, LEGACY_HEADER);
   if (!got) return false;
@@ -220,17 +220,9 @@ function hasLegacySecret(req, secrets) {
   for (const s of secretsOf(secrets)) if (safeEqual(got, s)) ok = true;
   return ok;
 }
-// Unbestätigter Absendername aus den alten Headern (nur für Protokoll/Übergang).
-function legacyCaller(req) {
-  for (const h of LEGACY_CALLER_HEADERS) {
-    const v = normalizeApp(headerOf(req, h));
-    if (v) return v;
-  }
-  return "";
-}
-// Aufrufer einer Dienst-Route: per Token bestätigt, sonst der alte (unbestätigte) Name.
+// Per Token bestätigter Aufrufer einer Dienst-Route (sonst "").
 function callerApp(req) {
-  return (req && req.serviceCaller) || legacyCaller(req) || "";
+  return (req && req.serviceCaller) || "";
 }
 function logPath(req) {
   const raw = String(req.originalUrl || req.url || req.path || "").split("?")[0];
@@ -244,7 +236,7 @@ function accept(req, iss, via) {
   return { ok: true, iss: iss || null, via };
 }
 
-// Bausteine für Empfänger mit eigener Übergangslogik (customers/lib/caller-auth.js):
+// Baustein für Empfänger mit eigener Allowlist-Logik (customers/lib/caller-auth.js, settings):
 // Token der Anfrage prüfen (null = keins mitgeschickt; ein ungültiges wird protokolliert) …
 // Das Ergebnis hängt an der Anfrage: prüfen zwei Stellen dieselbe Anfrage (Router + Route), darf die
 // zweite nicht an der eigenen Wiederholsperre (jti) scheitern.
@@ -260,59 +252,25 @@ function verifyRequestToken(req, { app, env = process.env, log = console } = {})
   try { req[CHECKED] = { token, aud: me, result: v }; } catch { /* eingefrorenes Test-Double */ }
   return v;
 }
-// … die alten Zugangsdaten lesen (Geheimnis + unbestätigter Name) …
-function legacyCredentials(req) {
-  return { secret: headerOf(req, LEGACY_HEADER), claimed: legacyCaller(req) };
-}
-// … und eine Anfrage über den alten Weg einordnen: strict → false (abgelehnt, protokolliert),
-// sonst true (angenommen, protokolliert „würde ablehnen").
-function admitLegacy(req, { app, env = process.env, log = console, claimed = legacyCaller(req) } = {}) {
+// Kern der Empfängerprüfung. allow = erlaubte iss (Standard: jede App aus SERVICE_PUBKEYS).
+// Setzt bei Erfolg req.serviceCaller/-AuthVia. Kein/ungültiges Token → 401, fremder Absender → 403.
+function authenticateService(req, { app, allow, env = process.env, log = console } = {}) {
   const me = normalizeApp(app) || currentApp(env);
-  const path = logPath(req);
-  if (isStrict(me, env)) {
-    logLimited(`legacy-deny:${claimed}:${path}`, `service-auth: legacy abgelehnt ${claimed || "?"} ${path}`, log);
-    return false;
-  }
-  logLimited(`legacy:${ipOf(req)}:${path}`, `service-auth: legacy akzeptiert (würde ablehnen) ${ipOf(req)} ${path}`, log);
-  return true;
-}
-
-// Kern der Empfängerprüfung. allow = erlaubte iss (Standard: jede App aus SERVICE_PUBKEYS),
-// legacy = altes Geheimnis bzw. Liste/Funktion. Setzt bei Erfolg req.serviceCaller/-AuthVia.
-function authenticateService(req, { app, allow, legacy, env = process.env, log = console } = {}) {
-  const me = normalizeApp(app) || currentApp(env);
-  const strict = isStrict(me, env);
-  const path = logPath(req);
   const allowList = allow == null ? null : [].concat(listOf(allow)).map(normalizeApp).filter(Boolean);
-  let notAllowed = "";
-  let tokenReason = "";
   const v = verifyRequestToken(req, { app: me, env, log });
-  if (v && v.ok) {
-    if (!allowList || allowList.includes(v.iss)) return accept(req, v.iss, "token");
-    if (strict) {
-      logLimited(`deny:${v.iss}:${path}`, `service-auth: ${v.iss} darf ${req.method || ""} ${path} nicht aufrufen — abgelehnt.`, log);
-      return { ok: false, status: 403, reason: "not-allowed", iss: v.iss };
-    }
-    logLimited(`would:${v.iss}:${path}`, `service-auth: ${v.iss} steht nicht in der Allowlist von ${path} (würde ablehnen).`, log);
-    notAllowed = v.iss;
-  } else if (v) {
-    tokenReason = v.reason;
-  }
-  if (hasLegacySecret(req, legacy)) {
-    const claimed = legacyCaller(req);
-    if (!admitLegacy(req, { app: me, env, log, claimed })) return { ok: false, status: 401, reason: "legacy" };
-    return accept(req, notAllowed ? "" : claimed, "legacy");
-  }
-  if (notAllowed) return { ok: false, status: 403, reason: "not-allowed", iss: notAllowed };
-  return { ok: false, status: 401, reason: tokenReason || "missing" };
+  if (!v) return { ok: false, status: 401, reason: "missing" };
+  if (!v.ok) return { ok: false, status: 401, reason: v.reason };
+  if (!allowList || allowList.includes(v.iss)) return accept(req, v.iss, "token");
+  logLimited(`deny:${v.iss}:${logPath(req)}`, `service-auth: ${v.iss} darf ${req.method || ""} ${logPath(req)} nicht aufrufen — abgelehnt.`, log);
+  return { ok: false, status: 403, reason: "not-allowed", iss: v.iss };
 }
 
 // Express-Middleware. rejectStatus überschreibt den Status der Ablehnung (manche Endpunkte
 // antworten bewusst immer 404, damit ein Fremdaufrufer nichts unterscheiden kann).
-function serviceAuth({ app, allow, legacy, rejectStatus, env = process.env, log = console } = {}) {
+function serviceAuth({ app, allow, rejectStatus, env = process.env, log = console } = {}) {
   startupCheck({ app, env, log });
   return function serviceAuthMiddleware(req, res, next) {
-    const r = authenticateService(req, { app, allow, legacy, env, log });
+    const r = authenticateService(req, { app, allow, env, log });
     if (r.ok) return next();
     const status = rejectStatus || r.status;
     if (status === 404) return res.status(404).end();
@@ -321,9 +279,8 @@ function serviceAuth({ app, allow, legacy, rejectStatus, env = process.env, log 
 }
 
 // Nutzer-/Gruppen-Kopfzeilen (X-Console-Actor/-Groups …) gelten nur vom legitimen Absender.
-// Per Token bestätigt: nur iss ∈ trusted. Alter Weg (nur ohne strict möglich): wie bisher.
+// Nur per Token bestätigt und nur iss ∈ trusted.
 function trustCallerContext(req, trusted = ["customers"], { log = console } = {}) {
-  if (req.serviceAuthVia === "legacy") return true;
   if (req.serviceAuthVia === "token" && [].concat(trusted).includes(req.serviceCaller)) return true;
   if (headerOf(req, "X-Console-Actor") || headerOf(req, "X-Console-Groups")) {
     logLimited(`ctx:${req.serviceCaller || "?"}:${logPath(req)}`, `service-auth: Nutzer-Kopfzeilen von ${req.serviceCaller || "unbekannt"} ignoriert (${logPath(req)}).`, log);
@@ -344,20 +301,15 @@ function plainHeaders(headers) {
   return out;
 }
 
-// Header für einen Dienstaufruf: das Token (falls eigener Schlüssel), sonst — nur ohne eingerichtete
-// Schlüssel — das alte Geheimnis und der eigene Name. Vom Aufrufer gesetzte gleichnamige Header
-// werden ersetzt bzw. entfernt.
-function serviceHeaders(targetApp, { legacySecret, headers, iss, env = process.env } = {}) {
+// Header für einen Dienstaufruf: das Token (falls eigener Schlüssel). Vom Aufrufer gesetzte
+// X-Service-Token/X-Internal-Auth/X-Stack-Caller/X-Origin-App werden entfernt — ein Dienst-Geheimnis
+// geht nie mehr mit.
+function serviceHeaders(targetApp, { headers, iss, env = process.env } = {}) {
   const out = {};
   for (const [k, v] of Object.entries(plainHeaders(headers))) if (!OWN_HEADERS.has(String(k).toLowerCase())) out[k] = v;
   const me = normalizeApp(iss) || currentApp(env);
   const token = signServiceToken({ iss: me, aud: targetApp, env });
-  if (token) {
-    out[TOKEN_HEADER] = token;
-    return out;
-  }
-  if (legacySecret) out[LEGACY_HEADER] = String(legacySecret);
-  if (me) for (const h of LEGACY_CALLER_HEADERS) out[h] = me;
+  if (token) out[TOKEN_HEADER] = token;
   return out;
 }
 
@@ -370,15 +322,15 @@ function serviceUrl(targetApp, pathOrUrl = "/", env = process.env) {
   return base + (s.startsWith("/") ? s : `/${s}`);
 }
 
-// fetch für Dienstaufrufe. init wie fetch plus legacySecret, timeoutMs (Vorgabe 15 s, wenn kein
+// fetch für Dienstaufrufe. init wie fetch plus timeoutMs (Vorgabe 15 s, wenn kein
 // eigenes signal), fetch (Ersatz für Tests), iss. Kein Redirect (manual). Liefert die Response;
 // Verbindungsfehler/Timeout werfen den Originalfehler mit .status (502 bzw. 504) und .service.
 async function serviceFetch(targetApp, pathOrUrl, init = {}) {
-  const { legacySecret, timeoutMs, fetch: fetchImpl, iss, env = process.env, ...rest } = init || {};
+  const { timeoutMs, fetch: fetchImpl, iss, env = process.env, ...rest } = init || {};
   const aud = normalizeApp(targetApp);
   if (!aud) throw new TypeError(`serviceFetch: ungültiger Zieldienst „${targetApp}"`);
   const url = serviceUrl(aud, pathOrUrl, env);
-  const headers = serviceHeaders(aud, { legacySecret, headers: rest.headers, iss, env });
+  const headers = serviceHeaders(aud, { headers: rest.headers, iss, env });
   let signal = rest.signal || undefined;
   const ms = timeoutMs != null ? Number(timeoutMs) : signal ? 0 : DEFAULT_TIMEOUT_MS;
   if (ms > 0) signal = signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
@@ -419,18 +371,15 @@ module.exports = {
   verifyServiceToken,
   authenticateService,
   verifyRequestToken,
-  legacyCredentials,
-  admitLegacy,
   serviceAuth,
   trustCallerContext,
   serviceFetch,
   serviceHeaders,
   serviceUrl,
   hasLegacySecret,
-  legacyCaller,
   callerApp,
   hasOwnKey,
-  isStrict,
+  isReady,
   startupCheck,
   publicKeys,
   logLimited,

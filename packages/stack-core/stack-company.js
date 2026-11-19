@@ -1,7 +1,7 @@
 // stack-company — firmenweite Angaben aus settings › Unternehmen für die Apps (Welle 2 der
 // Vereinfachung, 2026-11-18): Geschäftszeiten/Feiertage (`calendar`, Rechenform von
 // business-calendar.js), E-Mail-Signatur und Anschrift. settings ist die EINZIGE Quelle; die Apps
-// lesen über GET /api/internal/company (Dienst-Token, Übergang SETTINGS_INTERNAL_SECRET).
+// lesen über GET /api/internal/company (Dienst-Token).
 //
 // Liegt einmal in packages/stack-core (Paket @emha/stack-core); die Apps laden sie mit
 // require("@emha/stack-core/stack-company") — keine Kopien mehr (Architektur-Review M1, 2026-11-19).
@@ -37,7 +37,6 @@ function createCompanySource({
   app = "",
   store = null, // { load(): snapshot|null, save(snapshot) } — Rückfall über Neustarts
   baseUrl = process.env.SETTINGS_URL || "http://settings:3000",
-  secret = process.env.SETTINGS_INTERNAL_SECRET || "",
   fetchImpl,
   ttlMs = DEFAULT_TTL_MS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -69,7 +68,6 @@ function createCompanySource({
       try {
         const res = await serviceFetch("settings", `${String(baseUrl).replace(/\/+$/, "")}/api/internal/company`, {
           iss: app || undefined,
-          legacySecret: secret,
           headers: { accept: "application/json" },
           timeoutMs,
           ...(fetchImpl ? { fetch: fetchImpl } : {}),

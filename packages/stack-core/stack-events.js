@@ -44,7 +44,6 @@
 //   const events = createEventEmitter({
 //     app: "tickets",
 //     baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-//     secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 //     adapter: sqliteOutbox(db),
 //   });
 //   await events.start();
@@ -552,7 +551,6 @@ function createEventEmitter({
   app,
   baseUrl = "http://customers:3000",
   path: postPath = DEFAULT_PATH,
-  secret,
   adapter,
   intervalMs = DEFAULT_INTERVAL_MS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -662,7 +660,6 @@ function createEventEmitter({
       const res = await doFetch(`${root}${postPath}`, {
         method: "POST",
         headers: serviceHeaders("customers", {
-          legacySecret: secret,
           iss: app,
           headers: { "content-type": "application/json", accept: "application/json" },
         }),
