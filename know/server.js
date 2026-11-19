@@ -28,6 +28,7 @@ const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
 const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
+const { migratePostgres } = require("@emha/stack-core/migrate");
 const { buildKnowExport } = require("./lib/customerExport");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
@@ -2779,6 +2780,9 @@ process.on("unhandledRejection", (err) => {
 const PORT = process.env.PORT || 3000;
 initDb()
   .then(() => portal.ensureSchema())
+  // schema.sql und portal.ensureSchema sind eingefroren (Architektur-Review M3): neue
+  // Schemaänderungen als Datei in know/migrations/ (YYYYMMDDHHMM_name.sql|js), docs/betrieb/migrationen.md.
+  .then(() => migratePostgres(pool, { dir: path.join(__dirname, "migrations") }))
   .then(() => {
     knowEvents.start(pool, { publicBase: PUBLIC_BASE_URL });
     app.listen(PORT, () => console.log(`know listening on ${PORT}`));
