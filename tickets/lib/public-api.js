@@ -86,7 +86,7 @@ function createDispatcher(app, secret) {
       },
     });
     // App-Sperre (Caddy → App) erst nach serviceHeaders setzen — die entfernt X-Internal-Auth bewusst.
-    headers["X-Internal-Auth"] = secret;
+    Object.assign(headers, require("@emha/stack-core/http").appLockHeaders(secret));
     if (payload) {
       headers["Content-Type"] = "application/json";
       headers["Content-Length"] = String(payload.length);

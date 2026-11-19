@@ -174,7 +174,7 @@ const FUNCTIONS = {
   "business-calendar": ["fromCompany", "compileCalendar", "holidayList", "addBusinessMs"],
   "stack-company": ["createCompanySource", "renderSignature", "addressLine"],
   "portal-context": ["sign", "verify", "hasSection"],
-  http: ["headerUtf8", "appLock"],
+  http: ["headerUtf8", "appLock", "appLockHeaders"],
   migrate: ["migrateSqlite", "migratePostgres", "listMigrations", "validateMigrations", "checksumOf"],
 };
 for (const [lib, names] of Object.entries(FUNCTIONS)) {

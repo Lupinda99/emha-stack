@@ -23,4 +23,11 @@ function appLock(secret) {
   };
 }
 
-module.exports = { headerUtf8, appLock };
+// Gegenstück für den Selbstaufruf einer App über ihre eigene Sperre (Loopback der öffentlichen API
+// in tickets/doku): setzt den Kopf, den sonst Caddy stempelt. serviceHeaders entfernt ihn bewusst,
+// deshalb NACH serviceHeaders anwenden.
+function appLockHeaders(secret) {
+  return { "X-Internal-Auth": String(secret || "") };
+}
+
+module.exports = { headerUtf8, appLock, appLockHeaders };

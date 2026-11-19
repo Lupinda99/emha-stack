@@ -581,7 +581,7 @@ function createLoopback(app, { secret, nonce }) {
         Accept: "application/json",
       },
     });
-    headers["X-Internal-Auth"] = secret;
+    Object.assign(headers, require("@emha/stack-core/http").appLockHeaders(secret));
     if (requestId) headers["X-Request-Id"] = String(requestId).slice(0, 64);
     if (payload) {
       headers["Content-Type"] = "application/json";
