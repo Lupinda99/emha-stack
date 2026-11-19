@@ -14,13 +14,24 @@ cd "$(dirname "$0")/.."
 # ob ein Test-Image neu gebaut werden muss.
 CHANGED="$(git diff --name-only "${CI_BASE:-HEAD~1}" HEAD 2>/dev/null | cut -d/ -f1 | sort -u || true)"
 
+# Gemeinsame Server-Bibliotheken (packages/stack-core, Paket @emha/stack-core, Architektur-Review M1):
+# die Dockerfiles holen sie mit COPY --from=core. Compose übergibt den Kontext selbst
+# (additional_contexts), ein nacktes docker build braucht ihn als --build-context.
+CORE_CONTEXT=(--build-context core=packages/stack-core)
+# Eine Änderung am Paket trifft jede App, die es lädt — dann alle Apps neu bauen und testen.
+CORE_CHANGED=""
+if grep -qx "packages" <<<"$CHANGED"; then CORE_CHANGED=1; fi
+# Tests mit Repo-Mount (ohne die node_modules des Images) finden das Paket über NODE_PATH: der
+# Arbeitsbaum-Stand von packages/stack-core, eingehängt als /opt/core/@emha/stack-core.
+CORE_MOUNT=(-v "$PWD/packages/stack-core:/opt/core/@emha/stack-core:ro")
+
 # Baut das Image einer App, wenn sie sich geändert hat oder noch gar kein Image da ist.
 # Sonst wird das vorhandene benutzt — ein Cache-Treffer kostet zwar wenig, aber die 2-GB-Images
 # (convert, speak) summieren sich bei jedem Push.
 image_bereit() {
   local app="$1"
-  if [ -n "${CI_BUILD_ALL:-}" ] || grep -qx "$app" <<<"$CHANGED" || ! docker image inspect "stack-$app" >/dev/null 2>&1; then
-    docker build -q -t "stack-$app" "$app" >/dev/null
+  if [ -n "${CI_BUILD_ALL:-}${CORE_CHANGED}" ] || grep -qx "$app" <<<"$CHANGED" || ! docker image inspect "stack-$app" >/dev/null 2>&1; then
+    docker build -q -t "stack-$app" "${CORE_CONTEXT[@]}" "$app" >/dev/null
   fi
 }
 
@@ -72,7 +83,7 @@ echo "== doku: node --test (alle Tests, mit node_modules und Wegwerf-Datenbank T
 # `-e PGPASSWORD` OHNE Wert: docker übernimmt den Wert aus der Umgebung des Aufrufers, argv bleibt
 # frei davon (Audit 2026-09-21, N9).
 set -a; source .env; set +a
-docker build -q -t stack-doku doku >/dev/null
+docker build -q -t stack-doku "${CORE_CONTEXT[@]}" doku >/dev/null
 # Netz der Datenbank: stack_db seit der Netz-Segmentierung (docs/betrieb/netze.md), davor
 # stack_internal. Die CI läuft vor dem Ausrollen gegen den laufenden Stack — bis der umgestellt
 # ist, gibt es nur das alte Netz. Beide sind internal: der Testcontainer erreicht nur Postgres.
@@ -84,7 +95,7 @@ DB_NETZ=stack_db
 docker network inspect "$DB_NETZ" >/dev/null 2>&1 || DB_NETZ=stack_internal
 DB_NETZ="$(db_netz_des_postgres "$DB_NETZ")"
 PGPASSWORD="$PG_PASS" docker run --rm --network "$DB_NETZ" -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
-  -e NODE_PATH=/app/node_modules -v "$PWD/doku:/src:ro" -w /src stack-doku node --test
+  -e NODE_PATH=/opt/core:/app/node_modules "${CORE_MOUNT[@]}" -v "$PWD/doku:/src:ro" -w /src stack-doku node --test
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
@@ -116,9 +127,9 @@ echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
 # Im App-Image oben liegt nur das eigene Modul, dort überspringen sie sich still — so blieb am
 # 22.09. ein roter Routen-Test in der CI grün. Hier sehen sie das ganze Repo (nur Node-Bordmittel).
 # scripts/test per Muster statt Liste (2026-09-30): neue Repo-Tests liefen sonst nie mit.
-docker run --rm -e CI=1 -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
-  customers/test/console-modules.test.js customers/test/client-copies.test.js \
-  customers/test/portal-context-copy.test.js settings/test/client-copies.test.js \
+# packages/stack-core/test prüft das Paket selbst und dass keine App mehr eine Kopie hält.
+docker run --rm -e CI=1 -e NODE_PATH=/opt/core "${CORE_MOUNT[@]}" -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
+  customers/test/console-modules.test.js packages/stack-core/test/*.test.js \
   shared/format.test.js shared/mobile.test.js shared/tag-input.test.js shared/scroll-memory.test.js shared/form-layout.test.js shared/work-shell.test.js shared/handoff.test.js shared/assistant-widget.test.js \
   shared/related-chip.test.js shared/settings-index.test.js shared/save-bar.test.js \
   scripts/test/*.test.js
@@ -128,9 +139,9 @@ echo "== Docker-Builds =="
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
 for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin customers tickets runbooks emergency settings portal; do
   [ -f "$app/Dockerfile" ] || continue
-  if [ -z "${CI_BUILD_ALL:-}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
+  if [ -z "${CI_BUILD_ALL:-}${CORE_CHANGED}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
   echo "-- build $app"
-  docker build -q "$app" >/dev/null
+  docker build -q "${CORE_CONTEXT[@]}" "$app" >/dev/null
 done
 
 echo "== Caddyfile validieren =="

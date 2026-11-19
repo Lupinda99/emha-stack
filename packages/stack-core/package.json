@@ -1,0 +1,7 @@
+{
+  "name": "@emha/stack-core",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gemeinsame Server-Bibliotheken der Stack-Apps (Dienst-Auth, Log-Wächter, Rechte, Ereignisse, Mail …). Nur Node-Bordmittel.",
+  "license": "UNLICENSED"
+}

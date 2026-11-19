@@ -31,10 +31,10 @@ if [ "$MODE" = "--down" ]; then
   exit 0
 fi
 
-FILES="$( (git ls-files doku shared scripts/dev; git ls-files --others --exclude-standard doku shared scripts/dev) | sort -u )"
-echo "== Arbeitsbaum (doku, shared, scripts/dev) nach $HOST:$REMOTE_DIR kopieren =="
+FILES="$( (git ls-files doku packages shared scripts/dev; git ls-files --others --exclude-standard doku packages shared scripts/dev) | sort -u )"
+echo "== Arbeitsbaum (doku, packages, shared, scripts/dev) nach $HOST:$REMOTE_DIR kopieren =="
 # shellcheck disable=SC2086
-tar czf - $FILES | ssh -i "$KEY" -o BatchMode=yes "$HOST" "mkdir -p '$REMOTE_DIR' && cd '$REMOTE_DIR' && rm -rf doku shared scripts && tar xzf - && find doku shared scripts -type f \( -name '*.js' -o -name '*.sql' -o -name '*.sh' -o -name '*.css' -o -name '*.html' \) -print0 | xargs -0 -r sed -i 's/\r\$//'"
+tar czf - $FILES | ssh -i "$KEY" -o BatchMode=yes "$HOST" "mkdir -p '$REMOTE_DIR' && cd '$REMOTE_DIR' && rm -rf doku packages shared scripts && tar xzf - && find doku packages shared scripts -type f \( -name '*.js' -o -name '*.sql' -o -name '*.sh' -o -name '*.css' -o -name '*.html' \) -print0 | xargs -0 -r sed -i 's/\r\$//'"
 
 FRESH_SQL=""
 if [ "$MODE" = "--fresh" ]; then
@@ -43,7 +43,7 @@ fi
 
 echo "== Image bauen, doku_dev bereitstellen, Container starten =="
 ssh -i "$KEY" -o BatchMode=yes "$HOST" "set -e; cd '$REMOTE_DIR'
-docker build -q -t stack-doku-dev doku >/dev/null
+docker build -q -t stack-doku-dev --build-context core=packages/stack-core doku >/dev/null
 $FRESH_SQL
 if ! docker exec stack-postgresql-1 psql -U authentik -d postgres -Atc \"SELECT 1 FROM pg_database WHERE datname='doku_dev'\" | grep -q 1; then
   docker exec stack-postgresql-1 psql -U authentik -d postgres -c 'CREATE DATABASE doku_dev TEMPLATE doku' >/dev/null

@@ -16,6 +16,6 @@
     "typeRoots": ["./node_modules/@types", "/lint/node_modules/@types"],
     "maxNodeModuleJsDepth": 0
   },
-  "include": ["../../shared/*.js", "../../*/lib/**/*.js"],
+  "include": ["../../shared/*.js", "../../*/lib/**/*.js", "../../packages/stack-core/*.js"],
   "exclude": ["../../**/node_modules/**", "../../**/*.test.js", "../../shared/brand.js", "../../pass/public/**"]
 }

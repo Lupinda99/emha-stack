@@ -29,6 +29,10 @@ function depsOf(dir) {
   return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies });
 }
 
+// @emha/stack-core (packages/stack-core) liegt im Image unter node_modules; ob jeder Verweis darauf
+// eine vorhandene Datei trifft, prüft packages/stack-core/test/core.test.js.
+const CORE_PKG = "@emha/stack-core";
+
 const BROWSER = ["*/public/**/*.js", "shared/*.js", "dashboard/*.js", "authbrand/*.js"];
 const BROWSER_TESTS = ["*/public/**/*.test.js", "shared/*.test.js"];
 const BASE_RULES = {
@@ -64,7 +68,7 @@ module.exports = [
     ignores: [...BROWSER, ...BROWSER_TESTS.map((p) => `!${p}`)],
     languageOptions: { ecmaVersion: 2024, sourceType: "commonjs", globals: { ...globals.node } },
     plugins: { n: nodePlugin },
-    rules: { ...BASE_RULES, "n/no-missing-require": ["error", { allowModules: [] }] },
+    rules: { ...BASE_RULES, "n/no-missing-require": ["error", { allowModules: [CORE_PKG] }] },
   },
   {
     files: ["**/*.mjs"],
@@ -80,7 +84,7 @@ module.exports = [
   ...appsWithPackage().map((app) => ({
     files: [`${app}/**/*.js`],
     ignores: [...BROWSER, ...BROWSER_TESTS.map((p) => `!${p}`)],
-    rules: { "n/no-missing-require": ["error", { allowModules: depsOf(app) }] },
+    rules: { "n/no-missing-require": ["error", { allowModules: [...depsOf(app), CORE_PKG] }] },
   })),
   {
     files: ["scripts/lint/**/*.cjs"],

@@ -38,6 +38,9 @@ RUN echo "Testlauf" | /opt/piper/piper --model /opt/voices/de_DE-thorsten-high/m
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
+# Gemeinsame Server-Bibliotheken (packages/stack-core, Compose-Kontext „core“; scripts/ci.sh
+# übergibt ihn mit --build-context). Nur die Bibliotheken selbst, keine Tests.
+COPY --from=core package.json *.js /app/node_modules/@emha/stack-core/
 # Alles außer dem, was .dockerignore ausschließt (Tests, Daten, Secrets, node_modules) —
 # neue Dateien brauchen keine eigene COPY-Zeile mehr (Architektur-Review S3).
 COPY . .

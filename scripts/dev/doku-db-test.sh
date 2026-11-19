@@ -26,16 +26,16 @@ BRANCH="$(git branch --show-current | tr '/' '-')"
 REMOTE_DIR="/opt/work/doku-dev/${BRANCH:-detached}"
 
 # Tracked + untracked (nicht ignorierte) Dateien unter doku/ — node_modules bleibt draußen.
-FILES="$( (git ls-files doku; git ls-files --others --exclude-standard doku) | sort -u )"
+FILES="$( (git ls-files doku packages; git ls-files --others --exclude-standard doku packages) | sort -u )"
 
 echo "== doku-Arbeitsbaum nach $HOST:$REMOTE_DIR kopieren =="
 # shellcheck disable=SC2086
-tar czf - $FILES | ssh -i "$KEY" -o BatchMode=yes "$HOST" "mkdir -p '$REMOTE_DIR' && cd '$REMOTE_DIR' && rm -rf doku && tar xzf - && find doku -type f -name '*.js' -o -name '*.sql' -o -name '*.sh' | xargs -r sed -i 's/\r\$//'"
+tar czf - $FILES | ssh -i "$KEY" -o BatchMode=yes "$HOST" "mkdir -p '$REMOTE_DIR' && cd '$REMOTE_DIR' && rm -rf doku packages && tar xzf - && find doku packages -type f -name '*.js' -o -name '*.sql' -o -name '*.sh' | xargs -r sed -i 's/\r\$//'"
 
-MOUNTS="-v $REMOTE_DIR/doku:/src:ro -e NODE_PATH=/app/node_modules"
+MOUNTS="-v $REMOTE_DIR/doku:/src:ro -v $REMOTE_DIR/packages/stack-core:/opt/core/@emha/stack-core:ro -e NODE_PATH=/opt/core:/app/node_modules"
 
 echo "== Image bauen und Tests ausführen: $* =="
 # Das Passwort wird auf dem VPS aus .env gelesen (set -a; source) und per `-e PGPASSWORD` ohne
 # Wert an docker übergeben — identisch zu scripts/ci.sh, auch beim Netz (stack_db, vor der
 # Netz-Segmentierung stack_internal; docs/betrieb/netze.md).
-ssh -i "$KEY" -o BatchMode=yes "$HOST" "cd '$REMOTE_DIR' && docker build -q -t stack-doku-dev doku >/dev/null && set -a && source /opt/stack/.env && set +a && DB_NETZ=stack_db && { docker network inspect \$DB_NETZ >/dev/null 2>&1 || DB_NETZ=stack_internal; } && PGPASSWORD=\"\$PG_PASS\" docker run --rm --network \$DB_NETZ -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD $MOUNTS -w /src stack-doku-dev node --test $*"
+ssh -i "$KEY" -o BatchMode=yes "$HOST" "cd '$REMOTE_DIR' && docker build -q -t stack-doku-dev --build-context core=packages/stack-core doku >/dev/null && set -a && source /opt/stack/.env && set +a && DB_NETZ=stack_db && { docker network inspect \$DB_NETZ >/dev/null 2>&1 || DB_NETZ=stack_internal; } && PGPASSWORD=\"\$PG_PASS\" docker run --rm --network \$DB_NETZ -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD $MOUNTS -w /src stack-doku-dev node --test $*"

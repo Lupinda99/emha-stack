@@ -311,6 +311,15 @@ docker_version_ok() {
   [ "$haupt" -ge 24 ]
 }
 
+# compose_version_ok <version> — mindestens 2.17: ab da kennt compose build.additional_contexts,
+# über das jede App die gemeinsamen Bibliotheken (packages/stack-core) ins Image bekommt.
+compose_version_ok() {
+  local v="${1#v}" haupt neben
+  haupt="${v%%.*}"; neben="${v#*.}"; neben="${neben%%.*}"
+  case "$haupt$neben" in ""|*[!0-9]*) return 1 ;; esac
+  [ "$haupt" -gt 2 ] || { [ "$haupt" -eq 2 ] && [ "$neben" -ge 17 ]; }
+}
+
 pruefe_docker() {
   local version
   if ! command -v docker >/dev/null 2>&1; then
@@ -328,6 +337,10 @@ pruefe_docker() {
   fi
   if ! docker compose version --short >/dev/null 2>&1; then
     warnung "'docker compose' (v2) fehlt — das Paket docker-compose-plugin installieren."
+    return 1
+  fi
+  if ! compose_version_ok "$(docker compose version --short 2>/dev/null)"; then
+    warnung "docker compose ist zu alt, mindestens 2.17 wird gebraucht (build.additional_contexts für packages/stack-core)."
     return 1
   fi
   hinweis "Docker $version mit compose $(docker compose version --short 2>/dev/null)"
@@ -743,9 +756,26 @@ dienste_aus_bereichen() {
     [ -n "$bereich" ] || continue
     if [ -f "$bereich/Dockerfile" ]; then
       dienste="$dienste $(dienst_fuer_verzeichnis "$bereich")"
+    elif [ "$bereich" = "packages" ]; then
+      # Gemeinsame Bibliotheken (packages/stack-core): jede App, deren Dockerfile sie kopiert.
+      dienste="$dienste $(kern_dienste)"
     fi
   done
-  printf '%s\n' "${dienste# }"
+  # Doppelte entfernen (eine App kann über ihr Verzeichnis und über packages/ dazukommen),
+  # Reihenfolge der ersten Nennung bleibt.
+  # shellcheck disable=SC2086
+  printf '%s\n' "$(printf '%s\n' $dienste | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ $//')"
+}
+
+# kern_dienste — Compose-Dienste aller Apps, die @emha/stack-core ins Image kopieren
+# (COPY --from=core im Dockerfile, Compose additional_contexts core: ./packages/stack-core).
+kern_dienste() {
+  local datei liste=""
+  for datei in */Dockerfile; do
+    grep -q -- '--from=core' "$datei" || continue
+    liste="$liste $(dienst_fuer_verzeichnis "${datei%/Dockerfile}")"
+  done
+  printf '%s\n' "${liste# }"
 }
 
 # stack_aktualisieren <vorher> <nachher> — baut und startet neu, was sich geändert hat.

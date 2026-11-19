@@ -140,6 +140,13 @@ pruefe_falsch "23.0.1 reicht nicht"    docker_version_ok "23.0.1"
 pruefe_falsch "leer reicht nicht"      docker_version_ok ""
 pruefe_falsch "Unsinn reicht nicht"    docker_version_ok "kaputt"
 
+echo "== compose_version_ok (additional_contexts ab 2.17)"
+pruefe_wahr   "compose 2.29.0 reicht"  compose_version_ok "2.29.0"
+pruefe_wahr   "compose v2.17.0 reicht" compose_version_ok "v2.17.0"
+pruefe_wahr   "compose 5.5.1 reicht"   compose_version_ok "5.5.1"
+pruefe_falsch "compose 2.16.0 reicht nicht" compose_version_ok "2.16.0"
+pruefe_falsch "compose leer reicht nicht"   compose_version_ok ""
+
 # --- 3. Quoting und env_wert ----------------------------------------------------------------------
 
 echo "== .env-Quoting"
@@ -440,6 +447,17 @@ pruefe "Auswahl aus einer Änderungsliste" "doku sites-gateway" \
        "$(printf 'caddy\ndocs\ndoku\nsites\n' | dienste_aus_bereichen)"
 pruefe "Verzeichnisse ohne Dockerfile fallen raus" "" \
        "$(printf 'docs\nscripts\n' | dienste_aus_bereichen)"
+# packages/stack-core (@emha/stack-core) steckt in jedem Image mit COPY --from=core: eine Änderung
+# dort baut alle diese Dienste neu, jede App nur einmal.
+KERN="$(kern_dienste)"
+sortiert() { tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//'; }
+pruefe_wahr "kern_dienste nennt doku"          grep -qw doku <<<"$KERN"
+pruefe_wahr "kern_dienste nennt sites-gateway" grep -qw sites-gateway <<<"$KERN"
+pruefe_falsch "kern_dienste ohne remote"       grep -qw remote <<<"$KERN"
+pruefe "packages baut alle Kern-Dienste" "$KERN" \
+       "$(printf 'packages\n' | dienste_aus_bereichen)"
+pruefe "App und packages: jede App nur einmal" "$(sortiert <<<"$KERN")" \
+       "$(printf 'doku\npackages\n' | dienste_aus_bereichen | sortiert)"
 
 echo "== Postgres-Erweiterungen"
 pruefe "know braucht pg_trgm" "pg_trgm" "$(erweiterungen_fuer know)"

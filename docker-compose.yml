@@ -333,7 +333,10 @@ services:
 
   pass:
     <<: *node-app
-    build: ./pass
+    build:
+      context: ./pass
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -412,7 +415,10 @@ services:
 
   know:
     <<: *node-app
-    build: ./know
+    build:
+      context: ./know
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 512m
@@ -457,7 +463,10 @@ services:
 
   doku:
     <<: *node-app
-    build: ./doku
+    build:
+      context: ./doku
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 768m
@@ -545,7 +554,10 @@ services:
 
   convert:
     <<: *node-app
-    build: ./convert
+    build:
+      context: ./convert
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 1g
@@ -564,7 +576,10 @@ services:
 
   lookup:
     <<: *node-app
-    build: ./lookup
+    build:
+      context: ./lookup
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 768m
@@ -601,7 +616,10 @@ services:
 
   speak:
     <<: *node-app
-    build: ./speak
+    build:
+      context: ./speak
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 1g
@@ -637,7 +655,10 @@ services:
 
   share:
     <<: *node-app
-    build: ./share
+    build:
+      context: ./share
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 512m
@@ -685,7 +706,10 @@ services:
 
   go:
     <<: *node-app
-    build: ./go
+    build:
+      context: ./go
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 1g
@@ -727,7 +751,10 @@ services:
 
   profile:
     <<: *node-app
-    build: ./profile
+    build:
+      context: ./profile
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -761,7 +788,10 @@ services:
       - postgresql
 
   status:
-    build: ./status
+    build:
+      context: ./status
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     <<: *node-app
@@ -822,7 +852,10 @@ services:
 
   labels:
     <<: *node-app
-    build: ./labels
+    build:
+      context: ./labels
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -864,7 +897,10 @@ services:
   # liegt ausserhalb von Git.
   sites-gateway:
     <<: *node-app
-    build: ./sites
+    build:
+      context: ./sites
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -907,7 +943,10 @@ services:
   # Zugriff auf dasselbe /opt/client-sites, das sites-gateway nur lesend mountet.
   sites-admin:
     <<: *node-app
-    build: ./sites-admin
+    build:
+      context: ./sites-admin
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -935,7 +974,10 @@ services:
   # ausschliesslich ueber die interne API dieses Dienstes (CUSTOMERS_INTERNAL_SECRET).
   customers:
     <<: *node-app
-    build: ./customers
+    build:
+      context: ./customers
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 512m
@@ -1013,7 +1055,10 @@ services:
   # (ohne Login) nur das Meldeformular /f/<token> je Kunde, siehe Caddyfile.
   tickets:
     <<: *node-app
-    build: ./tickets
+    build:
+      context: ./tickets
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 768m
@@ -1107,7 +1152,10 @@ services:
   # runbooks: Prozessvorlagen (On-/Offboarding, Wartung) und Durchlaeufe mit Nachweis.
   runbooks:
     <<: *node-app
-    build: ./runbooks
+    build:
+      context: ./runbooks
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -1153,7 +1201,10 @@ services:
   # emergency: IT-Notfallhandbuch und Notfallkarte je Kunde (BSI-Muster), reine Druckstuecke.
   emergency:
     <<: *node-app
-    build: ./emergency
+    build:
+      context: ./emergency
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -1201,7 +1252,10 @@ services:
   # Netze edge (tickets:3000 für den Mail-Eingang, die übrigen Apps) und auth (authentik-server:9000, API).
   settings:
     <<: *node-app
-    build: ./settings
+    build:
+      context: ./settings
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 384m
@@ -1289,7 +1343,10 @@ services:
   # (lib/login-mail-client.js -> settings' POST /api/internal/portal/login-mail).
   portal:
     <<: *node-app
-    build: ./portal
+    build:
+      context: ./portal
+      additional_contexts:
+        core: ./packages/stack-core
     restart: unless-stopped
     logging: *default-logging
     # Review 2026-09-24, Befund 1 (Speicher-DoS über Uploads): portal ist die einzige App im Stack,
