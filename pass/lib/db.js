@@ -4,6 +4,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const { migrateSqlite } = require("@emha/stack-core/migrate");
 
 const DATA_DIR = process.env.PASS_DATA_DIR || "/data";
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -112,6 +113,9 @@ function getDb(file) {
   db.exec(SCHEMA);
   rebuildIfCiphertextNotNull(db);
   migrate(db);
+  // migrate() oben ist eingefroren (Architektur-Review M3): neue Schemaänderungen als Datei in
+  // pass/migrations/ (YYYYMMDDHHMM_name.sql|js), siehe docs/betrieb/migrationen.md.
+  migrateSqlite(db, { dir: path.join(__dirname, "..", "migrations") });
   if (!file) dbInstance = db;
   return db;
 }
