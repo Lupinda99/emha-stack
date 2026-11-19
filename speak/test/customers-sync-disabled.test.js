@@ -1,4 +1,4 @@
-// Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Kundenstamm-Abgleich aus: die Kundenrouten verhalten
+// Ohne Dienst-Schlüssel (früher: ohne CUSTOMERS_INTERNAL_SECRET) bleibt der Kundenstamm-Abgleich aus: die Kundenrouten verhalten
 // sich wie vor der Anbindung (lokale Anlage, keine Netzabhängigkeit) — die bestehende App braucht
 // also keinen erreichbaren Kundenstamm, um zu funktionieren.
 //
@@ -15,7 +15,7 @@ process.env.INTERNAL_SECRET = "test";
 require("@emha/stack-core/service-auth-testkit").uninstall("speak");
 delete process.env.CUSTOMERS_URL;
 
-const { app, CUSTOMERS_INTERNAL_SECRET } = require("../server");
+const { app, SERVICE_READY } = require("../server");
 
 let server;
 let base;
@@ -43,8 +43,8 @@ async function call(method, p, body) {
   return { status: res.status, data };
 }
 
-test("CUSTOMERS_INTERNAL_SECRET ist in dieser Umgebung tatsächlich leer", () => {
-  assert.equal(CUSTOMERS_INTERNAL_SECRET, "");
+test("ohne Dienst-Schlüssel ist der Abgleich in dieser Umgebung tatsächlich aus", () => {
+  assert.equal(SERVICE_READY, false);
 });
 
 test("Sync aus ohne Secret: Kunde anlegen bleibt lokal, ohne Netzzugriff auf den Kundenstamm", async () => {
