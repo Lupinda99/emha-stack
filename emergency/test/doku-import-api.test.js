@@ -21,7 +21,7 @@ function createCustomersStub() {
   const customers = new Map();
   let version = 0;
   const server = http.createServer((req, res) => {
-    if (req.headers["x-internal-auth"] !== SECRET) {
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) {
       res.writeHead(403, { "content-type": "application/json" });
       return res.end(JSON.stringify({ error: "Forbidden" }));
     }
@@ -68,7 +68,7 @@ function createDokuStub() {
   const server = http.createServer((req, res) => {
     calls++;
     const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(obj == null ? "" : JSON.stringify(obj)); };
-    if (req.headers["x-internal-auth"] !== SECRET) return send(404, { error: "Nicht gefunden" });
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) return send(404, { error: "Nicht gefunden" });
     const m = /^\/api\/internal\/customers\/([^/]+)\/emergency-facts$/.exec(new URL(req.url, "http://stub").pathname);
     if (!m || req.method !== "GET") return send(404, { error: "Nicht gefunden" });
     if (m[1] === "unbekannt") return send(404, { error: "Kunde nicht gefunden" });

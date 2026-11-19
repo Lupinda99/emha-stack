@@ -30,7 +30,9 @@ const STAFF = {
   "X-Authentik-Groups": "admins|tool-emergency",
 };
 function portal(customerCentralId, { scope = "all", secret = "portal-context-secret", auth = "portal-api-secret" } = {}) {
-  return { "X-Internal-Auth": auth, "X-Portal-Context": portalContext.sign({ contactCentralId: `k-${customerCentralId}`, customerCentralId, scope }, secret) };
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "portal-api-secret" ? require("@emha/stack-core/service-auth-testkit").headers("portal", "emergency") : v ? { "X-Internal-Auth": v } : {});
+  return { ...authOf(auth), "X-Portal-Context": portalContext.sign({ contactCentralId: `k-${customerCentralId}`, customerCentralId, scope }, secret) };
 }
 
 async function call(method, urlPath, { body, headers = STAFF } = {}) {

@@ -97,9 +97,24 @@ function headers(iss, aud, more = {}) {
   return out;
 }
 
+// Für Attrappen anderer Dienste in Tests: trägt die Anfrage ein gültiges Dienst-Token (an aud, sonst an
+// den im Token genannten Empfänger)? Liefert den Absender (iss) oder "". Ersetzt den früheren
+// Vergleich req.headers["x-internal-auth"] === "<geheimnis>".
+function accepts(req, aud) {
+  const h = (req && req.headers) || {};
+  const t = String(h["x-service-token"] || h["X-Service-Token"] || "");
+  if (!t) return "";
+  let to = aud;
+  if (!to) {
+    try { to = JSON.parse(Buffer.from(t.split(".")[1] || "", "base64url").toString("utf8")).aud; } catch { return ""; }
+  }
+  const v = serviceAuth.verifyServiceToken(t, { aud: to });
+  return v.ok ? v.iss : "";
+}
+
 // Umgebung, in der `iss` selbst signieren kann (für Absender-Tests mit eigenem env-Objekt).
 function envFor(iss, base = {}) {
   return { ...base, [`SERVICE_KEY_${envName(iss)}`]: pair(iss).priv, SERVICE_PUBKEYS: install(null, { env: {} }).SERVICE_PUBKEYS };
 }
 
-module.exports = { APPS, install, uninstall, on, off, without, token, headers, envFor, pair };
+module.exports = { APPS, install, uninstall, on, off, without, accepts, token, headers, envFor, pair };

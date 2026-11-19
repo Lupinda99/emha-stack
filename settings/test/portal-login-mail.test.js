@@ -44,12 +44,10 @@ test("PORTAL_API_SECRET öffnet NUR seine zwei engen Pfade, nicht die allgemeine
   assert.equal(noAuth.status, 403);
   const wrongAuth = await call("POST", "/api/internal/portal/login-mail", { headers: { "X-Internal-Auth": "falsch" }, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(wrongAuth.status, 403);
-  // Das allgemeine interne Geheimnis (das jeder App-Nachbar mit SETTINGS_INTERNAL_SECRET hätte)
-  // darf diesen Pfad weiterhin erreichen -- die Einschränkung gilt für PORTAL_API_SECRET, nicht
-  // umgekehrt (das wäre keine neue Rechteausweitung: wer SETTINGS_INTERNAL_SECRET hat, kann schon
-  // uneingeschränkt Mail versenden).
+  // Seit vf-w3b-auth: login-mail nur per Token von portal (lib/internal-callers.js) — ein anderer Dienst
+  // (früher mit dem allgemeinen SETTINGS_INTERNAL_SECRET) kommt hier nicht mehr durch.
   const withGeneral = await call("POST", "/api/internal/portal/login-mail", { headers: H.INTERNAL, body: { to: "kunde@example.com", link: VALID_LINK } });
-  assert.equal(withGeneral.status, 200);
+  assert.equal(withGeneral.status, 403);
 });
 
 test("gültige Anfrage: fester Betreff/Text, Link unverändert im Text, kein anderes Feld einschleusbar", async () => {

@@ -42,7 +42,7 @@ before(async () => {
   let nextId = 1;
   fakeCustomers = http.createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== "customers-test-secret") {
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) {
       res.statusCode = 403;
       res.end();
       return;

@@ -27,9 +27,11 @@ async function withApp(fn) {
   }
 }
 function post(base, body, secret = "cust-secret") {
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "cust-secret" ? require("@emha/stack-core/service-auth-testkit").headers("lookup", "status") : v ? { "X-Internal-Auth": v } : {});
   return fetch(`${base}/api/internal/monitors/from-lookup`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Internal-Auth": secret },
+    headers: { "Content-Type": "application/json", ...authOf(secret) },
     body: JSON.stringify(body),
   });
 }
@@ -84,9 +86,11 @@ test("ungültige Eingaben: 400", async () => {
 
 // --- Geräteakte (doku, Paket T 2026-09-24): POST /api/internal/monitors/from-device -------------
 function postDevice(base, body, secret = "cust-secret") {
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "cust-secret" ? require("@emha/stack-core/service-auth-testkit").headers("doku", "status") : v ? { "X-Internal-Auth": v } : {});
   return fetch(`${base}/api/internal/monitors/from-device`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Internal-Auth": secret },
+    headers: { "Content-Type": "application/json", ...authOf(secret) },
     body: JSON.stringify(body),
   });
 }

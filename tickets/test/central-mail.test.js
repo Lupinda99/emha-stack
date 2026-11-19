@@ -36,7 +36,7 @@ const fake = http.createServer((req, res) => {
     const body = raw ? JSON.parse(raw) : null;
     calls.push({ method: req.method, path: req.url, auth: req.headers["x-service-token"], body });
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== "settings-geheim") { res.statusCode = 403; return res.end("{}"); }
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) { res.statusCode = 403; return res.end("{}"); }
     if (req.url === "/api/internal/mail/status") return res.end(JSON.stringify(statusReply));
     if (req.url === "/api/internal/mail/send") {
       res.statusCode = sendStatus;

@@ -16,7 +16,7 @@ before(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     if (!state.up) { req.socket.destroy(); return; }
-    if (req.headers["x-internal-auth"] !== "perms-secret") { res.statusCode = 403; res.end(); return; }
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) { res.statusCode = 403; res.end(); return; }
     if (state.status !== 200) { res.statusCode = state.status; res.end(); return; }
     const user = url.searchParams.get("user");
     res.setHeader("Content-Type", "application/json");

@@ -23,7 +23,7 @@ const fakeRunbooks = http.createServer((req, res) => {
   req.on("end", () => {
     runbooksCalls.push({ method: req.method, url: req.url, auth: req.headers["x-service-token"], body: body ? JSON.parse(body) : null });
     res.setHeader("content-type", "application/json");
-    if (req.headers["x-internal-auth"] !== "console-secret") return res.writeHead(404).end("{}");
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) return res.writeHead(404).end("{}");
     if (req.url === "/api/internal/exercise-templates") return res.end(JSON.stringify({ templates: [{ id: 7, name: "Notfallübung Ransomware" }] }));
     if (req.url === "/api/internal/exercise-runs") return res.writeHead(201).end(JSON.stringify({ runId: 55, url: "https://runbooks.example/#/runs/55", status: "offen", progress: 0 }));
     if (req.url === "/api/internal/runs/55/summary?customer=" + encodeURIComponent(CENTRAL_A)) return res.end(JSON.stringify({ id: 55, status: "erledigt", progress: 100, url: "https://runbooks.example/#/runs/55" }));

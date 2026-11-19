@@ -19,15 +19,17 @@ let server;
 before(async () => {
   server = await H.listen(createApp({ directory: H.fakeDirectory({ users: { ben: { username: "ben", email: "ben@x.de", isActive: true } } }), deps: { lookup: H.fakeLookup, nodemailer: nm } }));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
-  require("@emha/stack-core/service-auth-testkit").install("settings");
+  // Der Client spricht hier als tickets (eine App mit Mailversand laut lib/internal-callers.js).
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
+  require("@emha/stack-core/service-auth").configure({ app: "tickets", log: { log() {}, warn() {} } });
 });
 after(() => server && server.close());
 
 test("Ohne Secret: { ok:false, reason:'kein-secret' }", async () => {
-  require("@emha/stack-core/service-auth-testkit").uninstall("settings");
+  require("@emha/stack-core/service-auth-testkit").uninstall("tickets");
   assert.deepEqual(await stackMail.sendMail({ to: "a@b.de", subject: "x", text: "y" }), { ok: false, reason: "kein-secret" });
   assert.equal((await stackMail.mailStatus()).ok, false);
-  require("@emha/stack-core/service-auth-testkit").install("settings");
+  require("@emha/stack-core/service-auth-testkit").install("tickets");
 });
 
 test("Nicht erreichbar: nicht-erreichbar statt Ausnahme", async () => {

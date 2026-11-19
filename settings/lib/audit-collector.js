@@ -102,6 +102,7 @@ function createCollector({
         res = await serviceFetch(app, url, {
           fetch: f,
           iss: LOCAL_APP,
+          env,
           headers: { accept: "application/json" },
           redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),

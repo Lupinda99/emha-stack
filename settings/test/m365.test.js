@@ -253,13 +253,13 @@ test("Nur Admins: Oberflächen-Routen 403 für Nicht-Admins", async () => {
 
 test("Interne API nur mit M365_SYNC_SECRET — nicht mit dem breiten internen Geheimnis", async () => {
   assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: H.INTERNAL })).status, 403);
-  assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: { "X-Internal-Auth": "proxy-test" } })).status, 401);
+  assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: { "X-Internal-Auth": "proxy-test" } })).status, 403);
   assert.equal((await call("GET", "/API/Internal/M365/tenants", { headers: H.INTERNAL })).status, 403);
   const ok = await call("GET", "/api/internal/m365/tenants", { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") } });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.data.tenants, []);
   // Das M365-Geheimnis öffnet sonst nichts.
-  assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": SYNC } })).status, 401);
+  assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": SYNC } })).status, 403);
 });
 
 test("Demo-Modus: verbinden legt Demo-Tenant an, doku bekommt Schnappschuss", async () => {

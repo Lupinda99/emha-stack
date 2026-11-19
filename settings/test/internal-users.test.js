@@ -59,5 +59,5 @@ test("interne Nutzerliste: Kundenstamm-Geheimnis bekommt nur Kennung und Namen a
   assert.ok(r.data.users.some((u) => u.username === "b.keller"));
   for (const u of r.data.users) assert.deepEqual(Object.keys(u).sort(), ["name", "username"]);
   // Nur lesend und nur dieser Pfad.
-  assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": "customers-test" } })).status, 401);
+  assert.equal((await call("GET", "/api/internal/mail/status", { headers: require("@emha/stack-core/service-auth-testkit").headers("customers", "settings") })).status, 403);
 });

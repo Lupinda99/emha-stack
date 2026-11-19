@@ -741,7 +741,9 @@ test("Internal-Auth-Gate: /healthz ohne Secret erreichbar, alles andere braucht 
 // --- Kundenportal Schritt 4: enge Verwaltungs-Endpunkte für customers -----------------------------
 
 async function internalAdminCall(method, url, { body, secret = "portal-admin-secret" } = {}) {
-  const headers = { Accept: "application/json", "X-Internal-Auth": secret };
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "portal-admin-secret" ? require("@emha/stack-core/service-auth-testkit").headers("customers", "portal") : v ? { "X-Internal-Auth": v } : {});
+  const headers = { Accept: "application/json", ...authOf(secret) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(base + url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   const text = await res.text();

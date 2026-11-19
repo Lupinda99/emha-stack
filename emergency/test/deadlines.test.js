@@ -15,7 +15,7 @@ process.env.INTERNAL_SECRET = "test";
 require("@emha/stack-core/service-auth-testkit").on("emergency", "customers", "doku", "go", "know", "labels", "lookup", "pass", "profile", "runbooks", "share", "sites", "speak", "status", "tickets");
 
 const stub = http.createServer((req, res) => {
-  res.writeHead(req.headers["x-internal-auth"] === "console-secret" ? 200 : 404, { "content-type": "application/json" });
+  res.writeHead(require("@emha/stack-core/service-auth-testkit").accepts(req) ? 200 : 404, { "content-type": "application/json" });
   res.end(JSON.stringify({ version: 0, customers: [], contacts: [] }));
 });
 

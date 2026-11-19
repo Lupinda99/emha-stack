@@ -20,11 +20,11 @@ let seenAuth = null;
 function createStub() {
   return http.createServer((req, res) => {
     const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
-    if (req.headers["x-internal-auth"] !== SECRET) return send(404, { error: "Nicht gefunden" });
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) return send(404, { error: "Nicht gefunden" });
     const u = new URL(req.url, "http://stub");
     if (u.pathname === "/api/internal/customers") return send(200, { version: 0, customers: [], contacts: [] });
     if (u.pathname === "/api/internal/staff-contacts") {
-      seenAuth = req.headers["x-internal-auth"];
+      seenAuth = req.headers["x-service-token"];
       if (stubDown) return send(500, { error: "kaputt" });
       return send(200, { contacts: [
         { username: "anna", name: "Anna Keller", email: "anna@example.test", telefon: "0731 1", mobil: "0171 2" },
@@ -65,7 +65,7 @@ test("GET /api/staff-contacts: freigegebene Kolleg:innen mit Nummer, über das K
   const data = await r.json();
   assert.equal(data.available, true);
   assert.deepEqual(data.contacts, [{ username: "anna", name: "Anna Keller", email: "anna@example.test", telefon: "0731 1", mobil: "0171 2" }]);
-  assert.equal(seenAuth, SECRET);
+  assert.match(String(seenAuth), /^v1./, "Dienst-Token statt Geheimnis");
 });
 
 test("GET /api/staff-contacts: profile gestört → available false, leere Liste (kein Fehler)", async () => {

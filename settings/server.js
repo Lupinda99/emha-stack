@@ -133,7 +133,7 @@ function createApp(options = {}) {
       return res.status(403).type("text/plain").send("Forbidden");
     }
     const token = serviceAuth.verifyRequestToken(req, { app: "settings" });
-    if (!token || !token.ok) return res.status(401).type("text/plain").send("Unauthorized");
+    if (!token || !token.ok) return res.status(403).type("text/plain").send("Forbidden"); // wie früher bei falschem Geheimnis
     const route = matchInternal(req.method, p.slice("/api/internal".length) || "/");
     if (!route || !route.apps.includes(token.iss)) {
       serviceAuth.logLimited(`deny:${token.iss}:${req.method}:${p}`, `service-auth: ${token.iss} darf ${req.method} ${p} nicht aufrufen — abgelehnt.`);

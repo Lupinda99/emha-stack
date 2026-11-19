@@ -82,13 +82,14 @@ test("Standard-Rolle: gilt für alle ohne Rolle, bearbeitbar, nicht löschbar, n
 
 test("interne Auskunft nur mit dem internen Geheimnis — customers mit seinem eigenen, nur lesend", async () => {
   assert.equal((await call("GET", "/api/internal/permissions?user=b.keller", { headers: H.ADMIN })).status, 403);
-  const kunden = { "X-Internal-Auth": "kunden-test" };
+  const kunden = require("@emha/stack-core/service-auth-testkit").headers("customers", "settings"); // früher das Kundenstamm-Geheimnis
+  assert.equal((await call("GET", "/api/internal/permissions?user=b.keller", { headers: { "X-Internal-Auth": "kunden-test" } })).status, 403, "altes Geheimnis allein öffnet nichts");
   assert.equal((await call("GET", "/api/internal/permissions?user=b.keller", { headers: kunden })).status, 200);
   assert.equal((await call("GET", "/api/internal/mail/status", { headers: kunden })).status, 403, "sonst nichts");
 });
 
 test("PERMS_READ_SECRET (pass) öffnet nur die Rechte-Auskunft, nichts sonst", async () => {
-  const rechte = { "X-Internal-Auth": "rechte-test" };
+  const rechte = require("@emha/stack-core/service-auth-testkit").headers("pass", "settings"); // früher PERMS_READ_SECRET
   const r = await call("GET", "/api/internal/permissions?user=b.keller", { headers: rechte });
   assert.equal(r.status, 200);
   assert.ok(Array.isArray(r.data.permissions));

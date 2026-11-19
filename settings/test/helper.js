@@ -1,6 +1,6 @@
 // Gemeinsame Hilfen der Tests. KEIN *.test.js.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("settings", { off: ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
+if (!process.env.SERVICE_KEY_SETTINGS) require("@emha/stack-core/service-auth-testkit").install("settings"); // Dienst-Schlüssel (vf-w3b-auth); eine Testdatei darf vorher eigene Einstellungen setzen
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -31,10 +31,22 @@ const ADMIN = {
   "Sec-Fetch-Site": "same-origin",
 };
 const USER = { ...ADMIN, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "b.keller@example.test", "X-Authentik-Groups": "tool-tickets" };
-const INTERNAL = require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"); // Dienst-Token (vf-w3b-auth)
+// Allgemeiner Dienst-Aufrufer (früher SETTINGS_INTERNAL_SECRET): call() setzt dafür je Pfad ein Token
+// eines Dienstes, den lib/internal-callers.js für diesen Pfad zulässt (bevorzugt tickets).
+const INTERNAL = Object.freeze({ __internal: true });
+
+function internalHeaders(method, url) {
+  const { matchInternal } = require("../lib/internal-callers");
+  const p = String(url).split("?")[0].toLowerCase().replace(/^\/api\/internal/, "") || "/";
+  const route = matchInternal(method, p);
+  const apps = route ? route.apps : ["tickets"];
+  const iss = apps.includes("tickets") ? "tickets" : apps[0];
+  return require("@emha/stack-core/service-auth-testkit").headers(iss, "settings");
+}
 
 function caller(getBase) {
   return async function call(method, url, { body, headers = ADMIN } = {}) {
+    if (headers === INTERNAL) headers = internalHeaders(method, url);
     const res = await fetch(getBase() + url, {
       method,
       headers: { ...headers, ...(body !== undefined ? { "content-type": "application/json" } : {}) },

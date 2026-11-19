@@ -35,7 +35,7 @@ const fake = http.createServer((req, res) => {
   req.on("end", () => {
     const url = new URL(req.url, "http://x");
     seen.push({ method: req.method, path: url.pathname, auth: req.headers["x-service-token"], ctx: req.headers["x-portal-context"], body: raw });
-    if (req.headers["x-internal-auth"] !== "portal-api-secret") return send(res, 404, {});
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) return send(res, 404, {});
     if (req.method === "GET" && url.pathname === "/api/internal/portal/contacts/k-1") {
       return send(res, 200, {
         contactId: "k-1", customerId: "c-1", name: "Petra Kunde", emailHash: "h", access: "all", context: CONTEXT,

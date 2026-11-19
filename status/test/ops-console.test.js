@@ -85,7 +85,9 @@ async function callApp(base, method, p, body) {
   return { status: res.status, data, headers: res.headers };
 }
 async function callConsole(base, p, secret = "cust-secret") {
-  const res = await fetch(base + p, { headers: { "X-Internal-Auth": secret } });
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "cust-secret" ? require("@emha/stack-core/service-auth-testkit").headers(/monitors\/(by-target|states)/.test(p) ? "doku" : "customers", "status") : v ? { "X-Internal-Auth": v } : {});
+  const res = await fetch(base + p, { headers: { ...authOf(secret) } });
   let data = null;
   try {
     data = await res.json();

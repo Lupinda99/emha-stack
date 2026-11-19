@@ -39,9 +39,10 @@ before(async () => {
 after(() => server && server.close());
 
 async function get(p, { secret = "console-secret", caller = "customers" } = {}) {
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "console-secret" ? require("@emha/stack-core/service-auth-testkit").headers(caller, "emergency") : v ? { "X-Internal-Auth": v } : {});
   const headers = {};
-  if (secret) headers["X-Internal-Auth"] = secret;
-  if (caller) headers["X-Origin-App"] = caller;
+  Object.assign(headers, authOf(secret));
   const res = await fetch(base + p, { headers });
   return { status: res.status, data: await res.json().catch(() => null) };
 }

@@ -175,7 +175,7 @@ test("Cockpit-Summary: bekannte central_id liefert Kennzahlen mit kind und uuid-
 
   const { app, server, base } = await listenApp();
   try {
-    const r = await fetch(`${base}/api/internal/customers/central-summary-1/summary`, { headers: { "X-Internal-Auth": "cust-secret" } });
+    const r = await fetch(`${base}/api/internal/customers/central-summary-1/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "status") } });
     assert.equal(r.status, 200);
     const data = await r.json();
     const byLabel = Object.fromEntries(data.items.map((i) => [i.label, i]));

@@ -131,7 +131,8 @@ test("Vorschlag: mit Kategorie + central_id fragt runbooks (Auth CUSTOMERS_INTER
   const sent = runbooksCalls[0];
   assert.equal(sent.method, "GET");
   assert.equal(sent.path, "/api/internal/rules?category=Neuer%20Mitarbeiter");
-  assert.equal(sent.headers["x-internal-auth"], "kunden-geheim", "dasselbe Secret wie doku/know, kein neues Geheimnis");
+  assert.match(String(sent.headers["x-service-token"]), /^v1./, "Dienst-Token");
+  assert.equal(sent.headers["x-internal-auth"], undefined, "kein altes Geheimnis");
 });
 
 test("Start: 400 ohne Vorlage, 400 ohne zentrale Kundenkennung — niemals automatisch, nur auf diesen Aufruf hin", async () => {

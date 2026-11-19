@@ -147,7 +147,9 @@ async function listen() {
   return { server, base: `http://127.0.0.1:${server.address().port}` };
 }
 async function get(base, p, secret = "cust-secret") {
-  const res = await fetch(base + p, { headers: secret ? { "X-Internal-Auth": secret } : {} });
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "cust-secret" ? require("@emha/stack-core/service-auth-testkit").headers("tickets", "status") : v ? { "X-Internal-Auth": v } : {});
+  const res = await fetch(base + p, { headers: authOf(secret) });
   let data = null;
   try { data = await res.json(); } catch { data = null; }
   return { status: res.status, data };

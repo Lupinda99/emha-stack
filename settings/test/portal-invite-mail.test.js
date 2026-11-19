@@ -19,7 +19,7 @@ const directory = H.fakeDirectory({
   users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
 });
 const nm = H.fakeNodemailer();
-const CUSTOMERS = require("@emha/stack-core/service-auth-testkit").headers("customers", "settings"); // Dienst-Token (vf-w3b-auth)
+const CUSTOMERS = require("@emha/stack-core/service-auth-testkit").headers("doku", "settings"); // Dienst-Token einer anderen App (früher: das breite CUSTOMERS_INTERNAL_SECRET)
 const PORTAL = require("@emha/stack-core/service-auth-testkit").headers("portal", "settings"); // Dienst-Token (vf-w3b-auth)
 const INVITE = require("@emha/stack-core/service-auth-testkit").headers("customers", "settings"); // Dienst-Token (vf-w3b-auth)
 const VALID_TOKEN = "a".repeat(43);

@@ -19,7 +19,7 @@ let consenting = [];
 let profileDown = false;
 const stub = http.createServer((req, res) => {
   const send = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
-  if (req.headers["x-internal-auth"] !== "console-secret") return send(404, {});
+  if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) return send(404, {});
   if (req.url.startsWith("/api/internal/customers")) return send(200, { version: 0, customers: [], contacts: [] });
   if (req.url === "/api/internal/staff-contacts") {
     if (profileDown) return send(500, { error: "kaputt" });

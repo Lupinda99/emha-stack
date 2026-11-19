@@ -22,7 +22,9 @@ let server;
 let base;
 const STAFF = { "X-Internal-Auth": "test", "X-Authentik-Username": "mmustermann", "X-Authentik-Name": "Max Mustermann", "X-Authentik-Groups": "admins|tool-runbooks" };
 function portal(customerCentralId, { scope = "all", secret = "portal-context-secret", auth = "portal-api-secret" } = {}) {
-  return { "X-Internal-Auth": auth, "X-Portal-Context": portalContext.sign({ contactCentralId: `k-${customerCentralId}`, customerCentralId, scope }, secret) };
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "portal-api-secret" ? require("@emha/stack-core/service-auth-testkit").headers("portal", "runbooks") : v ? { "X-Internal-Auth": v } : {});
+  return { ...authOf(auth), "X-Portal-Context": portalContext.sign({ contactCentralId: `k-${customerCentralId}`, customerCentralId, scope }, secret) };
 }
 async function call(method, p, { body, headers = STAFF } = {}) {
   const res = await fetch(base + p, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });

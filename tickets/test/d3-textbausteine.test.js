@@ -36,7 +36,7 @@ const ROLES = {
 };
 const fakeSettings = http.createServer((req, res) => {
   res.setHeader("Content-Type", "application/json");
-  if (req.headers["x-internal-auth"] !== "settings-test") { res.statusCode = 403; return res.end("{}"); }
+  if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) { res.statusCode = 403; return res.end("{}"); }
   const u = new URL(req.url, "http://x");
   const user = u.searchParams.get("user");
   if (u.pathname === "/api/internal/permissions") return res.end(JSON.stringify({ source: "rollen", roles: ["r"], permissions: ROLES[user] || [] }));

@@ -36,7 +36,7 @@ function createCentralStub() {
     return [...customers.values()].find((c) => !c.deletedAt && !c.purgedAt && c.name.trim().toLowerCase() === norm);
   }
   const server = http.createServer((req, res) => {
-    if (req.headers["x-internal-auth"] !== STUB_SECRET) {
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) {
       res.writeHead(403, { "content-type": "application/json" });
       return res.end(JSON.stringify({ error: "Forbidden" }));
     }
@@ -190,7 +190,7 @@ test("Cockpit-Summary eines Kunden im Papierkorb: 404 'Kunde im Papierkorb'", as
   const c = await createFilledCustomer("Papierkorb-Summary GmbH");
   await call("DELETE", `/api/customers/${c.id}`);
 
-  const res = await fetch(`${base}/api/internal/customers/${c.centralId}/summary`, { headers: { "X-Internal-Auth": STUB_SECRET } });
+  const res = await fetch(`${base}/api/internal/customers/${c.centralId}/summary`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "emergency") } });
   assert.equal(res.status, 404);
   assert.deepEqual(await res.json(), { error: "Kunde im Papierkorb" });
 });

@@ -220,7 +220,7 @@ test("Monatsbericht: Freigabe schreibt PDF fest; nur Kunde A mit scope all sieht
   assert.deepEqual((await call("GET", "/api/internal/portal/reports", { headers: A_OWN() })).data.reports, []);
   assert.equal((await call("GET", `/api/internal/portal/reports/${ref}`, { headers: A_OWN() })).status, 404);
   // Ohne Portal-Geheimnis/Kontext: 404.
-  assert.equal((await call("GET", `/api/internal/portal/reports/${ref}`, { headers: { "X-Internal-Auth": "portal-test-secret" } })).status, 404);
+  assert.equal((await call("GET", `/api/internal/portal/reports/${ref}`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "tickets") } })).status, 404);
   // Zurücknehmen: sofort weg, auch per Direkt-Kennung.
   const off = await call("DELETE", "/api/reports/monatsbericht/portal", { body: { customerId: custA, month } });
   assert.equal(off.data.released, false);

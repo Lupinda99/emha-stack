@@ -27,7 +27,7 @@ async function startFakePortal() {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== "portal-admin-test-secret") {
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) {
       res.statusCode = 404;
       res.end();
       return;
@@ -66,7 +66,7 @@ async function startFakeSettings() {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== "portal-invite-test-secret") {
+    if (!require("@emha/stack-core/service-auth-testkit").accepts(req)) {
       res.statusCode = 403;
       res.end();
       return;

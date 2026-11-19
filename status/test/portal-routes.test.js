@@ -93,8 +93,10 @@ async function withApp(fn) {
   }
 }
 function get(base, { auth = "portal-api-secret", context = ctx() } = {}) {
+  // Standard = Dienst-Token (seit vf-w3b-auth); ein anderes Geheimnis bleibt alter Header (Negativtest).
+  const authOf = (v) => (v === "portal-api-secret" ? require("@emha/stack-core/service-auth-testkit").headers("portal", "status") : v ? { "X-Internal-Auth": v } : {});
   const headers = { Accept: "application/json" };
-  if (auth) headers["X-Internal-Auth"] = auth;
+  Object.assign(headers, authOf(auth));
   if (context) headers["X-Portal-Context"] = context;
   return fetch(`${base}/api/internal/portal/monitors`, { headers });
 }
@@ -214,7 +216,7 @@ test("fremder Kunde sieht nur seine Monitore; Kunde im Papierkorb oder unbekannt
 
 test("Kennung aus der Anfrage wird nie übernommen (Query-Parameter wirkungslos)", async () => {
   await withApp(async (base) => {
-    const r = await fetch(`${base}/api/internal/portal/monitors?customer=cent-fremd&customerId=${fremd}`, { headers: { "X-Internal-Auth": "portal-api-secret", "X-Portal-Context": ctx() } });
+    const r = await fetch(`${base}/api/internal/portal/monitors?customer=cent-fremd&customerId=${fremd}`, { headers: { ...require("@emha/stack-core/service-auth-testkit").headers("portal", "status"), "X-Portal-Context": ctx() } });
     const data = await r.json();
     assert.ok(!data.monitors.some((m) => m.name === "Fremde Website"));
   });
