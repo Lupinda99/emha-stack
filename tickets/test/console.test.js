@@ -356,12 +356,12 @@ test("devices/tickets: falsches/fehlendes Secret und fehlende Parameter sind 404
   const url = `/api/internal/devices/tickets?customer=${CENTRAL}&device=g1`;
   assert.equal((await call("GET", url, { headers: {} })).status, 404);
   assert.equal((await call("GET", url, { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/devices/tickets?device=g1", { headers: CONSOLE_AUTH })).status, 404);
-  assert.equal((await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}`, { headers: CONSOLE_AUTH })).status, 404);
+  assert.equal((await call("GET", "/api/internal/devices/tickets?device=g1", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") })).status, 404);
+  assert.equal((await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") })).status, 404);
 });
 
 test("devices/tickets: unbekannter Kunde liefert leere Listen statt eines Fehlers", async () => {
-  const r = await call("GET", "/api/internal/devices/tickets?customer=unbekannt&device=g1", { headers: CONSOLE_AUTH });
+  const r = await call("GET", "/api/internal/devices/tickets?customer=unbekannt&device=g1", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.equal(r.status, 200);
   assert.deepEqual(r.data, { open: [], closed: [], canCreate: false });
 });
@@ -375,7 +375,7 @@ test("devices/tickets: offene und die letzten 10 erledigten Tickets eines Gerät
   })).data.id;
   const noDevice = (await call("POST", "/api/tickets", { body: { customerId, title: "Ohne Gerät" } })).data.id;
 
-  let r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=r5`, { headers: CONSOLE_AUTH });
+  let r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=r5`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.equal(r.data.open.length, 1);
   assert.equal(r.data.open[0].id, mine);
   assert.equal(r.data.open[0].title, "Server SRV-01 startet nicht");
@@ -385,7 +385,7 @@ test("devices/tickets: offene und die letzten 10 erledigten Tickets eines Gerät
   assert.ok(!r.data.open.some((t) => t.id === otherDevice || t.id === noDevice));
 
   await call("PATCH", `/api/tickets/${mine}`, { body: { status: "geloest" } });
-  r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=r5`, { headers: CONSOLE_AUTH });
+  r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=r5`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.equal(r.data.open.length, 0);
   assert.equal(r.data.closed.length, 1);
   assert.equal(r.data.closed[0].status, "geloest");
@@ -399,7 +399,7 @@ test("devices/tickets: eine Gerätereferenz ohne `key` (Altbestand vor Paket T) 
     JSON.stringify({ app: "doku", customerCentralId: CENTRAL, deviceId: "77", name: "Altgerät" }),
     id
   );
-  const r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=g77`, { headers: CONSOLE_AUTH });
+  const r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=g77`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.equal(r.data.open.length, 1);
   assert.equal(r.data.open[0].id, id);
 });
@@ -410,14 +410,14 @@ test("devices/tickets-by-device: falsches/fehlendes Secret ist 404, ohne Paramet
   const url = `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g1,r2`;
   assert.equal((await call("GET", url, { headers: {} })).status, 404);
   assert.equal((await call("GET", url, { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
-  const noCustomer = await call("GET", "/api/internal/devices/tickets-by-device?devices=g1", { headers: CONSOLE_AUTH });
+  const noCustomer = await call("GET", "/api/internal/devices/tickets-by-device?devices=g1", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.deepEqual(noCustomer.data, { items: [] });
-  const noDevices = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}`, { headers: CONSOLE_AUTH });
+  const noDevices = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.deepEqual(noDevices.data, { items: [] });
 });
 
 test("devices/tickets-by-device: unbekannter Kunde liefert jeden angefragten Schlüssel mit 0", async () => {
-  const r = await call("GET", "/api/internal/devices/tickets-by-device?customer=unbekannt&devices=g1,r2", { headers: CONSOLE_AUTH });
+  const r = await call("GET", "/api/internal/devices/tickets-by-device?customer=unbekannt&devices=g1,r2", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.deepEqual(r.data.items, [{ device: "g1", open: 0 }, { device: "r2", open: 0 }]);
 });
 
@@ -431,13 +431,13 @@ test("devices/tickets-by-device: zählt nur offene Tickets je Schlüssel, andere
   await call("PATCH", `/api/tickets/${solved}`, { body: { status: "geloest" } });
   await call("POST", "/api/tickets", { body: { customerId, title: "Noch ein Gerät", deviceRef: { deviceId: "88", customerCentralId: CENTRAL, name: "PC-88", key: "g88" } } });
 
-  const r = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=r55,g88,g123`, { headers: CONSOLE_AUTH });
+  const r = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=r55,g88,g123`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   const byDevice = Object.fromEntries(r.data.items.map((i) => [i.device, i.open]));
   assert.deepEqual(byDevice, { r55: 2, g88: 1, g123: 0 });
 });
 
 test("devices/tickets-by-device: ungültige Schlüssel (kein g<zahl>/r<zahl>) werden verworfen, kein Absturz", async () => {
-  const r = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g1,unfug,r`, { headers: CONSOLE_AUTH });
+  const r = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g1,unfug,r`, { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "tickets") });
   assert.deepEqual(r.data.items, [{ device: "g1", open: 0 }]);
 });
 
@@ -501,12 +501,12 @@ test("SLA-Wache: ein Alteintrag ohne Frist sperrt die damals laufende Frist (kei
 test("tickets/by-know-entry: falsches/fehlendes Secret und ungültige Kennung sind 404, nie 403/400", async () => {
   assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/1", { headers: {} })).status, 404);
   assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/1", { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/abc", { headers: CONSOLE_AUTH })).status, 404);
-  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/0", { headers: CONSOLE_AUTH })).status, 404);
+  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/abc", { headers: require("@emha/stack-core/service-auth-testkit").headers("know", "tickets") })).status, 404);
+  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/0", { headers: require("@emha/stack-core/service-auth-testkit").headers("know", "tickets") })).status, 404);
 });
 
 test("tickets/by-know-entry: kein Ticket mit dieser know_entry_id liefert eine leere Liste", async () => {
-  const r = await call("GET", "/api/internal/tickets/by-know-entry/999999", { headers: CONSOLE_AUTH });
+  const r = await call("GET", "/api/internal/tickets/by-know-entry/999999", { headers: require("@emha/stack-core/service-auth-testkit").headers("know", "tickets") });
   assert.equal(r.status, 200);
   assert.deepEqual(r.data, { tickets: [] });
 });
@@ -515,7 +515,7 @@ test("tickets/by-know-entry: liefert Nummer/Titel/Status/URL des verknüpften Ti
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Aus diesem Ticket entstand ein Artikel" } })).data.id;
   const ticket = db.prepare("SELECT number FROM tickets WHERE id = ?").get(id);
   db.prepare("UPDATE tickets SET know_entry_id = ?, know_entry_url = ? WHERE id = ?").run(42, "https://know.example.test/#/entries/42", id);
-  const r = await call("GET", "/api/internal/tickets/by-know-entry/42", { headers: CONSOLE_AUTH });
+  const r = await call("GET", "/api/internal/tickets/by-know-entry/42", { headers: require("@emha/stack-core/service-auth-testkit").headers("know", "tickets") });
   assert.equal(r.status, 200);
   assert.equal(r.data.tickets.length, 1);
   assert.equal(r.data.tickets[0].id, id);
