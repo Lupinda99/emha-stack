@@ -11,7 +11,7 @@
 //     über die interne settings-API (lib/settings-client.js).
 //   - Sicherheit: letzte Anmeldung aus Authentik (über settings), Links zu Passwort/MFA/Sitzungen.
 //   - Abwesenheit & Vertretung: Zeitraum + Vertreter; tickets zeigt beim Zuweisen einen Hinweis.
-const serviceAuth = require("./service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 const express = require("express");
 const path = require("path");
 const QRCode = require("qrcode");

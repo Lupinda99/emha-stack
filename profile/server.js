@@ -1,4 +1,4 @@
-require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
+require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem anderen (docs/betrieb/secrets.md)
 // profile.emha.app — self-service contact info (Straße/PLZ/Ort/Telefon) that Authentik itself
 // doesn't store. Name/E-Mail stay Authentik's own fields (read-only here, sourced from the
 // forward_auth headers) — this service only ever owns the columns Authentik doesn't have.
@@ -7,7 +7,7 @@ require("./lib/log-scrub").install(); // Log-Wächter vor allem anderen (docs/be
 // Diese Datei baut nur den Pool, legt das Schema an und lauscht — und das ausschliesslich, wenn
 // sie direkt gestartet wird (require aus einem Test hat keine Nebenwirkung).
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
-require("./lib/service-auth").configure({ app: "profile" });
+require("@emha/stack-core/service-auth").configure({ app: "profile" });
 const path = require("path");
 const fs = require("fs");
 const { Pool } = require("pg");

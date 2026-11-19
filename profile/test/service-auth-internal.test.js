@@ -17,7 +17,7 @@ const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 process.env.SERVICE_KEY_PROFILE = KEYS.profile.priv;
 process.env.SERVICE_PUBKEYS = APPS.map((a) => `${a}:${KEYS[a].pub}`).join(",");
 
-const sa = require("../lib/service-auth");
+const sa = require("@emha/stack-core/service-auth");
 const { createApp } = require("../lib/app");
 const { createSettingsClient } = require("../lib/settings-client");
 const T = (iss) => ({ "X-Service-Token": sa.signServiceToken({ iss, aud: "profile", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: KEYS[iss].priv } }) });

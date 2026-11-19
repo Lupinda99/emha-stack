@@ -6,7 +6,7 @@
 // Nie werfen: jede Antwort ist { ok, status, data } bzw. { ok:false, reason }. Ohne Geheimnis
 // (SETTINGS_INTERNAL_SECRET) ist der Client inert (reason "nicht-verbunden").
 "use strict";
-const { serviceFetch } = require("./service-auth");
+const { serviceFetch } = require("@emha/stack-core/service-auth");
 
 const TIMEOUT_MS = 4000;
 
