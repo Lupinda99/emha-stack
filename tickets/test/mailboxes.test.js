@@ -151,8 +151,16 @@ test("Postfach: Prüfungen (Server, Adresse, Passwort, doppelt, Gruppe)", async 
   await bad({ teamId: 99999 }, /Gruppe/);
   await bad({ defaultCategory: "Gibt es nicht" }, /Kategorie/);
   await bad({ defaultPriority: "sofort" }, /Priorität/);
-  const noRights = await call("POST", "/api/settings/mailboxes", { body: base, headers: NO_RIGHTS });
-  assert.equal(noRights.status, 403);
+  // Rechte des Nutzers ohne Admin-Gruppe: Standardrechte (settings ist im Test nicht erreichbar, von Hand gesetzt).
+  const PERMS = require("../lib/permissions").PERMS;
+  const orig = PERMS.permissionsFor;
+  PERMS.permissionsFor = async () => ({ source: "standard", roles: [], permissions: new Set(PERMS.STANDARD_KEYS) });
+  try {
+    const noRights = await call("POST", "/api/settings/mailboxes", { body: base, headers: NO_RIGHTS });
+    assert.equal(noRights.status, 403);
+  } finally {
+    PERMS.permissionsFor = orig;
+  }
 });
 
 test("Postfach ändern: leeres Passwort lässt das gespeicherte stehen, neues ersetzt es", async () => {

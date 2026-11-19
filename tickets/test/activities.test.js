@@ -138,6 +138,10 @@ test("Vorgabe-Zeitart: Vertragsvorgabe → zuletzt benutzte → AZ0, deaktiviert
 });
 
 test("doku-Benutzer: 404 (Endpunkt fehlt noch) heißt nur Geräte; Geheimfelder kommen nie durch", async () => {
+  // Bibliothekstest (früher mit Geheimnis-Parameter): die Anbindung tickets → doku ist hier an.
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  kit.on("tickets", "doku");
+  try {
   const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   const onlyDevices = async (url) => (url.endsWith("/devices") ? json(200, { devices: [{ id: 1, name: "SRV-01", type: "server" }] }) : json(404, {}));
   const r = await dokuSubjects.fetchSubjects("c-1", { secret: "s", fetchImpl: onlyDevices });
@@ -166,6 +170,9 @@ test("doku-Benutzer: 404 (Endpunkt fehlt noch) heißt nur Geräte; Geheimfelder 
   const down = await dokuSubjects.fetchSubjects("c-1", { secret: "s", fetchImpl: async () => { throw new Error("ECONNREFUSED"); } });
   assert.deepEqual({ available: down.available, devices: down.devices, users: down.users }, { available: false, devices: [], users: [] });
   await require("@emha/stack-core/service-auth-testkit").without("tickets", async () => { assert.equal((await dokuSubjects.fetchUsers("c-1", { secret: "" })).reason, "kein-secret"); });
+  } finally {
+    kit.off("tickets", "doku");
+  }
 });
 
 // --- HTTP ----------------------------------------------------------------------------------------

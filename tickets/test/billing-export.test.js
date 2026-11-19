@@ -64,6 +64,10 @@ test("Ohne settings: eingebautes CSV geht, DATEV braucht eine Vorlage", async ()
 });
 
 test("Vorlagen-Client: Liste aus settings, Zwischenspeicher bei Ausfall, Wahl nach Art", async () => {
+  // Bibliothekstest (früher mit Geheimnis-Parameter): die Anbindung tickets → settings ist hier an.
+  const kit = require("@emha/stack-core/service-auth-testkit");
+  kit.on("tickets", "settings");
+  try {
   let up = true;
   const fetchImpl = async () => (up
     ? { ok: true, status: 200, json: async () => ({ templates: [DATEV_TPL, { id: 8, name: "Fibu-CSV", kind: "csv", isDefault: false, config: { columns: ["laufnummer", "betrag"] } }] }) }
@@ -85,6 +89,9 @@ test("Vorlagen-Client: Liste aus settings, Zwischenspeicher bei Ausfall, Wahl na
   const storno = await client.render(snap, { format: "csv", templateId: 8, storno: true });
   assert.ok(storno.body.toString("utf8").includes("-120,00"));
   assert.equal(F.KINDS.datev_csv.file, "datev");
+  } finally {
+    kit.off("tickets", "settings");
+  }
 });
 
 test("Übertragen (P2): nur festgeschriebene Läufe, danach „übertragen“, kein zweites Mal; Storno meldet den Rest", async () => {
