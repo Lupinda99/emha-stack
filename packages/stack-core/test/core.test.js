@@ -174,6 +174,7 @@ const FUNCTIONS = {
   "stack-company": ["createCompanySource", "renderSignature", "addressLine"],
   "portal-context": ["sign", "verify", "hasSection"],
   http: ["headerUtf8", "appLock"],
+  migrate: ["migrateSqlite", "migratePostgres", "listMigrations", "validateMigrations", "checksumOf"],
 };
 for (const [lib, names] of Object.entries(FUNCTIONS)) {
   test(`${lib}.js exportiert die vereinbarten Funktionen`, () => {
