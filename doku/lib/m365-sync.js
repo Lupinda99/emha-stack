@@ -16,6 +16,7 @@
 // steht in der Datenbank und übersteht Neustarts) und per Knopf „Jetzt abgleichen" je Kunde.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const { computeSuggestions } = require("./m365-match");
 const { berlinParts } = require("./deadline-digest");
@@ -31,7 +32,6 @@ function cut(v, n = MAX_TEXT) {
 
 function settingsConfig(env = process.env) {
   return {
-    secret: String(env.M365_SYNC_SECRET || ""),
     baseUrl: String(env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
   };
 }
@@ -40,21 +40,21 @@ function settingsConfig(env = process.env) {
 function createSettingsM365Client({ fetch: fetchImpl, env = process.env } = {}) {
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   async function get(path, timeoutMs) {
-    const { secret, baseUrl } = settingsConfig(env);
-    if (!secret) throw Object.assign(new Error("M365_SYNC_SECRET ist nicht gesetzt — der Abgleich mit Microsoft 365 ist nicht eingerichtet."), { status: 503, code: "nicht-eingerichtet" });
+    const { baseUrl } = settingsConfig(env);
+    if (!serviceAuth.isReady()) throw Object.assign(new Error("Dienst-Schlüssel SERVICE_KEY_DOKU fehlt — der Abgleich mit Microsoft 365 ist nicht eingerichtet."), { status: 503, code: "nicht-eingerichtet" });
     let res;
     try {
-      res = await serviceFetch("settings", `${baseUrl}/api/internal/m365${path}`, { fetch: f, legacySecret: secret, headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+      res = await serviceFetch("settings", `${baseUrl}/api/internal/m365${path}`, { fetch: f, headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       throw Object.assign(new Error(`Einstellungen nicht erreichbar (${err.name === "TimeoutError" ? "Zeitüberschreitung" : err.message}).`), { status: 502 });
     }
     const data = await res.json().catch(() => ({}));
-    if (res.status === 403) throw Object.assign(new Error("Einstellungen lehnen den Abgleich ab (M365_SYNC_SECRET verschieden)."), { status: 502 });
+    if (res.status === 403) throw Object.assign(new Error("Einstellungen lehnen den Abgleich ab (Dienst-Token nicht zugelassen)."), { status: 502 });
     if (!res.ok) throw Object.assign(new Error(cut((data && data.error) || `Einstellungen antworten mit ${res.status}.`, 400)), { status: res.status });
     return data;
   }
   return {
-    configured: () => !!settingsConfig(env).secret,
+    configured: () => serviceAuth.isReady(env),
     tenants: () => get("/tenants", 15000),
     snapshot: (tenantId) => get(`/tenants/${encodeURIComponent(tenantId)}/snapshot`, 180000),
   };

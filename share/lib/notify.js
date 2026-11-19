@@ -1,3 +1,4 @@
+const serviceAuth = require("@emha/stack-core/service-auth");
 // Optional download/upload email notifications. Versandweg in fester Reihenfolge (Vertrag
 // Einstellungen, Abschnitt 5):
 //   1. eigener Umgebungs-SMTP (SHARE_SMTP_HOST …) — Mail direkt an die Adresse des Erstellers,
@@ -38,7 +39,7 @@ function createNotifier(env = process.env, deps = {}) {
     return { enabled: true, via: "umgebung", notify, from };
   }
 
-  if (!env.SETTINGS_INTERNAL_SECRET) {
+  if (!serviceAuth.isReady(env)) {
     return { enabled: false, via: null, notify: async () => {}, refresh: async () => false, start: () => null };
   }
 

@@ -2,6 +2,7 @@
 // je Check im Check-Lauf (firing beim Öffnen, resolved bei der Erholung), Knopf am Alarm, Schalter
 // je Check. Der Aufruf an tickets ist per setFetch ersetzt. Läuft nur mit TEST_DB=1 (test-db.js).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -12,7 +13,7 @@ if (!enabled) {
 } else {
   process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   process.env.TICKETS_URL = "http://tickets.test:3000";
-  process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   process.env.PUBLIC_BASE_URL = "https://doku.example.test";
   const express = require("express");
   const rmmMonitor = require("./rmm-monitor");
@@ -92,7 +93,7 @@ if (!enabled) {
     assert.equal(fired.length, 1);
     const b = fired[0].body;
     assert.equal(fired[0].url, "http://tickets.test:3000/api/internal/alerts");
-    assert.equal(fired[0].headers["X-Internal-Auth"], "alerts-secret");
+    assert.match(String(fired[0].headers["X-Service-Token"] || fired[0].headers["x-service-token"] || ""), /^v1\./);
     assert.equal(b.source, "doku-rmm");
     assert.equal(b.state, "firing");
     assert.equal(b.externalId, `check:${check}:device:${dev.id}`);
@@ -200,8 +201,8 @@ if (!enabled) {
   });
 
   test("ohne TICKETS_ALERTS_SECRET: Knopf antwortet 409, der Check-Lauf meldet nichts", async () => {
-    const saved = process.env.TICKETS_ALERTS_SECRET;
-    delete process.env.TICKETS_ALERTS_SECRET;
+    const saved = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+    require("@emha/stack-core/service-auth-testkit").uninstall("doku");
     try {
       const c = (await q(`INSERT INTO customers (name) VALUES ('Ohne GmbH') RETURNING id`)).rows[0].id;
       const dev = await device(c, "PC-OHNE");
@@ -213,7 +214,7 @@ if (!enabled) {
       const [a] = await alertsOf(dev, check);
       assert.equal((await http("POST", `/api/rmm/alerts/${a.id}/ticket`, {})).status, 409);
     } finally {
-      process.env.TICKETS_ALERTS_SECRET = saved;
+      require("@emha/stack-core/service-auth-testkit").install("doku");
     }
   });
 

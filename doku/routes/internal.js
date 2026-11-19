@@ -10,7 +10,7 @@ const centralCustomers = require("../central-customers");
 const { auditSources } = require("../lib/audit-source");
 
 module.exports = function register(app, deps) {
-  const { CUSTOMERS_INTERNAL_SECRET, CUSTOMERS_URL, DOMAIN, createAuditExport, expiringCredentialRows,
+  const { SERVICE_READY, CUSTOMERS_URL, DOMAIN, createAuditExport, expiringCredentialRows,
     expiringLicenseRows, logAudit, serviceAuth } = deps;
   // Erst weiter unten in server.js angelegt: beim Aufruf über deps auflösen.
   const briefPermissionSet = (...args) => deps.briefPermissionSet(...args);
@@ -27,11 +27,10 @@ module.exports = function register(app, deps) {
   // kein Secret), liefert diese Funktion eine leere Liste statt zu werfen: central-customers.js'
   // buildEmergencyFacts darf davon nie die übrigen Fakten (Geräte/Netz/Backup/M365) mit abbrechen.
   async function fetchCentralContacts(centralId) {
-    if (!CUSTOMERS_INTERNAL_SECRET || !centralId) return [];
+    if (!SERVICE_READY || !centralId) return [];
     try {
       const res = await serviceAuth.serviceFetch("customers", `${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(centralId)}/contacts`, {
         iss: "doku",
-        legacySecret: CUSTOMERS_INTERNAL_SECRET,
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(3000),
       });
@@ -47,7 +46,6 @@ module.exports = function register(app, deps) {
     "/api/internal/customers",
     centralCustomers.internalCustomersRouter({
       getPool: () => deps.pool,
-      secret: CUSTOMERS_INTERNAL_SECRET,
       domain: DOMAIN,
       expiringAssets: assetsRoutes.expiringAssets,
       expiringLicenses: expiringLicenseRows,
@@ -74,7 +72,6 @@ module.exports = function register(app, deps) {
     "/api/internal/export",
     require("../lib/customer-export-internal").customerExportHandler({
       getPool: () => deps.pool,
-      secret: CUSTOMERS_INTERNAL_SECRET,
       version: require("../package.json").version,
       buildItDokuPdf: (req, customerId, customerName) => buildItDokuPdfBuffer(req, customerId, customerName),
       getRackFullData: (rackId) => deps.getRackFullData(rackId),
@@ -93,7 +90,6 @@ module.exports = function register(app, deps) {
     "/api/internal",
     centralCustomers.internalConsoleRouter({
       getPool: () => deps.pool,
-      secret: CUSTOMERS_INTERNAL_SECRET,
       domain: DOMAIN,
       search: async (q, req) => globalSearch(q, { includeAgents: await consoleMayViewAgents(req) }),
       expiringAssets: assetsRoutes.expiringAssets,
@@ -131,7 +127,7 @@ module.exports = function register(app, deps) {
   // Alarme/Agent nur mit rmm.view, Zugangsdaten nur als Zahl und nur mit doku.secrets.
   app.use(
     "/api/internal/related",
-    require("../lib/related").relatedRouter({ getPool: () => deps.pool, secret: CUSTOMERS_INTERNAL_SECRET, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
+    require("../lib/related").relatedRouter({ getPool: () => deps.pool, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
   );
   // Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): GET /api/internal/devices/:key/brief. Absender
   // nur tickets (Dienst-Token, im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der Sperre wie die Endpunkte
@@ -139,12 +135,12 @@ module.exports = function register(app, deps) {
   // briefPermissionSet() — ohne Aufrufer oder tool-doku antwortet die Route `{}` (lib/device-brief.js).
   app.use(
     "/api/internal/devices",
-    require("../lib/device-brief").briefRouter({ getPool: () => deps.pool, secret: CUSTOMERS_INTERNAL_SECRET, permissionsOf: (req) => briefPermissionSet(req) })
+    require("../lib/device-brief").briefRouter({ getPool: () => deps.pool, permissionsOf: (req) => briefPermissionSet(req) })
   );
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
   // gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
   app.get("/api/internal/assistant-catalog", (req, res) => {
-    if (!centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"])) return res.status(404).end();
+    if (!centralCustomers.secretMatches(req, ["customers"])) return res.status(404).end();
     res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
   });
   // Kundenbericht (P10 monatsbericht): RMM-Kennzahlen eines Kunden und Monats für den Monatsbericht im
@@ -159,9 +155,8 @@ module.exports = function register(app, deps) {
     "/api/internal/report",
     require("../lib/customer-report").monthlyReportRouter({
       getPool: () => deps.pool,
-      secret: CUSTOMERS_INTERNAL_SECRET,
       // Absender nur der Service Desk (Kanten-Tabelle, Paket service-auth).
-      secretMatches: (req, secret) => centralCustomers.secretMatches(req, secret, ["tickets"]),
+      secretMatches: (req) => centralCustomers.secretMatches(req, ["tickets"]),
       findLocalId: centralCustomers.findLocalId,
       buildReport: (db, customerId, month, opts) => require("../rmm-monthly-report-routes").buildMonthlyReport(db, customerId, month, opts),
       coverageFor: (customerId) => rmmReconcile.coverageForCustomer(deps.pool, customerId),

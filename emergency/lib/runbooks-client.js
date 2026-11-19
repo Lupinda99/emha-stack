@@ -3,7 +3,8 @@
 // Geheimnis wie Kundenstamm- und doku-Abgleich, kein neues. Nur auf ausdrücklichen Klick.
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { serviceFetch } = serviceAuth;
 class RunbooksUnavailableError extends Error {
   constructor(message) {
     super(message || "Prozesse (runbooks) sind gerade nicht erreichbar.");
@@ -11,8 +12,8 @@ class RunbooksUnavailableError extends Error {
   }
 }
 
-function createRunbooksClient({ baseUrl, secret, fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}) {
-  const enabled = !!(baseUrl && secret);
+function createRunbooksClient({ baseUrl, fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}) {
+  const enabled = !!baseUrl && serviceAuth.isReady();
 
   async function call(method, path, body, { timeout = timeoutMs } = {}) {
     if (!enabled) throw new RunbooksUnavailableError("Prozesse (runbooks) sind nicht angebunden.");
@@ -21,7 +22,6 @@ function createRunbooksClient({ baseUrl, secret, fetchImpl = globalThis.fetch, t
       res = await serviceFetch("runbooks", `${baseUrl.replace(/\/+$/, "")}${path}`, {
         fetch: fetchImpl,
         iss: "emergency",
-        legacySecret: secret,
         method,
         headers: { accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,

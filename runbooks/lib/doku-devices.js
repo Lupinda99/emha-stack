@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 // Geräte eines Kunden aus doku holen (Kopie der Leseseite von tickets/lib/doku-devices.js,
 // Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2). runbooks kennt selbst keine Geräte;
 // die Auswahlliste beim Anlegen eines Durchlaufs kommt bei Bedarf über doku's internen Endpunkt.
@@ -38,8 +39,8 @@ function deviceList(data) {
   return [];
 }
 
-async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!secret) return { available: false, reason: "kein-secret", devices: [] };
+async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!serviceAuth.isReady()) return { available: false, reason: "kein-secret", devices: [] };
   if (!centralId) return { available: false, reason: "keine-central-id", devices: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -49,7 +50,6 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
     const res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
       fetch: doFetch,
       iss: "runbooks",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

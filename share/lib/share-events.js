@@ -6,6 +6,7 @@
 // In `data` nur Art, Anzahl Dateien und Download-Zähler — nie Token, Passwort, Nachricht oder
 // Dateinamen (die Freigabe-Kennung ist die interne uuid, NICHT das Link-Token).
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const path = require("path");
@@ -19,16 +20,16 @@ try {
 
 const state = { emitter: null, base: "" };
 
-function start({ dataDir, secret = process.env.CUSTOMERS_INTERNAL_SECRET || "", baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
+function start({ dataDir, baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
   state.base = String(publicBase || "").replace(/\/+$/, "");
-  if (!lib || !secret || !dataDir) {
-    if (log && typeof log.warn === "function") log.warn("share: Ereignisse aus (CUSTOMERS_INTERNAL_SECRET oder lib/stack-events.js fehlt).");
+  if (!lib || !serviceAuth.isReady() || !dataDir) {
+    if (log && typeof log.warn === "function") log.warn("share: Ereignisse aus (Dienst-Schlüssel oder lib/stack-events.js fehlt).");
     return null;
   }
   try {
     const adapter = lib.fileOutbox(path.join(dataDir, "events", "outbox.json"));
     adapter.init();
-    state.emitter = lib.createEventEmitter({ app: "share", baseUrl, secret, adapter, log });
+    state.emitter = lib.createEventEmitter({ app: "share", baseUrl, adapter, log });
     Promise.resolve(state.emitter.start()).catch((err) => log.warn("share: Ereignis-Outbox konnte nicht starten:", err.message));
   } catch (err) {
     log.warn("share: Ereignis-Outbox nicht verfügbar:", err.message);

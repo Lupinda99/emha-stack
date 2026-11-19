@@ -59,7 +59,7 @@ const app = express();
 // unten angelegt werden (wie früher die Closures im selben File).
 const deps = {
   get ASSISTANT_HANDOFF() { return ASSISTANT_HANDOFF; }, get BRAND_NAME() { return BRAND_NAME; },
-  get CUSTOMERS_INTERNAL_SECRET() { return CUSTOMERS_INTERNAL_SECRET; },
+  get SERVICE_READY() { return SERVICE_READY; },
   get CUSTOMERS_URL() { return CUSTOMERS_URL; }, get CUSTOMER_COLUMNS() { return CUSTOMER_COLUMNS; },
   get CustomersUnavailableError() { return CustomersUnavailableError; },
   get DATE_FIELD_LABELS() { return DATE_FIELD_LABELS; }, get DEVICE_TYPES() { return DEVICE_TYPES; },
@@ -192,7 +192,7 @@ app.get("/readyz", async (req, res) => {
 // tatsächlichen Request ausgewertet, zu dem Zeitpunkt ist `pool` längst zugewiesen (dasselbe
 // Hoisting, auf das sich /metrics weiter unten schon verlässt).
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const SERVICE_READY = serviceAuth.isReady();
 
 // Interne Dienst-Endpunkte vor der App-Sperre (Kundenstamm, Console, Bericht, Rückkanäle) → routes/internal.js
 require("./routes/internal")(app, deps);
@@ -247,7 +247,7 @@ app.use(
 // nur von customers, im Übergang CUSTOMERS_INTERNAL_SECRET, sonst 404) — daher ebenfalls VOR der Sperre.
 {
   const outboxRoutes = dokuEvents.outboxHandlers();
-  const fanoutSecretOk = (req) => centralCustomers.secretMatches(req, CUSTOMERS_INTERNAL_SECRET, ["customers"]);
+  const fanoutSecretOk = (req) => centralCustomers.secretMatches(req, ["customers"]);
   app.get("/api/internal/events/outbox-status", (req, res) => {
     if (!outboxRoutes || !fanoutSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     outboxRoutes.status(req, res);
@@ -263,7 +263,7 @@ const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 // kein Dienst-Token — Ausnahme nur GET /metrics für status (lib/metrics-access.js).
 const { metricsByService } = require("./lib/metrics-access");
 app.use((req, res, next) => {
-  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET) && !metricsByService(req, { customersSecret: CUSTOMERS_INTERNAL_SECRET })) {
+  if (!serviceAuth.hasLegacySecret(req, INTERNAL_SECRET) && !metricsByService(req)) {
     return res.status(403).type("text/plain").send("Forbidden");
   }
   next();
@@ -369,7 +369,7 @@ const ticketNote = require("./lib/ticket-note");
 app.use(ticketNote.viaTicketMiddleware({
   getPool: () => pool,
   currentUser: (req) => currentUser(req),
-  notify: (note) => ticketNote.notifyTicket(note, { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", secret: CUSTOMERS_INTERNAL_SECRET }),
+  notify: (note) => ticketNote.notifyTicket(note, { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000" }),
 }));
 
 // Everything under /api is doku's own data — block any mutation for a "doku-readonly" user here,
@@ -494,7 +494,6 @@ registerAttachmentRoutes(
 const sync = createCustomerSync({
   app: "doku",
   baseUrl: CUSTOMERS_URL,
-  secret: CUSTOMERS_INTERNAL_SECRET,
   // listLocal ohne Papierkorb-Zeilen: sonst wuerde die Adoption beim ersten Start jeden soft-
   // geloeschten doku-Kunden (z. B. "Bopp") als AKTIVEN Kunden im Kundenstamm anlegen, und alle
   // anderen Apps bekaemen ihn per Pull zurueck. Ein spaeteres Restore holt die Zeile ueber
@@ -535,7 +534,7 @@ const sync = createCustomerSync({
 
 // Kundengruppen (Migration 074): eigener, schlanker Abgleich neben der gemeinsamen Bibliothek, die das Feld
 // `groups` nicht kennt (lib/customer-groups-sync.js). Läuft nach jedem Kunden-Abgleich.
-const groupsSync = createGroupsSync({ pool, baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, log: console });
+const groupsSync = createGroupsSync({ pool, baseUrl: CUSTOMERS_URL, log: console });
 
 // Die Bibliothek bietet keinen Haken für "es wurde gerade etwas zusammengeführt" — ihr eigener
 // Hintergrund-Timer (sync.start()) schluckt das Ergebnis jedes Pulls stillschweigend. sync.stop()
@@ -560,8 +559,8 @@ async function pollCentralCustomers(reason) {
   }
 }
 async function startCentralCustomerSync() {
-  if (!CUSTOMERS_INTERNAL_SECRET) {
-    console.warn("doku: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
+  if (!SERVICE_READY) {
+    console.warn("doku: Dienst-Schlüssel SERVICE_KEY_DOKU fehlt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
     return;
   }
   await sync.start(); // Übernahme (adopt) + erster Pull

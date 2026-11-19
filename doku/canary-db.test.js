@@ -5,6 +5,7 @@
 // Ereignis rmm.canary_triggered (nicht für Demo-Kunden), Karte der Geräteseite und der Block im Heartbeat.
 // Läuft nur mit TEST_DB=1 (test-db.js), in der CI über scripts/ci.sh.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -17,7 +18,7 @@ if (!enabled) {
   process.env.DOMAIN = "example.test";
   process.env.REMOTE_HOST = "remote.example.test";
   process.env.TICKETS_URL = "http://tickets.test:3000";
-  process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   delete process.env.PUBLIC_BASE_URL;
   delete process.env.INCIDENT_ALLOW_HOSTS;
   const express = require("express");

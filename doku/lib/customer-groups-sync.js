@@ -98,7 +98,7 @@ async function apply(db, payload, { cursor = 0, now = Date.now() } = {}) {
   return { cursor: Math.max(cursor, max), customers: applied, groups: groupCount, held: heldAt !== null };
 }
 
-function createGroupsSync({ pool, baseUrl, secret, app = "doku", fetchImpl, log = console } = {}) {
+function createGroupsSync({ pool, baseUrl, app = "doku", fetchImpl, log = console } = {}) {
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   let running = null;
@@ -111,7 +111,7 @@ function createGroupsSync({ pool, baseUrl, secret, app = "doku", fetchImpl, log 
       try {
         const since = (await pool.query(`SELECT version FROM customer_groups_sync WHERE id = 1`)).rows[0];
         const cursor = since ? Number(since.version) || 0 : 0;
-        const headers = serviceHeaders("customers", { legacySecret: secret, iss: app, headers: { accept: "application/json" } });
+        const headers = serviceHeaders("customers", { iss: app, headers: { accept: "application/json" } });
         const res = await doFetch(`${root}/api/internal/customers?since=${cursor}`, { headers, signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();

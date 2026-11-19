@@ -1,3 +1,4 @@
+require("@emha/stack-core/service-auth-testkit").install("share"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createCustomersProxy } = require("../../lib/customersProxy");
@@ -21,13 +22,13 @@ function fakeFetch(customers, { ok = true, status = 200 } = {}) {
   return impl;
 }
 
-test("ohne CUSTOMERS_INTERNAL_SECRET liefert list() eine leere Liste und available:false, ohne fetch aufzurufen", async () => {
+test("ohne CUSTOMERS_INTERNAL_SECRET liefert list() eine leere Liste und available:false, ohne fetch aufzurufen", () => require("@emha/stack-core/service-auth-testkit").without("share", async () => {
   const fetchImpl = fakeFetch([{ id: "c1", name: "ACME" }]);
   const proxy = createCustomersProxy({ baseUrl: "http://customers:3000", secret: "", fetchImpl });
   const result = await proxy.list();
   assert.deepEqual(result, { customers: [], available: false });
   assert.equal(fetchImpl.calls(), 0);
-});
+}));
 
 test("list() ruft den Kundenstamm auf, filtert gelöschte/zusammengeführte Kunden heraus und sortiert nach Namen", async () => {
   const fetchImpl = fakeFetch([

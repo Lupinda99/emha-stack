@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("lookup"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // Feinschliff A (Tiefe-Audit T1): L-9 Abgleich mit status, L-10 Purge und Altdatei.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -67,7 +68,7 @@ test("L-9: Heute-Einträge für gelöschte (Warnung) und pausierte (Info) Monito
 test("L-9: monitorStates fragt status in Blöcken zu 200 ab; Fehler ändern nichts", async () => {
   const calls = [];
   const server = http.createServer((req, res) => {
-    calls.push({ url: req.url, auth: req.headers["x-internal-auth"] });
+    calls.push({ url: req.url, auth: req.headers["x-service-token"] });
     const ids = new URL(req.url, "http://x").searchParams.get("ids").split(",").map(Number);
     res.setHeader("content-type", "application/json");
     // Kennung 5 ist gelöscht (fehlt), 7 pausiert.
@@ -80,7 +81,7 @@ test("L-9: monitorStates fragt status in Blöcken zu 200 ab; Fehler ändern nich
     const r = await link.monitorStates([...ids, 7, "x"]);
     assert.equal(r.ok, true);
     assert.equal(calls.length, 2);
-    assert.ok(calls.every((c) => c.auth === "s"));
+    assert.ok(calls.every((c) => /^v1\./.test(String(c.auth))));
     assert.ok(calls[0].url.startsWith("/api/internal/monitors/states?ids=1,2,3"));
     assert.equal(r.states.has(5), false);
     assert.equal(r.states.get(7).active, false);
@@ -89,7 +90,7 @@ test("L-9: monitorStates fragt status in Blöcken zu 200 ab; Fehler ändern nich
   } finally {
     server.close();
   }
-  const noSecret = await createStatusLink({ baseUrl: "http://127.0.0.1:9", secret: "" }).monitorStates([1]);
+  const noSecret = await require("@emha/stack-core/service-auth-testkit").without("lookup", () => createStatusLink({ baseUrl: "http://127.0.0.1:9" }).monitorStates([1]));
   assert.equal(noSecret.ok, false);
   const down = await createStatusLink({ baseUrl: "http://127.0.0.1:9", secret: "s", timeoutMs: 500 }).monitorStates([1]);
   assert.equal(down.ok, false, "status nicht erreichbar: kein Ergebnis, also auch keine Rücknahme");
@@ -134,8 +135,8 @@ test("L-10: customersProxy.purgedIds() nur mit erreichbarem Kundenstamm", async 
   assert.deepEqual([...(await ok.purgedIds())], ["p"]);
   const down = createCustomersProxy({ app: "lookup", secret: "s", fetchImpl: async () => { throw new Error("weg"); }, log: { warn() {} } });
   assert.equal((await down.purgedIds()).size, 0, "nicht erreichbar: nichts löschen");
-  const none = createCustomersProxy({ app: "lookup", secret: "" });
-  assert.equal((await none.purgedIds()).size, 0);
+  const none = createCustomersProxy({ app: "lookup" });
+  await require("@emha/stack-core/service-auth-testkit").without("lookup", async () => assert.equal((await none.purgedIds()).size, 0));
 });
 
 test("L-10: Verlauf endgültig gelöschter Kunden wird entfernt, der Rest bleibt", () => {

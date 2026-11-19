@@ -124,12 +124,11 @@ app.get("/readyz", async (req, res) => {
 // dieser App (siehe docs/superpowers/specs/2026-09-21-kundenstamm-design.md, "Kunden-Cockpit") --
 // deshalb VOR der allgemeinen Internal-Auth-Sperre weiter unten registriert: alles, was hier
 // fertig beantwortet wird (auch eine Absage), erreicht diese nie.
-const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 // Für Deep-Links in Cockpit-Kacheln/KB-Vorschlägen zurück in diese App -- gleiche Vorgabe wie beim
 // Kundenstamm selbst (siehe docs/module/customers.md), Fallback auf DOMAIN oben.
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `https://know.${DOMAIN}`).replace(/\/+$/, "");
-const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL });
 // Kennungen der Kunden im zentralen Papierkorb (60 s Cache; leer, wenn der Kundenstamm fehlt).
 function trashedIds() {
   return customersProxy.trashedIds();
@@ -165,7 +164,7 @@ app.use(
     streamEntryPdf: (res, entry, attachmentNames) => streamEntryPdf(res, entry, attachmentNames, { customerView: true }),
   })
 );
-app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET, internalCallersFor));
+app.use("/api/internal", createInternalAuthMiddleware(internalCallersFor));
 
 // Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse" in
 // settings über customers) — hinter derselben Sperre wie alle internen Routen.
@@ -1235,7 +1234,6 @@ app.get("/api/entries/:id/similar", async (req, res) => {
 app.get("/api/entries/:id/tickets", async (req, res) => {
   const result = await ticketsInternal.ticketsForEntry(req.params.id, {
     baseUrl: process.env.TICKETS_URL || undefined,
-    secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
   });
   res.json(result);
 });

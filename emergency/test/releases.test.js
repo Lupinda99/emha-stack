@@ -1,6 +1,7 @@
 // Tiefe-Runde 2026-09-26: Freigabe mit festgeschriebenem Versionsstand (E1), Änderungsprotokoll mit
 // alten/neuen Werten und Ablauf-/Prüf-Erinnerungen (E2).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,9 +12,9 @@ process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergenc
 process.env.INTERNAL_SECRET = "test";
 // Attention-Route braucht das Kundenstamm-Geheimnis; der Kundenstamm selbst ist hier absichtlich
 // nicht erreichbar (Verbindung sofort abgelehnt) — Kunden werden direkt in der DB angelegt.
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").uninstall("emergency");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
@@ -231,13 +232,13 @@ test("E2: Sammelmail geht einmal je Monat an tool-emergency (Ereignis emergency.
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      received.push({ path: req.url, auth: req.headers["x-internal-auth"], body: JSON.parse(body || "{}") });
+      received.push({ path: req.url, auth: req.headers["x-service-token"], body: JSON.parse(body || "{}") });
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ sent: 1, skipped: [] }));
     });
   });
   await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
-  process.env.SETTINGS_INTERNAL_SECRET = "settings-secret";
+  require("@emha/stack-core/service-auth-testkit").install("emergency");
   process.env.SETTINGS_URL = `http://127.0.0.1:${stub.address().port}`;
   try {
     const now = Date.UTC(2031, 0, 15);
@@ -245,7 +246,7 @@ test("E2: Sammelmail geht einmal je Monat an tool-emergency (Ereignis emergency.
     assert.equal(first.sent, true);
     assert.equal(received.length, 1);
     assert.equal(received[0].path, "/api/internal/notify");
-    assert.equal(received[0].auth, "settings-secret");
+    assert.match(String(received[0].auth), /^v1\./);
     assert.equal(received[0].body.event, "emergency.review_due");
     assert.deepEqual(received[0].body.recipients, { groups: ["tool-emergency"] });
     assert.match(received[0].body.text, /Abgelaufen GmbH: abgelaufen seit 01\.01\.2020/);
@@ -253,7 +254,7 @@ test("E2: Sammelmail geht einmal je Monat an tool-emergency (Ereignis emergency.
     assert.deepEqual(second, { sent: false, reason: "schon-verschickt" });
     assert.equal(received.length, 1);
   } finally {
-    delete process.env.SETTINGS_INTERNAL_SECRET;
+    require("@emha/stack-core/service-auth-testkit").uninstall("emergency");
     delete process.env.SETTINGS_URL;
     stub.close();
   }

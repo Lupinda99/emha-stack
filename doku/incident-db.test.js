@@ -4,6 +4,7 @@
 // Zeitleiste → Aufheben → Abschluss. Dazu die Vorlage „Sicherheit" (Prüfskripte aus der
 // Bibliothek). Läuft nur mit TEST_DB=1 (test-db.js).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("./test-db");
@@ -15,7 +16,7 @@ if (!enabled) {
   process.env.DOMAIN = "emha.test";
   process.env.REMOTE_HOST = "remote.emha.test";
   process.env.TICKETS_URL = "http://tickets.test:3000";
-  process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
   delete process.env.PUBLIC_BASE_URL;
   delete process.env.INCIDENT_ALLOW_HOSTS;
   const express = require("express");

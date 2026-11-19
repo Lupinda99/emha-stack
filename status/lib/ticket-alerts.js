@@ -24,7 +24,8 @@
 // GLEICHEM Zustand wie die letzte wartende ersetzt diese (Dedupe). Zugestellt wird je externer ID
 // immer nur die älteste Meldung; neue Meldungen überholen wartende nie.
 "use strict";
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { serviceFetch } = serviceAuth;
 
 const TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 20;
@@ -82,12 +83,11 @@ async function wantsTicket(db, monitor, state) {
 function config() {
   return {
     baseUrl: String(process.env.TICKETS_URL || "http://tickets:3000").replace(/\/+$/, ""),
-    secret: process.env.TICKETS_ALERTS_SECRET || "",
   };
 }
 
 function enabled() {
-  return !!config().secret;
+  return serviceAuth.isReady();
 }
 
 function backoffMs(attempts) {
@@ -121,14 +121,13 @@ function payloadFor(db, monitor, { state, detail, url, at }) {
 
 // Ein Zustellversuch. { ok, action, ticket } | { ok: false, retry, error }
 async function deliver(body) {
-  const { baseUrl, secret } = config();
+  const { baseUrl } = config();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const res = await serviceFetch("tickets", `${baseUrl}/api/internal/alerts`, {
       fetch: fetchImpl,
       iss: "status",
-      legacySecret: secret,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),

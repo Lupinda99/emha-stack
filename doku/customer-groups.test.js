@@ -1,5 +1,6 @@
 // Kundengruppen in doku (Migration 074): Spiegel aus dem Kundenstamm (apply), Filter in der Geräteliste (SQL),
 // Katalog-Route, Hilfen und Wörter der Oberfläche (Kundenliste, RMM › Kunden, Geräte).
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

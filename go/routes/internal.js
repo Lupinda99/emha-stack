@@ -15,26 +15,15 @@
 "use strict";
 
 const serviceAuth = require("@emha/stack-core/service-auth");
-const crypto = require("crypto");
 const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
 const { sharedCustomersProxy } = require("../lib/customers");
 const { withoutTrashed } = require("../lib/customer-trash");
 const { BROKEN_ALERT_AFTER } = require("../lib/link-health");
 
-const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 // Gemeinsame Proxy-Instanz (lib/customers.js) für die Existenzprüfung (Wunsch 3) und die
 // Papierkorb-Kennungen — ein 60-s-Cache für alle Routen.
 const customersProxy = sharedCustomersProxy();
-
-// Timing-safe Vergleich gegen CUSTOMERS_INTERNAL_SECRET. Leeres Secret in der Umgebung -> immer
-// false (die Route antwortet dann mit 404, nicht 403 — sie soll nicht einmal ihre Existenz verraten).
-function isAuthorized(header, secret) {
-  if (!secret) return false;
-  const got = Buffer.from(header || "");
-  const want = Buffer.from(secret);
-  return got.length === want.length && crypto.timingSafeEqual(got, want);
-}
 
 // Reine Zähl-Logik, unabhängig vom echten Pool testbar (jedes Objekt mit `.query(sql, params)`
 // reicht).
@@ -55,7 +44,7 @@ function mount(app) {
   // Seit Paket service-auth: Dienst-Token vom Kundenstamm (alle drei Routen fragt nur customers an);
   // CUSTOMERS_INTERNAL_SECRET nur noch Übergang (zeitkonstant, im strikten Betrieb — Standard — abgelehnt).
   app.use("/api/internal", (req, res, next) => {
-    if (!serviceAuth.authenticateService(req, { app: "go", allow: ["customers"], legacy: CUSTOMERS_SECRET }).ok) return res.status(404).end();
+    if (!serviceAuth.authenticateService(req, { app: "go", allow: ["customers"] }).ok) return res.status(404).end();
     next();
   });
 
@@ -207,4 +196,4 @@ async function buildSearch(db, q, limit, baseUrl = BASE_URL, trashed = null) {
   return { results: results.slice(0, limit) };
 }
 
-module.exports = { mount, isAuthorized, buildSummary, buildAttention, buildSearch };
+module.exports = { mount, buildSummary, buildAttention, buildSearch };

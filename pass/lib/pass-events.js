@@ -9,6 +9,7 @@
 // CUSTOMERS_CALLER_SECRET (compose: CUSTOMERS_SECRET_PASS), das customers nur für
 // POST /api/internal/events annimmt. Ohne dieses Geheimnis bleiben Ereignisse aus.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 
@@ -21,15 +22,15 @@ try {
 
 const state = { emitter: null };
 
-function start(db, { secret = process.env.CUSTOMERS_CALLER_SECRET || "", baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
-  if (!lib || !secret) {
-    if (log && typeof log.warn === "function") log.warn("pass: Ereignisse aus (CUSTOMERS_CALLER_SECRET bzw. CUSTOMERS_SECRET_PASS fehlt).");
+function start(db, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
+  if (!lib || !serviceAuth.isReady()) {
+    if (log && typeof log.warn === "function") log.warn("pass: Ereignisse aus (Dienst-Schlüssel SERVICE_KEY_PASS oder lib/stack-events.js fehlt).");
     return null;
   }
   try {
     const adapter = lib.sqliteOutbox(db);
     adapter.init(); // synchron vor dem ersten emit()
-    state.emitter = lib.createEventEmitter({ app: "pass", baseUrl, secret, adapter, log });
+    state.emitter = lib.createEventEmitter({ app: "pass", baseUrl, adapter, log });
     Promise.resolve(state.emitter.start()).catch((err) => log.warn("pass: Ereignis-Outbox konnte nicht starten:", err.message));
   } catch (err) {
     log.warn("pass: Ereignis-Outbox nicht verfügbar:", err.message);

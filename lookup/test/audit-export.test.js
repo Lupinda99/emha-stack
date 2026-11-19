@@ -25,7 +25,7 @@ async function run(handler, query = {}, headers = { "x-stack-caller": "settings"
     json(b) { out.body = b; return this; },
     end() { return this; },
   };
-  await handler({ query, get: (h) => headers[h.toLowerCase()] }, res, (err) => { throw err; });
+  await handler({ query, serviceCaller: headers["x-stack-caller"], get: (h) => headers[h.toLowerCase()] }, res, (err) => { throw err; });
   return out;
 }
 

@@ -135,7 +135,7 @@ async function ckTableClick(e) {
     // Alarm → Ticket: Ticket-Regel je Check (Dreistufe, Paket P7).
     try {
       const r = await api(`/api/rmm/checks/${c.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ mode: t.dataset.mode }) });
-      if (r.ticket_mode !== "never" && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+      if (r.ticket_mode !== "never" && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (Dienst-Schlüssel fehlt) — bis dahin entsteht kein Ticket.");
       renderRmmChecks();
     } catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.ckDel) {

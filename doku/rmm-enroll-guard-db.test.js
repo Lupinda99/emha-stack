@@ -6,6 +6,7 @@
 //   Szenario 15  Notaus stoppt Skripte, lässt PROCESS_KILL durch; Stufe „nur Skripte"
 //   Szenario 18  Massen-Neustart: Bestätigung mit Zahl, Server nur mit Haken und Recht, Obergrenze,
 //                Bremse je Kunde/global (offen + letzte 30 min), Vorlauf
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { enabled, freshDb, applyMigration } = require("./test-db");

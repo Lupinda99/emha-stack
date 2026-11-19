@@ -5,6 +5,7 @@
 // down() bricht jede Verbindung ab — Ausfall ohne bekannte Antwort ist nach lib/stack-perms.js der
 // gesperrte Zustand. Setzt SETTINGS_URL und SETTINGS_PERMS_SECRET für diesen Testprozess.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("share"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const fs = require("fs");
 const http = require("http");
 
@@ -22,8 +23,8 @@ async function startFakeSettings(PERMS) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
-  delete process.env.SETTINGS_INTERNAL_SECRET;
-  process.env.SETTINGS_PERMS_SECRET = "perms-test";
+  require("@emha/stack-core/service-auth-testkit").uninstall("share");
+  require("@emha/stack-core/service-auth-testkit").install("share");
   return {
     set(user, perms) {
       state.answers[user] = perms;

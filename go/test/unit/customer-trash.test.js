@@ -1,5 +1,6 @@
 // Papierkorb des Kundenstamms in go (Variante B): reine Logik ohne Postgres/Netz.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("go"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { TRASH_MESSAGE, trashClause, hitsTrashClause, isTrashed, withoutTrashed, guardRow } = require("../../lib/customer-trash");
@@ -72,8 +73,8 @@ test("trashedIds(): Cache, Fehlschlag behält den bekannten Stand (auch gecacht)
   await proxy.trashedIds();
   assert.equal(calls, before, "auch der Fehlschlag gilt 60 s");
 
-  const noSecret = createCustomersProxy({ secret: "", fetchImpl });
-  assert.equal((await noSecret.trashedIds()).size, 0);
+  const noSecret = createCustomersProxy({ fetchImpl });
+  await require("@emha/stack-core/service-auth-testkit").without("go", async () => assert.equal((await noSecret.trashedIds()).size, 0));
 });
 
 test("buildAttention/buildSearch lassen Zeilen von Papierkorb-Kunden weg", async () => {

@@ -6,6 +6,7 @@
 // Parametern und was aus dem Ergebnis wird, nicht ob Postgres die Abfrage versteht (das prüft
 // central-db.test.js gegen die echte Datenbank). Läuft deshalb ungated bei jedem `node --test`.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");

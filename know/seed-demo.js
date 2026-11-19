@@ -290,7 +290,7 @@ function printHelp() {
       "  node seed-demo.js --help     Diese Hilfe anzeigen.",
       "",
       "Verbindungsdaten kommen wie beim Server selbst aus PGHOST/PGUSER/PGPASSWORD/PGDATABASE; die",
-      "Kundenkennung kommt aus dem Kundenstamm (CUSTOMERS_URL, CUSTOMERS_INTERNAL_SECRET).",
+      "Kundenkennung kommt aus dem Kundenstamm (CUSTOMERS_URL, Dienst-Schlüssel SERVICE_KEY_KNOW).",
     ].join("\n")
   );
 }
@@ -303,7 +303,6 @@ function customersLookup() {
   const { centralIdForName } = require("./lib/customerLink");
   const proxy = createCustomersProxy({
     baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-    secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
   });
   return async (name) => centralIdForName(name, await proxy.directory());
 }

@@ -5,6 +5,7 @@
 // releaseAt, Handlung über die Route der Oberfläche, Sonderalarme → not_resolvable, Cursor, 16 KB,
 // keine Skriptkörper/Parameter/Geheimnisse, Joblauf ≤ 50 Geräte, Marke „via api" und source 'api'.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");

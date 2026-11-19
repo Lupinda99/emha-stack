@@ -1,3 +1,4 @@
+require("@emha/stack-core/service-auth-testkit").install("go"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { berlinParts, isoWeek, inSendWindow, buildDigest, createDigestJob, WINDOW_DAYS, EVENT } = require("../../lib/link-digest");
@@ -54,21 +55,17 @@ test("buildDigest: fasst Klicks, Laender und Geraete je Link zusammen, auch bei 
   assert.match(d.text, /emha/);
 });
 
-test("createDigestJob: ohne SETTINGS_INTERNAL_SECRET ist runOnce/start ein No-Op", async () => {
-  const before = process.env.SETTINGS_INTERNAL_SECRET;
-  delete process.env.SETTINGS_INTERNAL_SECRET;
-  try {
+test("createDigestJob: ohne Dienst-Schlüssel ist runOnce/start ein No-Op", () => require("@emha/stack-core/service-auth-testkit").without("go", async () => {
+  {
     const job = createDigestJob({ pool: { query: async () => ({ rows: [] }) }, notify: async () => ({ ok: true }), baseUrl: "https://go.example.test", log: { error() {} } });
     assert.deepEqual(await job.runOnce({ now: MONDAY_IN_WINDOW, force: true }), { skipped: "kein-secret" });
     assert.equal(job.start(), null);
-  } finally {
-    if (before !== undefined) process.env.SETTINGS_INTERNAL_SECRET = before;
   }
-});
+}));
 
 test("createDigestJob: ausserhalb des Sendefensters ohne force -> uebersprungen, notify nie gerufen", async () => {
-  const before = process.env.SETTINGS_INTERNAL_SECRET;
-  process.env.SETTINGS_INTERNAL_SECRET = "test-secret";
+  const before = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").install("go");
   let notifyCalls = 0;
   try {
     const job = createDigestJob({ pool: { query: async () => ({ rows: [] }) }, notify: async () => { notifyCalls++; return { ok: true }; }, baseUrl: null, log: { error() {} } });
@@ -76,14 +73,14 @@ test("createDigestJob: ausserhalb des Sendefensters ohne force -> uebersprungen,
     assert.equal(r.skipped, "ausserhalb-fenster");
     assert.equal(notifyCalls, 0);
   } finally {
-    if (before === undefined) delete process.env.SETTINGS_INTERNAL_SECRET;
-    else process.env.SETTINGS_INTERNAL_SECRET = before;
+    if (before === undefined) require("@emha/stack-core/service-auth-testkit").uninstall("go");
+    else require("@emha/stack-core/service-auth-testkit").install("go");
   }
 });
 
 test("createDigestJob: im Fenster mit Daten wird genau einmal je Woche gesendet (Merker), danach uebersprungen", async () => {
-  const before = process.env.SETTINGS_INTERNAL_SECRET;
-  process.env.SETTINGS_INTERNAL_SECRET = "test-secret";
+  const before = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").install("go");
   const payloads = [];
   try {
     let call = 0;
@@ -107,7 +104,7 @@ test("createDigestJob: im Fenster mit Daten wird genau einmal je Woche gesendet 
     assert.equal(r2.skipped, "schon-gesendet");
     assert.equal(payloads.length, 1, "kein zweiter Versand in derselben Kalenderwoche");
   } finally {
-    if (before === undefined) delete process.env.SETTINGS_INTERNAL_SECRET;
-    else process.env.SETTINGS_INTERNAL_SECRET = before;
+    if (before === undefined) require("@emha/stack-core/service-auth-testkit").uninstall("go");
+    else require("@emha/stack-core/service-auth-testkit").install("go");
   }
 });

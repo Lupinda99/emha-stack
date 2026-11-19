@@ -49,13 +49,12 @@ function config() {
   const domain = process.env.DOMAIN || "localhost";
   return {
     baseUrl: String(process.env.TICKETS_URL || "http://tickets:3000").replace(/\/+$/, ""),
-    secret: process.env.TICKETS_ALERTS_SECRET || "",
     publicBase: String(process.env.PUBLIC_BASE_URL || `https://doku.${domain}`).replace(/\/+$/, ""),
   };
 }
 
 function enabled() {
-  return !!config().secret;
+  return serviceAuth.isReady();
 }
 
 function backoffMs(attempts) {
@@ -176,15 +175,14 @@ async function loadAlert(db, alertId) {
 
 // Ein Zustellversuch. Wirft nie; { ok, action, ticket } oder { ok: false, retry, error }.
 async function report(db, alert, state, { now = Date.now(), note = "" } = {}) {
-  const { baseUrl, secret, publicBase } = config();
-  if (!secret) return { ok: false, retry: false, error: "Die Ticket-Anbindung ist nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt)." };
+  const { baseUrl, publicBase } = config();
+  if (!serviceAuth.isReady()) return { ok: false, retry: false, error: "Die Ticket-Anbindung ist nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_DOKU fehlt)." };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const res = await serviceFetch("tickets", `${baseUrl}/api/internal/alerts`, {
       fetch: fetchImpl,
       iss: "doku",
-      legacySecret: secret,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payloadFor(alert, state, { publicBase, now, note })),
@@ -399,7 +397,7 @@ function ticketClosedRouter({ express, getPool, logAudit = null }) {
   const router = express.Router();
   // Erst das Geheimnis, dann der Rumpf — ein Fremder bekommt 404 und keinen Parser.
   // Dienst-Token von tickets (Paket service-auth), im Übergang TICKETS_ALERTS_SECRET.
-  router.use(serviceAuth.serviceAuth({ app: "doku", allow: ["tickets"], legacy: () => config().secret, rejectStatus: 404 }));
+  router.use(serviceAuth.serviceAuth({ app: "doku", allow: ["tickets"], rejectStatus: 404 }));
   router.post("/", express.json({ limit: "16kb" }), async (req, res) => {
     const v = validateTicketClosed(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -425,7 +423,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const alert = id ? await loadAlert(pool, id) : null;
     if (!alert || alert.customer_deleted_at) return res.status(404).json({ error: "Alarm nicht gefunden." });
     if (alert.status === "resolved") return res.status(409).json({ error: "Der Alarm ist schon aufgelöst." });
-    if (!enabled()) return res.status(409).json({ error: "Die Ticket-Anbindung ist nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt)." });
+    if (!enabled()) return res.status(409).json({ error: "Die Ticket-Anbindung ist nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_DOKU fehlt)." });
     const out = await report(pool, alert, "firing");
     if (!out.ok) return res.status(502).json({ error: out.error });
     await logAudit(pool, { customerId: alert.customer_id, entityType: "rmm_alerts", entityName: alert.device_name, action: "alert-ticket",

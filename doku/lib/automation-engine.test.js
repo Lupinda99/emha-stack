@@ -3,6 +3,7 @@
 // die Geheimnis-Versiegelung. Ohne Datenbank, ohne node_modules. Der Rest gegen Postgres:
 // automation-db.test.js.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, afterEach } = require("node:test");
 const assert = require("node:assert/strict");

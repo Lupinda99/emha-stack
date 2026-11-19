@@ -182,11 +182,10 @@ const PORTAL_DEMO_CUSTOMER = "Musterbau GmbH";
 // stammt (originApp „seed-demo“). Ein echter Kunde, der zufällig genauso heißt, bekommt die
 // Demo-Freigabe nie in sein Portal. Ohne Kundenstamm: null (Markierung wird übersprungen).
 async function findPortalDemoCustomer({ fetchImpl = globalThis.fetch, env = process.env } = {}) {
-  const secret = env.CUSTOMERS_INTERNAL_SECRET || "";
-  if (!secret) return null;
+  if (!require("@emha/stack-core/service-auth").isReady(env)) return null;
   const base = String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
   try {
-    const res = await serviceFetch("customers", `${base}/api/internal/customers?since=0`, { fetch: fetchImpl, env, legacySecret: secret, iss: "share", headers: { accept: "application/json" }, timeoutMs: 5000 });
+    const res = await serviceFetch("customers", `${base}/api/internal/customers?since=0`, { fetch: fetchImpl, env, iss: "share", headers: { accept: "application/json" }, timeoutMs: 5000 });
     if (!res.ok) return null;
     const data = await res.json();
     const hit = (Array.isArray(data.customers) ? data.customers : []).find((c) => c && c.name === PORTAL_DEMO_CUSTOMER && c.originApp === "seed-demo" && !c.deletedAt && !c.mergedInto);

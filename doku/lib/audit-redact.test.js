@@ -2,6 +2,7 @@
 // Kennung vormerken, an settings melden (Dienst-Token, nie das alte Geheimnis), erst nach Erfolg
 // austragen, sonst Fehlversuch zählen. Die Tabelle selbst prüft audit-redact-db.test.js.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -29,7 +30,7 @@ before(() => {
   const { privateKey } = crypto.generateKeyPairSync("ed25519");
   process.env.SERVICE_KEY_DOKU = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
   process.env.SETTINGS_URL = "http://settings.test:3000";
-  process.env.SETTINGS_INTERNAL_SECRET = "breites-geheimnis";
+  require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 after(() => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 

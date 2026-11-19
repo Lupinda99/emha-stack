@@ -6,6 +6,7 @@
 // allein, ob die Datei und `CUSTOMERS_INTERNAL_SECRET` da sind. So bleibt der Scheduler frei von
 // Fallunterscheidungen, und eine fehlende Kopie legt den Dienst nicht lahm.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 
@@ -16,8 +17,7 @@ function loadEmitter(db) {
   if (loaded) return emitter;
   loaded = true;
   emitter = null;
-  const secret = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-  if (!secret) return emitter;
+  if (!serviceAuth.isReady()) return emitter;
   let lib;
   try {
     // Absichtlich dynamisch: die Datei darf fehlen, ohne dass der Dienst kippt.
@@ -35,7 +35,6 @@ function loadEmitter(db) {
     emitter = lib.createEventEmitter({
       app: "status",
       baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-      secret,
       adapter,
     });
     // Nicht awaiten: der Aufrufer ist die Prüfschleife, die auf kein Netzwerkgespräch warten

@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("labels"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createDokuProxy } = require("../lib/doku-proxy");
@@ -17,14 +18,14 @@ function jsonResponse(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
-test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Fetch-Aufruf", async () => {
+test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Fetch-Aufruf", () => require("@emha/stack-core/service-auth-testkit").without("labels", async () => {
   const fetchImpl = fakeFetch(() => {
     throw new Error("darf nicht aufgerufen werden");
   });
   const proxy = createDokuProxy({ secret: "", fetchImpl, log: { warn() {} } });
   assert.deepEqual(await proxy.devices("c-1"), { devices: [], available: false });
   assert.equal(fetchImpl.calls.length, 0);
-});
+}));
 
 test("ohne centralId: leere Liste, available:false, kein Fetch-Aufruf", async () => {
   const fetchImpl = fakeFetch(() => {
@@ -74,7 +75,7 @@ test("erfolgreicher Abruf: richtige URL/Header, Felder auf feste Form gebracht",
     qrUrl: "https://doku.example.test/?customer=c-1#/geraete",
   });
   const [{ opts }] = fetchImpl.calls;
-  assert.equal(opts.headers["X-Internal-Auth"], "s3cr3t");
+  assert.match(String(opts.headers["X-Service-Token"] || opts.headers["x-service-token"] || ""), /^v1\./);
 });
 
 test("centralId wird in der URL kodiert", async () => {

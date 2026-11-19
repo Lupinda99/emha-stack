@@ -28,7 +28,7 @@ test("Watchlist-Läufe melden Befundwechsel an tickets — unter EINEM Schloss (
   assert.match(src, /fields: watchlistMerge\.CHECK_FIELDS,/);
   assert.match(src, /fields: watchlistMerge\.DIGEST_FIELDS,/);
   assert.match(src, /app\.put\("\/api\/watchlist\/:id\/ticket-rule", async/);
-  assert.match(src, /secret: process\.env\.TICKETS_ALERTS_SECRET \|\| ""/);
+  assert.doesNotMatch(src.replace(/^\s*\/\/.*$/gm, ""), /TICKETS_ALERTS_SECRET/, "kein altes Dienst-Geheimnis mehr (vf-w3b-auth)");
   // Löschen meldet feuernde Befunde als erledigt; Outbox wird nachgeholt; Digest-Erstlauf nach 10 min.
   assert.match(src, /watchTickets\.process\(\{ \.\.\.entry \}, \{ disable: true, reason: "Eintrag wurde von der Watchlist gelöscht\." \}\)/);
   assert.match(src, /watchTickets\.retryPending\(\)/);

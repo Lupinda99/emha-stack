@@ -2,6 +2,7 @@
 // und die doku-Routen /api/rmm/incidents/:id/duties* — ohne Datenbank (Attrappen-Pool) und ohne
 // emergency (Attrappen-fetch bzw. eingesetzter Client).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { createDutiesClient, EmergencyUnavailableError } = require("./lib/emergency-duties");
@@ -10,7 +11,7 @@ function fakeFetch(handler) {
   const calls = [];
   const impl = async (url, opts) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
-    calls.push({ url, method: opts.method, auth: opts.headers["X-Internal-Auth"], actor: decodeURIComponent(opts.headers["X-Doku-Actor"] || ""), body });
+    calls.push({ url, method: opts.method, auth: opts.headers["X-Service-Token"], actor: decodeURIComponent(opts.headers["X-Doku-Actor"] || ""), body });
     const r = await handler({ url, method: opts.method, body });
     if (r === "down") throw new Error("ECONNREFUSED");
     return { status: r.status, json: async () => r.data };
@@ -19,13 +20,15 @@ function fakeFetch(handler) {
 }
 const INC = { id: 41, title: "Vorfall #41: PC-07 (Ransomware)", url: "https://doku.test/#/rmm/vorfaelle/41", openedAt: "2026-09-26T08:00:00Z" };
 
-test("Client: ohne Geheimnis oder ohne Kundenkennung nichts anfragen", async () => {
+test("Client: ohne Dienst-Schlüssel oder ohne Kundenkennung nichts anfragen", async () => {
   const f = fakeFetch(() => ({ status: 200, data: {} }));
-  const off = createDutiesClient({ baseUrl: "http://emergency:3000", secret: "", fetchImpl: f.impl });
-  assert.equal(off.enabled, false);
-  assert.equal((await off.load("c1", INC)).available, false);
-  assert.equal(await off.register("c1", INC), null);
-  const on = createDutiesClient({ baseUrl: "http://emergency:3000", secret: "s", fetchImpl: f.impl });
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => {
+    const off = createDutiesClient({ baseUrl: "http://emergency:3000", fetchImpl: f.impl });
+    assert.equal(off.enabled, false);
+    assert.equal((await off.load("c1", INC)).available, false);
+    assert.equal(await off.register("c1", INC), null);
+  });
+  const on = createDutiesClient({ baseUrl: "http://emergency:3000", fetchImpl: f.impl });
   assert.match((await on.load(null, INC)).reason, /Kundenstamm/);
   assert.equal(f.calls.length, 0);
 });
@@ -35,7 +38,7 @@ test("Client: Anmelden schickt Öffnungszeit in ms und wirft nie", async () => {
   const c = createDutiesClient({ baseUrl: "http://emergency:3000/", secret: "s", fetchImpl: f.impl });
   assert.deepEqual(await c.register("c1", INC, "Anna"), { incident: { id: 1 } });
   assert.equal(f.calls[0].url, "http://emergency:3000/api/internal/customers/c1/incidents/doku/41");
-  assert.equal(f.calls[0].auth, "s");
+  assert.match(String(f.calls[0].auth), /^v1./);
   assert.equal(f.calls[0].body.openedAt, Date.parse(INC.openedAt));
   assert.equal(f.calls[0].actor, "Anna", "Name im Kopf, nicht im Body");
   assert.equal(f.calls[0].body.actor, undefined);
@@ -119,8 +122,10 @@ test("E11 Client: openDuties liefert nur offene/überfällige Fristen, ohne nach
   const down = createDutiesClient({ baseUrl: "http://e", secret: "s", fetchImpl: fakeFetch(() => "down").impl });
   assert.deepEqual(await down.openDuties("c1", 41), { checked: false });
   assert.equal(await down.close("c1", 41, { closedAt: Date.now() }), null, "wirft nie");
-  const off = createDutiesClient({ baseUrl: "http://e", secret: "", fetchImpl: f.impl });
-  assert.deepEqual(await off.openDuties("c1", 41), { checked: false });
+  await require("@emha/stack-core/service-auth-testkit").without("doku", async () => {
+    const off = createDutiesClient({ baseUrl: "http://e", fetchImpl: f.impl });
+    assert.deepEqual(await off.openDuties("c1", 41), { checked: false });
+  });
 });
 
 // --- Routen mit Attrappen ----------------------------------------------------------------------

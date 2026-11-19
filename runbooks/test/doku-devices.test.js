@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 // lib/doku-devices.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2) — Kopie der
 // Leseseite von tickets/lib/doku-devices.js, hier nur fetchDevices/cleanDevice.
 const { test } = require("node:test");
@@ -18,7 +19,7 @@ const json = (status, body) => ({ ok: status >= 200 && status < 300, status, jso
 
 test("fetchDevices: ohne Secret oder ohne centralId wird gar nicht erst gefragt", async () => {
   const impl = fakeFetch(() => json(200, { devices: [] }));
-  assert.deepEqual(await fetchDevices("c-1", { secret: "", fetchImpl: impl }), { available: false, reason: "kein-secret", devices: [] });
+  await require("@emha/stack-core/service-auth-testkit").without("runbooks", async () => { assert.deepEqual(await fetchDevices("c-1", { secret: "", fetchImpl: impl }), { available: false, reason: "kein-secret", devices: [] }); });
   assert.deepEqual(await fetchDevices(null, { secret: "s", fetchImpl: impl }), { available: false, reason: "keine-central-id", devices: [] });
   assert.equal(impl.calls.length, 0);
 });
@@ -35,7 +36,7 @@ test("fetchDevices: richtiger Pfad, richtige Header, Geräte bereinigt durchgere
   assert.equal(r.devices[0].location, "Schrank 1");
   assert.equal(r.devices[1].key, "gno-key", "ohne key fällt cleanDevice auf g<id> zurück");
   assert.equal(impl.calls[0].url, "http://doku:3000/api/internal/customers/c-7/devices");
-  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+  assert.match(String(impl.calls[0].options.headers["X-Service-Token"] || impl.calls[0].options.headers["x-service-token"] || ""), /^v1\./);
 });
 
 test("fetchDevices: `items` statt `devices` wird ebenfalls gelesen (ältere doku-Fassung)", async () => {

@@ -1,11 +1,12 @@
 // RMM-Alarm → Ticket, ohne Datenbank (Paket alarm-ticket): Nutzlast, Dedupe-Schlüssel, Regeln von
 // flush() (firing nach der Ticket-Regel des Checks, resolved nur mit vorhandenem Ticket), Fehlerpfad.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 
 process.env.TICKETS_URL = "http://tickets.test:3000";
-process.env.TICKETS_ALERTS_SECRET = "s";
+require("@emha/stack-core/service-auth-testkit").install("doku");
 process.env.PUBLIC_BASE_URL = "https://doku.example.test";
 const T = require("./alert-tickets");
 

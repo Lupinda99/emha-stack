@@ -6,6 +6,7 @@
 // Fenster, Papierkorb, inaktive Kunden), collectAblaufItems mit der neuen Quelle, der Erinnerungstakt
 // mit echtem Protokoll und GET /api/internal/deadlines.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -211,7 +212,7 @@ if (!enabled) {
   // --- Erinnerungstakt mit echtem Protokoll ------------------------------------------------------
 
   test("Erinnerungstakt: Garantie in 15 Tagen meldet die Stufen 90 und 30 genau einmal, Protokoll mit Art 'warranty'", async () => {
-    process.env.SETTINGS_INTERNAL_SECRET = "test";
+    require("@emha/stack-core/service-auth-testkit").install("doku");
     const sent = [];
     const job = createReminderJob({
       pool: db.pool,

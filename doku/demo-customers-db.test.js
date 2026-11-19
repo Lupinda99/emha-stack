@@ -2,6 +2,7 @@
 // kein Offline-Alarm im Check-Lauf, keine Alarm-Benachrichtigung, keine Fristen-Mail. Ein echter
 // Kunde daneben schon. Läuft nur mit TEST_DB=1 (test-db.js).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("./test-db");
@@ -73,7 +74,7 @@ if (!enabled) {
   });
 
   test("Fristen-Erinnerung übergeht Demo-Kunden", async () => {
-    process.env.SETTINGS_INTERNAL_SECRET = "x";
+    require("@emha/stack-core/service-auth-testkit").install("doku");
     const date = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
     const item = (cid, id) => ({ kind: "license", id, fieldKey: "ablaufdatum", customerId: cid, customer: cid === demo ? "Demo AG" : "Echt GmbH", title: "Lizenz", field: "Ablauf", date });
     const mails = [];
@@ -82,7 +83,7 @@ if (!enabled) {
       notify: async (p) => { mails.push(p.text); return { ok: true }; }, baseUrl: "", brandName: "",
     });
     await job.runOnce({ force: true });
-    delete process.env.SETTINGS_INTERNAL_SECRET;
+    require("@emha/stack-core/service-auth-testkit").uninstall("doku");
     assert.equal(mails.length, 1);
     assert.match(mails[0], /Echt GmbH/);
     assert.doesNotMatch(mails[0], /Demo AG/);

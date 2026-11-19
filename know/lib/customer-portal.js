@@ -39,9 +39,9 @@ function visibleEntrySql(param, prefix = "") {
   return `(${prefix}portal_visible = true AND ${prefix}portal_released_at IS NOT NULL AND (${prefix}visibility = 'alle' OR (${prefix}visibility = 'kunde' AND ${prefix}customer_central_id = ${param})))`;
 }
 
-// Dienst-Token von portal (Paket service-auth), im Übergang PORTAL_API_SECRET.
-function secretOk(req, secret) {
-  return serviceAuth.authenticateService(req, { app: "know", allow: ["portal"], legacy: secret }).ok;
+// Nur ein Dienst-Token von portal (Paket service-auth).
+function portalCallerOk(req) {
+  return serviceAuth.authenticateService(req, { app: "know", allow: ["portal"] }).ok;
 }
 
 function steps(value) {
@@ -79,15 +79,15 @@ function portalChanged(row) {
 }
 
 // deps: { pool, handbook: () => Handbuch-Objekt (lib/handbook.js), uploadDir,
-//         streamEntryPdf(res, entry, attachmentNames), apiSecret, contextSecret }
-function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf, apiSecret = process.env.PORTAL_API_SECRET || "", contextSecret = process.env.PORTAL_CONTEXT_SECRET || "" }) {
+//         streamEntryPdf(res, entry, attachmentNames), contextSecret }
+function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf, contextSecret = process.env.PORTAL_CONTEXT_SECRET || "" }) {
   const router = express.Router();
   // async-Handler an einem Router umhüllt der app.get-Wrapper in server.js nicht -- ohne das bliebe
   // eine Anfrage bei einem Datenbankfehler hängen (Review portal-inhalte).
   const wrap = (h) => (req, res, next) => Promise.resolve(h(req, res, next)).catch(next);
 
   router.use((req, res, next) => {
-    if (!secretOk(req, apiSecret)) return res.status(404).end();
+    if (!portalCallerOk(req)) return res.status(404).end();
     res.set("Cache-Control", "no-store");
     next();
   });

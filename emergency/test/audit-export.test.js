@@ -1,6 +1,7 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export liefert revisions an settings — hinter
 // CUSTOMERS_INTERNAL_SECRET wie /attention, Allowlist nur settings, Kontaktzeilen ohne Namen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,13 +10,13 @@ const path = require("path");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-auditexport-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 const L = require("@emha/stack-core/audit-export");
 
-const SETTINGS = { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "settings" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "emergency"); // Dienst-Token (vf-w3b-auth)
 let server;
 let base;
 async function get(p, headers = SETTINGS) {
@@ -37,7 +38,7 @@ after(() => server && server.close());
 
 test("Geheimnis wie /attention (404), Aufrufer nur settings (403)", async () => {
   assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" })).status, 404);
-  assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "console-secret", "X-Stack-Caller": "doku" })).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("doku", "emergency"))).status, 403);
 });
 
 test("Normalform: Zusammenfassung mit IP-Präfix, Feldnamen ohne Geheimnisfeld, Kontakt ohne Namen", async () => {

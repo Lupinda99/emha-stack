@@ -9,6 +9,7 @@
 // „Prüfung fällig" ist kein Klick, sondern ein Zeitpunkt: runReviewDue() (Wartungslauf) meldet je
 // Eintrag und Fälligkeit EINMAL (Merkzettel `entry_review_notices`, Schlüssel = Fälligkeitstag).
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 
@@ -21,14 +22,14 @@ try {
 
 const state = { emitter: null, pool: null, base: "" };
 
-function start(pool, { secret = process.env.CUSTOMERS_INTERNAL_SECRET || "", baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
+function start(pool, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", publicBase = "", log = console } = {}) {
   state.pool = pool;
   state.base = String(publicBase || "").replace(/\/+$/, "");
-  if (!lib || !secret) {
-    if (log && typeof log.warn === "function") log.warn("know: Ereignisse aus (CUSTOMERS_INTERNAL_SECRET oder lib/stack-events.js fehlt).");
+  if (!lib || !serviceAuth.isReady()) {
+    if (log && typeof log.warn === "function") log.warn("know: Ereignisse aus (Dienst-Schlüssel oder lib/stack-events.js fehlt).");
     return null;
   }
-  state.emitter = lib.createEventEmitter({ app: "know", baseUrl, secret, adapter: lib.pgOutbox(pool), log });
+  state.emitter = lib.createEventEmitter({ app: "know", baseUrl, adapter: lib.pgOutbox(pool), log });
   Promise.resolve(state.emitter.start()).catch((err) => log.warn("know: Ereignis-Outbox konnte nicht starten:", err.message));
   return state.emitter;
 }

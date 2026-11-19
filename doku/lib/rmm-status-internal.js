@@ -141,7 +141,7 @@ async function loadDevices(pool, now = Date.now(), { customerAuto = alertTickets
 
 // Dienst-Token von tickets (Paket service-auth), im Übergang TICKETS_ALERTS_SECRET.
 function secretOk(req) {
-  return serviceAuth.authenticateService(req, { app: "doku", allow: ["tickets"], legacy: process.env.TICKETS_ALERTS_SECRET || "" }).ok;
+  return serviceAuth.authenticateService(req, { app: "doku", allow: ["tickets"] }).ok;
 }
 
 function rmmStatusRouter({ express, getPool }) {

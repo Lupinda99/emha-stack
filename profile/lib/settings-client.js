@@ -7,18 +7,18 @@
 // (SETTINGS_INTERNAL_SECRET) ist der Client inert (reason "nicht-verbunden").
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const TIMEOUT_MS = 4000;
 
-function createSettingsClient({ url = process.env.SETTINGS_URL || "http://settings:3000", secret = process.env.SETTINGS_INTERNAL_SECRET || "", fetchImpl = fetch, timeoutMs = TIMEOUT_MS } = {}) {
+function createSettingsClient({ url = process.env.SETTINGS_URL || "http://settings:3000", fetchImpl = fetch, timeoutMs = TIMEOUT_MS } = {}) {
   async function call(method, path, body) {
-    if (!secret) return { ok: false, reason: "nicht-verbunden" };
+    if (!serviceAuth.isReady()) return { ok: false, reason: "nicht-verbunden" };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await serviceFetch("settings", url.replace(/\/+$/, "") + path, {
         fetch: fetchImpl,
-        legacySecret: secret,
         method,
         headers: { "Content-Type": "application/json", accept: "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -39,7 +39,7 @@ function createSettingsClient({ url = process.env.SETTINGS_URL || "http://settin
   }
   const q = (user) => `?user=${encodeURIComponent(user)}`;
   return {
-    connected: !!secret,
+    connected: !!serviceAuth.isReady(),
     notifications: (user) => call("GET", `/api/internal/user-notifications${q(user)}`),
     setNotifications: (user, changes) => call("PUT", `/api/internal/user-notifications${q(user)}`, changes),
     security: (user) => call("GET", `/api/internal/user-security${q(user)}`),

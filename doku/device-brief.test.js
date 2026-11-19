@@ -4,6 +4,7 @@
 // rmm.view, Zugangsdaten nur als Zahl mit doku.secrets), Kundenbindung, Schrankgeräte, die Wörter
 // des Agent-Zustands, Alarme, Aktivitäten (höchstens fünf) und die Route (nur Absender tickets).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");

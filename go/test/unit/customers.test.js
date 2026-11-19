@@ -1,9 +1,10 @@
 // lib/customers.js — Proxy zum zentralen Kundenstamm (Kundenstamm-Integrationsauftrag, Variante B).
+require("@emha/stack-core/service-auth-testkit").install("go"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createCustomersProxy } = require("../../lib/customers");
 
-test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Netzwerkzugriff", async () => {
+test("ohne Dienst-Schlüssel: leere Liste, available:false, kein Netzwerkzugriff", () => require("@emha/stack-core/service-auth-testkit").without("go", async () => {
   let calls = 0;
   const proxy = createCustomersProxy({
     baseUrl: "http://customers:3000",
@@ -16,7 +17,7 @@ test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Netzwer
   const r = await proxy.list();
   assert.deepEqual(r, { customers: [], available: false });
   assert.equal(calls, 0, "fetch darf ohne Secret gar nicht erst aufgerufen werden");
-});
+}));
 
 test("filtert gelöschte/zusammengeführte Kunden heraus und sortiert nach Name", async () => {
   const data = {

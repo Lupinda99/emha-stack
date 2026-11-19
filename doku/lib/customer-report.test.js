@@ -2,6 +2,7 @@
 // Form, die der Service Desk abruft — ohne Datenbank. Die Zahlen kommen aus dem vorhandenen
 // RMM-Monatsbericht (rmm-monthly-report-routes.js buildMonthlyReport), hier wird nur verdichtet.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const R = require("./rmm-monthly-report");
@@ -87,7 +88,7 @@ test("summarize: Backup ohne überwachte Jobs und Virenschutz ohne Zähler bleib
 
 // --- Router ----------------------------------------------------------------------------------------
 function req(over = {}) {
-  const headers = { "X-Internal-Auth": "geheim", ...(over.headers || {}) };
+  const headers = { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "doku"), ...(over.headers || {}) };
   return { method: "GET", path: "/monthly", query: { customer: "c-1", month: "2026-09" }, header: (n) => headers[n], ...over, headers: undefined };
 }
 function res() {
@@ -97,7 +98,8 @@ function res() {
   r.end = () => { r.ended = true; return r; };
   return r;
 }
-const secretMatches = (r, secret) => !!secret && r.header("X-Internal-Auth") === secret;
+// Wie in routes/internal.js: centralCustomers.secretMatches = Dienst-Token (seit vf-w3b-auth kein Geheimnis).
+const secretMatches = (r) => require("@emha/stack-core/service-auth").authenticateService(r, { app: "doku" }).ok;
 function router(over = {}) {
   return CR.monthlyReportRouter({
     getPool: () => ({}),
@@ -118,7 +120,7 @@ async function call(mw, r = req()) {
   return { out, nexted };
 }
 
-test("Router: Fremdes passiert (next), Geheimnis falsch/fehlend/leer = 404, nie 403", async () => {
+test("Router: Fremdes passiert (next), Geheimnis falsch/fehlend/leer = 404, nie 403", () => require("@emha/stack-core/service-auth-testkit").without("doku", async () => {
   assert.equal((await call(router(), req({ method: "POST" }))).nexted, true);
   assert.equal((await call(router(), req({ path: "/anderes" }))).nexted, true);
   const falsch = await call(router(), req({ headers: { "X-Internal-Auth": "falsch" } }));
@@ -126,7 +128,7 @@ test("Router: Fremdes passiert (next), Geheimnis falsch/fehlend/leer = 404, nie 
   assert.equal(falsch.out.ended, true);
   assert.equal((await call(router(), req({ headers: { "X-Internal-Auth": "" } }))).out.statusCode, 404);
   assert.equal((await call(router({ secret: "" }), req({ headers: { "X-Internal-Auth": "" } }))).out.statusCode, 404, "fail-closed");
-});
+}));
 
 test("Router: unbekannter oder fehlender Kunde = 404, ungültiger oder zukünftiger Monat = 400", async () => {
   assert.equal((await call(router(), req({ query: { customer: "unbekannt", month: "2026-09" } }))).out.statusCode, 404);

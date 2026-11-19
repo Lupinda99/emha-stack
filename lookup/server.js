@@ -68,12 +68,11 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Kunde oder Kunde im Papierkorb: 404, nie 403.
 // Seit Paket service-auth: Dienst-Token, Kachel und attention nur vom Kundenstamm (übrige Pfade:
 // jede App aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
-const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 // Welle C: das zentrale Protokoll (P12) holt nur settings ab.
 const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]], [/^\/audit-export\/?$/, ["settings"]]];
 app.use("/api/internal", (req, res, next) => {
   const hit = INTERNAL_CALLERS.find(([re]) => re.test(req.path));
-  if (!serviceAuth.authenticateService(req, { app: "lookup", allow: hit ? hit[1] : undefined, legacy: CUSTOMERS_SECRET }).ok) {
+  if (!serviceAuth.authenticateService(req, { app: "lookup", allow: hit ? hit[1] : undefined }).ok) {
     return res.status(404).json({ error: "Nicht gefunden" });
   }
   next();
@@ -164,7 +163,6 @@ app.get("/api/me", async (req, res) => {
 const customersProxy = createCustomersProxy({
   app: "lookup",
   baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 });
 
 app.get("/api/customers", async (req, res) => {
@@ -185,7 +183,6 @@ app.post(HISTORY_CHECK_ROUTES, async (req, res, next) => {
 // Watchlist → dauerhafter Monitor in status (Paket F), siehe lib/status-link.js.
 const statusLink = createStatusLink({
   baseUrl: process.env.STATUS_URL || "http://status:3000",
-  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 });
 
 // Watchlist-Befund → Ticket (Paket alarm-ticket), siehe lib/watch-tickets.js. Ohne
@@ -194,7 +191,6 @@ const statusLink = createStatusLink({
 // alle fünf Minuten in Reihenfolge nachgeholt; die Ticketnummer landet danach am Eintrag.
 const watchTickets = createWatchTickets({
   baseUrl: process.env.TICKETS_URL || "http://tickets:3000",
-  secret: process.env.TICKETS_ALERTS_SECRET || "",
   publicBase: process.env.PUBLIC_BASE_URL || `https://lookup.${process.env.DOMAIN || "localhost"}`,
   outboxFile: () => path.join(DATA_DIR, "ticket-outbox.json"),
   onDelivered: (body, out) => noteDeliveredTicket(body, out),

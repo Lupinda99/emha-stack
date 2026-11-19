@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`), für know
 // (Variante B des Integrations-Auftrags docs/superpowers/plans/2026-09-21-kundenstamm-integration-
 // auftrag.md: know speichert Kundennamen nur als Text, KEINE lokale Kundentabelle, KEINE Kopie der
@@ -92,7 +93,6 @@ const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set(), aliases: new Ma
 
 function createCustomersProxy({
   baseUrl = "http://customers:3000",
-  secret,
   fetchImpl,
   cacheMs = DEFAULT_CACHE_MS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -109,7 +109,6 @@ function createCustomersProxy({
   async function fetchCustomers() {
     const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
       fetch: doFetch,
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -150,7 +149,7 @@ function createCustomersProxy({
   const isFresh = (now) => cache && now - cache.at < cacheMs;
 
   async function cachedPart(key, empty, now) {
-    if (!secret) return empty();
+    if (!serviceAuth.isReady()) return empty();
     if (isFresh(now)) return cache[key];
     const recentFailure = failedAt !== null && now - failedAt < cacheMs;
     if (cache) {
@@ -168,7 +167,7 @@ function createCustomersProxy({
   return {
     // `now` ist injizierbar für Tests (deterministische Cache-Prüfung ohne echten Timer).
     async list(now = Date.now()) {
-      if (!secret) return { customers: [], available: false };
+      if (!serviceAuth.isReady()) return { customers: [], available: false };
       try {
         const { customers } = isFresh(now) ? cache : await refresh(now);
         return { customers, available: true };

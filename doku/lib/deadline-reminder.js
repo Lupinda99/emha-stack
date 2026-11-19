@@ -31,6 +31,7 @@
 // dass "genau eine Erinnerung je Stufe" verletzt würde: jede Stufe steht trotzdem nur einmal
 // (nämlich in dem Lauf, in dem sie zum ersten Mal erreicht wurde) in einer Mail.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const { berlinParts, daysUntil } = require("./deadline-digest");
 
@@ -200,7 +201,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
   let running = false;
 
   async function runOnce({ now = Date.now(), force = false } = {}) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
     if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const day = berlinDay(now);
     if (!force && lastDay === day) return { skipped: "schon-gelaufen" };
@@ -301,7 +302,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
   }
 
   function start(intervalMs = TICK_MS) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+    if (!serviceAuth.isReady()) return null;
     const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs);
     if (typeof timer.unref === "function") timer.unref();
     return timer;

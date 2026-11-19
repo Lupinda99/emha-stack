@@ -17,6 +17,7 @@
 // widerrufene Agenten (status = 'revoked') bleiben draußen — wie im Compliance-Bericht
 // (rmm-report.js), dessen Konventionen (LAST_CONTACT, Rechte) dieser Bericht übernimmt.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 // archiver wird erst in register() geladen (nicht hier oben): rmm-monthly-report-routes.test.js
 // braucht nur createMonthlyReportJob/inSendWindow und läuft ohne node_modules (Playbook-Testlauf
 // im nackten node:24-alpine) — ein Require auf Modulebene würde das brechen, obwohl der Test die
@@ -576,7 +577,7 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
   let running = false;
 
   async function runOnce({ now = Date.now(), force = false } = {}) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!serviceAuth.isReady()) return { skipped: "kein-secret" };
     if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
     const month = R.previousMonthKey(now);
     if (!force && lastMonth === month) return { skipped: "schon-gesendet" };
@@ -642,7 +643,7 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
   }
 
   function start(intervalMs = TICK_MS) {
-    if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+    if (!serviceAuth.isReady()) return null;
     const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs);
     if (typeof timer.unref === "function") timer.unref();
     return timer;

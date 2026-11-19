@@ -119,12 +119,11 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // (docs/module/customers.md). Immer 404, nie 403, bei fehlendem/falschem Secret -- verrät einem
 // falschen Aufrufer nicht, dass es die Route überhaupt gibt.
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL });
 // Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
 // SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
 function customersAuthOk(req, allow) {
-  return serviceAuth.authenticateService(req, { app: "share", allow, legacy: CUSTOMERS_INTERNAL_SECRET }).ok;
+  return serviceAuth.authenticateService(req, { app: "share", allow }).ok;
 }
 
 // Cockpit-Kachel für customers' Kundenakte ("Alle Werkzeuge", customers/lib/apps.js): Zahl

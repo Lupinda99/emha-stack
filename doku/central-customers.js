@@ -33,8 +33,8 @@ const enrollmentExpiry = require("./lib/enrollment-expiry");
 
 // Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
 // Übergang das gemeinsame Geheimnis (zeitkonstant, im strikten Betrieb — Standard — nicht mehr).
-function secretMatches(req, secret, allow) {
-  return serviceAuth.authenticateService(req, { app: "doku", allow, legacy: secret }).ok;
+function secretMatches(req, allow) {
+  return serviceAuth.authenticateService(req, { app: "doku", allow }).ok;
 }
 // Wer welchen internen Kundenpfad aufruft (Kanten-Tabelle, Inventar 2026-10-01).
 const CUSTOMER_PATH_CALLERS = {
@@ -1562,7 +1562,7 @@ async function buildReconcile(pool) {
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
 // `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
 // dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
-function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention }) {
+function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1570,7 +1570,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
     // Fristen (P17) liest außer der Console auch der Monatsbericht im Service Desk (P10); das
     // zentrale Protokoll (P12) holt nur settings ab.
     const allow = path === "/deadlines" ? ["customers", "tickets"] : path === "/audit-export" ? ["settings"] : ["customers"];
-    if (!secretMatches(req, secret, allow)) return res.status(404).end();
+    if (!secretMatches(req, allow)) return res.status(404).end();
     if (path === "/audit-export") return auditExport ? auditExport(req, res, next) : res.status(404).end();
     const pool = getPool();
 
@@ -1627,11 +1627,11 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
 // Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz }) {
+function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
-    if (!secretMatches(req, secret, CUSTOMER_PATH_CALLERS[m[2]])) return res.status(404).end();
+    if (!secretMatches(req, CUSTOMER_PATH_CALLERS[m[2]])) return res.status(404).end();
     // Kaputte %-Folge (URIError) ist eine unbekannte ID, kein 500 (Audit 2026-09-23).
     let centralId;
     try {
@@ -1676,14 +1676,14 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
 // erfolgreich antwortet — der nächste Pull setzt die lokale Zeile dann wieder auf inaktiv. Das zu
 // schließen bräuchte einen neuen internen Endpunkt im Kundenstamm selbst (außerhalb von doku/,
 // nicht Teil dieses Auftrags).
-async function reactivateCentral({ baseUrl, secret, centralId, actor, app = "doku", fetchImpl, timeoutMs = 5000 }) {
+async function reactivateCentral({ baseUrl, centralId, actor, app = "doku", fetchImpl, timeoutMs = 5000 }) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const extra = { "content-type": "application/json", accept: "application/json" };
   if (actor) extra["X-Actor"] = String(actor).slice(0, 150);
-  const headers = serviceAuth.serviceHeaders("customers", { legacySecret: secret, iss: app, headers: extra });
+  const headers = serviceAuth.serviceHeaders("customers", { iss: app, headers: extra });
   let res;
   try {
     // Echter Undelete im Kundenstamm (seit 2026-09-21 abends: POST …/restore); ein PUT status=aktiv

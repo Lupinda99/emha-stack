@@ -5,6 +5,7 @@
 // Images) — deshalb simuliert ein kleiner HTTP-Stub in dieser Datei die interne API
 // (match/since/create), gegen den lib/customers-sync.js wie gegen den echten Dienst spricht.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -105,7 +106,7 @@ test("Migration ist idempotent: central_id/number/active/central_version stehen 
 });
 
 test("Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Sync aus, die App läuft mit dem lokalen Kundenbestand weiter", async () => {
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("status");
   const { app, server, base } = await listenApp();
   try {
     assert.equal(app.locals.sync, null);
@@ -123,7 +124,7 @@ test("Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Sync aus, die App läuft mit dem
 });
 
 test("Cockpit-Summary: ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung antwortet die Route 404, nicht 403", async () => {
-  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("status");
   const { server, base } = await listenApp();
   try {
     const r = await fetch(`${base}/api/internal/customers/central-egal/summary`, { headers: { "X-Internal-Auth": "irgendwas" } });
@@ -134,7 +135,7 @@ test("Cockpit-Summary: ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung antwortet 
 });
 
 test("Cockpit-Summary: 403-frei, aber nur mit korrektem CUSTOMERS_INTERNAL_SECRET erreichbar; unbekannte central_id bleibt 404", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // für diesen Test unerheblich, wird nicht angesprochen
   const { app, server, base } = await listenApp();
   try {
@@ -157,7 +158,7 @@ test("Cockpit-Summary: 403-frei, aber nur mit korrektem CUSTOMERS_INTERNAL_SECRE
 // Seit der Ops-Console-Runde trägt jede Kachel ein `kind` (Vertrag 2.2) und der Deep-Link die
 // zentrale uuid statt der lokalen Zahl; „Gestört: n" ist durch eine Kachel JE Alarm ersetzt.
 test("Cockpit-Summary: bekannte central_id liefert Kennzahlen mit kind und uuid-Deep-Link", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
   const db = getDb();
   const custInfo = db.prepare("INSERT INTO customers (name, central_id, number, active, created_at) VALUES (?, ?, ?, 1, ?)").run("Summary-Kunde GmbH", "central-summary-1", "K-5001", Date.now());
@@ -207,7 +208,7 @@ test("POST /api/customers legt über den Stub zentral an und speichert central_i
       handle: (res, url, body) => jsonRoute(201, { customer: { id: "central-neu-1", name: body.name, number: "K-2001", version: 5 } })(res),
     },
   ]);
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = stubBase(stub);
   const { app, server, base } = await listenApp();
   try {
@@ -235,7 +236,7 @@ test("409-Dublette: der Kundenstamm lehnt ab, die App antwortet 409 mit existing
       handle: jsonRoute(409, { error: "Kunde existiert bereits", existing: { id: "central-dup", name: "Dublette GmbH" } }),
     },
   ]);
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = stubBase(stub);
   const { app, server, base } = await listenApp();
   try {
@@ -250,7 +251,7 @@ test("409-Dublette: der Kundenstamm lehnt ab, die App antwortet 409 mit existing
 });
 
 test("Kundenstamm nicht erreichbar: POST /api/customers antwortet 503, kein stiller lokaler Kunde", async () => {
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // kein Listener
   const { app, server, base } = await listenApp();
   try {
@@ -288,7 +289,7 @@ test("Adoption: ein Seed-Kunde ohne central_id bekommt über den Stub (match + s
       handle: jsonRoute(200, { version: 1, customers: [], contacts: [] }),
     },
   ]);
-  process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+  require("@emha/stack-core/service-auth-testkit").install("status");
   process.env.CUSTOMERS_URL = stubBase(stub);
   const { app, server } = await listenApp();
   try {

@@ -1,6 +1,7 @@
 // RMM-Monatsbericht: Zeitfenster und Versandschleife von createMonthlyReportJob — ohne Datenbank
 // (listCustomers/buildReport/buildPdf sind Attrappen, wie collectDeps in deadline-digest.test.js).
 // Seit rmm-bericht2: EINE Sammelmail mit allen Kunden-PDFs statt einer Mail je Kunde.
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const RR = require("./rmm-monthly-report-routes");
@@ -22,12 +23,12 @@ function report(customer, total = 2) {
 
 let secret;
 beforeEach(() => {
-  secret = process.env.SETTINGS_INTERNAL_SECRET;
-  process.env.SETTINGS_INTERNAL_SECRET = "x";
+  secret = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
+  require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 afterEach(() => {
-  if (secret === undefined) delete process.env.SETTINGS_INTERNAL_SECRET;
-  else process.env.SETTINGS_INTERNAL_SECRET = secret;
+  if (secret === undefined) require("@emha/stack-core/service-auth-testkit").uninstall("doku");
+  else require("@emha/stack-core/service-auth-testkit").install("doku");
 });
 
 test("inSendWindow: nur der 1. eines Monats, 06:00–07:59 Berlin", () => {
@@ -161,7 +162,7 @@ test("runOnce: scheitert der Versand eines Teils, bleibt der Monatsmerker aus (n
 });
 
 test("runOnce: ohne SETTINGS_INTERNAL_SECRET läuft nichts an", async () => {
-  delete process.env.SETTINGS_INTERNAL_SECRET;
+  require("@emha/stack-core/service-auth-testkit").uninstall("doku");
   const job = RR.createMonthlyReportJob({
     listCustomers: async () => { throw new Error("sollte nicht aufgerufen werden"); },
     buildReport: async () => null,

@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const X = require("./decommission-export");
 
 const C = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
-const ENV = { CUSTOMERS_URL: "http://customers.test:3000", CUSTOMERS_INTERNAL_SECRET: "geheim" };
+const ENV = require("@emha/stack-core/service-auth-testkit").envFor("doku", { CUSTOMERS_URL: "http://customers.test:3000" });
 const NOW = Date.parse("2026-10-01T12:00:00Z");
 const DAY = 24 * 3600 * 1000;
 
@@ -27,8 +27,8 @@ test("latestExportPackage: frisch (< 7 Tage), alt, keins, nicht erreichbar, ohne
   let r = await X.latestExportPackage(C, { fetchImpl: f, env: ENV, now: NOW });
   assert.deepEqual(r, { available: true, latest: { createdAt: NOW - 2 * DAY, downloadable: false }, fresh: true });
   assert.equal(f.calls[0].url, `http://customers.test:3000/api/internal/customers/${C}/export-package/latest`);
-  assert.equal(f.calls[0].init.headers["X-Internal-Auth"], "geheim");
-  assert.equal(f.calls[0].init.headers["X-Origin-App"], "doku");
+  assert.match(String(f.calls[0].init.headers["X-Service-Token"] || f.calls[0].init.headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(f.calls[0].init.headers["X-Origin-App"], undefined);
   f = fakeFetch(() => ({ body: { latest: { createdAt: NOW - 8 * DAY } } }));
   assert.equal((await X.latestExportPackage(C, { fetchImpl: f, env: ENV, now: NOW })).fresh, false);
   f = fakeFetch(() => ({ body: { latest: null } }));

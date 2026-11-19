@@ -2,6 +2,7 @@
 // und Zertifikat-Resttage je Monitor mit Kunde in der Normalform {kind, title, due, daysLeft, url,
 // severity}. Kundenfilter, Zeitraum, Papierkorb, nur aktive Monitore, kein Konfigurationsinhalt.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-deadlines-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 
@@ -23,7 +24,7 @@ db.prepare("UPDATE monitors SET active = 0 WHERE locked = 1").run();
 
 const CENTRAL_A = "0f9a1c2d-3e4b-4a5c-8d9e-0a1b2c3d4e5f";
 const CENTRAL_B = "11111111-2222-4333-8444-555555555555";
-const AUTH = { "X-Internal-Auth": "cust-secret" };
+const AUTH = require("@emha/stack-core/service-auth-testkit").headers("customers", "status"); // Dienst-Token (vf-w3b-auth)
 const DAY = 86400000;
 
 let server;

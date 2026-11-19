@@ -13,6 +13,7 @@
 // entscheidet, api.test.js prüft die Entscheidung ohne echte SQLite-Datei.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 
@@ -47,8 +48,8 @@ function normalizeFacts(data) {
 // Fehler, nur nichts zu holen (z. B. Kunde in dokus eigenem Papierkorb). Netzfehler/Timeout/5xx
 // werden zu DokuUnavailableError (status 503), damit der Aufrufer sie von "nichts da" unterscheiden
 // kann.
-async function fetchDokuFacts({ baseUrl, secret, centralId, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  if (!secret) throw new DokuUnavailableError("doku-Anbindung nicht konfiguriert (kein CUSTOMERS_INTERNAL_SECRET)");
+async function fetchDokuFacts({ baseUrl, centralId, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (!serviceAuth.isReady()) throw new DokuUnavailableError("doku-Anbindung nicht konfiguriert (kein Dienst-Schlüssel)");
   if (!centralId) throw new DokuUnavailableError("Kunde ist nicht mit dem Kundenstamm verknüpft");
   const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
   const root = String(baseUrl || "").replace(/\/+$/, "");
@@ -59,7 +60,6 @@ async function fetchDokuFacts({ baseUrl, secret, centralId, fetchImpl, timeoutMs
     res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/emergency-facts`, {
       fetch: doFetch,
       iss: "emergency",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

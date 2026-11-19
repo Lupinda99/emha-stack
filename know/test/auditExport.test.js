@@ -1,6 +1,6 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export in know (entry_events). Gemockter Pool:
 // geprüft werden Abfrage-Parameter, Wartezeit, Feld-Allowlist und Aufrufer-Allowlist; die Route
-// selbst hängt hinter der /api/internal-Sperre (CUSTOMERS_INTERNAL_SECRET) — Quelltext-Prüfung.
+// selbst hängt hinter der /api/internal-Sperre (Dienst-Token) — Quelltext-Prüfung.
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -27,7 +27,7 @@ function fakePool() {
 async function run(handler, query = {}, caller = "settings") {
   const out = { status: 200 };
   const res = { status(s) { out.status = s; return this; }, set() { return this; }, json(b) { out.body = b; return this; }, end() { return this; } };
-  await handler({ query, get: (h) => (h === "X-Stack-Caller" ? caller : "") }, res, (err) => { throw err; });
+  await handler({ query, serviceCaller: caller, get: () => "" }, res, (err) => { throw err; });
   return out;
 }
 
@@ -55,7 +55,7 @@ test("nur settings", async () => {
 test("Verdrahtung: Route hinter der /api/internal-Sperre, neben /attention", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   // Welle C: die Sperre prüft seit P1 Dienst-Tokens mit Absender-Allowlist (internalCallersFor).
-  const gate = src.indexOf('app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET, internalCallersFor));');
+  const gate = src.indexOf('app.use("/api/internal", createInternalAuthMiddleware(internalCallersFor));');
   const route = src.indexOf('app.get("/api/internal/audit-export", createAuditExport({ app: "know", sources: auditSources(() => pool) }));');
   const attention = src.indexOf('app.get("/api/internal/attention"');
   assert.ok(gate > 0 && route > gate, "hinter der Sperre");

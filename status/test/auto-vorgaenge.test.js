@@ -2,6 +2,7 @@
 // nie, monitors.ticket_mode, Migration 15) statt an/aus; „Kundenvorgabe" folgt dem Kundenschalter
 // „Automatische Vorgänge" aus customers (lib/customer-automation.js), Monitor ohne Kunde nur „immer".
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,11 +11,11 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-auto-vorgaenge-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "";
+require("@emha/stack-core/service-auth-testkit").uninstall("status");
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 process.env.TICKETS_URL = "http://tickets.test:3000";
-process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
-delete process.env.SETTINGS_INTERNAL_SECRET;
+require("@emha/stack-core/service-auth-testkit").install("status");
+require("@emha/stack-core/service-auth-testkit").uninstall("status");
 delete process.env.STATUS_SMTP_HOST;
 
 const Database = require("better-sqlite3");

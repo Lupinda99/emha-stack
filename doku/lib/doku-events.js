@@ -26,6 +26,7 @@
 // Client des Aufrufers (ein Fehler dort bräche dessen Transaktion ab). In `data` nur Kennungen,
 // Namen und Zustände — von Zugangsdaten nur der Verweis (Tabelle/Datensatz), nie ein Inhalt.
 "use strict";
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const crypto = require("crypto");
 const { AsyncLocalStorage } = require("async_hooks");
@@ -103,13 +104,13 @@ function publicBase() {
 }
 
 // Im Dienst: Emitter mit Postgres-Outbox (Migration 059). Ohne Geheimnis oder Bibliothek aus.
-function start(pool, { secret = process.env.CUSTOMERS_INTERNAL_SECRET || "", baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
+function start(pool, { baseUrl = process.env.CUSTOMERS_URL || "http://customers:3000", log = console } = {}) {
   state.pool = pool;
-  if (!lib || !secret) {
-    if (log && typeof log.warn === "function") log.warn("doku: Ereignisse aus (CUSTOMERS_INTERNAL_SECRET oder lib/stack-events.js fehlt).");
+  if (!lib || !serviceAuth.isReady()) {
+    if (log && typeof log.warn === "function") log.warn("doku: Ereignisse aus (Dienst-Schlüssel oder lib/stack-events.js fehlt).");
     return null;
   }
-  state.emitter = lib.createEventEmitter({ app: "doku", baseUrl, secret, adapter: lib.pgOutbox(pool), log });
+  state.emitter = lib.createEventEmitter({ app: "doku", baseUrl, adapter: lib.pgOutbox(pool), log });
   Promise.resolve(state.emitter.start()).catch((err) => log.warn("doku: Ereignis-Outbox konnte nicht starten:", err.message));
   return state.emitter;
 }

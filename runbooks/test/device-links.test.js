@@ -3,6 +3,7 @@
 // /api/internal/devices/runs (doku fragt das ab), GET /api/customers/:id/devices (Auswahlliste im
 // Anlegen-Dialog, proxied zu doku).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +12,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-device-links-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("runbooks");
 // Zeigt ins Leere: der Geräteproxy scheitert leise, das ist für den entsprechenden Test genau richtig.
 process.env.DOKU_URL = "http://127.0.0.1:1";
 

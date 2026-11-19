@@ -27,6 +27,7 @@
 // rack-routes.js.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
@@ -73,7 +74,7 @@ function fleetStateIndex(fleetItems, state) {
 const DEFAULT_TIMEOUT_MS = 3000;
 const LIST_TARGET_LIMIT = 200; // Sammelaufrufe für die Liste (status/tickets) — s. Punkt 3/4 oben.
 
-// opts.aud = Ziel-App des Dienst-Tokens, opts.legacySecret = altes Geheimnis (Übergang); Header
+// opts.aud = Ziel-App des Dienst-Tokens; Header
 // setzt serviceFetch (lib/service-auth.js, Paket service-auth).
 async function timeoutFetch(url, opts, timeoutMs, fetchImpl) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -99,12 +100,12 @@ function callerHeaders(caller) {
   return { "X-Console-Actor": u8(String(c.actor || "").slice(0, 150)), "X-Console-Groups": u8((c.groups || []).join("|")) };
 }
 
-async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!secret || !centralId || !deviceKey) return { available: false, open: [], closed: [], canCreate: false };
+async function fetchDeviceTickets({ ticketsUrl, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, open: [], closed: [], canCreate: false };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
-      { aud: "tickets", legacySecret: secret, headers: { ...callerHeaders(caller), accept: "application/json" } },
+      { aud: "tickets", headers: { ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -125,12 +126,12 @@ async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, ca
 // Muster wiederkehrender Störungen eines Geräts über tickets' `GET /api/internal/recurrences`
 // (Paket D2 wiederkehrend, 2026-10-01): „Alarm 4× in 30 Tagen – Problem-Ticket T-…“. Nur Anzeige;
 // dieselbe Rückwärtsregel wie fetchDeviceTickets — nie eine Ausnahme, die die Akte sprengt.
-async function fetchDeviceRecurrences({ ticketsUrl, secret, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!secret || !centralId || !deviceKey) return { available: false, items: [] };
+async function fetchDeviceRecurrences({ ticketsUrl, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, items: [] };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/recurrences?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
-      { aud: "tickets", legacySecret: secret, headers: { ...callerHeaders(caller), accept: "application/json" } },
+      { aud: "tickets", headers: { ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -146,13 +147,13 @@ async function fetchDeviceRecurrences({ ticketsUrl, secret, centralId, deviceKey
 // (Paket T). Vorgabe 10 (ein einzelnes Gerät: IP, ein bis zwei Hostnamen) — die Geräteliste
 // (Paket T2) ruft mit `maxTargets: LIST_TARGET_LIMIT` (200, status' eigener Deckel dort) alle
 // Ziele einer Seite in einem Aufruf ab. Dieselbe Rückwärtsregel bei Ausfall wie oben.
-async function fetchMonitorsByTarget({ statusUrl, secret, targets, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, maxTargets = 10 }) {
+async function fetchMonitorsByTarget({ statusUrl, targets, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, maxTargets = 10 }) {
   const list = (targets || []).map((t) => String(t || "").trim()).filter(Boolean).slice(0, maxTargets);
-  if (!secret || list.length === 0) return { available: !!secret, items: [] };
+  if (!serviceAuth.isReady() || list.length === 0) return { available: !!serviceAuth.isReady(), items: [] };
   try {
     const res = await timeoutFetch(
       `${statusUrl}/api/internal/monitors/by-target?targets=${encodeURIComponent(list.join(","))}`,
-      { aud: "status", legacySecret: secret, headers: { accept: "application/json" } },
+      { aud: "status", headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -168,15 +169,14 @@ async function fetchMonitorsByTarget({ statusUrl, secret, targets, fetchImpl, ti
 // /api/internal/monitors/from-device` einen Ping-Monitor auf die IP an (Paket T). Dieselbe
 // Rückwärtsregel bei Ausfall wie oben — der Aufruf-Ort in device-file-ui.js zeigt dann eine
 // eigene Fehlermeldung statt eines allgemeinen Absturzes.
-async function createDeviceMonitor({ statusUrl, secret, host, deviceName, centralId, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!secret || !host) return { ok: false, error: "Kein Ziel für einen Monitor (Gerät hat keine IP)." };
+async function createDeviceMonitor({ statusUrl, host, deviceName, centralId, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!serviceAuth.isReady() || !host) return { ok: false, error: "Kein Ziel für einen Monitor (Gerät hat keine IP)." };
   try {
     const res = await timeoutFetch(
       `${statusUrl}/api/internal/monitors/from-device`,
       {
         method: "POST",
         aud: "status",
-        legacySecret: secret,
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ host, deviceName: deviceName || "", customerCentralId: centralId || "" }),
       },
@@ -194,12 +194,12 @@ async function createDeviceMonitor({ statusUrl, secret, host, deviceName, centra
 // Durchläufe eines Geräts über runbooks' `GET /api/internal/devices/runs` (Ausbau-Runde
 // 2026-09-24 "Rückverweise", Auftrag Punkt 2, Karte "Runbooks" der Akte). Dieselbe
 // Rückwärtsregel bei Ausfall wie fetchDeviceTickets oben — nie eine Ausnahme, die die Akte sprengt.
-async function fetchDeviceRuns({ runbooksUrl, secret, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!secret || !centralId || !deviceKey) return { available: false, runs: [] };
+async function fetchDeviceRuns({ runbooksUrl, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, runs: [] };
   try {
     const res = await timeoutFetch(
       `${runbooksUrl}/api/internal/devices/runs?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
-      { aud: "runbooks", legacySecret: secret, headers: { accept: "application/json" } },
+      { aud: "runbooks", headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -216,12 +216,12 @@ async function fetchDeviceRuns({ runbooksUrl, secret, centralId, deviceKey, fetc
 // Auftrag Punkt 4): emergency führt ein aus doku übernommenes System mit source_key = Geräteakte-
 // Schlüssel (siehe emergency/server.js "Aus doku übernehmen", Paket K). Dieselbe Rückwärtsregel
 // bei Ausfall wie oben -- { available: false, system: null }, nie eine Ausnahme.
-async function fetchEmergencySystem({ emergencyUrl, secret, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
-  if (!secret || !centralId || !deviceKey) return { available: false, system: null };
+async function fetchEmergencySystem({ emergencyUrl, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!serviceAuth.isReady() || !centralId || !deviceKey) return { available: false, system: null };
   try {
     const res = await timeoutFetch(
       `${emergencyUrl}/api/internal/customers/${encodeURIComponent(centralId)}/systems/by-source?key=${encodeURIComponent(deviceKey)}`,
-      { aud: "emergency", legacySecret: secret, headers: { accept: "application/json" } },
+      { aud: "emergency", headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -236,14 +236,14 @@ async function fetchEmergencySystem({ emergencyUrl, secret, centralId, deviceKey
 // Offene-Tickets-Zahl zu bis zu 200 Geräteschlüsseln über tickets' `GET
 // /api/internal/devices/tickets-by-device` (Paket T2) — die Spalte „offene Tickets" der
 // Geräteliste. Dieselbe Rückwärtsregel bei Ausfall wie oben (nie eine Ausnahme).
-async function fetchTicketCountsByDevice({ ticketsUrl, secret, centralId, deviceKeys, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+async function fetchTicketCountsByDevice({ ticketsUrl, centralId, deviceKeys, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const keys = (deviceKeys || []).map((k) => String(k || "").trim()).filter(Boolean).slice(0, LIST_TARGET_LIMIT);
-  if (!secret || !centralId) return { available: false, items: [] };
+  if (!serviceAuth.isReady() || !centralId) return { available: false, items: [] };
   if (keys.length === 0) return { available: true, items: [] };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets-by-device?customer=${encodeURIComponent(centralId)}&devices=${encodeURIComponent(keys.join(","))}`,
-      { aud: "tickets", legacySecret: secret, headers: { ...callerHeaders(caller), accept: "application/json" } },
+      { aud: "tickets", headers: { ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -257,13 +257,13 @@ async function fetchTicketCountsByDevice({ ticketsUrl, secret, centralId, device
 
 // Bis zu 5 Wissenstreffer über know's `GET /api/internal/search?q=…` (Paket T2, Karte „Wissen" —
 // dasselbe Muster wie tickets/lib/know-search.js). Dieselbe Rückwärtsregel bei Ausfall wie oben.
-async function fetchKnowledge({ knowUrl, secret, query, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+async function fetchKnowledge({ knowUrl, query, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const q = String(query || "").trim().slice(0, 200);
-  if (!secret || !q) return { available: !!secret, items: [] };
+  if (!serviceAuth.isReady() || !q) return { available: !!serviceAuth.isReady(), items: [] };
   try {
     const res = await timeoutFetch(
       `${knowUrl}/api/internal/search?q=${encodeURIComponent(q)}`,
-      { aud: "know", legacySecret: secret, headers: { accept: "application/json" } },
+      { aud: "know", headers: { accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -696,7 +696,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     res.json(
       await fetchMonitorsByTarget({
         statusUrl: process.env.STATUS_URL || "http://status:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         targets,
         fetchImpl,
         maxTargets: LIST_TARGET_LIMIT,
@@ -709,7 +708,7 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
   app.get("/api/customers/:id/device-file/:key/tickets", async (req, res) => {
     const centralId = await centralIdFor(pool, req.params.id);
     const keys = await keysWithAliases(req.params.id, req.params.key);
-    const base = { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", secret: process.env.CUSTOMERS_INTERNAL_SECRET || "", centralId, caller: callerOf(req), fetchImpl };
+    const base = { ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000", centralId, caller: callerOf(req), fetchImpl };
     const [results, patterns] = await Promise.all([
       Promise.all(keys.map((deviceKey) => fetchDeviceTickets({ ...base, deviceKey }))),
       Promise.all(keys.map((deviceKey) => fetchDeviceRecurrences({ ...base, deviceKey }))),
@@ -726,7 +725,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
       keys.map((deviceKey) =>
         fetchDeviceRuns({
           runbooksUrl: process.env.RUNBOOKS_URL || "http://runbooks:3000",
-          secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
           centralId,
           deviceKey,
           fetchImpl,
@@ -744,7 +742,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     for (const deviceKey of await keysWithAliases(req.params.id, req.params.key)) {
       const r = await fetchEmergencySystem({
         emergencyUrl: process.env.EMERGENCY_URL || "http://emergency:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         centralId,
         deviceKey,
         fetchImpl,
@@ -760,7 +757,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     res.json(
       await fetchMonitorsByTarget({
         statusUrl: process.env.STATUS_URL || "http://status:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         targets,
         fetchImpl,
         // Paket T2: dieser eine Endpunkt bedient sowohl die Karte "Überwachung" der Akte (1-2
@@ -778,7 +774,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     res.json(
       await fetchTicketCountsByDevice({
         ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         centralId,
         deviceKeys: keys,
         caller: callerOf(req),
@@ -835,7 +830,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     res.json(
       await fetchKnowledge({
         knowUrl: process.env.KNOW_URL || "http://know:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         query: req.query.q,
         fetchImpl,
       })
@@ -850,7 +844,6 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
     const centralId = await centralIdFor(pool, req.params.id);
     const result = await createDeviceMonitor({
       statusUrl: process.env.STATUS_URL || "http://status:3000",
-      secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
       host,
       deviceName,
       centralId,

@@ -3,6 +3,7 @@
 // (central-customers.js), Console nur customers, /metrics nur status (lib/metrics-access.js),
 // strikt als Standard (altes Geheimnis öffnet nichts mehr), und dass die Absender nur Tokens schicken.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -39,10 +40,9 @@ function res() {
 const quiet = (fn) => { const w = console.warn; console.warn = () => {}; try { return fn(); } finally { console.warn = w; } };
 
 test("secretMatches: Token mit erlaubtem Absender ja, fremder Absender nein, altes Geheimnis nein", () => quiet(() => {
-  assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("tickets") } }), "alt", ["tickets"]), true);
-  assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("status") } }), "alt", ["tickets"]), false);
-  assert.equal(secretMatches(req({ headers: { "X-Internal-Auth": "alt" } }), "alt", ["tickets"]), false, "strikt ist Standard");
-  assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("tickets") } }), "", ["tickets"]), true, "ohne altes Geheimnis");
+  assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("tickets") } }), ["tickets"]), true);
+  assert.equal(secretMatches(req({ headers: { "X-Service-Token": token("status") } }), ["tickets"]), false);
+  assert.equal(secretMatches(req({ headers: { "X-Internal-Auth": "alt" } }), ["tickets"]), false, "altes Geheimnis allein öffnet nichts");
 }));
 
 test("Kundenpfade: users nur tickets, emergency-facts nur emergency (404 sonst, Pool unberührt)", async () => {

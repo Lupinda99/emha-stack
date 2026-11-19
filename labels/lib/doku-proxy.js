@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Server-Proxy zu doku: liefert die Geräte eines Kunden für "Aus doku übernehmen" (Paket C,
 // docs/plans/2026-09-24-ausbau-playbook.md). Kein Cache wie lib/customers-proxy.js — das ist kein
@@ -47,7 +48,7 @@ function toDevice(d) {
   };
 }
 
-function createDokuProxy({ baseUrl = "http://doku:3000", secret, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, log = console } = {}) {
+function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, log = console } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
 
@@ -57,12 +58,11 @@ function createDokuProxy({ baseUrl = "http://doku:3000", secret, timeoutMs = DEF
 
   return {
     async devices(centralId) {
-      if (!secret || !centralId) return { devices: [], available: false };
+      if (!serviceAuth.isReady() || !centralId) return { devices: [], available: false };
       let res;
       try {
         res = await serviceFetch("doku", `${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
           fetch: doFetch,
-          legacySecret: secret,
           headers: { accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });

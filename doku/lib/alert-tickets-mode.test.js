@@ -4,11 +4,12 @@
 // (Richtlinie → Kundenvorgabe/nie), Standort-Sammelalarm, Prüfung des Schalters je Check und der
 // Filter für die Gerätezustände an tickets.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, beforeEach, after } = require("node:test");
 const assert = require("node:assert/strict");
 
 process.env.TICKETS_URL = "http://tickets.test:3000";
-process.env.TICKETS_ALERTS_SECRET = "s";
+require("@emha/stack-core/service-auth-testkit").install("doku");
 process.env.PUBLIC_BASE_URL = "https://doku.example.test";
 const T = require("./alert-tickets");
 const S = require("./rmm-status-internal");

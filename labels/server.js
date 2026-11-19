@@ -88,7 +88,7 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 app.get(
   "/api/internal/assistant-catalog",
-  serviceAuth.serviceAuth({ app: "labels", allow: ["customers"], legacy: () => process.env.CUSTOMERS_INTERNAL_SECRET || "", rejectStatus: 404 }),
+  serviceAuth.serviceAuth({ app: "labels", allow: ["customers"], rejectStatus: 404 }),
   (req, res) => res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS })
 );
 
@@ -123,7 +123,6 @@ app.get("/api/me", async (req, res) => {
 const customersProxy = createCustomersProxy({
   app: "labels",
   baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
-  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 });
 
 app.get("/api/customers", async (req, res) => {
@@ -137,7 +136,6 @@ app.get("/api/customers", async (req, res) => {
 // den Browser weitergereicht, der es in Etikettenzeilen umsetzt.
 const dokuProxy = createDokuProxy({
   baseUrl: process.env.DOKU_URL || "http://doku:3000",
-  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 });
 
 app.get("/api/doku/devices", async (req, res) => {

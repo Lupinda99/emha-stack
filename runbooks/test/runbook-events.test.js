@@ -2,6 +2,7 @@
 // abgeschlossen → runbook.finished (erledigt), abgebrochen → runbook.finished (abgebrochen); dazu die
 // Outbox-Routen hinter dem Kundenstamm-Geheimnis. Der Kundenstamm ist hier nicht erreichbar —
 // geprüft wird die Outbox.
+require("@emha/stack-core/service-auth-testkit").install("runbooks"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-events-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+require("@emha/stack-core/service-auth-testkit").install("runbooks");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 
 const { createApp } = require("../server");
@@ -63,10 +64,10 @@ test("Durchlauf: gestartet, erledigt — und ein zweiter abgebrochen", async () 
 test("Outbox-Routen: nur mit Kundenstamm-Geheimnis", async () => {
   const no = await call("GET", "/api/internal/events/outbox-status", undefined, { "X-Internal-Auth": "falsch" });
   assert.equal(no.status, 404);
-  const s = await call("GET", "/api/internal/events/outbox-status", undefined, { "X-Internal-Auth": "central-secret" });
+  const s = await call("GET", "/api/internal/events/outbox-status", undefined, { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks") });
   assert.equal(s.status, 200);
   assert.equal(s.data.app, "runbooks");
   assert.ok(s.data.pending >= 2);
-  const r = await call("POST", "/api/internal/events/outbox-retry", undefined, { "X-Internal-Auth": "central-secret" });
+  const r = await call("POST", "/api/internal/events/outbox-retry", undefined, { ...require("@emha/stack-core/service-auth-testkit").headers("customers", "runbooks") });
   assert.equal(r.status, 200);
 });

@@ -8,7 +8,7 @@ const centralCustomers = require("../central-customers");
 const anthropicGuard = require("../lib/anthropic-guard");
 
 module.exports = function register(app, deps) {
-  const { ASSISTANT_HANDOFF, CUSTOMERS_INTERNAL_SECRET, DEVICE_TYPES, DOMAIN, anthropic, currentUser,
+  const { ASSISTANT_HANDOFF, SERVICE_READY, DEVICE_TYPES, DOMAIN, anthropic, currentUser,
     getPermissions, headerUtf8, pool, serviceAuth } = deps;
 
   // --- Ops assistant ---
@@ -226,14 +226,13 @@ module.exports = function register(app, deps) {
   // Seit 2026-09-24 über know's internen Pfad mit CUSTOMERS_INTERNAL_SECRET — /api/assistant liegt
   // hinter know's eigener Sperre (Caddy-Geheimnis) und antwortete doku immer mit 403.
   async function searchKnow(question, askedBy) {
-    if (!CUSTOMERS_INTERNAL_SECRET) return null;
+    if (!SERVICE_READY) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), KNOW_TIMEOUT_MS);
     let res;
     try {
       res = await serviceAuth.serviceFetch("know", `${process.env.KNOW_URL || "http://know:3000"}/api/internal/assistant`, {
         iss: "doku",
-        legacySecret: CUSTOMERS_INTERNAL_SECRET,
         method: "POST",
         headers: {
           "Content-Type": "application/json",

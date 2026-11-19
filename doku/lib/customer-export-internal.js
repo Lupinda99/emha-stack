@@ -18,8 +18,8 @@ const KIT = require("@emha/stack-core/customer-export-kit");
 const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Dienst-Token (Paket service-auth) nur vom Kundenstamm; im Übergang das Fan-out-Geheimnis.
-function secretMatches(req, secret) {
-  return serviceAuth.authenticateService(req, { app: "doku", allow: ["customers"], legacy: secret }).ok;
+function secretMatches(req) {
+  return serviceAuth.authenticateService(req, { app: "doku", allow: ["customers"] }).ok;
 }
 
 // Anfrage-Ersatz für die PDF-Bausteine: keine Authentik-Kopfzeilen, Rechtequelle „gesperrt".
@@ -34,7 +34,7 @@ function noSecretsRequest() {
   };
 }
 
-function customerExportHandler({ getPool, secret, version = "", buildItDokuPdf, getRackFullData, buildRackPdf, logAudit, limiter } = {}) {
+function customerExportHandler({ getPool, version = "", buildItDokuPdf, getRackFullData, buildRackPdf, logAudit, limiter } = {}) {
   const handle = KIT.exportHandler({
     app: "doku",
     version,
@@ -77,7 +77,7 @@ function customerExportHandler({ getPool, secret, version = "", buildItDokuPdf, 
     },
   });
   return function customerExportRoute(req, res) {
-    if (!secretMatches(req, secret)) return res.status(404).end();
+    if (!secretMatches(req)) return res.status(404).end();
     return handle(req, res);
   };
 }

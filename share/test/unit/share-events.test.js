@@ -1,6 +1,7 @@
 // Ereignisse aus share (Ereignis-Rückgrat, 2026-10-01): share.created/share.downloaded landen in
 // der Datei-Outbox — mit Kunden-uuid, ref emha:share:share:<uuid>, ohne Token/Passwort/Nachricht.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("share"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -62,9 +63,9 @@ test("share.downloaded: anonymer Empfänger, Dateizahl und Download-Zähler", ()
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("Ohne Emitter (kein Geheimnis): No-op, kein Wurf; start ohne Geheimnis liefert null", () => {
+test("Ohne Emitter (kein Dienst-Schlüssel): No-op, kein Wurf; start ohne Schlüssel liefert null", async () => {
   shareEvents.useForTests({ emitter: null });
   assert.equal(shareEvents.created(entry), null);
-  assert.equal(shareEvents.start({ dataDir: os.tmpdir(), secret: "", log: quiet }), null);
+  assert.equal(await require("@emha/stack-core/service-auth-testkit").without("share", async () => shareEvents.start({ dataDir: os.tmpdir(), log: quiet })), null);
   assert.equal(typeof shareEvents.outboxHandlers().retry, "function");
 });

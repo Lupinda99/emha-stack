@@ -4,6 +4,7 @@
 // Token, ein unbekannter Token und ein Kunde ohne Logo müssen sich von außen nicht unterscheiden
 // lassen (alle 404, ohne Rumpf).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -12,8 +13,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-public-logo-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-secret";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.CUSTOMERS_URL = "http://customers.invalid:3000";
 process.env.SETTINGS_URL = "http://settings.invalid:3000";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";

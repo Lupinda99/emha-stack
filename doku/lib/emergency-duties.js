@@ -19,7 +19,8 @@
 // Hintergrund an (fehlertolerant), die Anzeige holt mit kurzem Zeitlimit und meldet bei Bedarf nach.
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { serviceFetch } = serviceAuth;
 const DEFAULT_TIMEOUT_MS = 3000;
 
 class EmergencyUnavailableError extends Error {
@@ -30,8 +31,8 @@ class EmergencyUnavailableError extends Error {
   }
 }
 
-function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://emergency:3000", secret = process.env.EMERGENCY_INCIDENT_SECRET || "", fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  const enabled = !!(baseUrl && secret);
+function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://emergency:3000", fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const enabled = !!baseUrl && serviceAuth.isReady();
   const pathOf = (centralId, incidentId) => `/api/internal/customers/${encodeURIComponent(centralId)}/incidents/doku/${encodeURIComponent(incidentId)}`;
 
   async function call(method, path, body, actor = "") {
@@ -40,7 +41,6 @@ function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://eme
       res = await serviceFetch("emergency", `${String(baseUrl).replace(/\/+$/, "")}${path}`, {
         fetch: fetchImpl,
         iss: "doku",
-        legacySecret: secret,
         method,
         headers: { "X-Doku-Actor": encodeURIComponent(String(actor || "").slice(0, 100)), accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,

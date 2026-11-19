@@ -569,7 +569,6 @@ function createLoopback(app, { secret, nonce }) {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
     // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — gesetzt von serviceHeaders.
     const headers = require("@emha/stack-core/service-auth").serviceHeaders("doku", {
-      legacySecret: secret,
       iss: "doku",
       headers: {
         "X-Authentik-Username": enc(actor),
@@ -667,7 +666,7 @@ function rmmApiRouter(deps) {
   const authenticate = d.authenticate || ((req) => {
     const sa = require("@emha/stack-core/service-auth");
     // Nur Token von tickets — kein Übergang über ein altes Geheimnis (siehe Kopf).
-    const r = sa.authenticateService(req, { app: "doku", allow: ["tickets"], legacy: "" });
+    const r = sa.authenticateService(req, { app: "doku", allow: ["tickets"] });
     return { ok: r.ok && req.serviceAuthVia === "token" && req.serviceCaller === "tickets" };
   });
   const labelOf = (type) => {

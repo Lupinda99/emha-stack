@@ -10,6 +10,7 @@
 // HTTP-Server und braucht dafür express — `require("express")` deshalb erst dort drin, nicht am
 // Dateikopf, sonst wäre die ganze Datei im nackten node:20-alpine-Lauf nicht ladbar.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("doku");
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -34,21 +35,20 @@ function fakePool(rowsByPattern) {
   };
 }
 
-test("secretMatches: leeres Secret lehnt immer ab", () => {
-  const req = { header: () => "irgendwas" };
-  assert.equal(secretMatches(req, ""), false);
-  assert.equal(secretMatches(req, undefined), false);
+// Seit vf-w3b-auth prüft secretMatches nur noch Dienst-Tokens (Name aus historischen Gründen).
+test("secretMatches: altes Geheimnis allein lehnt ab, gültiges Token lässt durch", () => {
+  const legacy = { header: (name) => (name === "X-Internal-Auth" ? "geheim" : "") };
+  assert.equal(secretMatches(legacy), false);
+  assert.equal(secretMatches(legacy, ["customers"]), false);
+  const h = require("@emha/stack-core/service-auth-testkit").headers("customers", "doku");
+  const ok = { header: (name) => h[name] };
+  assert.equal(secretMatches(ok, ["customers"]), true);
 });
 
-test("secretMatches: falscher Header lehnt ab, richtiger lässt durch", () => {
-  const req = { header: (name) => (name === "X-Internal-Auth" ? "geheim" : "") };
-  assert.equal(secretMatches(req, "anders"), false);
-  assert.equal(secretMatches(req, "geheim"), true);
-});
-
-test("secretMatches: unterschiedliche Länge lehnt ab, ohne zu werfen", () => {
-  const req = { header: () => "kurz" };
-  assert.equal(secretMatches(req, "viel-laenger-als-kurz"), false);
+test("secretMatches: fremder Absender und kaputtes Token lehnen ab, ohne zu werfen", () => {
+  const h = require("@emha/stack-core/service-auth-testkit").headers("status", "doku");
+  assert.equal(secretMatches({ header: (name) => h[name] }, ["customers"]), false);
+  assert.equal(secretMatches({ header: (name) => (name === "X-Service-Token" ? "kurz" : "") }), false);
 });
 
 test("findLocalId: unbekannte central_id liefert null", async () => {

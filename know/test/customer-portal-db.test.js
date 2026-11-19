@@ -6,6 +6,7 @@
 // Container) -- ohne wird übersprungen, wie doku's TEST_DB-Tests. Die Datenbank wird geleert und
 // aus schema.sql neu aufgebaut; NIE gegen eine echte know-Datenbank richten.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("know"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");

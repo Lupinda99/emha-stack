@@ -1,6 +1,7 @@
 // Paket service-auth: interne Lesepfade von profile per Dienst-Token mit Absender je Pfad
 // (Profile/Abwesenheiten tickets, Mitarbeiterkontakte emergency), alter Weg nur ohne strict,
 // App-Sperre am Caddy-Geheimnis; settings-Client schickt Tokens.
+require("@emha/stack-core/service-auth-testkit").install("profile"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");

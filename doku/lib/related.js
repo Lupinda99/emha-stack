@@ -158,10 +158,10 @@ async function buildRelated(pool, query, { domain = "localhost", perms = new Set
 
 // Eingehängt unter /api/internal/related VOR der App-eigenen Sperre (wie die übrigen Console-
 // Endpunkte, server.js), geprüft wird CUSTOMERS_INTERNAL_SECRET — sonst 404.
-function relatedRouter({ getPool, secret, domain, permissionsOf }) {
+function relatedRouter({ getPool, domain, permissionsOf }) {
   return function relatedMiddleware(req, res, next) {
     if (req.method !== "GET" || (req.path !== "/" && req.path !== "")) return next();
-    if (!secretMatches(req, secret, ["customers"])) return res.status(404).end();
+    if (!secretMatches(req, ["customers"])) return res.status(404).end();
     const query = parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     Promise.resolve(permissionsOf(req))

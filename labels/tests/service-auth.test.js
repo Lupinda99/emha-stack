@@ -2,6 +2,7 @@
 // Kundenstamm, sonst die App-Sperre mit dem Caddy-Geheimnis), ruft aber doku (Geräte) und customers
 // (Kunden) auf — mit Dienst-Token für das jeweilige Ziel.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("labels"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
@@ -35,7 +36,7 @@ test("App-Sperre bleibt am Caddy-Geheimnis (hasLegacySecret), einzige Dienst-Rou
   assert.match(src, /app\.use\(appLock\(INTERNAL_SECRET\)\);/);
   const routes = [...src.matchAll(/app\.(get|post|put|delete|use)\(\s*"(\/api\/internal[^"]*)"/g)].map((m) => m[2]);
   assert.deepEqual(routes, ["/api/internal/assistant-catalog"]);
-  assert.match(src, /serviceAuth\.serviceAuth\(\{ app: "labels", allow: \["customers"\], legacy: \(\) => process\.env\.CUSTOMERS_INTERNAL_SECRET \|\| "", rejectStatus: 404 \}\)/);
+  assert.match(src, /serviceAuth\.serviceAuth\(\{ app: "labels", allow: \["customers"\], rejectStatus: 404 \}\)/);
   assert.doesNotMatch(src, /["'`]X-Internal-Auth["'`]/, "kein roher Vergleich mit dem alten Header");
 });
 
@@ -47,12 +48,12 @@ test("Aktionskatalog: nur der Kundenstamm per Token, sonst 404", () => {
     let passed = false;
     const req = { method: "GET", originalUrl: "/api/internal/assistant-catalog", get: (n) => headers[n.toLowerCase()] };
     const res = { status(c) { status = c; return this; }, end() { return this; }, type() { return this; }, send() { return this; } };
-    sa.serviceAuth({ app: "labels", allow: ["customers"], legacy: () => "cust", rejectStatus: 404, env: env2, log: { warn() {}, log() {} } })(req, res, () => { passed = true; });
+    sa.serviceAuth({ app: "labels", allow: ["customers"], rejectStatus: 404, env: env2, log: { warn() {}, log() {} } })(req, res, () => { passed = true; });
     return passed ? 200 : status;
   };
   const token = (iss, k) => sa.signServiceToken({ iss, aud: "labels", env: { [`SERVICE_KEY_${iss.toUpperCase()}`]: k.priv } });
   assert.equal(run({ "x-service-token": token("customers", C) }), 200);
   assert.equal(run({ "x-service-token": token("doku", K.doku) }), 404, "doku darf den Katalog nicht abrufen");
-  assert.equal(run({ "x-internal-auth": "cust" }), 404, "altes Geheimnis öffnet nichts mehr (strikt ist Standard)");
+  assert.equal(run({ "x-internal-auth": "cust" }), 404, "altes Geheimnis allein öffnet nichts (nur Tokens)");
   assert.equal(run({}), 404);
 });

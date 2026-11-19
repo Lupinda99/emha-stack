@@ -11,7 +11,8 @@
 // gar keine Einträge). tickets erkennt Wiederholungen am `key` (idempotent).
 "use strict";
 
-const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
+const { serviceFetch } = serviceAuth;
 const KINDS = {
   started: "Durchlauf begonnen",
   completed: "Durchlauf abgeschlossen",
@@ -50,9 +51,8 @@ function buildNote({ kind, title, progressLabel, url, reason, actor, setStatus, 
   return lines.join("\n");
 }
 
-function createTicketOutbox(db, { baseUrl, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, log = console } = {}) {
-  const enabled = () => !!(typeof secret === "function" ? secret() : secret);
-  const secretValue = () => (typeof secret === "function" ? secret() : secret) || "";
+function createTicketOutbox(db, { baseUrl, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, log = console } = {}) {
+  const enabled = () => serviceAuth.isReady();
   const insert = db.prepare(
     `INSERT OR IGNORE INTO ticket_outbox (run_id, ticket_id, kind, payload_json, dedupe_key, created_at, attempts, next_attempt_at)
      VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
@@ -91,7 +91,6 @@ function createTicketOutbox(db, { baseUrl, secret, fetchImpl, timeoutMs = DEFAUL
       const res = await serviceFetch("tickets", `${root}/api/internal/tickets/${Number(row.ticket_id)}/runbook-note`, {
         fetch: fetchImpl || globalThis.fetch,
         iss: "runbooks",
-        legacySecret: secretValue(),
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify(payload),

@@ -1,4 +1,5 @@
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("labels"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -21,7 +22,7 @@ function jsonResponse(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
-test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Fetch-Aufruf", async () => {
+test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Fetch-Aufruf", () => require("@emha/stack-core/service-auth-testkit").without("labels", async () => {
   const fetchImpl = fakeFetch(() => {
     throw new Error("darf nicht aufgerufen werden");
   });
@@ -29,7 +30,7 @@ test("ohne CUSTOMERS_INTERNAL_SECRET: leere Liste, available:false, kein Fetch-A
   const result = await proxy.list();
   assert.deepEqual(result, { customers: [], available: false });
   assert.equal(fetchImpl.calls.length, 0);
-});
+}));
 
 test("erfolgreicher Abruf: nur aktive Kunden (kein deletedAt/mergedInto), nach Name sortiert, richtige Header", async () => {
   const fetchImpl = fakeFetch((url) => {
@@ -54,8 +55,8 @@ test("erfolgreicher Abruf: nur aktive Kunden (kein deletedAt/mergedInto), nach N
     available: true,
   });
   const [{ opts }] = fetchImpl.calls;
-  assert.equal(opts.headers["X-Internal-Auth"], "s3cr3t");
-  assert.equal(opts.headers["X-Origin-App"], "labels");
+  assert.match(String(opts.headers["X-Service-Token"] || opts.headers["x-service-token"] || ""), /^v1\./);
+  assert.equal(opts.headers["X-Origin-App"], undefined);
 });
 
 test("Ergebnis wird 60s gecacht: zweiter Aufruf innerhalb des Fensters ruft den Kundenstamm nicht erneut auf", async () => {

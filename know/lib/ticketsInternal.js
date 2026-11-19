@@ -1,5 +1,6 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 // Client für tickets' GET /api/internal/tickets/by-know-entry/:id ("Verwendet in Tickets" in der
 // Artikelansicht, Ausbau-Runde 2026-09-24 "Rückverweise") -- dasselbe Muster wie
 // lib/customersProxy.js/lib/customersInternal.js: 3 s Zeitlimit, und jeder Fehlschlag (kein
@@ -26,9 +27,9 @@ function cleanTicket(raw) {
   };
 }
 
-async function ticketsForEntry(entryId, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+async function ticketsForEntry(entryId, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const id = Number(entryId);
-  if (!secret || !Number.isInteger(id) || id <= 0) return { available: false, tickets: [] };
+  if (!serviceAuth.isReady() || !Number.isInteger(id) || id <= 0) return { available: false, tickets: [] };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
   const controller = new AbortController();
@@ -37,7 +38,6 @@ async function ticketsForEntry(entryId, { baseUrl = DEFAULT_BASE_URL, secret, fe
     const res = await serviceFetch("tickets", `${root}/api/internal/tickets/by-know-entry/${id}`, {
       fetch: doFetch,
       iss: "know",
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: controller.signal,
     });

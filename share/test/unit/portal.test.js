@@ -2,6 +2,7 @@
 // Kontext), Abschnitt „files“, Felder-Whitelist, Download als Stream mit Zählung und Protokoll,
 // Rate-Limit je Kontakt, „Datei an uns senden“ durch dieselben Prüfungen wie öffentliche Uploads.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("share"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -14,7 +15,7 @@ const portalContext = require("@emha/stack-core/portal-context");
 const P = require("../../lib/portal");
 const { createRateLimiter } = require("../../lib/ratelimit");
 
-const API = "portal-api-secret";
+const API = "portal-api-secret"; // altes PORTAL_API_SECRET — öffnet seit vf-w3b-auth nichts mehr
 const CTX_SECRET = "portal-context-secret";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "share-portal-"));
 const store = createStore(dir);
@@ -67,7 +68,6 @@ before(async () => {
       store,
       filesDir: store.FILES_DIR,
       tmpDir: store.TMP_DIR,
-      apiSecret: () => API,
       contextSecret: () => CTX_SECRET,
       hasRoom: () => roomOk,
       customerName: async (id) => (id === "cent-muster" ? "Musterbau GmbH" : null),
@@ -83,9 +83,11 @@ before(async () => {
 });
 after(() => server.close());
 
-function req(url, { context = ctx(), auth = API, method = "GET", body, headers = {} } = {}) {
+function req(url, { context = ctx(), auth = true, method = "GET", body, headers = {} } = {}) {
   const h = { ...headers };
-  if (auth) h["X-Internal-Auth"] = auth;
+  // auth: true = Dienst-Token von portal; eine Zeichenkette = nur das alte Geheimnis (muss scheitern).
+  if (auth === true) Object.assign(h, require("@emha/stack-core/service-auth-testkit").headers("portal", "share"));
+  else if (auth) h["X-Internal-Auth"] = auth;
   if (context) h["X-Portal-Context"] = context;
   return fetch(base + url, { method, headers: h, body });
 }
@@ -126,10 +128,11 @@ test("decodeFileName: UTF-8 aus encodeURIComponent, Pfadteile und Steuerzeichen 
 
 // --- Sperren ---------------------------------------------------------------------------------------
 
-test("falsches Geheimnis, fehlender/fremd signierter Kontext, Abschnitt aus: 404", async () => {
+test("ohne Token, nur altes Geheimnis, fremder Absender, fehlender/fremd signierter Kontext, Abschnitt aus: 404", async () => {
   for (const r of [
     await req("/shares", { auth: null }),
-    await req("/shares", { auth: "falsch" }),
+    await req("/shares", { auth: API }),
+    await req("/shares", { auth: null, headers: require("@emha/stack-core/service-auth-testkit").headers("tickets", "share") }),
     await req("/shares", { context: null }),
     await req("/shares", { context: ctx({ secret: "anders" }) }),
     await req("/shares", { context: ctx({ sections: ["status"] }) }),

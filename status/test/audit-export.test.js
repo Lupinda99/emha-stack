@@ -1,6 +1,7 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export liefert die Handlungen aus alert_log an
 // settings — hinter CUSTOMERS_INTERNAL_SECRET wie /attention, Allowlist nur settings.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,7 +10,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-auditexport-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
+require("@emha/stack-core/service-auth-testkit").install("status");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 
@@ -18,7 +19,7 @@ const { createApp } = require("../server");
 const { actorFrom } = require("../lib/audit-source");
 const L = require("@emha/stack-core/audit-export");
 
-const SETTINGS = { "X-Internal-Auth": "cust-secret", "X-Stack-Caller": "settings" };
+const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "status"); // Dienst-Token (vf-w3b-auth)
 let server;
 let base;
 async function get(p, headers = SETTINGS) {
@@ -50,7 +51,7 @@ test("actorFrom: Username in Klammern, sonst Name", () => {
 
 test("Geheimnis wie /attention (404), Aufrufer nur settings (403)", async () => {
   assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "falsch", "X-Stack-Caller": "settings" })).status, 404);
-  assert.equal((await get("/api/internal/audit-export", { "X-Internal-Auth": "cust-secret", "X-Stack-Caller": "lookup" })).status, 403);
+  assert.equal((await get("/api/internal/audit-export", require("@emha/stack-core/service-auth-testkit").headers("lookup", "status"))).status, 403);
 });
 
 test("Nur Handlungen, Akteur aus dem Text, Kunde zentral, Geheimnis gescrubbt", async () => {

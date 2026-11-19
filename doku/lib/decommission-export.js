@@ -14,6 +14,7 @@
 "use strict";
 const { validateEvent } = require("@emha/stack-core/stack-events");
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const serviceAuth = require("@emha/stack-core/service-auth");
 
 const FRESH_MS = 7 * 24 * 3600 * 1000;
 const DONE_MARKER = "abgeschlossen";
@@ -22,14 +23,13 @@ const TIMEOUT_MS = 3000;
 function config(env = process.env) {
   return {
     baseUrl: String(env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, ""),
-    secret: env.CUSTOMERS_INTERNAL_SECRET || "",
   };
 }
 
 async function latestExportPackage(centralId, { fetchImpl = globalThis.fetch, env = process.env, timeoutMs = TIMEOUT_MS, now = Date.now() } = {}) {
-  const { baseUrl, secret } = config(env);
+  const { baseUrl } = config(env);
   if (!centralId) return { available: false, reason: "nicht mit dem Kundenstamm verknüpft" };
-  if (!secret || !fetchImpl) return { available: false, reason: "Kundenstamm nicht angebunden" };
+  if (!serviceAuth.isReady(env) || !fetchImpl) return { available: false, reason: "Kundenstamm nicht angebunden" };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -37,7 +37,6 @@ async function latestExportPackage(centralId, { fetchImpl = globalThis.fetch, en
       fetch: fetchImpl,
       iss: "doku",
       env,
-      legacySecret: secret,
       headers: { accept: "application/json" },
       signal: ctrl.signal,
     });

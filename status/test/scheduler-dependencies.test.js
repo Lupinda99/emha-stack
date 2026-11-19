@@ -5,6 +5,7 @@
 // synchron ab (lib/ssrf.js), also läuft auch der (fehlgeschlagene) Versandversuch ohne echtes Netz
 // — genau das macht sichtbar, OB überhaupt versucht wurde zu senden (ein alert_log-Eintrag).
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("status"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -13,7 +14,7 @@ const path = require("path");
 
 process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-sched-deps-"));
 process.env.INTERNAL_SECRET = "app-secret";
-process.env.CUSTOMERS_INTERNAL_SECRET = "";
+require("@emha/stack-core/service-auth-testkit").uninstall("status");
 process.env.PUBLIC_BASE_URL = "https://status.example.test";
 
 const { getDb } = require("../lib/db");

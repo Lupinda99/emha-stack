@@ -1,3 +1,4 @@
+require("@emha/stack-core/service-auth-testkit").install("know"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed } = require("../lib/customerTrash");
@@ -63,8 +64,8 @@ test("trashedIds(): Kundenstamm nicht erreichbar oder kein Secret -> leere Menge
   assert.equal((await down.trashedIds()).size, 0);
   const http503 = createCustomersProxy({ secret: "s", fetchImpl: fakeFetch([], { ok: false }) });
   assert.equal((await http503.trashedIds()).size, 0);
-  const noSecret = createCustomersProxy({ secret: "", fetchImpl: fakeFetch([{ id: "x", name: "x", deletedAt: 1 }]) });
-  assert.equal((await noSecret.trashedIds()).size, 0);
+  const noSecret = createCustomersProxy({ fetchImpl: fakeFetch([{ id: "x", name: "x", deletedAt: 1 }]) });
+  await require("@emha/stack-core/service-auth-testkit").without("know", async () => assert.equal((await noSecret.trashedIds()).size, 0));
 });
 
 test("trashedIds(): nach Ablauf des Caches neu abgefragt (Wiederherstellen wird sichtbar)", async () => {

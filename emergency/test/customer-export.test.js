@@ -2,6 +2,7 @@
 // Kunden als JSON (+ PDF, wenn die Schriften da sind — im Image immer; lokal unter Windows fehlen
 // sie, dann steht das PDF begründet unter „skipped"). Zwei Kunden: nichts vom anderen.
 "use strict";
+require("@emha/stack-core/service-auth-testkit").install("emergency"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +11,7 @@ const path = require("path");
 
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-export-"));
 process.env.INTERNAL_SECRET = "test";
-process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+require("@emha/stack-core/service-auth-testkit").install("emergency");
 process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
 
 const { getDb } = require("../lib/db");
