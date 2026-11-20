@@ -139,7 +139,7 @@ test("Vorlage duplizieren und archivieren", async () => {
   assert.equal(edit.status, 400);
 });
 
-// Diese Datei setzt bewusst kein CUSTOMERS_INTERNAL_SECRET — "Tests brauchen keinen Kundenstamm"
+// Diese Datei setzt bewusst keinen Dienst-Schlüssel für den Kundenstamm — "Tests brauchen keinen Kundenstamm"
 // (customers.md). Kunden-Schreibrouten laufen deshalb über sync = null und antworten 503; ein
 // Kunde für die restlichen Tests (Durchläufe, Filter, Dashboard) wird direkt in der DB angelegt.
 // Das eigentliche Zusammenspiel mit dem Kundenstamm (Adoption, central_id/number, 409, 503 bei

@@ -349,15 +349,15 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_PASS: ${SERVICE_KEY_PASS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
-      # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): eigenes, enges
-      # Geheimnis, öffnet in settings NUR GET /api/internal/permissions. Leer = Standardrechte.
-      # Ereignis-Rückgrat (2026-10-01): secret.viewed an den Kundenstamm (lib/stack-events.js).
-      # NUR das eigene, enge Geheimnis für POST /api/internal/events (customers/lib/caller-auth.js),
-      # bewusst NICHT CUSTOMERS_INTERNAL_SECRET. Leer = keine Ereignisse, pass läuft unverändert.
+      # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): Dienst-Token, settings
+      # lässt pass nur GET /api/internal/permissions zu. Ohne Schlüssel = Standardrechte.
+      # Ereignis-Rückgrat (2026-10-01): secret.viewed an den Kundenstamm (lib/stack-events.js), Dienst-Token,
+      # customers lässt pass nur POST /api/internal/events zu (customers/lib/caller-auth.js).
+      # Ohne Schlüssel = keine Ereignisse, pass läuft unverändert.
       CUSTOMERS_URL: http://customers:3000
     volumes:
       - pass_data:/data
@@ -429,15 +429,14 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_KNOW: ${SERVICE_KEY_KNOW:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
-      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
-      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
-      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      # Dienst-Token von portal öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie).
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${KNOW_INTERNAL_SECRET}
       # Rollen (lib/stack-perms.js, Recht „Globale Portal-Bereiche"): nur der lesende Rechte-Pfad in settings.
@@ -473,7 +472,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_DOKU: ${SERVICE_KEY_DOKU:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
@@ -487,8 +486,7 @@ services:
       SETTINGS_URL: http://settings:3000
       # Microsoft-365-Abgleich (settings /api/internal/m365/*): EIGENES Geheimnis, nur settings + doku.
       # Leer = Abgleich aus (fail-closed), siehe docs/betrieb/m365.md.
-      # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
-      # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
+      # Alarm → Ticket (Paket alarm-ticket): Dienst-Token für tickets' POST /api/internal/alerts.
       TICKETS_URL: http://tickets:3000
       PGHOST: postgresql
       PGUSER: doku
@@ -580,7 +578,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_LOOKUP: ${SERVICE_KEY_LOOKUP:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
@@ -589,8 +587,7 @@ services:
       # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): wie know nur der eine
       # lesende Pfad GET /api/internal/permissions mit dem Kundenstamm-Geheimnis.
       INTERNAL_SECRET: ${LOOKUP_INTERNAL_SECRET}
-      # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
-      # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
+      # Alarm → Ticket (Paket alarm-ticket): Dienst-Token für tickets' POST /api/internal/alerts.
       TICKETS_URL: http://tickets:3000
       PUBLIC_BASE_URL: https://lookup.${DOMAIN}
     volumes:
@@ -618,7 +615,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_SPEAK: ${SERVICE_KEY_SPEAK:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
@@ -655,7 +652,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_SHARE: ${SERVICE_KEY_SHARE:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
@@ -665,7 +662,7 @@ services:
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (P9 portal-eins): Dateien unter /api/internal/portal/* (Liste, Download,
-      # „Datei an uns senden“). PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET
+      # „Datei an uns senden“). Dienst-Token von portal öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET
       # prüft den von customers signierten Kontext samt Abschnitt „files“.
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
@@ -702,7 +699,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_GO: ${SERVICE_KEY_GO:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
@@ -744,7 +741,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_PROFILE: ${SERVICE_KEY_PROFILE:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       INTERNAL_SECRET: ${PROFILE_INTERNAL_SECRET}
@@ -780,26 +777,24 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_STATUS: ${SERVICE_KEY_STATUS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (P9 portal-eins): Statusseite unter /api/internal/portal/monitors.
-      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # Dienst-Token von portal öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
       # signierten Kontakt-Kontext samt Abschnitt „status“ (das Portal selbst kennt es nie).
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://status.${DOMAIN}
-      # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
-      # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
+      # Alarm → Ticket (Paket alarm-ticket): Dienst-Token für tickets' POST /api/internal/alerts.
       TICKETS_URL: http://tickets:3000
       # doku:3000/metrics (Warteschlangentiefe) liest status seit 2026-10-01 mit Dienst-Token
-      # (iss status); im Übergang mit CUSTOMERS_INTERNAL_SECRET. DOKU_INTERNAL_SECRET (die komplette
-      # doku-App-Sperre) gehört nicht mehr in diesen Container.
+      # (iss status). DOKU_INTERNAL_SECRET (die komplette doku-App-Sperre) gehört nicht in diesen Container.
       # Optional: E-Mail-Alarmkanal. Fehlt eine dieser Variablen in .env, bleibt der Kanaltyp in
       # der UI schlicht ausgeblendet (lib/alerts.js) -- kein Fehler, kein Crash.
       STATUS_SMTP_HOST: ${STATUS_SMTP_HOST:-}
@@ -838,21 +833,20 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_LABELS: ${SERVICE_KEY_LABELS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
-      # "Aus doku übernehmen" (Paket C, 2026-09-24): dasselbe Geheimnis wie oben — doku sichert
-      # seinen Cockpit-Endpunkt (/api/internal/customers/:id/devices) mit CUSTOMERS_INTERNAL_SECRET,
-      # nicht mit einem eigenen. Kein neues Secret nötig, siehe lib/doku-proxy.js.
+      # "Aus doku übernehmen" (Paket C, 2026-09-24): derselbe Weg wie oben — doku sichert
+      # seinen Cockpit-Endpunkt (/api/internal/customers/:id/devices) per Dienst-Token-Allowlist,
+      # siehe lib/doku-proxy.js.
       DOKU_URL: http://doku:3000
       INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
-      # Rechte-Katalog (Re-Audit R4, Paket labels-1, lib/stack-perms.js): settings lässt mit dem
-      # Kundenstamm-Geheimnis genau den lesenden Pfad GET /api/internal/permissions zu — nicht das
-      # breite SETTINGS_INTERNAL_SECRET, das labels nicht kennt. Kein neues Secret nötig.
+      # Rechte-Katalog (Re-Audit R4, Paket labels-1, lib/stack-perms.js): settings lässt per
+      # Dienst-Token genau den lesenden Pfad GET /api/internal/permissions für labels zu.
     volumes:
       - labels_data:/data
     networks:
@@ -880,7 +874,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_SITES: ${SERVICE_KEY_SITES:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       SITE_DOMAIN_SUFFIX: .sites.${DOMAIN}
@@ -893,7 +887,7 @@ services:
       # abgelegt; sites-admin liest sie unter /data/sites/.inbox. Einziger beschreibbarer Pfad.
       INBOX_DIR: /data/inbox
       # Attention Queue ("Heute") des Kundenstamms (Tiefe-Audit T2, T-S2): GET /api/internal/attention,
-      # dasselbe CUSTOMERS_INTERNAL_SECRET wie tickets/status/runbooks/… -- kein neues Geheimnis. Der
+      # per Dienst-Token wie bei tickets/status/runbooks/… Der
       # Kundenstamm ruft dieses Modul (Slug "sites" in customers/lib/console/modules.js) über den
       # Docker-Dienstnamen "sites-gateway" (containerName) -- es gibt keinen Dienst namens "sites".
     volumes:
@@ -936,7 +930,7 @@ services:
 
   # customers: zentraler Kundenstamm (docs/superpowers/specs/2026-09-21-kundenstamm-design.md).
   # Einzige Quelle fuer Kunden und Ansprechpartner; die Apps halten nur einen Cache und schreiben
-  # ausschliesslich ueber die interne API dieses Dienstes (CUSTOMERS_INTERNAL_SECRET).
+  # ausschliesslich ueber die interne API dieses Dienstes (Dienst-Tokens).
   customers:
     <<: *node-app
     build:
@@ -955,7 +949,7 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_CUSTOMERS: ${SERVICE_KEY_CUSTOMERS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Nur Caddy und customers kennen es (Oberflaeche, /api/*, /api/console/*). Leer = Uebergang,
@@ -966,8 +960,8 @@ services:
       # Console-API (/api/console/*, Ops-Console 2026-09-22): Caddy stempelt jede Anfrage mit
       # diesem Secret; ohne den Header lehnt customers/console-api.js ab.
       CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
-      # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
-      # (/api/internal/portal/*) -- bewusst NICHT CUSTOMERS_INTERNAL_SECRET, siehe Spec §1.1.
+      # Kundenportal (2026-09-24): lib/portal-internal.js (/api/internal/portal/*) -- eigene,
+      # enge Allowlist (Dienst-Token von portal), siehe Spec §1.1.
       # Sicherheitsreview 2026-09-24, Befund 2: customers signiert damit den kurzlebigen
       # Portal-Kontext (lib/portal-context.js) beim Live-Check; tickets prueft ihn mit demselben
       # Geheimnis. Das Portal selbst kennt es NICHT (sonst koennte es sich seinen eigenen Kontext
@@ -975,15 +969,14 @@ services:
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       PUBLIC_BASE_URL: https://customers.${DOMAIN}
       # Sicherheitsreview 2026-09-24, Befund 6: Kundenportal Schritt 4 ("Einladung senden") --
-      # EIGENES, enges Geheimnis fuer settings' POST /api/internal/portal/invite-mail statt des
-      # breiteren CUSTOMERS_INTERNAL_SECRET (lib/settings-mail-client.js).
+      # Dienst-Token von customers, settings lässt nur POST /api/internal/portal/invite-mail zu
+      # (lib/settings-mail-client.js).
       SETTINGS_URL: http://settings:3000
-      # Rollen/Rechte (lib/stack-perms.js): settings lässt mit dem Kundenstamm-Geheimnis genau den
-      # lesenden Pfad GET /api/internal/permissions zu — nicht das breite SETTINGS_INTERNAL_SECRET.
+      # Rollen/Rechte (lib/stack-perms.js): settings lässt per Dienst-Token genau den
+      # lesenden Pfad GET /api/internal/permissions für customers zu.
       # Sicherheitsreview 2026-09-24, Befund 6: Kundenportal Schritt 4 ("Sitzungen beenden",
-      # Portal-Aktivitaet/CSV, DSGVO-Purge) -- EIGENES Geheimnis fuer die Verwaltungs-Endpunkte im
-      # Portal selbst (lib/portal-admin-client.js), NICHT mehr PORTAL_API_SECRET (das oeffnet auch
-      # die lesenden Portal-Endpunkte).
+      # Portal-Aktivitaet/CSV, DSGVO-Purge) -- Dienst-Token von customers für die Verwaltungs-Endpunkte im
+      # Portal selbst (lib/portal-admin-client.js).
       PORTAL_URL: http://portal:3000
       # Re-Audit R2 (R-T3): DSGVO-Anonymisierung eines Ansprechpartners auch im Service Desk
       # (tickets POST /api/internal/contacts/:id/anonymize). Kennen nur customers und tickets.
@@ -1017,42 +1010,38 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_TICKETS: ${SERVICE_KEY_TICKETS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
-      # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
-      # (/api/internal/portal/*, nur lesend) -- bewusst NICHT CUSTOMERS_INTERNAL_SECRET.
+      # Kundenportal (2026-09-24): lib/portal-internal.js (/api/internal/portal/*, nur lesend) --
+      # Dienst-Token von portal, eigene enge Allowlist.
       # Sicherheitsreview 2026-09-24, Befund 2: prueft den signierten Portal-Kontext
       # (X-Portal-Context, lib/portal-context.js), den customers beim Live-Check ausstellt. Nur
       # customers und tickets kennen dieses Geheimnis, das Portal selbst nicht.
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
-      # Sicherheitsreview 2026-09-24, Befund 6: EIGENES, enges Geheimnis fuer settings' POST
-      # /api/internal/portal/reply-notify (lib/portal-notify-mail.js) -- NICHT PORTAL_API_SECRET
-      # (das kennt auch das Portal selbst fuer login-mail, sollte reply-notify aber NIE erreichen).
+      # Sicherheitsreview 2026-09-24, Befund 6: settings lässt für tickets' POST
+      # /api/internal/portal/reply-notify (lib/portal-notify-mail.js) nur das Dienst-Token von tickets zu,
+      # das Portal selbst erreicht diesen Pfad nie.
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_URL: http://settings:3000
-      # Zentraler Mail-Eingang (settings → POST /api/internal/mail/inbound): eigenes Secret, das NUR
-      # settings und tickets kennen — nicht SETTINGS_INTERNAL_SECRET (das kennen auch status/share/doku).
-      # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
-      # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
+      # Zentraler Mail-Eingang (settings → POST /api/internal/mail/inbound): Dienst-Token von settings.
+      # Alarm → Ticket (Paket alarm-ticket): Eingang POST /api/internal/alerts, Dienst-Token (Allowlist).
       # Schluessel fuer die Zugangsdaten der Eingangs-Postfaecher (tickets/lib/mailbox-secrets.js). Ohne
       # ihn lassen sich in der Verwaltung keine Postfach-Passwoerter speichern (kein Ersatzschluessel).
       TICKETS_MAILBOX_KEY: ${TICKETS_MAILBOX_KEY:-}
       # Schluessel fuer die Signatur-Geheimnisse der Webhooks (tickets/lib/webhooks.js, Welle 4). Ohne
       # ihn lassen sich keine Webhooks anlegen (kein Ersatzschluessel, nichts im Datenverzeichnis).
       TICKETS_WEBHOOK_KEY: ${TICKETS_WEBHOOK_KEY:-}
-      # Re-Audit R2 (R-S1): EIGENES Geheimnis fuer settings' POST /api/internal/billing/push|cancel
-      # (Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. zuruecknehmen) -- kennen nur tickets und
-      # settings, NICHT SETTINGS_INTERNAL_SECRET (das kennen neun Container). Leer = Uebertragen aus.
-      # Re-Audit R2 (R-T3): customers meldet damit anonymisierte Kontakte (Melder, Portal-Antworten,
-      # Bewertungen, Ereignisse werden zu „Ehemaliger Kontakt"). Leer = Endpunkt 404.
-      # Tiefe-Runde runbooks-tiefe (R3): EIGENES Geheimnis fuer den Rueckkanal runbooks -> Ticket
-      # (POST /api/internal/tickets/:id/runbook-note, interner Kommentar + optional Status). Kennen
-      # nur tickets und runbooks. Leer = Endpunkt 404, runbooks meldet dann nichts.
+      # Re-Audit R2 (R-S1): settings' POST /api/internal/billing/push|cancel (Rechnungsentwurf bei
+      # lexoffice/sevDesk anlegen bzw. zuruecknehmen) nur mit dem Dienst-Token von tickets.
+      # Re-Audit R2 (R-T3): customers meldet anonymisierte Kontakte (Melder, Portal-Antworten,
+      # Bewertungen, Ereignisse werden zu „Ehemaliger Kontakt") per Dienst-Token an tickets.
+      # Tiefe-Runde runbooks-tiefe (R3): Rueckkanal runbooks -> Ticket (POST
+      # /api/internal/tickets/:id/runbook-note, interner Kommentar + optional Status), Dienst-Token von runbooks.
       PUBLIC_BASE_URL: https://tickets.${DOMAIN}
       # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
       TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}
@@ -1070,7 +1059,7 @@ services:
       # Optional: KI-Assistent im Ticket (ohne Schluessel 503 mit Meldung, wie know/doku).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # Paket J (Ausbau-Runde 2026-09-24): "Runbook starten" aus der Ticketakte und der verlinkte
-      # Durchlauf mit Fortschritt. Auth ueber CUSTOMERS_INTERNAL_SECRET (oben, kein neues Geheimnis),
+      # Durchlauf mit Fortschritt. Auth per Dienst-Token (oben),
       # nur die Basis-URL ist neu (tickets/lib/runbooks-client.js).
       RUNBOOKS_URL: http://runbooks:3000
       # Freigegebene Monatsberichte als Dateien statt BLOB in der SQLite (Paket H1, Migration 55,
@@ -1104,22 +1093,19 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_RUNBOOKS: ${SERVICE_KEY_RUNBOOKS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
-      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
-      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
-      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      # Dienst-Token von portal öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie).
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       PUBLIC_BASE_URL: https://runbooks.${DOMAIN}
       # Paket J: Benachrichtigung bei automatisch (per Zeitplan) gestarteten Durchlaeufen, Client
-      # lib/stack-mail.js (Kopie von settings/client/, wie tickets/status/share/doku/go). Vorher
-      # hatte runbooks weder SETTINGS_INTERNAL_SECRET noch SETTINGS_URL — beide Werte existieren
-      # bereits als Secret/URL fuer die anderen Apps, hier nur neu verdrahtet, kein neues Geheimnis.
+      # lib/stack-mail.js (wie tickets/status/share/doku/go), Dienst-Token von runbooks.
       SETTINGS_URL: http://settings:3000
       # Tiefe-Runde runbooks-tiefe (R3): Rueckkanal Durchlauf -> Ticket (Outbox, lib/ticket-feedback.js).
       # Dasselbe Geheimnis wie bei tickets; leer = Rueckkanal aus.
@@ -1148,18 +1134,17 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_EMERGENCY: ${SERVICE_KEY_EMERGENCY:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
-      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
-      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
-      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      # Dienst-Token von portal öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie).
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
-      # „Aus doku übernehmen" (Paket K): dasselbe CUSTOMERS_INTERNAL_SECRET, kein neues Geheimnis —
-      # doku prüft seine /api/internal/customers/*-Routen ebenfalls dagegen.
+      # „Aus doku übernehmen" (Paket K): Dienst-Token von emergency —
+      # doku prüft seine /api/internal/customers/*-Routen gegen die Allowlist.
       DOKU_URL: http://doku:3000
       # Vorfall-Modus doku -> Fristen-Uhr/Meldeprotokoll (emergency-tiefe): EIGENES Geheimnis, kennen
       # nur doku und emergency. Leer = Anbindung aus.
@@ -1194,46 +1179,35 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_SETTINGS: ${SERVICE_KEY_SETTINGS:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
-      # Zwei getrennte Geheimnisse (siehe Kopf von settings/server.js):
-      #   SETTINGS_INTERNAL_SECRET oeffnet NUR /api/internal/* (App-Backends; zugleich das Secret,
-      #                            mit dem settings den Mail-Eingang von tickets aufruft),
-      #   SETTINGS_PROXY_SECRET    oeffnet NUR die Oberflaeche — kennt ausser settings nur Caddy.
-      # So kann kein Nachbarcontainer mit gefaelschten X-Authentik-Headern Admin spielen.
+      # /api/internal/* nur per Dienst-Token (siehe Kopf von settings/server.js), die Oberflaeche nur mit
+      # SETTINGS_PROXY_SECRET — kennt ausser settings nur Caddy. So kann kein Nachbarcontainer mit
+      # gefaelschten X-Authentik-Headern Admin spielen.
       SETTINGS_PROXY_SECRET: ${SETTINGS_PROXY_SECRET}
-      # Sicherheitsreview 2026-09-24, Befund 3: oeffnet NUR zwei ganz schmale, nur lesende/eng
-      # geschnittene Pfade (Firmenlogo, Anmeldemail des Kundenportals) -- dasselbe Geheimnis, das
-      # das Portal schon fuer customers/tickets hat, das Portal bekommt SETTINGS_INTERNAL_SECRET
-      # dafuer NICHT mehr.
-      # Sicherheitsreview 2026-09-24, Befund 6: zwei WEITERE, je eigene Geheimnisse fuer
-      # reply-notify (ausgeloest von tickets) und invite-mail (ausgeloest von customers) -- keines
-      # der beiden ist PORTAL_API_SECRET, damit das Portal selbst diese Pfade nie erreichen kann.
-      # Weitergabe eingehender Mails an tickets (nur settings + tickets kennen es).
+      # Sicherheitsreview 2026-09-24, Befund 3/6: das Portal erreicht per Dienst-Token nur zwei ganz
+      # schmale Pfade (Firmenlogo, Anmeldemail); reply-notify (von tickets) und invite-mail (von customers)
+      # stehen nur für diese Absender in der Allowlist (settings/lib/internal-callers.js).
       # AES-256-GCM fuer die Geheimnisse in settings (64 Hex). Wechsel nur per Rotation: alter
       # Schluessel nach SETTINGS_ENCRYPTION_KEYS_RETIRED (nur Lesen), beim Start wird alles
       # umgeschluesselt (docs/betrieb/schluesselrotation.md).
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}
       SETTINGS_ENCRYPTION_KEYS_RETIRED: ${SETTINGS_ENCRYPTION_KEYS_RETIRED:-}
       AUTHENTIK_SETTINGS_TOKEN: ${AUTHENTIK_SETTINGS_TOKEN:-}
-      # Microsoft 365 (Einstellungen -> Microsoft 365): M365_SYNC_SECRET oeffnet NUR /api/internal/m365/*
-      # (kennt ausser settings nur doku), M365_DEMO=1 erzwingt Demo-Daten statt Microsoft.
+      # Microsoft 365 (Einstellungen -> Microsoft 365): /api/internal/m365/* nur fuer doku (Dienst-Token),
+      # M365_DEMO=1 erzwingt Demo-Daten statt Microsoft.
       M365_DEMO: ${M365_DEMO:-0}
-      # Rechte-Katalog 2026-09-26: oeffnet NUR GET /api/internal/permissions (kennt ausser settings
-      # nur pass, das weder SETTINGS_INTERNAL_SECRET noch CUSTOMERS_INTERNAL_SECRET hat).
-      # Re-Audit R2 (R-S1): oeffnet NUR POST /api/internal/billing/push|cancel (Buchhaltungsweg);
-      # kennt ausser settings nur tickets. Leer = der Weg ist zu.
+      # Rechte-Katalog 2026-09-26: GET /api/internal/permissions per Dienst-Token (Allowlist je App).
+      # Re-Audit R2 (R-S1): POST /api/internal/billing/push|cancel (Buchhaltungsweg) nur fuer tickets.
       AUTHENTIK_API_URL: http://authentik-server:9000
       TICKETS_URL: http://tickets:3000
       # Reiter „Werkzeuge": Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) ueber
       # die interne API von customers, nach eigener Admin-Pruefung (settings/lib/customers.js).
-      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
       # P12 (zentrales Protokoll, lib/audit-collector.js): settings holt jede Minute
       # GET /api/internal/audit-export aus doku, customers, tickets, runbooks, know, lookup, status,
-      # emergency (mit CUSTOMERS_INTERNAL_SECRET wie die Console) und portal (nur mit diesem eigenen
-      # Geheimnis, kennt sonst nur portal). Ziel-URLs: http://<app>:3000, Override <APP>_URL.
+      # emergency und portal (jeweils per Dienst-Token von settings). Ziel-URLs: http://<app>:3000, Override <APP>_URL.
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
       # Rotationsprotokoll (scripts/secrets/rotation-log.sh, nur Namen und Daten) für Einstellungen →
       # System; leer = Reiter aus. Gemountet ist das Verzeichnis, nicht die Datei: fehlt sie, legte
@@ -1249,12 +1223,10 @@ services:
 
   # portal: Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Kein
   # Authentik -- Anmeldung per Magic-Link je Kontakt aus dem zentralen Kundenstamm. Bewusst OHNE
-  # CUSTOMERS_INTERNAL_SECRET/TICKETS_INTERNAL_SECRET/PORTAL_CONTEXT_SECRET/ANTHROPIC_API_KEY
+  # TICKETS_INTERNAL_SECRET/PORTAL_CONTEXT_SECRET/ANTHROPIC_API_KEY
   # (§1.1): ein kompromittiertes Portal darf nie mehr koennen als die engen
-  # /api/internal/portal/*-Endpunkte hergeben. Sicherheitsreview 2026-09-24, Befund 3: SEIT diesem
-  # Review auch OHNE SETTINGS_INTERNAL_SECRET -- das oeffnete den ganzen Mailversand/die ganze
-  # Benachrichtigung; der Versand der Anmeldemail laeuft jetzt ueber denselben engen
-  # PORTAL_API_SECRET wie customers/tickets, an einen einzigen Pfad in settings
+  # /api/internal/portal/*-Endpunkte hergeben. Der Versand der Anmeldemail laeuft per Dienst-Token
+  # von portal an einen einzigen Pfad in settings
   # (lib/login-mail-client.js -> settings' POST /api/internal/portal/login-mail).
   portal:
     <<: *node-app
@@ -1280,17 +1252,14 @@ services:
     environment:
       <<: *branding-env
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
-      # Schlüssel nur hier, öffentliche aller Apps, mit Schlüssel strikt (nur Tokens). Leer = alter Weg.
+      # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_PORTAL: ${SERVICE_KEY_PORTAL:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
       INTERNAL_SECRET: ${PORTAL_INTERNAL_SECRET}
-      # Eigenes Geheimnis fuer die nur lesenden Portal-Endpunkte in customers/tickets UND (seit
-      # Befund 3) fuer den einen engen Mailversand-Pfad in settings.
-      # Sicherheitsreview 2026-09-24, Befund 6: EIGENES Geheimnis fuer die eigenen Verwaltungs-
-      # Endpunkte (/api/internal/contacts/*, nur customers ruft sie auf) -- getrennt von
-      # PORTAL_API_SECRET, das die lesenden Endpunkte in customers/tickets oeffnet.
-      # P12 (zentrales Protokoll): EIGENES Geheimnis nur fuer GET /api/internal/audit-export, das
-      # allein settings aufruft. Leer = Export zu (404), settings zeigt "nicht angebunden".
+      # Das Dienst-Token von portal erreicht nur die lesenden Portal-Endpunkte in customers/tickets und
+      # den einen engen Mailversand-Pfad in settings. Die eigenen Verwaltungs-Endpunkte
+      # (/api/internal/contacts/*) ruft nur customers auf, GET /api/internal/audit-export nur settings
+      # (jeweils Allowlist per Dienst-Token).
       CUSTOMERS_URL: http://customers:3000
       TICKETS_URL: http://tickets:3000
       SETTINGS_URL: http://settings:3000

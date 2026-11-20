@@ -10,7 +10,7 @@
 //   schon ein Ticket vermerkt ist (ticket_ref) — sonst bliebe es nach einem Umschalten ohne Notiz.
 //
 // Ziel ist der zentrale Alarm-Eingang von tickets (POST /api/internal/alerts, tickets/lib/alerts.js)
-// mit eigenem Geheimnis TICKETS_ALERTS_SECRET. Ohne Geheimnis ist die Funktion aus (kein Fehler).
+// per Dienst-Token. Ohne Dienst-Schlüssel ist die Funktion aus (kein Fehler).
 // tickets entscheidet über Dedupe, Sturmschutz und Priorität; hier wird nur gemeldet und die
 // Antwort (Ticketnummer + Link) am Monitor vermerkt, damit Monitor und Alarmkarte sie zeigen.
 //

@@ -251,7 +251,7 @@ test("/api/internal/* verlangt ebenfalls das Secret", async () => {
 });
 
 test("Getrennte Geheimnisse: das interne öffnet nie die Oberfläche (auch mit admins-Header)", async () => {
-  // Ein Nachbarcontainer (tickets, status …) kennt nur SETTINGS_INTERNAL_SECRET und fälscht Header.
+  // Ein Nachbarcontainer (tickets, status …) kennt nur sein eigenes App-Geheimnis und fälscht Header.
   const forged = { ...H.ADMIN, "X-Internal-Auth": "internal-test" };
   for (const [m, url] of [["GET", "/api/me"], ["GET", "/api/mail"], ["PUT", "/api/company"], ["GET", "/api/users"], ["GET", "/api/audit"], ["GET", "/"], ["GET", "/app.js"]]) {
     const r = await call(m, url, { headers: forged, body: m === "GET" ? undefined : {} });

@@ -1,5 +1,5 @@
 // „Aus Mitarbeiterprofil übernehmen" (Re-Audit S4): emergency liest die freigegebenen
-// Kolleg:innen aus profile (nur lesend, CUSTOMERS_INTERNAL_SECRET) — gegen einen HTTP-Stub.
+// Kolleg:innen aus profile (nur lesend, Dienst-Token) — gegen einen HTTP-Stub.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");

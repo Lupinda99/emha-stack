@@ -7,7 +7,7 @@
 // Zustellung über eine geordnete Outbox (Tabelle ticket_outbox, Migration 10) statt „feuern und
 // vergessen": der Eintrag entsteht in DERSELBEN Transaktion wie der Statuswechsel und wird danach
 // (und alle paar Minuten erneut) an tickets geschickt — POST /api/internal/tickets/:id/runbook-note
-// mit Dienst-Token (Übergang: TICKETS_RUNBOOKS_SECRET). Ohne Secret bleibt der Rückkanal aus (es entstehen
+// mit Dienst-Token. Ohne Dienst-Schlüssel bleibt der Rückkanal aus (es entstehen
 // gar keine Einträge). tickets erkennt Wiederholungen am `key` (idempotent).
 "use strict";
 

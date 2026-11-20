@@ -82,8 +82,7 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
 // Aktionskatalog für den Assistenten (Paket P5): customers sammelt die Kataloge aller Apps ein
 // (Fan-out-Muster der übrigen Apps) — deshalb VOR der Sperre unten, die nur Caddys Geheimnis kennt.
-// Seit Paket service-auth: Dienst-Token nur vom Kundenstamm (allow), im Übergang weiter
-// CUSTOMERS_INTERNAL_SECRET (im strikten Betrieb — Standard — nicht). Jede andere Anfrage bekommt 404.
+// Seit Paket service-auth: Dienst-Token nur vom Kundenstamm (allow). Jede andere Anfrage bekommt 404.
 // Der Katalog enthält nur Übergabe-Ziele (Titel, Felder, Pfad), keine Daten und keine Geheimnisse.
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 app.get(
@@ -118,7 +117,7 @@ app.get("/api/me", async (req, res) => {
 
 // --- Zentraler Kundenstamm (Variante B, docs/superpowers/specs/2026-09-21-kundenstamm-design.md) ---
 // Kein lokaler Cache, keine Kopie der customers-sync.js-Bibliothek: nur ein Server-Proxy für die
-// Kunden-Combobox der Vorlagen. Ohne CUSTOMERS_INTERNAL_SECRET läuft labels unverändert weiter
+// Kunden-Combobox der Vorlagen. Ohne Dienst-Schlüssel läuft labels unverändert weiter
 // (Freitext im Kundenfeld), siehe lib/customers-proxy.js.
 const customersProxy = createCustomersProxy({
   app: "labels",
@@ -130,9 +129,8 @@ app.get("/api/customers", async (req, res) => {
 });
 
 // --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) --------------
-// Serverseitiger Proxy zu doku (lib/doku-proxy.js), dasselbe Geheimnis wie der Kundenstamm-Proxy
-// oben (CUSTOMERS_INTERNAL_SECRET) — doku sichert seinen Cockpit-Endpunkt damit, nicht mit einem
-// eigenen. labels bleibt zustandslos: nichts von dem, was hier ankommt, wird gespeichert, nur an
+// Serverseitiger Proxy zu doku (lib/doku-proxy.js), derselbe Weg wie der Kundenstamm-Proxy
+// oben (Dienst-Token) — doku sichert seinen Cockpit-Endpunkt per Allowlist. labels bleibt zustandslos: nichts von dem, was hier ankommt, wird gespeichert, nur an
 // den Browser weitergereicht, der es in Etikettenzeilen umsetzt.
 const dokuProxy = createDokuProxy({
   baseUrl: process.env.DOKU_URL || "http://doku:3000",

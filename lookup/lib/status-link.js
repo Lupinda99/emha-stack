@@ -3,8 +3,8 @@ const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Watchlist-Eintrag → dauerhafter Monitor in status (Ausbau-Playbook 2026-09-24, Paket F).
-// Spricht status intern an (POST /api/internal/monitors/from-lookup, gesichert mit
-// CUSTOMERS_INTERNAL_SECRET wie die übrigen App-übergreifenden Routen). status legt nie doppelt
+// Spricht status intern an (POST /api/internal/monitors/from-lookup, gesichert per
+// Dienst-Token wie die übrigen App-übergreifenden Routen). status legt nie doppelt
 // an: gleiche Art + gleiches Ziel liefert den vorhandenen Monitor.
 
 const DEFAULT_TIMEOUT_MS = 5000;

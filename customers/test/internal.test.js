@@ -68,7 +68,7 @@ test("match ist idempotent und unempfindlich gegen Schreibweise", async () => {
 // Nachreview (klein): 'seed-demo' ist die Marke, an der customers/seed-demo.js einen Kunden als
 // "unseren" Demo-Kunden erkennt (seit K2 auch fuer die automatische Portalfreischaltung). Die
 // Marke wird NUR dort direkt in der SQL-Anlage gesetzt -- kein Aufrufer dieser internen Route
-// (jede App mit CUSTOMERS_INTERNAL_SECRET) darf sie sich ueber den Anfragerumpf erschleichen.
+// (jede App mit Dienst-Token) darf sie sich ueber den Anfragerumpf erschleichen.
 test("match lehnt origin_app 'seed-demo' ab (reserviert fuers Seed selbst)", async () => {
   // Eigener Name, der in keinem anderen Test dieser Datei vorkommt -- ein abgelehnter Versuch legt
   // nichts an (siehe Anspruch unten), ein absichtlich bestandener würde aber die exakten

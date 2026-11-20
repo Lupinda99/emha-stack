@@ -10,13 +10,13 @@
 
 const serviceAuth = require("@emha/stack-core/service-auth");
 
-// Eigene Prüfung NUR gegen CUSTOMERS_INTERNAL_SECRET (nicht gegen das INTERNAL_SECRET dieser App
-// selbst) -- der Kundenstamm kennt ausschließlich dieses eine, stackweite Geheimnis. Muss in
+// Eigene Prüfung NUR per Dienst-Token (nicht gegen das INTERNAL_SECRET dieser App
+// selbst) -- der Kundenstamm kennt dieses Geheimnis nicht. Muss in
 // server.js VOR der allgemeinen Internal-Auth-Sperre registriert werden UND für /api/internal/*
 // die Antwort selbst abschließen (nie next() an die allgemeine Sperre durchreichen), sonst würde
 // diese zusätzlich noch das app-eigene INTERNAL_SECRET verlangen, das der Kundenstamm nicht kennt.
 //
-// Fehlt CUSTOMERS_INTERNAL_SECRET in der Umgebung, antwortet JEDER Pfad unter /api/internal/* mit
+// Fehlt der Dienst-Schlüssel in der Umgebung, antwortet JEDER Pfad unter /api/internal/* mit
 // 404 (der Endpunkt existiert dann praktisch nicht) statt mit 403 -- eine falsch/gar nicht
 // konfigurierte Installation soll nicht verraten, dass es diese Route überhaupt gibt.
 //

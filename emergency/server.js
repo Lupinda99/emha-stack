@@ -143,13 +143,12 @@ function createApp() {
   const db = getDb();
 
   // --- Zentraler Kundenstamm (customers-sync.js, siehe docs/module/customers.md) --------------
-  // Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Sync aus: die App läuft lokal weiter wie bisher,
+  // Ohne Dienst-Schlüssel (SERVICE_KEY_EMERGENCY) bleibt der Sync aus: die App läuft lokal weiter wie bisher,
   // Tests brauchen keinen Kundenstamm. refs sind alle Tabellen mit Fremdschlüssel auf customers.id.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
   const SERVICE_READY = serviceAuth.canCall("customers");
-  // „Aus doku übernehmen" (Paket K): dasselbe Geheimnis wie beim Kundenstamm-Abgleich, kein neues
-  // — doku prüft seine /api/internal/customers/*-Routen ebenfalls gegen CUSTOMERS_INTERNAL_SECRET
-  // (siehe doku/central-customers.js). DOKU_URL folgt derselben Konvention wie CUSTOMERS_URL: fester
+  // „Aus doku übernehmen" (Paket K): derselbe Weg wie beim Kundenstamm-Abgleich, Dienst-Token
+  // (doku prüft seine /api/internal/customers/*-Routen gegen die Allowlist, siehe doku/central-customers.js). DOKU_URL folgt derselben Konvention wie CUSTOMERS_URL: fester
   // Vorgabewert auf den Docker-Dienstnamen, nur bei Bedarf überschrieben.
   const DOKU_URL = process.env.DOKU_URL || "http://doku:3000";
   // Verfügbar nur, wenn der Kundenstamm-Abgleich läuft (dasselbe Geheimnis) UND der Kunde dort
@@ -198,12 +197,12 @@ function createApp() {
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
   // Kunden-Cockpit-Kachel für den Kundenstamm: eigene, davorliegende Middleware NUR für
-  // /api/internal/*, die ausschließlich gegen CUSTOMERS_INTERNAL_SECRET prüft — nicht gegen das
+  // /api/internal/*, die ausschließlich Dienst-Tokens prüft — nicht das
   // app-eigene INTERNAL_SECRET weiter unten. Fehlersemantik einheitlich mit den anderen Apps
-  // (Vertrag 2.2): ohne konfiguriertes Secret, bei falschem Secret UND bei unbekannter central_id
+  // (Vertrag 2.2): ohne Schlüssel, bei falschem Token UND bei unbekannter central_id
   // jeweils 404 — nie 403, das würde einem Angreifer verraten, dass es die Route überhaupt gibt.
   // Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
-  // SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
+  // SERVICE_PUBKEYS).
   function customersAuthOk(req, allow) {
     return serviceAuth.authenticateService(req, { app: "emergency", allow }).ok;
   }
@@ -282,7 +281,7 @@ function createApp() {
     return exportCustomer(req, res);
   });
 
-  // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
+  // --- Console-Fan-out: attention/search (Auth: Dienst-Token, wie summary) -----------
   app.get("/api/internal/attention", (req, res) => {
     if (!customersAuthOk(req, ["customers"])) return res.status(404).json({ error: "Nicht gefunden" });
     const now = Date.now();
@@ -533,13 +532,12 @@ function createApp() {
   // --- Vorfall-Modus in doku ↔ Meldepflichten (emergency-tiefe E4) ----------------------------------
   // doku meldet einen geöffneten Vorfall an (POST), zeigt Fristen-Uhr und Meldeprotokoll (GET) und
   // schreibt Kenntnisnahme/Einschätzung (PUT) und Meldungen (POST …/notifications). Review: EIGENES
-  // Geheimnis EMERGENCY_INCIDENT_SECRET, das nur doku und emergency kennen (nicht das breite
-  // CUSTOMERS_INTERNAL_SECRET); leer = Anbindung aus, jede Form von „nicht erlaubt“ ist 404. Der Kunde
+  // Zugang nur für doku (Allowlist des Dienst-Tokens); jede Form von „nicht erlaubt“ ist 404. Der Kunde
   // kommt aus der zentralen Kennung im Pfad; ein Vorfall eines anderen Kunden ist über fremde
   // Kennungen nicht erreichbar (404). Wer gehandelt hat, schickt doku im Kopf X-Doku-Actor (dort
   // angemeldet und mit rmm.incident geprüft); emergency übernimmt ihn nur über den geprüften doku-Weg
   // und kennzeichnet ihn im Protokoll als „über doku: <Name>“ — ein Body-Feld zählt nicht.
-  // Seit Paket service-auth: Dienst-Token von doku, EMERGENCY_INCIDENT_SECRET nur Übergang.
+  // Dienst-Token von doku.
   function incidentAuthOk(req) {
     return serviceAuth.authenticateService(req, { app: "emergency", allow: ["doku"] }).ok;
   }
@@ -664,7 +662,7 @@ function createApp() {
   });
 
   // --- Kundenportal: Notfallkarte und Handbuch (Tiefe-Runde portal-inhalte, Audit A5 E3) ----------
-  // Eigenes Geheimnis PORTAL_API_SECRET (nicht CUSTOMERS_INTERNAL_SECRET) plus der von customers
+  // Dienst-Token von portal plus der von customers
   // signierte Kontext (X-Portal-Context, lib/portal-context.js, PORTAL_CONTEXT_SECRET). Sichtbar
   // NUR: Kontakte mit Zugang „alle Tickets“ (Geschäftsführung/IT-Verantwortliche), Kunde aktiv,
   // Schalter „Im Kundenportal zeigen“ am Handbuch an (handbook_meta.portal_visible, Vorgabe aus)
@@ -673,7 +671,7 @@ function createApp() {
   // berechtigt“ ist 404 bzw. {available:false}.
   const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
   const portalContext = require("@emha/stack-core/portal-context");
-  // Seit Paket service-auth: Dienst-Token von portal, PORTAL_API_SECRET nur Übergang.
+  // Dienst-Token von portal.
   function portalAuthOk(req) {
     return serviceAuth.authenticateService(req, { app: "emergency", allow: ["portal"] }).ok;
   }
@@ -1936,8 +1934,8 @@ function createApp() {
   });
 
   // --- „Aus doku übernehmen" (Paket K, docs/module/emergency.md „doku-Übernahme") --------------
-  // Fakten kommen über denselben internen Kundenstamm-Abgleich (CUSTOMERS_INTERNAL_SECRET, kein
-  // neues Geheimnis) direkt von doku. lib/doku-import.js entscheidet, was neu/geändert/unverändert
+  // Fakten kommen über denselben internen Kundenstamm-Abgleich (Dienst-Token)
+  // direkt von doku. lib/doku-import.js entscheidet, was neu/geändert/unverändert
   // ist — hier steht nur Auth, Laden der lokalen Zeilen und das Schreiben nach Bestätigung. Nichts
   // wird ohne einen vom Nutzer ausgewählten Schlüssel geschrieben (Vorschau zuerst, Auftrag Punkt 1).
   const dokuImportQ = {
@@ -2298,7 +2296,7 @@ function createApp() {
 
   // --- Monatliche Sammelmail (E2) --------------------------------------------------------------------
   // Einmal je Kalendermonat, sobald etwas fällig ist: abgelaufene/bald ablaufende Handbücher und
-  // überfällige Prüfungen, an tool-emergency. Läuft nur mit SETTINGS_INTERNAL_SECRET; ob die Mail
+  // überfällige Prüfungen, an tool-emergency. Läuft nur mit Dienst-Schlüssel (Zugang zu settings); ob die Mail
   // wirklich rausgeht, entscheidet settings (Ereignis emergency.review_due, Vorgabe aus). Wirft nie.
   async function runReminders(now = Date.now()) {
     if (!serviceAuth.canCall("settings")) return { sent: false, reason: "kein-secret" };

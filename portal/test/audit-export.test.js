@@ -1,5 +1,5 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export liefert das Portal-Prüfprotokoll an
-// settings — eigenes Geheimnis PORTAL_AUDIT_SECRET (kennen nur portal und settings), vor dem
+// settings — Dienst-Token von settings (Allowlist), vor dem
 // INTERNAL_SECRET-Gate, Allowlist nur settings, nie die Kontaktkennung.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("portal", { off: ["doku", "go", "labels", "lookup", "pass", "profile", "sites", "speak"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)

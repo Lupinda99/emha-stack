@@ -63,11 +63,11 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
 // --- Kundenakte (L-3) ---
 // Der Kundenstamm ruft GET /api/internal/customers/:centralId/summary direkt im Docker-Netz auf und
-// stempelt dabei CUSTOMERS_INTERNAL_SECRET, nicht lookups eigenes INTERNAL_SECRET — deshalb eine
-// eigene Sperre VOR der normalen (Muster go/routes/internal.js). Falsches Geheimnis, unbekannter
+// sendet dabei sein Dienst-Token, nicht lookups eigenes INTERNAL_SECRET — deshalb eine
+// eigene Sperre VOR der normalen (Muster go/routes/internal.js). Falsches Token, unbekannter
 // Kunde oder Kunde im Papierkorb: 404, nie 403.
 // Seit Paket service-auth: Dienst-Token, Kachel und attention nur vom Kundenstamm (übrige Pfade:
-// jede App aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
+// jede App aus SERVICE_PUBKEYS).
 // Welle C: das zentrale Protokoll (P12) holt nur settings ab.
 const INTERNAL_CALLERS = [[/^\/customers\/[^/]+\/summary\/?$/, ["customers"]], [/^\/attention\/?$/, ["customers"]], [/^\/audit-export\/?$/, ["settings"]]];
 app.use("/api/internal", (req, res, next) => {
@@ -105,7 +105,7 @@ app.get("/api/internal/attention", async (req, res) => {
   res.json({ items });
 });
 // Zentrales Protokoll (P12): settings holt den Prüfverlauf ab — hinter derselben Sperre wie
-// /attention (CUSTOMERS_INTERNAL_SECRET), dazu die Aufrufer-Allowlist (nur settings) in
+// /attention (Dienst-Token), dazu die Aufrufer-Allowlist (nur settings) in
 // lib/audit-export.js. historyDb entsteht weiter unten, deshalb erst beim Aufruf ausgewertet.
 app.get("/api/internal/audit-export", createAuditExport({ app: "lookup", sources: () => auditSources(historyDb) }));
 
@@ -158,7 +158,7 @@ app.get("/api/me", async (req, res) => {
 
 // --- Zentraler Kundenstamm (Variante B, docs/superpowers/specs/2026-09-21-kundenstamm-design.md) ---
 // Kein lokaler Cache, keine Kopie der customers-sync.js-Bibliothek: nur ein Server-Proxy für die
-// Kunden-Combobox der Watchlist. Ohne CUSTOMERS_INTERNAL_SECRET läuft lookup unverändert weiter
+// Kunden-Combobox der Watchlist. Ohne Dienst-Schlüssel läuft lookup unverändert weiter
 // (Freitext im Kundenfeld), siehe lib/customers-proxy.js.
 const customersProxy = createCustomersProxy({
   app: "lookup",
@@ -186,7 +186,7 @@ const statusLink = createStatusLink({
 });
 
 // Watchlist-Befund → Ticket (Paket alarm-ticket), siehe lib/watch-tickets.js. Ohne
-// TICKETS_ALERTS_SECRET aus; der Schalter je Eintrag bleibt dann wirkungslos (die Liste sagt das).
+// Dienst-Schlüssel für tickets aus; der Schalter je Eintrag bleibt dann wirkungslos (die Liste sagt das).
 // Re-Audit R3 L-R1: gescheiterte Meldungen warten in der Outbox-Datei auf dem Volume und werden
 // alle fünf Minuten in Reihenfolge nachgeholt; die Ticketnummer landet danach am Eintrag.
 const watchTickets = createWatchTickets({

@@ -15,7 +15,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // testbar ist -- server.js reicht das echte fetch, Tests reichen ein Fake.
 //
 // Vertrag von GET /api/customers (server.js): { customers: [{id, number, name, active}],
-// available: boolean }. Ohne konfiguriertes CUSTOMERS_INTERNAL_SECRET: leere Liste,
+// available: boolean }. Ohne Dienst-Schlüssel für den Kundenstamm: leere Liste,
 // available:false -- share bleibt benutzbar (Freitext beim Kundenfeld), zeigt aber keine
 // Vorschläge aus dem Kundenstamm mehr an. Dieselbe Antwort auch, wenn der Dienst nicht erreichbar
 // ist -- ein flüchtiger Ausfall soll nicht als harter Fehler bei jedem Seitenaufruf auffallen,

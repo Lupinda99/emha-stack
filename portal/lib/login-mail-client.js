@@ -4,9 +4,9 @@
 // settings/lib/portal-login-mail.js) -- das Portal kann also niemals einen eigenen Betreff/Text
 // oder einen zweiten Empfänger unterschieben, selbst wenn es kompromittiert wäre.
 //
-// Eigenes Geheimnis PORTAL_API_SECRET (dasselbe wie für customers/tickets) -- NICHT
-// SETTINGS_INTERNAL_SECRET. Das Portal bekommt dieses Geheimnis bewusst nie: es öffnet in settings
-// den ganzen Mailversand (beliebiger Betreff/Text/Empfänger) und den Benachrichtigungsversand an
+// Dienst-Token von portal (dasselbe wie für customers/tickets). Das Portal darf in settings
+// nur die eigenen, engen Pfade aufrufen (settings/lib/internal-callers.js), nie den allgemeinen
+// Mailversand: der öffnet den ganzen Mailversand (beliebiger Betreff/Text/Empfänger) und den Benachrichtigungsversand an
 // jede Gruppe.
 //
 // Grundsatz wie customers-client.js/tickets-client.js: NIE werfen. Ein Fehler ergibt {ok:false,

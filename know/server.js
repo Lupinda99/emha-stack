@@ -121,7 +121,7 @@ app.get("/readyz", async (req, res) => {
 // --- Zentraler Kundenstamm: Cockpit-Endpunkt + KB-Suche für andere Apps ---
 // Diese beiden Pfade werden nicht von einem Menschen über die SPA aufgerufen, sondern vom
 // Kundenstamm-Dienst (Cockpit-Kachel in dessen Kundenakte) bzw. von tickets (KB-Vorschläge beim
-// Erfassen eines Tickets). Sie prüfen NUR CUSTOMERS_INTERNAL_SECRET, nicht das INTERNAL_SECRET
+// Erfassen eines Tickets). Sie prüfen NUR Dienst-Tokens, nicht das INTERNAL_SECRET
 // dieser App (siehe docs/superpowers/specs/2026-09-21-kundenstamm-design.md, "Kunden-Cockpit") --
 // deshalb VOR der allgemeinen Internal-Auth-Sperre weiter unten registriert: alles, was hier
 // fertig beantwortet wird (auch eine Absage), erreicht diese nie.
@@ -153,8 +153,8 @@ function scopeWhere(scope, visibility, paramOffset, prefix = "") {
 }
 
 // Kundenportal (Tiefe-Runde portal-inhalte, Audit A5 K2): Anleitungen und Handbuch-Kundenkapitel.
-// Eigenes Geheimnis PORTAL_API_SECRET + von customers signierter Kontext -- VOR der allgemeinen
-// /api/internal-Sperre (CUSTOMERS_INTERNAL_SECRET), sonst käme das Portal nie durch. Einzelheiten
+// Dienst-Token von portal + von customers signierter Kontext -- VOR der allgemeinen
+// /api/internal-Sperre (Dienst-Token, Allowlist ohne portal), sonst käme das Portal nie durch. Einzelheiten
 // und die Mandantengrenze: lib/customer-portal.js.
 app.use(
   "/api/internal/portal",
@@ -201,7 +201,7 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
 });
 
 // Export-Paket der Kundenakte (Paket P13 on-offboarding): Einträge des Kunden als Markdown + JSON
-// mit Anhängen (lib/customerExport.js). Die Sperre davor prüft CUSTOMERS_INTERNAL_SECRET; danach
+// mit Anhängen (lib/customerExport.js). Die Sperre davor prüft das Dienst-Token; danach
 // nur der Kundenstamm als Aufrufer, 3 Exporte je Kunde und Stunde (lib/customer-export-kit.js).
 const exportCustomer = EXPORT_KIT.exportHandler({
   app: "know",
@@ -249,7 +249,7 @@ app.get("/api/internal/search", async (req, res) => {
 // Rückfall des doku-Assistenten (2026-09-24): ist eine Frage keine doku-Aktion, fragt doku hier die
 // Wissensdatenbank. Vorher rief doku /api/assistant hinter der allgemeinen Sperre unten auf — ohne
 // deren Geheimnis kam immer 403, der Rückfall lief also nie. Dieselbe Antwortlogik, geprüft wird
-// wie bei den anderen Pfaden hier nur CUSTOMERS_INTERNAL_SECRET. Die Grenze gilt je aufrufender App
+// wie bei den anderen Pfaden hier nur das Dienst-Token. Die Grenze gilt je aufrufender App
 // und Person (X-Origin-App/X-Asked-By), damit ein Nutzer das Modellbudget nicht über doku umgeht.
 function internalAsker(req) {
   const app = String(serviceAuth.callerApp(req) || "intern").replace(/[^a-z0-9-]/gi, "").slice(0, 20) || "intern";
@@ -323,7 +323,7 @@ app.get("/api/internal/console-search", async (req, res) => {
 // „Verknüpft" (Paket objektref, 2026-10-01): Einträge zu einer Objektreferenz (lib/related.js) —
 // Kunde → seine Einträge, Gerät → Einträge desselben Kunden mit dem Gerätenamen als ganzem Wort,
 // Eintrag → der Kunde des Eintrags (die Tickets dazu nennt tickets).
-// Hinter der /api/internal-Sperre oben (CUSTOMERS_INTERNAL_SECRET). Abfrage als eigener, ablehnender
+// Hinter der /api/internal-Sperre oben (Dienst-Token). Abfrage als eigener, ablehnender
 // Schritt (400); ohne Aufrufer, ohne tool-know oder ohne „Einträge lesen" leer — nie 403 mit Details.
 app.get("/api/internal/related", async (req, res) => {
   const query = OBJECT_REF.parseRelatedQuery(req.query);
@@ -339,7 +339,7 @@ app.get("/api/internal/related", async (req, res) => {
 });
 
 // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Liegt hinter der
-// Sperre für /api/internal oben (CUSTOMERS_INTERNAL_SECRET), wie attention/search; customers
+// Sperre für /api/internal oben (Dienst-Token), wie attention/search; customers
 // sammelt die Kataloge ein und filtert sie nach den Rechten des Nutzers.
 app.get("/api/internal/assistant-catalog", (req, res) => {
   res.json({ app: ASSISTANT_CATALOG.APP, actions: ASSISTANT_CATALOG.ACTIONS });
@@ -721,7 +721,7 @@ app.get("/api/templates", (req, res) => {
 // Server-Proxy auf den zentralen Kundenstamm (2026-09-21, Integrations-Auftrag Variante B) fürs
 // Auswahlfeld beim Erfassen/Bearbeiten + für den Kundenfilter in Liste/Assistent -- ersetzt die
 // frühere Aggregation über lokal bereits vergebene `entries.customer`-Werte. `available:false`
-// (ohne CUSTOMERS_INTERNAL_SECRET oder wenn der Dienst nicht erreichbar ist) lässt das Frontend auf
+// (ohne Dienst-Schlüssel oder wenn der Dienst nicht erreichbar ist) lässt das Frontend auf
 // Freitext zurückfallen, die App bleibt ohne Kundenstamm voll benutzbar.
 app.get("/api/customers", async (req, res) => {
   try {

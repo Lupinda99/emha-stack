@@ -1,5 +1,5 @@
 // „Mein Profil“ im Kundenportal (Tiefe-Runde portal-inhalte): der einzige schreibende Portal-Weg in
-// customers. Doppelt gebunden -- PORTAL_API_SECRET UND ein gültiger, selbst ausgestellter Kontext,
+// customers. Doppelt gebunden -- Dienst-Token von portal UND ein gültiger, selbst ausgestellter Kontext,
 // dessen Kontakt genau :id ist. Nur Name, Telefon, Mobil, Benachrichtigungen; nie E-Mail/Zugang.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("customers", { off: ["doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile", "runbooks", "settings", "share", "sites", "speak", "status", "tickets"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)

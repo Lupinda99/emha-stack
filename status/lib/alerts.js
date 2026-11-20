@@ -38,7 +38,7 @@ function smtpConfig() {
 
 // Versandweg für E-Mail-Kanäle in fester Reihenfolge (Vertrag Einstellungen, Abschnitt 5):
 // eigener Umgebungs-SMTP (STATUS_SMTP_*) → zentraler Konnektor in `settings`
-// (SETTINGS_INTERNAL_SECRET, lib/stack-mail.js) → kein Versand. Ob der Konnektor eingerichtet ist,
+// (Dienst-Token, lib/stack-mail.js) → kein Versand. Ob der Konnektor eingerichtet ist,
 // merkt sich refreshCentralStatus() (Minutentakt aus server.js), weil emailAvailable() synchron
 // gefragt wird.
 let centralConfigured = false;

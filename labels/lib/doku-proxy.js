@@ -7,13 +7,13 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // Tastendruck-Feld, sondern ein bewusster Klick ("Geräte laden" nach Kundenauswahl), und die Liste
 // soll dann immer den aktuellen Stand zeigen statt bis zu 60s alt zu sein.
 //
-// Dasselbe Geheimnis wie der Kundenstamm-Proxy (CUSTOMERS_INTERNAL_SECRET): doku sichert seinen
-// Cockpit-Endpunkt (/api/internal/customers/:centralId/devices) damit, nicht mit einem eigenen
+// Derselbe Weg wie beim Kundenstamm-Proxy (Dienst-Token von labels): doku sichert seinen
+// Cockpit-Endpunkt (/api/internal/customers/:centralId/devices) per Allowlist, nicht mit einem eigenen Geheimnis
 // (siehe doku/server.js, doku/central-customers.js — derselbe Router, der auch die Summary/Users-
 // Kacheln beantwortet). labels braucht kein neues Geheimnis in .env.
 //
 // Verhalten:
-//   - ohne CUSTOMERS_INTERNAL_SECRET oder ohne centralId: { devices: [], available: false }
+//   - ohne Dienst-Schlüssel oder ohne centralId: { devices: [], available: false }
 //   - Kunde unbekannt ODER im zentralen Papierkorb (doku antwortet dann 404, central-customers.js
 //     findLocalId({activeOnly:true})): { devices: [], available: true, notFound: true } — ein
 //     Aufrufer unterscheidet damit "doku nicht erreichbar" von "dieser Kunde hat hier nichts".

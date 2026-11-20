@@ -232,7 +232,7 @@ test("Cockpit-Summary: 404 ohne Secret, 404 mit App-eigenem Secret, 404 bei unbe
   const noAuth = await fetchSummary(createdCentralId);
   assert.equal(noAuth.status, 404);
 
-  // Das App-eigene INTERNAL_SECRET zählt hier nicht — nur CUSTOMERS_INTERNAL_SECRET.
+  // Das App-eigene INTERNAL_SECRET zählt hier nicht — nur das Dienst-Token.
   const wrongSecret = await fetchSummary(createdCentralId, { "X-Internal-Auth": "test" });
   assert.equal(wrongSecret.status, 404);
 

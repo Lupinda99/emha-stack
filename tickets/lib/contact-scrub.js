@@ -1,6 +1,6 @@
 // DSGVO-Löschung eines Kontakts in tickets (Re-Audit R2, Paket R-T3). Der Kundenstamm anonymisiert
 // einen Ansprechpartner nach der Papierkorb-Frist (oder sofort, von Hand) und ruft dann
-// POST /api/internal/contacts/:id/anonymize auf (Geheimnis CONTACT_SCRUB_SECRET, server.js).
+// POST /api/internal/contacts/:id/anonymize auf (Dienst-Token von customers, server.js).
 //
 // Was hier verschwindet — nur Personenbezug, nie Vorgänge:
 //   tickets            reporter_name → „Ehemaliger Kontakt", reporter_email → NULL, wenn das Ticket

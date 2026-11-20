@@ -3,7 +3,7 @@
 //
 // Diese dünne Hülle lädt die Kopie, wenn es sie gibt, und ist sonst ein vollständiger No-op. Die
 // Prüfschleife ruft `emit()` bedingungslos auf; ob am Ende etwas gesendet wird, entscheidet
-// allein, ob die Datei und `CUSTOMERS_INTERNAL_SECRET` da sind. So bleibt der Scheduler frei von
+// allein, ob die Datei und der Dienst-Schlüssel da sind. So bleibt der Scheduler frei von
 // Fallunterscheidungen, und eine fehlende Kopie legt den Dienst nicht lahm.
 "use strict";
 const serviceAuth = require("@emha/stack-core/service-auth");

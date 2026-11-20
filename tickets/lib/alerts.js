@@ -1,6 +1,5 @@
 // Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): EIN zentraler Weg, auf dem status, doku (RMM)
-// und lookup aus Alarmen Tickets machen — `POST /api/internal/alerts` (server.js, eigenes Geheimnis
-// TICKETS_ALERTS_SECRET). Hier liegen Prüfung, Einstellungen und die Verarbeitung; server.js reicht
+// und lookup aus Alarmen Tickets machen — `POST /api/internal/alerts` (server.js, Dienst-Token). Hier liegen Prüfung, Einstellungen und die Verarbeitung; server.js reicht
 // nur die Bausteine des Service Desks herein (createTicket, setStatus, addEvent …), damit ein
 // Alarm-Ticket genau wie jedes andere entsteht: Nummer, Vertrag/SLA, Anlage-Regeln, Ereignis.
 //
@@ -489,8 +488,7 @@ function createAlertIntake(deps) {
 
   // Rückkanal (Re-Audit R1, N9): ein Alarm-Ticket wurde von Hand gelöst oder geschlossen. Ist die
   // Einstellung „Alarm beim Lösen des Tickets auflösen" an, gehen die noch nicht erholten
-  // doku-Alarme des Tickets an doku (POST /api/internal/rmm/alert-ticket-closed, Geheimnis
-  // TICKETS_ALERTS_SECRET); doku löst normale Alarme auf und meldet Sonderalarme (Vorfall,
+  // doku-Alarme des Tickets an doku (POST /api/internal/rmm/alert-ticket-closed, Dienst-Token); doku löst normale Alarme auf und meldet Sonderalarme (Vorfall,
   // Gesundheits-Tor, Standort) als übersprungen. Beides landet als interne Notiz im Ticket.
   // Läuft nach dem Commit, wirft nie. opts: { baseUrl, fetchImpl, timeoutMs, now }.
   async function closeSourceAlerts(row, status, actor, opts = {}) {

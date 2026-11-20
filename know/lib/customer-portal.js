@@ -5,7 +5,7 @@
 // Endpunkte unter /api/internal/portal/*.
 //
 // Grenzen (Mandantentrennung):
-//   - Zugang nur mit PORTAL_API_SECRET (nicht CUSTOMERS_INTERNAL_SECRET, nicht INTERNAL_SECRET)
+//   - Zugang nur mit Dienst-Token von portal (nicht INTERNAL_SECRET)
 //     UND einem von customers signierten, gerade gültigen Kontext (X-Portal-Context,
 //     lib/portal-context.js, PORTAL_CONTEXT_SECRET). Jede Form von „nicht berechtigt“ ist 404.
 //   - Ein Eintrag ist sichtbar, wenn ein Mitarbeiter „Im Kundenportal zeigen“ eingeschaltet hat

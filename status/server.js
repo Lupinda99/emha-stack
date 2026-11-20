@@ -114,13 +114,13 @@ function createApp() {
   app.get("/readyz", (req, res) => res.status(200).send("ok"));
 
   // --- Zentraler Kundenstamm (Cockpit-Endpunkt) ------------------------------------------------
-  // Eigene Auth: NUR CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET weiter unten)
+  // Eigene Auth: NUR Dienst-Token (nicht das App-eigene INTERNAL_SECRET weiter unten)
   // — deshalb vor der allgemeinen Internal-Auth-Sperre registriert, sonst käme der Kundenstamm nie
-  // durch, weil er dieses Geheimnis nicht kennt. Ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung
+  // durch, weil er dieses Geheimnis nicht kennt. Ohne Dienst-Schlüssel in der Umgebung
   // oder mit unbekannter central_id: 404, nie 403 — die Route soll nicht verraten, ob es sie gibt.
   const SERVICE_READY = serviceAuth.canCall("customers");
   // Seit Paket service-auth: Dienst-Token, dessen Absender in `allow` steht (ohne allow: jede App
-  // aus SERVICE_PUBKEYS); CUSTOMERS_INTERNAL_SECRET nur noch Übergang (strict → abgelehnt).
+  // aus SERVICE_PUBKEYS).
   function consoleSecretOk(req, allow) {
     return serviceAuth.authenticateService(req, { app: "status", allow }).ok;
   }
@@ -447,7 +447,7 @@ function createApp() {
   });
   app.get("/api/internal/export", consoleFrom("customers"), (req, res) => exportCustomer(req, res));
 
-  // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (PORTAL_API_SECRET + signierter
+  // P9 portal-eins: Statusseite im Kundenportal -- eigene Sperre (Dienst-Token von portal + signierter
   // Kontext mit Abschnitt „status“), deshalb VOR der App-Sperre; immer 404 bei falschem Aufrufer.
   app.use("/api/internal/portal", createPortalRouter({ db }));
 
@@ -1166,7 +1166,7 @@ function createApp() {
 
   // --- Customers ------------------------------------------------------------------------------
   // Cache aus dem zentralen Kundenstamm (docs/superpowers/specs/2026-09-21-kundenstamm-design.md).
-  // Ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung bleibt `sync` null — die Routen fallen dann auf
+  // Ohne Dienst-Schlüssel in der Umgebung bleibt `sync` null — die Routen fallen dann auf
   // das alte, rein lokale Verhalten zurück (Warnung im Log, App läuft wie bisher, Tests brauchen
   // keinen Kundenstamm).
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";

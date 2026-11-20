@@ -3,7 +3,7 @@
 // settings holt die Berichts-Mails aus dem Postfach des Konnektors (Ordner „DMARC-Berichte") und
 // legt jeden Bericht ausgewertet ab; status fragt alle 10 Minuten
 //   GET http://settings:3000/api/internal/dmarc/reports?after=<letzte Kennung>
-// (Dienst-Token, im Übergang SETTINGS_INTERNAL_SECRET wie für den Mailversand) und
+// (Dienst-Token, wie für den Mailversand) und
 // speichert, was neu ist. Die Monitor-Art „dmarc" (checkers/dmarc.js) wertet dann je Domain die
 // letzten Tage aus: wie viele Mails DMARC bestanden haben, welche Absender durchgefallen sind.
 //

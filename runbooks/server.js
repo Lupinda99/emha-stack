@@ -112,21 +112,20 @@ function createApp() {
   const db = getDb();
   const FILES_DIR = FILES.filesDir(DATA_DIR);
 
-  // Rückkanal ins Ticket (R3): eigenes, enges Geheimnis TICKETS_RUNBOOKS_SECRET (kennen nur tickets
-  // und runbooks) — ein schreibender Weg in tickets gehört nicht an CUSTOMERS_INTERNAL_SECRET, das
-  // fast jede App kennt. Leer = Rückkanal aus (es entstehen keine Outbox-Einträge).
+  // Rückkanal ins Ticket (R3): Dienst-Token von runbooks (tickets lässt für diesen schreibenden Weg nur
+  // runbooks zu, Allowlist). Ohne Dienst-Schlüssel = Rückkanal aus (es entstehen keine Outbox-Einträge).
   const outbox = createTicketOutbox(db, {
     baseUrl: process.env.TICKETS_URL || "http://tickets:3000",
   });
   app.locals.outbox = outbox;
   // Ereignis-Rückgrat (2026-10-01): runbook.started/runbook.finished (lib/runbook-events.js). Ohne
-  // CUSTOMERS_INTERNAL_SECRET aus; der Versandtimer startet in start().
+  // Dienst-Schlüssel aus; der Versandtimer startet in start().
   const runbookEvents = createRunbookEvents(db);
   app.locals.runbookEvents = runbookEvents;
 
   // --- Zentraler Kundenstamm (customers) ----------------------------------------------------------
   // Die lokale Tabelle `customers` ist ab hier nur noch ein Cache; Schreiben geht immer zuerst über
-  // den Kundenstamm (createCustomerSync). Ohne CUSTOMERS_INTERNAL_SECRET bleibt sync = null: die App
+  // den Kundenstamm (createCustomerSync). Ohne Dienst-Schlüssel bleibt sync = null: die App
   // läuft mit der lokalen Liste wie bisher weiter, Kunden anlegen/umbenennen/löschen antwortet 503.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 
@@ -163,8 +162,8 @@ function createApp() {
 
   // Kunden-Cockpit: der Kundenstamm fragt hier Zahlen zu einem Kunden ab. Eigene Middleware, die VOR
   // der normalen Internal-Auth-Sperre registriert wird — geprüft wird ausschließlich
-  // CUSTOMERS_INTERNAL_SECRET (nicht das app-eigene INTERNAL_SECRET). Ohne konfiguriertes Secret oder
-  // mit falschem Header antwortet die Route mit 404, nie mit 403 (sie verrät nicht, dass es sie gibt).
+  // das Dienst-Token (nicht das app-eigene INTERNAL_SECRET). Ohne Schlüssel oder
+  // mit falschem Token antwortet die Route mit 404, nie mit 403 (sie verrät nicht, dass es sie gibt).
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
     if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
     const row = db.prepare("SELECT id, active FROM customers WHERE central_id = ?").get(req.params.centralId);
@@ -213,7 +212,7 @@ function createApp() {
     });
   });
 
-  // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
+  // --- Console-Fan-out: attention/search (Auth: Dienst-Token, wie summary) -----------
   const MAINTENANCE_LOOKAHEAD_MS = 7 * 24 * 60 * 60 * 1000;
   const CRITICAL_OVERDUE_MS = 7 * 24 * 60 * 60 * 1000;
   // Vertrag 2.2 verlangt absolute URLs MIT ?customer=<centralId> (Review 1, Befund 18) — ohne den
@@ -488,9 +487,9 @@ function createApp() {
     res.json({ results: results.slice(0, limit) });
   });
 
-  // --- Automatisierung: interne Endpunkte für tickets (Auth: CUSTOMERS_INTERNAL_SECRET, wie oben) -
+  // --- Automatisierung: interne Endpunkte für tickets (Auth: Dienst-Token, wie oben) -
   // Muster wie doku's /api/internal/customers/:centralId/devices: 404 statt 403 bei fehlendem/
-  // falschem Secret (verrät nicht, dass es die Route gibt), 404 bei unbekanntem Kunden/Ticket.
+  // falschem Token (verrät nicht, dass es die Route gibt), 404 bei unbekanntem Kunden/Ticket.
 
   // Welche Vorlage(n) schlägt runbooks für eine Ticket-Kategorie vor (Regeln, Reiter
   // "Automatisierung"). Nur aktive Regeln auf nicht archivierte Vorlagen, Groß-/Kleinschreibung
@@ -508,7 +507,7 @@ function createApp() {
   // dem Ticket (ticket_id, ticket_ref als absolute URL — rendert im Durchlauf automatisch als Link,
   // siehe public/app.js /^https?:\/\//-Prüfung an ticketRef).
   // express.json() hängt sonst erst nach dem INTERNAL_SECRET-Gate weiter unten — diese Route liegt
-  // bewusst davor (wie /api/internal/attention & Co., Auth über CUSTOMERS_INTERNAL_SECRET statt dem
+  // bewusst davor (wie /api/internal/attention & Co., Auth über das Dienst-Token statt dem
   // app-eigenen Secret), braucht aber als einzige hier einen Body. Deshalb ein eigener, lokaler
   // Parser nur für diese Route statt die globale Reihenfolge anzufassen.
   app.post("/api/internal/runs", express.json({ limit: "16kb" }), (req, res) => {
@@ -615,7 +614,7 @@ function createApp() {
 
   // Welche Durchläufe betreffen dieses Gerät (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag
   // Punkt 2) — doku zeigt sie als Karte "Runbooks" der Geräteakte. Dieselbe Auth/Antwortregel wie
-  // oben (CUSTOMERS_INTERNAL_SECRET, 404 statt 403/400), `customer` ist die ZENTRALE Kundenkennung
+  // oben (Dienst-Token, 404 statt 403/400), `customer` ist die ZENTRALE Kundenkennung
   // (doku kennt runbooks' lokale IDs nicht), `device` der Geräteakte-Schlüssel (g<id>/r<id>).
   app.get("/api/internal/devices/runs", (req, res) => {
     if (!internalAuthOk(req, ["doku"])) return res.status(404).end();
@@ -633,7 +632,7 @@ function createApp() {
   });
 
   // „Verknüpft" (Paket objektref, 2026-10-01): Durchläufe zu einer Objektreferenz (lib/related.js).
-  // Dieselbe Auth wie oben (CUSTOMERS_INTERNAL_SECRET, sonst 404); Abfrage als eigener, ablehnender
+  // Dieselbe Auth wie oben (Dienst-Token, sonst 404); Abfrage als eigener, ablehnender
   // Schritt (ungültig: 400); ohne Aufrufer (X-Console-Actor) leer — nie 403 mit Details.
   app.get("/api/internal/related", (req, res) => {
     if (!internalAuthOk(req, ["customers"])) return res.status(404).end();
@@ -644,7 +643,7 @@ function createApp() {
   });
 
   // --- Kundenportal: Wartungsnachweise (Tiefe-Runde portal-inhalte, Audit A5 R10) -----------------
-  // Eigenes Geheimnis PORTAL_API_SECRET (nicht CUSTOMERS_INTERNAL_SECRET) plus der von customers
+  // Dienst-Token von portal plus der von customers
   // signierte Kontext (X-Portal-Context, PORTAL_CONTEXT_SECRET). Sichtbar NUR für Kontakte mit Zugang
   // „alle Tickets“: abgeschlossene Durchläufe (status erledigt) eines AKTIVEN Kunden, bei denen ein
   // Mitarbeiter „Im Kundenportal zeigen“ eingeschaltet hat (runs.portal_visible, Vorgabe aus). Filter
@@ -1045,7 +1044,7 @@ function createApp() {
   // --- Kunden ------------------------------------------------------------------------------------
   // Die Tabelle ist nur noch der Cache des Kundenstamms: gelesen wird lokal (ensureFresh holt bei
   // Bedarf nach), geschrieben wird immer zuerst zentral (sync.create/rename/remove). Ohne
-  // CUSTOMERS_INTERNAL_SECRET ist sync null — Schreiben antwortet 503, Lesen bleibt unverändert.
+  // Dienst-Schlüssel ist sync null — Schreiben antwortet 503, Lesen bleibt unverändert.
   function customerRow(c) {
     return { id: c.id, name: c.name, createdAt: c.created_at, centralId: c.central_id || null, number: c.number || null, active: !!c.active };
   }

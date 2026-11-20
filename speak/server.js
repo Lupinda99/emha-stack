@@ -96,7 +96,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
 // --- Zentraler Kundenstamm (customers) -------------------------------------------------------
 // Jede App behält ihre lokale Kundentabelle als Cache und synchronisiert sie ausschließlich über
-// den Kundenstamm-Dienst (docs/module/customers.md). Ohne CUSTOMERS_INTERNAL_SECRET bleibt der
+// den Kundenstamm-Dienst (docs/module/customers.md). Ohne Dienst-Schlüssel (SERVICE_KEY_SPEAK) bleibt der
 // Abgleich komplett aus, die Kundenrouten unten verhalten sich dann wie vor der Anbindung — die
 // bestehende Testsuite braucht also keinen erreichbaren Kundenstamm.
 //
@@ -136,12 +136,12 @@ const sync = createCustomerSync({
 });
 
 // Kunden-Cockpit: der Kundenstamm ruft diesen Endpunkt für die Kachel in der Kundenakte auf.
-// Auth NUR über CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET) — deshalb eine
+// Auth NUR per Dienst-Token vom Kundenstamm (nicht das App-eigene INTERNAL_SECRET) — deshalb eine
 // eigene Middleware, registriert VOR der allgemeinen Internal-Auth-Sperre weiter unten. Käme sie
 // später, würde die dortige Prüfung (die ein anderes Geheimnis erwartet) jeden Cockpit-Aufruf
 // schon mit 403 abweisen, bevor er hier ankommt.
 const customersInternalRouter = express.Router();
-// Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
+// Dienst-Token vom Kundenstamm.
 customersInternalRouter.use(serviceAuth.serviceAuth({ app: "speak", allow: ["customers"], rejectStatus: 404 }));
 customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
   const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
@@ -660,7 +660,7 @@ app.get("/api/pricing", (req, res) => res.json(pricingMod.PRICING));
 
 // --- Kunden-Ordner ---
 // Anlegen/Umbenennen/Deaktivieren laufen immer zuerst über den Kundenstamm (sync.create/rename/
-// remove); ist CUSTOMERS_INTERNAL_SECRET nicht gesetzt, bleibt der Abgleich aus und die Routen
+// remove); ist der Dienst-Schlüssel nicht gesetzt, bleibt der Abgleich aus und die Routen
 // verhalten sich wie vor der Anbindung (lokale Anlage/Löschung, keine Netzabhängigkeit — so
 // braucht die bestehende Testsuite keinen erreichbaren Kundenstamm).
 app.get("/api/customers", async (req, res) => {

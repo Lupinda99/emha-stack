@@ -2,7 +2,7 @@
 //
 // GET /api/internal/portal/monitors -- eingehängt in server.js VOR der App-Sperre (das Portal kennt
 // das App-Geheimnis nicht, dasselbe Muster wie know/runbooks/emergency/tickets). Doppelt gebunden:
-//   1. PORTAL_API_SECRET (X-Internal-Auth) -- öffnet nur diesen Weg;
+//   1. Dienst-Token von portal -- öffnet nur diesen Weg;
 //   2. der von customers signierte Kontext (X-Portal-Context, PORTAL_CONTEXT_SECRET), der den
 //      Kunden UND den freigeschalteten Abschnitt „status“ trägt.
 // Fehlt eins davon: 404, nie 403 -- ein falscher Aufrufer soll sich wie vor einem unbekannten Pfad
@@ -118,7 +118,7 @@ function createPortalRouter({ db, contextSecret = () => process.env.PORTAL_CONTE
   const router = express.Router();
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    // Seit Paket service-auth: Dienst-Token von portal, im Übergang PORTAL_API_SECRET (immer 404).
+    // Seit Paket service-auth: Dienst-Token von portal (sonst immer 404).
     if (!serviceAuth.authenticateService(req, { app: "status", allow: ["portal"] }).ok) return res.status(404).json({ error: "Nicht gefunden" });
     const ctx = portalContext.verify(req.header("X-Portal-Context"), contextSecret());
     if (!ctx || !portalContext.hasSection(ctx, SECTION)) return res.status(404).json({ error: "Nicht gefunden" });

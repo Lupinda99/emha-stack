@@ -1,7 +1,7 @@
 // Kundenportal Schritt 4 -- Verwaltung: "Einladung senden", "Sitzungen beenden",
 // Portal-Aktivität/CSV, DSGVO-Purge beim Löschen eines Kontakts. customers ruft dafür enge
-// Endpunkte im Portal (Auth: PORTAL_ADMIN_SECRET, Review 2026-09-24 Befund 6) und in settings
-// (Auth: PORTAL_INVITE_SECRET, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
+// Endpunkte im Portal (Auth: Dienst-Token von customers, Review 2026-09-24 Befund 6) und in settings
+// (Auth: Dienst-Token von customers, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
 // HTTP-Doubles dafür, kein separater Mock-Pfad.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("customers", { off: [] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
@@ -72,7 +72,7 @@ async function startFakeSettings() {
       return;
     }
     // Rechte-Auskunft: mit Dienst-Schlüssel fragt customers settings — Standardrechte wie früher
-    // ohne PERMS_READ_SECRET (customers.portal ist kein Standardrecht → Nicht-Admins 403).
+    // ohne Rechte-Auskunft (customers.portal ist kein Standardrecht → Nicht-Admins 403).
     if (req.method === "GET" && url.pathname === "/api/internal/permissions") {
       res.end(JSON.stringify({ source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
       return;

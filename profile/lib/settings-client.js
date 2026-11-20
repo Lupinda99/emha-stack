@@ -3,8 +3,8 @@
 // nennt settings immer den Benutzer aus SEINEM vertrauten Header X-Authentik-Username — der Browser
 // kann keinen anderen Nutzer angeben (es gibt keinen Parameter dafür in den Routen von lib/app.js).
 //
-// Nie werfen: jede Antwort ist { ok, status, data } bzw. { ok:false, reason }. Ohne Geheimnis
-// (SETTINGS_INTERNAL_SECRET) ist der Client inert (reason "nicht-verbunden").
+// Nie werfen: jede Antwort ist { ok, status, data } bzw. { ok:false, reason }. Ohne Dienst-Schlüssel
+// (SERVICE_KEY_PROFILE) ist der Client inert (reason "nicht-verbunden").
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");

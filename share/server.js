@@ -114,14 +114,14 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // --- Kundenstamm/tickets: Cockpit-Kachel + Ticketakte-Fan-out (Ausbau-Runde 2026-09-24
 // "Rückverweise") ----------------------------------------------------------------------------
 // Eigene, frühe Middleware/Routen NUR für /api/internal/*: geprüft wird ausschließlich
-// CUSTOMERS_INTERNAL_SECRET (nicht das app-eigene INTERNAL_SECRET weiter unten), läuft VOR der
+// das Dienst-Token (nicht das app-eigene INTERNAL_SECRET weiter unten), läuft VOR der
 // normalen Internal-Auth-Sperre -- dasselbe Muster wie doku/tickets/runbooks/emergency
-// (docs/module/customers.md). Immer 404, nie 403, bei fehlendem/falschem Secret -- verrät einem
+// (docs/module/customers.md). Immer 404, nie 403, bei fehlendem/falschem Token -- verrät einem
 // falschen Aufrufer nicht, dass es die Route überhaupt gibt.
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL });
 // Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
-// SERVICE_PUBKEYS), CUSTOMERS_INTERNAL_SECRET nur noch Übergang.
+// SERVICE_PUBKEYS).
 function customersAuthOk(req, allow) {
   return serviceAuth.authenticateService(req, { app: "share", allow }).ok;
 }
@@ -224,7 +224,7 @@ app.get("/api/internal/search", async (req, res) => {
 });
 
 // --- Kundenportal (P9 portal-eins) -----------------------------------------------------------------
-// Eigene Sperre (lib/portal.js: PORTAL_API_SECRET + von customers signierter Kontext mit Abschnitt
+// Eigene Sperre (lib/portal.js: Dienst-Token von portal + von customers signierter Kontext mit Abschnitt
 // „files“, Kunde nur aus dem Kontext), deshalb VOR der App-Sperre; jede Ablehnung ist 404. Der
 // Router entsteht beim ersten Aufruf, weil Store und Grenzen weiter unten in dieser Datei stehen.
 let portalRouter = null;

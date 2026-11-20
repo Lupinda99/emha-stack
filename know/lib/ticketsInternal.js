@@ -8,9 +8,8 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // { available: false, tickets: [] }, nie in einer Ausnahme -- der Abschnitt "Verwendet in
 // Tickets" blendet sich dann einfach aus, statt die Detailansicht zu blockieren.
 //
-// Auth: dasselbe CUSTOMERS_INTERNAL_SECRET, das know schon für den Kundenstamm-Abgleich kennt --
-// tickets prüft seine Console-Fan-out-Routen (unter denen dieser Endpunkt liegt) ausschließlich
-// dagegen, kein neues Geheimnis nötig.
+// Auth: Dienst-Token von know (derselbe Schlüssel wie für den Kundenstamm-Abgleich) --
+// tickets prüft seine Console-Fan-out-Routen (unter denen dieser Endpunkt liegt) gegen die Allowlist.
 const DEFAULT_BASE_URL = "http://tickets:3000";
 const DEFAULT_TIMEOUT_MS = 3000;
 

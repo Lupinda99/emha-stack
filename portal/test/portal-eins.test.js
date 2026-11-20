@@ -1,7 +1,7 @@
 // P9 portal-eins: Status und Dateien im Kundenportal. Das Portal entscheidet keine Sichtbarkeit --
 // geprüft wird hier, dass es (1) einen Bereich nur zeigt/weiterreicht, wenn customers ihn im
 // Live-Check freigeschaltet hat (sonst 404, ohne Aufruf der Ziel-App), (2) den signierten Kontext
-// unverändert und mit PORTAL_API_SECRET weiterreicht, (3) Downloads nur als Anhang durchreicht und
+// unverändert und mit Dienst-Token weiterreicht, (3) Downloads nur als Anhang durchreicht und
 // je Kontakt bremst (10/min), (4) „Datei an uns senden“ ungepuffert an share streamt, mit CSRF,
 // Größen- und Mengengrenzen, und (5) die Seiten in Sie-Form mit Zeichen + Wort anzeigen.
 "use strict";

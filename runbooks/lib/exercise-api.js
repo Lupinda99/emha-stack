@@ -1,6 +1,6 @@
 // Notfallübungen aus emergency als Durchlauf (Tiefe-Runde emergency-tiefe, Audit S3 E6). Eigene
 // Datei, damit server.js nur eine Zeile Verdrahtung bekommt. Auth wie alle /api/internal/*-Routen
-// für andere Apps: CUSTOMERS_INTERNAL_SECRET, jede Form von „nicht erlaubt/unbekannt“ ist 404.
+// für andere Apps: Dienst-Token (Allowlist je Route), jede Form von „nicht erlaubt/unbekannt“ ist 404.
 //
 //   GET  /api/internal/exercise-templates   nicht archivierte Vorlagen mit „Übung“ im Namen
 //   POST /api/internal/exercise-runs        Durchlauf für einen Kunden anlegen (nur auf Klick in emergency)

@@ -14,10 +14,10 @@ process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-test
 process.env.INTERNAL_SECRET = "test";
 require("@emha/stack-core/service-auth-testkit").on("portal", "customers", "tickets", "settings", "know", "runbooks", "emergency", "share", "status");
 // Review 2026-09-24, Befund 6: die Verwaltungs-Endpunkte (/api/internal/contacts/*, nur customers
-// ruft sie auf) bekommen ein EIGENES Geheimnis -- NICHT mehr PORTAL_API_SECRET.
+// ruft sie auf) laufen nur per Dienst-Token von customers.
 require("@emha/stack-core/service-auth-testkit").install("portal");
-// Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr -- der
-// Mailversand läuft über PORTAL_API_SECRET (oben) an den engen Pfad in settings.
+// Review 2026-09-24, Befund 3: das Portal darf den allgemeinen Mailversand in settings nicht öffnen -- der
+// Mailversand läuft per Dienst-Token von portal an den engen Pfad in settings.
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://portal.example.test";
 
@@ -756,10 +756,9 @@ test("Verwaltungs-Endpunkte: ohne/mit falschem Geheimnis -> 404 (nicht 403 -- wi
   await require("@emha/stack-core/service-auth-testkit").without("portal", async () => { assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "" })).status, 404); });
   assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "falsch" })).status, 404);
   assert.equal((await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity", { secret: "test" })).status, 404, "das App-Gate-Secret öffnet diesen Pfad nicht");
-  // Review 2026-09-24, Befund 6: PORTAL_API_SECRET öffnete diese Verwaltungs-Endpunkte vorher --
-  // seit der Trennung öffnet nur noch PORTAL_ADMIN_SECRET sie (customers hält beide Geheimnisse,
-  // ein kompromittiertes tickets/settings, die nur PORTAL_API_SECRET kennen, sollen hier nie
-  // durchkommen).
+  // Review 2026-09-24, Befund 6: das alte Portal-Geheimnis öffnete diese Verwaltungs-Endpunkte vorher --
+  // heute öffnet nur das Dienst-Token von customers sie (ein kompromittiertes tickets/settings
+  // soll hier nie durchkommen).
   assert.equal((await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity", { secret: "portal-api-secret" })).status, 404, "PORTAL_API_SECRET darf die Verwaltungs-Endpunkte nicht mehr öffnen");
 });
 

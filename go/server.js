@@ -59,7 +59,7 @@ app.get("/readyz", async (req, res) => {
 });
 
 // Kunden-Cockpit-Route für den zentralen Kundenstamm: eigene Auth-Sperre (nur
-// CUSTOMERS_INTERNAL_SECRET, siehe routes/internal.js), registriert VOR der normalen
+// Dienst-Token, siehe routes/internal.js), registriert VOR der normalen
 // Internal-Auth-Sperre unten, damit der Kundenstamm sie direkt im Docker-Netz erreicht, ohne
 // go's eigenes INTERNAL_SECRET zu kennen.
 internal.mount(app);
@@ -121,7 +121,7 @@ const runRetention = () => retentionPass({ pool, getSetting }).catch((err) => co
 setInterval(runRetention, 24 * 3600 * 1000).unref();
 
 // Wöchentlicher Link-Bericht (Ausbau 2026-09-24, Paket H): kein eigener Sekret, nutzt
-// SETTINGS_INTERNAL_SECRET wie tickets/status/share/doku (lib/stack-mail.js). Ohne dieses Secret
+// das Dienst-Token wie tickets/status/share/doku (lib/stack-mail.js). Ohne Dienst-Schlüssel
 // in der Umgebung bleibt start() ein No-Op — siehe Bericht.
 const linkDigest = createDigestJob({ pool, notify, baseUrl: BASE_URL, brandName: BRAND_NAME });
 linkDigest.start();

@@ -11,7 +11,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // Datei liefert nur die aktive Kundenliste für die Combobox — ein GET, kein Schreiben.
 //
 // Verhalten:
-//   - ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung: kein Aufruf, { customers: [], available:false }
+//   - ohne Dienst-Schlüssel in der Umgebung: kein Aufruf, { customers: [], available:false }
 //   - 60s In-Memory-Cache (der Browser darf beim Tippen in der Combobox nicht bei jedem Tastendruck
 //     den Kundenstamm treffen)
 //   - Netzfehler/Timeout/HTTP-Fehler: { customers: [], available:false }, NICHT gecacht (nächster

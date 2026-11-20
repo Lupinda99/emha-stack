@@ -20,7 +20,7 @@ function mount(app) {
   });
 
   // Customer picker — proxies the central customer registry's internal API (docs/module/
-  // customers.md), 60s cached. Never throws: without CUSTOMERS_INTERNAL_SECRET or on any failure
+  // customers.md), 60s cached. Never throws: without a service key or on any failure
   // the UI falls back to a free-text customer field.
   app.get("/api/customers", async (req, res) => {
     res.json(await customersProxy.list());
