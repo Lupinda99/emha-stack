@@ -379,13 +379,18 @@ function createStarterRun(deps) {
   }
 
   // --- öffentlich -------------------------------------------------------------------------------
-  async function guarded(draftId, fn) {
-    if (running.has(draftId)) throw httpError(409, "„Alles anlegen“ läuft für diesen Entwurf bereits.");
-    running.add(draftId);
+  // Der Entwurf wurde vor dem Eintritt gelesen. Lief inzwischen ein anderer Aufruf zu Ende (zweiter Tab,
+  // Doppelklick nach Netzabbruch), gelten dessen Stand, central_id und Ergebnis — nie der alte Lesestand.
+  async function guarded(draft, fn) {
+    if (running.has(draft.id)) throw httpError(409, "„Alles anlegen“ läuft für diesen Entwurf bereits.");
+    running.add(draft.id);
     try {
+      const now = (await pool.query(`SELECT status, central_id, local_customer_id, result FROM starter_drafts WHERE id = $1`, [draft.id])).rows[0];
+      if (!now) throw httpError(409, "Dieser Entwurf ist schon angelegt und abgeschlossen.");
+      Object.assign(draft, now);
       return await fn();
     } finally {
-      running.delete(draftId);
+      running.delete(draft.id);
     }
   }
 
@@ -394,7 +399,7 @@ function createStarterRun(deps) {
     const payload = obj(draft.payload);
     const denied = await missingPermission(req, payload, secrets);
     if (denied) throw httpError(403, "Dafür fehlt das Recht.", denied);
-    return guarded(draft.id, async () => {
+    return guarded(draft, async () => {
       // Bereits angelegt: dasselbe Ergebnis, offene Punkte laufen noch einmal.
       if (draft.status === "nacharbeit" && draft.result) {
         const result = await runSideServices(draft, draft.result, actor);
@@ -443,29 +448,34 @@ function createStarterRun(deps) {
     });
   }
 
+  // Punkt eines angelegten Entwurfs (nach dem frischen Lesen in guarded).
+  function itemOf(draft, key) {
+    if (draft.status !== "nacharbeit" || !draft.result) throw httpError(409, "Dieser Entwurf ist noch nicht angelegt.");
+    const item = list(draft.result.items).find((i) => i.key === key);
+    if (!item) throw httpError(404, "Diesen Punkt gibt es bei diesem Entwurf nicht.");
+    return item;
+  }
+
   async function retry(req, draft, key) {
     if (!SIDE_SERVICES[key]) throw httpError(404, "Unbekannter Punkt");
-    if (draft.status !== "nacharbeit" || !draft.result) throw httpError(409, "Dieser Entwurf ist noch nicht angelegt.");
     if (!hasPermission(req, "doku.write")) throw httpError(403, "Dafür fehlt das Recht.", { permission: "doku.write" });
     const permission = SIDE_SERVICES[key].permission;
     if (permission && !hasPermission(req, permission)) throw httpError(403, "Dafür fehlt das Recht.", { permission });
-    const result = draft.result;
-    const item = list(result.items).find((i) => i.key === key);
-    if (!item) throw httpError(404, "Diesen Punkt gibt es bei diesem Entwurf nicht.");
-    return guarded(draft.id, async () => {
-      await runSideServices(draft, result, currentUser(req), key);
-      return response(await persist(draft.id, result), result);
+    return guarded(draft, async () => {
+      itemOf(draft, key);
+      await runSideServices(draft, draft.result, currentUser(req), key);
+      return response(await persist(draft.id, draft.result), draft.result);
     });
   }
 
   async function dismiss(req, draft, key) {
-    if (draft.status !== "nacharbeit" || !draft.result) throw httpError(409, "Dieser Entwurf ist noch nicht angelegt.");
-    const result = draft.result;
-    const item = list(result.items).find((i) => i.key === key);
-    if (!item) throw httpError(404, "Diesen Punkt gibt es bei diesem Entwurf nicht.");
-    return guarded(draft.id, async () => {
-      if (item.state !== "ok") Object.assign(item, { state: "verworfen", message: `Verworfen von ${currentUser(req)}` });
-      return response(await persist(draft.id, result), result);
+    if (!hasPermission(req, "doku.write")) throw httpError(403, "Dafür fehlt das Recht.", { permission: "doku.write" });
+    return guarded(draft, async () => {
+      const item = itemOf(draft, key);
+      // „offen“ ist Handarbeit (Einladungen im Kundenstamm) — abhaken heißt erledigt, nicht verworfen.
+      if (item.state === "offen") Object.assign(item, { state: "ok", message: `Erledigt (abgehakt von ${currentUser(req)})` });
+      else if (item.state !== "ok") Object.assign(item, { state: "verworfen", message: `Verworfen von ${currentUser(req)}` });
+      return response(await persist(draft.id, draft.result), draft.result);
     });
   }
 

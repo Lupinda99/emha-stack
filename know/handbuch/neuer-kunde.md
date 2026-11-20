@@ -128,7 +128,8 @@ Die Einladungen ins [Kundenportal](kapitel:kundenportal-einrichten) verschickt d
 selbst, weil sie unter deinem Namen hinausgehen. Hast du bei Ansprechpartnern einen Portal-Zugang
 gewählt und den Schalter eingeschaltet, steht im Ergebnis **Einladungen verschicken (n)**. Der Knopf
 öffnet die Kundenakte im Kundenstamm mit den Kontakten vorausgewählt; ist das Portal des Kunden noch
-aus, fragt sie, ob es eingeschaltet werden soll. Danach zeigt sie je Kontakt ✓ oder ✕.
+aus, fragt sie, ob es eingeschaltet werden soll. Danach zeigt sie je Kontakt ✓ oder ✕. Zurück im
+Ergebnis (oder im Entwurf mit „Nacharbeit offen“) hakst du den Punkt mit **Erledigt** ab.
 
 # Was der Starter bewusst nicht abfragt
 

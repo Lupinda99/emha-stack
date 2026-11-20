@@ -842,7 +842,7 @@
     return `<tr><th scope="row" data-label="Punkt">${esc(label)}</th>
       <td data-label="Stand"><span class="badge ${st.cls}">${st.text}</span></td>
       <td data-label="Meldung">${esc(message || "")}</td>
-      <td data-label="Aktion">${linkHtml}${actionsHtml}</td></tr>`;
+      <td data-label="Aktion"><div class="cluster">${linkHtml}${actionsHtml}</div></td></tr>`;
   }
   function resultHtml(res) {
     const c = obj(res.customer);
@@ -857,7 +857,9 @@
       ...items.map((i) => {
         const actions = [
           i.state === "fehler" ? `<button type="button" class="btn btn-secondary btn-sm" data-retry="${esc(i.key)}">Erneut versuchen</button>` : "",
-          i.state === "fehler" || i.state === "offen" ? `<button type="button" class="btn btn-ghost btn-sm" data-dismiss="${esc(i.key)}">Verwerfen</button>` : "",
+          i.state === "fehler" ? `<button type="button" class="btn btn-ghost btn-sm" data-dismiss="${esc(i.key)}">Verwerfen</button>` : "",
+          // „offen“ = von Hand zu erledigen (Einladungen im Kundenstamm) — danach hier abhaken.
+          i.state === "offen" ? `<button type="button" class="btn btn-ghost btn-sm" data-dismiss="${esc(i.key)}" data-done>Erledigt</button>` : "",
         ].join(" ");
         const href = appLink(i.link);
         const text = i.key === "einladungen" ? "Einladungen verschicken" : "Öffnen";
@@ -890,7 +892,10 @@
       if (!retry && !dismiss) return;
       const key = (retry || dismiss).dataset.retry || (dismiss || retry).dataset.dismiss;
       const btn = retry || dismiss;
-      if (dismiss) {
+      if (dismiss && dismiss.hasAttribute("data-done")) {
+        const yes = await stackDialog.confirm("Hast du die Einladungen im Kundenstamm verschickt? Der Punkt gilt dann als erledigt.", { title: "Als erledigt markieren?", confirmLabel: "Erledigt" });
+        if (!yes) return;
+      } else if (dismiss) {
         const yes = await stackDialog.confirm("Dieser Punkt wird nicht nachgeholt und gilt als erledigt. Du kannst ihn später von Hand in der jeweiligen App einrichten.", { title: "Punkt verwerfen?", confirmLabel: "Verwerfen" });
         if (!yes) return;
       }

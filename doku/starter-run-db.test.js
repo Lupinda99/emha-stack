@@ -220,11 +220,11 @@ if (!enabled) {
     assert.equal(callsOf("POST /api/internal/customers").length, 1);
     assert.equal(callsOf("POST /api/internal/contracts").length, 1, "erledigte Punkte laufen nicht noch einmal");
 
-    // Einladungen bewusst verwerfen → alles erledigt → Entwurf weg.
+    // Einladungen (Handarbeit, „offen“) abhaken → erledigt → alles erledigt → Entwurf weg.
     const dismissed = await call("POST", `/api/starter/drafts/${id}/dismiss/einladungen`);
     assert.equal(dismissed.status, 200);
     assert.equal(dismissed.data.status, "fertig");
-    assert.equal(item(dismissed.data, "einladungen").state, "verworfen");
+    assert.equal(item(dismissed.data, "einladungen").state, "ok");
     assert.equal(await draftRow(id), undefined);
   });
 
