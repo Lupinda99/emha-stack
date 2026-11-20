@@ -372,6 +372,16 @@ async function renderRacksSection(container, customerId) {
     if (r.location_id && racksByLocation.has(r.location_id)) racksByLocation.get(r.location_id).push(r);
     else unassigned.push(r);
   });
+  // Adresse, Arbeitsplätze und Zugang des Standorts in einer Zeile (nur was gefüllt ist).
+  function locationFactsHtml(l) {
+    const place = [l.zip, l.city].filter(Boolean).join(" ");
+    const parts = [
+      [l.street, place].filter(Boolean).join(", "),
+      l.workplaces != null ? `ca. ${l.workplaces} Arbeitsplätze` : "",
+      l.access_notes ? `Zugang: ${l.access_notes}` : "",
+    ].filter(Boolean);
+    return parts.length ? `<p class="muted location-notes">${parts.map(escapeHtml).join(" · ")}</p>` : "";
+  }
   function rackGrid(list) {
     if (list.length === 0) return `<p class="muted">Noch keine Schränke an diesem Standort.</p>`;
     return `<div class="rack-grid">
@@ -398,6 +408,7 @@ async function renderRacksSection(container, customerId) {
         <div class="location-group" data-location-id="${l.id}">
           <div class="location-group-header">
             <h2>${escapeHtml(l.name)}</h2>
+            ${locationFactsHtml(l)}
             ${l.notes ? `<p class="muted location-notes">${escapeHtml(l.notes)}</p>` : ""}
             ${
               meState.canWrite

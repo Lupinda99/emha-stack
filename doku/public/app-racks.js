@@ -110,10 +110,34 @@ function openLocationDialog(customerId, loc, onSaved) {
   openDialog(`
     <h2>${isEdit ? "Standort bearbeiten" : "Neuer Standort"}</h2>
     <form id="location-form">
-      <label for="loc-name">Name</label>
-      <input id="loc-name" name="name" type="text" required autofocus placeholder="z.B. Hauptstandort, Filiale Nord" value="${escapeHtml(
-        loc?.name || ""
-      )}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="loc-name">Name</label>
+          <input id="loc-name" name="name" type="text" required autofocus placeholder="z.B. Hauptstandort, Filiale Nord" value="${escapeHtml(
+            loc?.name || ""
+          )}">
+        </div>
+        <div class="field">
+          <label for="loc-street">Straße</label>
+          <input id="loc-street" name="street" type="text" autocomplete="off" maxlength="200" value="${escapeHtml(loc?.street || "")}">
+        </div>
+        <div class="field">
+          <label for="loc-zip">PLZ</label>
+          <input id="loc-zip" name="zip" type="text" inputmode="numeric" autocomplete="off" maxlength="20" value="${escapeHtml(loc?.zip || "")}">
+        </div>
+        <div class="field">
+          <label for="loc-city">Ort</label>
+          <input id="loc-city" name="city" type="text" autocomplete="off" maxlength="120" value="${escapeHtml(loc?.city || "")}">
+        </div>
+        <div class="field">
+          <label for="loc-workplaces">Arbeitsplätze ca.</label>
+          <input id="loc-workplaces" name="workplaces" type="number" min="0" max="100000" step="1" value="${loc?.workplaces ?? ""}">
+        </div>
+        <div class="field">
+          <label for="loc-access">Zugang / Schlüssel</label>
+          <input id="loc-access" name="access_notes" type="text" autocomplete="off" maxlength="2000" placeholder="z.B. Schlüssel beim Empfang" value="${escapeHtml(loc?.access_notes || "")}">
+        </div>
+      </div>
       <label for="loc-notes">Notizen</label>
       <textarea id="loc-notes" name="notes" rows="2">${escapeHtml(loc?.notes || "")}</textarea>
       <div id="loc-error" class="field-error"></div>
@@ -128,7 +152,7 @@ function openLocationDialog(customerId, loc, onSaved) {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     try {
-      const body = JSON.stringify({ name: fd.get("name"), notes: fd.get("notes") });
+      const body = JSON.stringify(Object.fromEntries(["name", "notes", "street", "zip", "city", "workplaces", "access_notes"].map((k) => [k, fd.get(k)])));
       if (isEdit) await api(`/api/locations/${loc.id}`, { method: "PATCH", body });
       else await api(`/api/customers/${customerId}/locations`, { method: "POST", body });
       closeDialog();

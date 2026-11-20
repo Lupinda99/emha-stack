@@ -206,8 +206,8 @@
 
 **Files:**
 - Modify: `know/handbuch/neuer-kunde.md` (auf Starter umschreiben: wann nutzen, Abschnitte, Entwurf, Übernehmen eines Interessenten, was „Alles anlegen“ tut, Nacharbeit/Erneut versuchen, Portal-Einladungen, was bewusst nicht abgefragt wird, „Nur Stammdaten anlegen“), `know/handbuch/kundenstamm.md` und `kunden-dokumentieren.md` (Verweise), `docs/current-state.md`
-- [ ] Step 1: Texte schreiben (intern duzen).
-- [ ] Step 2: Commit `know: Handbuch „Neuen Kunden einrichten“ auf den Starter umgestellt`.
+- [x] Step 1: Texte schreiben (intern duzen).
+- [x] Step 2: Commit `know: Handbuch „Neuen Kunden einrichten“ auf den Starter umgestellt`.
 
 ### Task 11: Review, CI, live, Generalprobe
 

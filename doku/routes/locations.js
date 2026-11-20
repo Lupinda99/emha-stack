@@ -13,9 +13,35 @@ module.exports = function register(app, deps) {
   // name + free-text notes — everything site-specific that actually needs structure lives on the
   // location's own network-overview/WLANs, not here.
 
+  // Adresse, Zugang/Schlüssel und Arbeitsplätze (seit dem Kunden-Starter, Migration 202611201800).
+  // Fehlende Felder im Rumpf bleiben beim Ändern unverändert; "" leert sie.
+  const COLS = "id, name, notes, street, zip, city, access_notes, workplaces, created_at";
+  function siteFields(body, current = {}) {
+    const text = (key, max) => {
+      if (body[key] === undefined) return { value: current[key] ?? null };
+      const v = String(body[key] ?? "").trim();
+      if (v.length > max) return { error: `${key} ist zu lang (höchstens ${max} Zeichen)` };
+      return { value: v || null };
+    };
+    const out = {};
+    for (const [key, max] of [["street", 200], ["zip", 20], ["city", 120], ["access_notes", 2000]]) {
+      const r = text(key, max);
+      if (r.error) return { error: r.error };
+      out[key] = r.value;
+    }
+    if (body.workplaces === undefined) out.workplaces = current.workplaces ?? null;
+    else if (body.workplaces === null || String(body.workplaces).trim() === "") out.workplaces = null;
+    else {
+      const n = Number(body.workplaces);
+      if (!Number.isInteger(n) || n < 0 || n > 100000) return { error: "Arbeitsplätze: ganze Zahl von 0 bis 100000" };
+      out.workplaces = n;
+    }
+    return { value: out };
+  }
+
   app.get("/api/customers/:id/locations", async (req, res) => {
     const { rows } = await pool.query(
-      `SELECT l.id, l.name, l.notes, l.created_at, count(r.id)::int AS rack_count
+      `SELECT l.id, l.name, l.notes, l.street, l.zip, l.city, l.access_notes, l.workplaces, l.created_at, count(r.id)::int AS rack_count
      FROM locations l LEFT JOIN racks r ON r.location_id = l.id
      WHERE l.customer_id = $1 GROUP BY l.id ORDER BY l.name`,
       [req.params.id]
@@ -26,11 +52,15 @@ module.exports = function register(app, deps) {
   app.post("/api/customers/:id/locations", async (req, res) => {
     const name = (req.body.name || "").trim();
     if (!name) return res.status(400).json({ error: "Name fehlt" });
+    const site = siteFields(req.body);
+    if (site.error) return res.status(400).json({ error: site.error });
     const customerRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
     if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const s = site.value;
     const { rows } = await pool.query(
-      `INSERT INTO locations (customer_id, name, notes) VALUES ($1, $2, $3) RETURNING id, name, notes, created_at`,
-      [req.params.id, name, (req.body.notes || "").trim()]
+      `INSERT INTO locations (customer_id, name, notes, street, zip, city, access_notes, workplaces)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${COLS}`,
+      [req.params.id, name, (req.body.notes || "").trim(), s.street, s.zip, s.city, s.access_notes, s.workplaces]
     );
     const location = rows[0];
     await logAudit(pool, {
@@ -48,13 +78,18 @@ module.exports = function register(app, deps) {
     const name = (req.body.name || "").trim();
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     const before = await pool.query(
-      `SELECT l.name, l.customer_id, c.name AS customer_name FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
+      `SELECT l.name, l.customer_id, l.street, l.zip, l.city, l.access_notes, l.workplaces, c.name AS customer_name
+         FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
       [req.params.id]
     );
     if (before.rows.length === 0) return res.status(404).json({ error: "Standort nicht gefunden" });
+    const site = siteFields(req.body, before.rows[0]);
+    if (site.error) return res.status(400).json({ error: site.error });
+    const s = site.value;
     const { rows } = await pool.query(
-      `UPDATE locations SET name = $1, notes = $2 WHERE id = $3 RETURNING id, name, notes, created_at`,
-      [name, (req.body.notes || "").trim(), req.params.id]
+      `UPDATE locations SET name = $1, notes = $2, street = $3, zip = $4, city = $5, access_notes = $6, workplaces = $7
+        WHERE id = $8 RETURNING ${COLS}`,
+      [name, (req.body.notes || "").trim(), s.street, s.zip, s.city, s.access_notes, s.workplaces, req.params.id]
     );
     await logAudit(pool, {
       customerId: before.rows[0].customer_id,

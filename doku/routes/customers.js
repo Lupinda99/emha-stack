@@ -438,7 +438,7 @@ module.exports = function register(app, deps) {
     // Schrankliste inkl. used_u (Spec Runde 3 §5.4) — eine Abfrage, die auch rack-db.test.js prüft.
     const racks = await deps.racksForCustomer(req.params.id);
     const locationsRes = await pool.query(
-      `SELECT l.id, l.name, l.notes, l.created_at, count(r.id)::int AS rack_count
+      `SELECT l.id, l.name, l.notes, l.street, l.zip, l.city, l.access_notes, l.workplaces, l.created_at, count(r.id)::int AS rack_count
      FROM locations l LEFT JOIN racks r ON r.location_id = l.id
      WHERE l.customer_id = $1 GROUP BY l.id ORDER BY l.name`,
       [req.params.id]
