@@ -1,16 +1,16 @@
 // Alarmkanäle aus settings (Welle 3b der Vereinfachung, 2026-11-19): Kanäle pflegt nur noch
 // Einstellungen › Kanäle. Die RMM-Alarmregeln (rmm_notification_rules) wählen darin einen Kanal.
 //
-// Schema ohne neue Migration: eine Regel mit settings-Kanal steht als channel = 'webhook' mit
-// recipients = 'settings:<Kanal-ID>' und leerem target_secret. E-Mail- und SMS-Regeln behalten ihr
+// Eine Regel mit settings-Kanal trägt die Kanal-ID in settings_channel_id (Migration
+// 202611201200_alarmregel_settings_kanal, vorher Präfix 'settings:<ID>' in recipients), dazu
+// channel = 'webhook', leere recipients und leeres target_secret. E-Mail- und SMS-Regeln behalten ihr
 // Ziel in recipients (Adressen, Authentik-Gruppen, Rufnummern); Gruppen und SMS gibt es in settings
 // nicht. Alte Regeln mit Teams-/ntfy-/Webhook-Adresse übernimmt importLegacy() einmalig nach
-// settings (idempotent über die Herkunft „doku:rule<id>“) und trägt dieselbe Kennung ein; ihre
+// settings (idempotent über die Herkunft „doku:rule<id>“) und trägt die Kanal-ID ein; ihre
 // Adresse bleibt in der Zeile stehen (nichts verwerfen), gesendet wird danach über settings.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 
-const PREFIX = "settings:";
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const TIMEOUT_MS = 8000;
 const LIST_TTL_MS = 60 * 1000;
@@ -21,9 +21,8 @@ const SEVERITY = { info: "info", warning: "warning", error: "critical", critical
 
 // Kanal-ID einer Regel oder null (Regel sendet selbst).
 function settingsChannelOf(rule) {
-  const r = rule && typeof rule.recipients === "string" ? rule.recipients : "";
-  if (!r.startsWith(PREFIX) || rule.channel === "email" || rule.channel === "sms") return null;
-  const id = r.slice(PREFIX.length);
+  const id = rule && typeof rule.settings_channel_id === "string" ? rule.settings_channel_id : "";
+  if (!id || rule.channel === "email" || rule.channel === "sms") return null;
   return ID_RE.test(id) ? id : null;
 }
 
@@ -86,7 +85,7 @@ async function sendCentral(channelId, msg, deps = {}) {
 // Liefert { imported, failed, blocked }.
 async function importLegacy(pool, openSecret, deps = {}) {
   const rows = (await pool.query(
-    `SELECT * FROM rmm_notification_rules WHERE channel IN ('teams', 'ntfy', 'webhook') AND recipients NOT LIKE 'settings:%' ORDER BY id`)).rows;
+    `SELECT * FROM rmm_notification_rules WHERE channel IN ('teams', 'ntfy', 'webhook') AND settings_channel_id IS NULL ORDER BY id`)).rows;
   const out = { imported: 0, failed: 0, blocked: 0 };
   for (const row of rows) {
     const secret = openSecret(row) || {};
@@ -96,7 +95,7 @@ async function importLegacy(pool, openSecret, deps = {}) {
       const r = await call("POST", "/api/internal/channels/import",
         { key: `doku:rule${row.id}`, name: String(row.name).slice(0, 80), kind: KIND_OF[row.channel], url: secret.url }, deps);
       if ((r.status === 200 || r.status === 201) && r.data.id && ID_RE.test(String(r.data.id))) {
-        await pool.query(`UPDATE rmm_notification_rules SET recipients = $2, updated_at = now() WHERE id = $1 AND recipients NOT LIKE 'settings:%'`, [row.id, `${PREFIX}${r.data.id}`]);
+        await pool.query(`UPDATE rmm_notification_rules SET settings_channel_id = $2, updated_at = now() WHERE id = $1 AND settings_channel_id IS NULL`, [row.id, String(r.data.id)]);
         out.imported += 1;
       } else {
         out.failed += 1;
@@ -120,4 +119,4 @@ function startLegacyImport(pool, openSecret, intervalMs = 60 * 60 * 1000) {
   return timer;
 }
 
-module.exports = { PREFIX, settingsChannelOf, listCentral, sendCentral, importLegacy, startLegacyImport, KIND_OF, _resetCache };
+module.exports = { ID_RE, settingsChannelOf, listCentral, sendCentral, importLegacy, startLegacyImport, KIND_OF, _resetCache };

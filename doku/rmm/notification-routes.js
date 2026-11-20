@@ -10,8 +10,8 @@ const sms = require("../lib/sms");
 const central = require("../lib/central-channels");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 
-// "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + recipients "settings:<ID>"
-// (lib/central-channels.js, keine Schemaänderung). Teams/ntfy/Webhook mit eigener Adresse legt hier niemand
+// "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + Spalte settings_channel_id
+// (lib/central-channels.js). Teams/ntfy/Webhook mit eigener Adresse legt hier niemand
 // mehr neu an — bestehende Regeln übernimmt der Start nach settings (importLegacy).
 const CHANNELS = ["email", "teams", "ntfy", "webhook", "sms", "settings"];
 const NEW_CHANNELS = ["email", "sms", "settings"];
@@ -56,6 +56,7 @@ function cleanRule(body, { existingSecret = null } = {}) {
   if (!Number.isInteger(repeat) || repeat < 0 || repeat > 1440 || (repeat > 0 && repeat < 15)) return { error: "Erinnerung: 0 (aus) oder 15 bis 1440 Minuten." };
 
   let recipients = "";
+  let settingsChannelId = null;
   let secret = null;
   if (b.channel === "email") {
     const tokens = String(b.recipients || "").split(/[\s,;]+/).map((t) => t.trim()).filter(Boolean);
@@ -67,8 +68,8 @@ function cleanRule(body, { existingSecret = null } = {}) {
     recipients = tokens.join(", ");
   } else if (b.channel === "settings") {
     const id = String(b.settingsChannelId || "");
-    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return { error: "Bitte einen Kanal aus den Einstellungen wählen." };
-    recipients = central.PREFIX + id;
+    if (!central.ID_RE.test(id)) return { error: "Bitte einen Kanal aus den Einstellungen wählen." };
+    settingsChannelId = id;
   } else if (b.channel === "sms") {
     // Rufnummern (E.164) in `recipients`; Adresse und Token gibt es hier nicht — das Gateway kommt aus der
     // Umgebung (lib/sms.js). Ablehnend vor dem Speichern (Bauregel 16).
@@ -93,7 +94,7 @@ function cleanRule(body, { existingSecret = null } = {}) {
   }
   return {
     value: {
-      name, enabled: b.enabled !== false, customerId, minSeverity: b.minSeverity, channel: b.channel === "settings" ? "webhook" : b.channel, recipients,
+      name, enabled: b.enabled !== false, customerId, minSeverity: b.minSeverity, channel: b.channel === "settings" ? "webhook" : b.channel, recipients, settingsChannelId,
       quietStart, quietEnd, quietExceptCritical: b.quietExceptCritical !== false, repeatMinutes: repeat,
       notifyResolved: b.notifyResolved !== false,
     },
@@ -162,7 +163,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     const v = c.value;
     // Der gewählte Kanal muss in den Einstellungen existieren (eigener, ablehnender Schritt, Bauregel 16).
     if (req.body.channel === "settings") {
-      const id = v.recipients.slice(central.PREFIX.length);
+      const id = v.settingsChannelId;
       let list;
       try { list = await central.listCentral({ fresh: true }); } catch (err) { return res.status(502).json({ error: err.message }); }
       if (!list.some((x) => x.id === id)) return res.status(400).json({ error: "Dieser Kanal existiert in den Einstellungen nicht (mehr)." });
@@ -170,20 +171,21 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     // Die AAD hängt am Kunden: ändert sich der Kunde einer Regel, wird mit dem neuen verschlüsselt.
     const secretText = c.secret ? encryptField(JSON.stringify(c.secret), aad(v.customerId)) : "";
     const params = [v.name, v.enabled, v.customerId, v.minSeverity, v.channel, v.recipients, secretText,
-      v.quietStart, v.quietEnd, v.quietExceptCritical, v.repeatMinutes, v.notifyResolved];
+      v.quietStart, v.quietEnd, v.quietExceptCritical, v.repeatMinutes, v.notifyResolved, v.settingsChannelId];
     try {
       let id;
       if (existing) {
         await pool.query(
           `UPDATE rmm_notification_rules SET name=$2, enabled=$3, customer_id=$4, min_severity=$5, channel=$6, recipients=$7, target_secret=$8,
-                  quiet_start=$9, quiet_end=$10, quiet_except_critical=$11, repeat_minutes=$12, notify_resolved=$13, updated_at=now()
+                  quiet_start=$9, quiet_end=$10, quiet_except_critical=$11, repeat_minutes=$12, notify_resolved=$13,
+                  settings_channel_id=$14, updated_at=now()
             WHERE id=$1`, [existing.id, ...params]);
         id = existing.id;
       } else {
         id = (await pool.query(
           `INSERT INTO rmm_notification_rules (name, enabled, customer_id, min_severity, channel, recipients, target_secret,
-                  quiet_start, quiet_end, quiet_except_critical, repeat_minutes, notify_resolved, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [...params, currentUser(req)])).rows[0].id;
+                  quiet_start, quiet_end, quiet_except_critical, repeat_minutes, notify_resolved, settings_channel_id, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, [...params, currentUser(req)])).rows[0].id;
       }
       await logAudit(pool, {
         customerId: v.customerId || undefined, entityType: "rmm_notification_rules", entityName: v.name, action: existing ? "update" : "create",
