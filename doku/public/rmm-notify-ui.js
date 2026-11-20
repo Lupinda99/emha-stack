@@ -39,13 +39,14 @@ async function renderRmmNotifications() {
   const quiet = (r) => (r.quiet_start == null ? "keine" : `${r.quiet_start}–${r.quiet_end} Uhr${r.quiet_except_critical ? ", Kritisches trotzdem" : ""}`);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Benachrichtigungen</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Benachrichtigungen</h1>
+        <p>Wer bei welchem RMM-Alarm eine Nachricht bekommt: über einen zentralen Kanal aus den Einstellungen, per E-Mail oder per SMS.</p></div>
       ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Regel anlegen</button></div>` : ""}
     </div>
     <section class="card stack">
-      <p class="m-0">Offene Alarme gehen je Regel per E-Mail, SMS, Teams, Push (ntfy) oder Webhook raus — sobald sie entstehen, bei Eskalation,
-        auf Wunsch als Erinnerung, solange niemand sie bestätigt hat, und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
-      <p class="callout m-0">Kanäle (Teams, Slack, Discord, ntfy, E-Mail-Verteiler, Webhook) pflegt der ganze Stack zentral unter <a href="${escapeHtml(window.stack && window.stack.url ? `${window.stack.url("settings")}/#/chat` : "#")}">Einstellungen › Kanäle ↗</a> — dort auch für Monitoring-Alarme. Eine Regel wählt hier nur noch einen Kanal von dort; E-Mail mit Authentik-Gruppen und SMS stehen weiter in der Regel selbst.</p>
+      <p class="m-0">Eine Regel meldet offene Alarme, sobald sie entstehen, bei Eskalation, auf Wunsch als Erinnerung, solange niemand sie bestätigt hat,
+        und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
+      <p class="callout m-0">Teams, Slack, Discord, ntfy, E-Mail-Verteiler und Webhooks pflegst du zentral unter <a href="${escapeHtml(window.stack && window.stack.url ? `${window.stack.url("settings")}/#/chat` : "#")}">Einstellungen › Kanäle ↗</a> — dieselben Kanäle nutzen auch die Monitoring-Alarme. Hier wählst du nur einen davon; E-Mail an Adressen oder Authentik-Gruppen und SMS trägst du direkt in der Regel ein.</p>
       ${data.channelsError ? `<div class="callout callout-warn"><strong>Kanäle nicht ladbar.</strong> ${escapeHtml(data.channelsError)} Bestehende Regeln senden weiter, sobald die Einstellungen wieder antworten.</div>` : ""}
       ${data.items.some((x) => ["teams", "ntfy", "webhook"].includes(x.channel)) ? `<div class="callout callout-warn"><strong>Noch nicht übernommen:</strong> Regeln mit eigener Teams-, ntfy- oder Webhook-Adresse werden beim Start automatisch nach Einstellungen › Kanäle übernommen. Regeln mit Token (Bearer) bleiben, bis du sie dort als Kanal anlegst und hier wählst.</div>` : ""}
       ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
