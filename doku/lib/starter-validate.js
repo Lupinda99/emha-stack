@@ -28,7 +28,8 @@ function parseHe(raw) {
     const n = Number(m[1]);
     return n >= 1 ? { position_u: n, height_u: 1 } : null;
   }
-  m = /^(\d{1,3})\s*[-–—]\s*(\d{1,3})$/.exec(text);
+  // Bindestrich, Gedankenstriche und Minuszeichen (Excel/Word fügen gern U+2212 oder U+2012 ein).
+  m = /^(\d{1,3})\s*[-‐-―−]\s*(\d{1,3})$/.exec(text);
   if (!m) return null;
   const from = Number(m[1]);
   const to = Number(m[2]);
@@ -126,6 +127,10 @@ function validateDraft(payload, secrets) {
       || wlans.some((w, j) => hasAny(w, USED.wlan) || str(sec[`netzwerk.${i}.wlans.${j}.passwort`]));
     if (!used) return;
     if (!validStandort(indexValue(n.standortIndex))) err(`netzwerk.${i}.standortIndex`, "Dieses Netzwerk gehört zu keinem Standort.");
+    // Anschluss, Bandbreite und Kundennummer landen im Provider-Eintrag — ohne Provider gingen sie verloren.
+    if (!str(internet.provider) && hasAny(internet, ["anschluss", "bandbreite", "kundennummer"])) {
+      warn(`netzwerk.${i}.internet.provider`, "Ohne Provider werden Anschluss, Bandbreite und Kundennummer nicht gespeichert.");
+    }
 
     // „dynamisch“ ist eine Angabe, keine Adresse — gespeichert wird dann nichts.
     if (!/^dynamisch$/i.test(str(internet.oeffentliche_ip))) {

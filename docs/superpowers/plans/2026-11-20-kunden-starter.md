@@ -43,11 +43,11 @@
 **Interfaces:**
 - Produces: Spalten `locations.street, zip, city, access_notes text, workplaces int` (nullable); Tabelle `starter_drafts (id serial pk, created_by text not null, title text, payload jsonb not null default '{}', secrets_enc text, status text not null default 'entwurf' check (status in ('entwurf','nacharbeit')), result jsonb, central_id uuid, local_customer_id int, version int not null default 1, created_at, updated_at timestamptz default now())`, Index auf `(created_by, updated_at desc)`.
 
-- [ ] Step 1: Test `migration adds location address columns and starter_drafts` mit `freshDb()`: Insert in `locations` mit `street/zip/city/access_notes/workplaces` gelingt; Insert in `starter_drafts` mit `status='foo'` wirft Check-Fehler.
-- [ ] Step 2: `cd doku && TEST_DB=1 node --test starter-db.test.js` → FAIL.
-- [ ] Step 3: Migration schreiben.
-- [ ] Step 4: Test → PASS.
-- [ ] Step 5: Commit `doku: Migration Kunden-Starter (Standort-Adresse, Entwürfe)`.
+- [x] Step 1: Test `migration adds location address columns and starter_drafts` mit `freshDb()`: Insert in `locations` mit `street/zip/city/access_notes/workplaces` gelingt; Insert in `starter_drafts` mit `status='foo'` wirft Check-Fehler.
+- [x] Step 2: `cd doku && TEST_DB=1 node --test starter-db.test.js` → FAIL.
+- [x] Step 3: Migration schreiben.
+- [x] Step 4: Test → PASS.
+- [x] Step 5: Commit `doku: Migration Kunden-Starter (Standort-Adresse, Entwürfe)`.
 
 ### Task 2: Feldliste, Validierung und Entwurfs-API
 
@@ -63,12 +63,12 @@
 - Produces `validateDraft(payload, secrets) -> {errors:[{path,message}], warnings:[{path,message}], counts:{kontakte, standorte, vlans, wlans, zugaenge, schraenke, geraete, monitore}}` — Regeln: Firmenname Pflicht; Kontakt-E-Mail-Format; VLAN-ID 1–4094 und eindeutig; IP/CIDR/Host über `fieldValidate.validateField`; HE-Parser `parseHe("10–14") -> {position_u:10,height_u:5}` (auch `-`, einzelne Zahl); HE innerhalb `height_u` des Schranks und ohne Überschneidung je Schrank; doppelte IP → warning.
 - Produces Routen: `GET /api/starter/drafts` (eigene, Felder `id,title,status,updated_at`), `POST /api/starter/drafts` → `{id, version}`, `GET /api/starter/drafts/:id` → `{id,payload,secrets,status,result,version}` (Geheimnisse nur bei `doku.secrets`, sonst maskiert `"••••"`), `PUT /api/starter/drafts/:id {payload, secrets, version}` → `{version}` bzw. 409 bei veraltetem `version`, `DELETE /api/starter/drafts/:id`, `POST /api/starter/drafts/:id/validate` → Ergebnis von `validateDraft`. Nur der Ersteller (`currentUser`) sieht/ändert seinen Entwurf. Beim Start der App und täglich: `DELETE … WHERE updated_at < now() - interval '30 days'`.
 
-- [ ] Step 1: Unit-Tests `validateDraft`: `requires company name`, `rejects vlan id 0 and 4095 and duplicates`, `parseHe handles 10–14, 10-14, 7`, `rejects he outside rack height`, `rejects overlapping he in same rack`, `warns on duplicate ip`, `counts sections`.
-- [ ] Step 2: DB-Tests: `draft roundtrip encrypts secrets` (Spalte `secrets_enc` enthält Klartext nicht), `other user cannot read draft` (404), `stale version is rejected` (409), `secrets masked without doku.secrets`, `drafts older than 30 days are purged`.
-- [ ] Step 3: Tests → FAIL.
-- [ ] Step 4: Implementieren (Krypto: `encryptField(JSON.stringify(secrets), fieldAad("starter_drafts","secrets_enc",id))`; jsonb mit `JSON.stringify`).
-- [ ] Step 5: Tests → PASS; `node --test` in doku grün.
-- [ ] Step 6: Commit `doku: Entwürfe und Prüfung für den Kunden-Starter`.
+- [x] Step 1: Unit-Tests `validateDraft`: `requires company name`, `rejects vlan id 0 and 4095 and duplicates`, `parseHe handles 10–14, 10-14, 7`, `rejects he outside rack height`, `rejects overlapping he in same rack`, `warns on duplicate ip`, `counts sections`.
+- [x] Step 2: DB-Tests: `draft roundtrip encrypts secrets` (Spalte `secrets_enc` enthält Klartext nicht), `other user cannot read draft` (404), `stale version is rejected` (409), `secrets masked without doku.secrets`, `drafts older than 30 days are purged`.
+- [x] Step 3: Tests → FAIL.
+- [x] Step 4: Implementieren (Krypto: `encryptField(JSON.stringify(secrets), fieldAad("starter_drafts","secrets_enc",id))`; jsonb mit `JSON.stringify`).
+- [x] Step 5: Tests → PASS; `node --test` in doku grün.
+- [x] Step 6: Commit `doku: Entwürfe und Prüfung für den Kunden-Starter`.
 
 ### Task 3: Transaktionsfähige Schreibfunktionen
 
@@ -80,9 +80,9 @@
 - Produces: `insertRecordRow(req, rt, customerId, customerName, body, actor, detail, opts)` akzeptiert `opts.db` (Client; Default `pool`) und `opts.audit` (Array; wenn gesetzt, werden Audit-Einträge gesammelt statt sofort geschrieben). `logAudit(db, entry, {emit=true})` — mit `emit:false` kein `dokuEvents.fromAudit`. Neue Funktion `flushAudits(entries)` schreibt Events nach dem Commit. `overlaps(rackId, positionU, heightU, excludeId, db=pool)`.
 - Bestehende Aufrufer bleiben unverändert (Defaults).
 
-- [ ] Step 1: Test `insertRecordRow with client rolls back with transaction` (BEGIN, insert access_credentials über `opts.db`, ROLLBACK → 0 Zeilen) und `logAudit emit:false emits no event`.
-- [ ] Step 2: FAIL → implementieren → PASS; komplette doku-Suite grün.
-- [ ] Step 3: Commit `doku: Schreibfunktionen transaktionsfähig (Starter-Vorbereitung)`.
+- [x] Step 1: Test `insertRecordRow with client rolls back with transaction` (BEGIN, insert access_credentials über `opts.db`, ROLLBACK → 0 Zeilen) und `logAudit emit:false emits no event`.
+- [x] Step 2: FAIL → implementieren → PASS; komplette doku-Suite grün.
+- [x] Step 3: Commit `doku: Schreibfunktionen transaktionsfähig (Starter-Vorbereitung)`.
 
 ### Task 4: doku-Teil in einer Transaktion schreiben
 
@@ -94,9 +94,16 @@
 - Consumes: Task 2 `validateDraft`, `parseHe`; Task 3 `opts.db`, `logAudit emit:false`.
 - Produces: `async writeDokuPart(pool, deps, {localCustomerId, customerName, payload, secrets, actor, req}) -> {locations:[{index,id}], racks:[{index,id}], devices:[{index,id,generalId}], vlans:number, wlans:number, credentials:number, audits:[...] }`. Reihenfolge: Standorte (mit Adressfeldern) → `network_overview` je Standort (gateway, dns, ip_adressbereich, dhcp_bereich, domaene, oeffentliche_ip; Upsert) → Provider-Record (`kategorie='provider'`) wenn Provider angegeben → VLAN-Records → WLANs → Zugangsdaten → Racks → Rack-Geräte (`devices`, Typ-Mapping nas/drucker/sonstiges→`other`, `createPorts` nur mit port_count 0) + verknüpfter `general_devices`-Eintrag → Geräte ohne Schrank (`general_devices`). Alle Geheimnisse mit Kunden-AAD. Wirft bei Fehler; Aufrufer rollt zurück.
 
-- [ ] Step 1: Tests: `writes full example draft` (Mockup-Daten → erwartete Zeilenzahlen, WLAN-/Zugangs-Passwort verschlüsselt und mit Kunden-AAD entschlüsselbar), `rollback leaves no rows and emits no events` (Gerät mit HE außerhalb → Fehler, danach 0 locations/racks/records des Kunden, Event-Stub 0 Aufrufe), `vlan net and purpose go to bemerkung`, `provider record carries kundennummer`.
-- [ ] Step 2: FAIL → implementieren → PASS.
-- [ ] Step 3: Commit `doku: Starter schreibt den doku-Teil in einer Transaktion`.
+- [x] Step 1: Tests: `writes full example draft` (Mockup-Daten → erwartete Zeilenzahlen, WLAN-/Zugangs-Passwort verschlüsselt und mit Kunden-AAD entschlüsselbar), `rollback leaves no rows and emits no events` (Gerät mit HE außerhalb → Fehler, danach 0 locations/racks/records des Kunden, Event-Stub 0 Aufrufe), `vlan net and purpose go to bemerkung`, `provider record carries kundennummer`.
+- [x] Step 2: FAIL → implementieren → PASS.
+- [x] Step 3: Commit `doku: Starter schreibt den doku-Teil in einer Transaktion`.
+
+**Stand Welle 1 (2026-11-20):** Tasks 1–4 erledigt (11bde349, 0e4308fb, 98a06161, 0acea3d3 + Review-Nachzug). Abweichungen und Übergaben für Welle 2/3:
+- `logAudit`/`flushAudits` in `doku/lib/audit-log.js`; `commitDokuPart(pool, deps, args)` kapselt BEGIN/COMMIT/ROLLBACK + `flushAudits`; Fehler tragen `err.status`/`err.path`.
+- Geheimnisse liegen unter Pfaden (`zugaenge.<i>.passwort`, `netzwerk.<i>.wlans.<j>.passwort`); jede Zeile mit Geheimnis trägt `_key` (vom Server vergeben). **Task 8:** `_key` unverändert zurückschicken; fehlender Wert oder Maske `••••` = gespeicherter Wert derselben Zeile, `""` löscht.
+- PUT auf Entwurf im Status `nacharbeit` → 409; Task 7 setzt `central_id`, `local_customer_id`, `result`, `status`, `secrets_enc = NULL` selbst per SQL. Entwürfe in Nacharbeit verfallen nicht.
+- **Task 7:** `writeDokuPart` umgeht `denySecretChange` → `doku.secrets-edit` dort selbst prüfen. Geheimnisse über `decryptSecrets(row)` aus `routes/starter-drafts.js`.
+- Vertrag: Optionen tragen `kind`, SLA `responseHours`; `slaResolveHours` noch festlegen. `optionsFrom:"kundengruppen"` braucht in Task 8 eine Datenquelle. WLAN-„VLAN“ wird als „WLAN <SSID>“ in die Bemerkung des VLANs geschrieben.
 
 ## Welle 2 — andere Apps und Ablauf
 

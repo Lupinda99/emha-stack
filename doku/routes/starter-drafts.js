@@ -11,6 +11,7 @@
 // gespeicherten Wert stehen.
 "use strict";
 
+const crypto = require("crypto");
 const { encryptField, decryptField, fieldAad, isDecryptFailure } = require("../crypto-fields");
 const { secretPaths } = require("../public/starter-fields");
 const { validateDraft } = require("../lib/starter-validate");
@@ -52,21 +53,35 @@ function locate(payload, path) {
   return cur && typeof cur === "object" ? [cur, parts[parts.length - 1]] : null;
 }
 
+const newRowKey = () => crypto.randomBytes(6).toString("hex");
+
 // Geheimnisse gehören nie in den payload: steht dort doch eines (älterer Client, eingefügte
 // Zeile), wandert es in `secrets` und wird aus dem payload entfernt. Danach bleiben nur Schlüssel,
-// die zu einer vorhandenen Zeile gehören; leere Werte fallen weg; die Maske übernimmt den
-// gespeicherten Wert.
-function normalize(payload, submitted, stored) {
+// die zu einer vorhandenen Zeile gehören.
+//
+// Jede Zeile mit Geheimnis trägt eine feste Kennung `_key` (vergibt der Server, der Client schickt
+// sie unverändert zurück). Fehlt ein Wert (undefined) oder kommt die Maske zurück, gilt der
+// gespeicherte Wert DERSELBEN Zeile — gesucht über `_key` im alten Stand, nicht über den Index.
+// Sonst würde nach Löschen/Umsortieren einer Zeile ein Passwort an der Nachbarzeile landen.
+// Nur "" löscht ausdrücklich.
+function normalize(payload, submitted, stored, oldPayload) {
+  const storedByKey = new Map();
+  for (const [path, v] of Object.entries(stored)) {
+    const old = locate(oldPayload || {}, path);
+    if (old && old[0]._key) storedByKey.set(`${old[0]._key}.${old[1]}`, v);
+  }
   const secrets = {};
-  const paths = secretPaths(payload);
-  for (const path of paths) {
+  for (const path of secretPaths(payload)) {
     const hit = locate(payload, path);
+    if (!hit) continue;
+    const [row, field] = hit;
+    if (typeof row._key !== "string" || !/^[0-9a-f]{12}$/.test(row._key)) row._key = newRowKey();
     let value = isPlainObject(submitted) ? submitted[path] : undefined;
-    if (hit && hit[0][hit[1]] !== undefined) {
-      if (value === undefined || value === "") value = hit[0][hit[1]];
-      delete hit[0][hit[1]];
+    if (row[field] !== undefined) {
+      if (value === undefined || value === "") value = row[field];
+      delete row[field];
     }
-    if (value === MASK) value = stored[path];
+    if (value === undefined || value === MASK) value = storedByKey.get(`${row._key}.${field}`);
     const text = value === undefined || value === null ? "" : String(value);
     if (text) secrets[path] = text;
   }
@@ -78,8 +93,12 @@ function titleOf(payload) {
   return name ? name.slice(0, 200) : null;
 }
 
+// Nur unfertige Entwürfe verfallen; einer mit offener Nacharbeit bleibt, bis sie erledigt ist.
 async function purgeOldDrafts(pool) {
-  const { rowCount } = await pool.query(`DELETE FROM starter_drafts WHERE updated_at < now() - make_interval(days => $1)`, [MAX_AGE_DAYS]);
+  const { rowCount } = await pool.query(
+    `DELETE FROM starter_drafts WHERE status = 'entwurf' AND updated_at < now() - make_interval(days => $1)`,
+    [MAX_AGE_DAYS]
+  );
   return rowCount;
 }
 
@@ -115,7 +134,7 @@ function register(app, deps) {
     if (!payload) return;
     // Die ID vorab ziehen: sie steckt in der AAD des verschlüsselten Blobs.
     const { rows: [{ id }] } = await pool.query(`SELECT nextval('starter_drafts_id_seq')::int AS id`);
-    const secrets = normalize(payload, (req.body || {}).secrets, {});
+    const secrets = normalize(payload, (req.body || {}).secrets, {}, {});
     const { rows } = await pool.query(
       `INSERT INTO starter_drafts (id, created_by, title, payload, secrets_enc) VALUES ($1, $2, $3, $4, $5) RETURNING id, version`,
       [id, currentUser(req), titleOf(payload), JSON.stringify(payload), encryptSecrets(id, secrets)]
@@ -139,15 +158,17 @@ function register(app, deps) {
     if (draft.status !== "entwurf") return res.status(409).json({ error: "Dieser Kunde ist schon angelegt — der Entwurf lässt sich nicht mehr ändern.", version: draft.version });
     const payload = bodyPayload(req, res);
     if (!payload) return;
-    const secrets = normalize(payload, req.body.secrets, decryptSecrets(draft));
+    const secrets = normalize(payload, req.body.secrets, decryptSecrets(draft), draft.payload);
+    // status im WHERE: ein „Alles anlegen“ zwischen Lesen und Schreiben darf nicht überschrieben werden.
     const { rows } = await pool.query(
       `UPDATE starter_drafts SET payload = $1, secrets_enc = $2, title = $3, version = version + 1, updated_at = now()
-        WHERE id = $4 AND created_by = $5 AND version = $6 RETURNING version`,
+        WHERE id = $4 AND created_by = $5 AND version = $6 AND status = 'entwurf' RETURNING version`,
       [JSON.stringify(payload), encryptSecrets(draft.id, secrets), titleOf(payload), draft.id, currentUser(req), version]
     );
     if (rows.length === 0) {
-      const cur = await pool.query(`SELECT version FROM starter_drafts WHERE id = $1`, [draft.id]);
+      const cur = await pool.query(`SELECT version, status FROM starter_drafts WHERE id = $1`, [draft.id]);
       if (!cur.rows[0]) return res.status(404).json({ error: "Entwurf nicht gefunden" });
+      if (cur.rows[0].status !== "entwurf") return res.status(409).json({ error: "Dieser Kunde ist schon angelegt — der Entwurf lässt sich nicht mehr ändern.", version: cur.rows[0].version });
       return res.status(409).json({ error: "Der Entwurf wurde inzwischen an anderer Stelle geändert.", version: cur.rows[0].version });
     }
     res.json({ version: rows[0].version });

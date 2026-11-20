@@ -67,7 +67,10 @@ if (!enabled) {
 
     const got = await call("GET", `/api/starter/drafts/${id}`);
     assert.equal(got.status, 200);
-    assert.deepEqual(got.data.payload, SAMPLE);
+    // Zeilen mit Geheimnis bekommen eine feste Kennung, sonst bleibt der payload unverändert.
+    assert.match(got.data.payload.zugaenge[0]._key, /^[0-9a-f]{12}$/);
+    const { _key, ...row0 } = got.data.payload.zugaenge[0];
+    assert.deepEqual({ ...got.data.payload, zugaenge: [row0] }, SAMPLE);
     assert.deepEqual(got.data.secrets, { "zugaenge.0.passwort": "Klartext-Geheim-42" });
     assert.equal(got.data.status, "entwurf");
 
@@ -121,9 +124,42 @@ if (!enabled) {
     assert.equal(masked.status, 200);
     assert.deepEqual(masked.data.secrets, { "zugaenge.0.passwort": "••••" });
     // Zurückgeschickte Maske lässt den gespeicherten Wert stehen.
-    const put = await call("PUT", `/api/starter/drafts/${data.id}`, { perms: "doku.write", body: { payload: SAMPLE, secrets: masked.data.secrets, version: 1 } });
+    const put = await call("PUT", `/api/starter/drafts/${data.id}`, { perms: "doku.write", body: { payload: masked.data.payload, secrets: masked.data.secrets, version: 1 } });
     assert.equal(put.status, 200);
     assert.deepEqual((await call("GET", `/api/starter/drafts/${data.id}`)).data.secrets, { "zugaenge.0.passwort": "nur-fuer-berechtigte" });
+  });
+
+  test("secrets follow their row, not the index", async () => {
+    const payload = {
+      kunde: { name: "Zeilen GmbH" },
+      zugaenge: [{ wofuer: "Router" }, { wofuer: "Domänen-Admin" }, { wofuer: "M365" }],
+    };
+    const secrets = { "zugaenge.0.passwort": "pw-router", "zugaenge.1.passwort": "pw-domaene", "zugaenge.2.passwort": "pw-m365" };
+    const { data } = await call("POST", "/api/starter/drafts", { body: { payload, secrets } });
+    const masked = await call("GET", `/api/starter/drafts/${data.id}`, { perms: "doku.write" });
+    // Ohne doku.secrets die mittlere Zeile löschen und die Masken zurückschicken (Indizes rutschen).
+    const rows = masked.data.payload.zugaenge;
+    const put = await call("PUT", `/api/starter/drafts/${data.id}`, {
+      perms: "doku.write",
+      body: { payload: { ...masked.data.payload, zugaenge: [rows[0], rows[2]] }, secrets: { "zugaenge.0.passwort": "••••", "zugaenge.1.passwort": "••••" }, version: 1 },
+    });
+    assert.equal(put.status, 200);
+    assert.deepEqual((await call("GET", `/api/starter/drafts/${data.id}`)).data.secrets, { "zugaenge.0.passwort": "pw-router", "zugaenge.1.passwort": "pw-m365" });
+
+    // Autosave ohne secrets lässt alles stehen; "" löscht ausdrücklich.
+    const cur = await call("GET", `/api/starter/drafts/${data.id}`);
+    assert.equal((await call("PUT", `/api/starter/drafts/${data.id}`, { body: { payload: cur.data.payload, version: 2 } })).status, 200);
+    assert.deepEqual((await call("GET", `/api/starter/drafts/${data.id}`)).data.secrets, { "zugaenge.0.passwort": "pw-router", "zugaenge.1.passwort": "pw-m365" });
+    assert.equal((await call("PUT", `/api/starter/drafts/${data.id}`, { body: { payload: cur.data.payload, secrets: { "zugaenge.0.passwort": "" }, version: 3 } })).status, 200);
+    assert.deepEqual((await call("GET", `/api/starter/drafts/${data.id}`)).data.secrets, { "zugaenge.1.passwort": "pw-m365" });
+  });
+
+  test("draft in nacharbeit is neither editable nor purged", async () => {
+    const { data } = await call("POST", "/api/starter/drafts", { body: { payload: SAMPLE } });
+    await db.pool.query(`UPDATE starter_drafts SET status = 'nacharbeit', updated_at = now() - interval '40 days' WHERE id = $1`, [data.id]);
+    assert.equal((await call("PUT", `/api/starter/drafts/${data.id}`, { body: { payload: SAMPLE, version: 1 } })).status, 409);
+    await registerStarterDrafts.purgeOldDrafts(db.pool);
+    assert.equal((await call("GET", `/api/starter/drafts/${data.id}`)).status, 200);
   });
 
   test("drafts older than 30 days are purged", async () => {

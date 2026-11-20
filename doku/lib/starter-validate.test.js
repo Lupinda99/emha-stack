@@ -36,6 +36,8 @@ test("parseHe handles 10–14, 10-14, 7", () => {
   assert.deepEqual(parseHe("10–14"), { position_u: 10, height_u: 5 });
   assert.deepEqual(parseHe("10-14"), { position_u: 10, height_u: 5 });
   assert.deepEqual(parseHe(" 10 – 14 "), { position_u: 10, height_u: 5 });
+  assert.deepEqual(parseHe("10−14"), { position_u: 10, height_u: 5 }, "Minuszeichen aus Excel");
+  assert.deepEqual(parseHe("10‒14"), { position_u: 10, height_u: 5 }, "Ziffernstrich");
   assert.deepEqual(parseHe("7"), { position_u: 7, height_u: 1 });
   assert.deepEqual(parseHe(7), { position_u: 7, height_u: 1 });
   assert.equal(parseHe("14-10"), null);
@@ -97,6 +99,15 @@ test("rejects malformed network fields and contact email", () => {
   for (const want of ["kontakte.0.email", "netzwerk.0.lan.netz", "netzwerk.0.lan.gateway", "geraete.0.ip"]) assert.ok(p.includes(want), want);
   assert.ok(!p.includes("netzwerk.0.lan.dns"));
   assert.ok(!p.includes("netzwerk.0.internet.oeffentliche_ip"), "„dynamisch“ heißt: keine feste IP");
+});
+
+test("warns when internet details lack a provider", () => {
+  const r = validateDraft({
+    kunde: { name: "Testkunde GmbH" },
+    standorte: [{ name: "Zentrale" }],
+    netzwerk: [{ standortIndex: 0, internet: { bandbreite: "250/40" } }],
+  }, {});
+  assert.ok(paths(r.warnings).includes("netzwerk.0.internet.provider"));
 });
 
 test("counts sections", () => {

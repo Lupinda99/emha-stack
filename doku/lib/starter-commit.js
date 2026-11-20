@@ -245,11 +245,13 @@ async function commitDokuPart(pool, deps, args) {
     result = await writeDokuPart(client, deps, args);
     await client.query("COMMIT");
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
+    // Scheitert schon das ROLLBACK, ist die Verbindung kaputt: nicht in den Pool zurückgeben.
+    let broken;
+    await client.query("ROLLBACK").catch((rollbackErr) => { broken = rollbackErr; });
+    client.release(broken);
     throw err;
-  } finally {
-    client.release();
   }
+  client.release();
   flushAudits(result.audits);
   return result;
 }
