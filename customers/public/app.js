@@ -732,6 +732,7 @@ function portalCardHtml(c, contacts) {
   return `
     <section class="card" data-fold="portal">
       <div class="card-head"><h2>Kundenportal</h2></div>
+      <div class="field" id="starter-invite" hidden></div>
       <div class="field">
         <span class="field-label">Zugang</span>
         <div class="cluster">
@@ -765,6 +766,75 @@ function portalCardHtml(c, contacts) {
         : ""}
     </section>
   `;
+}
+
+// Kundenakte: Hash-Query ?einladen=<id,id> (Kunden-Starter aus doku): öffnet die Karte „Kundenportal“
+// und bietet die Sammel-Einladung an. Es wird nichts von selbst verschickt — der Knopf fragt nach,
+// schaltet bei Bedarf das Portal ein (Recht „Kundenportal freischalten“), gibt Kontakten ohne Zugang
+// „eigene Tickets“ und ruft dann je Kontakt die vorhandene Einladungs-Route auf.
+function starterInviteIds() {
+  const q = location.hash.split("?")[1] || "";
+  const raw = new URLSearchParams(q).get("einladen") || "";
+  return raw.split(",").map((x) => x.trim()).filter(Boolean);
+}
+function wireStarterInvites(c, contacts) {
+  const ids = starterInviteIds();
+  const box = document.getElementById("starter-invite");
+  if (!box || !ids.length) return;
+  const targets = (contacts || []).filter((k) => ids.includes(k.id) && k.email);
+  window.stackFold?.open("portal", view);
+  box.hidden = false;
+  if (!targets.length) {
+    box.innerHTML = '<span class="field-label">Einladungen</span><p class="muted">Keiner der angegebenen Ansprechpartner hat eine E-Mail-Adresse — es gibt niemanden einzuladen.</p>';
+    return;
+  }
+  if (!can("customers.portal")) {
+    box.innerHTML = '<span class="field-label">Einladungen</span><p class="muted">Einladungen verschicken braucht das Recht „Kundenportal freischalten“.</p>';
+    return;
+  }
+  box.innerHTML = `<span class="field-label">Einladungen aus dem Kunden-Starter</span>
+    <p class="muted">${targets.length} Ansprechpartner mit E-Mail-Adresse: ${targets.map((k) => escapeHtml(k.name)).join(", ")}.</p>
+    <div class="cluster"><button type="button" class="btn btn-primary btn-sm" id="starter-invite-btn">Einladungen verschicken (${targets.length})</button></div>
+    <ul class="list" id="starter-invite-result" aria-live="polite"></ul>`;
+  document.getElementById("starter-invite-btn").addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    const needsPortal = !c.portalEnabled;
+    const needsAccess = targets.filter((k) => !k.portalAccess || k.portalAccess === "none");
+    const notes = [];
+    if (needsPortal) notes.push("Das Kundenportal wird eingeschaltet (ab jetzt gilt ein Stichtag für sichtbare Tickets).");
+    if (needsAccess.length) notes.push(`${needsAccess.length} Ansprechpartner ohne Zugang bekommen „eigene Tickets“.`);
+    const text = `Einladungen zum Kundenportal an ${targets.length} Ansprechpartner von „${c.name}“ verschicken? ${notes.join(" ")}`.trim();
+    if (!(await stackDialog.confirm(text, { title: "Einladungen verschicken", confirmLabel: "Verschicken" }))) return;
+    btn.disabled = true;
+    const out = document.getElementById("starter-invite-result");
+    const line = (ok, name, msg) => {
+      const li = document.createElement("li");
+      li.className = "list-row";
+      li.textContent = `${ok ? "✓ gesendet" : "✕ fehlgeschlagen"}: ${name}${msg ? " — " + msg : ""}`;
+      out.appendChild(li);
+    };
+    try {
+      if (needsPortal) await api(`/api/customers/${encodeURIComponent(c.id)}`, { method: "PUT", body: { portalEnabled: 1 } });
+    } catch (err) {
+      stackDialog.error(err.message);
+      btn.disabled = false;
+      return;
+    }
+    let okCount = 0;
+    for (const k of targets) {
+      try {
+        if (!k.portalAccess || k.portalAccess === "none") await api(`/api/contacts/${encodeURIComponent(k.id)}`, { method: "PUT", body: { portalAccess: "own" } });
+        await api(`/api/contacts/${encodeURIComponent(k.id)}/invite`, { method: "POST" });
+        okCount++;
+        line(true, k.name);
+      } catch (err) {
+        line(false, k.name, err.message);
+      }
+    }
+    if (okCount === targets.length) stackDialog.notice(`${okCount} Einladungen wurden verschickt.`);
+    else stackDialog.warn(`${okCount} von ${targets.length} Einladungen verschickt — Details stehen unter dem Knopf.`);
+    btn.disabled = okCount === targets.length;
+  });
 }
 
 async function renderCustomerDetail(id) {
@@ -946,6 +1016,7 @@ async function renderCustomerDetail(id) {
   // (shared/fold.js, Zustand je Browser). Die Ladefunktionen unten schreiben in die Körper hinein —
   // die IDs bleiben beim Verdrahten erhalten, fold.js verschiebt die Knoten nur.
   window.stackFold?.wire(view, { storageKey: "customers.folds" });
+  if (!c.purgedAt) wireStarterInvites(c, data.contacts);
   document.getElementById("tags-btn")?.addEventListener("click", () => openTagsDialog(c));
   document.getElementById("groups-btn")?.addEventListener("click", () => openGroupsDialog(c));
   // Kundenlogo: eigener Upload (PNG/JPEG, ≤ 1 MB), serverseitig geprüft (lib/stack-branding.js).

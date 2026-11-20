@@ -30,6 +30,9 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/customers\/[^/]+\/automation\/?$/, apps: ["doku", "status", "tickets"], name: "Automatik-Schalter" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/contacts\/?$/, apps: ["doku"], name: "Ansprechpartner eines Kunden" },
   { methods: ["POST"], re: /^\/customers\/[^/]+\/restore\/?$/, apps: ["doku"], name: "Kunde wiederherstellen" },
+  // Kunden-Starter (doku): Ansprechpartner gesammelt anlegen, Kundengruppen setzen.
+  { methods: ["POST"], re: /^\/customers\/[^/]+\/contacts\/?$/, apps: ["doku"], name: "Ansprechpartner anlegen (Starter)" },
+  { methods: ["PUT"], re: /^\/customers\/[^/]+\/groups\/?$/, apps: ["doku"], name: "Kundengruppen setzen (Starter)" },
   // Paket P13 on-offboarding: doku-Abbau-Checkliste fragt, ob es ein frisches Export-Paket gibt.
   { methods: ["GET"], re: /^\/customers\/[^/]+\/export-package\/latest\/?$/, apps: ["doku"], name: "Letztes Export-Paket" },
   { methods: ["GET"], re: /^\/customers\/[^/]+\/?$/, apps: ["tickets", "settings"], name: "Einzelner Kunde" },

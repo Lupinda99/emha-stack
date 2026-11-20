@@ -936,6 +936,38 @@ function createApp(options = {}) {
     res.json({ contacts: q.contactsOf.all(row.id).map(contactOut) });
   });
 
+  // Kunden-Starter (doku): Ansprechpartner gesammelt anlegen. Alles-oder-nichts (erst prüfen, dann in
+  // einer Transaktion schreiben); das Portal bleibt aus (portalAccess immer "none") — Zugang und
+  // Einladung vergibt ein Mensch in der Kundenakte. Allowlist: nur doku (lib/caller-auth.js).
+  const STARTER_MAX_CONTACTS = 50;
+  app.post("/api/internal/customers/:id/contacts", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const list = req.body && req.body.contacts;
+    if (!Array.isArray(list) || list.length === 0) return res.status(400).json({ error: "contacts muss eine nicht leere Liste sein" });
+    if (list.length > STARTER_MAX_CONTACTS) return res.status(400).json({ error: `Höchstens ${STARTER_MAX_CONTACTS} Ansprechpartner auf einmal` });
+    const values = [];
+    for (let i = 0; i < list.length; i++) {
+      const v = V.validateContact({ ...(list[i] && typeof list[i] === "object" ? list[i] : {}), portalAccess: "none" });
+      if (v.error) return res.status(400).json({ error: `Ansprechpartner ${i + 1}: ${v.error}` });
+      values.push(v.value);
+    }
+    const created = db.transaction(() => values.map((v) => insertContact(row.id, v, { actor: ctx.actor, app: ctx.app })))();
+    res.status(201).json({ contacts: created.map((k) => { const o = contactOut(k); return { id: o.id, name: o.name, email: o.email }; }) });
+  });
+
+  // Kunden-Starter (doku): Kundengruppen eines Kunden komplett ersetzen — dieselbe Regel wie
+  // PUT /api/customers/:id/groups. Allowlist: nur doku.
+  app.put("/api/internal/customers/:id/groups", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = GROUPS.setCustomerGroups(db, row, req.body && req.body.groupIds, { actor: ctx.actor, app: ctx.app });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ groups: result.groups, changed: result.changed });
+  });
+
   // --- Oberfläche: Stammdaten -----------------------------------------------------------------------
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
