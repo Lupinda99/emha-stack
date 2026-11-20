@@ -30,6 +30,8 @@ const mixingMod = require("./lib/mixing");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 const { headerUtf8, appLock } = require("@emha/stack-core/http");
+const { createCompanySource } = require("@emha/stack-core/stack-company");
+const BC = require("@emha/stack-core/business-calendar");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
@@ -543,7 +545,33 @@ app.delete("/api/templates/:id", (req, res) => {
 });
 
 // --- Feiertage (lokal berechnet, keine externe API) ---
-app.get("/api/holiday-states", (req, res) => res.json({ items: holidaysMod.listStates() }));
+// Vorbelegung des Bundeslands: settings › Unternehmen ist die einzige Quelle (GET /api/internal/company,
+// Dienst-Token). Letzter Stand liegt als Datei im Bibliotheks-Volume und überlebt Neustarts; ohne
+// jeden Stand gilt die Vorgabe des Kalenders (BC.DEFAULT_STATE), wie bei tickets.
+const COMPANY_SNAPSHOT_PATH = path.join(LIBRARY_DIR, "company-snapshot.json");
+const companySource = createCompanySource({
+  app: "speak",
+  store: {
+    load: () => {
+      try { return JSON.parse(fs.readFileSync(COMPANY_SNAPSHOT_PATH, "utf8")); } catch { return null; }
+    },
+    save: (snap) => {
+      const tmp = `${COMPANY_SNAPSHOT_PATH}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(snap));
+      fs.renameSync(tmp, COMPANY_SNAPSHOT_PATH);
+    },
+  },
+});
+function defaultHolidayState() {
+  const snap = companySource.current();
+  const state = snap && snap.calendar && typeof snap.calendar.state === "string" ? snap.calendar.state.toUpperCase() : "";
+  return BC.STATES[state] ? state : BC.DEFAULT_STATE;
+}
+
+app.get("/api/holiday-states", (req, res) => {
+  companySource.touch();
+  res.json({ items: holidaysMod.listStates(), defaultState: defaultHolidayState() });
+});
 
 app.get("/api/holidays", (req, res) => {
   try {
@@ -1291,7 +1319,9 @@ if (require.main === module) {
   } else {
     console.warn("customers-sync: Dienst-Schlüssel SERVICE_KEY_SPEAK fehlt — Abgleich mit dem Kundenstamm deaktiviert.");
   }
+  companySource.start();
   app.listen(PORT, () => console.log(`speak listening on ${PORT}`));
 }
 
+app.companySource = companySource;
 module.exports = { app, db, sync, CustomersUnavailableError, SERVICE_READY };

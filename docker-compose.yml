@@ -624,6 +624,8 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
+      # Bundesland der Feiertags-Vorbelegung aus settings › Unternehmen (stack-company, Dienst-Token).
+      SETTINGS_URL: http://settings:3000
       INTERNAL_SECRET: ${SPEAK_INTERNAL_SECRET}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
       AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY}

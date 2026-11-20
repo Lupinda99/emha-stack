@@ -298,6 +298,6 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | labels | customers, doku, settings | `edge` | Kundenstamm, Geräte aus doku, Rechte |
 | share | customers, settings | `edge` | Kundenstamm, Ereignisse, Mail/Rechte |
 | pass | customers, settings | `edge` | Ereignis secret.viewed, Rechte |
-| speak | customers | `edge` | Kundenstamm-Abgleich |
+| speak | customers, settings | `edge` | Kundenstamm-Abgleich; Bundesland der Feiertags-Vorbelegung |
 | sites-gateway | settings | `edge` | Kontaktformular: Versand über den Mail-Konnektor |
 <!-- netzplan:end -->

@@ -7,6 +7,8 @@
 
 const PERMS = ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "runbooks", "share", "status", "tickets"];
 const MAIL = ["doku", "emergency", "go", "runbooks", "share", "sites", "status", "tickets"];
+// speak holt nur das Bundesland für die Feiertags-Vorbelegung (stack-company), sonst nichts aus MAIL.
+const COMPANY = [...MAIL, "speak"];
 const BRANDING = ["customers", "doku", "emergency", "go", "know", "lookup", "portal", "runbooks", "status", "tickets"];
 
 // staffOnly: diese Aufrufer bekommen von /users nur Kennung und Namen aktiver Konten.

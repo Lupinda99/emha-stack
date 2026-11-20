@@ -201,6 +201,8 @@ async function loadAll() {
   libraryTags = tagsRes.items || [];
   pricing = pricingRes;
   holidayStates = statesRes.items || [];
+  // Bundesland aus settings › Unternehmen vorbelegen (nur solange noch nichts gewählt wurde).
+  if (!holidayForm.state && holidayStates.some((st) => st.id === statesRes.defaultState)) holidayForm.state = statesRes.defaultState;
   pronunciationGlobal = pronRes.global || [];
   musicBedsGlobal = musicRes.items || [];
   bilingualMusicBeds = musicBedsGlobal;
