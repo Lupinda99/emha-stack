@@ -237,12 +237,16 @@ async function writeDokuPart(db, deps, { localCustomerId, customerName, payload,
   return out;
 }
 
-async function commitDokuPart(pool, deps, args) {
+// `beforeCommit(client, result)` läuft in derselben Transaktion nach dem Schreiben — der Starter
+// stellt damit seinen Entwurf auf „nacharbeit“ um, sodass doku-Teil und Entwurfsstatus nur
+// gemeinsam gelingen (kein zweiter doku-Teil nach einem Abbruch zwischen beiden).
+async function commitDokuPart(pool, deps, args, { beforeCommit } = {}) {
   const client = await pool.connect();
   let result;
   try {
     await client.query("BEGIN");
     result = await writeDokuPart(client, deps, args);
+    if (beforeCommit) await beforeCommit(client, result);
     await client.query("COMMIT");
   } catch (err) {
     // Scheitert schon das ROLLBACK, ist die Verbindung kaputt: nicht in den Pool zurückgeben.

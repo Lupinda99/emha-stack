@@ -105,37 +105,47 @@ function register(app, deps) {
       if (rows.length === 0) return res.status(400).json({ error: "Standort gehört nicht zu diesem Kunden." });
     }
 
-    const expiresAt = expiry.expiresAtFor(days, now());
-    const token = agentApi.newToken();
-    const { rows } = await pool.query(
-      `INSERT INTO rmm_enrollment_profiles
-         (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by, auto_approve)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, expires_at`,
-      [
-        customerId, locationId, name,
-        agentApi.sha256(token),
-        // Der Hash bleibt der Ausweis; die verschluesselte Kopie existiert allein dafuer, dass sich
-        // das Installationsskript spaeter noch einmal erzeugen laesst (siehe Migration 004).
-        encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
-        expiresAt, maxUses, currentUser(req), autoApprove,
-      ]
-    );
-
-    await logAudit(pool, {
-      customerId,
-      customerName: cust[0].name,
-      entityType: "rmm_enrollment_profiles",
-      entityName: name,
-      action: "created",
-      detail: `Enrollment-Token ausgestellt, ${days} Tage gültig bis ${expiresAt.toISOString().slice(0, 10)}; neue Agenten ${autoApprove ? "sofort aktiv" : "warten auf Freigabe"}`,
-      actor: currentUser(req),
+    const created = await createProfile(pool, { agentApi, encryptField, fieldAad, logAudit, now }, {
+      customerId, customerName: cust[0].name, locationId, name, days, maxUses, autoApprove, actor: currentUser(req),
     });
 
     // Der Klartext existiert nur in dieser einen Antwort. Gespeichert ist ausschließlich der Hash;
     // ein verlorener Token lässt sich nicht nachschlagen, nur ersetzen.
     res.set("Cache-Control", "no-store");
-    res.json({ id: rows[0].id, token, expiresAt: new Date(rows[0].expires_at).toISOString() });
+    res.json(created);
   });
 }
 
-module.exports = { register, validateCreate, withExpiry, NAME_MAX };
+// Einen Zugang ausstellen und auditieren — geprüft ist alles schon (validateCreate, Recht, Kunde,
+// Standort). Auch vom Kunden-Starter benutzt (lib/starter-run.js), damit es nur EINEN Schreibweg gibt.
+async function createProfile(pool, { agentApi, encryptField, fieldAad, logAudit, now = () => Date.now() },
+  { customerId, customerName, locationId = null, name, days, maxUses = null, autoApprove = false, actor }) {
+  const expiresAt = expiry.expiresAtFor(days, now());
+  const token = agentApi.newToken();
+  const { rows } = await pool.query(
+    `INSERT INTO rmm_enrollment_profiles
+       (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by, auto_approve)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, expires_at`,
+    [
+      customerId, locationId, name,
+      agentApi.sha256(token),
+      // Der Hash bleibt der Ausweis; die verschluesselte Kopie existiert allein dafuer, dass sich
+      // das Installationsskript spaeter noch einmal erzeugen laesst (siehe Migration 004).
+      encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
+      expiresAt, maxUses, actor, autoApprove,
+    ]
+  );
+
+  await logAudit(pool, {
+    customerId,
+    customerName,
+    entityType: "rmm_enrollment_profiles",
+    entityName: name,
+    action: "created",
+    detail: `Enrollment-Token ausgestellt, ${days} Tage gültig bis ${expiresAt.toISOString().slice(0, 10)}; neue Agenten ${autoApprove ? "sofort aktiv" : "warten auf Freigabe"}`,
+    actor,
+  });
+  return { id: rows[0].id, token, expiresAt: new Date(rows[0].expires_at).toISOString() };
+}
+
+module.exports = { register, createProfile, validateCreate, withExpiry, NAME_MAX };

@@ -15,6 +15,7 @@ const crypto = require("crypto");
 const { encryptField, decryptField, fieldAad, isDecryptFailure } = require("../crypto-fields");
 const { secretPaths } = require("../public/starter-fields");
 const { validateDraft } = require("../lib/starter-validate");
+const { createStarterRun } = require("../lib/starter-run");
 
 const MASK = "••••";
 const MAX_AGE_DAYS = 30;
@@ -185,6 +186,36 @@ function register(app, deps) {
     const draft = await ownDraft(req);
     if (!draft) return res.status(404).json({ error: "Entwurf nicht gefunden" });
     res.json(validateDraft(draft.payload, decryptSecrets(draft)));
+  });
+
+  // --- „Alles anlegen“ und Nacharbeit (Task 7, lib/starter-run.js) -------------------------------
+  const run = createStarterRun(deps);
+
+  // Fachliche Absagen (403/409/422/503) mit ihren Zusatzfeldern; alles andere geht an den
+  // allgemeinen Fehlerweg. `path` nennt den Abschnitt, `existing` den gleichnamigen Kunden.
+  function sendRunError(res, err) {
+    if (!err || !err.expose || !err.status) throw err;
+    const body = { error: err.message };
+    for (const key of ["path", "permission", "section", "existing", "errors", "warnings"]) if (err[key] !== undefined) body[key] = err[key];
+    res.status(err.status).json(body);
+  }
+
+  const withDraft = (fn) => async (req, res) => {
+    const draft = await ownDraft(req);
+    if (!draft) return res.status(404).json({ error: "Entwurf nicht gefunden" });
+    try {
+      res.json(await fn(req, draft));
+    } catch (err) {
+      sendRunError(res, err);
+    }
+  };
+
+  app.post("/api/starter/drafts/:id/commit", withDraft((req, draft) => run.commit(req, draft, decryptSecrets(draft))));
+  app.post("/api/starter/drafts/:id/retry/:key", withDraft((req, draft) => run.retry(req, draft, req.params.key)));
+  app.post("/api/starter/drafts/:id/dismiss/:key", withDraft((req, draft) => run.dismiss(req, draft, req.params.key)));
+
+  app.get("/api/starter/check-name", async (req, res) => {
+    res.json(await run.checkName(req.query.name, currentUser(req)));
   });
 
   return { purgeOldDrafts: () => purgeOldDrafts(pool), decryptSecrets };
