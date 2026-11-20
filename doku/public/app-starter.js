@@ -929,8 +929,9 @@
   }
 
   // --- Seite ----------------------------------------------------------------------------------------------------------------------------------
-  function headerHtml(withImport) {
-    const customersUrl = window.stack && window.stack.url ? window.stack.url("customers") : "";
+  // canCreate=false: kein Recht „Kunden anlegen“ — dann führt auch „Nur Stammdaten anlegen“ ins Leere.
+  function headerHtml(withImport, canCreate = true) {
+    const customersUrl = canCreate && window.stack && window.stack.url ? window.stack.url("customers") : "";
     return `<div class="view-header"><div>
         <h1>Neuen Kunden einrichten</h1>
         <p class="measure muted">Alles, was du beim Kunden gesammelt hast, an einer Stelle eintragen. Pflicht ist nur der Firmenname — leere Abschnitte werden übersprungen. Erst „Alles anlegen“ schreibt in Kundenstamm, Dokumentation, Tickets und Status; bis dahin speichert sich der Entwurf von selbst.</p></div>
@@ -942,8 +943,9 @@
 
   function lockedPageHtml(caps) {
     const missing = !caps.write ? "„Dokumentation bearbeiten“ (doku.write)" : "„Kunden anlegen“ im Kundenstamm (customers.anlegen)";
-    return `<div class="starter-page">${headerHtml()}<div class="callout callout-warn" role="note"><strong>Der Starter ist für dich gesperrt.</strong>
-      Dafür fehlt dir das Recht ${missing}. Frag einen Administrator — oder binde einen vorhandenen Kunden an.</div>
+    const alt = caps.anlegen ? " Die Stammdaten allein kannst du im Kundenstamm anlegen." : "";
+    return `<div class="starter-page">${headerHtml(false, !!caps.anlegen)}<div class="callout callout-warn" role="note"><strong>Der Starter ist für dich gesperrt.</strong>
+      Dafür fehlt dir das Recht ${missing}. Frag einen Administrator.${alt}</div>
       <div class="actions"><a class="btn btn-ghost" href="#/kunden">Zur Kundenliste</a></div></div>`;
   }
 
