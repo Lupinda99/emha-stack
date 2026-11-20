@@ -139,8 +139,6 @@ details.roles-app { padding: 0; }
 .role-switch { align-items: flex-start; }
 .role-switch .hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .role-switch .badge { font-size: var(--fs-xs); }
-.roles-actions { position: sticky; bottom: 0; background: var(--card); padding: var(--space-3) 0; border-top: 1px solid var(--border); align-items: center; }
-.roles-actions #role-dirty { margin-right: auto; }
 /* Rollen im Nutzer-Panel (users.js) */
 .su-roles { display: grid; gap: var(--space-2); }
 .su-effective { font-size: var(--fs-sm); }

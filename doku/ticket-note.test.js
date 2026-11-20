@@ -146,7 +146,7 @@ test("Ein Ausfall von tickets (Fehler oder Ablehnung) wird nur protokolliert —
 });
 
 // --- notifyTicket ------------------------------------------------------------------------------------
-test("notifyTicket: POST an tickets mit JSON, Dienst-Absender doku und dem alten Geheimnis im Übergang", async () => {
+test("notifyTicket: POST an tickets mit JSON und Dienst-Token (iss doku), ohne altes Geheimnis", async () => {
   const calls = [];
   const fetchImpl = async (url, opts) => { calls.push({ url: String(url), opts }); return { ok: true, status: 200 }; };
   const r = await N.notifyTicket({ ticketId: 17, payload: { kind: "reboot", outcome: "done", deviceKey: "g12", customer: C, actor: "a.schmidt" } },

@@ -46,7 +46,7 @@ let noDirServer;
 let callNoDir;
 
 before(async () => {
-  server = await listen(createApp({ fetch: fakeFetch, exportEnv: { CUSTOMERS_EXPORT_DIR: EXPORT_DIR }, appSecrets: new Map([["doku", "doku-eigen"], ["tickets", "tickets-eigen"]]) }));
+  server = await listen(createApp({ fetch: fakeFetch, exportEnv: { CUSTOMERS_EXPORT_DIR: EXPORT_DIR } }));
   call = caller(() => `http://127.0.0.1:${server.address().port}`);
   noDirServer = await listen(createApp({ fetch: fakeFetch, exportEnv: {} }));
   callNoDir = caller(() => `http://127.0.0.1:${noDirServer.address().port}`);

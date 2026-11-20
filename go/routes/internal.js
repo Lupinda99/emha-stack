@@ -2,7 +2,7 @@
 // App-Entwickler" Schritt 6 / docs/superpowers/specs/2026-09-21-kundenstamm-design.md
 // §"Kunden-Cockpit". Der Kundenstamm ruft GET /api/internal/customers/:centralId/summary direkt
 // im Docker-Netz auf (kein Caddy, kein Login) und stempelt dabei ausschliesslich
-// CUSTOMERS_INTERNAL_SECRET — NICHT das app-eigene INTERNAL_SECRET, das Caddy nach dem
+// ein Dienst-Token — NICHT das app-eigene INTERNAL_SECRET, das Caddy nach dem
 // forward_auth setzt. Diese Datei registriert deshalb eine EIGENE Auth-Sperre für /api/internal/*
 // und wird in server.js VOR der normalen Internal-Auth-Sperre gemountet, damit der Kundenstamm
 // diese eine Route erreicht, ohne go's eigenes Geheimnis zu kennen.
@@ -42,7 +42,7 @@ async function buildSummary(db, centralId, baseUrl = BASE_URL) {
 
 function mount(app) {
   // Seit Paket service-auth: Dienst-Token vom Kundenstamm (alle drei Routen fragt nur customers an);
-  // CUSTOMERS_INTERNAL_SECRET nur noch Übergang (zeitkonstant, im strikten Betrieb — Standard — abgelehnt).
+  // ohne gültiges Token 404.
   app.use("/api/internal", (req, res, next) => {
     if (!serviceAuth.authenticateService(req, { app: "go", allow: ["customers"] }).ok) return res.status(404).end();
     next();

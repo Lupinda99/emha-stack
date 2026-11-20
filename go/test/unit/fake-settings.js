@@ -3,7 +3,7 @@
 //
 // Beantwortet GET /api/internal/permissions?user=… aus einer Tabelle (ohne Eintrag: Standardrechte);
 // down() bricht jede Verbindung ab — Ausfall ohne bekannte Antwort ist nach lib/stack-perms.js der
-// gesperrte Zustand. Setzt SETTINGS_URL und SETTINGS_PERMS_SECRET für diesen Testprozess.
+// gesperrte Zustand. Setzt SETTINGS_URL für diesen Testprozess (Dienst-Schlüssel kommt aus dem Testkit).
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("go"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const fs = require("fs");

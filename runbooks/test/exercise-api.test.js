@@ -1,5 +1,5 @@
 // Notfallübungen aus emergency als Durchlauf (emergency-tiefe E6): nur Übungsvorlagen, nur aktive
-// Kunden, 404 ohne CUSTOMERS_INTERNAL_SECRET, Rückverweis auf die Übung, Stand abfragen.
+// Kunden, 404 ohne Dienst-Token, Rückverweis auf die Übung, Stand abfragen.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");

@@ -1,6 +1,6 @@
 // Reine Bausteine für POST /api/internal/entries/from-ticket (lib/ticketEntry.js): Validierung,
 // Rohtext-Bau mit Maskierung, Entwurf ohne KI. Der Route selbst (Auth über createInternalAuthMiddleware
-// bzw. bei fehlendem CUSTOMERS_INTERNAL_SECRET 404, sonst 403 ohne/mit falschem Secret) fehlt hier
+// bzw. ohne Dienst-Schlüssel 404, sonst 403 ohne/mit falschem Token) fehlt hier
 // bewusst ein eigener HTTP-Test: kein know-Test in diesem Verzeichnis spannt Postgres/Anthropic auf
 // (siehe test/customersInternal.test.js), die Middleware selbst ist dort schon voll getestet und
 // wird für diese Route unverändert wiederverwendet (server.js: app.use("/api/internal", ...) VOR

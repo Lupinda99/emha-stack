@@ -53,8 +53,8 @@ function createApp(opts = {}) {
   const mailer = opts.sendMail || sendMail;
   // Kontaktformular-Postfach: leer = aus (bisheriges Verhalten, nur Mail).
   const INBOX_DIR = opts.inboxDir ?? (process.env.INBOX_DIR || '');
-  // Attention Queue des Kundenstamms (T-S2, Tiefe-Audit T2) -- eigenes Geheimnis, NICHT
-  // SETTINGS_INTERNAL_SECRET (Mail-Konnektor oben): der Kundenstamm kennt das nicht.
+  // Attention Queue des Kundenstamms (T-S2, Tiefe-Audit T2) -- Dienst-Token vom
+  // Kundenstamm, nicht der Mail-Konnektor oben (anderer Aufrufer, andere Allowlist).
 
   const app = express();
   app.disable('x-powered-by');
@@ -72,7 +72,7 @@ function createApp(opts = {}) {
   // aufzulösen versucht): eigenes Geheimnis, immer 404 statt 403 bei falschem/fehlendem Geheimnis,
   // damit ein falscher Aufrufer nicht unterscheiden kann, was genau nicht passte (dasselbe Muster
   // wie die Console-Routen in tickets/status/runbooks/…).
-  // Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
+  // Dienst-Token vom Kundenstamm.
   function consoleAuthOk(req) {
     return serviceAuth.authenticateService(req, { app: 'sites', allow: ['customers'] }).ok;
   }

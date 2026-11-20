@@ -201,7 +201,7 @@ if (!enabled) {
     assert.equal((await alertsOf(dev, check))[0].ticket_label, "T-OB");
   });
 
-  test("ohne TICKETS_ALERTS_SECRET: Knopf antwortet 409, der Check-Lauf meldet nichts", async () => {
+  test("ohne Dienst-Schlüssel: Knopf antwortet 409, der Check-Lauf meldet nichts", async () => {
     const saved = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
     require("@emha/stack-core/service-auth-testkit").uninstall("doku");
     try {

@@ -296,7 +296,7 @@ function printHelp() {
 }
 
 // Kundenname -> zentrale Kennung über das Kundenverzeichnis des Kundenstamms (wie der Server beim
-// Speichern, lib/customerLink.js). Erst im echten Lauf geladen; ohne CUSTOMERS_INTERNAL_SECRET oder
+// Speichern, lib/customerLink.js). Erst im echten Lauf geladen; ohne Dienst-Schlüssel oder
 // bei einem Fehler des Kundenstamms gibt es kein Verzeichnis, und der Name bleibt ohne Kennung.
 function customersLookup() {
   const { createCustomersProxy } = require("./lib/customersProxy");

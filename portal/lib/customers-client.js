@@ -1,6 +1,7 @@
-// Client für die internen Portal-Endpunkte in customers (Spec §1.2). Eigenes Geheimnis
-// PORTAL_API_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET, das Portal bekommt dieses Secret bewusst
-// nie (§1.1: ein kompromittiertes Portal soll nie den ganzen Kundenstamm lesen können).
+// Client für die internen Portal-Endpunkte in customers (Spec §1.2). Eigenes Dienst-Token
+// (Absender portal, Allowlist je Route in customers/lib/portal-internal.js bzw. caller-auth.js) -- das Portal
+// bekommt bewusst keinen Zugang zur übrigen internen API (§1.1: ein kompromittiertes Portal soll nie den
+// ganzen Kundenstamm lesen können).
 //
 // Grundsatz wie bei stack-mail.js: NIE werfen. Ein nicht erreichbarer Kundenstamm ergibt
 // {ok:false}, der Aufrufer entscheidet, ob das ein 503 (Live-Check, fail closed) oder ein "keine

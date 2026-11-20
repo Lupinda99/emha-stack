@@ -211,8 +211,8 @@
     },
     {
       "von": "speak",
-      "nach": ["customers"],
-      "wozu": "Kundenstamm-Abgleich"
+      "nach": ["customers", "settings"],
+      "wozu": "Kundenstamm-Abgleich; Bundesland der Feiertags-Vorbelegung"
     },
     {
       "von": "sites-gateway",

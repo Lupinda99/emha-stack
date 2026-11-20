@@ -3,7 +3,7 @@
 // (Vertrag Einstellungen 5.3, Katalog settings/lib/events.js: runbooks.run_auto_started).
 //
 // Läuft über den zentralen Weg (lib/stack-mail.js, Kopie von settings/client/): ohne
-// SETTINGS_INTERNAL_SECRET (Dienst nicht angebunden) bleibt es still — ein Zeitplan darf nie
+// Dienst-Schlüssel (Dienst nicht angebunden) bleibt es still — ein Zeitplan darf nie
 // daran scheitern, dass der Mail-Konnektor fehlt. Wirft nie, damit der Zeitplan-Job weiterläuft.
 "use strict";
 const serviceAuth = require("@emha/stack-core/service-auth");

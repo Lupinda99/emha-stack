@@ -6,7 +6,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // („Ticket bei Befund", entry.ticketOnFinding, Vorgabe aus). Nach jeder Prüfung (Stundenlauf,
 // „Erneut prüfen", Bericht) werden die Befunde des Eintrags mit dem gemerkten Zustand verglichen;
 // nur ein WECHSEL wird an den Alarm-Eingang von tickets gemeldet (POST /api/internal/alerts,
-// TICKETS_ALERTS_SECRET): neu → firing, verschwunden → resolved. Dedupe und Sturmschutz macht
+// Dienst-Token): neu → firing, verschwunden → resolved. Dedupe und Sturmschutz macht
 // tickets; hier steht nur, welches Ticket gemeldet wurde (entry.ticketAlerts).
 //
 // Befundarten (externe ID `watch:<id>:<art>`):

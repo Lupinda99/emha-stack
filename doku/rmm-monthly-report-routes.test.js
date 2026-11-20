@@ -161,7 +161,7 @@ test("runOnce: scheitert der Versand eines Teils, bleibt der Monatsmerker aus (n
   assert.equal(attempt, 2);
 });
 
-test("runOnce: ohne SETTINGS_INTERNAL_SECRET läuft nichts an", async () => {
+test("runOnce: ohne Dienst-Schlüssel läuft nichts an", async () => {
   require("@emha/stack-core/service-auth-testkit").uninstall("doku");
   const job = RR.createMonthlyReportJob({
     listCustomers: async () => { throw new Error("sollte nicht aufgerufen werden"); },

@@ -550,8 +550,8 @@ function register(app, {
   });
 }
 
-// Tickets/Runbooks eines Technikers über deren lesende interne Schnittstelle (CUSTOMERS_INTERNAL_SECRET,
-// wie die Geräteakte). Nie werfen: { available:false } statt Fehler.
+// Tickets/Runbooks eines Technikers über deren lesende interne Schnittstelle (Dienst-Token per
+// serviceFetch, iss doku). Nie werfen: { available:false } statt Fehler.
 function externalFetcher({ fetchImpl = globalThis.fetch, timeoutMs = 4000 } = {}) {
   const urls = {
     tickets: process.env.TICKETS_URL || "http://tickets:3000",

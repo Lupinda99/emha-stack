@@ -6,7 +6,7 @@
 //   - Kontakt (Adresse, Telefon, Mobil) wird jetzt GENUTZT: tickets setzt Telefon/Mobil als
 //     Platzhalter in die Mail-Signatur, emergency übernimmt sie in die Anrufliste — beides nur mit
 //     der jeweiligen Einwilligung (signatur_freigabe / notfall_freigabe, Standard aus) und nur
-//     lesend über /api/internal/* (CUSTOMERS_INTERNAL_SECRET).
+//     lesend über /api/internal/* (Dienst-Token).
 //   - Benachrichtigungen: die Vorlieben liegen weiter in settings; profile zeigt und schaltet sie
 //     über die interne settings-API (lib/settings-client.js).
 //   - Sicherheit: letzte Anmeldung aus Authentik (über settings), Links zu Passwort/MFA/Sitzungen.
@@ -49,7 +49,7 @@ const FIELD_PATTERN_HINTS = {
 // supplied id/param anywhere in this file. That makes reading/editing another user's profile
 // structurally impossible, not just checked: there is no code path that accepts a target user.
 // (Die internen Lesepfade /api/internal/* nennen einen Nutzer — sie sind nicht über Caddy
-// erreichbar, nur mit CUSTOMERS_INTERNAL_SECRET, und liefern nur, was der Nutzer freigegeben hat.)
+// erreichbar, nur mit Dienst-Token, und liefern nur, was der Nutzer freigegeben hat.)
 function currentUsername(req) {
   return headerUtf8(req, "X-Authentik-Username");
 }
@@ -178,11 +178,11 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", s
   });
 
   // --- Interne Lesepfade für andere Apps (Re-Audit S4) --------------------------------------------
-  // Nur im Docker-Netz, nur mit CUSTOMERS_INTERNAL_SECRET (dasselbe Muster wie die Console-Routen
-  // der anderen Apps), immer 404 statt 403 bei falschem Geheimnis. Registriert VOR der App-Sperre,
+  // Nur im Docker-Netz, nur mit Dienst-Token (dasselbe Muster wie die Console-Routen
+  // der anderen Apps), immer 404 statt 403 bei falschem Token. Registriert VOR der App-Sperre,
   // weil die Aufrufer (tickets, emergency) das app-eigene INTERNAL_SECRET nicht kennen. Nur lesend,
   // und nur, was der Nutzer ausdrücklich freigegeben hat.
-  // Seit Paket service-auth: Dienst-Token mit Absender je Pfad, CUSTOMERS_INTERNAL_SECRET nur Übergang.
+  // Dienst-Token mit Absender je Pfad.
   app.use("/api/internal", (req, res, next) => {
     if (!serviceAuth.authenticateService(req, { app: "profile", allow: internalCallersFor(req.path) }).ok) return res.status(404).end();
     res.set("Cache-Control", "no-store");

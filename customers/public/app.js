@@ -240,7 +240,7 @@ function moreMenuHtml(extraGroups = []) {
 
 // opts: title, crumb (Text hinter „Kunden /"), metaHtml (neben dem H1), primary/secondary
 // (fertiges Knopf-HTML mit data-action), groups (zusätzliche Mehr-Menü-Gruppen), actions (Handler).
-function renderHead({ title, crumb = "", metaHtml = "", primary = "", secondary = "", groups = [], actions = {} }) {
+function renderHead({ title, crumb = "", lead = "", metaHtml = "", primary = "", secondary = "", groups = [], actions = {} }) {
   const head = document.getElementById("view-head");
   if (!head) return;
   headActions = actions;
@@ -248,6 +248,7 @@ function renderHead({ title, crumb = "", metaHtml = "", primary = "", secondary 
     <div class="view-title">
       ${crumb ? `<p class="crumb"><a href="#/kunden">Kunden</a> <span aria-hidden="true">/</span> ${escapeHtml(crumb)}</p>` : ""}
       <div class="title-line"><h1 id="view-title">${escapeHtml(title)}</h1>${metaHtml}</div>
+      ${lead ? `<p>${escapeHtml(lead)}</p>` : ""}
     </div>
     <div class="head-actions no-print">${secondary}${primary}${moreMenuHtml(groups)}</div>`;
   updateReconcileCount(reconcileOpen);
@@ -385,6 +386,7 @@ async function loadListHelpers() {
 async function renderCustomers() {
   renderHead({
     title: "Kunden",
+    lead: "Alle Kunden mit Status und Ansprechpartnern. Suche oder filtere und öffne die Kundenakte.",
     primary: can("customers.anlegen") ? `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>` : "",
     actions: { "new-customer": () => openCustomerDialog(null) },
   });

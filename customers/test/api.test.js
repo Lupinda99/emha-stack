@@ -181,7 +181,7 @@ test("Endgültig gelöscht: Stammdaten und Ansprechpartner lassen sich nicht wie
   assert.equal((await call("PUT", `/api/customers/${purgeTarget.id}`, { body: { email: "neu@alte-firma.example" } })).status, 404);
   assert.equal((await call("POST", `/api/customers/${purgeTarget.id}/contacts`, { body: { name: "Paul Privat" } })).status, 404);
   assert.equal((await call("PUT", `/api/internal/customers/${purgeTarget.id}`, { body: { city: "Ulm" }, headers: INTERNAL })).status, 404);
-  assert.equal((await call("POST", `/api/internal/customers/${purgeTarget.id}/contacts`, { body: { name: "Paul Privat" }, headers: INTERNAL })).status, 404);
+  assert.equal((await call("POST", `/api/internal/customers/${purgeTarget.id}/contacts`, { body: { name: "Paul Privat" }, headers: INTERNAL })).status, 403, "intern gibt es keinen Schreibpfad für Ansprechpartner");
   const after = (await call("GET", `/api/customers/${purgeTarget.id}`)).data;
   assert.equal(after.customer.email, null);
   assert.equal(after.customer.city, null);

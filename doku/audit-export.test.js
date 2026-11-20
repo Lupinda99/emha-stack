@@ -1,6 +1,6 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export in doku — hängt im Console-Router
 // (central-customers.js internalConsoleRouter) und damit hinter derselben Prüfung wie /attention
-// (CUSTOMERS_INTERNAL_SECRET, 404). Gemockter Pool wie in console-api.test.js: geprüft wird die
+// (Dienst-Token von customers, sonst 404). Gemockter Pool wie in console-api.test.js: geprüft wird die
 // Abfrage und was aus dem Ergebnis wird; die echte SQL prüft audit-export-db.test.js (TEST_DB).
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("doku"); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)

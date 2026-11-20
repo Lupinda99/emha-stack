@@ -1,6 +1,6 @@
 // Übung als runbooks-Durchlauf (Tiefe-Runde emergency-tiefe, Audit S3 E6). runbooks bietet dafür
-// interne Endpunkte hinter CUSTOMERS_INTERNAL_SECRET (runbooks/lib/exercise-api.js) — dasselbe
-// Geheimnis wie Kundenstamm- und doku-Abgleich, kein neues. Nur auf ausdrücklichen Klick.
+// interne Endpunkte hinter dem Dienst-Token (runbooks/lib/exercise-api.js, Absender emergency).
+// Nur auf ausdrücklichen Klick.
 "use strict";
 
 const serviceAuth = require("@emha/stack-core/service-auth");

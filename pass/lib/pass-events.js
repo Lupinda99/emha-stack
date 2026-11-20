@@ -5,9 +5,8 @@
 // URL-Fragment), Chiffrat oder Passphrase. Die Kennung im Ereignis ist ein kurzer Hash der
 // Link-Kennung — derselbe Abruf bleibt wiedererkennbar, der Link lässt sich daraus nicht bauen.
 //
-// pass kennt das Kundenstamm-Geheimnis bewusst nicht; gesendet wird mit dem eigenen, engen
-// CUSTOMERS_CALLER_SECRET (compose: CUSTOMERS_SECRET_PASS), das customers nur für
-// POST /api/internal/events annimmt. Ohne dieses Geheimnis bleiben Ereignisse aus.
+// Gesendet wird mit dem Dienst-Token von pass (Allowlist in customers/lib/caller-auth.js, nur
+// POST /api/internal/events). Ohne Dienst-Schlüssel bleiben Ereignisse aus.
 "use strict";
 const serviceAuth = require("@emha/stack-core/service-auth");
 

@@ -10,7 +10,7 @@ const path = require("path");
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-automation-"));
 process.env.INTERNAL_SECRET = "test";
 require("@emha/stack-core/service-auth-testkit").on("runbooks", "customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "profile", "share", "sites", "speak", "status", "tickets");
-// Kein SETTINGS_INTERNAL_SECRET gesetzt: die Benachrichtigung bei automatisch gestarteten
+// Kein Dienst-Schlüssel für settings: die Benachrichtigung bei automatisch gestarteten
 // Durchläufen bleibt in diesem Testlauf still (lib/notify.js centralEnabled() === false) — genau
 // das wird unten mitgeprüft (der Job darf daran nie scheitern).
 

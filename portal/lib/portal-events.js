@@ -3,7 +3,7 @@
 //
 // Das Portal kennt das Kundenstamm-Geheimnis bewusst nicht (ein kompromittiertes Portal soll nie
 // an den ganzen Kundenstamm kommen). Gesendet wird deshalb über seinen vorhandenen Client
-// (lib/customers-client.js, PORTAL_API_SECRET) an den eigenen, engen Pfad
+// (lib/customers-client.js, Dienst-Token) an den eigenen, engen Pfad
 // POST /api/internal/portal/events — customers nimmt dort nur portal.*-Typen an.
 // Outbox in der Portal-Datenbank (Migration 5). In `data` nur die Ticketnummer — kein Titel, keine
 // Beschreibung, keine E-Mail-Adresse; der Kontakt erscheint mit seinem Namen als Betreff.

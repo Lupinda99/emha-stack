@@ -9,7 +9,7 @@
 //                       einer, kein öffentlicher Link: isPubliclyServable() in server.js sperrt ihn)
 //
 // Interne Portal-Routen unter /api/internal/portal/*, eingehängt in server.js VOR der App-Sperre:
-// PORTAL_API_SECRET UND ein von customers signierter Kontext mit Abschnitt „files“. Der Kunde kommt
+// Dienst-Token von portal UND ein von customers signierter Kontext mit Abschnitt „files“. Der Kunde kommt
 // ausschließlich aus dem Kontext, nie aus der Anfrage. Jede Form von „nicht berechtigt“: 404.
 //
 // Router mit eingespeisten Abhängigkeiten (Store, Verzeichnisse, Prüfungen, Benachrichtigung), damit
@@ -216,7 +216,7 @@ function createPortalRouter({
 
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
-    // Seit Paket service-auth: Dienst-Token von portal, im Übergang PORTAL_API_SECRET (immer 404).
+    // Seit Paket service-auth: Dienst-Token von portal (sonst immer 404).
     if (!serviceAuth.authenticateService(req, { app: "share", allow: ["portal"] }).ok) return res.status(404).json({ error: "Nicht gefunden" });
     const ctx = portalContext.verify(req.header("X-Portal-Context"), contextSecret());
     if (!ctx || !portalContext.hasSection(ctx, SECTION)) return res.status(404).json({ error: "Nicht gefunden" });

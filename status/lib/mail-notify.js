@@ -5,7 +5,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 //
 // Unabhängig von den Alarmkanälen (alert_channels/alert_rules): die bleiben, wie sie sind. Dies
 // hier ist die persönliche Mail je Mitarbeiter, die jeder in den Einstellungen abschalten kann.
-// Ohne SETTINGS_INTERNAL_SECRET passiert nichts; ohne eingerichteten Konnektor antwortet settings
+// Ohne Dienst-Schlüssel passiert nichts; ohne eingerichteten Konnektor antwortet settings
 // mit „kein-konnektor", und es passiert ebenfalls nichts.
 //
 // Der Aufruf blockiert die Prüfschleife nicht: das Versprechen läuft im Hintergrund, settle()

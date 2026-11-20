@@ -30,6 +30,8 @@ const mixingMod = require("./lib/mixing");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
 const { headerUtf8, appLock } = require("@emha/stack-core/http");
+const { createCompanySource } = require("@emha/stack-core/stack-company");
+const BC = require("@emha/stack-core/business-calendar");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
@@ -94,7 +96,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
 // --- Zentraler Kundenstamm (customers) -------------------------------------------------------
 // Jede App behält ihre lokale Kundentabelle als Cache und synchronisiert sie ausschließlich über
-// den Kundenstamm-Dienst (docs/module/customers.md). Ohne CUSTOMERS_INTERNAL_SECRET bleibt der
+// den Kundenstamm-Dienst (docs/module/customers.md). Ohne Dienst-Schlüssel (SERVICE_KEY_SPEAK) bleibt der
 // Abgleich komplett aus, die Kundenrouten unten verhalten sich dann wie vor der Anbindung — die
 // bestehende Testsuite braucht also keinen erreichbaren Kundenstamm.
 //
@@ -134,12 +136,12 @@ const sync = createCustomerSync({
 });
 
 // Kunden-Cockpit: der Kundenstamm ruft diesen Endpunkt für die Kachel in der Kundenakte auf.
-// Auth NUR über CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET) — deshalb eine
+// Auth NUR per Dienst-Token vom Kundenstamm (nicht das App-eigene INTERNAL_SECRET) — deshalb eine
 // eigene Middleware, registriert VOR der allgemeinen Internal-Auth-Sperre weiter unten. Käme sie
 // später, würde die dortige Prüfung (die ein anderes Geheimnis erwartet) jeden Cockpit-Aufruf
 // schon mit 403 abweisen, bevor er hier ankommt.
 const customersInternalRouter = express.Router();
-// Seit Paket service-auth: Dienst-Token vom Kundenstamm, CUSTOMERS_INTERNAL_SECRET nur Übergang.
+// Dienst-Token vom Kundenstamm.
 customersInternalRouter.use(serviceAuth.serviceAuth({ app: "speak", allow: ["customers"], rejectStatus: 404 }));
 customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
   const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
@@ -543,7 +545,33 @@ app.delete("/api/templates/:id", (req, res) => {
 });
 
 // --- Feiertage (lokal berechnet, keine externe API) ---
-app.get("/api/holiday-states", (req, res) => res.json({ items: holidaysMod.listStates() }));
+// Vorbelegung des Bundeslands: settings › Unternehmen ist die einzige Quelle (GET /api/internal/company,
+// Dienst-Token). Letzter Stand liegt als Datei im Bibliotheks-Volume und überlebt Neustarts; ohne
+// jeden Stand gilt die Vorgabe des Kalenders (BC.DEFAULT_STATE), wie bei tickets.
+const COMPANY_SNAPSHOT_PATH = path.join(LIBRARY_DIR, "company-snapshot.json");
+const companySource = createCompanySource({
+  app: "speak",
+  store: {
+    load: () => {
+      try { return JSON.parse(fs.readFileSync(COMPANY_SNAPSHOT_PATH, "utf8")); } catch { return null; }
+    },
+    save: (snap) => {
+      const tmp = `${COMPANY_SNAPSHOT_PATH}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(snap));
+      fs.renameSync(tmp, COMPANY_SNAPSHOT_PATH);
+    },
+  },
+});
+function defaultHolidayState() {
+  const snap = companySource.current();
+  const state = snap && snap.calendar && typeof snap.calendar.state === "string" ? snap.calendar.state.toUpperCase() : "";
+  return BC.STATES[state] ? state : BC.DEFAULT_STATE;
+}
+
+app.get("/api/holiday-states", (req, res) => {
+  companySource.touch();
+  res.json({ items: holidaysMod.listStates(), defaultState: defaultHolidayState() });
+});
 
 app.get("/api/holidays", (req, res) => {
   try {
@@ -632,7 +660,7 @@ app.get("/api/pricing", (req, res) => res.json(pricingMod.PRICING));
 
 // --- Kunden-Ordner ---
 // Anlegen/Umbenennen/Deaktivieren laufen immer zuerst über den Kundenstamm (sync.create/rename/
-// remove); ist CUSTOMERS_INTERNAL_SECRET nicht gesetzt, bleibt der Abgleich aus und die Routen
+// remove); ist der Dienst-Schlüssel nicht gesetzt, bleibt der Abgleich aus und die Routen
 // verhalten sich wie vor der Anbindung (lokale Anlage/Löschung, keine Netzabhängigkeit — so
 // braucht die bestehende Testsuite keinen erreichbaren Kundenstamm).
 app.get("/api/customers", async (req, res) => {
@@ -1291,7 +1319,9 @@ if (require.main === module) {
   } else {
     console.warn("customers-sync: Dienst-Schlüssel SERVICE_KEY_SPEAK fehlt — Abgleich mit dem Kundenstamm deaktiviert.");
   }
+  companySource.start();
   app.listen(PORT, () => console.log(`speak listening on ${PORT}`));
 }
 
+app.companySource = companySource;
 module.exports = { app, db, sync, CustomersUnavailableError, SERVICE_READY };

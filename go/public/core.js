@@ -65,6 +65,13 @@
   const MORE_CARRIERS = [["pixels", "Pixel"], ["images", "Bilder"], ["files", "Dateien"], ["sites", "Websites"]];
   const MORE_ICON =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+  // Einleitung unter der H1 auf den Hauptreitern (der Reiter darunter nennt den Bereich).
+  const TAB_LEADS = {
+    "": "Kurzlinks, Mailings und Live-Auswertung für deine Kampagnen auf einen Blick.",
+    links: "Kurzlinks anlegen, teilen und ihre Aufrufe auswerten.",
+    mailings: "Mailings mit Empfängerlisten anlegen und die Aufrufe je Empfänger verfolgen.",
+    live: "Aktuelle Aufrufe deiner Links und Mailings in Echtzeit.",
+  };
   function pageHead(title, { actions = "", active = "", crumb = "" } = {}) {
     const current = (nav) => (nav === active ? ' aria-current="page"' : "");
     // Auf den Hauptreitern steht der App-Name als Überschrift, der Reiter darunter zeigt den Bereich;
@@ -82,7 +89,7 @@
       `<div class="menu-sep" role="separator"></div><a class="menu-item" role="menuitem" href="#/settings"${current("settings")}>Einstellungen</a>` +
       `</div></div>`;
     return (
-      `<div class="view-header"><div>${crumb ? `<div class="crumb">${crumb}</div>` : ""}<h1>${escapeHtml(heading)}</h1></div>` +
+      `<div class="view-header"><div>${crumb ? `<div class="crumb">${crumb}</div>` : ""}<h1>${escapeHtml(heading)}</h1>${onTab && TAB_LEADS[active] ? `<p>${TAB_LEADS[active]}</p>` : ""}</div>` +
       `<div class="cluster">${actions}${more}</div></div>` +
       `<nav class="tabs" aria-label="Bereiche">${tabs}</nav>`
     );

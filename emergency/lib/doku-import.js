@@ -1,6 +1,6 @@
 // „Aus doku übernehmen" (Paket K, 2026-09-24, docs/module/emergency.md „doku-Übernahme"): holt
-// Fakten aus doku (GET /api/internal/customers/:centralId/emergency-facts, Geheimnis
-// CUSTOMERS_INTERNAL_SECRET wie beim Kundenstamm-Abgleich — kein neues Geheimnis), formt sie in
+// Fakten aus doku (GET /api/internal/customers/:centralId/emergency-facts, per
+// Dienst-Token wie beim Kundenstamm-Abgleich), formt sie in
 // Kandidaten für die Tabellen `contacts`/`systems` um und vergleicht sie mit dem, was hier schon
 // steht (erkannt am doku-Schlüssel `source_key`, siehe lib/db.js Migration 3).
 //

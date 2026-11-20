@@ -18,7 +18,7 @@ const call = caller(() => base);
 const SETTINGS = require("@emha/stack-core/service-auth-testkit").headers("settings", "customers"); // Dienst-Token (vf-w3b-auth)
 
 before(async () => {
-  const app = createApp({ appSecrets: new Map([["settings", "s-sec"], ["tickets", "t-sec"]]), log: { warn() {}, log() {}, error() {} } });
+  const app = createApp({ log: { warn() {}, log() {}, error() {} } });
   server = await listen(app);
   base = `http://127.0.0.1:${server.address().port}`;
   const db = getDb();

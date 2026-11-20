@@ -33,7 +33,7 @@ const call = caller(() => base);
 const log = quietLog();
 
 before(async () => {
-  server = await listen(createApp({ appSecrets: new Map([["settings", "s-sec"]]), log }));
+  server = await listen(createApp({ log }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server.close());

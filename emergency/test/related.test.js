@@ -1,5 +1,5 @@
 // „Verknüpft" (Paket objektref): GET /api/internal/related — Kunde → Notfallkarte vorhanden und
-// Stand der letzten Freigabe. Auth wie attention (CUSTOMERS_INTERNAL_SECRET, sonst 404), ohne
+// Stand der letzten Freigabe. Auth wie attention (Dienst-Token, sonst 404), ohne
 // Aufrufer leer, ungültige Referenz 400.
 require("@emha/stack-core/service-auth-testkit").install("emergency", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");

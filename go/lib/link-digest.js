@@ -1,7 +1,7 @@
 // Wöchentlicher Link-Bericht (Ausbau 2026-09-24, Paket H). Links mit weekly_report = true (Feld
 // im Editor, siehe public/views-carriers.js) bekommen montags früh eine Mail mit den Klicks der
 // letzten 7 Tage plus den häufigsten Ländern und Geräten, an die Gruppe tool-go. Versand über
-// settings (notify aus lib/stack-mail.js, Sekret SETTINGS_INTERNAL_SECRET).
+// settings (notify aus lib/stack-mail.js, Dienst-Token).
 //
 // Muster: doku/lib/deadline-digest.js (Berlin-Kalender, ISO-Kalenderwoche, Sendefenster, Merker je
 // Woche im Speicher, dedupeKey). Kein eigener Zustand in der Datenbank, kein Schema-Zuwachs.

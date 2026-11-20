@@ -1,5 +1,5 @@
 // Zentrales Protokoll (P12): GET /api/internal/audit-export liefert audit_log an settings — hinter
-// CUSTOMERS_INTERNAL_SECRET wie /attention, Allowlist nur settings, nur Feldnamen statt Werten.
+// dem Dienst-Token wie /attention, Allowlist nur settings, nur Feldnamen statt Werten.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");

@@ -1,7 +1,7 @@
 // Kundenportal Schritt 4 -- Verwaltung: "Einladung senden", "Sitzungen beenden",
 // Portal-Aktivität/CSV, DSGVO-Purge beim Löschen eines Kontakts. customers ruft dafür enge
-// Endpunkte im Portal (Auth: PORTAL_ADMIN_SECRET, Review 2026-09-24 Befund 6) und in settings
-// (Auth: PORTAL_INVITE_SECRET, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
+// Endpunkte im Portal (Auth: Dienst-Token von customers, Review 2026-09-24 Befund 6) und in settings
+// (Auth: Dienst-Token von customers, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
 // HTTP-Doubles dafür, kein separater Mock-Pfad.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("customers", { off: [] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
@@ -72,7 +72,7 @@ async function startFakeSettings() {
       return;
     }
     // Rechte-Auskunft: mit Dienst-Schlüssel fragt customers settings — Standardrechte wie früher
-    // ohne PERMS_READ_SECRET (customers.portal ist kein Standardrecht → Nicht-Admins 403).
+    // ohne Rechte-Auskunft (customers.portal ist kein Standardrecht → Nicht-Admins 403).
     if (req.method === "GET" && url.pathname === "/api/internal/permissions") {
       res.end(JSON.stringify({ source: "standard", roles: [], permissions: require("@emha/stack-core/stack-perms").STANDARD_KEYS }));
       return;
@@ -235,9 +235,9 @@ test("interne API: Portal einschalten/ausschalten wird abgelehnt, unveränderter
   assert.equal(created.status, 400, "eine App legt keinen Kunden mit eingeschaltetem Portal an");
 });
 
-test("interne API: Ansprechpartner schreiben darf kein Dienst (Allowlist leer) — Portalzugang und Adresse bleiben unberührt", async () => {
-  // Früher ließ das gemeinsame Geheimnis diese Pfade zu und die Route lehnte Portalfelder fachlich ab
-  // (400/409). Seit nur noch Tokens gelten, weist schon die Allowlist jeden Dienst ab.
+test("interne API: Ansprechpartner schreiben gibt es nicht (kein Dienst, keine Route) — Portalzugang und Adresse bleiben unberührt", async () => {
+  // Früher ließ das gemeinsame Geheimnis diese Pfade zu; seit vf-w4-rest gibt es sie nicht mehr
+  // (kein Aufrufer). Jeder Dienst bekommt 403, das alte Geheimnis allein 401.
   const up = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { portalAccess: "own" }, headers: INTERNAL });
   assert.equal(up.status, 403);
   const add = await call("POST", `/api/internal/customers/${customer.id}/contacts`, { body: { name: "Mallory", email: "mallory@evil.example", portalAccess: "all" }, headers: INTERNAL });

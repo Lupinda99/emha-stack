@@ -426,9 +426,9 @@ function createApp(options = {}) {
   // Anmeldelink alle Tickets lesen. Ein unveränderter Wert (Rundreise eines gelesenen Datensatzes)
   // bleibt erlaubt, nur eine ÄNDERUNG wird abgelehnt -- eigener, ablehnender Schritt vor dem Speichern.
   const INTERNAL_PORTAL_ERROR = "Kundenportal und Portalzugang lassen sich nur in der Kundenakte ändern (Recht „Kundenportal freischalten“), nicht über die interne Schnittstelle.";
-  function rejectInternalPortalChange({ customerRow = null, contactRow = null, value }) {
+  function rejectInternalPortalChange({ customerRow = null, value }) {
     if (value.portalEnabled !== undefined && value.portalEnabled !== (customerRow && customerRow.portal_enabled ? 1 : 0)) return INTERNAL_PORTAL_ERROR;
-    if (value.portalAccess !== undefined && value.portalAccess !== ((contactRow && contactRow.portal_access) || "none")) return INTERNAL_PORTAL_ERROR;
+    if (value.portalAccess !== undefined && value.portalAccess !== "none") return INTERNAL_PORTAL_ERROR;
     return null;
   }
 
@@ -930,53 +930,10 @@ function createApp(options = {}) {
     res.json({ customerId: row.id, ...automationOut(row) });
   });
 
-  // Verweis auf einen Kontakt auflösen (tickets, portal, know): lebend → Name; im Papierkorb →
-  // „Name (ehemaliger Kontakt)"; anonymisiert → „Ehemaliger Kontakt"; zusammengeführt → das Ziel.
-  app.get("/api/internal/contacts/:id", (req, res) => {
-    const r = CONTACTS.resolveContact(db, req.params.id);
-    if (!r) return res.status(404).json({ error: "Nicht gefunden" });
-    res.json(r);
-  });
-
   app.get("/api/internal/customers/:id/contacts", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     res.json({ contacts: q.contactsOf.all(row.id).map(contactOut) });
-  });
-
-  app.post("/api/internal/customers/:id/contacts", (req, res) => {
-    const ctx = ctxOf(req);
-    const row = writableCustomer(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const v = V.validateContact(req.body);
-    if (v.error) return res.status(400).json({ error: v.error });
-    const portalError = rejectInternalPortalChange({ value: v.value });
-    if (portalError) return res.status(400).json({ error: portalError });
-    res.status(201).json({ contact: contactOut(insertContact(row.id, v.value, { actor: ctx.actor, app: ctx.app })) });
-  });
-
-  app.put("/api/internal/contacts/:id", (req, res) => {
-    const ctx = ctxOf(req);
-    const row = q.contact.get(req.params.id);
-    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
-    const v = V.validateContact(req.body, { partial: true });
-    if (v.error) return res.status(400).json({ error: v.error });
-    const portalError = rejectInternalPortalChange({ contactRow: row, value: v.value });
-    if (portalError) return res.status(400).json({ error: portalError });
-    // Befund 2 an der internen API: eine Adressänderung an einem Portal-Kontakt ist eine
-    // Zugangsänderung -- dafür gibt es hier keinen Nutzer mit Recht, also nie.
-    if (hasPortalAccess(row) && emailChanges(row, v.value)) {
-      return res.status(409).json({ error: "Die E-Mail-Adresse eines Ansprechpartners mit Portalzugang lässt sich nur in der Kundenakte ändern." });
-    }
-    res.json({ contact: contactOut(updateContact(row, v.value, { actor: ctx.actor, app: ctx.app })) });
-  });
-
-  app.delete("/api/internal/contacts/:id", (req, res) => {
-    const ctx = ctxOf(req);
-    const row = q.contact.get(req.params.id);
-    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
-    deleteContact(row, { actor: ctx.actor, app: ctx.app });
-    res.status(204).end();
   });
 
   // --- Oberfläche: Stammdaten -----------------------------------------------------------------------

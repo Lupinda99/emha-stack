@@ -93,9 +93,9 @@ const CODE_OTHER_BROWSER_MESSAGE = "Bitte geben Sie den Code in dem Browser ein,
 function createApp(options = {}) {
   const app = express();
   const db = options.db || getDb();
-  // Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr (das öffnet
-  // in settings den ganzen Mailversand). Fürs Firmenlogo genügt PORTAL_API_SECRET -- settings nimmt
-  // dieses Geheimnis für GENAU diesen einen lesenden Pfad zusätzlich an (settings/server.js).
+  // Review 2026-09-24, Befund 3: das Portal darf in settings nicht den ganzen Mailversand öffnen.
+  // Fürs Firmenlogo genügt das Dienst-Token von portal -- settings lässt portal nur für GENAU diesen
+  // einen lesenden Pfad zu (settings/lib/internal-callers.js).
   const branding = createBranding({ app: "portal" });
 
   ["get", "post", "put", "patch", "delete"].forEach((method) => {
@@ -112,10 +112,8 @@ function createApp(options = {}) {
 
   // ================================================================================================
   // Kundenportal Schritt 4 -- Verwaltung: eng geschnittene Endpunkte, die NUR customers aufruft.
-  // Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_ADMIN_SECRET statt PORTAL_API_SECRET --
-  // PORTAL_API_SECRET öffnet auch die lesenden Portal-Endpunkte in customers/tickets, ein
-  // kompromittiertes customers bräuchte für "Sitzungen beenden"/"Einladung"/DSGVO-Purge nicht auch
-  // noch das breitere Geheimnis. Registriert VOR dem allgemeinen INTERNAL_SECRET-Gate weiter unten
+  // Review 2026-09-24, Befund 6: Zugang nur per Dienst-Token von customers --
+  // ein Token anderer Apps (auch portal selbst) öffnet "Sitzungen beenden"/"Einladung"/DSGVO-Purge nicht. Registriert VOR dem allgemeinen INTERNAL_SECRET-Gate weiter unten
   // -- sonst käme customers (kennt PORTAL_INTERNAL_SECRET nicht) nie durch, dasselbe Muster wie
   // tickets/lib/portal-internal.js und customers/lib/portal-internal.js. Immer 404 bei jeder Form
   // von "nicht berechtigt", nie 403 -- ein falscher Aufrufer soll sich wie vor einem unbekannten
@@ -124,7 +122,7 @@ function createApp(options = {}) {
   {
     const router = express.Router();
     router.use(express.json({ limit: "8kb" }));
-    // Seit Paket service-auth: Dienst-Token von customers, PORTAL_ADMIN_SECRET nur Übergang.
+    // Dienst-Token von customers.
     function adminAuthOk(req) {
       return serviceAuth.authenticateService(req, { app: "portal", allow: ["customers"] }).ok;
     }
@@ -213,11 +211,11 @@ function createApp(options = {}) {
     app.use("/api/internal/contacts", router);
   }
 
-  // Zentrales Protokoll (P12): settings holt das Portal-Prüfprotokoll ab. EIGENES Geheimnis
-  // PORTAL_AUDIT_SECRET (nur portal + settings) — nicht PORTAL_ADMIN_SECRET, das settings sonst
-  // Einladen/Sitzungen beenden/Purge öffnen würde. Vor dem INTERNAL_SECRET-Gate, aus demselben Grund
-  // wie der Verwaltungsrouter darüber. Seit Welle C: Dienst-Token mit Absender nur settings
-  // (lib/service-auth.js); im Übergang zusätzlich PORTAL_AUDIT_SECRET (leer = nur noch per Token).
+  // Zentrales Protokoll (P12): settings holt das Portal-Prüfprotokoll ab. Eigene Allowlist
+  // (nur settings) — ein Token von settings öffnet nicht die Verwaltungspfade (Einladen/Sitzungen
+  // beenden/Purge). Vor dem INTERNAL_SECRET-Gate, aus demselben Grund
+  // wie der Verwaltungsrouter darüber. Dienst-Token mit Absender nur settings
+  // (lib/service-auth.js).
   function auditAuthOk(req, allow = ["settings"]) {
     return serviceAuth.authenticateService(req, { app: "portal", allow }).ok;
   }
@@ -282,7 +280,7 @@ function createApp(options = {}) {
   };
 
   // Review 2026-09-24, Befund 3: kein Versand mehr über settings' allgemeinen Benachrichtigungsweg
-  // (der bräuchte wieder ein breiteres Geheimnis als PORTAL_API_SECRET). Ein Protokolleintrag ohne
+  // (der bräuchte wieder einen breiteren Zugang zu settings). Ein Protokolleintrag ohne
   // Personenbezug reicht für diesen seltenen Fall -- wer den Stack betreibt, sieht ihn im Log oder
   // richtet sich bei Bedarf eine eigene Log-Warnung dafür ein.
   function notifyMailLimit() {
@@ -291,7 +289,7 @@ function createApp(options = {}) {
   }
 
   // Bugfix 2026-09-24: Datenschutz-Link im Fuss -- derselbe enge, lesende Weg wie das
-  // Firmenlogo (PORTAL_API_SECRET, settings/server.js), kein neues Geheimnis. Oeffentlich
+  // Firmenlogo (Dienst-Token von portal, settings/server.js). Oeffentlich
   // (kein requireSession), damit der Link auch vor der Anmeldung erscheint. Kein Zwischen-
   // speicher -- die Antwort ist ein einzelnes, winziges JSON-Feld, settings bleibt die einzige
   // Quelle der Wahrheit; bei jeder Stoerung bleibt der Link einfach weg, nie ein Absturz.
@@ -1107,7 +1105,7 @@ if (require.main === module) {
   const db = getDb();
   const app = createApp({ db });
   startMaintenance(db);
-  // Ereignis-Rückgrat: Versand über den vorhandenen Kundenstamm-Client (PORTAL_API_SECRET).
+  // Ereignis-Rückgrat: Versand über den vorhandenen Kundenstamm-Client (Dienst-Token).
   portalEvents.start(db, { transport: customersClient.postEvents });
   const port = process.env.PORT || 3000;
   app.listen(port, () => console.log(`portal: läuft auf Port ${port}`));

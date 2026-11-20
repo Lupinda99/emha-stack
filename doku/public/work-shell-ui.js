@@ -5,7 +5,7 @@
 // Das Verhalten steht im Motor: Seitenleiste #work-side (Einklappen, Schublade unter 900 px), Stern
 // button.fav-star[data-fav], Verlauf, --work-top, .health-bar > [data-w]. Hier stehen nur doku-eigene Dinge:
 //   1. Einträge der Leiste: Dashboard · Geräte · Alarme (Zahl offener Alarme, höchstens einmal je 60 s) · Kunden ·
-//      Konfiguration · Favoriten (Kunden und Geräte) · Zuletzt besucht · Fristen · Änderungsverlauf · Dokumentations-Einstellungen. RMM-Einträge nur mit Recht
+//      Konfiguration · Favoriten (Kunden und Geräte) · Zuletzt besucht · Fristen · Änderungsverlauf · Doku-Einstellungen. RMM-Einträge nur mit Recht
 //      rmm.view (work-shell-map.js navModel).
 //   2. Volle Breite: main#view trägt page-work auf #/rmm… und #/kunden/:id…, sonst page-wide.
 //   3. Endpunkte: /api/me/favorites, /api/me/recent, /api/me/prefs/work-side-collapsed (user-nav-routes.js).

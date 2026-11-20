@@ -39,7 +39,7 @@ module.exports = function register(app, deps) {
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     const notes = String(req.body.notes || "").trim();
     // Ops-Console 2026-09-22, Auftrag Punkt 1: der frühere rein lokale Rückfall ist weg. Er legte
-    // ohne CUSTOMERS_INTERNAL_SECRET stillschweigend Kunden an, die es im Kundenstamm nie gab —
+    // ohne Kundenstamm-Anbindung stillschweigend Kunden an, die es im Kundenstamm nie gab —
     // genau die Dubletten, die der Abgleich hinterher nicht auflösen kann. Ohne Kundenstamm gibt es
     // in doku keinen neuen Kunden mehr, sondern eine klare Ansage.
     if (!SERVICE_READY) {

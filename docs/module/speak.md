@@ -33,7 +33,9 @@ Einrichtung oder Änderung einer Telefonanlage. Keine feinere Rechtestufe.
   statt Datenbankzeile und Audiodatei sofort zu entfernen — Wiederherstellen oder endgültiges
   Löschen jederzeit möglich, bis die Frist abläuft.
 - **Feiertags-Sets**: alle gesetzlichen Feiertage eines Bundeslands für ein Jahr in einem Rutsch
-  (lokal berechnet, keine externe Abfrage).
+  (lokal berechnet, keine externe Abfrage). Das Bundesland ist aus settings › Unternehmen vorbelegt
+  (`GET /api/internal/company` per Dienst-Token, `SETTINGS_URL`, speak steht in der Allowlist; letzter
+  Stand als `company-snapshot.json` im Bibliotheks-Volume, ohne Stand Vorgabe BW).
 - ElevenLabs: nur Stimmen aus dem eigenen Katalog des Anbieters (im kostenlosen Tarif sind
   Bibliotheksstimmen per API gesperrt); Kontingentanzeige.
 - **Musikbett**: eigene Bibliothek hochgeladener MP3/WAV-Dateien (global oder je Kunde, bis 20 MB

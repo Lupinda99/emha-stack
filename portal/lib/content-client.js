@@ -1,6 +1,6 @@
 // Client für die Inhalte, die andere Apps fürs Kundenportal freigeben (Tiefe-Runde portal-inhalte):
 // Anleitungen/Handbuch (know), Notfallkarte/-handbuch (emergency), Wartungsnachweise (runbooks),
-// Monatsberichte (tickets). Dasselbe Muster wie lib/tickets-client.js: Geheimnis PORTAL_API_SECRET
+// Monatsberichte (tickets). Dasselbe Muster wie lib/tickets-client.js: Dienst-Token von portal
 // plus der von customers signierte Kontext (X-Portal-Context), unverändert durchgereicht. Jede
 // Ziel-App prüft den Kontext selbst und filtert in SQL -- das Portal entscheidet hier NICHTS über
 // Sichtbarkeit, es reicht nur durch.
@@ -29,8 +29,7 @@ function urlFor(target, path) {
   return `${base}/api/internal/portal${path}`;
 }
 
-// Dienst-Token für die Ziel-App setzt serviceFetch (Paket service-auth); PORTAL_API_SECRET reist im
-// Übergang als altes Geheimnis mit.
+// Dienst-Token für die Ziel-App setzt serviceFetch (Paket service-auth).
 function headers(ctx, extra = {}) {
   return { "X-Portal-Context": ctx.context || "", ...extra };
 }
@@ -84,7 +83,7 @@ function upload(target, ctx, path, source, { length, headers = {}, timeoutMs = 1
     const out = lib.request(url, {
       method: "POST",
       timeout: timeoutMs,
-      // Dienst-Token + im Übergang PORTAL_API_SECRET wie bei getJson/stream (serviceHeaders).
+      // Dienst-Token wie bei getJson/stream (serviceHeaders).
       headers: serviceHeaders(target, { headers: { ...headers, "X-Portal-Context": ctx.context || "", "Content-Length": String(length), Accept: "application/json" } }),
     }, (res) => {
       const chunks = [];

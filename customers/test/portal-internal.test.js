@@ -34,7 +34,7 @@ test("Vorbereitung: Kunde mit zwei Kontakten, Portal zunächst aus", async () =>
   customer = c.data.customer;
   assert.equal(customer.portalEnabled, false);
 
-  const p = await call("POST", `/api/internal/customers/${customer.id}/contacts`, {
+  const p = await call("POST", `/api/customers/${customer.id}/contacts`, {
     body: { name: "Petra Ostermann", email: "petra@ostermann.example", isPrimary: true },
     headers: AUTH,
   });
@@ -42,7 +42,7 @@ test("Vorbereitung: Kunde mit zwei Kontakten, Portal zunächst aus", async () =>
   primary = p.data.contact;
   assert.equal(primary.portalAccess, "none");
 
-  const k = await call("POST", `/api/internal/customers/${customer.id}/contacts`, {
+  const k = await call("POST", `/api/customers/${customer.id}/contacts`, {
     body: { name: "Kolja Ostermann", email: "kolja@ostermann.example" },
     headers: AUTH,
   });
@@ -163,7 +163,7 @@ test("Live-Check sperrt sofort: Kunde in den Papierkorb, dann inaktiv, dann Port
 });
 
 test("Live-Check sperrt sofort: Kontakt gelöscht", async () => {
-  await call("DELETE", `/api/internal/contacts/${colleague.id}`, { headers: AUTH });
+  await call("DELETE", `/api/contacts/${colleague.id}`, { headers: AUTH });
   const r = await call("GET", `/api/internal/portal/contacts/${colleague.id}`, { headers: PORTAL });
   assert.equal(r.status, 404);
 });

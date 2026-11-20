@@ -1,5 +1,5 @@
 // „Verknüpft" (Paket objektref): GET /api/internal/related — Kunde → laufende und zuletzt erledigte
-// Durchläufe, Gerät → Durchläufe mit diesem Gerät. Auth wie attention (CUSTOMERS_INTERNAL_SECRET),
+// Durchläufe, Gerät → Durchläufe mit diesem Gerät. Auth wie attention (Dienst-Token),
 // ohne Aufrufer leer, ungültige Referenz 400.
 require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");

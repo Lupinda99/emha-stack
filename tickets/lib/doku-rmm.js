@@ -1,7 +1,6 @@
 // Gerätezustand aus dem RMM in doku für die RMM-Automationen (lib/rmm-rules.js). Ruft
-// GET {DOKU_URL}/api/internal/rmm/devices mit dem vorhandenen Geheimnis TICKETS_ALERTS_SECRET
-// (dasselbe wie Alarm-Eingang und Rückkanal; kennen nur tickets, status, doku und lookup) —
-// kein neues Secret. Fehlt es oder antwortet doku nicht, liefert fetchRmmDevices
+// GET {DOKU_URL}/api/internal/rmm/devices mit dem Dienst-Token von tickets
+// (dieselbe Anbindung wie Alarm-Eingang und Rückkanal). Fehlt der Dienst-Schlüssel oder antwortet doku nicht, liefert fetchRmmDevices
 // { available: false } und der Minutenlauf tut NICHTS (vor allem: er löst keine Tickets).
 const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const DEFAULT_BASE_URL = "http://doku:3000";

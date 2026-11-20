@@ -252,7 +252,7 @@ module.exports = function register(app, deps) {
 
   // Wöchentlicher Fristen-Digest (Vertrag Einstellungen 4, `doku.deadlines_weekly`): montags früh an
   // tool-doku über settings. Liest nur die Ablauf-Abfragen (dieselben wie GET /api/ablauf), schreibt
-  // nichts; ohne SETTINGS_INTERNAL_SECRET startet der Takt gar nicht. Details: lib/deadline-digest.js.
+  // nichts; ohne Dienst-Schlüssel für settings (serviceAuth.canCall) startet der Takt gar nicht. Details: lib/deadline-digest.js.
   const deadlineDigest = require("../lib/deadline-digest").createDigestJob({
     collectDeps: {
       expiringAssets: (opts) => assetsRoutes.expiringAssets(pool, opts),

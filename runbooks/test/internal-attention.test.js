@@ -1,5 +1,5 @@
 // GET /api/internal/attention + /api/internal/search (Ops-Console-Runde, Auftrag 2026-09-22).
-// Beide Routen hängen nur an CUSTOMERS_INTERNAL_SECRET (wie /api/internal/customers/:id/summary),
+// Beide Routen hängen nur am Dienst-Token (wie /api/internal/customers/:id/summary),
 // nicht am app-eigenen INTERNAL_SECRET — kein Kundenstamm-Stub nötig, central_id wird hier direkt
 // in die lokale Cache-Tabelle geschrieben.
 require("@emha/stack-core/service-auth-testkit").install("runbooks", { off: ["portal", "settings"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)

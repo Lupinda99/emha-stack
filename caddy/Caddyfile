@@ -811,9 +811,9 @@ customers.{$DOMAIN} {
 
 # settings: Einstellungen (docs/superpowers/specs/2026-09-23-einstellungen-design.md). Alles hinter
 # SSO; Admin-Bereiche prueft die App selbst (Gruppe admins bzw. Superuser). Gestempelt wird mit
-# SETTINGS_PROXY_SECRET, das NUR Caddy und settings kennen: das interne SETTINGS_INTERNAL_SECRET
-# kennen tickets/status/share/doku, und damit liessen sich sonst mit gefaelschten X-Authentik-Headern
-# Nutzer und Rechte verwalten. settings lehnt jedes Secret im jeweils anderen Bereich ab. Die interne
+# SETTINGS_PROXY_SECRET, das NUR Caddy und settings kennen: ein Geheimnis, das weitere Apps kennten,
+# liesse mit gefaelschten X-Authentik-Headern Nutzer und Rechte verwalten. App-zu-App-Aufrufe laufen
+# ueber Dienst-Tokens, nicht ueber dieses Geheimnis. Die interne
 # API (/api/internal/*) ist nur fuer die App-Backends im Docker-Netz — am Rand: 404.
 settings.{$DOMAIN} {
 	import accesslog

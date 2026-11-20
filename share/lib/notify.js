@@ -3,7 +3,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // Einstellungen, Abschnitt 5):
 //   1. eigener Umgebungs-SMTP (SHARE_SMTP_HOST …) — Mail direkt an die Adresse des Erstellers,
 //      wie bisher;
-//   2. zentraler Konnektor in `settings` (SETTINGS_INTERNAL_SECRET): Ereignis `share.activity` an
+//   2. zentraler Konnektor in `settings` (Dienst-Token): Ereignis `share.activity` an
 //      den Ersteller (Benutzername); settings löst die Adresse auf und prüft seine Vorlieben;
 //   3. nichts — der Notifier ist dann inert, die UI blendet die Kästchen aus (public/app.js).
 // `enabled` ist beim zentralen Weg ein Getter: er folgt dem zuletzt abgefragten Zustand des

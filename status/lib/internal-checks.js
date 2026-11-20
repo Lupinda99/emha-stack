@@ -43,7 +43,7 @@ async function checkOne(svc) {
 
 // doku's command queue (Masterplan Kap. 158) as its own tile — "gestört" once a command has sat
 // queued for more than ten minutes (either the agent isn't picking it up, or doku itself is down).
-// Zugang per Dienst-Token (iss status) — DOKU_INTERNAL_SECRET (die ganze doku-App-Sperre) hat status nicht mehr.
+// Zugang per Dienst-Token (iss status) — die doku-App-Sperre (DOKU_INTERNAL_SECRET) kennt status nicht.
 async function checkRmmQueue() {
   if (!hasOwnKey("status")) return { up: false, latencyMs: null, detail: "kein Zugang konfiguriert", meta: null };
   const start = Date.now();

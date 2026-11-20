@@ -6,7 +6,7 @@
 
   function render(container, ctx) {
     const { api, escapeHtml: esc, toast } = ctx;
-    const state = { roles: [], catalog: [], selectedId: null, draft: null, dirty: false, filter: "", openApps: new Set() };
+    const state = { roles: [], catalog: [], selectedId: null, draft: null, bar: null, filter: "", openApps: new Set() };
 
     container.innerHTML = `
       <div class="stack">
@@ -29,7 +29,6 @@
       state.selectedId = selectId !== undefined ? selectId : state.selectedId || (state.roles[0] && state.roles[0].id) || null;
       const sel = state.roles.find((r) => r.id === state.selectedId);
       state.draft = sel ? { ...sel, permissions: [...sel.permissions] } : null;
-      state.dirty = false;
       renderList();
       renderEditor();
     }
@@ -56,8 +55,10 @@
       listEl.querySelectorAll(".role-delete").forEach((b) => b.addEventListener("click", () => deleteRole(Number(b.dataset.id))));
     }
 
+    // Ungespeichert = die gemeinsame Speichern-Leiste (shared/save-bar.js) steht offen.
+    const isDirty = () => !!(state.bar && state.bar.isDirty());
     async function confirmDiscard() {
-      if (!state.dirty) return true;
+      if (!isDirty()) return true;
       return window.stackDialog.confirm("Die Änderungen an dieser Rolle sind noch nicht gespeichert. Verwerfen?", { title: "Ungespeicherte Änderungen", confirmLabel: "Verwerfen" });
     }
 
@@ -67,7 +68,6 @@
       state.selectedId = id;
       const r = state.roles.find((x) => x.id === id);
       state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
-      state.dirty = false;
       renderList();
       renderEditor();
     }
@@ -81,7 +81,6 @@
         description: from ? from.description : "",
         permissions: from ? [...from.permissions] : [],
       };
-      state.dirty = true;
       renderList();
       renderEditor();
       editorEl.querySelector("#role-name").focus();
@@ -108,12 +107,13 @@
     const fold = (t) => String(t || "").toLowerCase().replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ß/g, "ss");
     function switchHtml(p, on) {
       return `<label class="switch-line role-switch" data-search="${esc(fold(p.label + " " + (p.hint || "") + " " + p.key))}">
-        <input type="checkbox" role="switch" data-key="${esc(p.key)}"${on ? " checked" : ""}>
+        <input type="checkbox" role="switch" name="perm:${esc(p.key)}" data-key="${esc(p.key)}"${on ? " checked" : ""}>
         <span><span class="role-switch-label">${esc(p.label)}</span>${p.standard ? ' <span class="badge">Standard</span>' : ""}${p.hint ? `<span class="hint">${esc(p.hint)}</span>` : ""}</span>
       </label>`;
     }
 
     function renderEditor() {
+      if (state.bar) { state.bar.detach(); state.bar = null; }
       const d = state.draft;
       if (!d) {
         editorEl.innerHTML = '<div class="empty-state"><h2>Keine Rolle gewählt</h2><p>Links eine Rolle wählen oder eine neue anlegen.</p></div>';
@@ -131,7 +131,7 @@
           </div>
           <div class="toolbar">
             <label class="sr-only" for="role-filter">Rechte durchsuchen</label>
-            <input id="role-filter" type="search" placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}"><span class="muted small" id="role-filter-note" role="status"></span>
+            <input id="role-filter" type="search" data-save-ignore placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}"><span class="muted small" id="role-filter-note" role="status"></span>
           </div>
           ${state.catalog
             .map(
@@ -150,17 +150,9 @@
             )
             .join("")}
           <p class="field-error form-error" id="role-error" hidden></p>
-          <div class="form-actions roles-actions">
-            <span class="muted" id="role-dirty">${state.dirty ? "Nicht gespeichert" : ""}</span>
-            ${d.id ? '<button type="button" class="btn btn-ghost" id="role-reset">Änderungen verwerfen</button>' : ""}
-            <button type="submit" class="btn btn-primary">${d.id ? "Speichern" : "Rolle anlegen"}</button>
-          </div>
+          <input type="hidden" id="role-unsaved" value="0">
         </form>`;
       const form = editorEl.querySelector("#role-form");
-      const markDirty = () => {
-        state.dirty = true;
-        editorEl.querySelector("#role-dirty").textContent = "Nicht gespeichert";
-      };
       // Zähler je App („Service Desk · 18 von 32“) neben dem Gesamtzähler.
       const syncCount = () => {
         state.draft.permissions = [...form.querySelectorAll("input[data-key]:checked")].map((i) => i.dataset.key);
@@ -177,16 +169,16 @@
         if (f.open) state.openApps.add(f.dataset.app); else state.openApps.delete(f.dataset.app);
       }));
       syncCount();
-      form.querySelectorAll("input[data-key]").forEach((i) => i.addEventListener("change", () => { syncCount(); markDirty(); }));
-      form.querySelector("#role-name").addEventListener("input", (e) => { state.draft.name = e.target.value; markDirty(); });
-      form.querySelector("#role-desc").addEventListener("input", (e) => { state.draft.description = e.target.value; markDirty(); });
+      form.querySelectorAll("input[data-key]").forEach((i) => i.addEventListener("change", syncCount));
+      form.querySelector("#role-name").addEventListener("input", (e) => { state.draft.name = e.target.value; });
+      form.querySelector("#role-desc").addEventListener("input", (e) => { state.draft.description = e.target.value; });
       form.querySelectorAll("[data-all]").forEach((b) =>
         b.addEventListener("click", () => {
           form.querySelectorAll(`.roles-app[data-app="${b.dataset.all}"] input[data-key]`).forEach((i) => {
             if (!i.closest(".role-switch").hidden) i.checked = b.dataset.on === "1";
           });
           syncCount();
-          markDirty();
+          form.dispatchEvent(new Event("change", { bubbles: true }));
         })
       );
       const applyFilter = () => {
@@ -203,15 +195,7 @@
       };
       form.querySelector("#role-filter").addEventListener("input", (e) => { state.filter = e.target.value; applyFilter(); });
       applyFilter();
-      form.querySelector("#role-reset")?.addEventListener("click", async () => {
-        if (!(await confirmDiscard())) return;
-        state.dirty = false;
-        const r = state.roles.find((x) => x.id === state.selectedId);
-        state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
-        renderEditor();
-      });
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault();
+      const save = async () => {
         const errEl = editorEl.querySelector("#role-error");
         const nameErr = editorEl.querySelector("#role-name-err");
         errEl.hidden = true;
@@ -220,7 +204,7 @@
         if (!body.name) {
           nameErr.textContent = "Bitte einen Namen angeben.";
           form.querySelector("#role-name").focus();
-          return;
+          throw new Error("Name fehlt");
         }
         try {
           const res = state.draft.id
@@ -234,8 +218,27 @@
             errEl.textContent = err.message;
             errEl.hidden = false;
           }
+          throw err;
         }
-      });
+      };
+      // Verwerfen: gespeicherten Stand neu laden; eine noch nicht angelegte Rolle fällt auf die Liste zurück.
+      const discard = () => {
+        if (state.draft.id) {
+          const r = state.roles.find((x) => x.id === state.selectedId);
+          state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
+          renderEditor();
+        } else {
+          load().catch(() => {});
+        }
+      };
+      state.bar = window.stackSaveBar.attach(form, { onSave: save, onDiscard: discard });
+      // Eine neue (oder kopierte) Rolle gilt bis zum Anlegen als ungespeichert: die Leiste steht sofort offen.
+      if (!d.id) {
+        const saveBtn = form.querySelector('[data-save-bar="save"]');
+        if (saveBtn) saveBtn.textContent = "Rolle anlegen";
+        form.querySelector("#role-unsaved").value = "1";
+        form.dispatchEvent(new Event("input", { bubbles: true }));
+      }
     }
 
     container.querySelector("#roles-new").addEventListener("click", () => newRole(null));

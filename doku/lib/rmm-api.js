@@ -2,8 +2,7 @@
 // den Service Desk (tickets/lib/public-api-rmm.js). tickets prüft Schlüssel, Bereich und — als
 // schnelle Vorprüfung — das Recht des Besitzers; hier entscheidet doku selbst noch einmal.
 //
-// Absender: NUR tickets mit Dienst-Token (lib/service-auth.js, Allowlist ["tickets"]). Bewusst ohne
-// den Übergangsweg über das alte Geheimnis: CUSTOMERS_INTERNAL_SECRET besitzen 16 Dienste, und hier
+// Absender: NUR tickets mit Dienst-Token (@emha/stack-core/service-auth, Allowlist ["tickets"]); hier
 // nennt der Aufrufer den Nutzer, in dessen Namen Geräte neu gestartet werden. Fehlt das Token → 404.
 //
 // Wer handelt: der Besitzer des API-Schlüssels (Kopf X-Api-Actor, URI-kodiert), der Schlüsselname
@@ -667,7 +666,7 @@ function rmmApiRouter(deps) {
   const pool = () => d.getPool();
   const authenticate = d.authenticate || ((req) => {
     const sa = require("@emha/stack-core/service-auth");
-    // Nur Token von tickets — kein Übergang über ein altes Geheimnis (siehe Kopf).
+    // Nur Token von tickets (siehe Kopf).
     const r = sa.authenticateService(req, { app: "doku", allow: ["tickets"] });
     return { ok: r.ok && req.serviceAuthVia === "token" && req.serviceCaller === "tickets" };
   });

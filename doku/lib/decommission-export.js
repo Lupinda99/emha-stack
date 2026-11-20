@@ -3,7 +3,7 @@
 // 1. Der Schritt „export" verweist auf das Export-Paket im Kundenstamm (alle Apps, nicht nur doku)
 //    und gilt als erledigt, sobald es dort ein Paket gibt, das jünger als 7 Tage ist. Gefragt wird
 //    customers GET /api/internal/customers/:central/export-package/latest (Allowlist nur doku;
-//    Dienst-Token, im Übergang stempelt customers-caller das eigene Geheimnis). Kein Feld in doku
+//    Dienst-Token iss doku). Kein Feld in doku
 //    nötig (keine Migration).
 // 2. Ist die Checkliste vollständig, meldet doku EINMAL `customer.offboarded` an die Ereignisbasis —
 //    über die Outbox von doku (Paket P2, lib/doku-events.js; Zustellung mit Wiederholung, geprüft
