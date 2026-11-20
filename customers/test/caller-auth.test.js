@@ -2,7 +2,6 @@
 // Verlauf: Härtung 2026-09-26 (eigenes Geheimnis je Dienst), Tokens seit 2026-10-01, seit
 // vf-w3b-auth (2026-11-19) keine Dienst-Geheimnisse mehr — das alte Geheimnis allein öffnet nichts.
 "use strict";
-require("@emha/stack-core/service-auth-testkit").install("customers"); // Dienst-Schlüssel (vf-w3b-auth)
 const kit = require("@emha/stack-core/service-auth-testkit");
 kit.install("customers");
 const { test, before, after } = require("node:test");
@@ -20,7 +19,7 @@ test("Allowlist: Tags nur settings, Pull für alle Lese-Apps, Kontakte schreiben
   assert.deepEqual(matchRoute("DELETE", "/tags/vip").apps, ["settings"]);
   assert.ok(matchRoute("GET", "/customers").apps.includes("go"));
   assert.ok(!matchRoute("POST", "/customers").apps.includes("go"));
-  assert.deepEqual(matchRoute("PUT", "/contacts/abc").apps, []);
+  assert.equal(matchRoute("PUT", "/contacts/abc"), null); // Kontakte schreiben: keine Regel → 403
   assert.deepEqual(matchRoute("GET", "/customers/abc/contacts").apps, ["doku"]);
   assert.deepEqual(matchRoute("HEAD", "/customers/abc/billing").apps, ["tickets"]);
   assert.equal(matchRoute("GET", "/gibtsnicht"), null);
