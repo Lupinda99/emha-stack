@@ -240,8 +240,10 @@ test("interne API: Ansprechpartner schreiben gibt es nicht (kein Dienst, keine R
   // (kein Aufrufer). Jeder Dienst bekommt 403, das alte Geheimnis allein 401.
   const up = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { portalAccess: "own" }, headers: INTERNAL });
   assert.equal(up.status, 403);
+  // Seit dem Kunden-Starter gibt es die Sammel-Anlage für doku — nur mit {contacts:[…]} und immer
+  // ohne Portalzugang (starter-internal.test.js). Ein Einzel-Rumpf wie früher wird abgelehnt.
   const add = await call("POST", `/api/internal/customers/${customer.id}/contacts`, { body: { name: "Mallory", email: "mallory@evil.example", portalAccess: "all" }, headers: INTERNAL });
-  assert.equal(add.status, 403);
+  assert.equal(add.status, 400);
   const mail = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { email: "mallory@evil.example" }, headers: INTERNAL });
   assert.equal(mail.status, 403);
   const legacy = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { email: "mallory@evil.example" }, headers: { "X-Internal-Auth": "test" }, legacy: true });

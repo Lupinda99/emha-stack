@@ -17,6 +17,12 @@ test("requires company name", () => {
   assert.ok(paths(validateDraft({}, {}).errors).includes("kunde.name"));
 });
 
+test("stundenpaket requires hours", () => {
+  assert.ok(paths(validateDraft(base({ vertrag: { vertrag: "stundenpaket" } }), {}).errors).includes("vertrag.stunden"));
+  assert.deepEqual(validateDraft(base({ vertrag: { vertrag: "stundenpaket", stunden: "10" } }), {}).errors, []);
+  assert.deepEqual(validateDraft(base({ vertrag: { vertrag: "managed-basis" } }), {}).errors, []);
+});
+
 test("rejects vlan id 0 and 4095 and duplicates", () => {
   const r = validateDraft(base({
     standorte: [{ name: "A" }, { name: "B" }],

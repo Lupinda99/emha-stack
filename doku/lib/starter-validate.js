@@ -245,6 +245,9 @@ function validateDraft(payload, secrets) {
 
   // --- Vertrag & Dienste: Monitore = Website + Mail-Domain, sofern angegeben
   const vertrag = obj(p.vertrag);
+  if (str(vertrag.vertrag) === "stundenpaket" && !(Number(vertrag.stunden) > 0)) {
+    err("vertrag.stunden", "Stundenpaket braucht die Zahl der enthaltenen Stunden.");
+  }
   if (vertrag.monitore === true) {
     if (str(kunde.website)) counts.monitore++;
     if (/@[^\s@]+\.[^\s@]+$/.test(str(kunde.email))) counts.monitore++;

@@ -139,6 +139,7 @@ const SIDE_SERVICES = {
       const body = { customerCentralId: ctx.centralId, name: option.label, kind: option.kind };
       if (sla && sla.responseHours) body.slaResponseHours = sla.responseHours;
       if (sla && sla.resolveHours) body.slaResolveHours = sla.resolveHours;
+      if (option.kind === "stundenpaket") body.hoursIncluded = Number(v.stunden);
       return { calls: [{ app: "tickets", method: "POST", path: "/api/internal/contracts", body }] };
     },
     done: (ctx, [data]) => ({ message: "angelegt", link: ctx.links.tickets, data: { id: data.id ?? null } }),

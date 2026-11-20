@@ -117,10 +117,10 @@
 - Produces: `POST /api/internal/customers/:id/contacts` Body `{contacts:[{name,email,role,phone,mobile}]}` → 201 `{contacts:[{id,name,email}]}`; erzwingt `portalAccess:'none'`; Allowlist nur `doku`; Akteur aus `X-Actor`. `PUT /api/internal/customers/:id/groups` Body `{groupIds:[…]}` → 200, Allowlist nur `doku`, nutzt `GROUPS.setCustomerGroups`. `PUT /api/internal/customers/:id` (vorhanden) für Übernehmen — kein Code nötig, aber Test.
 - Erweiterung `customers/public/app.js`: Hash-Query `?einladen=<id,id>` auf `#/kunden/<uuid>` öffnet `data-fold="portal"`, zeigt Knopf „Einladungen verschicken (n)“, der nacheinander `POST /api/contacts/:id/invite` ruft (vorher, falls `portalEnabled` aus: `stackDialog.confirm` → Portal einschalten über vorhandene Route); Ergebnis je Kontakt ✓/✕.
 
-- [ ] Step 1: Tests `internal contacts create forces portal none`, `internal contacts rejects non-doku caller` (403), `internal groups set by doku`, `internal put fills fields for takeover`.
-- [ ] Step 2: FAIL → implementieren → PASS (`cd customers && node --test`).
-- [ ] Step 3: UI-Deep-Link bauen; `node --test scripts/test/ui-conventions.test.js` grün.
-- [ ] Step 4: Commit `customers: interne Routen und Sammel-Einladung für den Kunden-Starter`.
+- [x] Step 1: Tests `internal contacts create forces portal none`, `internal contacts rejects non-doku caller` (403), `internal groups set by doku`, `internal put fills fields for takeover`.
+- [x] Step 2: FAIL → implementieren → PASS (`cd customers && node --test`).
+- [x] Step 3: UI-Deep-Link bauen; `node --test scripts/test/ui-conventions.test.js` grün.
+- [x] Step 4: Commit `customers: interne Routen und Sammel-Einladung für den Kunden-Starter`.
 
 ### Task 6: tickets-Vertrag und status-Monitore intern
 
@@ -131,9 +131,9 @@
 **Interfaces:**
 - Produces: tickets `POST /api/internal/contracts` (serviceAuth `allow:["doku"]`, `rejectStatus:404`) Body `{customerCentralId, name, kind, slaResponseHours, slaResolveHours}` → 201 `{id}`; unbekannte `central_id` → einmal `sync.pull()`, dann 409 `{error:"kunde_unbekannt"}`. status `from-lookup`: Allowlist + `doku`; `customerCentralId` gesetzt aber unbekannt → einmal pull, dann 409 statt Monitor ohne Kunde.
 
-- [ ] Step 1: Tests `internal contract created for known customer`, `internal contract unknown customer returns 409 after pull`, `status from-lookup allows doku`, `status from-lookup unknown customer returns 409`.
-- [ ] Step 2: FAIL → implementieren → PASS.
-- [ ] Step 3: Commit `tickets, status: interne Anlage für den Kunden-Starter`.
+- [x] Step 1: Tests `internal contract created for known customer`, `internal contract unknown customer returns 409 after pull`, `status from-lookup allows doku`, `status from-lookup unknown customer returns 409`.
+- [x] Step 2: FAIL → implementieren → PASS.
+- [x] Step 3: Commit `tickets, status: interne Anlage für den Kunden-Starter`.
 
 ### Task 7: Ablauf „Alles anlegen“ und Nacharbeit
 
@@ -147,9 +147,18 @@
 - Produces: `POST /api/starter/drafts/:id/commit` → 200 `{status:'fertig'|'nacharbeit', customer:{centralId, localId, number}, items:[{key:'kontakte'|'gruppe'|'vertrag'|'monitore'|'enrollment'|'einladungen', state:'ok'|'fehler'|'offen', message, link}]}`; `POST /api/starter/drafts/:id/retry/:key`; `POST /api/starter/drafts/:id/dismiss/:key`. `GET /api/starter/check-name?name=` → `{existing:{id,name,number,status}|null}` (über `POST /api/internal/customers/match` bzw. lookup).
 - Ablauf: Rechte prüfen (`doku.write`; `customers.anlegen` über `stackPerms.permissionsFor`; `doku.secrets-edit` wenn Geheimnisse; `rmm.enrollment.manage` wenn Enrollment) → `validateDraft` (422) → zentral: wenn `draft.central_id` gesetzt, überspringen; sonst `payload.uebernehmen` ? interne PUT nur leere Felder + `status:'aktiv'` : `POST /api/internal/customers` mit Stammdaten (+ Adresse von Standort mit `istFirmenadresse`) → `central_id` sofort im Entwurf speichern → lokaler Cache-Eintrag (Muster `reactivateCentral`) → `local_customer_id` speichern → Transaktion `writeDokuPart` → nach COMMIT `flushAudits` → Entwurf: Geheimnisse löschen (`secrets_enc=null`), `status='nacharbeit'` → Nebendienste einzeln (Kontakte, Gruppe, Vertrag wenn gewählt, Monitore Website+Mail-Domain, Enrollment-Profil `expiresInDays:30`) → `einladungen` immer `offen` mit Link `customers/#/kunden/<uuid>?einladen=…` wenn Portal-Zugang gewünscht → wenn alle Items ok/verworfen: Entwurf löschen.
 
-- [ ] Step 1: Tests: `commit creates customer and doku part`, `commit is idempotent after central create` (zweiter Aufruf nach simuliertem Abbruch nach zentralem Anlegen → genau ein `POST /api/internal/customers`), `doku failure keeps draft and central id`, `side service failure yields nacharbeit and retry succeeds`, `takeover fills only empty fields and sets aktiv`, `commit rejects missing permission per section`, `secrets removed from draft after doku part`.
-- [ ] Step 2: FAIL → implementieren → PASS; doku-Suite grün.
-- [ ] Step 3: Commit `doku: Kunden-Starter legt alles an (mit Nacharbeit)`.
+- [x] Step 1: Tests: `commit creates customer and doku part`, `commit is idempotent after central create` (zweiter Aufruf nach simuliertem Abbruch nach zentralem Anlegen → genau ein `POST /api/internal/customers`), `doku failure keeps draft and central id`, `side service failure yields nacharbeit and retry succeeds`, `takeover fills only empty fields and sets aktiv`, `commit rejects missing permission per section`, `secrets removed from draft after doku part`.
+- [x] Step 2: FAIL → implementieren → PASS; doku-Suite grün.
+- [x] Step 3: Commit `doku: Kunden-Starter legt alles an (mit Nacharbeit)`.
+
+**Stand Welle 2 (2026-11-20):** Tasks 5–7 erledigt (79953e04, 9c498f6e, e47a7c7b + Abgleich). Übergaben für Welle 3:
+- customers antwortet bei unbekanntem Kunden mit **404** (Kontakte/Gruppen), tickets/status mit **409 `kunde_unbekannt`**; beides wird im Starter zu „fehler“ mit Erneut versuchen. doku darf jetzt `GET /api/internal/customers/:id` (Namensprüfung, Übernehmen).
+- Vertrag „Stundenpaket“ braucht `vertrag.stunden` (neues Feld mit `showIf: {vertrag:"stundenpaket"}` — **Task 8 muss `showIf` umsetzen**), geht als `hoursIncluded` an tickets. `slaResolveHours` bleibt leer → SLA-Standards aus den Einstellungen.
+- `check-name` sucht im lokalen Cache (nicht `/match`, das legt an). Abbruch nach zentralem Anlegen ohne gespeicherte `central_id` → zweiter Versuch 409 `{existing}`: **Task 8 bietet dann „Übernehmen“ an.**
+- Commit-Antwort: `{status, customer:{centralId,localId,number,name}, items:[{key,label,state:'ok'|'fehler'|'offen'|'verworfen',message,link}]}`; Fehler 403 `{permission, section}`, 422 `{errors,warnings}`, 409 „läuft bereits“/`{existing}`, 503.
+- Links für tickets/status/Enrollment zeigen nur auf die App — genaue Hash-Routen in Task 8 nachziehen (`SIDE_SERVICES` in `doku/lib/starter-run.js`).
+- Debitorennummer landet als Zeile in den Kundenstamm-Notizen (kein eigenes Feld).
+- customers-Tests brauchen Node 22 (better-sqlite3); lokal Node 24 → auf dem VPS mit `/opt/work/ks-cust-test.sh` (Image stack-customers, Quelle `/opt/work/ks-src`).
 
 ## Welle 3 — Oberfläche
 

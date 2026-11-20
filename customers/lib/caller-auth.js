@@ -35,7 +35,7 @@ const ROUTES = [
   { methods: ["PUT"], re: /^\/customers\/[^/]+\/groups\/?$/, apps: ["doku"], name: "Kundengruppen setzen (Starter)" },
   // Paket P13 on-offboarding: doku-Abbau-Checkliste fragt, ob es ein frisches Export-Paket gibt.
   { methods: ["GET"], re: /^\/customers\/[^/]+\/export-package\/latest\/?$/, apps: ["doku"], name: "Letztes Export-Paket" },
-  { methods: ["GET"], re: /^\/customers\/[^/]+\/?$/, apps: ["tickets", "settings"], name: "Einzelner Kunde" },
+  { methods: ["GET"], re: /^\/customers\/[^/]+\/?$/, apps: ["doku", "tickets", "settings"], name: "Einzelner Kunde" }, // doku: Kunden-Starter (Namensprüfung, Übernehmen)
   { methods: ["PUT", "DELETE"], re: /^\/customers\/[^/]+\/?$/, apps: SYNC, name: "Kunde ändern/löschen" },
   { methods: ["GET"], re: /^\/lookup\/?$/, apps: ["tickets"], name: "Kunde per E-Mail" },
   { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(tags|fields)(\/[^/]+)?\/?$/, apps: SETTINGS_ONLY, name: "Tags/Zusatzfelder" },

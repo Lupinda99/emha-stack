@@ -157,6 +157,8 @@
           { value: "managed-basis", label: "Managed Service Basis", kind: "flatrate" },
           { value: "managed-premium", label: "Managed Service Premium", kind: "flatrate" },
           { value: "stundenpaket", label: "Stundenpaket", kind: "stundenpaket" }] },
+        // tickets verlangt bei kind "stundenpaket" die enthaltenen Stunden (hoursIncluded).
+        { key: "stunden", label: "Stunden im Paket", type: "number", placeholder: "z. B. 10", showIf: { vertrag: "stundenpaket" } },
         { key: "sla", label: "SLA", type: "select", options: [
           { value: "standard", label: "Standard (8 h)", responseHours: 8 },
           { value: "premium", label: "Premium (4 h)", responseHours: 4 }] },
