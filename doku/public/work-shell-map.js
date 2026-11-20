@@ -101,7 +101,8 @@
   ];
   const NAV_BOTTOM = [
     { key: "verlauf", label: "Änderungsverlauf", href: "#/verlauf", icon: "log" },
-    { key: "einstellungen", label: "Dokumentations-Einstellungen", href: "#/einstellungen", icon: "tool" },
+    // Kurz, damit die Seitenleiste nicht kürzt (H1 und Krümel heißen weiter „Dokumentations-Einstellungen“).
+    { key: "einstellungen", label: "Doku-Einstellungen", href: "#/einstellungen", icon: "tool" },
   ];
 
   function navModel({ can, hash, alerts }) {
