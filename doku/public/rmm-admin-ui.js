@@ -99,6 +99,7 @@ async function rmmAdminFillCounts(nav) {
     stops.title = "Notaus oder Notbremse aktiv";
     stops.hidden = false;
   }
+  if (nav.isConnected) rmmAdminRevealActive(nav);
 }
 
 // Alte Pfade im Kopf vereinheitlichen: „RMM", „RMM / Konfiguration", „Globale RMM-Einstellungen" → „RMM / RMM-Einstellungen".
@@ -159,6 +160,23 @@ function ensureRmmAdmin() {
   }
   const head = view.querySelector(":scope > .view-header");
   if (head) head.after(nav); else view.prepend(nav);
+  rmmAdminRevealActive(nav);
+}
+
+// Schmale Schirme (390 px): die Reiterzeile wischt man waagerecht (tokens.css), der aktive Reiter
+// („Erweitert" ganz rechts) läge sonst außerhalb. Beim Einhängen läuft die Zeile neu an, ein wieder
+// eingehängtes Element verliert seine Scrollposition — deshalb hier nach jedem Einhängen und nach
+// dem Nachtragen der Zähler, die die Zeile verbreitern. Ohne Überlauf ändert sich nichts.
+function rmmAdminRevealActive(nav) {
+  requestAnimationFrame(() => {
+    for (const row of nav.querySelectorAll(".tabs")) {
+      const active = row.querySelector('[aria-current="page"]');
+      if (!active || row.scrollWidth <= row.clientWidth) continue;
+      const a = active.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      if (a.width && (a.left < r.left || a.right > r.right)) row.scrollLeft += a.left - r.left - (r.width - a.width) / 2;
+    }
+  });
 }
 
 // --- Kundenfilter ?kunde=<id> (Navigations-Umbau Welle 2) ----------------------------------------
