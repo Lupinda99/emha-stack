@@ -198,6 +198,7 @@
 - Excel-Mappe: `POST /api/starter/drafts/:id/import-workbook` (lib/starter-workbook.js) ergänzt Geräte (Duplikat Name+IP übersprungen), Zugänge (leere vorgeschlagene Zeile wird gefüllt, Domänen-Admin aus dem Netzkopf), LAN/Internet nur in leere Felder von Standort 1; Passwörter nur mit `doku.secrets-edit`; Blätter Benutzer/Provider/Lizenzen landen in `skippedSheets`. Antwort zusätzlich `secrets` (maskiert ohne `doku.secrets`) und `version`; die Seite zeigt Zusammenfassung dauerhaft als Hinweis (`stackDialog.notice` ist nur ein Toast).
 - Nicht automatisch getestet (nur Sichtprüfung mit Stub): Autosave-Konflikt (409-Dialog), Einfügen aus Excel, Ergebnisansicht gegen echte Dienste — Browser-Generalprobe in Task 11 mit e2e-admin, e2e-ohne-rmm, e2e-lesend. `shared/brand.js` ist ein Template und lokal nicht ladbar (kein Fehler der Seite).
 - Offen für Welle 4: Handbuch (Excel-Vorbefüllung, Hinweis „Entwurf nach Anlegen gelöscht, Ergebnis nur einmal sichtbar“, Link „Nur Stammdaten anlegen“), `docs/current-state.md`.
+- Sichtbefund aus der Nachkontrolle (Screenshot `ks-w3/shots/375-*-05-ergebnis.png`): Ergebnis-Karte bei 375 px — Zeile „Aktion“ mit zwei Knöpfen („Einladungen verschicken“ + „Verwerfen“) quetscht das Label („AktionEinladungen…“). Beim Review in Task 11 beheben (Knöpfe umbrechen lassen, Label darüber).
 
 ## Welle 4 — Doku, Review, Live
 
