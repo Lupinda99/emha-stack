@@ -92,6 +92,44 @@ Nutzer hat am 2026-11-20 **A** gewählt.
 5. **Firmenadresse:** Standort 1 trägt den Haken „ist Firmenadresse“ (vorausgewählt); dessen Adresse geht
    zusätzlich in die Stammdaten des Kundenstamms. Abschnitt 1 hat keine eigenen Adressfelder.
 
+## Abbildung auf vorhandene Datenmodelle (nach Code-Recon, 2026-11-20)
+
+- **Standort:** `locations` hat nur `name, notes` → additive Migration: `street, zip, city, access_notes,
+  workplaces` (alle nullable).
+- **Internet:** öffentliche IP → `network_overview.oeffentliche_ip`. Provider, Anschluss, Bandbreite,
+  Kundennr. → ein `access_credentials`-Record `kategorie='provider'`, `anwendung=<Provider>`,
+  `kundennummer=<Kundennr.>`, `bemerkung="<Anschluss>, <Bandbreite>"`. Keine neuen Spalten.
+- **LAN:** Netz → `ip_adressbereich`, Gateway → `gateway`, DNS → `dns`, DHCP → `dhcp_bereich`, Domäne →
+  `domaene` (vorhandene Validierung `field-validate.js`).
+- **VLANs:** kundenweiter Record-Typ `vlans` (`vlan_id` 1–4094 eindeutig je Kunde, `name`, `bemerkung`);
+  Netz und Zweck landen in `bemerkung` („192.168.20.0/24 – Telefone“). Im Formular bleiben sie unter dem
+  Standort, gespeichert wird kundenweit.
+- **WLAN:** Tabelle `wlans` je Standort, Passwort verschlüsselt wie heute.
+- **Zugangsdaten:** `access_credentials` (anwendung=Wofür, portal=Adresse, benutzer, passwort).
+- **Schränke:** `racks (name, height_u, location_id)`. Das Feld „Raum“ entfällt (kein Datenfeld, YAGNI).
+- **Geräte mit Schrank:** Rack-Gerät in `devices` (type aus `DEVICE_TYPES`: switch, patchpanel, firewall,
+  router, server, ups, other; HE „10–14“ → `position_u=10, height_u=5`) **plus** `general_devices`-Eintrag mit
+  IP und Hersteller/Modell in `bemerkungen`, verknüpft über `linked_device_id`. Ohne Schrank: nur
+  `general_devices`. Typ-Auswahl im Formular = `DEVICE_TYPES` + NAS/Drucker/Sonstiges (→ `other` im Rack).
+- **Entwurfs-Passwörter:** alle Geheimnisse eines Entwurfs als ein verschlüsselter Blob `secrets_enc`, AAD
+  `starter_drafts:secrets_enc:<draftId>`; nicht in `ENCRYPTED_SPECIAL_COLUMNS`. Beim Anlegen werden die Werte
+  mit der normalen Kunden-AAD neu verschlüsselt; der Entwurf wird danach gelöscht.
+- **Autosave:** eigener kleiner Mechanismus (Speichern 1,5 s nach letzter Änderung + beim Verlassen),
+  `shared/save-bar.js` ist dafür nicht geeignet.
+- **Neue interne Routen:** customers `POST /api/internal/customers/:id/contacts` (Portal immer `none`),
+  `PUT /api/internal/customers/:id/groups`; tickets `POST /api/internal/contracts`; status: doku in die
+  Allowlist von `POST /api/internal/monitors/from-lookup`. Kennt eine Ziel-App die neue `central_id` noch
+  nicht (Sync alle 60 s), zieht sie einmal sofort (`sync.pull()`) und antwortet sonst 409 → Punkt bleibt
+  „Nacharbeit“; status legt nie still einen Monitor ohne Kunden an.
+- **Zentral anlegen:** `sync.create` schickt nur `{name}` → doku ruft `POST /api/internal/customers` direkt mit
+  allen Stammdaten (`X-Actor` = Nutzer), danach lokaler Cache-Eintrag nach dem Muster `reactivateCentral`.
+  Übernehmen: interne `PUT /api/internal/customers/:id` nur mit leeren Feldern + `status: aktiv`.
+- **Sammel-Einladung:** customers bekommt den Deep-Link `#/kunden/<uuid>?einladen=<kontaktIds>`, der den
+  Portal-Abschnitt öffnet und „Einladungen verschicken (n)“ anbietet (nutzt die vorhandene Einzel-Einladung,
+  Recht `customers.portal`, schaltet bei Bedarf `portalEnabled` nach Rückfrage ein).
+- **Handbuch:** vorhandenes Kapitel `know/handbuch/neuer-kunde.md` („Einen neuen Kunden aufnehmen“) wird auf
+  den Starter umgeschrieben statt ein zweites Kapitel anzulegen.
+
 ## Doku für den Nutzer
 
 - Neues Handbuch-Kapitel (`know/handbuch/`, siehe Memory „Handbuch“): „Neuen Kunden einrichten (Starter)“ —
