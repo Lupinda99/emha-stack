@@ -303,7 +303,10 @@ async function renderList() {
   // (Playbook 7a), Rechtsklick/„⋯" geben das gemeinsame Zeilenmenü.
   view.innerHTML = `
     <div class="view-header">
-      <h1>Notfallhandbuch</h1>
+      <div>
+        <h1>Notfallhandbuch</h1>
+        <p>Pro Kunde festgehalten: wen du im Ernstfall anrufst, welche Systeme kritisch sind und wie sie wieder anlaufen – druckbar als Notfallkarte und Handbuch.</p>
+      </div>
       <div class="view-header-actions">
         ${hasInactive ? `<label class="check"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
         <button type="button" class="btn btn-primary" id="customer-new" data-shortcut="new" data-perm="customers.anlegen emergency.bearbeiten">${ICON_PLUS} Notfallhandbuch anlegen</button>
