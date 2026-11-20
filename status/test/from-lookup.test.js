@@ -196,3 +196,41 @@ test("L-1: vorhandener Monitor übernimmt „Ticket bei Befund“ (Kundenvorgabe
     assert.equal(db.prepare("SELECT ticket_mode FROM monitors WHERE id = ?").get(first.monitor.id).ticket_mode, "always", "bleibt immer");
   });
 });
+
+// --- Kunden-Starter (doku): erlaubter Absender, unbekannter Kunde bricht ab --------------------
+function postFrom(base, from, body) {
+  return fetch(`${base}/api/internal/monitors/from-lookup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...require("@emha/stack-core/service-auth-testkit").headers(from, "status") },
+    body: JSON.stringify(body),
+  });
+}
+
+test("status from-lookup allows doku", async () => {
+  const custId = db.prepare("INSERT INTO customers (name, central_id, active) VALUES ('Starter GmbH', 'c-starter', 1)").run().lastInsertRowid;
+  await withApp(async (base) => {
+    const r = await postFrom(base, "doku", { host: "starter.example.org", type: "emailsec", customerCentralId: "c-starter" });
+    assert.equal(r.status, 201);
+    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get((await r.json()).monitor.id);
+    assert.equal(row.kind, "emailsec");
+    assert.equal(row.customer_id, custId);
+    assert.equal((await postFrom(base, "tickets", { host: "starter.example.org", type: "ssl" })).status, 404);
+  });
+});
+
+test("status from-lookup unknown customer returns 409", async () => {
+  await withApp(async (base, app) => {
+    let pulls = 0;
+    app.locals.sync.pull = async () => { pulls += 1; };
+    const before = db.prepare("SELECT COUNT(*) AS n FROM monitors").get().n;
+    const r = await postFrom(base, "doku", { host: "unbekannt.example.org", type: "ssl", customerCentralId: "c-unbekannt" });
+    assert.equal(r.status, 409);
+    assert.deepEqual(await r.json(), { error: "kunde_unbekannt" });
+    assert.equal(pulls, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM monitors").get().n, before);
+    // lookup bleibt beim bisherigen Verhalten: Monitor ohne Kunde, kein Pull.
+    const l = await postFrom(base, "lookup", { host: "unbekannt.example.org", type: "ssl", customerCentralId: "c-unbekannt" });
+    assert.equal(l.status, 201);
+    assert.equal(pulls, 1);
+  });
+});

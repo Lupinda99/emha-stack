@@ -170,7 +170,7 @@ function createApp() {
   };
   // Nur für Tests: DNS-Basis ohne Netz (app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"] })).
   app.locals.snapshotDns = undefined;
-  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup", "customers"), express.json({ limit: "8kb" }), async (req, res) => {
+  app.post("/api/internal/monitors/from-lookup", consoleFrom("lookup", "customers", "doku"), express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
     const spec = Object.prototype.hasOwnProperty.call(FROM_LOOKUP_KINDS, body.type) ? FROM_LOOKUP_KINDS[body.type] : null;
     if (!spec) return res.status(400).json({ error: "Unbekannter Typ" });
@@ -181,8 +181,17 @@ function createApp() {
     // Domain-Ablauf, Mail-Konfiguration und DNS-Änderungen brauchen einen Namen, keine Adresse.
     if (net.isIP(host) && ["domain", "emailsec", "dnsdrift"].includes(kind)) return res.status(400).json({ error: "Hier ist ein Domainname nötig, keine IP-Adresse" });
     if (body.createTicket !== undefined && typeof body.createTicket !== "boolean") return res.status(400).json({ error: "createTicket muss ja oder nein sein" });
-    const customer = centralCustomer(body.customerCentralId, res);
+    let customer = centralCustomer(body.customerCentralId, res);
     if (customer === undefined) return;
+    // Kunden-Starter (doku): ein gesetzter, aber noch unbekannter Kunde (Sync-Verzug) legt keinen
+    // Monitor ohne Kunden an, sondern wird einmal nachgezogen, danach 409. Für lookup bleibt es beim
+    // bisherigen Verhalten (Monitor ohne Kunde).
+    if (customer === null && String(body.customerCentralId || "").trim() && serviceAuth.authenticateService(req, { app: "status", allow: ["doku"] }).ok) {
+      if (sync) await sync.pull().catch((err) => console.warn("status: Pull für interne Monitoranlage fehlgeschlagen:", err.message));
+      customer = centralCustomer(body.customerCentralId, res);
+      if (customer === undefined) return;
+      if (customer === null) return res.status(409).json({ error: "kunde_unbekannt" });
+    }
     // Dubletten je Kunde, nicht kundenübergreifend: dieselbe Domain bei zwei Kunden sind zwei
     // Monitore, sonst zeigte die Verknüpfung auf den Monitor des falschen Kunden.
     // Vorhandener Monitor: „Ticket bei Befund“ aus lookup nicht still verlieren — ist es gesetzt und

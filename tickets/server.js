@@ -944,6 +944,42 @@ function createApp(options = {}) {
     res.json({ ok: true });
   });
 
+  // Kunden-Starter (doku): legt einen Vertrag für einen Kunden an, den doku gerade zentral angelegt
+  // hat. Gleiche Prüfung und gleicher Insert wie POST /api/contracts (kein Audit/Ereignis dort).
+  // Der Kunde kommt als zentrale uuid; kennt tickets ihn noch nicht (Sync-Verzug), wird genau einmal
+  // gezogen, danach 409 kunde_unbekannt. SLA: Zahl = Reaktionsstunden für „normal", Tabelle je
+  // Priorität, fehlend = Standard aus den Einstellungen (slaHoursFor greift ohnehin darauf zurück);
+  // slaResolveHours entsprechend, ohne Angabe null.
+  app.post("/api/internal/contracts", serviceAuth.serviceAuth({ app: "tickets", allow: ["doku"], rejectStatus: 404 }), express.json({ limit: "8kb" }), async (req, res) => {
+    const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const centralId = typeof b.customerCentralId === "string" ? b.customerCentralId.trim() : "";
+    if (!centralId) return res.status(400).json({ error: "customerCentralId erforderlich" });
+    const slaOf = (v) => (typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !Number.isNaN(Number(v))) ? { normal: Number(v) } : v);
+    const input = {
+      name: b.name,
+      kind: b.kind,
+      period: b.period == null || b.period === "" ? "monat" : b.period,
+      periodStart: b.periodStart == null || b.periodStart === "" ? `${todayIso().slice(0, 8)}01` : b.periodStart,
+      hoursIncluded: b.hoursIncluded,
+      slaResponseHours: slaOf(b.slaResponseHours),
+      slaResolveHours: slaOf(b.slaResolveHours),
+      notes: b.notes,
+      customerId: 1, // Platzhalter für die Prüfung, die echte Kunden-ID folgt nach dem Nachschlagen
+    };
+    const v = V.validateContract(input);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const customerFor = () => db.prepare("SELECT id, active FROM customers WHERE central_id = ?").get(centralId);
+    let customer = customerFor();
+    if (!customer) {
+      try { await sync.pull(); } catch (err) { console.warn("tickets: Pull für interne Vertragsanlage fehlgeschlagen:", err.message); }
+      customer = customerFor();
+    }
+    if (!customer) return res.status(409).json({ error: "kunde_unbekannt" });
+    if (customer.active != null && !customer.active) return res.status(409).json({ error: "Kunde im Papierkorb" });
+    const info = insertContract({ ...v.value, customerId: customer.id }, null);
+    res.status(201).json({ id: Number(info.lastInsertRowid) });
+  });
+
   // --- Ereignis-Rückgrat (2026-10-01) -----------------------------------------------------------
   // Abonnent: customers liefert Ereignisse aller Apps (Katalog in lib/stack-events.js), tickets
   // reicht sie an die externen Webhooks weiter, die den Typ abonniert haben (lib/webhooks.js).
@@ -3910,6 +3946,19 @@ function createApp(options = {}) {
     return null;
   }
 
+  // Gemeinsamer Insert für POST /api/contracts und die interne Anlage (Kunden-Starter).
+  function insertContract(c, unitValue) {
+    return db
+      .prepare(
+        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
+           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting, sla_calendar, sla_24x7_priorities, unit_pricing)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
+        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting,
+        c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null, unitValue ? JSON.stringify(unitValue) : null);
+  }
+
   app.post("/api/contracts", (req, res) => {
     if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, ...NO_PRICES };
     const v = V.validateContract(req.body);
@@ -3921,15 +3970,7 @@ function createApp(options = {}) {
     if (typeErr) return res.status(400).json({ error: typeErr });
     const unit = UP.validate(req.body.unitPricing);
     if (unit.error) return res.status(400).json({ error: unit.error });
-    const info = db
-      .prepare(
-        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
-           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting, sla_calendar, sla_24x7_priorities, unit_pricing)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
-        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting,
-        c.slaCalendar, c.sla24x7Priorities ? JSON.stringify(c.sla24x7Priorities) : null, unit.value ? JSON.stringify(unit.value) : null);
+    const info = insertContract(c, unit.value);
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
