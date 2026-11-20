@@ -932,6 +932,9 @@ app.get("/api/device-types", (req, res) => {
 // Kunden: Liste, Anlage, Risiken, Anbindung, Übernahme, Papierkorb → routes/customers.js
 const { CUSTOMER_COLUMNS, purgeDeletedCustomers, takeoverEncryptedColumns } = require("./routes/customers")(app, deps);
 
+// Kunden-Starter: Entwürfe und Prüfung → routes/starter-drafts.js
+const starterDrafts = require("./routes/starter-drafts")(app, deps);
+
 // Standorte → routes/locations.js
 require("./routes/locations")(app, deps);
 
@@ -1220,6 +1223,12 @@ initDb()
     runHealthScore();
     // Grundschutz: beim Start einmal abgleichen (neue Vorgaben/Code nach einem Deploy), danach ab 05:45.
     setTimeout(runGrundschutz, 30 * 1000).unref();
+    // Kunden-Starter: Entwürfe älter als 30 Tage löschen — beim Start und danach täglich.
+    const purgeStarterDrafts = () => starterDrafts.purgeOldDrafts()
+      .then((n) => { if (n) console.log(`Kunden-Starter: ${n} alte(r) Entwurf/Entwürfe gelöscht`); })
+      .catch((err) => console.error("Kunden-Starter: alte Entwürfe nicht gelöscht:", err.message));
+    purgeStarterDrafts();
+    setInterval(purgeStarterDrafts, 24 * 60 * 60 * 1000).unref();
     // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
     // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
     // emergency nicht erreichbar war).
