@@ -30,9 +30,9 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   custA = (await call("POST", "/api/internal/customers", { body: { name: "Alpha GmbH" }, headers: AUTH })).data.customer;
   custB = (await call("POST", "/api/internal/customers", { body: { name: "Beta GmbH" }, headers: AUTH })).data.customer;
-  petra = (await call("POST", `/api/internal/customers/${custA.id}/contacts`, { body: { name: "Petra Alpha", email: "petra@alpha.example", phone: "0731 1", isPrimary: true }, headers: AUTH })).data.contact;
-  kolja = (await call("POST", `/api/internal/customers/${custA.id}/contacts`, { body: { name: "Kolja Alpha", email: "kolja@alpha.example" }, headers: AUTH })).data.contact;
-  bernd = (await call("POST", `/api/internal/customers/${custB.id}/contacts`, { body: { name: "Bernd Beta", email: "bernd@beta.example", isPrimary: true }, headers: AUTH })).data.contact;
+  petra = (await call("POST", `/api/customers/${custA.id}/contacts`, { body: { name: "Petra Alpha", email: "petra@alpha.example", phone: "0731 1", isPrimary: true }, headers: AUTH })).data.contact;
+  kolja = (await call("POST", `/api/customers/${custA.id}/contacts`, { body: { name: "Kolja Alpha", email: "kolja@alpha.example" }, headers: AUTH })).data.contact;
+  bernd = (await call("POST", `/api/customers/${custB.id}/contacts`, { body: { name: "Bernd Beta", email: "bernd@beta.example", isPrimary: true }, headers: AUTH })).data.contact;
   await call("PUT", `/api/customers/${custA.id}`, { body: { portalEnabled: true }, headers: AUTH });
   await call("PUT", `/api/customers/${custB.id}`, { body: { portalEnabled: true }, headers: AUTH });
 });

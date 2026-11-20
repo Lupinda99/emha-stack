@@ -116,15 +116,15 @@ test("PUT lehnt eine Umbenennung auf einen vorhandenen Namen ab", async () => {
 
 let contactId;
 
-test("Kontakte: anlegen, ändern, lesen, entfernen", async () => {
-  const bad = await call("POST", `/api/internal/customers/${musterbau.id}/contacts`, { body: {}, headers: APP });
+test("Kontakte: anlegen, ändern, lesen, entfernen (schreiben nur über die Oberfläche, intern nur lesen)", async () => {
+  const bad = await call("POST", `/api/customers/${musterbau.id}/contacts`, { body: {}, headers: AUTH });
   assert.equal(bad.status, 400);
-  const r = await call("POST", `/api/internal/customers/${musterbau.id}/contacts`, { body: { name: "Petra Musterfrau", email: "it@musterbau.example", isPrimary: true }, headers: APP });
+  const r = await call("POST", `/api/customers/${musterbau.id}/contacts`, { body: { name: "Petra Musterfrau", email: "it@musterbau.example", isPrimary: true }, headers: AUTH });
   assert.equal(r.status, 201);
   contactId = r.data.contact.id;
   assert.equal(r.data.contact.isPrimary, true);
 
-  const upd = await call("PUT", `/api/internal/contacts/${contactId}`, { body: { role: "Verwaltung" }, headers: APP });
+  const upd = await call("PUT", `/api/contacts/${contactId}`, { body: { role: "Verwaltung" }, headers: AUTH });
   assert.equal(upd.data.contact.role, "Verwaltung");
 
   const list = await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: DOKU });
@@ -173,7 +173,7 @@ test("DELETE ist ein Soft-Delete und erscheint als Tombstone", async () => {
 
 test("Unbekannte Kennung ergibt 404, unbekannter API-Pfad ebenfalls", async () => {
   assert.equal((await call("GET", "/api/internal/customers/gibtsnicht", { headers: APP })).status, 404);
-  assert.equal((await call("PUT", "/api/internal/contacts/gibtsnicht", { body: { name: "X" }, headers: APP })).status, 404);
+  assert.equal((await call("PUT", "/api/contacts/gibtsnicht", { body: { name: "X" }, headers: AUTH })).status, 404);
   // Unbekannter interner Pfad: keine Allowlist → abgelehnt (403), seit nur noch Tokens gelten.
   assert.equal((await call("GET", "/api/internal/quatsch", { headers: APP })).status, 403);
 });

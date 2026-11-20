@@ -11,8 +11,8 @@ const { getDb } = require("../lib/db");
 const { purgeExpired } = require("../lib/trash");
 const reconcile = require("../lib/reconcile");
 const CONTACTS = require("../lib/contacts");
-// Die interne Auflöse-Route GET /api/internal/contacts/:id hat keine Dienst-Allowlist (kein Aufrufer im
-// Code) — die Tests prüfen die Auflösung direkt an der Funktion, die die Route beantwortet.
+// Die frühere interne Auflöse-Route GET /api/internal/contacts/:id gibt es nicht mehr (kein Aufrufer);
+// die Tests prüfen die Auflösung direkt an der Funktion resolveContact.
 const resolve = (id) => ({ data: CONTACTS.resolveContact(getDb(), id) });
 
 let server;

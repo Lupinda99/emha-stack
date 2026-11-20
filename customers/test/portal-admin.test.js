@@ -235,9 +235,9 @@ test("interne API: Portal einschalten/ausschalten wird abgelehnt, unveränderter
   assert.equal(created.status, 400, "eine App legt keinen Kunden mit eingeschaltetem Portal an");
 });
 
-test("interne API: Ansprechpartner schreiben darf kein Dienst (Allowlist leer) — Portalzugang und Adresse bleiben unberührt", async () => {
-  // Früher ließ das gemeinsame Geheimnis diese Pfade zu und die Route lehnte Portalfelder fachlich ab
-  // (400/409). Seit nur noch Tokens gelten, weist schon die Allowlist jeden Dienst ab.
+test("interne API: Ansprechpartner schreiben gibt es nicht (kein Dienst, keine Route) — Portalzugang und Adresse bleiben unberührt", async () => {
+  // Früher ließ das gemeinsame Geheimnis diese Pfade zu; seit vf-w4-rest gibt es sie nicht mehr
+  // (kein Aufrufer). Jeder Dienst bekommt 403, das alte Geheimnis allein 401.
   const up = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { portalAccess: "own" }, headers: INTERNAL });
   assert.equal(up.status, 403);
   const add = await call("POST", `/api/internal/customers/${customer.id}/contacts`, { body: { name: "Mallory", email: "mallory@evil.example", portalAccess: "all" }, headers: INTERNAL });

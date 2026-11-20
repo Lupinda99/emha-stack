@@ -239,7 +239,7 @@ test("status() meldet Zeitpunkt, Version und Erreichbarkeit", async () => {
 
 test("Kontakte aus dem Pull stehen im Arbeitsspeicher bereit", async () => {
   const row = appDb.prepare("SELECT * FROM customers WHERE id = 1").get();
-  await call("POST", `/api/internal/customers/${row.central_id}/contacts`, { body: { name: "Petra Musterfrau", email: "petra@musterbau.example", isPrimary: true }, headers: AUTH });
+  await call("POST", `/api/customers/${row.central_id}/contacts`, { body: { name: "Petra Musterfrau", email: "petra@musterbau.example", isPrimary: true }, headers: AUTH });
   await sync.pull();
   const contacts = sync.listContacts(row.central_id);
   assert.equal(contacts.length, 1);

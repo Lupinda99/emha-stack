@@ -46,8 +46,8 @@ const ROUTES = [
   { methods: ["POST"], re: /^\/sync-status\/?$/, apps: SYNC, name: "Sync-Status" },
   // Welle A (Nacharbeit P5): der Assistent von doku und tickets holt den Sammel-Katalog serverseitig.
   { methods: ["GET"], re: /^\/assistant-catalog\/?$/, apps: ["doku", "tickets"], name: "Sammel-Katalog des Assistenten" },
-  // Ansprechpartner einzeln lesen/anlegen/ändern/löschen: im Code ruft das derzeit KEIN Dienst auf.
-  { methods: ["GET", "POST", "PUT", "DELETE"], re: /^\/(contacts\/[^/]+|customers\/[^/]+\/contacts)\/?$/, apps: [], name: "Ansprechpartner schreiben" },
+  // Ansprechpartner einzeln lesen/anlegen/ändern/löschen gibt es intern nicht (seit vf-w4-rest, kein Aufrufer):
+  // ohne Regel gilt der Standard „abgelehnt" (403); der Weg ist die Oberfläche (/api/contacts, /api/customers/:id/contacts).
 ];
 
 const KNOWN_CALLERS = [...new Set(ROUTES.flatMap((r) => r.apps))].sort();

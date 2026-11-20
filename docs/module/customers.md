@@ -163,7 +163,8 @@ der Warteschlange, Dubletten-Befunde weg). Die Zeile wird nie hart gelöscht (au
 ganzen Kunden). Der tägliche Lauf (`lib/trash.js purgeExpired`) nimmt die Kontakte mit.
 - `GET /api/contacts/trash`, `POST /api/contacts/:id/restore` (`customers.kontakte`, kommt ohne
   Portalzugang zurück), `POST /api/contacts/:id/anonymize` (nur Admins, nur aus dem Papierkorb).
-- **Verweise auflösen**: `GET /api/internal/contacts/:id` → `{state, resolved, resolvedState, label}`;
+- **Verweise auflösen** (`lib/contacts.js resolveContact`, die interne Route `GET /api/internal/contacts/:id` ist seit vf-w4-rest
+  entfernt, kein Aufrufer): `{state, resolved, resolvedState, label}`;
   folgt `merged_into` zum Ziel; Label „Name (ehemaliger Kontakt)“ im Papierkorb, „Ehemaliger
   Kontakt“ nach der Anonymisierung. tickets zeigt für einen Kontakt, der nicht mehr im Sync-Cache
   steht, „Ehemaliger Kontakt“.
