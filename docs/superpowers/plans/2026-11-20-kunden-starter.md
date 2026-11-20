@@ -173,10 +173,10 @@
 - Consumes: `STARTER_FIELDS`, Routen aus Tasks 2 und 7, `passwordInputHtml/wirePasswordInputs/secretBodyValue`, `api()`, `can()`.
 - Verhalten: `.view-header` (H1 „Neuen Kunden einrichten“ + Einleitung, Links „Aus Excel-Mappe vorbefüllen“ und „Nur Stammdaten anlegen“ → `customers/#/kunden/neu`); Einstiegsliste offener Entwürfe (Hinweis „Nacharbeit offen“); Seitenleiste mit Abschnitts-Stand (✓ fertig / teilweise / leer als Wort); Abschnitte aus der Feldliste; Namensprüfung mit Hinweis „Bestehenden Kunden übernehmen“; Standort-Haken „ist Firmenadresse“ (Standort 1 vorausgewählt); Netzwerk-Umschalter je Standort; Einfügen Tab-getrennter Zeilen in Tabellen (paste-Handler); Autosave 1,5 s nach letzter Änderung + `visibilitychange`, Anzeige „Entwurf gespeichert · HH:MM“; Prüfabschnitt ruft `/validate`; „Alles anlegen“ → Ergebnisansicht mit ✓/✕ je Item, „Erneut versuchen“, „Verwerfen“ (`stackDialog.confirm`), Links zu Objekten; gesperrte Abschnitte mit Hinweis statt still fehlend; Handybreite: Seitenleiste waagrecht.
 
-- [ ] Step 1: `nav-map.test.js` um `kunde-einrichten` erweitern → FAIL → Route registrieren → PASS.
-- [ ] Step 2: Seite bauen; `node --test scripts/test/ui-conventions.test.js` grün.
-- [ ] Step 3: Lokal mit `emha-visual --local` (Memory „Mobile 09-25“) hell/dunkel und 375 px ansehen.
-- [ ] Step 4: Commit `doku: Seite „Neuen Kunden einrichten“`.
+- [x] Step 1: `nav-map.test.js` um `kunde-einrichten` erweitern → FAIL → Route registrieren → PASS.
+- [x] Step 2: Seite bauen; `node --test scripts/test/ui-conventions.test.js` grün.
+- [x] Step 3: Lokal mit `emha-visual --local` (Memory „Mobile 09-25“) hell/dunkel und 375 px ansehen.
+- [x] Step 4: Commit `doku: Seite „Neuen Kunden einrichten“`.
 
 ### Task 9: Excel-Mappe vorbefüllen
 
@@ -187,8 +187,17 @@
 **Interfaces:**
 - Produces: `POST /api/starter/drafts/:id/import-workbook` (multer-Feld `file`) → nutzt `parseWorkbook(buffer, targets)` für `general-devices` und `access-credentials` plus `overview` → mappt in `payload.geraete`, `secrets/payload.zugaenge`, `payload.netzwerk[0].lan`; ergänzt nur leere Felder/hängt Zeilen an; Antwort `{payload, added:{geraete, zugaenge}, skippedSheets}`.
 
-- [ ] Step 1: Test `workbook prefill appends devices and credentials` mit vorhandener Test-Mappe aus den bulk-import-Tests → FAIL → implementieren → PASS.
-- [ ] Step 2: Commit `doku: Starter aus Excel-Mappe vorbefüllen`.
+- [x] Step 1: Test `workbook prefill appends devices and credentials` mit vorhandener Test-Mappe aus den bulk-import-Tests → FAIL → implementieren → PASS.
+- [x] Step 2: Commit `doku: Starter aus Excel-Mappe vorbefüllen`.
+
+**Stand Welle 3 (2026-11-20):** Tasks 8–9 erledigt (4fff51e9 + Task-9-Commit). Abweichungen und Übergaben für Welle 4:
+- Eine Seite, alle Abschnitte untereinander (wie im Mockup), links shared `.side-nav` mit Stand je Abschnitt als Wort (✓ fertig / teilweise / leer, Prüfen: offen / ok / ✕ n Fehler). `starter.css` ist klein: Wiederholblock, Zählerlisten, Eingaben in Tabellenzellen, 44-px-Ziele unter 640 px (Klasse `.starter-page`).
+- Neu am Server: `GET /api/starter/capabilities` (`anlegen`, `write`, `secretsEdit`, `secretsView`, `enrollment`); fehlt `anlegen` oder `write`, zeigt die Seite einen Hinweis statt des Formulars. `SIDE_SERVICES`-Links jetzt echt: tickets `#/contracts`, status `#/monitors?customer=<zentral>`, Enrollment `doku #/kunden/<lokal>/rmm`. Die Seite löst sie über `window.stack.url(slug)` auf (selber Tab; doku-Ziele bleiben Hash).
+- Kundengruppen kommen aus `GET /api/customer-groups` (vorhanden); Gruppen-IDs gehen unverändert als `vertrag.gruppe` an den Kundenstamm.
+- Anbinden: „Kunde anbinden“ eines leeren Kunden öffnet den Starter mit `?uebernehmen=<central>&name=<Name>` (Namenstreffer kommt aus `check-name`); `openNewCustomerSetupWizard`/`openSetupDokuStep` sind entfernt. doku-Startseite: Hauptknopf „Neuen Kunden einrichten“, „Kunde anbinden“ sekundär. customers: „Kunde anlegen“ ist ein Link in den Starter (Fallback Dialog ohne bekannte doku-Adresse).
+- Excel-Mappe: `POST /api/starter/drafts/:id/import-workbook` (lib/starter-workbook.js) ergänzt Geräte (Duplikat Name+IP übersprungen), Zugänge (leere vorgeschlagene Zeile wird gefüllt, Domänen-Admin aus dem Netzkopf), LAN/Internet nur in leere Felder von Standort 1; Passwörter nur mit `doku.secrets-edit`; Blätter Benutzer/Provider/Lizenzen landen in `skippedSheets`. Antwort zusätzlich `secrets` (maskiert ohne `doku.secrets`) und `version`; die Seite zeigt Zusammenfassung dauerhaft als Hinweis (`stackDialog.notice` ist nur ein Toast).
+- Nicht automatisch getestet (nur Sichtprüfung mit Stub): Autosave-Konflikt (409-Dialog), Einfügen aus Excel, Ergebnisansicht gegen echte Dienste — Browser-Generalprobe in Task 11 mit e2e-admin, e2e-ohne-rmm, e2e-lesend. `shared/brand.js` ist ein Template und lokal nicht ladbar (kein Fehler der Seite).
+- Offen für Welle 4: Handbuch (Excel-Vorbefüllung, Hinweis „Entwurf nach Anlegen gelöscht, Ergebnis nur einmal sichtbar“, Link „Nur Stammdaten anlegen“), `docs/current-state.md`.
 
 ## Welle 4 — Doku, Review, Live
 

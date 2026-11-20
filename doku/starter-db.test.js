@@ -258,6 +258,103 @@ if (!enabled) {
     );
   });
 
+  // --- Task 9: Excel-Mappe vorbefüllen ------------------------------------------------------------
+  let ExcelJS = null;
+  try { ExcelJS = require("exceljs"); } catch { /* ohne node_modules */ }
+  const needsDeps = { skip: ExcelJS ? false : "exceljs fehlt — läuft im doku-Image" };
+
+  // Nachbau der Kundenvorlage (wie bulk-import.test.js): Geräteblatt mit Netzkopf, Zugangsdaten, Benutzer.
+  async function workbookBuffer() {
+    const wb = new ExcelJS.Workbook();
+    const g = wb.addWorksheet("Geräte");
+    g.getRow(2).values = ["Telefonanlage", "3CX", null, "Domänen", "firma.local"];
+    g.getRow(3).values = ["Domänen Admin", "administrator"];
+    g.getRow(4).values = ["Passwort Domänen Admin", "domaenen-geheim"];
+    g.getRow(6).values = ["IP Adressbereich", "192.168.10.0/24"];
+    g.getRow(9).values = ["Gateway", "192.168.10.1"];
+    g.getRow(12).values = ["IP-Adresse", "Gerätename", "Gerätetyp", "Standort / Host", "Username", "Passwort", "OS", "MAC-Adresse", "Bemerkungen"];
+    g.getRow(13).values = ["192.168.10.2", "SW-EG", "Switch", "Serverschrank"];
+    g.getRow(14).values = ["192.168.10.20", "DRUCKER-EG", "Drucker"];
+    const u = wb.addWorksheet("Benutzer");
+    u.getRow(2).values = ["Benutzer", "Passwort", "E-Mail", "Gerät", "Sonstiges"];
+    u.getRow(3).values = ["m.muster", "pw1", "m@firma.de", "PC-01", ""];
+    const z = wb.addWorksheet("Zugangsdaten");
+    z.getRow(2).values = ["Anwendung", "Portal", "Benutzer ", "Passwort", "Bemerkung"];
+    z.getRow(3).values = ["Microsoft 365", "admin.microsoft.com", "admin@firma.de", "m365-geheim", "-"];
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  }
+
+  async function upload(id, buffer, { user = "alice", perms = "doku.write,doku.secrets,doku.secrets-edit" } = {}) {
+    const form = new FormData();
+    if (buffer) form.append("file", new Blob([buffer]), "mappe.xlsx");
+    const res = await fetch(`${base}/api/starter/drafts/${id}/import-workbook`, { method: "POST", headers: { "X-User": user, "X-Perms": perms }, body: form });
+    const text = await res.text();
+    return { status: res.status, data: text ? JSON.parse(text) : null };
+  }
+
+  test("workbook prefill appends devices and credentials", needsDeps, async () => {
+    const draftPayload = {
+      kunde: { name: "Mappe GmbH" },
+      standorte: [{ name: "Hauptsitz" }],
+      zugaenge: [{ wofuer: "Router / Firewall" }, { wofuer: "Domänen-Admin" }],
+      geraete: [{ name: "FW01", typ: "firewall", ip: "192.168.10.1" }],
+      netzwerk: [{ standortIndex: 0, lan: { gateway: "10.0.0.1" } }],
+    };
+    const { data } = await call("POST", "/api/starter/drafts", { body: { payload: draftPayload, secrets: { "zugaenge.0.passwort": "router-pw" } } });
+    const buffer = await workbookBuffer();
+
+    const r = await upload(data.id, buffer);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.version, 2);
+    assert.equal(r.data.added.geraete, 2);
+    // Domänen-Admin füllt die vorgeschlagene Zeile, Microsoft 365 wird angehängt.
+    assert.equal(r.data.added.zugaenge, 2);
+    assert.deepEqual(r.data.payload.geraete.map((g) => [g.name, g.typ, g.ip]), [
+      ["FW01", "firewall", "192.168.10.1"], ["SW-EG", "switch", "192.168.10.2"], ["DRUCKER-EG", "drucker", "192.168.10.20"],
+    ]);
+    const z = r.data.payload.zugaenge;
+    assert.equal(z.length, 3);
+    assert.equal(z[1].wofuer, "Domänen-Admin");
+    assert.equal(z[1].benutzer, "administrator");
+    assert.equal(z[2].wofuer, "Microsoft 365");
+    assert.equal(z[2].adresse, "admin.microsoft.com");
+    assert.ok(z.every((row) => row.passwort === undefined), "kein Passwort im payload");
+    // Netzkopf: nur leere Felder — das vorhandene Gateway bleibt.
+    assert.equal(r.data.payload.netzwerk[0].lan.gateway, "10.0.0.1");
+    assert.equal(r.data.payload.netzwerk[0].lan.netz, "192.168.10.0/24");
+    assert.equal(r.data.payload.netzwerk[0].lan.domaene, "firma.local");
+    assert.deepEqual(r.data.skippedSheets.map((s) => s.sheet), ["Benutzer"]);
+
+    // Passwörter verschlüsselt, das vorhandene bleibt, Mappen-Passwörter gehören zu ihren Zeilen.
+    const raw = await db.pool.query(`SELECT secrets_enc, payload::text AS payload FROM starter_drafts WHERE id = $1`, [data.id]);
+    for (const secret of ["router-pw", "domaenen-geheim", "m365-geheim"]) {
+      assert.ok(!raw.rows[0].secrets_enc.includes(secret));
+      assert.ok(!raw.rows[0].payload.includes(secret));
+    }
+    const got = await call("GET", `/api/starter/drafts/${data.id}`);
+    assert.deepEqual(got.data.secrets, { "zugaenge.0.passwort": "router-pw", "zugaenge.1.passwort": "domaenen-geheim", "zugaenge.2.passwort": "m365-geheim" });
+
+    // Zweiter Import derselben Mappe: nichts doppelt.
+    const again = await upload(data.id, buffer);
+    assert.equal(again.status, 200);
+    assert.equal(again.data.added.geraete, 0);
+    assert.equal(again.data.added.zugaenge, 0);
+    assert.equal(again.data.payload.geraete.length, 3);
+    assert.equal(again.data.payload.zugaenge.length, 3);
+  });
+
+  test("workbook prefill needs doku.secrets-edit for passwords, rejects bad files and foreign drafts", needsDeps, async () => {
+    const { data } = await call("POST", "/api/starter/drafts", { body: { payload: { kunde: { name: "Rechte GmbH" } } } });
+    const buffer = await workbookBuffer();
+    const noEdit = await upload(data.id, buffer, { perms: "doku.write" });
+    assert.equal(noEdit.status, 200);
+    assert.equal(noEdit.data.added.zugaenge, 2);
+    assert.deepEqual(noEdit.data.secrets, {}, "ohne Recht keine Passwörter aus der Mappe");
+    assert.equal((await upload(data.id, null)).status, 400, "ohne Datei");
+    assert.equal((await upload(data.id, Buffer.from("kein xlsx"))).status, 400, "keine Mappe");
+    assert.equal((await upload(data.id, buffer, { user: "bob" })).status, 404);
+  });
+
   test("capabilities report what the user may do in the starter", async () => {
     const own = await call("GET", "/api/starter/capabilities", { perms: "doku.write,doku.secrets-edit" });
     assert.equal(own.status, 200);

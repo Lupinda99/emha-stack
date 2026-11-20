@@ -16,6 +16,8 @@ const { encryptField, decryptField, fieldAad, isDecryptFailure } = require("../c
 const { secretPaths } = require("../public/starter-fields");
 const { validateDraft } = require("../lib/starter-validate");
 const { createStarterRun } = require("../lib/starter-run");
+const { applyWorkbook, TARGET_FIELDS } = require("../lib/starter-workbook");
+const rateLimit = require("../rate-limit");
 
 const MASK = "••••";
 const MAX_AGE_DAYS = 30;
@@ -186,6 +188,38 @@ function register(app, deps) {
     const draft = await ownDraft(req);
     if (!draft) return res.status(404).json({ error: "Entwurf nicht gefunden" });
     res.json(validateDraft(draft.payload, decryptSecrets(draft)));
+  });
+
+  // --- Excel-Mappe vorbefüllen (Task 9) ------------------------------------------------------------
+  // Liest die Mappe mit demselben Parser wie der Gesamt-Import (bulk-import.js) und ERGÄNZT den Entwurf
+  // (lib/starter-workbook.js); nichts wird überschrieben. Gespeichert wird mit derselben Versionsprüfung
+  // wie ein PUT, damit ein zweiter Tab nicht still überschrieben wird.
+  const upload = deps.uploadScan || require("multer")({ storage: require("multer").memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+  app.post("/api/starter/drafts/:id/import-workbook", rateLimit.perUser(10, "starter-workbook", currentUser), upload.single("file"), async (req, res) => {
+    const draft = await ownDraft(req);
+    if (!draft) return res.status(404).json({ error: "Entwurf nicht gefunden" });
+    if (draft.status !== "entwurf") return res.status(409).json({ error: "Dieser Kunde ist schon angelegt — der Entwurf lässt sich nicht mehr ändern.", version: draft.version });
+    if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
+    let parsed;
+    try {
+      parsed = await require("../bulk-import").parseWorkbook(req.file.buffer, TARGET_FIELDS);
+    } catch (err) {
+      // bulk-import.js markiert eigene, inhaltsfreie Meldungen mit userFacing; alles andere bleibt allgemein.
+      console.error("starter import-workbook error", err.userFacing ? err.message : err);
+      return res.status(400).json({ error: err.userFacing ? err.message : "Excel-Datei konnte nicht gelesen werden. Ist es eine gültige .xlsx-Datei?" });
+    }
+    const stored = decryptSecrets(draft);
+    const payload = JSON.parse(JSON.stringify(isPlainObject(draft.payload) ? draft.payload : {}));
+    const { added, skippedSheets } = applyWorkbook(parsed, payload, stored, { allowSecrets: hasPermission(req, "doku.secrets-edit") });
+    const secrets = normalize(payload, {}, stored, draft.payload);
+    const { rows } = await pool.query(
+      `UPDATE starter_drafts SET payload = $1, secrets_enc = $2, title = $3, version = version + 1, updated_at = now()
+        WHERE id = $4 AND created_by = $5 AND version = $6 AND status = 'entwurf' RETURNING version`,
+      [JSON.stringify(payload), encryptSecrets(draft.id, secrets), titleOf(payload), draft.id, currentUser(req), draft.version]
+    );
+    if (rows.length === 0) return res.status(409).json({ error: "Der Entwurf wurde inzwischen an anderer Stelle geändert." });
+    const shown = hasPermission(req, "doku.secrets") ? secrets : Object.fromEntries(Object.keys(secrets).map((k) => [k, MASK]));
+    res.json({ payload, secrets: shown, version: rows[0].version, added, skippedSheets });
   });
 
   // Für die Seite: was der Nutzer im Starter darf (Abschnitte sperren statt still übergehen). „Kunde anlegen“

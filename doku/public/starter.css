@@ -41,6 +41,7 @@
 @media (max-width: 640px) {
   .starter-page :where(.btn, .btn-icon, .row-link, .check, .switch-line, input:not([type="checkbox"]), select, textarea) { min-height: 44px; }
   .starter-page :where(.btn-icon) { min-width: 44px; width: 44px; flex: none; }
+  .starter-page :where([data-net]) { min-height: 44px; }
   .starter-page :where(.row-link) { display: inline-flex; align-items: center; }
   .starter-page :where(.check) { display: flex; align-items: center; }
 }

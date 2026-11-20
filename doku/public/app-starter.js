@@ -601,6 +601,7 @@
       showNameHint();
       return scheduleSave();
     }
+    if (btn.id === "starter-import") return document.getElementById("starter-file").click();
     if (btn.id === "starter-validate") return runValidate(true);
     if (btn.id === "starter-commit") return runCommit();
     if (btn.dataset.fixSection) return goTo(btn.dataset.fixSection);
@@ -644,6 +645,40 @@
     renderSection(table.dataset.sec);
     refreshNavStates();
     scheduleSave();
+  }
+
+  // --- Excel-Mappe vorbefüllen (Task 9) ---------------------------------------------------------------
+  // Der Server liest die Mappe (derselbe Parser wie der Gesamt-Import) und ERGÄNZT den gespeicherten Entwurf:
+  // Geräte und Zugänge werden angehängt, Netzkopf nur in leere Felder. Danach zeigt die Seite den neuen Stand.
+  async function importWorkbook(file) {
+    if (!file) return;
+    if (!S.id) S.dirty = true;
+    if (!(await flush()) || !S.id) return;
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const res = await fetch(`/api/starter/drafts/${S.id}/import-workbook`, { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      S.payload = obj(data.payload);
+      S.secrets = obj(data.secrets);
+      S.version = data.version;
+      S.validation = null;
+      completePayload();
+      F().forEach((s) => renderSection(s.key));
+      showValidation();
+      refreshNavStates();
+      setSaveState(`Aus Excel-Mappe vorbefüllt und gespeichert · ${timeLabel(new Date())}`);
+      const a = obj(data.added);
+      const skipped = list(data.skippedSheets);
+      const lines = [`${a.geraete || 0} Geräte, ${a.zugaenge || 0} Zugangsdaten und ${a.netzwerk || 0} Netzwerkangaben übernommen — vorhandene Eingaben blieben unverändert.`];
+      if (a.passwoerterOhneRecht) lines.push(`${a.passwoerterOhneRecht} Passwörter nicht übernommen: dafür fehlt dir das Recht „Passwörter ändern“.`);
+      if (skipped.length) lines.push(`Nicht übernommen: ${skipped.map((x) => `Blatt „${x.sheet}“ (${x.reason})`).join("; ")}.`);
+      const note = document.getElementById("starter-import-note");
+      if (note) note.innerHTML = `<div class="callout callout-ok"><strong>✓ Mappe gelesen.</strong><ul class="starter-issues">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>`;
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
   }
 
   // --- Navigation in der Seite ------------------------------------------------------------------------------------------
@@ -889,12 +924,13 @@
   }
 
   // --- Seite ----------------------------------------------------------------------------------------------------------------------------------
-  function headerHtml() {
+  function headerHtml(withImport) {
     const customersUrl = window.stack && window.stack.url ? window.stack.url("customers") : "";
     return `<div class="view-header"><div>
         <h1>Neuen Kunden einrichten</h1>
         <p class="measure muted">Alles, was du beim Kunden gesammelt hast, an einer Stelle eintragen. Pflicht ist nur der Firmenname — leere Abschnitte werden übersprungen. Erst „Alles anlegen“ schreibt in Kundenstamm, Dokumentation, Tickets und Status; bis dahin speichert sich der Entwurf von selbst.</p></div>
       <div class="view-header-actions">
+        ${withImport ? `<button type="button" class="btn btn-ghost" id="starter-import">Aus Excel-Mappe vorbefüllen</button><input type="file" id="starter-file" accept=".xlsx" hidden aria-label="Excel-Mappe wählen">` : ""}
         ${customersUrl ? `<a class="btn btn-ghost" href="${esc(customersUrl)}/#/kunden/neu">Nur Stammdaten anlegen</a>` : ""}
       </div></div>`;
   }
@@ -910,9 +946,10 @@
     const sections = F()
       .map((s) => `<section class="card" id="starter-sec-${s.key}" data-starter-section>${sectionHtml(s)}</section>`)
       .join("");
-    return `<div class="starter-page">${headerHtml()}
+    return `<div class="starter-page">${headerHtml(true)}
       ${draftsHtml()}
       <p class="muted" id="starter-saved" role="status" aria-live="polite">${S.id ? `Entwurf geöffnet · ${timeLabel(new Date())}` : "Noch nichts gespeichert — der Entwurf entsteht mit der ersten Eingabe."}</p>
+      <div id="starter-import-note" role="status" aria-live="polite"></div>
       <div class="side-nav-layout" id="starter-root">
         ${navHtml()}
         <div class="side-nav-main starter">
@@ -970,6 +1007,8 @@
     root.addEventListener("change", (e) => { onInput(e); onChange(e); });
     root.addEventListener("click", onClick);
     root.addEventListener("paste", onPaste);
+    const fileInput = document.getElementById("starter-file");
+    if (fileInput) fileInput.addEventListener("change", async () => { const f = fileInput.files[0]; fileInput.value = ""; await importWorkbook(f); });
     const draftsEl = document.getElementById("starter-drafts");
     if (draftsEl) draftsEl.addEventListener("click", async (e) => {
       const discard = e.target.closest("[data-discard]");
