@@ -12,6 +12,11 @@ Lizenzen und offene Vorschläge stehen klein unter dem Namen. Standardmäßig st
 Kunden oben (Alarme und nicht erreichbare Agenten zuerst); ein Klick auf einen Spaltenkopf oder
 die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Kunden.
 
+Ein neuer Kunde entsteht über **Neuen Kunden einrichten** auf der Startseite: ein Formular, das
+Standorte, Netzwerk, Zugänge, Schränke und Geräte gleich mit abfragt (siehe
+[Einen neuen Kunden aufnehmen](kapitel:neuer-kunde)). Gibt es einen Kunden im Kundenstamm, der hier
+noch keine Dokumentation hat, öffnet **Kunde anbinden** dasselbe Formular und übernimmt ihn.
+
 # Die Kundenseite
 
 Die Kundenseite nutzt die volle Bildschirmbreite. Im **Kopf** stehen der Name des Kunden mit

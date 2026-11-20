@@ -1,3 +1,27 @@
+# Aktualisierung 2026-11-20 — Kunden-Starter
+
+Neue Kunden entstehen über **„Neuen Kunden einrichten“** in `doku` (`#/kunde-einrichten`,
+`#/kunde-einrichten/<draftId>`); „Kunde anlegen“ im Kundenstamm und „Kunde anbinden“ in doku führen
+dorthin, der alte Schrank-Assistent (`openNewCustomerSetupWizard`) ist entfernt.
+
+- **Entwürfe**: Tabelle `starter_drafts` (Migration `doku/migrations/202611201800_kunden_starter.sql`,
+  dazu `locations.street/zip/city/access_notes/workplaces`), je Ersteller, Geheimnisse in
+  `secrets_enc` (AAD `starter_drafts:secrets_enc:<id>`), `version` gegen stilles Überschreiben (409),
+  Löschung nach 30 Tagen ohne Änderung. Feldliste `doku/public/starter-fields.js` (Server + Client),
+  Prüfung `doku/lib/starter-validate.js`.
+- **Ablauf „Alles anlegen“** (`doku/lib/starter-run.js`, `POST /api/starter/drafts/:id/commit`):
+  Rechte → Validierung (422) → Kunde zentral (`POST /api/internal/customers` bzw. Übernehmen per
+  `PUT`, `central_id` sofort im Entwurf, daher idempotent) → doku-Teil in **einer** Transaktion
+  (`doku/lib/starter-commit.js`, Audit-Events erst nach COMMIT) → Geheimnisse aus dem Entwurf löschen
+  → Nebendienste einzeln mit Nacharbeit (`retry`/`dismiss`): customers `POST
+  /api/internal/customers/:id/contacts` und `PUT …/groups`, tickets `POST /api/internal/contracts`,
+  status `from-lookup` (jetzt auch für doku; unbekannter Kunde → 409 `kunde_unbekannt`),
+  Enrollment-Profil 30 Tage. Portal-Einladungen laufen bewusst im Kundenstamm unter dem Konto des
+  Technikers (Deep-Link `#/kunden/<uuid>?einladen=<ids>`).
+- **Excel-Mappe vorbefüllen**: `POST /api/starter/drafts/:id/import-workbook`
+  (`doku/lib/starter-workbook.js`), ergänzt nur leere Felder.
+- Handbuch: Kapitel „Einen neuen Kunden aufnehmen“ (`know/handbuch/neuer-kunde.md`).
+
 # Aktualisierung 2026-09-26 — Tiefe-Runde (Fernsteuerung, Kundenportal, Rechte-Katalog, Abrechnung, M365)
 
 Zwischen 2026-09-21 und 2026-09-26 kamen zwei neue Apps dazu — `settings` (23.09) und `portal`

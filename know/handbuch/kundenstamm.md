@@ -8,6 +8,12 @@ kurz: Kundenliste mit Sortierung und Massenaktionen, Kundenakte, Ansprechpartner
 [Kunden](app:customers) ist der zentrale Kundenstamm. Warum das die Mitte des ganzen Systems ist,
 steht unter [So hängt alles zusammen](kapitel:zusammenhaenge).
 
+**Kunde anlegen** in der Kundenliste öffnet **Neuen Kunden einrichten** in der Dokumentation: ein
+Formular für Stammdaten, Ansprechpartner, Standorte, Netzwerk, Zugänge, Geräte und Vertrag, das mit
+einem Klick alles in den Apps anlegt (siehe [Einen neuen Kunden aufnehmen](kapitel:neuer-kunde)).
+Nur Name und Stammdaten, etwa für einen Interessenten, erfasst du dort über **Nur Stammdaten
+anlegen**.
+
 # Kundenliste
 
 Suche über Name, Kurzname, Nummer, Ort, E-Mail, Debitorennummer und Ansprechpartner. Filter nach
@@ -175,6 +181,11 @@ Apps, was dort schon steht. Wer einen Schritt überspringt, kann einen Grund ang
 Änderungsprotokoll. Sind alle Pflichtschritte erledigt, zeigt die Karte „✓ Einrichtung
 abgeschlossen“ und meldet das einmal als Ereignis in der Zeitleiste. Einrichten darf, wer „Kunden
 bearbeiten“ hat.
+
+Wurde der Kunde mit **Neuen Kunden einrichten** angelegt, zeigt die Karte beim Öffnen der Akte
+Stammdaten (wenn Anschrift und E-Mail oder Telefon eingetragen waren), Ansprechpartner,
+IT-Dokumentation und, falls gewählt, den Vertrag schon als ✓. Hat der Starter ein
+RMM-Installationspaket erzeugt, hakst du die Agent-Registrierung hier ab.
 
 # Abbau und Export-Paket
 
