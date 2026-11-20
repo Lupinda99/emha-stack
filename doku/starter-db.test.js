@@ -135,6 +135,71 @@ if (!enabled) {
     assert.deepEqual(left.rows.map((r) => r.id), [fresh.rows[0].id]);
   });
 
+  // --- Task 3: Schreibfunktionen in einer Transaktion -------------------------------------------
+  const dokuEvents = require("./lib/doku-events");
+  const { logAudit, flushAudits } = require("./lib/audit-log");
+  const { loadRecordWriters } = require("./test/starter-kit");
+
+  function captureEvents() {
+    const calls = [];
+    const original = dokuEvents.fromAudit;
+    dokuEvents.fromAudit = (e) => { calls.push(e); };
+    return { calls, restore: () => { dokuEvents.fromAudit = original; } };
+  }
+
+  test("insertRecordRow with client rolls back with transaction", async () => {
+    const { insertRecordRow, rt } = loadRecordWriters(db.pool);
+    const c = await db.pool.query(`INSERT INTO customers (name) VALUES ('Rollback GmbH') RETURNING id`);
+    const customerId = c.rows[0].id;
+    const ev = captureEvents();
+    const client = await db.pool.connect();
+    try {
+      const audit = [];
+      await client.query("BEGIN");
+      const item = await insertRecordRow({}, rt("access_credentials"), customerId, "Rollback GmbH",
+        { anwendung: "Router", benutzer: "admin", passwort: "geheim" }, "tester", "", { db: client, audit });
+      assert.ok(item.id);
+      assert.equal((await client.query(`SELECT count(*)::int AS n FROM access_credentials WHERE customer_id = $1`, [customerId])).rows[0].n, 1);
+      assert.equal(audit.length, 1, "Verlaufseintrag gesammelt");
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+      ev.restore();
+    }
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM access_credentials WHERE customer_id = $1`, [customerId])).rows[0].n, 0);
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE customer_id = $1`, [customerId])).rows[0].n, 0);
+    assert.equal(ev.calls.length, 0, "kein Ereignis für eine zurückgerollte Zeile");
+
+    // Ohne opts bleibt alles wie bisher: Pool, Verlauf und Ereignis sofort.
+    const ev2 = captureEvents();
+    try {
+      await insertRecordRow({}, rt("general_devices"), customerId, "Rollback GmbH", { name: "NAS01", ip_adresse: "192.168.10.6" }, "tester", "");
+    } finally {
+      ev2.restore();
+    }
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [customerId])).rows[0].n, 1);
+    assert.equal(ev2.calls.length, 1);
+  });
+
+  test("logAudit emit:false emits no event", async () => {
+    const c = await db.pool.query(`INSERT INTO customers (name) VALUES ('Ereignis GmbH') RETURNING id`);
+    const entry = { customerId: c.rows[0].id, customerName: "Ereignis GmbH", entityType: "general_device", entityName: "SRV01",
+      action: "created", actor: "tester", recordTable: "general_devices", recordId: 4711, deviceId: 4711 };
+    const ev = captureEvents();
+    try {
+      await logAudit(db.pool, entry, { emit: false });
+      assert.equal(ev.calls.length, 0);
+      assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE customer_id = $1`, [entry.customerId])).rows[0].n, 1);
+      flushAudits([entry]);
+      assert.equal(ev.calls.length, 1);
+      assert.equal(ev.calls[0].recordId, 4711);
+      await logAudit(db.pool, entry);
+      assert.equal(ev.calls.length, 2, "Vorgabe emit:true wie bisher");
+    } finally {
+      ev.restore();
+    }
+  });
+
   test("migration adds location address columns and starter_drafts", async () => {
     const c = await db.pool.query(`INSERT INTO customers (name) VALUES ('Starter Migration GmbH') RETURNING id`);
     const loc = await db.pool.query(

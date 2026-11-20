@@ -33,6 +33,8 @@ const userNavRoutes = require("./user-nav-routes");
 const registerRackRoutes = require("./rack-routes");
 const centralCustomers = require("./central-customers");
 const dokuEvents = require("./lib/doku-events");
+// Verlauf schreiben (logAudit) und Ereignisse nachreichen (flushAudits, Kunden-Starter).
+const { logAudit, flushAudits } = require("./lib/audit-log");
 const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { runDataMigrations } = require("./data-migrations");
 const { migratePostgres } = require("@emha/stack-core/migrate");
@@ -93,7 +95,7 @@ const deps = {
   get headerUtf8() { return headerUtf8; }, get insertRecordRow() { return insertRecordRow; },
   get ipInDhcpRange() { return ipInDhcpRange; }, get isAdminReq() { return isAdminReq; },
   get isLikelyUserDevice() { return isLikelyUserDevice; }, get locationInfo() { return locationInfo; },
-  get logAudit() { return logAudit; }, get lookupMacVendor() { return lookupMacVendor; },
+  get logAudit() { return logAudit; }, get flushAudits() { return flushAudits; }, get lookupMacVendor() { return lookupMacVendor; },
   get maskSecret() { return maskSecret; }, get mergeDeviceRows() { return mergeDeviceRows; },
   get meshClient() { return meshClient; }, get meshUsers() { return meshUsers; },
   get migrationsReady() { return migrationsReady; }, get normName() { return normName; },
@@ -105,6 +107,7 @@ const deps = {
   get pool() { return pool; }, get publicBaseUrl() { return publicBaseUrl; },
   get purgeDeletedCustomers() { return purgeDeletedCustomers; },
   get racksForCustomer() { return racksForCustomer; },
+  get rackOverlaps() { return rackOverlaps; }, get createRackPorts() { return createRackPorts; },
   get registerAttachmentRoutes() { return registerAttachmentRoutes; },
   get registerRecordType() { return registerRecordType; },
   get requirePermission() { return requirePermission; },
@@ -849,37 +852,6 @@ function publicBaseUrl(req) {
 
 const DEVICE_TYPES = ["switch", "patchpanel", "firewall", "router", "server", "ups", "other"];
 
-// Kept independent of the audited row (see schema: customer_id is ON DELETE SET NULL) so deleting
-// a customer doesn't take its own history down with it — customer_name is captured at write time
-// so the log still reads sensibly afterwards.
-// Seit Migration 006 (Kap. 112) zusaetzlich: result (ok | denied | error), Geraet/Agent/Standort
-// als reine Zahlen ohne Fremdschluessel (ueberleben das Loeschen, Kap. 113) und automatisch die
-// Anfragekennung, Herkunft und Sitzung der laufenden Anfrage aus request-context.js. Die Tabelle
-// ist fuer die App-Rolle append-only — UPDATE/DELETE wuerden hier mit "permission denied" enden.
-// recordTable/recordId (Migration 045): welcher Datensatz gemeint ist — gesetzt vom
-// Passwort-Einzelabruf, damit das Offboarding weiß, welche Kennwörter jemand gesehen hat.
-async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor,
-  result, deviceId, agentId, locationId, recordTable, recordId }) {
-  const ctx = requestContext.current();
-  // Öffentliche API (lib/rmm-api.js viaApiMiddleware): jeder Eintrag dieser Anfrage nennt den Schlüssel.
-  if (ctx.via) detail = [detail, ctx.via].filter(Boolean).join(" · ");
-  await db.query(
-    `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor,
-                            request_id, session_id, source_ip, result, device_id, agent_id, location_id,
-                            record_table, record_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-    [customerId || null, customerName || "", entityType, entityName || "", action, detail || "", actor || "unbekannt",
-     ctx.requestId, ctx.sessionId, ctx.sourceIp, result || "ok",
-     Number.isInteger(deviceId) ? deviceId : null, Number.isInteger(agentId) ? agentId : null,
-     Number.isInteger(locationId) ? locationId : null,
-     recordTable ? String(recordTable) : null, Number.isInteger(recordId) ? recordId : null]
-  );
-  // Ereignis-Rückgrat (2026-10-01): device.created, device.linked, credential.viewed entstehen aus
-  // dem Verlauf — so erfasst jeder Weg (Formular, Import, Agent, Netzwerk-Scan) sie ohne eigene
-  // Aufrufstelle. Über den Pool, nicht über die Transaktion des Aufrufers; nicht abgewartet.
-  dokuEvents.fromAudit({ customerId, entityType, entityName, action, actor, deviceId, recordTable, recordId });
-}
-
 // Rendered as a real <a href> in the rack view — restrict to http(s) so a saved value can never
 // become a javascript:/data: URI. All current users are equally-trusted internal staff (no
 // per-user ACL, by original design), but this costs nothing and closes the gap regardless.
@@ -944,7 +916,7 @@ require("./routes/locations")(app, deps);
 // app.listen() auf und lässt sich deshalb in keinem Test laden — die gesamte Schrank-Welt war
 // damit ungetestet. Die gemeinsamen Helfer kommen von hier; getRackFullData und racksForCustomer
 // kommen zurück, weil der PDF-Export und GET /api/customers/:id sie brauchen.
-const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
+const { getRackFullData, racksForCustomer, overlaps: rackOverlaps, createPorts: createRackPorts } = registerRackRoutes(app, {
   pool, logAudit, currentUser, isAdminReq, viaAssistant, safeUrl, parseVlanList,
   publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES,
 });

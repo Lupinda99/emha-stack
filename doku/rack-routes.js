@@ -97,8 +97,9 @@ module.exports = function registerRackRoutes(app, deps) {
     };
   }
 
-  async function overlaps(rackId, positionU, heightU, excludeDeviceId) {
-    const { rows } = await pool.query(
+  // `db`: ein Client in einer offenen Transaktion sieht auch dort eben angelegte Geräte (Kunden-Starter).
+  async function overlaps(rackId, positionU, heightU, excludeDeviceId, db = pool) {
+    const { rows } = await db.query(
       `SELECT id FROM devices WHERE rack_id = $1::int AND id <> COALESCE($4::int, 0)
          AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
       [rackId, positionU, heightU, excludeDeviceId || null]
@@ -964,6 +965,7 @@ module.exports = function registerRackRoutes(app, deps) {
   });
 
   // Nur, was server.js wirklich braucht: getRackFullData für den PDF-Export,
-  // racksForCustomer für GET /api/customers/:id.
-  return { getRackFullData, racksForCustomer };
+  // racksForCustomer für GET /api/customers/:id; overlaps und createPorts für den Kunden-Starter
+  // (lib/starter-commit.js legt Schrank-Geräte in seiner eigenen Transaktion an).
+  return { getRackFullData, racksForCustomer, overlaps, createPorts };
 };

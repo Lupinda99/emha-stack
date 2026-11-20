@@ -21,16 +21,17 @@ module.exports = function register(app, deps) {
   const FK_FIELD_SPECS = {
     location_id: {
       error: "Ungültiger Standort.",
-      check: async (id, customerId) => {
-        const { rows } = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [id, customerId]);
+      check: async (id, customerId, db = pool) => {
+        const { rows } = await db.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [id, customerId]);
         return rows.length > 0;
       },
     },
   };
 
   // Returns the integer to store, or null for "not set". Throws a plain Error carrying `.status` so
-  // the route's own catch/next path turns it into a 400 instead of a 500.
-  async function fkFieldValue(field, raw, customerId) {
+  // the route's own catch/next path turns it into a 400 instead of a 500. `db`: ein Client in einer
+  // offenen Transaktion sieht auch dort eben angelegte Standorte (Kunden-Starter).
+  async function fkFieldValue(field, raw, customerId, db = pool) {
     const spec = FK_FIELD_SPECS[field];
     const value = raw === undefined || raw === null ? "" : String(raw).trim();
     if (!value) return null;
@@ -39,7 +40,7 @@ module.exports = function register(app, deps) {
       err.status = 400;
       throw err;
     }
-    if (!(await spec.check(Number(value), customerId))) {
+    if (!(await spec.check(Number(value), customerId, db))) {
       const err = new Error(spec.error);
       err.status = 400;
       throw err;
@@ -96,10 +97,15 @@ module.exports = function register(app, deps) {
   // eine IP/MAC, die die Feldprüfung nicht besteht, bleibt als Rohtext stehen, statt den ganzen
   // Import mitten im Lauf mit 400 abzubrechen — sie stammt aus einem Scan, nicht aus einer Eingabe.
   // Datumsfelder bleiben auch dort streng (sie legen sonst die Fristen lahm).
+  // opts.db (Kunden-Starter): ein pg-Client in einer offenen Transaktion statt des Pools — alle
+  // Prüfabfragen und das INSERT laufen dann darin. opts.audit (Array): der Verlaufseintrag wird in
+  // derselben Transaktion ohne Ereignis geschrieben (logAudit emit:false) und hier gesammelt; der
+  // Aufrufer reicht die Ereignisse nach dem COMMIT mit flushAudits(opts.audit) nach.
   async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail, opts = {}) {
+    const db = opts.db || pool;
     if (rt.table === "it_users") body = await autoLinkGeneralDevice(customerId, body);
     const fkValues = {};
-    for (const f of rt.intFields || []) fkValues[f] = await fkFieldValue(f, body[f], customerId);
+    for (const f of rt.intFields || []) fkValues[f] = await fkFieldValue(f, body[f], customerId, db);
     // Vor dem INSERT, nicht mittendrin: wirft enumFieldValue, ist noch nichts geschrieben.
     const enumValues = {};
     for (const f of rt.enumFields || []) enumValues[f] = enumFieldValue(f, body[f]);
@@ -112,7 +118,7 @@ module.exports = function register(app, deps) {
         dateValues[f] = String(body[f] ?? "").trim();
       }
     }
-    await assertUniqueInCustomer(rt, customerId, dateValues, null);
+    await assertUniqueInCustomer(rt, customerId, dateValues, null, db);
     const values = rt.fields.map((f) => {
       if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
       if (f === rt.urlField) return safeUrl(body[f]);
@@ -122,13 +128,13 @@ module.exports = function register(app, deps) {
       if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
       return String(body[f] || "").trim();
     });
-    const { rows } = await pool.query(
+    const { rows } = await db.query(
       `INSERT INTO ${rt.table} (customer_id, ${rt.fields.join(", ")}, created_by)
      VALUES ($1, ${rt.fields.map((_, i) => `$${i + 2}`).join(", ")}, $${rt.fields.length + 2}) RETURNING *`,
       [customerId, ...values, actor]
     );
     const item = publicRecord(rt, rows[0], customerId);
-    await logAudit(pool, {
+    const entry = {
       customerId,
       customerName,
       entityType: rt.entityType,
@@ -139,7 +145,13 @@ module.exports = function register(app, deps) {
       recordTable: rt.table,
       recordId: rows[0].id,
       ...(rt.table === "general_devices" ? { deviceId: rows[0].id } : {}),
-    });
+    };
+    if (Array.isArray(opts.audit)) {
+      await logAudit(db, entry, { emit: false });
+      opts.audit.push(entry);
+    } else {
+      await logAudit(pool, entry);
+    }
     return item;
   }
 
@@ -189,11 +201,11 @@ module.exports = function register(app, deps) {
   // Eindeutig je Kunde (bisher nur vlans.vlan_id): ein zweites VLAN 10 beim selben Kunden ist ein
   // Tippfehler, kein zweites Netz. Nur für einen neuen oder geänderten Wert geprüft (`values` enthält
   // nur solche), ein leerer Wert zählt nicht. Wirft wie typedFieldValue einen 400er.
-  async function assertUniqueInCustomer(rt, customerId, values, ownId) {
+  async function assertUniqueInCustomer(rt, customerId, values, ownId, db = pool) {
     for (const f of rt.uniqueFields || []) {
       const v = values[f];
       if (v === undefined || v === "" || v === null) continue;
-      const { rows } = await pool.query(
+      const { rows } = await db.query(
         `SELECT 1 FROM ${rt.table} WHERE customer_id = $1 AND ${f} = $2 AND ($3::int IS NULL OR id <> $3) LIMIT 1`,
         [customerId, v, ownId]
       );
