@@ -5709,7 +5709,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     ${aiSettingsHtml(cfg.aiTriage)}
 
     <section class="card admin-sec" data-sec="reportauto">
-      <h2>Monatsbericht</h2>
+      <h2>Berichtsversand</h2>
       <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
       <form id="ra-form" class="stack">
         <label class="switch-line"><input type="checkbox" role="switch" id="ra-enabled" ${cfg.reportMonthlyAuto ? "checked" : ""}> Monatsbericht automatisch versenden</label>
