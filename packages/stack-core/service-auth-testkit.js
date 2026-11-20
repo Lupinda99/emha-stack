@@ -15,7 +15,7 @@ const serviceAuth = require("./service-auth");
 const APPS = ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "portal", "profile",
   "runbooks", "settings", "share", "sites", "speak", "status", "tickets"];
 const keys = new Map();
-const envName = (app) => app.toUpperCase().replace(/-/g, "_");
+const keyVar = (app) => `SERVICE_KEY_${app.toUpperCase().replace(/-/g, "_")}`;
 
 function pair(app) {
   if (!keys.has(app)) {
@@ -34,7 +34,7 @@ function install(self, { env = process.env, extra = [], off } = {}) {
   const apps = [...new Set([...APPS, ...extra, self].filter(Boolean))];
   env.SERVICE_PUBKEYS = apps.map((a) => `${a}:${pair(a).pub}`).join(",");
   if (self) {
-    env[`SERVICE_KEY_${envName(self)}`] = pair(self).priv;
+    env[keyVar(self)] = pair(self).priv;
     env.SERVICE_APP = self;
   }
   if (off !== undefined) setOff(env, off);
@@ -64,28 +64,26 @@ function uninstall(self, { env = process.env } = {}) {
   delete env.SERVICE_PUBKEYS;
   delete env.SERVICE_APP;
   delete env.SERVICE_OFF;
-  if (self) delete env[`SERVICE_KEY_${envName(self)}`];
+  if (self) delete env[keyVar(self)];
   serviceAuth._reset();
 }
 
 // Führt fn im Zustand „nicht eingerichtet" aus (ohne SERVICE_KEY_<SELF>) und richtet danach wieder
 // ein — für Tests des Rückfalls „Anbindung aus". fn darf async sein.
 async function without(self, fn, { env = process.env } = {}) {
-  const saved = { key: env[`SERVICE_KEY_${envName(self)}`], app: env.SERVICE_APP, pub: env.SERVICE_PUBKEYS, off: env.SERVICE_OFF };
+  const names = [keyVar(self), "SERVICE_APP", "SERVICE_PUBKEYS", "SERVICE_OFF"];
+  const saved = names.map((name) => [name, env[name]]);
   uninstall(self, { env });
   try {
     return await fn();
   } finally {
-    if (saved.key !== undefined) env[`SERVICE_KEY_${envName(self)}`] = saved.key;
-    if (saved.app !== undefined) env.SERVICE_APP = saved.app;
-    if (saved.pub !== undefined) env.SERVICE_PUBKEYS = saved.pub;
-    if (saved.off !== undefined) env.SERVICE_OFF = saved.off;
+    for (const [name, value] of saved) if (value !== undefined) env[name] = value;
   }
 }
 
 // Ein frisches Token von iss an aud (jedes nur einmal gültig, Wiederholsperre).
 function token(iss, aud, opts = {}) {
-  return serviceAuth.signServiceToken({ iss, aud, ...opts, env: { [`SERVICE_KEY_${envName(iss)}`]: pair(iss).priv } });
+  return serviceAuth.signServiceToken({ iss, aud, ...opts, env: { [keyVar(iss)]: pair(iss).priv } });
 }
 
 // Header-Objekt { "X-Service-Token": … } für einen Aufruf von iss an aud, optional mit weiteren Headern.
@@ -115,7 +113,7 @@ function accepts(req, aud) {
 // Private Schlüssel weiterer Apps in die Umgebung legen — für Tests, in denen eine Bibliothek im
 // selben Prozess als andere App spricht (z. B. customers-sync als tickets gegen den echten Kundenstamm).
 function addKeys(...apps) {
-  for (const a of apps) process.env[`SERVICE_KEY_${envName(a)}`] = pair(a).priv;
+  for (const a of apps) process.env[keyVar(a)] = pair(a).priv;
 }
 
 // Kopie eines Header-Objekts ohne Dienst-Token (für Negativtests: „nur das alte Geheimnis").
@@ -127,7 +125,7 @@ function strip(h) {
 
 // Umgebung, in der `iss` selbst signieren kann (für Absender-Tests mit eigenem env-Objekt).
 function envFor(iss, base = {}) {
-  return { ...base, [`SERVICE_KEY_${envName(iss)}`]: pair(iss).priv, SERVICE_PUBKEYS: install(null, { env: {} }).SERVICE_PUBKEYS };
+  return { ...base, [keyVar(iss)]: pair(iss).priv, SERVICE_PUBKEYS: install(null, { env: {} }).SERVICE_PUBKEYS };
 }
 
 module.exports = { APPS, install, uninstall, on, off, without, accepts, strip, keys: addKeys, token, headers, envFor, pair };

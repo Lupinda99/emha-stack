@@ -29,6 +29,8 @@ const TABLE = "stack_migrations";
 const NAME_RE = /^(\d{12})_([a-z0-9][a-z0-9_]*)\.(sql|js)$/;
 // Fester Schlüssel für pg_advisory_lock. Advisory-Locks gelten je Datenbank, jede App hat ihre eigene.
 const PG_LOCK_KEY = 4_731_820_311;
+// Stummes Protokoll für Tests und Prüfskripte (log: quiet).
+const quiet = { log() {}, warn() {} };
 
 // Prüfsumme über den Inhalt mit vereinheitlichten Zeilenenden: ein Windows-Checkout (CRLF) soll
 // nicht als „geänderte Datei" gelten.
@@ -62,8 +64,11 @@ function validateMigrations(list) {
   const problems = [];
   const seen = new Map();
   for (const m of list) {
-    const [y, mo, d, h, mi] = [m.stamp.slice(0, 4), m.stamp.slice(4, 6), m.stamp.slice(6, 8), m.stamp.slice(8, 10), m.stamp.slice(10, 12)].map(Number);
-    if (y < 2026 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) problems.push(`${m.name}: ungültiger Zeitstempel`);
+    const part = (from, to) => Number(m.stamp.slice(from, to));
+    const [year, month, day, hour, minute] = [part(0, 4), part(4, 6), part(6, 8), part(8, 10), part(10, 12)];
+    if (year < 2026 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) {
+      problems.push(`${m.name}: ungültiger Zeitstempel`);
+    }
     if (seen.has(m.slug)) problems.push(`${m.name}: Name „${m.slug}" doppelt (auch in ${seen.get(m.slug)})`);
     else seen.set(m.slug, m.name);
   }
@@ -97,16 +102,14 @@ function checkApplied(files, applied, log) {
   }
 }
 
-const quiet = { log() {}, warn() {} };
-
 // SQLite (better-sqlite3 oder node:sqlite). Synchron, gibt die Namen der neu angewendeten Dateien zurück.
 // PRAGMA foreign_keys lässt sich in einer Transaktion nicht umschalten — solche Umbauten gehören
 // nicht in eine Datei-Migration.
 function migrateSqlite(db, { dir, legacy = null, ctx = {}, log = console } = {}) {
   const files = listMigrations(dir, { legacy });
   db.exec(`CREATE TABLE IF NOT EXISTS ${TABLE} (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)`);
-  const readApplied = () => new Map(db.prepare(`SELECT name, checksum FROM ${TABLE}`).all().map((r) => [r.name, r.checksum]));
-  checkApplied(files, readApplied(), log);
+  const applied = db.prepare(`SELECT name, checksum FROM ${TABLE}`).all().map((r) => [r.name, r.checksum]);
+  checkApplied(files, new Map(applied), log);
   const done = [];
   for (const m of files) {
     db.exec("BEGIN IMMEDIATE");
@@ -116,8 +119,9 @@ function migrateSqlite(db, { dir, legacy = null, ctx = {}, log = console } = {})
         db.exec("COMMIT");
         continue;
       }
-      if (m.kind === "sql") db.exec(m.text);
-      else {
+      if (m.kind === "sql") {
+        db.exec(m.text);
+      } else {
         const result = loadJs(m)(db, ctx);
         if (result && typeof result.then === "function") throw new Error("SQLite-Migrationen laufen synchron, up() darf kein Promise liefern");
       }

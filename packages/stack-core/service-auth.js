@@ -81,9 +81,9 @@ function privateKeyFor(app, env = process.env) {
   if (privCache.has(b64)) return privCache.get(b64);
   let key = null;
   try {
-    key = crypto.createPrivateKey({ key: Buffer.from(b64, "base64"), format: "der", type: "pkcs8" });
-    if (key.asymmetricKeyType !== "ed25519") key = null;
-  } catch { key = null; }
+    const parsed = crypto.createPrivateKey({ key: Buffer.from(b64, "base64"), format: "der", type: "pkcs8" });
+    if (parsed.asymmetricKeyType === "ed25519") key = parsed;
+  } catch { /* ungültig → null */ }
   if (!key) warnOnce(`badpriv:${app}`, `service-auth (${app}): ${keyVar(app)} ist kein gültiger Ed25519-Schlüssel — Dienstaufrufe gehen ohne Token raus und werden abgelehnt.`);
   if (privCache.size > 50) privCache.clear();
   privCache.set(b64, key);
@@ -128,7 +128,8 @@ function isReady(env = process.env) {
 // früheren Einzel-Schalter je Geheimnis (CUSTOMERS_INTERNAL_SECRET gesetzt? …); SERVICE_OFF nutzen
 // vor allem Tests, im Betrieb ist es leer.
 function canCall(target, env = process.env) {
-  const t = normalizeApp(target) === "sites-gateway" ? "sites" : normalizeApp(target);
+  const normalized = normalizeApp(target);
+  const t = normalized === "sites-gateway" ? "sites" : normalized;
   if (!t || !isReady(env)) return false;
   const off = String(env.SERVICE_OFF || "").split(",").map(normalizeApp).filter(Boolean);
   return !off.includes(t) && publicKeys(env).has(t);
@@ -141,8 +142,8 @@ function startupCheck({ app, env = process.env, log = console } = {}) {
     warnOnce(`start:key:${me}`, `service-auth (${me}): ${keyVar(me)} fehlt — Dienstaufrufe von und zu dieser App schlagen fehl (scripts/secrets/add-service-keys.sh).`, log);
   } else if (publicKeys(env).size === 0) {
     warnOnce(`start:pub:${me}`, `service-auth (${me}): SERVICE_PUBKEYS fehlt — eingehende Tokens sind nicht prüfbar, Dienst-Routen lehnen alles ab.`, log);
-  } else {
-    if (typeof log.log === "function") log.log(`service-auth (${me}): eingerichtet — Dienst-Routen nur per Token.`);
+  } else if (typeof log.log === "function") {
+    log.log(`service-auth (${me}): eingerichtet — Dienst-Routen nur per Token.`);
   }
 }
 
