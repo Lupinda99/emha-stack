@@ -211,7 +211,7 @@
 
 ### Task 11: Review, CI, live, Generalprobe
 
-- [ ] Step 1: `code-simplifier` über den Branch, danach Code-Review (Opus) des ganzen Branches; Befunde beheben.
-- [ ] Step 2: Push-Weg laut CLAUDE.md (emha01-CI; unterwegs Remote `vps`), Backup vor Migration, `promote.sh`.
-- [ ] Step 3: Browser-Generalprobe per Subagent (frischer Kontext, e2e-admin): Mockup-Daten eintragen, Entwurf neu laden, Interessent übernehmen (vorher anlegen), „Alles anlegen“, Ergebnis prüfen in Kundenstamm/doku/tickets/status, Sammel-Einladung, hell + dunkel + 375 px; e2e-ohne-rmm/-lesend: Sperren sichtbar. Danach Testkunde über den normalen Löschweg löschen und Reste prüfen.
-- [ ] Step 4: Memory-Datei `emha_app_kunden_starter_2026_11_20.md` + MEMORY.md-Zeile.
+- [~] Step 1: `code-simplifier` über den Branch, danach Code-Review (Opus) des ganzen Branches; Befunde beheben. — Subagents vom Hook blockiert; Review der Kernpfade in der Hauptsitzung (efbc7483), kein code-simplifier-Lauf.
+- [x] Step 2: Push-Weg laut CLAUDE.md (emha01-CI; unterwegs Remote `vps`), Backup vor Migration, `promote.sh`.
+- [x] Step 3: Browser-Generalprobe (Skript `emha-visual/_ks-live/run.mjs`): alles grün; Befunde behoben (Standort-Adresse unsichtbar → 5d78f43b, Sperrseite → 1fe02159). Testkunde gelöscht und endgültig entfernt, keine Reste in doku/tickets/status.
+- [x] Step 4: Memory-Datei `emha_app_kunden_starter_2026_11_20.md` + MEMORY.md-Zeile.
