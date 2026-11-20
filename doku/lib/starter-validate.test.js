@@ -77,6 +77,15 @@ test("warns on duplicate ip", () => {
   assert.ok(paths(r.warnings).includes("geraete.1.ip"));
 });
 
+test("warns when wlan vlan is not in the vlan list", () => {
+  const r = validateDraft(base({
+    standorte: [{ name: "Hauptsitz" }],
+    netzwerk: [{ standortIndex: 0, vlans: [{ vlan_id: "10" }], wlans: [{ ssid: "Office", vlan: "10" }, { ssid: "Gast", vlan: "30" }] }],
+  }), {});
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(paths(r.warnings), ["netzwerk.0.wlans.1.vlan"]);
+});
+
 test("rejects malformed network fields and contact email", () => {
   const r = validateDraft(base({
     kontakte: [{ name: "Anna", email: "keine-mail" }],

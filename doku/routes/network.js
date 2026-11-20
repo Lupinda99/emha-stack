@@ -134,12 +134,11 @@ module.exports = function register(app, deps) {
     if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
     const ssid = (req.body.ssid || "").trim();
     if (!ssid) return res.status(400).json({ error: "SSID fehlt" });
-    const aad = fieldAad("wlans", "passwort", loc.customer_id);
     if (denySecretChange(req, res, req.body.passwort, null, null)) return;
-    const { rows } = await pool.query(
-      `INSERT INTO wlans (location_id, ssid, passwort, verschluesselung, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [req.params.id, ssid, encryptField(req.body.passwort, aad), (req.body.verschluesselung || "").trim(), currentUser(req)]
-    );
+    const row = await insertWlan(pool, {
+      locationId: req.params.id, customerId: loc.customer_id, ssid, passwort: req.body.passwort,
+      verschluesselung: req.body.verschluesselung, actor: currentUser(req),
+    });
     await logAudit(pool, {
       customerId: loc.customer_id,
       customerName: loc.customer_name,
@@ -148,8 +147,19 @@ module.exports = function register(app, deps) {
       action: "created",
       actor: currentUser(req),
     });
-    res.status(201).json({ item: maskSecret(rows[0], "passwort") });
+    res.status(201).json({ item: maskSecret(row, "passwort") });
   });
+
+  // Ein WLAN anlegen — von der Route oben und vom Kunden-Starter (lib/starter-commit.js, dort mit
+  // dem Client seiner Transaktion als `db`). Passwort mit der Kunden-AAD wie überall.
+  async function insertWlan(db, { locationId, customerId, ssid, passwort, verschluesselung, actor }) {
+    const aad = fieldAad("wlans", "passwort", customerId);
+    const { rows } = await db.query(
+      `INSERT INTO wlans (location_id, ssid, passwort, verschluesselung, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [locationId, ssid, encryptField(passwort, aad), String(verschluesselung || "").trim(), actor]
+    );
+    return rows[0];
+  }
 
   app.patch("/api/wlans/:id", async (req, res) => {
     const existingRes = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
@@ -337,6 +347,6 @@ module.exports = function register(app, deps) {
   }
 
 
-  return { RECORD_TYPE_REGISTRY, autoLinkGeneralDevice, ipInDhcpRange, isLikelyUserDevice, normName,
+  return { RECORD_TYPE_REGISTRY, autoLinkGeneralDevice, insertWlan, ipInDhcpRange, isLikelyUserDevice, normName,
     parseDhcpRange };
 };

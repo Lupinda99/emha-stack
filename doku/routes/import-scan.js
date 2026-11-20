@@ -195,8 +195,11 @@ module.exports = function register(app, deps) {
   // the admin left in the review form: an explicit empty value here must never clobber an
   // already-documented field, so this is a targeted UPDATE of just these columns (COALESCE-by-hand
   // via CASE), never a full-row upsert like the plain PUT /network-overview route does.
-  async function upsertNetworkOverviewPartial(locationId, customerId, customerName, actor, net, detail) {
+  // opts.db/opts.audit wie bei insertRecordRow (Kunden-Starter): Client einer offenen Transaktion,
+  // Verlauf darin ohne Ereignis, Eintrag gesammelt für flushAudits nach dem COMMIT.
+  async function upsertNetworkOverviewPartial(locationId, customerId, customerName, actor, net, detail, opts = {}) {
     if (!net || !net.include) return;
+    const db = opts.db || pool;
     const domaene = String(net.domaene || "").trim();
     const dns = String(net.dns || "").trim();
     const gateway = String(net.gateway || "").trim();
@@ -204,7 +207,7 @@ module.exports = function register(app, deps) {
     const dhcpBereich = String(net.dhcp_bereich || "").trim();
     const oeffentlicheIp = String(net.oeffentliche_ip || "").trim();
     const domaenenAdmin = String(net.domaenen_admin || "").trim();
-    await pool.query(
+    await db.query(
       `INSERT INTO network_overview (location_id, customer_id, domaene, dns, gateway, ip_adressbereich, dhcp_bereich, oeffentliche_ip, domaenen_admin, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
      ON CONFLICT (location_id) DO UPDATE SET
@@ -218,7 +221,7 @@ module.exports = function register(app, deps) {
        updated_at = now()`,
       [locationId, customerId, domaene, dns, gateway, ipAdressbereich, dhcpBereich, oeffentlicheIp, domaenenAdmin]
     );
-    await logAudit(pool, {
+    const entry = {
       customerId,
       customerName,
       entityType: "network_overview",
@@ -226,7 +229,13 @@ module.exports = function register(app, deps) {
       action: "updated",
       detail,
       actor,
-    });
+    };
+    if (Array.isArray(opts.audit)) {
+      await logAudit(db, entry, { emit: false });
+      opts.audit.push(entry);
+    } else {
+      await logAudit(pool, entry);
+    }
   }
 
   // --- Windows-Server-Import (public/export-windows-server.ps1) ---

@@ -37,14 +37,36 @@ function parseHe(raw) {
 }
 
 function hasAny(row, keys) {
-  return keys.some((k) => str(row[k]) !== "");
+  return keys.some((k) => str(obj(row)[k]) !== "");
 }
+
+// Woran eine benutzte Zeile zu erkennen ist (Geheimnisse zählen zusätzlich, siehe unten).
+// lib/starter-commit.js benutzt dieselbe Liste — geprüft und geschrieben wird dieselbe Zeilenmenge.
+const USED = {
+  kontakt: ["name", "email", "telefon"],
+  standort: ["name", "strasse", "plz", "ort", "zugang", "arbeitsplaetze"],
+  internet: ["provider", "anschluss", "bandbreite", "oeffentliche_ip", "kundennummer"],
+  lan: ["netz", "gateway", "dns", "dhcp", "domaene"],
+  vlan: ["vlan_id", "name", "netz", "zweck"],
+  wlan: ["ssid", "vlan"],
+  zugang: ["adresse", "benutzer"],
+  schrank: ["name", "height_u"],
+  geraet: ["name", "modell", "ip", "he"],
+};
 
 // Ein Schrank-/Standort-Verweis: "" = keiner, sonst Index in die Liste.
 function indexValue(raw) {
   const s = str(raw);
   if (s === "") return null;
   return /^\d+$/.test(s) ? Number(s) : NaN;
+}
+
+// Standort eines Schranks: ohne Angabe der einzige benutzte Standort, sonst null.
+function rackStandortIndex(schrank, standorte) {
+  const si = indexValue(obj(schrank).standortIndex);
+  if (si !== null) return si;
+  const used = list(standorte).map((s) => hasAny(s, USED.standort));
+  return used.filter(Boolean).length === 1 ? used.indexOf(true) : null;
 }
 
 function validateDraft(payload, secrets) {
@@ -71,7 +93,7 @@ function validateDraft(payload, secrets) {
   // --- Ansprechpartner
   list(p.kontakte).forEach((raw, i) => {
     const k = obj(raw);
-    if (!hasAny(k, ["name", "email", "telefon"])) return;
+    if (!hasAny(k, USED.kontakt)) return;
     counts.kontakte++;
     if (!str(k.name)) err(`kontakte.${i}.name`, "Name fehlt.");
     if (str(k.email) && !EMAIL_RE.test(str(k.email))) err(`kontakte.${i}.email`, `„${str(k.email)}“ ist keine E-Mail-Adresse.`);
@@ -79,7 +101,7 @@ function validateDraft(payload, secrets) {
 
   // --- Standorte
   const standorte = list(p.standorte);
-  const standortUsed = standorte.map((raw) => hasAny(obj(raw), ["name", "strasse", "plz", "ort", "zugang", "arbeitsplaetze"]));
+  const standortUsed = standorte.map((raw) => hasAny(raw, USED.standort));
   standorte.forEach((raw, i) => {
     if (!standortUsed[i]) return;
     const s = obj(raw);
@@ -98,10 +120,10 @@ function validateDraft(payload, secrets) {
     const lan = obj(n.lan);
     const vlans = list(n.vlans);
     const wlans = list(n.wlans);
-    const used = hasAny(internet, ["provider", "anschluss", "bandbreite", "oeffentliche_ip", "kundennummer"])
-      || hasAny(lan, ["netz", "gateway", "dns", "dhcp", "domaene"])
-      || vlans.some((v) => hasAny(obj(v), ["vlan_id", "name", "netz", "zweck"]))
-      || wlans.some((w, j) => hasAny(obj(w), ["ssid", "vlan"]) || str(sec[`netzwerk.${i}.wlans.${j}.passwort`]));
+    const used = hasAny(internet, USED.internet)
+      || hasAny(lan, USED.lan)
+      || vlans.some((v) => hasAny(v, USED.vlan))
+      || wlans.some((w, j) => hasAny(w, USED.wlan) || str(sec[`netzwerk.${i}.wlans.${j}.passwort`]));
     if (!used) return;
     if (!validStandort(indexValue(n.standortIndex))) err(`netzwerk.${i}.standortIndex`, "Dieses Netzwerk gehört zu keinem Standort.");
 
@@ -115,7 +137,7 @@ function validateDraft(payload, secrets) {
 
     vlans.forEach((rawV, j) => {
       const v = obj(rawV);
-      if (!hasAny(v, ["vlan_id", "name", "netz", "zweck"])) return;
+      if (!hasAny(v, USED.vlan)) return;
       counts.vlans++;
       const path = `netzwerk.${i}.vlans.${j}`;
       const r = fieldValidate.validateField("vlanId", v.vlan_id);
@@ -130,16 +152,30 @@ function validateDraft(payload, secrets) {
     wlans.forEach((rawW, j) => {
       const w = obj(rawW);
       const pw = str(sec[`netzwerk.${i}.wlans.${j}.passwort`]);
-      if (!hasAny(w, ["ssid", "vlan"]) && !pw) return;
+      if (!hasAny(w, USED.wlan) && !pw) return;
       counts.wlans++;
       if (!str(w.ssid)) err(`netzwerk.${i}.wlans.${j}.ssid`, "SSID fehlt.");
+    });
+  });
+
+  // Das WLAN-Feld „VLAN“ hat in der Tabelle wlans keine Spalte — gespeichert wird es beim passenden
+  // VLAN des Entwurfs („WLAN <SSID>“ in dessen Bemerkung). Ohne passendes VLAN ginge es verloren.
+  list(p.netzwerk).forEach((raw, i) => {
+    list(obj(raw).wlans).forEach((rawW, j) => {
+      const w = obj(rawW);
+      const vlan = str(w.vlan);
+      if (!vlan || !str(w.ssid)) return;
+      const r = fieldValidate.validateField("vlanId", vlan);
+      if (!r.ok || !vlanSeen.has(r.value)) {
+        warn(`netzwerk.${i}.wlans.${j}.vlan`, `VLAN „${vlan}“ steht nicht in der VLAN-Liste — die Zuordnung wird nicht gespeichert.`);
+      }
     });
   });
 
   // --- Zugangsdaten (eine Zeile mit nur „Wofür“ ist eine unbenutzte Vorschlagszeile)
   list(p.zugaenge).forEach((raw, i) => {
     const z = obj(raw);
-    if (!hasAny(z, ["adresse", "benutzer"]) && !str(sec[`zugaenge.${i}.passwort`])) return;
+    if (!hasAny(z, USED.zugang) && !str(sec[`zugaenge.${i}.passwort`])) return;
     counts.zugaenge++;
     if (!str(z.wofuer)) err(`zugaenge.${i}.wofuer`, "Wofür fehlt.");
   });
@@ -148,13 +184,11 @@ function validateDraft(payload, secrets) {
   const schraenke = list(p.schraenke);
   const rackHeights = schraenke.map((raw, i) => {
     const s = obj(raw);
-    if (!hasAny(s, ["name", "height_u"])) return null;
+    if (!hasAny(s, USED.schrank)) return null;
     counts.schraenke++;
     if (!str(s.name)) err(`schraenke.${i}.name`, "Name fehlt.");
-    let si = indexValue(s.standortIndex);
-    // Ohne Angabe gehört der Schrank zum ersten Standort, sofern es genau einen gibt.
-    if (si === null && counts.standorte === 1) si = standortUsed.indexOf(true);
-    if (!validStandort(si)) err(`schraenke.${i}.standortIndex`, "Standort fehlt — lege zuerst einen Standort an.");
+    // Ohne Angabe gehört der Schrank zum einzigen Standort, sofern es genau einen gibt.
+    if (!validStandort(rackStandortIndex(s, standorte))) err(`schraenke.${i}.standortIndex`, "Standort fehlt — lege zuerst einen Standort an.");
     const h = str(s.height_u);
     if (!/^\d{1,3}$/.test(h) || Number(h) < 1 || Number(h) > MAX_RACK_U) {
       err(`schraenke.${i}.height_u`, `Höheneinheiten: ganze Zahl von 1 bis ${MAX_RACK_U}.`);
@@ -168,7 +202,7 @@ function validateDraft(payload, secrets) {
   const occupied = new Map(); // Schrankindex → [{from, to, name}]
   list(p.geraete).forEach((raw, i) => {
     const g = obj(raw);
-    if (!hasAny(g, ["name", "modell", "ip", "he"])) return;
+    if (!hasAny(g, USED.geraet)) return;
     counts.geraete++;
     const path = `geraete.${i}`;
     if (!str(g.name)) err(`${path}.name`, "Name fehlt.");
@@ -188,7 +222,7 @@ function validateDraft(payload, secrets) {
       if (str(g.he)) warn(`${path}.he`, "HE ohne Schrank wird ignoriert.");
       return;
     }
-    if (!Number.isInteger(ri) || ri >= schraenke.length || !hasAny(obj(schraenke[ri]), ["name", "height_u"])) {
+    if (!Number.isInteger(ri) || ri >= schraenke.length || !hasAny(schraenke[ri], USED.schrank)) {
       return err(`${path}.schrankIndex`, "Diesen Schrank gibt es im Entwurf nicht.");
     }
     const he = parseHe(g.he);
@@ -214,4 +248,4 @@ function validateDraft(payload, secrets) {
   return { errors, warnings, counts };
 }
 
-module.exports = { validateDraft, parseHe };
+module.exports = { validateDraft, parseHe, USED, hasAny, indexValue, rackStandortIndex };

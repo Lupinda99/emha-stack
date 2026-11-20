@@ -108,6 +108,7 @@ const deps = {
   get purgeDeletedCustomers() { return purgeDeletedCustomers; },
   get racksForCustomer() { return racksForCustomer; },
   get rackOverlaps() { return rackOverlaps; }, get createRackPorts() { return createRackPorts; },
+  get insertWlan() { return insertWlan; },
   get registerAttachmentRoutes() { return registerAttachmentRoutes; },
   get registerRecordType() { return registerRecordType; },
   get requirePermission() { return requirePermission; },
@@ -987,7 +988,7 @@ async function resolveLocationId(customerId, providedId) {
 }
 
 // Netzwerk-Übersicht und WLANs je Standort, Import-Hilfen → routes/network.js
-const { RECORD_TYPE_REGISTRY, autoLinkGeneralDevice, ipInDhcpRange, isLikelyUserDevice, normName,
+const { RECORD_TYPE_REGISTRY, autoLinkGeneralDevice, insertWlan, ipInDhcpRange, isLikelyUserDevice, normName,
   parseDhcpRange } = require("./routes/network")(app, deps);
 
 // Tags und Standort-Massenzuordnung → routes/tags.js
