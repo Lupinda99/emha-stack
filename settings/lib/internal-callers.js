@@ -17,7 +17,7 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/mail\/status\/?$/, apps: MAIL },
   { methods: ["POST"], re: /^\/mail\/send\/?$/, apps: MAIL },
   { methods: ["POST"], re: /^\/notify\/?$/, apps: MAIL },
-  { methods: ["GET"], re: /^\/company\/?$/, apps: MAIL },
+  { methods: ["GET"], re: /^\/company\/?$/, apps: COMPANY },
   { methods: ["GET"], re: /^\/company\/logo\/?$/, apps: BRANDING },
   { methods: ["GET"], re: /^\/company\/privacy-url\/?$/, apps: ["portal"] },
   { methods: ["POST"], re: /^\/portal\/login-mail\/?$/, apps: ["portal"] },
