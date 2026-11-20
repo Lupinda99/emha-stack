@@ -40,6 +40,8 @@
     const [a, b] = parts;
     if (!a) return { key: "kunden", exact: true };
     if (a === "kunden") return { key: "kunden", exact: parts.length === 1 };
+    // Kunden-Starter gehört zu „Kunden“ (Einstieg „Neuen Kunden einrichten“), nie exakt.
+    if (a === "kunde-einrichten") return { key: "kunden", exact: false };
     if (a === "fristen") return { key: "fristen", exact: parts.length === 1 };
     if (a === "verlauf") return { key: "verlauf", exact: parts.length === 1 };
     if (a === "einstellungen") return { key: "einstellungen", exact: parts.length === 1 };

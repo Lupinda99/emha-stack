@@ -1,0 +1,46 @@
+/* Kunden-Starter (#/kunde-einrichten). Nur, was tokens.css nicht kennt: der Wiederholblock „Standort n“,
+   Zähler-/Hinweislisten der Prüfansicht und Eingaben in Tabellenzellen. Seitenleiste (.side-nav), Karten,
+   Raster (.form-grid), Tabellen (.data-table), Callouts, Segmente und Badges kommen zentral aus tokens.css. */
+
+.starter > .card + .card { margin-top: var(--space-4); }
+
+.starter-repeat {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+.starter-repeat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+/* Eingaben in Tabellenzellen füllen die Zelle; auf dem Handy (Kartenansicht) steht die Beschriftung daneben. */
+.starter-table :where(td) > :where(input:not([type="checkbox"]), select) { width: 100%; min-width: 7rem; }
+.starter-table :where(td) > .input-with-actions { min-width: 10rem; }
+@media (max-width: 640px) {
+  .starter-table :where(td) > :where(input:not([type="checkbox"]), select, .input-with-actions) { flex: 1 1 auto; min-width: 0; }
+  .starter-table .btn-icon { min-width: 44px; min-height: 44px; }
+}
+
+.starter-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--space-4);
+}
+.starter-issues { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
+.starter-issues > li + li { margin-top: var(--space-2); }
+
+/* Handy: alle Bedienziele der Seite mindestens 44 px (Berührung). Die Seitenleiste wird unter 640 px zur
+   waagrechten Leiste (zentral, .side-nav). */
+@media (max-width: 640px) {
+  .starter-page :where(.btn, .btn-icon, .row-link, .check, .switch-line, input:not([type="checkbox"]), select, textarea) { min-height: 44px; }
+  .starter-page :where(.btn-icon) { min-width: 44px; width: 44px; flex: none; }
+  .starter-page :where(.row-link) { display: inline-flex; align-items: center; }
+  .starter-page :where(.check) { display: flex; align-items: center; }
+}

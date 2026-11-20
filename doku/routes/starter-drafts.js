@@ -188,6 +188,18 @@ function register(app, deps) {
     res.json(validateDraft(draft.payload, decryptSecrets(draft)));
   });
 
+  // Für die Seite: was der Nutzer im Starter darf (Abschnitte sperren statt still übergehen). „Kunde anlegen“
+  // ist ein Recht des Kundenstamms und kommt aus dem Rechte-Katalog (lib/starter-run.js), der Rest aus doku.
+  app.get("/api/starter/capabilities", async (req, res) => {
+    res.json({
+      anlegen: await run.canCreateCustomer(req),
+      write: hasPermission(req, "doku.write"),
+      secretsEdit: hasPermission(req, "doku.secrets-edit"),
+      secretsView: hasPermission(req, "doku.secrets"),
+      enrollment: hasPermission(req, "rmm.enrollment.manage"),
+    });
+  });
+
   // --- „Alles anlegen“ und Nacharbeit (Task 7, lib/starter-run.js) -------------------------------
   const run = createStarterRun(deps);
 

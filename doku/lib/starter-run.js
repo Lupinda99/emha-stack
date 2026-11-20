@@ -216,14 +216,16 @@ function createStarterRun(deps) {
     return { ok: res.ok, status: res.status, data: await readJson(res) };
   }
 
-  function links(centralId) {
+  // Ziele in den anderen Apps: tickets #/contracts (Serviceverträge), status #/monitors?customer=<zentral>,
+  // doku #/kunden/<lokal>/rmm (RMM-Einstellungen des Kunden mit den Installationspaketen).
+  function links(centralId, localId) {
     const d = domain();
     const customer = `https://customers.${d}/#/kunden/${encodeURIComponent(centralId)}`;
     return {
       customer,
-      tickets: `https://tickets.${d}/`,
-      status: `https://status.${d}/`,
-      doku: `https://doku.${d}/?customer=${encodeURIComponent(centralId)}#/kunde`,
+      tickets: `https://tickets.${d}/#/contracts`,
+      status: `https://status.${d}/#/monitors?customer=${encodeURIComponent(centralId)}`,
+      doku: `https://doku.${d}/#/kunden/${encodeURIComponent(localId)}/rmm`,
     };
   }
 
@@ -324,7 +326,7 @@ function createStarterRun(deps) {
         actor: ctx.actor,
       });
       // Der Token steht nirgends im Ergebnis: das Paket wird in doku aus der verschlüsselten Kopie erzeugt.
-      return { state: "ok", message: "Zugang 30 Tage gültig", link: links(ctx.centralId).doku };
+      return { state: "ok", message: "Zugang 30 Tage gültig", link: ctx.links.doku };
     } catch (err) {
       console.error("Kunden-Starter, Enrollment:", err.message);
       return { state: "fehler", message: "Zugang konnte nicht ausgestellt werden — erneut versuchen.", link: null };
@@ -356,7 +358,7 @@ function createStarterRun(deps) {
       centralId: result.customer.centralId,
       localId: result.customer.localId,
       customerName: result.customer.name,
-      links: links(result.customer.centralId),
+      links: links(result.customer.centralId, result.customer.localId),
       items: result.items,
     };
   }
@@ -486,7 +488,9 @@ function createStarterRun(deps) {
     return { existing: { id: row.central_id, name: row.name, number: row.number || null, status } };
   }
 
-  return { commit, retry, dismiss, checkName };
+  const canCreateCustomer = (req) => centralPermission(req, "customers.anlegen");
+
+  return { commit, retry, dismiss, checkName, canCreateCustomer };
 }
 
 module.exports = { createStarterRun, SIDE_SERVICES, centralFields, takeoverPatch, hostOf };

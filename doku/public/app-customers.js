@@ -104,7 +104,8 @@ async function renderCustomerList() {
         <p class="muted">IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.</p>
       </div>
       <div class="view-header-actions">
-        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn" data-shortcut="new">${PLUS_ICON} Kunde anbinden</button>` : ""}
+        ${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter">${PLUS_ICON} Neuen Kunden einrichten</a>
+        <button type="button" class="btn btn-secondary" id="link-customer-btn" data-shortcut="new">Kunde anbinden</button>` : ""}
         ${rmmButtonHtml()}
         ${dokuStartMoreMenuHtml()}
       </div>
@@ -310,7 +311,6 @@ async function renderCustomerList() {
 // ausgewählt und angebunden. Damit kann kein Kunde mehr in doku existieren, den der Kundenstamm
 // nicht kennt (und der beim nächsten Abgleich als Dublette auftaucht).
 function openLinkCustomerDialog() {
-  const customersUrl = window.stack && window.stack.url ? window.stack.url("customers") : "";
   openDialog(`
     <h2>Kunde anbinden</h2>
     <p class="text-sm measure muted">
@@ -324,11 +324,12 @@ function openLinkCustomerDialog() {
     </div>
     <div id="link-customer-error" class="field-error"></div>
     <div class="actions">
-      ${customersUrl ? `<a class="btn btn-ghost" href="${escapeHtml(customersUrl)}/#/kunden/neu" target="_blank" rel="noopener">Neuen Kunden im Kundenstamm anlegen</a>` : ""}
+      <a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="link-customer-starter">Neuen Kunden einrichten</a>
       <button type="button" class="btn btn-ghost" id="link-customer-cancel">Abbrechen</button>
     </div>
   `);
   document.getElementById("link-customer-cancel").addEventListener("click", closeDialog);
+  document.getElementById("link-customer-starter").addEventListener("click", closeDialog);
   const listEl = document.getElementById("link-customer-list");
   const errEl = document.getElementById("link-customer-error");
   const searchEl = document.getElementById("link-customer-search");
@@ -349,7 +350,7 @@ function openLinkCustomerDialog() {
           <span class="text-xs muted">${escapeHtml(c.number || "ohne Nummer")} · ${
             c.device_count + c.rack_count > 0 ? `${c.device_count} Geräte, ${c.rack_count} Schränke dokumentiert` : "noch nichts dokumentiert"
           }${c.active === false ? " · im Kundenstamm inaktiv" : ""}</span>
-          <button type="button" class="ml-auto btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}"
+          <button type="button" class="ml-auto btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}" data-name="${escapeHtml(c.name)}"
                   data-leer="${c.device_count + c.rack_count === 0 ? "1" : "0"}">Anbinden</button>
         </li>`
       )
@@ -364,12 +365,10 @@ function openLinkCustomerDialog() {
             body: JSON.stringify({ centralId: btn.dataset.central }),
           });
           closeDialog();
-          // Ist zu diesem Kunden in doku noch nichts dokumentiert, geht es direkt in den
-          // Einrichtungsassistenten (Schränke anlegen, dann Geräte-Import) statt auf eine leere
-          // Kundenseite — derselbe Ablauf, den früher „+ Neuer Kunde" hatte.
+          // Ist zu diesem Kunden in doku noch nichts dokumentiert, geht es direkt in den Kunden-Starter
+          // (Übernehmen: der Kunde steht schon im Kundenstamm) statt auf eine leere Kundenseite.
           if (btn.dataset.leer === "1") {
-            window.location.hash = `/kunden/${customer.id}`;
-            openNewCustomerSetupWizard(customer.id, customer.name);
+            window.location.hash = window.dokuNav.starterHref(null, new URLSearchParams({ uebernehmen: btn.dataset.central, name: btn.dataset.name }).toString());
           } else {
             window.location.hash = `/kunden/${customer.id}`;
           }
@@ -556,62 +555,8 @@ async function openTakeoverDialog(sourceId, targetId) {
   });
 }
 
-// --- Einrichtungsassistent für neue Kunden: Schränke kurz anlegen, dann direkt in die
-// Geräte-Doku (Geräte-Import) einsteigen können, statt auf einer leeren Kunden-Seite zu landen. ---
-function openNewCustomerSetupWizard(customerId, customerName) {
-  openDialog(`
-    <h2>${escapeHtml(customerName)} — Einrichtung</h2>
-    <p class="muted">Kurz die Schränke anlegen (Name + HE-Höhe), dann optional direkt mit der Geräte-Dokumentation loslegen. Beides lässt sich jederzeit überspringen und später nachholen.</p>
-    <h3 class="mt-4 mb-2 mx-0 text-base">Schränke</h3>
-    <div id="setup-racks-rows"></div>
-    <button type="button" class="mt-1 btn btn-ghost" id="setup-add-rack">+ Schrank</button>
-    <div class="field-error" id="setup-error"></div>
-    <div class="mt-5 actions">
-      <button type="button" class="btn btn-ghost" id="setup-skip">Überspringen</button>
-      <button type="button" class="btn btn-primary" id="setup-continue">Weiter</button>
-    </div>
-  `);
-
-  const rowsEl = document.getElementById("setup-racks-rows");
-  function addRackRow() {
-    const row = document.createElement("div");
-    row.className = "setup-rack-row";
-    row.style.cssText = "display:flex; gap:8px; margin-bottom:6px;";
-    row.innerHTML = `
-      <input type="text" class="setup-rack-name" placeholder="Name (z.B. Serverraum)" style="flex:2;">
-      <input type="number" class="setup-rack-he" placeholder="HE" min="1" value="12" style="flex:0 0 80px;">
-      <button type="button" class="btn-icon setup-rack-remove" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-    `;
-    rowsEl.appendChild(row);
-    row.querySelector(".setup-rack-remove").addEventListener("click", () => row.remove());
-  }
-  addRackRow();
-  document.getElementById("setup-add-rack").addEventListener("click", addRackRow);
-
-  document.getElementById("setup-skip").addEventListener("click", () => {
-    closeDialog();
-    window.location.hash = `#/kunden/${customerId}`;
-  });
-
-  document.getElementById("setup-continue").addEventListener("click", async () => {
-    const racksToCreate = [...rowsEl.querySelectorAll(".setup-rack-row")]
-      .map((row) => ({
-        name: row.querySelector(".setup-rack-name").value.trim(),
-        height_u: Number(row.querySelector(".setup-rack-he").value),
-      }))
-      .filter((r) => r.name && r.height_u > 0);
-    document.getElementById("setup-error").textContent = "";
-    try {
-      for (const r of racksToCreate) {
-        await api(`/api/customers/${customerId}/racks`, { method: "POST", body: JSON.stringify(r) });
-      }
-      closeDialog();
-      openSetupDokuStep(customerId, customerName);
-    } catch (err) {
-      document.getElementById("setup-error").textContent = err.message;
-    }
-  });
-}
+// Der frühere Einrichtungsassistent (Schränke kurz anlegen, dann Geräte-Import) ist im Kunden-Starter aufgegangen
+// (app-starter.js, #/kunde-einrichten, Abschnitte Schränke und Geräte).
 
 // Consumed once by renderRecordListSection right after the Geräte-Tab actually renders — set here
 // rather than calling renderCombinedImportStep1 directly, since getting there goes through the
@@ -671,16 +616,6 @@ function openImportStartDialog(customerId, customerName, options) {
     const target = `#/kunden/${customerId}/geraete`;
     if (window.location.hash === target) route();
     else window.location.hash = target;
-  });
-}
-
-function openSetupDokuStep(customerId, customerName) {
-  openImportStartDialog(customerId, customerName, {
-    // Back to Schränke, not IT-Dokumentation — the racks just created in the previous step are what's
-    // worth seeing right after this dialog, not an empty Netzwerk-Übersicht.
-    onSkip: () => {
-      window.location.hash = `#/kunden/${customerId}/it-doku?tab=racks`;
-    },
   });
 }
 

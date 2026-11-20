@@ -313,3 +313,24 @@ test("rmmLockTitle: Titel jeder RMM-Ansicht und der Kundenreiter, die rmm.view v
   assert.ok(keys.size >= 15, "die Routen unter #/rmm wurden gefunden");
   for (const k of keys) assert.notEqual(t("rmm/" + k), "RMM", `rmm/${k} hat einen Titel`);
 });
+
+// Kunden-Starter (Welle 3): eine Adresse #/kunde-einrichten, mit Entwurf #/kunde-einrichten/<id>.
+test("starterRoute: Adresse des Kunden-Starters, Entwurfs-ID nur als positive Zahl", () => {
+  const { starterRoute, starterHref } = require("./public/nav-map.js");
+  assert.deepEqual(starterRoute(["kunde-einrichten"]), { draftId: null });
+  assert.deepEqual(starterRoute(["kunde-einrichten", "12"]), { draftId: 12 });
+  assert.equal(starterRoute(["kunde-einrichten", "abc"]), null);
+  assert.equal(starterRoute(["kunde-einrichten", "0"]), null);
+  assert.equal(starterRoute(["kunde-einrichten", "12", "x"]), null);
+  assert.equal(starterRoute(["kunden"]), null);
+  assert.equal(starterRoute(undefined), null);
+  assert.equal(starterHref(), "#/kunde-einrichten");
+  assert.equal(starterHref(7), "#/kunde-einrichten/7");
+  assert.equal(starterHref(null, "uebernehmen=abc"), "#/kunde-einrichten?uebernehmen=abc");
+});
+test("Kunden-Starter: Route in app.js und kein Rechte-Sperrtitel", () => {
+  const src = require("./test/app-source").appSource();
+  assert.match(src, /parts\[0\] === "kunde-einrichten"/);
+  assert.equal(rmmLockTitle(["kunde-einrichten"]), null);
+  assert.equal(require("./public/work-shell-map.js").activeNav("#/kunde-einrichten").key, "kunden");
+});

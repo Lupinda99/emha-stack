@@ -999,6 +999,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Datenpflege ist aufgelöst (Vereinfachung Welle 2, Paket P): Fristen = Arbeitsliste, Asset-Typen · Geräte-Vorlagen ·
   // Fristen-Erinnerungen = Dokumentations-Einstellungen, Änderungsverlauf, Ausscheiden (Einstieg in settings › Benutzer),
   // Datensätze übernehmen (vom Kundenstamm-Abgleich in customers aus). Alte Adressen leitet nav-map.js um.
+  // app-starter.js: Kunden-Starter „Neuen Kunden einrichten“ (#/kunde-einrichten, #/kunde-einrichten/<entwurfId>).
+  if (parts[0] === "kunde-einrichten") {
+    const starter = window.dokuNav.starterRoute(parts);
+    if (starter) return dispatchRoute(renderStarter(starter.draftId, query));
+  }
   if (parts[0] === "fristen" && parts.length === 1) return dispatchRoute(renderAblaufView(query));
   if (parts[0] === "einstellungen" && parts.length <= 2) {
     const key = parts[1] || DOKU_SETTINGS_ITEMS[0].key;

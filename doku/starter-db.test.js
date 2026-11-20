@@ -28,6 +28,7 @@ if (!enabled) {
       pool: db.pool,
       currentUser: (req) => req.get("X-User") || "unbekannt",
       hasPermission: (req, name) => String(req.get("X-Perms") || "").split(",").includes(name),
+      hasCentralPermission: async (req, key) => String(req.get("X-Central") || "").split(",").includes(key),
     });
     app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
@@ -255,5 +256,13 @@ if (!enabled) {
       db.pool.query(`INSERT INTO starter_drafts (created_by, status) VALUES ('tester', 'foo')`),
       /check constraint/i
     );
+  });
+
+  test("capabilities report what the user may do in the starter", async () => {
+    const own = await call("GET", "/api/starter/capabilities", { perms: "doku.write,doku.secrets-edit" });
+    assert.equal(own.status, 200);
+    assert.deepEqual(own.data, { anlegen: false, write: true, secretsEdit: true, secretsView: false, enrollment: false });
+    const res = await fetch(`${base}/api/starter/capabilities`, { headers: { "X-User": "alice", "X-Perms": "doku.write,rmm.enrollment.manage", "X-Central": "customers.anlegen" } });
+    assert.equal((await res.json()).anlegen, true);
   });
 }

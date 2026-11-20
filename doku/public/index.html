@@ -19,6 +19,8 @@
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
 <link rel="stylesheet" href="/styles.css?v=__BUILD__">
+<!-- Kunden-Starter (#/kunde-einrichten): nur Wiederholblöcke und Zählerlisten, der Rest kommt aus tokens.css. -->
+<link rel="stylesheet" href="/starter.css?v=__BUILD__">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -140,6 +142,9 @@
        „Nach app.js" in den Hinweisen unten heißt: nach diesem ganzen Block. -->
   <script src="/app.js?v=__BUILD__"></script>
   <script src="/app-customers.js?v=__BUILD__"></script>
+  <!-- Kunden-Starter: Feldliste (geteilt mit dem Server, lib/starter-validate.js) und Seite #/kunde-einrichten. Nach app-customers.js. -->
+  <script src="/starter-fields.js?v=__BUILD__"></script>
+  <script src="/app-starter.js?v=__BUILD__"></script>
   <script src="/app-racks.js?v=__BUILD__"></script>
   <script src="/app-itdoku.js?v=__BUILD__"></script>
   <script src="/app-itdoku-tabs.js?v=__BUILD__"></script>

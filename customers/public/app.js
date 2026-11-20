@@ -380,6 +380,12 @@ async function loadListHelpers() {
   savedFilters = f.filters || [];
 }
 
+// Adresse des Kunden-Starters in doku (selber Tab); leer, wenn die App-Adresse nicht bekannt ist.
+function dokuStarterUrl() {
+  const base = window.stack && typeof window.stack.url === "function" ? window.stack.url("doku") : "";
+  return base ? `${String(base).replace(/\/$/, "")}/#/kunde-einrichten` : "";
+}
+
 // Kopf und Werkzeugleiste werden einmal geschrieben; ein Filterwechsel lädt nur die Tabelle neu
 // (loadCustomerList). Vorher baute jeder Tastendruck im Suchfeld die ganze Ansicht neu auf, und
 // das Suchfeld verlor mitten im Tippen den Fokus.
@@ -387,7 +393,11 @@ async function renderCustomers() {
   renderHead({
     title: "Kunden",
     lead: "Alle Kunden mit Status und Ansprechpartnern. Suche oder filtere und öffne die Kundenakte.",
-    primary: can("customers.anlegen") ? `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>` : "",
+    // „Kunde anlegen“ führt in den Kunden-Starter der Dokumentation (alles auf einmal einrichten). Das schlanke
+    // Anlegeformular bleibt über dessen Link „Nur Stammdaten anlegen“ (#/kunden/neu) erreichbar.
+    primary: can("customers.anlegen") ? (dokuStarterUrl()
+      ? `<a class="btn btn-primary" href="${escapeHtml(dokuStarterUrl())}" data-shortcut="new">${PLUS_ICON} Kunde anlegen</a>`
+      : `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>`) : "",
     actions: { "new-customer": () => openCustomerDialog(null) },
   });
   await loadListHelpers();

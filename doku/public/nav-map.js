@@ -252,7 +252,17 @@
     }
     return null;
   }
-  const api = { CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle };
+  // Kunden-Starter (Welle 3): EINE Adresse #/kunde-einrichten, mit Entwurf #/kunde-einrichten/<id>.
+  // parts = Segmente ohne Query. Liefert { draftId } (null = neuer Einstieg) oder null, wenn die Adresse
+  // keine Starter-Adresse ist (auch bei kaputter ID).
+  function starterRoute(parts) {
+    const p = Array.isArray(parts) ? parts : [];
+    if (p[0] !== "kunde-einrichten" || p.length > 2) return null;
+    if (p.length === 1) return { draftId: null };
+    return /^[1-9]\d{0,9}$/.test(p[1]) ? { draftId: Number(p[1]) } : null;
+  }
+  const starterHref = (draftId, query) => `#/kunde-einrichten${draftId ? `/${draftId}` : ""}${query ? `?${query}` : ""}`;
+  const api = { starterRoute, starterHref, CUSTOMER_TABS, CUSTOMER_PAGES, IT_DOKU_SECTIONS, LEGACY_DEVICE_TABS, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);
