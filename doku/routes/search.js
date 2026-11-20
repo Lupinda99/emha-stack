@@ -172,7 +172,7 @@ module.exports = function register(app, deps) {
   // Dieselbe Rechteberechnung wie getPermissions() (Gruppen + Rolle aus den Einstellungen,
   // fail-closed) — nur für die reinen Agent-Treffer, die sonst an rmm.view hängen.
   async function consoleMayViewAgents(req) {
-    // Nutzer/Gruppen nur vom Kundenstamm (Dienst-Token iss customers; im Übergang wie bisher).
+    // Nutzer/Gruppen nur vom Kundenstamm (Dienst-Token iss customers).
     if (!serviceAuth.trustCallerContext(req, ["customers"])) return false;
     const username = headerUtf8(req, "X-Console-Actor");
     if (!username) return false;

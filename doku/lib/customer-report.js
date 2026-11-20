@@ -8,7 +8,7 @@
 // Die Route (monthlyReportRouter) ist wie die übrigen Fan-out-Routen eine schlichte Middleware
 // statt eines express.Router (die Unit-Tests laufen im nackten node-Image ohne node_modules) und
 // wird in server.js VOR der App-Sperre unter /api/internal/report eingehängt: geprüft wird
-// ausschließlich CUSTOMERS_INTERNAL_SECRET, jeder Fehlschlag (falsches Geheimnis, unbekannter Kunde)
+// ausschließlich ein Dienst-Token von customers, jeder Fehlschlag (kein Token, unbekannter Kunde)
 // ist 404, nie 403.
 "use strict";
 const R = require("./rmm-monthly-report");

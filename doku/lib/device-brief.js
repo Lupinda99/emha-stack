@@ -4,7 +4,7 @@
 // Ticket heraus in doku handeln (Fernzugriff, Neustart, Skript). Diese Route liefert dafür die
 // Kurzfassung eines Geräts — gelesen wird nur, geschaltet wird in doku mit eigener Sitzung.
 //
-// Absender nur tickets (Dienst-Token, Allowlist; im Übergang CUSTOMERS_INTERNAL_SECRET). Der Nutzer
+// Absender nur tickets (Dienst-Token, Allowlist). Der Nutzer
 // des Tickets kommt als ?user= mit, seine Gruppen als X-Console-Groups; die Rechtemenge rechnet
 // server.js (briefPermissionSet) wie beim Verknüpft-Chip. Was darin steht, bestimmt die Antwort:
 //   - kein Aufrufer / kein tool-doku  → `{}` (ohne eine einzige Abfrage)
@@ -175,7 +175,7 @@ async function buildBrief(pool, key, { perms, customer = null, now = Date.now(),
 }
 
 // Eingehängt unter /api/internal/devices VOR der App-eigenen Sperre (server.js), wie die übrigen
-// Dienst-Endpunkte: Dienst-Token von tickets (im Übergang CUSTOMERS_INTERNAL_SECRET), sonst 404.
+// Dienst-Endpunkte: Dienst-Token von tickets, sonst 404.
 // permissionsOf(req) → Promise<Set|null>; ?customer= (zentrale Kundenkennung) bindet das Gerät an den
 // Kunden des Tickets, passt es nicht, ist die Antwort `{}`.
 function briefRouter({ getPool, permissionsOf, activityOf, healthOf }) {

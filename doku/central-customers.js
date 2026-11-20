@@ -1608,8 +1608,8 @@ function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiri
   };
 }
 
-// Eigene, frühe Middleware+Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich
-// CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET), und sie müssen in server.js
+// Eigene, frühe Middleware+Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich ein
+// Dienst-Token mit erlaubtem Absender (CUSTOMER_PATH_CALLERS, nicht das App-eigene INTERNAL_SECRET), und sie müssen in server.js
 // VOR der normalen Internal-Auth-Sperre eingehängt werden — sonst kennt der Kundenstamm nie das
 // App-eigene Secret und käme nie durch (gleiches Muster wie tickets/server.js, siehe
 // docs/module/customers.md). Antwortet bei jedem Fehlschlag (fehlendes Secret, falscher Header,

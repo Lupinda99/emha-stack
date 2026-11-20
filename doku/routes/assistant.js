@@ -223,7 +223,7 @@ module.exports = function register(app, deps) {
   // Node-Standard-Timeout und blockierte den Rückfall auf „Aktion kenne ich nicht". Gleiche Größe
   // wie tickets/lib/know-search.js.
   const KNOW_TIMEOUT_MS = 8000;
-  // Seit 2026-09-24 über know's internen Pfad mit CUSTOMERS_INTERNAL_SECRET — /api/assistant liegt
+  // Über know's internen Pfad mit Dienst-Token (serviceFetch) — /api/assistant liegt
   // hinter know's eigener Sperre (Caddy-Geheimnis) und antwortete doku immer mit 403.
   async function searchKnow(question, askedBy) {
     if (!SERVICE_READY) return null;

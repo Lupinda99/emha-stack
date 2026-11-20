@@ -3,10 +3,9 @@
 // kritisch"). tickets fragt einmal je Minute GET /api/internal/rmm/devices ab und entscheidet
 // selbst (Regeln, Dedupe, Auto-Schließen) — doku liefert nur den Ist-Zustand je Gerät mit Agent.
 //
-// Auth: dasselbe Geheimnis wie der Rückkanal tickets → doku (TICKETS_ALERTS_SECRET, lib/
-// alert-tickets.js) — es kennen nur tickets, status, doku und lookup. Kein neues Secret. Wie dort
-// hängt der Router VOR der App-eigenen Sperre (server.js) und antwortet ohne gesetztes oder mit
-// falschem Geheimnis 404.
+// Auth: wie der Rückkanal tickets → doku (lib/alert-tickets.js) nur ein Dienst-Token von tickets.
+// Wie dort hängt der Router VOR der App-eigenen Sperre (server.js) und antwortet ohne oder mit
+// fremdem Token 404.
 //
 // Nutzlast je Gerät (nur, was die Regeln brauchen; keine Zugangsdaten, keine Messreihen):
 //   deviceId, key ("g<id>"), name, kind (Gerätetyp aus der Doku), role (RMM-Rolle), server (bool),
@@ -139,7 +138,7 @@ async function loadDevices(pool, now = Date.now(), { customerAuto = alertTickets
   });
 }
 
-// Dienst-Token von tickets (Paket service-auth), im Übergang TICKETS_ALERTS_SECRET.
+// Nur Dienst-Token von tickets (Paket service-auth).
 function secretOk(req) {
   return serviceAuth.authenticateService(req, { app: "doku", allow: ["tickets"] }).ok;
 }

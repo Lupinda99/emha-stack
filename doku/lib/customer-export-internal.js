@@ -4,8 +4,8 @@
 // server.js): IT-Dokumentation als PDF + je Schrank ein PDF — als einzelne Dateien im Umschlag
 // (lib/customer-export-kit.js), der Kundenstamm packt sie in den Ordner doku/ des Pakets.
 //
-// IMMER OHNE PASSWÖRTER: Die Route hängt am breiten Fan-out-Geheimnis (CUSTOMERS_INTERNAL_SECRET),
-// das rund 16 Dienste kennen. Klartext-Zugangsdaten dürfen darüber nie herauskommen — die
+// IMMER OHNE PASSWÖRTER: Die Route ist ein Fan-out-Endpunkt des Kundenstamms (Dienst-Token von
+// customers) und liefert für einen ganzen Kunden aus. Klartext-Zugangsdaten dürfen darüber nie herauskommen — die
 // PDF-Erzeugung bekommt deshalb eine synthetische Anfrage ohne Gruppen mit der Rechtequelle
 // „gesperrt" (getPermissions() in server.js schränkt dann auf null Grundrechte ein, also auch
 // ohne doku.secrets). Wer die Passwörter übergeben muss, nutzt in doku „Alles exportieren" mit
@@ -17,7 +17,7 @@
 const KIT = require("@emha/stack-core/customer-export-kit");
 const serviceAuth = require("@emha/stack-core/service-auth");
 
-// Dienst-Token (Paket service-auth) nur vom Kundenstamm; im Übergang das Fan-out-Geheimnis.
+// Nur Dienst-Token (Paket service-auth) vom Kundenstamm.
 function secretMatches(req) {
   return serviceAuth.authenticateService(req, { app: "doku", allow: ["customers"] }).ok;
 }

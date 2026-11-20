@@ -2,7 +2,7 @@
 //
 // Woher: settings (App-Registrierung, Tenant je zentralem Kunden) liefert über seine interne API
 // die verbundenen Tenants und je Tenant einen normalisierten Schnappschuss — Zugangsdaten zu
-// Microsoft kennt doku nie. Auth: M365_SYNC_SECRET (NUR settings und doku), SETTINGS_URL.
+// Microsoft kennt doku nie. Auth: Dienst-Token an settings (serviceFetch, iss doku), SETTINGS_URL.
 //
 // Was: je Tenant eine Zeile m365_tenants (Kunde über customers.central_id), Benutzer, Abonnements,
 // Zuordnung Benutzer ↔ Lizenz, ein Protokolleintrag je Lauf (m365_sync_runs) mit Fehler/Warnungen

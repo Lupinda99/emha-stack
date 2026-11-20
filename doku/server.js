@@ -183,7 +183,7 @@ app.get("/readyz", async (req, res) => {
 // zu laufen.
 // --- Kundenstamm: Cockpit-Endpunkt für customers ------------------------------------------------
 // Eigene, frühe Middleware/Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich
-// CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET weiter unten), und sie läuft VOR
+// ein Dienst-Token mit erlaubtem Absender (nicht das App-eigene INTERNAL_SECRET weiter unten), und sie läuft VOR
 // der normalen Internal-Auth-Sperre — sonst käme der Kundenstamm nie durch, er kennt das
 // App-eigene Secret nicht (gleiches Muster wie tickets/server.js, siehe docs/module/customers.md).
 //
@@ -245,7 +245,7 @@ app.use(
 
 // Ereignis-Rückgrat (2026-10-01): Zustand der Outbox und „Erneut zustellen" (Karte „Ereignisse"
 // in settings über customers). Dieselbe Prüfung wie die Fan-out-Endpunkte darüber (Dienst-Token
-// nur von customers, im Übergang CUSTOMERS_INTERNAL_SECRET, sonst 404) — daher ebenfalls VOR der Sperre.
+// nur von customers, sonst 404) — daher ebenfalls VOR der Sperre.
 {
   const outboxRoutes = dokuEvents.outboxHandlers();
   const fanoutSecretOk = (req) => centralCustomers.secretMatches(req, ["customers"]);
@@ -484,7 +484,7 @@ registerAttachmentRoutes(
 
 // --- Kundenstamm-Abgleich (customers-sync.js) ----------------------------------------------------
 // doku bleibt Cache: gelesen wird immer lokal, geschrieben (anlegen/umbenennen/deaktivieren) geht
-// über sync.* IMMER zuerst zentral — aber nur, wenn CUSTOMERS_INTERNAL_SECRET gesetzt ist. Fehlt
+// über sync.* IMMER zuerst zentral — aber nur, wenn der Dienst-Schlüssel da ist (serviceAuth.canCall). Fehlt
 // es, ist der Abgleich komplett aus und die Kundenrouten bleiben rein lokal wie vor der Anbindung
 // (Auftrag: "App läuft wie bisher"), damit doku ohne den Kundenstamm-Dienst voll benutzbar bleibt.
 //
@@ -950,7 +950,7 @@ const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
 // Eigene Datei aus demselben Grund wie rack-routes.js direkt darüber (node --test-Fähigkeit) —
 // siehe device-file-routes.js für die drei Routen (kombinierte Geräteliste, Fan-out zu
 // tickets/status). Nur `pool` als Abhängigkeit: die beiden Fan-out-Routen lesen ihr Secret/ihre
-// Ziel-URL selbst aus der Umgebung (CUSTOMERS_INTERNAL_SECRET ist bereits im Stack vorhanden,
+// Ziel-URL selbst aus der Umgebung (Dienst-Token per serviceFetch,
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
 // Der Aufrufer geht an tickets weiter (X-Console-Actor/-Groups); tickets filtert nach seinen eigenen Rechten.
 const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean) });

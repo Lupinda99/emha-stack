@@ -157,7 +157,7 @@ async function buildRelated(pool, query, { domain = "localhost", perms = new Set
 }
 
 // Eingehängt unter /api/internal/related VOR der App-eigenen Sperre (wie die übrigen Console-
-// Endpunkte, server.js), geprüft wird CUSTOMERS_INTERNAL_SECRET — sonst 404.
+// Endpunkte, server.js), geprüft wird ein Dienst-Token von customers — sonst 404.
 function relatedRouter({ getPool, domain, permissionsOf }) {
   return function relatedMiddleware(req, res, next) {
     if (req.method !== "GET" || (req.path !== "/" && req.path !== "")) return next();

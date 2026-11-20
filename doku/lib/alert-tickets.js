@@ -1,6 +1,6 @@
 // RMM-Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket; Audit A2 R1). doku meldet an den zentralen
-// Alarm-Eingang von tickets (POST /api/internal/alerts, tickets/lib/alerts.js, eigenes Geheimnis
-// TICKETS_ALERTS_SECRET). tickets entscheidet über Dedupe, Sturmschutz und Priorität; hier wird
+// Alarm-Eingang von tickets (POST /api/internal/alerts, tickets/lib/alerts.js, Dienst-Token
+// iss doku). tickets entscheidet über Dedupe, Sturmschutz und Priorität; hier wird
 // gemeldet und die Antwort (Ticketnummer + Link) am Alarm vermerkt (rmm_alerts.ticket_label/-url).
 //
 // Drei Wege:
@@ -259,7 +259,7 @@ async function runLimited(items, limit, fn) {
 // (eine Kette je externer ID).
 async function flush(db, events, { logAudit } = {}) {
   // Ereignis-Rückgrat (2026-10-01): JEDER Alarmwechsel läuft hier durch — auch ohne Ticket-Regel
-  // und ohne TICKETS_ALERTS_SECRET. Wirft nie (lib/doku-events.js).
+  // und ohne Ticket-Anbindung (Dienst-Schlüssel). Wirft nie (lib/doku-events.js).
   await require("./doku-events").fromAlerts(db, events);
   if (!events.length || !enabled()) return 0;
   const chains = new Map();
@@ -328,7 +328,7 @@ async function retryOutbox(db, { logAudit } = {}) {
 // erholten Alarme; doku löst die passenden offenen Alarme auf. Sonderalarme (lib/alert-kinds.js:
 // Vorfall, Gesundheits-Tor, Standort) bleiben offen und kommen als „übersprungen" zurück — tickets
 // schreibt beides als interne Notiz. Keine Meldung zurück an tickets (das Ticket ist schon zu).
-// Geprüft wird TICKETS_ALERTS_SECRET (dasselbe Geheimnis wie der Alarm-Eingang in tickets).
+// Geprüft wird ein Dienst-Token von tickets (Allowlist ["tickets"]), sonst 404.
 // backup:job (Datensicherung) und av:agent/av:threats (Virenschutz) tragen stabile IDs je Job bzw.
 // Gerät (backup-engine.js, av-engine.js) — ohne sie lehnte die Prüfung die ganze Meldung ab.
 const EXTERNAL_ID_RE = /^(check:\d+:device:\d+|help:device:\d+|site:\d+:\d+|alert:\d+|backup:job:\d+|av:(?:agent|threats):\d+)$/;
@@ -396,7 +396,7 @@ async function resolveForTicket(db, { externalIds, status, ticketLabel, actor },
 function ticketClosedRouter({ express, getPool, logAudit = null }) {
   const router = express.Router();
   // Erst das Geheimnis, dann der Rumpf — ein Fremder bekommt 404 und keinen Parser.
-  // Dienst-Token von tickets (Paket service-auth), im Übergang TICKETS_ALERTS_SECRET.
+  // Nur Dienst-Token von tickets (Paket service-auth).
   router.use(serviceAuth.serviceAuth({ app: "doku", allow: ["tickets"], rejectStatus: 404 }));
   router.post("/", express.json({ limit: "16kb" }), async (req, res) => {
     const v = validateTicketClosed(req.body);

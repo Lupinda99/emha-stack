@@ -1,9 +1,8 @@
 // Meldepflichten zum Vorfall-Modus (Tiefe-Runde emergency-tiefe, Audit S3 E4): Fristen-Uhr und
 // Meldeprotokoll liegen in emergency (dort stehen Einstufung, Meldepflicht-Matrix und Kontakte des
 // Kunden); doku zeigt sie im Vorfall und schreibt Kenntnisnahme, Einschätzung und Meldungen durch.
-// Transport: interne Routen von emergency hinter EMERGENCY_INCIDENT_SECRET — ein eigenes Geheimnis,
-// das nur doku und emergency kennen (Review: nicht das breite CUSTOMERS_INTERNAL_SECRET). Leer =
-// Anbindung aus. Wer gehandelt hat, geht als Kopf X-Doku-Actor mit (URL-kodiert); emergency
+// Transport: interne Routen von emergency per Dienst-Token (serviceFetch, iss doku). Ohne
+// Dienst-Schlüssel (serviceAuth.canCall) = Anbindung aus. Wer gehandelt hat, geht als Kopf X-Doku-Actor mit (URL-kodiert); emergency
 // kennzeichnet ihn im Protokoll als „über doku: <Name>“.
 //
 //   POST/GET/PUT {EMERGENCY_URL}/api/internal/customers/:centralId/incidents/doku/:id

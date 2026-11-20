@@ -81,8 +81,8 @@ module.exports = function register(app, deps) {
   );
 
   // --- Ops-Console: Fan-out-Endpunkte (Vertrag 2.2, 2026-09-22) -----------------------------------
-  // Dasselbe Muster und dasselbe Geheimnis wie der Cockpit-Router darüber: der Kundenstamm ruft an,
-  // stempelt mit CUSTOMERS_INTERNAL_SECRET, und alles, was nicht passt, bekommt 404. Muss ebenfalls
+  // Dasselbe Muster wie der Cockpit-Router darüber: der Kundenstamm ruft mit Dienst-Token an,
+  // und alles, was nicht passt, bekommt 404. Muss ebenfalls
   // VOR der App-eigenen Internal-Auth-Sperre stehen. `search` reicht genau die Funktion herein, die
   // auch GET /api/search bedient (Sicherheitsbericht 3.3: keine zweite Suchimplementierung) —
   // die Redaktion (keine Zugangsdaten, keine Hardware-Kennungen) passiert in central-customers.js.
@@ -130,7 +130,7 @@ module.exports = function register(app, deps) {
     require("../lib/related").relatedRouter({ getPool: () => deps.pool, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
   );
   // Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): GET /api/internal/devices/:key/brief. Absender
-  // nur tickets (Dienst-Token, im Übergang CUSTOMERS_INTERNAL_SECRET), VOR der Sperre wie die Endpunkte
+  // nur tickets (Dienst-Token), VOR der Sperre wie die Endpunkte
   // darüber. Der Nutzer des Tickets kommt als ?user= und X-Console-Groups; die Rechtemenge rechnet
   // briefPermissionSet() — ohne Aufrufer oder tool-doku antwortet die Route `{}` (lib/device-brief.js).
   app.use(
@@ -164,15 +164,15 @@ module.exports = function register(app, deps) {
   );
 
   // Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
-  // auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
-  // App-eigenen Sperre; ohne gesetztes Geheimnis 404.
+  // auflösen. Nur Dienst-Token von tickets (lib/alert-tickets.js), daher VOR der
+  // App-eigenen Sperre; ohne Token 404.
   app.use(
     "/api/internal/rmm/alert-ticket-closed",
     require("../lib/alert-tickets").ticketClosedRouter({ express, getPool: () => deps.pool, logAudit: (...args) => logAudit(...args) })
   );
 
   // Gerätezustand für die RMM-Automationsregeln in tickets (2026-09-29, lib/rmm-status-internal.js).
-  // Dasselbe Geheimnis wie der Rückkanal oben (TICKETS_ALERTS_SECRET), daher ebenfalls VOR der Sperre.
+  // Dieselbe Prüfung wie der Rückkanal oben (Dienst-Token von tickets), daher ebenfalls VOR der Sperre.
   app.use(
     "/api/internal/rmm/devices",
     require("../lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => deps.pool })
