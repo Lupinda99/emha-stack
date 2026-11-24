@@ -28,7 +28,7 @@
     lan: ["netz", "gateway", "dns", "dhcp", "domaene"],
     vlans: ["vlan_id", "name", "netz", "zweck"],
     wlans: ["ssid", "vlan"],
-    zugaenge: ["wofuer", "adresse", "benutzer"],
+    zugaenge: ["adresse", "benutzer"],
     schraenke: ["name", "height_u"],
     geraete: ["name", "modell", "ip", "he"],
   };
@@ -171,7 +171,8 @@
       return nets.every((n) => !hasAny(n.lan, USED.lan) || (str(obj(n.lan).netz) && str(obj(n.lan).gateway))) ? done : part;
     }
     if (key === "zugaenge") {
-      const rows = used(p.zugaenge, USED.zugaenge);
+      // Wie der Server (starter-validate): vorgeschlagene Zeilen mit nur „Wofür“ zählen nicht, ein Passwort schon.
+      const rows = list(p.zugaenge).filter((r, i) => hasAny(r, USED.zugaenge) || str(S.secrets[`zugaenge.${i}.passwort`]));
       if (!rows.length) return empty;
       return rows.every((r) => str(r.wofuer)) ? done : part;
     }
