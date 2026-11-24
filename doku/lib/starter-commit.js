@@ -18,18 +18,17 @@
 
 const fieldValidate = require("./field-validate");
 const { flushAudits } = require("./audit-log");
-const { parseHe, USED, hasAny, indexValue, rackStandortIndex } = require("./starter-validate");
+const { parseHe, USED, hasAny, indexValue, rackStandortIndex, str, list, obj } = require("./starter-validate");
 const { DEVICE_TYPE_OPTIONS } = require("../public/starter-fields");
 
 const DETAIL = "Kunden-Starter";
+const DEVICE_TYPES = new Map(DEVICE_TYPE_OPTIONS.map((o) => [o.value, o]));
+// Typ-Option eines Entwurfsgeräts; Unbekanntes wird „Sonstiges“.
+const deviceTypeOf = (g) => DEVICE_TYPES.get(str(g.typ)) || DEVICE_TYPES.get("sonstiges");
 
-const str = (v) => (v === undefined || v === null ? "" : String(v).trim());
-const list = (v) => (Array.isArray(v) ? v : []);
-const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-
-function fail(path, message, status = 422) {
+function fail(path, message) {
   const err = new Error(message);
-  err.status = status;
+  err.status = 422;
   err.expose = true;
   err.path = path;
   return err;
@@ -55,7 +54,7 @@ async function at(path, fn) {
 
 async function writeDokuPart(db, deps, { localCustomerId, customerName, payload, secrets, actor, req }) {
   const { insertRecordRow, RECORD_TYPE_REGISTRY, insertWlan, upsertNetworkOverviewPartial, rackOverlaps, createRackPorts, logAudit } = deps;
-  const rt = (table) => {
+  const recordType = (table) => {
     const found = RECORD_TYPE_REGISTRY.find((r) => r.table === table);
     if (!found) throw new Error(`Kunden-Starter: Datensatztyp ${table} nicht registriert`);
     return found;
@@ -70,7 +69,7 @@ async function writeDokuPart(db, deps, { localCustomerId, customerName, payload,
     await logAudit(db, full, { emit: false });
     audits.push(full);
   };
-  const record = (path, table, body) => at(path, () => insertRecordRow(req || {}, rt(table), customerId, customerName, body, actor, DETAIL, opts));
+  const record = (path, table, body) => at(path, () => insertRecordRow(req || {}, recordType(table), customerId, customerName, body, actor, DETAIL, opts));
 
   const out = { locations: [], racks: [], devices: [], vlans: 0, wlans: 0, credentials: 0, audits };
 
@@ -152,11 +151,11 @@ async function writeDokuPart(db, deps, { localCustomerId, customerName, payload,
       out.vlans++;
     }
 
+    const locationName = str(obj(standorte[indexValue(n.standortIndex)]).name);
     for (const { w, j, pw } of wlans) {
       if (!str(w.ssid)) throw fail(`${base}.wlans.${j}.ssid`, "SSID fehlt.");
       await insertWlan(db, { locationId, customerId, ssid: str(w.ssid), passwort: pw, verschluesselung: "", actor });
-      const locName = str(obj(standorte[indexValue(n.standortIndex)]).name);
-      await audit({ entityType: "wlan", entityName: `${str(w.ssid)} (${locName})`, locationId });
+      await audit({ entityType: "wlan", entityName: `${str(w.ssid)} (${locationName})`, locationId });
       out.wlans++;
     }
   }
@@ -190,12 +189,11 @@ async function writeDokuPart(db, deps, { localCustomerId, customerName, payload,
   }
 
   // 8./9. Geräte: im Schrank (Rack-Gerät + verknüpftes allgemeines Gerät), dann ohne Schrank
-  const typeOf = new Map(DEVICE_TYPE_OPTIONS.map((o) => [o.value, o]));
   const geraete = list(p.geraete).map(obj).map((g, i) => ({ g, i })).filter(({ g }) => hasAny(g, USED.geraet));
   const generalDevice = (i, g, extra) => record(`geraete.${i}`, "general_devices", {
     name: str(g.name),
     ip_adresse: str(g.ip),
-    geraetetyp: (typeOf.get(str(g.typ)) || typeOf.get("sonstiges")).label,
+    geraetetyp: deviceTypeOf(g).label,
     bemerkungen: str(g.modell),
     ...extra,
   });
@@ -213,11 +211,10 @@ async function writeDokuPart(db, deps, { localCustomerId, customerName, payload,
     if (await rackOverlaps(rack.id, he.position_u, he.height_u, null, db)) {
       throw fail(`geraete.${i}.he`, `HE ${he.position_u}–${last} überschneidet sich mit einem anderen Gerät.`);
     }
-    const rackType = (typeOf.get(str(g.typ)) || typeOf.get("sonstiges")).rackType;
     const { rows } = await db.query(
       `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source)
        VALUES ($1, $2, $3, $4, $5, 0, 0, false, '', '') RETURNING id`,
-      [rack.id, str(g.name), rackType, he.position_u, he.height_u]
+      [rack.id, str(g.name), deviceTypeOf(g).rackType, he.position_u, he.height_u]
     );
     const deviceId = rows[0].id;
     // Ports: der Starter fragt keine Portanzahl ab — derselbe Weg wie beim Anlegen, mit 0 Ports.

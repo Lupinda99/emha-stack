@@ -18,16 +18,13 @@
 // Nie im Klartext in Ergebnis, Verlauf oder Antwort: Geheimnisse und der Enrollment-Token.
 "use strict";
 
-const { validateDraft } = require("./starter-validate");
+const { validateDraft, str, list, obj } = require("./starter-validate");
 const { commitDokuPart } = require("./starter-commit");
 const enrollmentRoutes = require("./enrollment-routes");
 const { STARTER_FIELDS } = require("../public/starter-fields");
 
 const DETAIL = "Kunden-Starter";
-
-const str = (v) => (v === undefined || v === null ? "" : String(v).trim());
-const list = (v) => (Array.isArray(v) ? v : []);
-const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const CENTRAL_UNAVAILABLE = "Kundenstamm nicht erreichbar — bitte gleich erneut versuchen.";
 
 function httpError(status, message, extra = {}) {
   const err = new Error(message);
@@ -36,6 +33,9 @@ function httpError(status, message, extra = {}) {
   Object.assign(err, extra);
   return err;
 }
+
+const forbidden = (extra) => httpError(403, "Dafür fehlt das Recht.", extra);
+const customerPath = (centralId) => `/api/internal/customers/${encodeURIComponent(centralId)}`;
 
 // --- Abbildung Entwurf → Kundenstamm ------------------------------------------------------------
 
@@ -113,7 +113,7 @@ const SIDE_SERVICES = {
       if (!rows.length) return null;
       // Portal-Zugang setzt der Kundenstamm auf dieser Route immer auf „none“ (Spec, Entscheidung 2).
       const contacts = rows.map((c) => ({ name: str(c.name), email: str(c.email), role: str(c.rolle), phone: str(c.telefon), mobile: "" }));
-      return { calls: [{ app: "customers", method: "POST", path: `/api/internal/customers/${encodeURIComponent(ctx.centralId)}/contacts`, body: { contacts } }] };
+      return { calls: [{ app: "customers", method: "POST", path: `${customerPath(ctx.centralId)}/contacts`, body: { contacts } }] };
     },
     done: (ctx, [data]) => ({
       message: `${list(data.contacts).length} angelegt`,
@@ -125,7 +125,7 @@ const SIDE_SERVICES = {
     label: "Kundengruppe",
     plan: (ctx) => {
       const g = str(obj(ctx.payload.vertrag).gruppe);
-      return g ? { calls: [{ app: "customers", method: "PUT", path: `/api/internal/customers/${encodeURIComponent(ctx.centralId)}/groups`, body: { groupIds: [g] } }] } : null;
+      return g ? { calls: [{ app: "customers", method: "PUT", path: `${customerPath(ctx.centralId)}/groups`, body: { groupIds: [g] } }] } : null;
     },
     done: (ctx) => ({ message: "zugeordnet", link: ctx.links.customer }),
   },
@@ -243,24 +243,27 @@ function createStarterRun(deps) {
   async function createCentral(payload, actor) {
     const takeover = str(payload.uebernehmen);
     if (takeover) {
-      const got = await service({ app: "customers", method: "GET", path: `/api/internal/customers/${encodeURIComponent(takeover)}` }, actor);
+      const got = await service({ app: "customers", method: "GET", path: customerPath(takeover) }, actor);
       if (got.status === 404 || got.status === 410) throw httpError(409, "Der Kunde zum Übernehmen steht im Kundenstamm nicht (mehr) bereit.", { path: "uebernehmen" });
-      if (!got.ok) throw httpError(503, "Kundenstamm nicht erreichbar — bitte gleich erneut versuchen.");
-      const put = await service({ app: "customers", method: "PUT", path: `/api/internal/customers/${encodeURIComponent(takeover)}`, body: takeoverPatch(payload, obj(got.data.customer)) }, actor);
-      if (!put.ok) throw httpError(put.status && put.status < 500 ? 400 : 503, put.data.error || "Kundenstamm nicht erreichbar — bitte gleich erneut versuchen.", { path: "kunde" });
+      if (!got.ok) throw httpError(503, CENTRAL_UNAVAILABLE);
+      const put = await service({ app: "customers", method: "PUT", path: customerPath(takeover), body: takeoverPatch(payload, obj(got.data.customer)) }, actor);
+      if (!put.ok) throw httpError(put.status && put.status < 500 ? 400 : 503, put.data.error || CENTRAL_UNAVAILABLE, { path: "kunde" });
       return obj(put.data.customer);
     }
     const res = await service({ app: "customers", method: "POST", path: "/api/internal/customers", body: centralFields(payload) }, actor);
     if (res.status === 409) throw httpError(409, res.data.error || "Ein Kunde mit diesem Namen existiert schon.", { path: "kunde.name", existing: res.data.existing || null });
     if (res.status >= 400 && res.status < 500) throw httpError(400, res.data.error || "Der Kundenstamm hat die Stammdaten abgelehnt.", { path: "kunde" });
-    if (!res.ok || !obj(res.data.customer).id) throw httpError(503, "Kundenstamm nicht erreichbar — bitte gleich erneut versuchen.");
+    if (!res.ok || !obj(res.data.customer).id) throw httpError(503, CENTRAL_UNAVAILABLE);
     return res.data.customer;
+  }
+
+  async function localByCentralId(centralId) {
+    return (await pool.query(`SELECT id, name, number FROM customers WHERE central_id = $1 AND deleted_at IS NULL`, [centralId])).rows[0];
   }
 
   // Lokale Cache-Zeile so, wie der Abgleich (customers-sync pull) sie anlegen würde.
   async function ensureLocal(central) {
-    const find = async () => (await pool.query(`SELECT id, name, number FROM customers WHERE central_id = $1 AND deleted_at IS NULL`, [central.id])).rows[0];
-    let row = await find();
+    let row = await localByCentralId(central.id);
     if (row) return row;
     try {
       const unlinked = (await pool.query(
@@ -276,7 +279,7 @@ function createStarterRun(deps) {
       )).rows[0];
     } catch (err) {
       // Der Hintergrund-Abgleich war schneller (eindeutige central_id) — dann ist das die Zeile.
-      if (err && err.code === "23505") row = await find();
+      if (err && err.code === "23505") row = await localByCentralId(central.id);
       if (!row) throw err;
     }
     return row;
@@ -398,7 +401,7 @@ function createStarterRun(deps) {
     const actor = currentUser(req);
     const payload = obj(draft.payload);
     const denied = await missingPermission(req, payload, secrets);
-    if (denied) throw httpError(403, "Dafür fehlt das Recht.", denied);
+    if (denied) throw forbidden(denied);
     return guarded(draft, async () => {
       // Bereits angelegt: dasselbe Ergebnis, offene Punkte laufen noch einmal.
       if (draft.status === "nacharbeit" && draft.result) {
@@ -426,7 +429,7 @@ function createStarterRun(deps) {
       if (!local) {
         // Abbruch zwischen zentraler Anlage und lokaler Zeile: die Zeile über den Abgleich holen.
         if (deps.sync && typeof deps.sync.pull === "function") await deps.sync.pull().catch(() => {});
-        local = (await pool.query(`SELECT id, name, number FROM customers WHERE central_id = $1 AND deleted_at IS NULL`, [centralId])).rows[0];
+        local = await localByCentralId(centralId);
         if (!local) throw httpError(503, "Der Kunde ist im Kundenstamm angelegt, aber hier noch nicht angekommen — bitte gleich erneut versuchen.");
         await pool.query(`UPDATE starter_drafts SET local_customer_id = $1 WHERE id = $2`, [local.id, draft.id]);
       }
@@ -458,9 +461,9 @@ function createStarterRun(deps) {
 
   async function retry(req, draft, key) {
     if (!SIDE_SERVICES[key]) throw httpError(404, "Unbekannter Punkt");
-    if (!hasPermission(req, "doku.write")) throw httpError(403, "Dafür fehlt das Recht.", { permission: "doku.write" });
+    if (!hasPermission(req, "doku.write")) throw forbidden({ permission: "doku.write" });
     const permission = SIDE_SERVICES[key].permission;
-    if (permission && !hasPermission(req, permission)) throw httpError(403, "Dafür fehlt das Recht.", { permission });
+    if (permission && !hasPermission(req, permission)) throw forbidden({ permission });
     return guarded(draft, async () => {
       itemOf(draft, key);
       await runSideServices(draft, draft.result, currentUser(req), key);
@@ -469,7 +472,7 @@ function createStarterRun(deps) {
   }
 
   async function dismiss(req, draft, key) {
-    if (!hasPermission(req, "doku.write")) throw httpError(403, "Dafür fehlt das Recht.", { permission: "doku.write" });
+    if (!hasPermission(req, "doku.write")) throw forbidden({ permission: "doku.write" });
     return guarded(draft, async () => {
       const item = itemOf(draft, key);
       // „offen“ ist Handarbeit (Einladungen im Kundenstamm) — abhaken heißt erledigt, nicht verworfen.
@@ -493,7 +496,7 @@ function createStarterRun(deps) {
       [wanted]
     )).rows[0];
     if (!row) return { existing: null };
-    const got = await service({ app: "customers", method: "GET", path: `/api/internal/customers/${encodeURIComponent(row.central_id)}` }, actor);
+    const got = await service({ app: "customers", method: "GET", path: customerPath(row.central_id) }, actor);
     const status = got.ok ? str(obj(got.data.customer).status) || null : null;
     return { existing: { id: row.central_id, name: row.name, number: row.number || null, status } };
   }

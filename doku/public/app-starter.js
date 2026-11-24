@@ -94,13 +94,15 @@
   }
 
   // --- Ausgangszustand ------------------------------------------------------------------------------
+  const emptyNetwork = (standortIndex) => ({ standortIndex, internet: {}, lan: {}, vlans: [], wlans: [] });
+
   function emptyPayload(query) {
     const p = {
       kunde: { status: "aktiv" },
       kontakte: [{ portal: "none" }],
       einladungen: false,
       standorte: [{ firmenadresse: true }],
-      netzwerk: [{ standortIndex: 0, internet: {}, lan: {}, vlans: [], wlans: [] }],
+      netzwerk: [emptyNetwork(0)],
       zugaenge: ((sec("zugaenge") || {}).rowsSuggest || []).map((r) => ({ ...r })),
       schraenke: [],
       geraete: [],
@@ -122,7 +124,7 @@
     if (!p.standorte.length) p.standorte.push({ firmenadresse: true });
     if (!p.kontakte.length) p.kontakte.push({ portal: "none" });
     p.schraenke.forEach((r) => { if (str(r.standortIndex) === "") r.standortIndex = "0"; });
-    p.standorte.forEach((_, i) => netEntry(i));
+    p.standorte.forEach((_, i) => netIndex(i));
   }
 
   // Netzwerk-Eintrag eines Standorts (Index in payload.netzwerk); fehlt er, wird er angelegt.
@@ -130,7 +132,7 @@
     const a = arr("netzwerk");
     let idx = a.findIndex((n) => n && Number(n.standortIndex) === standort);
     if (idx < 0) {
-      a.push({ standortIndex: standort, internet: {}, lan: {}, vlans: [], wlans: [] });
+      a.push(emptyNetwork(standort));
       idx = a.length - 1;
     }
     const n = a[idx];
@@ -138,7 +140,6 @@
     ["vlans", "wlans"].forEach((k) => { if (!Array.isArray(n[k])) n[k] = []; });
     return idx;
   }
-  const netEntry = netIndex;
 
   // --- Zugriffsrechte / Sperren -----------------------------------------------------------------------
   const secretsLocked = () => !S.caps.secretsEdit;
@@ -163,11 +164,6 @@
       if (!rows.length) return empty;
       return rows.every((r) => str(r.name) && str(r.email)) ? done : part;
     }
-    if (key === "standorte") {
-      const rows = used(p.standorte, USED.standorte);
-      if (!rows.length) return empty;
-      return rows.every((r) => str(r.name)) ? done : part;
-    }
     if (key === "netzwerk") {
       const nets = list(p.netzwerk);
       const any = nets.some((n) => hasAny(n.internet, USED.internet) || hasAny(n.lan, USED.lan) || list(n.vlans).some((v) => hasAny(v, USED.vlans)) || list(n.wlans).some((w) => hasAny(w, USED.wlans)));
@@ -179,7 +175,7 @@
       if (!rows.length) return empty;
       return rows.every((r) => str(r.wofuer)) ? done : part;
     }
-    if (key === "schraenke" || key === "geraete") {
+    if (key === "standorte" || key === "schraenke" || key === "geraete") {
       const rows = used(p[key], USED[key]);
       if (!rows.length) return empty;
       return rows.every((r) => str(r.name)) ? done : part;
@@ -191,21 +187,21 @@
     return empty;
   }
 
+  const stateHtml = (st) => `${st.glyph ? `<span aria-hidden="true">${st.glyph}</span> ` : ""}${esc(st.word)}`;
+
   function navHtml() {
     const items = F().map((s, i) => ({ key: s.key, label: s.title, n: i + 1 }));
     items.push({ key: "pruefen", label: "Prüfen & anlegen", n: items.length + 1 });
     return `<nav class="side-nav" aria-label="Abschnitte"><div class="side-nav-group">${items
       .map((it) => {
-        const st = sectionState(it.key);
         return `<a class="side-nav-link" href="#/kunde-einrichten" data-goto="${it.key}"${S.active === it.key ? ` aria-current="page"` : ""}>${it.n} · ${esc(it.label)}
-          <span class="side-nav-count" data-state="${it.key}">${st.glyph ? `<span aria-hidden="true">${st.glyph}</span> ` : ""}${esc(st.word)}</span></a>`;
+          <span class="side-nav-count" data-state="${it.key}">${stateHtml(sectionState(it.key))}</span></a>`;
       })
       .join("")}</div></nav>`;
   }
   function refreshNavStates() {
     document.querySelectorAll("[data-state]").forEach((el) => {
-      const st = sectionState(el.dataset.state);
-      el.innerHTML = `${st.glyph ? `<span aria-hidden="true">${st.glyph}</span> ` : ""}${esc(st.word)}`;
+      el.innerHTML = stateHtml(sectionState(el.dataset.state));
     });
   }
 
@@ -347,12 +343,11 @@
     const stand = S.payload.standorte;
     if (S.netIdx >= stand.length) S.netIdx = 0;
     const idx = S.netIdx;
-    const name = standortName;
     const switcher = stand.length > 1
       ? `<div class="segmented" role="group" aria-label="Standort wählen">${stand
-          .map((_, i) => `<button type="button" class="seg-btn${i === idx ? " is-active" : ""}" data-net="${i}" aria-pressed="${i === idx}">${esc(name(i))}</button>`)
+          .map((_, i) => `<button type="button" class="seg-btn${i === idx ? " is-active" : ""}" data-net="${i}" aria-pressed="${i === idx}">${esc(standortName(i))}</button>`)
           .join("")}</div>`
-      : `<div class="callout">Standort: <strong id="starter-net-name">${esc(name(0))}</strong></div>`;
+      : `<div class="callout">Standort: <strong id="starter-net-name">${esc(standortName(0))}</strong></div>`;
     const ni = netIndex(idx);
     const groups = s.groups
       .map((g) => {
@@ -380,16 +375,18 @@
   };
 
   // --- Namensprüfung (Bestehenden Kunden übernehmen) ---------------------------------------------------------
+  const existingLabel = (ex) => `„${esc(ex.name)}“${ex.number ? ` (${esc(ex.number)})` : ""}`;
+
   function nameHintHtml() {
     const p = S.payload;
     const ex = S.existing;
     if (str(p.uebernehmen)) {
-      const who = ex && ex.id === p.uebernehmen ? `„${esc(ex.name)}“${ex.number ? ` (${esc(ex.number)})` : ""}` : "den bestehenden Kunden";
+      const who = ex && ex.id === p.uebernehmen ? existingLabel(ex) : "den bestehenden Kunden";
       return `<div class="callout callout-ok"><strong>✓ Übernimmt ${who}.</strong> Leere Felder im Kundenstamm werden ergänzt, nichts wird überschrieben${ex && ex.status === "interessent" ? "; der Interessent wird zum aktiven Kunden" : ""}.
         <button type="button" class="btn btn-ghost btn-sm" data-takeover="off">Doch neu anlegen</button></div>`;
     }
     if (ex) {
-      return `<div class="callout callout-warn"><strong>! Diesen Kunden gibt es schon:</strong> „${esc(ex.name)}“${ex.number ? ` (${esc(ex.number)})` : ""}${ex.status === "interessent" ? ", Interessent" : ""}.
+      return `<div class="callout callout-warn"><strong>! Diesen Kunden gibt es schon:</strong> ${existingLabel(ex)}${ex.status === "interessent" ? ", Interessent" : ""}.
         Übernehmen ergänzt ihn, statt einen zweiten anzulegen — oder ändere den Namen.
         <button type="button" class="btn btn-secondary btn-sm" data-takeover="on">Bestehenden Kunden übernehmen</button></div>`;
     }
@@ -445,13 +442,13 @@
     st.saving = (async () => {
       try {
         st.dirty = false;
-        const body = JSON.stringify({ payload: st.payload, secrets: st.secrets, version: st.version });
         if (!st.id) {
           const r = await api("/api/starter/drafts", { method: "POST", body: JSON.stringify({ payload: st.payload, secrets: st.secrets }) });
           st.id = r.id;
           st.version = r.version;
           if (S === st) history.replaceState(null, "", nav().starterHref(st.id));
         } else {
+          const body = JSON.stringify({ payload: st.payload, secrets: st.secrets, version: st.version });
           const r = await api(`/api/starter/drafts/${st.id}`, { method: "PUT", body });
           st.version = r.version;
         }
@@ -483,6 +480,11 @@
     if (!S) return true;
     if (S.saving) await S.saving;
     return save();
+  }
+  // Ein noch nie gespeicherter Entwurf wird jetzt angelegt; true, sobald er eine ID hat.
+  async function ensureSaved() {
+    if (!S.id) S.dirty = true;
+    return (await flush()) && !!S.id;
   }
 
   // --- Eingaben ------------------------------------------------------------------------------------------------------
@@ -578,7 +580,7 @@
       const a = arr(btn.dataset.add);
       a.push(newRow(btn.dataset.add));
       if (btn.dataset.add === "standorte") { netIndex(a.length - 1); renderSection("netzwerk"); renderSection("schraenke"); }
-      const key = btn.dataset.add === "standorte" ? "standorte" : btn.dataset.add.startsWith("netzwerk") ? "netzwerk" : btn.dataset.add;
+      const key = btn.dataset.add.startsWith("netzwerk") ? "netzwerk" : btn.dataset.add;
       renderSection(key);
       const last = document.querySelector(`#starter-sec-${key} [data-arr="${btn.dataset.add}"] tbody tr:last-child input, #starter-sec-${key} [data-arr="${btn.dataset.add}"] tbody tr:last-child select`);
       if (last) last.focus();
@@ -652,8 +654,7 @@
   // Geräte und Zugänge werden angehängt, Netzkopf nur in leere Felder. Danach zeigt die Seite den neuen Stand.
   async function importWorkbook(file) {
     if (!file) return;
-    if (!S.id) S.dirty = true;
-    if (!(await flush()) || !S.id) return;
+    if (!(await ensureSaved())) return;
     const form = new FormData();
     form.append("file", file);
     try {
@@ -752,14 +753,16 @@
     markInvalid();
     refreshNavStates();
   }
+  function setValidation(errors, warnings, counts) {
+    S.validation = { errors: list(errors), warnings: list(warnings), counts: obj(counts) };
+    S.errorPaths = new Set(S.validation.errors.map((x) => x.path));
+    showValidation();
+  }
   async function runValidate(focus) {
-    if (!S.id) S.dirty = true;
-    if (!(await flush()) || !S.id) return;
+    if (!(await ensureSaved())) return;
     try {
       const v = await api(`/api/starter/drafts/${S.id}/validate`, { method: "POST" });
-      S.validation = { errors: list(v.errors), warnings: list(v.warnings), counts: obj(v.counts) };
-      S.errorPaths = new Set(S.validation.errors.map((x) => x.path));
-      showValidation();
+      setValidation(v.errors, v.warnings, v.counts);
       if (focus) document.getElementById("starter-validation").scrollIntoView({ block: "nearest" });
     } catch (err) {
       stackDialog.error(err.message);
@@ -790,9 +793,7 @@
   async function commitFailed(err) {
     const d = obj(err.data);
     if (err.status === 422) {
-      S.validation = { errors: list(d.errors), warnings: list(d.warnings), counts: obj(S.validation && S.validation.counts) };
-      S.errorPaths = new Set(S.validation.errors.map((x) => x.path));
-      showValidation();
+      setValidation(d.errors, d.warnings, S.validation && S.validation.counts);
       return stackDialog.warn("Der Entwurf hat noch Fehler — nichts wurde angelegt. Die Fehler stehen unter „Prüfen & anlegen“.");
     }
     if (err.status === 403 && d.permission) {
@@ -890,8 +891,8 @@
       const retry = e.target.closest("[data-retry]");
       const dismiss = e.target.closest("[data-dismiss]");
       if (!retry && !dismiss) return;
-      const key = (retry || dismiss).dataset.retry || (dismiss || retry).dataset.dismiss;
       const btn = retry || dismiss;
+      const key = btn.dataset.retry || btn.dataset.dismiss;
       if (dismiss && dismiss.hasAttribute("data-done")) {
         const yes = await stackDialog.confirm("Hast du die Einladungen im Kundenstamm verschickt? Der Punkt gilt dann als erledigt.", { title: "Als erledigt markieren?", confirmLabel: "Erledigt" });
         if (!yes) return;

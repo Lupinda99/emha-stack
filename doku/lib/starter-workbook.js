@@ -13,10 +13,8 @@
 "use strict";
 
 const { DEVICE_TYPE_OPTIONS } = require("../public/starter-fields");
+const { str, list, obj } = require("./starter-validate");
 
-const str = (v) => (v === undefined || v === null ? "" : String(v).trim());
-const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
-const list = (v) => (Array.isArray(v) ? v : []);
 const same = (a, b) => str(a).toLowerCase() === str(b).toLowerCase();
 
 // Felder der vier Datentypen, wie bulk-import.js sie kennt: nur zum richtigen Zuordnen der Blätter
@@ -28,7 +26,7 @@ const TARGET_FIELDS = {
   "access-credentials": ["anwendung", "portal", "benutzer", "passwort", "bemerkung", "kundennummer"],
   licenses: ["produkt", "lizenz", "ablaufdatum", "sonstiges", "installiert_auf", "bemerkung_user_passwort"],
 };
-const USED = new Set(["general-devices", "access-credentials"]);
+const USED_SECTIONS = new Set(["general-devices", "access-credentials"]);
 const IGNORED_REASON = "wird im Kunden-Starter nicht abgefragt";
 
 // Gerätetyp aus der Mappe → Typ der Feldliste. Unbekanntes wird „Sonstiges“, nichts geht verloren.
@@ -76,7 +74,7 @@ function applyWorkbook(parsed, payload, stored, { allowSecrets = true } = {}) {
   const added = { geraete: 0, zugaenge: 0, netzwerk: 0, passwoerterOhneRecht: 0 };
   const sections = list(parsed && parsed.sections);
   const skippedSheets = list(parsed && parsed.skippedSheets).map((s) => ({ sheet: s.sheet, reason: s.reason }));
-  for (const s of sections) if (!USED.has(s.key)) skippedSheets.push({ sheet: s.sheet, reason: IGNORED_REASON });
+  for (const s of sections) if (!USED_SECTIONS.has(s.key)) skippedSheets.push({ sheet: s.sheet, reason: IGNORED_REASON });
 
   const devices = sections.find((s) => s.key === "general-devices");
   if (devices) {

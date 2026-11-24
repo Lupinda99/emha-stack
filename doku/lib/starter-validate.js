@@ -16,6 +16,7 @@ const DEVICE_TYPES = new Set(DEVICE_TYPE_OPTIONS.map((o) => o.value));
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_RACK_U = 60;
 
+// Lesehelfer für den unsicheren payload — auch von starter-commit/-run/-workbook benutzt.
 const str = (v) => (v === undefined || v === null ? "" : String(v).trim());
 const list = (v) => (Array.isArray(v) ? v : []);
 const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
@@ -85,11 +86,15 @@ function validateDraft(payload, secrets) {
     const r = fieldValidate.validateField(kind, raw);
     if (!r.ok) err(path, `${label}: ${r.error}`);
   };
+  const checkEmail = (path, raw) => {
+    const email = str(raw);
+    if (email && !EMAIL_RE.test(email)) err(path, `„${email}“ ist keine E-Mail-Adresse.`);
+  };
 
   // --- Kunde
   const kunde = obj(p.kunde);
   if (!str(kunde.name)) err("kunde.name", "Der Firmenname fehlt.");
-  if (str(kunde.email) && !EMAIL_RE.test(str(kunde.email))) err("kunde.email", `„${str(kunde.email)}“ ist keine E-Mail-Adresse.`);
+  checkEmail("kunde.email", kunde.email);
 
   // --- Ansprechpartner
   list(p.kontakte).forEach((raw, i) => {
@@ -97,7 +102,7 @@ function validateDraft(payload, secrets) {
     if (!hasAny(k, USED.kontakt)) return;
     counts.kontakte++;
     if (!str(k.name)) err(`kontakte.${i}.name`, "Name fehlt.");
-    if (str(k.email) && !EMAIL_RE.test(str(k.email))) err(`kontakte.${i}.email`, `„${str(k.email)}“ ist keine E-Mail-Adresse.`);
+    checkEmail(`kontakte.${i}.email`, k.email);
   });
 
   // --- Standorte
@@ -256,4 +261,4 @@ function validateDraft(payload, secrets) {
   return { errors, warnings, counts };
 }
 
-module.exports = { validateDraft, parseHe, USED, hasAny, indexValue, rackStandortIndex };
+module.exports = { validateDraft, parseHe, USED, hasAny, indexValue, rackStandortIndex, str, list, obj };
