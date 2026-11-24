@@ -28,6 +28,9 @@ const RULES = [
   [/^GET$/, /^\/api\/billing\/runs\/\d+\/export$/, ["abrechnung.laeufe", "abrechnung.export", "preise.sehen"]],
   [/./, /^\/api\/billing(\/|$)/, ["abrechnung.laeufe", "preise.sehen"]],
   [WRITE, /^\/api\/(teams|categories|tags|templates|activity-types)(\/|$)/, "stammdaten.verwalten"],
+  // Artikelstamm: Lesen für alle (Auswahl in Angebot und Material, Preise fallen ohne „Preise sehen"
+  // heraus); Anlegen, Ändern und Deaktivieren sind Stammdaten mit Preisen.
+  [WRITE, /^\/api\/articles(\/|$)/, ["stammdaten.verwalten", "preise.sehen"]],
   [/./, /^\/api\/settings(\/|$)/, "einstellungen.verwalten"],
   // Die Kundenrouten von tickets ändern über sync.rename/remove den zentralen Kundenstamm — dafür
   // braucht es zusätzlich das passende Recht im Kundenstamm (Review 2026-09-25).

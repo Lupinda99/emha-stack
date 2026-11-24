@@ -49,6 +49,7 @@
       { page: "teams", sub: "teams", intro: "Teams sind Warteschlangen neben der Person, zum Beispiel Werkstatt oder Ad-hoc." },
       { page: "vorlagen", sub: "vorlagen", intro: "Ticket-Vorlagen füllen ein neues Ticket vor." },
       { page: "textvorlagen", sub: "textbausteine", intro: "Textbausteine für Antworten und Notizen, persönlich oder fürs Team." },
+      { page: "artikel", sub: "artikel", intro: "Artikel, die in Angeboten und beim Material am Ticket zur Auswahl stehen." },
       { page: "zeitarten", sub: "zeitarten", intro: "Zeitarten, mit denen Tätigkeiten gebucht und abgerechnet werden." },
     ] },
     { key: "ortung", title: "Ortung & Besuche", tabs: [

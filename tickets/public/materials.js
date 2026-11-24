@@ -1,6 +1,6 @@
 // Materialien je Ticket (Vorbild Altsystem Docbee, Block „Materialien" mit „Hinzufügen" in der
-// Ticketakte). Kein Artikelstamm — Vorschläge kommen aus den zuletzt benutzten Kombinationen
-// (GET /api/materials/suggest) und füllen Artikelnummer, Einheit und Preis vor. Wird VOR app.js
+// Ticketakte). Auswahl aus dem Artikelstamm (articles.js, kopiert Nummer, Name, Einheit, Preis);
+// daneben Vorschläge aus den zuletzt benutzten Kombinationen (GET /api/materials/suggest). Wird VOR app.js
 // geladen und definiert nur Funktionen; die Hilfsfunktionen aus app.js (api, escapeHtml,
 // openDialog, field, …) werden erst beim Aufruf gebraucht, dann sind sie da (wie activities.js).
 //
@@ -151,10 +151,12 @@ function materialSuggestOptionsHtml() {
 async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = null, onSaved }) {
   const m = entry || { unit: "Stk", usedOn: todayIso() };
   await loadMaterialSuggestions("");
+  const pickable = await loadPickableArticles();
   const overlay = openDialog(`
     <h2>${entry ? "Material bearbeiten" : "Material hinzufügen"}</h2>
     ${label ? `<p class="muted">${escapeHtml(label)}</p>` : ""}
     <form id="matd-form" class="stack" novalidate>
+      ${articlePickerHtml("matd", pickable)}
       ${field(`<label for="matd-name">Bezeichnung <span aria-hidden="true">*</span></label>`, `<input id="matd-name" list="matd-suggest" maxlength="200" required value="${escapeHtml(m.name || "")}" placeholder="z. B. Netzteil 65W"><datalist id="matd-suggest">${materialSuggestOptionsHtml()}</datalist>`)}
       <div class="field-row">
         ${field(`<label for="matd-article">Artikel-Nr.</label>`, `<input id="matd-article" maxlength="100" value="${escapeHtml(m.articleNo || "")}">`)}
@@ -173,6 +175,7 @@ async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = n
         : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Hinzufügen</button></div>`}
     </form>
   `);
+  wireArticlePicker(overlay, "matd", pickable, { articleNo: "matd-article", name: "matd-name", unit: "matd-unit", price: "matd-price" });
   if (!entry) overlay.querySelector("#matd-name").focus();
 
   // Vorschläge live nachladen und bei exaktem Namenstreffer Artikelnummer/Einheit/Preis vorbelegen

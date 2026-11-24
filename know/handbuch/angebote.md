@@ -2,7 +2,7 @@
 titel: Angebote und Beschaffung
 teil: ablaeufe
 reihenfolge: 10
-kurz: Angebot mit Positionen erstellen, als PDF per E-Mail senden, Annahme im Kundenportal oder von Hand eintragen, daraus Auftrag und Material am Ticket, Beschaffung je Position.
+kurz: Angebot mit Positionen (auch aus dem Artikelstamm) erstellen, als PDF per E-Mail senden, Annahme im Kundenportal oder von Hand eintragen, daraus Auftrag und Material am Ticket, Beschaffung je Position.
 ---
 
 Ein Angebot entsteht im [Service Desk](app:tickets) über **Angebote** in der Seitenleiste oder direkt
@@ -23,9 +23,10 @@ weder ändern noch versenden noch als PDF laden.
    verknüpft.
 2. In der Angebotsakte trägst du **Ansprechpartner** (aus den Kontakten des Kunden oder frei),
    **Betreff** und **Gültig bis** ein (Vorgabe: 30 Tage). Jede Änderung speichert sich selbst.
-3. Unter **Positionen** fügst du Zeilen hinzu. Beim Tippen der Bezeichnung schlägt das Formular
-   Artikel aus dem bisherigen Material vor (Artikelnummer, Einheit und zuletzt genutzter Preis
-   werden übernommen); alles lässt sich auch **frei** erfassen. Je Position: Menge, Einheit,
+3. Unter **Positionen** fügst du Zeilen hinzu. Oben im Formular wählst du einen Artikel aus dem
+   Artikelstamm (siehe unten); beim Tippen der Bezeichnung schlägt das Formular
+   außerdem Artikel aus dem bisherigen Material vor (Artikelnummer, Einheit und zuletzt genutzter
+   Preis werden übernommen); alles lässt sich auch **frei** erfassen. Je Position: Menge, Einheit,
    Einzelpreis netto, **Rabatt in Prozent**, Umsatzsteuer (19 %, 7 % oder 0 %) und ein Haken
    **Optionale Position**.
 4. **Einleitung** und **Schlusstext** stehen im PDF. Über **Vorlage** fügst du eine Textvorlage
@@ -35,6 +36,27 @@ weder ändern noch versenden noch als PDF laden.
 wird vom Zeilenbetrag abgezogen (ebenfalls auf den Cent). Die Umsatzsteuer entsteht je Steuersatz
 aus der Netto-Summe dieses Satzes, nicht je Zeile. **Optionale Positionen** stehen im Angebot, zählen
 aber nicht in die Summe; sie kommen nur dazu, wenn der Kunde sie bei der Annahme wählt.
+
+# Artikelstamm
+
+Wiederkehrende Positionen (Hardware, Lizenzen, Pauschalen) pflegst du einmal unter
+**Einstellungen → Stammdaten → Artikel** (Adresse `#/stammdaten/artikel`). Je Artikel:
+**Artikel-Nr.** (eindeutig, Groß-/Kleinschreibung egal), **Bezeichnung**, **Einheit**, **Einzelpreis
+netto** (leer = „Preis offen“), **Umsatzsteuer** (19 %, 7 %, 0 %), **Beschreibung** und ein Haken
+**Aktiv**. Die Liste lässt sich nach Nummer und Bezeichnung durchsuchen.
+
+- **Auswahl:** Im Dialog **Position hinzufügen** (Angebot) und **Material hinzufügen** (Ticket) steht
+  oben **Aus dem Artikelstamm**, eine Liste mit Suchfeld. Die Wahl füllt Nummer, Bezeichnung,
+  Einheit, Preis und – im Angebot – Beschreibung und Steuersatz aus. Beim Material gibt es keine
+  Beschreibung und keinen Steuersatz, dort bleiben Notiz und Seriennummer unberührt.
+- **Kopie, keine Kopplung:** Die Werte werden in die Position kopiert und lassen sich danach frei
+  ändern. Eine spätere Preisänderung im Stamm ändert bestehende Angebote und Material nie.
+- **Deaktivieren statt löschen:** Ein deaktivierter Artikel steht nicht mehr zur Auswahl; alte
+  Angebote und Material tragen die Artikelnummer als Text weiter. Wieder aktivieren geht im Dialog
+  oder im Zeilenmenü.
+- **Rechte:** Anlegen, ändern und deaktivieren darf, wer **Kategorien, Tags, Vorlagen, Gruppen und
+  Zeitarten verwalten** und **Stundensätze und Materialpreise sehen** hat. Die Auswahl in Angebot und
+  Material steht allen offen, die dort arbeiten dürfen; ohne „Preise sehen“ fehlen dabei die Preise.
 
 # Nummer und Status
 
@@ -134,4 +156,4 @@ und sperrt nichts: die Abrechnung des Materials hängt nicht vom Stand ab.
 - Aus einem Angebot entsteht keine Rechnung: die Rechnung mit Rechnungsnummer stellt weiter das
   Buchhaltungssystem aus. Eine Übergabe als **Angebot** an sevDesk oder lexoffice gibt es noch nicht.
 - Keine Lieferantenbestellung und kein Wareneingang: die Beschaffung ist ein einfacher Stand je Position.
-- Ein eigener Artikelstamm fehlt weiter: die Vorschläge kommen aus dem bisherigen Material.
+- Der Artikelstamm kennt keine Lagerbestände, Lieferanten oder Einkaufspreise und keine Staffelpreise; er ist eine Auswahlliste mit Vorgabewerten.

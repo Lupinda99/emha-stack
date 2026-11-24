@@ -36,7 +36,7 @@ AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie 
 Meldeformular an. Dazu vier Tags an einigen Tickets, neun Textbausteine (Team und persönlich, mit Kürzel und Variablen, darunter eine Antwort mit {{kunde}} und dem Vornamen des Ansprechpartners) und drei Ticket-Vorlagen
 mit Aufgaben (Neuer Mitarbeiter einrichten, Gerät austauschen, Störung Drucker), zwei Wartungspläne, drei Automatisierungsregeln (die RMM-Regel ist AUS) und an
 vier Tickets der Musterbau GmbH je zwei bis drei Material-Positionen sowie Termine (drei
-geplant, einer erledigt). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
+geplant, einer erledigt). Dazu fünf Beispielartikel im Artikelstamm (Hardware, Lizenz, Pauschalen; Erkennung über die Artikelnummer). Dazu zwei Demo-Postfächer für den E-Mail-Eingang (inaktiv, Server
 example.invalid, ohne Zugangsdaten) und zwei Routing-Regeln (aus). Dazu drei Angebote der Musterbau GmbH (Entwurf, versendet, angenommen mit Auftrag) und fünf Tickets der Musterbau GmbH im Vormonat (mit Antwort, Lösung und Tätigkeiten), damit der Monatsbericht alle Abschnitte füllt. So lassen sich alle Bearbeiten-Dialoge mit Autosave live ausprobieren.
 Wiederkehrende Störungen: drei gleichartige Tickets der Musterbau GmbH („Outlook startet nicht“)
 und ein Demo-Alarm, der in drei Wochen dreimal ausgelöst hat — daraus zwei Muster in
@@ -779,6 +779,7 @@ function run({ dryRun = false, contacts = null, devices = null, knowEntries = nu
   seedMailboxes(db, now, dryRun, summary);
   seedTelefonie(db, now, dryRun, summary);
   seedApi(db, now, dryRun, summary);
+  seedArticles(db, now, dryRun, summary);
   seedAiSuggestions(db, now, dryRun, summary);
   seedCsat(db, { now, dryRun, summary });
   // Angebote (Welle 4): ein Entwurf, ein versendetes, ein angenommenes Angebot der Musterbau GmbH.
@@ -1216,6 +1217,27 @@ const DEMO_API_KEY = "Demo: n8n Ticket-Import";
 const DEMO_API_KEY_RMM = "Demo: RMM-Überwachung (Alarme)";
 const DEMO_WEBHOOK = "Demo: neue Tickets an n8n";
 
+// Artikelstamm: fünf fiktive Beispielartikel (Hardware, Lizenz, Pauschalen). Idempotent über die
+// Artikelnummer; ein vorhandener Artikel (auch ein später geänderter) bleibt unangetastet.
+const DEMO_ARTICLES = [
+  { articleNo: "HW-SW24P", name: "Switch 24 Port PoE+", description: "Managed Switch, 24x Gigabit PoE+, 4x SFP, lüfterlos.", unit: "Stk", unitPriceCents: 38900, taxRateBp: 1900 },
+  { articleNo: "HW-PK6-2M", name: "Patchkabel Cat6 2 m", description: "", unit: "Stk", unitPriceCents: 495, taxRateBp: 1900 },
+  { articleNo: "LIZ-M365-BP", name: "Microsoft 365 Business Premium, monatlich", description: "Lizenz je Benutzer und Monat, Abrechnung über den Vertrag.", unit: "Pausch.", unitPriceCents: 2290, taxRateBp: 1900 },
+  { articleNo: "PA-EINRICHT", name: "Einrichtung Arbeitsplatz (Pauschale)", description: "Neuer PC oder Notebook: Grundinstallation, Updates, Domänenaufnahme, Übergabe.", unit: "Pausch.", unitPriceCents: 14900, taxRateBp: 1900 },
+  { articleNo: "PA-ANFAHRT", name: "Anfahrtspauschale", description: "", unit: "Pausch.", unitPriceCents: null, taxRateBp: 1900 },
+];
+
+function seedArticles(db, now, dryRun, summary) {
+  summary.articlesCreated = 0;
+  const exists = db.prepare("SELECT 1 FROM articles WHERE article_no = ?");
+  const insert = db.prepare("INSERT INTO articles (article_no, name, description, unit, unit_price_cents, tax_rate_bp, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)");
+  for (const a of DEMO_ARTICLES) {
+    if (exists.get(a.articleNo)) continue;
+    summary.articlesCreated++;
+    if (!dryRun) insert.run(a.articleNo, a.name, a.description, a.unit, a.unitPriceCents, a.taxRateBp, now, now);
+  }
+}
+
 function seedApi(db, now, dryRun, summary) {
   summary.apiKeysCreated = 0;
   summary.webhooksCreated = 0;
@@ -1379,6 +1401,7 @@ function printSummary(summary, dryRun) {
   console.log(`  E-Mail-Eingang ${verb}: ${summary.mailboxesCreated || 0} Demo-Postfächer (inaktiv, example.invalid) · ${summary.mailRulesCreated || 0} Routing-Regeln (aus)`);
   console.log(`  3CX ${verb}: ${summary.threecxSystemsCreated || 0} Demo-Anlage (ohne gültigen Schlüssel) · ${summary.callsCreated || 0} Anrufe`);
   console.log(`  API & Webhooks ${verb}: ${summary.apiKeysCreated || 0} Demo-Schlüssel (ohne gültigen Klartext) · ${summary.webhooksCreated || 0} Demo-Webhook (aus, example.com)`);
+  console.log(`  Artikelstamm (Beispielartikel) ${verb}: ${summary.articlesCreated || 0} von ${DEMO_ARTICLES.length}`);
   console.log(`  KI-Vorschläge (Beispiel, ohne API-Aufruf) ${verb}: ${summary.aiSuggestionsCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Angebote (Demo: Entwurf, versendet, angenommen) ${verb}: ${summary.quotesCreated || 0} (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Zufriedenheit (Demo-Bewertungen aus dem Kundenportal, eine davon schlecht) ${verb}: ${summary.csatRatingsCreated || 0}`);
@@ -1387,7 +1410,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Verweis auf Demo-Eintrag der Wissensdatenbank (Drucker-Ticket) ${dryRun ? "würde gesetzt" : "gesetzt"}: ${summary.knowLinksSet || 0}`);
   console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
   console.log(`  Wiederkehrende Störungen ${verb}: ${summary.recurrenceTicketsCreated || 0} Demo-Tickets (3 gleichartige + 1 Alarm 3×) · ${summary.recurrencesCreated || 0} Muster (${DEMO_RECURRENCE.customer})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated && !summary.knowLinksSet) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && !summary.contractRenewalsSet && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased && !summary.materialsCreated && !summary.appointmentsCreated && !summary.mailboxesCreated && !summary.mailRulesCreated && !summary.threecxSystemsCreated && !summary.callsCreated && !summary.aiSuggestionsCreated && !summary.contactLinksSet && !summary.aiSuggestionsUpdated && !summary.unitPricingSet && !summary.unitCountsCreated && !summary.projectsCreated && !summary.projectTicketsCreated && !summary.historyTicketsCreated && !summary.apiKeysCreated && !summary.webhooksCreated && !summary.webhooksUpdated && !summary.quotesCreated && !summary.csatRatingsCreated && !summary.recurrenceTicketsCreated && !summary.recurrencesCreated && !summary.knowLinksSet && !summary.articlesCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
@@ -1455,4 +1478,4 @@ if (require.main === module) {
 }
 
 module.exports = {
-  DEMO_KNOW_TICKETS, linkDemoKnowEntries, demoHistoryTickets, run, seedProjects, seedCsat, DEMO_CSAT, DEMO_RECURRENCE, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_TEMPLATES, DEMO_TEXT_TEMPLATES, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };
+  seedArticles, DEMO_ARTICLES, DEMO_KNOW_TICKETS, linkDemoKnowEntries, demoHistoryTickets, run, seedProjects, seedCsat, DEMO_CSAT, DEMO_RECURRENCE, DEMO_PROJECT, demoProjectTickets, linkDemoContacts, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_TEMPLATES, DEMO_TEXT_TEMPLATES, DEMO_RECURRING, DEMO_AUTOMATIONS, DEMO_MATERIALS, DEMO_APPOINTMENTS, DEMO_DISPO_APPOINTMENTS, DEMO_MAILBOXES, DEMO_MAIL_RULES };

@@ -594,6 +594,7 @@ const PAGES = {
   ki: { title: "KI-Einordnung", group: "Erweitert", perm: "einstellungen.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textbausteine", group: "Stammdaten" },
+  artikel: { title: "Artikel", group: "Stammdaten", perm: "stammdaten.verwalten" },
   contracts: { title: "Serviceverträge", group: "Service Desk" },
   customers: { title: "Meldeformulare", group: "Eingang" },
   abrechnung: { title: "Abrechnung", group: "Auswertung", perm: "abrechnung.laeufe" },
@@ -1159,6 +1160,10 @@ async function renderPage(tab, query) {
     setPageHeader(tab, can("stammdaten.verwalten") ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
     await renderActivityTypesPage();
+  } else if (tab === "artikel") {
+    setPageHeader(tab, can("stammdaten.verwalten") && can("preise.sehen") ? { primary: { id: "hdr-new-article", label: "Artikel anlegen", icon: PLUS_ICON } } : {});
+    document.getElementById("hdr-new-article")?.addEventListener("click", () => openArticleDialog(null));
+    await renderArticlesPage(); // articles.js
   } else if (tab === "besuche") {
     await renderBesuche(query); // ortung.js, setzt den Kopf selbst
   } else if (tab === "ortung") {

@@ -173,7 +173,7 @@ Zusatzfelder für den Kundenstamm.
 
 **Alle Apps** ist das Verzeichnis der Einstellungen jeder App, je App eine Karte mit allen
 Einstellungsseiten und einer Zeile, was man dort einstellt: Service Desk (SLA, E-Mail-Eingang, Telefonie, API,
-Automationen, Kategorien, Zeitarten, Textvorlagen …), Dokumentation (RMM: Richtlinien, Checks, Skripte,
+Automationen, Kategorien, Artikel, Zeitarten, Textvorlagen …), Dokumentation (RMM: Richtlinien, Checks, Skripte,
 Agent-Versionen, Gerätegruppen, Funktionsschalter …; Asset-Typen), Monitoring (Alarmkanäle und -regeln,
 Wartungsfenster), Kampagnen und Wissen (Prüfintervalle). Apps ohne eigene Einstellungen stehen unten in einer
 Karte. Das Verzeichnis entsteht aus derselben Liste wie die Suche (Strg+K), es ist also nie veraltet.

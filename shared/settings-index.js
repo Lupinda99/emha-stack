@@ -118,6 +118,7 @@
         { title: "Stammdaten › Teams", hash: "#/stammdaten/teams", desc: "Teams als Warteschlangen neben der Person.", words: "team gruppe warteschlange zuständigkeit" },
         { title: "Stammdaten › Ticket-Vorlagen", hash: "#/stammdaten/vorlagen", desc: "Vorlagen, die ein neues Ticket vorfüllen.", words: "vorlage ticketvorlage" },
         { title: "Stammdaten › Textbausteine", hash: "#/stammdaten/textbausteine", desc: "Bausteine für Antworten und Notizen.", words: "textvorlage baustein antwort" },
+        { title: "Stammdaten › Artikel", hash: "#/stammdaten/artikel", desc: "Artikelstamm für Angebote und Material: Nummer, Preis, Einheit, Steuersatz.", words: "artikel artikelstamm material preis angebot hardware lizenz pauschale" },
         { title: "Stammdaten › Zeitarten", hash: "#/stammdaten/zeitarten", desc: "Arten der Zeiterfassung und ihre Abrechnung.", words: "zeit zeiterfassung stundensatz leistung" },
         { title: "Ortung und Besuche", hash: "#/ortung", desc: "Büro, Regeln und Kundenorte für die automatische Erfassung von Besuchen.", words: "ortung besuche owntracks standort reisezeit arbeitszeit büroadresse" },
         { title: "Erweitert › KI-Einordnung", hash: "#/erweitert/ki", desc: "Vorschläge, Übernahme und Kostenbremse der KI-Einordnung.", words: "ki einordnung triage kosten" },

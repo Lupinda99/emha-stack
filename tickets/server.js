@@ -114,6 +114,7 @@ const CSAT = require("./lib/csat");
 const VIEWS = require("./lib/saved-views");
 const USER_NAV = require("./lib/user-nav");
 const TXT = require("./lib/text-templates");
+const ARTICLES = require("./lib/articles");
 const REPLY = require("./lib/reply-templates");
 const ALERTS = require("./lib/alerts");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
@@ -5905,13 +5906,14 @@ function createApp(options = {}) {
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   // --- Favoriten (Tickets mit Stern), „Zuletzt besucht“ und Einstellungen der Seitenleiste (je Benutzer) ---
   USER_NAV.register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel });
+  ARTICLES.registerArticleRoutes(app, { db, authUser });
   TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames, renderContext: (req, ticketId, fallback) => replyTemplateContext(req, ticketId, fallback) });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
   app.get("/api/materials/suggest", (req, res) => {
     const term = String(req.query.q || "").trim();
-    // Kein Artikelstamm: die letzten 500 passenden Zeilen scannen und je Kombination (Name,
+    // Ergänzung zum Artikelstamm (GET /api/articles): die letzten 500 passenden Zeilen scannen und je Kombination (Name,
     // Artikelnummer, Einheit) die JÜNGSTE behalten — deren Preis ist „der letzte Preis".
     const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const rows = db

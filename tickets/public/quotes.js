@@ -440,10 +440,12 @@ let quoteSuggestTimer = null;
 async function openQuoteItemDialog(q, existing, onSave) {
   const it = existing || { quantity: 1, unit: "Stk", taxRateBp: 1900, discountBp: 0, optional: false };
   await loadMaterialSuggestions("");
+  const pickable = await loadPickableArticles();
   const overlay = openDialog(`
     <h2>${existing ? "Position bearbeiten" : "Position hinzufügen"}</h2>
-    <p class="dialog-subtitle muted">Aus dem bisherigen Material übernehmen (Vorschläge beim Tippen) oder frei erfassen.</p>
+    <p class="dialog-subtitle muted">Aus dem Artikelstamm oder dem bisherigen Material übernehmen (Vorschläge beim Tippen) oder frei erfassen.</p>
     <form id="qi-form" class="stack" novalidate>
+      ${articlePickerHtml("qi", pickable)}
       ${field(`<label for="qi-name">Bezeichnung <span aria-hidden="true">*</span></label>`, `<input id="qi-name" list="qi-suggest" maxlength="200" required value="${escapeHtml(it.name || "")}" placeholder="z. B. Switch 24 Port PoE"><datalist id="qi-suggest">${materialSuggestOptionsHtml()}</datalist>`)}
       ${field(`<label for="qi-article">Artikel-Nr.</label>`, `<input id="qi-article" maxlength="100" value="${escapeHtml(it.articleNo || "")}">`)}
       ${field(`<label for="qi-qty">Menge <span aria-hidden="true">*</span></label>`, `<input id="qi-qty" inputmode="decimal" required value="${it.quantity != null ? String(it.quantity).replace(".", ",") : ""}">`)}
@@ -456,6 +458,7 @@ async function openQuoteItemDialog(q, existing, onSave) {
       <p class="field-error form-error" hidden></p>
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Übernehmen" : "Hinzufügen"}</button></div>
     </form>`);
+  wireArticlePicker(overlay, "qi", pickable, { articleNo: "qi-article", name: "qi-name", description: "qi-desc", unit: "qi-unit", price: "qi-price", tax: "qi-tax" });
   const nameInput = overlay.querySelector("#qi-name");
   nameInput.focus();
   nameInput.addEventListener("input", () => {
