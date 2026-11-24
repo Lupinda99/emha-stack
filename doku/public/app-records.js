@@ -866,9 +866,11 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       items.length === 0
         ? `<div class="empty-state">
               <h2>Noch keine ${escapeHtml(rt.tabLabel)}</h2>
-              <p>Leg den ersten Eintrag über „+ Neuer Eintrag" an${
-                rt.key === "users" ? " oder importiere ihn" : ""
-              }.</p>
+              ${
+                meState.canWrite
+                  ? `<p>Leg den ersten Eintrag über „+ Neuer Eintrag" an${rt.key === "users" ? " oder importiere ihn" : ""}.</p>`
+                  : `<p>Hier ist noch nichts dokumentiert.</p>`
+              }
             </div>`
         : `<div class="table-wrap"><table class="data-table sortable-table" id="rt-table">
       <thead><tr>
