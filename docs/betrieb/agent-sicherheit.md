@@ -5,7 +5,7 @@ Grundlage: `docs/plans/2026-09-22-agent-sicherheit.md` (Analyse, mit Belegstelle
 `docs/plans/2026-09-22-umsetzung-doku-rmm.md` (was davon gebaut wurde).
 
 Dieses Dokument beschreibt **den Agenten**, nicht den gesamten Stack. Für alles andere:
-[README.md](README.md), [../sicherheit-audit-2026-09-16.md](../sicherheit-audit-2026-09-16.md).
+[README.md](README.md).
 
 ---
 

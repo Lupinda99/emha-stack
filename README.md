@@ -1,8 +1,15 @@
-# emha-stack
+# emha.app – Open-Source-Werkzeugkasten für IT-Systemhäuser
 
-Selbst gehosteter Werkzeug-Stack für IT-Systemhäuser: ein Docker-Compose-Paket, das nach der
-Installation unter der eigenen Domain und mit eigenem Namen und Logo läuft (Whitelabel). Alle Daten
-bleiben auf dem eigenen Server; Anmeldung für alle Module über ein Single-Sign-On mit MFA.
+emha.app ist ein selbst gehosteter Werkzeug-Stack für IT-Dienstleister: Kundenstamm,
+IT-Dokumentation, Service Desk, Monitoring, RMM-Agent, Wissensdatenbank, Notfallhandbuch und rund
+ein Dutzend weiterer Module in einem Docker-Compose-Paket, alle hinter einer gemeinsamen Anmeldung
+(Single-Sign-On mit MFA).
+
+- **Eigene Daten, eigener Server:** läuft vollständig auf eigener Infrastruktur, kein SaaS-Zwang.
+- **Whitelabel:** nach der Installation unter eigener Domain, mit eigenem Namen und Logo.
+- **Open Source** unter der [GNU AGPL-3.0](LICENSE). Issues und Pull Requests sind willkommen.
+
+Im Einsatz unter [emha.app](https://emha.app).
 
 ## Module
 
@@ -52,7 +59,7 @@ Aktualisieren später mit `./update.sh`.
 | Anwender im Systemhaus | [docs/module/](docs/module/) — ein Handbuch je Modul |
 | Vertrieb / Entscheider | [docs/produkt/modul-uebersicht.md](docs/produkt/modul-uebersicht.md) |
 | Entwickler | [docs/betrieb/README.md](docs/betrieb/README.md) (Betriebshandbuch der Referenzinstallation), [docs/betrieb/staging.md](docs/betrieb/staging.md), Bauregeln in den Kommentaren der Referenz-App `status/` |
-| Sicherheit | [docs/sicherheit-audit-2026-09-16.md](docs/sicherheit-audit-2026-09-16.md), [docs/plans/2026-09-21-bestandsaufnahme-sicherheit.md](docs/plans/2026-09-21-bestandsaufnahme-sicherheit.md) |
+| Sicherheit | [docs/betrieb/agent-sicherheit.md](docs/betrieb/agent-sicherheit.md) |
 | Agent-API (RMM) | [docs/agent-api.md](docs/agent-api.md), [docs/agent-api.openapi.yaml](docs/agent-api.openapi.yaml) |
 
 ## Aufbau
@@ -69,5 +76,6 @@ Stelle: `scripts/backup-scope.sh`.
 
 ## Lizenz und Weitergabe
 
-Privates Repository. Weitergabe an Reseller-Kunden nur über den in
-[docs/betrieb/installation.md](docs/betrieb/installation.md) beschriebenen Weg.
+emha.app steht unter der **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)). Nutzen,
+verändern und weitergeben ist erlaubt; wer eine veränderte Fassung anderen als Netzdienst anbietet,
+muss deren Quelltext unter derselben Lizenz zugänglich machen.

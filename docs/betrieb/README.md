@@ -23,7 +23,6 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | **Schema-Migrationen** | [migrationen.md](migrationen.md) | ein Runner für alle Apps (`@emha/stack-core/migrate`), Dateien `YYYYMMDDHHMM_name.sql\|js`, `stack_migrations` mit Prüfsumme, alte Mechanismen eingefroren, CI-Prüfungen, Probe auf Wegwerf-Kopie |
 | Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |
 | **Wiederanlauf nach Ausfall** | [wiederanlauf.md](wiederanlauf.md) | Schonfrist, „Agent-Eingang gestört", „Standort offline", Uhrzeit-Abweichung; nach Restore ausgesperrte Agenten über MeshCentral neu registrieren |
-| Sicherheitsaudit | [../sicherheit-audit-2026-09-16.md](../sicherheit-audit-2026-09-16.md) | alle Befunde, Behebungen und was offen blieb |
 | Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |
 | Agent-API | [../agent-api.md](../agent-api.md), [../agent-api.openapi.yaml](../agent-api.openapi.yaml) | Vertrag, Sicherheitsgrenze, Änderungslog |
 | **Agent-Sicherheit** | [agent-sicherheit.md](agent-sicherheit.md) | Reifegrad („Pilotbetrieb"), Bedrohungsmodell, **Notaus-Anleitung**, Widerruf/Massenwiderruf, Verhalten ohne Netz, Signierungsstand, Bestellliste Zertifikat/HSM |
