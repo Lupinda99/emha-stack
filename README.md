@@ -9,7 +9,32 @@ ein Dutzend weiterer Module in einem Docker-Compose-Paket, alle hinter einer gem
 - **Whitelabel:** nach der Installation unter eigener Domain, mit eigenem Namen und Logo.
 - **Open Source** unter der [GNU AGPL-3.0](LICENSE). Issues und Pull Requests sind willkommen.
 
-Im Einsatz unter [emha.app](https://emha.app).
+Im Einsatz unter [emha.app](https://emha.app). Mitmachen: [CONTRIBUTING.md](CONTRIBUTING.md),
+Sicherheitslücken melden: [SECURITY.md](SECURITY.md).
+
+## In English
+
+emha.app is an open-source, self-hosted toolkit for managed service providers (MSPs) and IT
+service companies. One Docker Compose package bundles the tools a small IT shop runs on every
+day, all behind a single sign-on with enforced MFA:
+
+- **Customers** as the single source of truth for every other module
+- **IT documentation** per customer: sites, devices, networks, encrypted credentials, licenses,
+  plus a **Windows agent (RMM)** for inventory, metrics, checks, alerts and remote actions
+- **Service desk**: tickets with SLAs, time tracking, maintenance contracts, email intake, quotes
+- **Monitoring**: HTTP, ping, certificates, heartbeats, blacklists, SPF/DKIM/DMARC, public status
+  pages
+- **Knowledge base, runbooks, emergency handbook** (BSI-style), file sharing, one-time secret
+  links, short links, labels, static site hosting and more
+- An optional **AI assistant** in every module (Anthropic API key required)
+
+Everything runs on your own server, and the installer brands it with your own domain, name and
+logo (white-label). Each module is a small Node.js/Express service behind Caddy, with Authentik
+for SSO and Postgres or SQLite for storage. The UI and the documentation are currently in
+German; contributions in English are welcome.
+
+Quick start: `./install.sh --check`, then `./install.sh --domain example.com …`. See
+[Installation](#installation) below. License: [GNU AGPL-3.0](LICENSE).
 
 ## Module
 
