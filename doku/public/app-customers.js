@@ -51,23 +51,22 @@ function kundenHintsHtml(risk) {
   return parts.length ? `<span class="kunden-hinweise">${parts.join('<span aria-hidden="true"> · </span>')}</span>` : "";
 }
 
-// RMM-Knopf oben rechts (Nutzerwunsch 2026-09-24): auf der Kundenliste zur RMM-Übersicht, in
-// einem Kunden direkt in dessen RMM — seit 2026-09-28 die Geräteliste des Kunden (alle Zustände)
-// statt der Agenten-Seite. Ersetzt den früheren Reiter „Kunden · RMM".
-const RMM_BTN_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path><path d="M7 11l2-2 2 3 2-4 2 3h2"></path></svg>';
-// Nur noch auf der Kundenliste (Review Welle 2 M12): je Kunde führen die Reiter ins RMM.
-function rmmButtonHtml() {
-  if (!can("rmm.view")) return "";
-  return `<a class="btn btn-secondary" href="#/rmm" title="RMM-Dashboard">${RMM_BTN_ICON} RMM</a>`;
-}
+// Der frühere RMM-Knopf oben rechts (Nutzerwunsch 2026-09-24) steht seit der Knopf-Runde 2026-12-01
+// als „RMM-Dashboard" im Mehr-Menü; derselbe Weg ist „Dashboard" in der Seitenleiste.
 
 // Mehr-Menü der Startansicht (Navigations-Umbau Welle 2; seit Vereinfachung Welle 2 ohne Datenpflege). Was hier früher
 // stand, liegt jetzt an genau einem Ort: Alle Geräte, RMM-Alarme, Vorfälle, RMM-Verwaltung unter
 // RMM (Knopf daneben); Abläufe, Geräte-Vorlagen, Änderungsverlauf, Abgleich, Asset-Typen,
 // Fristen-Erinnerungen unter Dokumentations-Einstellungen, Papierkorb/Abgleich in customers, Ausscheiden in settings › Benutzer.
+// Knopf-Runde 2026-12-01: neben dem einen Hauptknopf steht nur noch dieses Menü — „Kunde anbinden"
+// (Kennung link-customer-btn unverändert) und der Weg ins RMM stehen hier oben statt als eigene Knöpfe.
 function dokuStartMoreMenuHtml() {
-  return toolsMenuHtml([{ label: "Fristen", href: "#/fristen" }, { label: "Dokumentations-Einstellungen", href: "#/einstellungen" }, { label: "Änderungsverlauf", href: "#/verlauf" }]);
+  return toolsMenuHtml([
+    ...(meState.canWrite ? [{ label: "Kunde anbinden", id: "link-customer-btn" }] : []),
+    ...(can("rmm.view") ? [{ label: "RMM-Dashboard", href: "#/rmm" }] : []),
+    { sep: true },
+    { label: "Fristen", href: "#/fristen" }, { label: "Dokumentations-Einstellungen", href: "#/einstellungen" }, { label: "Änderungsverlauf", href: "#/verlauf" },
+  ]);
 }
 
 // Sortierung der Kundenliste: modulweit wie kundenShowInactive (flüchtig, kein localStorage).
@@ -104,9 +103,7 @@ async function renderCustomerList() {
         <p class="muted">IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.</p>
       </div>
       <div class="view-header-actions">
-        ${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter">${PLUS_ICON} Neuen Kunden einrichten</a>
-        <button type="button" class="btn btn-secondary" id="link-customer-btn" data-shortcut="new">Kunde anbinden</button>` : ""}
-        ${rmmButtonHtml()}
+        ${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>` : ""}
         ${dokuStartMoreMenuHtml()}
       </div>
     </div>

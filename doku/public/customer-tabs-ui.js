@@ -102,7 +102,7 @@ function customerHeaderHtml(customer) {
         </div>
       </div>
       <div class="page-actions">
-        ${can("rmm.view") ? `<a class="btn btn-secondary" href="#/kunden/${id}/rmm"${rmmActive ? ' aria-current="page"' : ""}>${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : ""}
+        ${can("rmm.view") ? `<a class="btn btn-ghost" href="#/kunden/${id}/rmm"${rmmActive ? ' aria-current="page"' : ""}>${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : ""}
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
         ${toolsMenuHtml(items, { id: "ctabs" })}
       </div>

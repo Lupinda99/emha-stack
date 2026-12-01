@@ -204,7 +204,7 @@ function viewMenuHtml() {
   const hit = active ? [...ownViews(), ...builtinViews()].find((v) => v.key === active) : null;
   const ownActive = hit && hit.own ? hit : null;
   return `<div class="more-menu view-menu">
-      <button type="button" class="btn btn-secondary btn-sm" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-list">Ansicht ${VIEW_CHEVRON}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-list">Ansicht ${VIEW_CHEVRON}</button>
       <div class="menu more-menu-list" id="view-menu-list" role="menu" hidden>
         ${hit ? `<div class="menu-label">Aktiv: ${escapeHtml(hit.name)}</div>` : ""}
         <button type="button" class="menu-item" role="menuitem" data-view-act="save">Aktuellen Filter als Ansicht speichern …</button>

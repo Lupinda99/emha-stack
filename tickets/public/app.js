@@ -1541,7 +1541,7 @@ const COLUMNS_ICON =
 let colsPanelOpen = false;
 function tableMenuHtml() {
   return `<div class="table-menu no-print">
-    <button type="button" class="btn btn-secondary btn-sm cols-btn" id="cols-btn" aria-expanded="${colsPanelOpen}" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten wählen" title="Spalten wählen">${COLUMNS_ICON}</button>
+    <button type="button" class="btn btn-ghost btn-sm cols-btn" id="cols-btn" aria-expanded="${colsPanelOpen}" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten wählen" title="Spalten wählen">${COLUMNS_ICON}</button>
     <div class="table-menu-panel${colsPanelOpen ? "" : " hidden"}" id="cols-panel" role="group" aria-label="Spalten">
       <p class="muted">Nr., Titel und Status bleiben immer sichtbar.</p>
       ${TICKET_COLUMNS.filter((c) => !c.core)
@@ -1874,7 +1874,7 @@ async function renderTickets() {
         <input id="f-q" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
       </div>
       <div class="list-toolbar-actions">
-        <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${moreCount ? ` (${moreCount})` : ""}</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${moreCount ? ` (${moreCount})` : ""}</button>
         ${filterDiffersFromScope() ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
         ${viewMenuHtml()}
         ${tableMenuHtml()}

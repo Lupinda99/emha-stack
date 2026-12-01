@@ -80,7 +80,7 @@ erscheint der Hinweis **Bestehenden Kunden übernehmen**. Übernehmen heißt:
   der Dokumentation schon Standorte, entstehen die neuen daneben.
 
 Willst du nicht übernehmen, ändere den Namen. Dasselbe öffnet sich, wenn du in der Dokumentation bei
-einem Kunden ohne Dokumentation auf **Kunde anbinden** klickst.
+einem Kunden ohne Dokumentation **Mehr → Kunde anbinden** wählst.
 
 # Was „Alles anlegen“ tut
 
