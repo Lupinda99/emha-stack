@@ -659,7 +659,8 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 .ticket-props #td-assignee-hint { flex-basis: 100%; }
 .ticket-props .tag-add, .ticket-props .tag-add select { width: 100%; }
 .ticket-props .prop-open { min-height: 28px; padding: 0 var(--space-2); }
-.ticket-col > .autosave-line { margin: 0; }
+/* flex-shrink: 0 — sonst drückt die scrollende Spalte den zweizeiligen Hinweis auf eine Zeile zusammen. */
+.ticket-col > .autosave-line { margin: 0; flex-shrink: 0; }
 .ticket-col > .portal-mode-card { margin-top: 0; }
 .portal-mode-line .muted.small { flex-basis: 100%; }
 .ticket-fold-card .timeline .when { flex-basis: 8.5rem; }

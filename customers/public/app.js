@@ -1896,7 +1896,7 @@ async function renderImport() {
       <section class="card">
         <div class="card-head"><h2>CSV-Export</h2></div>
         <p class="muted">Alle aktiven Kunden mit Anschrift, Tags und Notizen — UTF-8 mit BOM und Semikolon, also direkt in Excel zu öffnen. Gelöschte und zusammengeführte Kunden sind nicht enthalten.</p>
-        <p><a class="btn btn-primary" href="/api/export.csv" download>${DOWNLOAD_ICON} Kundenliste herunterladen</a></p>
+        <p><a class="btn btn-secondary" href="/api/export.csv" download>${DOWNLOAD_ICON} Kundenliste herunterladen</a></p>
         <h3>Spalten</h3>
         <p class="muted small">Nummer, Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Straße, PLZ, Ort, Land, USt-ID, Tags, Notizen${customFieldDefs.length ? `, sowie jedes angelegte Zusatzfeld (${customFieldDefs.map((f) => escapeHtml(f.label)).join(", ")})` : ""}</p>
       </section>

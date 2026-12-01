@@ -102,7 +102,7 @@ function rmmApplyTabCounts(counts) {
 
 function rmmDashHeadHtml(tab, { intro = "" } = {}) {
   const sep = '<span aria-hidden="true">›</span>';
-  const config = can("rmm.view") ? `<a class="btn btn-secondary" href="#/rmm/konfiguration">${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : "";
+  const config = can("rmm.view") ? `<a class="btn btn-ghost" href="#/rmm/konfiguration">${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : "";
   return `<div class="view-header page-head rmm-head">
     <nav class="page-crumbs" aria-label="Pfad"><a href="#/rmm">RMM</a>${sep}<a href="#/rmm">Dashboard</a>${sep}<span aria-current="page">${escapeHtml(tab.label)}</span></nav>
     <div class="page-title-row">

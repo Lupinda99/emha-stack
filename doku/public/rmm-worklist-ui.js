@@ -119,7 +119,7 @@ async function renderRmmAlarms(query, opts = {}) {
     ${opts.embedded ? "" : `<div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Alarme</h1>
         <p>Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen. Die Alarme eines Kunden: Kundenname anklicken.</p></div>
-      <div class="cluster"><a class="btn btn-secondary" href="#/rmm/wartung">Wartungsfenster</a></div>
+      <div class="cluster"><a class="btn btn-ghost" href="#/rmm/wartung">Wartungsfenster</a></div>
     </div>`}
     <div class="toolbar">
       <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">

@@ -41,7 +41,7 @@
       return (
         '<div class="empty-state"><h3>Noch kein Kanal</h3>' +
         "<p>Ohne Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich nach Teams, Slack, Mattermost, Discord, ntfy oder an feste E-Mail-Adressen — und ist Ziel für Monitoring-Alarme und RMM-Benachrichtigungen.</p>" +
-        '<button type="button" class="btn btn-primary" id="chat-new-empty">' + PLUS + " Kanal anlegen</button></div>"
+        '<button type="button" class="btn btn-secondary" id="chat-new-empty">' + PLUS + " Kanal anlegen</button></div>"
       );
     }
     const rows = channels
