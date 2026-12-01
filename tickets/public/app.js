@@ -1594,7 +1594,7 @@ function groupsEmptyStateHtml() {
   return `<div class="empty-state">
     <h2>Du bist in keinem Team</h2>
     <p>„Mein Teamn" zeigt Tickets der Teams, in denen du Mitglied bist. Mitgliedschaften pflegt die Teamverwaltung.</p>
-    <a class="btn btn-primary" href="#/stammdaten/teams">Zur Teampflege</a>
+    <a class="btn btn-secondary" href="#/stammdaten/teams">Zur Teampflege</a>
   </div>`;
 }
 
@@ -4351,7 +4351,7 @@ async function renderCustomers() {
   document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; render(); });
   const body = document.getElementById("customers-body");
   if (customersCache.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.</p><button type="button" class="btn btn-primary" id="empty-new-customer">Ersten Kunden anlegen</button></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.</p><button type="button" class="btn btn-secondary" id="empty-new-customer">Ersten Kunden anlegen</button></div>`;
     document.getElementById("empty-new-customer").addEventListener("click", () => openCustomerDialog(null));
     return;
   }
@@ -4518,7 +4518,7 @@ async function renderContracts() {
   const prefill = takeContractPrefill();
   if (prefill) openContractDialog(null, prefill);
   if (data.contracts.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p><button type="button" class="btn btn-primary" id="empty-new-contract">Ersten Vertrag anlegen</button></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p><button type="button" class="btn btn-secondary" id="empty-new-contract">Ersten Vertrag anlegen</button></div>`;
     document.getElementById("empty-new-contract").addEventListener("click", () => openContractDialog(null));
     return;
   }
@@ -4778,7 +4778,7 @@ async function renderReport({ focusInvoice = false } = {}) {
     return;
   }
   document.getElementById("report-body").innerHTML = customersCache.length === 0
-    ? `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Leistungsnachweis braucht einen Kunden mit erfassten Tätigkeiten.</p><button type="button" class="btn btn-primary" id="rp-new-customer">Ersten Kunden anlegen</button></div>`
+    ? `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Leistungsnachweis braucht einen Kunden mit erfassten Tätigkeiten.</p><button type="button" class="btn btn-secondary" id="rp-new-customer">Ersten Kunden anlegen</button></div>`
     : `<div class="empty-state"><h2>Kunde und Zeitraum wählen</h2><p>Dann erscheint hier die Aufstellung je Zeitart mit Summen, CSV, Rechnungs-CSV, PDF und Druckansicht.</p></div>`;
   document.getElementById("rp-new-customer")?.addEventListener("click", () => openCustomerDialog(null));
   if (focusInvoice) document.getElementById("rp-customer").focus();

@@ -40,7 +40,6 @@ const tagsPopoverClose = document.getElementById("tags-popover-close");
 const tagsPopoverSearch = document.getElementById("tags-popover-search");
 const tagsPopoverList = document.getElementById("tags-popover-list");
 const savedSearchSelect = document.getElementById("saved-search-select");
-const saveSearchBtn = document.getElementById("save-search-btn");
 
 // Einzige aria-live-Region der Seite (index.html): Fehler, die nur als Inline-Text erscheinen,
 // werden hier zusätzlich angesagt. Leeren + kurz warten erzwingt die Ansage auch bei zweimal
@@ -723,6 +722,7 @@ async function persistSavedSearches(list) {
   }
   writeLocalSavedSearches(list);
 }
+const SAVE_SEARCH_VALUE = "__speichern";
 function renderSavedSearchOptions() {
   savedSearchSelect.innerHTML = '<option value="">Gespeicherte Suchen…</option>';
   savedSearches.forEach((s, i) => {
@@ -731,6 +731,11 @@ function renderSavedSearchOptions() {
     opt.textContent = s.name;
     savedSearchSelect.appendChild(opt);
   });
+  // Speichern ist ein Eintrag der Auswahl statt ein eigener Knopf daneben (weniger Knöpfe in der Suchleiste).
+  const save = document.createElement("option");
+  save.value = SAVE_SEARCH_VALUE;
+  save.textContent = "+ Aktuelle Suche speichern …";
+  savedSearchSelect.appendChild(save);
 }
 async function initSavedSearches() {
   savedSearches = await loadSavedSearches();
@@ -739,6 +744,11 @@ async function initSavedSearches() {
 savedSearchSelect.addEventListener("change", () => {
   const idx = savedSearchSelect.value;
   if (idx === "") return;
+  if (idx === SAVE_SEARCH_VALUE) {
+    savedSearchSelect.value = "";
+    saveCurrentSearch();
+    return;
+  }
   const entry = savedSearches[Number(idx)];
   if (!entry) return;
   searchInput.value = entry.query.q || "";
@@ -749,7 +759,7 @@ savedSearchSelect.addEventListener("change", () => {
   renderActiveFilters();
   updateAssistantScopeNote();
 });
-saveSearchBtn.addEventListener("click", async () => {
+async function saveCurrentSearch() {
   const name = await stackDialog.prompt("Name für diese gespeicherte Suche:", { title: "Suche speichern", confirmLabel: "Speichern" });
   if (!name || !name.trim()) return;
   const entry = {
@@ -759,7 +769,7 @@ saveSearchBtn.addEventListener("click", async () => {
   savedSearches = [...savedSearches.filter((s) => s.name !== entry.name), entry];
   renderSavedSearchOptions();
   await persistSavedSearches(savedSearches);
-});
+}
 
 structureBtn.addEventListener("click", async () => {
   const text = rawInput.value.trim();

@@ -91,7 +91,7 @@ async function renderProjectsPage(query) {
   const body = document.getElementById("projects-body");
   if (!data.projects.length) {
     const filtered = projectFilter.customerId || projectFilter.q || projectFilter.status !== "offen";
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Projekte für diese Auswahl" : "Noch keine Projekte"}</h2><p>${filtered ? "Filter ändern oder ein neues Projekt anlegen." : "Ein Projekt bündelt mehrere Tickets eines Kunden, zum Beispiel einen Serverumzug, mit Budget, Aufgaben und Fortschritt."}</p>${can("projekte.bearbeiten") ? '<button type="button" class="btn btn-primary" id="empty-new-project">Projekt anlegen</button>' : ""}</div>`;
+    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Projekte für diese Auswahl" : "Noch keine Projekte"}</h2><p>${filtered ? "Filter ändern oder ein neues Projekt anlegen." : "Ein Projekt bündelt mehrere Tickets eines Kunden, zum Beispiel einen Serverumzug, mit Budget, Aufgaben und Fortschritt."}</p>${can("projekte.bearbeiten") ? '<button type="button" class="btn btn-secondary" id="empty-new-project">Projekt anlegen</button>' : ""}</div>`;
     document.getElementById("empty-new-project")?.addEventListener("click", () => openProjectDialog(null));
     return;
   }

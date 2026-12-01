@@ -159,7 +159,7 @@ async function renderRmmIncident(id) {
   view.innerHTML = loadingHtml("Lädt Vorfall …");
   let data;
   try { data = await api(`/api/rmm/incidents/${encodeURIComponent(id)}`); }
-  catch (err) { view.innerHTML = `<div class="empty-state"><h2>Vorfall nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-primary" href="#/rmm/alarme?ansicht=vorfaelle">Zur Liste</a></div>`; return; }
+  catch (err) { view.innerHTML = `<div class="empty-state"><h2>Vorfall nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-secondary" href="#/rmm/alarme?ansicht=vorfaelle">Zur Liste</a></div>`; return; }
   const inc = data.incident;
   const open = inc.status === "open";
   const may = data.may && open;

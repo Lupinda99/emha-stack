@@ -101,7 +101,7 @@ function tcxSystemsHtml(d) {
     <div class="card-head"><h2>3CX-Anlagen</h2><span class="muted">${d.systems.length}</span></div>
     <p class="muted">Jede 3CX-Anlage bekommt einen eigenen API-Schlüssel. 3CX ruft den Service Desk damit serverseitig auf: Kontakt zur Rufnummer suchen, Anrufe protokollieren, auf Wunsch Kontakte anlegen.</p>
     ${d.systems.length === 0
-      ? `<div class="empty-state"><h3>Noch keine 3CX-Anlage</h3><p>Lege eine Anlage an, kopiere den Schlüssel und folge der Anleitung unten.</p><button type="button" class="btn btn-primary tcx-new">${PLUS_ICON} 3CX-Anlage anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch keine 3CX-Anlage</h3><p>Lege eine Anlage an, kopiere den Schlüssel und folge der Anleitung unten.</p><button type="button" class="btn btn-secondary tcx-new">${PLUS_ICON} 3CX-Anlage anlegen</button></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">3CX-Anlagen</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Schlüssel</th><th scope="col">Anruf-Journal</th><th scope="col">Zuletzt gesehen</th><th scope="col">Anrufe</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody></table></div>

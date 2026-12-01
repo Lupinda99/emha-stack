@@ -270,7 +270,7 @@ async function route() {
       view.innerHTML = `<div class="empty-state">
         <h2>${inTrash ? "Kunde im Papierkorb" : "Kunde nicht gefunden"}</h2>
         <p>${inTrash ? "Der Kunde wurde im Kundenstamm gelöscht — seine Notfalldaten sind bis zur Wiederherstellung dort nicht mehr erreichbar." : "Der Eintrag existiert nicht mehr oder der Link ist veraltet."}</p>
-        <a class="btn btn-primary" href="#/">Zur Kundenliste</a>
+        <a class="btn btn-secondary" href="#/">Zur Kundenliste</a>
       </div>`;
       return;
     }
@@ -285,7 +285,7 @@ async function renderCustomerByUuid(uuid) {
   const { customers } = await api("/api/customers");
   const match = customers.find((c) => c.centralId === uuid && c.active !== false);
   if (!match) {
-    view.innerHTML = `<div class="empty-state"><h2>Kunde nicht gefunden</h2><p>Der Kunde ist im Notfallhandbuch noch nicht bekannt oder liegt im Papierkorb.</p><a class="btn btn-primary" href="#/">Zur Kundenliste</a></div>`;
+    view.innerHTML = `<div class="empty-state"><h2>Kunde nicht gefunden</h2><p>Der Kunde ist im Notfallhandbuch noch nicht bekannt oder liegt im Papierkorb.</p><a class="btn btn-secondary" href="#/">Zur Kundenliste</a></div>`;
     return;
   }
   location.hash = `#/kunden/${match.id}`;
@@ -536,7 +536,7 @@ function renderContacts(panel, customer) {
     </div>
     ${
       contacts.length === 0
-        ? `<div class="mt-4 empty-state"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty" data-perm="emergency.bearbeiten">Ersten Kontakt anlegen</button></div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-secondary" id="contact-new-empty" data-perm="emergency.bearbeiten">Ersten Kontakt anlegen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Kontakte</caption>
             <thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -666,7 +666,7 @@ function renderSystems(panel, customer) {
     </div>
     ${
       systems.length === 0
-        ? `<div class="mt-4 empty-state"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty" data-perm="emergency.bearbeiten">Erstes System anlegen</button></div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-secondary" id="system-new-empty" data-perm="emergency.bearbeiten">Erstes System anlegen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Systeme</caption>
             <thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th><th scope="col">Wiederanlauf</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -768,7 +768,7 @@ function renderScenarios(panel, customer) {
     </div>
     ${
       scenarios.length === 0
-        ? `<div class="mt-4 empty-state"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="justify-center cluster"><button type="button" class="btn btn-primary" id="scenario-template-empty" data-perm="emergency.bearbeiten">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty" data-perm="emergency.bearbeiten">Eigenes Szenario anlegen</button></div></div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="justify-center cluster"><button type="button" class="btn btn-secondary" id="scenario-template-empty" data-perm="emergency.bearbeiten">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty" data-perm="emergency.bearbeiten">Eigenes Szenario anlegen</button></div></div>`
         : `<div class="mt-4 stack">${scenarios.map((s, i) => scenarioCardHtml(s, i, scenarios.length)).join("")}</div>`
     }
   `;
@@ -911,7 +911,7 @@ async function renderProcesses(panel, customer) {
     ${warns.length ? `<div class="mt-4 callout callout-warn"><p class="mt-0 mb-2 mx-0"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p class="mt-4 mb-0 mx-0"><span class="status-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
     ${
       processes.length === 0
-        ? `<div class="mt-4 empty-state"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-primary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-secondary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Geschäftsprozesse</caption>
             <thead><tr><th scope="col">Prozess</th><th scope="col">Kritikalität</th><th scope="col" class="num">MTPD</th><th scope="col" class="num">RTO-/RPO-Ziel</th><th scope="col">Systeme</th><th scope="col">Schaden</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -1018,7 +1018,7 @@ function renderAlarm(panel, customer) {
     </div>
     ${
       !anyDefined
-        ? `<div class="mt-4 empty-state"><h2>Noch keine Alarmierungsstufen</h2><p>Die Vorlage bringt Kriterien und Maßnahmen für Störung, Notfall und Krise mit; die Alarmierungskette stellst du danach aus den Kontakten zusammen.</p><button type="button" class="btn btn-primary" id="alarm-template-empty" data-perm="emergency.bearbeiten">Stufen aus Vorlage anlegen</button></div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Alarmierungsstufen</h2><p>Die Vorlage bringt Kriterien und Maßnahmen für Störung, Notfall und Krise mit; die Alarmierungskette stellst du danach aus den Kontakten zusammen.</p><button type="button" class="btn btn-secondary" id="alarm-template-empty" data-perm="emergency.bearbeiten">Stufen aus Vorlage anlegen</button></div>`
         : `<div class="mt-4 stack">${levels.map((l) => alarmLevelCardHtml(l)).join("")}</div>`
     }
   `;
@@ -1378,7 +1378,7 @@ async function renderExercises(panel, customer) {
     ${st.openMeasures.length ? `<div class="mt-3 callout callout-warn"><strong>Offene Maßnahmen aus Übungen</strong><ul class="mt-1 mb-0 mx-0 plain-list">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "status-fail" : "status-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
     ${
       d.exercises.length === 0
-        ? `<div class="mt-4 empty-state"><h2>Noch keine Übung</h2><p>Alarmierungstest (alle erreichbar?), Planspiel am Tisch (Ransomware durchspielen) oder Wiederherstellungstest (Backup zurückspielen) — mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis im Handbuch.</p><button type="button" class="btn btn-primary" id="exercise-new-empty" data-perm="emergency.bearbeiten">Erste Übung planen</button></div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Übung</h2><p>Alarmierungstest (alle erreichbar?), Planspiel am Tisch (Ransomware durchspielen) oder Wiederherstellungstest (Backup zurückspielen) — mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis im Handbuch.</p><button type="button" class="btn btn-secondary" id="exercise-new-empty" data-perm="emergency.bearbeiten">Erste Übung planen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Übungen</caption>
             <thead><tr><th scope="col">Datum</th><th scope="col">Übung</th><th scope="col">Teilnehmende</th><th scope="col">Ergebnis</th><th scope="col">Maßnahmen</th><th scope="col">Durchlauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>

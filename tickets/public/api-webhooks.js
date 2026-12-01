@@ -77,7 +77,7 @@ function apiKeysHtml(d) {
     <div class="card-head"><h2>API-Schlüssel</h2><span class="muted">${shown.length}${shown.length !== d.keys.length ? ` von ${d.keys.length}` : ""}</span></div>
     <p class="muted">Ein Schlüssel handelt immer im Namen dessen, der ihn anlegt: Er darf nur, was die gewählten Bereiche erlauben <em>und</em> was diese Person laut ihrer Rolle darf. Wird die Person deaktiviert, gilt der Schlüssel nicht mehr.</p>
     ${d.keys.length === 0
-      ? `<div class="empty-state"><h3>Noch kein API-Schlüssel</h3><p>Lege einen Schlüssel für n8n, eigene Skripte oder andere Werkzeuge an.</p><button type="button" class="btn btn-primary apik-new">${PLUS_ICON} API-Schlüssel anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch kein API-Schlüssel</h3><p>Lege einen Schlüssel für n8n, eigene Skripte oder andere Werkzeuge an.</p><button type="button" class="btn btn-secondary apik-new">${PLUS_ICON} API-Schlüssel anlegen</button></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">API-Schlüssel</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Besitzer</th><th scope="col">Bereiche</th><th scope="col">Gültig bis</th><th scope="col">Zuletzt benutzt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows || '<tr><td colspan="7" class="muted">Alle Schlüssel sind widerrufen und ausgeblendet.</td></tr>'}</tbody></table></div>
@@ -152,7 +152,7 @@ function apiHooksHtml(d) {
     ${notReady}
     <p class="muted">Der Service Desk meldet Ereignisse per HTTPS an eine Adresse deiner Wahl, signiert mit HMAC-SHA256. Gesendet wird nur, was die Person, die den Webhook angelegt hat, selbst sehen darf. Nach drei endgültig gescheiterten Zustellungen in Folge schaltet sich ein Webhook ab und du bekommst eine Meldung in der Glocke. Ändern und das Geheimnis erneuern kann nur der Besitzer; fremde Webhooks kannst du deaktivieren oder löschen (der Besitzer bekommt eine Meldung).</p>
     ${d.webhooks.length === 0
-      ? `<div class="empty-state"><h3>Noch kein Webhook</h3><p>Ein Webhook schickt zum Beispiel jedes neue Ticket an n8n oder Teams.</p>${newBtn("btn btn-primary")}</div>`
+      ? `<div class="empty-state"><h3>Noch kein Webhook</h3><p>Ein Webhook schickt zum Beispiel jedes neue Ticket an n8n oder Teams.</p>${newBtn("btn btn-secondary")}</div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Webhooks</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Ereignisse</th><th scope="col">Letzte Zustellung</th><th scope="col">Warteschlange</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody></table></div>

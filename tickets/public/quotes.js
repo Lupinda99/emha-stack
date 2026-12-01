@@ -98,7 +98,7 @@ async function renderQuotesPage(query) {
         ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Angebote</caption>
             <thead><tr><th scope="col">Angebot</th><th scope="col">Kunde</th><th scope="col">Betreff</th><th scope="col">Status</th><th scope="col">Gültig bis</th><th scope="col" class="num">Netto</th><th scope="col" class="num">Brutto</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${rows}</tbody></table></div>`
-        : `<div class="empty-state"><h3>${data.counts.alle ? "Keine Angebote in diesem Filter" : "Noch keine Angebote"}</h3><p>${data.counts.alle ? "Wähle einen anderen Status oder lösche die Suche." : "Lege das erste Angebot an: Positionen aus dem bisherigen Material übernehmen oder frei erfassen, als PDF an den Ansprechpartner senden."}</p>${quoteMayEdit() ? '<button type="button" class="btn btn-primary" id="qt-empty-new">Angebot anlegen</button>' : ""}</div>`}
+        : `<div class="empty-state"><h3>${data.counts.alle ? "Keine Angebote in diesem Filter" : "Noch keine Angebote"}</h3><p>${data.counts.alle ? "Wähle einen anderen Status oder lösche die Suche." : "Lege das erste Angebot an: Positionen aus dem bisherigen Material übernehmen oder frei erfassen, als PDF an den Ansprechpartner senden."}</p>${quoteMayEdit() ? '<button type="button" class="btn btn-secondary" id="qt-empty-new">Angebot anlegen</button>' : ""}</div>`}
     </section>`;
   const go = (patch) => navigate(quoteHash({ ...filter, ...patch }));
   view.querySelectorAll("[data-qfilter]").forEach((b) => b.addEventListener("click", () => go({ status: b.dataset.qfilter })));

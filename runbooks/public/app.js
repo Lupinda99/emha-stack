@@ -238,7 +238,7 @@ function resolveCustomerId(raw) {
   return match ? String(match.id) : raw;
 }
 function notFoundHtml(what, backHash, backLabel) {
-  return `<div class="empty-state"><h2>${escapeHtml(what)} nicht gefunden</h2><p>Der Eintrag existiert nicht oder wurde gelöscht.</p><a class="btn btn-primary" href="${backHash}">${escapeHtml(backLabel)}</a></div>`;
+  return `<div class="empty-state"><h2>${escapeHtml(what)} nicht gefunden</h2><p>Der Eintrag existiert nicht oder wurde gelöscht.</p><a class="btn btn-secondary" href="${backHash}">${escapeHtml(backLabel)}</a></div>`;
 }
 function isNotFound(err) {
   return err && (err.message === "Nicht gefunden" || err.message === "Kunde im Papierkorb");
@@ -574,7 +574,7 @@ async function renderRuns() {
   if (runs.length === 0) {
     body.innerHTML = anyFilter
       ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Durchlauf passt zu den gewählten Filtern.</p><button class="btn btn-ghost" id="empty-reset">Filter zurücksetzen</button></div>`
-      : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-primary" id="empty-new-run" data-perm="runbooks.ausfuehren">Ersten Durchlauf anlegen</button></div>`;
+      : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-secondary" id="empty-new-run" data-perm="runbooks.ausfuehren">Ersten Durchlauf anlegen</button></div>`;
     document.getElementById("empty-reset")?.addEventListener("click", resetFilter);
     document.getElementById("empty-new-run")?.addEventListener("click", () => openNewRunDialog());
     document.getElementById("runs-export").hidden = true;
@@ -801,7 +801,7 @@ async function renderRunWorkMode(id, stepNumber) {
   if (isStale(gen)) return;
   if (!report) {
     view.innerHTML = notFoundReason === "Kunde im Papierkorb"
-      ? `<div class="empty-state"><h2>Kunde im Papierkorb</h2><p>Der Kunde dieses Durchlaufs wurde gelöscht und liegt im Papierkorb des Kundenstamms.</p><a class="btn btn-primary" href="#/runs">Zu den Durchläufen</a></div>`
+      ? `<div class="empty-state"><h2>Kunde im Papierkorb</h2><p>Der Kunde dieses Durchlaufs wurde gelöscht und liegt im Papierkorb des Kundenstamms.</p><a class="btn btn-secondary" href="#/runs">Zu den Durchläufen</a></div>`
       : notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
     return;
   }
@@ -980,7 +980,7 @@ async function renderRunDetail(id, { focusId } = {}) {
     // Kunde im Papierkorb: eigener Hinweis statt "nicht gefunden" — mit Link zum Kundenstamm, wo
     // das Wiederherstellen passiert (wie im Kunden-Reiter).
     view.innerHTML = notFoundReason === "Kunde im Papierkorb"
-      ? `<div class="empty-state"><h2>Kunde im Papierkorb</h2><p>Der Kunde dieses Durchlaufs wurde gelöscht und liegt im Papierkorb des Kundenstamms. Wiederherstellen geschieht dort — danach ist der Durchlauf wieder sichtbar.</p><a class="btn btn-primary" href="#/runs">Zu den Durchläufen</a> <a class="btn btn-ghost" href="${escapeHtml(window.stack.url("customers"))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a></div>`
+      ? `<div class="empty-state"><h2>Kunde im Papierkorb</h2><p>Der Kunde dieses Durchlaufs wurde gelöscht und liegt im Papierkorb des Kundenstamms. Wiederherstellen geschieht dort — danach ist der Durchlauf wieder sichtbar.</p><a class="btn btn-secondary" href="#/runs">Zu den Durchläufen</a> <a class="btn btn-ghost" href="${escapeHtml(window.stack.url("customers"))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a></div>`
       : notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
     return;
   }
@@ -1561,7 +1561,7 @@ async function renderTemplates() {
 
   const body = document.getElementById("templates-body");
   if (shown.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Vorlagen</h2><p>Eine Vorlage ist die Schrittliste eines wiederkehrenden Ablaufs — mit Rolle, Pflichtkennzeichen und geschätzter Dauer je Schritt. Aus ihr werden Durchläufe gestartet.</p><button class="btn btn-primary" id="empty-new-template" data-perm="runbooks.vorlagen">Erste Vorlage anlegen</button></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Vorlagen</h2><p>Eine Vorlage ist die Schrittliste eines wiederkehrenden Ablaufs — mit Rolle, Pflichtkennzeichen und geschätzter Dauer je Schritt. Aus ihr werden Durchläufe gestartet.</p><button class="btn btn-secondary" id="empty-new-template" data-perm="runbooks.vorlagen">Erste Vorlage anlegen</button></div>`;
     document.getElementById("empty-new-template").addEventListener("click", () => navigate("#/templates/new"));
     return;
   }
