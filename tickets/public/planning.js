@@ -159,7 +159,7 @@ function appointmentCardHtml(t) {
   return `<section class="card" id="planning" data-fold="planning" aria-labelledby="h-plan">
     <div class="card-head"><h2 class="card-title" id="h-plan">Planung <span class="muted">(${list.length})</span></h2></div>
     <div class="appt-toolbar no-print">
-      <button type="button" class="btn btn-secondary btn-sm" id="appt-new">${PLAN_CAL_ICON} Termin planen</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="appt-new">${PLAN_CAL_ICON} Termin planen</button>
       <a class="btn btn-ghost btn-sm" href="#/planung">Wochenplan</a>
     </div>
     ${list.length === 0 ? '<p class="muted appt-empty">Noch kein Termin geplant.</p>' : `<ul class="appt-list">${list.map(appointmentItemHtml).join("")}</ul>`}

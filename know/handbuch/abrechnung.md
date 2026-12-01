@@ -12,8 +12,8 @@ daraus die Datei oder den Rechnungsentwurf.
 
 # Zeit erfassen
 
-- An jedem Ticket: **„Tätigkeit erfassen“** im Kopf der Akte (Minuten, Datum, Beschreibung, abrechenbar ja/nein) oder
-  die Stoppuhr **„Zeit messen“** (Uhr-Symbol neben dem Titel).
+- An jedem Ticket: das Formular unter **„Tätigkeiten“** in der Mitte der Akte (Minuten, Datum, Beschreibung,
+  abrechenbar ja/nein) oder die Stoppuhr **„Zeit messen“** im Menü **Aktionen**.
 - Die Beschreibung steht später beim Kunden auf dem Leistungsnachweis. Schreib sie so, dass er sie
   versteht.
 - **Nicht abrechenbar** (Kulanz, eigener Fehler) steht trotzdem auf dem Nachweis, mit Betrag null.

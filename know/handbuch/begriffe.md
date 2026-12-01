@@ -26,7 +26,7 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Gerätetabelle | Die Liste der Geräte eines Kunden (Reiter Geräte) oder aller Kunden (Seitenleiste Geräte) mit Filtern, Suche, Spaltenwahl, CSV-Export, Auswahlleiste und Zeilenmenü. |
 | Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
 | Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |
-| Ticketakte | Die Seite eines Tickets: drei Spalten (Eigenschaften, Arbeit, Planung und Hilfen), im Kopf Stern, Schnellsymbole und das Menü Aktionen. |
+| Ticketakte | Die Seite eines Tickets: drei Spalten (Eigenschaften, Arbeit, Planung und Hilfen), im Kopf Stern, der nächste Statusschritt und das Menü Aktionen. |
 | Ansicht | Ein gespeicherter Filter der Ticketliste, eingebaut (zum Beispiel „SLA in Gefahr“) oder von dir angelegt. Ansichten stehen in der Seitenleiste des Service Desks. |
 | SLA | Die vereinbarte Reaktions- und Lösungsfrist. Sie kommt aus dem Vertrag oder aus dem Standard. Reaktion gilt mit dem ersten öffentlichen Kommentar. Der Vertrag rechnet in Geschäftszeit (ohne Wochenenden, Feiertage, freie Tage) oder rund um die Uhr (24/7). |
 | Öffentlicher Kommentar / interne Notiz | Öffentlich sieht der Melder (Statuslink, Portal, Mail), intern nur das Team. |

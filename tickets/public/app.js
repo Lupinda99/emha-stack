@@ -3197,7 +3197,7 @@ function foldCardHtml(key, title, count, bodyHtml, { open = false } = {}) {
   </section>`;
 }
 
-function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
+function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning = false }) {
   const pdfUrl = `/api/reports/leistungsnachweis?${new URLSearchParams({ customerId: t.customerId, ticketId: t.id, from: "2000-01-01", to: todayIso(), format: "pdf" })}`;
   // "Als Wissensartikel übernehmen" (Ausbau-Playbook Paket B): nur an gelösten/geschlossenen
   // Tickets sinnvoll -- vorher gibt es meist noch keinen fertigen Lösungsweg zum Übernehmen. Schon
@@ -3210,6 +3210,10 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     ? `<a class="menu-item" role="menuitem" href="${escapeHtml(t.knowEntryUrl || "#")}">Wissensartikel öffnen<span class="menu-hint">aus diesem Ticket</span></a>`
     : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in know</span></button>`;
   return `
+    <button type="button" class="menu-item" role="menuitem" id="hdr-activity">Tätigkeit erfassen</button>
+    <button type="button" class="menu-item" role="menuitem" id="hdr-timer" aria-pressed="${timerRunning}">${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
+    <button type="button" class="menu-item" role="menuitem" id="hdr-comment">Kommentar schreiben</button>
+    <div class="menu-sep" role="separator"></div>
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
     <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
     <button type="button" class="menu-item" role="menuitem" id="m-plan">Termin planen …</button>
@@ -3319,8 +3323,10 @@ async function renderTicketDetail(id) {
 
   // Kopf (Umbau Arbeitsansichten 2026-09-30, Kopf-Vertrag mit Paket R): Pfad Service Desk › Umfang
   // der zuletzt geöffneten Liste › T-…, Titel (Strg+Klick/F2 direkt bearbeiten), Zustandsstreifen
-  // nach SLA, Stern, Schnellsymbole, Statuszeile; rechts „Tätigkeit erfassen", der nächste
-  // Statusschritt und „Aktionen" (das frühere Mehr der Akte).
+  // nach SLA, Stern, Statuszeile; rechts der nächste Statusschritt und „Aktionen". Der Kopf trägt
+  // bewusst keinen Hauptknopf und keine Schnellsymbole mehr (Knopf-Runde 2026-12-01): der einzige
+  // Hauptknopf der Akte ist „Erfassen" im Tätigkeitsformular direkt darunter; „Tätigkeit erfassen",
+  // „Zeit messen" und „Kommentar schreiben" stehen oben im Menü „Aktionen" (Kennungen unverändert).
   const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];
   const next = nextStatusOf(t);
   setHeader({
@@ -3329,16 +3335,10 @@ async function renderTicketDetail(id) {
     titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,
     stripe: ticketRowState(t).cls,
     fav: `ticket:${t.id}`,
-    quick: [
-      { id: "hdr-timer", label: timerRunning ? "Zeitmessung stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
-      { id: "hdr-comment", label: "Kommentar schreiben", icon: MAIL_ICON },
-      { id: "hdr-plan", label: "Termin planen", icon: PLAN_CAL_ICON },
-    ],
     status: ticketStatusLineHtml(t),
     related: ticketRelatedHtml(t),
-    primary: { id: "hdr-activity", label: "Tätigkeit erfassen", icon: PLUS_ICON },
     secondary: { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"` },
-    menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }),
+    menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning }),
     menuLabel: "Aktionen",
   });
   document.title = `${t.label} ${t.title} · ${APP_TITLE}`;
@@ -3787,7 +3787,7 @@ async function renderTicketDetail(id) {
   });
 
   // --- Kopf: Tätigkeit erfassen, nächster Status, Schnellsymbole, Menü „Aktionen" ---
-  document.getElementById("hdr-activity").addEventListener("click", () => {
+  document.getElementById("hdr-activity")?.addEventListener("click", () => {
     window.stackFold.open("activities");
     const form = document.getElementById("act-form");
     form.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -3796,7 +3796,6 @@ async function renderTicketDetail(id) {
   document.getElementById("hdr-close")?.addEventListener("click", (e) => nextStatus(e.currentTarget));
   document.getElementById("hdr-timer")?.addEventListener("click", toggleTimer);
   document.getElementById("hdr-comment")?.addEventListener("click", goToComment);
-  document.getElementById("hdr-plan")?.addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-watch").addEventListener("click", async () => {
     try {
       await api(`/api/tickets/${t.id}/watch`, { method: "POST", body: { watch: !t.watching } });
@@ -4042,7 +4041,7 @@ const TICKET_WRITE_GATES = [
   ["zeiten.erfassen", '#hdr-activity, #hdr-timer, [data-bar="activity"], [data-bar="timer"], [data-bar="travel"], #m-travel, #act-form, [data-call-book], [data-appt-log], [aria-controls^="am-"]'],
   ["tickets.kommentieren", '#hdr-comment, [data-bar="comment"], #comment-form'],
   ["material.erfassen", '#mat-add, [data-bar="material"], #m-material, [aria-controls^="mm-"]'],
-  ["tickets.planen", '#hdr-plan, [data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
+  ["tickets.planen", '[data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
   ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #know-prompt, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
 ];
 function applyTicketWriteGates(root) {

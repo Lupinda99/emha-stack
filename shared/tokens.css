@@ -1371,8 +1371,11 @@ legend.sr-only {
 .btn-primary { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); }
 .btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
 
-.btn-ghost { background: var(--card); border-color: var(--border); color: var(--text); }
-.btn-ghost:hover { border-color: var(--accent-solid); }
+/* Nebenaktion (Knopf-Runde 2026-12-01): ohne Rahmen und Fläche, erst beim Überfahren hinterlegt.
+   Gerahmt bleibt nur `.btn-secondary` — so sieht man je Ansicht auf einen Blick, was die eine
+   wichtige Aktion ist, statt vieler gleich lauter Kästen. */
+.btn-ghost { background: transparent; border-color: transparent; color: var(--accent); font-weight: var(--fw-medium); }
+.btn-ghost:hover { background: var(--accent-wash); }
 .btn-secondary { background: var(--card); border-color: var(--border); color: var(--text); }
 .btn-secondary:hover { border-color: var(--accent-solid); }
 

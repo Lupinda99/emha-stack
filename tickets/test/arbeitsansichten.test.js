@@ -131,14 +131,19 @@ test("Liste: keine Kacheln, kein Umfang-Umschalter, kein Segment im Körper; dic
   assert.ok(!/function (ticketKpiStripHtml|scopeSwitchHtml|viewSegmentHtml)\(/.test(src), "tote Bausteine entfernt");
 });
 
-test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Schnellsymbole, Statuszeile, Aktionen)", () => {
+test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Statuszeile, Aktionen)", () => {
   const body = fn("renderTicketDetail");
   const head = body.slice(body.indexOf("setHeader({\n    crumbs,"), body.indexOf("document.title"));
   assert.ok(body.includes("const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];"), "Pfad Service Desk › Umfang der letzten Liste › T-…");
-  for (const k of ["crumbs,", "stripe:", "fav: `ticket:${t.id}`", "quick:", "status: ticketStatusLineHtml(t)", 'id: "hdr-activity"', 'id: "hdr-close"', 'menuLabel: "Aktionen"', "menuHtml: ticketMenuItemsHtml"]) {
+  for (const k of ["crumbs,", "stripe:", "fav: `ticket:${t.id}`", "status: ticketStatusLineHtml(t)", 'id: "hdr-close"', 'menuLabel: "Aktionen"', "menuHtml: ticketMenuItemsHtml"]) {
     assert.ok(head.includes(k), `${k} fehlt im Kopf`);
   }
-  for (const id of ["hdr-timer", "hdr-comment", "hdr-plan"]) assert.ok(head.includes(`id: "${id}"`), `${id} fehlt`);
+  // Ein Hauptknopf je Ansicht: der Kopf hat weder Hauptknopf noch Schnellsymbole, die drei Wege stehen im Menü.
+  assert.ok(!head.includes("primary:") && !head.includes("quick:"), "Kopf ohne Hauptknopf und Schnellsymbole");
+  for (const id of ["hdr-activity", "hdr-timer", "hdr-comment"]) {
+    assert.ok(body.includes(`getElementById("${id}")`), `${id} ohne Zuhörer`);
+    assert.ok(fn("ticketMenuItemsHtml").includes(`id="${id}"`), `${id} fehlt im Menü`);
+  }
   assert.match(body, /work-cols cols-121/);
   assert.equal((body.match(/work-col is-scroll/g) || []).length, 3);
   // Kein Knopf löst einen anderen per .click() aus, der gerade nicht da sein könnte (Kopf nur ab 1181 px sichtbar, Leiste nur darunter).
@@ -155,7 +160,7 @@ test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Schnellsymbole, Statuszeil
 test("Rechte: neue Kopfknöpfe hängen an denselben Rechten wie ihre Gegenstücke", () => {
   const gates = block("const TICKET_WRITE_GATES = [", "];");
   assert.match(gates, /"tickets\.kommentieren", '#hdr-comment/);
-  assert.match(gates, /"tickets\.planen", '#hdr-plan/);
+  assert.match(gates, /"tickets\.planen", '\[data-bar="plan"\], #m-plan, #appt-new/);
   assert.match(gates, /"tickets\.bearbeiten", '#hdr-close/);
   assert.match(gates, /"zeiten\.erfassen", '#hdr-activity, #hdr-timer/);
 });

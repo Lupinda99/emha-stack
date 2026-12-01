@@ -640,6 +640,21 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 .ticket-props > dt { align-self: center; }
 .ticket-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .ticket-props .fact-select { width: 100%; min-width: 0; min-height: 32px; }
+/* Ruhige Eigenschaften (Knopf-Runde 2026-12-01): die sofort speichernden Auswahlfelder stehen wie
+   der Wert daneben da — ohne Kasten, bündig mit „Kunde" und „Vertrag". Der Pfeil bleibt als Zeichen
+   „änderbar"; Rahmen und Fläche kommen erst beim Überfahren oder mit dem Tastaturfokus. */
+.ticket-props .fact-select {
+  margin-inline-start: -0.5rem;
+  width: calc(100% + 0.5rem);
+  padding-inline-start: 0.5rem;
+  background-color: transparent;
+  border-color: transparent;
+}
+.ticket-props .fact-select:hover:not(:disabled),
+.ticket-props .fact-select:focus-visible { background-color: var(--bg); border-color: var(--control-border); }
+/* Schnellwahl der Dauer: leise Zahlen statt vier Kästen. */
+.act-quick .chip { background: transparent; border-color: transparent; color: var(--muted); }
+.act-quick .chip:hover { background: var(--accent-wash); border-color: transparent; color: var(--text); }
 .ticket-props #td-assignee-hint:empty { display: none; }
 .ticket-props #td-assignee-hint { flex-basis: 100%; }
 .ticket-props .tag-add, .ticket-props .tag-add select { width: 100%; }

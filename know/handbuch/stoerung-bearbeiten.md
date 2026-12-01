@@ -333,11 +333,11 @@ Breite scrollt jede Spalte für sich, der Kopf bleibt stehen; auf dem Handy steh
 untereinander.
 
 **Der Kopf** zeigt den Pfad (Service Desk › Umfang der zuletzt geöffneten Liste › T-1035), den
-Titel mit einem schmalen Streifen für den SLA-Zustand, dahinter den **Stern** (Favorit) und drei
-Schnellsymbole: **Zeit messen**, **Kommentar schreiben** und **Termin planen**. Darunter steht
-die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen **Tätigkeit
-erfassen**, der nächste Schritt (**Abschließen**; bei einem gelösten Ticket **Schließen**, bei
-einem geschlossenen **Wieder öffnen**) und das Menü **Aktionen**.
+Titel mit einem schmalen Streifen für den SLA-Zustand und dahinter den **Stern** (Favorit).
+Darunter steht die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen nur
+der nächste Schritt (**Abschließen**; bei einem gelösten Ticket **Schließen**, bei einem
+geschlossenen **Wieder öffnen**) und das Menü **Aktionen**. Dort stehen oben **Tätigkeit
+erfassen**, **Zeit messen** und **Kommentar schreiben**, darunter alles Seltenere.
 
 **Die Spalten:**
 
@@ -365,9 +365,9 @@ Aktionsleiste mit **Tätigkeit erfassen**, **Kommentar**, dem nächsten Schritt 
    Oft gibt es die Lösung schon.
 4. **Antworten**: *öffentlich* sieht der Kunde (und das stellt die Reaktion her), *intern* ist eine
    Notiz fürs Team. Mit „An Melder senden“ geht der Kommentar zusätzlich per Mail raus. Das
-   Symbol **Kommentar schreiben** im Kopf springt zum Formular.
-5. **Zeit erfassen**: **Tätigkeit erfassen** im Kopf, Minuten, abrechenbar ja oder nein, kurze
-   Beschreibung. Oder mit dem Uhr-Symbol **„Zeit messen“** neben dem Titel die Stoppuhr starten.
+   Eintrag **Kommentar schreiben** im Menü **Aktionen** springt zum Formular.
+5. **Zeit erfassen**: das Formular unter **Tätigkeiten** in der Mitte, Minuten, abrechenbar ja oder
+   nein, kurze Beschreibung. Oder über **Aktionen → Zeit messen** die Stoppuhr starten.
    „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst beim Absenden.
 6. **Lösen**: der Knopf **Abschließen** im Kopf. Der Melder bekommt die Lösungsmeldung, sofern
    Mailversand eingerichtet ist.
