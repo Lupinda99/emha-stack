@@ -99,6 +99,20 @@ test("fehlender PTR setzt warn", async () => {
   assert.match(result.detail, /kein PTR/);
 });
 
+test("fehlender PTR warnt nicht, wenn requirePtr abgeschaltet ist", async () => {
+  const result = await withFakeSmtp(
+    scriptedServer("220 mail.example.test ESMTP\r\n", { EHLO: "250-mail.example.test\r\n250 STARTTLS\r\n" }),
+    (port) => checkSmtp(`mail.example.test:${port}`, { starttls: false, requirePtr: false }, {
+      ...OK_DEPS,
+      reverse: async () => { throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }); },
+    }),
+  );
+  assert.equal(result.up, true);
+  assert.equal(result.meta.ptr, null);
+  assert.equal(result.meta.warn, false);
+  assert.match(result.detail, /kein PTR/);
+});
+
 test("STARTTLS wird genutzt und das Zertifikat ausgewertet", async () => {
   let upgradeOptions = null;
   const tlsSocket = fakeTlsSocket(futureCert(63));

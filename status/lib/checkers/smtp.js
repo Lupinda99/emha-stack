@@ -297,7 +297,9 @@ async function checkSmtp(target, config = {}, deps = {}) {
 
     const certWarn = tlsDaysRemaining !== null && tlsDaysRemaining <= tlsWarnDays;
     const noTls = starttls === false;
-    const noPtr = ptr === null;
+    // requirePtr: false für Cloud-Mailer, deren Eingangsserver bewusst keinen Reverse-Eintrag
+    // tragen — der fehlende PTR bleibt im Detailtext sichtbar, löst aber keine Dauerwarnung aus.
+    const noPtr = ptr === null && config.requirePtr !== false;
     const warn = noTls || certWarn || noPtr;
 
     const parts = ["220 ok"];

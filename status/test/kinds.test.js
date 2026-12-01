@@ -81,6 +81,8 @@ test("smtp port is limited to the known mail ports and heloName to hostname char
   assert.match(validateKindConfig("smtp", { heloName: "böse\r\nMAIL FROM:<x>" }), /HELO-Name/);
   assert.match(validateKindConfig("smtp", { starttls: "ja" }), /starttls/);
   assert.equal(validateKindConfig("smtp", { starttls: false }), null);
+  assert.match(validateKindConfig("smtp", { requirePtr: "nein" }), /requirePtr/);
+  assert.equal(validateKindConfig("smtp", { requirePtr: false }), null);
 });
 
 test("emailsec selectors and flags are checked", () => {

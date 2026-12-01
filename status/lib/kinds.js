@@ -82,7 +82,7 @@ const CONFIG_KEYS = {
   domain: ["domainWarnDays", "timeoutMs"],
   emailsec: ["dkimSelectors", "requireDkim", "requireDmarcEnforce", "timeoutMs"],
   dnsdrift: ["types", "baseline", "baselineAt", "timeoutMs"],
-  smtp: ["port", "starttls", "heloName", "tlsWarnDays", "timeoutMs"],
+  smtp: ["port", "starttls", "requirePtr", "heloName", "tlsWarnDays", "timeoutMs"],
   dmarc: ["dmarcWindowDays", "dmarcMaxFailPercent"],
   heartbeat: ["heartbeatToken", "heartbeatIntervalSec", "heartbeatGraceSec"],
 };
@@ -139,6 +139,7 @@ function validateKindConfig(kind, config) {
       return "HELO-Name darf nur Buchstaben, Ziffern, Punkt und Bindestrich enthalten";
     }
     if (cfg.starttls !== undefined && typeof cfg.starttls !== "boolean") return "„starttls“ muss ja oder nein sein";
+    if (cfg.requirePtr !== undefined && typeof cfg.requirePtr !== "boolean") return "„requirePtr“ muss ja oder nein sein";
   }
 
   if (kind === "dmarc") {

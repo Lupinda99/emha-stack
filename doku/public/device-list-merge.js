@@ -126,7 +126,6 @@
   // (offline, Kontakt unregelmäßig, wartet auf Freigabe — in dieser Reihenfolge) oben in einer
   // eigenen Gruppe, der Rest nach Standort. „name": nur nach Standort, darin alphabetisch.
   // Standortgruppen alphabetisch, „Ohne Standort" am Ende. Ergebnis: [[Gruppenname, Zeilen], …].
-  const SORT_MODES = ["dringlichkeit", "name"];
   const URGENCY = { offline: 0, warn: 1, pending: 2 };
   const URGENT_GROUP = "Braucht Aufmerksamkeit";
   const NO_LOCATION = "Ohne Standort";
@@ -156,7 +155,7 @@
     return (agents || []).filter((a) => a.approval_pending_at && a.status !== "revoked" && a.status !== "disabled");
   }
 
-  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, searchUnlinked, groupRows, pendingAgentsFor, SORT_MODES, URGENT_GROUP, PROBLEM_STATES };
+  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, searchUnlinked, groupRows, pendingAgentsFor, URGENT_GROUP, PROBLEM_STATES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceListMerge = api;
 })(typeof window !== "undefined" ? window : globalThis);

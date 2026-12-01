@@ -62,7 +62,7 @@ wieder so oft wie eingestellt fehlschlagen, bevor aus der Folge eine eigene Stö
 | Domain-Ablauf | Domain läuft nicht aus |
 | E-Mail-Sicherheit | SPF, DKIM und DMARC sind in Ordnung |
 | DNS-Änderung | DNS-Einträge haben sich nicht unbemerkt geändert |
-| Mailserver | SMTP antwortet |
+| Mailserver | SMTP antwortet; warnt bei fehlendem STARTTLS, bald ablaufendem Zertifikat oder fehlendem PTR-Eintrag (PTR-Warnung im Monitor abschaltbar, z. B. für Cloud-Mailer) |
 
 „Test“ prüft einmal, bevor du speicherst. Ordne jeden Monitor einem Kunden zu, sonst fehlt er in
 dessen Statusseite, Cockpit und Bericht.

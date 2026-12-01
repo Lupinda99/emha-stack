@@ -889,6 +889,11 @@ function monitorFormFields(kind, m) {
         `<label>STARTTLS</label>`,
         `<label class="chip"><input type="checkbox" id="mf-starttls" ${cfg.starttls === false ? "" : "checked"} class="mr-1">STARTTLS nutzen, wenn der Server es anbietet</label>`
       ) +
+      field(
+        `<label>Reverse-DNS</label>`,
+        `<label class="chip"><input type="checkbox" id="mf-requireptr" ${cfg.requirePtr === false ? "" : "checked"} class="mr-1">Bei fehlendem PTR-Eintrag warnen</label>
+         <span class="hint">Abschalten für Cloud-Mailer, deren Eingangsserver keinen Reverse-Eintrag haben.</span>`
+      ) +
       // 180 wie beim tls-Monitor: darüber lehnt validateKindConfig serverseitig ab.
       field(`<label for="mf-smtpwarn">Warnung ab (Tage)</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}"><span class="hint">So viele Tage vor Zertifikatsablauf.</span>`)
     );
@@ -940,6 +945,7 @@ function collectMonitorConfig(kind) {
     // gewänne er im Checker über die Eingabe des Admins.
     return {
       starttls: document.getElementById("mf-starttls").checked,
+      requirePtr: document.getElementById("mf-requireptr").checked,
       tlsWarnDays: Number(document.getElementById("mf-smtpwarn").value) || 21,
     };
   }
