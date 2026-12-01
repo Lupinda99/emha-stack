@@ -2234,6 +2234,10 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .fold-head > .fold-title { cursor: pointer; }
 section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
 .fold-toggle { width: 32px; height: 32px; }
+/* Der Klappknopf ist Bedienhilfe, keine Aktion: ohne Rahmen und Fläche, sonst stehen in einer Akte
+   mit neun Karten neun gleich laute Kästchen neben den eigentlichen Knöpfen (2026-12-01). */
+.icon-btn.fold-toggle { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+.icon-btn.fold-toggle:hover { background: var(--accent-wash); color: var(--text); }
 .fold-toggle svg { transition: transform var(--dur-1) var(--ease-out); }
 .fold-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) { .fold-toggle svg { transition: none; } }

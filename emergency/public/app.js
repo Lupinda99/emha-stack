@@ -109,6 +109,7 @@ const ICON_DOWN = icon('<polyline points="6 9 12 15 18 9"></polyline>');
 const ICON_EDIT = icon('<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"></path>');
 const ICON_PLUS = icon('<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>');
 const ICON_TRASH = icon('<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>');
+const MORE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
 const ICON_PRINT = icon('<polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect>');
 const ICON_CHECK = icon('<polyline points="20 6 9 17 4 12"></polyline>', 18);
 const ICON_CROSS = icon('<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>', 18);
@@ -454,11 +455,16 @@ async function renderCustomer(id) {
         <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
-        <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
-        <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/handbuch">${ICON_PRINT} Handbuch</a>
-        ${centralLink ? `<a class="btn btn-ghost" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
-        <button type="button" class="btn btn-ghost" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
-        ${me.isAdmin ? `<button type="button" class="btn btn-danger" id="customer-delete">${deleteLabel}</button>` : ""}
+        <a class="btn btn-secondary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
+        <button type="button" class="btn btn-secondary" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
+        <div class="more-menu">
+          <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="customer-more-list">${MORE_ICON} Mehr</button>
+          <div class="menu more-menu-list" id="customer-more-list" role="menu" hidden>
+            <a class="menu-item" role="menuitem" data-perm="emergency.exportieren" href="#/kunden/${id}/handbuch">Handbuch drucken</a>
+            ${centralLink ? `<a class="menu-item" role="menuitem" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
+            ${me.isAdmin ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="customer-delete">${deleteLabel}</button>` : ""}
+          </div>
+        </div>
       </div>
     </div>
     <div class="tabs" role="tablist" aria-label="Bereich">
