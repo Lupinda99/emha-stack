@@ -27,7 +27,9 @@ source scripts/backup-scope.sh
 # "ls | tail -1" würde die von Hand angelegten Ordner (pre-migration-…, authentik-pre-…) erwischen,
 # die absichtlich nur Teilstände enthalten — der Test hätte dann etwas geprüft, das im Ernstfall
 # gar nicht benutzt wird.
+EIGENES_ZIEL=0
 if [ $# -ge 1 ]; then
+  EIGENES_ZIEL=1
   LATEST="${1%/}"
 else
   LATEST="$(find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -regextype posix-extended \
@@ -150,9 +152,17 @@ echo
 echo "== Stichproben doku (die eigentlichen Kundendaten) =="
 for tabelle in customers general_devices schema_migrations; do
   n="$(psql_exec -d "${PREFIX}doku" -Atc "SELECT count(*) FROM $tabelle" 2>/dev/null || echo FEHLER)"
-  if [ "$n" = "FEHLER" ] || [ "$n" -eq 0 ]; then
-    echo "   FEHLER  $tabelle ist nach dem Restore leer"
+  # Maßstab ist wie oben der laufende Betrieb: ohne erfasste Geräte ist general_devices legitim
+  # leer (Fehlalarm am 2026-12-01). Lässt sich der Betrieb nicht lesen, gilt leer als Fehler.
+  live="$(psql_exec -d doku -Atc "SELECT count(*) FROM $tabelle" 2>/dev/null || echo FEHLER)"
+  if [ "$n" = "FEHLER" ]; then
+    echo "   FEHLER  $tabelle fehlt nach dem Restore oder ist nicht lesbar"
     FEHLER=1
+  elif [ "$n" -eq 0 ] && [ "$live" != "0" ]; then
+    echo "   FEHLER  $tabelle ist nach dem Restore leer — im Betrieb liegen $live Zeilen"
+    FEHLER=1
+  elif [ "$n" -eq 0 ]; then
+    echo "   ok      $tabelle: im Betrieb ebenfalls leer"
   else
     echo "   ok      $tabelle = $n"
   fi
@@ -183,6 +193,16 @@ echo "Wegwerf-Datenbanken entfernt."
 
 if [ "$FEHLER" -ne 0 ]; then
   echo "$(date -Iseconds) RESTORE-TEST FEHLGESCHLAGEN"
+  # Ein Fehlschlag stand bisher nur im Protokoll und fiel niemandem auf. Der Regellauf (ohne
+  # Argument, also gegen das jüngste Nachtbackup) meldet ihn deshalb an den Heartbeat-Monitor
+  # „Tägliches Backup“ — der wird rot und alarmiert, das nächste gelungene Nachtbackup setzt ihn
+  # zurück. Best effort wie in backup.sh; ein Lauf gegen ein benanntes Verzeichnis meldet nichts.
+  if [ "$EIGENES_ZIEL" -eq 0 ]; then
+    STACK_DIR="$PWD"
+    # shellcheck disable=SC1091
+    source scripts/backup-heartbeat.sh
+    status_heartbeat fail "Restore-Test fehlgeschlagen, siehe /var/log/stack-restore-test.log"
+  fi
   exit 1
 fi
 echo "$(date -Iseconds) Restore-Test erfolgreich"
