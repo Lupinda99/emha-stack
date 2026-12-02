@@ -228,6 +228,7 @@ Fehler kommen immer gleich: `{"error": {"code": "…", "message": "…"}}`. Häu
 | 403 | `insufficient_scope` | Dem Schlüssel fehlt der Bereich |
 | 403 | `forbidden` | Deiner Rolle fehlt das Recht (Feld `permission`) |
 | 403 | `ip_not_allowed` / `owner_inactive` | falsche IP-Adresse / Besitzer deaktiviert |
+| 403 | `owner_replaced` | Der Benutzername des Besitzers gehört inzwischen zu einem anderen Konto; Schlüssel neu ausstellen |
 | 403 | `policy_denied` | RMM: Richtlinie, Funktionsschalter, Notaus oder Vorfall-Modus erlauben es nicht; der Grund steht in `message` (Felder `policy` bzw. `flag`) |
 | 404 | `not_found` | gibt es nicht oder du darfst es nicht sehen (auch: Kunde nicht im Kundenstamm) |
 | 400 | `validation_error` | Eingabe ungültig, `message` sagt, was |

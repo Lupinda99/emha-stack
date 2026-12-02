@@ -276,7 +276,9 @@ function createApp(options = {}) {
       const u = await dir.findByUsername(user);
       res.set("Cache-Control", "no-store");
       if (!u) return res.status(404).json({ error: "unbekannt" });
-      res.json({ username: u.username, active: Boolean(u.active), lastLogin: u.lastLogin || null, mfa: null });
+      // uid: stabile Authentik-Kennung des Kontos (wie X-Authentik-Uid); tickets bindet API-Schlüssel
+      // daran, damit ein neu vergebener Benutzername alte Schlüssel nicht wiederbelebt (Audit C21).
+      res.json({ username: u.username, uid: u.uid || null, active: Boolean(u.active), lastLogin: u.lastLogin || null, mfa: null });
     } catch (err) {
       const code = err && err.code === "nicht-eingerichtet" ? 503 : 502;
       res.status(code).json({ error: code === 503 ? "authentik-nicht-eingerichtet" : "authentik-nicht-erreichbar" });

@@ -21,6 +21,7 @@ const ALL_PERMS = [
   "authentik_core.add_user_to_group",
   "authentik_core.remove_user_from_group",
   "authentik_core.enable_group_superuser",
+  "authentik_core.delete_authenticatedsession",
 ];
 
 function demoData() {
@@ -41,13 +42,20 @@ function demoData() {
     { pk: 5, username: "svc-settings", name: "Einstellungen (Dienstkonto)", email: "", is_active: true, type: "service_account", groups: [], last_login: null },
     { pk: 6, username: "ak-outpost-1234", name: "Outpost", email: "", is_active: true, type: "internal_service_account", groups: [], last_login: null },
   ];
-  return { groups, users };
+  // Laufende Anmeldungen (authentik_core.AuthenticatedSession), je Nutzer-pk.
+  const sessions = [
+    { uuid: "s-anna-1", user: 2 },
+    { uuid: "s-ben-1", user: 3 },
+    { uuid: "s-ben-2", user: 3 },
+  ];
+  return { groups, users, sessions };
 }
 
 function createFakeAuthentik({ token = "test-token", perms = ALL_PERMS, recoveryFlow = true, data = demoData() } = {}) {
   const state = {
     groups: data.groups.map((g) => ({ ...g })),
     users: data.users.map((u) => ({ ...u, groups: [...u.groups] })),
+    sessions: (data.sessions || []).map((s) => ({ ...s })),
     perms: new Set(perms),
     recoveryFlow,
     requests: [],
@@ -124,6 +132,8 @@ function createFakeAuthentik({ token = "test-token", perms = ALL_PERMS, recovery
         if (!can("authentik_core.change_user")) return noPerm(res);
         if (u.type === "internal_service_account") return send(res, 400, { non_field_errors: ["Can't modify internal service account users"] });
         for (const k of ["name", "email", "is_active"]) if (body[k] !== undefined) u[k] = body[k];
+        // Wie core/signals.py user_deactivated_delete_sessions.
+        if (u.is_active === false) state.sessions = state.sessions.filter((s) => s.user !== u.pk);
         return send(res, 200, serialize(u));
       }
     }
@@ -162,6 +172,17 @@ function createFakeAuthentik({ token = "test-token", perms = ALL_PERMS, recovery
       }
       res.writeHead(204);
       return res.end();
+    }
+    // Wie AuthenticatedSessionViewSet.bulk_delete (2026.8): nur das globale Recht, Pflichtparameter
+    // user_pks (Liste ganzer Zahlen), Antwort 200 {deleted}.
+    if (req.method === "DELETE" && p === "/core/authenticated_sessions/bulk_delete/") {
+      if (!can("authentik_core.delete_authenticatedsession")) return noPerm(res);
+      const pks = qs.getAll("user_pks");
+      if (!pks.length || pks.some((x) => !/^\d+$/.test(x))) return send(res, 400, { user_pks: ["This field is required."] });
+      const wanted = new Set(pks.map(Number));
+      const before = state.sessions.length;
+      state.sessions = state.sessions.filter((s) => !wanted.has(s.user));
+      return send(res, 200, { deleted: before - state.sessions.length });
     }
     send(res, 404, { detail: "Not found." });
   }

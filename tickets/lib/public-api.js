@@ -228,9 +228,20 @@ function install(app, deps) {
       res.set("Retry-After", String(rate.retryAfter));
       return fail(res, 429, "rate_limited", `Höchstens ${rate.limit} Aufrufe je Minute und Schlüssel.`, { retryAfter: rate.retryAfter });
     }
-    const active = await ownerActive(row.owner);
-    if (active === null) return fail(res, 503, "owner_unknown", "Der Besitzer des Schlüssels lässt sich gerade nicht prüfen (Einstellungen nicht erreichbar). Bitte gleich erneut versuchen.");
-    if (!active) return fail(res, 403, "owner_inactive", "Der Besitzer dieses Schlüssels ist deaktiviert. Der Schlüssel gilt nicht mehr.");
+    // Besitzer aktiv UND dasselbe Konto wie beim Anlegen (owner_uid, Audit C21). Eine Prüfung ohne
+    // .check (Test-Ersatz) prüft nur „aktiv".
+    let owner;
+    if (typeof ownerActive.check === "function") owner = await ownerActive.check(row.owner, row.owner_uid);
+    else {
+      const active = await ownerActive(row.owner);
+      owner = { state: active === null ? "unknown" : active ? "active" : "inactive", uid: null };
+    }
+    if (owner.state === "unknown") return fail(res, 503, "owner_unknown", "Der Besitzer des Schlüssels lässt sich gerade nicht prüfen (Einstellungen nicht erreichbar). Bitte gleich erneut versuchen.");
+    if (owner.state === "inactive") return fail(res, 403, "owner_inactive", "Der Besitzer dieses Schlüssels ist deaktiviert. Der Schlüssel gilt nicht mehr.");
+    if (owner.state === "replaced") return fail(res, 403, "owner_replaced", "Der Schlüssel gehört zu einem früheren Konto mit diesem Benutzernamen und gilt nicht mehr.");
+    if (owner.state !== "active") return fail(res, 403, "owner_inactive", "Der Besitzer dieses Schlüssels ist deaktiviert. Der Schlüssel gilt nicht mehr.");
+    // Altschlüssel ohne uid: beim ersten erfolgreichen Abgleich die heutige uid nachtragen.
+    if (!row.owner_uid && owner.uid) store.setOwnerUid(row.id, owner.uid);
     const answer = await PERMS.permissionsFor(row.owner);
     const info = K.describe(row);
     req.apiKey = {

@@ -15,6 +15,11 @@
 //   POST  /core/groups/{uuid}/remove_user/  {pk}                                   (remove_user_from_group)
 //   POST  /core/users/{pk}/recovery/ {token_duration}  → {link}                    (reset_user_password;
 //         setzt einen Wiederherstellungs-Ablauf an der Brand voraus, sonst 400 „No recovery flow set.“)
+//   DELETE /core/authenticated_sessions/bulk_delete/?user_pks={pk}  → {deleted}    (delete_authenticatedsession;
+//         Authentik 2026.8.3 authentik/core/api/authenticated_sessions.py: filter_backends=[], löscht je
+//         Sitzung einzeln → pre_delete-Signal outpost_logout_revoke → outpost_session_end an alle Outposts
+//         (event.session.end, sid = sha256(Sitzungsschlüssel)); der Proxy-Outpost meldet die Sitzungen
+//         mit diesem sid ab (internal/outpost/proxyv2/ws.go). Zusätzlich löscht oauth2 die Access-Tokens.)
 "use strict";
 
 const { modulesFromGroups, PREFIX, ADMIN_GROUP } = require("./modules");
@@ -161,6 +166,15 @@ function createDirectory({ client, cacheMs = 60 * 1000, now = () => Date.now() }
     return client.publicLink(data.link);
   }
 
+  // Alle laufenden Authentik-Sitzungen eines Nutzers beenden (Rechte-Entzug, Deaktivierung): die
+  // Outposts melden die daraus entstandenen App-Sitzungen ab, beim nächsten Aufruf meldet sich der
+  // Nutzer neu an und bekommt die aktuellen Gruppen. → Anzahl beendeter Sitzungen.
+  async function endSessions(userPk) {
+    const qs = new URLSearchParams({ user_pks: String(userPk) });
+    const data = await client.request("DELETE", `/core/authenticated_sessions/bulk_delete/?${qs}`);
+    return data && Number.isFinite(data.deleted) ? data.deleted : 0;
+  }
+
   // Für den Benachrichtigungsdienst (Vertrag 5.3): aktive Mitglieder einer Gruppe mit E-Mail.
   async function usersInGroup(name) {
     const raw = await client.listAll("/core/users/", {
@@ -188,6 +202,7 @@ function createDirectory({ client, cacheMs = 60 * 1000, now = () => Date.now() }
     addToGroup,
     removeFromGroup,
     recoveryLink,
+    endSessions,
     usersInGroup,
   };
 }

@@ -11,7 +11,8 @@
 //   - Format `sdk_<Kennung 12 hex>_<Geheimnis 43 base64url>`: die Kennung findet die Zeile, der
 //     Hash wird danach zeitkonstant verglichen (crypto.timingSafeEqual).
 //   - Deaktivierter Besitzer (Authentik) = Schlüssel ungültig. Geprüft über settings
-//     /api/internal/user-security (60 s zwischengespeichert, fail-closed).
+//     /api/internal/user-security (60 s zwischengespeichert, fail-closed). Zusätzlich gilt ein
+//     Schlüssel nur für das Konto, auf das seine owner_uid zeigt (Audit C21).
 "use strict";
 const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 
@@ -224,17 +225,29 @@ function createLimiter({ max, windowMs, now = () => Date.now() }) {
 }
 
 // --- Besitzer aktiv? (settings → Authentik) -------------------------------------------------------
-// true/false oder null (= unbekannt: settings nicht erreichbar und keine frische Antwort).
+// ownerActive(username) → true/false oder null (= unbekannt: settings nicht erreichbar und keine
+// frische Antwort). Webhooks benutzen nur diese Form.
+//
+// ownerActive.check(username, expectedUid) → { state, uid } für API-Schlüssel (Audit C21):
+//   state "active" | "inactive" | "replaced" | "unknown"; uid = heutige Authentik-uid des Kontos
+//   (oder null, wenn settings keine liefert). "replaced": der Schlüssel trägt eine uid, das heutige
+//   Konto dieses Benutzernamens eine andere — der Name wurde neu vergeben, der Schlüssel gilt nicht.
+//   Ohne gespeicherte uid (Altschlüssel) oder ohne uid von settings wird nur `active` geprüft.
+// Authentik-uid: SHA-256-Hex (64 Zeichen); bewusst etwas weiter gefasst, unverändert verglichen.
+const UID_RE = /^[0-9A-Za-z_-]{16,128}$/;
+function normUid(v) {
+  const s = String(v == null ? "" : v).trim();
+  return UID_RE.test(s) ? s : null;
+}
 function createOwnerCheck({ fetchImpl, now = () => Date.now() } = {}) {
   const cache = new Map();
   const FRESH = 60 * 1000;
   const STALE = PERMS.CACHE_MAX_AGE_MS;
-  return async function ownerActive(username) {
-    const user = String(username || "");
-    if (!user) return false;
-    if (!canCall("settings")) return PERMS.strictMode() ? null : true;
+  // → { active, uid } oder null (unbekannt).
+  async function account(user) {
+    if (!canCall("settings")) return PERMS.strictMode() ? null : { active: true, uid: null };
     const hit = cache.get(user);
-    if (hit && now() - hit.at < FRESH) return hit.active;
+    if (hit && now() - hit.at < FRESH) return hit;
     const base = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
     const doFetch = fetchImpl || ((...a) => globalThis.fetch(...a));
     try {
@@ -244,19 +257,39 @@ function createOwnerCheck({ fetchImpl, now = () => Date.now() } = {}) {
         signal: AbortSignal.timeout(3000),
       });
       let active;
+      let uid = null;
       if (res.status === 404) active = false;
       else if (!res.ok) throw new Error(`http-${res.status}`);
       else {
         const data = await res.json();
         active = data && data.active === true;
+        uid = normUid(data && data.uid);
       }
-      cache.set(user, { at: now(), active });
-      return active;
+      const entry = { at: now(), active, uid };
+      cache.set(user, entry);
+      return entry;
     } catch {
-      if (hit && now() - hit.at < STALE) return hit.active;
+      if (hit && now() - hit.at < STALE) return hit;
       return null;
     }
+  }
+  async function ownerActive(username) {
+    const user = String(username || "");
+    if (!user) return false;
+    const a = await account(user);
+    return a ? a.active : null;
+  }
+  ownerActive.check = async function check(username, expectedUid) {
+    const user = String(username || "");
+    if (!user) return { state: "inactive", uid: null };
+    const a = await account(user);
+    if (!a) return { state: "unknown", uid: null };
+    if (!a.active) return { state: "inactive", uid: a.uid };
+    const want = normUid(expectedUid);
+    if (want && a.uid && want !== a.uid) return { state: "replaced", uid: a.uid };
+    return { state: "active", uid: a.uid };
   };
+  return ownerActive;
 }
 
 // --- Datenbank ---------------------------------------------------------------------------------------
@@ -269,15 +302,24 @@ function createStore(db, { now = () => Date.now() } = {}) {
     audit: db.prepare("INSERT INTO api_audit (key_id, method, route, status, error_code, ip, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
   };
 
+  // user.uid: Authentik-uid des Anlegenden (X-Authentik-Uid); fehlt sie, trägt der erste
+  // erfolgreiche Abgleich sie nach (setOwnerUid).
   function create(value, user) {
     const { key, publicId } = newKey();
     const t = now();
     const info = db.prepare(
-      `INSERT INTO api_keys (public_id, key_hash, key_hint, name, owner, owner_name, scopes_json, ip_allowlist_json, expires_at, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(publicId, hashKey(key), keyHint(key), value.name, user.username, user.name || null, JSON.stringify(value.scopes),
+      `INSERT INTO api_keys (public_id, key_hash, key_hint, name, owner, owner_name, owner_uid, scopes_json, ip_allowlist_json, expires_at, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(publicId, hashKey(key), keyHint(key), value.name, user.username, user.name || null, normUid(user.uid), JSON.stringify(value.scopes),
       JSON.stringify(value.ipAllowlist), value.expiresAt, user.username, t);
     return { id: Number(info.lastInsertRowid), apiKey: key };
+  }
+
+  // Nur nachtragen, nie überschreiben: eine einmal gespeicherte uid bleibt die Bindung.
+  function setOwnerUid(id, uid) {
+    const u = normUid(uid);
+    if (!u) return false;
+    return db.prepare("UPDATE api_keys SET owner_uid = ? WHERE id = ? AND owner_uid IS NULL").run(u, id).changes > 0;
   }
 
   function revoke(id, username) {
@@ -377,7 +419,7 @@ function createStore(db, { now = () => Date.now() } = {}) {
   }
 
   return {
-    create, revoke, remove, lookup, touch, audit, auditList, prune, idemBegin, idemFinish,
+    create, setOwnerUid, revoke, remove, lookup, touch, audit, auditList, prune, idemBegin, idemFinish,
     get: (id) => { const r = q.byId.get(id); return r ? describe(r, now()) : null; },
     list: () => q.list.all().map((r) => describe(r, now())),
   };
@@ -385,6 +427,6 @@ function createStore(db, { now = () => Date.now() } = {}) {
 
 module.exports = {
   KEY_PREFIX, KEY_RE, SCOPES, SCOPE_KEYS, NEEDS_DEVICES_READ, LIMITS,
-  newKey, hashKey, keyHint, sameHash, ipAllowed, parseIpEntry, validateKeyInput, describe, keyState,
+  newKey, hashKey, keyHint, sameHash, ipAllowed, parseIpEntry, validateKeyInput, describe, keyState, normUid,
   createLimiter, createOwnerCheck, createStore,
 };

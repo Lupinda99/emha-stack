@@ -285,6 +285,82 @@ test("Race: zwei gleichzeitige Admin-Entzüge leeren admins nicht", async () => 
   }
 });
 
+// Audit K1: nach Rechte-Entzug und Deaktivierung laufen die alten Gruppen in der Outpost-Sitzung
+// weiter — deshalb beendet settings die Authentik-Sitzungen des Nutzers (best effort).
+test("Rechte-Entzug beendet die Sitzungen des Nutzers; Hinzufügen und eigene Änderung nicht", async () => {
+  const ben = userPk("b.keller");
+  const anna = userPk("a.schmidt");
+  const bulk = () => fake.state.requests.filter((q) => q.method === "DELETE" && q.path === "/core/authenticated_sessions/bulk_delete/");
+  const benModules = fake.state.users.find((u) => u.pk === ben).groups.slice();
+  try {
+    fake.state.users.find((u) => u.pk === ben).groups = ["g-tickets"];
+    fake.state.sessions = [{ uuid: "s1", user: ben }, { uuid: "s2", user: ben }, { uuid: "s3", user: anna }];
+    fake.state.requests.length = 0;
+    auditLog.length = 0;
+
+    // Nur hinzufügen → Sitzungen bleiben.
+    let r = await call("PUT", `/${ben}/access`, { body: { modules: ["tickets", "know"], admin: false } });
+    assert.equal(r.status, 200);
+    assert.equal(bulk().length, 0);
+    assert.equal(fake.state.sessions.length, 3);
+    assert.equal(auditLog[0].after.sessionsEnded, undefined);
+
+    // Modul entziehen → genau Bens Sitzungen enden, Protokoll nennt die Anzahl.
+    r = await call("PUT", `/${ben}/access`, { body: { modules: ["tickets"], admin: false } });
+    assert.equal(r.status, 200);
+    assert.equal(bulk().length, 1);
+    assert.equal(bulk()[0].query, `?user_pks=${ben}`);
+    assert.deepEqual(fake.state.sessions.map((s) => s.uuid), ["s3"]);
+    assert.equal(auditLog[1].after.sessionsEnded, 2);
+    assert.deepEqual(auditLog[1].after.removed, ["know"]);
+
+    // Eigene Module entziehen → der handelnde Admin wird nicht abgemeldet.
+    r = await call("PUT", `/${anna}/access`, { body: { modules: ["tickets"], admin: true } });
+    assert.equal(r.status, 200);
+    assert.equal(bulk().length, 1);
+    assert.deepEqual(fake.state.sessions.map((s) => s.uuid), ["s3"]);
+  } finally {
+    fake.state.users.find((u) => u.pk === ben).groups = benModules;
+    const a = fake.state.users.find((u) => u.pk === anna);
+    if (!a.groups.includes("g-doku")) a.groups.push("g-doku");
+  }
+});
+
+test("Sitzungen beenden ist best effort: fehlendes Recht → Änderung gilt trotzdem, Protokoll sagt fehler", async () => {
+  const ben = userPk("b.keller");
+  const benModules = fake.state.users.find((u) => u.pk === ben).groups.slice();
+  fake.state.perms.delete("authentik_core.delete_authenticatedsession");
+  try {
+    fake.state.users.find((u) => u.pk === ben).groups = ["g-tickets", "g-know"];
+    fake.state.sessions = [{ uuid: "s1", user: ben }];
+    auditLog.length = 0;
+    const r = await call("PUT", `/${ben}/access`, { body: { modules: ["tickets"], admin: false } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual(r.data.user.modules, ["tickets"]);
+    assert.equal(auditLog[0].after.sessionsEnded, "fehler");
+    assert.equal(fake.state.sessions.length, 1);
+  } finally {
+    fake.state.perms.add("authentik_core.delete_authenticatedsession");
+    fake.state.users.find((u) => u.pk === ben).groups = benModules;
+  }
+});
+
+test("Deaktivieren beendet die Sitzungen (zusätzlich zu Authentik), Aktivieren nicht", async () => {
+  const pk = userPk("d.neu");
+  fake.state.sessions = [{ uuid: "s1", user: pk }];
+  fake.state.requests.length = 0;
+  auditLog.length = 0;
+  const off = await call("POST", `/${pk}/deactivate`);
+  assert.equal(off.status, 200);
+  assert.equal(fake.state.sessions.length, 0);
+  assert.equal(fake.state.requests.filter((q) => q.method === "DELETE").length, 1);
+  assert.equal(typeof auditLog[0].after.sessionsEnded, "number");
+  const on = await call("POST", `/${pk}/activate`);
+  assert.equal(on.status, 200);
+  assert.equal(fake.state.requests.filter((q) => q.method === "DELETE").length, 1);
+  assert.equal(auditLog[1].after.sessionsEnded, undefined);
+});
+
 test("Passwort zurücksetzen: neuer Link per Mail (24 h)", async () => {
   sent.length = 0;
   fake.state.requests.length = 0;

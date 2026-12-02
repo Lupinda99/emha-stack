@@ -60,6 +60,24 @@ test("user-security: letzte Anmeldung und aktiv, MFA als unbekannt (null)", asyn
   assert.equal((await call("GET", "/api/internal/user-security?user=niemand", { headers: H.INTERNAL })).status, 404);
 });
 
+test("user-security: liefert die Authentik-uid des Kontos (C21, tickets bindet API-Schlüssel daran)", async () => {
+  const ben = await call("GET", "/api/internal/user-security?user=b.keller", { headers: H.INTERNAL });
+  const anna = await call("GET", "/api/internal/user-security?user=a.schmidt", { headers: H.INTERNAL });
+  assert.match(ben.data.uid, /^[0-9a-f]{64}$/);
+  assert.notEqual(ben.data.uid, anna.data.uid);
+  // Benutzername neu vergeben (altes Konto weg, neues mit demselben Namen) → andere uid.
+  const old = fake.state.users.find((u) => u.username === "b.keller");
+  const saved = { ...old };
+  try {
+    old.pk = 777;
+    const again = await call("GET", "/api/internal/user-security?user=b.keller", { headers: H.INTERNAL });
+    assert.equal(again.data.username, "b.keller");
+    assert.notEqual(again.data.uid, ben.data.uid);
+  } finally {
+    Object.assign(old, saved);
+  }
+});
+
 test("beide Pfade ohne internes Geheimnis gesperrt (auch mit Proxy-Geheimnis)", async () => {
   for (const p of ["/api/internal/user-notifications?user=b.keller", "/api/internal/user-security?user=b.keller"]) {
     assert.equal((await call("GET", p, { headers: {} })).status, 403);

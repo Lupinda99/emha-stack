@@ -48,7 +48,9 @@ function install(app, { authUser, store, webhooks, baseUrl }) {
     if (v.error) return res.status(400).json({ error: v.error });
     const u = authUser(req);
     if (!u.username) return res.status(400).json({ error: "Ohne Benutzernamen lässt sich kein Schlüssel anlegen." });
-    const r = store.create(v.value, { username: u.username, name: u.name });
+    // Authentik-uid aus dem Outpost (Caddy entfernt eine vom Client mitgeschickte Kopfzeile):
+    // bindet den Schlüssel an genau dieses Konto (Audit C21). Hex, daher ohne UTF-8-Dekodierung.
+    const r = store.create(v.value, { username: u.username, name: u.name, uid: req.header("X-Authentik-Uid") });
     noStore(res);
     // Der Klartext geht genau EINMAL hinaus; danach existiert nur noch der Hash.
     res.status(201).json({ id: r.id, apiKey: r.apiKey, ...payload(req) });

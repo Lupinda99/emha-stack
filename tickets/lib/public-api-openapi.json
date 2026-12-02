@@ -296,7 +296,7 @@
     "responses": {
       "BadRequest": { "description": "Eingabe ungültig (validation_error, invalid_cursor, invalid_json, invalid_idempotency_key)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "Unauthorized": { "description": "Schlüssel fehlt, ungültig, abgelaufen oder widerrufen (unauthorized)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-      "Forbidden": { "description": "Bereich fehlt (insufficient_scope), Recht des Besitzers fehlt (forbidden), IP nicht freigegeben (ip_not_allowed) oder Besitzer deaktiviert (owner_inactive)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Forbidden": { "description": "Bereich fehlt (insufficient_scope), Recht des Besitzers fehlt (forbidden), IP nicht freigegeben (ip_not_allowed), Besitzer deaktiviert (owner_inactive) oder Schlüssel eines früheren Kontos mit diesem Benutzernamen (owner_replaced)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "NotFound": { "description": "Nicht gefunden oder für den Besitzer nicht sichtbar (not_found)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "Conflict": { "description": "Konflikt (conflict, idempotency_in_progress)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "IdempotencyMismatch": { "description": "Idempotency-Key schon für eine andere Anfrage benutzt (idempotency_mismatch)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },

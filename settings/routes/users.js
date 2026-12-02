@@ -177,6 +177,20 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
     return { sent: false, link, reason: r.reason };
   }
 
+  // Laufende Sitzungen beenden, nachdem Rechte entzogen oder das Konto deaktiviert wurde (Audit K1:
+  // sonst gelten die alten Gruppen in der Outpost-Sitzung weiter). Best effort: die Änderung selbst
+  // ist schon gespeichert und scheitert nie hieran; das Ergebnis steht im Protokoll.
+  // → Anzahl beendeter Sitzungen oder "fehler".
+  async function endSessions(target) {
+    if (typeof dir.endSessions !== "function") return "fehler";
+    try {
+      return await dir.endSessions(target.pk);
+    } catch (err) {
+      console.error(`[users] Sitzungen von ${target.username} nicht beendet:`, err && err.message ? err.message : err);
+      return "fehler";
+    }
+  }
+
   function knownSlugs(modules) {
     return modules.map((m) => m.slug);
   }
@@ -325,12 +339,15 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
         }
       } finally {
         if (applied.added.length || applied.removed.length) {
+          // Nur beim Entzug, und nicht bei sich selbst (das würde den handelnden Admin abmelden).
+          const self = String(actor.username).toLowerCase() === String(target.username).toLowerCase();
+          const sessions = applied.removed.length && !self ? await endSessions(target) : undefined;
           logAudit({
             actor: actor.username,
             action: "user.access",
             target: target.username,
             before: { modules: target.modules, admin: target.admin },
-            after: { added: applied.added, removed: applied.removed },
+            after: { added: applied.added, removed: applied.removed, ...(sessions !== undefined ? { sessionsEnded: sessions } : {}) },
           });
         }
       }
@@ -358,7 +375,16 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
         if (!ok) return;
         if (target.active === active) return res.json({ user: target });
         const user = await dir.updateUser(target.pk, { active });
-        logAudit({ actor: actor.username, action: `user.${path}`, target: target.username, before: { active: target.active }, after: { active: user.active } });
+        // Authentik löscht beim Deaktivieren selbst die Sitzungen (core/signals.py
+        // user_deactivated_delete_sessions); hier zusätzlich, falls das unterdrückt wurde.
+        const sessions = active ? undefined : await endSessions(target);
+        logAudit({
+          actor: actor.username,
+          action: `user.${path}`,
+          target: target.username,
+          before: { active: target.active },
+          after: { active: user.active, ...(sessions !== undefined ? { sessionsEnded: sessions } : {}) },
+        });
         res.json({ user });
       })
     );
