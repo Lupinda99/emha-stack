@@ -99,7 +99,7 @@ function res() {
   return r;
 }
 // Wie in routes/internal.js: centralCustomers.secretMatches = Dienst-Token (seit vf-w3b-auth kein Geheimnis).
-const secretMatches = (r) => require("@emha/stack-core/service-auth").authenticateService(r, { app: "doku" }).ok;
+const secretMatches = (r) => require("@emha/stack-core/service-auth").authenticateService(r, { app: "doku", allow: "*" }).ok;
 function router(over = {}) {
   return CR.monthlyReportRouter({
     getPool: () => ({}),

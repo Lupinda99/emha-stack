@@ -321,6 +321,8 @@ if (!enabled) {
     const c = await customer("Regeljob GmbH");
     const ws = await agent(c);
     const v = await scriptVersion("Regel-Skript");
+    // Der Job-Endpunkt prüft die Prüfsumme der Skriptversion — der Helfer oben legt nur einen Platzhalter an.
+    await q(`UPDATE rmm_script_versions SET sha256 = $1 WHERE id = $2`, ["c22995adc29757a99bc9242926a5d5b5a8007ecc78f30943161cf072af42d9d2", v]);
     const body = { name: "Von Regel", customerId: c, steps: [{ type: "RUN_SCRIPT", scriptVersionId: v }], target: { agentIds: [ws.id] }, schedule: { kind: "manual" } };
     const created = await call("POST", "/api/rmm/jobs", body);
     assert.equal(created.status, 200, JSON.stringify(created.body));
