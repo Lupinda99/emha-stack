@@ -296,7 +296,7 @@ doku/schema.sql         23 KB
 |---|---|---|---|---|
 | caddy | `caddy:2.11.9-alpine` | web | – | caddy_data, caddy_config |
 | postgresql | `postgres:16.16-alpine` | **internal** | – | pg_data |
-| authentik-server | `ghcr.io/goauthentik/server:2026.8.3` | internal, web | authentik | authentik_media/templates |
+| authentik-server | `ghcr.io/goauthentik/server:2026.8.7` | internal, web | authentik | authentik_media/templates |
 | authentik-worker | dito | internal, web | authentik | + authentik_certs |
 | dashboard | `caddy:2.11.9-alpine` (statisch) | web | – | – |
 | pass | `caddy:2.11.9-alpine` (statisch) | web | – | – |
@@ -358,7 +358,7 @@ Jeder authentifizierte Block folgt dem Muster `route { strip_client_identity →
 
 ### A6. Authentik-Integration
 
-- Version **2026.8.3** seit 2026-09-23 (der Upgrade-Versuch am 2026-09-12 auf 2026.8.2 scheiterte an Upstream-Bug #25996, in 2026.8.3 behoben).
+- Version **2026.8.7** seit 2026-12-02 (Patch-Stand, keine Migrationen — auf einer DB-Kopie geprobt); 2026.8.3 seit 2026-09-23 (der Upgrade-Versuch am 2026-09-12 auf 2026.8.2 scheiterte an Upstream-Bug #25996, in 2026.8.3 behoben).
 - Eingebetteter Proxy-Outpost, keine Docker-ServiceConnection.
 - 12 Applications: `convert, dashboard, doku, go, know, labels, lookup, pass, profile, share, speak, status`.
 - **4 Benutzerkonten gesamt**, davon 2 reale: `akadmin` (Superuser) und `moritz.haeberle`. Dazu `AnonymousUser` und der Outpost-Serviceaccount.

@@ -223,7 +223,7 @@
         <label class="check"><input type="checkbox" id="dom-redirect-${client.slug}"> auch die Gegenstück-Adresse (www/Apex) einrichten und dorthin weiterleiten</label>
         <p class="field-error" id="dom-error-${client.slug}"></p>
         <div class="actions">
-          <button type="button" class="btn btn-sm btn-primary domain-save-btn" data-slug="${client.slug}">Domain speichern</button>
+          <button type="button" class="btn btn-sm btn-secondary domain-save-btn" data-slug="${client.slug}">Domain speichern</button>
         </div>`;
     }
     const redirectRow = cd.redirectHost
@@ -333,7 +333,7 @@
       </div>
       <p class="field-error" id="cf-error-${client.slug}"></p>
       <div class="actions">
-        <button type="button" class="btn btn-sm btn-primary contact-save-btn" data-slug="${client.slug}">Speichern</button>
+        <button type="button" class="btn btn-sm btn-secondary contact-save-btn" data-slug="${client.slug}">Speichern</button>
         ${cf.enabled ? `<button type="button" class="btn btn-sm btn-ghost contact-disable-btn" data-slug="${client.slug}">Deaktivieren</button>` : ""}
       </div>
       ${inboxSummaryHtml(client)}`;
@@ -554,7 +554,7 @@
         </div>
       </div>
       <div class="actions">
-        <button type="button" class="btn btn-sm btn-primary access-save-btn" data-slug="${client.slug}">Übernehmen</button>
+        <button type="button" class="btn btn-sm btn-secondary access-save-btn" data-slug="${client.slug}">Übernehmen</button>
         ${client.hasPassword ? `<button type="button" class="btn btn-sm btn-ghost access-remove-btn" data-slug="${client.slug}">Entfernen</button>` : ""}
       </div>`;
   }
