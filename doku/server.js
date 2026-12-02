@@ -57,6 +57,10 @@ const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 
+// Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+
+app.use(require("@emha/stack-core/http").apiPathGuard());
+
 // Gemeinsamer Kontext der ausgelagerten Module (routes/, rmm/): jeder Eintrag ist ein Getter und
 // wird erst beim Zugriff ausgewertet — so dürfen die Module auch Namen nutzen, die hier erst weiter
 // unten angelegt werden (wie früher die Closures im selben File).

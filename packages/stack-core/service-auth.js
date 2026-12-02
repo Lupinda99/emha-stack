@@ -263,15 +263,19 @@ function verifyRequestToken(req, { app, env = process.env, log = console } = {})
   try { req[CHECKED] = { token, aud: me, result: v }; } catch { /* eingefrorenes Test-Double */ }
   return v;
 }
-// Kern der Empfängerprüfung. allow = erlaubte iss (Standard: jede App aus SERVICE_PUBKEYS).
+// Kern der Empfängerprüfung. allow = erlaubte iss; "*" = jede App aus SERVICE_PUBKEYS.
+// Fehlt allow (undefined/null), wird ABGELEHNT (Audit-Nachprüfung 2026-12-02, A1): die Aufrufer
+// schlagen allow je Pfad in einer Tabelle nach — ein Pfad ohne Eintrag (z. B. in anderer
+// Groß-/Kleinschreibung, die Express trotzdem zuordnet) lieferte undefined und galt als „alle".
 // Setzt bei Erfolg req.serviceCaller/-AuthVia. Kein/ungültiges Token → 401, fremder Absender → 403.
 function authenticateService(req, { app, allow, env = process.env, log = console } = {}) {
   const me = normalizeApp(app) || currentApp(env);
-  const allowList = allow == null ? null : [].concat(listOf(allow)).map(normalizeApp).filter(Boolean);
+  const any = allow === "*";
+  const allowList = any || allow == null ? [] : [].concat(listOf(allow)).map(normalizeApp).filter(Boolean);
   const v = verifyRequestToken(req, { app: me, env, log });
   if (!v) return { ok: false, status: 401, reason: "missing" };
   if (!v.ok) return { ok: false, status: 401, reason: v.reason };
-  if (!allowList || allowList.includes(v.iss)) return accept(req, v.iss, "token");
+  if (any || allowList.includes(v.iss)) return accept(req, v.iss, "token");
   logLimited(`deny:${v.iss}:${logPath(req)}`, `service-auth: ${v.iss} darf ${req.method || ""} ${logPath(req)} nicht aufrufen — abgelehnt.`, log);
   return { ok: false, status: 403, reason: "not-allowed", iss: v.iss };
 }

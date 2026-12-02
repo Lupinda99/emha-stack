@@ -91,6 +91,8 @@ function parseSteps(json) {
 
 function createApp() {
   const app = express();
+  // Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+  app.use(require("@emha/stack-core/http").apiPathGuard());
 
   // Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
   // request just hangs forever with no response ever sent, and the process-wide unhandledRejection net

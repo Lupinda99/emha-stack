@@ -21,7 +21,8 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // konfigurierte Installation soll nicht verraten, dass es diese Route überhaupt gibt.
 //
 // Seit Paket service-auth (2026-10-01) zuerst ein Dienst-Token (lib/service-auth.js); `allowFor(req)`
-// nennt die erlaubten Absender je Pfad (undefined = jede App aus SERVICE_PUBKEYS). Nur Tokens.
+// nennt die erlaubten Absender je Pfad. Ohne Eintrag (undefined) wird abgelehnt — auch ein gültiges
+// Token kommt dann nicht durch (Audit-Nachprüfung 2026-12-02, A1). Nur Tokens.
 function createInternalAuthMiddleware(allowFor = () => undefined) {
   return function internalAuth(req, res, next) {
     if (serviceAuth.authenticateService(req, { app: "know", allow: allowFor(req) }).ok) return next();

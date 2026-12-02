@@ -52,12 +52,20 @@ test("createInternalAuthMiddleware: das alte Geheimnis allein öffnet nichts meh
 });
 
 test("createInternalAuthMiddleware lässt ein gültiges Token durch (ruft next auf)", () => {
-  const mw = createInternalAuthMiddleware();
+  const mw = createInternalAuthMiddleware(() => ["tickets"]);
   const { req, res, state } = fakeReqRes(kit.headers("tickets", "know"));
   let nextCalled = false;
   mw(req, res, () => (nextCalled = true));
   assert.equal(nextCalled, true);
   assert.equal(state.status, null, "bei Erfolg darf die Middleware selbst keine Antwort schicken");
+});
+
+test("createInternalAuthMiddleware: Pfad ohne Eintrag in der Absender-Tabelle → 403, auch mit gültigem Token", () => {
+  const { req, res, state } = fakeReqRes(kit.headers("tickets", "know"));
+  let nextCalled = false;
+  createInternalAuthMiddleware()(req, res, () => (nextCalled = true));
+  assert.equal(nextCalled, false);
+  assert.equal(state.status, 403);
 });
 
 test("createInternalAuthMiddleware: Token für eine andere App oder von einem nicht erlaubten Absender → 403", () => {

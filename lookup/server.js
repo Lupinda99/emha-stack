@@ -51,6 +51,18 @@ const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 
+// Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+
+app.use(require("@emha/stack-core/http").apiPathGuard());
+
+// CSRF-Sperre (Audit-Nachprüfung 2026-12-02, B4/B5): das SSO-Cookie gilt für die ganze Basisdomain,
+
+// eine Kundenseite unter *.sites.<domain> ist „same-site“ und könnte sonst schreibende Anfragen mit
+
+// dem Cookie eines Mitarbeiters auslösen. Dienst-Aufrufe ohne Browser-Kopfzeilen gehen durch.
+
+app.use(require("@emha/stack-core/same-origin").sameOriginGuard);
+
 // Siehe lib/route-safety.js: leitet eine abgelehnte Zusage aus einem async-Handler an die
 // Fehler-Middleware am Dateiende weiter, statt die Anfrage haengen zu lassen. Muss vor der
 // ersten Routenregistrierung stehen.

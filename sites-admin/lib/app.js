@@ -112,6 +112,18 @@ function createApp(opts = {}) {
   }
 
   const app = express();
+
+  // Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+
+  app.use(require('@emha/stack-core/http').apiPathGuard());
+
+  // CSRF-Sperre (Audit-Nachprüfung 2026-12-02, B4/B5): das SSO-Cookie gilt für die ganze Basisdomain,
+
+  // eine Kundenseite unter *.sites.<domain> ist „same-site“ und könnte sonst schreibende Anfragen mit
+
+  // dem Cookie eines Mitarbeiters auslösen. Dienst-Aufrufe ohne Browser-Kopfzeilen gehen durch.
+
+  app.use(require('@emha/stack-core/same-origin').sameOriginGuard);
   app.disable('x-powered-by');
 
   app.get('/healthz', (req, res) => res.status(200).send('ok'));

@@ -140,6 +140,8 @@ const CATALOG = new Set(CATALOG_KEYS);
 
 function createApp(options = {}) {
   const app = express();
+  // Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+  app.use(require("@emha/stack-core/http").apiPathGuard());
   const db = getDb();
   // Für die Tests injizierbar; im Betrieb das fetch von Node 20.
   const fetchImpl = options.fetch || ((...args) => globalThis.fetch(...args));

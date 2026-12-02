@@ -92,6 +92,8 @@ const CODE_OTHER_BROWSER_MESSAGE = "Bitte geben Sie den Code in dem Browser ein,
 
 function createApp(options = {}) {
   const app = express();
+  // Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+  app.use(require("@emha/stack-core/http").apiPathGuard());
   const db = options.db || getDb();
   // Review 2026-09-24, Befund 3: das Portal darf in settings nicht den ganzen Mailversand öffnen.
   // Fürs Firmenlogo genügt das Dienst-Token von portal -- settings lässt portal nur für GENAU diesen

@@ -71,6 +71,10 @@ const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 
+// Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+
+app.use(require("@emha/stack-core/http").apiPathGuard());
+
 // Express 4 fängt eine abgelehnte Zusage aus einem async-Handler nicht: die Anfrage hängt dann
 // stillschweigend, statt sauber mit 500 zu scheitern. Einmal hier, vor jeder Routenregistrierung,
 // werden die Routenmethoden umhüllt, damit jede Ablehnung bei der Fehler-Middleware am Dateiende

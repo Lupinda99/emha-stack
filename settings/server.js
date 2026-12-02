@@ -91,6 +91,8 @@ function badRequest(res, errors) {
 
 function createApp(options = {}) {
   const app = express();
+  // Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+  app.use(require("@emha/stack-core/http").apiPathGuard());
   const db = options.db || getDb();
   const deps = options.deps || {};
   // Adapter über lib/authentik (kein zweiter Client), siehe lib/directory.js.

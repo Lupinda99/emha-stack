@@ -174,7 +174,7 @@ const FUNCTIONS = {
   "business-calendar": ["fromCompany", "compileCalendar", "holidayList", "addBusinessMs"],
   "stack-company": ["createCompanySource", "renderSignature", "addressLine"],
   "portal-context": ["sign", "verify", "hasSection"],
-  http: ["headerUtf8", "appLock", "appLockHeaders"],
+  http: ["headerUtf8", "appLock", "appLockHeaders", "apiPathGuard"],
   migrate: ["migrateSqlite", "migratePostgres", "listMigrations", "validateMigrations", "checksumOf"],
 };
 for (const [lib, names] of Object.entries(FUNCTIONS)) {
@@ -216,6 +216,20 @@ test("headerUtf8 dekodiert latin1-geliefertes UTF-8 (Umlaute), fehlend → leer"
   const raw = Buffer.from("Moritz Häberle", "utf8").toString("latin1");
   assert.equal(headerUtf8(fakeReq({ "x-authentik-name": raw }), "X-Authentik-Name"), "Moritz Häberle");
   assert.equal(headerUtf8(fakeReq({}), "X-Authentik-Name"), "");
+});
+
+test("apiPathGuard: /API/ in anderer Schreibweise 404, kodierte Buchstaben/Ziffern 400, alles Übliche durch", () => {
+  const { apiPathGuard } = require("../http");
+  const run = (p) => {
+    const res = fakeRes();
+    res.json = (b) => { res.body = b; return res; };
+    let passed = false;
+    apiPathGuard()({ path: p }, res, () => { passed = true; });
+    return passed ? "durch" : res.statusCode;
+  };
+  for (const p of ["/", "/api/racks/7", "/api/kunden/Mueller%20GmbH", "/d/AbC-_x9", "/api/files/a%2Fb.txt", "/apiary/x", "/API-doc", "/api/x/%C3%A4", "/h/tok~en.1"]) assert.equal(run(p), "durch", p);
+  for (const p of ["/API/racks/7", "/Api/x", "/aPI", "/API/"]) assert.equal(run(p), 404, p);
+  for (const p of ["/api/racks/%31", "/api/racks/1%32", "/%61pi/racks/1", "/api/%41bc", "/api/x%7a", "/api/x%5A", "/d/%4a"]) assert.equal(run(p), 400, p);
 });
 
 test("appLock: nur mit dem eigenen Geheimnis weiter, sonst 403 Forbidden; leeres Geheimnis sperrt alles", () => {

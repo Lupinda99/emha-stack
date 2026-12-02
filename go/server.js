@@ -32,6 +32,10 @@ const { appLock } = require("@emha/stack-core/http");
 
 const app = express();
 
+// Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+
+app.use(require("@emha/stack-core/http").apiPathGuard());
+
 // Express 4 faengt eine abgelehnte Zusage aus einem async-Handler nicht: die Anfrage haengt dann
 // stillschweigend, statt sauber zu scheitern. Einmal hier, vor jeder Routenregistrierung, werden
 // die Routenmethoden umhuellt, damit jede Ablehnung bei der Fehler-Middleware unten landet.

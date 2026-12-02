@@ -221,6 +221,8 @@ function decodeFilename(name) {
 
 function createApp(options = {}) {
   const app = express();
+  // Pfad-Wächter: /API/… und prozentkodierte Buchstaben/Ziffern im Pfad abweisen (stack-core/http.js).
+  app.use(require("@emha/stack-core/http").apiPathGuard());
   const db = getDb();
   const ATTACHMENTS_DIR = attachmentsDir();
 
