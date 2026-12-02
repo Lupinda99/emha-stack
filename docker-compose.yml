@@ -13,9 +13,12 @@ x-logging: &default-logging
 # — ohne sie wuerden Caddy-Hosts, Authentik-Provider und alle absoluten URLs ins Leere zeigen.
 # Kein Rechte-Zuwachs im Container (Audit 2026-09-21, N12): kein setuid/Capability-Gewinn nach dem
 # Start. Seit 2026-11-18 (Paket vf-w2-h, Grundcheck Nr. 6) für JEDEN Dienst:
-#  - Fremd-Images (caddy-Familie, postgres, authentik) und remote: nur no-new-privileges. Sie starten
-#    als root und geben Rechte selbst ab (postgres per su-exec, caddy hält NET_BIND_SERVICE schon) —
-#    das ist kein Rechte-GEWINN und bleibt erlaubt. Kein cap_drop: Entrypoints brauchen chown/setuid.
+#  - Fremd-Images (caddy-Familie, postgres, authentik) und remote: seit 2026-12-02 ebenfalls
+#    cap_drop ALL und ein pids_limit; zurück bekommt jeder nur, was sein Start nachweislich braucht
+#    (auf Wegwerf-Containern erprobt): die Caddy-Familie NET_BIND_SERVICE (Port 80/443 als root),
+#    postgres CHOWN/DAC_OVERRIDE/FOWNER/SETGID/SETUID (Entrypoint richtet das Datenverzeichnis und
+#    wechselt per su-exec auf `postgres`), authentik (läuft als uid 1000) und remote nichts.
+#    Welche Rechte je Dienst erlaubt sind, prüft scripts/test/compose-haertung.test.js.
 #  - Node-Apps (laufen als `node`): zusätzlich cap_drop ALL und pids_limit 256 (Anker node-app).
 #    status pingt seitdem ohne setuid über ICMP-Datagram-Sockets (Docker setzt
 #    net.ipv4.ping_group_range=0 2147483647 im Container; lookup pingt so schon seit 09-21).
@@ -23,6 +26,17 @@ x-logging: &default-logging
 x-service-hardening: &service-hardening
   security_opt:
     - no-new-privileges:true
+
+# Statische Caddy-Container (dashboard, authbrand, shared): root im Container, aber nur noch mit dem
+# Recht, Port 80 zu binden.
+x-caddy-static: &caddy-static
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  cap_add:
+    - NET_BIND_SERVICE
+  pids_limit: 256
 
 x-node-app: &node-app
   security_opt:
@@ -105,6 +119,9 @@ services:
   # im doku-Prozess. Konfiguration aus remote/emha-init.sh; Ersteinrichtung scripts/remote-setup.sh.
   remote:
     <<: *service-hardening
+    cap_drop:
+      - ALL
+    pids_limit: 512
     # remote/Dockerfile: MeshCentral 1.3.1 plus rsvg-convert und Schrift für das Branding.
     build: ./remote
     image: emha-remote:1.3.1
@@ -143,6 +160,11 @@ services:
     restart: unless-stopped
     logging: *default-logging
     <<: *service-hardening
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    pids_limit: 1024
     mem_limit: 512m
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
@@ -214,6 +236,16 @@ services:
     restart: unless-stopped
     logging: *default-logging
     <<: *service-hardening
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    # Jede Verbindung ist ein eigener Prozess (max_connections 100) plus Hintergrundprozesse.
+    pids_limit: 512
     mem_limit: 1536m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
@@ -237,6 +269,9 @@ services:
     restart: unless-stopped
     logging: *default-logging
     <<: *service-hardening
+    cap_drop:
+      - ALL
+    pids_limit: 1024
     mem_limit: 1536m
     healthcheck:
       test: ["CMD-SHELL", "ak healthcheck"]
@@ -284,6 +319,9 @@ services:
     restart: unless-stopped
     logging: *default-logging
     <<: *service-hardening
+    cap_drop:
+      - ALL
+    pids_limit: 1024
     mem_limit: 1g
     healthcheck:
       test: ["CMD-SHELL", "ak healthcheck"]
@@ -314,7 +352,7 @@ services:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
-    <<: *service-hardening
+    <<: *caddy-static
     mem_limit: 128m
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
@@ -368,7 +406,7 @@ services:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
-    <<: *service-hardening
+    <<: *caddy-static
     mem_limit: 128m
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
@@ -391,7 +429,7 @@ services:
     image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *default-logging
-    <<: *service-hardening
+    <<: *caddy-static
     mem_limit: 256m
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]

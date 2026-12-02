@@ -37,6 +37,10 @@ settings). Nach einer Rotation den alten Schlüssel mindestens so lange in
 - **Monatlich am 1. um 04:00**: `scripts/backup-restore-test.sh`, Protokoll
   `/var/log/stack-restore-test.log`. Schlägt der Regellauf fehl, meldet er das an den
   Heartbeat-Monitor „Tägliches Backup“ in status (rot bis zum nächsten gelungenen Nachtbackup).
+- **Sonntags 03:35** (seit 2026-12-02): `scripts/images-auffrischen.sh` zieht die gepinnten
+  Fremd-Images unter demselben Tag neu, baut alle eigenen Images mit frischem Basis-Image und
+  tauscht nur Container, deren Image sich geändert hat (Protokoll `/var/log/stack-images.log`).
+  Scheitert Ziehen oder Bauen, bleibt alles unverändert.
 - **Sonntags 05:00** (seit 2026-11-13): `scripts/docker-aufraeumen.sh` löscht Docker-Build-Cache
   älter als 7 Tage und unbenutzte Images älter als 14 Tage, Protokoll `/var/log/stack-docker-prune.log`.
   Volumes bleiben unangetastet.

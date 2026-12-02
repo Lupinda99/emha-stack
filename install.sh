@@ -197,6 +197,7 @@ fi
 schritt "Backup einrichten"
 cron_eintragen "15 3 * * *"   "$STACK_DIR/scripts/backup.sh >> /var/log/stack-backup.log 2>&1"
 cron_eintragen "30 4 1 * *"   "$STACK_DIR/scripts/backup-restore-test.sh >> /var/log/stack-restore-test.log 2>&1"
+cron_eintragen "35 3 * * 0"   "$STACK_DIR/scripts/images-auffrischen.sh >> /var/log/stack-images.log 2>&1"
 cron_eintragen "0 5 * * 0"    "$STACK_DIR/scripts/docker-aufraeumen.sh >> /var/log/stack-docker-prune.log 2>&1"
 
 # --- 9. Demo-Daten ------------------------------------------------------------------------------

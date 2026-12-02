@@ -57,7 +57,17 @@ Begründungen der Ausreißer:
 - **nnp** = `no-new-privileges:true` (Anker `service-hardening`). Seit 2026-11-18 auch für caddy,
   dashboard, authbrand, shared, postgresql, authentik-server/-worker. Diese Images starten als root
   bzw. Nutzer 1000 und geben Rechte nur ab (postgres per `su-exec`) — das bleibt unter nnp erlaubt.
-  Kein `cap_drop` für sie: die Entrypoints brauchen `chown`/`setuid`, Caddy `NET_BIND_SERVICE`.
+- **Fremd-Images seit 2026-12-02** ebenfalls `cap_drop: [ALL]` und `pids_limit`. Zurück bekommt
+  jeder nur, was sein Start braucht — erprobt auf Wegwerf-Containern mit denselben Images:
+  - caddy, dashboard, authbrand, shared: `NET_BIND_SERVICE` (root im Container bindet Port 80/443);
+    Daten-, Konfigurations- und Protokoll-Volume gehören root und bleiben ohne `DAC_OVERRIDE` schreibbar.
+  - postgresql: `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`. Nur mit `SETGID`/`SETUID`
+    scheitert der Entrypoint an `chmod` auf dem Datenverzeichnis (geprüft).
+  - authentik-server/-worker (uid 1000) und remote (MeshCentral, root, Port 4430): keine.
+  - `pids_limit`: caddy 1024, statische Caddys 256, postgresql 512 (ein Prozess je Verbindung),
+    authentik 1024, remote 512. Gemessen im Betrieb: jeweils 12–23 Prozesse/Threads.
+  `scripts/test/compose-haertung.test.js` prüft das für jeden Dienst; ein neues `cap_add` braucht
+  dort einen Eintrag und hier eine Begründung.
 - **node-app** = nnp + `cap_drop: [ALL]` + `pids_limit: 256`. Alle Node-Apps laufen als `node`
   (`USER node` im Dockerfile) und brauchen keine Fähigkeit.
 - **status** war bisher ohne nnp, weil der Ping-Monitor das setuid-`ping` von Alpine nutzte. Docker
