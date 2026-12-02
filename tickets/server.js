@@ -826,6 +826,8 @@ function createApp(options = {}) {
   app.post("/api/internal/alerts", alertsAuthFirst, alertLimiter, express.json({ limit: "64kb" }), async (req, res, next) => {
     const v = ALERTS.validateAlert(req.body, { sanitizeDevice: dokuDevices.sanitizeRef });
     if (v.error) return res.status(400).json({ error: v.error });
+    // Quelle an den bestätigten Absender binden (Audit A6): status → status, doku → doku-rmm, lookup → lookup.
+    if (!ALERTS.sourceMatchesCaller(req.serviceCaller, v.value.source)) return res.status(403).json({ error: "source passt nicht zum aufrufenden Dienst" });
     let out;
     try {
       out = await alertIntake.receive(v.value, Date.now());
@@ -1101,6 +1103,9 @@ function createApp(options = {}) {
           .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
           .all(localId)
           .map((r) => r.path);
+        // Mail-Protokoll: ticket_id wird beim Löschen der Tickets NULL (ON DELETE SET NULL) — Absender
+        // und Betreff gehen vorher mit, nur die Message-ID bleibt zur Dublettenerkennung (Audit E3).
+        db.prepare("UPDATE mail_messages SET from_email = NULL, subject = NULL WHERE ticket_id IN (SELECT id FROM tickets WHERE customer_id = ?)").run(localId);
         const result = adapter.purge(localId);
         for (const p of paths) {
           try {
@@ -1227,7 +1232,7 @@ function createApp(options = {}) {
     setStatus: (...args) => setStatus(...args),
     addEvent: (...args) => addEvent(...args),
     announceNewTicket: (...args) => announceNewTicket(...args),
-    knowSearch: (query) => knowSearch.search(query, { baseUrl: process.env.KNOW_URL || "http://know:3000" }),
+    knowSearch: (query, req) => knowSearch.search(query, { baseUrl: process.env.KNOW_URL || "http://know:3000", actor: req ? authUser(req) : null }),
   });
   // Tageslauf: höchstens einmal am Tag alle Muster neu bewerten (Zeitfenster rücken weiter).
   const recurrenceJob = { day: null, running: false };
@@ -5309,6 +5314,7 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const result = await knowSearch.search(row.title, {
       baseUrl: process.env.KNOW_URL || "http://know:3000",
+      actor: authUser(req),
     });
     res.json(result);
   });
@@ -5444,6 +5450,7 @@ function createApp(options = {}) {
     const result = await knowEntry.createFromTicket(payload, {
       baseUrl: process.env.KNOW_URL || "http://know:3000",
       askedBy: u.name || u.username || "",
+      actor: u,
     });
     if (!result.ok) {
       const message =
@@ -6792,6 +6799,11 @@ function createApp(options = {}) {
   // --- Public form ----------------------------------------------------------------------------------
   const formPageLimiter = rateLimiter({ windowMs: 60000, max: 60 });
   const formPostLimiter = rateLimiter({ windowMs: 60000, max: 10 });
+  // Audit F11: die Bremse oben gilt je IP. Dazu ein Topf je Formular (Token) und einer je
+  // Empfängeradresse der Eingangsbestätigung — sonst verschickt ein durchgesickerter Link von vielen
+  // IPs aus Mails im Namen des Betreibers an beliebige Dritte.
+  const formTokenLimiter = rateLimiter({ windowMs: 3600000, max: 20, key: (req) => `t:${req.params.token}` });
+  const formRecipientLimiter = rateLimiter({ windowMs: 3600000, max: 3, key: (req) => `m:${String((req.body || {}).email || "").trim().toLowerCase()}` });
 
   // Ein Kunde im Papierkorb hat kein Meldeformular mehr: der Link wird zu einer 404, ohne zu
   // verraten, dass es ihn einmal gab (COALESCE, weil Zeilen von vor dem Kundenstamm kein
@@ -6822,6 +6834,10 @@ function createApp(options = {}) {
     if (typeof b.website === "string" && b.website.trim() !== "") return res.json({ ok: true });
     const v = V.validatePublicForm(b);
     if (v.error) return res.status(400).json({ error: v.error });
+    if (!formTokenLimiter.consume(req)) {
+      res.set("Retry-After", "3600");
+      return res.status(429).json({ error: "Über dieses Formular kamen in der letzten Stunde zu viele Meldungen. Bitte später erneut versuchen oder anrufen." });
+    }
     const value = {
       customerId: customer.id, contractId: null, title: v.value.subject, description: v.value.description, priority: v.value.priority,
       category: "Störung", assignee: null, reporterName: v.value.name, reporterEmail: v.value.email, dueAt: null,
@@ -6829,7 +6845,10 @@ function createApp(options = {}) {
     const result = createTicket({ value, source: "formular", actor: null, now: Date.now() });
     if (result.error) return res.status(result.status).json({ error: result.error });
     announceNewTicket(result.ticket.id, null);
-    await notify("created", result.ticket, { signature: await signatureFor(result.ticket.assignee), statusUrl: await contactLinkFor(result.ticket) });
+    // Die Meldung zählt immer; die Bestätigung an dieselbe (unbestätigte) Adresse nur dreimal je Stunde.
+    if (formRecipientLimiter.consume(req)) {
+      await notify("created", result.ticket, { signature: await signatureFor(result.ticket.assignee), statusUrl: await contactLinkFor(result.ticket) });
+    }
     res.status(201).json({ ok: true, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
   });
 
@@ -6966,14 +6985,15 @@ function createApp(options = {}) {
   app.setAssistantModel = (fn) => { callAssistantModel = fn; };
 
   // Lesende Suche für die Aktion „Ticket suchen" — läuft serverseitig, es gibt nichts zu bestätigen.
-  function assistantSearch(query) {
+  // `visibleSql`: Ticket-Sichtbarkeit des Nutzers (PERMISSIONS.visibilitySqlInline, Audit G1).
+  function assistantSearch(query, visibleSql = "") {
     const like = `%${query}%`;
     const numeric = query.replace(/^t-?/i, "");
     const rows = db
       .prepare(
         `SELECT t.id, t.number, t.title, t.status FROM tickets t
           WHERE (t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
-            AND ${VIS.activeCustomerSql("t.customer_id")}
+            AND ${VIS.activeCustomerSql("t.customer_id")}${visibleSql}
           ORDER BY t.updated_at DESC LIMIT 20`
       )
       .all(like, like, like, numeric);
@@ -7011,14 +7031,23 @@ function createApp(options = {}) {
     } catch {
       catalog = [];
     }
+    // Der Assistent sieht nur, was der Nutzer auch über /api/tickets sieht (Audit G1): Liste, Suche
+    // und das Laden einzelner Tickets laufen durch dieselbe Sichtbarkeitsregel.
+    const username = authUser(req).username;
+    const visibleSql = PERMISSIONS.visibilitySqlInline(req, username);
+    const visibleRow = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
+    const read = {
+      ...assistantRead,
+      loadTicket: (ticketId) => (PERMISSIONS.ticketVisible(req, visibleRow.get(Number(ticketId)), username) ? assistantRead.loadTicket(ticketId) : null),
+    };
     const result = await assistant.interpret({
       message: body.message,
       history: body.history,
-      ctx: assistant.buildContext(db),
+      ctx: assistant.buildContext(db, { visibleSql }),
       brandName: BRAND_NAME,
       callModel: callAssistantModel,
-      runSearch: assistantSearch,
-      read: assistantRead,
+      runSearch: (query) => assistantSearch(query, visibleSql),
+      read,
       // Sammel-Katalog vom Kundenstamm (oben): wird hier noch einmal vollständig geprüft; der Host
       // entsteht aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.
       handoff: { entries: ASSISTANT_HANDOFF.sanitizeCatalog(catalog), domain: DOMAIN },

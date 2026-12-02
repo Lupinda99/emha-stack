@@ -207,6 +207,38 @@ test("mxAuthenticated(): dmarc=pass reicht; dkim=pass nur mit passender Domain; 
   assert.equal(inbound.mxAuthenticated(noHeader, "petra@musterbau.example"), false, "ohne verlaesslichen Header NIE automatisch zuordnen");
 });
 
+// Audit 2026-12-02 K10/K11: nur der oberste Authentication-Results zählt (der des eigenen MTA), und
+// dkim=pass nur mit header.d = Absenderdomain im selben Eintrag.
+test("mxAuthenticated(): vom Absender eingefügter Authentication-Results und fremde DKIM-Domain zählen nicht", async () => {
+  const from = "petra@musterbau.example";
+  const injected = await simpleParser(rawMail({ extraHeaders: [
+    "Authentication-Results: mx.example; dmarc=fail header.from=musterbau.example; dkim=none",
+    "Authentication-Results: x; dmarc=pass",
+  ] }));
+  assert.equal(inbound.mxAuthenticated(injected, from), false, "zweiter (vom Absender eingefügter) Header zählt nicht");
+
+  const dkimOther = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dkim=fail header.d=musterbau.example; dkim=pass header.d=evil.test; dmarc=fail"] }));
+  assert.equal(inbound.mxAuthenticated(dkimOther, from), false, "dkim=pass gehört zu evil.test, nicht zur Absenderdomain");
+
+  const dkimSuffix = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dkim=pass header.d=musterbau.example.evil.test; dmarc=none"] }));
+  assert.equal(inbound.mxAuthenticated(dkimSuffix, from), false, "musterbau.example.evil.test ist nicht musterbau.example");
+
+  const dmarcOther = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dmarc=pass header.from=evil.test"] }));
+  assert.equal(inbound.mxAuthenticated(dmarcOther, from), false, "dmarc=pass für eine andere From-Domain");
+
+  // Der oberste Header des eigenen MTA bestätigt weiterhin, auch wenn darunter Altlasten stehen.
+  const topPass = await simpleParser(rawMail({ extraHeaders: [
+    "Authentication-Results: mx.example; dkim=pass (2048-bit key) header.d=musterbau.example header.s=sel; dmarc=none",
+    "Authentication-Results: x; dmarc=fail",
+  ] }));
+  assert.equal(inbound.mxAuthenticated(topPass, from), true);
+
+  // Zentraler Eingang (settings reicht nur den obersten Header als Zeichenkette weiter).
+  const central = (value) => ({ headers: new Map([["authentication-results", value]]) });
+  assert.equal(inbound.mxAuthenticated(central("mx.example; dkim=pass header.d=evil.test; dmarc=fail"), from), false);
+  assert.equal(inbound.mxAuthenticated(central("mx.example; dkim=pass header.d=musterbau.example; dmarc=none"), from), true);
+});
+
 test("Antwort auf ein gelöstes Ticket öffnet es wieder", async () => {
   const t0 = (await call("GET", "/api/tickets?q=Monitor flackert")).data.tickets[0];
   await call("PATCH", `/api/tickets/${t0.id}`, { body: { status: "geloest" } });

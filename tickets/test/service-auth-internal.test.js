@@ -17,7 +17,7 @@ function pair() {
     pub: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
   };
 }
-const APPS = ["tickets", "customers", "doku", "status", "settings", "runbooks", "portal", "know"];
+const APPS = ["tickets", "customers", "doku", "status", "lookup", "settings", "runbooks", "portal", "know"];
 const KEYS = Object.fromEntries(APPS.map((a) => [a, pair()]));
 
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-service-auth-"));
@@ -66,6 +66,23 @@ test("Alarme: Token von status/doku/lookup statt TICKETS_ALERTS_SECRET; tickets 
   assert.notEqual((await call("POST", "/api/internal/alerts", { headers: T("status"), body })).status, 404);
   assert.equal((await call("POST", "/api/internal/alerts", { headers: T("customers"), body })).status, 404);
   assert.equal((await call("POST", "/api/internal/alerts", { headers: { "X-Internal-Auth": "alerts-secret" }, body })).status, 404, "TICKETS_ALERTS_SECRET öffnet nichts mehr");
+});
+
+test("Alarme: source ist an den Absender gebunden — lookup kann keinen RMM-Alarm von doku lösen (Audit A6)", async () => {
+  const rmm = { source: "doku-rmm", externalId: "alert:4711", title: "Ransomware-Köder berührt", severity: "critical" };
+  const fired = await call("POST", "/api/internal/alerts", { headers: T("doku"), body: { ...rmm, state: "firing" } });
+  assert.equal(fired.status, 200);
+  assert.ok(fired.data.ticket, "doku legt das RMM-Ticket an");
+  const spoof = await call("POST", "/api/internal/alerts", { headers: T("lookup"), body: { ...rmm, state: "resolved" } });
+  assert.equal(spoof.status, 403);
+  assert.equal((await call("POST", "/api/internal/alerts", { headers: T("status"), body: { ...rmm, state: "resolved" } })).status, 403);
+  assert.equal((await call("POST", "/api/internal/alerts", { headers: T("doku"), body: { ...rmm, source: "status", state: "firing" } })).status, 403);
+  // Das Ticket ist noch offen: die echte Entwarnung von doku wirkt weiterhin.
+  const real = await call("POST", "/api/internal/alerts", { headers: T("doku"), body: { ...rmm, state: "resolved" } });
+  assert.equal(real.status, 200);
+  assert.ok(!["ignored", "duplicate"].includes(real.data.action), `Entwarnung wirkt (${real.data.action})`);
+  // Der eigene Weg von lookup bleibt offen.
+  assert.equal((await call("POST", "/api/internal/alerts", { headers: T("lookup"), body: { source: "lookup", externalId: "watch:1:expiry", title: "Zertifikat läuft ab" } })).status, 200);
 });
 
 test("Mail-Eingang: ohne TICKETS_INBOUND_SECRET nur noch per Token von settings erreichbar", async () => {

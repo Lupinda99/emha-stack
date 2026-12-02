@@ -1,7 +1,8 @@
 // Simple in-memory fixed-window rate limiter for the public, unauthenticated paths (/f/*,
 // /api/public/*). No shared store needed — a single container, and the consequence of a reset on
 // redeploy is "a few more requests allowed", not a security hole.
-function rateLimiter({ windowMs, max }) {
+// `key(req)` wählt den Topf (Vorgabe: die Adresse); ein anderer Schlüssel z. B. je Formular-Token.
+function rateLimiter({ windowMs, max, key: keyOf = null }) {
   const hits = new Map(); // key -> { count, resetAt }
   setInterval(() => {
     const now = Date.now();
@@ -10,7 +11,7 @@ function rateLimiter({ windowMs, max }) {
 
   // Zählt einen Aufruf für die Adresse von req; liefert den Eintrag nach dem Zählen.
   function count(req) {
-    const key = req.ip || "unknown";
+    const key = (keyOf ? keyOf(req) : req.ip) || "unknown";
     const now = Date.now();
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {

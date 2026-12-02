@@ -128,7 +128,7 @@ function createRecurrenceApi(deps) {
     app.get("/api/recurrences/:id/knowledge", async (req, res) => {
       const view = viewFor(req, REC.getRecurrence(db, posInt(req.params.id)));
       if (!view) return res.status(404).json({ error: "Muster nicht gefunden" });
-      const result = await deps.knowSearch(view.normalizedTitle);
+      const result = await deps.knowSearch(view.normalizedTitle, req);
       res.json({ ...result, query: view.normalizedTitle });
     });
 

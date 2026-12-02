@@ -187,6 +187,9 @@ function install(app, deps) {
     const relPath = req.path; // relativ zu /api/public/v1 (hier eingehängt)
     res.set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "X-Request-Id": crypto.randomUUID() });
     res.on("finish", () => {
+      // Audit F10: anonyme Fehlversuche über der Bremse schreiben keine Zeile mehr — sonst wüchse
+      // das Protokoll (hier und im Zentralprotokoll) ungebremst mit jeder Anfrage ohne Schlüssel.
+      if (res.locals.skipAudit) return;
       try {
         store.audit({
           keyId: req.apiKey ? req.apiKey.id : null, method: req.method, route: req.apiRoute || routeOf(relPath), status: res.statusCode,
@@ -206,6 +209,7 @@ function install(app, deps) {
     if (!found.row || found.code) {
       const f = failLimiter.hit(ip);
       if (!f.ok) {
+        res.locals.skipAudit = true;
         res.set("Retry-After", String(f.retryAfter));
         return fail(res, 429, "rate_limited", "Zu viele fehlgeschlagene Anmeldungen. Bitte später erneut versuchen.", { retryAfter: f.retryAfter });
       }

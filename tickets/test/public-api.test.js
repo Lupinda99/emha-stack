@@ -377,3 +377,14 @@ test("Verwaltung: nur mit „einstellungen.verwalten“; Besitzer ist immer, wer
   // Der Klartext steht nirgends in der Datenbank.
   assert.ok(!JSON.stringify(db.prepare("SELECT * FROM api_keys").all()).includes(r.data.apiKey));
 });
+
+// Bewusst am Ende: die Fehlversuchsbremse gilt je IP und Minute und sperrt danach auch die übrigen
+// Fehlversuche dieses Laufs.
+test("Anonyme Fehlversuche über der Bremse schreiben keine Audit-Zeile mehr (Audit F10)", async () => {
+  const count = () => db.prepare("SELECT COUNT(*) AS n FROM api_audit WHERE key_id IS NULL").get().n;
+  const before = count();
+  const statuses = [];
+  for (let i = 0; i < 30; i++) statuses.push((await api("GET", "/tickets")).status);
+  assert.ok(statuses.includes(429), "die Bremse greift");
+  assert.ok(count() - before <= 20, `höchstens so viele Zeilen wie Fehlversuche erlaubt (${count() - before})`);
+});

@@ -21,7 +21,15 @@ function cleanHit(raw) {
   };
 }
 
-async function search(query, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, limit = MAX_HITS } = {}) {
+// Endnutzer für know (seit 2026-12-02 prüft know dessen Recht selbst): Benutzername und Gruppen wie
+// bei den Console-Aufrufen des Kundenstamms, UTF-8-Bytes als Latin-1 (Gegenstück headerUtf8()).
+function actorHeaders(actor) {
+  const u8 = (v) => Buffer.from(String(v == null ? "" : v), "utf8").toString("latin1");
+  const a = actor || {};
+  return { "X-Console-Actor": u8(String(a.username || "").slice(0, 150)), "X-Console-Groups": u8((a.groups || []).join("|")) };
+}
+
+async function search(query, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, limit = MAX_HITS, actor } = {}) {
   const q = String(query || "").trim().slice(0, MAX_QUERY);
   if (!canCall("know")) return { available: false, reason: "kein-secret", items: [] };
   if (!q) return { available: true, items: [] };
@@ -33,7 +41,7 @@ async function search(query, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs 
     const res = await serviceFetch("know", `${root}/api/internal/search?q=${encodeURIComponent(q)}`, {
       fetch: doFetch,
       iss: "tickets",
-      headers: { accept: "application/json" },
+      headers: { ...actorHeaders(actor), accept: "application/json" },
       signal: controller.signal,
     });
     if (res.status === 404) return { available: false, reason: "nicht-gefunden", items: [] };

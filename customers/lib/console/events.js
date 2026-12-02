@@ -96,6 +96,15 @@ function recordReject(db, { app, eventId = null, type = null, reason, count = 1,
   } catch { /* Tabelle noch nicht migriert — die Antwort an die App trägt den Grund trotzdem */ }
 }
 
+// Kennungen endgültig gelöschter Kunden unter den customer_id dieser Zeilen.
+function purgedCustomerIds(db, rows) {
+  const ids = [...new Set(rows.map((r) => r.customer_id).filter(Boolean))];
+  if (!ids.length) return new Set();
+  return new Set(
+    db.prepare(`SELECT id FROM customers WHERE purged_at IS NOT NULL AND id IN (${ids.map(() => "?").join(",")})`).all(...ids).map((r) => r.id)
+  );
+}
+
 function storeRows(db, rows, now) {
   const stmt = db.prepare(insertSql);
   const fresh = [];
@@ -183,7 +192,12 @@ function ingest(db, body, { app, now = Date.now(), limiter = defaultLimiter, log
     }
     rows.push(rowOf(v.value, slug, now));
   }
-  const written = rows.length ? db.transaction(() => storeRows(db, rows, now))() : 0;
+  // Audit E2: Ereignisse eines endgültig gelöschten Kunden (Outbox-Reste, Sync-Verzug, „Erneut
+  // zustellen") werden nicht wieder gespeichert. Als `ignored` gezählt, nicht als rejected — die
+  // App soll sie löschen, nicht als Dead-Letter behalten.
+  const purged = purgedCustomerIds(db, rows);
+  const keep = purged.size ? rows.filter((r) => !purged.has(r.customer_id)) : rows;
+  const written = keep.length ? db.transaction(() => storeRows(db, keep, now))() : 0;
   const value = { accepted: written, ignored: rows.length - written, rejected };
   if (errors.length) value.errors = errors;
   if (rejectedIds.length) value.rejectedIds = rejectedIds;

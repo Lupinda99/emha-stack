@@ -261,18 +261,46 @@ function usableAttachments(mail, check) {
 // `Authentication-Results`-Header mit `dmarc=pass`, ODER `dkim=pass` UND eine zur Absenderdomain
 // passende `header.d=`. OHNE einen solchen Header wird NIE automatisch zugeordnet (ein Techniker
 // ordnet dann manuell zu, siehe docs/module/tickets.md).
-function mxAuthenticated(mail, fromAddress) {
+//
+// Audit 2026-12-02 (K10/K11): Gewertet wird NUR der oberste Authentication-Results-Header — den
+// setzt der eigene Eingangs-MTA zuletzt, also ganz oben. Weiter unten stehende Header kann der
+// Absender selbst in die Mail schreiben. Und dkim=pass zählt nur, wenn header.d= IM SELBEN
+// Ergebnis-Eintrag genau die Absenderdomain ist (nicht irgendein anderer Eintrag, nicht
+// „kunde.tld.evil.test“).
+function topAuthResults(mail) {
+  if (Array.isArray(mail && mail.headerLines)) {
+    const line = mail.headerLines.find((l) => String(l && l.key).toLowerCase() === "authentication-results");
+    if (line) return String(line.line).slice(String(line.line).indexOf(":") + 1);
+  }
   const h = mail && mail.headers;
-  const raw = h && typeof h.get === "function" ? h.get("authentication-results") : null;
-  if (raw == null) return false;
-  const text = String(typeof raw === "string" ? raw : (raw.text || raw.value || (Array.isArray(raw) ? raw.join(" ") : ""))).toLowerCase();
-  if (!text) return false;
-  if (/\bdmarc=pass\b/.test(text)) return true;
-  const domain = String(fromAddress || "").split("@")[1] || "";
-  if (!domain || !/\bdkim=pass\b/.test(text)) return false;
-  const escapedDomain = domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const dkimForDomain = new RegExp(`header\\.d=${escapedDomain}\\b`, "i");
-  return dkimForDomain.test(text);
+  let raw = h && typeof h.get === "function" ? h.get("authentication-results") : null;
+  if (Array.isArray(raw)) raw = raw[0]; // mailparser: mehrere Header als Liste, oberster zuerst
+  if (raw == null) return "";
+  return String(typeof raw === "string" ? raw : (raw.text || raw.value || ""));
+}
+// Ergebnis-Einträge (RFC 8601: authserv-id; methode=ergebnis eigenschaft=wert …; …) ohne Kommentare.
+function authResultEntries(value) {
+  const parts = String(value || "").replace(/\([^()]*\)/g, " ").toLowerCase().split(";");
+  return parts.slice(1).map((part) => {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    const [method, result] = (tokens[0] || "").split("=");
+    const props = {};
+    for (const t of tokens.slice(1)) {
+      const i = t.indexOf("=");
+      if (i > 0) props[t.slice(0, i)] = t.slice(i + 1).replace(/^"|"$/g, "");
+    }
+    return { method, result, props };
+  });
+}
+function mxAuthenticated(mail, fromAddress) {
+  const domain = (String(fromAddress || "").split("@")[1] || "").trim().toLowerCase();
+  if (!domain) return false;
+  for (const e of authResultEntries(topAuthResults(mail))) {
+    if (e.result !== "pass") continue;
+    if (e.method === "dmarc" && (!e.props["header.from"] || e.props["header.from"] === domain)) return true;
+    if (e.method === "dkim" && e.props["header.d"] === domain) return true;
+  }
+  return false;
 }
 
 // Verarbeitet eine geparste Nachricht. `hooks` kapselt alles, was Datenbank oder Dateisystem

@@ -22,7 +22,9 @@ const { getDb, MIGRATIONS } = require("../lib/db");
 const ALERTS = require("../lib/alerts");
 
 const ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" };
-const ALERT_AUTH = require("@emha/stack-core/service-auth-testkit").headers("status", "tickets"); // Dienst-Token (vf-w3b-auth)
+// Dienst-Token des Dienstes, zu dem die Quelle gehört (Quelle ist an den Absender gebunden, Audit A6).
+const ALERT_ISS = { status: "status", "doku-rmm": "doku", lookup: "lookup" };
+const ALERT_AUTH = (body) => require("@emha/stack-core/service-auth-testkit").headers(ALERT_ISS[body && body.source] || "status", "tickets");
 const CONSOLE = require("@emha/stack-core/service-auth-testkit").headers("customers", "tickets"); // Dienst-Token (vf-w3b-auth)
 
 // Kundenschalter je zentraler Kennung, wie customers sie liefern würde (Ausfall: „default").
@@ -51,7 +53,7 @@ async function call(method, url, { body, headers = ADMIN } = {}) {
   try { data = JSON.parse(text); } catch { data = { text }; }
   return { status: res.status, data };
 }
-const alert = (body) => call("POST", "/api/internal/alerts", { body, headers: ALERT_AUTH });
+const alert = (body) => call("POST", "/api/internal/alerts", { body, headers: ALERT_AUTH(body) });
 const statusOf = (id) => db.prepare("SELECT status FROM tickets WHERE id = ?").get(id).status;
 const setGlobal = (patch) => ALERTS.writeSettings(db, { ...ALERTS.readSettings(db), ...patch });
 

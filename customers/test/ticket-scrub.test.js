@@ -82,6 +82,22 @@ test("Anonymisierung nach Frist (Papierkorb) legt den Auftrag an; zusammengefüh
   ticketsUp = true;
 });
 
+test("Endgültiges Löschen des Kunden legt für jeden Ansprechpartner den Auftrag an (Audit E3)", async () => {
+  const c = (await call("POST", "/api/customers", { body: { name: "Purge KG" } })).data.customer;
+  const k = (await call("POST", `/api/customers/${c.id}/contacts`, { body: { name: "Paula Purge", email: "Paula@Purge.example" } })).data.contact;
+  assert.equal((await call("DELETE", `/api/customers/${c.id}`)).status, 200);
+  ticketsUp = false;
+  assert.equal((await call("POST", `/api/customers/${c.id}/purge`)).status, 200);
+  await new Promise((r) => setTimeout(r, 50));
+  const row = pending().find((p) => p.contact_central_id === k.id);
+  assert.ok(row, "Kontakt des gelöschten Kunden wartet auf tickets");
+  assert.equal(row.email_hash, hash("paula@purge.example"));
+  ticketsUp = true;
+  await ticketScrub.retry(getDb(), { fetchImpl: fakeFetch, log: null });
+  assert.equal(pending().length, 0);
+  assert.ok(sent.some((s) => s.url.endsWith(`/api/internal/contacts/${encodeURIComponent(k.id)}/anonymize`)));
+});
+
 test("ohne CONTACT_SCRUB_SECRET: kein Aufruf, Auftrag bleibt", async () => {
   const before = (require("@emha/stack-core/service-auth").isReady() ? "1" : undefined);
   require("@emha/stack-core/service-auth-testkit").off("customers", "tickets");

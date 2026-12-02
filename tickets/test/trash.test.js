@@ -197,6 +197,9 @@ test("Endgültiges Löschen über den Pull entfernt Kunde und ALLE Kinddaten", a
     events: db.prepare("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket_id = ?").get(goneTicket).n,
     watchers: db.prepare("SELECT COUNT(*) AS n FROM ticket_watchers WHERE ticket_id = ?").get(goneTicket).n,
   });
+  // Audit E3: eine eingegangene Mail am Ticket — nach dem Purge bleibt nur die Message-ID.
+  db.prepare("INSERT INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'in', ?, ?, 'kommentar', ?)")
+    .run("<purge-e3@geloescht.example>", goneTicket, "melder@geloescht.example", "Drucker bei Bald geloescht GmbH", Date.now());
   const before = countFor();
   assert.equal(before.customers, 1);
   assert.ok(before.tickets > 0 && before.contracts > 0 && before.time > 0 && before.recurring > 0);
@@ -208,6 +211,10 @@ test("Endgültiges Löschen über den Pull entfernt Kunde und ALLE Kinddaten", a
 
   const after = countFor();
   assert.deepEqual(after, { customers: 0, tickets: 0, contracts: 0, time: 0, recurring: 0, comments: 0, events: 0, watchers: 0 });
+  assert.deepEqual(
+    { ...db.prepare("SELECT ticket_id, from_email, subject FROM mail_messages WHERE message_id = ?").get("<purge-e3@geloescht.example>") },
+    { ticket_id: null, from_email: null, subject: null }
+  );
   // Und das sichtbare Ticket des anderen Kunden ist unberührt.
   assert.equal((await call("GET", `/api/tickets/${keptTicket}`)).status, 200);
 });

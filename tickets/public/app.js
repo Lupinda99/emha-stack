@@ -4042,6 +4042,8 @@ const TICKET_WRITE_GATES = [
   ["tickets.kommentieren", '#hdr-comment, [data-bar="comment"], #comment-form'],
   ["material.erfassen", '#mat-add, [data-bar="material"], #m-material, [aria-controls^="mm-"]'],
   ["tickets.planen", '[data-bar="plan"], #m-plan, #appt-new, [aria-controls^="apm-"]'],
+  // Wissenseintrag in know anlegen braucht zusätzlich das know-Recht (Audit C14).
+  ["know.schreiben", "#m-know-entry, #know-prompt-suggest"],
   ["tickets.bearbeiten", '#hdr-close, [data-bar="status"], #m-edit, #m-link, #m-complaint, #m-protocol, #m-know-entry, #know-prompt, #prot-add, #check-form, .check-del, #attach-form, #link-form, .link-del, #device-pick, #device-clear, .tag-add, .tag-remove, .inline-tip, [data-ai-apply], .rb-start, .attach-del, .attach-portal-toggle'],
 ];
 function applyTicketWriteGates(root) {

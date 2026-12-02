@@ -66,6 +66,9 @@ const RULES = [
   [WRITE, /^\/api\/(tickets\/\d+\/appointments|appointments\/\d+)$/, "tickets.planen"],
   [/^DELETE$/, /^\/api\/protocols\/\d+$/, "tickets.protokolle-loeschen"],
   [/^(PUT|PATCH)$/, /^\/api\/tickets\/\d+$/, "tickets.bearbeiten"],
+  // „Als Wissensartikel übernehmen" legt einen Eintrag in know an — dafür auch das know-Recht
+  // (Audit C14). Vorschau und „Nicht nötig" bleiben reine Ticketbearbeitung (Regel darunter).
+  [/^POST$/, /^\/api\/tickets\/\d+\/know-entry$/, ["tickets.bearbeiten", "know.schreiben"]],
   [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols|ai-suggestion)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
   // Wiederkehrende Störungen (Paket D2): ein Problem-Ticket anlegen ist Bearbeiten UND Anlegen;
   // Hinzufügen, Ignorieren und Einhängen (Eltern/Kind) sind Bearbeiten.

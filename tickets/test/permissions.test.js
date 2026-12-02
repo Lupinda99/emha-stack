@@ -16,6 +16,8 @@ delete process.env.TICKETS_SMTP_HOST;
 const ROLES = {
   "c.azubi": ["tickets.offene-pool-sehen", "tickets.anlegen", "tickets.kommentieren", "zeiten.erfassen"],
   "d.buch": ["tickets.alle-sehen", "abrechnung.sehen", "vertraege.verwalten"],
+  // Audit C14: darf Tickets bearbeiten, aber keine Wissenseinträge in know anlegen.
+  "e.ohneknow": ["tickets.alle-sehen", "tickets.bearbeiten"],
 };
 const settings = http.createServer((req, res) => {
   const user = new URL(req.url, "http://x").searchParams.get("user");
@@ -72,6 +74,9 @@ test("Regeltabelle: Pfad und Methode ergeben das Recht, auch mit Schrägstrich u
   assert.deepEqual(P.ruleFor("PUT", "/API/Settings/sla"), ["einstellungen.verwalten"], "Großbuchstaben");
   assert.deepEqual(P.ruleFor("PUT", "/api/customers/3"), ["kunden.verwalten", "customers.bearbeiten"], "Kundenstamm-Recht zusätzlich");
   assert.deepEqual(P.ruleFor("POST", "/api/tickets/5/watch"), [], "Beobachten braucht kein Recht");
+  assert.deepEqual(P.ruleFor("POST", "/api/tickets/5/know-entry"), ["tickets.bearbeiten", "know.schreiben"], "Wissenseintrag braucht das know-Recht (Audit C14)");
+  assert.deepEqual(P.ruleFor("POST", "/api/tickets/5/know-entry/preview"), ["tickets.bearbeiten"]);
+  assert.deepEqual(P.ruleFor("POST", "/api/tickets/5/know-entry/dismiss"), ["tickets.bearbeiten"]);
   assert.deepEqual(P.stripPrices({ a: 1, hourlyRate: 9, x: [{ unitPriceCents: 3, n: "m" }] }), { a: 1, x: [{ n: "m" }] });
 });
 
@@ -116,4 +121,12 @@ test("ohne „Preise sehen“ fehlen Stundensätze; Exporte mit Beträgen sind g
 test("/api/me nennt die Rechte für die Oberfläche", async () => {
   const me = (await call("GET", "/api/me", { headers: who("c.azubi") })).data;
   assert.deepEqual(me.permissions.sort(), [...ROLES["c.azubi"]].sort());
+});
+
+test("Als Wissensartikel übernehmen: ohne know.schreiben 403, bevor know gefragt wird (Audit C14)", async () => {
+  const r = await call("POST", `/api/tickets/${foreignTicket}/know-entry`, { headers: who("e.ohneknow"), body: {} });
+  assert.equal(r.status, 403);
+  assert.equal(r.data.permission, "know.schreiben");
+  // „Nicht nötig“ bleibt reine Ticketbearbeitung.
+  assert.notEqual((await call("POST", `/api/tickets/${foreignTicket}/know-entry/dismiss`, { headers: who("e.ohneknow"), body: {} })).data.permission, "know.schreiben");
 });

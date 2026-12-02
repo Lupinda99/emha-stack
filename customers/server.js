@@ -1405,6 +1405,8 @@ function createApp(options = {}) {
     // Befund 9: sofortiger Versuch für die gerade eingetragenen (und alle noch offenen) Portal-
     // Purges -- nicht erst beim nächsten täglichen Lauf warten, wenn das Portal gerade erreichbar ist.
     purgeQueue.retry(db, { portalAdmin });
+    // Audit E3: Anonymisierung der Ansprechpartner im Service Desk gleich melden (wirft nie; sonst täglicher Lauf).
+    ticketScrub.retry(db, { fetchImpl: options.fetch || null }).catch(() => {});
     // Paket H1: die Schwärzung im zentralen Protokoll gleich melden (wirft nie; sonst täglicher Lauf).
     auditRedactQueue.retry(db).catch(() => {});
     // P13: Export-Pakete des Kunden sofort mit löschen (Zeilen sind schon weg, Dateien verwaist).

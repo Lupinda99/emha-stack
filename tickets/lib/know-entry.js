@@ -19,7 +19,7 @@ function utf8Header(value) {
   return Buffer.from(String(value == null ? "" : value), "utf8").toString("latin1");
 }
 
-async function createFromTicket(payload, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, askedBy } = {}) {
+async function createFromTicket(payload, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, askedBy, actor } = {}) {
   if (!canCall("know")) return { ok: false, reason: "kein-secret" };
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -32,6 +32,9 @@ async function createFromTicket(payload, { baseUrl = DEFAULT_BASE_URL, fetchImpl
       method: "POST",
       headers: {
         "X-Asked-By": utf8Header(askedBy || "unbekannt").slice(0, 200),
+        // know prüft seit 2026-12-02 das Schreibrecht des Endnutzers (know.schreiben) selbst.
+        "X-Console-Actor": utf8Header(String((actor && actor.username) || "").slice(0, 150)),
+        "X-Console-Groups": utf8Header(((actor && actor.groups) || []).join("|")),
         "content-type": "application/json",
         accept: "application/json",
       },

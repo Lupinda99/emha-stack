@@ -168,3 +168,31 @@ test("purgeCustomerRow trägt jeden Kontakt des Kunden in pending_portal_purges 
   const pending = db.prepare("SELECT contact_central_id FROM pending_portal_purges WHERE contact_central_id IN (?, ?)").all(c1, c2);
   assert.equal(pending.length, 2, "beide Kontakte müssen für den Portal-Purge vorgemerkt sein");
 });
+
+test("purgeCustomerRow nimmt die in das Ziel zusammengeführten Quellen mit, auch über mehrere Stufen (Audit E4)", () => {
+  const now = Date.now();
+  const target = insertCustomer({ name: "Ziel E4 GmbH", deletedAt: now - 1000 });
+  const a = insertCustomer({ name: "Quelle A E4", deletedAt: now - 5000, mergedInto: target, notes: "Notiz A", email: "a@quelle.example" });
+  const aa = insertCustomer({ name: "Quelle AA E4", deletedAt: now - 9000, mergedInto: a, notes: "Notiz AA", email: "aa@quelle.example" });
+  const other = insertCustomer({ name: "Fremd E4", deletedAt: now - 5000, mergedInto: insertCustomer({ name: "Anderes Ziel E4" }), email: "x@fremd.example" });
+  require("../lib/customer-logos").ensureSchema(db);
+  db.prepare("INSERT INTO customer_logos (customer_id, type, width, height, data, updated_at) VALUES (?, 'png', 1, 1, ?, ?)").run(a, Buffer.from("png"), now);
+  const versionBefore = row(a).version;
+
+  db.transaction(() => purgeCustomerRow(db, row(target), { actor: "a.schmidt", app: "customers" }))();
+
+  for (const id of [a, aa]) {
+    const r = row(id);
+    assert.ok(r.purged_at, "Quelle gilt als endgültig gelöscht");
+    assert.equal(r.email, null);
+    assert.equal(r.notes, null);
+    assert.equal(r.street, null);
+    assert.equal(r.phone, null);
+    assert.ok(r.merged_into, "die Weiche auf das Ziel bleibt");
+    assert.ok(r.name, "Name bleibt als Tombstone");
+  }
+  assert.ok(row(a).version > versionBefore, "neue Version, damit die Apps den Tombstone abholen");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM customer_logos WHERE customer_id = ?").get(a).n, 0, "Logo der Quelle geht mit");
+  assert.equal(row(other).email, "x@fremd.example", "fremde Zusammenführungen bleiben unberührt");
+  assert.equal(row(other).purged_at, null);
+});

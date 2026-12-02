@@ -172,7 +172,7 @@ test("nur Tokens: das alte Geheimnis allein öffnet nichts — weder eingerichte
     assert.deepEqual(r, { ok: false, status: 401, reason: "missing" });
   }
   const token = sa.signServiceToken({ iss: "doku", aud: "tickets", env: envOf("doku") });
-  assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": token, "X-Internal-Auth": "alt" }), { app: "tickets", env: envOf("tickets"), log }).via, "token");
+  assert.equal(sa.authenticateService(fakeReq({ "X-Service-Token": token, "X-Internal-Auth": "alt" }), { app: "tickets", allow: ["doku"], env: envOf("tickets"), log }).via, "token");
   assert.equal(sa.isStrict, undefined, "kein Übergangsschalter mehr");
   assert.equal(sa.admitLegacy, undefined);
 });

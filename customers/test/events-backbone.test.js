@@ -322,3 +322,21 @@ test("Aufbewahrung: Abweisungen nach 30 Tagen, verwaiste Zustellungen mit ihrem 
   events.purgeOldEvents(db, { now });
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM event_deliveries WHERE event_id = 'weg'").get().n, 0);
 });
+
+test("Ingest: Ereignisse eines endgültig gelöschten Kunden werden als ignored verworfen (Audit E2)", () => {
+  const db = getDb();
+  const gone = (require("../lib/db").newId)();
+  const t = Date.now();
+  db.prepare(
+    `INSERT INTO customers (id, number, name, name_norm, status, country, tags_json, custom_json, created_at, updated_at, deleted_at, purged_at, version)
+     VALUES (?, ?, 'Gelöscht E2', 'geloescht e2', 'inaktiv', 'DE', '[]', '{}', ?, ?, ?, ?, ?)`
+  ).run(gone, `K-E2-${t}`, t, t, t, t, require("../lib/db").nextVersion(db));
+  const late = ev("device.online", { customer_id: gone });
+  const live = ev("device.online");
+  const r = events.ingest(db, { events: [late, live] }, { app: "doku", now: t, limiter: events.createIngestLimiter({ limit: 100 }) });
+  assert.equal(r.value.accepted, 1);
+  assert.equal(r.value.ignored, 1);
+  assert.equal(r.value.rejected, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE customer_id = ?").get(gone).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE event_id = ?").get(live.event_id).n, 1);
+});

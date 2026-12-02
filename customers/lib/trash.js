@@ -107,9 +107,13 @@ function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() 
   // seine Spuren im Kundenportal (Sitzungen/Token, pseudonymisiertes Prüfprotokoll) -- die Ids
   // VOR dem harten Löschen sichern und in die Warteschlange eintragen; der Versuch selbst läuft
   // asynchron außerhalb dieser (synchronen) Transaktion, siehe die Aufrufer in server.js.
-  const contactRows = db.prepare("SELECT id, name FROM contacts WHERE customer_id = ?").all(row.id);
+  const contactRows = db.prepare("SELECT id, name, email, merged_into, purged_at FROM contacts WHERE customer_id = ?").all(row.id);
   for (const c of contactRows) {
     purgeQueue.queue(db, c.id);
+    // Audit E3: auch im Service Desk (Melder, Mail-Protokoll, Tickets beim Sammelkunden) — wie beim
+    // Anonymisieren eines einzelnen Kontakts. Nicht für zusammengeführte (die Person lebt im Ziel
+    // weiter) und nicht für schon anonymisierte (dort ist der Auftrag bereits erteilt).
+    if (!c.merged_into && !c.purged_at) ticketScrub.queue(db, c.id, c.email);
     // Tiefe-Runde 2026-09-26: Namen der Ansprechpartner auch aus den Zusammenfassungen des
     // Protokolls nehmen — die Zeilen selbst verschwinden gleich (hart gelöscht, s. o.).
     changes.scrubContact(db, { contactId: c.id, customerId: row.id, name: c.name });
@@ -119,6 +123,27 @@ function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() 
   require("./customer-logos").remove(db, row.id);
   require("./groups").forget(db, row.id);
   forgetCustomer(db, row.id);
+  clearCustomerFields(db, row.id, now);
+  logChange(db, row.id, { actor, app, ts: now, summary: "Endgültig gelöscht" });
+  // Paket H1: Details dieses Kunden im zentralen Protokoll (settings) in allen Apps schwärzen —
+  // vorgemerkt im selben Schreibvorgang, gemeldet von auditRedact.retry (Aufrufer bzw. täglicher Lauf).
+  auditRedact.queue(db, row.id);
+  // Audit E4: Kunden, die (auch über mehrere Stufen) in diesen hier zusammengeführt wurden, tragen
+  // ihre alten Stammdaten (Adresse, E-Mail, Notizen, Abrechnung, Logo) noch in der Tombstone-Zeile.
+  // Sie werden selbst nie gepurgt (purgeExpired schließt merged_into aus) — also gehen sie mit dem
+  // Ziel. Name, Nummer und merged_into bleiben als Weiche stehen.
+  for (const sourceId of mergedSourcesOf(db, row.id)) {
+    changes.scrubCustomer(db, sourceId);
+    require("./customer-logos").remove(db, sourceId);
+    require("./groups").forget(db, sourceId);
+    forgetCustomer(db, sourceId);
+    clearCustomerFields(db, sourceId, now);
+    auditRedact.queue(db, sourceId);
+  }
+  return db.prepare("SELECT * FROM customers WHERE id = ?").get(row.id);
+}
+
+function clearCustomerFields(db, customerId, now) {
   db.prepare(
     `UPDATE customers SET purged_at = ?, updated_at = ?, version = ?,
        notes = NULL, custom_json = '{}', street = NULL, zip = NULL, city = NULL, country = NULL,
@@ -126,12 +151,23 @@ function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() 
        billing_name = NULL, billing_street = NULL, billing_zip = NULL, billing_city = NULL, billing_country = NULL,
        billing_email = NULL
      WHERE id = ?`
-  ).run(now, now, nextVersion(db), row.id);
-  logChange(db, row.id, { actor, app, ts: now, summary: "Endgültig gelöscht" });
-  // Paket H1: Details dieses Kunden im zentralen Protokoll (settings) in allen Apps schwärzen —
-  // vorgemerkt im selben Schreibvorgang, gemeldet von auditRedact.retry (Aufrufer bzw. täglicher Lauf).
-  auditRedact.queue(db, row.id);
-  return db.prepare("SELECT * FROM customers WHERE id = ?").get(row.id);
+  ).run(now, now, nextVersion(db), customerId);
+}
+
+// Alle noch nicht gepurgten Quellen, die direkt oder über Zwischenstufen in `customerId` aufgingen.
+function mergedSourcesOf(db, customerId) {
+  const out = [];
+  const seen = new Set([customerId]);
+  const stmt = db.prepare("SELECT id FROM customers WHERE merged_into = ? AND purged_at IS NULL");
+  for (let i = 0, todo = [customerId]; i < todo.length; i++) {
+    for (const s of stmt.all(todo[i])) {
+      if (seen.has(s.id)) continue;
+      seen.add(s.id);
+      out.push(s.id);
+      todo.push(s.id);
+    }
+  }
+  return out;
 }
 
 // Täglicher Job: alle Kunden, deren Frist abgelaufen ist. `now` ist injizierbar, damit Tests ohne

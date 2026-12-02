@@ -41,6 +41,12 @@ const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
 const { PRIORITIES } = require("./sla");
 
 const SOURCES = ["status", "doku-rmm", "lookup"];
+// Welcher Dienst (Token-Absender, req.serviceCaller) welche Quelle melden darf: der Rumpfwert
+// `source` allein beweist nichts — sonst löst lookup per „doku-rmm" fremde RMM-Alarme (Audit A6).
+const SOURCE_OF_CALLER = { status: "status", doku: "doku-rmm", lookup: "lookup" };
+function sourceMatchesCaller(caller, source) {
+  return Object.prototype.hasOwnProperty.call(SOURCE_OF_CALLER, caller || "") && SOURCE_OF_CALLER[caller] === source;
+}
 const SOURCE_LABELS = { status: "Monitoring (status)", "doku-rmm": "RMM (doku)", lookup: "Watchlist (lookup)", sammel: "Sammelticket" };
 const SEVERITIES = ["critical", "error", "warning", "info"];
 const SEVERITY_LABELS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
@@ -538,5 +544,5 @@ function createAlertIntake(deps) {
 module.exports = {
   SOURCES, SOURCE_LABELS, SEVERITIES, SEVERITY_LABELS, CATEGORY, TICKET_SOURCE, DEFAULT_SETTINGS, SETTINGS_KEY,
   HOURLY_TICKET_CAP, FLOOD_WINDOW_MS, floodHourKey, sourceLabel,
-  validateAlert, readSettings, validateSettings, writeSettings, createAlertIntake, fmtTime, allowedLink,
+  validateAlert, sourceMatchesCaller, readSettings, validateSettings, writeSettings, createAlertIntake, fmtTime, allowedLink,
 };
