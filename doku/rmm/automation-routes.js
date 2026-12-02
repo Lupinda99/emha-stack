@@ -50,11 +50,20 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     return type ? commandState.commandDef(type).permission : (R.ACTION_KINDS[a.kind] || {}).perm || null;
   };
   // Erste Aktion, deren Recht dem Nutzer fehlt → Fehlertext, sonst null.
-  const missingActionPerm = (req, actions) => {
+  // „Job starten“ verlangt zusätzlich das Recht JEDES Job-Schritts — wie der Lauf von Hand
+  // (jobs-routes.js POST …/run); sonst ließe eine Regel einen fremden PowerShell-Job laufen (Audit C1).
+  const missingActionPerm = async (req, actions) => {
     for (let i = 0; i < (actions || []).length; i++) {
       const a = actions[i];
       const perm = permOf(a);
       if (perm && !hasPermission(req, perm)) return `Aktion ${i + 1}: für „${(R.ACTION_KINDS[a.kind] || {}).label || a.kind}" fehlt das Recht (${perm}).`;
+      if (a.kind === "run_job" && a.params && a.params.jobId) {
+        const job = (await pool.query(`SELECT steps FROM rmm_jobs WHERE id = $1`, [a.params.jobId])).rows[0];
+        for (const s of (job && Array.isArray(job.steps) ? job.steps : [])) {
+          const def = commandState.commandDef(s && s.type);
+          if (!def || !hasPermission(req, def.permission)) return `Aktion ${i + 1}: für den Job-Schritt „${def ? def.label : (s && s.type)}" fehlt das Recht${def ? ` (${def.permission})` : ""}.`;
+        }
+      }
     }
     return null;
   };
@@ -74,7 +83,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       if (!c.rowCount) return { status: 404, error: "Kunde nicht gefunden." };
     }
     const secrets = { ...rule.secrets };
-    const missing = missingActionPerm(req, rule.actions);
+    const missing = await missingActionPerm(req, rule.actions);
     if (missing) return { status: 403, error: missing };
     for (let i = 0; i < rule.actions.length; i++) {
       const a = rule.actions[i];
@@ -332,7 +341,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
     const turningOn = req.body.enabled && !existing.enabled;
     if (turningOn) {
-      const missing = missingActionPerm(req, existing.actions);
+      const missing = await missingActionPerm(req, existing.actions);
       if (missing) return res.status(403).json({ error: missing });
       // Ablehnend vor dem Speichern: eine ältere Regel oder ein inzwischen geänderter Job darf keine Schleife ergeben.
       const loop = await loopError(existing);

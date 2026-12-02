@@ -40,7 +40,7 @@ function inactiveKeys(directory) {
 
 // directory: Liste {uid, username, name, email, active} oder null (unbekannt → nichts tun).
 async function pauseJobsOfInactiveOwners(pool, directory, { logAudit = null } = {}) {
-  const out = { paused: [] };
+  const out = { paused: [], pausedRules: [] };
   if (!Array.isArray(directory) || !directory.length) return out;
   const inactive = inactiveKeys(directory);
   if (!inactive.size) return out;
@@ -63,6 +63,25 @@ async function pauseJobsOfInactiveOwners(pool, directory, { logAudit = null } = 
           await logAudit(client, {
             customerId: j.customer_id || undefined, entityType: "rmm_jobs", entityName: j.name, action: "job-paused",
             detail: `Offboarding-Abgleich: Job ausgeschaltet, Besitzer ${(u && (u.name || u.username)) || j.owner} ist in Authentik deaktiviert`,
+            actor: ACTOR,
+          }).catch(() => {});
+        }
+      }
+      // Automatik-Regeln (Audit C3): sie laufen ebenfalls ohne Menschen weiter — Geräteaktionen,
+      // Webhooks an eine gespeicherte Adresse. Verantwortlich ist, wer sie zuletzt geändert hat
+      // (updated_by, sonst created_by): schaltet ein aktiver Techniker sie wieder ein, gehört sie ihm
+      // und bleibt an. Prüfungen (Checks) bleiben bewusst an — sie auszuschalten nähme die Überwachung weg.
+      const rules = (await client.query(
+        `UPDATE rmm_automation_rules SET enabled = false, updated_by = $2, updated_at = now()
+          WHERE enabled AND lower(COALESCE(NULLIF(updated_by, ''), created_by)) = ANY($1::text[])
+          RETURNING id, name, customer_id`,
+        [[...inactive.keys()], ACTOR])).rows;
+      for (const r of rules) {
+        out.pausedRules.push({ id: r.id, name: r.name });
+        if (logAudit) {
+          await logAudit(client, {
+            customerId: r.customer_id || undefined, entityType: "rmm_automation_rules", entityName: r.name, action: "automation-rule-disabled",
+            detail: "Offboarding-Abgleich: Regel ausgeschaltet, ihr Verantwortlicher ist in Authentik deaktiviert",
             actor: ACTOR,
           }).catch(() => {});
         }

@@ -199,6 +199,7 @@ module.exports = function register(app, deps) {
       const directory = await require("../lib/settings-users").fetchUsers();
       const r = await require("../lib/job-owner-guard").pauseJobsOfInactiveOwners(pool, directory, { logAudit });
       if (r.paused.length) console.log(`Offboarding-Abgleich: ${r.paused.length} Job(s) ausgeschaltet (Besitzer deaktiviert)`);
+      if (r.pausedRules.length) console.log(`Offboarding-Abgleich: ${r.pausedRules.length} Automatik-Regel(n) ausgeschaltet (Verantwortlicher deaktiviert)`);
     } catch (err) {
       console.error("Offboarding-Abgleich:", err.message);
     }

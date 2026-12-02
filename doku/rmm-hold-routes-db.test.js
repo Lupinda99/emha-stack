@@ -316,4 +316,24 @@ if (!enabled) {
     assert.equal(promptAudits().length, 2);
     assert.equal((await req()).prompts, 2);
   });
+
+  test("Audit C2: Job „nur von Hand“, den eine eingeschaltete Automatik-Regel startet, wird beim Ändern gehalten", async () => {
+    const c = await customer("Regeljob GmbH");
+    const ws = await agent(c);
+    const v = await scriptVersion("Regel-Skript");
+    const body = { name: "Von Regel", customerId: c, steps: [{ type: "RUN_SCRIPT", scriptVersionId: v }], target: { agentIds: [ws.id] }, schedule: { kind: "manual" } };
+    const created = await call("POST", "/api/rmm/jobs", body);
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    // Ohne Regel bleibt es beim bisherigen Verhalten: Änderung nicht gehalten.
+    assert.equal((await call("PUT", `/api/rmm/jobs/${created.body.id}`, body)).status, 200);
+    const ruleId = (await q(
+      `INSERT INTO rmm_automation_rules (customer_id, name, enabled, trigger, actions) VALUES ($1, 'R', true, '{"event":"alarm.raised"}', $2::jsonb) RETURNING id`,
+      [c, JSON.stringify([{ key: "k1", kind: "run_job", params: { jobId: created.body.id } }])])).rows[0].id;
+    const held = await call("PUT", `/api/rmm/jobs/${created.body.id}`, body);
+    assert.equal(held.status, 202, JSON.stringify(held.body));
+    assert.ok((await q(`SELECT hold_id FROM rmm_jobs WHERE id = $1`, [created.body.id])).rows[0].hold_id);
+    // Regel aus → wieder wie ein reiner Job von Hand.
+    await q(`UPDATE rmm_automation_rules SET enabled = false WHERE id = $1`, [ruleId]);
+    assert.equal((await call("PUT", `/api/rmm/jobs/${created.body.id}`, body)).status, 200);
+  });
 }

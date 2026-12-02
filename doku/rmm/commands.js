@@ -156,6 +156,9 @@ module.exports = function register(app, deps) {
     for (const r of rows) {
       const def = commandState.commandDef(r.type);
       if (def && !hasPermission(req, def.permission)) r.output = r.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
+      // Audit C8: die Sitzungskennung eines Live-Terminals braucht niemand aus der Liste (die
+      // Oberfläche bekommt sie beim Öffnen) — nicht an jeden mit rmm.view herausgeben.
+      if (r.type === "TERMINAL_OPEN" && r.params && r.params.sessionId) r.params = { ...r.params, sessionId: undefined };
       for (const k of ["signature_required", "signature_mode", "signature_state", "signature_kid", "signed_by"]) delete r[k];
     }
     res.json({ items: rows, types: commandState.publicCatalog(), features: commandState.agentFeatures(agentRow?.agent_version) });

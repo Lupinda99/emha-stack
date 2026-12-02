@@ -6,6 +6,7 @@ const assistantForeign = require("../lib/assistant-foreign");
 const rateLimit = require("../rate-limit");
 const centralCustomers = require("../central-customers");
 const anthropicGuard = require("../lib/anthropic-guard");
+const { rebootProposal } = require("../lib/assistant-reboot");
 
 module.exports = function register(app, deps) {
   const { ASSISTANT_HANDOFF, SERVICE_READY, DEVICE_TYPES, DOMAIN, anthropic, currentUser,
@@ -225,7 +226,8 @@ module.exports = function register(app, deps) {
   const KNOW_TIMEOUT_MS = 8000;
   // Über know's internen Pfad mit Dienst-Token (serviceFetch) — /api/assistant liegt
   // hinter know's eigener Sperre (Caddy-Geheimnis) und antwortete doku immer mit 403.
-  async function searchKnow(question, askedBy) {
+  async function searchKnow(question, askedBy, req) {
+    const u8 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
     if (!SERVICE_READY) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), KNOW_TIMEOUT_MS);
@@ -238,6 +240,9 @@ module.exports = function register(app, deps) {
           "Content-Type": "application/json",
           // Wie die Authentik-Header: UTF-8-Bytes als latin1, know liest sie mit headerUtf8().
           "X-Asked-By": Buffer.from(String(askedBy || "unbekannt").slice(0, 200), "utf8").toString("latin1"),
+          // know prüft seit 2026-12-02 das Leserecht des Endnutzers (know.lesen) selbst.
+          "X-Console-Actor": u8(headerUtf8(req, "X-Authentik-Username").slice(0, 150)),
+          "X-Console-Groups": u8(headerUtf8(req, "X-Authentik-Groups")),
         },
         body: JSON.stringify({ question, history: [] }),
         signal: controller.signal,
@@ -626,6 +631,10 @@ module.exports = function register(app, deps) {
         // are always derived from known-good, type-checked values.
         parsed.params = validParams;
         parsed.api = { method: endpoint.method, path: endpoint.path(validParams) };
+        // Audit K16: nur ein Agent des Kunden im Blick, Ziel aus der Datenbank (lib/assistant-reboot.js).
+        if (parsed.action === "prepare_reboot") {
+          return res.json(await rebootProposal(pool, { scopeCustomerId, params: validParams, api: parsed.api, risk: endpoint.risk || "write" }));
+        }
         // Risiko reist mit (Vertrag 2.4): `critical` lässt das Widget die ausgeschriebene Eingabe
         // „AUSFÜHREN" verlangen statt eines einfachen Klicks. Die Angabe kommt aus der festen
         // Tabelle oben, nie aus der Modellantwort.
@@ -638,7 +647,7 @@ module.exports = function register(app, deps) {
       // it's a KB question). Safe to do without confirmation since it's pure retrieval, nothing is
       // ever written.
       try {
-        const knowResult = await searchKnow(message, currentUser(req));
+        const knowResult = await searchKnow(message, currentUser(req), req);
         if (knowResult && knowResult.found) {
           return res.json({
             understood: true,

@@ -57,4 +57,31 @@ if (!enabled) {
     // Idempotent: ein zweiter Lauf findet nichts mehr.
     assert.equal((await guard.pauseJobsOfInactiveOwners(db.pool, directory, { logAudit })).paused.length, 0);
   });
+
+  test("Audit C3: Automatik-Regeln deaktivierter Verantwortlicher gehen aus; wer sie zuletzt geändert hat, zählt", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Offboarding-Regeln GmbH') RETURNING id`)).rows[0].id;
+    const rule = async (name, createdBy, updatedBy = "") => (await q(
+      `INSERT INTO rmm_automation_rules (customer_id, name, enabled, trigger, actions, created_by, updated_by)
+       VALUES ($1, $2, true, '{"event":"alarm.raised"}', '[{"key":"k","kind":"webhook","params":{}}]', $3, $4) RETURNING id`,
+      [c, name, createdBy, updatedBy])).rows[0].id;
+    const byCarol = await rule("Webhook Carol", "carol@example.test");
+    const takenOver = await rule("Von Dave übernommen", "carol", "dave");
+    const byDave = await rule("Daves Regel", "dave");
+    const directory = [
+      { uid: "3", username: "carol", email: "carol@example.test", name: "Carol", active: false },
+      { uid: "4", username: "dave", email: "dave@example.test", name: "Dave", active: true },
+    ];
+    audits.length = 0;
+    const out = await guard.pauseJobsOfInactiveOwners(db.pool, directory, { logAudit });
+    assert.deepEqual(out.pausedRules.map((r) => r.id), [byCarol]);
+    const rows = new Map((await q(`SELECT id, enabled, updated_by FROM rmm_automation_rules WHERE customer_id = $1`, [c])).rows.map((r) => [r.id, r]));
+    assert.equal(rows.get(byCarol).enabled, false);
+    assert.equal(rows.get(byCarol).updated_by, guard.ACTOR);
+    assert.equal(rows.get(takenOver).enabled, true);
+    assert.equal(rows.get(byDave).enabled, true);
+    assert.ok(audits.some((a) => a.entityType === "rmm_automation_rules" && a.action === "automation-rule-disabled"));
+    // Ein aktiver Techniker schaltet sie wieder ein (updated_by = er) → sie bleibt an.
+    await q(`UPDATE rmm_automation_rules SET enabled = true, updated_by = 'dave' WHERE id = $1`, [byCarol]);
+    assert.equal((await guard.pauseJobsOfInactiveOwners(db.pool, directory, { logAudit })).pausedRules.length, 0);
+  });
 }

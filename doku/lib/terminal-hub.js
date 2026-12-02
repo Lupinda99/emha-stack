@@ -19,8 +19,8 @@ const sessions = new Map();
 const bus = new EventEmitter();
 bus.setMaxListeners(0);
 
-function create(id, { agentId, openedBy, shell }) {
-  const s = { id, agentId, openedBy, shell, output: [], seq: 0, input: [], closed: false, closeReason: "", lastActivity: Date.now(), agentSeen: false };
+function create(id, { agentId, openedBy, openedByUid = "", shell }) {
+  const s = { id, agentId, openedBy, openedByUid, shell, output: [], seq: 0, input: [], closed: false, closeReason: "", lastActivity: Date.now(), agentSeen: false };
   sessions.set(id, s);
   return s;
 }

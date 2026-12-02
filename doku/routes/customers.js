@@ -9,10 +9,18 @@ const rmmMonitor = require("../rmm/rmm-monitor");
 const attachmentsRoutes = require("../attachments-routes");
 const centralCustomers = require("../central-customers");
 const trash = require("../trash");
+const { createCentralPermission } = require("../lib/central-permission");
 
 module.exports = function register(app, deps) {
   const { SERVICE_READY, CUSTOMERS_URL, CustomersUnavailableError, UPLOAD_DIR, currentUser,
     deleteAttachmentsFor, isAdminReq, logAudit, pool, requirePermission, sync } = deps;
+  // Kunden anlegen/umbenennen wirkt zentral im ganzen Stack — dafür gelten die Rechte des Kundenstamms,
+  // nicht nur doku.write (Audit C9; wie der Kunden-Starter, lib/starter-run.js).
+  const centralPermission = createCentralPermission(deps);
+  const denyCentral = (res, permission) => res.status(403).json({
+    error: "Dafür fehlt das Recht.", permission,
+    permissionLabel: deps.stackPerms && typeof deps.stackPerms.labelOf === "function" ? deps.stackPerms.labelOf(permission) : permission,
+  });
 
   // --- Customers ---
 
@@ -47,6 +55,7 @@ module.exports = function register(app, deps) {
         error: "Kundenstamm nicht konfiguriert — neue Kunden werden im Kundenstamm angelegt und hier angebunden.",
       });
     }
+    if (!(await centralPermission(req, "customers.anlegen"))) return denyCentral(res, "customers.anlegen");
     let local;
     try {
       // Anlegen geht IMMER zuerst zentral; erst wenn das gelingt, entsteht die lokale Zeile.
@@ -453,6 +462,7 @@ module.exports = function register(app, deps) {
     const before = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
     if (before.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const renamed = before.rows[0].name !== name;
+    if (SERVICE_READY && renamed && !(await centralPermission(req, "customers.bearbeiten"))) return denyCentral(res, "customers.bearbeiten");
     if (SERVICE_READY) {
       try {
         // Nur bei einer echten Namensänderung geht ein Aufruf zum Kundenstamm raus (gleiches Muster
@@ -595,44 +605,9 @@ module.exports = function register(app, deps) {
       [String(CUSTOMER_PURGE_DAYS)]
     );
     for (const c of due.rows) {
-      // Anhänge haben KEINEN Fremdschlüssel auf ihren Datensatz (entity_type/entity_id ist reine
-      // eigene Buchführung, siehe attachments-routes.js) — CASCADE räumt beim DELETE FROM customers
-      // unten also nur die Datensätze selbst weg, nie ihre Anhänge (Review Runde 1, Important 1: vor
-      // dieser Änderung blieben general_device/it_user/access_credential/license/vlan/document/
-      // asset-Anhänge einer gelöschten Kundin für immer liegen, Zeile UND Datei). Racks/Rack-Geräte
-      // zuerst (wie bisher), dann die fünf registerRecordType()-Typen generisch über
-      // RECORD_TYPE_REGISTRY, dann Dokumente/Assets.
-      const racks = await pool.query(`SELECT id FROM racks WHERE customer_id = $1`, [c.id]);
-      for (const r of racks.rows) {
-        const devices = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [r.id]);
-        for (const d of devices.rows) await deleteAttachmentsFor("device", d.id);
-        await deleteAttachmentsFor("rack", r.id);
-      }
-      for (const rt of deps.RECORD_TYPE_REGISTRY) {
-        const rows = await pool.query(`SELECT id FROM ${rt.table} WHERE customer_id = $1`, [c.id]);
-        for (const row of rows.rows) await deleteAttachmentsFor(rt.entityType, row.id);
-      }
-      const docs = await pool.query(`SELECT id FROM documents WHERE customer_id = $1`, [c.id]);
-      for (const d of docs.rows) await deleteAttachmentsFor("document", d.id);
-      const purgeAssets = await pool.query(`SELECT id FROM assets WHERE customer_id = $1`, [c.id]);
-      for (const a of purgeAssets.rows) await deleteAttachmentsFor("asset", a.id);
+      await purgeCustomerFiles(c.id);
 
-      // Anhang-DATEIEN, die nur noch im Papierkorb dieser Kundin hängen (record_trash.payload.
-      // attachments — die zugehörige `attachments`-Zeile ist beim Löschen des Datensatzes schon in
-      // dieses JSON gewandert, trash.moveToTrash). record_trash selbst hat ON DELETE CASCADE auf
-      // customers und verschwindet gleich von allein mit dem DELETE unten — die referenzierten
-      // Dateien auf der Platte aber nicht, die JSON-Zeile nimmt sie beim Verschwinden einfach mit.
-      // Task 3, als Minor geparkt: hier nachgeholt.
-      const trashRows = await pool.query(`SELECT payload FROM record_trash WHERE customer_id = $1`, [c.id]);
-      for (const tr of trashRows.rows) {
-        // Auch die Anhänge der Rack-Geräte eines gelöschten Schranks (payload.children).
-        for (const filename of trash.payloadAttachmentFiles(tr.payload)) {
-          attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, filename);
-        }
-      }
-
-      // Paket H1: die doku-Kopie im zentralen Protokoll (settings) schwärzen — vormerken, bevor die
-      // Zeile mit der zentralen Kennung verschwindet; gemeldet wird unten bzw. im Aufräumlauf.
+      // Paket H1: zentrales Protokoll schwärzen — vormerken, solange die zentrale Kennung noch da ist.
       const redactQueued = await auditRedact.queue(pool, c.central_id).catch((err) => {
         console.error("Schwärzung vormerken:", err.message);
         return false;
@@ -645,6 +620,35 @@ module.exports = function register(app, deps) {
     return due.rows.length;
   }
 
+  // Anhänge und Papierkorb-Dateien eines Kunden — auch beim zentralen Purge (server.js, Audit E1).
+  async function purgeCustomerFiles(customerId) {
+    // Anhänge haben keinen Fremdschlüssel: CASCADE ließe Zeile und Datei liegen (Review Runde 1).
+    const racks = await pool.query(`SELECT id FROM racks WHERE customer_id = $1`, [customerId]);
+    for (const r of racks.rows) {
+      const devices = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [r.id]);
+      for (const d of devices.rows) await deleteAttachmentsFor("device", d.id);
+      await deleteAttachmentsFor("rack", r.id);
+    }
+    for (const rt of deps.RECORD_TYPE_REGISTRY) {
+      const rows = await pool.query(`SELECT id FROM ${rt.table} WHERE customer_id = $1`, [customerId]);
+      for (const row of rows.rows) await deleteAttachmentsFor(rt.entityType, row.id);
+    }
+    const docs = await pool.query(`SELECT id FROM documents WHERE customer_id = $1`, [customerId]);
+    for (const d of docs.rows) await deleteAttachmentsFor("document", d.id);
+    const purgeAssets = await pool.query(`SELECT id FROM assets WHERE customer_id = $1`, [customerId]);
+    for (const a of purgeAssets.rows) await deleteAttachmentsFor("asset", a.id);
+
+    // Anhang-DATEIEN, die nur noch im Papierkorb hängen (record_trash.payload, trash.moveToTrash):
+    // record_trash verschwindet per CASCADE, die Dateien auf der Platte nicht (Task 3).
+    const trashRows = await pool.query(`SELECT payload FROM record_trash WHERE customer_id = $1`, [customerId]);
+    for (const tr of trashRows.rows) {
+      // Auch die Anhänge der Rack-Geräte eines gelöschten Schranks (payload.children).
+      for (const filename of trash.payloadAttachmentFiles(tr.payload)) {
+        attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, filename);
+      }
+    }
+  }
+
   // "Jetzt endgültig aufräumen" — für Admins, die nicht bis zum nächsten Stundenlauf warten wollen,
   // und für Tests. Entfernt nur, was die 30 Tage bereits hinter sich hat.
   app.post("/api/customers-deleted/purge", async (req, res) => {
@@ -653,5 +657,6 @@ module.exports = function register(app, deps) {
   });
 
 
-  return { CUSTOMER_COLUMNS, purgeDeletedCustomers, takeoverEncryptedColumns };
+
+  return { CUSTOMER_COLUMNS, purgeDeletedCustomers, purgeCustomerFiles, takeoverEncryptedColumns };
 };

@@ -44,10 +44,15 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
     }
   }, 60 * 1000).unref();
 
+  // Audit C8: die Sitzung hängt an der Authentik-Kennung (X-Authentik-Uid), nicht nur an Mail/Name —
+  // zwei Konten mit gleicher Mail (oder Name = Mail eines anderen) teilen sich so kein Terminal.
+  // Und jede Ein-/Ausgabe verlangt weiter das Recht der Shell: ein entzogenes Recht beendet den Zugriff.
+  const ownerUid = (req) => String(req.get("X-Authentik-Uid") || "");
   const own = (req, res) => {
     if (!SID.test(req.params.sid)) { res.status(404).json({ error: "Sitzung nicht gefunden." }); return null; }
     const s = hub.get(req.params.sid);
-    if (!s || s.openedBy !== currentUser(req)) { res.status(404).json({ error: "Sitzung nicht gefunden." }); return null; }
+    if (!s || s.openedBy !== currentUser(req) || (s.openedByUid || "") !== ownerUid(req)) { res.status(404).json({ error: "Sitzung nicht gefunden." }); return null; }
+    if (!requirePermission(req, res, PERM[s.shell] || PERM.powershell)) return null;
     return s;
   };
 
@@ -68,7 +73,7 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
     await pool.query(
       `INSERT INTO rmm_terminal_sessions (id, agent_id, customer_id, shell, opened_by) VALUES ($1, $2, $3, $4, $5)`,
       [sid, agent.id, agent.customer_id, shell, currentUser(req)]);
-    hub.create(sid, { agentId: agent.id, openedBy: currentUser(req), shell });
+    hub.create(sid, { agentId: agent.id, openedBy: currentUser(req), openedByUid: ownerUid(req), shell });
     // Wartet auf die Signatur: die Sitzung steht, der Agent bekommt TERMINAL_OPEN erst nach der Signatur.
     if (out.awaitingSignature) return res.status(202).json(signing.awaitingResponse(out, { sessionId: sid }));
     // Bedenkzeit (Server): die Sitzung steht, der Agent öffnet sie erst nach Ablauf. Die 15 Minuten

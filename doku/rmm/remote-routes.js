@@ -561,7 +561,16 @@ async function syncGroupsNow(pool, mesh, meshUsers, { logAudit = null, actor = "
 async function ingestResult(pool, agent, command, status, data) {
   if (command.type === "REMOTE_INSTALL" && status === "success") {
     const nodeId = typeof data?.nodeId === "string" && /^[A-Za-z0-9@$+/=_-]{10,120}$/.test(data.nodeId) ? data.nodeId : "";
-    if (nodeId) await pool.query(`UPDATE rmm_agents SET mesh_node_id = $2, mesh_group = $3 WHERE id = $1`, [agent.id, nodeId, command.params?.group || ""]);
+    // Audit K4: eine Node-ID, die schon ein anderer aktiver Agent trägt, wird nicht übernommen —
+    // sonst öffnete die Fernsteuerung für dieses Gerät ein fremdes, und dessen Gruppe/Einwilligung
+    // würde verschoben. Ausgemusterte Agenten (Neuinstallation) geben ihre Node-ID frei.
+    if (nodeId) {
+      const r = await pool.query(
+        `UPDATE rmm_agents SET mesh_node_id = $2, mesh_group = $3 WHERE id = $1
+            AND NOT EXISTS (SELECT 1 FROM rmm_agents o WHERE o.id <> $1 AND o.mesh_node_id = $2 AND o.status IN ('active', 'quarantined'))`,
+        [agent.id, nodeId, command.params?.group || ""]);
+      if (!r.rowCount) console.warn(`Fernsteuerung: Agent ${agent.id} meldet eine Node-ID, die ein anderer Agent trägt — nicht übernommen.`);
+    }
   }
   if (command.type === "REMOTE_UNINSTALL" && status === "success") {
     await pool.query(`UPDATE rmm_agents SET mesh_node_id = '', mesh_group = '' WHERE id = $1`, [agent.id]);

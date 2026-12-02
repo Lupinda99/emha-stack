@@ -395,6 +395,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     return null;
   }
 
+  // Prüfungen vom Gerät aus (Audit K5): Ereignisprotokoll lesen bzw. ins Kunden-Netz greifen ist
+  // dasselbe wie die Werkzeuge dafür — also dasselbe Recht wie dort, nicht nur rmm.checks.edit.
+  const PROBE_PERMS = { eventlog_match: "rmm.eventlog.read", ping_host: "rmm.network.scan", tcp_port: "rmm.network.scan", http_check: "rmm.network.scan", cert_expiry: "rmm.network.scan" };
+  function probePermError(req, type) {
+    const perm = PROBE_PERMS[type];
+    if (!perm || hasPermission(req, perm)) return null;
+    return { status: 403, error: `Für die Prüfung „${(checks.CHECK_TYPES[type] || {}).label || type}" fehlt das Recht (${perm}).` };
+  }
+
   async function prepareRemediation(req, raw, customerId) {
     if (!raw) return { remediation: null };
     if (!hasPermission(req, "rmm.automation.edit")) return { error: "Für eine automatische Behebung fehlt das Recht (rmm.automation.edit).", status: 403 };
@@ -469,7 +478,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = checkBody(req);
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
-    const sc = await checkScriptCheck(req, c);
+    const sc = (await checkScriptCheck(req, c)) || probePermError(req, c.type);
     if (sc) return res.status(sc.status || 400).json({ error: sc.error });
     const rem = await prepareRemediation(req, c.remediation, c.customer_id);
     if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
@@ -496,14 +505,36 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
-    if (req.body && (req.body.params || req.body.type || Object.prototype.hasOwnProperty.call(req.body, "customer_id"))) {
+    const scChecked = Boolean(req.body && (req.body.params || req.body.type || Object.prototype.hasOwnProperty.call(req.body, "customer_id")));
+    if (scChecked) {
       const sc = await checkScriptCheck(req, c);
       if (sc) return res.status(sc.status || 400).json({ error: sc.error });
     }
-    // Nur prüfen, wenn die Behebung mitgeschickt wurde — ein Umschalten "aktiv/aus" soll nicht an
-    // einem Recht scheitern, das der Nutzer für die bestehende Behebung nicht hat.
+    // Audit C5: Was die gespeicherte Behebung bzw. das Prüfskript auf mehr oder andere Geräte bringt
+    // (Kunde, Geltungsbereich, Art, Parameter, Schwelle, Wiedereinschalten), verlangt dieselben Rechte
+    // wie das Anlegen. Ausschalten und reine Namens-/Schweregrad-Änderungen bleiben frei.
+    const remInBody = Boolean(req.body && Object.prototype.hasOwnProperty.call(req.body, "remediation"));
+    const sortedJson = (o) => JSON.stringify(o && typeof o === "object" ? Object.keys(o).sort().reduce((m, k) => { m[k] = o[k]; return m; }, {}) : o);
+    const reachChanged = c.enabled && (
+      (cur.customer_id ?? null) !== (c.customer_id ?? null) || String(cur.scope_role || "") !== c.scope_role
+      || (cur.scope_group_id ?? null) !== c.scope_group_id || (cur.scope_location_id ?? null) !== c.scope_location_id
+      || cur.type !== c.type || sortedJson(checks.normalizeParams(cur.type, cur.params || {})) !== sortedJson(c.params)
+      || Number(cur.failure_threshold) !== c.failure_threshold || !cur.enabled);
+    if (reachChanged && cur.remediation && !remInBody) {
+      const def = commandState.commandDef(cur.remediation.type);
+      if (!hasPermission(req, "rmm.automation.edit")) return res.status(403).json({ error: "Der Check hat eine automatische Behebung — diese Änderung braucht das Recht rmm.automation.edit." });
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für die Behebung „${def ? def.label : cur.remediation.type}" fehlt das Recht.` });
+    }
+    const probe = reachChanged ? probePermError(req, c.type) : null;
+    if (probe) return res.status(probe.status).json({ error: probe.error });
+    if (reachChanged && c.type === "script_check" && !scChecked) {
+      const sc = await checkScriptCheck(req, c);
+      if (sc) return res.status(sc.status || 400).json({ error: sc.error });
+    }
+    // Die Behebung selbst nur prüfen, wenn sie mitgeschickt wurde — Ausschalten oder Umbenennen soll
+    // nicht an einem Recht scheitern, das der Nutzer für die bestehende Behebung nicht hat (Reichweite: oben).
     let remediation = cur.remediation;
-    if (req.body && Object.prototype.hasOwnProperty.call(req.body, "remediation")) {
+    if (remInBody) {
       const rem = await prepareRemediation(req, c.remediation, c.customer_id);
       if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
       remediation = rem.remediation;
@@ -1266,6 +1297,21 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const rules = req.body?.rules ?? cur.rules;
     const err = name ? deviceGroups.validateRules(rules) : "Name fehlt.";
     if (err) return res.status(400).json({ error: err });
+    // Audit C6: Jobs mit Zeitplan/Onboarding auf diese Gruppe laufen nach einer Regeländerung auf
+    // anderen Geräten — das darf nur, wer diese Jobs auch ändern dürfte (rmm.jobs.edit + Recht jedes
+    // Schritts, wie jobs-routes.js readJob). Umbenennen bleibt frei.
+    if (JSON.stringify(rules) !== JSON.stringify(cur.rules)) {
+      const jobs = (await pool.query(
+        `SELECT name, steps FROM rmm_jobs WHERE enabled AND target->>'groupId' = $1::text
+            AND COALESCE(schedule->>'kind', 'manual') <> 'manual'`, [String(cur.id)])).rows;
+      for (const j of jobs) {
+        if (!hasPermission(req, "rmm.jobs.edit")) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — ihre Regeln ändert nur, wer Jobs bearbeiten darf (rmm.jobs.edit).` });
+        for (const s of (Array.isArray(j.steps) ? j.steps : [])) {
+          const def = commandState.commandDef(s && s.type);
+          if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — für seinen Schritt „${def ? def.label : (s && s.type)}" fehlt das Recht.` });
+        }
+      }
+    }
     const { rows } = await pool.query(`UPDATE rmm_device_groups SET name = $2, rules = $3 WHERE id = $1 RETURNING *`, [cur.id, name, JSON.stringify(rules)]);
     monitor.invalidateGroupCache();
     await logAudit(pool, { entityType: "rmm_device_groups", entityName: name, action: "updated", detail: JSON.stringify(rules).slice(0, 300), actor: currentUser(req) });

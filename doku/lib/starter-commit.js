@@ -63,7 +63,7 @@ async function writeDokuPart(db, deps, { localCustomerId, customerName, payload,
   const sec = obj(secrets);
   const customerId = localCustomerId;
   const audits = [];
-  const opts = { db, audit: audits };
+  const opts = { db, audit: audits, secretsChecked: true }; // starter-run prüft doku.secrets-edit selbst (Audit C10)
   const audit = async (entry) => {
     const full = { customerId, customerName, action: "created", detail: DETAIL, actor, ...entry };
     await logAudit(db, full, { emit: false });

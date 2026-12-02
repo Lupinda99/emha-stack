@@ -363,10 +363,14 @@ app.get("/metrics", async (req, res) => {
 // eigene, ausdrückliche Grenze mit (siehe agent-api.js) — es muss diesen Parser deshalb umgehen,
 // sonst würde es hier abgewiesen, bevor die zuständige Stelle es überhaupt sieht.
 const globalJson = express.json({ limit: "1mb" });
+// Agent-Pfade sind vor dem Lesen noch nicht angemeldet: dort nie entpacken (Audit F4 — der Agent
+// schickt kein gzip; 1 MB komprimiert würde sonst zu einem Vielfachen im Speicher). gzip → 415.
+const agentJson = express.json({ limit: "1mb", inflate: false });
 app.use((req, res, next) => {
   if (req.path === "/api/agent/v1/inventory") return next();
   // Werkzeug-Ergebnisse (Prozesslisten, Ereignisse) bringen ihre eigene Grenze von 2 MB mit.
   if (/^\/api\/agent\/v1\/commands\/[^/]+\/result$/.test(req.path)) return next();
+  if (req.path.startsWith("/api/agent/v1/")) return agentJson(req, res, next);
   return globalJson(req, res, next);
 });
 
@@ -512,6 +516,12 @@ const sync = createCustomerSync({
     return {
       ...base,
       listLocal: async () => (await base.listLocal()).filter((r) => !r.deleted_at),
+      // Zentraler Purge (purgedAt): erst Anhänge und Papierkorb-Dateien, dann die Zeile (Audit E1) —
+      // derselbe Datei-Teil wie der eigene 30-Tage-Lauf (routes/customers.js purgeCustomerFiles).
+      purge: async (localId) => {
+        await purgeCustomerFiles(localId);
+        await base.purge(localId);
+      },
       // Merge-Befund festhalten (Migration 019, Architektur Z4). `remapRefs` ist die eine Stelle,
       // an der die Bibliothek sagt „die Datensätze dieser lokalen Zeile gehören jetzt zu jener" —
       // bei pull() nach einem Merge im Kundenstamm und bei adopt(), wenn zwei lokale Zeilen auf
@@ -907,7 +917,7 @@ app.get("/api/device-types", (req, res) => {
 });
 
 // Kunden: Liste, Anlage, Risiken, Anbindung, Übernahme, Papierkorb → routes/customers.js
-const { CUSTOMER_COLUMNS, purgeDeletedCustomers, takeoverEncryptedColumns } = require("./routes/customers")(app, deps);
+const { CUSTOMER_COLUMNS, purgeDeletedCustomers, purgeCustomerFiles, takeoverEncryptedColumns } = require("./routes/customers")(app, deps);
 
 // Kunden-Starter: Entwürfe und Prüfung → routes/starter-drafts.js
 const starterDrafts = require("./routes/starter-drafts")(app, deps);
@@ -934,7 +944,7 @@ const { getRackFullData, racksForCustomer, overlaps: rackOverlaps, createPorts: 
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
 // Der Aufrufer geht an tickets weiter (X-Console-Actor/-Groups); tickets filtert nach seinen eigenen Rechten.
 const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean) });
-require("./device-file-routes").register(app, { pool, hasPermission, callerOf });
+require("./device-file-routes").register(app, { pool, hasPermission, callerOf, centralPermission: require("./lib/central-permission").createCentralPermission(deps) });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
 // GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }, s. customer-tab-counts.js.

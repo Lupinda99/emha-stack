@@ -257,13 +257,14 @@ async function fetchTicketCountsByDevice({ ticketsUrl, centralId, deviceKeys, ca
 
 // Bis zu 5 Wissenstreffer über know's `GET /api/internal/search?q=…` (Paket T2, Karte „Wissen" —
 // dasselbe Muster wie tickets/lib/know-search.js). Dieselbe Rückwärtsregel bei Ausfall wie oben.
-async function fetchKnowledge({ knowUrl, query, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+async function fetchKnowledge({ knowUrl, query, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const q = String(query || "").trim().slice(0, 200);
   if (!serviceAuth.canCall("know") || !q) return { available: !!serviceAuth.canCall("know"), items: [] };
   try {
     const res = await timeoutFetch(
       `${knowUrl}/api/internal/search?q=${encodeURIComponent(q)}`,
-      { aud: "know", headers: { accept: "application/json" } },
+      // know prüft seit 2026-12-02 das Leserecht des Endnutzers (know.lesen) — ohne Aufrufer keine Treffer.
+      { aud: "know", headers: { ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -626,7 +627,8 @@ function combineFanout(results, listFields) {
   return out;
 }
 
-function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ actor: "", groups: [] }) }) {
+// centralPermission(req, key): Rechte anderer Apps aus dem Rechte-Katalog (lib/central-permission.js).
+function register(app, { pool, fetchImpl, hasPermission, centralPermission = null, callerOf = () => ({ actor: "", groups: [] }) }) {
   // Der Schlüssel selbst plus alle alten Schlüssel, die nach einer Gerätezusammenführung auf ihn
   // weiterleiten (device-merge.js) — Tickets, Runbook-Läufe und der Notfallplan-Eintrag, die noch
   // unter g<alt> gespeichert sind, erscheinen so in der Akte des Behalters.
@@ -831,6 +833,7 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
       await fetchKnowledge({
         knowUrl: process.env.KNOW_URL || "http://know:3000",
         query: req.query.q,
+        caller: callerOf(req),
         fetchImpl,
       })
     );
@@ -839,6 +842,10 @@ function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ act
   // „In status überwachen" — host/deviceName kommen vom Client, der die Gerätedaten ohnehin schon
   // geladen hat (kein zweiter Lesezugriff auf general_devices/devices nötig).
   app.post("/api/customers/:id/device-file/:key/monitor", async (req, res) => {
+    // Ein Monitor ist ein Objekt in status — dafür gilt dessen Recht, nicht doku.write (Audit K3).
+    if (centralPermission && !(await centralPermission(req, "status.monitore"))) {
+      return res.status(403).json({ error: "Dafür fehlt das Recht.", permission: "status.monitore" });
+    }
     const host = String((req.body || {}).host || "").trim();
     const deviceName = String((req.body || {}).deviceName || "").trim().slice(0, 200);
     const centralId = await centralIdFor(pool, req.params.id);

@@ -29,7 +29,9 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
   const dir = path.join(uploadDir, "transfers");
   fs.mkdirSync(dir, { recursive: true });
   const fileOf = (id) => path.join(dir, id);
-  const raw = express.raw({ type: () => true, limit: CHUNK_MAX });
+  // Agent-Blöcke: erst anmelden, DANN lesen (Audit F4) — und nie entpacken (der Agent schickt kein
+  // gzip; mit inflate wuchsen 16 KB auf der Leitung zu 16 MB im Speicher). gzip → 415.
+  const raw = express.raw({ type: () => true, limit: CHUNK_MAX, inflate: false });
   const rawUpload = express.raw({ type: () => true, limit: MAX_BYTES });
 
   async function agentFor(req, res) {
@@ -142,7 +144,11 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
     return t;
   }
 
-  app.put("/api/agent/v1/transfers/:id/chunk", raw, requireAgent(async (req, res, agent) => {
+  // requireAgent als vorgeschaltete Prüfung: Credential, Takt und Content-Length (maxBytes) vor dem Lesen.
+  const chunkGate = (req, res, next) => requireAgent(async (rq, _rs, agent) => { rq.agent = agent; next(); },
+    { bucket: "transfer", limit: 600, maxBytes: CHUNK_MAX })(req, res).catch(next);
+  app.put("/api/agent/v1/transfers/:id/chunk", chunkGate, raw, async (req, res) => {
+    const agent = req.agent;
     const t = await transferFor(req, res, agent, "from_device");
     if (!t) return;
     if (!["pending", "transferring"].includes(t.status)) return res.status(409).json({ error: "Übertragung ist abgeschlossen." });
@@ -154,7 +160,7 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
     fs.appendFileSync(fileOf(t.id), chunk);
     await pool.query(`UPDATE rmm_file_transfers SET received = received + $2, status = 'transferring' WHERE id = $1`, [t.id, chunk.length]);
     res.json({ received: offset + chunk.length });
-  }, { bucket: "transfer", limit: 600 }));
+  });
 
   app.post("/api/agent/v1/transfers/:id/complete", express.json({ limit: "4kb" }), requireAgent(async (req, res, agent) => {
     const t = await transferFor(req, res, agent, "from_device");

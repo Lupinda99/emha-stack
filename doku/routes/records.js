@@ -101,8 +101,17 @@ module.exports = function register(app, deps) {
   // Prüfabfragen und das INSERT laufen dann darin. opts.audit (Array): der Verlaufseintrag wird in
   // derselben Transaktion ohne Ereignis geschrieben (logAudit emit:false) und hier gesammelt; der
   // Aufrufer reicht die Ereignisse nach dem COMMIT mit flushAudits(opts.audit) nach.
+  // opts.secretsChecked (Kunden-Starter): der Aufrufer hat „Passwörter ändern“ selbst geprüft.
   async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail, opts = {}) {
     const db = opts.db || pool;
+    // Ohne „Passwörter ändern“ (doku.secrets-edit) kommt kein Passwort in die Datenbank — auch nicht
+    // über die Importe (Excel-Vorlage/-Mappe, Windows-/Geräte-Import): leeren wie general-devices/
+    // import-commit, der Rest des Datensatzes wird angelegt (Audit C10). Der Einzel-POST lehnt vorher
+    // schon mit 403 ab (denySecretChange).
+    if (rt.encryptedField && !opts.secretsChecked && String(body[rt.encryptedField] ?? "") !== ""
+        && !getPermissions(req).set.has("doku.secrets-edit")) {
+      body = { ...body, [rt.encryptedField]: "" };
+    }
     if (rt.table === "it_users") body = await autoLinkGeneralDevice(customerId, body);
     const fkValues = {};
     for (const f of rt.intFields || []) fkValues[f] = await fkFieldValue(f, body[f], customerId, db);

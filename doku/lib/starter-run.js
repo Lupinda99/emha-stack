@@ -20,6 +20,7 @@
 
 const { validateDraft, str, list, obj } = require("./starter-validate");
 const { commitDokuPart } = require("./starter-commit");
+const { createCentralPermission } = require("./central-permission");
 const enrollmentRoutes = require("./enrollment-routes");
 const { STARTER_FIELDS } = require("../public/starter-fields");
 
@@ -188,14 +189,7 @@ function createStarterRun(deps) {
   const running = new Set();
 
   // „Kunden anlegen“ ist ein Recht des Kundenstamms — doku fragt es über den Rechte-Katalog ab.
-  async function centralPermission(req, key) {
-    if (typeof deps.hasCentralPermission === "function") return deps.hasCentralPermission(req, key);
-    const perms = typeof deps.getPermissions === "function" ? deps.getPermissions(req) : null;
-    if (perms && perms.isAdmin) return true;
-    const stackPerms = deps.stackPerms || require("@emha/stack-core/stack-perms");
-    const answer = req.rolePerms || await stackPerms.permissionsFor(deps.headerUtf8 ? deps.headerUtf8(req, "X-Authentik-Username") : currentUser(req));
-    return !!answer && answer.permissions instanceof Set && answer.permissions.has(key);
-  }
+  const centralPermission = createCentralPermission(deps);
 
   async function service(call, actor) {
     const headers = { "content-type": "application/json", accept: "application/json" };

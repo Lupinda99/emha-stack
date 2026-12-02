@@ -436,6 +436,25 @@ test("device-file/:key/monitor (POST): Fehler vom status-Fan-out wird als 502 ge
   assert.ok(res.body.error);
 });
 
+test("device-file/:key/monitor (POST): ohne status.monitore → 403, kein Aufruf an status (Audit K3)", async () => {
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-7" }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(201, { monitor: { id: 9, name: "Ping" }, existing: false }));
+  const asked = [];
+  register(app, { pool, fetchImpl: impl, centralPermission: async (_req, key) => { asked.push(key); return false; } });
+  const res = mockRes();
+  await app.routes.post["/api/customers/:id/device-file/:key/monitor"]({ params: { id: "7", key: "g2" }, body: { host: "example.org", deviceName: "X" } }, res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.permission, "status.monitore");
+  assert.deepEqual(asked, ["status.monitore"]);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("server.js reicht die Kundenstamm-/Katalog-Rechteprüfung an device-file-routes durch (Audit K3)", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "server.js"), "utf8");
+  assert.match(src, /require\("\.\/device-file-routes"\)\.register\(app, \{[^}]*centralPermission: require\("\.\/lib\/central-permission"\)\.createCentralPermission\(deps\)/);
+});
+
 // --- device-file-monitors: Deckel für die Geräteliste (Paket T2) ------------------------------
 
 test("device-file-monitors: bis zu 200 Ziele werden weitergereicht (Geräteliste), nicht nur 10", async () => {

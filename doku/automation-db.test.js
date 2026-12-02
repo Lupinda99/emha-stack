@@ -193,6 +193,45 @@ if (!enabled) {
     await q(`DELETE FROM rmm_automation_rules WHERE id = $1`, [made.body.id]);
   });
 
+  test("Audit C1: „Job starten“ verlangt das Recht jedes Job-Schritts — beim Anlegen und beim Einschalten", async () => {
+    const c = await customer();
+    const job = (await q(
+      `INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule) VALUES ($1, 'PS', '[{"type":"RUN_POWERSHELL","params":{"command":"Get-Date"}}]', '{"customerId":${c}}', '{"kind":"manual"}') RETURNING id`,
+      [c])).rows[0].id;
+    const body = { name: "PS bei Alarm", customerId: c, trigger: { event: "alarm.raised" }, actions: [{ kind: "run_job", params: { jobId: job } }] };
+    const denied = await call("POST", "/api/rmm/automation/rules", body);
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+    assert.match(denied.body.error, /rmm\.terminal\.powershell/);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_automation_rules WHERE name = 'PS bei Alarm'`)).rows[0].n, 0);
+    // Ältere, ausgeschaltete Regel: Einschalten ohne das Schrittrecht → 403.
+    const legacy = (await q(
+      `INSERT INTO rmm_automation_rules (customer_id, name, trigger, actions, enabled) VALUES ($1, 'Alt PS', '{"event":"alarm.raised"}', $2::jsonb, false) RETURNING id`,
+      [c, JSON.stringify([{ key: "abcdef02", kind: "run_job", params: { jobId: job } }])])).rows[0].id;
+    const on = await call("POST", `/api/rmm/automation/rules/${legacy}/enabled`, { enabled: true });
+    assert.equal(on.status, 403);
+    assert.match(on.body.error, /rmm\.terminal\.powershell/);
+    // Mit dem Recht geht beides (bisheriges Verhalten).
+    perms.add("rmm.terminal.powershell");
+    const ok = await call("POST", "/api/rmm/automation/rules", body);
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.equal((await call("POST", `/api/rmm/automation/rules/${legacy}/enabled`, { enabled: true })).status, 200);
+    await q(`DELETE FROM rmm_automation_rules WHERE id = ANY($1::int[])`, [[ok.body.id, legacy]]);
+  });
+
+  test("Audit C2: ein ausgeschalteter Job startet nicht über eine Regel (kein Joblauf, Schritt übersprungen)", async () => {
+    const c = await customer();
+    const a = await agent(c);
+    const job = (await q(`INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule) VALUES ($1, 'J', '[]', $2::jsonb, '{"kind":"manual"}') RETURNING id`,
+      [c, JSON.stringify({ customerId: c })])).rows[0].id;
+    const rid = await rule(c, { actions: [{ kind: "run_job", params: { jobId: job } }] });
+    await q(`UPDATE rmm_jobs SET enabled = false, paused_reason = 'Bedenkzeit abgebrochen' WHERE id = $1`, [job]);
+    await engine.handleEvent(raised(a, await alarm(a)));
+    const [run] = await runsOf(rid);
+    assert.equal(run.steps[0].status, "skipped");
+    assert.match(run.steps[0].error, /ausgeschaltet/);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_job_runs WHERE job_id = $1`, [job])).rows[0].n, 0);
+  });
+
   test("Kundenbindung: kundeneigenes Skript, fremder Job, fremde Benachrichtigungsregel → abgelehnt", async () => {
     const a = await customer("Eigner");
     const b = await customer("Fremd");
@@ -772,6 +811,7 @@ if (!enabled) {
     r = await call("POST", "/api/rmm/automation/rules", { ...base, actions: [{ kind: "run_script", params: { scriptVersionId: v.id } }], cooldownMinutes: 1440 });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const job = (await q(`INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule) VALUES ($1, 'Neustart', '[{"type":"REBOOT","params":{}}]', '{}', '{"kind":"manual"}') RETURNING id`, [c])).rows[0].id;
+    perms.add("rmm.command.reboot"); // Schrittrecht des Jobs (Audit C1) — geprüft wird hier der Schleifenschutz
     r = await call("POST", "/api/rmm/automation/rules", { ...base, trigger: { event: "device.online" }, actions: [{ kind: "run_job", params: { jobId: job } }], cooldownMinutes: 1440 });
     assert.equal(r.status, 400);
     assert.match(r.body.error, /Neustart-Schleife.*Neustart/);

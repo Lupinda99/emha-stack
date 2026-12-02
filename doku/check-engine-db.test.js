@@ -17,6 +17,7 @@ if (!enabled) {
   const rmmMonitor = require("./rmm/rmm-monitor");
   const { queryDeviceFileItemsAllCustomers } = require("./device-file-routes");
   let db, server, base;
+  let denied = new Set(); // Rechte, die der Testnutzer NICHT hat (Audit C5)
   const audit = [];
 
   before(async () => {
@@ -32,7 +33,7 @@ if (!enabled) {
       pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester",
     });
     require("./rmm/rmm-routes").register(app, {
-      pool: db.pool, requirePermission: () => true, hasPermission: () => true,
+      pool: db.pool, requirePermission: () => true, hasPermission: (_req, p) => !denied.has(p),
       logAudit: async () => {}, currentUser: () => "tester", isAdminReq: () => true,
     });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
@@ -235,5 +236,94 @@ if (!enabled) {
     assert.equal((await stateOf(check, neu)).last_value, "nicht gemeldet (ab Agent 2.9)");
     await run();
     assert.equal((await alerts(alt, check)).length, 1, "dasselbe Inventar zählt einmal");
+  });
+
+  test("Audit C5: PATCH mit nur rmm.checks.edit erweitert keine gespeicherte Behebung und kein Prüfskript; Ausschalten bleibt frei", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Reichweite AG') RETURNING id`)).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, remediation)
+                            VALUES ($1, 'Spooler', 'service_running', '{"service":"Spooler"}', 'warning', 3, $2) RETURNING id`,
+      [c, JSON.stringify({ type: "RUN_POWERSHELL", params: { command: "Restart-Service Spooler" } })])).rows[0].id;
+    const s = (await q(`INSERT INTO rmm_scripts (name, language) VALUES ('Prüfen C5', 'powershell') RETURNING id`)).rows[0].id;
+    const v = (await q(`INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters) VALUES ($1, 1, 'exit 0', $2, '[]') RETURNING id`, [s, "b".repeat(64)])).rows[0].id;
+    const sc = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled)
+                         VALUES ($1, 'Skript', 'script_check', $2::jsonb, 'warning', 3, false) RETURNING id`, [c, JSON.stringify({ versionId: v, intervalMinutes: 15 })])).rows[0].id;
+    const patch = (id, body) => fetch(`${base}/api/rmm/checks/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    denied = new Set(["rmm.automation.edit", "rmm.terminal.powershell", "rmm.script.run"]);
+    try {
+      let res = await patch(check, { customer_id: null });
+      assert.equal(res.status, 403, "Behebung auf alle Kunden");
+      res = await patch(check, { scope_role: "any-server" });
+      assert.equal(res.status, 403, "Geltungsbereich geändert");
+      res = await patch(check, { failure_threshold: 1 });
+      assert.equal(res.status, 403, "Schwelle verschärft");
+      assert.equal((await q(`SELECT customer_id FROM rmm_checks WHERE id = $1`, [check])).rows[0].customer_id, c, "unverändert");
+      res = await patch(check, { name: "Spooler neu" });
+      assert.equal(res.status, 200, "Umbenennen bleibt frei");
+      res = await patch(check, { enabled: false });
+      assert.equal(res.status, 200, "Ausschalten bleibt frei");
+      res = await patch(check, { enabled: true });
+      assert.equal(res.status, 403, "Wiedereinschalten mit Behebung");
+      res = await patch(sc, { enabled: true });
+      assert.equal(res.status, 403, "Prüfskript einschalten ohne rmm.script.run");
+      assert.equal((await q(`SELECT enabled FROM rmm_checks WHERE id = $1`, [sc])).rows[0].enabled, false);
+      denied = new Set();
+      res = await patch(check, { enabled: true, scope_role: "any-server" });
+      assert.equal(res.status, 200, "mit den Rechten wie bisher");
+    } finally {
+      denied = new Set();
+    }
+  });
+
+  test("Audit C6: Gruppenregeln mit Zeitplan-Job darauf ändert nur, wer den Job ändern dürfte; Umbenennen bleibt frei", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Gruppen KG') RETURNING id`)).rows[0].id;
+    const rules = { all: [{ field: "name", operator: "contains", value: "WS-01" }] };
+    const g = (await q(`INSERT INTO rmm_device_groups (customer_id, name, rules) VALUES ($1, 'Ein PC', $2::jsonb) RETURNING id`, [c, JSON.stringify(rules)])).rows[0].id;
+    await q(`INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule, enabled) VALUES ($1, 'Nachts PS', $2::jsonb, $3::jsonb, '{"kind":"daily","time":"02:00"}', true)`,
+      [c, JSON.stringify([{ type: "RUN_POWERSHELL", params: { command: "Get-Date" } }]), JSON.stringify({ groupId: g })]);
+    const patch = (body) => fetch(`${base}/api/rmm/groups/${g}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const wider = { all: [{ field: "name", operator: "contains", value: "" }] };
+    try {
+      denied = new Set(["rmm.jobs.edit", "rmm.terminal.powershell"]);
+      let res = await patch({ rules: wider });
+      assert.equal(res.status, 403);
+      assert.match((await res.json()).error, /Nachts PS/);
+      denied = new Set(["rmm.terminal.powershell"]);
+      res = await patch({ rules: wider });
+      assert.equal(res.status, 403, "Schrittrecht fehlt");
+      assert.deepEqual((await q(`SELECT rules FROM rmm_device_groups WHERE id = $1`, [g])).rows[0].rules, rules, "unverändert");
+      res = await patch({ name: "Ein PC (Büro)" });
+      assert.equal(res.status, 200, "Umbenennen bleibt frei");
+      denied = new Set();
+      res = await patch({ rules: wider });
+      assert.equal(res.status, 200, "mit den Rechten wie bisher");
+    } finally {
+      denied = new Set();
+    }
+  });
+
+  test("Audit K5: Prüfungen vom Gerät aus verlangen das Werkzeugrecht (Ereignisprotokoll, Netz)", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Probe KG') RETURNING id`)).rows[0].id;
+    const post = (body) => fetch(`${base}/api/rmm/checks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ severity: "warning", customer_id: c, ...body }) });
+    const ev = { name: "Anmeldungen", type: "eventlog_match", params: { log: "System", minCount: 1, minutes: 15 } };
+    const ping = { name: "Ping intern", type: "ping_host", params: { host: "10.0.0.1", maxMs: 50 } };
+    try {
+      denied = new Set(["rmm.eventlog.read", "rmm.network.scan"]);
+      let res = await post(ev);
+      assert.equal(res.status, 403);
+      assert.match((await res.json()).error, /rmm\.eventlog\.read/);
+      res = await post(ping);
+      assert.equal(res.status, 403);
+      assert.match((await res.json()).error, /rmm\.network\.scan/);
+      res = await post({ name: "Platte", type: "disk_free_percent", params: { drive: "C:", lessThan: 10 } });
+      assert.equal(res.status, 200, "Messwert-Checks wie bisher");
+      const disk = (await res.json()).id;
+      res = await fetch(`${base}/api/rmm/checks/${disk}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(ping) });
+      assert.equal(res.status, 403, "Umstellen auf eine Netz-Prüfung");
+      denied = new Set();
+      res = await post(ev);
+      assert.equal(res.status, 200, "mit dem Recht wie bisher");
+    } finally {
+      denied = new Set();
+    }
   });
 }

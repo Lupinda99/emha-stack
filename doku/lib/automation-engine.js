@@ -571,6 +571,9 @@ async function execute(db, { action, run, rule, ctx, secret, step = null }) {
         const job = (await db.query(
           `SELECT * FROM rmm_jobs WHERE id = $1 AND (customer_id IS NULL OR customer_id = $2) AND hold_id IS NULL`, [p.jobId, run.customer_id])).rows[0];
         if (!job) return { status: "failed", error: "Job nicht gefunden, in der Bedenkzeit oder bei einem anderen Kunden." };
+        // Ausgeschaltet (von Hand, Bedenkzeit-Abbruch, Offboarding/Owner-Guard) heißt: läuft nicht —
+        // wie Zeitplan und Onboarding (job-engine.js tick/onAgentEnrolled; Audit C2).
+        if (!job.enabled) return { status: "skipped", error: "Der Job ist ausgeschaltet." };
         const out = await dep("jobEngine").startRun(db, job, { trigger: "automation", startedBy: createdBy(rule), logAudit: deps.logAudit || null, agentIds: [ctx.agent.id] });
         if (out.error) return { status: "failed", error: clip(out.error) };
         if (!out.targets) return { status: "failed", error: "Der Job erreicht dieses Gerät nicht.", jobRunId: out.run.id };

@@ -20,10 +20,22 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Jobs per Zeitplan/Onboarding laufen ohne Menschen und werden nie gehalten — deshalb wird ihre
   // ANLAGE bzw. ÄNDERUNG gehalten, wenn ein Lauf riskant wäre. Ein Job „nur von Hand" oder ein
   // ausgeschalteter braucht das nicht: sein Lauf von Hand wird selbst geprüft (POST …/run).
-  async function jobRisk(j) {
-    if (!j.enabled || !j.schedule || j.schedule.kind === "manual") return null;
-    const agents = await jobEngine.resolveTargets(pool, { customer_id: j.customerId, target: j.target }, { groupMembers: rmmMonitor.groupMembers });
+  // Ausnahme (Audit C2): startet eine eingeschaltete Automatik-Regel den Job „nur von Hand", läuft er
+  // doch ohne Menschen — dann zählt er wie ein Onboarding-Job für jedes Gerät der Regel-Kunden.
+  async function jobRisk(j, jobId = null) {
+    if (!j.enabled || !j.schedule) return null;
     const extraTargets = [];
+    if (j.schedule.kind === "manual") {
+      const rules = jobId ? (await pool.query(
+        `SELECT DISTINCT customer_id FROM rmm_automation_rules WHERE enabled AND actions @> $1::jsonb`,
+        [JSON.stringify([{ kind: "run_job", params: { jobId } }])])).rows : [];
+      if (!rules.length) return null;
+      const ids = rules.some((r) => !r.customer_id)
+        ? (await pool.query(`SELECT customer_id FROM rmm_hold_settings WHERE enabled`)).rows.map((r) => r.customer_id)
+        : rules.map((r) => r.customer_id);
+      for (const id of ids) extraTargets.push({ customerId: id, server: true });
+    }
+    const agents = await jobEngine.resolveTargets(pool, { customer_id: j.customerId, target: j.target }, { groupMembers: rmmMonitor.groupMembers });
     if (j.schedule.kind === "onboarding") {
       // Onboarding trifft künftige Geräte — jedes davon kann ein Server sein.
       const ids = j.customerId ? [j.customerId]
@@ -228,7 +240,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const j = await readJob(req, req.body, { steps: cur.steps, secrets: jobEngine.openJobSecrets(cur) });
     if (j.error) return res.status(j.status || 400).json({ error: j.error });
     const merged = j.secrets;
-    const risk = await jobRisk(j);
+    const risk = await jobRisk(j, id);
     const next = schedule.nextRunAt(j.schedule, new Date());
     // Eine noch wartende Bedenkzeit gilt der alten Fassung — sie wird durch diese Änderung ersetzt.
     // Mit Audit (hold-cancel); das UPDATE unten schreibt enabled und hold_id danach neu.
