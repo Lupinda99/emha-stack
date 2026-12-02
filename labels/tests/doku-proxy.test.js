@@ -141,3 +141,17 @@ test("devices ist kein Array in der Antwort: leere Liste statt Absturz", async (
   const proxy = createDokuProxy({ secret: "s", fetchImpl });
   assert.deepEqual(await proxy.devices("c-1"), { devices: [], available: true });
 });
+
+// Audit C16 (2026-12-02): Geräte mit IP/Seriennummer nur für admins oder tool-doku.
+test("mayUseDoku: nur admins oder tool-doku; server.js prüft vor dem Abruf", () => {
+  const { mayUseDoku } = require("../lib/doku-proxy");
+  assert.equal(mayUseDoku(["tool-labels"]), false);
+  assert.equal(mayUseDoku([]), false);
+  assert.equal(mayUseDoku(undefined), false);
+  assert.equal(mayUseDoku(["tool-labels", "tool-doku"]), true);
+  assert.equal(mayUseDoku(["admins"]), true);
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "server.js"), "utf8");
+  const route = src.slice(src.indexOf('app.get("/api/doku/devices"'), src.indexOf("dokuProxy.devices(centralId)"));
+  assert.match(route, /if \(!mayUseDoku\(headerUtf8\(req, "X-Authentik-Groups"\)/);
+  assert.match(route, /devices: \[\], available: false, noAccess: true/);
+});

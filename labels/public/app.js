@@ -1176,6 +1176,10 @@ async function loadDokuDevices(centralId, preselectIds) {
   try {
     const res = await fetch(`/api/doku/devices?customerId=${encodeURIComponent(centralId)}`);
     const data = await res.json();
+    if (data.noAccess) {
+      dokuImportStatus.textContent = "Für die Übernahme aus doku fehlt dir der Zugang zu doku.";
+      return;
+    }
     if (!data.available) {
       dokuImportStatus.textContent = "doku ist gerade nicht erreichbar.";
       return;

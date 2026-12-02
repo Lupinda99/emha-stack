@@ -27,4 +27,24 @@ function shareLinkStatus(link, now) {
   return "aktiv";
 }
 
-module.exports = { generateToken, validateExpiresInDays, shareLinkStatus, MAX_EXPIRES_DAYS };
+// Öffentliche Links zeigen den Eintrag live (Audit E7, 2026-12-02). Ändert sich, WEM er gehört —
+// Sichtbarkeit, Kunde oder Kundenkennung —, gelten bestehende Links nicht mehr: sonst wurde ein
+// Link, der Kunde A gegeben wurde, nach dem Umstellen auf „intern“ oder Kunde B zum Fenster auf
+// fremde Inhalte. Vergleich auf dem gespeicherten Stand vor und nach der Änderung.
+function shareScopeChanged(before, after) {
+  if (!before || !after) return false;
+  const norm = (v) => (v === undefined || v === null ? "" : String(v));
+  return (
+    norm(before.visibility) !== norm(after.visibility) ||
+    norm(before.customer) !== norm(after.customer) ||
+    norm(before.customer_central_id) !== norm(after.customer_central_id)
+  );
+}
+
+// Widerruft alle offenen Links eines Eintrags; `db` ist Pool oder Transaktions-Client.
+async function revokeOpenLinks(db, entryId) {
+  const { rows } = await db.query(`UPDATE share_links SET revoked_at = now() WHERE entry_id = $1 AND revoked_at IS NULL RETURNING id`, [entryId]);
+  return rows.map((r) => r.id);
+}
+
+module.exports = { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks, MAX_EXPIRES_DAYS };

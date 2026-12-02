@@ -22,6 +22,12 @@ async function carrierHitCount(campaignId) {
   return total;
 }
 
+function withoutPasswordHash(row) {
+  if (!Object.prototype.hasOwnProperty.call(row, "password_hash")) return row;
+  const { password_hash, ...rest } = row;
+  return { ...rest, password_set: Boolean(password_hash) };
+}
+
 function mount(app) {
   app.get("/api/campaigns", async (req, res) => {
     const centralId = req.query.customer_central_id ? String(req.query.customer_central_id) : null;
@@ -69,7 +75,9 @@ function mount(app) {
          WHERE c.campaign_id = $2 AND c.archived_at IS NULL AND ${trash.sql} GROUP BY c.id ORDER BY c.created_at DESC`,
         [type, req.params.id, ...trash.params]
       );
-      carriers[type] = { label: CARRIER_LABEL[type], items: rows };
+      // Nie den Passwort-Hash passwortgeschützter Links ausliefern (Audit C12, wie decorate() in
+      // routes/carriers.js): nur ob eins gesetzt ist.
+      carriers[type] = { label: CARRIER_LABEL[type], items: rows.map(withoutPasswordHash) };
     }
     const mailings = (await pool.query("SELECT id, name FROM mailings WHERE campaign_id = $1 AND archived_at IS NULL ORDER BY created_at DESC", [req.params.id])).rows;
     res.json({ item: c.rows[0], carriers, mailings });
@@ -82,4 +90,4 @@ function mount(app) {
   });
 }
 
-module.exports = { mount };
+module.exports = { mount, withoutPasswordHash };

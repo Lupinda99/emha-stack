@@ -7,9 +7,8 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 // eine Freigabe speichert den Kunden nur als Text + optionale central_id, wenn beim Anlegen aus
 // dem Vorschlagsfeld (statt Freitext) gewählt wurde. Kein Byte-für-Byte-Kopiervertrag wie bei
 // stack-mail.js/stack-branding.js (kein eigener Drift-Test) -- reine Logik, unverändert von know
-// übernommen, weil sie schon genau das leistet, was share hier braucht. trashedIds()/directory()
-// bleiben ungenutzt (share hat keine kundenbezogene Liste, die Papierkorb-Einträge ausblenden
-// müsste), stehen aber unverändert mit, falls share das später braucht.
+// übernommen, weil sie schon genau das leistet, was share hier braucht. trashState() sperrt die
+// öffentlichen Links von Freigaben eines Kunden im Papierkorb (server.js isPubliclyServable).
 //
 // Reine Logik hier (Cache-Berechnung, Filtern/Formen der Antwort), damit sie ohne Netz/Postgres
 // testbar ist -- server.js reicht das echte fetch, Tests reichen ein Fake.
@@ -136,10 +135,29 @@ function createCustomersProxy({
       return cachedPart("directory", () => EMPTY_DIRECTORY, now);
     },
 
+    // Für die öffentlichen Links (Audit E6, 2026-12-02): wie trashedIds(), sagt aber zusätzlich,
+    // ob der Stand überhaupt je geladen wurde. Nie geladen (Kaltstart, Kundenstamm weg) heißt
+    // „unbekannt“ — der Aufrufer sperrt dann kundenbezogene Links, statt sie offen auszuliefern.
+    // Ohne Anbindung an den Kundenstamm gibt es keinen Papierkorb: dann gilt der Stand als geladen.
+    async trashState(now = Date.now()) {
+      if (!serviceAuth.canCall("customers")) return { loaded: true, ids: new Set() };
+      const ids = await cachedPart("trashed", () => null, now);
+      return ids ? { loaded: true, ids } : { loaded: false, ids: new Set() };
+    },
+
     _clearCache() {
       cache = null;
     },
   };
 }
 
-module.exports = { createCustomersProxy, trashedIdsOf, directoryOf };
+// Öffentlich nicht ausliefern: Freigabe eines Kunden im Papierkorb (auch endgültig gelöscht) oder
+// kundenbezogene Freigabe, solange der Papierkorb-Stand unbekannt ist (fail-closed).
+function blockedByCustomer(entry, state) {
+  const id = entry && entry.customerCentralId;
+  if (!id) return false;
+  if (!state || !state.loaded) return true;
+  return state.ids.has(String(id));
+}
+
+module.exports = { createCustomersProxy, trashedIdsOf, directoryOf, blockedByCustomer };

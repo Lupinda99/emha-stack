@@ -691,7 +691,20 @@ async function loadCommonPasswords() {
   }
 }
 
+// Lokalen Verlauf an das angemeldete Konto binden, bevor er angezeigt wird (Audit E8).
+async function bindHistoryOwner() {
+  try {
+    const res = await fetch("/api/me");
+    if (!res.ok) return;
+    const me = await res.json();
+    PassHistory.bindOwner(localStorage, me.uid);
+  } catch {
+    // Ohne Antwort bleibt der Verlauf, wie er ist.
+  }
+}
+
 async function init() {
+  await bindHistoryOwner();
   render();
   await Promise.all([
     loadWordlist("en-long", "/wordlist.json"),

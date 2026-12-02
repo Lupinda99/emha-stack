@@ -89,4 +89,11 @@ function createDokuProxy({ baseUrl = "http://doku:3000", timeoutMs = DEFAULT_TIM
   };
 }
 
-module.exports = { createDokuProxy };
+// Audit C16 (2026-12-02): die Geräteliste trägt IP-Adressen und Seriennummern, die doku selbst nur
+// tool-doku zeigt. labels reicht sie deshalb nur an admins oder Mitglieder von tool-doku weiter.
+function mayUseDoku(groups) {
+  const list = Array.isArray(groups) ? groups : [];
+  return list.includes("admins") || list.includes("tool-doku");
+}
+
+module.exports = { createDokuProxy, mayUseDoku };

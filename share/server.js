@@ -33,13 +33,13 @@ const transfer = require("./lib/transfer");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("@emha/stack-core/same-origin");
-const { RULES: PERM_RULES, guard: perms, mayManageForeign, canViewShare, PERMS } = require("./lib/permissions");
+const { RULES: PERM_RULES, guard: perms, mayManageForeign, canViewShare, isShareOwner, PERMS } = require("./lib/permissions");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
 // Kundenstamm (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): eine Freigabe lässt sich
 // optional einem Kunden zuordnen, siehe lib/customersProxy.js (Kopie von know/lib/, dort
 // ausführlich begründet -- keine lokale Kundentabelle).
-const { createCustomersProxy } = require("./lib/customersProxy");
+const { createCustomersProxy, blockedByCustomer } = require("./lib/customersProxy");
 const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
@@ -124,6 +124,19 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // falschen Aufrufer nicht, dass es die Route überhaupt gibt.
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL });
+// Papierkorb-Stand für die öffentlichen Links (Audit E6): alle 60 s erneuert; bis zum ersten
+// erfolgreichen Abruf sind kundenbezogene Links gesperrt (fail-closed), alle anderen nicht.
+let publicTrash = { loaded: false, ids: new Set() };
+function refreshPublicTrash() {
+  return customersProxy
+    .trashState()
+    .then((state) => {
+      publicTrash = state;
+    })
+    .catch(() => {});
+}
+refreshPublicTrash();
+setInterval(refreshPublicTrash, 60e3).unref();
 // Seit Paket service-auth: Dienst-Token mit Absender je Route (`allow`; ohne: jede App aus
 // SERVICE_PUBKEYS).
 function customersAuthOk(req, allow) {
@@ -405,19 +418,8 @@ app.use("/api", sameOriginGuard);
 // allen Routen der Mitarbeiter-API; fail-closed: ohne Auskunft von settings (nach Cache) 503.
 app.use(perms.middleware(PERM_RULES));
 
-// --- Passwort-Hashing --------------------------------------------------------------------------
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(password, salt, 64);
-  return { passwordHash: hash.toString("hex"), passwordSalt: salt.toString("hex") };
-}
-function verifyPassword(password, entry) {
-  if (!entry.passwordHash) return true;
-  if (!password) return false;
-  const hash = crypto.scryptSync(password, Buffer.from(entry.passwordSalt, "hex"), 64);
-  const stored = Buffer.from(entry.passwordHash, "hex");
-  return hash.length === stored.length && crypto.timingSafeEqual(hash, stored);
-}
+// --- Passwort-Hashing (lib/password.js) --------------------------------------------------------
+const { hashPassword, verifyPassword } = require("./lib/password");
 
 // --- Ablage-Helfer -----------------------------------------------------------------------------
 function shareStatus(entry, now = Date.now()) {
@@ -429,7 +431,7 @@ function shareStatus(entry, now = Date.now()) {
 // Der Kundenportal-Eingang (P9, lib/portal.js) hat nie einen öffentlichen Link -- nur das Portal
 // schreibt hinein.
 function isPubliclyServable(entry, now = Date.now()) {
-  return shareStatus(entry, now) === "active" && !entry.portalInbox && !(entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS);
+  return shareStatus(entry, now) === "active" && !entry.portalInbox && !(entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS) && !blockedByCustomer(entry, publicTrash);
 }
 function activeStorageBytes(shares, now = Date.now()) {
   return shares
@@ -441,6 +443,10 @@ function shareByToken(shares, token) {
 }
 function requesterOf(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+// Für die Besitzprüfung (lib/permissions.js isShareOwner): uid zuerst, E-Mail nur für Altbestand.
+function ownerKeyOf(req) {
+  return { id: requesterOf(req), uid: headerUtf8(req, "X-Authentik-Uid") };
 }
 function isAdmin(req) {
   return headerUtf8(req, "X-Authentik-Groups").split("|").includes("admins");
@@ -676,7 +682,7 @@ app.get("/api/me", async (req, res) => {
 // Ohne „share.alle-sehen“ nur eigene Freigaben (Liste und Speicher-Übersicht).
 async function visibleShares(req, items) {
   const seeAll = await perms.has(req, "share.alle-sehen");
-  const me = requesterOf(req);
+  const me = ownerKeyOf(req);
   return items.filter((s) => canViewShare(s, me, { seeAll }));
 }
 
@@ -721,7 +727,7 @@ function toApiShare(req, entry) {
     // Protokoll (neueste zuerst): nur hier in der Mitarbeiter-Ansicht, nie öffentlich.
     events: (entry.events || []).slice().reverse(),
     url: entry.kind === "send" ? `${req.protocol}://${req.get("host")}/d/${entry.token}` : `${req.protocol}://${req.get("host")}/u/${entry.token}`,
-    canManage: mayManageForeign(req) || entry.createdBy === requesterOf(req),
+    canManage: mayManageForeign(req) || isShareOwner(entry, ownerKeyOf(req)),
   };
 }
 
@@ -799,6 +805,8 @@ app.post("/api/shares", async (req, res) => {
     title: sanitizeFilename(title) || (kind === "send" ? "Freigabe" : "Datei-Anfrage"),
     message: String(message || "").slice(0, 2000),
     createdBy: requesterOf(req),
+    // Unveränderliche Authentik-uid: daran hängt der Besitz (Audit C19), die E-Mail nur noch bei Altbestand.
+    createdByUid: headerUtf8(req, "X-Authentik-Uid"),
     createdByEmail: headerUtf8(req, "X-Authentik-Email"),
     // Für Benachrichtigungen über settings (adressiert Benutzernamen, nicht Adressen).
     createdByUsername: headerUtf8(req, "X-Authentik-Username"),
@@ -837,7 +845,7 @@ function findOwnedShare(req, res, { includeTrash } = {}) {
     res.status(404).json({ error: "Nicht gefunden." });
     return null;
   }
-  if (!mayManageForeign(req) && items[idx].createdBy !== requesterOf(req)) {
+  if (!mayManageForeign(req) && !isShareOwner(items[idx], ownerKeyOf(req))) {
     res.status(403).json({ error: "Nur eigene Freigaben." });
     return null;
   }
@@ -854,7 +862,7 @@ function mutateOwnedShare(req, res, { includeTrash } = {}, fn) {
       res.status(404).json({ error: "Nicht gefunden." });
       return store.UNCHANGED;
     }
-    if (!mayManageForeign(req) && items[idx].createdBy !== requesterOf(req)) {
+    if (!mayManageForeign(req) && !isShareOwner(items[idx], ownerKeyOf(req))) {
       res.status(403).json({ error: "Nur eigene Freigaben." });
       return store.UNCHANGED;
     }
@@ -1015,7 +1023,7 @@ app.post("/api/shares/:id/files/:fileId/seen", async (req, res) => {
 // Abruf steht im Protokoll und markiert die Datei als gesehen.
 app.get("/api/shares/:id/files/:fileId", async (req, res) => {
   const entry = store.loadIndex().find((s) => s.id === req.params.id);
-  if (!canViewShare(entry, requesterOf(req), { seeAll: await perms.has(req, "share.alle-sehen") })) return res.status(404).json({ error: "Nicht gefunden." });
+  if (!canViewShare(entry, ownerKeyOf(req), { seeAll: await perms.has(req, "share.alle-sehen") })) return res.status(404).json({ error: "Nicht gefunden." });
   const file = entry.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !fs.existsSync(filePath)) return res.status(404).json({ error: "Datei nicht gefunden." });
@@ -1352,6 +1360,24 @@ app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => 
   fs.closeSync(fd);
   const type = transfer.previewType(file.mime, head.subarray(0, n));
   if (!type) return res.status(404).end();
+  // Die Vorschau verbraucht den Download-Zähler nicht (Produktentscheidung offen), taucht aber im
+  // Protokoll auf und benachrichtigt wie ein Download — vorher blieb ein beliebig oft angesehener
+  // Einmal-Link für den Ersteller unsichtbar (Audit 2026-12-02).
+  store
+    .mutate((items) => {
+      const target = items.find((s) => s.id === entry.id);
+      if (!target) return store.UNCHANGED;
+      logEvent(target, "preview", req, { file: file.filename });
+      return target;
+    })
+    .catch((err) => console.error("share: Vorschau-Protokoll fehlgeschlagen", err));
+  if (entry.notifyOnDownload) {
+    notifyCreator(entry, {
+      subject: `Freigabe „${entry.title}“ wurde angesehen`,
+      text: `Deine Freigabe „${entry.title}“ wurde soeben in der Vorschau geöffnet (${file.filename}).`,
+      dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
+    });
+  }
   res.set("X-Content-Type-Options", "nosniff");
   res.set("Content-Disposition", "inline");
   res.set("Content-Type", type);
@@ -1515,6 +1541,19 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
   res.status(201).json({ ok: true });
 });
 
+// Die Bytes des No-JS-Uploads liegen schon auf der Platte (tmp/ bzw. FILES_DIR, selbes Volume) —
+// deshalb `alreadyOnDisk` (lib/transfer.js globalRoomOk).
+function simpleUploadFits(items, bytes) {
+  return transfer.globalRoomOk({
+    usedBytes: activeStorageBytes(items) + totalRunningSize(),
+    addBytes: bytes,
+    maxTotal: MAX_TOTAL_SIZE,
+    freeBytes: freeDiskBytes(),
+    minFree: MIN_FREE_DISK,
+    alreadyOnDisk: true,
+  });
+}
+
 // No-JS-Fallback: ein einfacher <form multipart> reicht fuer kleinere Dateien ohne Chunking/Fortschritt.
 app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
@@ -1523,10 +1562,15 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
   // store.mutate auf dem frischen Stand (genau hier ging frueher ein parallel abgeschlossener
   // Chunk-Upload derselben Anfrage verloren).
   upload.array("file", MAX_FILES_PER_SHARE)(req, res, (err) => {
-    handleSimpleUpload(err).catch(next);
+    handleSimpleUpload(err).catch((e) => {
+      // Jeder unerwartete Fehler: noch nicht übernommene Dateien nicht in tmp/ liegen lassen
+      // (bereits verschobene sind dort schon weg, unlink läuft dann ins Leere).
+      (req.files || []).forEach((f) => fs.unlink(f.path, () => {}));
+      next(e);
+    });
   });
   async function handleSimpleUpload(err) {
-    const senderName = sanitizeFilename(req.body.senderName || "");
+    const senderName = sanitizeFilename(typeof req.body.senderName === "string" ? req.body.senderName : "");
     if (!verifyPassword(req.body.password, entry)) {
       await bumpPasswordAttempts(entry.id, req);
       (req.files || []).forEach((f) => fs.unlink(f.path, () => {}));
@@ -1543,6 +1587,12 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
       req.files.forEach((f) => fs.unlink(f.path, () => {}));
       const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
       return res.status(400).send(render.requestPage({ entry: renderEntry, error: "Limit dieser Anfrage erreicht.", senderName }));
+    }
+    // Gesamtkontingent und Mindest-Freiplatz wie beim Chunk-Upload (Audit F9).
+    if (!simpleUploadFits(store.loadIndex(), req.files.reduce((s, f) => s + f.size, 0))) {
+      req.files.forEach((f) => fs.unlink(f.path, () => {}));
+      const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
+      return res.status(507).send(render.requestPage({ entry: renderEntry, error: "Speicherplatz ist erschöpft, bitte später erneut versuchen.", senderName }));
     }
     const accepted = [];
     for (const f of req.files) {
@@ -1565,7 +1615,9 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
       const target = items.find((s) => s.id === entry.id);
       if (!target || !isPubliclyServable(target)) return store.UNCHANGED;
       const room = requestRoomLeft(target);
-      if (accepted.length > room.filesLeft || accepted.reduce((s, f) => s + f.size, 0) > room.bytesLeft) return store.UNCHANGED;
+      const acceptedBytes = accepted.reduce((s, f) => s + f.size, 0);
+      if (accepted.length > room.filesLeft || acceptedBytes > room.bytesLeft) return store.UNCHANGED;
+      if (!simpleUploadFits(items, acceptedBytes)) return store.UNCHANGED;
       target.files.push(...accepted);
       for (const a of accepted) logEvent(target, "upload", req, { file: a.filename, by: senderName });
       return true;

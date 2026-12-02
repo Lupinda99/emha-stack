@@ -321,3 +321,23 @@ test("doku-import/preview + apply: Kunde ohne central_id -> 409, nicht 500 (Basi
   const apply = await call("POST", `/api/customers/${id}/doku-import/apply`, { keys: ["contacts:x"] });
   assert.equal(apply.status, 409);
 });
+
+// Audit C11 (2026-12-02): doku-Daten nur für Nutzer mit doku-Zugang (tool-doku oder admins).
+test("C11: ohne tool-doku keine Vorschau (403) und kein Aktualitäts-Hinweis; mit tool-doku wie bisher", async () => {
+  const created = await call("POST", "/api/customers", { name: "Notfallkunde C11 GmbH" });
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  const as = async (groups, method, urlPath) => {
+    const res = await fetch(base + urlPath, { method, headers: { ...AUTH_HEADERS, "X-Authentik-Username": "ohne.doku", "X-Authentik-Groups": groups } });
+    return { status: res.status, data: await res.json() };
+  };
+  const denied = await as("tool-emergency", "GET", `/api/customers/${id}/doku-import/preview`);
+  assert.equal(denied.status, 403);
+  assert.equal(JSON.stringify(denied.data).includes("10."), false, "keine Netzdaten in der Ablehnung");
+  const status = await as("tool-emergency", "GET", `/api/customers/${id}/doku-import/status`);
+  assert.equal(status.status, 200);
+  assert.deepEqual(status.data, { checked: false });
+  const allowed = await as("tool-emergency|tool-doku", "GET", `/api/customers/${id}/doku-import/preview`);
+  assert.equal(allowed.status, 200);
+  assert.ok(Array.isArray(allowed.data.contacts));
+});

@@ -285,3 +285,31 @@ test("E13: staff-consent — Plan und Schwärzen je Kontakt-id", () => {
   assert.deepEqual(sc.sourceUsernameOf({}), { value: undefined });
   assert.ok(sc.sourceUsernameOf({ source_username: "a b" }).error);
 });
+
+// Audit E5 (2026-12-02): Löschen oder Entmarkieren eines widerrufenen Kontakts darf seine Nummern
+// in der freigegebenen Fassung nicht wieder sichtbar machen.
+test("E5: widerrufener Kontakt gelöscht bzw. Nummer geändert → Freigabe bleibt geschwärzt, aktueller Stand zeigt die neue Nummer", async () => {
+  const portalContext = require("@emha/stack-core/portal-context");
+  const headers = require("@emha/stack-core/service-auth-testkit").headers("portal", "emergency", { "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") });
+  const portal = async () => (await call("GET", "/api/internal/portal/notfall", { headers })).data;
+  // Stand aus dem E13-Test: Bob hat widerrufen (markiert), Anna hat wieder zugestimmt.
+  const bob = db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND name = 'Bob'").get(idA);
+  assert.ok(bob.consent_revoked_at);
+  assert.equal((await call("DELETE", `/api/customers/${idA}/contacts/${bob.id}`)).status, 200);
+  let p = await portal();
+  assert.equal(p.contacts.find((c) => c.name === "Bob").phone, "", "nach dem Löschen weiter geschwärzt");
+  for (const level of p.alarm || []) for (const c of level.chain || []) if (c.contactId === bob.id) assert.equal(c.phone, "");
+
+  consenting = [];
+  await app.runStaffConsentSync();
+  const anna = db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND source_username = 'anna'").get(idA);
+  assert.ok(anna.consent_revoked_at);
+  await call("PUT", `/api/customers/${idA}/contacts/${anna.id}`, { body: { role: "Bereitschaft", name: "Anna Keller", phone: "0731 999" } });
+  assert.equal(db.prepare("SELECT consent_revoked_at FROM contacts WHERE id = ?").get(anna.id).consent_revoked_at, null);
+  p = await portal();
+  assert.equal(p.contacts.find((c) => c.name === "Anna Keller").phone, "", "Nummernänderung entmarkiert, die Freigabe bleibt geschwärzt");
+  assert.equal(p.contacts.find((c) => c.name === "Zentrale").phone, "0731 111");
+  const current = (await call("GET", `/api/customers/${idA}/contacts`)).data.contacts.find((c) => c.id === anna.id);
+  assert.equal(current.phone, "0731 999", "aktueller Stand unverändert");
+  consenting = [{ username: "anna", name: "Anna", telefon: "0731 111", mobil: "" }];
+});

@@ -104,7 +104,8 @@ app.get("/api/internal/assistant-catalog", (req, res) => {
 app.get("/api/me", async (req, res) => {
   const u = authUser(req);
   // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
-  res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin, ...(await perms.summary(req)) });
+  // uid: der lokale Verlauf (public/lib/history.js bindOwner) gehört an das Konto, nicht ans Gerät.
+  res.json({ name: u.name, email: u.email, uid: u.uid, isAdmin: u.isAdmin, ...(await perms.summary(req)) });
 });
 
 app.post("/api/secrets", (req, res) => {

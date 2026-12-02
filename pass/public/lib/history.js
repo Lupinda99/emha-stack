@@ -18,6 +18,7 @@
   const ENABLED_KEY = "pass_history_enabled";
   const KEY_KEY = "pass_history_key";
   const LIST_KEY = "pass_history_list";
+  const OWNER_KEY = "pass_history_owner";
   const MAX_ENTRIES = 20;
 
   function toB64(buf) {
@@ -99,5 +100,24 @@
     s.removeItem(KEY_KEY);
   }
 
-  return { isEnabled, setEnabled, recordEntry, decryptEntry, removeEntry, clearAll, loadList, MAX_ENTRIES };
+  // Audit E8 (2026-12-02): der Verlauf gehört dem Konto, das ihn angelegt hat (Authentik-uid aus
+  // /api/me), nicht dem Browserprofil. Meldet sich auf demselben Gerät jemand anderes an, werden
+  // Verlauf, Schlüssel und Schalter vorher gelöscht. Ein Verlauf von vor dieser Bindung geht an das
+  // erste angemeldete Konto über. Ohne uid (Antwort fehlt): nichts ändern. Rückgabe: true = gelöscht.
+  function bindOwner(store, uid) {
+    const s = store || localStorage;
+    const owner = String(uid || "");
+    if (!owner) return false;
+    const previous = s.getItem(OWNER_KEY);
+    if (previous && previous !== owner) {
+      clearAll(s);
+      s.setItem(ENABLED_KEY, "false");
+      s.setItem(OWNER_KEY, owner);
+      return true;
+    }
+    if (!previous) s.setItem(OWNER_KEY, owner);
+    return false;
+  }
+
+  return { isEnabled, setEnabled, recordEntry, decryptEntry, removeEntry, clearAll, loadList, bindOwner, MAX_ENTRIES };
 });

@@ -18,7 +18,7 @@ const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceW
 const ticketAlerts = require("./lib/ticket-alerts");
 const { normalizeTicketMode, ticketModeFromLegacy } = require("@emha/stack-core/customer-automation");
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
-const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
+const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys, dropCredentialsOnNewOrigin } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
 const { summarizeMonitor, summarizeMonitors, dailySeries, windowAvailability } = require("./lib/availability");
 const { loadActiveWindows, windowIsActive, isValidTimeZone, DEFAULT_TZ } = require("./lib/maintenance");
@@ -880,6 +880,12 @@ function createApp() {
     const config = pickKnownConfigKeys(row.kind, { ...existingConfig, ...(req.body.config || {}) });
     // Never let a client overwrite the heartbeat token via a normal edit — regenerate.js/route below is the only way.
     if (row.kind === "heartbeat") config.heartbeatToken = existingConfig.heartbeatToken;
+    // Audit C20: wer nur das Recht „Monitore“ hat (kein Admin) und das Ziel auf einen anderen
+    // Ursprung legt, ohne das Passwort neu einzugeben, verliert das gespeicherte Basic-Auth-Passwort.
+    if (row.kind !== "heartbeat" && !authUser(req).isAdmin) {
+      const kept = dropCredentialsOnNewOrigin(config, { oldTarget: row.target, newTarget: req.body.target, bodyConfig: req.body.config });
+      if (kept !== config) delete config.basicAuthPass;
+    }
     if (row.kind === "dnsdrift") {
       const newTarget = String(req.body.target || "").trim();
       const types = sanitizeDriftTypes(config.types);

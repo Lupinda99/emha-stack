@@ -14,13 +14,20 @@ const { notFoundPage, interstitialPage, privacyPage, trashedPage, expiredPage, p
 const { sharedCustomersProxy } = require("../lib/customers");
 const { isTrashed, TRASH_MESSAGE } = require("../lib/customer-trash");
 const { parseUa, detectBot } = require("../lib/ua");
-const { normalizeIp } = require("../lib/enrich");
+const { normalizeIp, referrerHost, clip } = require("../lib/enrich");
 const { verifyPassword, isUnlocked, unlockToken, readUnlockCookie, setUnlockCookie, createAttemptLimiter, clickLimitReached, matchRule } = require("../lib/link-security");
 
 // Träger eines Kunden im zentralen Papierkorb: öffentlich 404, und es wird kein Treffer erfasst.
 // trashedIds() liefert nach dem ersten Abruf immer sofort (Cache + Erneuerung im Hintergrund).
+// Fail-closed (Audit E6): ist der Papierkorb seit dem Start noch nie geladen worden, gilt jeder
+// kundenbezogene Träger als gesperrt — sonst lieferte ein Neustart bei nicht erreichbarem
+// Kundenstamm die Dateien gelöschter Kunden wieder aus.
 async function trashedCarrier(row) {
-  return Boolean(row && row.customer_central_id) && isTrashed(row, await sharedCustomersProxy().trashedIds());
+  if (!(row && row.customer_central_id)) return false;
+  const proxy = sharedCustomersProxy();
+  const trashed = await proxy.trashedIds();
+  if (typeof proxy.trashKnown === "function" && !proxy.trashKnown()) return true;
+  return isTrashed(row, trashed);
 }
 const { BASE_URL, appendParam } = require("../lib/util");
 const { mountDeviceScan } = require("../lib/device-scan");
@@ -198,13 +205,7 @@ function mount(app) {
           page_url: typeof b.page_url === "string" ? b.page_url.slice(0, 2048) : null,
           page_title: typeof b.page_title === "string" ? b.page_title.slice(0, 500) : null,
           referrer: typeof b.referrer === "string" && b.referrer ? b.referrer.slice(0, 2048) : null,
-          referrer_host: (() => {
-            try {
-              return b.referrer ? new URL(b.referrer).hostname : null;
-            } catch {
-              return null;
-            }
-          })(),
+          referrer_host: referrerHost(b.referrer),
           source_hit_id: sourceHitId,
         },
       });
@@ -441,11 +442,11 @@ function mountCatchAll(app) {
       const hit = req.overLimit ? null : await recordHit(pool, {
         req, res, carrierType: "link", carrierId: link.id, event: "click",
         extra: {
-          utm_source: req.query.utm_source ? String(req.query.utm_source) : link.utm_source,
-          utm_medium: req.query.utm_medium ? String(req.query.utm_medium) : link.utm_medium,
-          utm_campaign: req.query.utm_campaign ? String(req.query.utm_campaign) : link.utm_campaign,
-          utm_term: req.query.utm_term ? String(req.query.utm_term) : link.utm_term,
-          utm_content: req.query.utm_content ? String(req.query.utm_content) : link.utm_content,
+          utm_source: req.query.utm_source ? clip(req.query.utm_source) : link.utm_source,
+          utm_medium: req.query.utm_medium ? clip(req.query.utm_medium) : link.utm_medium,
+          utm_campaign: req.query.utm_campaign ? clip(req.query.utm_campaign) : link.utm_campaign,
+          utm_term: req.query.utm_term ? clip(req.query.utm_term) : link.utm_term,
+          utm_content: req.query.utm_content ? clip(req.query.utm_content) : link.utm_content,
         },
       });
       // Ohne Treffer (Bremse aktiv) gibt es keinen Treffer-Token: dann faellt auch die

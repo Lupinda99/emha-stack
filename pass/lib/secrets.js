@@ -122,11 +122,14 @@ function listActive(db, { createdBy, createdByUid, isAdmin, status } = {}) {
   // "Eigen" heisst E-Mail ODER UID (Re-Audit R4, Paket pass-1, server.js:97-Bug): ohne die UID
   // verwaisen die eigenen Links, sobald sich die Adresse in Authentik aendert -- alte Zeilen (vor
   // diesem Paket) haben nur die E-Mail, neue tragen beides.
+  // Audit C17 (2026-12-02): eine Zeile MIT uid gehört nur dieser uid — die E-Mail zählt nur noch
+  // für Altzeilen ohne uid. Sonst sah (und widerrief) jemand mit gleicher oder umgestellter
+  // E-Mail-Adresse fremde Links.
   const rows = isAdmin
     ? db.prepare("SELECT * FROM secrets ORDER BY created_at DESC").all()
     : createdByUid
-      ? db.prepare("SELECT * FROM secrets WHERE created_by = ? OR (created_by_uid IS NOT NULL AND created_by_uid = ?) ORDER BY created_at DESC").all(createdBy, createdByUid)
-      : db.prepare("SELECT * FROM secrets WHERE created_by = ? ORDER BY created_at DESC").all(createdBy);
+      ? db.prepare("SELECT * FROM secrets WHERE (created_by_uid IS NULL AND created_by = ?) OR created_by_uid = ? ORDER BY created_at DESC").all(createdBy, createdByUid)
+      : db.prepare("SELECT * FROM secrets WHERE created_by_uid IS NULL AND created_by = ? ORDER BY created_at DESC").all(createdBy);
   const now = Date.now();
   const mapped = rows.map((r) => ({
     id: r.id,
@@ -150,7 +153,7 @@ function listActive(db, { createdBy, createdByUid, isAdmin, status } = {}) {
 function revoke(db, id, { createdBy, createdByUid, isAdmin }) {
   const row = db.prepare("SELECT * FROM secrets WHERE id = ?").get(id);
   if (!row) return { ok: false, status: 404 };
-  const isOwner = row.created_by === createdBy || (createdByUid && row.created_by_uid && row.created_by_uid === createdByUid);
+  const isOwner = row.created_by_uid ? !!createdByUid && row.created_by_uid === createdByUid : row.created_by === createdBy;
   if (!isAdmin && !isOwner) return { ok: false, status: 403 };
   // Nur ein aktiver Link laesst sich widerrufen (Re-Audit S4): sonst ueberschriebe ein Aufruf auf
   // einen abgerufenen Link den Nachweis mit "widerrufen" (statusOf rangiert revoked vor consumed)

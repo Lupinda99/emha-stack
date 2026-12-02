@@ -71,3 +71,29 @@ test("clearAll removes the list and the encryption key", async () => {
   clearAll(store);
   assert.deepEqual(loadList(store), []);
 });
+
+// Audit E8 (2026-12-02): Verlauf je Konto, nicht je Browserprofil.
+test("bindOwner: zweites Konto im selben Browser sieht den Verlauf des ersten nicht", async () => {
+  const { bindOwner } = require("../public/lib/history.js");
+  const store = fakeStore();
+  setEnabled(store, true);
+  await recordEntry(store, { mode: "random", value: "von-alice-123", entropyBits: 60 });
+  assert.equal(bindOwner(store, "uid-alice"), false, "Altbestand geht an das erste Konto");
+  assert.equal(loadList(store).length, 1);
+  assert.equal(bindOwner(store, "uid-alice"), false);
+  assert.equal(loadList(store).length, 1);
+  assert.equal(bindOwner(store, "uid-bob"), true);
+  assert.deepEqual(loadList(store), []);
+  assert.equal(store.getItem("pass_history_key"), null, "Schlüssel weg");
+  assert.equal(isEnabled(store), false);
+  assert.equal(bindOwner(store, ""), false, "ohne uid nichts ändern");
+});
+
+test("server.js: /api/me liefert die uid, app.js bindet den Verlauf vor dem ersten Anzeigen", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const server = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  assert.match(server, /res\.json\(\{ name: u\.name, email: u\.email, uid: u\.uid,/);
+  const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  assert.match(app, /async function init\(\) \{\s*await bindHistoryOwner\(\);\s*render\(\);/);
+});

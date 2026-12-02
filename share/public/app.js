@@ -347,6 +347,7 @@ const EVENT_LABELS = {
   download: "Heruntergeladen",
   zip: "Alles als ZIP geladen",
   aborted: "Download vor dem Start abgebrochen",
+  preview: "Vorschau angesehen",
   upload: "Datei eingegangen",
   "staff-upload": "Datei hinzugefügt",
   "staff-download": "Intern heruntergeladen",

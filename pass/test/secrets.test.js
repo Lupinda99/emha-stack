@@ -385,3 +385,18 @@ test("reveal() setzt ciphertext/iv auf einer migrierten Alt-DB erfolgreich auf N
     }
   );
 });
+
+// Audit C17 (2026-12-02): gleiche E-Mail, andere uid → fremder Link.
+test("Zeile mit uid: gleiche E-Mail mit anderer uid sieht und widerruft den Link nicht", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "a@emha.app", createdByUid: "uid-a" });
+  assert.equal(listActive(db, { createdBy: "a@emha.app", createdByUid: "uid-b", isAdmin: false }).length, 0);
+  assert.equal(listActive(db, { createdBy: "a@emha.app", isAdmin: false }).length, 0, "ohne uid auch nicht");
+  assert.equal(revoke(db, id, { createdBy: "a@emha.app", createdByUid: "uid-b", isAdmin: false }).status, 403);
+  assert.equal(revoke(db, id, { createdBy: "a@emha.app", isAdmin: false }).status, 403);
+  assert.equal(listActive(db, { createdBy: "x@emha.app", createdByUid: "uid-a", isAdmin: false }).length, 1);
+  // Altzeile ohne uid bleibt über die E-Mail erreichbar.
+  const { id: legacy } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "a@emha.app" });
+  assert.deepEqual(listActive(db, { createdBy: "a@emha.app", createdByUid: "uid-b", isAdmin: false }).map((s) => s.id), [legacy]);
+  assert.equal(revoke(db, legacy, { createdBy: "a@emha.app", createdByUid: "uid-b", isAdmin: false }).ok, true);
+});

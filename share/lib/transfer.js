@@ -58,6 +58,16 @@ function requestRoomLeft(entry, pendingUploads, { maxTotal, exceptUploadId, pend
   };
 }
 
+// Gesamtkontingent und Mindest-Freiplatz des Hosts, unabhängig vom einzelnen Link. `usedBytes` =
+// aktive Freigaben + reservierte Sitzungen. `alreadyOnDisk`: die Bytes liegen schon auf derselben
+// Platte (No-JS-Upload, multer hat nach tmp/ geschrieben) — dann zählt der Freiplatz so, wie er
+// jetzt ist, statt sie ein zweites Mal abzuziehen. Vorher prüfte der No-JS-Upload nur den Restplatz
+// des Links und füllte so das Volume über Kontingent und Mindestplatz hinaus (Audit F9, 2026-12-02).
+function globalRoomOk({ usedBytes, addBytes, maxTotal, freeBytes, minFree, alreadyOnDisk = false }) {
+  if (usedBytes + addBytes > maxTotal) return false;
+  return alreadyOnDisk ? freeBytes >= minFree : addBytes <= freeBytes - minFree;
+}
+
 // --- Vorschau ---------------------------------------------------------------------------------
 // Der gespeicherte MIME-Typ stammt vom Client (Upload-Formular bzw. Chunk-Init) und ist damit frei
 // wählbar. Inline ausgeliefert wird deshalb nur, was die Kopfbytes bestätigen: Bilder über
@@ -139,4 +149,4 @@ function sweepTmpDir(dir, activePaths, { minAgeMs = 0, now = Date.now() } = {}) 
   return removed;
 }
 
-module.exports = { reservedBytes, expireSessions, requestRoomLeft, previewType, truncateIp, uaFamily, appendEvent, sweepTmpDir, MAX_EVENTS };
+module.exports = { reservedBytes, expireSessions, requestRoomLeft, globalRoomOk, previewType, truncateIp, uaFamily, appendEvent, sweepTmpDir, MAX_EVENTS };

@@ -417,6 +417,7 @@ function createApp(options = {}) {
   const CODE_LIMITS_BROWSER = [{ windowMs: 15 * 60 * 1000, limit: 5 }];
   const CODE_LIMITS_IP = [{ windowMs: 15 * 60 * 1000, limit: 20 }];
   const CODE_LIMITS_EMAIL = [{ windowMs: 24 * 60 * 60 * 1000, limit: 10 }];
+  const CODE_WRONG_MESSAGE = "Der Code stimmt nicht oder ist abgelaufen. Bitte prüfen Sie die Ziffern oder fordern Sie einen neuen Link an.";
   app.post("/api/session/code", async (req, res) => {
     const nonce = loginNonceOf(req);
     if (!nonce) return res.status(401).json({ error: CODE_OTHER_BROWSER_MESSAGE, code: "anderer-browser" });
@@ -445,10 +446,12 @@ function createApp(options = {}) {
             burned = true;
           }
         }
-        if (burned) return res.status(429).json({ error: "Zu viele falsche Codes. Bitte fordern Sie einen neuen Anmeldelink an." });
+        // Audit E10 (2026-12-02): verbrannt wird weiterhin, die Antwort ist aber dieselbe wie bei
+        // einem falschen Code — ein 429 nur für bekannte Adressen verriet, ob es sie im Portal gibt.
+        if (burned) return res.status(401).json({ error: CODE_WRONG_MESSAGE });
       }
       if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
-      return res.status(401).json({ error: "Der Code stimmt nicht oder ist abgelaufen. Bitte prüfen Sie die Ziffern oder fordern Sie einen neuen Link an." });
+      return res.status(401).json({ error: CODE_WRONG_MESSAGE });
     }
     startSession(req, res, result, "code");
   });

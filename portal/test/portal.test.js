@@ -1172,7 +1172,10 @@ test("Code statt Link: Fehlversuche zählen auch je Adresse (10 am Tag), danach 
   for (let i = 0; i < 10; i++) ins.run(`login-code-email:${eh}`, Date.now());
   const wrong = String((Number(mail.code) + 3) % 1000000).padStart(6, "0");
   const r = await call("POST", "/api/session/code", { body: { code: wrong }, nonce: mine });
-  assert.equal(r.status, 429);
+  // Audit E10 (2026-12-02): dieselbe Antwort wie bei einem falschen Code (vorher 429 nur für
+  // bekannte Adressen — ein Orakel); verbrannt wird trotzdem.
+  assert.equal(r.status, 401);
+  assert.match(r.data.error, /Code stimmt nicht/);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM login_tokens WHERE email_hash = ? AND used_at IS NULL").get(eh).n, 0, "alle Links der Adresse verbrannt");
   assert.equal((await call("POST", "/api/session/code", { body: { code: mail.code }, nonce: mine })).status, 401);
   db.exec("DELETE FROM rate_events");
@@ -1233,4 +1236,51 @@ test("unbekannte Adresse im Browser: 404-Seite im Portal-Layout, API bleibt JSON
 test("Anmeldeseite: der lange Code-Knopf bricht um, statt die Seite zu weiten (kein Querscroll bei 375 px)", () => {
   const css = fs.readFileSync(path.join(__dirname, "..", "public", "portal.css"), "utf8");
   assert.match(css, /#code-toggle \{ white-space: normal;/);
+});
+
+// --- Audit 2026-12-02 (E9/E10) ------------------------------------------------------------------
+
+test("E9: Anfragen eines Fremden verbrauchen weder das Adressbudget des Kontakts noch entwerten sie seinen Link", async () => {
+  db.exec("DELETE FROM rate_events");
+  const email = "e9@ostermann.example";
+  setupContact({ contactId: "c-e9", email, name: "E9 Kontakt" });
+  const victimIp = { "X-Forwarded-For": "198.51.100.20" };
+  const attackerIp = { "X-Forwarded-For": "203.0.113.50" };
+  let before = state.sentMail.length;
+  const own = await call("POST", "/api/login", { body: { email }, headers: victimIp, raw: true, nonce: null });
+  const victimNonce = (own.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
+  await waitFor(() => state.sentMail.length > before);
+  const victimToken = decodeURIComponent(state.sentMail[state.sentMail.length - 1].link.split("#t=")[1]);
+  // Der Fremde schöpft „sein“ Adressbudget aus (3 je 15 min), jedes Mal mit frischer Nonce.
+  for (let i = 0; i < 4; i++) await call("POST", "/api/login", { body: { email }, headers: attackerIp, nonce: null });
+  await settled();
+  before = state.sentMail.length;
+  // Der Link des Kontakts gilt weiter …
+  assert.equal((await call("POST", "/api/session", { body: { token: victimToken }, nonce: victimNonce, headers: victimIp })).status, 200);
+  // … und er bekommt auch einen neuen.
+  await call("POST", "/api/login", { body: { email }, headers: victimIp, nonce: victimNonce });
+  await waitFor(() => state.sentMail.length > before);
+  db.exec("DELETE FROM rate_events");
+});
+
+test("E10: verbrannte bekannte Adresse und unbekannte Adresse antworten gleich (401, gleicher Text)", async () => {
+  db.exec("DELETE FROM rate_events");
+  const before = state.sentMail.length;
+  const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true, nonce: null });
+  const known = (login.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
+  await waitFor(() => state.sentMail.length > before);
+  const mail = state.sentMail[state.sentMail.length - 1];
+  const eh = emailHash("petra@ostermann.example");
+  const ins = db.prepare("INSERT INTO rate_events (bucket, ts, value) VALUES (?, ?, 1)");
+  for (let i = 0; i < 10; i++) ins.run(`login-code-email:${eh}`, Date.now());
+  const wrong = String((Number(mail.code) + 5) % 1000000).padStart(6, "0");
+  const burned = await call("POST", "/api/session/code", { body: { code: wrong }, nonce: known });
+  const unk = await call("POST", "/api/login", { body: { email: "niemand-e10@example.com" }, raw: true, nonce: null });
+  const unknownNonce = (unk.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
+  await settled();
+  const unknown = await call("POST", "/api/session/code", { body: { code: wrong }, nonce: unknownNonce });
+  assert.equal(burned.status, unknown.status);
+  assert.equal(burned.status, 401);
+  assert.deepEqual(burned.data, unknown.data);
+  db.exec("DELETE FROM rate_events");
 });

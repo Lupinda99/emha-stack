@@ -99,13 +99,17 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
   //   - nach Ablauf wird der alte Stand sofort geliefert und im Hintergrund erneuert,
   //   - ein Fehlschlag behält den letzten bekannten Stand; nie geladen = leere Menge = nichts
   //     ausblenden. Ein Ausfall darf nie alles verschwinden lassen.
-  let trash = { loaded: false, at: 0, ids: new Set(), dir: EMPTY_DIRECTORY, pending: null };
+  //   - Ausnahme öffentliche Pfade (Audit E6, 2026-12-02): trashKnown() sagt, ob je ein Abruf
+  //     gelungen ist. Solange nicht (Kaltstart bei weg gebliebenem Kundenstamm), sperren
+  //     routes/public.js kundenbezogene Träger, statt sie offen auszuliefern.
+  let trash = { loaded: false, ok: false, at: 0, ids: new Set(), dir: EMPTY_DIRECTORY, pending: null };
 
   function refreshTrash() {
     if (trash.pending) return trash.pending;
     trash.pending = (async () => {
       let ids = new Set();
       let dir = EMPTY_DIRECTORY;
+      let ok = trash.ok;
       try {
         const res = await serviceFetch("customers", `${root}/api/internal/customers?since=0`, {
           fetch: doFetch,
@@ -118,13 +122,14 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
         const rows = Array.isArray(data.customers) ? data.customers : [];
         ids = trashedIdsOf(rows);
         dir = directoryOf(rows);
+        ok = true;
       } catch {
         // Fehlschlag: der letzte bekannte Stand bleibt (leer nur, wenn noch nie geladen); der
         // Zeitstempel verhindert, dass jeder Aufruf erneut bis zum Timeout wartet.
         ids = trash.ids;
         dir = trash.dir;
       }
-      trash = { loaded: true, at: now(), ids, dir, pending: null };
+      trash = { loaded: true, ok, at: now(), ids, dir, pending: null };
       return ids;
     })();
     return trash.pending;
@@ -147,7 +152,12 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
     return trash.dir;
   }
 
-  return { list, exists, trashedIds, directory };
+  // Ohne Anbindung an den Kundenstamm gibt es keinen Papierkorb — dann gilt der Stand als bekannt.
+  function trashKnown() {
+    return !serviceAuth.canCall("customers") || trash.ok;
+  }
+
+  return { list, exists, trashedIds, directory, trashKnown };
 }
 
 // Eine gemeinsame Instanz für alle Routen, damit Liste, Detail und öffentliche Pfade denselben

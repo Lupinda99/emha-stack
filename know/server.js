@@ -31,7 +31,7 @@ const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { migratePostgres } = require("@emha/stack-core/migrate");
 const { buildKnowExport } = require("./lib/customerExport");
 const { buildConfidencePhrase } = require("./lib/confidence");
-const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
+const { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks } = require("./lib/shareLinks");
 const { createPortalStore, validateSection, validateItem, canModify, canReorder, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { loadHandbook, tableOfContents, chapterPayload, searchHandbook } = require("./lib/handbook");
@@ -48,6 +48,7 @@ const knowEvents = require("./lib/know-events");
 const { PERMS } = require("./lib/permissions");
 const OBJECT_REF = require("@emha/stack-core/object-ref");
 const RELATED = require("./lib/related");
+const { isEntryOwner } = require("./lib/owner");
 const ASSISTANT_CATALOG = require("./lib/assistant-catalog");
 const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
@@ -138,6 +139,14 @@ const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL });
 function trashedIds() {
   return customersProxy.trashedIds();
 }
+// Öffentliche Freigabelinks (Audit E6): Kunde im Papierkorb → gesperrt; Papierkorb-Stand seit dem
+// Start noch nie geladen → kundenbezogene Einträge ebenfalls gesperrt (fail-closed). Listen und
+// Oberfläche bleiben bei trashedIds() (nichts ausblenden, wenn unbekannt).
+async function publicTrashBlocked(row) {
+  const state = await customersProxy.trashState();
+  if (row && row.customer_central_id && !state.loaded) return true;
+  return isTrashedRow(row, state.ids);
+}
 
 // K1 (Tiefe-Runde 2026-09-26): Kundenbezug über die zentrale Kennung. Ein Kundenwunsch (Kennung aus
 // dem Filter/Deep-Link/Console oder ein Name aus „kunde:“/Freitext) wird über das Kundenverzeichnis
@@ -227,10 +236,21 @@ app.get("/api/internal/export", (req, res) => exportCustomer(req, res));
 // derselbe Sichtbarkeitsfilter wie die Oberfläche gelten -- dafür gibt es die eigene Route
 // GET /api/internal/console-search weiter unten. customers ruft für den Console-Fan-out
 // ausschließlich diese, nie die hier.
+//
+// Audit C13 (2026-12-02): das Dienst-Token allein reicht nicht mehr. Der Aufrufer reicht den
+// Endnutzer durch (X-Console-Actor = Benutzername, X-Console-Groups = Gruppen mit „|“); ohne
+// tool-know (bzw. admins) und „Einträge lesen“ bleibt die Antwort leer — sonst war die Suche ein
+// Orakel über alle KB-Titel für jeden doku-/tickets-Nutzer.
+async function internalEndUserMay(req, permission = "know.lesen") {
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  return RELATED.mayRead(headerUtf8(req, "X-Console-Actor"), groups, PERMS, permission);
+}
+
 const INTERNAL_SEARCH_LIMIT = 5;
 app.get("/api/internal/search", async (req, res) => {
   const q = String(req.query.q || "").trim();
   if (!q) return res.json({ items: [] });
+  if (!(await internalEndUserMay(req))) return res.json({ items: [] });
   try {
     const trash = trashFilterClause(await trashedIds(), 3);
     const { rows } = await pool.query(
@@ -260,9 +280,13 @@ function internalAsker(req) {
   const who = headerUtf8(req, "X-Asked-By").slice(0, 200) || "unbekannt";
   return `${app}:${who}`;
 }
-app.post("/api/internal/assistant", express.json({ limit: "64kb" }), rateLimit.perUser(15, "assistant", internalAsker), (req, res) =>
-  answerAssistant(req, res, internalAsker(req))
-);
+app.post("/api/internal/assistant", express.json({ limit: "64kb" }), rateLimit.perUser(15, "assistant", internalAsker), async (req, res) => {
+  // Audit C13: Antworten aus KB-Inhalten nur für Nutzer mit Leserecht in know.
+  if (!(await internalEndUserMay(req))) {
+    return res.json({ answer: "Für Wissen fehlt dir die Berechtigung.", found: false, sources: [] });
+  }
+  return answerAssistant(req, res, internalAsker(req));
+});
 
 // Console-Fan-out (2026-09-22, Ops-Console-Vertrag 1.1 + Sicherheitsbericht 3.2): eigene Route
 // statt eines scope=-Parameters auf /api/internal/search oben, damit ein vergessenes Query-Flag
@@ -400,6 +424,11 @@ app.post(
   express.json({ limit: "256kb" }),
   rateLimit.perUser(TICKET_ENTRY_LIMIT, "ticket-entry", internalAsker),
   async (req, res) => {
+    // Audit C14 (2026-12-02): anlegen nur, wer in know schreiben darf (tool-know bzw. admins und
+    // „know.schreiben“) — das tickets-Recht allein reichte bisher.
+    if (!(await internalEndUserMay(req, "know.schreiben"))) {
+      return res.status(403).json({ error: "Keine Berechtigung, in Wissen Einträge anzulegen." });
+    }
     // Schon verknüpft? tickets schickt die gemerkte Eintragsnummer mit. Gibt es den Eintrag noch,
     // kommt er zurück (kein zweiter Artikel, kein KI-Aufruf); wurde er in know gelöscht, entsteht
     // ein neuer — sonst zeigte das Ticket für immer auf einen toten Link.
@@ -574,6 +603,10 @@ async function initDb() {
 
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+// Ersteller-Kennung für Besitzprüfungen (lib/owner.js): uid zuerst, E-Mail nur bei Altbestand.
+function ownerKeyOf(req) {
+  return { id: currentUser(req), uid: headerUtf8(req, "X-Authentik-Uid") };
 }
 
 // Name zur Kennung merken (siehe people in schema.sql). Nur wenn Authentik einen Namen schickt;
@@ -1022,8 +1055,8 @@ app.post("/api/entries", async (req, res) => {
   if (!centralId && vis.visibility === "kunde") centralId = centralIdForName(vis.customer, await customersProxy.directory());
   try {
     const result = await pool.query(
-      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template, created_by_uid)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
       [
         title,
         category || "Sonstiges",
@@ -1036,6 +1069,7 @@ app.post("/api/entries", async (req, res) => {
         vis.customer,
         centralId,
         getTemplate(template).key,
+        headerUtf8(req, "X-Authentik-Uid") || null,
       ]
     );
     knowEvents.entryChanged("knowledge.created", result.rows[0], currentUser(req));
@@ -1335,6 +1369,12 @@ app.patch("/api/entries/:id", async (req, res) => {
     if (existing.portal_visible && !result.rows[0].portal_visible) {
       await logEntryEvent(client, existing.id, title, "portal_hidden", { reason: "Sichtbarkeit oder Kunde geändert" }, currentUser(req));
     }
+    // Audit E7: neuer Sichtbarkeitsbereich → bestehende öffentliche Links widerrufen.
+    if (shareScopeChanged(existing, result.rows[0])) {
+      for (const linkId of await revokeOpenLinks(client, existing.id)) {
+        await logEntryEvent(client, existing.id, title, "share_revoked", { linkId, reason: "Sichtbarkeit oder Kunde geändert" }, currentUser(req));
+      }
+    }
     await client.query("COMMIT");
     knowEvents.entryChanged("knowledge.updated", result.rows[0], currentUser(req));
     // K-R1: Der Kunde sieht weiter die freigegebene Fassung; die Oberfläche weist auf die Abweichung hin.
@@ -1388,6 +1428,11 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     );
     if (existing.portal_visible && !result.rows[0].portal_visible) {
       await logEntryEvent(pool, existing.id, v.title, "portal_hidden", { reason: "Version mit anderer Sichtbarkeit wiederhergestellt" }, currentUser(req));
+    }
+    if (shareScopeChanged(existing, result.rows[0])) {
+      for (const linkId of await revokeOpenLinks(pool, existing.id)) {
+        await logEntryEvent(pool, existing.id, v.title, "share_revoked", { linkId, reason: "Version mit anderer Sichtbarkeit wiederhergestellt" }, currentUser(req));
+      }
     }
     knowEvents.entryChanged("knowledge.updated", result.rows[0], currentUser(req));
     // K-R1: Wiederherstellen ändert nur den Arbeitsstand — das Portal bleibt bei der freigegebenen Fassung.
@@ -1578,9 +1623,9 @@ app.patch("/api/attachments/:id/portal", async (req, res) => {
 // Kollegen) erwünscht ist -- nur das endgültige Entfernen eines fremden Eintrags nicht.
 app.delete("/api/entries/:id", async (req, res) => {
   try {
-    const owner = await pool.query(`SELECT created_by, portal_visible FROM entries WHERE id = $1`, [req.params.id]);
+    const owner = await pool.query(`SELECT created_by, created_by_uid, portal_visible FROM entries WHERE id = $1`, [req.params.id]);
     if (owner.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
-    if (!isAdminReq(req) && owner.rows[0].created_by !== currentUser(req)) {
+    if (!isAdminReq(req) && !isEntryOwner(owner.rows[0], ownerKeyOf(req))) {
       return res.status(403).json({ error: "Nur der Ersteller oder Admins können diesen Eintrag löschen." });
     }
     // K-R1: Ein im Kundenportal sichtbarer Eintrag verschwindet beim Kunden — dafür braucht es das
@@ -1710,9 +1755,9 @@ app.post("/api/entries/:id/share", async (req, res) => {
   const valid = validateExpiresInDays(req.body.expires_in_days);
   if (valid.error) return res.status(400).json({ error: valid.error });
   try {
-    const entry = await pool.query(`SELECT id, title, created_by, visibility, customer FROM entries WHERE id = $1`, [req.params.id]);
+    const entry = await pool.query(`SELECT id, title, created_by, created_by_uid, visibility, customer FROM entries WHERE id = $1`, [req.params.id]);
     if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
-    if (!isAdminReq(req) && entry.rows[0].created_by !== currentUser(req)) {
+    if (!isAdminReq(req) && !isEntryOwner(entry.rows[0], ownerKeyOf(req))) {
       return res.status(403).json({ error: "Nur der Ersteller oder Admins können einen Freigabelink erstellen." });
     }
     // Interne Notizen und Kundeneinträge nur nach ausdrücklicher Bestätigung öffentlich machen —
@@ -1827,7 +1872,7 @@ app.get("/share/:token", shareLimiter, async (req, res) => {
     }
     const e = entryRes.rows[0];
     // Öffentliche Seite eines Eintrags, dessen Kunde im Papierkorb liegt: 404 mit Hinweis, ohne Inhalt.
-    if (isTrashedRow(e, await trashedIds())) {
+    if (await publicTrashBlocked(e)) {
       return res.status(404).send(renderSharePage({ title: TRASH_MESSAGE, statusCode: 404, bodyHtml: `<p class="empty">${TRASH_MESSAGE}. Diese Anleitung ist nicht mehr verfügbar.</p>` }));
     }
     pool
@@ -1867,7 +1912,7 @@ app.get("/share/:token/attachments/:attachmentId/download", shareLimiter, async 
       [req.params.attachmentId, linkRes.rows[0].entry_id]
     );
     if (attRes.rows.length === 0) return res.status(404).send("nicht gefunden");
-    if (isTrashedRow(attRes.rows[0], await trashedIds())) return res.status(404).send(TRASH_MESSAGE);
+    if (await publicTrashBlocked(attRes.rows[0])) return res.status(404).send(TRASH_MESSAGE);
     const att = attRes.rows[0];
     res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
   } catch (err) {

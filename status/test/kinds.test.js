@@ -129,3 +129,24 @@ test("every kind has a config whitelist", () => {
 test("a config that is not an object is treated as empty, never as an error", () => {
   for (const value of [null, undefined, "x", 5, []]) assert.equal(validateKindConfig("smtp", value), null, String(value));
 });
+
+// Audit C20 (2026-12-02): gespeichertes Basic-Auth-Passwort nicht an ein neues Ziel schicken.
+test("dropCredentialsOnNewOrigin: anderer Ursprung ohne neues Passwort → Passwort weg", () => {
+  const { dropCredentialsOnNewOrigin } = require("../lib/kinds");
+  const config = { basicAuthUser: "mon", basicAuthPass: "geheim", keyword: "ok" };
+  const moved = dropCredentialsOnNewOrigin(config, { oldTarget: "https://intern.example.test/health", newTarget: "https://angreifer.example/x", bodyConfig: { keyword: "ok" } });
+  assert.equal(moved.basicAuthPass, undefined);
+  assert.equal(moved.basicAuthUser, "mon");
+  assert.equal(config.basicAuthPass, "geheim", "Eingabe unverändert");
+  // Gleicher Ursprung, nur anderer Pfad: bleibt.
+  assert.equal(dropCredentialsOnNewOrigin(config, { oldTarget: "https://intern.example.test/health", newTarget: "https://intern.example.test/other" }).basicAuthPass, "geheim");
+  // Port oder Schema anders = anderer Ursprung.
+  assert.equal(dropCredentialsOnNewOrigin(config, { oldTarget: "https://intern.example.test/", newTarget: "http://intern.example.test/" }).basicAuthPass, undefined);
+  // Neues Passwort mitgeschickt: gilt.
+  assert.equal(dropCredentialsOnNewOrigin({ ...config, basicAuthPass: "neu" }, { oldTarget: "https://a.example/", newTarget: "https://b.example/", bodyConfig: { basicAuthPass: "neu" } }).basicAuthPass, "neu");
+  // Nicht lesbares Ziel: lieber weg.
+  assert.equal(dropCredentialsOnNewOrigin(config, { oldTarget: "kaputt", newTarget: "kaputt" }).basicAuthPass, undefined);
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "server.js"), "utf8");
+  const put = src.slice(src.indexOf('app.put("/api/monitors/:id"'), src.indexOf("UPDATE monitors SET name = ?"));
+  assert.match(put, /dropCredentialsOnNewOrigin\(config, \{ oldTarget: row\.target, newTarget: req\.body\.target, bodyConfig: req\.body\.config \}\)/);
+});

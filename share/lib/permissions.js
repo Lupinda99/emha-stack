@@ -34,7 +34,19 @@ function mayManageForeign(req) {
 // Liste: mit „share.alle-sehen“ alle, sonst nur eigene. „share.fremde-verwalten“ allein erweitert
 // das bewusst nicht (Review Welle 2: der Download war breiter als die Liste).
 function canViewShare(entry, requester, { seeAll }) {
-  return !!entry && (seeAll || entry.createdBy === requester);
+  return !!entry && (seeAll || isShareOwner(entry, requester));
 }
 
-module.exports = { RULES, guard, PERMS, mayManageForeign, canViewShare };
+// Besitz einer Freigabe (Audit C19, 2026-12-02). `requester` ist { id, uid } (id = E-Mail oder
+// Benutzername wie bisher, uid = X-Authentik-Uid) oder — Altaufrufer — nur die id als String.
+// Freigaben mit gespeicherter Ersteller-uid gehören ausschließlich dieser uid: eine geänderte oder
+// doppelt vergebene E-Mail-Adresse macht niemanden mehr zum Besitzer fremder Freigaben. Ältere
+// Freigaben ohne uid bleiben über die E-Mail erreichbar, damit nichts verwaist.
+function isShareOwner(entry, requester) {
+  if (!entry) return false;
+  const req = typeof requester === "string" ? { id: requester, uid: "" } : requester || {};
+  if (entry.createdByUid) return !!req.uid && entry.createdByUid === req.uid;
+  return !!req.id && entry.createdBy === req.id;
+}
+
+module.exports = { RULES, guard, PERMS, mayManageForeign, canViewShare, isShareOwner };

@@ -105,3 +105,30 @@ test("trashedIds(): nie geladen + Kundenstamm weg -> leere Menge; Zusammenführu
   ]);
   assert.deepEqual([...ids].sort(), ["C", "D"]);
 });
+
+// Audit E6 (2026-12-02): öffentliche Pfade sperren kundenbezogene Träger, solange der Papierkorb
+// seit dem Start nie geladen wurde (fail-closed); Listen bleiben bei der leeren Menge.
+test("trashKnown(): erst nach einem gelungenen Abruf true; danach bleibt der Stand bekannt", async () => {
+  let up = false;
+  const proxy = createCustomersProxy({
+    secret: "s",
+    cacheMs: 0,
+    fetchImpl: async () => {
+      if (!up) throw new Error("weg");
+      return { ok: true, status: 200, json: async () => ({ customers: [{ id: "c1", deletedAt: 1 }] }) };
+    },
+  });
+  await proxy.trashedIds();
+  assert.equal(proxy.trashKnown(), false);
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  up = true;
+  await proxy.trashedIds(); // abgelaufen: Erneuerung läuft im Hintergrund
+  await settle();
+  assert.equal(proxy.trashKnown(), true);
+  up = false;
+  await proxy.trashedIds();
+  await settle();
+  assert.equal(proxy.trashKnown(), true);
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "..", "routes", "public.js"), "utf8");
+  assert.match(src, /if \(typeof proxy\.trashKnown === "function" && !proxy\.trashKnown\(\)\) return true;/);
+});

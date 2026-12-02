@@ -26,6 +26,15 @@ const LIMITS_EMAIL = [
   { windowMs: 15 * 60 * 1000, limit: 3 },
   { windowMs: 24 * 60 * 60 * 1000, limit: 10 },
 ];
+// Audit E9 (2026-12-02): das Adressbudget oben gilt je ANFRAGENDEM (Netz /24 bzw. IPv6 /64), nicht
+// je Adresse allein — sonst sperrte ein Fremder mit zehn Anfragen am Tag den Kontakt aus. Über alle
+// Anfragenden hinweg bleibt eine weichere Grenze, damit niemand das Postfach des Kontakts flutet.
+const LIMITS_EMAIL_TOTAL = [{ windowMs: 24 * 60 * 60 * 1000, limit: 30 }];
+
+// Schlüssel des Anfragenden für das Adressbudget: das Netz, nicht die frei wählbare Browser-Nonce.
+function requesterKey(ip) {
+  return (ip && (ipv4Net24(ip) || bucketIp(ip))) || "ohne-ip";
+}
 // Review 2026-09-24, Befund 4: das globale Fenster darf nur tatsächlich VERSENDETE Mails zählen --
 // vorher zählte jeder Anmeldeversuch, egal ob die Adresse überhaupt existierte, also konnte jeder
 // unbekannte Wert genauso den Schutzschalter auslösen wie ein echter Massenversand. `peek()` prüft
@@ -63,7 +72,9 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, browserHas
     // Befund 5: der Adress-Bucket wird nur noch GEPRÜFT und erst bei einem echten Kandidaten
     // gebucht -- Anfragen für unbekannte Adressen verbrauchen damit nichts mehr.
     const eHash = emailHash(normalized);
-    if (!RL.peekAll(db, `login-email:${eHash}`, LIMITS_EMAIL, now)) return;
+    const emailBucket = `login-email:${eHash}:${sha256Hex(requesterKey(ip)).slice(0, 16)}`;
+    if (!RL.peekAll(db, emailBucket, LIMITS_EMAIL, now)) return;
+    if (!RL.peekAll(db, `login-email-total:${eHash}`, LIMITS_EMAIL_TOTAL, now)) return;
 
     // Nur PRÜFEN (nicht verbrauchen) -- ob überhaupt noch Luft im globalen Fenster ist, bevor
     // Kandidatensuche und Tokenerzeugung überhaupt anlaufen.
@@ -76,14 +87,16 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, browserHas
 
     const candidates = await customersClient.loginCandidates(normalized);
     if (!candidates.length) return;
-    if (!RL.allow(db, `login-email:${eHash}`, LIMITS_EMAIL, now)) return;
+    if (!RL.allow(db, emailBucket, LIMITS_EMAIL, now)) return;
+    if (!RL.allow(db, `login-email-total:${eHash}`, LIMITS_EMAIL_TOTAL, now)) return;
 
     const links = [];
     for (const c of candidates) {
       if (!c || !c.contactId || !c.customerId) continue;
-      // "nur der jüngste gilt": alle noch gültigen Token dieses Kontakts werden entwertet, bevor
-      // der neue entsteht.
-      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, c.contactId);
+      // "nur der jüngste gilt" — je Browser (Audit E9): entwertet werden die offenen Token dieses
+      // Kontakts aus DEMSELBEN Browser (gleiche Nonce; ohne Nonce: die ungebundenen). Kontaktweit
+      // machte jede fremde Anfrage den gerade erhaltenen Link des Kontakts ungültig.
+      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL AND browser_hash IS ?").run(now, c.contactId, browserHash || null);
       const token = randomToken();
       // Nahtstellen R3: an einen Browser gebundener Link bekommt zusätzlich einen 6-stelligen Code
       // (Link am Handy geöffnet, Anmeldung am PC angefordert → Code am PC eingeben).
@@ -116,4 +129,4 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, browserHas
   }
 }
 
-module.exports = { requestLogin, ipv4Net24, loginCode, codeHash, TOKEN_TTL_MS };
+module.exports = { requestLogin, ipv4Net24, requesterKey, loginCode, codeHash, TOKEN_TTL_MS };

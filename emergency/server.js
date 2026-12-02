@@ -702,7 +702,7 @@ function createApp() {
       return null;
     }
     // E13: Nummern mit entzogener Einwilligung zeigt das Portal auch aus der Freigabe nicht mehr.
-    return { row, snap: staffConsent.redactContacts(snap, revokedContactIds(row.customer_id)) };
+    return { row, snap: staffConsent.redactContacts(snap, releaseRedactionIds(row.customer_id)) };
   }
   const portalRouter = express.Router();
   portalRouter.use((req, res, next) => {
@@ -1192,6 +1192,7 @@ function createApp() {
       return res.json({ ok: true });
     }
     db.prepare("DELETE FROM customers WHERE id = ?").run(req.customer.id);
+    db.prepare("DELETE FROM consent_redactions WHERE customer_id = ?").run(req.customer.id);
     res.json({ ok: true });
   });
 
@@ -1244,9 +1245,26 @@ function createApp() {
     revokedIds: db.prepare("SELECT id FROM contacts WHERE customer_id = ? AND consent_revoked_at IS NOT NULL"),
     mark: db.prepare("UPDATE contacts SET consent_revoked_at = ?, consent_reviewed_at = NULL WHERE id = ?"),
     unmark: db.prepare("UPDATE contacts SET consent_revoked_at = NULL, consent_reviewed_at = NULL WHERE id = ?"),
+    // Audit E5 (migrations/202612022100_consent_redactions.sql): gelöscht oder ohne erneute
+    // Einwilligung entmarkiert — freigegebene Fassungen schwärzen weiter.
+    keptIds: db.prepare("SELECT contact_id FROM consent_redactions WHERE customer_id = ?"),
+    keep: db.prepare("INSERT OR IGNORE INTO consent_redactions (customer_id, contact_id, source_username, created_at) VALUES (?, ?, ?, ?)"),
+    release: db.prepare("DELETE FROM consent_redactions WHERE contact_id = ?"),
   };
   function revokedContactIds(customerId) {
     return new Set(consentQ.revokedIds.all(customerId).map((r) => r.id));
+  }
+  // Für FREIGEGEBENE Fassungen (Portal, PDF einer Freigabe): live markierte Kontakte plus die
+  // gemerkten. Der aktuelle Stand bleibt bei revokedContactIds — dort steht nach einer Änderung
+  // die neue Nummer, die der Bearbeiter bewusst eingetragen hat.
+  function releaseRedactionIds(customerId) {
+    const ids = revokedContactIds(customerId);
+    for (const r of consentQ.keptIds.all(customerId)) ids.add(r.contact_id);
+    return ids;
+  }
+  // Nur innerhalb von write() aufrufen.
+  function keepRedaction(contact, now = Date.now()) {
+    if (contact && contact.consent_revoked_at) consentQ.keep.run(contact.customer_id, contact.id, contact.source_username || "", now);
   }
   async function runStaffConsentSync({ now = Date.now() } = {}) {
     const staff = await fetchStaffContacts({ limit: 5000 });
@@ -1262,6 +1280,7 @@ function createApp() {
     for (const c of unmark) {
       write(() => {
         consentQ.unmark.run(c.id);
+        consentQ.release.run(c.id); // erneute Einwilligung: auch alte Fassungen wieder ungeschwärzt
         logRevision(c.customer_id, null, `Einwilligung erneut erteilt („Mein Profil“): Nummern von ${quoted(c.name)} wieder sichtbar`, { entity: "contact", entityId: c.id }, "System (Einwilligungs-Abgleich)");
       });
     }
@@ -1311,6 +1330,7 @@ function createApp() {
       reviewedAt = null;
     }
     write(() => {
+      if (!revokedAt) keepRedaction(req.child);
       db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ?, source_username = ?, consent_revoked_at = ?, consent_reviewed_at = ? WHERE id = ?")
         .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, source, revokedAt, reviewedAt, req.child.id);
       logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} geändert`, { entity: "contact", entityId: req.child.id, ...diffFields(req.child, c, releases.CONTACT_FIELDS) });
@@ -1346,6 +1366,7 @@ function createApp() {
 
   app.delete("/api/customers/:id/contacts/:cid", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
     write(() => {
+      keepRedaction(req.child);
       db.prepare("DELETE FROM contacts WHERE id = ?").run(req.child.id);
       logRevision(req.customer.id, req, `Kontakt ${quoted(req.child.name)} gelöscht`, { entity: "contact", entityId: req.child.id, ...diffFields(req.child, null, releases.CONTACT_FIELDS) });
     });
@@ -1969,7 +1990,17 @@ function createApp() {
 
   // Vorschau: eine ausdrückliche Nutzerhandlung ("Aus doku übernehmen" geklickt) — Fehler dürfen
   // hier laut sein (503/409), die Oberfläche zeigt sie mit stackDialog.error.
+  // Audit C11 (2026-12-02): die Vorschau zeigt doku-Daten (Netze, Geräte-IPs, Provider-
+  // Kundennummern), die doku selbst nur tool-doku zeigt. Ohne doku-Zugang deshalb keine Vorschau,
+  // keine Übernahme und kein Aktualitäts-Hinweis.
+  function mayReadDoku(req) {
+    const u = authUser(req);
+    return u.isAdmin || u.groups.includes("tool-doku");
+  }
+  const NO_DOKU_ACCESS = "Für die Übernahme aus doku fehlt dir der Zugang zu doku.";
+
   app.get("/api/customers/:id/doku-import/preview", loadCustomer, async (req, res) => {
+    if (!mayReadDoku(req)) return res.status(403).json({ error: NO_DOKU_ACCESS });
     if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
     let facts;
     try {
@@ -1987,7 +2018,7 @@ function createApp() {
   // Aktualitäts-Hinweis: beim Öffnen des Plans abgefragt, deshalb mit kurzem Zeitlimit und ohne
   // Fehler nach außen — ein nicht erreichbares doku darf den Plan nie blockieren (Auftrag Punkt 2).
   app.get("/api/customers/:id/doku-import/status", loadCustomer, async (req, res) => {
-    if (!dokuAvailableFor(req.customer)) return res.json({ checked: false });
+    if (!mayReadDoku(req) || !dokuAvailableFor(req.customer)) return res.json({ checked: false });
     try {
       const facts = await fetchDokuFacts({
         baseUrl: DOKU_URL,
@@ -2019,6 +2050,7 @@ function createApp() {
   // Client-Stand der Vorschau übernommen) — sonst könnte eine veraltete oder manipulierte Vorschau
   // etwas anderes schreiben, als gerade in doku steht.
   app.post("/api/customers/:id/doku-import/apply", loadCustomer, async (req, res) => {
+    if (!mayReadDoku(req)) return res.status(403).json({ error: NO_DOKU_ACCESS });
     if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
     const keys = req.body && Array.isArray(req.body.keys) ? req.body.keys.map(String).filter(Boolean) : null;
     if (!keys || keys.length === 0) return res.status(400).json({ error: "keys: mindestens ein Eintrag erforderlich" });
@@ -2269,7 +2301,7 @@ function createApp() {
     } catch {
       return res.status(500).json({ error: "Festgeschriebene Fassung ist nicht lesbar" });
     }
-    snap = staffConsent.redactContacts(snap, revokedContactIds(req.customer.id)); // E13
+    snap = staffConsent.redactContacts(snap, releaseRedactionIds(req.customer.id)); // E13, Audit E5
     const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
       ...pdfPartsOf(snap, row.released_at),

@@ -25,13 +25,15 @@ const { searchEntryUrl, summaryUrl } = require("./customersInternal");
 
 const MAX_ITEMS = 5;
 
-async function mayRead(actor, groups, perms) {
+// `permission`: Standard „Einträge lesen“; die internen Pfade für tickets/doku fragen damit auch
+// „know.schreiben“ ab (Audit C13/C14, 2026-12-02: Endnutzerrecht statt nur Dienst-Token).
+async function mayRead(actor, groups, perms, permission = "know.lesen") {
   if (!actor) return false;
   if (groups.includes("admins")) return true;
   if (!groups.includes("tool-know")) return false;
   try {
     const answer = await perms.permissionsFor(actor);
-    return !perms.isLocked(answer) && answer.permissions.has("know.lesen");
+    return !perms.isLocked(answer) && answer.permissions.has(permission);
   } catch {
     return false;
   }

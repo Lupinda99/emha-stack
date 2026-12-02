@@ -31,3 +31,18 @@ test("enrich tolerates missing everything", () => {
   assert.equal(e.bot_reason, "empty-ua");
   assert.equal(e.referrer_host, null);
 });
+
+// Audit F5 (2026-12-02): anonyme Treffer dürfen keine beliebig großen Felder schreiben.
+test("enrich kürzt referrer_host auf 253 Zeichen, auch bei 15-KB-Referer", () => {
+  const { referrerHost, clip } = require("../../lib/enrich");
+  const e = enrich(fakeReq({ ip: "", headers: { referer: `https://${"a".repeat(15000)}/` } }));
+  assert.ok(e.referrer_host === null || e.referrer_host.length <= 253);
+  assert.ok(e.referrer.length <= 2048);
+  assert.equal(referrerHost(`https://${"b".repeat(300)}.example/`).length <= 253, true);
+  assert.equal(referrerHost(["https://x.example/"]), null);
+  assert.equal(clip("x".repeat(5000)).length, 200);
+  assert.equal(clip(""), null);
+  const pub = require("fs").readFileSync(require("path").join(__dirname, "..", "..", "routes", "public.js"), "utf8");
+  assert.doesNotMatch(pub, /String\(req\.query\.utm_/);
+  assert.match(pub, /referrer_host: referrerHost\(b\.referrer\)/);
+});

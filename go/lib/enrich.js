@@ -9,13 +9,21 @@ function normalizeIp(ip) {
   const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
   return m ? m[1] : ip;
 }
+// Hostname höchstens 253 Zeichen (DNS-Grenze), Eingabe vorher auf 2048 gekürzt: ein anonymer
+// Referer von 15 KB landete sonst ungekürzt in hits.referrer_host (Audit F5, 2026-12-02).
 function referrerHost(ref) {
-  if (!ref) return null;
+  if (!ref || typeof ref !== "string") return null;
   try {
-    return new URL(ref).hostname || null;
+    return new URL(ref.slice(0, 2048)).hostname.slice(0, 253) || null;
   } catch {
     return null;
   }
+}
+
+// Freie Texte aus anonymen Anfragen (utm_*-Parameter) gekürzt übernehmen.
+function clip(value, max = 200) {
+  if (value === undefined || value === null || value === "") return null;
+  return String(value).slice(0, max) || null;
 }
 
 function enrich(req, { carrierType } = {}) {
@@ -55,4 +63,4 @@ function enrich(req, { carrierType } = {}) {
   };
 }
 
-module.exports = { enrich, normalizeIp };
+module.exports = { enrich, normalizeIp, referrerHost, clip };

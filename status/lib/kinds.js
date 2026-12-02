@@ -166,7 +166,30 @@ function pickKnownConfigKeys(kind, config) {
   return out;
 }
 
+// Audit C20 (2026-12-02): ein gespeichertes Basic-Auth-Passwort gilt nur für das Ziel, für das es
+// eingetragen wurde. Ändert ein PUT den Ursprung (Schema/Host/Port) und setzt kein neues Passwort,
+// fällt das alte weg — sonst konnte, wer Monitore bearbeiten darf, es per „Testen“ an einen eigenen
+// Host schicken, obwohl die API es ihm nie zeigt. `bodyConfig` = vom Client geschickte config.
+function originOf(target) {
+  try {
+    return new URL(String(target || "").trim()).origin;
+  } catch {
+    return null;
+  }
+}
+function dropCredentialsOnNewOrigin(config, { oldTarget, newTarget, bodyConfig } = {}) {
+  if (!config || !config.basicAuthPass) return config;
+  const sentNewPass = bodyConfig && typeof bodyConfig.basicAuthPass === "string" && bodyConfig.basicAuthPass !== "";
+  if (sentNewPass) return config;
+  const before = originOf(oldTarget);
+  if (before && before === originOf(newTarget)) return config;
+  const out = { ...config };
+  delete out.basicAuthPass;
+  return out;
+}
+
 module.exports = {
+  dropCredentialsOnNewOrigin,
   MONITOR_KINDS,
   KIND_INTERVALS,
   intervalBoundsFor,

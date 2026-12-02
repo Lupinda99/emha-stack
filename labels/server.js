@@ -24,7 +24,7 @@ const { validateLogo } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
 const { createPrintLog } = require("./lib/printLog");
 const { createCustomersProxy } = require("./lib/customers-proxy");
-const { createDokuProxy } = require("./lib/doku-proxy");
+const { createDokuProxy, mayUseDoku } = require("./lib/doku-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 const { rasterizePdfToPngs } = require("./lib/rasterize");
 const { buildZplDocument } = require("./lib/zpl");
@@ -151,6 +151,9 @@ const dokuProxy = createDokuProxy({
 app.get("/api/doku/devices", async (req, res) => {
   const centralId = String(req.query.customerId || "").trim();
   if (!centralId) return res.status(400).json({ error: "customerId fehlt" });
+  if (!mayUseDoku(headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean))) {
+    return res.json({ devices: [], available: false, noAccess: true });
+  }
   res.json(await dokuProxy.devices(centralId));
 });
 

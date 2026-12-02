@@ -193,6 +193,16 @@ function createCustomersProxy({
       return cachedPart("directory", () => EMPTY_DIRECTORY, now);
     },
 
+    // Für die öffentlichen Freigabelinks (Audit E6, 2026-12-02): wie trashedIds(), sagt aber
+    // zusätzlich, ob der Stand je geladen wurde. Nie geladen (Kaltstart bei weg gebliebenem
+    // Kundenstamm) = unbekannt — server.js sperrt dann kundenbezogene Einträge (fail-closed).
+    // Ohne Anbindung an den Kundenstamm gibt es keinen Papierkorb: Stand gilt als geladen.
+    async trashState(now = Date.now()) {
+      if (!serviceAuth.canCall("customers")) return { loaded: true, ids: new Set() };
+      const ids = await cachedPart("trashed", () => null, now);
+      return ids ? { loaded: true, ids } : { loaded: false, ids: new Set() };
+    },
+
     _clearCache() {
       cache = null;
     },
