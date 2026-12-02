@@ -255,7 +255,7 @@ test("Interne API nur mit M365_SYNC_SECRET — nicht mit dem breiten internen Ge
   const OTHER = require("@emha/stack-core/service-auth-testkit").headers("tickets", "settings"); // ein anderer Dienst (früher: das breite interne Geheimnis)
   assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: OTHER })).status, 403);
   assert.equal((await call("GET", "/api/internal/m365/tenants", { headers: { "X-Internal-Auth": "proxy-test" } })).status, 403);
-  assert.equal((await call("GET", "/API/Internal/M365/tenants", { headers: OTHER })).status, 403);
+  assert.equal((await call("GET", "/API/Internal/M365/tenants", { headers: OTHER })).status, 404);
   const ok = await call("GET", "/api/internal/m365/tenants", { headers: require("@emha/stack-core/service-auth-testkit").headers("doku", "settings") });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.data.tenants, []);

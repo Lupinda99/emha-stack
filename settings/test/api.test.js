@@ -261,13 +261,16 @@ test("Getrennte Geheimnisse: das interne öffnet nie die Oberfläche (auch mit a
 
 test("Getrennte Geheimnisse: das Proxy-Secret öffnet nie /api/internal/* (auch nicht in anderer Schreibweise)", async () => {
   const proxy = { "X-Internal-Auth": "proxy-test" };
-  for (const url of ["/api/internal/mail/status", "/api/internal/company", "/API/Internal/mail/status", "/api/INTERNAL/company"]) {
+  for (const url of ["/api/internal/mail/status", "/api/internal/company", "/api/INTERNAL/company"]) {
     assert.equal((await call("GET", url, { headers: proxy })).status, 403, url);
   }
   assert.equal((await call("POST", "/api/internal/notify", { headers: proxy, body: {} })).status, 403);
   assert.equal((await call("POST", "/api/internal/mail/send", { headers: proxy, body: {} })).status, 403);
   // Gegenprobe: mit dem richtigen Secret geht es.
-  assert.equal((await call("GET", "/API/Internal/mail/status", { headers: H.INTERNAL })).status, 200);
+  // /API/… in anderer Schreibweise endet seit 2026-12-02 schon am Pfad-Wächter (stack-core/http) mit 404 —
+  // für jeden Absender, auch den berechtigten.
+  assert.equal((await call("GET", "/API/Internal/mail/status", { headers: proxy })).status, 404);
+  assert.equal((await call("GET", "/API/Internal/mail/status", { headers: H.INTERNAL })).status, 404);
 });
 
 test("Sicherheitsreview 4: Gruppe admins im Header allein macht nicht zum Admin", async () => {

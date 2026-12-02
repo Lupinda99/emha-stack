@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const src = fs.readFileSync(path.join(__dirname, "..", "Dockerfile"), "utf8").replace(/\\\n/g, " ");
+// Liegt hier und nicht in speak/test: das Dockerfile steht in .dockerignore und ist im Test-Container nicht da.
+const src = fs.readFileSync(path.join(__dirname, "..", "..", "speak", "Dockerfile"), "utf8").replace(/\\\n/g, " ");
 
 test("jeder curl-Download im speak-Dockerfile ist mit -f und sha256sum -c abgesichert", () => {
   const downloads = [...src.matchAll(/curl\s+(-\S+)\s+-o\s+(\S+)/g)];

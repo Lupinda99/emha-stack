@@ -176,7 +176,7 @@ test("R-S1: push/cancel nur per Token von tickets — andere Dienste, alte Gehei
   const OTHER = require("@emha/stack-core/service-auth-testkit").headers("doku", "settings");
   assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: OTHER })).status, 403);
   assert.equal((await call("POST", "/api/internal/billing/push/", { body, headers: OTHER })).status, 403, "Schrägstrich am Ende");
-  assert.equal((await call("POST", "/API/Internal/Billing/Push", { body, headers: OTHER })).status, 403, "Großschreibung");
+  assert.equal((await call("POST", "/API/Internal/Billing/Push", { body, headers: OTHER })).status, 404, "Großschreibung endet am Pfad-Wächter");
   assert.equal((await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-01-0001" }, headers: OTHER })).status, 403);
   assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: { "X-Internal-Auth": "billing-push-test" } })).status, 403, "altes BILLING_PUSH_SECRET allein");
   assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: { "X-Internal-Auth": "internal-test" } })).status, 403, "altes SETTINGS_INTERNAL_SECRET allein");
