@@ -8,6 +8,7 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { purgedIdsOf } = require("@emha/stack-core/customers-sync");
 
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -102,12 +103,13 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
   //   - Ausnahme öffentliche Pfade (Audit E6, 2026-12-02): trashKnown() sagt, ob je ein Abruf
   //     gelungen ist. Solange nicht (Kaltstart bei weg gebliebenem Kundenstamm), sperren
   //     routes/public.js kundenbezogene Träger, statt sie offen auszuliefern.
-  let trash = { loaded: false, ok: false, at: 0, ids: new Set(), dir: EMPTY_DIRECTORY, pending: null };
+  let trash = { loaded: false, ok: false, at: 0, ids: new Set(), purged: new Set(), dir: EMPTY_DIRECTORY, pending: null };
 
   function refreshTrash() {
     if (trash.pending) return trash.pending;
     trash.pending = (async () => {
       let ids = new Set();
+      let purged = new Set();
       let dir = EMPTY_DIRECTORY;
       let ok = trash.ok;
       try {
@@ -121,15 +123,17 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
         const data = await res.json();
         const rows = Array.isArray(data.customers) ? data.customers : [];
         ids = trashedIdsOf(rows);
+        purged = purgedIdsOf(rows);
         dir = directoryOf(rows);
         ok = true;
       } catch {
         // Fehlschlag: der letzte bekannte Stand bleibt (leer nur, wenn noch nie geladen); der
         // Zeitstempel verhindert, dass jeder Aufruf erneut bis zum Timeout wartet.
         ids = trash.ids;
+        purged = trash.purged;
         dir = trash.dir;
       }
-      trash = { loaded: true, ok, at: now(), ids, dir, pending: null };
+      trash = { loaded: true, ok, at: now(), ids, purged, dir, pending: null };
       return ids;
     })();
     return trash.pending;
@@ -157,7 +161,17 @@ function createCustomersProxy({ baseUrl, app = "go", cacheMs = DEFAULT_CACHE_MS,
     return !serviceAuth.canCall("customers") || trash.ok;
   }
 
-  return { list, exists, trashedIds, directory, trashKnown };
+  // Endgültig gelöschte Kunden (purgedAt, Audit E6): Grundlage für lib/customer-purge.js. Nur aus
+  // einem ERFOLGREICHEN Abruf — nie geladen oder ohne Anbindung = leere Menge = nichts löschen.
+  // Ein späterer Fehlschlag behält den letzten Stand; das ist hier unkritisch, denn endgültig
+  // gelöscht bleibt endgültig gelöscht.
+  async function purgedIds() {
+    if (!serviceAuth.canCall("customers")) return new Set();
+    if (!trash.loaded || now() - trash.at >= cacheMs) await refreshTrash();
+    return trash.ok ? trash.purged : new Set();
+  }
+
+  return { list, exists, trashedIds, directory, trashKnown, purgedIds };
 }
 
 // Eine gemeinsame Instanz für alle Routen, damit Liste, Detail und öffentliche Pfade denselben

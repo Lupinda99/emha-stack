@@ -1,6 +1,7 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { purgedIdsOf } = require("@emha/stack-core/customers-sync");
 // customersProxy -- Server-Proxy für den zentralen Kundenstamm (`customers`). Kopie von
 // know/lib/customersProxy.js (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): share
 // bekommt wie know KEINE lokale Kundentabelle/Kopie von customers/client/customers-sync.js --
@@ -69,7 +70,7 @@ function createCustomersProxy({
     if (!res.ok) throw new Error(`Kundenstamm antwortet mit ${res.status}`);
     const data = await res.json();
     const rows = Array.isArray(data.customers) ? data.customers : [];
-    return { customers: activeCustomers(rows), trashed: trashedIdsOf(rows), directory: directoryOf(rows) };
+    return { customers: activeCustomers(rows), trashed: trashedIdsOf(rows), purged: purgedIdsOf(rows), directory: directoryOf(rows) };
   }
 
   function activeCustomers(rows) {
@@ -133,6 +134,12 @@ function createCustomersProxy({
 
     async directory(now = Date.now()) {
       return cachedPart("directory", () => EMPTY_DIRECTORY, now);
+    },
+
+    // Endgültig gelöschte Kunden (purgedAt, Audit E6) für den Kunden-Purge. Der Cache hält nur
+    // ERFOLGREICHE Abrufe: nie geladen oder ohne Anbindung = leere Menge = nichts löschen.
+    async purgedIds(now = Date.now()) {
+      return cachedPart("purged", () => new Set(), now);
     },
 
     // Für die öffentlichen Links (Audit E6, 2026-12-02): wie trashedIds(), sagt aber zusätzlich,

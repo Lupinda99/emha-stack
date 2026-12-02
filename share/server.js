@@ -40,6 +40,7 @@ const rawRender = require("./lib/render");
 // optional einem Kunden zuordnen, siehe lib/customersProxy.js (Kopie von know/lib/, dort
 // ausführlich begründet -- keine lokale Kundentabelle).
 const { createCustomersProxy, blockedByCustomer } = require("./lib/customersProxy");
+const { purgeCustomerShares } = require("./lib/customer-purge");
 const { sanitizeAssignment } = require("./lib/assignment");
 const shareConsole = require("./lib/console");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
@@ -544,6 +545,29 @@ setInterval(() => {
   const active = new Set([...pendingUploads.values()].map((u) => u.tmpPath));
   transfer.sweepTmpDir(TMP_DIR, active, { minAgeMs: CHUNK_SESSION_MAX_AGE_MS });
 }, 60 * 60e3).unref();
+
+// Endgültig gelöschte Kunden (Audit E6): stündlich und nach dem Start deren Freigaben samt Dateien
+// löschen (lib/customer-purge.js), dazu Passwort-Grants und laufende Upload-Sitzungen dieser
+// Freigaben. Ohne erfolgreichen Abruf des Kundenstamms ist die Menge leer — dann wird nichts gelöscht.
+function runCustomerPurge() {
+  return customersProxy
+    .purgedIds()
+    .then((purged) => purgeCustomerShares({ store, purged }))
+    .then((result) => {
+      for (const shareId of result.removedShareIds) {
+        revokeGrantsFor(shareId);
+        for (const [uploadId, u] of pendingUploads) {
+          if (u.shareId !== shareId) continue;
+          pendingUploads.delete(uploadId);
+          fs.unlink(u.tmpPath, () => {});
+        }
+      }
+      return result;
+    })
+    .catch((err) => console.error("share: Kunden-Purge fehlgeschlagen:", err && err.message));
+}
+runCustomerPurge();
+setInterval(runCustomerPurge, 60 * 60e3).unref();
 
 // Belegung laufender Sitzungen mit ihrer angekündigten Größe (lib/transfer.js, reservedBytes).
 function totalRunningSize() {

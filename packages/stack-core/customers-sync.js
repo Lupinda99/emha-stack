@@ -196,6 +196,29 @@ function quoteIdent(name) {
   return `"${s}"`;
 }
 
+// --- Endgültig gelöschte Kunden (für Apps ohne lokale Kundentabelle) ------------------------------
+// Apps wie go, know, share und lookup halten keinen Kunden-Cache, sondern nur die Kennung
+// (`customer_central_id`) an ihren Datensätzen und lesen `/api/internal/customers?since=0` über
+// einen eigenen Proxy. purgedIdsOf() liefert aus genau dieser Liste die Kennungen, deren Daten die
+// App endgültig löschen muss (Audit E6, 2026-12-02):
+//   - Der Endkunde (nach allen Zusammenführungen über `mergedInto`) trägt `purgedAt` — die
+//     Papierkorb-Frist ist abgelaufen oder ein Admin hat endgültig gelöscht. Zusammengeführte
+//     Quellen gehen mit dem Ziel (customers/lib/trash.js, mergedSourcesOf).
+//   - Bewusst streng: eine Kette, die ins Leere oder im Kreis läuft, gilt NICHT als gelöscht, auch
+//     wenn die Quelle selbst `purgedAt` trägt. Lebt das Ziel, gehören die Daten dem Ziel.
+// Rein, ohne Netz: der Aufrufer reicht die Zeilen eines ERFOLGREICHEN Abrufs herein.
+function purgedIdsOf(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const byId = new Map(list.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const out = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (cur && !cur.mergedInto && cur.purgedAt) out.add(id);
+  }
+  return out;
+}
+
 // --- Synchronisation ------------------------------------------------------------------------------
 function createCustomerSync({
   app,
@@ -525,4 +548,4 @@ function createCustomerSync({
   };
 }
 
-module.exports = { createCustomerSync, sqliteAdapter, pgAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE };
+module.exports = { createCustomerSync, sqliteAdapter, pgAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE, purgedIdsOf };

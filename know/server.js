@@ -39,6 +39,7 @@ const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy, normalizeCustomerName } = require("./lib/customersProxy");
+const { purgeCustomerEntries } = require("./lib/customerPurge");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, internalCallersFor, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
@@ -2839,6 +2840,15 @@ initDb()
     const maintain = () => runMaintenance().catch((err) => console.error("know: Wartung fehlgeschlagen:", err && err.message));
     maintain();
     setInterval(maintain, MAINTENANCE_INTERVAL_MS).unref();
+    // Endgültig gelöschte Kunden (Audit E6): stündlich deren Kundeneinträge samt Anhängen löschen
+    // (lib/customerPurge.js). Ohne erfolgreichen Abruf des Kundenstamms wird nichts gelöscht.
+    const purgeCustomers = () =>
+      customersProxy
+        .purgedIds()
+        .then((purged) => purgeCustomerEntries({ pool, purged, uploadDir: UPLOAD_DIR }))
+        .catch((err) => console.error("know: Kunden-Purge fehlgeschlagen:", err && err.message));
+    purgeCustomers();
+    setInterval(purgeCustomers, 60 * 60 * 1000).unref();
   })
   .catch((err) => {
     console.error("DB init failed", err);

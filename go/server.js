@@ -133,10 +133,24 @@ linkDigest.start();
 // Link-Gesundheit (G-6): täglich die Ziele aller aktiven Links prüfen, erster Lauf 15 min nach dem Start.
 createHealthJob({ pool }).start();
 
+// Endgültig gelöschte Kunden (Audit E6): stündlich und nach dem Start die go-Daten dieser Kunden
+// samt Upload-Dateien löschen (lib/customer-purge.js). Ohne erfolgreichen Abruf des Kundenstamms
+// ist die Menge leer — dann wird nichts gelöscht.
+const { purgeCustomerData } = require("./lib/customer-purge");
+const { sharedCustomersProxy } = require("./lib/customers");
+const { UPLOAD_ROOT } = require("./lib/uploads");
+const runCustomerPurge = () =>
+  sharedCustomersProxy()
+    .purgedIds()
+    .then((purged) => purgeCustomerData({ pool, purged, uploadRoot: UPLOAD_ROOT }))
+    .catch((err) => console.error("go: Kunden-Purge fehlgeschlagen", err));
+setInterval(runCustomerPurge, 3600 * 1000).unref();
+
 loadAsnDb();
 initDb()
   .then(() => {
     runRetention();
+    runCustomerPurge();
     app.listen(3000, () => console.log("go v2 listening on 3000"));
   })
   .catch((err) => {
