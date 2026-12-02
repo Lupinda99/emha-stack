@@ -70,6 +70,26 @@ test("Anhänge: XML, gz und zip", () => {
   assert.equal(reports.length, 2);
 });
 
+// F7: Die Grenze muss VOR dem Entpacken greifen — vorher wurden alle Einträge bis 20 MB je Stück
+// entpackt und erst danach auf 5 gekürzt (Zip mit 200 Einträgen → 4 GB, settings stürzt ab).
+test("Zip-Bombe: höchstens 5 Einträge und zusammen höchstens 20 MB werden entpackt", () => {
+  const { zipSync } = require("fflate");
+  const entry = new Uint8Array(8 * 1024 * 1024).fill(0x20); // 8 MB Leerzeichen, komprimiert winzig
+  const many = {};
+  for (let i = 0; i < 10; i++) many[`r${i}.xml`] = entry;
+  const bomb = Buffer.from(zipSync(many, { level: 9 }));
+  assert.ok(bomb.length < 1024 * 1024);
+  const out = D.xmlFromAttachment({ filename: "bombe.zip", contentType: "application/zip", content: bomb });
+  const total = out.reduce((n, s) => n + s.length, 0);
+  assert.ok(total <= 20 * 1024 * 1024, `entpackt ${total} Byte`);
+  assert.equal(out.length, 2);
+
+  const small = {};
+  for (let i = 0; i < 40; i++) small[`s${i}.xml`] = new TextEncoder().encode(XML);
+  const outSmall = D.xmlFromAttachment({ filename: "viele.zip", content: Buffer.from(zipSync(small)) });
+  assert.equal(outSmall.length, 5);
+});
+
 test("Speichern ist idempotent, Liste nach Kennung", () => {
   const db = getDb();
   const r = D.parseReport(XML);

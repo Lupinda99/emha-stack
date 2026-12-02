@@ -120,8 +120,20 @@ function xmlFromAttachment(att) {
     const { unzipSync } = require("fflate");
     let files;
     try {
-      // Nur .xml-Einträge mit angegebener Größe unter der Grenze überhaupt entpacken (Zip-Bombe).
-      files = unzipSync(new Uint8Array(buf), { filter: (f) => f.name.toLowerCase().endsWith(".xml") && f.originalSize <= MAX_XML_BYTES });
+      // Zip-Bombe: höchstens MAX_ATTACHMENTS .xml-Einträge und zusammen höchstens MAX_XML_BYTES
+      // entpacken. Die Grenze muss im Filter greifen, also VOR dem Entpacken; fflate hält die
+      // deklarierte originalSize ein, ein zu klein angegebener Eintrag wird abgeschnitten.
+      let count = 0;
+      let total = 0;
+      files = unzipSync(new Uint8Array(buf), {
+        filter: (f) => {
+          if (!f.name.toLowerCase().endsWith(".xml") || count >= MAX_ATTACHMENTS) return false;
+          if (f.originalSize > MAX_XML_BYTES - total) return false;
+          count++;
+          total += f.originalSize;
+          return true;
+        },
+      });
     } catch {
       return [];
     }

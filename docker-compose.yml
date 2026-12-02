@@ -265,7 +265,7 @@ services:
       - auth-db
 
   authentik-server:
-    image: ghcr.io/goauthentik/server:2026.8.3
+    image: ghcr.io/goauthentik/server:2026.8.7
     restart: unless-stopped
     logging: *default-logging
     <<: *service-hardening
@@ -315,7 +315,7 @@ services:
       - postgresql
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2026.8.3
+    image: ghcr.io/goauthentik/server:2026.8.7
     restart: unless-stopped
     logging: *default-logging
     <<: *service-hardening
@@ -585,6 +585,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
     mem_limit: 1g
+    # ffmpeg/LibreOffice dürfen den Host nicht allein auslasten (Audit F3): höchstens zwei Kerne.
+    cpus: 2
     pids_limit: 512
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]

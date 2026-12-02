@@ -3,7 +3,47 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { parseMsg, buildEml, encodeWord, addrOf } = require("../msgconvert");
+const { parseMsg, buildEml, encodeWord, addrOf, sanitizeMailHtml } = require("../msgconvert");
+
+// F2: LibreOffice lädt beim HTML-Import entfernte Ressourcen nach — ein fremder Mail-Body darf
+// keinen Abruf aus dem Container auslösen.
+test("sanitizeMailHtml entfernt alles, was einen Abruf nach außen auslöst", () => {
+  const body = [
+    '<p>Hallo</p><img src="http://evil.example/px.png" alt="x">',
+    '<IMG\nSRC=https://evil.example/a.gif>',
+    "<img/src='//evil.example/b.gif'>",
+    '<img src="&#104;ttp://evil.example/c.gif">',
+    '<img srcset="http://evil.example/d.gif 2x">',
+    '<iframe src="file:///etc/hostname"></iframe><object data="http://evil.example/o"></object>',
+    '<embed src="http://evil.example/e"><frameset><frame src="http://evil.example/f"></frameset>',
+    '<link rel="stylesheet" href="http://evil.example/s.css"><base href="http://evil.example/">',
+    '<meta http-equiv="refresh" content="0;url=http://evil.example/m">',
+    '<table background="http://evil.example/t.png"><tr><td>z</td></tr></table>',
+    '<div style="background:url(http://evil.example/u.png)">s</div>',
+    '<div style="background:&#117;rl(http://evil.example/v.png)">s2</div>',
+    '<div style="background:u\\72l(http://evil.example/w.png)">s3</div>',
+    "<style>@import url(http://evil.example/i.css); p{background:url('http://evil.example/y.png')}</style>",
+    "<style>p{color:red}",
+    '<svg><image href="http://evil.example/svg.png"/></svg>',
+    '<script src="http://evil.example/x.js"></script>',
+    '<a href="https://example.com/info">Link</a>',
+    '<img src="cid:image001.png@01D" alt="inline"><img src="data:image/png;base64,AAAA">',
+  ].join("\n");
+  const out = sanitizeMailHtml(body);
+  assert.doesNotMatch(out, /evil\.example/);
+  assert.doesNotMatch(out, /file:/);
+  assert.doesNotMatch(out, /<(iframe|object|embed|frame|link|base|meta|script|svg)\b/i);
+  assert.match(out, /<p>Hallo<\/p>/);
+  assert.match(out, /<a href="https:\/\/example\.com\/info">Link<\/a>/);
+  assert.match(out, /src="cid:image001\.png@01D"/);
+  assert.match(out, /src="data:image\/png;base64,AAAA"/);
+  assert.match(out, /<td>z<\/td>/);
+});
+
+test("sanitizeMailHtml lässt harmloses Markup und Inline-Stile stehen", () => {
+  const out = sanitizeMailHtml('<p style="color:#333;font-weight:bold" class="x">Text &amp; mehr</p><br/>');
+  assert.equal(out, '<p style="color:#333;font-weight:bold" class="x">Text &amp; mehr</p><br>');
+});
 
 test("encodeWord leaves ASCII alone and RFC2047-encodes non-ASCII", () => {
   assert.equal(encodeWord("Hello"), "Hello");

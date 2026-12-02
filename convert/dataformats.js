@@ -7,6 +7,7 @@ const ExcelJS = require("exceljs");
 const yaml = require("js-yaml");
 const { XMLParser, XMLBuilder } = require("fast-xml-parser");
 const { isValidUtf8 } = require("./lib");
+const { assertZipWithinLimits } = require("./ziplimits");
 
 function userErr(msg) {
   const e = new Error(msg);
@@ -43,6 +44,7 @@ function parseCsv(buf) {
 }
 
 async function parseXlsx(buf) {
+  await assertZipWithinLimits(buf);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf);
   const ws = wb.worksheets[0];

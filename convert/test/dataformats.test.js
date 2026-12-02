@@ -80,3 +80,17 @@ test("columnsOf collects the union of keys across rows in first-seen order", () 
   const cols = dataformats.columnsOf([{ a: 1, b: 2 }, { b: 3, c: 4 }]);
   assert.deepEqual(cols, ["a", "b", "c"]);
 });
+
+// F1 (Audit-Nachprüfung 2026-12-02): xlsx-Bombe (klein gepackt, 150 MB entpackt) wird vor dem
+// Laden durch ExcelJS mit 413 abgelehnt — vorher lief sie bis in den OOM-Abbruch des Prozesses.
+test("parseInput lehnt eine xlsx-Bombe vor dem Laden ab (413)", async () => {
+  const { makeZip } = require("./fixtures/make-zip");
+  const bomb = makeZip([
+    { name: "[Content_Types].xml", data: Buffer.from("<Types/>") },
+    { name: "xl/worksheets/sheet1.xml", data: Buffer.alloc(150 * 1024 * 1024, 0x20) },
+  ]);
+  assert.ok(bomb.length < 1024 * 1024);
+  await assert.rejects(dataformats.parseInput(bomb, "xlsx"), (e) => e.status === 413 && e.userFacing === true);
+  // contacts.js (3CX-Kontakte, auch von contacts2.js genutzt) prüft dieselbe Grenze.
+  await assert.rejects(require("../contacts").convertContacts(bomb, "xlsx"), (e) => e.status === 413);
+});

@@ -17,7 +17,8 @@ function createLimiter({ perApp = 60, total = 300, windowMs = 60 * 1000, now = (
     for (const [k, list] of hits) if (!list.length || list[list.length - 1] <= t - windowMs) hits.delete(k);
   }
 
-  function take(key, limit) {
+  // book=false prüft nur, ohne den Aufruf zu zählen.
+  function take(key, limit, book = true) {
     const t = now();
     prune(t);
     const list = (hits.get(key) || []).filter((x) => x > t - windowMs);
@@ -25,16 +26,20 @@ function createLimiter({ perApp = 60, total = 300, windowMs = 60 * 1000, now = (
       hits.set(key, list);
       return Math.max(1, Math.ceil((list[0] + windowMs - t) / 1000));
     }
-    list.push(t);
+    if (book) list.push(t);
     hits.set(key, list);
     return 0;
   }
 
-  // Liefert 0 (erlaubt) oder die Wartezeit in Sekunden.
+  // Liefert 0 (erlaubt) oder die Wartezeit in Sekunden. Erst den App-Topf prüfen (ohne zu buchen):
+  // abgelehnte Aufrufe einer App dürfen den gemeinsamen Gesamttopf nicht leeren (F8).
   function check(route, app) {
+    const appKey = `${route}:${app || "?"}`;
+    const waitApp = take(appKey, perApp, false);
+    if (waitApp) return waitApp;
     const waitTotal = take(`${route}:*`, total);
     if (waitTotal) return waitTotal;
-    return take(`${route}:${app || "?"}`, perApp);
+    return take(appKey, perApp);
   }
 
   return { check, size: () => hits.size };

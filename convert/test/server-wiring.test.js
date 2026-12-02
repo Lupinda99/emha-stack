@@ -34,7 +34,31 @@ test("beide Wege, einen Job anzulegen, setzen owner: jobOwner(req)", () => {
 });
 
 test("Abruf, Download und Löschen eines Jobs laufen über ownJob(), nicht über das rohe jobs.get()", () => {
-  assert.match(src, /app\.post\("\/api\/convert\/:jobId", async \(req, res\) => \{\n\s*const job = ownJob\(req, req\.params\.jobId\);/, "Umwandeln + Download");
+  assert.match(src, /app\.post\("\/api\/convert\/:jobId", (?:\w+, )*async \(req, res\) => \{\n\s*const job = ownJob\(req, req\.params\.jobId\);/, "Umwandeln + Download");
   assert.match(src, /app\.delete\("\/api\/jobs\/:jobId", \(req, res\) => \{\n\s*const job = ownJob\(req, req\.params\.jobId\);/, "Löschen (\"Andere Datei wählen\")");
   assert.match(src, /const batchJobs = jobIds\.map\(\(id\) => \(\{ id, job: ownJob\(req, id\) \}\)\)/, "Stapel-Download (PDF u. Ä.)");
+});
+
+// F3 (Audit-Nachprüfung 2026-12-02): ffmpeg-Routen hatten weder Mengen- noch Parallelitätsgrenze,
+// ein Stapel durfte dieselbe Job-ID hundertfach enthalten, und ffmpeg lief nach einem
+// Verbindungsabbruch bis zu 10 Minuten weiter.
+test("F3: ffmpeg-Routen mit Gleichzeitigkeits- und Ratenlimit, Stapel ohne Doppel, Abbruch bei Verbindungsende", () => {
+  assert.match(src, /const convertInFlight = rateLimit\.inFlight\(2, "convert"\);/);
+  assert.match(src, /const convertLimit = rateLimit\.perUser\(\d+, "convert", rateLimitKey\);/);
+  assert.match(src, /app\.post\("\/api\/convert\/:jobId", convertInFlight, convertLimit, async/);
+  assert.match(src, /app\.post\("\/api\/convert-batch", convertInFlight, convertLimit, async/);
+  assert.match(src, /\[\.\.\.new Set\(req\.body\.jobIds\.map\(String\)\)\]\.slice\(0, MAX_BATCH_JOBS\)/);
+  assert.match(src, /execFile\("ffmpeg", args, \{[^}]*\bsignal\b[^}]*\}/, "execFile bekommt das AbortSignal");
+  assert.doesNotMatch(src, /await runFfmpeg\(args\);/, "jeder ffmpeg-Aufruf reicht das Signal durch");
+  assert.match(src, /runConversion\(job, target, req\.body, outPath, abortOnClose\(req, res\)\)/);
+  assert.match(src, /function abortOnClose\(req, res\) \{[\s\S]*?res\.once\("close"[\s\S]*?!res\.writableFinished[\s\S]*?ctrl\.abort\(\)/);
+});
+
+// F1: xlsx-Parser-Routen ohne jedes Limit.
+test("F1: Datenformat- und Kontakt-Routen mit Gleichzeitigkeits- und Ratenlimit", () => {
+  for (const route of ["/api/data/parse", "/api/data/convert", "/api/contacts2/convert"]) {
+    const line = src.split("\n").find((l) => l.startsWith(`app.post("${route}",`)) || "";
+    assert.ok(line.includes("dataInFlight, uploadLimit, asyncRoute"), route);
+  }
+  assert.match(src, /if \(err && err\.userFacing\) return res\.status\(err\.status \|\| 400\)/, "413 aus der Zip-Grenze kommt durch");
 });

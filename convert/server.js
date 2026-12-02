@@ -115,6 +115,8 @@ const documentLimit = rateLimit.perUser(10, "documents", rateLimitKey);
 // greifen würde.
 const pdfImagesLimit = rateLimit.perUser(20, "pdf-images", rateLimitKey);
 const pdfImagesInFlight = rateLimit.inFlight(2, "pdf-images");
+// F1: /api/data/* und /api/contacts2/convert parsen xlsx im Speicher — dieselbe Bremse.
+const dataInFlight = rateLimit.inFlight(2, "data");
 
 // Dieselbe Gesamtgrenze für jede Memory-Storage-Route (siehe uploadMem/uploadMemMulti/
 // uploadCertFields/uploadWatermarkFields unten): pdf-lib und sharp arbeiten ohnehin auf dem ganzen
@@ -262,15 +264,32 @@ app.post("/api/upload", uploadLimit, requireDiskSpace, upload.single("file"), as
 // ffmpeg mit hartem Zeitlimit (vorher keins: eine praeparierte Datei konnte einen Prozess ewig
 // halten) und ohne Geheimnisse in der Umgebung (lib.childEnv).
 const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
-function runFfmpeg(args) {
+// `signal` bricht ffmpeg ab, wenn der Aufrufer die Verbindung schließt (F3).
+function runFfmpeg(args, signal) {
   return new Promise((resolve, reject) => {
-    execFile("ffmpeg", args, { timeout: FFMPEG_TIMEOUT_MS, env: childEnv() }, (err) => (err ? reject(err) : resolve()));
+    execFile("ffmpeg", args, { timeout: FFMPEG_TIMEOUT_MS, env: childEnv(), signal }, (err) => (err ? reject(err) : resolve()));
   });
+}
+
+// F3: ffmpeg-Läufe waren weder nach Anzahl noch nach Gleichzeitigkeit begrenzt und liefen nach
+// einem Verbindungsabbruch bis zu 10 Minuten weiter. Höchstens zwei gleichzeitig (für alle Nutzer
+// zusammen, es geht um die CPU des Containers), Ratenlimit wie beim Hochladen, Abbruch bei
+// geschlossener Verbindung.
+const convertInFlight = rateLimit.inFlight(2, "convert");
+const convertLimit = rateLimit.perUser(30, "convert", rateLimitKey);
+const MAX_BATCH_JOBS = 20; // so viele Dateien nimmt /api/upload-batch an
+
+function abortOnClose(req, res) {
+  const ctrl = new AbortController();
+  res.once("close", () => {
+    if (!res.writableFinished) ctrl.abort();
+  });
+  return ctrl.signal;
 }
 
 // Shared by the single-file and batch endpoints — does the actual sharp/ffmpeg work for one job
 // and returns the output path, or throws. Callers own cleanup of both job.path and the result.
-async function runConversion(job, target, body, outPath) {
+async function runConversion(job, target, body, outPath, signal) {
   if (job.category !== "image") {
     const fd = await fsp.open(job.path, "r");
     let head;
@@ -317,7 +336,7 @@ async function runConversion(job, target, body, outPath) {
     // Verkleinern (Auflösung/Qualität/Bildrate/Ton), siehe videoopts.js.
     args.push(...videoArgs(body, target));
     args.push(outPath);
-    await runFfmpeg(args);
+    await runFfmpeg(args, signal);
   } else {
     const args = ["-y", "-protocol_whitelist", "file,pipe", "-i", job.path];
 
@@ -333,11 +352,11 @@ async function runConversion(job, target, body, outPath) {
     }
 
     args.push(outPath);
-    await runFfmpeg(args);
+    await runFfmpeg(args, signal);
   }
 }
 
-app.post("/api/convert/:jobId", async (req, res) => {
+app.post("/api/convert/:jobId", convertInFlight, convertLimit, async (req, res) => {
   const job = ownJob(req, req.params.jobId);
   if (!job || !fs.existsSync(job.path)) {
     return res.status(404).json({ error: "Job nicht gefunden oder abgelaufen — bitte erneut hochladen." });
@@ -348,7 +367,7 @@ app.post("/api/convert/:jobId", async (req, res) => {
 
   const outPath = path.join(TMP_DIR, `${req.params.jobId}-out.${target}`);
   try {
-    await runConversion(job, target, req.body, outPath);
+    await runConversion(job, target, req.body, outPath, abortOnClose(req, res));
   } catch (err) {
     console.error("convert error", err);
     if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
@@ -401,6 +420,7 @@ app.post("/api/contacts/convert", uploadLimit, uploadContacts.single("file"), as
     const result = await convertContacts(req.file.buffer, ext);
     res.json(result);
   } catch (err) {
+    if (err && err.status === 413) return res.status(413).json({ error: err.message });
     console.error("contacts convert error", err);
     res.status(500).json({ error: "Umwandlung fehlgeschlagen — ist die Datei wirklich eine gültige Kontaktliste?" });
   }
@@ -462,8 +482,9 @@ app.post("/api/upload-batch", uploadLimit, requireDiskSpace, uploadBatch.array("
   res.json({ jobs: batchJobs, category, targets });
 });
 
-app.post("/api/convert-batch", async (req, res) => {
-  const jobIds = Array.isArray(req.body.jobIds) ? req.body.jobIds : [];
+app.post("/api/convert-batch", convertInFlight, convertLimit, async (req, res) => {
+  // Doppelte Kennungen nur einmal umwandeln, höchstens so viele wie ein Stapel-Upload annimmt.
+  const jobIds = Array.isArray(req.body.jobIds) ? [...new Set(req.body.jobIds.map(String))].slice(0, MAX_BATCH_JOBS) : [];
   const target = String(req.body.target || "").toLowerCase();
   if (jobIds.length === 0) return res.status(400).json({ error: "Keine Jobs angegeben" });
 
@@ -481,10 +502,12 @@ app.post("/api/convert-batch", async (req, res) => {
 
   const outPaths = [];
   const usedNames = new Set();
+  const signal = abortOnClose(req, res);
   try {
     for (const [index, { id, job }] of batchJobs.entries()) {
+      if (signal.aborted) throw new Error("Verbindung geschlossen");
       const outPath = path.join(TMP_DIR, `${id}-out.${target}`);
-      await runConversion(job, target, req.body, outPath);
+      await runConversion(job, target, req.body, outPath, signal);
       const base = renamePattern && renamePattern.includes("{n}")
         ? safeRenameBase(renamePattern.replace(/\{n\}/g, String(index + 1)))
         : job.originalName.replace(/\.[^./]+$/, "");
@@ -538,7 +561,7 @@ function userErr(msg) {
 function asyncRoute(fn) {
   return (req, res, next) => {
     Promise.resolve(fn(req, res, next)).catch((err) => {
-      if (err && err.userFacing) return res.status(400).json({ error: err.message });
+      if (err && err.userFacing) return res.status(err.status || 400).json({ error: err.message });
       console.error(err);
       res.status(500).json({ error: "Serverfehler bei der Umwandlung." });
     });
@@ -832,13 +855,13 @@ app.post("/api/text/convert", requireDiskSpace, uploadMem.single("file"), asyncR
 
 // --- Datenformate ---
 
-app.post("/api/data/parse", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/data/parse", requireDiskSpace, uploadMem.single("file"), dataInFlight, uploadLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const { rows } = await dataformats.parseInput(file.buffer, extOf(file.originalname));
   res.json({ columns: dataformats.columnsOf(rows), rowCount: rows.length, preview: rows.slice(0, 20) });
 }));
 
-app.post("/api/data/convert", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/data/convert", requireDiskSpace, uploadMem.single("file"), dataInFlight, uploadLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const target = String(req.body.target || "").toLowerCase();
   let columns;
@@ -855,7 +878,7 @@ app.post("/api/data/convert", requireDiskSpace, uploadMem.single("file"), asyncR
 
 // --- Kontakte (allgemein: vCard/LDIF/Google-CSV/Outlook-CSV/XLSX) ---
 
-app.post("/api/contacts2/convert", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/contacts2/convert", requireDiskSpace, uploadMem.single("file"), dataInFlight, uploadLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const target = String(req.body.target || "vcard");
   let records = await contacts2.parseToRecords(file.buffer, extOf(file.originalname));

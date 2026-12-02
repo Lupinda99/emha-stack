@@ -45,9 +45,13 @@ test("ohne Rolle: Standardrechte; mit Rolle: genau deren Rechte", async () => {
   assert.equal(set.status, 200);
   assert.equal(set.data.effective.source, "rollen");
 
-  const eff = await call("GET", "/api/internal/permissions?user=B.Keller", { headers: H.INTERNAL });
-  assert.deepEqual(eff.data.permissions, ["abrechnung.sehen", "preise.sehen"], "Benutzername ohne Groß-/Kleinschreibung");
+  const eff = await call("GET", "/api/internal/permissions?user=b.keller", { headers: H.INTERNAL });
+  assert.deepEqual(eff.data.permissions, ["abrechnung.sehen", "preise.sehen"]);
   assert.deepEqual(eff.data.roles, ["Nur Abrechnung"]);
+  // C18: Rollen hängen am exakten Benutzernamen — eine Groß/klein-Variante erbt sie nicht.
+  const variant = await call("GET", "/api/internal/permissions?user=B.Keller", { headers: H.INTERNAL });
+  assert.equal(variant.data.source, "standard", "Benutzername mit anderer Groß-/Kleinschreibung");
+  assert.deepEqual(variant.data.roles, []);
 });
 
 test("Kippschalter speichern: unbekannte Rechte und doppelte Namen werden abgelehnt", async () => {

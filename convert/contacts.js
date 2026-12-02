@@ -12,6 +12,7 @@ const { parse: parseCsvSync } = require("csv-parse/sync");
 const iconv = require("iconv-lite");
 const ExcelJS = require("exceljs");
 const { isValidUtf8 } = require("./lib");
+const { assertZipWithinLimits } = require("./ziplimits");
 
 const TARGET_COLUMNS = [
   "FirstName", "LastName", "Company", "Mobile", "Mobile2", "Home",
@@ -192,6 +193,7 @@ function parseCsvBuffer(buf) {
 }
 
 async function parseXlsxBuffer(buf) {
+  await assertZipWithinLimits(buf);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf);
   const ws = wb.worksheets[0];

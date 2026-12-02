@@ -28,7 +28,8 @@ const rateLimit = require("./lib/ratelimit");
 const pausesMod = require("./lib/pauses");
 const mixingMod = require("./lib/mixing");
 const anthropicGuard = require("./lib/anthropicGuard");
-const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
+const { createCustomerSync, CustomersUnavailableError } = require("@emha/stack-core/customers-sync");
+const { createCustomerAdapter } = require("./lib/customer-adapter");
 const { headerUtf8, appLock } = require("@emha/stack-core/http");
 const { createCompanySource } = require("@emha/stack-core/stack-company");
 const BC = require("@emha/stack-core/business-calendar");
@@ -112,34 +113,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 // Abgleich komplett aus, die Kundenrouten unten verhalten sich dann wie vor der Anbindung — die
 // bestehende Testsuite braucht also keinen erreichbaren Kundenstamm.
 //
-// Befund für die Abgabe: sqliteAdapter().insert() aus customers-sync.js geht von einer
-// INTEGER-PRIMARY-KEY-Tabelle aus (liest die neu eingefügte Zeile über `lastInsertRowid` zurück)
-// und schreibt nur die fünf Sync-Spalten. speaks customers-Tabelle hat aber `id TEXT PRIMARY KEY`
-// (kein Rowid-Alias) und das zusätzliche NOT-NULL-Feld `created_at`, das der Adapter nicht mit
-// einfügt — unverändert eingesetzt würde jeder insert() entweder an der NOT-NULL-Constraint
-// scheitern, oder (ohne das Feld) eine Zeile mit id = NULL anlegen, die anschließend niemand
-// wiederfindet (findByLocalId(lastInsertRowid) liefert dann undefined). Die kanonische Datei
-// bleibt unverändert (byte-identisch, siehe customers/test/client-copies.test.js); die ID wird
-// hier stattdessen selbst vergeben, genau wie createCustomer() in library.js es auch tut.
-const baseCustomerAdapter = sqliteAdapter(db, { table: "customers", refs: [["library", "customer_id"]] });
-const customerAdapter = {
-  ...baseCustomerAdapter,
-  insert(row) {
-    const id = crypto.randomUUID();
-    db.prepare(
-      "INSERT INTO customers (id, name, created_at, central_id, number, active, central_version) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).run(
-      id,
-      row.name,
-      new Date().toISOString(),
-      row.central_id || null,
-      row.number || null,
-      row.active == null ? 1 : row.active,
-      row.central_version || null
-    );
-    return baseCustomerAdapter.findByLocalId(id);
-  },
-};
+// Adapter mit eigenem insert() (TEXT-Primärschlüssel) und purge(), das auch die WAV- und
+// Musikbett-Dateien des Kunden löscht — siehe lib/customer-adapter.js.
+const customerAdapter = createCustomerAdapter(db, { libraryDir: LIBRARY_DIR, musicDir: MUSIC_DIR });
 const SERVICE_READY = serviceAuth.canCall("customers");
 const sync = createCustomerSync({
   app: "speak",
@@ -1036,7 +1012,19 @@ app.get("/api/music-beds", (req, res) => {
   res.json({ items: musicBedsDb.listMusicBeds(db, { customerId: req.query.customerId || null }) });
 });
 
-app.post("/api/music-beds", musicUpload.single("file"), async (req, res) => {
+// Mengengrenze (Audit B5): Hochladen war unbegrenzt oft möglich (bis 20 MB je Datei). Jetzt
+// höchstens MUSIC_UPLOADS_PER_MINUTE je Nutzer und MUSIC_MAX_BEDS Betten insgesamt — geprüft vor
+// dem Annehmen der Datei.
+const MUSIC_MAX_BEDS = 200;
+const MUSIC_UPLOADS_PER_MINUTE = 10;
+function musicBedQuota(req, res, next) {
+  const n = db.prepare("SELECT COUNT(*) AS n FROM music_beds").get().n;
+  if (n >= MUSIC_MAX_BEDS) {
+    return res.status(409).json({ error: `Zu viele Musikbetten (höchstens ${MUSIC_MAX_BEDS}) — bitte zuerst nicht mehr genutzte löschen.` });
+  }
+  next();
+}
+app.post("/api/music-beds", rateLimit.perUser(MUSIC_UPLOADS_PER_MINUTE, "music-beds", rateLimitKey), musicBedQuota, musicUpload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Datei fehlt" });
   const ext = MUSIC_MIME_EXT[req.file.mimetype];
   if (!ext) return res.status(400).json({ error: "Nur MP3 oder WAV erlaubt" });

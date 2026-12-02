@@ -111,3 +111,28 @@ test("clamp: Rückfallwert bei nicht-numerischem Eingabewert", () => {
   assert.equal(mixing.clamp(20, 0, 10, 5), 10);
   assert.equal(mixing.clamp(-5, 0, 10, 5), 0);
 });
+
+// K9 (Audit-Nachprüfung 2026-12-02): jede Datei-Eingabe nur über das file-Protokoll — ein
+// hochgeladenes "MP3" mit Playlist-Inhalt darf ffmpeg keine URLs oder Nachbardateien laden lassen.
+function assertFileOnlyInputs(args) {
+  args.forEach((a, i) => {
+    if (a !== "-i") return;
+    if (args[i - 2] === "-f" && args[i - 1] === "lavfi") return; // erzeugte Stille, keine Datei
+    const opts = args.slice(Math.max(0, i - 4), i);
+    const w = opts.indexOf("-protocol_whitelist");
+    assert.ok(w >= 0 && opts[w + 1] === "file", `vor "-i ${args[i + 1]}" fehlt -protocol_whitelist file`);
+  });
+}
+
+test("buildConcatArgs/buildMixArgs: Datei-Eingaben nur mit -protocol_whitelist file", () => {
+  assertFileOnlyInputs(mixing.buildConcatArgs([{ type: "audio", path: "/tmp/a.wav" }, { type: "silence", seconds: 1 }, { type: "audio", path: "/tmp/b.wav" }], "/tmp/out.wav"));
+  assertFileOnlyInputs(mixing.buildMixArgs({ speechPath: "/tmp/s.wav", musicPath: "/tmp/m.mp3", outputPath: "/tmp/o.wav", speechDurationSeconds: 3 }));
+});
+
+test("synth.js: ffmpeg/ffprobe öffnen Eingaben nur über das file-Protokoll", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "synth.js"), "utf8");
+  assert.match(src, /\.\.\.mixing\.FILE_ONLY, "-i", inputPath/);
+  const probes = src.match(/"ffprobe",\s*\n\s*\[[^\]]*\]/g) || [];
+  assert.ok(probes.length >= 2);
+  for (const p of probes) assert.match(p, /\.\.\.mixing\.FILE_ONLY, filePath\]/);
+});

@@ -6,7 +6,12 @@
 	# äußere Caddy schickt /if/flow/* immer hierher, deshalb muss die Durchreiche an Authentiks
 	# Standardoberfläche hier stehen. Der äußere Caddy ist ein vertrauter Proxy, damit
 	# X-Forwarded-Proto/-For aus seiner Hand erhalten bleiben (Authentik prüft CSRF gegen https).
-	@native query ui=authentik
+	# Nur für Flow-Seiten (Audit B1): vorher reichte `?ui=authentik` an JEDEM Pfad an Authentik
+	# durch — aus dem edge-Netz also die ganze Authentik-API über authbrand.
+	@native {
+		path /if/flow/*
+		query ui=authentik
+	}
 	handle @native {
 		reverse_proxy authentik-server:9000 {
 			trusted_proxies private_ranges

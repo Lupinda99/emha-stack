@@ -148,7 +148,7 @@ function enforcePhoneFormat(inputPath, outputPath, preset, bitDepth, volume) {
   return new Promise((resolve, reject) => {
     execFile(
       "ffmpeg",
-      ["-y", "-loglevel", "error", "-i", inputPath, "-ar", String(preset.sampleRate), "-ac", String(preset.channels), "-acodec", codec, "-af", af, outputPath],
+      ["-y", "-loglevel", "error", ...mixing.FILE_ONLY, "-i", inputPath, "-ar", String(preset.sampleRate), "-ac", String(preset.channels), "-acodec", codec, "-af", af, outputPath],
       (err) => (err ? reject(err) : resolve())
     );
   });
@@ -159,7 +159,7 @@ function verifyPhoneFormat(filePath, preset, bitDepth) {
   return new Promise((resolve, reject) => {
     execFile(
       "ffprobe",
-      ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels", "-of", "json", filePath],
+      ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels", "-of", "json", ...mixing.FILE_ONLY, filePath],
       (err, stdout) => {
         if (err) return reject(new Error("ffprobe fehlgeschlagen"));
         let info;
@@ -212,7 +212,7 @@ function probeDurationSeconds(filePath) {
   return new Promise((resolve, reject) => {
     execFile(
       "ffprobe",
-      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", filePath],
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", ...mixing.FILE_ONLY, filePath],
       (err, stdout) => {
         if (err) return reject(new Error("ffprobe fehlgeschlagen (Dauer)"));
         const n = parseFloat(stdout);

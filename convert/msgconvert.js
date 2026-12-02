@@ -30,6 +30,69 @@ function escapeHtml(s) {
   return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// LibreOffice lädt beim HTML-Import entfernte Ressourcen (Bilder, Frames, Stylesheets) nach. Ein
+// Mail-Body stammt von einem fremden Absender: alles, was einen Abruf auslösen kann, fliegt vor der
+// PDF-Umwandlung raus. Erlaubt bleiben nur eingebettete Quellen (cid:, data:image) und Sprungmarken (#);
+// Links in <a>/<area> lädt LibreOffice nicht und bleiben im PDF klickbar.
+const SAFE_URL = /^(cid:|#|data:image\/(png|jpe?g|gif|bmp|webp)[;,])/i;
+const DROP_TAGS = /<\/?(script|style|iframe|frame|frameset|object|embed|applet|base|link|meta|portal|svg|math|form)\b[^>]*>/gi;
+const URL_ATTRS = /^(src|srcset|background|poster|lowsrc|dynsrc|data|codebase|longdesc|usemap|action|formaction|xlink:href|href|archive|classid|profile|manifest|ping|cite)$/i;
+const ATTR_RE = /([^\s"'<>\/=]+)(\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
+
+function decodeEntities(s) {
+  return String(s)
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) % 0x110000))
+    .replace(/&#(\d+);?/g, (_, d) => String.fromCodePoint(Number(d) % 0x110000))
+    .replace(/&(quot|apos|lt|gt|amp|lpar|rpar|colon|sol|bsol);?/gi, (_, n) =>
+      ({ quot: '"', apos: "'", lt: "<", gt: ">", amp: "&", lpar: "(", rpar: ")", colon: ":", sol: "/", bsol: "\\" })[n.toLowerCase()]);
+}
+
+// CSS-Escapes (\75rl) lassen sich nicht zuverlässig prüfen: solches CSS fällt komplett weg.
+function stripCssUrls(css) {
+  const s = String(css);
+  if (s.includes("\\")) return "";
+  return s
+    .replace(/@import[^;]*;?/gi, "")
+    .replace(/url\s*\(\s*(['"]?)([^)]*?)\1\s*\)/gi, (m, _q, u) => (SAFE_URL.test(u.trim()) ? m : "none"))
+    .replace(/(-webkit-)?image-set\s*\(/gi, "none(");
+}
+
+function unquote(v) {
+  if (v == null) return "";
+  return /^["']/.test(v) ? v.slice(1, -1) : v;
+}
+
+function sanitizeMailHtml(html) {
+  const styles = [];
+  let out = String(html || "")
+    .replace(/\u0000/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (m, tag, body) => {
+      if (tag.toLowerCase() !== "style") return "";
+      styles.push(`<style>${stripCssUrls(body).replace(/</g, "")}</style>`);
+      return `\u0000${styles.length - 1}\u0000`;
+    })
+    .replace(DROP_TAGS, "");
+  out = out.replace(/<([a-zA-Z][a-zA-Z0-9:-]*)([\s/][^>]*?)?(\/?)>/g, (m, tag, attrs, selfClose) => {
+    if (!attrs) return m;
+    const isLink = /^(a|area)$/i.test(tag);
+    const kept = [];
+    attrs.replace(ATTR_RE, (a, name, eqPart, val) => {
+      const v = decodeEntities(unquote(val)).trim();
+      if (/^on/i.test(name)) return a;
+      if (/^style$/i.test(name)) {
+        kept.push(`style="${stripCssUrls(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
+        return a;
+      }
+      if (URL_ATTRS.test(name) && !(isLink && /^href$/i.test(name)) && !SAFE_URL.test(v)) return a;
+      kept.push(eqPart ? `${name}=${/^["']/.test(val) ? val : `"${val}"`}` : name);
+      return a;
+    });
+    return `<${tag}${kept.length ? " " + kept.join(" ") : ""}${selfClose}>`;
+  });
+  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => styles[Number(i)] || "");
+}
+
 function parseMsg(buf) {
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
   let reader;
@@ -124,7 +187,7 @@ async function bodyToPdf(fields) {
       <tr><td><b>Datum:</b></td><td>${escapeHtml(fields.messageDeliveryTime ? new Date(fields.messageDeliveryTime).toLocaleString("de-DE") : "")}</td></tr>
     </table>
     <hr>
-    <div>${fields.bodyHtml || `<pre style="white-space:pre-wrap;font-family:inherit;">${escapeHtml(fields.body || "")}</pre>`}</div>
+    <div>${fields.bodyHtml ? sanitizeMailHtml(fields.bodyHtml) : `<pre style="white-space:pre-wrap;font-family:inherit;">${escapeHtml(fields.body || "")}</pre>`}</div>
   </body></html>`;
   await fsp.writeFile(htmlPath, html, "utf8");
   try {
@@ -159,4 +222,4 @@ async function convertMsg(buf) {
   };
 }
 
-module.exports = { convertMsg, parseMsg, buildEml, encodeWord, addrOf };
+module.exports = { convertMsg, parseMsg, buildEml, encodeWord, addrOf, sanitizeMailHtml };

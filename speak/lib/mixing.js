@@ -5,6 +5,10 @@
 //  2. buildMixArgs: eine Ansage mit einem Musikbett mischen (Ducking, Vor-/Nachlauf, Ein-/Ausblenden),
 //     bevor ebenfalls enforcePhoneFormat() das Zielformat erzwingt. Die eigentliche Ausführung
 //     (execFile) steht in synth.js.
+// Jede Datei-Eingabe nur über das file-Protokoll öffnen: ein hochgeladenes "MP3" könnte eine
+// Playlist (HLS/ffconcat) sein, die ffmpeg sonst andere URLs oder Dateien laden lässt (K9).
+const FILE_ONLY = ["-protocol_whitelist", "file"];
+
 function formatSeconds(n) {
   const v = Number(n);
   if (!Number.isFinite(v) || v < 0) throw new Error("Ungültige Dauer");
@@ -25,7 +29,7 @@ function buildConcatArgs(parts, outputPath, { sampleRate = 44100 } = {}) {
       inputArgs.push("-f", "lavfi", "-i", `anullsrc=r=${sampleRate}:cl=mono:d=${formatSeconds(p.seconds)}`);
     } else if (p.type === "audio") {
       if (!p.path) throw new Error(`Segment ${i}: Pfad fehlt`);
-      inputArgs.push("-i", p.path);
+      inputArgs.push(...FILE_ONLY, "-i", p.path);
     } else {
       throw new Error(`Unbekannter Segmenttyp: ${p.type}`);
     }
@@ -93,8 +97,10 @@ function buildMixArgs({
     "-y",
     "-loglevel",
     "error",
+    ...FILE_ONLY,
     "-i",
     speechPath,
+    ...FILE_ONLY,
     "-stream_loop",
     "-1",
     "-i",
@@ -108,6 +114,7 @@ function buildMixArgs({
 }
 
 module.exports = {
+  FILE_ONLY,
   buildConcatArgs,
   buildMixArgs,
   clamp,

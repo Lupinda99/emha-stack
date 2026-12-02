@@ -292,9 +292,11 @@ function defaultRole(db) {
   return r ? rowToRole(r) : null;
 }
 
+// Rollen hängen am exakten Benutzernamen (COLLATE BINARY übersteuert das NOCASE der Spalte):
+// ein Konto „TECHNIKER1" erbt nicht die Rollen von „techniker1" (C18).
 function rolesOfUser(db, username) {
   return db
-    .prepare("SELECT r.* FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.username = ? ORDER BY r.name COLLATE NOCASE")
+    .prepare("SELECT r.* FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.username = ? COLLATE BINARY ORDER BY r.name COLLATE NOCASE")
     .all(String(username || ""))
     .map((r) => rowToRole(r));
 }
@@ -302,7 +304,7 @@ function rolesOfUser(db, username) {
 function assignments(db) {
   const out = {};
   for (const r of db.prepare("SELECT username, role_id FROM user_roles").all()) {
-    (out[r.username.toLowerCase()] = out[r.username.toLowerCase()] || []).push(r.role_id);
+    (out[r.username] = out[r.username] || []).push(r.role_id);
   }
   return out;
 }

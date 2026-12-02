@@ -308,7 +308,9 @@ test("Sicherheitsreview 2: Mengenbremse je App auf /mail/send und /notify → 42
   const limited = await send("share");
   assert.equal(limited.status, 429);
   assert.match(limited.data.error, /Zu viele Anfragen von „share“/);
-  // andere App hat ihr eigenes Kontingent, aber die Gesamtgrenze (5) greift
+  // andere App hat ihr eigenes Kontingent; die abgelehnte share-Sendung zählt nicht in den
+  // Gesamttopf (F8), die Gesamtgrenze (5) greift erst nach 3 + 2 erlaubten Sendungen
+  assert.equal((await send("status")).status, 200);
   assert.equal((await send("status")).status, 200);
   assert.equal((await send("status")).status, 429, "Gesamtgrenze");
   // notify hat ein eigenes Kontingent

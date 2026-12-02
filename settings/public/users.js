@@ -221,7 +221,7 @@
         chips.push(`<span class="badge" title="${esc(names)}">${u.modules.length} Apps<span class="sr-only">: ${esc(names)}</span></span>`);
       }
       // Rollen (Rechtegruppen, Bereich „Rollen“) — nur die Namen; ohne Rolle gelten die Standardrechte.
-      const roleIds = (state.roles && state.roles.assignments[String(u.username).toLowerCase()]) || [];
+      const roleIds = (state.roles && state.roles.assignments[String(u.username)]) || [];
       for (const id of roleIds) {
         const r = state.roles.roles.find((x) => x.id === id);
         if (r) chips.push(`<span class="badge badge-ok">Rolle: ${esc(r.name)}</span>`);
@@ -332,7 +332,7 @@
 
     function rolesFormHtml(u, readonly) {
       if (!state.roles) return '<p class="muted">Rollen konnten nicht geladen werden.</p>';
-      const mine = new Set(state.roles.assignments[String(u.username).toLowerCase()] || []);
+      const mine = new Set(state.roles.assignments[String(u.username)] || []);
       const boxes = state.roles.roles
         .filter((r) => !r.isDefault)
         .map((r) => `<label class="check"><input type="checkbox" name="role" value="${r.id}" ${mine.has(r.id) ? "checked" : ""} ${readonly ? "disabled" : ""}> <span>${esc(r.name)}${r.description ? `<span class="su-hint">${esc(r.description)}</span>` : ""}</span></label>`)

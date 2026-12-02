@@ -11,7 +11,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 
 # Piper TTS engine — a real download at build time, not a runtime call: once these bytes are in
 # the image, /opt/piper/piper does all inference locally with zero network access per request.
-RUN curl -L -o /tmp/piper.tar.gz https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz \
+# Integrität (Audit D3): jeder Download ist auf eine SHA-256-Prüfsumme festgelegt, der Build bricht
+# bei Abweichung ab. Piper-Release 2023.11.14-2 (Größe 26460462 Byte laut GitHub-API; GitHub
+# veröffentlicht für dieses alte Asset keinen Digest, die Summe ist am 2026-12-02 beim Download
+# ermittelt). Die Stimmen kommen aus einem festen Commit von rhasspy/piper-voices statt aus "main";
+# ihre Summen sind die von Hugging Face veröffentlichten LFS-SHA-256 (.onnx) bzw. am 2026-12-02
+# ermittelt und gegen die Git-Blob-Kennung des Commits geprüft (.onnx.json).
+ARG PIPER_URL=https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz
+ARG PIPER_SHA256=a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992
+RUN curl -fsSL -o /tmp/piper.tar.gz "$PIPER_URL" \
+    && echo "$PIPER_SHA256  /tmp/piper.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/piper.tar.gz -C /opt \
     && rm /tmp/piper.tar.gz \
     && chmod -R a+rX /opt/piper
@@ -21,11 +30,16 @@ RUN curl -L -o /tmp/piper.tar.gz https://github.com/rhasspy/piper/releases/downl
 # voices the fallback path actually uses: Thorsten (male, "high" quality tier — an upgrade from
 # the earlier "medium" tier) and Kerstin (female). English voices dropped; ElevenLabs is the
 # primary engine now and Piper is only the offline/no-credits fallback for German prompts.
+ARG VOICES_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/670c4b326e8dfbdbbe6c14a9c5f56d4bb93dcd05/de/de_DE
 RUN mkdir -p /opt/voices/de_DE-thorsten-high /opt/voices/de_DE-kerstin-low
-RUN curl -L -o /opt/voices/de_DE-thorsten-high/model.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx \
-    && curl -L -o /opt/voices/de_DE-thorsten-high/model.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx.json
-RUN curl -L -o /opt/voices/de_DE-kerstin-low/model.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/kerstin/low/de_DE-kerstin-low.onnx \
-    && curl -L -o /opt/voices/de_DE-kerstin-low/model.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/kerstin/low/de_DE-kerstin-low.onnx.json
+RUN curl -fsSL -o /opt/voices/de_DE-thorsten-high/model.onnx "$VOICES_BASE/thorsten/high/de_DE-thorsten-high.onnx" \
+    && curl -fsSL -o /opt/voices/de_DE-thorsten-high/model.onnx.json "$VOICES_BASE/thorsten/high/de_DE-thorsten-high.onnx.json" \
+    && echo "9df1c43c61149ef9b39e618e2b861fbe41e1fcea9390b2dac62e8761573ea4f1  /opt/voices/de_DE-thorsten-high/model.onnx" | sha256sum -c - \
+    && echo "6de734444e4c3f9e33b7ebe2746dbc19b71e85f613e79c65acf623200b99a76a  /opt/voices/de_DE-thorsten-high/model.onnx.json" | sha256sum -c -
+RUN curl -fsSL -o /opt/voices/de_DE-kerstin-low/model.onnx "$VOICES_BASE/kerstin/low/de_DE-kerstin-low.onnx" \
+    && curl -fsSL -o /opt/voices/de_DE-kerstin-low/model.onnx.json "$VOICES_BASE/kerstin/low/de_DE-kerstin-low.onnx.json" \
+    && echo "d352a7641892cebf2903859af94e9ba81a141110215fe3943bcda7f7da401b7a  /opt/voices/de_DE-kerstin-low/model.onnx" | sha256sum -c - \
+    && echo "56e708556b7b9b7a53c4f8957e021421e69f11a600962bba554cffbe72cf2d47  /opt/voices/de_DE-kerstin-low/model.onnx.json" | sha256sum -c -
 RUN chmod -R a+rX /opt/voices
 
 # Fail the build here (not at first user request) if the binary can't actually run on this platform.
