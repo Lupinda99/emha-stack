@@ -26,7 +26,8 @@ einem gemeinsamen Netz; dort schützen weiter App-Sperre und Dienst-Tokens
   Internet-Ausgang der Apps.
 - **`db`** (`internal`): Postgres und nur die Apps mit eigener Datenbank (know, doku, go, profile).
 - **`auth-db`** (`internal`): Postgres und Authentik (Server, Worker).
-- **`auth`**: Caddy, authbrand und settings mit Authentik — sonst niemand.
+- **`auth`**: Caddy und settings mit Authentik — sonst niemand.
+- **`offline`** (`internal`): Caddy und status mit convert. convert hat keinen Internet-Ausgang.
 - **`remote`**: Caddy und doku mit MeshCentral — sonst niemand.
 
 Compose legt alle Netze selbst an (`stack_edge`, `stack_db` …). Keines ist extern und keines hat einen
@@ -40,7 +41,7 @@ eigene Netze.
    brächte keine Trennung, kostete aber einen weiteren Adressbereich. Die Kanten-Tabelle wird
    trotzdem gepflegt und geprüft — sie ist die Vorlage für Stufe 2.
 2. **`auth` ist zweigeteilt.** Hinge Postgres mit in `auth`, erreichten Caddy und settings erstmals die
-   Datenbank (vorher nicht). Deshalb `auth` (Caddy, authbrand, settings ↔ Authentik) und `auth-db`
+   Datenbank (vorher nicht). Deshalb `auth` (Caddy, settings ↔ Authentik) und `auth-db`
    (Authentik ↔ Postgres). Nebeneffekt: die Postgres-Apps erreichen Authentik nicht mehr direkt.
 3. **`internal: true` nur für `db` und `auth-db`.** `internal` regelt nur den Weg ins Internet, nicht wer
    wen erreicht — das regelt die Mitgliedschaft. Authentik hatte bisher Internet und nutzt es (u. a.
@@ -48,15 +49,20 @@ eigene Netze.
    `https://remote.<domain>` (`certUrl`, also über die öffentliche Adresse) und lädt bei Bedarf Module
    nach. Beides ohne Ausgang umzustellen wäre ein eigenes Risiko ohne Trenngewinn. Postgres hat kein
    Internet, wie vorher.
-4. **authbrand gehört in `auth`.** Die Anmeldeoberfläche reicht `?ui=authentik` an Authentik durch
-   (`authbrand/Caddyfile`) — gefunden über den Code-Abgleich des Wächters.
+4. **authbrand hängt nicht mehr in `auth`** (seit 2026-12-03, Audit B1). Den Ausweg zur
+   Authentik-Standardoberfläche (`/if/flow/…?ui=authentik`) reicht der äußere Caddy selbst durch
+   (`caddy/Caddyfile`, Block `auth.<domain>`); authbrand liefert nur statische Dateien aus.
 5. **Authentik vertraut allen privaten Bereichen** (`AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS:
    172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`). Docker vergibt die Subnetze frei; sind die 172er
    aufgebraucht, kommen 192.168er. Mit dem alten Wert `172.16.0.0/12` zählte Authentik dann jeden
    Fehlversuch auf die Caddy-Adresse und sperrte nach fünf Versuchen alle Benutzer. Weil nur noch
-   Caddy, authbrand, settings, der Worker und Postgres Authentik erreichen, ist das enger als vorher.
+   Caddy, settings, der Worker und Postgres Authentik erreichen, ist das enger als vorher.
 6. **Kein externes Netz mehr.** `web` war das letzte (das Staging-Netz `staging-link` ist mit dem
    Dev-Server entfallen, [staging.md](staging.md)); `install.sh` legt keine Netze mehr an.
+7. **convert ohne Internet** (seit 2026-12-03, Audit F). convert öffnet hochgeladene Dateien mit
+   LibreOffice, ffmpeg und ImageMagick; ein präpariertes Dokument könnte eingebettete Adressen
+   nachladen. Der Dienst ruft selbst nichts auf, deshalb hängt er nur im internen Netz `offline`,
+   zusammen mit Caddy (Host-Block) und status (Gesundheitsprüfung).
 
 ## Der Wächter
 
@@ -249,10 +255,11 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 
 | Netz | Internet | Mitglieder | Zweck |
 |---|---|---|---|
-| `edge` | ja | authbrand, caddy, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, portal, profile, runbooks, settings, share, shared, sites-admin, sites-gateway, speak, status, tickets | Caddy ↔ jede App mit Host-Block, zugleich der Weg der Apps untereinander (Kanten-Tabelle) und ihr Ausgang ins Internet. Stufe 1: ein gemeinsames Netz, Stufe 2 trennt paarweise. |
+| `edge` | ja | authbrand, caddy, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, portal, profile, runbooks, settings, share, shared, sites-admin, sites-gateway, speak, status, tickets | Caddy ↔ jede App mit Host-Block, zugleich der Weg der Apps untereinander (Kanten-Tabelle) und ihr Ausgang ins Internet. Stufe 1: ein gemeinsames Netz, Stufe 2 trennt paarweise. |
 | `db` | nein (`internal: true`) | doku, go, know, postgresql, profile | Postgres ↔ die Apps mit eigener Datenbank. Kein Internet; SQLite-Apps gehören nicht hinein. |
 | `auth-db` | nein (`internal: true`) | authentik-server, authentik-worker, postgresql | Postgres ↔ Authentik. Eigenes Netz, damit weder die DB-Apps Authentik noch Caddy/settings Postgres erreichen. |
-| `auth` | ja | authbrand, authentik-server, authentik-worker, caddy, settings | Caddy (forward_auth, auth.<domain>), authbrand (Standardoberfläche) und settings (Authentik-API) ↔ Authentik. Nicht internal: Authentik hatte bisher Internet und nutzt es (u. a. Mailversand des Workers, Versionsprüfung); das bleibt so. Die Trennung macht die Mitgliederliste, nicht das Flag. |
+| `auth` | ja | authentik-server, authentik-worker, caddy, settings | Caddy (forward_auth, auth.<domain>) und settings (Authentik-API) ↔ Authentik. Nicht internal: Authentik hatte bisher Internet und nutzt es (u. a. Mailversand des Workers, Versionsprüfung); das bleibt so. Die Trennung macht die Mitgliederliste, nicht das Flag. |
+| `offline` | nein (`internal: true`) | caddy, convert, status | Caddy (Host-Block) und status (Gesundheitsprüfung) ↔ convert. Kein Internet: convert öffnet hochgeladene Dateien mit LibreOffice, ffmpeg und ImageMagick, die eingebettete Adressen nachladen könnten; der Dienst selbst ruft nichts auf. |
 | `remote` | ja | caddy, doku, remote | Caddy (remote.<domain>, Agenten) und doku (Steuerkanal ws://remote:4430) ↔ MeshCentral. Nicht internal: MeshCentral holt beim Start das TLS-Zertifikat über certUrl (https://remote.<domain>, also über die öffentliche Adresse) und lädt bei Bedarf fehlende Module nach. |
 
 ### Geschützte Dienste
@@ -260,18 +267,17 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | Dienst | erreichbar nur von | Warum |
 |---|---|---|
 | `postgresql` | authentik-server, authentik-worker, doku, go, know, profile | Datenbank aller Postgres-Apps und von Authentik; sonst niemand, auch nicht Caddy oder settings. |
-| `authentik-server` | authbrand, authentik-worker, caddy, postgresql, settings | Wer Authentik direkt erreicht, kann X-Forwarded-For setzen (vertrauter Proxy) und umgeht Caddy. |
-| `authentik-worker` | authbrand, authentik-server, caddy, postgresql, settings | Hängt für seinen Internet-Ausgang in auth; dieselbe Nachbarschaft wie der Server. |
+| `authentik-server` | authentik-worker, caddy, postgresql, settings | Wer Authentik direkt erreicht, kann X-Forwarded-For setzen (vertrauter Proxy) und umgeht Caddy. |
+| `authentik-worker` | authentik-server, caddy, postgresql, settings | Hängt für seinen Internet-Ausgang in auth; dieselbe Nachbarschaft wie der Server. |
 | `remote` | caddy, doku | MeshCentral steuert Kundengeräte; nur Caddy (Oberfläche, Agenten) und doku (Konten, Sitzungen) sprechen mit ihm. |
 
 ### Kanten-Tabelle
 
 | Quelle | Ziel | über | Wofür |
 |---|---|---|---|
-| caddy | authbrand, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, portal, profile, runbooks, settings, share, shared, sites-admin, sites-gateway, speak, status, tickets | `edge` | Host-Blöcke (reverse_proxy, import sso_app), forward_auth für remote.<domain> an doku, on-demand-TLS /ask an sites-gateway |
-| caddy | authentik-server | `auth` | forward_auth, /outpost.goauthentik.io/*, auth.<domain> |
+| caddy | authbrand, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, portal, profile, runbooks, settings, share, shared, sites-admin, sites-gateway, speak, status, tickets | `edge`, `offline` | Host-Blöcke (reverse_proxy, import sso_app), forward_auth für remote.<domain> an doku, on-demand-TLS /ask an sites-gateway |
+| caddy | authentik-server | `auth` | forward_auth, /outpost.goauthentik.io/*, auth.<domain> samt ?ui=authentik (Authentik-Standardoberfläche) |
 | caddy | remote | `remote` | remote.<domain>: MeshCentral-Oberfläche und Agent-Verbindungen |
-| authbrand | authentik-server | `auth` | ?ui=authentik: Durchreiche zur Authentik-Standardoberfläche (authbrand/Caddyfile) |
 | authentik-server | postgresql | `auth-db` | Authentik-Datenbank |
 | authentik-worker | postgresql | `auth-db` | Authentik-Datenbank |
 | settings | authentik-server | `auth` | Benutzer & Rechte über die Authentik-API (AUTHENTIK_API_URL) |
@@ -284,7 +290,7 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | doku | remote | `remote` | MeshCentral-Steuerkanal ws://remote:4430 (Techniker-Konten, Sitzungen) |
 | tickets | customers, doku, know, profile, runbooks, settings, share, status | `edge` | Kundenstamm, Geräte/RMM, Wissen, Abwesenheiten, Runbooks, Mail/Abrechnung, Freigaben, Monatsbericht |
 | status | customers, doku, settings, tickets | `edge` | Kundenstamm, doku /metrics und Monatsbericht, Mail/DMARC, Alarm → Ticket |
-| status | authbrand, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, profile, runbooks, share, shared, speak, tickets | `edge` | Gesundheitsprüfung der Dienste (status/lib/internal-checks.js) |
+| status | authbrand, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, profile, runbooks, share, shared, speak, tickets | `edge`, `offline` | Gesundheitsprüfung der Dienste (status/lib/internal-checks.js) |
 | portal | customers, emergency, know, runbooks, settings, share, status, tickets | `edge` | Kundenportal: Anmeldung, Tickets, Inhalte, Status, Dateien, Anmeldemail |
 | runbooks | customers, doku, settings, tickets | `edge` | Kundenstamm, Geräte, Mail, Rückkanal ans Ticket |
 | emergency | customers, doku, profile, runbooks, settings | `edge` | Kundenstamm, Notfall-Fakten, Bereitschaft, Übungen, Mail |

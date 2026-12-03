@@ -260,6 +260,18 @@ auth.{$DOMAIN} {
 		}
 	}
 
+	# Ausweg aus dem eigenen UI: kennt authbrand/app.js eine Authentik-Stage nicht (Consent,
+	# Captcha, WebAuthn, E-Mail-Bestätigung …), verweist es auf denselben Flow mit `?ui=authentik`.
+	# Nur für Flow-Seiten, und direkt an Authentik — authbrand hängt nicht im Netz `auth`
+	# (Audit B1). Muss vor @ownui stehen.
+	@nativeui {
+		path /if/flow/*
+		query ui=authentik
+	}
+	handle @nativeui {
+		reverse_proxy authentik-server:9000
+	}
+
 	@ownui path /if/flow/* /account /account/* /logout /logout/* /app.js /qrcode.js
 	handle @ownui {
 		reverse_proxy authbrand:80 {

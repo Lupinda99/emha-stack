@@ -195,7 +195,7 @@ test("Netzplan: typische Fehler fallen auf", () => {
 
 test("Kanten: der Code nennt die bekannten Verbindungen, jede steht in der Tabelle", () => {
   const paare = new Set(code.map((k) => `${k.von}→${k.nach}`));
-  for (const k of ["doku→remote", "settings→authentik-server", "authbrand→authentik-server", "caddy→authentik-server",
+  for (const k of ["doku→remote", "settings→authentik-server", "caddy→authentik-server",
     "caddy→remote", "caddy→dashboard", "caddy→sites-gateway", "know→postgresql", "authentik-worker→postgresql",
     "portal→tickets", "tickets→customers", "status→shared", "sites-gateway→settings"]) {
     assert.ok(paare.has(k), `Kante ${k} nicht im Code gefunden — Erkennung kaputt?`);

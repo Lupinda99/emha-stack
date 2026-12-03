@@ -94,7 +94,7 @@ function safeHttpUrl(raw) {
 }
 
 // Authentiks eigene Flow-Oberfläche für denselben Flow: gleicher Pfad, gleiche Query, dazu die
-// Markierung `ui=authentik`, an der authbrand/Caddyfile die Anfrage an authentik-server durchreicht
+// Markierung `ui=authentik`, an der der äußere Caddy die Anfrage an authentik-server durchreicht
 // statt index.html auszuliefern. Gleicher Host, gleiche Cookies — der Flow läuft in derselben
 // Sitzung weiter. Authentik ignoriert den unbekannten Parameter.
 function nativeFlowUrl(slug, query) {

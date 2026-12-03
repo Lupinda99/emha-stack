@@ -1,6 +1,7 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { purgedIdsOf } = require("@emha/stack-core/customers-sync");
 
 // Server-Proxy zum zentralen Kundenstamm (Variante B, siehe
 // docs/superpowers/specs/2026-09-21-kundenstamm-design.md und docs/module/customers.md).
@@ -36,23 +37,8 @@ function trashedIdsOf(rows) {
   return out;
 }
 
-// Kennungen, deren Endkunde im Kundenstamm ENDGÜLTIG gelöscht ist (`purgedAt`, Papierkorb-Frist
-// abgelaufen) — L-10: lookup entfernt dann Verlauf und Watchlist-Einträge dieser Kunden. Auch
-// Kennungen, die in einen inzwischen endgültig gelöschten Kunden zusammengeführt wurden.
-function purgedIdsOf(rows) {
-  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
-  const out = new Set();
-  for (const id of byId.keys()) {
-    let cur = byId.get(id);
-    if (cur.purgedAt) {
-      out.add(id);
-      continue;
-    }
-    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
-    if (cur && cur.purgedAt) out.add(id);
-  }
-  return out;
-}
+// Endgültig gelöschte Kunden (`purgedAt`, L-10): purgedIdsOf kommt aus @emha/stack-core/customers-sync
+// — dieselbe Regel wie in go, know und share. lookup entfernt Verlauf und Watchlist dieser Kunden.
 
 // Stand je Kundenkennung für Listen (2026-09-24): der Endkunde nach Zusammenführungen mit seinem
 // AKTUELLEN Namen (Datensätze tragen den Namen zum Anlagezeitpunkt als Freitext) und die Kennungen,

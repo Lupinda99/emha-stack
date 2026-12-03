@@ -1,28 +1,16 @@
 :80 {
 	root * /srv
 
-	# Ausweg aus dem eigenen UI: kennt app.js eine Authentik-Stage nicht (Consent, Captcha,
-	# WebAuthn, E-Mail-Bestätigung …), verweist es auf denselben Flow mit `?ui=authentik`. Der
-	# äußere Caddy schickt /if/flow/* immer hierher, deshalb muss die Durchreiche an Authentiks
-	# Standardoberfläche hier stehen. Der äußere Caddy ist ein vertrauter Proxy, damit
-	# X-Forwarded-Proto/-For aus seiner Hand erhalten bleiben (Authentik prüft CSRF gegen https).
-	# Nur für Flow-Seiten (Audit B1): vorher reichte `?ui=authentik` an JEDEM Pfad an Authentik
-	# durch — aus dem edge-Netz also die ganze Authentik-API über authbrand.
-	@native {
-		path /if/flow/*
-		query ui=authentik
-	}
-	handle @native {
-		reverse_proxy authentik-server:9000 {
-			trusted_proxies private_ranges
-		}
-	}
+	# Der Ausweg zur Authentik-Standardoberfläche (`/if/flow/…?ui=authentik`, authbrand/app.js)
+	# kommt hier nicht mehr an: der äußere Caddy reicht ihn selbst an Authentik durch
+	# (caddy/Caddyfile, auth.<domain>). authbrand liefert nur noch statische Dateien aus und hängt
+	# nicht mehr im Netz `auth` (Audit B1).
 
 	# Eigene Sicherheits-Header am Ursprung (Bauregel 10): der äußere Caddy setzt auf auth.<domain>
 	# bewusst nur HSTS, weil Authentik seine Header selbst mitbringt — für die Seiten, die authbrand
 	# ausliefert (Anmeldung, Passwort ändern, Abmelden, Konto), kam dadurch bisher KEIN Schutz an:
 	# weder CSP noch Rahmenverbot, die Anmeldeseite ließ sich in fremde Seiten einbetten
-	# (Clickjacking). Nur in diesem Zweig — die Durchreiche oben behält Authentiks eigene Header.
+	# (Clickjacking).
 	# style-src braucht 'unsafe-inline' wie überall im Stack (<style> in index.html).
 	handle {
 		header {

@@ -136,6 +136,13 @@ Was in den Apps passiert — zwei Stufen:
    Tickets, Verträge, Zeiterfassung) werden **gelöscht, nicht nur ausgeblendet**. Das passiert in
    jeder angebundenen App unabhängig, sobald ihr nächster Pull das `purgedAt` sieht — der
    Kundenstamm selbst wartet dabei auf niemanden.
+   **Apps ohne lokale Kundentabelle** (go, know, share, lookup) halten nur die Kennung an ihren
+   Datensätzen. Sie lesen die Liste über ihren eigenen Proxy und löschen mit `purgedIdsOf()` aus
+   `@emha/stack-core/customers-sync`, was exakt zu einem endgültig gelöschten Kunden gehört — samt
+   Dateien, mit Protokollzeile, wiederholbar: go Kurzlinks und QR-Dateien (`lib/customer-purge.js`),
+   know Einträge samt Anhängen (`lib/customerPurge.js`), share Freigaben und Dateien
+   (`lib/customer-purge.js`), lookup Verlauf und Watchlist. Streng ausgelegt: zeigt eine
+   Zusammenführung auf einen lebenden Kunden oder ins Leere, wird nichts gelöscht.
 
 Im Kundenstamm selbst bleiben beim Purge nur Name und Kundennummer als Tombstone stehen (fürs
 Änderungsprotokoll und weil die Nummer z. B. auf alten Rechnungen steht); Notizen, `custom_json`,

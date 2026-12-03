@@ -71,9 +71,12 @@ networks:
   # settings die Datenbank.
   auth-db:
     internal: true
-  # Caddy (forward_auth, auth.<domain>), authbrand und settings (API) ↔ Authentik. Nicht internal:
+  # Caddy (forward_auth, auth.<domain>) und settings (API) ↔ Authentik. Nicht internal:
   # Authentik behält seinen Internet-Ausgang (Mailversand des Workers, Versionsprüfung).
   auth: {}
+  # Caddy und status ↔ convert. Kein Internet: convert verarbeitet fremde Dateien.
+  offline:
+    internal: true
   # Caddy (remote.<domain>, Agenten) und doku (Steuerkanal) ↔ MeshCentral. Nicht internal: MeshCentral
   # holt beim Start sein TLS-Zertifikat über https://remote.<domain> (certUrl).
   remote: {}
@@ -226,6 +229,7 @@ services:
       - edge
       - auth
       - remote
+      - offline
     depends_on:
       - dashboard
 
@@ -420,10 +424,10 @@ services:
     volumes:
       - ./authbrand/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./authbrand:/srv:ro
-    # auth: ?ui=authentik reicht zur Authentik-Standardoberfläche durch (authbrand/Caddyfile).
+    # Nur edge: ?ui=authentik reicht seit 2026-12-03 der äußere Caddy selbst an Authentik durch
+    # (Audit B1) — authbrand erreicht Authentik nicht mehr.
     networks:
       - edge
-      - auth
 
   shared:
     image: caddy:2.11.9-alpine
@@ -597,8 +601,10 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${CONVERT_INTERNAL_SECRET}
+    # Kein Internet-Ausgang (Audit F): LibreOffice/ffmpeg/ImageMagick öffnen fremde Dateien und
+    # könnten eingebettete Adressen nachladen. convert selbst ruft keinen anderen Dienst auf.
     networks:
-      - edge
+      - offline
 
   lookup:
     <<: *node-app
@@ -854,6 +860,7 @@ services:
       - /opt/status-disk-marker:/hostfs:ro
     networks:
       - edge
+      - offline
 
   labels:
     <<: *node-app

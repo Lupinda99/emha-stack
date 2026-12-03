@@ -1581,7 +1581,10 @@ kein Feld dafür (sonst Rechteausweitung über einen Kollegen). Ein Schlüssel d
 Bereiche UND die Rollenrechte des Besitzers erlauben (`lib/stack-perms.js`, fail-closed; die
 Admin-Gruppe gilt für Schlüssel nicht). Besitzer in Authentik deaktiviert oder gelöscht → 403
 `owner_inactive` (Prüfung über settings `GET /api/internal/user-security`, 60 s Cache, settings
-weg → 503 `owner_unknown`).
+weg → 503 `owner_unknown`). Der Schlüssel hängt zusätzlich an der **Authentik-Kennung** des Besitzers
+(`api_keys.owner_uid`, Migration `202612030900_api_key_owner_uid`): wird ein Konto gelöscht und der
+Benutzername später neu vergeben, gilt der alte Schlüssel nicht für das neue Konto → 403
+`owner_replaced`. Schlüssel aus der Zeit davor bekommen die Kennung beim ersten erfolgreichen Aufruf.
 
 | Bereich | Endpunkte | zusätzlich nötiges Recht des Besitzers |
 |---|---|---|
@@ -1601,7 +1604,7 @@ Geräte über doku `GET /api/internal/customers/:centralId/devices` (bestehender
 `CUSTOMERS_INTERNAL_SECRET`), Positivliste der Felder — keine Zugangsdaten; doku unverändert.
 
 **Einheitlich:** Fehler `{ "error": { "code", "message", …} }` (`unauthorized`, `insufficient_scope`,
-`forbidden`, `ip_not_allowed`, `owner_inactive`, `not_found`, `validation_error`, `invalid_cursor`,
+`forbidden`, `ip_not_allowed`, `owner_inactive`, `owner_replaced`, `not_found`, `validation_error`, `invalid_cursor`,
 `invalid_json`, `conflict`, `idempotency_mismatch`, `idempotency_in_progress`, `rate_limited`,
 `permissions_unavailable`, `owner_unknown`, `upstream_unavailable`, `internal_error`). Listen mit
 `data` + `nextCursor` (Keyset; `order=newest` nach ID absteigend, `order=updated` nach Änderung
