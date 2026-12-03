@@ -7,6 +7,10 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 FROM node:24-alpine
+# Sicherheitsupdates des Unterbaus: das Basis-Image hinkt den Paketquellen oft Wochen hinterher.
+# OS_REFRESH (Kalenderwoche, von stack_aktualisieren und images-auffrischen.sh gesetzt) erneuert die Schicht.
+ARG OS_REFRESH=
+RUN echo "Unterbau-Stand ${OS_REFRESH:-ohne Angabe}" && apk upgrade --no-cache
 WORKDIR /app
 # iputils' ping needs CAP_NET_RAW to open an ICMP socket. Alpine's package already ships /bin/ping
 # setuid-root, so it works for the unprivileged `node` user below without any extra capability

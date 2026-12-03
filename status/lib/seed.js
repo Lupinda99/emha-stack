@@ -35,20 +35,32 @@ function ensureCertMonitorsSeeded(db) {
   tx();
 }
 
-function ensureBackupHeartbeatSeeded(db) {
-  const already = db.prepare("SELECT id FROM monitors WHERE kind = 'heartbeat' AND locked = 1 AND name = 'Tägliches Backup'").get();
+// Gesperrte Heartbeat-Monitore, die Skripte auf dem Host per bin/heartbeat.js bedienen:
+// 'Tägliches Backup' (scripts/backup.sh) und 'Image-Prüfung' (scripts/image-scan.sh, sonntags).
+const IMAGE_SCAN_INTERVAL_SECONDS = 7 * 24 * 60 * 60;
+const IMAGE_SCAN_GRACE_SECONDS = 24 * 60 * 60;
+
+function ensureLockedHeartbeat(db, name, intervalSec, graceSec) {
+  const already = db.prepare("SELECT id FROM monitors WHERE kind = 'heartbeat' AND locked = 1 AND name = ?").get(name);
   if (already) return already;
   const now = Date.now();
-  const token = randomToken();
-  const config = JSON.stringify({ heartbeatToken: token, heartbeatIntervalSec: BACKUP_HEARTBEAT_INTERVAL_SECONDS, heartbeatGraceSec: BACKUP_HEARTBEAT_GRACE_SECONDS });
+  const config = JSON.stringify({ heartbeatToken: randomToken(), heartbeatIntervalSec: intervalSec, heartbeatGraceSec: graceSec });
   const info = db
     .prepare(
       `INSERT INTO monitors (kind, name, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
-       VALUES ('heartbeat', 'Tägliches Backup', NULL, ?, 300, 1, 1, 1, 0, ?, ?)`
+       VALUES ('heartbeat', ?, NULL, ?, 300, 1, 1, 1, 0, ?, ?)`
     )
-    .run(config, now, now);
+    .run(name, config, now, now);
   db.prepare("INSERT OR IGNORE INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
   return { id: info.lastInsertRowid };
 }
 
-module.exports = { PUBLIC_HOSTS, ensureCertMonitorsSeeded, ensureBackupHeartbeatSeeded };
+function ensureBackupHeartbeatSeeded(db) {
+  return ensureLockedHeartbeat(db, 'Tägliches Backup', BACKUP_HEARTBEAT_INTERVAL_SECONDS, BACKUP_HEARTBEAT_GRACE_SECONDS);
+}
+
+function ensureImageScanHeartbeatSeeded(db) {
+  return ensureLockedHeartbeat(db, 'Image-Prüfung', IMAGE_SCAN_INTERVAL_SECONDS, IMAGE_SCAN_GRACE_SECONDS);
+}
+
+module.exports = { PUBLIC_HOSTS, ensureCertMonitorsSeeded, ensureBackupHeartbeatSeeded, ensureImageScanHeartbeatSeeded };

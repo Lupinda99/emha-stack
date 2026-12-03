@@ -40,7 +40,24 @@ settings). Nach einer Rotation den alten Schlüssel mindestens so lange in
 - **Sonntags 03:35** (seit 2026-12-02): `scripts/images-auffrischen.sh` zieht die gepinnten
   Fremd-Images unter demselben Tag neu, baut alle eigenen Images mit frischem Basis-Image und
   tauscht nur Container, deren Image sich geändert hat (Protokoll `/var/log/stack-images.log`).
-  Scheitert Ziehen oder Bauen, bleibt alles unverändert.
+  Scheitert Ziehen oder Bauen, bleibt alles unverändert. Jedes eigene Image spielt dabei die
+  Sicherheitsupdates seines Unterbaus selbst ein (`apk upgrade` bzw. `apt-get upgrade` gleich nach
+  `FROM`); das Bau-Argument `OS_REFRESH` (Kalenderwoche) sorgt dafür, dass diese Schicht jede Woche
+  neu entsteht — auch `update.sh` setzt es, damit ein Ausrollen unter der Woche nicht auf einen
+  älteren Stand zurückfällt.
+- **Sonntags 04:20** (seit 2026-12-03): `scripts/image-scan.sh`, die **Image-Prüfung**, Protokoll
+  `/var/log/stack-image-scan.log`. Liest aus jedem laufenden Container die Paketstände (apk, dpkg,
+  `package-lock.json`) und fragt die öffentliche Datenbank [OSV](https://osv.dev), wofür es eine
+  korrigierte Version gibt. Kein fremder Scanner auf dem Server: `scripts/image-scan.js` läuft in
+  einem Wegwerf-Container aus dem eigenen Basis-Image, nach außen gehen nur Paketnamen und
+  Versionen. Das Ergebnis geht an den gesperrten Heartbeat-Monitor „Image-Prüfung“ in status:
+  gestört, sobald eine Korrektur in einem eigenen Image länger als 14 Tage offen ist
+  (`IMAGE_SCAN_FRIST_TAGE`; npm nur Stufe HIGH/CRITICAL) oder in einem Hersteller-Image (caddy,
+  postgres, authentik — nur per Versionssprung in `docker-compose.yml` zu beheben) länger als
+  45 Tage (`IMAGE_SCAN_FRIST_FREMD_TAGE`); überfällig, wenn die Meldung 8 Tage ausbleibt. Handlauf
+  jederzeit: `/opt/stack/scripts/image-scan.sh` (ändert nur den Merkzettel
+  `/var/lib/emha-image-scan/state.json` und das Monitor-Signal). Einträge ohne verfügbare
+  Korrektur zählt der Bericht nur, er meldet sie nicht.
 - **Sonntags 05:00** (seit 2026-11-13): `scripts/docker-aufraeumen.sh` löscht Docker-Build-Cache
   älter als 7 Tage und unbenutzte Images älter als 14 Tage, Protokoll `/var/log/stack-docker-prune.log`.
   Volumes bleiben unangetastet.

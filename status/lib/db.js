@@ -5,7 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
 const { migrateSqlite } = require("@emha/stack-core/migrate");
-const { ensureCertMonitorsSeeded, ensureBackupHeartbeatSeeded } = require("./seed");
+const { ensureCertMonitorsSeeded, ensureBackupHeartbeatSeeded, ensureImageScanHeartbeatSeeded } = require("./seed");
 const { INTERNAL_SERVICES } = require("./internal-checks");
 
 const DATA_DIR = process.env.STATUS_DATA_DIR || "/data";
@@ -570,6 +570,7 @@ function getDb() {
   ensureInternalMonitorsSeeded(db);
   ensureCertMonitorsSeeded(db);
   ensureBackupHeartbeatSeeded(db);
+  ensureImageScanHeartbeatSeeded(db);
   migrateFromLegacyHistory(db, path.join(DATA_DIR, "history.json"));
   dbInstance = db;
   return db;

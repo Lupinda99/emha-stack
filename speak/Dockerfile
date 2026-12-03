@@ -2,6 +2,10 @@
 # compatibility (Alpine) would need a gcompat shim, and it's simpler/more reliable to just use a
 # base that already matches what the upstream binary expects.
 FROM node:24-slim
+# Sicherheitsupdates des Unterbaus: das Basis-Image hinkt den Paketquellen oft Wochen hinterher.
+# OS_REFRESH (Kalenderwoche, von stack_aktualisieren und images-auffrischen.sh gesetzt) erneuert die Schicht.
+ARG OS_REFRESH=
+RUN echo "Unterbau-Stand ${OS_REFRESH:-ohne Angabe}" && apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # python3/make/g++ are only a fallback for better-sqlite3's native module: npm normally pulls a

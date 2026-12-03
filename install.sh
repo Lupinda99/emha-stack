@@ -148,7 +148,7 @@ verzeichnis_anlegen "$STACK_DIR/agent/dist" 755
 schritt "Images bauen (dauert beim ersten Mal 10–20 Minuten)"
 # BUILD_ID wie in stack_aktualisieren (scripts/install/lib.sh): Cache-Kennung für ?v=__BUILD__.
 # Ohne Git-Stand (Tarball-Installation) setzen die Dockerfiles eine Prüfsumme über public/ ein.
-compose build --build-arg "BUILD_ID=$(git rev-parse --short=12 HEAD 2>/dev/null || true)"
+compose build --build-arg "BUILD_ID=$(git rev-parse --short=12 HEAD 2>/dev/null || true)" --build-arg "OS_REFRESH=$(date +%G-%V)"
 
 schritt "Postgres starten"
 compose up -d postgresql
@@ -198,6 +198,7 @@ schritt "Backup einrichten"
 cron_eintragen "15 3 * * *"   "$STACK_DIR/scripts/backup.sh >> /var/log/stack-backup.log 2>&1"
 cron_eintragen "30 4 1 * *"   "$STACK_DIR/scripts/backup-restore-test.sh >> /var/log/stack-restore-test.log 2>&1"
 cron_eintragen "35 3 * * 0"   "$STACK_DIR/scripts/images-auffrischen.sh >> /var/log/stack-images.log 2>&1"
+cron_eintragen "20 4 * * 0"   "$STACK_DIR/scripts/image-scan.sh >> /var/log/stack-image-scan.log 2>&1"
 cron_eintragen "0 5 * * 0"    "$STACK_DIR/scripts/docker-aufraeumen.sh >> /var/log/stack-docker-prune.log 2>&1"
 
 # --- 9. Demo-Daten ------------------------------------------------------------------------------

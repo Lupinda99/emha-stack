@@ -1,4 +1,8 @@
 FROM node:24-bookworm-slim
+# Sicherheitsupdates des Unterbaus: das Basis-Image hinkt den Paketquellen oft Wochen hinterher.
+# OS_REFRESH (Kalenderwoche, von stack_aktualisieren und images-auffrischen.sh gesetzt) erneuert die Schicht.
+ARG OS_REFRESH=
+RUN echo "Unterbau-Stand ${OS_REFRESH:-ohne Angabe}" && apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # Kein wget/curl auf diesem Debian-Basisimage (anders als das vorherige Alpine-Image) — der

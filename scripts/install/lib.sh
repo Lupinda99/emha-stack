@@ -790,7 +790,7 @@ stack_aktualisieren() {
     # unter public/ ein (Cache-Busting ohne Handpflege, Architektur-Review S4). Dienste ohne
     # ARG BUILD_ID (remote) ignorieren das Argument mit einer Warnung.
     # shellcheck disable=SC2086
-    compose build -q --build-arg "BUILD_ID=$(git rev-parse --short=12 "$nachher")" $dienste
+    compose build -q --build-arg "BUILD_ID=$(git rev-parse --short=12 "$nachher")" --build-arg "OS_REFRESH=$(date +%G-%V)" $dienste
     # shellcheck disable=SC2086
     compose up -d $dienste
   fi

@@ -1,4 +1,8 @@
 FROM node:24-alpine
+# Sicherheitsupdates des Unterbaus: das Basis-Image hinkt den Paketquellen oft Wochen hinterher.
+# OS_REFRESH (Kalenderwoche, von stack_aktualisieren und images-auffrischen.sh gesetzt) erneuert die Schicht.
+ARG OS_REFRESH=
+RUN echo "Unterbau-Stand ${OS_REFRESH:-ohne Angabe}" && apk upgrade --no-cache
 WORKDIR /app
 # DejaVu Sans: an actual embeddable Unicode TTF for pdfkit-generated PDFs (see server.js's PDF
 # export code). pdfkit's built-in "Helvetica" standard font only has WinAnsiEncoding and no

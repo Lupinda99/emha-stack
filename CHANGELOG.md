@@ -6,6 +6,20 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-12-03 – image-pruefung
+
+Keine Migration, keine neuen Env-Schlüssel. Neuer Cron-Eintrag (bestehende Installationen von Hand, siehe unten).
+
+- **Betrieb – Image-Prüfung** `scripts/image-scan.sh` (sonntags 04:20, `install.sh` trägt den Cron ein; bestehende
+  Installationen: `20 4 * * 0 /opt/stack/scripts/image-scan.sh >> /var/log/stack-image-scan.log 2>&1`): Paketstände
+  aller laufenden Images (apk, dpkg, `package-lock.json`) gegen die öffentliche Datenbank OSV, ohne fremden Scanner
+  auf dem Server. Gemeldet wird nur, wofür es eine Korrektur gibt; Alarm über den neuen gesperrten status-Monitor
+  „Image-Prüfung“ erst über der Frist (eigene Images 14 Tage, Hersteller-Images 45). Siehe `docs/betrieb/backup.md`.
+- **Alle eigenen Images – Sicherheitsupdates des Unterbaus** beim Bau (`apk upgrade` bzw. `apt-get upgrade` nach
+  `FROM`). Die offiziellen Basis-Images hinken den Paketquellen Wochen hinterher (erster Lauf: openssl, busybox, zlib
+  in 20 Images offen). Das Bau-Argument `OS_REFRESH` (Kalenderwoche) erneuert die Schicht wöchentlich; gesetzt von
+  `images-auffrischen.sh`, `update.sh` und `install.sh`.
+
 ## 2026-11-13 – sicherheitsupdates
 
 Ergebnis des Sicherheits-Grundchecks (Befunde 1–5). Keine Migration, keine neuen Env-Schlüssel.

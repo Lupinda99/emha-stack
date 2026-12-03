@@ -38,6 +38,17 @@ test("der gesperrte Monitor „Tägliches Backup“ wird per Name gefunden", () 
   assert.equal(findHeartbeatMonitor(db, { name: "Nur HTTP" }), null);
 });
 
+test("auch „Image-Prüfung“ ist als gesperrter Wochen-Heartbeat angelegt (scripts/image-scan.sh)", () => {
+  const m = findHeartbeatMonitor(db, { name: "Image-Prüfung" });
+  assert.ok(m, "ensureImageScanHeartbeatSeeded legt ihn an");
+  const row = db.prepare("SELECT locked, config FROM monitors WHERE id = ?").get(m.id);
+  assert.equal(row.locked, 1);
+  const config = JSON.parse(row.config);
+  assert.equal(config.heartbeatIntervalSec, 7 * 24 * 60 * 60);
+  assert.equal(config.heartbeatGraceSec, 24 * 60 * 60);
+  assert.equal(run(["--monitor", "Image-Prüfung", "--message", "ok"], { db, log: () => {} }), 0);
+});
+
 test("bei gleichem Namen gewinnt der gesperrte Monitor", () => {
   const now = Date.now();
   const ins = db.prepare(

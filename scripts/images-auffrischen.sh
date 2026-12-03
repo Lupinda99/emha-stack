@@ -25,7 +25,7 @@ if ! docker compose pull -q --ignore-buildable; then
   melde "FEHLER: Ziehen der Fremd-Images gescheitert — nichts geändert"
   exit 1
 fi
-if ! docker compose build -q --pull --build-arg "BUILD_ID=$(git rev-parse --short=12 HEAD 2>/dev/null || date +%s)"; then
+if ! docker compose build -q --pull --build-arg "BUILD_ID=$(git rev-parse --short=12 HEAD 2>/dev/null || date +%s)" --build-arg "OS_REFRESH=$(date +%G-%V)"; then
   melde "FEHLER: Neubau gescheitert — nichts geändert"
   exit 1
 fi
