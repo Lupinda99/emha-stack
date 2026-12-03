@@ -57,7 +57,11 @@ oder als Verknüpfung vor, schiebt er ihn beiseite, legt ihn neu an und nimmt nu
 als neue Datei mit. Besitzer und Zugriffsliste von `EMHA` und `EMHA\Collector` setzt er dabei neu.
 **Vor dem ersten Paket mit dieser Änderung auf einem Testgerät mit erhöhten Rechten prüfen**
 (Ordner als Benutzer vorab anlegen, `--setup`, dann `icacls` und Besitzer ansehen) — der Teil, der
-den Besitzer auf Administratoren setzt, ließ sich ohne erhöhte Rechte nicht ausführen.
+den Besitzer auf Administratoren setzt, ließ sich ohne erhöhte Rechte nicht ausführen. Dafür gibt
+es die Probe `agent/tools/datadir-probe/probe.ps1`: sie übersetzt dieselbe `DataDirGuard.cs` mit,
+fragt nach erhöhten Rechten und spielt in einem Wegwerf-Ordner unter `C:\ProgramData` drei Fälle
+durch (neu, vom Benutzer vorab angelegt, Verknüpfung); der echte Datenordner und ein laufender
+Agent bleiben unberührt. Letzte Zeile der Ausgabe: `ERGEBNIS: BESTANDEN`.
 
 **Ehrlich dazugesagt:** DPAPI mit `LocalMachine`-Geltungsbereich schützt **nicht** gegen einen
 lokalen Administrator des Endgeräts. Wer dort Administrator ist, kann `ProtectedData.Unprotect`

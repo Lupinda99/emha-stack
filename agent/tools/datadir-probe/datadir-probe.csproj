@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Probe für DataDirGuard mit erhöhten Rechten (siehe Program.cs). Übersetzt die Datei des
+       Agenten unverändert mit; gehört in kein ausgeliefertes Paket. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Emha.Collector.Probe</RootNamespace>
+    <AssemblyName>datadir-probe</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../Emha.Collector/DataDirGuard.cs" Link="DataDirGuard.cs" />
+  </ItemGroup>
+
+</Project>
