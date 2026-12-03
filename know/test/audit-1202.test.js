@@ -83,3 +83,21 @@ test("E6: trashState nie geladen → gesperrt; öffentliche Links nutzen publicT
   const shareRoutes = server.slice(server.indexOf('app.get("/share/:token"'));
   assert.equal((shareRoutes.match(/await publicTrashBlocked\(/g) || []).length >= 2, true);
 });
+
+test("E7: bei offenem Freigabelink ändern nur Ersteller und Admins den Inhalt", async () => {
+  const { hasOpenLink, OPEN_LINK_LOCKED } = require("../lib/shareLinks");
+  const calls = [];
+  const open = { query: async (sql, params) => (calls.push({ sql, params }), { rows: [{ "?column?": 1 }] }) };
+  assert.equal(await hasOpenLink(open, 17), true);
+  assert.match(calls[0].sql, /FROM share_links WHERE entry_id = \$1 AND revoked_at IS NULL AND \(expires_at IS NULL OR expires_at > now\(\)\)/);
+  assert.deepEqual(calls[0].params, [17]);
+  assert.equal(await hasOpenLink({ query: async () => ({ rows: [] }) }, 17), false);
+  assert.match(OPEN_LINK_LOCKED, /Freigabelink/);
+  // Verdrahtung: Bearbeiten (in der Transaktion, vor dem Schnappschuss) und Wiederherstellen.
+  const patch = server.slice(server.indexOf('app.patch("/api/entries/:id", async'), server.indexOf('app.patch("/api/entries/:id/verify"'));
+  const guard = /!isAdminReq\(req\) && !isEntryOwner\((existing|owner\.rows\[0\]), ownerKeyOf\(req\)\) && \(await hasOpenLink\(/g;
+  assert.equal((patch.match(guard) || []).length, 2, "PATCH und Wiederherstellen prüfen beide");
+  assert.ok(patch.indexOf("hasOpenLink(client, existing.id)") < patch.indexOf("await snapshotVersion(req.params.id, currentUser(req), client, existing)"));
+  const mig = fs.readFileSync(path.join(__dirname, "..", "migrations", "202612031200_entry_events_redact_purged.sql"), "utf8");
+  assert.match(mig, /p\.action = 'customer_purged'/);
+});

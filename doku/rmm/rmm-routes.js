@@ -404,6 +404,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     return { status: 403, error: `Für die Prüfung „${(checks.CHECK_TYPES[type] || {}).label || type}" fehlt das Recht (${perm}).` };
   }
 
+  // Checks für ALLE Kunden (customer_id NULL) laufen auf jedem Gerät jedes Kunden — anlegen und
+  // ändern darf sie nur, wer das Massenrecht hat (Audit K5, Nutzerentscheidung 2026-12-03), wie bei
+  // Automatik-Regeln (automation-routes.js). Ausschalten bleibt frei.
+  const GLOBAL_CHECK_DENIED = "Checks für alle Kunden darf nur anlegen und ändern, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat — sonst bitte einen Kunden wählen.";
+  const globalCheckError = (req, ...customerIds) => (customerIds.some((id) => id === null || id === undefined) && !hasPermission(req, "rmm.mass.unlimited")
+    ? { status: 403, error: GLOBAL_CHECK_DENIED } : null);
+
   async function prepareRemediation(req, raw, customerId) {
     if (!raw) return { remediation: null };
     if (!hasPermission(req, "rmm.automation.edit")) return { error: "Für eine automatische Behebung fehlt das Recht (rmm.automation.edit).", status: 403 };
@@ -478,15 +485,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = checkBody(req);
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
-    const sc = (await checkScriptCheck(req, c)) || probePermError(req, c.type);
+    const sc = globalCheckError(req, c.customer_id) || (await checkScriptCheck(req, c)) || probePermError(req, c.type);
     if (sc) return res.status(sc.status || 400).json({ error: sc.error });
     const rem = await prepareRemediation(req, c.remediation, c.customer_id);
     if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
     const risk = c.enabled ? await checkRisk(c.customer_id, scriptVersionsOf(c.type, c.params, rem.remediation)) : null;
     const insert = async (holdId) => (await pool.query(
       `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, remediation,
-                               scope_role, scope_group_id, scope_location_id, ignore_maintenance, hold_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+                               scope_role, scope_group_id, scope_location_id, ignore_maintenance, hold_id, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$8) RETURNING *`,
       [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req),
        rem.remediation ? JSON.stringify(rem.remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance, holdId]
     )).rows[0];
@@ -505,6 +512,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
+    // Ein globaler Check (bisher oder künftig) bleibt nur ohne das Massenrecht änderbar, wenn er
+    // danach AUS ist.
+    const globalErr = c.enabled ? globalCheckError(req, cur.customer_id, c.customer_id) : null;
+    if (globalErr) return res.status(globalErr.status).json({ error: globalErr.error });
     const scChecked = Boolean(req.body && (req.body.params || req.body.type || Object.prototype.hasOwnProperty.call(req.body, "customer_id")));
     if (scChecked) {
       const sc = await checkScriptCheck(req, c);
@@ -559,9 +570,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const keepHold = cur.hold_id && !(risk || riskyChange || !c.enabled) ? cur.hold_id : null;
     const update = async (holdId) => (await pool.query(
       `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9,
-              scope_role=$10, scope_group_id=$11, scope_location_id=$12, ignore_maintenance=$13, hold_id=$14 WHERE id=$1 RETURNING *`,
+              scope_role=$10, scope_group_id=$11, scope_location_id=$12, ignore_maintenance=$13, hold_id=$14, updated_by=$15 WHERE id=$1 RETURNING *`,
       [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled,
-       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance, holdId]
+       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance, holdId, currentUser(req)]
     )).rows;
     const held = risk ? await holdCheck(req, c.customer_id, c.name, update) : null;
     const rows = held ? held.result : await update(keepHold);
@@ -654,6 +665,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden." });
     const customerId = req.body?.customer_id ? intId(req.body.customer_id) : null;
     if (req.body?.customer_id && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
+    const tplGlobal = globalCheckError(req, customerId);
+    if (tplGlobal) return res.status(tplGlobal.status).json({ error: tplGlobal.error });
     if (customerId && !(await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rowCount) {
       return res.status(404).json({ error: "Kunde nicht gefunden." });
     }
@@ -1300,7 +1313,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     // Audit C6: Jobs mit Zeitplan/Onboarding auf diese Gruppe laufen nach einer Regeländerung auf
     // anderen Geräten — das darf nur, wer diese Jobs auch ändern dürfte (rmm.jobs.edit + Recht jedes
     // Schritts, wie jobs-routes.js readJob). Umbenennen bleibt frei.
-    if (JSON.stringify(rules) !== JSON.stringify(cur.rules)) {
+    const rulesChanged = JSON.stringify(rules) !== JSON.stringify(cur.rules);
+    if (rulesChanged) {
       const jobs = (await pool.query(
         `SELECT name, steps FROM rmm_jobs WHERE enabled AND target->>'groupId' = $1::text
             AND COALESCE(schedule->>'kind', 'manual') <> 'manual'`, [String(cur.id)])).rows;
@@ -1312,10 +1326,43 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         }
       }
     }
+    // Audit C6 (a), Nutzerentscheidung 2026-12-03: kommen durch die neuen Regeln Geräte dazu, bekommt
+    // jeder Zeitplan-/Onboarding-Job auf dieser Gruppe die Bedenkzeit, die sein Speichern mit diesen
+    // Zielen ausgelöst hätte (jobs-routes.js jobRisk). Die Gruppe selbst ändert sich sofort; der Job
+    // läuft erst nach Ablauf wieder. Gehalten wird VOR dem Speichern der Regeln — kein Moment, in dem
+    // der Zeitplan den Job schon mit den neuen Zielen sähe.
+    const heldJobs = [];
+    if (rulesChanged) {
+      const jobs = (await pool.query(
+        `SELECT * FROM rmm_jobs WHERE enabled AND hold_id IS NULL AND target->>'groupId' = $1::text
+            AND COALESCE(schedule->>'kind', 'manual') <> 'manual'`, [String(cur.id)])).rows;
+      for (const j of jobs) {
+        const scope = j.customer_id || cur.customer_id || null;
+        const agentsFor = async (group) => {
+          monitor.invalidateGroupCache();
+          const ids = (await monitor.groupMembers(pool, group, scope)).map((m) => m.agent && m.agent.id).filter(Boolean);
+          if (!ids.length) return [];
+          return (await pool.query(
+            `SELECT a.* FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+              WHERE a.status IN ('active', 'quarantined') AND a.id = ANY($1::int[]) AND ($2::int IS NULL OR a.customer_id = $2)`,
+            [ids, j.customer_id || null])).rows;
+        };
+        const before = new Set((await agentsFor(cur)).map((a) => a.id));
+        const after = await agentsFor({ ...cur, rules });
+        if (!after.some((a) => !before.has(a.id))) continue;
+        const risk = await rmmHold.decideBatch(pool, { steps: Array.isArray(j.steps) ? j.steps : [], agents: after });
+        if (!risk) continue;
+        const { hold } = await rmmHold.createHold(pool, {
+          kind: "job", customerId: j.customer_id, jobId: j.id, riskClass: "job", requestedBy: currentUser(req),
+          summary: `Job „${j.name}" — Gruppe „${name}" erweitert (${rmmHold.RISK_LABELS[risk.riskClass] || risk.riskClass})`, detail: { stepRisk: risk.riskClass, groupId: cur.id },
+        }, { logAudit, attach: async (h) => { await pool.query(`UPDATE rmm_jobs SET hold_id = $2 WHERE id = $1 AND hold_id IS NULL`, [j.id, h.id]); return { jobId: j.id }; } });
+        heldJobs.push({ id: j.id, name: j.name, ...rmmHold.heldResponse(hold) });
+      }
+    }
     const { rows } = await pool.query(`UPDATE rmm_device_groups SET name = $2, rules = $3 WHERE id = $1 RETURNING *`, [cur.id, name, JSON.stringify(rules)]);
     monitor.invalidateGroupCache();
     await logAudit(pool, { entityType: "rmm_device_groups", entityName: name, action: "updated", detail: JSON.stringify(rules).slice(0, 300), actor: currentUser(req) });
-    res.json(rows[0]);
+    res.json(heldJobs.length ? { ...rows[0], heldJobs } : rows[0]);
   });
 
   app.delete("/api/rmm/groups/:id", async (req, res) => {

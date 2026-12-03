@@ -173,7 +173,13 @@ Einstellungen → **Benutzer** → die Person öffnen → **Ausscheiden vorberei
 Jobs mit Zeitplan, deren Besitzer in Authentik **deaktiviert** ist, schaltet die Dokumentation
 stündlich selbst aus (Protokoll „Offboarding-Abgleich“, Grund in der Jobliste). Übergib sie im
 Offboarding einem aktiven Techniker — nur einschalten reicht nicht, beim nächsten Abgleich gehen
-sie sonst wieder aus.
+sie sonst wieder aus. Dasselbe gilt für Automatik-Regeln und für Checks mit automatischer
+Behebung, die zuletzt ein inzwischen deaktivierter Techniker gespeichert hat: Sie gehen aus, bis
+ein aktiver Techniker sie wieder einschaltet. Checks, die nur beobachten, laufen weiter.
+
+Checks für **alle Kunden** legt nur an und ändert nur, wer das Recht „Massen-Neustarts ohne
+Obergrenze“ hat. Erweiterst du eine Gerätegruppe, auf der ein Job per Zeitplan läuft, kann dieser
+Job in die Bedenkzeit gehen — die Gruppe ist trotzdem sofort gespeichert.
 
 Der letzte Administrator und das eigene Konto lassen sich nicht deaktivieren.
 

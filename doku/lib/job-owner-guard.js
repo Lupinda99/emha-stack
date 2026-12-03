@@ -40,7 +40,7 @@ function inactiveKeys(directory) {
 
 // directory: Liste {uid, username, name, email, active} oder null (unbekannt → nichts tun).
 async function pauseJobsOfInactiveOwners(pool, directory, { logAudit = null } = {}) {
-  const out = { paused: [], pausedRules: [] };
+  const out = { paused: [], pausedRules: [], pausedChecks: [] };
   if (!Array.isArray(directory) || !directory.length) return out;
   const inactive = inactiveKeys(directory);
   if (!inactive.size) return out;
@@ -70,7 +70,7 @@ async function pauseJobsOfInactiveOwners(pool, directory, { logAudit = null } = 
       // Automatik-Regeln (Audit C3): sie laufen ebenfalls ohne Menschen weiter — Geräteaktionen,
       // Webhooks an eine gespeicherte Adresse. Verantwortlich ist, wer sie zuletzt geändert hat
       // (updated_by, sonst created_by): schaltet ein aktiver Techniker sie wieder ein, gehört sie ihm
-      // und bleibt an. Prüfungen (Checks) bleiben bewusst an — sie auszuschalten nähme die Überwachung weg.
+      // und bleibt an.
       const rules = (await client.query(
         `UPDATE rmm_automation_rules SET enabled = false, updated_by = $2, updated_at = now()
           WHERE enabled AND lower(COALESCE(NULLIF(updated_by, ''), created_by)) = ANY($1::text[])
@@ -82,6 +82,27 @@ async function pauseJobsOfInactiveOwners(pool, directory, { logAudit = null } = 
           await logAudit(client, {
             customerId: r.customer_id || undefined, entityType: "rmm_automation_rules", entityName: r.name, action: "automation-rule-disabled",
             detail: "Offboarding-Abgleich: Regel ausgeschaltet, ihr Verantwortlicher ist in Authentik deaktiviert",
+            actor: ACTOR,
+          }).catch(() => {});
+        }
+      }
+      // Checks MIT automatischer Behebung (Nutzerentscheidung 2026-12-03): die Behebung führt ohne
+      // Menschen Befehle auf Kundengeräten aus — im Namen dessen, der sie zuletzt gespeichert hat
+      // (updated_by, sonst created_by). Ist er deaktiviert, geht der Check aus, bis ein aktiver
+      // Techniker ihn wieder einschaltet (dann gehört er ihm). Checks OHNE Behebung bleiben an:
+      // sie beobachten nur.
+      const checkRows = (await client.query(
+        `UPDATE rmm_checks SET enabled = false, updated_by = $2
+          WHERE enabled AND remediation IS NOT NULL AND remediation <> 'null'::jsonb
+            AND lower(COALESCE(NULLIF(updated_by, ''), created_by)) = ANY($1::text[])
+          RETURNING id, name, customer_id`,
+        [[...inactive.keys()], ACTOR])).rows;
+      for (const c of checkRows) {
+        out.pausedChecks.push({ id: c.id, name: c.name });
+        if (logAudit) {
+          await logAudit(client, {
+            customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "check-disabled",
+            detail: "Offboarding-Abgleich: Check mit automatischer Behebung ausgeschaltet, sein Verantwortlicher ist in Authentik deaktiviert",
             actor: ACTOR,
           }).catch(() => {});
         }

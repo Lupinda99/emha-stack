@@ -1171,7 +1171,7 @@ app.get("/d/:token", rateLimit(publicGetLimiter), (req, res) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
   res.set("X-Robots-Tag", "noindex, nofollow");
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
-  const renderEntry = { token: entry.token, title: entry.title, message: entry.message, expiresAt: entry.expiresAt, senderName: entry.createdByName, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash };
+  const renderEntry = { token: entry.token, title: entry.title, message: entry.message, expiresAt: entry.expiresAt, senderName: entry.createdByName, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash, maxDownloads: entry.maxDownloads };
   if (!hasGrant(req, entry)) return res.send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock` }));
   res.send(render.downloadPage({ entry: renderEntry, files: publicFileList(entry) }));
 });
@@ -1181,7 +1181,7 @@ app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), async (req, res) => 
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
   if (!verifyPassword(req.body.password, entry)) {
     await bumpPasswordAttempts(entry.id, req);
-    const renderEntry = { token: entry.token, title: entry.title, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash };
+    const renderEntry = { token: entry.token, title: entry.title, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash, maxDownloads: entry.maxDownloads };
     return res.status(401).send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock`, wrongPassword: true }));
   }
   issueGrant(res, entry);
@@ -1197,7 +1197,10 @@ app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), async (req, res) => 
 // des mutate-Schritts (braucht z. B. beim ZIP-Download die Dateiliste des frisch geladenen
 // Eintrags). Bei Erfolg sendet die Funktion NICHTS; bei Ablehnung (nicht gefunden/kein Zugriff/
 // Limit erreicht) schreibt sie die passende Antwort selbst und gibt null zurück.
-async function reserveDownload(req, res, selectFileIds) {
+// `preview: true` (Vorschau-Route): dieselbe Reservierung — die Vorschau liefert denselben Inhalt
+// aus und zählt deshalb wie ein Download (Nutzerentscheidung 2026-12-03) —, im Protokoll und in der
+// Benachrichtigung steht aber „angesehen“.
+async function reserveDownload(req, res, selectFileIds, { preview = false } = {}) {
   let outcome = null;
   let reservedFileIds = null;
   const entry = await store.mutate((items) => {
@@ -1224,15 +1227,15 @@ async function reserveDownload(req, res, selectFileIds) {
       }
     }
     const single = typeof selectFileIds !== "function" && target.files.find((f) => f.id === reservedFileIds[0]);
-    logEvent(target, single ? "download" : "zip", req, single ? { file: single.filename } : { count: reservedFileIds.length });
+    logEvent(target, preview ? "preview" : single ? "download" : "zip", req, single ? { file: single.filename } : { count: reservedFileIds.length });
     return target;
   });
   if (!outcome && entry) {
     shareEvents.downloaded(entry, Array.isArray(reservedFileIds) ? reservedFileIds.length : 0);
     if (entry.notifyOnDownload) {
       notifyCreator(entry, {
-        subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,
-        text: `Deine Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
+        subject: preview ? `Freigabe „${entry.title}“ wurde angesehen` : `Freigabe „${entry.title}“ wurde heruntergeladen`,
+        text: preview ? `Deine Freigabe „${entry.title}“ wurde soeben in der Vorschau geöffnet.` : `Deine Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
         dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
       });
     }
@@ -1363,15 +1366,12 @@ app.get("/d/:token/zip", rateLimit(publicGetLimiter), async (req, res) => {
   archive.finalize();
 });
 
-app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => {
+app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), async (req, res) => {
   const items = store.loadIndex();
-  const entry = shareByToken(items, req.params.token);
-  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry) || !hasGrant(req, entry)) return res.status(404).end();
-  // A download-limited share (e.g. deleteAfterDownload's maxDownloads:1) must stop being viewable
-  // here too once the limit is used up — otherwise the inline preview would keep serving the
-  // content forever after the one real download, defeating the point of the limit.
-  if (entry.maxDownloads && entry.downloadCount >= entry.maxDownloads) return res.status(410).end();
-  const file = entry.files.find((f) => f.id === req.params.fileId);
+  const seen = shareByToken(items, req.params.token);
+  if (!seen || seen.kind !== "send" || !isPubliclyServable(seen) || !hasGrant(req, seen)) return res.status(404).end();
+  if (seen.maxDownloads && seen.downloadCount >= seen.maxDownloads) return res.status(410).end();
+  const file = seen.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !isPreviewable(file.mime) || !fs.existsSync(filePath)) return res.status(404).end();
   // Härtung Welle 2: der gespeicherte MIME-Typ kommt vom Client. Inline nur, was die Kopfbytes
@@ -1384,24 +1384,17 @@ app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => 
   fs.closeSync(fd);
   const type = transfer.previewType(file.mime, head.subarray(0, n));
   if (!type) return res.status(404).end();
-  // Die Vorschau verbraucht den Download-Zähler nicht (Produktentscheidung offen), taucht aber im
-  // Protokoll auf und benachrichtigt wie ein Download — vorher blieb ein beliebig oft angesehener
-  // Einmal-Link für den Ersteller unsichtbar (Audit 2026-12-02).
-  store
-    .mutate((items) => {
-      const target = items.find((s) => s.id === entry.id);
-      if (!target) return store.UNCHANGED;
-      logEvent(target, "preview", req, { file: file.filename });
-      return target;
-    })
-    .catch((err) => console.error("share: Vorschau-Protokoll fehlgeschlagen", err));
-  if (entry.notifyOnDownload) {
-    notifyCreator(entry, {
-      subject: `Freigabe „${entry.title}“ wurde angesehen`,
-      text: `Deine Freigabe „${entry.title}“ wurde soeben in der Vorschau geöffnet (${file.filename}).`,
-      dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
-    });
-  }
+  // Die Vorschau zählt wie ein Download (Nutzerentscheidung 2026-12-03): sie liefert denselben
+  // Inhalt aus — ein Einmal-Link ließ sich sonst beliebig oft ansehen, ohne je verbraucht zu sein
+  // (Audit 2026-12-02, K6). Prüfung und Erhöhung in EINEM Schritt (reserveDownload), erst NACH den
+  // Prüfungen oben: eine abgelehnte Vorschau verbraucht nichts.
+  const reservation = await reserveDownload(req, res, [file.id], { preview: true });
+  if (!reservation) return; // reserveDownload hat die Antwort schon gesendet
+  const { entry, fileIds } = reservation;
+  res.on("finish", () => cleanupIfLimitReached(entry.id));
+  res.on("close", () => {
+    if (!res.headersSent) releaseReservation(entry.id, fileIds).catch((err) => console.error("share: releaseReservation fehlgeschlagen", err));
+  });
   res.set("X-Content-Type-Options", "nosniff");
   res.set("Content-Disposition", "inline");
   res.set("Content-Type", type);

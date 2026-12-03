@@ -31,7 +31,7 @@ const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { migratePostgres } = require("@emha/stack-core/migrate");
 const { buildKnowExport } = require("./lib/customerExport");
 const { buildConfidencePhrase } = require("./lib/confidence");
-const { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks } = require("./lib/shareLinks");
+const { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks, hasOpenLink, OPEN_LINK_LOCKED } = require("./lib/shareLinks");
 const { createPortalStore, validateSection, validateItem, canModify, canReorder, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { loadHandbook, tableOfContents, chapterPayload, searchHandbook } = require("./lib/handbook");
@@ -1332,6 +1332,10 @@ app.patch("/api/entries/:id", async (req, res) => {
       return res.status(404).json({ error: "nicht gefunden" });
     }
     const existing = current.rows[0];
+    if (!isAdminReq(req) && !isEntryOwner(existing, ownerKeyOf(req)) && (await hasOpenLink(client, existing.id))) {
+      await client.query("ROLLBACK");
+      return res.status(403).json({ error: OPEN_LINK_LOCKED });
+    }
     if (expected_updated_at && existing.updated_at && new Date(expected_updated_at).getTime() !== new Date(existing.updated_at).getTime()) {
       await client.query("ROLLBACK");
       return res.status(409).json({
@@ -1413,6 +1417,10 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     ]);
     if (version.rows.length === 0) return res.status(404).json({ error: "Version nicht gefunden" });
     const v = version.rows[0];
+    const owner = await pool.query(`SELECT created_by, created_by_uid FROM entries WHERE id = $1`, [req.params.id]);
+    if (owner.rows.length && !isAdminReq(req) && !isEntryOwner(owner.rows[0], ownerKeyOf(req)) && (await hasOpenLink(pool, req.params.id))) {
+      return res.status(403).json({ error: OPEN_LINK_LOCKED });
+    }
     const existing = await snapshotVersion(req.params.id, currentUser(req));
     if (!existing) return res.status(404).json({ error: "nicht gefunden" });
     // (Wiederherstellen legt selbst eine Version an; ein Konflikt ist hier gewollt überschreibend.)
@@ -1621,7 +1629,9 @@ app.patch("/api/attachments/:id/portal", async (req, res) => {
 // Löschen ist unwiderruflich (keine Papierkorb-Funktion), deshalb enger gefasst als jede andere
 // Änderung hier: nur der ursprüngliche Ersteller oder ein Admin darf es auslösen. Pin/Verify/Edit
 // bleiben bewusst für alle offen, da das gemeinsame Pflegen der KB (Tippfehler, Ergänzungen durch
-// Kollegen) erwünscht ist -- nur das endgültige Entfernen eines fremden Eintrags nicht.
+// Kollegen) erwünscht ist -- nur das endgültige Entfernen eines fremden Eintrags nicht. Ausnahme
+// seit 2026-12-03: solange ein Freigabelink offen ist, ändern nur Ersteller und Admins den Inhalt
+// (hasOpenLink, lib/shareLinks.js).
 app.delete("/api/entries/:id", async (req, res) => {
   try {
     const owner = await pool.query(`SELECT created_by, created_by_uid, portal_visible FROM entries WHERE id = $1`, [req.params.id]);

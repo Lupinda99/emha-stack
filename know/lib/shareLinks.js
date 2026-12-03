@@ -47,4 +47,17 @@ async function revokeOpenLinks(db, entryId) {
   return rows.map((r) => r.id);
 }
 
-module.exports = { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks, MAX_EXPIRES_DAYS };
+// Hat der Eintrag einen offenen (nicht widerrufenen, nicht abgelaufenen) Freigabelink? Solange
+// einer gilt, zeigt er den Eintrag live nach außen — Inhalt ändern dürfen dann nur der Ersteller
+// und Admins (Audit E7, Nutzerentscheidung 2026-12-03): sonst könnte jeder Kollege mit
+// Schreibzugriff bestimmen, was der Empfänger eines fremden Links zu sehen bekommt.
+async function hasOpenLink(db, entryId) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM share_links WHERE entry_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) LIMIT 1`,
+    [entryId]
+  );
+  return rows.length > 0;
+}
+const OPEN_LINK_LOCKED = "Für diesen Eintrag gilt ein offener Freigabelink. Solange er gilt, können nur der Ersteller oder Admins den Inhalt ändern.";
+
+module.exports = { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks, hasOpenLink, OPEN_LINK_LOCKED, MAX_EXPIRES_DAYS };

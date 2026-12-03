@@ -11,7 +11,8 @@
 // Mit dem Eintrag gehen per ON DELETE CASCADE: attachments, entry_versions, share_links,
 // entry_feedback, entry_links, customer_link_issues, entry_review_notices. Danach die Anhang-
 // Dateien in UPLOAD_DIR (nur reine Dateinamen, nie ein Pfad). entry_events (ohne Fremdschlüssel)
-// bekommt je Eintrag eine Zeile „customer_purged" ohne Titel und ohne Kundennamen.
+// bekommt je Eintrag eine Zeile „customer_purged" ohne Titel und ohne Kundennamen; frühere Zeilen
+// dieser Einträge werden geschwärzt (Titel leer, detail = {"redacted": true}).
 // Erst die Datenbank (eine Transaktion), dann die Dateien — wie DELETE /api/entries/:id.
 // Idempotent: ein zweiter Lauf findet nichts mehr.
 "use strict";
@@ -19,6 +20,7 @@ const path = require("path");
 const fsDefault = require("fs");
 
 const PURGE_ACTOR = "Kundenstamm (endgültig gelöscht)";
+const REDACTED_DETAIL = `'{"redacted": true}'::jsonb`;
 
 // Nur ein reiner Dateiname aus der Tabelle wird gelöscht (multer vergibt UUID + Endung).
 function safeFileName(name) {
@@ -54,6 +56,9 @@ async function purgeCustomerEntries({ pool, purged, uploadDir, fs = fsDefault, l
       attCount.set(a.entry_id, (attCount.get(a.entry_id) || 0) + 1);
     }
     await client.query(`DELETE FROM entries WHERE id = ANY($1::int[]) AND visibility = 'kunde' AND customer_central_id = ANY($2::text[])`, [entryIds, ids]);
+    // Frühere Protokollzeilen dieser Einträge tragen Titel und oft den Kundennamen im detail —
+    // sie bleiben als Zeile (wer, wann, was), aber ohne Inhalt (Nutzerentscheidung 2026-12-03).
+    await client.query(`UPDATE entry_events SET entry_title = '', detail = ${REDACTED_DETAIL} WHERE entry_id = ANY($1::int[]) AND action <> 'customer_purged'`, [entryIds]);
     for (const e of entries.rows) {
       await client.query(`INSERT INTO entry_events (entry_id, entry_title, action, detail, actor) VALUES ($1, $2, $3, $4, $5)`, [
         e.id,

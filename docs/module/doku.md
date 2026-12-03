@@ -703,7 +703,17 @@ Umgebungsvariablen, kein neues Recht.
   `job-paused` mit Akteur „Offboarding-Abgleich“. Nicht ausgeschaltet wird bei unbekanntem
   Verzeichnis (settings nicht erreichbar) und bei Besitzern, die Authentik gar nicht kennt (Import,
   Systemkonto) — das bleibt dem Offboarding-Assistenten. Wieder eingeschaltet ohne Übergabe →
-  beim nächsten Abgleich wieder aus.
+  beim nächsten Abgleich wieder aus. Derselbe Abgleich schaltet Automatik-Regeln und **Checks mit
+  automatischer Behebung** aus, deren Verantwortlicher (`updated_by`, sonst `created_by`;
+  `rmm_checks.updated_by` seit Migration `202612031300_checks_updated_by`) deaktiviert ist —
+  Protokoll `check-disabled`. Checks ohne Behebung bleiben an. Schaltet ein aktiver Techniker so
+  einen Check wieder ein, gehört er ihm.
+- **Checks für alle Kunden** (`customer_id` leer) anlegen, ändern und aus einer Vorlage übernehmen
+  darf nur, wer `rmm.mass.unlimited` hat (403 sonst); Ausschalten bleibt frei.
+- **Gruppe erweitert → Bedenkzeit für ihre Jobs**: kommen durch geänderte Gruppenregeln Geräte dazu,
+  bekommt jeder eingeschaltete Zeitplan-/Onboarding-Job auf dieser Gruppe einen Antrag `job`, wenn
+  ein Speichern des Jobs mit den neuen Zielen einen ausgelöst hätte (`decideBatch`). Die Gruppe
+  ändert sich sofort, die Antwort trägt `heldJobs`.
 
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 

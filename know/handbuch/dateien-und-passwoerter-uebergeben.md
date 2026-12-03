@@ -76,7 +76,8 @@ du auch über die Suche (Strg+K) nach Titel, Dateiname, Kunde oder Ticketnummer.
 # Was der Kunde sieht
 
 Der Kunde braucht kein Konto. Er sieht eine Seite mit unserem Namen und Logo, eine Vorschau für
-Bilder und PDFs, Einzeldownload oder alles als ZIP. Was er dazu wissen muss, steht in
+Bilder und PDFs, Einzeldownload oder alles als ZIP. Hat die Freigabe ein Download-Limit, zählt
+auch die Vorschau als Abruf und steht im Protokoll als „Vorschau angesehen“. Was er dazu wissen muss, steht in
 [Sichere Übergabe](kapitel:kunden-sicher-uebergeben).
 
 > [!warnung] Dateien im Dateiversand werden derzeit nicht auf Viren geprüft. Dateien vom Kunden

@@ -45,7 +45,12 @@ test("No-JS-Upload prüft das Gesamtkontingent vor UND im Index-Schritt und räu
 
 test("Vorschau erscheint im Protokoll der Freigabe", () => {
   const preview = server.slice(server.indexOf('app.get("/d/:token/preview/:fileId"'), server.indexOf("function serveLogo"));
-  assert.match(preview, /logEvent\(target, "preview", req/);
+  // Seit 2026-12-03 zählt die Vorschau wie ein Download: sie reserviert über reserveDownload
+  // (Prüfung + Erhöhung in einem Schritt) und gibt die Reservierung bei frühem Abbruch zurück.
+  assert.match(preview, /reserveDownload\(req, res, \[file\.id\], \{ preview: true \}\)/);
+  assert.match(preview, /cleanupIfLimitReached\(entry\.id\)/);
+  assert.match(preview, /releaseReservation\(entry\.id, fileIds\)/);
+  assert.match(server, /logEvent\(target, preview \? "preview" :/);
   const ui = fs.readFileSync(path.join(__dirname, "..", "..", "public", "app.js"), "utf8");
   assert.match(ui, /preview: "Vorschau angesehen"/);
 });

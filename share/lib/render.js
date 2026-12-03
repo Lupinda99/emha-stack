@@ -159,6 +159,7 @@ function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
       </div>
       ${entry.message ? `<div class="msg">${escapeHtml(entry.message)}</div>` : ""}
       <div class="file-list">${fileRows}</div>
+      ${entry.maxDownloads && files.some((f) => f.previewable) ? `<p class="muted">Diese Freigabe gilt für eine begrenzte Zahl von Abrufen. Auch die Vorschau zählt als Abruf.</p>` : ""}
       ${multi ? `<a class="btn btn-ghost zip-btn" href="/d/${entry.token}/zip">Alle als ZIP herunterladen</a>` : ""}
       <div class="qr-wrap">
         <img src="/d/${entry.token}/qr.png" width="120" height="120" alt="QR-Code dieser Freigabe">

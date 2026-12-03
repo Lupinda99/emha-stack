@@ -667,6 +667,9 @@ async function renderRmmGroups(groupId) {
           : await api("/api/rmm/groups", { method: "POST", body: JSON.stringify(body) });
         window.location.hash = `/rmm/gruppen/${saved.id}`;
         if (selected) await renderRmmGroups(saved.id);
+        if (saved.heldJobs && saved.heldJobs.length) {
+          stackDialog.notice(`Die Gruppe ist gespeichert. Weil Geräte dazugekommen sind, ${saved.heldJobs.length === 1 ? "wartet der Job" : "warten die Jobs"} ${saved.heldJobs.map((j) => `„${j.name}“`).join(", ")} in der Bedenkzeit. ${saved.heldJobs[0].message}`);
+        }
       } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
     });
   }

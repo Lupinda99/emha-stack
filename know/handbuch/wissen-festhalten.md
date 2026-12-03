@@ -89,7 +89,8 @@ oder „Kunde Musterbau“.
 Einen einzelnen Eintrag kannst du über einen **Freigabelink** ohne Anmeldung lesbar machen, mit
 Ablaufdatum. Der Link lässt sich jederzeit widerrufen und zählt die Aufrufe. Bei internen und
 kundenspezifischen Einträgen fragt die Wissensdatenbank vorher nach, ob der Link wirklich raus
-soll. Alternativ gibt es
+soll. Solange ein Freigabelink gilt, ändern nur der Ersteller und Admins den Inhalt des Eintrags —
+der Empfänger sieht den Eintrag live. Alternativ gibt es
 jeden Eintrag als **PDF** mit beiden Logos.
 
 # Import und Export

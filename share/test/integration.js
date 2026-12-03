@@ -420,6 +420,23 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.match(r2.headers.get("content-security-policy") || "", /sandbox/);
   });
 
+  await t("Vorschau zählt wie ein Download: Einmal-Link ist danach verbraucht (2026-12-03)", async () => {
+    const c = await api("POST", "/api/shares", { kind: "send", title: "__itest__previewcount", ttl: "1h", maxDownloads: 1 });
+    created.push(c.json.id);
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const up = await staffUpload(c.json.id, "bild.png", png, "image/png");
+    const id = up.json.files.find((f) => f.filename === "bild.png").id;
+    const first = await fetch(BASE + `/d/${c.json.token}/preview/${id}`, { headers: FROM("198.51.100.15") });
+    assert.equal(first.status, 200);
+    await first.arrayBuffer();
+    const again = await fetch(BASE + `/d/${c.json.token}/preview/${id}`, { headers: FROM("198.51.100.15") });
+    assert.equal(again.status, 410, "zweite Vorschau nach verbrauchtem Limit");
+    const dl = await fetch(BASE + `/d/${c.json.token}/files/${id}`, { headers: FROM("198.51.100.15") });
+    assert.equal(dl.status, 410, "Download nach verbrauchtem Limit");
+    const after = (await api("GET", `/api/shares?id=${c.json.id}`)).json.items[0];
+    assert.equal(after.downloadCount, 1);
+  });
+
   await t("w2: Mitarbeiter lädt eingegangene Kundendatei herunter (Anhang, Sandbox, gesehen, Protokoll)", async () => {
     const c = await api("POST", "/api/shares", { kind: "request", title: "__itest__w2fetch", ttl: "1h" });
     created.push(c.json.id);

@@ -31,7 +31,8 @@ einmal unser Server kann es lesen.
 Sie bekommen einen Link zu einer Download-Seite mit unserem Namen und Logo. Dort sehen Sie eine
 Vorschau von Bildern und PDFs und laden einzelne Dateien oder alles als ZIP herunter. Manche Links
 sind mit einem Passwort geschützt, laufen nach einer bestimmten Zeit ab oder gelten nur für einen
-Download.
+Download. Bei solchen Links zählt auch die Vorschau als Abruf: Laden Sie die Datei dann direkt
+herunter, statt sie erst anzusehen.
 
 # Dateien an uns senden
 

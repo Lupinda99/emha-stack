@@ -84,4 +84,32 @@ if (!enabled) {
     await q(`UPDATE rmm_automation_rules SET enabled = true, updated_by = 'dave' WHERE id = $1`, [byCarol]);
     assert.equal((await guard.pauseJobsOfInactiveOwners(db.pool, directory, { logAudit })).pausedRules.length, 0);
   });
+
+  test("Audit C3: Checks mit Behebung deaktivierter Verantwortlicher gehen aus; Checks ohne Behebung bleiben an", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Offboarding-Checks GmbH') RETURNING id`)).rows[0].id;
+    const rem = JSON.stringify({ type: "SERVICE_RESTART", params: { name: "Spooler" } });
+    const check = async (name, createdBy, updatedBy, remediation) => (await q(
+      `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, updated_by, remediation)
+       VALUES ($1, $2, 'cpu_percent', '{"greaterThan":90}', 'warning', 2, true, $3, $4, $5::jsonb) RETURNING id`,
+      [c, name, createdBy, updatedBy, remediation])).rows[0].id;
+    const withRem = await check("Dienst neu starten (Carol)", "carol@example.test", "", rem);
+    const watchOnly = await check("Nur beobachten (Carol)", "carol", "", null);
+    const takenOver = await check("Von Dave übernommen", "carol", "dave", rem);
+    const directory = [
+      { uid: "3", username: "carol", email: "carol@example.test", name: "Carol", active: false },
+      { uid: "4", username: "dave", email: "dave@example.test", name: "Dave", active: true },
+    ];
+    audits.length = 0;
+    const out = await guard.pauseJobsOfInactiveOwners(db.pool, directory, { logAudit });
+    assert.deepEqual(out.pausedChecks.map((r) => r.id), [withRem]);
+    const rows = new Map((await q(`SELECT id, enabled, updated_by FROM rmm_checks WHERE customer_id = $1`, [c])).rows.map((r) => [r.id, r]));
+    assert.equal(rows.get(withRem).enabled, false);
+    assert.equal(rows.get(withRem).updated_by, guard.ACTOR);
+    assert.equal(rows.get(watchOnly).enabled, true, "ohne Behebung bleibt die Überwachung");
+    assert.equal(rows.get(takenOver).enabled, true);
+    assert.ok(audits.some((a) => a.entityType === "rmm_checks" && a.action === "check-disabled"));
+    // Ein aktiver Techniker schaltet ihn wieder ein (updated_by = er) → er bleibt an.
+    await q(`UPDATE rmm_checks SET enabled = true, updated_by = 'dave' WHERE id = $1`, [withRem]);
+    assert.equal((await guard.pauseJobsOfInactiveOwners(db.pool, directory, { logAudit })).pausedChecks.length, 0);
+  });
 }

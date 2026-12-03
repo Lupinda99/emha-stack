@@ -54,6 +54,10 @@ test("löscht nur Kundeneinträge (visibility 'kunde') des Kunden, Anhang-Dateie
   const del = pool.calls.find((c) => c.sql.startsWith("DELETE FROM entries"));
   assert.match(del.sql, /visibility = 'kunde' AND customer_central_id = ANY\(\$2::text\[\]\)/, "DELETE prüft den Kundenbezug erneut");
   assert.deepEqual(del.params, [[10, 11], ["gone"]]);
+  // Frühere Protokollzeilen der gelöschten Einträge werden geschwärzt (2026-12-03), vor den neuen Zeilen.
+  const redact = pool.calls.find((c) => c.sql.startsWith("UPDATE entry_events"));
+  assert.match(redact.sql, /SET entry_title = '', detail = '\{"redacted": true\}'::jsonb WHERE entry_id = ANY\(\$1::int\[\]\) AND action <> 'customer_purged'/);
+  assert.deepEqual(redact.params, [[10, 11]]);
   const events = pool.calls.filter((c) => c.sql.startsWith("INSERT INTO entry_events"));
   assert.equal(events.length, 2);
   assert.deepEqual(events[0].params.slice(0, 3), [10, "", "customer_purged"]);

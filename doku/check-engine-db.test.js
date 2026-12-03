@@ -326,4 +326,73 @@ if (!enabled) {
       denied = new Set();
     }
   });
+
+  test("Audit K5: Checks für alle Kunden nur mit dem Massenrecht; Ausschalten bleibt frei", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Global KG') RETURNING id`)).rows[0].id;
+    const disk = { name: "Platte überall", type: "disk_free_percent", severity: "warning", params: { drive: "C:", lessThan: 10 } };
+    const post = (body) => fetch(`${base}/api/rmm/checks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const patch = (id, body) => fetch(`${base}/api/rmm/checks/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      denied = new Set(["rmm.mass.unlimited"]);
+      let res = await post({ ...disk, customer_id: null });
+      assert.equal(res.status, 403);
+      assert.match((await res.json()).error, /rmm\.mass\.unlimited/);
+      res = await post({ ...disk, name: "Platte Kunde", customer_id: c });
+      assert.equal(res.status, 200, "kundengebunden wie bisher");
+      const own = (await res.json()).id;
+      res = await patch(own, { customer_id: null });
+      assert.equal(res.status, 403, "auf alle Kunden umstellen");
+      denied = new Set();
+      res = await post({ ...disk, customer_id: null });
+      assert.equal(res.status, 200, "mit dem Recht");
+      const global = (await res.json()).id;
+      assert.equal((await q(`SELECT updated_by FROM rmm_checks WHERE id = $1`, [global])).rows[0].updated_by, "tester");
+      denied = new Set(["rmm.mass.unlimited"]);
+      res = await patch(global, { failure_threshold: 3 });
+      assert.equal(res.status, 403, "globalen Check ändern");
+      res = await patch(global, { enabled: false });
+      assert.equal(res.status, 200, "Ausschalten bleibt frei");
+      res = await patch(global, { enabled: true });
+      assert.equal(res.status, 403, "Wiedereinschalten nicht");
+    } finally {
+      denied = new Set();
+    }
+  });
+
+  test("Audit C6: wird eine Gruppe erweitert, wartet ein riskanter Zeitplan-Job darauf in der Bedenkzeit", async () => {
+    const rmmHold = require("./lib/rmm-hold");
+    rmmHold.configure({ logAudit: async () => {}, pool: db.pool, notify: async () => ({ ok: true }) });
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Bedenkzeit Gruppe AG') RETURNING id`)).rows[0].id;
+    await q(`INSERT INTO rmm_hold_settings (customer_id, enabled, updated_by) VALUES ($1, true, 'tester')`, [c]);
+    for (let i = 1; i <= rmmHold.MASS_LIMIT + 2; i++) await device(c, `BZ-PC-${String(i).padStart(2, "0")}`);
+    const narrow = { all: [{ field: "name", operator: "contains", value: "BZ-PC-01" }] };
+    const wide = { all: [{ field: "name", operator: "contains", value: "BZ-PC-" }] };
+    const g = (await q(`INSERT INTO rmm_device_groups (customer_id, name, rules) VALUES ($1, 'BZ', $2::jsonb) RETURNING id`, [c, JSON.stringify(narrow)])).rows[0].id;
+    const job = (await q(`INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule, enabled) VALUES ($1, 'BZ nachts', $2::jsonb, $3::jsonb, '{"kind":"daily","time":"02:00"}', true) RETURNING id`,
+      [c, JSON.stringify([{ type: "RUN_POWERSHELL", params: { command: "Get-Date" } }]), JSON.stringify({ groupId: g })])).rows[0].id;
+    const manual = (await q(`INSERT INTO rmm_jobs (customer_id, name, steps, target, schedule, enabled) VALUES ($1, 'BZ von Hand', $2::jsonb, $3::jsonb, '{"kind":"manual"}', true) RETURNING id`,
+      [c, JSON.stringify([{ type: "RUN_POWERSHELL", params: { command: "Get-Date" } }]), JSON.stringify({ groupId: g })])).rows[0].id;
+    const patch = (body) => fetch(`${base}/api/rmm/groups/${g}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const holdOf = async (id) => (await q(`SELECT hold_id FROM rmm_jobs WHERE id = $1`, [id])).rows[0].hold_id;
+
+    let res = await patch({ name: "BZ (umbenannt)" });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).heldJobs, undefined, "Umbenennen hält nichts");
+    res = await patch({ rules: wide });
+    assert.equal(res.status, 200, "die Gruppe selbst wird gespeichert");
+    const body = await res.json();
+    assert.deepEqual(body.rules, wide);
+    assert.equal(body.heldJobs.length, 1);
+    assert.equal(body.heldJobs[0].id, job);
+    assert.equal(body.heldJobs[0].held, true);
+    const holdId = await holdOf(job);
+    assert.ok(holdId, "Job trägt die Bedenkzeit");
+    assert.equal(await holdOf(manual), null, "Job nur von Hand bleibt frei");
+    const hold = (await q(`SELECT kind, status, job_id, customer_id FROM rmm_holds WHERE id = $1`, [holdId])).rows[0];
+    assert.deepEqual({ kind: hold.kind, status: hold.status, job_id: hold.job_id, customer_id: hold.customer_id }, { kind: "job", status: "waiting", job_id: job, customer_id: c });
+    // Verkleinern und erneutes Speichern derselben Regeln halten nichts Neues.
+    res = await patch({ rules: narrow });
+    assert.equal((await res.json()).heldJobs, undefined);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_holds WHERE job_id = $1`, [job])).rows[0].n, 1);
+  });
 }

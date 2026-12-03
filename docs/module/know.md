@@ -71,6 +71,11 @@ verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise
   gespeichert, antwortet der Server 409 statt still zu überschreiben. Version und Änderung laufen in
   einer Transaktion.
 - Freigabelinks für interne oder kundenspezifische Einträge nur nach ausdrücklicher Bestätigung.
+- Solange ein Freigabelink offen ist (nicht widerrufen, nicht abgelaufen), ändern nur Ersteller und
+  Admins den Inhalt (PATCH und Version wiederherstellen → 403 für andere; `hasOpenLink`).
+- Endgültig gelöschte Kunden: frühere `entry_events`-Zeilen ihrer Einträge werden geschwärzt
+  (Titel leer, `detail = {"redacted": true}`), Altfälle über Migration
+  `202612031200_entry_events_redact_purged`.
 - Import (CSV und KI-Vorschau) prüft jede Zeile wie ein von Hand gespeicherter Eintrag und meldet
   ungültige Zeilen mit Grund; eine Datei ohne Endung gilt als Text, nicht als CSV.
 - Assistenten-Protokoll: Fragen verlieren nach 180 Tagen den Personenbezug.
