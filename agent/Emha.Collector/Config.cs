@@ -346,8 +346,18 @@ internal static class Config
 
     // --- Credential -------------------------------------------------------------------------
 
+    private static bool _guarded;
+
     public static void EnsureDataDir()
     {
+        // Einmal je Prozess: einen vorab von jemand anderem angelegten Ordner nicht übernehmen
+        // (DataDirGuard.cs). Scheitert das, wird hier bewusst nicht weitergearbeitet.
+        if (!_guarded && IsElevated())
+        {
+            var note = DataDirGuard.Secure(Path.GetDirectoryName(DataDir)!, DataDir);
+            _guarded = true;
+            if (note.Length > 0) Log($"Datenordner: {note}");
+        }
         Directory.CreateDirectory(DataDir);
         Directory.CreateDirectory(SpoolDir);
 

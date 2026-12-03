@@ -50,6 +50,15 @@ Das Credential ist der Bearer-Token eines einzelnen Geräts. Es liegt auf dem En
 `C:\ProgramData\EMHA\Collector\credential.bin`, DPAPI-verschlüsselt an diese Maschine gebunden,
 der Ordner auf SYSTEM und Administratoren beschränkt.
 
+Der Ordner wird nicht blind übernommen (`DataDirGuard.cs`, im Quelltext seit 2026-12-03, noch in
+keinem ausgelieferten Paket): `C:\ProgramData` erlaubt jedem Benutzer, Unterordner anzulegen. Findet
+der Agent beim Start einen Datenordner mit fremdem Besitzer, mit ausdrücklichen Rechten für andere
+oder als Verknüpfung vor, schiebt er ihn beiseite, legt ihn neu an und nimmt nur die Zugangsdatei
+als neue Datei mit. Besitzer und Zugriffsliste von `EMHA` und `EMHA\Collector` setzt er dabei neu.
+**Vor dem ersten Paket mit dieser Änderung auf einem Testgerät mit erhöhten Rechten prüfen**
+(Ordner als Benutzer vorab anlegen, `--setup`, dann `icacls` und Besitzer ansehen) — der Teil, der
+den Besitzer auf Administratoren setzt, ließ sich ohne erhöhte Rechte nicht ausführen.
+
 **Ehrlich dazugesagt:** DPAPI mit `LocalMachine`-Geltungsbereich schützt **nicht** gegen einen
 lokalen Administrator des Endgeräts. Wer dort Administrator ist, kann `ProtectedData.Unprotect`
 mit demselben Geltungsbereich aufrufen und das Credential im Klartext lesen. Der Schutz wirkt

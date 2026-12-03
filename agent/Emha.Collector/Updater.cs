@@ -117,7 +117,8 @@ internal static class Updater
         if (!File.Exists(CurrentMsi))
         {
             var cur = await api.DownloadToFileAsync(credential, "/api/agent/v1/update/current-package", CurrentMsi + ".part");
-            if (cur.Ok) File.Move(CurrentMsi + ".part", CurrentMsi, true);
+            // Nur ein gültig signiertes Paket wird Rückfall — wie das Update selbst (Schritt 5).
+            if (cur.Ok && VerifyAuthenticode(CurrentMsi + ".part").Length == 0) File.Move(CurrentMsi + ".part", CurrentMsi, true);
             else { try { File.Delete(CurrentMsi + ".part"); } catch { } }
         }
         // 7. Updater starten — als Kopie außerhalb des Programmordners, denn die Installation ersetzt
@@ -147,7 +148,7 @@ internal static class Updater
         var serverUrl = Config.ServerUrl;
         var credential = Config.LoadCredential();
         var api = new ApiClient(serverUrl);
-        var started = DateTime.Now;
+        var started = DateTime.UtcNow;
         Config.Log($"Updater: installiere {version}");
 
         var code = RunMsi(package, Path.Combine(Dir, $"install-{version}.log"));
@@ -166,6 +167,15 @@ internal static class Updater
         Config.Log($"Updater: {version} nicht gesund (msiexec {code}) — Rückfall");
         if (rollback.Length > 0 && File.Exists(rollback))
         {
+            // Das Rückfallpaket liegt seit einem früheren Lauf auf der Platte und läuft als SYSTEM:
+            // unmittelbar vor der Installation erneut prüfen (Audit-Nachprüfung 2026-12-02, K14).
+            var rollbackTrust = VerifyAuthenticode(rollback);
+            if (rollbackTrust.Length > 0)
+            {
+                try { File.Delete(rollback); } catch { }
+                await Report(api, credential, version, "failed", $"msiexec {code}; Rückfallpaket verworfen: {rollbackTrust}");
+                return 1;
+            }
             var back = RunMsi(rollback, Path.Combine(Dir, $"rollback-{version}.log"));
             await Report(api, credential, version, "rolled_back", $"Installation msiexec {code} oder Gesundheitsprüfung gescheitert; Rückfall msiexec {back}");
             return 1;
@@ -185,7 +195,7 @@ internal static class Updater
 
     // Gesund = Dienst läuft, die installierte EXE hat die neue Version, und der neue Dienst hat sich
     // nach dem Start beim Server gemeldet (Statusdatei "ok" nach dem Startzeitpunkt).
-    private static async Task<bool> HealthyAsync(string version, DateTime since)
+    private static async Task<bool> HealthyAsync(string version, DateTime sinceUtc)
     {
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EMHA", "Collector", "EmhaCollector.exe");
         for (var i = 0; i < 36; i++)
@@ -202,7 +212,7 @@ internal static class Updater
                 var fileVersion = FileVersionInfo.GetVersionInfo(exe).FileVersion ?? "";
                 if (!fileVersion.StartsWith(version, StringComparison.Ordinal)) continue;
                 var status = Config.ReadStatus();
-                if (status is not null && status.Ok && File.GetLastWriteTime(Config.StatusFile) > since && status.At > since.AddSeconds(-5)) return true;
+                if (status is not null && Core.UpdateHealth.StatusIsFresh(status.Ok, status.At, File.GetLastWriteTimeUtc(Config.StatusFile), sinceUtc)) return true;
             }
             catch { }
         }
