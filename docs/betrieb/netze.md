@@ -291,7 +291,7 @@ Nicht von Hand ändern — Quelle `scripts/netze/netzplan.json`, Mitglieder aus 
 | tickets | customers, doku, know, profile, runbooks, settings, share, status | `edge` | Kundenstamm, Geräte/RMM, Wissen, Abwesenheiten, Runbooks, Mail/Abrechnung, Freigaben, Monatsbericht |
 | status | customers, doku, settings, tickets | `edge` | Kundenstamm, doku /metrics und Monatsbericht, Mail/DMARC, Alarm → Ticket |
 | status | authbrand, convert, customers, dashboard, doku, emergency, go, know, labels, lookup, pass, profile, runbooks, share, shared, speak, tickets | `edge`, `offline` | Gesundheitsprüfung der Dienste (status/lib/internal-checks.js) |
-| portal | customers, emergency, know, runbooks, settings, share, status, tickets | `edge` | Kundenportal: Anmeldung, Tickets, Inhalte, Status, Dateien, Anmeldemail |
+| portal | customers, doku, emergency, know, runbooks, settings, share, status, tickets | `edge` | Kundenportal: Anmeldung, Tickets, Inhalte, Status, Dateien, Geräte, Anmeldemail |
 | runbooks | customers, doku, settings, tickets | `edge` | Kundenstamm, Geräte, Mail, Rückkanal ans Ticket |
 | emergency | customers, doku, profile, runbooks, settings | `edge` | Kundenstamm, Notfall-Fakten, Bereitschaft, Übungen, Mail |
 | know | postgresql | `db` | eigene Datenbank |

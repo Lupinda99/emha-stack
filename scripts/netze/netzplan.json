@@ -146,8 +146,8 @@
     },
     {
       "von": "portal",
-      "nach": ["customers", "emergency", "know", "runbooks", "settings", "share", "status", "tickets"],
-      "wozu": "Kundenportal: Anmeldung, Tickets, Inhalte, Status, Dateien, Anmeldemail"
+      "nach": ["customers", "doku", "emergency", "know", "runbooks", "settings", "share", "status", "tickets"],
+      "wozu": "Kundenportal: Anmeldung, Tickets, Inhalte, Status, Dateien, Geräte, Anmeldemail"
     },
     {
       "von": "runbooks",

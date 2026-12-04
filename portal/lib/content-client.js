@@ -22,6 +22,8 @@ const TARGETS = {
   tickets: () => process.env.TICKETS_URL || "http://tickets:3000",
   status: () => process.env.STATUS_URL || "http://status:3000",
   share: () => process.env.SHARE_URL || "http://share:3000",
+  // Gerätesicht (RMM-Abgleich Nr. 50): doku liefert die Geräteliste des Kunden aus dem signierten Kontext.
+  doku: () => process.env.DOKU_URL || "http://doku:3000",
 };
 
 function urlFor(target, path) {

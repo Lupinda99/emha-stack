@@ -3,7 +3,7 @@ titel: Kundenportal einrichten
 teil: verwaltung
 reihenfolge: 3
 zielgruppe: admin
-kurz: Portal je Kunde einschalten, Ansprechpartner freischalten und einladen, Stichtag, Kategorien, Inhalte freigeben, Bereiche Status und Dateien, Sitzungen beenden und Datenschutz.
+kurz: Portal je Kunde einschalten, Ansprechpartner freischalten und einladen, Stichtag, Kategorien, Inhalte freigeben, Bereiche Status, Dateien und Geräte, Sitzungen beenden und Datenschutz.
 ---
 
 Im **Kundenportal** sehen Ansprechpartner unserer Kunden ihre Tickets, melden neue und antworten.
@@ -88,9 +88,9 @@ Worauf es ankommt:
   Minuten zählen in den Summen mit. Technikernamen erscheinen nur mit **„Techniker anzeigen“**,
   sonst „Unser Team“. Die interne Fassung (PDF-Knopf) bleibt vollständig.
 
-# Bereiche Status und Dateien
+# Bereiche Status, Dateien und Geräte
 
-Zwei Bereiche schaltest du **je Kunde** zusätzlich ein, Vorgabe **aus**: In der Kundenakte, Karte
+Drei Bereiche schaltest du **je Kunde** zusätzlich ein, Vorgabe **aus**: In der Kundenakte, Karte
 **Kundenportal** (nur bei eingeschaltetem Portal), unter **„Bereiche im Portal“** je ein Schalter.
 Dafür brauchst du das Recht „Kundenportal freischalten“; jede Änderung steht im Protokoll der
 Kundenakte. Ist ein Bereich aus, fehlt er im Portal ganz (keine Navigation, keine Kachel, die
@@ -100,6 +100,7 @@ Adresse antwortet „nicht gefunden“). Ausschalten wirkt beim nächsten Seiten
 |---|---|---|
 | **Status** | Liste seiner Dienste mit Zustand als Zeichen und Wort (In Betrieb, Gestört, Eingeschränkt, Wartung, Noch keine Daten), seit wann, Verfügbarkeit der letzten 30 Tage, offene Störungsmeldungen und laufende oder geplante Wartungsfenster | In [Status](app:status) im Monitor: **„Im Kundenportal zeigen“** und **„Name im Kundenportal“** |
 | **Dateien** | Freigaben zum Herunterladen mit Name, Größe, Ablauf und „verfügbar/abgelaufen“, dazu **„Datei an uns senden“** | Im [Dateiversand](app:share) beim Anlegen oder in der Freigabe: **„Im Kundenportal anzeigen“** |
+| **Geräte** | Liste der dokumentierten Geräte seines Unternehmens mit Typ, Standort, Zustand, Updates, offenen Alarmen, Alter und Garantie; je Gerät eine einfache Ansicht | nichts: es zählen alle Geräte des Kunden in [Doku](app:doku) (Geräteakte) |
 
 Worauf es ankommt:
 
@@ -123,7 +124,9 @@ Worauf es ankommt:
   samt Dateien entfernt. **Deaktivierst** du den Eingang, kann der Kunde vorerst nichts mehr senden
   und sieht einen Hinweis auf ein Ticket. Mengengrenze je Kunde: 20 Dateien pro Stunde, 500 MB pro Tag.
 
-Im Demo-Bestand sind bei Musterbau GmbH beide Bereiche an.
+- **Geräte** zeigt **alle** Geräte des Kunden aus der Doku, auch ohne RMM-Agent (dann „Nicht überwacht“). Je Gerät stehen nur Name, Typ, Hersteller und Modell, Betriebssystem, Standort, Zustand (Online, Verzögert, Offline, Wird eingerichtet, Noch nicht gemeldet, Nicht überwacht) mit letztem Kontakt, die **Zahl** offener Alarme, der Updatestand (Aktuell, Updates offen, Nicht ermittelt), Anschaffungsdatum und Alter und das Garantieende im Portal. Nie Zugangsdaten, Notizen, IP- oder MAC-Adresse, Seriennummer, angemeldeter Benutzer, Alarmtexte oder Agent-Angaben. Ohne Anschaffungsdatum schätzt die Doku das Alter aus dem BIOS-Datum und kennzeichnet es als „mindestens … (geschätzt)“. Pflege deshalb **Anschaffungsdatum** und **Garantie bis** an der Geräteakte, wenn der Kunde sie sehen soll. Ist die Doku gerade nicht erreichbar, zeigt das Portal einen Hinweis statt einer Fehlermeldung.
+
+Im Demo-Bestand sind bei Musterbau GmbH alle drei Bereiche an.
 
 # Lösung bestätigen und Zufriedenheit
 

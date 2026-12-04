@@ -58,11 +58,11 @@ test("Seed füllt die Zeitleiste eines Demo-Kunden mit Ereignissen aus doku, kno
   assert.ok(rows.some((r) => r.type === "backup.failed"));
 });
 
-test("P9: Musterbau hat im Demo-Portal Status und Dateien an, die anderen Demo-Kunden nicht; zweiter Lauf ändert nichts", () => {
+test("P9: Musterbau hat im Demo-Portal Status, Dateien und Geräte an, die anderen Demo-Kunden nicht; zweiter Lauf ändert nichts", () => {
   const musterbau = db.prepare("SELECT portal_sections_json FROM customers WHERE name = 'Musterbau GmbH'").get();
-  assert.deepEqual(JSON.parse(musterbau.portal_sections_json), { status: true, files: true });
+  assert.deepEqual(JSON.parse(musterbau.portal_sections_json), { status: true, files: true, devices: true });
   const andere = db.prepare("SELECT portal_sections_json FROM customers WHERE name != 'Musterbau GmbH'").all();
-  for (const r of andere) assert.deepEqual(JSON.parse(r.portal_sections_json), { status: false, files: false });
+  for (const r of andere) assert.deepEqual(require("../lib/portal-sections").parse(r.portal_sections_json), { status: false, files: false, devices: false });
   assert.equal(run().portalSections, 0, "idempotent");
 });
 
@@ -99,9 +99,9 @@ test("Seed setzt die Automatik-Schalter der Demo-Kunden auf den Sollwert und zie
 
 test("Seed zieht verstellte Portal-Bereiche von Musterbau wieder an", () => {
   const PS = require("../lib/portal-sections");
-  db.prepare("UPDATE customers SET portal_sections_json = ? WHERE name = 'Musterbau GmbH'").run(PS.serialize({ status: false, files: false }));
+  db.prepare("UPDATE customers SET portal_sections_json = ? WHERE name = 'Musterbau GmbH'").run(PS.serialize({ status: false, files: false, devices: false }));
   assert.equal(run().portalSections, 1);
-  assert.deepEqual(JSON.parse(db.prepare("SELECT portal_sections_json FROM customers WHERE name = 'Musterbau GmbH'").get().portal_sections_json), { status: true, files: true });
+  assert.deepEqual(JSON.parse(db.prepare("SELECT portal_sections_json FROM customers WHERE name = 'Musterbau GmbH'").get().portal_sections_json), { status: true, files: true, devices: true });
   assert.equal(run().portalSections, 0);
 });
 

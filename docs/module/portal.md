@@ -118,6 +118,15 @@ antwortet das Portal mit einem Hinweis zum späteren erneuten Versuch — es lä
   beschriebene Notfälle, Notfallhandbuch als PDF (ohne Änderungsprotokoll).
 - **Berichte & Nachweise**: freigegebene Monatsberichte (tickets, beim Freigeben festgeschriebenes
   PDF) und Wartungsnachweise (runbooks, Schritt/Status/Datum, PDF).
+- **Geräte** (doku, RMM-Abgleich Nr. 50; Bereich `devices`, je Kunde in der Kundenakte schaltbar, Vorgabe
+  aus): `GET /api/geraete` und `/api/geraete/:ref` (`g<Zahl>`). Den Kunden bestimmt allein die
+  Sitzung (signierter Kontext), doku antwortet unter `/api/internal/portal/devices[/:ref]` nur dem
+  Dienst-Token von portal UND mit Abschnitt `devices` im Kontext (sonst 404). Whitelist in doku
+  (`doku/lib/portal-devices.js`) und noch einmal im Portal: Name, Typ, Hersteller/Modell, Betriebssystem,
+  Standort, Zustand (Zeichen + Wort), letzter Kontakt, Zahl offener Alarme, Updatestand, Anschaffung/Alter,
+  Garantie; nie Zugangsdaten, Notizen, Benutzer, IP/MAC, Seriennummer. Fremde Kennung 404; doku nicht
+  angebunden oder nicht erreichbar: Liste mit `available:false` (Leerzustand), Detail 503. Doku braucht
+  dafür `PORTAL_CONTEXT_SECRET`.
 - **Mein Profil**: Name, Telefon, Mobil, Mail-Benachrichtigungen an/aus (Antwort- und „gelöst"-Mail);
   E-Mail-Adresse und Zugangsumfang nur zur Ansicht.
 - Ticketdetail: Titel, Beschreibung, der öffentliche Nachrichtenverlauf (keine internen Notizen,

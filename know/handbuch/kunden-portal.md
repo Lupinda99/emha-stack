@@ -3,7 +3,7 @@ titel: Das Kundenportal
 teil: kunden
 reihenfolge: 2
 zielgruppe: kunde
-kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Angebote annehmen, Anleitungen, IT-Notfall, Berichte, Status, Dateien und Ihr Profil.
+kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Angebote annehmen, Anleitungen, IT-Notfall, Berichte, Status, Dateien, Geräte und Ihr Profil.
 ---
 
 Im Kundenportal sehen Sie die Tickets Ihres Unternehmens, melden neue Anliegen und antworten uns.
@@ -13,8 +13,8 @@ Notfallkarte, Monatsberichte und Wartungsnachweise. Ein Passwort brauchen Sie da
 Oben auf jeder Seite wechseln Sie zwischen den Bereichen **Vorgänge**, **Anleitungen**,
 **Berichte & Nachweise**, **IT-Notfall** und **Mein Profil**. Berichte und IT-Notfall sehen nur
 Ansprechpartner mit Zugang zu **allen Tickets** Ihres Unternehmens. Haben wir sie für Ihr
-Unternehmen eingerichtet, kommen **Status** und **Dateien** dazu; auf der Seite **Vorgänge** zeigen
-dann zwei Kacheln den aktuellen Stand.
+Unternehmen eingerichtet, kommen **Status**, **Dateien** und **Geräte** dazu; auf der Seite
+**Vorgänge** zeigen Kacheln den aktuellen Stand von Status und Dateien.
 
 # Anmelden
 
@@ -153,6 +153,17 @@ Datei wählen oder in das Feld ziehen und **Datei senden**. Je Datei sind bis zu
 Programme und Skripte (zum Beispiel .exe, .bat oder .js) nehmen wir aus Sicherheitsgründen nicht
 an; packen Sie solche Dateien bitte nicht in ein ZIP, auch dort werden sie erkannt. Unter
 **Bereits gesendet** sehen Sie, was angekommen ist.
+
+# Geräte
+
+Unter **Geräte** sehen Sie die Geräte Ihres Unternehmens, die wir für Sie dokumentieren und betreuen.
+In der Liste stehen je Gerät Name, Typ, Standort, **Zustand**, **Updates**, offene **Alarme** und die
+**Garantie**. Jeder Zustand hat Zeichen und Wort: **✓ Online**, **! Verzögert**, **✕ Offline**,
+**◷ Wird eingerichtet** oder **– Nicht überwacht**; beim Updatestand **✓ Aktuell**, **! Updates offen**
+oder **– Nicht ermittelt**. Ein Klick auf die Zeile öffnet die Ansicht des Geräts mit Hersteller, Modell,
+Betriebssystem, letzter Meldung, Anschaffungsdatum und Alter. Zugangsdaten, Seriennummern und
+Netzwerkadressen zeigen wir hier nicht. Fällt Ihnen an einem Gerät etwas auf, melden Sie es bitte über
+**Neues Ticket**.
 
 # Mein Profil
 
