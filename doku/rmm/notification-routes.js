@@ -8,6 +8,7 @@ const notifier = require("../lib/alert-notifier");
 const stackMail = require("@emha/stack-core/stack-mail");
 const sms = require("../lib/sms");
 const central = require("../lib/central-channels");
+const oncall = require("../lib/oncall");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 
 // "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + Spalte settings_channel_id
@@ -102,6 +103,19 @@ function cleanRule(body, { existingSecret = null } = {}) {
   };
 }
 
+// Kurzform der Stufen für Audit und Liste: „1 sofort SMS Bereitschaft · 2 nach 15 min E-Mail fest“.
+function stageSummary(stages, planNames = new Map()) {
+  return stages.map((x) => `${x.stage_no} ${x.stage_no === 1 ? "sofort" : `nach ${x.delay_minutes} min`} ${x.channel === "sms" ? "SMS" : "E-Mail"} ${
+    x.target === "oncall" ? `Dienst${planNames.get(x.plan_id) ? ` „${planNames.get(x.plan_id)}“` : ""}` : "fest"}`).join(" · ");
+}
+
+function publicStage(x, planNames = new Map()) {
+  return {
+    stage_no: x.stage_no, delay_minutes: x.delay_minutes, channel: x.channel, target: x.target,
+    recipients: x.target === "fixed" ? x.recipients : "", plan_id: x.plan_id, plan_name: x.plan_id ? planNames.get(x.plan_id) || "" : "",
+  };
+}
+
 function publicRule(r, channels = []) {
   const centralId = central.settingsChannelOf(r);
   const s = r.channel === "email" || r.channel === "sms" || centralId ? {} : openSecret(r);
@@ -139,8 +153,14 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     let channels = [];
     let channelsError = "";
     try { channels = await central.listCentral(); } catch (err) { channelsError = err.message; }
+    // Eskalationsstufen je Regel mit Plannamen.
+    const stageRows = rows.length ? (await pool.query(
+      `SELECT s.*, p.name AS plan_name FROM rmm_notification_stages s LEFT JOIN rmm_oncall_plans p ON p.id = s.plan_id
+        WHERE s.rule_id = ANY($1::int[]) ORDER BY s.rule_id, s.stage_no`, [rows.map((r) => r.id)])).rows : [];
+    const planNames = new Map(stageRows.filter((x) => x.plan_id).map((x) => [x.plan_id, x.plan_name]));
     const items = rows.map((r) => {
       const pub = publicRule(r, channels);
+      pub.stages = stageRows.filter((x) => x.rule_id === r.id).map((x) => publicStage(x, planNames));
       if (r.channel === "sms") { pub.sms_today = today.get(r.id) || 0; pub.sms_cap_reached = pub.sms_today >= cap; }
       return pub;
     });
@@ -172,30 +192,54 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     const secretText = c.secret ? encryptField(JSON.stringify(c.secret), aad(v.customerId)) : "";
     const params = [v.name, v.enabled, v.customerId, v.minSeverity, v.channel, v.recipients, secretText,
       v.quietStart, v.quietEnd, v.quietExceptCritical, v.repeatMinutes, v.notifyResolved, v.settingsChannelId];
+    // Eskalationsstufen (lib/oncall.js): fehlt `stages` im Körper, bleiben die gespeicherten unverändert.
+    const st = oncall.cleanStages(req.body.stages);
+    if (st.error) return res.status(400).json({ error: st.error });
+    if (st.value && st.value.some((x) => x.plan_id)) {
+      const ids = [...new Set(st.value.map((x) => x.plan_id).filter(Boolean))];
+      const found = (await pool.query(`SELECT id FROM rmm_oncall_plans WHERE id = ANY($1::int[])`, [ids])).rows.map((r) => r.id);
+      const missing = st.value.find((x) => x.plan_id && !found.includes(x.plan_id));
+      if (missing) return res.status(400).json({ error: `Stufe ${missing.stage_no}: Bereitschaftsplan nicht gefunden.` });
+    }
+    const client = await pool.connect();
+    let id;
     try {
-      let id;
+      await client.query("BEGIN");
       if (existing) {
-        await pool.query(
+        await client.query(
           `UPDATE rmm_notification_rules SET name=$2, enabled=$3, customer_id=$4, min_severity=$5, channel=$6, recipients=$7, target_secret=$8,
                   quiet_start=$9, quiet_end=$10, quiet_except_critical=$11, repeat_minutes=$12, notify_resolved=$13,
                   settings_channel_id=$14, updated_at=now()
             WHERE id=$1`, [existing.id, ...params]);
         id = existing.id;
       } else {
-        id = (await pool.query(
+        id = (await client.query(
           `INSERT INTO rmm_notification_rules (name, enabled, customer_id, min_severity, channel, recipients, target_secret,
                   quiet_start, quiet_end, quiet_except_critical, repeat_minutes, notify_resolved, settings_channel_id, created_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, [...params, currentUser(req)])).rows[0].id;
       }
-      await logAudit(pool, {
+      if (st.value) {
+        await client.query(`DELETE FROM rmm_notification_stages WHERE rule_id = $1`, [id]);
+        for (const x of st.value) {
+          await client.query(
+            `INSERT INTO rmm_notification_stages (rule_id, stage_no, delay_minutes, channel, target, recipients, plan_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`, [id, x.stage_no, x.delay_minutes, x.channel, x.target, x.recipients, x.plan_id]);
+        }
+      }
+      const stageNote = st.value ? `, ${st.value.length ? `${st.value.length} Eskalationsstufe(n): ${stageSummary(st.value)}` : "keine Eskalationsstufen"}` : "";
+      await logAudit(client, {
         customerId: v.customerId || undefined, entityType: "rmm_notification_rules", entityName: v.name, action: existing ? "update" : "create",
-        detail: `${v.channel}, ab ${v.minSeverity}${v.enabled ? "" : " (aus)"}`, actor: currentUser(req),
-      });
-      res.status(existing ? 200 : 201).json({ id });
+        detail: `${v.channel}, ab ${v.minSeverity}${v.enabled ? "" : " (aus)"}${stageNote}`, actor: currentUser(req),
+      }, { emit: false });
+      await client.query("COMMIT");
     } catch (err) {
-      if (err.code === "23503") return res.status(400).json({ error: "Kunde nicht gefunden." });
+      await client.query("ROLLBACK").catch(() => {});
+      if (err.code === "23503") return res.status(400).json({ error: "Kunde oder Bereitschaftsplan nicht gefunden." });
       throw err;
+    } finally {
+      client.release();
     }
+    res.status(existing ? 200 : 201).json({ id });
   }
 
   app.post("/api/rmm/notification-rules", async (req, res) => {
@@ -241,4 +285,4 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
   });
 }
 
-module.exports = { register, cleanRule, openSecret, publicRule, CHANNELS };
+module.exports = { register, cleanRule, openSecret, publicRule, stageSummary, CHANNELS };

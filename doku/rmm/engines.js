@@ -226,6 +226,8 @@ module.exports = function register(app, deps) {
   require("./rmm-admin-routes").register(app, { pool, requirePermission });
   require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
   require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  // Bereitschaftspläne für die Eskalationsstufen der Alarmregeln (RMM-Abgleich Nr. 24).
+  require("./oncall-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Ziele alter Alarmregeln (Teams/ntfy/Webhook) einmalig nach Einstellungen › Kanäle übernehmen (idempotent);
   // verzögert, damit Migrationen und settings schon laufen.
   setTimeout(() => require("../lib/central-channels").startLegacyImport(pool, require("./notification-routes").openSecret), 20 * 1000).unref();
@@ -337,6 +339,12 @@ module.exports = function register(app, deps) {
         openSecret: require("./notification-routes").openSecret,
         stackMail: require("@emha/stack-core/stack-mail"),
         baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+        logAudit,
+        // Eskalationsstufen pausieren bei gestörtem Agent-Eingang und für Einzelalarme eines stillen
+        // Standorts (Fehlalarm-Schutz, lib/intake-guard.js) — wie die Offline-Alarme selbst.
+        holdFor: (alert) => require("../lib/escalation").intakeHoldReason(
+          require("../lib/intake-guard").guardFor(rmmMonitor.intakeState(), { customer_id: alert.customer_id, location_id: alert.location_id || alert.device_location_id || null }),
+          alert),
       });
       if (r && (r.sent || r.failed)) console.log(`Alarm-Benachrichtigungen: ${r.sent} gesendet, ${r.failed} fehlgeschlagen`);
     } catch (err) {
