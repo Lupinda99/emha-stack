@@ -224,7 +224,9 @@ test("geraete.html: Kopf wie alle Portalseiten, .view-header, gemeinsame Kompone
   assert.match(html, /<div class="view-header">\s*<h1 id="page-title">Geräte<\/h1>/);
   assert.match(html, /class="data-table is-cards"/);
   assert.match(html, /class="empty-state"/);
-  assert.ok(html.includes('<script src="/common.js?v=__BUILD__"></script>') && html.includes('<script src="/geraete.js?v=__BUILD__"></script>'));
+  // Im Image hat der Build __BUILD__ schon durch die Kennung ersetzt; beides ist gültig.
+  assert.match(html, /<script src="/common.js?v=[^"]+"></script>/);
+  assert.match(html, /<script src="/geraete.js?v=[^"]+"></script>/);
   assert.doesNotMatch(html, /<script>(?!<\/script>)|onclick=|style="/);
   const text = html.replace(/<[^>]+>/g, " ");
   assert.match(text, /\b(Sie|Ihre?n?)\b/);
