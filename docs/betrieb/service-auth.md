@@ -16,6 +16,8 @@ App-Sperre Caddy → App (`<APP>_INTERNAL_SECRET`), Caddy → customers (`CUSTOM
   `settings/lib/internal-callers.js`, `customers/lib/caller-auth.js`). Nutzer-Kopfzeilen
   (`X-Console-Actor/-Groups`, `X-Doku-Actor`) gelten nur vom legitimen Absender (doku nimmt `X-Console-Groups` für die Gerätekarte der Ticketakte,
   `GET /api/internal/devices/:key/brief`, nur von tickets an, sonst nur vom Kundenstamm).
+- doku `/api/internal/portal/devices[/:ref]` (Gerätesicht im Kundenportal) nimmt NUR ein Token von portal an und
+  zusätzlich den von customers signierten `X-Portal-Context` mit Abschnitt `devices` (`PORTAL_CONTEXT_SECRET` in doku).
 - doku `/api/internal/rmm/api/*` (öffentliche API, RMM-Teil, Paket api-rmm) nimmt NUR ein Token von
   tickets an, weil der Aufrufer dort den handelnden Nutzer (`X-Api-Actor`) nennt. Fehlt `SERVICE_KEY_TICKETS`, antworten die
   RMM-Routen der öffentlichen API mit `503 upstream_unavailable`.

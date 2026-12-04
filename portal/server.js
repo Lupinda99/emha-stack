@@ -495,7 +495,7 @@ function createApp(options = {}) {
 
   // P9 portal-eins: freigeschaltete Bereiche (Status, Dateien) aus dem Live-Check -- nur für die
   // Navigation; die Ziel-Apps prüfen den Bereich selbst im signierten Kontext.
-  const KNOWN_SECTIONS = ["status", "files"];
+  const KNOWN_SECTIONS = ["status", "files", "devices"];
   function sectionsOf(contact) {
     const list = contact && Array.isArray(contact.sections) ? contact.sections : [];
     return list.filter((s, i) => KNOWN_SECTIONS.includes(s) && list.indexOf(s) === i);
@@ -973,6 +973,29 @@ function createApp(options = {}) {
       send: uploads.ok ? { open: uploads.data.open !== false, uploads: uploads.data.uploads || [], limits: uploads.data.limits || null } : null,
       partial: !shares.ok || !uploads.ok,
     });
+  });
+
+  // --- Geräte (doku, RMM-Abgleich Nr. 50) ----------------------------------------------------------
+  // Den Kunden bestimmt allein die Sitzung: ctxOf(req) ist der von customers signierte Kontext der
+  // Live-Prüfung dieser Anfrage; ein Parameter der Anfrage kommt nie bis doku. Ist doku nicht
+  // angebunden oder nicht erreichbar, bekommt die Liste einen Leerzustand (200, available: false)
+  // statt eines Fehlers. Die Kennung g<Zahl> prüft doku zusätzlich gegen den Kunden: fremd = 404.
+  const deviceRef = (v) => (/^g[1-9]\d{0,9}$/.test(String(v || "")) ? String(v) : null);
+  // Zweite Whitelist im Portal (öffentlich erreichbar): nur diese Felder gehen an den Browser, egal was doku liefert.
+  const DEVICE_FIELDS = ["ref", "name", "type", "manufacturer", "model", "os", "location", "state", "stateLabel", "lastContact", "openAlerts", "patchState", "patchLabel", "purchaseDate", "ageYears", "ageText", "ageEstimated", "warrantyUntil", "warrantyState", "warrantyLabel"];
+  const deviceOut = (d) => Object.fromEntries(DEVICE_FIELDS.map((k) => [k, d && d[k] !== undefined ? d[k] : null]));
+  app.get("/api/geraete", requireSession, requireSection("devices"), async (req, res) => {
+    const r = await content.getJson("doku", ctxOf(req), "/devices");
+    if (!r.ok) return res.json({ available: false, devices: [] });
+    res.json({ available: true, devices: Array.isArray(r.data.devices) ? r.data.devices.map(deviceOut) : [] });
+  });
+  app.get("/api/geraete/:ref", requireSession, requireSection("devices"), async (req, res) => {
+    const ref = deviceRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    const r = await content.getJson("doku", ctxOf(req), `/devices/${ref}`);
+    if (r.ok && r.data.device) return res.json({ device: deviceOut(r.data.device) });
+    if (r.status === 404 || r.ok) return res.status(404).json(NOT_FOUND);
+    res.status(503).json(UNAVAILABLE);
   });
 
   // Download über das Portal (nie ein Direktlink auf share): je Kontakt höchstens 10 je Minute --

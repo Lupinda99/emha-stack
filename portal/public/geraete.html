@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Geräte -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=__BUILD__">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1 id="page-title">Geräte</h1>
+    <p id="page-intro">Hier sehen Sie die Geräte Ihres Unternehmens, die wir für Sie betreuen: Zustand, Updates, Alter und Garantie.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Geräte …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+
+  <section id="list-view" class="card" aria-labelledby="list-title" hidden>
+    <h2 id="list-title">Ihre Geräte</h2>
+    <p id="list-summary" class="callout" role="status" hidden></p>
+    <div class="table-wrap"><table class="data-table is-cards" id="devices-table">
+      <caption class="sr-only">Geräte mit Typ, Zustand, Updates, Alarmen und Garantie</caption>
+      <thead><tr><th scope="col">Gerät</th><th scope="col">Typ</th><th scope="col">Standort</th><th scope="col">Zustand</th><th scope="col">Updates</th><th scope="col" class="num">Offene Alarme</th><th scope="col">Garantie</th><th scope="col"><span class="sr-only">Öffnen</span></th></tr></thead>
+      <tbody id="devices"></tbody>
+    </table></div>
+  </section>
+
+  <div id="empty" class="empty-state" hidden>
+    <h2 id="empty-title">Noch keine Geräte</h2>
+    <p id="empty-text">Für Ihr Unternehmen sind zurzeit keine Geräte hinterlegt.</p>
+    <a class="btn btn-ghost" href="/tickets.html">Zu Ihren Vorgängen</a>
+  </div>
+
+  <div id="detail-view" hidden>
+    <p><a href="/geraete.html">← Alle Geräte</a></p>
+    <section class="card" aria-labelledby="detail-title">
+      <h2 id="detail-title"></h2>
+      <p id="detail-state" class="callout" role="status"></p>
+      <dl class="facts" id="detail-facts"></dl>
+      <p class="muted">Fällt Ihnen an einem Gerät etwas auf? Bitte melden Sie es über <a href="/neues-ticket.html">Neues Ticket</a>.</p>
+    </section>
+  </div>
+
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js?v=__BUILD__"></script>
+<script src="/geraete.js?v=__BUILD__"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

@@ -77,12 +77,13 @@ window.portalCommon = (function () {
   // Bereichsnavigation (Tiefe-Runde portal-inhalte) oben in <main>. „Berichte & Nachweise“ und
   // „IT-Notfall“ nur für Kontakte mit Zugang „alle Tickets“ -- die Inhalte prüfen die Ziel-Apps
   // ohnehin selbst, die Navigation soll nur keine leeren Bereiche anbieten.
-  // P9 portal-eins: „Status“ und „Dateien“ nur, wenn der Bereich für den Kunden freigeschaltet ist
-  // (me.sections aus dem Live-Check; Vorgabe aus).
+  // P9 portal-eins: „Status“, „Dateien“ und „Geräte“ nur, wenn der Bereich für den Kunden freigeschaltet
+  // ist (me.sections aus dem Live-Check; Vorgabe aus).
   const NAV = [
     { href: "/tickets.html", label: "Vorgänge", match: ["/tickets.html", "/ticket.html", "/neues-ticket.html"] },
     { href: "/status.html", label: "Status", match: ["/status.html"], section: "status" },
     { href: "/dateien.html", label: "Dateien", match: ["/dateien.html"], section: "files" },
+    { href: "/geraete.html", label: "Geräte", match: ["/geraete.html"], section: "devices" },
     { href: "/anleitungen.html", label: "Anleitungen", match: ["/anleitungen.html", "/anleitung.html"] },
     { href: "/angebote.html", label: "Angebote", match: ["/angebote.html"] },
     { href: "/berichte.html", label: "Berichte & Nachweise", match: ["/berichte.html", "/nachweis.html"], all: true },
