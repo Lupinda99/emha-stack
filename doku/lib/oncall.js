@@ -297,7 +297,8 @@ function cleanStages(list, { planIds = null } = {}) {
 
 const MAX_STAGE_ATTEMPTS = 3;
 
-// Planmäßiger Zeitpunkt jeder Stufe ab dem Öffnen des Alarms (Wartezeiten aufsummiert).
+// Planmäßiger Zeitpunkt jeder Stufe ab dem Öffnen des Alarms (Wartezeiten aufsummiert) — für die Vorschau.
+// Die Kette selbst rechnet in nextDueStage ab dem tatsächlichen Versand der vorigen Stufe.
 function stageTimes(stages, openedAt) {
   let t = new Date(openedAt).getTime();
   return [...stages].sort((a, b) => a.stage_no - b.stage_no).map((s) => {
@@ -313,10 +314,17 @@ function stageTimes(stages, openedAt) {
 function nextDueStage(stages, alert, fires, now = new Date()) {
   if (!stages || !stages.length) return null;
   const byNo = new Map((fires || []).map((f) => [Number(f.stage_no), f]));
-  for (const { stage, dueAt } of stageTimes(stages, alert.opened_at)) {
+  // Wartezeit ab dem TATSÄCHLICHEN Abschluss der vorigen Stufe, nicht ab dem Öffnen: nach einer Pause
+  // (Wartung, Notaus, Ausfall) oder wenn Stufen an eine Regel mit alten offenen Alarmen gehängt werden,
+  // liefen sonst alle Stufen im Minutentakt durch. Ohne Zeitstempel an der Auslösung gilt der Plan.
+  let prev = new Date(alert.opened_at).getTime();
+  for (const stage of [...stages].sort((a, b) => a.stage_no - b.stage_no)) {
+    const dueAt = prev + (stage.stage_no === 1 ? 0 : Number(stage.delay_minutes)) * MIN;
     const f = byNo.get(stage.stage_no);
     if (f) {
       if (f.status === "failed" && Number(f.attempts) < MAX_STAGE_ATTEMPTS) return now.getTime() >= dueAt ? { stage, retry: true, fireId: f.id } : null;
+      const at = f.updated_at ? new Date(f.updated_at).getTime() : NaN;
+      prev = Number.isFinite(at) ? Math.max(at, dueAt) : dueAt;
       continue;
     }
     return now.getTime() >= dueAt ? { stage, retry: false } : null;

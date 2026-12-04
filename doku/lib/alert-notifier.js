@@ -234,7 +234,7 @@ async function attempt(db, rule, getSecret, msg, ctx) {
     return { ok: true, skipped: false, detail: await sendTo(rule, secret || {}, msg, ctx) };
   } catch (err) {
     if (err && err.skipped) return { ok: false, skipped: true, detail: String(err.message).slice(0, 300) };
-    return { ok: false, skipped: false, detail: String((err && err.message) || err).slice(0, 300) };
+    return { ok: false, skipped: false, partial: Number(err && err.delivered) > 0, detail: String((err && err.message) || err).slice(0, 300) };
   }
 }
 
@@ -242,12 +242,12 @@ function logDelivery(db, ruleId, alertId, kind, r) {
   // Ohne Alarm (Test, interne Meldung): alert_id bleibt NULL.
   if (alertId == null) {
     return db.query(
-      `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, NULL, $2, $3, $4, $5)`,
-      [ruleId, kind, r.ok, r.detail, r.skipped === true]);
+      `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped, channel) VALUES ($1, NULL, $2, $3, $4, $5, $6)`,
+      [ruleId, kind, r.ok, r.detail, r.skipped === true, r.channel || ""]);
   }
   return db.query(
-    `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped) VALUES ($1, $2, $3, $4, $5, $6)`,
-    [ruleId, alertId, kind, r.ok, r.detail, r.skipped === true]);
+    `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail, skipped, channel) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [ruleId, alertId, kind, r.ok, r.detail, r.skipped === true, r.channel || ""]);
 }
 
 // --- Interne Meldung ohne Alarmzeile (Tiefen-Audit A8, P0-2) ----------------------------------
@@ -277,7 +277,7 @@ async function notifyInternal(pool, event, { openSecret, stackMail, baseUrl, now
     };
     const r = await attempt(pool, rule, () => openSecret(rule), msg, { stackMail });
     if (r.ok) sent++; else if (!r.skipped) failed++;
-    await logDelivery(pool, rule.id, null, event.kind, r).catch(() => {});
+    await logDelivery(pool, rule.id, null, event.kind, { ...r, channel: rule.channel }).catch(() => {});
   }
   return { sent, failed };
 }
@@ -337,7 +337,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
           msg.alert = { id: alert.id, customerId: alert.customer_id, customer: alert.customer_name, device: alert.device_name, title: alert.title, severity: alert.severity, status: alert.status };
           const r = await attempt(client, rule, () => (secret || (secret = openSecret(rule))), msg, { stackMail });
           if (r.ok) sent++; else if (!r.skipped) failed++;
-          await logDelivery(client, rule.id, alert.id, kind, r);
+          await logDelivery(client, rule.id, alert.id, kind, { ...r, channel: rule.channel });
         }
       }
       const chain = await escalation.runChain(client, rules, alerts, {

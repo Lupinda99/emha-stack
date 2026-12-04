@@ -171,7 +171,12 @@ async function sendSms(numbers, text, { env = process.env, fetchImpl = (...a) =>
       failures.push(`${maskPhone(to)}: ${scrub((err && err.message) || "Verbindung fehlgeschlagen")}`);
     }
   }
-  if (failures.length) throw new Error(scrub(`SMS: ${failures.length} von ${numbers.length} fehlgeschlagen (${failures.join("; ")})`, 300));
+  if (failures.length) {
+    const err = new Error(scrub(`SMS: ${failures.length} von ${numbers.length} fehlgeschlagen (${failures.join("; ")})`, 300));
+    // Teilerfolg: wer wiederholt, schickt den schon Erreichten dieselbe SMS noch einmal (lib/escalation.js).
+    err.delivered = ok;
+    throw err;
+  }
   return `SMS an ${ok} Nummer${ok === 1 ? "" : "n"} (${numbers.map(maskPhone).join(", ")})`;
 }
 
@@ -188,10 +193,12 @@ class SmsSkip extends Error {
 // Berliner Kalendertag als SQL: ab Mitternacht Europe/Berlin (CI läuft in UTC — nie Date#setHours).
 const TODAY_BERLIN_SQL = `(date_trunc('day', now() AT TIME ZONE 'Europe/Berlin') AT TIME ZONE 'Europe/Berlin')`;
 
-// Zustellungen dieser Regel heute (ok = wirklich versandt; übersprungene zählen nicht).
+// SMS-Zustellungen dieser Regel heute (ok = wirklich versandt; übersprungene zählen nicht). Gezählt wird
+// nach dem Kanal der einzelnen Zustellung: eine E-Mail-Regel mit SMS-Stufe verbraucht den Deckel nicht mit
+// ihren E-Mails. Zeilen ohne Kanal (vor 2026-12-04) zählen wie bisher für jede Regel.
 async function sentToday(db, ruleId) {
   const { rows } = await db.query(
-    `SELECT count(*)::int AS n FROM rmm_notification_log WHERE rule_id = $1 AND ok AND created_at >= ${TODAY_BERLIN_SQL}`, [ruleId]);
+    `SELECT count(*)::int AS n FROM rmm_notification_log WHERE rule_id = $1 AND ok AND channel IN ('sms', '') AND created_at >= ${TODAY_BERLIN_SQL}`, [ruleId]);
   return rows[0] ? rows[0].n : 0;
 }
 

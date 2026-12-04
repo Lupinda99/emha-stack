@@ -84,11 +84,20 @@ async function runChain(db, rules, alerts, deps) {
   const chainRules = rules.filter((r) => byRule.has(r.id));
   if (!chainRules.length) return { sent: 0, failed: 0, held: 0 };
   const fireRows = (await db.query(
-    `SELECT id, alert_id, rule_id, stage_no, kind, status, attempts, channel, recipients FROM rmm_escalation_fires
+    `SELECT id, alert_id, rule_id, stage_no, kind, status, attempts, channel, recipients, created_at, updated_at FROM rmm_escalation_fires
       WHERE alert_id = ANY($1::int[]) AND rule_id = ANY($2::int[])`,
     [alerts.map((a) => a.id), chainRules.map((r) => r.id)])).rows;
+  // Wieder geöffneter Alarm (rmm-monitor: dieselbe ID, opened_at neu): Auslösungen aus der Zeit davor
+  // gehören zum alten Vorfall. Sie werden entfernt, sonst eskalierte der Alarm nie wieder.
+  const openedAt = new Map(alerts.filter((a) => a.status === "open").map((a) => [a.id, new Date(a.opened_at).getTime()]));
+  const stale = fireRows.filter((f) => f.created_at && openedAt.has(f.alert_id) && new Date(f.created_at).getTime() < openedAt.get(f.alert_id));
+  if (stale.length) {
+    await db.query(`DELETE FROM rmm_escalation_fires WHERE id = ANY($1::bigint[])`, [stale.map((f) => f.id)]);
+  }
+  const staleIds = new Set(stale.map((f) => f.id));
   const firesFor = new Map();
   for (const f of fireRows) {
+    if (staleIds.has(f.id)) continue;
     const k = `${f.rule_id}:${f.alert_id}`;
     if (!firesFor.has(k)) firesFor.set(k, []);
     firesFor.get(k).push(f);
@@ -201,9 +210,12 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   msg.alert = alertRef(alert);
   const pseudo = { id: rule.id, name: rule.name, channel: stage.channel, recipients, customer_id: rule.customer_id };
   const r = await notifier.attempt(db, pseudo, () => ({}), msg, { stackMail: deps.stackMail, env: deps.env, fetchImpl: deps.fetchImpl });
+  // Teilerfolg (eine von mehreren Nummern gescheitert) gilt als zugestellt: ein neuer Versuch ginge
+  // wieder an alle und brächte den schon Erreichten dieselbe SMS doppelt.
+  if (!r.ok && r.partial) r.ok = true;
   const status = r.ok ? "sent" : r.skipped ? "skipped" : "failed";
   await finishFire(db, c.id, { status, channel: stage.channel, recipients, label, detail: r.detail });
-  await notifier.logDelivery(db, rule.id, alert.id, "stage", { ok: r.ok, skipped: r.skipped, detail: `Stufe ${no} → ${label}: ${r.detail}`.slice(0, 300) });
+  await notifier.logDelivery(db, rule.id, alert.id, "stage", { ok: r.ok, skipped: r.skipped, channel: stage.channel, detail: `Stufe ${no} → ${label}: ${r.detail}`.slice(0, 300) });
   const word = r.ok ? "zugestellt" : r.skipped ? `übersprungen (${r.detail})` : `fehlgeschlagen (${r.detail}), Versuch ${c.attempts} von ${oncall.MAX_STAGE_ATTEMPTS}`;
   await audit(db, deps, alert, `${ref} — Stufe ${no} der Regel „${rule.name}“ an ${label} per ${chan}: ${word}`, r.ok || r.skipped ? "ok" : "error");
   return status;
@@ -220,7 +232,7 @@ async function sendResolved(db, rule, alert, fire, deps) {
   const r = await notifier.attempt(db, pseudo, () => ({}), msg, { stackMail: deps.stackMail, env: deps.env, fetchImpl: deps.fetchImpl });
   const status = r.ok ? "sent" : r.skipped ? "skipped" : "failed";
   await finishFire(db, c.id, { status, channel: fire.channel, recipients: fire.recipients, label: "", detail: r.detail });
-  await notifier.logDelivery(db, rule.id, alert.id, "stage-resolved", { ok: r.ok, skipped: r.skipped, detail: `Entwarnung an Stufe ${fire.stage_no}: ${r.detail}`.slice(0, 300) });
+  await notifier.logDelivery(db, rule.id, alert.id, "stage-resolved", { ok: r.ok, skipped: r.skipped, channel: fire.channel, detail: `Entwarnung an Stufe ${fire.stage_no}: ${r.detail}`.slice(0, 300) });
   return status;
 }
 

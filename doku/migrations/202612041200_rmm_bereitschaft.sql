@@ -85,3 +85,7 @@ CREATE TABLE IF NOT EXISTS rmm_escalation_fires (
   UNIQUE (alert_id, rule_id, stage_no, kind)
 );
 CREATE INDEX IF NOT EXISTS idx_rmm_escalation_fires_rule ON rmm_escalation_fires (rule_id);
+
+-- Kanal je Zustellung: der SMS-Tagesdeckel zählt nur SMS, auch wenn eine E-Mail-Regel eine SMS-Stufe hat.
+-- Leer = Zeile aus der Zeit davor.
+ALTER TABLE rmm_notification_log ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT '';

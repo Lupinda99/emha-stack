@@ -168,3 +168,17 @@ test("Demo-Seed: Plan und Stufen bestehen dieselbe Prüfung wie die Oberfläche"
   assert.deepEqual(names(plan, "2026-12-08T10:00:00Z"), ["J. Albrecht"], "Vertretung für T. Kaiser");
   assert.equal(oncall.cleanStages(seed.demoOncallStages(3)).value.length, 2);
 });
+
+test("Fälligkeit rechnet ab dem tatsächlichen Versand der vorigen Stufe: nach einer Pause kein Minutentakt (Review M1)", () => {
+  const stages = [{ stage_no: 1, delay_minutes: 0 }, { stage_no: 2, delay_minutes: 15 }, { stage_no: 3, delay_minutes: 30 }];
+  const alert = { opened_at: "2026-12-07T10:00:00Z" };
+  const at = (min) => new Date(Date.parse(alert.opened_at) + min * 60000);
+  // Stufe 1 ging erst nach fünf Stunden Pause raus (Wartung, Notaus oder Stufen neu an alter Regel).
+  const s1 = { stage_no: 1, status: "sent", updated_at: at(300).toISOString() };
+  assert.equal(oncall.nextDueStage(stages, alert, [s1], at(301)), null, "Stufe 2 nicht eine Minute später");
+  assert.equal(oncall.nextDueStage(stages, alert, [s1], at(314)), null);
+  assert.equal(oncall.nextDueStage(stages, alert, [s1], at(315)).stage.stage_no, 2);
+  const s2 = { stage_no: 2, status: "sent", updated_at: at(315).toISOString() };
+  assert.equal(oncall.nextDueStage(stages, alert, [s1, s2], at(316)), null);
+  assert.equal(oncall.nextDueStage(stages, alert, [s1, s2], at(345)).stage.stage_no, 3);
+});
