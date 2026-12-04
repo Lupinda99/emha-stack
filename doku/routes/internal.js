@@ -178,6 +178,10 @@ module.exports = function register(app, deps) {
     require("../lib/rmm-status-internal").rmmStatusRouter({ express, getPool: () => deps.pool })
   );
 
+  // Gerätesicht im Kundenportal (lib/portal-devices.js): nur Dienst-Token von portal UND der von customers
+  // signierte Kontext mit Abschnitt „devices“ (PORTAL_CONTEXT_SECRET) — daher VOR der Sperre; jede andere Form 404.
+  app.use("/api/internal/portal", require("../lib/portal-devices").portalDevicesRouter({ express, getPool: () => deps.pool }));
+
   // Öffentliche API, RMM-Teil (Paket api-rmm, lib/rmm-api.js): tickets ruft hier im Namen des
   // Schlüssel-Besitzers. Nur Dienst-Token von tickets (kein Übergang über ein altes Geheimnis), daher
   // VOR der Sperre. Lesen über dieselben Bausteine wie die Oberfläche; jede Handlung geht über die Route
