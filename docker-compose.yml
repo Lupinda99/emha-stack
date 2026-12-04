@@ -517,6 +517,9 @@ services:
       # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_DOKU: ${SERVICE_KEY_DOKU:-}
       SERVICE_PUBKEYS: ${SERVICE_PUBKEYS:-}
+      # Kundenportal, Gerätesicht (/api/internal/portal/devices): prüft den von customers signierten
+      # Kontakt-Kontext; ohne das Geheimnis antwortet der Weg immer 404 (das Portal selbst kennt es nie).
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
       CUSTOMERS_URL: http://customers:3000
