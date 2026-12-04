@@ -6,6 +6,22 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-12-04 – tiefe-notfall
+
+Eine Migration (doku `202612041200_rmm_bereitschaft`). Kein neuer Env-Schlüssel; der Dienst doku bekommt das
+vorhandene `PORTAL_CONTEXT_SECRET` (`docker-compose.yml`, an der `.env` ändert sich nichts).
+
+- **Betrieb – Notfall-Handbuch** `docs/betrieb/notfall.md` für Dritte: Notfallmappe, vier Lagen (App klemmt, alles
+  steht, Server weg, Einbruch), Verbote, jährliche Probe. Neuaufbau mit **`scripts/restore.sh <Backup>`** (`--dry-run`):
+  spielt genau den Umfang aus `backup-scope.sh` zurück und läuft nur auf einem leeren Server. Die abgetippte
+  Befehlsfolge in `backup.md` kannte nur 10 der 18 Volumes und ist ersetzt.
+- **portal – Geräte**: Kundenkontakte sehen Liste und Detail der Geräte ihres Kunden (Typ, Modell, Betriebssystem,
+  Standort, online/offline, offene Alarme als Zahl, Patchstand, Alter, Garantie). Je Kunde schaltbar in der
+  Kundenakte (Bereich „Geräte“, Vorgabe aus). doku liefert über `/api/internal/portal/devices` nur dem Portal.
+- **doku – Bereitschaft und Eskalation** (RMM › Benachrichtigungen): Bereitschaftspläne mit Schichten, Vertretungen
+  und Rückfall-Empfänger; bis zu fünf Eskalationsstufen je Alarmregel (E-Mail/SMS, fester Empfänger oder wer Dienst
+  hat). Bestätigen oder Auflösen beendet die Kette; Notaus, Wartung und Eingangsstörung halten sie an.
+
 ## 2026-12-03 – image-pruefung
 
 Keine Migration, keine neuen Env-Schlüssel. Neuer Cron-Eintrag (bestehende Installationen von Hand, siehe unten).
