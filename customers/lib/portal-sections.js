@@ -2,7 +2,7 @@
 // Migration 17). Vorgabe AUS -- ein fehlender Schlüssel, ein kaputtes JSON oder ein Wert, der kein
 // echter Wahrheitswert ist, bedeutet immer „aus“. Die eingeschalteten Abschnitte reisen im
 // signierten X-Portal-Context (lib/portal-context.js, Feld `sections`) zu den Ziel-Apps, die sie
-// selbst prüfen (status: Abschnitt „status“, share: Abschnitt „files“).
+// selbst prüfen (status: Abschnitt „status“, share: Abschnitt „files“, doku: Abschnitt „devices“).
 //
 // Reine Funktionen, kein I/O -- server.js und lib/portal-internal.js benutzen sie.
 "use strict";
@@ -10,11 +10,12 @@
 const SECTIONS = [
   { key: "status", label: "Status", hint: "Zustand der für das Portal markierten Monitore (status)" },
   { key: "files", label: "Dateien", hint: "Freigaben aus dem Dateiversand und „Datei an uns senden“ (share)" },
+  { key: "devices", label: "Geräte", hint: "Geräteliste des Kunden mit Zustand, Updates, Alter und Garantie (doku)" },
 ];
 const KEYS = SECTIONS.map((s) => s.key);
 const DEFAULT_JSON = JSON.stringify(Object.fromEntries(KEYS.map((k) => [k, false])));
 
-// Gespeicherter Wert → vollständiges Objekt {status, files} mit echten Wahrheitswerten.
+// Gespeicherter Wert → vollständiges Objekt {status, files, devices} mit echten Wahrheitswerten.
 function parse(json) {
   let raw = null;
   try {

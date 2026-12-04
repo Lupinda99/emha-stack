@@ -31,11 +31,11 @@ after(() => server.close());
 // --- Bibliothek ----------------------------------------------------------------------------------
 
 test("parse: fehlende Schlüssel und kaputtes JSON gelten als aus", () => {
-  assert.deepEqual(S.parse(null), { status: false, files: false });
-  assert.deepEqual(S.parse("{kaputt"), { status: false, files: false });
-  assert.deepEqual(S.parse('{"status":true}'), { status: true, files: false });
-  assert.deepEqual(S.parse('{"status":"ja","files":1,"fremd":true}'), { status: false, files: false }, "nur echte Wahrheitswerte zählen");
-  assert.deepEqual(S.parse("[]"), { status: false, files: false });
+  assert.deepEqual(S.parse(null), { status: false, files: false, devices: false });
+  assert.deepEqual(S.parse("{kaputt"), { status: false, files: false, devices: false });
+  assert.deepEqual(S.parse('{"status":true}'), { status: true, files: false, devices: false });
+  assert.deepEqual(S.parse('{"status":"ja","files":1,"devices":"an","fremd":true}'), { status: false, files: false, devices: false }, "nur echte Wahrheitswerte zählen");
+  assert.deepEqual(S.parse("[]"), { status: false, files: false, devices: false });
 });
 
 test("validate: nur bekannte Schlüssel, nur Wahrheitswerte -- sonst Ablehnung", () => {
@@ -49,7 +49,7 @@ test("validate: nur bekannte Schlüssel, nur Wahrheitswerte -- sonst Ablehnung",
 });
 
 test("enabledKeys: nur eingeschaltete Abschnitte in fester Reihenfolge", () => {
-  assert.deepEqual(S.enabledKeys({ files: true, status: true }), ["status", "files"]);
+  assert.deepEqual(S.enabledKeys({ devices: true, files: true, status: true }), ["status", "files", "devices"]);
   assert.deepEqual(S.enabledKeys({ status: false, files: false }), []);
 });
 
@@ -72,7 +72,7 @@ let contact;
 test("Vorbereitung: Kunde mit Portal an und einem Ansprechpartner mit Zugang", async () => {
   const c = await call("POST", "/api/customers", { body: { name: "Musterbau Abschnitte GmbH" } });
   customer = c.data.customer;
-  assert.deepEqual(customer.portalSections, { status: false, files: false }, "Vorgabe: alles aus");
+  assert.deepEqual(customer.portalSections, { status: false, files: false, devices: false }, "Vorgabe: alles aus");
   const k = await call("POST", `/api/customers/${customer.id}/contacts`, { body: { name: "Petra Bau", email: "petra@bau.example", isPrimary: true } });
   contact = k.data.contact;
   assert.equal((await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: 1 } })).status, 200);
@@ -82,14 +82,14 @@ test("ohne Recht „Kundenportal freischalten“: 403, nichts gespeichert", asyn
   const r = await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { status: true }, headers: USER });
   assert.equal(r.status, 403);
   const check = await call("GET", `/api/customers/${customer.id}`);
-  assert.deepEqual(check.data.customer.portalSections, { status: false, files: false });
+  assert.deepEqual(check.data.customer.portalSections, { status: false, files: false, devices: false });
 });
 
 test("ungültiger Rumpf: 400, nichts gespeichert", async () => {
   assert.equal((await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { status: "ja" } })).status, 400);
   assert.equal((await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { geheim: true } })).status, 400);
   const check = await call("GET", `/api/customers/${customer.id}`);
-  assert.deepEqual(check.data.customer.portalSections, { status: false, files: false });
+  assert.deepEqual(check.data.customer.portalSections, { status: false, files: false, devices: false });
 });
 
 test("Live-Check bei Vorgabe: keine Abschnitte im Kontext und in der Antwort", async () => {
@@ -103,9 +103,9 @@ test("Live-Check bei Vorgabe: keine Abschnitte im Kontext und in der Antwort", a
 test("Admin schaltet Status ein: Teilaktualisierung, Protokoll, Kontext trägt den Abschnitt", async () => {
   const r = await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { status: true } });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data.customer.portalSections, { status: true, files: false });
+  assert.deepEqual(r.data.customer.portalSections, { status: true, files: false, devices: false });
   const r2 = await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { files: true } });
-  assert.deepEqual(r2.data.customer.portalSections, { status: true, files: true }, "der andere Schalter bleibt stehen");
+  assert.deepEqual(r2.data.customer.portalSections, { status: true, files: true, devices: false }, "der andere Schalter bleibt stehen");
 
   const detail = await call("GET", `/api/customers/${customer.id}`);
   const entries = detail.data.changes.filter((ch) => ch.kind === "portal" && /Abschnitt/.test(ch.summary));
@@ -129,6 +129,23 @@ test("ausgeschaltet: Abschnitt verschwindet sofort aus dem nächsten Kontext", a
   await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { files: false } });
   const live = await call("GET", `/api/internal/portal/contacts/${contact.id}`, { headers: PORTAL });
   assert.deepEqual(live.data.sections, ["status"]);
+});
+
+test("Geräte: Vorgabe aus, eigener Schalter, im signierten Kontext, wieder aus", async () => {
+  assert.deepEqual(S.validate({ devices: true }), { value: { devices: true } });
+  assert.ok(S.validate({ devices: "ja" }).error, "nur echte Wahrheitswerte");
+  assert.equal(S.labelOf("devices"), "Geräte");
+  const off = await call("GET", `/api/internal/portal/contacts/${contact.id}`, { headers: PORTAL });
+  assert.ok(!off.data.sections.includes("devices"), "Vorgabe aus");
+  const on = await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { devices: true } });
+  assert.equal(on.status, 200);
+  assert.equal(on.data.customer.portalSections.devices, true);
+  const live = await call("GET", `/api/internal/portal/contacts/${contact.id}`, { headers: PORTAL });
+  assert.ok(live.data.sections.includes("devices"));
+  assert.ok(portalContext.verify(live.data.context, process.env.PORTAL_CONTEXT_SECRET).sections.includes("devices"), "doku prüft den Abschnitt im signierten Kontext");
+  await call("PUT", `/api/customers/${customer.id}/portal-sections`, { body: { devices: false } });
+  const after = await call("GET", `/api/internal/portal/contacts/${contact.id}`, { headers: PORTAL });
+  assert.ok(!after.data.sections.includes("devices"));
 });
 
 test("unbekannter oder gelöschter Kunde: 404", async () => {

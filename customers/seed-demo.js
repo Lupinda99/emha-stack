@@ -31,7 +31,7 @@ Kundennamen und legt nichts doppelt an. Rollen der Ansprechpartner und den Abrec
 Kundenportal für Musterbau GmbH ein (idempotent) und vergibt dabei automatisch "Alle Tickets"
 an ihren Hauptansprechpartner Petra Musterfrau -- dieselbe Regel wie beim Einschalten in der
 Kundenakte -- damit portal/seed-demo.js einen Demo-Anmeldelink minten kann. Im Demo-Portal sind
-zusätzlich die Bereiche Status und Dateien eingeschaltet (Vorgabe für echte Kunden: aus).
+zusätzlich die Bereiche Status, Dateien und Geräte eingeschaltet (Vorgabe für echte Kunden: aus).
 Setzt einmalig die Automatik-Schalter (Musterbau an/an, Zahnarztpraxis an/aus, Kanzlei aus/aus);
 steht dazu schon ein Eintrag im Änderungsprotokoll, bleibt der Schalter, wie er ist.
 Belegt für Musterbau GmbH die Einrichtung halb vor (Stammdaten, Ansprechpartner, doku, Portal
@@ -349,16 +349,16 @@ function run({ dryRun = false } = {}) {
         })();
       }
     }
-    // P9 portal-eins: im Demo-Portal sind Status und Dateien eingeschaltet (Vorführung der neuen
+    // P9 portal-eins: im Demo-Portal sind Status, Dateien und Geräte eingeschaltet (Vorführung der neuen
     // Bereiche; status/share-Seeds markieren dazu je zwei Monitore bzw. eine Freigabe). Idempotent:
     // schon an -> nichts zu tun.
     const sections = PORTAL_SECTIONS.parse(portalCustomer.portal_sections_json);
-    if (!sections.status || !sections.files) {
+    if (!sections.status || !sections.files || !sections.devices) {
       summary.portalSections++;
       if (!dryRun) {
         db.transaction(() => {
-          db.prepare("UPDATE customers SET portal_sections_json = ?, updated_at = ? WHERE id = ?").run(PORTAL_SECTIONS.serialize({ status: true, files: true }), now, portalCustomer.id);
-          logChange(db, portalCustomer.id, { actor: "seed-demo", app: "customers", ts: now, kind: "portal", summary: "Kundenportal-Abschnitte geändert: Status: an, Dateien: an" });
+          db.prepare("UPDATE customers SET portal_sections_json = ?, updated_at = ? WHERE id = ?").run(PORTAL_SECTIONS.serialize({ status: true, files: true, devices: true }), now, portalCustomer.id);
+          logChange(db, portalCustomer.id, { actor: "seed-demo", app: "customers", ts: now, kind: "portal", summary: "Kundenportal-Abschnitte geändert: Status: an, Dateien: an, Geräte: an" });
         })();
       }
     }
@@ -486,7 +486,7 @@ function printSummary(summary, dryRun) {
     console.log(`  Kundenportal ${dryRun ? "würde eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"${summary.portalGranted ? " (Hauptansprechpartner bekommt \"Alle Tickets\")" : ""}`);
   }
   if (summary.portalSections) {
-    console.log(`  Portal-Bereiche Status und Dateien ${dryRun ? "würden eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"`);
+    console.log(`  Portal-Bereiche Status, Dateien und Geräte ${dryRun ? "würden eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"`);
   }
   if (summary.groupsCreated || summary.groupsAssigned) console.log(`  Kundengruppen ${verb}: ${summary.groupsCreated}, Kunden zugeordnet: ${summary.groupsAssigned}`);
   if (summary.eventsCreated) console.log(`  Zeitleiste: ${summary.eventsCreated} Demo-Ereignis(se) ${verb}`);

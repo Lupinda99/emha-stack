@@ -42,7 +42,7 @@ test("von doku angelegte Demo-Kunden werden erkannt und auf den Sollwert gesetzt
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ?").get(real).n, 0, "echter Kunde: keine Demo-Kontakte");
   const m = db.prepare("SELECT * FROM customers WHERE name = 'Musterbau GmbH'").get();
   assert.equal(m.portal_enabled, 1, "Portal für den einen Demo-Kunden an");
-  assert.deepEqual(JSON.parse(m.portal_sections_json), { status: true, files: true });
+  assert.deepEqual(JSON.parse(m.portal_sections_json), { status: true, files: true, devices: true });
   assert.ok(isDemoCustomer(db, m));
   const again = run();
   assert.equal(again.automation, 0);
