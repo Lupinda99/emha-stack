@@ -1,6 +1,6 @@
 # Backup und Wiederherstellung
 
-Stand 2026-09-16. Masterplan Kap. 159.
+Stand 2026-12-04. Masterplan Kap. 159.
 
 ## Was gesichert wird
 
@@ -10,9 +10,10 @@ aber dort fehlt, lässt `scripts/ci.sh` bei jedem Push rot werden.
 
 | | Inhalt | Datei im Backup |
 |---|---|---|
-| Datenbanken | authentik, doku, know, go, profile (je `pg_dump`) | `<name>.sql.gz` |
+| Datenbanken | `BACKUP_DATABASES` in `backup-scope.sh` (je `pg_dump`) | `<name>.sql.gz` |
 | Cluster-Globals | Login-Rollen samt Passwort-Hashes | `globals.sql.gz` (0600) |
-| Volumes | authentik_media, know_uploads, speak_library, share_files, doku_uploads, go_uploads, pass_data, labels_data, status_data, lookup_data | `<name>.tar.gz` |
+| Volumes | `BACKUP_VOLUMES` in `backup-scope.sh` (Uploads, SQLite-Daten der Apps, Tresor) | `<name>.tar.gz` |
+| Host-Pfade | `BACKUP_HOST_PATHS` (Kunden-Websites) | `hostpath-<name>.tar.gz` |
 | Stack selbst | `/opt/stack` inkl. `.env`, `.git`, `agent/dist` | `stack-config.tar.gz` (0600) |
 
 Bewusst **nicht** gesichert, jeweils mit Begründung in `backup-scope.sh`: `pg_data` (durch die
@@ -151,54 +152,20 @@ docker compose start status
 
 ## Wiederherstellung: kompletter Server
 
-1. **Neuen Server aufsetzen** (Debian 12), Docker Engine + Compose-Plugin installieren.
-2. **Backup dorthin bringen** — solange es kein Off-Site-Ziel gibt, geht das nur, wenn der alte
-   Server noch erreichbar ist. Genau das ist die Lücke oben.
-3. **Stack auspacken** (enthält Quellcode, `docker-compose.yml`, Caddyfile, `.env`, `.git`):
-   ```bash
-   tar xzf stack-config.tar.gz -C /
-   cd /opt/stack
-   ```
-4. **Nur Postgres starten**, damit die Apps nicht gegen leere Datenbanken laufen:
-   ```bash
-   docker compose up -d postgresql
-   docker compose exec postgresql pg_isready -U authentik      # warten bis "accepting connections"
-   ```
-5. **Zuerst die Rollen**, sonst scheitert jeder Dump an `OWNER TO doku`:
-   ```bash
-   set -a; source .env; set +a
-   gunzip -c globals.sql.gz | docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 \
-     psql -U authentik -d postgres
-   ```
-6. **Datenbanken anlegen und einspielen**:
-   ```bash
-   for db in authentik doku know go profile; do
-     docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 psql -U authentik -d postgres \
-       -c "CREATE DATABASE $db OWNER $db" || true
-     gunzip -c "$db.sql.gz" | docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 \
-       psql -U authentik -d "$db" -v ON_ERROR_STOP=1 -q
-   done
-   ```
-   (`authentik` gehört der Rolle `authentik`, die Schritt 5 mitbringt.)
-7. **Volumes zurückspielen**:
-   ```bash
-   for vol in authentik_media know_uploads speak_library share_files doku_uploads go_uploads \
-              pass_data labels_data status_data lookup_data; do
-     docker volume create "stack_$vol"
-     docker run --rm -v "stack_$vol:/ziel" -v "$PWD:/backup:ro" alpine \
-       tar xzf "/backup/$vol.tar.gz" -C /ziel
-   done
-   ```
-8. **DNS umziehen** — erst jetzt, sonst holt Caddy Zertifikate für einen Server ohne Daten.
-9. **Stack hochfahren**: `docker compose up -d`, danach `docker compose ps` (alle healthy).
-10. **Prüfen**: `scripts/backup-restore-test.sh` gegen dasselbe Backup, `curl -I https://emha.app`,
-    Anmeldung über Authentik, in doku einen Kunden öffnen, in pass ein Geheimnis anlegen.
-11. **Agent**: `cd agent && ./build.sh`, falls `agent/dist` neu gebaut werden muss. Die Agenten auf
-    den Kundenrechnern melden sich von selbst wieder, sobald der DNS-Name wieder antwortet — ihre
-    Zugangsdaten liegen lokal per DPAPI, nicht auf dem Server. **Ausnahme:** wer sein Credential
-    nach dem Backup rotiert hat (alle 30 Tage), wird abgewiesen. doku hält nach dem Start
-    Offline-Alarme zurück; die Betroffenen holt [wiederanlauf.md](wiederanlauf.md) über MeshCentral
-    zurück. Dort auch: nach dem Backup ausgesprochene Sperren wiederholen.
+Der Ablauf steht Schritt für Schritt in [notfall.md](notfall.md), Lage C. Das Zurückspielen selbst
+macht **`scripts/restore.sh <Backup-Verzeichnis>`** (vorher mit `--dry-run` ansehen): Rollen aus
+`globals.sql.gz`, dann jede Datenbank, jedes Volume und jeder Host-Pfad aus
+`scripts/backup-scope.sh`. Das Skript läuft nur auf einem leeren Server; es bricht ab, sobald ein
+App-Container läuft, eine Datenbank Tabellen hat oder ein Volume Dateien enthält.
+
+Bis 2026-12-04 stand hier eine abgetippte Befehlsfolge mit zehn Volumes, während der Umfang auf
+achtzehn gewachsen war. Deshalb gibt es an dieser Stelle keine Liste mehr; `scripts/test/restore.test.js`
+prüft, dass das so bleibt.
+
+Zwei Dinge, die das Skript nicht kann: Die Agenten auf den Kundenrechnern melden sich von selbst
+wieder, sobald der DNS-Name antwortet (ihre Zugangsdaten liegen lokal per DPAPI) — außer denen, die
+ihr Credential nach dem Backup getauscht haben, siehe [wiederanlauf.md](wiederanlauf.md). Und
+`agent/dist` kommt aus `stack-config.tar.gz`; fehlt es, baut `cd agent && ./build.sh` es neu.
 
 ## Der Restore-Test
 

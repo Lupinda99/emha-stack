@@ -1,9 +1,12 @@
 # Betriebshandbuch emha.app
 
-Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf dem IONOS-VPS.
+Stand 2026-12-04. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf einem einzelnen Server.
+
+**Etwas ist ausgefallen und der Betreiber ist nicht erreichbar? Dann zuerst [notfall.md](notfall.md).**
 
 | Thema | Datei | Kurz |
 |---|---|---|
+| **Notfall** | [notfall.md](notfall.md) | für Dritte: Notfallmappe, vier Lagen (App klemmt, alles steht, Server weg, Einbruch), Neuaufbau mit `scripts/restore.sh`, Verbote, jährliche Probe |
 | Kundeninstallation | [installation.md](installation.md) | `install.sh`/`update.sh`, Anforderungen, DNS, Dienste, Benutzer & Gruppen, Fremddienste |
 | Git-Remote | [git-remote.md](git-remote.md) | privates GitHub-Repo, Deploy-Key auf dem VPS, Host-Alias, Pre-Push-Hook = volle CI, nie force-push |
 | Modul-Handbücher | [../module/README.md](../module/README.md) | Index; ein Handbuch je Modul (alle 17) |
@@ -21,7 +24,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Zentrales Protokoll | [protokoll.md](protokoll.md) | Kopie aller App-Protokolle mit Hash-Kette, „Kette prüfen", Tagesanker, Aufbewahrung, `PORTAL_AUDIT_SECRET` |
 | **Aufbewahrung & Löschen** | [aufbewahrung.md](aufbewahrung.md) | Fristen je Datenart (Protokoll 730 Tage, Exporte 24 h/90 Tage, Papierkörbe), Schwärzen im zentralen Protokoll beim endgültigen Löschen, Prüfbefehle |
 | **Schema-Migrationen** | [migrationen.md](migrationen.md) | ein Runner für alle Apps (`@emha/stack-core/migrate`), Dateien `YYYYMMDDHHMM_name.sql\|js`, `stack_migrations` mit Prüfsumme, alte Mechanismen eingefroren, CI-Prüfungen, Probe auf Wegwerf-Kopie |
-| Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |
+| Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test, verschlüsselte Off-Site-Abholung, Neuaufbau mit `scripts/restore.sh` |
 | **Wiederanlauf nach Ausfall** | [wiederanlauf.md](wiederanlauf.md) | Schonfrist, „Agent-Eingang gestört", „Standort offline", Uhrzeit-Abweichung; nach Restore ausgesperrte Agenten über MeshCentral neu registrieren |
 | Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |
 | Agent-API | [../agent-api.md](../agent-api.md), [../agent-api.openapi.yaml](../agent-api.openapi.yaml) | Vertrag, Sicherheitsgrenze, Änderungslog |
@@ -50,7 +53,7 @@ cd agent && ./build.sh                # EmhaCollector.exe + .msi nach agent/dist
   docker compose exec -T postgresql psql -U authentik -d postgres -c "DROP DATABASE doku_migtest"
   ```
 - `audit_log` ist für die App-Rolle append-only. Aufräumen nur bewusst als Superuser.
-- Backup: täglich 03:15 (`scripts/backup.sh`, 14 Tage lokal), monatlicher Restore-Test am 1. um 04:00. Umfang steht in `scripts/backup-scope.sh`, Einzelheiten in [betrieb/backup.md](betrieb/backup.md). **Off-Site fehlt noch.**
+- Backup: täglich 03:15 (`scripts/backup.sh`, 14 Tage lokal), monatlicher Restore-Test am 1. um 04:00. Umfang steht in `scripts/backup-scope.sh`, Einzelheiten in [backup.md](backup.md). Eine verschlüsselte Kopie holt täglich ein zweiter Rechner ab.
 
 ## Hintergrundjobs
 
