@@ -17,6 +17,8 @@ const listOf = (name) => {
   assert.ok(m, `${name} in backup-scope.sh`);
   return m[1].split(/\s+/).filter(Boolean);
 };
+// Im CI-Container (node:alpine) gibt es kein bash; dort prüft ci.sh die Syntax auf dem Host (bash -n).
+const skipBash = spawnSync("bash", ["-c", "exit 0"]).status === 0 ? false : "bash fehlt";
 const dbs = listOf("BACKUP_DATABASES");
 const vols = listOf("BACKUP_VOLUMES");
 
@@ -34,7 +36,7 @@ const run = (dir) =>
     encoding: "utf8",
   });
 
-test("Probelauf nennt jede Datenbank und jedes Volume aus dem Backup-Umfang", () => {
+test("Probelauf nennt jede Datenbank und jedes Volume aus dem Backup-Umfang", { skip: skipBash }, () => {
   const dir = fakeBackup();
   try {
     const r = run(dir);
@@ -47,7 +49,7 @@ test("Probelauf nennt jede Datenbank und jedes Volume aus dem Backup-Umfang", ()
   }
 });
 
-test("fehlendes Archiv: Abbruch mit Namen, bevor irgendetwas geschieht", () => {
+test("fehlendes Archiv: Abbruch mit Namen, bevor irgendetwas geschieht", { skip: skipBash }, () => {
   const dir = fakeBackup(["tickets_data.tar.gz"]);
   try {
     const r = run(dir);
