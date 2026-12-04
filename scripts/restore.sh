@@ -35,7 +35,9 @@ BACKUP="$(cd "$BACKUP" && pwd)"
 # shellcheck disable=SC1091
 source scripts/backup-scope.sh
 
-PROJEKT=stack
+# RESTORE_PROJEKT nur für die Probe neben einem laufenden Stack (docs/betrieb/notfall.md, „die Probe“):
+# ein anderer Projektname legt eigene Container und Volumes an und berührt den Betrieb nicht.
+PROJEKT="${RESTORE_PROJEKT:-stack}"
 PG="${PROJEKT}-postgresql-1"
 schritt() { echo; echo "== $* =="; }
 tun() { if [ "$DRY" = 1 ]; then echo "   würde:  $*"; else "$@"; fi; }
@@ -86,7 +88,7 @@ fi
 
 # ------------------------------------------------------------------ 3. Postgres
 schritt "3. Postgres starten"
-tun docker compose up -d postgresql
+tun docker compose -p "$PROJEKT" up -d postgresql
 if [ "$DRY" = 0 ]; then
   for _ in $(seq 1 60); do docker exec "$PG" pg_isready -U authentik -q 2>/dev/null && break; sleep 2; done
   docker exec "$PG" pg_isready -U authentik -q || { echo "FEHLER: Postgres wird nicht bereit — docker compose logs postgresql"; exit 1; }
