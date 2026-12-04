@@ -270,7 +270,7 @@ async function mountDeviceSnmp(el, device) {
           ${s.pollers.map((p) => `<option value="${p.id}" ${t && t.poller_agent_id === p.id ? "selected" : ""}>${escapeHtml(p.hostname)}${p.location_id === device.location_id ? "" : " (anderer Standort)"}</option>`).join("")}</select></div>
         <label class="check"><input type="checkbox" id="snmp-enabled" ${!t || t.enabled ? "checked" : ""}> Überwachung aktiv</label>
         <p class="m-0 hint">SNMP v2c schickt die Community unverschlüsselt im LAN — nur eine Lese-Community verwenden.</p>
-        <p class="form-error" role="alert" hidden></p>
+        <p class="form-error field-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button>
           ${t ? `<button type="button" class="btn btn-ghost" data-snmp-del>Entfernen</button>` : ""}
           <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>

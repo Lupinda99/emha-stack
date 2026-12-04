@@ -60,7 +60,7 @@ async function renderRmmNotifications() {
         <caption class="sr-only">Alarmregeln</caption>
         <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((r) => `<tr data-customer-id="${r.customer_id || ""}">
-          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.channel === "settings" ? r.settings_channel_name : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}</div>${(r.stages || []).length ? `<div class="text-xs fw-normal">${escapeHtml(oncallStageSummary(r.stages))}</div>` : ""}</th>
+          <th scope="row" data-label="Regel"><div>${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.channel === "settings" ? r.settings_channel_name : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}</div>${(r.stages || []).length ? `<div class="text-xs fw-normal">${escapeHtml(oncallStageSummary(r.stages))}</div>` : ""}</div></th>
           <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}${r.channel === "settings" ? `<div class="text-xs">${escapeHtml(r.settings_channel_name || "")}</div>` : ""}${r.channel === "sms" ? `<div class="text-xs">${data.smsConfigured ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "nicht eingerichtet")}</div>` : ""}</td>
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
           <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
@@ -153,7 +153,7 @@ async function editNotifyRule(rule, customers, channels = [], oncallPlans = []) 
       <label class="check"><input type="checkbox" id="nr-resolved" ${r.notify_resolved ? "checked" : ""}> Melden, wenn der Alarm behoben ist</label>
       <label class="check"><input type="checkbox" id="nr-enabled" ${r.enabled ? "checked" : ""}> Regel aktiv</label>
       ${oncallStagesHtml(r.stages || [], oncallPlans)}
-      <p class="form-error" role="alert" hidden></p>
+      <p class="form-error field-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "nr-form", async (form) => {
     const v = (id) => form.querySelector(id).value;

@@ -254,7 +254,7 @@ async function openBackupJob(jobId, onChange) {
       ${runsHtml}
       <h3 class="mb-0">Alarme</h3>
       ${alertsHtml}
-      <p class="form-error" role="alert" hidden></p>
+      <p class="form-error field-error" role="alert" hidden></p>
       <div class="cluster">
         ${mayEdit ? `<button type="submit" class="btn btn-primary">Speichern</button>` : ""}
         <button type="button" class="btn btn-ghost" data-cancel>${mayEdit ? "Abbrechen" : "Schließen"}</button>

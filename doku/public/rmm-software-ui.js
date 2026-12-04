@@ -341,7 +341,7 @@ async function renderRmmSoftwareCatalog() {
         <div class="field"><label for="swk-customer">Gilt für</label><select id="swk-customer"><option value="">alle Kunden</option>
           ${customers.map((c) => `<option value="${c.id}" ${entry?.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
         <div class="field"><label for="swk-desc">Beschreibung</label><input id="swk-desc" maxlength="500" value="${escapeHtml(entry?.description || "")}"></div>
-        <p class="form-error" role="alert" hidden></p>
+        <p class="form-error field-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "swk-form", async (form) => {
       const body = {
@@ -442,7 +442,7 @@ async function adoptScannedDevice(agent, d, scan) {
       <div class="field"><label for="adopt-type">Gerätetyp</label><input id="adopt-type" list="adopt-types" maxlength="80">
         <datalist id="adopt-types">${ADOPT_TYPES.map((t) => `<option value="${t}"></option>`).join("")}</datalist></div>
       <div class="field"><label for="adopt-note">Bemerkungen</label><textarea id="adopt-note" rows="3">${escapeHtml(note)}</textarea></div>
-      <p class="form-error" role="alert" hidden></p>
+      <p class="form-error field-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">In die Doku übernehmen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "adopt-form", async (form) => {
     const body = {

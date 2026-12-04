@@ -161,7 +161,7 @@ async function editOncallPlan(plan) {
           <tbody data-override-rows>${p.overrides.map(oncallOverrideRow).join("")}</tbody></table></div>
         <div class="cluster"><button type="button" class="btn btn-secondary btn-sm" data-override-add>Ausnahme hinzufügen</button></div>
       </fieldset>
-      <p class="form-error" role="alert" hidden></p>
+      <p class="form-error field-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "oncall-form", async (form) => {
     const val = (row, f) => row.querySelector(`[data-f="${f}"]`).value;
