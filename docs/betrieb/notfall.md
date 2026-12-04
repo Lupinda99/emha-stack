@@ -146,4 +146,5 @@ nachgetragen.
 
 | Datum | Wer | Dauer bis „alles healthy“ | Hängen geblieben an |
 |---|---|---|---|
+| 2026-12-04 | Teilprobe: `RESTORE_PROJEKT=restoreprobe scripts/restore.sh` neben dem laufenden Stack | 29 s für die Daten (Rollen, 5 Datenbanken, 18 Volumes; Tabellen- und Dateizahl stimmen mit Betrieb und Archiv überein). **Nicht geprobt:** fremder Server, Bau und Start aller Dienste, Anmeldung | Host-Pfade: Abbruch, weil das Ziel auf dem Betriebsserver nicht leer ist (so gewollt) |
 | | | | |
