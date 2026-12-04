@@ -391,6 +391,7 @@ async function wlNoteDialog(id) {
 const WL_HISTORY_ACTIONS = {
   "alert-opened": "geöffnet", "alert-reopened": "wieder geöffnet", "alert-escalated": "eskaliert", "alert-resolved": "aufgelöst",
   "alert-acknowledged": "bestätigt", "alert-suppressed": "unterdrückt", "alert-open": "wieder geöffnet", "alert-noted": "Notiz/Zuständig",
+  "alert-escalation-stage": "Eskalationsstufe",
 };
 
 async function wlOpenAlarm(id) {

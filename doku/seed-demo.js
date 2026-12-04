@@ -1169,7 +1169,8 @@ einen Microsoft-365-Tenant samt Vorschlägen, Fristen-Erinnerungen (eine Frist a
 einen Papierkorb-Eintrag, ein laufendes Kunden-Offboarding und Passwort-Historie.
 Zum Schluss schaltet es bei Musterbau die Bedenkzeit für riskante RMM-Aktionen ein und ergänzt
 bei Bedarf einen Berichtsverlauf für den Vormonat (Datensicherungsläufe, eine beseitigte Bedrohung,
-installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle Abschnitte füllt (idempotent).
+installierte Updates, zwei Alarme), damit der Monatsbericht im Service Desk alle Abschnitte füllt (idempotent),
+und legt einen Bereitschaftsplan samt Alarmregel mit zwei Eskalationsstufen an (einmal, Marke am Kunden).
 Die Geräte tragen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, für Hardwarealter in Tabelle und Monatsbericht)
 und zwei Tags für die Suche; bei schon angelegten Demo-Kunden werden beide nachgezogen (nur leere Felder).
 
@@ -1610,6 +1611,7 @@ async function run() {
     await runTicketLabelFix(pool);
     await runWarranty(pool);
     await runHardwareAge(pool);
+    await runBereitschaft(pool);
   } finally {
     await pool.end();
   }
@@ -1642,6 +1644,102 @@ async function runBedenkzeit(pool) {
     `INSERT INTO rmm_hold_settings (customer_id, enabled, updated_by) VALUES ($1, true, $2) ON CONFLICT (customer_id) DO NOTHING`,
     [own.rows[0].id, ACTOR]);
   console.log(r.rowCount ? `Bedenkzeit eingeschaltet: "${MUSTERBAU.name}"` : `Bedenkzeit: "${MUSTERBAU.name}" hat den Schalter schon (unverändert).`);
+}
+
+// Bereitschaftsplan und Eskalationsstufen (RMM-Abgleich Nr. 24): ein erfundener Plan mit drei
+// Schichten (Tag, Nacht über Mitternacht, Wochenende rund um die Uhr), einer Vertretung in der
+// Folgewoche und einem Rückfall-Empfänger, dazu eine Alarmregel für Musterbau mit zwei Stufen
+// (sofort an den Dienst, nach 15 min an eine feste Adresse). Alarme von Demo-Kunden gehen an
+// niemanden (lib/demo-customers.js) — die Regel sendet also nichts. Gleiche Prüfung wie die
+// Oberfläche (lib/oncall.js cleanPlan/cleanStages). Idempotent über die Marke 'rmm_demo_bereitschaft'
+// am Kunden; einen gleichnamigen Plan (auch einen von Hand angelegten) übernimmt der Seed, statt
+// einen zweiten anzulegen.
+const BEREITSCHAFT_MARKER = "rmm_demo_bereitschaft";
+function demoOncallPlan(now = new Date()) {
+  const oncall = require("./lib/oncall");
+  // Vertretung: ab dem Montag der Folgewoche 00:00 bis Freitag 24:00 (Ortszeit Berlin).
+  const today = oncall.berlinParts(now);
+  const monday = new Date(Date.UTC(today.y, today.mo - 1, today.d + (8 - today.weekday)));
+  const day = (offset) => oncall.dateToBerlinLocal(oncall.berlinLocalToDate(`${new Date(monday.getTime() + offset * 86400000).toISOString().slice(0, 10)}T00:00`));
+  return {
+    name: "Bereitschaft Technik (Demo)",
+    fallbackName: "Zentrale (Demo)", fallbackEmail: "zentrale@example.test",
+    shifts: [
+      { name: "T. Kaiser", email: "t.kaiser@example.test", weekdays: [1, 2, 3, 4, 5], start: "07:00", end: "19:00" },
+      { name: "L. Brenner", email: "l.brenner@example.test", weekdays: [1, 2, 3, 4, 5], start: "19:00", end: "07:00" },
+      { name: "J. Albrecht", email: "j.albrecht@example.test", weekdays: [6, 7], start: "00:00", end: "00:00" },
+    ],
+    overrides: [{ name: "J. Albrecht", email: "j.albrecht@example.test", replacesName: "T. Kaiser", from: day(0), to: day(5) }],
+  };
+}
+const DEMO_ONCALL_RULE = { name: "Kritisch mit Bereitschaft (Demo)", recipients: "leitung@example.test" };
+function demoOncallStages(planId) {
+  return [
+    { target: "oncall", channel: "email", planId },
+    { target: "fixed", channel: "email", recipients: DEMO_ONCALL_RULE.recipients, delayMinutes: 15 },
+  ];
+}
+async function runBereitschaft(pool) {
+  const oncall = require("./lib/oncall");
+  const own = await pool.query(
+    `SELECT c.id FROM customers c
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2 AND a.entity_type = $3)
+      ORDER BY c.id LIMIT 1`, [MUSTERBAU.name, ACTOR, RMM_MARKER]);
+  if (!own.rows.length) return;
+  const customerId = own.rows[0].id;
+  const done = await pool.query(`SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1`, [customerId, ACTOR, BEREITSCHAFT_MARKER]);
+  if (done.rows.length) {
+    console.log(`Bereitschaft übersprungen: "${MUSTERBAU.name}" hat die Demo-Daten bereits.`);
+    return;
+  }
+  const plan = oncall.cleanPlan(demoOncallPlan());
+  if (plan.error) throw new Error(`Demo-Bereitschaftsplan ungültig: ${plan.error}`);
+  const p = plan.value;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    let planId = (await client.query(`SELECT id FROM rmm_oncall_plans WHERE lower(name) = lower($1)`, [p.name])).rows[0]?.id;
+    if (!planId) {
+      planId = (await client.query(
+        `INSERT INTO rmm_oncall_plans (name, fallback_name, fallback_email, fallback_phone, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [p.name, p.fallback_name, p.fallback_email, p.fallback_phone, ACTOR])).rows[0].id;
+      for (const [i, sh] of p.shifts.entries()) {
+        await client.query(
+          `INSERT INTO rmm_oncall_shifts (plan_id, position, person_name, email, phone, weekdays, start_minute, end_minute)
+           VALUES ($1, $2, $3, $4, $5, $6::smallint[], $7, $8)`,
+          [planId, i, sh.person_name, sh.email, sh.phone, sh.weekdays, sh.start_minute, sh.end_minute]);
+      }
+      for (const o of p.overrides) {
+        await client.query(
+          `INSERT INTO rmm_oncall_overrides (plan_id, person_name, email, phone, replaces_name, starts_at, ends_at, note)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'Urlaubsvertretung (Demo)')`,
+          [planId, o.person_name, o.email, o.phone, o.replaces_name, o.starts_at.toISOString(), o.ends_at.toISOString()]);
+      }
+    }
+    const stages = oncall.cleanStages(demoOncallStages(planId), { planIds: [planId] });
+    if (stages.error) throw new Error(`Demo-Eskalationsstufen ungültig: ${stages.error}`);
+    const ruleId = (await client.query(
+      `INSERT INTO rmm_notification_rules (name, enabled, customer_id, min_severity, channel, recipients, created_by)
+       VALUES ($1, true, $2, 'critical', 'email', $3, $4) RETURNING id`,
+      [DEMO_ONCALL_RULE.name, customerId, DEMO_ONCALL_RULE.recipients, ACTOR])).rows[0].id;
+    for (const st of stages.value) {
+      await client.query(
+        `INSERT INTO rmm_notification_stages (rule_id, stage_no, delay_minutes, channel, target, recipients, plan_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [ruleId, st.stage_no, st.delay_minutes, st.channel, st.target, st.recipients, st.plan_id]);
+    }
+    await client.query(
+      `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+       VALUES ($1, $2, $3, 'Bereitschaft-Demo', 'created', 'Bereitschaftsplan und Regel mit zwei Eskalationsstufen (frei erfunden)', $4)`,
+      [customerId, MUSTERBAU.name, BEREITSCHAFT_MARKER, ACTOR]);
+    await client.query("COMMIT");
+    console.log(`Bereitschaft angelegt: Plan "${p.name}" und Regel "${DEMO_ONCALL_RULE.name}" (2 Stufen) bei "${MUSTERBAU.name}"`);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Berichtsverlauf des Vormonats für den Kundenbericht im Service Desk (P10 monatsbericht,
@@ -2390,6 +2488,9 @@ async function main(argv) {
     console.log(await rmmDryRunReport(DEMO_CUSTOMERS));
     console.log("");
     console.log(await bereinigungDryRunReport());
+    console.log("");
+    const demoPlan = demoOncallPlan();
+    console.log(`Bereitschaft (einmal, bei "${MUSTERBAU.name}"): Plan "${demoPlan.name}" mit ${demoPlan.shifts.length} Schichten, ${demoPlan.overrides.length} Vertretung und Rückfall-Empfänger; Regel "${DEMO_ONCALL_RULE.name}" mit ${demoOncallStages(0).length} Eskalationsstufen (sendet nichts: Demo-Kunde).`);
     return 0;
   }
   const unknown = args.filter((a) => a.startsWith("-"));
@@ -2413,4 +2514,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };
+module.exports = { demoOncallPlan, demoOncallStages, ACTOR, demoScanToken, demoAnschaffung, SEARCH_TAGS, runHardwareAge, runTicketLabelFix, warrantyTargets, runWarranty, FAKE_TICKET_LABELS, DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, bereinigungDryRunReport, runNachzugBereinigung, HELP, main };

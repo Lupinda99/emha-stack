@@ -21,6 +21,7 @@ const EXEMPT_DELETE = {
   "/api/rmm/jobs/:id": "RMM-Recht an der Route",
   "/api/rmm/automation/rules/:id": "RMM-Recht an der Route (rmm.automation.edit; alle Kunden zusätzlich rmm.mass.unlimited)",
   "/api/rmm/notification-rules/:id": "RMM-Recht an der Route",
+  "/api/rmm/oncall-plans/:id": "RMM-Recht an der Route (rmm.notifications.edit wie die Alarmregeln), Konfiguration statt Doku-Daten",
   "/api/rmm/checks/:id": "RMM-Recht an der Route",
   "/api/rmm/groups/:id": "RMM-Recht an der Route",
   "/api/rmm/maintenance/:id": "RMM-Recht an der Route (rmm.alerts.ack), löscht eine Wartungsserie (Konfiguration, keine Doku-Daten; Einzelfenster werden nur beendet)",

@@ -206,6 +206,46 @@ und Webhook auch den Kanal **SMS**. Das ist der Weg für Alarme, die nachts jema
   Kanal, „gesendet“, „übersprungen“ oder „fehlgeschlagen“ und eine gekürzte Antwort des Gateways, nie das Passwort
   und nie die volle Rufnummer.
 
+## Bereitschaft und Eskalation
+
+Für die Geräte-Alarme lässt sich festlegen, **wer wann Dienst hat** und **was passiert, wenn niemand
+bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigungen**.
+
+**Bereitschaftsplan** (Abschnitt „Bereitschaftspläne“ → „Plan anlegen“):
+
+- **Schichten**: Person mit E-Mail-Adresse und/oder Rufnummer, Wochentage und Uhrzeit von–bis in deutscher
+  Ortszeit (Sommer- und Winterzeit sind eingerechnet). Endet eine Schicht vor ihrem Beginn, etwa 22:00–06:00, läuft
+  sie über Mitternacht bis zum Folgetag; gleiche Zeiten (00:00–00:00) heißen 24 Stunden. Schichten dürfen sich
+  überschneiden, dann haben beide Dienst.
+- **Ausnahmen** für Urlaub oder Krankheit: Vertretung mit Zeitraum von–bis. Steht bei „Vertritt“ ein Name, übernimmt
+  die Vertretung genau dessen Schichten im Zeitraum. Bleibt das Feld leer, hat im Zeitraum nur die Vertretung Dienst,
+  rund um die Uhr.
+- **Rückfall-Empfänger**: bekommt die Meldung, wenn gerade niemand Dienst hat (oder die Person im Dienst keine
+  Rufnummer für eine SMS-Stufe hinterlegt hat). Fehlt auch er, bleibt die Stufe unzugestellt, der Verlauf des Alarms
+  sagt es, und der Plan zeigt **„zuletzt niemand erreicht“**.
+- **Vorschau** zeigt, wer jetzt Dienst hat und wer in den nächsten sieben Tagen. Zeiten ohne Dienst und ohne
+  Rückfall stehen am Plan als **„Lücke ohne Rückfall“**. Ein Plan, den eine Regel nutzt, lässt sich erst löschen,
+  wenn die Stufe nicht mehr auf ihn zeigt.
+
+**Eskalationsstufen** an einer Alarmregel (Regel bearbeiten → „Eskalationsstufen“, höchstens fünf):
+
+- **Stufe 1** geht sofort raus, jede weitere nach der eingestellten Wartezeit (1 bis 1440 Minuten nach der
+  vorherigen Stufe), solange niemand den Alarm bestätigt hat. Je Stufe wählst du **„wer gerade Dienst hat“** aus
+  einem Plan oder **feste Empfänger** (Adressen, Gruppen bzw. Rufnummern) und den Kanal **E-Mail** oder **SMS**.
+- Die Stufen kommen **zusätzlich** zur normalen Zustellung der Regel. Eine Regel ohne Stufen meldet wie bisher.
+  Ein typischer Aufbau: Regel an den Teams-Kanal des Teams, Stufe 1 per SMS an die Bereitschaft, Stufe 2 nach
+  30 Minuten an die Leitung.
+- **Bestätigen** oder **Auflösen** beendet die Kette. Nach dem Auflösen bekommt jede Stufe, die zugestellt wurde,
+  eine Entwarnung, wenn die Regel „Melden, wenn behoben“ hat.
+- **Angehalten** wird die Kette im Wartungsfenster (wie die normale Meldung), bei einem gezogenen **Notaus**, solange
+  der **Agent-Eingang gestört** ist und für die Einzelalarme eines Standorts, der gerade **komplett offline** ist (der
+  Sammelalarm des Standorts eskaliert). Danach geht es mit der nächsten fälligen Stufe weiter, eine Stufe pro Minute.
+- Die **Ruhezeit** der Regel gilt für die Stufen nicht — wer erreichbar ist, sagt der Bereitschaftsplan.
+  SMS-Stufen zählen zum **Tagesdeckel** der Regel.
+- Jede Stufe geht je Alarm **höchstens einmal** raus, auch nach einem Neustart. Scheitert die Zustellung, wird sie
+  bis zu dreimal versucht. Im **Verlauf des Alarms** (Alarme → Alarm öffnen) steht unter „Eskalationsstufe“, welche
+  Stufe wann an wen ging; das Versandprotokoll der Benachrichtigungen zeigt sie ebenfalls.
+
 # Geplante Arbeiten und Störungsmeldungen
 
 - **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es

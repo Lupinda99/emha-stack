@@ -23,10 +23,11 @@ const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 const demoCustomers = require("./demo-customers");
 const sms = require("./sms");
 const central = require("./central-channels");
+const escalation = require("./escalation");
 
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 const SEVERITY_LABEL = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
-const KIND_LABEL = { opened: "Neuer Alarm", escalated: "Eskaliert", repeat: "Erinnerung", resolved: "Behoben", test: "Test" };
+const KIND_LABEL = { opened: "Neuer Alarm", escalated: "Eskaliert", repeat: "Erinnerung", resolved: "Behoben", test: "Test", stage: "Eskalation" };
 const MAX_REPEATS = 10;
 const MAX_FAILURES = 3;
 const LOCK_NOTIFY = 7751;
@@ -283,7 +284,10 @@ async function notifyInternal(pool, event, { openSecret, stackMail, baseUrl, now
 
 // --- Takt -------------------------------------------------------------------------------------
 
-async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
+// Eskalationsstufen (lib/escalation.js) laufen am Ende desselben Takts unter derselben Sperre.
+// holdFor(alert) → Grund|null: Agent-Eingang gestört / Standort offline (engines.js, aus dem
+// Fehlalarm-Schutz); haltState und logAudit sind für Tests einspeisbar.
+async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), logAudit, holdFor, haltState, env }) {
   const client = await pool.connect();
   try {
     const got = (await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK_NOTIFY])).rows[0].ok;
@@ -296,7 +300,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
       // Ausnahmen: mutedByMaintenance().
       const allAlerts = (await client.query(
         `SELECT al.*, c.name AS customer_name, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
-                ck.ignore_maintenance AS check_ignore_maintenance
+                ck.ignore_maintenance AS check_ignore_maintenance, gd.location_id AS device_location_id
            FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
            LEFT JOIN general_devices gd ON gd.id = al.general_device_id
            LEFT JOIN rmm_checks ck ON ck.id = al.check_id
@@ -311,6 +315,9 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
         [alerts.map((a) => a.id)])).rows;
       const logFor = new Map();
       for (const l of logRows) {
+        // Zustellungen der Eskalationsstufen stehen im selben Protokoll (SMS-Tagesdeckel je Regel),
+        // zählen aber nicht für Neu/Erinnerung/Behoben der Regel selbst.
+        if (escalation.STAGE_LOG_KINDS.has(l.kind)) continue;
         const k = `${l.rule_id}:${l.alert_id}`;
         if (!logFor.has(k)) logFor.set(k, []);
         logFor.get(k).push(l);
@@ -333,7 +340,10 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
           await logDelivery(client, rule.id, alert.id, kind, r);
         }
       }
-      return { sent, failed };
+      const chain = await escalation.runChain(client, rules, alerts, {
+        notifier: module.exports, stackMail, baseUrl, now, logAudit, holdFor, haltState, env,
+      });
+      return { sent: sent + chain.sent, failed: failed + chain.failed, stages: chain.sent };
     } finally {
       await client.query(`SELECT pg_advisory_unlock($1)`, [LOCK_NOTIFY]).catch(() => {});
     }

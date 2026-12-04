@@ -13,7 +13,7 @@ const NOTIFY_NEW_CHANNELS = ["settings", "email", "sms"];
 const NOTIFY_SEVERITY = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
 // Kanäle, deren Ziel in `recipients` steht (Adressen/Gruppen bzw. Rufnummern) statt in einer geheimen Adresse.
 const NOTIFY_RECIPIENT_CHANNELS = ["email", "sms"];
-const NOTIFY_KIND = { opened: "Neu", escalated: "Eskaliert", repeat: "Erinnerung", resolved: "Behoben", test: "Test" };
+const NOTIFY_KIND = { opened: "Neu", escalated: "Eskaliert", repeat: "Erinnerung", resolved: "Behoben", test: "Test", stage: "Eskalationsstufe", "stage-resolved": "Entwarnung (Stufe)" };
 
 function notifyChannelHint(channel) {
   return {
@@ -29,10 +29,12 @@ function notifyChannelHint(channel) {
 async function renderRmmNotifications() {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Lädt Benachrichtigungen …");
-  const [data, log, customers] = await Promise.all([
+  const [data, log, customers, oncallPlans] = await Promise.all([
     api("/api/rmm/notification-rules"),
     api("/api/rmm/notification-log").catch(() => ({ items: [] })),
     api("/api/customers").then((r) => r.customers).catch(() => []),
+    // Bereitschaftspläne (rmm-oncall-ui.js) für die Eskalationsstufen.
+    api("/api/rmm/oncall-plans").then((r) => r.items).catch(() => []),
   ]);
   setHeaderPath("Benachrichtigungen");
   const mayEdit = can("rmm.notifications.edit");
@@ -58,7 +60,7 @@ async function renderRmmNotifications() {
         <caption class="sr-only">Alarmregeln</caption>
         <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((r) => `<tr data-customer-id="${r.customer_id || ""}">
-          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.channel === "settings" ? r.settings_channel_name : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}</div></th>
+          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.channel === "settings" ? r.settings_channel_name : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}</div>${(r.stages || []).length ? `<div class="text-xs fw-normal">${escapeHtml(oncallStageSummary(r.stages))}</div>` : ""}</th>
           <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}${r.channel === "settings" ? `<div class="text-xs">${escapeHtml(r.settings_channel_name || "")}</div>` : ""}${r.channel === "sms" ? `<div class="text-xs">${data.smsConfigured ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "nicht eingerichtet")}</div>` : ""}</td>
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
           <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
@@ -71,6 +73,7 @@ async function renderRmmNotifications() {
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`}
+    ${oncallSectionHtml(oncallPlans, mayEdit)}
     <section class="mt-4 card">
       <h2 class="mt-0">Versandprotokoll</h2>
       ${log.items.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
@@ -87,8 +90,9 @@ async function renderRmmNotifications() {
 
   // querySelectorAll statt querySelector (Design-Runde 4, Paket d4-rest): der Leerzustand hat jetzt
   // einen eigenen „Regel anlegen"-Knopf mit demselben Attribut wie der im Kopf.
-  view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => editNotifyRule(null, customers, data.channels || [])));
-  view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers, data.channels || [])));
+  view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => editNotifyRule(null, customers, data.channels || [], oncallPlans)));
+  view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers, data.channels || [], oncallPlans)));
+  wireOncallSection(view, oncallPlans, renderRmmNotifications);
   view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.del));
     if (!await stackDialog.confirm(`Regel „${r.name}" löschen?`)) return;
@@ -113,7 +117,7 @@ Empfänger: ${target}` : ""}`, { title: "Test senden", confirmLabel: "Senden" })
   }));
 }
 
-async function editNotifyRule(rule, customers, channels = []) {
+async function editNotifyRule(rule, customers, channels = [], oncallPlans = []) {
   const r = rule || { enabled: true, channel: "settings", min_severity: "error", quiet_except_critical: true, notify_resolved: true, repeat_minutes: 0 };
   const hours = (sel) => `<option value="">–</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${sel === h ? "selected" : ""}>${h} Uhr</option>`).join("")}`;
   const saved = await rmmDialog(`
@@ -148,6 +152,7 @@ async function editNotifyRule(rule, customers, channels = []) {
         ${[[0, "keine"], [15, "alle 15 Minuten"], [30, "alle 30 Minuten"], [60, "jede Stunde"], [240, "alle 4 Stunden"], [1440, "täglich"]].map(([v, l]) => `<option value="${v}" ${Number(r.repeat_minutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <label class="check"><input type="checkbox" id="nr-resolved" ${r.notify_resolved ? "checked" : ""}> Melden, wenn der Alarm behoben ist</label>
       <label class="check"><input type="checkbox" id="nr-enabled" ${r.enabled ? "checked" : ""}> Regel aktiv</label>
+      ${oncallStagesHtml(r.stages || [], oncallPlans)}
       <p class="form-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "nr-form", async (form) => {
@@ -158,6 +163,7 @@ async function editNotifyRule(rule, customers, channels = []) {
       quietStart: v("#nr-qs"), quietEnd: v("#nr-qe"), quietExceptCritical: form.querySelector("#nr-qc").checked,
       repeatMinutes: Number(v("#nr-repeat")), notifyResolved: form.querySelector("#nr-resolved").checked,
       enabled: form.querySelector("#nr-enabled").checked,
+      stages: readOncallStages(form),
     };
     try {
       await api(rule ? `/api/rmm/notification-rules/${rule.id}` : "/api/rmm/notification-rules", { method: rule ? "PUT" : "POST", body: JSON.stringify(body) });
@@ -184,6 +190,7 @@ async function editNotifyRule(rule, customers, channels = []) {
     };
     form.querySelector("#nr-channel").addEventListener("change", sync);
     sync();
+    wireOncallStages(form, oncallPlans);
   });
   if (saved) renderRmmNotifications();
 }
