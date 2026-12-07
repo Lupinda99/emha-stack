@@ -32,8 +32,9 @@ function cleanEntry(body) {
 const { scopeOf, allows } = require("../lib/rmm-scope");
 
 // Kundenkreis: Katalogeintrag eines sichtbaren Kunden oder (nur Unbeschränkte) ein globaler Eintrag.
+// Unbeschränkt ohne Abfrage; im Probebetrieb läuft die Prüfung mit und meldet über allows().
 async function catalogEntryAllowed(pool, sc, id) {
-  if (sc.all) return true;
+  if (sc.all && sc.strict === sc) return true;
   const row = (await pool.query(`SELECT customer_id FROM rmm_software_catalog WHERE id = $1`, [id])).rows[0];
   return !row || allows(sc, row.customer_id);
 }

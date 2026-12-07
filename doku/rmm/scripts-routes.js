@@ -10,7 +10,7 @@ const commandBus = require("../lib/command-bus");
 // Signierte Befehle (Paket H2): Signatur je Version, Nutzlast nach dem Veröffentlichen.
 const signing = require("../lib/signing");
 const signatureVerify = require("../lib/webauthn-verify");
-const { scopeOf, allows } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
 
 // commandSource(req): 'api' für Aufrufe der öffentlichen API (lib/rmm-api.js), sonst 'manual'.
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource = () => "manual" }) {
@@ -148,7 +148,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const id = intId(req.params.id);
     const s = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1 AND ${scopeOf(req).sqlOrGlobal("customer_id")}`, [id])).rows[0] : null;
     if (!s) return res.status(404).json({ error: "Skript nicht gefunden." });
-    if (!s.customer_id && !scopeOf(req).all) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
+    if (!s.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
     const b = req.body || {};
     const v = scripts.validateVersionInput({ language: s.language, body: b.body, parameters: b.parameters, timeoutSeconds: b.timeoutSeconds });
     if (v.error) return res.status(400).json({ error: v.error });
@@ -191,7 +191,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const b = req.body || {};
     const cur = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1 AND ${scopeOf(req).sqlOrGlobal("customer_id")}`, [id])).rows[0] : null;
     if (!cur) return res.status(404).json({ error: "Skript nicht gefunden." });
-    if (!cur.customer_id && !scopeOf(req).all) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
+    if (!cur.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
     const name = b.name !== undefined ? String(b.name).trim().slice(0, 120) : cur.name;
     if (!name) return res.status(400).json({ error: "Name fehlt." });
     const { rows } = await pool.query(

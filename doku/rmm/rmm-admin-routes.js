@@ -8,7 +8,7 @@
 const policies = require("./policies");
 const { pendingPatchCountSql } = require("../lib/patch-states");
 const maintenanceLib = require("../lib/maintenance");
-const { scopeOf, allows } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
 
 const KILL_SWITCHES = ["agent_commands", "automation_commands", "patch_rollout"];
 
@@ -151,7 +151,7 @@ function register(app, { pool, requirePermission }) {
     const sc = scopeOf(req);
     if (!allows(sc, customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const out = await summary(pool, customerId);
-    res.json(sc.all ? out : scopeSummary(out));
+    res.json(unrestricted(sc, "admin-zaehler") ? out : scopeSummary(out));
   });
 }
 

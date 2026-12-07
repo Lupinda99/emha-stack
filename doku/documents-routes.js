@@ -477,7 +477,8 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     if (type === "document" && entityId === doc.id) return res.status(400).json({ error: "Ein Dokument kann nicht auf sich selbst zeigen." });
 
     const owner = await pool.query(OWNER_SQL[type], [entityId]);
-    if (owner.rows.length === 0) return res.status(404).json({ error: "Ziel nicht gefunden" });
+    // Review W1 Nr. 5: Ziel eines Kunden außerhalb des Kreises wie ein unbekanntes (kein Existenz-Orakel).
+    if (owner.rows.length === 0 || (req.scope && !req.scope.has(owner.rows[0].customer_id))) return res.status(404).json({ error: "Ziel nicht gefunden" });
     if (owner.rows[0].customer_id !== doc.customer_id) {
       return res.status(400).json({ error: "Das Ziel gehört zu einem anderen Kunden." });
     }

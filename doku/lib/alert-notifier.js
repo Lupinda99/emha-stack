@@ -23,6 +23,15 @@ const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 const demoCustomers = require("./demo-customers");
 const sms = require("./sms");
 const central = require("./central-channels");
+const audience = require("./notify-audience");
+
+// Kundenkennung für die Gruppenauflösung (lib/notify-audience.js). Interne Meldungen (Agent-Eingang)
+// tragen keine und auch kein noCustomer: ihr Text nennt Zahlen über alle Kunden — nur Unbeschränkte.
+function alertAudience(msg) {
+  const a = msg && msg.alert;
+  if (!a || a.customerId == null) return undefined;
+  return audience.forCustomer(msg.customerCentral);
+}
 const escalation = require("./escalation");
 
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
@@ -168,6 +177,8 @@ async function sendTo(rule, secret, msg, { stackMail, env = process.env, fetchIm
           app: "doku", event: msg.kind === "resolved" ? "doku.rmm_alert_resolved" : "doku.rmm_alert",
           recipients: { groups }, subject: msg.title, text: msg.text, url: msg.url || undefined,
           dedupeKey: `${msg.dedupe}`,
+          // Kundenkreis (P7): settings filtert die Gruppenmitglieder mit dem Kunden des Alarms.
+          customerId: alertAudience(msg),
         });
         if (!r.ok) throw new Error(`Benachrichtigung: ${r.reason}`);
         out.push(`${r.sent ?? 0} über Gruppen${r.queued ? " (im Hintergrund)" : ""}`);
@@ -299,7 +310,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
       // offene Alarme (auch Erinnerungen) und holt nach dem Fenster nach, was dann noch fällig ist.
       // Ausnahmen: mutedByMaintenance().
       const allAlerts = (await client.query(
-        `SELECT al.*, c.name AS customer_name, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
+        `SELECT al.*, c.name AS customer_name, c.central_id AS customer_central_id, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
                 ck.ignore_maintenance AS check_ignore_maintenance, gd.location_id AS device_location_id
            FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
            LEFT JOIN general_devices gd ON gd.id = al.general_device_id
@@ -335,6 +346,8 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
           const msg = messageFor(kind, alert, baseUrl);
           msg.dedupe = `rmm-${alert.id}-${rule.id}-${kind}-${log.length}`;
           msg.alert = { id: alert.id, customerId: alert.customer_id, customer: alert.customer_name, device: alert.device_name, title: alert.title, severity: alert.severity, status: alert.status };
+          // Nicht in msg.alert: das geht unverändert an Webhooks hinaus.
+          msg.customerCentral = alert.customer_central_id || null;
           const r = await attempt(client, rule, () => (secret || (secret = openSecret(rule))), msg, { stackMail });
           if (r.ok) sent++; else if (!r.skipped) failed++;
           await logDelivery(client, rule.id, alert.id, kind, { ...r, channel: rule.channel });

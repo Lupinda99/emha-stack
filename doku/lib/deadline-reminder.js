@@ -34,6 +34,7 @@
 const serviceAuth = require("@emha/stack-core/service-auth");
 
 const { berlinParts, daysUntil } = require("./deadline-digest");
+const audience = require("./notify-audience");
 
 const DEFAULT_STAGES = [60, 30, 7];
 // Abweichende Vorgaben je Fristart (ohne Zeile in doku_reminder_settings bzw. nach „Zurücksetzen“).
@@ -275,6 +276,9 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
           subject: mail.subject, text: mail.text, dedupeKey: `${EVENT}:${day}`,
         };
         if (baseUrl) payload.url = `${baseUrl}/#/ablauf`;
+        // Kundenkreis (P7): Sammelmail über mehrere Kunden nur an Unbeschränkte, über einen Kunden an dessen Kreis.
+        const customerId = await audience.forCustomers(events.map((e) => e.item.customerId), audience.centralLookup(client));
+        if (customerId) payload.customerId = customerId;
         const r = await notify(payload);
         if (!r || !r.ok) {
           log.error(`doku: Fristen-Erinnerung nicht zugestellt: ${(r && r.reason) || "unbekannt"}`);

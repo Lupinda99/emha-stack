@@ -5,6 +5,7 @@
 const featureFlags = require("./feature-flags");
 const { cancelQueuedInstalls, cancelQueuedSwUpdates, brakeScope } = require("./lib/patch-brake");
 const { killSwitchRightsNeeded, missingRight } = require("./lib/brake-rights");
+const { unrestricted } = require("./lib/rmm-scope");
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemoteForLock }) {
   app.get("/api/rmm/flags", async (req, res) => {
@@ -19,8 +20,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
          LEFT JOIN general_devices g ON f.scope = 'device' AND g.id = f.scope_id
         ORDER BY f.flag, f.scope, f.scope_id`
     );
-    // Kundenkreis (P1): globale Zeilen für alle, Ausnahmen je Kunde/Standort/Gerät nur im Kreis.
-    const items = req.scope.all ? rows : rows.filter((r) => r.owner_customer_id == null || req.scope.has(r.owner_customer_id));
+    // Kundenkreis (P1): globale Zeilen für alle, Ausnahmen je Kunde/Standort/Gerät nur im Kreis. Review W1
+    // Nr. 4: „global" ist nur scope = global — eine Ausnahme, deren Standort/Gerät gelöscht ist (kein
+    // Besitzer mehr), bleibt für Beschränkte verborgen.
+    const items = unrestricted(req.scope, "flags-alle") ? rows
+      : rows.filter((r) => r.scope === "global" || (r.owner_customer_id != null && req.scope.has(r.owner_customer_id)));
     res.json({ flags: featureFlags.FLAGS, scopes: featureFlags.SCOPES, items });
   });
 

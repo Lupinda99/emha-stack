@@ -517,6 +517,8 @@ function customerRmmDto(summary, health, customer) {
 // 5 min zwischengespeichert, nach einem Fehlschlag 30 s. Unbekannt oder settings weg → "" (dann wie
 // bisher der Benutzername). Nur Anzeige: Rechte rechnet doku weiter über den Benutzernamen.
 const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}$/;
+// Authentik-Uid (Hex/Kennung) — nur druckbar, ohne Trenner; alles andere wird nicht weitergereicht.
+const UID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 function createOwnerEmail({ fetchUsers, ttlMs = 5 * 60 * 1000, failTtlMs = 30 * 1000, now = () => Date.now() } = {}) {
   let cache = null;
   let pending = null;
@@ -562,9 +564,11 @@ function createLoopback(app, { secret, nonce }) {
   }
   // Authentik-Köpfe kommen in der App als Latin-1 an und werden nach UTF-8 umgedeutet (headerUtf8).
   const enc = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
-  async function call({ method, path, body, actor, keyName, requestId, email = "" }) {
+  async function call({ method, path, body, actor, keyName, requestId, email = "", uid = "" }) {
     const s = await server();
     const mail = String(email || "").trim();
+    // Authentik-Uid des Besitzers (Kundenkreis, Review N2), nur wenn tickets sie mitschickt.
+    const uidValue = String(uid || "").trim();
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
     // App-Sperre mit dem eigenen INTERNAL_SECRET (dauerhaft, wie Caddy) — nach serviceHeaders gesetzt,
     // die X-Internal-Auth bewusst entfernt.
@@ -574,6 +578,7 @@ function createLoopback(app, { secret, nonce }) {
         "X-Authentik-Username": enc(actor),
         "X-Authentik-Name": enc(actor),
         ...(EMAIL_RE.test(mail) ? { "X-Authentik-Email": enc(mail) } : {}),
+        ...(UID_RE.test(uidValue) ? { "X-Authentik-Uid": uidValue } : {}),
         "X-Authentik-Groups": "",
         "Sec-Fetch-Site": "same-origin",
         "X-Via-Api": `${nonce}.${encodeURIComponent(String(keyName || "").slice(0, 80))}`,
@@ -642,6 +647,8 @@ function fail(res, status, code, message, extra = {}) {
 //   getPool()                         pg-Pool
 //   dispatch({method,path,body,actor,keyName,requestId}) → {status, data}   (createLoopback().call)
 //   ownerPermissions(username) → Set   Rechte des Besitzers wie getPermissions() ohne Gruppen
+//   ownerScope(username, uid?) → Scope Kundenkreis des Besitzers (stack-scope forUser), optional —
+//                                      fehlt er, liest die API ungefiltert (nur Tests/alte Verdrahtung)
 //   ownerEmail(username) → string      Mailadresse für den Verlauf (createOwnerEmail), optional
 //   authenticate(req) → {ok}          Dienst-Token, nur tickets (Vorgabe: lib/service-auth)
 //   demoAmong(db, ids) → Set           lib/demo-customers.among
@@ -709,8 +716,20 @@ function rmmApiRouter(deps) {
   // Mit der Mailadresse des Besitzers (createOwnerEmail), damit der Verlauf ihn so nennt wie die Oberfläche.
   const dispatch = async (req, args) => d.dispatch({
     ...args, actor: req.apiActor, keyName: req.apiKeyName, requestId: req.get ? req.get("x-request-id") : "",
+    ...(req.apiActorUid ? { uid: req.apiActorUid } : {}),
     ...(d.ownerEmail ? { email: await d.ownerEmail(req.apiActor) } : {}),
   });
+
+  // Kundenkreis des Besitzers (Spec 4.5, P6): req.apiScope aus d.ownerScope. Ein Kunde außerhalb ist
+  // „nicht gefunden" — dieselbe Antwort wie eine unbekannte ID. Ohne ownerScope (alte Verdrahtung,
+  // Tests): ungefiltert wie bisher. Zeilen ohne Kunden (global) prüft der Aufrufer selbst.
+  const visible = (req, customerId) => !req.apiScope || req.apiScope.has(customerId);
+  const scopeSql = (req, column) => (req.apiScope ? req.apiScope.sql(column) : "TRUE");
+  const scopeSqlOrGlobal = (req, column) => (req.apiScope ? req.apiScope.sqlOrGlobal(column) : "TRUE");
+  const loadVisibleDevice = async (req, ref) => {
+    const found = await loadDevice(ref);
+    return found && visible(req, found.customer.id) ? found : null;
+  };
 
   // Wächter der API vor jeder Handlung an einem Agenten (Reihenfolge = Wichtigkeit der Meldung).
   // Liefert null oder { status, code, message }.
@@ -753,7 +772,7 @@ function rmmApiRouter(deps) {
   // ---- Handler ----
   async function inventory(req, res, ref) {
     if (!permit(req, res, "rmm.view")) return;
-    const found = await loadDevice(ref);
+    const found = await loadVisibleDevice(req, ref);
     if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
     const db = pool();
     const a = found.agent;
@@ -786,7 +805,7 @@ function rmmApiRouter(deps) {
 
   async function softwareList(req, res, ref) {
     if (!permit(req, res, "rmm.view") || !permit(req, res, "rmm.software.read")) return;
-    const found = await loadDevice(ref);
+    const found = await loadVisibleDevice(req, ref);
     if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
     if (!found.agent) return res.json({ data: [], scannedAt: null, nextCursor: null });
     const db = pool();
@@ -809,7 +828,7 @@ function rmmApiRouter(deps) {
     if (limit === null) return fail(res, 400, "validation_error", "limit: ganze Zahl von 1 bis 100.");
     const status = q.status === undefined || q.status === "" ? "open" : String(q.status);
     if (!ALERT_STATUS[status]) return fail(res, 400, "validation_error", "status: open oder resolved.");
-    const where = [`al.status = ANY($1::text[])`];
+    const where = [`al.status = ANY($1::text[])`, scopeSql(req, "al.customer_id")];
     const params = [ALERT_STATUS[status]];
     const add = (v) => { params.push(v); return `$${params.length}`; };
     if (q.severity !== undefined && q.severity !== "") {
@@ -845,13 +864,13 @@ function rmmApiRouter(deps) {
   async function alertOne(req, res, id) {
     if (!permit(req, res, "rmm.view")) return;
     const a = await loadAlert(id);
-    if (!a) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
+    if (!a || !visible(req, a.customer_id)) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
     res.json({ data: alertDto(a, { special: d.isSpecialAlert }) });
   }
   async function alertTransition(req, res, id, action) {
     if (!permit(req, res, "rmm.alerts.ack")) return;
     const a = await loadAlert(id);
-    if (!a) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
+    if (!a || !visible(req, a.customer_id)) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
     if (await isDemo(a.customer_id)) return fail(res, 403, "forbidden", "Demo-Kunde: Aktionen über die API sind gesperrt (lesen geht).");
     if (action === "resolve" && d.isSpecialAlert && d.isSpecialAlert(a.kind)) {
       return fail(res, 409, "not_resolvable", d.resolveRefusal ? d.resolveRefusal(a) : "Dieser Alarm wird nicht von Hand aufgelöst.");
@@ -873,14 +892,14 @@ function rmmApiRouter(deps) {
          FROM rmm_scripts s
          LEFT JOIN customers c ON c.id = s.customer_id
          LEFT JOIN LATERAL (SELECT * FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) v ON true
-        WHERE s.archived_at IS NULL AND (s.customer_id IS NULL OR (${CUSTOMER_OK_SQL("c")}))
+        WHERE s.archived_at IS NULL AND (s.customer_id IS NULL OR (${CUSTOMER_OK_SQL("c")})) AND ${scopeSqlOrGlobal(req, "s.customer_id")}
         ORDER BY s.category, lower(s.name)`)).rows;
     res.json({ data: rows.map(scriptDto), nextCursor: null });
   }
 
   async function scriptRun(req, res, ref, scriptId) {
     if (!permit(req, res, "rmm.script.run")) return;
-    const found = await loadDevice(ref);
+    const found = await loadVisibleDevice(req, ref);
     if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
     if (!found.agent) return fail(res, 409, "conflict", "Für dieses Gerät gibt es keinen Agenten.");
     const db = pool();
@@ -907,7 +926,7 @@ function rmmApiRouter(deps) {
     if (input.error) return fail(res, 400, "validation_error", input.error);
     const spec = ACTIONS[input.value.type];
     if (!permit(req, res, spec.permission)) return;
-    const found = await loadDevice(ref);
+    const found = await loadVisibleDevice(req, ref);
     if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
     if (!found.agent) return fail(res, 409, "conflict", "Für dieses Gerät gibt es keinen Agenten.");
     const agent = found.agent;
@@ -937,7 +956,7 @@ function rmmApiRouter(deps) {
     if (!permit(req, res, "rmm.view")) return;
     const c = (await pool().query(
       `SELECT cmd.id, cmd.type, cmd.source, cmd.status, cmd.exit_code, cmd.output, cmd.created_by, cmd.created_at, cmd.delivered_at,
-              cmd.finished_at, cmd.expires_at, cmd.agent_id, a.general_device_id, a.hostname, gd.name AS device_name,
+              cmd.finished_at, cmd.expires_at, cmd.agent_id, cmd.customer_id, a.general_device_id, a.hostname, gd.name AS device_name,
               c.central_id, c.name AS customer_name, h.hold_until
          FROM rmm_commands cmd
          JOIN rmm_agents a ON a.id = cmd.agent_id
@@ -945,7 +964,7 @@ function rmmApiRouter(deps) {
          LEFT JOIN general_devices gd ON gd.id = a.general_device_id
          LEFT JOIN rmm_holds h ON h.command_id = cmd.id AND h.status = 'waiting'
         WHERE cmd.id = $1`, [id])).rows[0];
-    if (!c) return fail(res, 404, "not_found", "Befehl nicht gefunden.");
+    if (!c || !visible(req, c.customer_id)) return fail(res, 404, "not_found", "Befehl nicht gefunden.");
     const def = d.commandDef ? d.commandDef(c.type) : null;
     // Ausgabe nur, wer den Befehl hätte anlegen dürfen (wie GET /api/commands/:id).
     const mayOutput = !!def && req.apiPerms.has(def.permission);
@@ -964,20 +983,22 @@ function rmmApiRouter(deps) {
 
   async function jobsList(req, res) {
     if (!permit(req, res, "rmm.view")) return;
-    const rows = (await pool().query(`${JOB_SELECT} ORDER BY lower(j.name), j.id`)).rows;
+    // Wie die Jobliste der Oberfläche (jobs-routes.js): eigene Kunden und globale Jobs lesen.
+    const rows = (await pool().query(`${JOB_SELECT} AND ${scopeSqlOrGlobal(req, "j.customer_id")} ORDER BY lower(j.name), j.id`)).rows;
     res.json({ data: rows.map(jobOut), nextCursor: null });
   }
-  async function loadJob(id) {
-    return (await pool().query(`${JOB_SELECT} AND j.id = $1`, [id])).rows[0] || null;
+  async function loadJob(id, req) {
+    const where = req ? ` AND ${scopeSqlOrGlobal(req, "j.customer_id")}` : "";
+    return (await pool().query(`${JOB_SELECT} AND j.id = $1${where}`, [id])).rows[0] || null;
   }
   async function jobOne(req, res, id) {
     if (!permit(req, res, "rmm.view")) return;
-    const job = await loadJob(id);
+    const job = await loadJob(id, req);
     if (!job) return fail(res, 404, "not_found", "Job nicht gefunden.");
     const runs = (await pool().query(
       `SELECT r.id, r.job_id, r.job_name, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at, r.cancelled_at,
               (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
-         FROM rmm_job_runs r WHERE r.job_id = $1 ORDER BY r.started_at DESC LIMIT 20`, [job.id])).rows;
+         FROM rmm_job_runs r WHERE r.job_id = $1 AND ${scopeSql(req, "r.customer_id")} ORDER BY r.started_at DESC LIMIT 20`, [job.id])).rows;
     res.json({ data: { ...jobOut(job), runs: runs.map(runDto) } });
   }
   async function runOne(req, res, runId) {
@@ -986,7 +1007,7 @@ function rmmApiRouter(deps) {
     const run = (await db.query(
       `SELECT r.*, (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
          FROM rmm_job_runs r LEFT JOIN customers c ON c.id = r.customer_id
-        WHERE r.id = $1 AND (r.customer_id IS NULL OR (${CUSTOMER_OK_SQL("c")}))`, [runId])).rows[0];
+        WHERE r.id = $1 AND (r.customer_id IS NULL OR (${CUSTOMER_OK_SQL("c")})) AND ${scopeSql(req, "r.customer_id")}`, [runId])).rows[0];
     if (!run) return fail(res, 404, "not_found", "Lauf nicht gefunden.");
     // Ziele nur bei gebundenen Kunden (ein globaler Lauf trifft mehrere).
     const targets = (await db.query(
@@ -996,7 +1017,7 @@ function rmmApiRouter(deps) {
          JOIN rmm_agents a ON a.id = t.agent_id
          JOIN customers c ON c.id = a.customer_id AND ${CUSTOMER_OK_SQL("c")}
          LEFT JOIN rmm_commands cmd ON cmd.id = t.command_id
-        WHERE t.run_id = $1 ORDER BY t.status, lower(t.hostname) LIMIT 2000`, [run.id])).rows;
+        WHERE t.run_id = $1 AND ${scopeSql(req, "a.customer_id")} ORDER BY t.status, lower(t.hostname) LIMIT 2000`, [run.id])).rows;
     res.json({ data: { ...runDto(run), targets: targets.map(runTargetDto) } });
   }
 
@@ -1004,7 +1025,7 @@ function rmmApiRouter(deps) {
     if (!permit(req, res, "rmm.jobs.edit")) return;
     const input = validateJobRun(req.body);
     if (input.error) return fail(res, 400, "validation_error", input.error);
-    const job = await loadJob(id);
+    const job = await loadJob(id, req);
     if (!job) return fail(res, 404, "not_found", "Job nicht gefunden.");
     const db = pool();
     // Recht jedes Schritts wie in der Oberfläche — vorab, damit die Antwort das Recht nennt.
@@ -1014,6 +1035,9 @@ function rmmApiRouter(deps) {
     }
     if (job.customer_id && (await isDemo(job.customer_id))) return fail(res, 403, "forbidden", "Demo-Kunde: Aktionen über die API sind gesperrt (lesen geht).");
     let agents = await d.resolveJobTargets(db, job, {});
+    // Globaler Job eines beschränkten Besitzers: nur Ziele im Kundenkreis (die Route der Oberfläche
+    // lehnt fremde Ziele ohnehin ganz ab).
+    if (req.apiScope) agents = req.apiScope.filterRows(agents, "customer_id");
     if (input.value.groupId) {
       const inGroup = new Set((await d.resolveJobTargets(db, job, { groupId: input.value.groupId })).map((a) => a.id));
       agents = agents.filter((a) => inGroup.has(a.id));
@@ -1049,7 +1073,7 @@ function rmmApiRouter(deps) {
 
   async function devicePolicy(req, res, ref) {
     if (!permit(req, res, "rmm.view")) return;
-    const found = await loadDevice(ref);
+    const found = await loadVisibleDevice(req, ref);
     if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
     let agent = found.agent;
     if (!agent) {
@@ -1071,17 +1095,17 @@ function rmmApiRouter(deps) {
       let decoded = raw;
       try { decoded = decodeURIComponent(raw); } catch { decoded = ""; }
       const ref = parseDeviceRef(decoded);
-      const found = ref ? await loadDevice(ref) : null;
+      const found = ref ? await loadVisibleDevice(req, ref) : null;
       if (!found) return fail(res, 404, "not_found", "Gerät nicht gefunden.");
       return res.json({ data: { customer: customerRef(found.customer) } });
     }
     const id = intId(raw);
     if (kind === "alerts") {
       const a = id ? await loadAlert(id) : null;
-      if (!a) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
+      if (!a || !visible(req, a.customer_id)) return fail(res, 404, "not_found", "Alarm nicht gefunden.");
       return res.json({ data: { customer: customerRef(a) } });
     }
-    const job = id ? await loadJob(id) : null;
+    const job = id ? await loadJob(id, req) : null;
     if (!job) return fail(res, 404, "not_found", "Job nicht gefunden.");
     return res.json({ data: { customer: job.customer_id ? customerRef(job) : null } });
   }
@@ -1090,7 +1114,7 @@ function rmmApiRouter(deps) {
     if (!permit(req, res, "rmm.view")) return;
     const c = (await pool().query(
       `SELECT id, central_id, name AS customer_name FROM customers c WHERE central_id = $1 AND ${CUSTOMER_OK_SQL("c")}`, [central])).rows[0];
-    if (!c) return fail(res, 404, "not_found", "Kunde nicht gefunden.");
+    if (!c || !visible(req, c.id)) return fail(res, 404, "not_found", "Kunde nicht gefunden.");
     const [summary, health] = await Promise.all([d.customerSummary(pool(), c.id), d.customerHealth ? d.customerHealth(pool(), c.id) : null]);
     res.json({ data: customerRmmDto(summary, health, c) });
   }
@@ -1151,6 +1175,11 @@ function rmmApiRouter(deps) {
       if (!route) return fail(res, 404, "not_found", "Unbekannter Endpunkt.");
       req.apiPerms = await d.ownerPermissions(actor);
       if (!(req.apiPerms instanceof Set)) req.apiPerms = new Set(req.apiPerms || []);
+      // Kundenkreis des Besitzers (P6). Uid nur, wenn tickets sie schickt (X-Api-Actor-Uid).
+      // Uid des Besitzers: X-Api-Actor-Uid, sonst X-Console-Uid (Vertrag tickets, kk2-tickets).
+      const uid = String((req.get && (req.get("x-api-actor-uid") || req.get("x-console-uid"))) || "").trim();
+      req.apiActorUid = UID_RE.test(uid) ? uid : "";
+      if (d.ownerScope) req.apiScope = await d.ownerScope(actor, req.apiActorUid || undefined);
       return await route[2](req, res, route[1].exec(path));
     } catch (err) {
       console.error(JSON.stringify({ at: "rmm-api", error: (err && err.message) || String(err) }));

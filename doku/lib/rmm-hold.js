@@ -258,7 +258,7 @@ async function notifyAdmins(db, hold) {
   try {
     const notify = state.notify || require("@emha/stack-core/stack-mail").notify;
     const names = (await db.query(
-      `SELECT c.name AS customer_name, a.hostname
+      `SELECT c.name AS customer_name, c.central_id AS customer_central, a.hostname
          FROM (SELECT $1::int AS customer_id, $2::int AS agent_id) x
          LEFT JOIN customers c ON c.id = x.customer_id
          LEFT JOIN rmm_agents a ON a.id = x.agent_id`, [hold.customer_id, hold.agent_id])).rows[0] || {};
@@ -280,6 +280,8 @@ async function notifyAdmins(db, hold) {
       recipients: { groups: ["admins", "tool-doku"] },
       subject: `Bedenkzeit: ${hold.summary}${names.customer_name ? ` (${names.customer_name})` : ""}`.slice(0, 200),
       text, url: link, dedupeKey: `rmm-hold-${hold.id}`,
+      // Kundenkreis (P7): nur wer den Kunden sieht (oder unbeschränkt ist); ein globaler Antrag nur an Unbeschränkte.
+      customerId: require("./notify-audience").forCustomer(names.customer_central),
     });
     if (r && r.ok) {
       await db.query(`UPDATE rmm_holds SET notified_at = now(), notify_error = '' WHERE id = $1`, [hold.id]);

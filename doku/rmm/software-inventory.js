@@ -289,7 +289,7 @@ async function runCve(pool, { apiKey = process.env.NVD_API_KEY || "", maxRequest
 
 // --- Oberfläche ---------------------------------------------------------------------------------
 
-const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
+const { scopeOf, requireUnrestricted, unrestricted } = require("../lib/rmm-scope");
 
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // Bestand: gruppiert nach Programm (normalisiert), mit Versionen und Anzahl Geräte.
@@ -299,7 +299,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const customerId = Number(req.query.customer) || null;
     // Kundenkreis: nur Geräte sichtbarer Kunden (auch die Versionen hinter der CVE-Zahl).
     const sc = scopeOf(req);
-    const xScope = sc.all ? "" : ` AND x.agent_id IN (SELECT id FROM rmm_agents WHERE ${sc.sql("customer_id")})`;
+    const xScope = unrestricted(sc, "cve-versionen") ? "" : ` AND x.agent_id IN (SELECT id FROM rmm_agents WHERE ${sc.sql("customer_id")})`;
     const { rows } = await pool.query(
       `SELECT s.name_key, min(s.name) AS name, max(s.publisher) AS publisher,
               count(DISTINCT s.agent_id)::int AS devices,

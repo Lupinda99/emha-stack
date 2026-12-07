@@ -165,16 +165,23 @@ function lookupFor(method, path) {
   return { sql: ref.sql, id: ref.id };
 }
 
-function trashedCustomerGuard(getPool) {
+// scopeOf(req) (optional, Review W1 Nr. 6): Kundenkreis der Anfrage. Liegt der Kunde im Papierkorb
+// UND außerhalb des Kreises, kommt dieselbe 404 wie für eine fremde/unbekannte ID beim Riegel
+// („Nicht gefunden") — sonst verriete der Papierkorb-Hinweis, dass die fremde ID existiert.
+function trashedCustomerGuard(getPool, { scopeOf = null } = {}) {
   return async (req, res, next) => {
     const hit = lookupFor(req.method, req.path);
     if (!hit) return next();
     try {
       const { rows } = await getPool().query(
-        `SELECT c.deleted_at IS NOT NULL AS trashed FROM customers c WHERE c.id = (${hit.sql})`,
+        `SELECT c.id, c.deleted_at IS NOT NULL AS trashed FROM customers c WHERE c.id = (${hit.sql})`,
         [hit.id]
       );
       if (rows.length > 0 && rows[0].trashed) {
+        if (scopeOf) {
+          const sc = await scopeOf(req);
+          if (sc && !sc.has(rows[0].id)) return res.status(404).json({ error: "Nicht gefunden" });
+        }
         return res.status(404).json({ error: "Nicht gefunden — der Kunde liegt im Papierkorb." });
       }
       return next();

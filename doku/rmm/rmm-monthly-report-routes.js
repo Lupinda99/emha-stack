@@ -28,6 +28,7 @@ const rateLimit = require("../rate-limit");
 const alertKinds = require("../lib/alert-kinds");
 const deviceAge = require("../public/device-age");
 const { scopeOf } = require("../lib/rmm-scope");
+const audience = require("../lib/notify-audience");
 
 const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
 const ALERT_STATUS_LABEL = { open: "Offen", acknowledged: "Bestätigt", resolved: "Behoben", suppressed: "Unterdrückt" };
@@ -577,7 +578,8 @@ function inSendWindow(now) {
 // direkt zu benutzen) — dieselbe Trennung wie `collectDeps` in lib/deadline-digest.js, damit sich
 // Zeitfenster, Monatsmerker und die Versandschleife selbst ohne Datenbank testen lassen
 // (rmm-monthly-report-routes.test.js). register() unten verdrahtet die echten Funktionen.
-function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, baseUrl, log = console }) {
+// centralOf(ids) (optional): Map lokale Kunden-ID → zentrale Kennung für den Kundenkreis (P7, lib/notify-audience.js).
+function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, baseUrl, log = console, centralOf = null }) {
   let lastMonth = null;
   let running = false;
 
@@ -596,7 +598,7 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
         if (!report || !report.devices.total) continue;
         const buffer = await buildPdf(report);
         items.push({
-          report, buffer, pdfBytes: buffer.length,
+          customerId: c.id, report, buffer, pdfBytes: buffer.length,
           filename: R.reportFileName(report.customer.name, month),
         });
       }
@@ -625,6 +627,9 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
           })),
         };
         if (baseUrl) payload.url = `${baseUrl}/#/rmm`;
+        // Kundenkreis (P7): Sammelmail über mehrere Kunden nur an Unbeschränkte, über einen Kunden an dessen Kreis.
+        const customerId = await audience.forCustomers(part.map((it) => it.customerId), centralOf);
+        if (customerId) payload.customerId = customerId;
         const r = await notify(payload);
         if (r && r.ok) {
           sentCustomers += part.length;

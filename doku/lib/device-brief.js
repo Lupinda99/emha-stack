@@ -18,7 +18,9 @@
 "use strict";
 
 const { secretMatches } = require("../central-customers");
-// Dienstpfad (Gerätekarte für andere Apps): rechnet bis zur Welle „Dienstpfade“ mit SYSTEM, der Aufrufer filtert.
+// Dienstpfad (Gerätekarte für tickets): Kundenkreis des genannten Benutzers (?user=, P6). Liegt der Kunde
+// des Geräts außerhalb, ist die Antwort `{}` wie bei einem unbekannten Gerät. Ohne Kreis (Tests, alte
+// Verdrahtung) SYSTEM.
 const { SYSTEM } = require("@emha/stack-core/stack-scope");
 
 const KEY_RE = /^[gr][1-9]\d{0,9}$/;
@@ -91,9 +93,9 @@ function agentWord(agent, now = Date.now()) {
 // Befehle, Updates und Fernsitzungen des einen Geräts (nicht Alarme — die stehen eigens da —, nicht
 // den Doku-Verlauf), jeweils die fünf neuesten; der Aufrufer mischt und kürzt. Der Datenzugriff ist
 // der der RMM-Aktivitätsliste (lib/rmm-overview-data.js), nicht eine zweite Fassung davon.
-async function activityFor(pool, { customerId, deviceId }, { overview } = {}) {
+async function activityFor(pool, { customerId, deviceId, kk = SYSTEM }, { overview } = {}) {
   const o = overview || require("./rmm-overview-data");
-  const { scope, notFound } = await o.resolveScope(pool, { customerId, device: { kind: "g", id: deviceId } }, SYSTEM);
+  const { scope, notFound } = await o.resolveScope(pool, { customerId, device: { kind: "g", id: deviceId } }, kk || SYSTEM);
   if (notFound || !scope) return [];
   const lists = await Promise.all(["commands", "updates", "remote"].map((kind) =>
     o.loadActivity(pool, scope, { customerId, device: { kind: "g", id: deviceId }, limit: ACTIVITY_LIMIT, kind, days: null, before: null }, { canChanges: false })
@@ -111,13 +113,15 @@ async function healthFor(pool, { agentId, now = Date.now() }) {
 const when = (row) => Date.parse(row.at) || 0;
 
 // key: g<id> | r<id>. perms: Set der Rechte des Aufrufers oder null (→ `{}`).
-async function buildBrief(pool, key, { perms, customer = null, now = Date.now(), activityOf = activityFor, healthOf = healthFor } = {}) {
+// scope: Kundenkreis des Benutzers (stack-scope) oder null (ungefiltert).
+async function buildBrief(pool, key, { perms, customer = null, now = Date.now(), activityOf = activityFor, healthOf = healthFor, scope = null } = {}) {
   if (!(perms instanceof Set) || !KEY_RE.test(String(key || ""))) return {};
   const general = key[0] === "g";
   const id = Number(key.slice(1));
   const found = (await pool.query(general ? GENERAL_SQL : RACK_SQL, [id])).rows[0];
   if (!found) return {};
   if (customer && found.central_id !== customer) return {};
+  if (scope && !scope.has(found.customer_id)) return {};
 
   const rmm = general && perms.has("rmm.view");
   const secrets = general && perms.has("doku.secrets");
@@ -126,7 +130,7 @@ async function buildBrief(pool, key, { perms, customer = null, now = Date.now(),
     rmm ? pool.query(METRICS_SQL, [id]) : null,
     rmm ? pool.query(ALERTS_SQL, [id]) : null,
     secrets ? pool.query(SECRET_COUNT_SQL, [id]) : null,
-    rmm ? Promise.resolve().then(() => activityOf(pool, { customerId: found.customer_id, deviceId: id })).catch(() => []) : null,
+    rmm ? Promise.resolve().then(() => activityOf(pool, { customerId: found.customer_id, deviceId: id, kk: scope || SYSTEM })).catch(() => []) : null,
   ]);
 
   const agent = agentRes && agentRes.rows[0] ? agentRes.rows[0] : null;
@@ -180,7 +184,8 @@ async function buildBrief(pool, key, { perms, customer = null, now = Date.now(),
 // Dienst-Endpunkte: Dienst-Token von tickets, sonst 404.
 // permissionsOf(req) → Promise<Set|null>; ?customer= (zentrale Kundenkennung) bindet das Gerät an den
 // Kunden des Tickets, passt es nicht, ist die Antwort `{}`.
-function briefRouter({ getPool, permissionsOf, activityOf, healthOf }) {
+// scopeOf(req) → Promise<Scope|null> (P6): Kundenkreis des Benutzers aus ?user=.
+function briefRouter({ getPool, permissionsOf, activityOf, healthOf, scopeOf = null }) {
   return function briefMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const m = /^\/([^/]+)\/brief\/?$/.exec(req.path || "");
@@ -189,7 +194,11 @@ function briefRouter({ getPool, permissionsOf, activityOf, healthOf }) {
     if (!KEY_RE.test(m[1])) return res.status(400).json({ error: "Ungültiger Geräteschlüssel." });
     const customer = req.query && req.query.customer ? String(req.query.customer).trim().slice(0, 64) : null;
     Promise.resolve(permissionsOf(req))
-      .then((perms) => buildBrief(getPool(), m[1], { perms, customer, activityOf: activityOf || undefined, healthOf: healthOf || undefined }))
+      .then(async (perms) => buildBrief(getPool(), m[1], {
+        perms, customer, activityOf: activityOf || undefined, healthOf: healthOf || undefined,
+        // Ohne Rechtemenge (kein Aufrufer) gibt es ohnehin `{}` — dann auch keinen Abruf des Kreises.
+        scope: perms && scopeOf ? await scopeOf(req) : null,
+      }))
       .then((brief) => {
         res.set("Cache-Control", "no-store");
         res.json(brief);

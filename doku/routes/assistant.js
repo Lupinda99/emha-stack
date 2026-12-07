@@ -7,6 +7,7 @@ const rateLimit = require("../rate-limit");
 const centralCustomers = require("../central-customers");
 const anthropicGuard = require("../lib/anthropic-guard");
 const { rebootProposal } = require("../lib/assistant-reboot");
+const { scopeOf } = require("../lib/rmm-scope");
 
 module.exports = function register(app, deps) {
   const { ASSISTANT_HANDOFF, SERVICE_READY, DEVICE_TYPES, DOMAIN, anthropic, currentUser,
@@ -243,6 +244,8 @@ module.exports = function register(app, deps) {
           // know prüft seit 2026-12-02 das Leserecht des Endnutzers (know.lesen) selbst.
           "X-Console-Actor": u8(headerUtf8(req, "X-Authentik-Username").slice(0, 150)),
           "X-Console-Groups": u8(headerUtf8(req, "X-Authentik-Groups")),
+          // Uid für den Kundenkreis in know (Vertrag kk2); nur wenn bekannt.
+          ...(/^[A-Za-z0-9._:-]{1,128}$/.test(headerUtf8(req, "X-Authentik-Uid")) ? { "X-Console-Uid": headerUtf8(req, "X-Authentik-Uid") } : {}),
         },
         body: JSON.stringify({ question, history: [] }),
         signal: controller.signal,
@@ -265,10 +268,13 @@ module.exports = function register(app, deps) {
   // Schränke, Geräte, Ports oder Verbindungen: vorher las ein Aufruf ohne customerId die Topologie
   // ALLER Kunden und schickte sie mit — mehr Kundendaten nach außen, als eine Frage je braucht.
   // Der Assistent fragt dann nach dem Kunden; mit geöffnetem Kunden gilt der Filter unten.
-  async function buildAssistantContext(scopeCustomerId) {
+  // Kundenkreis (Spec 4.5, P6): `kk` ist req.scope. Die Namensliste und jede Topologie kommen nur aus
+  // Kunden im Kreis — ein beschränktes Konto schickt dem Modell nie den Namen eines fremden Kunden.
+  async function buildAssistantContext(scopeCustomerId, kk) {
     const scoped = Number.isInteger(scopeCustomerId) && scopeCustomerId > 0;
+    const customerList = `SELECT id, name FROM customers WHERE deleted_at IS NULL AND ${kk.sql("id")} ORDER BY name`;
     if (!scoped) {
-      const { rows } = await pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY name`);
+      const { rows } = await pool.query(customerList);
       return (
         rows.map((c) => `Kunde "${c.name}" (customer_id=${c.id})\n`).join("") +
         "\nKEIN KUNDE GEÖFFNET: Schränke, Geräte, Ports und Verbindungen werden nur mit Kundenbezug mitgeschickt. " +
@@ -279,7 +285,7 @@ module.exports = function register(app, deps) {
     const [customers, racks, devices, ports, connections] = await Promise.all([
       // Alle Namen (ohne Topologie) bleiben drin: nur so erkennt das Modell, dass eine Anfrage einen
       // ANDEREN Kunden meint, statt sie auf die Schränke des geöffneten zu legen.
-      pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY name`),
+      pool.query(customerList),
       pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, id),
       pool.query(
         `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u
@@ -425,12 +431,13 @@ module.exports = function register(app, deps) {
   }
 
   // Kundenname → lokale Kundennummer (dieselbe Menge wie die Kundenliste im Prompt: deleted_at IS NULL).
-  async function assistantCustomerByName(name) {
+  // kk: Kundenkreis (P6) — nur Kunden, die auch in der Namensliste des Prompts stehen.
+  async function assistantCustomerByName(name, kk) {
     const text = String(name || "").trim();
     if (!text) return null;
     const { rows } = await pool.query(
       `SELECT id::text AS key, name, lower(btrim(name)) = lower($1) AS exact
-       FROM customers WHERE deleted_at IS NULL AND name ILIKE '%' || $2 || '%'
+       FROM customers WHERE deleted_at IS NULL AND ${kk.sql("id")} AND name ILIKE '%' || $2 || '%'
       ORDER BY 3 DESC, 2 LIMIT 6`,
       [text, likePattern(text)]
     );
@@ -497,7 +504,11 @@ module.exports = function register(app, deps) {
       if (!Number.isInteger(scopeCustomerId) && typeof pageContext.customer === "string" && pageContext.customer) {
         scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
       }
-      const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
+      // Kundenkreis (P6): ein Kunde im Seitenkontext außerhalb des Kreises zählt wie keiner — dann gehen
+      // nur die Namen der eigenen Kunden an das Modell, nie die Topologie eines fremden.
+      const kk = scopeOf(req);
+      if (Number.isInteger(scopeCustomerId) && !kk.has(scopeCustomerId)) scopeCustomerId = undefined;
+      const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined, kk);
       // Geöffnetes Gerät (device-page-ui.js): zählt nur, wenn es zum Kunden im Blick gehört — sonst
       // weiß der Assistent nichts davon („dieses Gerät“ führt dann zur Rückfrage).
       const openDevice = Number.isInteger(scopeCustomerId)
@@ -599,10 +610,10 @@ module.exports = function register(app, deps) {
         // Dieselbe Menge wie die Kundenliste im Prompt (buildAssistantContext: deleted_at IS NULL) — nie
         // eine Kennung, die das Modell nicht gesehen haben kann.
         centralIdOf: async (localId) => {
-          const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [localId]);
+          const { rows } = await pool.query(`SELECT central_id FROM customers WHERE id = $1 AND deleted_at IS NULL AND ${kk.sql("id")}`, [localId]);
           return rows[0] && rows[0].central_id ? String(rows[0].central_id) : null;
         },
-        customerByName: assistantCustomerByName,
+        customerByName: (name) => assistantCustomerByName(name, kk),
         // Gerät (Name, Zahl, „dieses Gerät“) nur innerhalb des Kunden im Blick; ein Schlüssel, der nicht
         // zu ihm gehört, fällt weg. Ohne Kunde im Blick gibt es keine Geräteauflösung.
         openDevice,

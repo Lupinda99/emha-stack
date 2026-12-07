@@ -9,7 +9,7 @@
 "use strict";
 const library = require("./script-library");
 const scripts = require("./scripts");
-const { scopeOf, allows } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -104,7 +104,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (targetId) {
       const target = (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1 AND ${scopeOf(req).sqlOrGlobal("customer_id")}`, [targetId])).rows[0];
       if (!target) return res.status(404).json({ error: "Skript nicht gefunden." });
-      if (!target.customer_id && !scopeOf(req).all) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
+      if (!target.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
       if (target.library_id !== entry.id) {
         return res.status(409).json({ error: "Dieses Skript stammt nicht aus diesem Bibliothekseintrag." });
       }

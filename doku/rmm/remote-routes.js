@@ -40,6 +40,7 @@ const commandState = require("./command-state");
 const commandGuard = require("../lib/command-guard");
 const meshControl = require("../lib/mesh-control");
 const meshUsersLib = require("../lib/mesh-users");
+const { unrestricted } = require("../lib/rmm-scope");
 
 const MODES = ["desktop", "terminal", "files"];
 const MODE_LABELS = { desktop: "Bildschirm", terminal: "Konsole", files: "Dateien" };
@@ -286,8 +287,9 @@ function register(app, {
     res.set("Cache-Control", "no-store");
     const user = req.header("X-Authentik-Username") || "";
     // Kundenkreis: die MeshCentral-Oberfläche zeigt die Geräte ALLER Kunden — für beschränkte Konten zu
-    // (Fernsteuerung je Gerät bleibt über /api/agents/:id/… möglich). Ohne Riegel (kein req.scope) wie bisher.
-    const restricted = Boolean(req.scope && !req.scope.all);
+    // (auch die Sitzung je Gerät, deren Adresse durch diese Schranke läuft; deshalb lehnt
+    // POST /api/agents/:id/remote/session Beschränkte gleich ab). Ohne Riegel (kein req.scope) wie bisher.
+    const restricted = Boolean(req.scope && !unrestricted(req.scope, "fernsteuerung-gate"));
     if (user && !restricted && hasPermission(req, "rmm.remote.desktop")) return res.status(204).end();
     if (user && forwardedPath(req) === "/") {
       logAudit(pool, {
@@ -393,6 +395,14 @@ function register(app, {
     if (!configured()) return res.status(503).json({ error: "Die Fernsteuerung ist auf diesem Server nicht eingerichtet." });
     const agent = await agentFor(req, res);
     if (!agent) return;
+    // Review W1 Nr. 9 (geklärt im Caddyfile, remote.{$DOMAIN}): die Sitzungsadresse (?login=…&gotonode=…)
+    // läuft durch dieselbe Schranke /api/remote/gate wie die ganze Oberfläche — für Konten mit
+    // Kundenbeschränkung zu. Strengere Variante: gar kein Recht und kein Login-Token anlegen, statt ein
+    // Recht zu vergeben, das nur hinter der gesperrten Schranke nutzbar wäre. Öffnen für Beschränkte
+    // (Schranke für Konten mit eigenem MeshCentral-Benutzer) entscheidet der Betreiber.
+    if (req.scope && !unrestricted(req.scope, "fernsteuerung-sitzung")) {
+      return res.status(403).json({ error: "Die Fernsteuerung läuft über eine Oberfläche, die für Konten mit Kundenbeschränkung gesperrt ist." });
+    }
     if (!agent.mesh_node_id) return res.status(409).json({ error: "Auf diesem Gerät ist die Fernsteuerung noch nicht eingerichtet." });
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const consent = eff.values.remoteConsent;

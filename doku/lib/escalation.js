@@ -208,6 +208,7 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   msg.text = `Eskalationsstufe ${no} — bisher hat niemand den Alarm bestätigt.\n${msg.text}`;
   msg.dedupe = `rmm-${alert.id}-${rule.id}-stage-${no}-${c.attempts}`;
   msg.alert = alertRef(alert);
+  msg.customerCentral = alert.customer_central_id || null; // Kundenkreis (P7), nicht im Webhook-Inhalt
   const pseudo = { id: rule.id, name: rule.name, channel: stage.channel, recipients, customer_id: rule.customer_id };
   const r = await notifier.attempt(db, pseudo, () => ({}), msg, { stackMail: deps.stackMail, env: deps.env, fetchImpl: deps.fetchImpl });
   // Teilerfolg (eine von mehreren Nummern gescheitert) gilt als zugestellt: ein neuer Versuch ginge
@@ -228,6 +229,7 @@ async function sendResolved(db, rule, alert, fire, deps) {
   const msg = notifier.messageFor("resolved", alert, deps.baseUrl);
   msg.dedupe = `rmm-${alert.id}-${rule.id}-stage-${fire.stage_no}-resolved`;
   msg.alert = alertRef(alert);
+  msg.customerCentral = alert.customer_central_id || null; // Kundenkreis (P7), nicht im Webhook-Inhalt
   const pseudo = { id: rule.id, name: rule.name, channel: fire.channel, recipients: fire.recipients, customer_id: rule.customer_id };
   const r = await notifier.attempt(db, pseudo, () => ({}), msg, { stackMail: deps.stackMail, env: deps.env, fetchImpl: deps.fetchImpl });
   const status = r.ok ? "sent" : r.skipped ? "skipped" : "failed";

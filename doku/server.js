@@ -79,7 +79,7 @@ const deps = {
   get assertUniqueInCustomer() { return assertUniqueInCustomer; },
   get auditSecretReveal() { return auditSecretReveal; },
   get autoLinkGeneralDevice() { return autoLinkGeneralDevice; }, get branding() { return branding; },
-  get briefPermissionSet() { return briefPermissionSet; },
+  get briefPermissionSet() { return briefPermissionSet; }, get callerScope() { return callerScope; },
   get buildItDokuPdfBuffer() { return buildItDokuPdfBuffer; },
   get buildRackPdfBuffer() { return buildRackPdfBuffer; },
   get buildWindowsImportPreview() { return buildWindowsImportPreview; },
@@ -221,6 +221,9 @@ app.use(
       return rmmApiLoopback.call(args);
     },
     ownerPermissions: (username) => apiOwnerPermissions(username),
+    // Kundenkreis des Besitzers (P6): Lesen gefiltert wie in der Oberfläche; Handlungen laufen über
+    // den Selbstaufruf ohnehin durch den Riegel.
+    ownerScope: (username, uid) => apiOwnerScope(username, uid),
     ownerEmail: (username) => rmmApiOwnerEmail(username),
     demoAmong: (db, ids) => require("./lib/demo-customers").among(db, ids),
     haltState: (db, agent) => commandGuard.haltState(db, agent),
@@ -461,7 +464,8 @@ const pool = dbPool.attachErrorLog(new Pool({
 
 // Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
 // Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
-app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool));
+// Review W1 Nr. 6: mit dem Kundenkreis (scopes steht weiter unten, wird erst je Anfrage gebraucht).
+app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool, { scopeOf: (req) => scopes.load(req) }));
 // „Einträge in den Papierkorb legen" und „Exporte" (Rollen, 2026-09-25): je ein Recht für alle
 // Lösch- bzw. Exportwege, statt es an jeder Route einzeln zu prüfen. Die Pfadlisten stehen in
 // lib/permission-gates.js, permission-gates.test.js hält sie vollständig.
@@ -993,7 +997,7 @@ const { getRackFullData, racksForCustomer, overlaps: rackOverlaps, createPorts: 
 // Ziel-URL selbst aus der Umgebung (Dienst-Token per serviceFetch,
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
 // Der Aufrufer geht an tickets weiter (X-Console-Actor/-Groups); tickets filtert nach seinen eigenen Rechten.
-const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean) });
+const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean), uid: headerUtf8(req, "X-Authentik-Uid") });
 require("./device-file-routes").register(app, { pool, hasPermission, callerOf, centralPermission: require("./lib/central-permission").createCentralPermission(deps) });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
@@ -1153,7 +1157,7 @@ async function expiringCredentialRows(days, customerId, activeOnly) {
 }
 
 // Globale Suche, Rechtemengen für Dienstaufrufe, Verlauf → routes/search.js
-const { apiOwnerPermissions, briefPermissionSet, consoleMayViewAgents, consolePermissionSet, globalSearch } = require("./routes/search")(app, deps);
+const { apiOwnerPermissions, apiOwnerScope, briefPermissionSet, callerScope, consoleMayViewAgents, consolePermissionSet, globalSearch } = require("./routes/search")(app, deps);
 
 // Ops-Assistent → routes/assistant.js
 require("./routes/assistant")(app, deps);

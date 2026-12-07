@@ -7,6 +7,7 @@ const deviceAudit = require("../lib/device-audit");
 const documentsRoutes = require("../documents-routes");
 const assetsRoutes = require("../assets-routes");
 const searchLinks = require("../lib/search-links");
+const { unrestricted } = require("../lib/rmm-scope");
 
 module.exports = function register(app, deps) {
   const { RECORD_TYPE_REGISTRY, getPermissions, hasPermission, headerUtf8, isAdminReq, pool, serviceAuth,
@@ -222,6 +223,34 @@ module.exports = function register(app, deps) {
     return getPermissions(view).set;
   }
 
+  // --- Kundenkreis auf Dienstpfaden (Spec 4.5, Paket P6) -------------------------------------------
+  // Nennt der Absender einen Benutzer (X-Console-Actor bzw. ?user=), rechnet doku dessen Kundenkreis
+  // genau wie für eine Browser-Anfrage (scopes.forUser) und filtert damit. null = kein Benutzer genannt
+  // (Systemaufruf): dann bleibt die Antwort ungefiltert, verantwortlich ist die aufrufende Route der
+  // anderen App (Bericht W4 kk2-doku, Tabelle der Dienstpfade).
+  //   trusted  Absender, deren Benutzer-Kopfzeilen gelten (wie bei den Rechtemengen oben)
+  //   user     Name, falls er nicht in X-Console-Actor steht (Gerätekarte: ?user=)
+  // Gruppen aus X-Console-Groups (vom Absender geprüft: nur „admins" hebt die Beschränkung auf),
+  // Authentik-Uid aus X-Console-Uid (Review N2: ohne Uid gilt eine Benutzerzeile mit gespeicherter
+  // Uid als „beschränkt, leer" — strenger, nie offener). Bei SCOPE_ENFORCE=off: „alle" ohne Abruf.
+  async function callerScope(req, { trusted = ["customers"], user, uid: uidOverride } = {}) {
+    if (!serviceAuth.trustCallerContext(req, trusted)) return null;
+    const name = String(user !== undefined ? user : headerUtf8(req, "X-Console-Actor")).trim().slice(0, 150);
+    if (!name) return null;
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    // Uid des genannten Kontos (X-Console-Uid, bei der Gerätekarte auch ?uid=): ohne sie gilt eine
+    // Benutzerzeile mit gespeicherter Uid in settings als „beschränkt, leer".
+    const rawUid = String(uidOverride || headerUtf8(req, "X-Console-Uid") || "").trim();
+    const uid = /^[A-Za-z0-9._:-]{1,128}$/.test(rawUid) ? rawUid : undefined;
+    return deps.scopes.forUser(name, groups, uid);
+  }
+
+  // Besitzer eines API-Schlüssels (lib/rmm-api.js): sein Kundenkreis, nie der Admin-Bypass (keine
+  // geprüften Gruppen, wie bei apiOwnerPermissions). Uid optional aus X-Api-Actor-Uid.
+  async function apiOwnerScope(username, uid) {
+    return deps.scopes.forUser(String(username || ""), [], uid || undefined);
+  }
+
   async function permissionSetFor(username, rawGroups) {
     if (!username) return null;
     const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
@@ -255,7 +284,7 @@ module.exports = function register(app, deps) {
     if (customerId) { params.push(customerId); where.push(`customer_id = $${params.length}`); }
     // Kundenkreis (P1): Beschränkte sehen nur Einträge zu Kunden im Kreis — keine ohne Kunden (deren
     // Text kann fremde Kunden nennen). Ein ?customer_id außerhalb ergibt die leere Liste.
-    if (!req.scope.all) where.push(req.scope.sql("customer_id"));
+    if (!unrestricted(req.scope, "verlauf-ohne-kunde")) where.push(req.scope.sql("customer_id"));
     if (requestId) { params.push(requestId); where.push(`request_id = $${params.length}`); }
     // Filter oben auf der Seite: Gegenstand (entity_type), Handlung (action), Suchtext, Zeitraum in Tagen.
     const entity = String(req.query.entity || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
@@ -286,5 +315,5 @@ module.exports = function register(app, deps) {
   });
 
 
-  return { apiOwnerPermissions, briefPermissionSet, consoleMayViewAgents, consolePermissionSet, globalSearch };
+  return { apiOwnerPermissions, apiOwnerScope, briefPermissionSet, callerScope, consoleMayViewAgents, consolePermissionSet, globalSearch };
 };

@@ -19,6 +19,12 @@ module.exports = function register(app, deps) {
   const consoleMayViewAgents = (...args) => deps.consoleMayViewAgents(...args);
   const consolePermissionSet = (...args) => deps.consolePermissionSet(...args);
   const globalSearch = (...args) => deps.globalSearch(...args);
+  // Kundenkreis des auf dem Dienstpfad genannten Benutzers (routes/search.js callerScope, P6); null =
+  // kein Benutzer genannt → ungefiltert (Verantwortung bei der aufrufenden Route).
+  const callerScope = (req, trusted) => deps.callerScope(req, { trusted });
+  const briefScope = (req) => deps.callerScope(req, {
+    trusted: ["tickets"], user: String((req.query && req.query.user) || ""), uid: String((req.query && req.query.uid) || ""),
+  });
 
   // Ansprechpartner aus dem Kundenstamm für buildEmergencyFacts (Notfallplan-Übernahme, K2,
   // 2026-09-24 Live-Test-Befund): dieselbe interne Route, mit der auch der Kundenstamm-Abgleich und
@@ -60,6 +66,8 @@ module.exports = function register(app, deps) {
       healthScore: (customerId, url) => require("../lib/health-score-store").summaryTile(deps.pool, customerId, { url }),
       // Kachel „Grundschutz" und Feld `grundschutz` (Paket G2). Erst beim Request ausgewertet (pool, TDZ).
       grundschutz: (customerId, url) => require("../lib/compliance-store").summaryTile(deps.pool, customerId, { url }),
+      // Kundenkreis (P6): mit X-Console-Actor ist ein fremder Kunde unbekannt (404).
+      scopeFor: callerScope,
     })
   );
 
@@ -91,7 +99,9 @@ module.exports = function register(app, deps) {
     centralCustomers.internalConsoleRouter({
       getPool: () => deps.pool,
       domain: DOMAIN,
-      search: async (q, req) => globalSearch(q, { includeAgents: await consoleMayViewAgents(req) }),
+      // Dieselbe Suche wie GET /api/search, mit dem Kundenkreis des Aufrufers (scope vom Router, P6).
+      search: async (q, req, scope) => globalSearch(q, { includeAgents: await consoleMayViewAgents(req), scope }),
+      scopeFor: callerScope,
       expiringAssets: assetsRoutes.expiringAssets,
       expiringLicenses: expiringLicenseRows,
       expiringCredentials: expiringCredentialRows,
@@ -127,7 +137,7 @@ module.exports = function register(app, deps) {
   // Alarme/Agent nur mit rmm.view, Zugangsdaten nur als Zahl und nur mit doku.secrets.
   app.use(
     "/api/internal/related",
-    require("../lib/related").relatedRouter({ getPool: () => deps.pool, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req) })
+    require("../lib/related").relatedRouter({ getPool: () => deps.pool, domain: DOMAIN, permissionsOf: (req) => consolePermissionSet(req), scopeOf: (req) => callerScope(req, ["customers"]) })
   );
   // Gerätekarte der Ticketakte (Paket rmm-im-ticket, D4): GET /api/internal/devices/:key/brief. Absender
   // nur tickets (Dienst-Token), VOR der Sperre wie die Endpunkte
@@ -135,7 +145,7 @@ module.exports = function register(app, deps) {
   // briefPermissionSet() — ohne Aufrufer oder tool-doku antwortet die Route `{}` (lib/device-brief.js).
   app.use(
     "/api/internal/devices",
-    require("../lib/device-brief").briefRouter({ getPool: () => deps.pool, permissionsOf: (req) => briefPermissionSet(req) })
+    require("../lib/device-brief").briefRouter({ getPool: () => deps.pool, permissionsOf: (req) => briefPermissionSet(req), scopeOf: briefScope })
   );
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleiches Geheimnis und
   // gleiche Stelle wie die Fan-out-Endpunkte darüber (vor der App-Sperre), sonst 404.
