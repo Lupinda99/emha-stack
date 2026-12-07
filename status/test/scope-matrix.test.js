@@ -208,7 +208,7 @@ test("Probebetrieb (log): beschränkte Konten sehen alles, nichts wird verweiger
 // --- 3. nur-unbeschraenkt, öffentliche Wege ---------------------------------------------------------
 test("kundenübergreifende Verwaltung: beschränkt = 404, unbeschränkt wie bisher", async () => {
   const reads = ["/api/alert-log", "/api/alert-rules", "/api/alert-channels"];
-  const writes = [["POST", "/api/alert-rules", {}], ["PUT", "/api/alert-rules/1", {}], ["DELETE", "/api/alert-rules/1"], ["POST", "/api/alert-channels/x/test", {}], ["POST", "/api/customers", { name: "Neu" }]];
+  const writes = [["POST", "/api/alert-rules", {}], ["PUT", "/api/alert-rules/1", {}], ["DELETE", "/api/alert-rules/1"], ["DELETE", "/api/customers/1"], ["POST", "/api/alert-channels/x/test", {}], ["POST", "/api/customers", { name: "Neu" }]];
   const unknown = await call("nurA", "GET", "/api/diese-route-gibt-es-nicht");
   for (const acct of ["nurA", "leer"]) {
     for (const p of reads) kit.assertSame404(await call(acct, "GET", p), unknown);
@@ -250,7 +250,6 @@ const CASES = {
   "POST /api/monitors/:id/escalate": { own: () => ({ p: `/api/monitors/${freshMonitor()}/escalate`, body: { to: "Chef" } }), other: (n) => `/api/monitors/${n}/escalate` },
   "POST /api/monitors/:id/link-ticket": { own: () => ({ p: `/api/monitors/${freshMonitor()}/link-ticket`, body: { ticketRef: "T-1" } }), other: (n) => `/api/monitors/${n}/link-ticket` },
   "PUT /api/customers/:id": { own: () => ({ p: `/api/customers/${freshCustomer()}`, body: { name: `Neu ${seq}` } }), other: (n) => `/api/customers/${n}` },
-  "DELETE /api/customers/:id": { own: () => ({ p: `/api/customers/${freshCustomer()}` }), other: (n) => `/api/customers/${n}` },
   "POST /api/maintenance/:id/localize": { own: () => ({ p: `/api/maintenance/${windowRow(null, ids.a, "Wegwerf")}/localize` }), other: (n) => `/api/maintenance/${n}/localize` },
   "DELETE /api/maintenance/:id": { own: () => ({ p: `/api/maintenance/${windowRow(null, ids.a, "Wegwerf")}` }), other: (n) => `/api/maintenance/${n}` },
   "POST /api/incidents/manual/:id/updates": { own: () => ({ p: `/api/incidents/manual/${ids.incA}/updates`, body: { status: "monitoring", message: "m" } }), other: (n) => `/api/incidents/manual/${n}/updates` },

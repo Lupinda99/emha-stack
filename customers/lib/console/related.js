@@ -88,6 +88,11 @@ async function related(db, { query, groups = [], actor = "", scope = null, fetch
     // Fremder Kunde (Rechte je Kunde): wie ein unbekannter — leer, kein Modul wird gefragt.
     if (scope && !scope.has(ref.id)) return { ref: ref.ref, groups: [], degraded: [] };
     customer = ref.id;
+  } else if (scope && !(scope.all && scope.strict === scope)) {
+    // Review Welle 1 (2026-12-08): Ticket-, Geräte- und andere Verweise tragen keine Kundenkennung, und die
+    // Module filtern ihre Antwort noch nicht nach Kundenkreis (Welle 2). Bis dahin bekommen Beschränkte
+    // „Verknüpft" nur für Kunden ihres Kreises.
+    return { ref: ref.ref, groups: [], degraded: [] };
   }
   const params = new URLSearchParams({ ref: ref.ref });
   if (customer) params.set("customer", customer);

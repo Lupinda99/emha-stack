@@ -100,7 +100,8 @@ module.exports = (db) => {
     // --- Kunden (lokaler Spiegel des Kundenstamms) ---
     { method: "GET", path: "/api/customers", class: "liste" },
     { method: "POST", path: "/api/customers", class: "nur-unbeschraenkt", note: "ein neuer Kunde läge nie im Kreis des Anlegers" },
-    { method: "PUT,DELETE", path: "/api/customers/:id", class: "kunde", customer: "id" },
+    { method: "PUT", path: "/api/customers/:id", class: "kunde", customer: "id" },
+    { method: "DELETE", path: "/api/customers/:id", class: "nur-unbeschraenkt", note: "löscht den Kunden zentral; im Kundenstamm ebenfalls nur Unbeschränkte" },
 
     // --- Wartungsfenster, Störungsmeldungen ---
     { method: "GET", path: "/api/maintenance", class: "liste" },

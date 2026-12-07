@@ -89,7 +89,7 @@ app.use("/api", express.json({ limit: "1mb" }));
 // den Routen der Oberfläche; fail-closed: ohne Auskunft von settings (nach Cache) 503.
 app.use("/api", perms.middleware(PERM_RULES));
 // Kundenkreis (Spec 2026-12-07, 4.5): Konten mit eingeschränktem Kundenkreis bekommen auf /api/* 403, weil diese App noch nicht nach Kunden filtert. Ohne Wirkung bei SCOPE_ENFORCE=off (Vorgabe).
-app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "go", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username"), skip: /^\/api\/(internal|health|conversions|beacon|hits)(\/|$)/i }));
+app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "go", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username"), skip: /^\/api\/(internal|health|conversions|beacon|hits\/[^/]+\/(client|gps))(\/|$)/i }));
 admin.mount(app);
 carriers.mount(app);
 mailings.mount(app);

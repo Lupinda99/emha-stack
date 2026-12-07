@@ -1291,7 +1291,8 @@ function createApp() {
         return res.json(customerRow(row));
       } catch (err) {
         if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
-        if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+        // Beschränkte erfahren nicht, welcher (womöglich fremde) Kunde den Namen schon trägt.
+        if (err.status === 409) return res.status(409).json(req.scope && !req.scope.all ? { error: "Name ist bereits vergeben" } : { error: err.message, existing: err.existing });
         throw err;
       }
     }
