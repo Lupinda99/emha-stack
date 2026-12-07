@@ -137,7 +137,10 @@ function dedupeHash(n, username) {
 }
 
 // n: validateNotify().value. Liefert { targets:[{username,name,email}], skipped:[{username,reason}] }.
-async function plan(db, n, { directory, now = Date.now() }) {
+// groupMemberAllowed (optional, async (username, n) → bool): Kundenkreis (Spec „Rechte je Kunde" 4.5) —
+// gilt nur für Empfänger, die über eine GRUPPE kommen. Einzeln genannte Benutzer hat die App selbst
+// ausgewählt und gefiltert; wer auch einzeln genannt ist, bleibt deshalb drin.
+async function plan(db, n, { directory, now = Date.now(), groupMemberAllowed = null }) {
   const skipped = [];
   const candidates = new Map();
   for (const username of n.users) {
@@ -145,9 +148,18 @@ async function plan(db, n, { directory, now = Date.now() }) {
     if (!u) skipped.push({ username, reason: "unbekannt" });
     else candidates.set(u.username, u);
   }
+  const outOfScope = new Set();
   for (const group of n.groups) {
     const members = await directory.groupMembers(group);
-    for (const u of members) if (!candidates.has(u.username)) candidates.set(u.username, u);
+    for (const u of members) {
+      if (candidates.has(u.username) || outOfScope.has(u.username)) continue;
+      if (groupMemberAllowed && !(await groupMemberAllowed(u.username, n))) {
+        outOfScope.add(u.username);
+        skipped.push({ username: u.username, reason: "kundenkreis" });
+        continue;
+      }
+      candidates.set(u.username, u);
+    }
   }
   db.prepare("DELETE FROM notify_dedupe WHERE ts < ?").run(now - DEDUPE_MS);
   const seenDedupe = db.prepare("SELECT 1 FROM notify_dedupe WHERE key = ? AND ts >= ?");
