@@ -209,8 +209,12 @@ const CUSTOMER_LOOKUPS = {
   protocol: "SELECT t.customer_id AS c FROM ticket_protocols x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
   appointment: "SELECT t.customer_id AS c FROM ticket_appointments x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
   checklist: "SELECT t.customer_id AS c FROM ticket_checklist x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
-  time: "SELECT customer_id AS c FROM time_entries WHERE id = ?",
-  material: "SELECT customer_id AS c FROM ticket_materials WHERE id = ?",
+  // Zeit und Material tragen einen eigenen (Abrechnungs-)Kunden; wird das Ticket ohne Mitnahme zu
+  // einem anderen Kunden verschoben, gehören sie zu zwei Kunden. Dann gilt der Eintrag für Beschränkte
+  // als unbekannt (NULL → 404), damit weder Nummer/Titel des fremden Tickets noch ein Verlaufseintrag
+  // dort erreichbar sind (Review Welle 1 Nr. 2).
+  time: "SELECT CASE WHEN x.customer_id = t.customer_id THEN t.customer_id END AS c FROM time_entries x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  material: "SELECT CASE WHEN x.customer_id = t.customer_id THEN t.customer_id END AS c FROM ticket_materials x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
   contract: "SELECT customer_id AS c FROM contracts WHERE id = ?",
   project: "SELECT customer_id AS c FROM projects WHERE id = ?",
   projectTask: "SELECT p.customer_id AS c FROM project_tasks x JOIN projects p ON p.id = x.project_id WHERE x.id = ?",

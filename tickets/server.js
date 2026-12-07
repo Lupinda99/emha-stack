@@ -6574,7 +6574,7 @@ function createApp(options = {}) {
       const ticket = Number.isInteger(ticketId) && ticketId > 0 ? q.ticket.get(ticketId) : null;
       if (!ticket || ticket.customer_id !== customerId) return res.status(400).json({ error: "Ticket gehört nicht zu diesem Kunden" });
     }
-    const report = leistungsnachweis(db, { customerId, from, to, ticketId });
+    const report = leistungsnachweis(db, { customerId, from, to, ticketId, scope: req.scope });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const ticketPart = ticketId ? `_T-${report.tickets[0] ? report.tickets[0].number : ticketId}` : "";
     const stem = `leistungsnachweis_${report.customer.name.slice(0, 60)}${ticketPart}_${from}_${to}`;

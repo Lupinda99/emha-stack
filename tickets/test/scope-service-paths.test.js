@@ -400,3 +400,34 @@ test("Kalender-Feed: nur Einsätze bei Kunden im Kreis des Feed-Besitzers", asyn
   const alle = await feed("unbeschraenkt");
   assert.ok(alle.text.includes(MARK_A) && alle.text.includes(MARK_B));
 });
+
+// --- 6. Review Welle 1 Nr. 2: Zeiteintrag bleibt beim Kunden, Ticket wandert weiter --------------------
+test("Zeiteintrag am verschobenen Ticket: für Beschränkte unbekannt, im Nachweis ohne fremde Ticketangaben", async () => {
+  const db = getDb();
+  const day = new Date().toISOString().slice(0, 10);
+  const t = await su("POST", "/api/tickets", { customerId: ids.A.customer, title: `Verschoben ${MARK_B}` });
+  assert.equal(t.status, 201, t.text);
+  const entry = Number(db.prepare("INSERT INTO time_entries (ticket_id, customer_id, author, minutes, billable, description, worked_on, created_at) VALUES (?, ?, ?, 30, 1, 'Arbeit', ?, ?)")
+    .run(t.data.id, ids.A.customer, ACC.nurA.username, day, Date.now()).lastInsertRowid);
+  db.prepare("UPDATE tickets SET customer_id = ? WHERE id = ?").run(ids.B.customer, t.data.id);
+
+  const asA = (method, url, body) => call(method, url, userHdr("nurA"), body);
+  for (const method of ["PUT", "DELETE"]) {
+    const fremd = await asA(method, `/api/time-entries/${entry}`, method === "PUT" ? { minutes: 45 } : undefined);
+    const unbekannt = await asA(method, "/api/time-entries/987654", method === "PUT" ? { minutes: 45 } : undefined);
+    assert.equal(fremd.status, 404, `${method}: ${fremd.text}`);
+    assert.equal(fremd.text, unbekannt.text, method);
+  }
+  assert.ok(db.prepare("SELECT 1 FROM time_entries WHERE id = ?").get(entry), "nicht gelöscht");
+
+  const url = `/api/reports/leistungsnachweis?customerId=${ids.A.customer}&from=${day}&to=${day}`;
+  const nachweisA = await asA("GET", url);
+  assert.equal(nachweisA.status, 200, nachweisA.text);
+  assert.ok(!has(nachweisA, MARK_B), "Titel des fremden Tickets nicht im Nachweis");
+  assert.ok(nachweisA.text.includes("Ticket eines anderen Kunden"));
+  assert.equal(nachweisA.data.totals.minutes >= 30, true, "die Leistung selbst bleibt im Nachweis");
+  const nachweisAlle = await call("GET", url, userHdr("unbeschraenkt"));
+  assert.ok(has(nachweisAlle, MARK_B), "unbeschränkt unverändert");
+  const liste = await asA("GET", `/api/time-entries?customerId=${ids.A.customer}`);
+  assert.ok(!has(liste, MARK_B));
+});
