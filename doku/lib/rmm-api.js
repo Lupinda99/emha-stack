@@ -36,6 +36,7 @@
 
 const crypto = require("crypto");
 const http = require("http");
+const { unrestricted } = require("./rmm-scope");
 
 const MAX_OUTPUT_BYTES = 16 * 1024;
 const MAX_JOB_TARGETS = 50;
@@ -979,13 +980,20 @@ function rmmApiRouter(deps) {
          LEFT JOIN customers c ON c.id = j.customer_id
          LEFT JOIN LATERAL (SELECT * FROM rmm_job_runs WHERE job_id = j.id ORDER BY started_at DESC LIMIT 1) r ON true
         WHERE (j.customer_id IS NULL OR (${CUSTOMER_OK_SQL("c")}))`;
-  const jobOut = (row) => jobDto(row, { labelOf, scheduleText: d.scheduleText ? d.scheduleText(row.schedule) : null });
+  // Review W4 doku Nr. 3: der letzte Lauf eines GLOBALEN Jobs zählt Ziele aller Kunden, und runOne
+  // lehnt ihn für Beschränkte ab — für sie also kein lastRun (wie targetCountScope in jobs-routes.js).
+  // Probebetrieb: bleibt, meldet aber (unrestricted).
+  const jobOut = (req) => (row) => {
+    const dto = jobDto(row, { labelOf, scheduleText: d.scheduleText ? d.scheduleText(row.schedule) : null });
+    if (row.customer_id == null && req.apiScope && !unrestricted(req.apiScope, "api-letzter-lauf")) dto.lastRun = null;
+    return dto;
+  };
 
   async function jobsList(req, res) {
     if (!permit(req, res, "rmm.view")) return;
     // Wie die Jobliste der Oberfläche (jobs-routes.js): eigene Kunden und globale Jobs lesen.
     const rows = (await pool().query(`${JOB_SELECT} AND ${scopeSqlOrGlobal(req, "j.customer_id")} ORDER BY lower(j.name), j.id`)).rows;
-    res.json({ data: rows.map(jobOut), nextCursor: null });
+    res.json({ data: rows.map(jobOut(req)), nextCursor: null });
   }
   async function loadJob(id, req) {
     const where = req ? ` AND ${scopeSqlOrGlobal(req, "j.customer_id")}` : "";
@@ -999,7 +1007,7 @@ function rmmApiRouter(deps) {
       `SELECT r.id, r.job_id, r.job_name, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at, r.cancelled_at,
               (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
          FROM rmm_job_runs r WHERE r.job_id = $1 AND ${scopeSql(req, "r.customer_id")} ORDER BY r.started_at DESC LIMIT 20`, [job.id])).rows;
-    res.json({ data: { ...jobOut(job), runs: runs.map(runDto) } });
+    res.json({ data: { ...jobOut(req)(job), runs: runs.map(runDto) } });
   }
   async function runOne(req, res, runId) {
     if (!permit(req, res, "rmm.view")) return;
