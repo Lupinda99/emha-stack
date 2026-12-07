@@ -629,6 +629,8 @@ async function execute(db, { action, run, rule, ctx, secret, step = null }) {
           text: [`${R.triggerLabel(run.event_type)} bei ${ctx.customer.name}${device ? `, Gerät ${device}` : ""}.`, `Öffnen: ${deviceUrl(ctx)}`].join("\n"),
           url: deviceUrl(ctx), severity: (ctx.alert && ctx.alert.severity) || "warning", kind: "opened",
           dedupe: `automation-${run.id}-${action.key}`,
+          // Kundenkreis (P7, lib/notify-audience.js): Gruppen über settings nur an Konten mit diesem Kunden.
+          customerCentral: ctx.customer.centralId,
           alert: { id: ctx.alert ? ctx.alert.id : null, customerId: run.customer_id, customer: ctx.customer.name, device, title: what, severity: (ctx.alert && ctx.alert.severity) || "warning", status: "open" },
         };
         const detail = await dep("notifier").sendTo(target, targetSecret, msg, { stackMail: dep("stackMail") });

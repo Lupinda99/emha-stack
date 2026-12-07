@@ -164,7 +164,8 @@ module.exports = function register(app, deps) {
       // Das Gerät muss demselben Kunden gehören — sonst könnte eine Zuordnung die Messwerte eines
       // Kunden an die Dokumentation eines anderen hängen.
       const devRes = await pool.query(`SELECT id, name, customer_id FROM general_devices WHERE id = $1`, [deviceId]);
-      if (devRes.rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
+      // Review W1 Nr. 5: Gerät eines Kunden außerhalb des Kreises wie ein unbekanntes (kein Existenz-Orakel).
+      if (devRes.rows.length === 0 || (req.scope && !req.scope.has(devRes.rows[0].customer_id))) return res.status(404).json({ error: "Gerät nicht gefunden" });
       if (devRes.rows[0].customer_id !== agent.customer_id) {
         return res.status(400).json({ error: "Gerät gehört zu einem anderen Kunden." });
       }

@@ -464,7 +464,8 @@ const pool = dbPool.attachErrorLog(new Pool({
 
 // Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
 // Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
-app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool));
+// Review W1 Nr. 6: mit dem Kundenkreis (scopes steht weiter unten, wird erst je Anfrage gebraucht).
+app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool, { scopeOf: (req) => scopes.load(req) }));
 // „Einträge in den Papierkorb legen" und „Exporte" (Rollen, 2026-09-25): je ein Recht für alle
 // Lösch- bzw. Exportwege, statt es an jeder Route einzeln zu prüfen. Die Pfadlisten stehen in
 // lib/permission-gates.js, permission-gates.test.js hält sie vollständig.

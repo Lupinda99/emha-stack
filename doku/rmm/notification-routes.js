@@ -173,6 +173,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     res.json({ items, channels: channels.map((c) => ({ id: c.id, name: c.name, kind: c.kind, kindLabel: c.kindLabel, hint: c.hint, active: c.active })), channelsError, mailConfigured: mail.ok && mail.configured, smsConfigured: sms.gatewayConfig(env).configured, smsDailyCap: cap });
   });
 
+  // Review W1 Nr. 2: Zeilen ohne Alarm (Automatik-SMS „Automatik „<Regel>“, Lauf #…“, interne Meldungen)
+  // gehören zu keinem sichtbaren Kunden — Beschränkte sehen nur Zeilen zu Alarmen ihres Kreises.
+  const logRowScope = (sc) => (unrestricted(sc, "protokoll-ohne-alarm") ? `(a.id IS NULL OR ${sc.sql("a.customer_id")})` : `(a.id IS NOT NULL AND ${sc.sql("a.customer_id")})`);
+
   app.get("/api/rmm/notification-log", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     // Kundenkreis: Zustellungen eigener und globaler Regeln, aber nur zu Alarmen sichtbarer Kunden.
@@ -180,7 +184,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     const { rows } = await pool.query(
       `SELECT l.id, l.kind, l.ok, l.skipped, l.detail, l.created_at, r.name AS rule_name, r.channel, a.title AS alert_title, a.device_name
          FROM rmm_notification_log l JOIN rmm_notification_rules r ON r.id = l.rule_id LEFT JOIN rmm_alerts a ON a.id = l.alert_id
-        WHERE ${sc.sqlOrGlobal("r.customer_id")} AND (a.id IS NULL OR ${sc.sql("a.customer_id")})
+        WHERE ${sc.sqlOrGlobal("r.customer_id")} AND ${logRowScope(sc)}
         ORDER BY l.created_at DESC LIMIT 100`);
     res.json({ items: rows });
   });

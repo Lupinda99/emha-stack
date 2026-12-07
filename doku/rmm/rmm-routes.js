@@ -324,7 +324,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const { rows } = await pool.query(
       `SELECT ck.*, COALESCE(c.name, '') AS customer_name, g.name AS scope_group_name, l.name AS scope_location_name,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged') AND ${sc.sql("al.customer_id")}) AS open_alerts,
-              (SELECT count(*)::int FROM rmm_check_overrides o WHERE o.check_id = ck.id) AS override_count
+              -- Review W1 Nr. 3: Ausnahmen nur an Geräten sichtbarer Kunden zählen.
+              (SELECT count(*)::int FROM rmm_check_overrides o JOIN general_devices ogd ON ogd.id = o.general_device_id
+                WHERE o.check_id = ck.id AND ${sc.sql("ogd.customer_id")}) AS override_count
          FROM rmm_checks ck LEFT JOIN customers c ON c.id = ck.customer_id
          LEFT JOIN rmm_device_groups g ON g.id = ck.scope_group_id
          LEFT JOIN locations l ON l.id = ck.scope_location_id
