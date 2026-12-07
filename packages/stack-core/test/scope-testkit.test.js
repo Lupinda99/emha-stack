@@ -102,6 +102,7 @@ test("assertScopeMapComplete: noUnused ist Vorgabe; verdeckte kunde-Regel wird g
 // settings/test/scope-testkit-express.test.js (Image stack-settings, Review N6).
 test("listRoutes mit echtem express (wenn auflösbar)", (t) => {
   let express;
+  // eslint-disable-next-line n/no-missing-require -- express fehlt in diesem Container absichtlich (siehe oben)
   try { express = require("express"); } catch { t.skip("express nicht installiert — Gegenstück: settings/test/scope-testkit-express.test.js"); return; }
   const app = express();
   const r = express.Router();
