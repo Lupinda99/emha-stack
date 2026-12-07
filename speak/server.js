@@ -189,6 +189,8 @@ app.use("/api/internal", customersInternalRouter);
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use(appLock(INTERNAL_SECRET));
 app.use(express.json());
+// Kundenkreis (Spec 2026-12-07, 4.5): Konten mit eingeschränktem Kundenkreis bekommen auf /api/* 403, weil diese App noch nicht nach Kunden filtert. Ohne Wirkung bei SCOPE_ENFORCE=off (Vorgabe).
+app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "speak", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username") }));
 
 const TMP_DIR = "/tmp/speak-jobs";
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });

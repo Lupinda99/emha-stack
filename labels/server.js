@@ -116,6 +116,8 @@ app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeader
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Re-Audit R4 Paket labels-1) — vor
 // den Routen der Oberfläche; fail-closed: ohne Auskunft von settings (nach Cache) 503.
 app.use("/api", perms.middleware(PERM_RULES));
+// Kundenkreis (Spec 2026-12-07, 4.5): Konten mit eingeschränktem Kundenkreis bekommen auf /api/* 403, weil diese App noch nicht nach Kunden filtert. Ohne Wirkung bei SCOPE_ENFORCE=off (Vorgabe).
+app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "labels", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username") }));
 
 app.get("/api/me", async (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);

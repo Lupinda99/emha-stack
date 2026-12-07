@@ -28,7 +28,7 @@ const { createHealthJob } = require("./lib/link-health");
 // Logos für die Druckansicht der Berichte (G-5): /api/branding/company-logo und …/customer-logo/:id,
 // Kopie von settings/client/stack-branding.js.
 const { createBranding } = require("@emha/stack-core/stack-branding");
-const { appLock } = require("@emha/stack-core/http");
+const { appLock, headerUtf8 } = require("@emha/stack-core/http");
 
 const app = express();
 
@@ -88,6 +88,8 @@ app.use("/api", express.json({ limit: "1mb" }));
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
 // den Routen der Oberfläche; fail-closed: ohne Auskunft von settings (nach Cache) 503.
 app.use("/api", perms.middleware(PERM_RULES));
+// Kundenkreis (Spec 2026-12-07, 4.5): Konten mit eingeschränktem Kundenkreis bekommen auf /api/* 403, weil diese App noch nicht nach Kunden filtert. Ohne Wirkung bei SCOPE_ENFORCE=off (Vorgabe).
+app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "go", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username"), skip: /^\/api\/(internal|health|conversions|beacon|hits)(\/|$)/i }));
 admin.mount(app);
 carriers.mount(app);
 mailings.mount(app);

@@ -121,8 +121,9 @@ function applySuppression(alert) {
 // Kundenakte ruft das je Kunde auf, und ohne die Klausel läse jeder Aufruf alle Monitore, alle
 // Zustände, alle Quittierungen und alle Wartungsfenster des Stacks
 // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 15).
-function monitorRowsWithState(db, customerId) {
-  const scope = customerId == null ? "" : "AND m.customer_id = ? ";
+function monitorRowsWithState(db, customerId, scope = null) {
+  const only = customerId == null ? "" : "AND m.customer_id = ? ";
+  const circle = scope ? scope.sql("m.customer_id") : "TRUE";
   const stmt = db.prepare(
     `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref, m.ticket_url, m.depends_on_id,
             s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
@@ -130,7 +131,7 @@ function monitorRowsWithState(db, customerId) {
        FROM monitors m
        LEFT JOIN monitor_state s ON s.monitor_id = m.id
        LEFT JOIN customers c ON c.id = m.customer_id
-      WHERE m.active = 1 ${scope}AND ${visibleCustomerSql("m.customer_id")}
+      WHERE m.active = 1 ${only}AND ${visibleCustomerSql("m.customer_id")} AND ${circle}
       ORDER BY m.sort_order ASC, m.id ASC`
   );
   return customerId == null ? stmt.all() : stmt.all(customerId);
@@ -138,11 +139,22 @@ function monitorRowsWithState(db, customerId) {
 
 const OBJECT_TYPE_BY_KIND = { heartbeat: "backup", tls: "certificate", domain: "domain" };
 
+// Gesperrter Eltern-Monitor aus Sicht eines beschränkten Kontos: weder Name noch ID dürfen
+// durchsickern. Die Folge bleibt eine Folge, nur ohne Verweis (id -1 trifft keine Karte).
+const HIDDEN_PARENT = Object.freeze({ id: -1, name: "übergeordneter Monitor" });
+
 /**
  * Alle offenen Befunde als reiche Alarmobjekte. `now` und `baseUrl` werden hereingereicht, damit
  * die Funktion ohne Uhr und ohne Umgebungsvariablen testbar bleibt.
+ * `scope` (req.scope, Kundenkreis): enger Kreis → nur Monitore und Meldungen dieser Kunden, Eltern-
+ * Monitore außerhalb des Kreises erscheinen nicht mit Namen. Ohne `scope` (Hintergrund, Console)
+ * unverändert alles.
  */
-function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null } = {}) {
+function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null, scope = null } = {}) {
+  const narrowed = !!scope && !scope.all;
+  const visibleParents = narrowed ? new Set(db.prepare(`SELECT id FROM monitors WHERE ${scope.sql("customer_id")}`).all().map((r) => r.id)) : null;
+  const parentVisible = (id) => !narrowed || visibleParents.has(id);
+  const maskConsequence = (c) => (c && !parentVisible(c.id) ? HIDDEN_PARENT : c);
   const windows = loadActiveWindows(db);
   const acks = loadAcks(db, now, customerId);
   // Für die Ableitung "Ist der Eltern-Monitor gestört?" — unabhängig vom `customerId`-Filter unten:
@@ -152,11 +164,11 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
   const depMap = loadDependencyMap(db);
   const alerts = [];
 
-  for (const row of monitorRowsWithState(db, customerId)) {
+  for (const row of monitorRowsWithState(db, customerId, scope)) {
     const meta = parseJson(row.last_meta);
     const customer = customerOf(row);
     const maintenanceActive = isInMaintenance(windows, row.id, row.customer_id, now);
-    const dependsOnEntry = row.depends_on_id != null ? depMap.get(row.depends_on_id) : null;
+    const dependsOnEntry = row.depends_on_id != null && parentVisible(row.depends_on_id) ? depMap.get(row.depends_on_id) : null;
     const base = {
       id: `status:monitor-${row.id}`,
       monitorId: row.id,
@@ -170,7 +182,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       maintenanceActive,
       // Statisch gepflegte Angabe "hängt ab von" — unabhängig davon, ob der Eltern-Monitor gerade
       // gestört ist (das ist die live abgeleitete `causedBy` weiter unten).
-      dependsOn: row.depends_on_id != null ? { id: row.depends_on_id, name: dependsOnEntry ? dependsOnEntry.name : null } : null,
+      dependsOn: row.depends_on_id != null && parentVisible(row.depends_on_id) ? { id: row.depends_on_id, name: dependsOnEntry ? dependsOnEntry.name : null } : null,
       isConsequence: false,
       causedBy: null,
       // Zwei Felder, zwei Aufgaben: `owner` ist der Username, gegen den die Attention Queue
@@ -190,7 +202,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       // Hängt dieser Monitor (direkt oder über mehrere Stufen) an einem Eltern-Monitor, der gerade
       // selbst gestört ist, ist dies eine FOLGE — kein eigener Alarm (lib/scheduler.js), hier nur
       // die Anzeige: leiser (severity "info", wie eine Quittierung) und mit Ursache im Text.
-      const consequence = consequenceOfMap(depMap, row.id);
+      const consequence = maskConsequence(consequenceOfMap(depMap, row.id));
       const rawProblem = row.kind === "heartbeat" ? (String(row.last_detail || "").startsWith(FAILED_BEAT_PREFIX) ? row.last_detail : `Kein Signal — ${row.last_detail || "überfällig"}`) : `Nicht erreichbar — ${row.last_detail || "Prüfung fehlgeschlagen"}`;
       alerts.push(
         applySuppression({
@@ -210,7 +222,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       continue;
     }
     if (row.state === "flapping") {
-      const consequence = consequenceOfMap(depMap, row.id);
+      const consequence = maskConsequence(consequenceOfMap(depMap, row.id));
       const rawProblem = `Instabil — wechselt ständig zwischen erreichbar und gestört (${row.last_detail || "zuletzt unklar"})`;
       alerts.push(
         applySuppression({
@@ -246,12 +258,13 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
 
   // Offene manuelle Störungsmeldungen — kein Monitor dahinter, deshalb ohne Quittierung.
   const incidentScope = customerId == null ? "" : "AND i.customer_id = ? ";
+  const incidentCircle = scope ? scope.sql("i.customer_id") : "TRUE";
   const incidentStmt = db.prepare(
     `SELECT i.id, i.title, i.status, i.created_at, i.customer_id,
             c.central_id, c.name AS customer_name, c.number AS customer_number
        FROM manual_incidents i
        LEFT JOIN customers c ON c.id = i.customer_id
-      WHERE i.status != 'resolved' ${incidentScope}AND ${visibleCustomerSql("i.customer_id")}
+      WHERE i.status != 'resolved' ${incidentScope}AND ${visibleCustomerSql("i.customer_id")} AND ${incidentCircle}
       ORDER BY i.created_at DESC`
   );
   const incidents = customerId == null ? incidentStmt.all() : incidentStmt.all(customerId);
