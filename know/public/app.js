@@ -1,6 +1,12 @@
 const rawInput = document.getElementById("raw-input");
 const structureBtn = document.getElementById("structure-btn");
 const structureStatus = document.getElementById("structure-status");
+// Fehlermeldungen („Bitte mindestens …“, „Fehler: …“) im gemeinsamen Fehlerstil statt im grauen Hinweisstil (Durchklick 2026-12-08).
+new MutationObserver(() => {
+  const isError = /^(Bitte |Fehler)/.test(structureStatus.textContent);
+  structureStatus.classList.toggle("field-error", isError);
+  structureStatus.classList.toggle("muted", !isError);
+}).observe(structureStatus, { childList: true, characterData: true, subtree: true });
 const charCount = document.getElementById("char-count");
 const preview = document.getElementById("preview");
 const pTitle = document.getElementById("p-title");
