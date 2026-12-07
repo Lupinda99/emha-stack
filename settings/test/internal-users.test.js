@@ -41,7 +41,12 @@ test("interne Nutzerliste: UID, aktiv/deaktiviert, ohne Dienstkonten und ohne Gr
   const clara = r.data.users.find((u) => u.username === "c.wagner");
   assert.equal(clara.active, false);
   assert.match(clara.uid, /^[0-9a-f]{64}$/);
-  assert.deepEqual(Object.keys(clara).sort(), ["active", "email", "name", "uid", "username"]);
+  assert.deepEqual(Object.keys(clara).sort(), ["active", "email", "name", "superuser", "uid", "username"]);
+  // Superuser-Merkmal (aus Authentik, nur aktive Konten): doku rechnet damit den Kundenkreis im
+  // Hintergrund (Job-Besitzer, Regel-Anleger, Fernsteuerung) — Review W4 doku Nr. 2.
+  assert.equal(r.data.users.find((u) => u.username === "a.schmidt").superuser, true);
+  assert.equal(r.data.users.find((u) => u.username === "b.keller").superuser, false);
+  assert.equal(clara.superuser, false);
 });
 
 test("interne Nutzerliste: ohne oder mit Proxy-Geheimnis gesperrt", async () => {

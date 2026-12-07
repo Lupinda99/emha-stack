@@ -237,7 +237,9 @@ function createApp(options = {}) {
       // Gruppe hat live niemand (2026-09-29: der Filter ließ nur akadmin übrig).
       const staff = (u) => u.active && (u.type || "internal") === "internal";
       if (req.staffOnly) return res.json({ users: users.filter(staff).map((u) => ({ username: u.username, name: u.name || "" })) });
-      res.json({ users: users.map((u) => ({ uid: u.uid || "", username: u.username, name: u.name || "", email: u.email || "", active: Boolean(u.active) })) });
+      // superuser (nur aktive Konten, wie directory.isSuperuser): doku rechnet im Hintergrund (Job-Besitzer,
+      // Regel-Anleger, Fernsteuerung) den Kundenkreis — Superuser dort unbeschränkt wie in der Oberfläche.
+      res.json({ users: users.map((u) => ({ uid: u.uid || "", username: u.username, name: u.name || "", email: u.email || "", active: Boolean(u.active), superuser: Boolean(u.active && u.superuser) })) });
     } catch (err) {
       const code = err && err.code === "nicht-eingerichtet" ? 503 : 502;
       res.status(code).json({ error: code === 503 ? "authentik-nicht-eingerichtet" : "authentik-nicht-erreichbar" });
