@@ -29,6 +29,9 @@ delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 
 const kit = require("@emha/stack-core/scope-testkit");
+// Einhängungen ohne Route, die nur weiterreichen und selbst nichts ausliefern: das Warten auf den
+// Kontakt-Abgleich unter /api (server.js) und Anmeldung/Drosselung der öffentlichen API (lib/public-api.js).
+const PASS_THROUGH = [/^\/api$/, /^\/api\/public\/v1$/];
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
 
@@ -111,7 +114,7 @@ after(async () => {
 
 // --- 1. Vollständigkeit -------------------------------------------------------------------------
 function apiRoutes() {
-  return kit.listRoutes(app).filter((r) => r.path && r.path.startsWith("/api/"));
+  return kit.listRoutes(app, { allowMiddleware: PASS_THROUGH }).filter((r) => r.path && r.path.startsWith("/api/"));
 }
 
 test("Einordnung: jede /api-Route steht in der scope-map, keine Regel ist tot", () => {
@@ -121,7 +124,7 @@ test("Einordnung: jede /api-Route steht in der scope-map, keine Regel ist tot", 
 });
 
 test("Außerhalb /api nur Seiten ohne Daten (kein app.use-Handler mit Kundendaten)", () => {
-  const other = kit.listRoutes(app).filter((r) => !r.path || !r.path.startsWith("/api/")).map((r) => r.key).sort();
+  const other = kit.listRoutes(app, { allowMiddleware: PASS_THROUGH }).filter((r) => !r.path || !r.path.startsWith("/api/")).map((r) => r.key).sort();
   // Jede neue Route hier ist eine bewusste Entscheidung: Kundendaten gehören unter /api (Riegel).
   // /f/:token und /t/:token liefern nur die statische Seite (Daten danach über /api/public, P7);
   // /* ist die Oberfläche (index.html). Weitere app.use-Handler mit Daten gibt es nicht (Bericht).
