@@ -4519,8 +4519,8 @@ async function renderContracts() {
   const prefill = takeContractPrefill();
   if (prefill) openContractDialog(null, prefill);
   if (data.contracts.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p><button type="button" class="btn btn-secondary" id="empty-new-contract">Ersten Vertrag anlegen</button></div>`;
-    document.getElementById("empty-new-contract").addEventListener("click", () => openContractDialog(null));
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p>${can("vertraege.verwalten") ? `<button type="button" class="btn btn-secondary" id="empty-new-contract">Ersten Vertrag anlegen</button>` : ""}</div>`;
+    document.getElementById("empty-new-contract")?.addEventListener("click", () => openContractDialog(null));
     return;
   }
   const byCustomer = new Map();

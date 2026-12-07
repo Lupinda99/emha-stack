@@ -157,7 +157,7 @@
       if (ok) send("annehmen");
     });
     $("decline-btn").addEventListener("click", async () => {
-      const reason = await window.stackDialog.prompt("Möchten Sie das Angebot ablehnen? Optional können Sie uns kurz den Grund nennen:", { value: "", title: "Angebot ablehnen", confirmLabel: "Ablehnen", maxLength: 1000 });
+      const reason = await window.stackDialog.prompt("Möchten Sie das Angebot ablehnen? Optional können Sie uns kurz den Grund nennen:", { value: "", title: "Angebot ablehnen", confirmLabel: "Ablehnen", maxLength: 1000, required: false });
       if (reason === null) return;
       send("ablehnen", { reason });
     });

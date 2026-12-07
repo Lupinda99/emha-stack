@@ -157,7 +157,7 @@
     replyCard.scrollIntoView({ block: "center" });
   });
   closeBtn.addEventListener("click", async () => {
-    const reason = await window.stackDialog.prompt("Möchten Sie den Vorgang schließen? Optional ein kurzer Grund, z. B. „hat sich erledigt“:", { value: "", title: "Vorgang schließen", confirmLabel: "Schließen" });
+    const reason = await window.stackDialog.prompt("Möchten Sie den Vorgang schließen? Optional ein kurzer Grund, z. B. „hat sich erledigt“:", { value: "", title: "Vorgang schließen", confirmLabel: "Schließen", required: false });
     if (reason === null) return;
     sendResolution("schliessen", reason);
   });

@@ -4006,6 +4006,8 @@ function createApp(options = {}) {
     if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, ...NO_PRICES };
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    // Durchklick 2026-12-08: ein neuer Vertrag, der vor seinem Beginn abläuft, stand zugleich als aktiv und abgelaufen in der Liste.
+    if (v.value.renewsAt && v.value.periodStart && v.value.renewsAt < v.value.periodStart) return res.status(400).json({ error: "Das Ablaufdatum liegt vor dem Periodenbeginn." });
     req.scope.require(v.value.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, v.value.customerId, res, req.scope)) return undefined;

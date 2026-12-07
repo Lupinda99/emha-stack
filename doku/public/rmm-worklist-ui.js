@@ -1213,7 +1213,7 @@ async function renderRmmAgentLifecycle(query) {
   }));
   document.getElementById("lc-retire")?.addEventListener("click", async () => {
     const reason = await stackDialog.prompt(`${selected.size} ${selected.size === 1 ? "Agent" : "Agenten"} außer Betrieb nehmen? Das Credential ist sofort ungültig, wartende Befehle werden abgebrochen. ${data.retireDays} Tage lang lässt sich das rückgängig machen (der Agent kommt dann in Quarantäne).\n\nGrund (optional):`,
-      { title: "Außer Betrieb nehmen", value: "", confirmLabel: "Außer Betrieb nehmen" });
+      { title: "Außer Betrieb nehmen", value: "", confirmLabel: "Außer Betrieb nehmen", required: false });
     if (reason === null) return;
     try {
       const out = await api("/api/rmm/agents/retire", { method: "POST", body: JSON.stringify({ agentIds: [...selected], reason }) });

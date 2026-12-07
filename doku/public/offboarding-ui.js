@@ -301,7 +301,7 @@ async function renderDecommission(customerId) {
   view.querySelectorAll("[data-dc-step]").forEach((box) => box.addEventListener("change", async () => {
     let note = "";
     if (box.checked) {
-      note = await stackDialog.prompt("Notiz (optional):", { title: "Schritt erledigt", value: "", confirmLabel: "Speichern" });
+      note = await stackDialog.prompt("Notiz (optional):", { title: "Schritt erledigt", value: "", confirmLabel: "Speichern", required: false });
       if (note === null) { box.checked = false; return; }
     }
     try {

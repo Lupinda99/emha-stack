@@ -545,7 +545,7 @@ function wireQuoteHeader(q) {
     navigate(`#/angebote?id=${q.id}`);
   }));
   on("m-q-cancel", act(async () => {
-    const reason = await stackDialog.prompt(`${q.number ? `Angebot ${q.number}` : "Diesen Angebotsentwurf"} stornieren? Es wird zurückgezogen und lässt sich nicht mehr annehmen. Grund (optional):`, { value: "", title: "Angebot stornieren", confirmLabel: "Stornieren" });
+    const reason = await stackDialog.prompt(`${q.number ? `Angebot ${q.number}` : "Diesen Angebotsentwurf"} stornieren? Es wird zurückgezogen und lässt sich nicht mehr annehmen. Grund (optional):`, { value: "", title: "Angebot stornieren", confirmLabel: "Stornieren", required: false });
     if (reason === null) return;
     await api(`/api/quotes/${q.id}/cancel`, { method: "POST", body: { reason } });
     flash("Angebot storniert.");
