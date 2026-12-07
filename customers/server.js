@@ -168,7 +168,8 @@ function createApp(options = {}) {
     };
   });
 
-  app.get("/healthz", (req, res) => res.status(200).send("ok"));
+  // "ok", bei betroffenem Kundenkreis (settings lange weg, kein Dienstschlüssel) mit Zusatz — bleibt 200.
+  app.get("/healthz", (req, res) => res.status(200).send(require("@emha/stack-core/stack-perms").healthLine()));
 
   // Kundenportal (Spec §1.2): /api/internal/portal/* hat eine eigene, engere Prüfung — VOR der
   // allgemeinen Aufrufer-Prüfung unten: nur ein Dienst-Token von portal. Ein kompromittiertes Portal

@@ -114,7 +114,8 @@ function createApp() {
   });
   const db = getDb();
 
-  app.get("/healthz", (req, res) => res.status(200).send("ok"));
+  // "ok", bei betroffenem Kundenkreis (settings lange weg, kein Dienstschlüssel) mit Zusatz — bleibt 200.
+  app.get("/healthz", (req, res) => res.status(200).send(require("@emha/stack-core/stack-perms").healthLine()));
   app.get("/readyz", (req, res) => res.status(200).send("ok"));
 
   // --- Zentraler Kundenstamm (Cockpit-Endpunkt) ------------------------------------------------

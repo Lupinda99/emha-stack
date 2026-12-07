@@ -51,7 +51,8 @@ app.use(require("@emha/stack-core/http").apiPathGuard());
   };
 });
 
-app.get("/healthz", (req, res) => res.status(200).send("ok"));
+// "ok", bei betroffenem Kundenkreis (settings lange weg, kein Dienstschlüssel) mit Zusatz — bleibt 200.
+app.get("/healthz", (req, res) => res.status(200).send(require("@emha/stack-core/stack-perms").healthLine()));
 // Bereitschaft getrennt von Lebendigkeit (Masterplan Kap. 158): ohne Datenbank kein Verkehr.
 app.get("/readyz", async (req, res) => {
   try {

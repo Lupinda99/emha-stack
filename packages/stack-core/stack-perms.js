@@ -488,7 +488,13 @@ function effectiveScope(answer) {
 }
 
 function standardAnswer(reason) {
-  // Nur Entwicklung/Tests ohne Geheimnis: wie heute alles offen.
+  // Nur Entwicklung/Tests ohne Geheimnis: Rechte wie heute offen. Der Kundenkreis aber nur bei
+  // SCOPE_ENFORCE=off: Wer log/on setzt, will ihn durchgesetzt sehen — fehlen Produktionskennung UND
+  // Dienstschlüssel, darf „on" nicht still wirkungslos sein (Review Welle 1 Nr. 6). Also fail-closed
+  // („beschränkt, leer") und laut (scopeHealth → "kein-secret").
+  if (scopeEnforce() !== "off") {
+    return { source: "standard", roles: [], permissions: new Set(STANDARD_KEYS), scope: SCOPE_EMPTY, scopeFallback: "kein-secret", reason };
+  }
   return { source: "standard", roles: [], permissions: new Set(STANDARD_KEYS), scope: SCOPE_ALL, reason };
 }
 
@@ -503,6 +509,98 @@ function warnOnce(text) {
     lastWarn = Date.now();
     console.warn(text);
   }
+}
+
+// --- Zustand der Rechte-Auskunft (Review Welle 1 Nr. 5/6) -----------------------------------------
+// Ist settings länger als SCOPE_STALE_MAX_MS nicht erreichbar, gilt bei log/on für jedes Nicht-Admin-
+// Konto „beschränkt, leer" (gewollt, fail-closed). Das darf nicht nur in einer gedrosselten Warnung
+// stehen: Jeder Wechsel des Zustands wird einmal laut geloggt, und scopeHealth() liefert ihn für
+// /healthz der Apps. Zustände:
+//   ok          letzte Auskunft kam an (oder noch keine Anfrage)
+//   gestoert    settings antwortet nicht; zuletzt bekannte Kreise gelten noch (< 1 h)
+//   veraltet    settings seit >= 1 h nicht erreichbar: Kundenkreis aller Nicht-Admins leer
+//   gesperrt    settings seit dem Start dieses Prozesses nie erreicht: Rechte gesperrt, Kreis leer
+//   kein-secret kein Dienstschlüssel: Kreis leer (Produktion: auch Rechte gesperrt)
+// Bei SCOPE_ENFORCE=off wirkt der Kreis nicht; der Zustand wird trotzdem gerechnet (Rechte hängen
+// genauso an settings), laut geloggt wird dann nur gestoert → gesperrt (Rechte).
+const health = { lastOkAt: 0, failingSince: 0, noSecret: false };
+let loggedState = "ok";
+
+function scopeHealth(now = Date.now()) {
+  const enforce = scopeEnforce();
+  let state = "ok";
+  if (health.noSecret) state = "kein-secret";
+  else if (health.failingSince) {
+    if (!health.lastOkAt) state = "gesperrt";
+    else if (now - health.lastOkAt >= SCOPE_STALE_MAX_MS) state = "veraltet";
+    else state = "gestoert";
+  }
+  const out = {
+    state,
+    enforce,
+    // Wirkt der Zustand auf den Kundenkreis? (bei off nie; „gestoert" nutzt noch die letzten Kreise)
+    scopeAffected: enforce !== "off" && state !== "ok" && state !== "gestoert",
+    lastOkAt: health.lastOkAt || null,
+    failingSince: health.failingSince || null,
+  };
+  logTransition(out, now);
+  return out;
+}
+
+function logTransition(h, now) {
+  if (h.state === loggedState) return;
+  const prev = loggedState;
+  loggedState = h.state;
+  const mins = (t) => (t ? `${Math.round((now - t) / 60000)} min` : "dem Start");
+  // ok ↔ gestoert kann bei einzelnen Fehlantworten flattern: gedrosselt. Alles andere laut, je Wechsel einmal.
+  if (h.state === "ok") {
+    (prev === "gestoert" ? warnOnce : console.warn)(`stack-perms: Rechteverwaltung (settings) wieder erreichbar (vorher: ${prev}).`);
+  } else if (h.state === "gestoert") {
+    warnOnce(`stack-perms: Rechteverwaltung (settings) nicht erreichbar — zuletzt bekannte Rechte und Kundenkreise gelten weiter (Kreis höchstens ${SCOPE_STALE_MAX_MS / 60000} min).`);
+  } else if (h.state === "veraltet") {
+    console.error(`stack-perms: KUNDENKREIS VERALTET — settings seit ${mins(h.lastOkAt)} nicht erreichbar.${h.enforce === "off" ? "" : ` SCOPE_ENFORCE=${h.enforce}: alle Konten außer Superusern sehen keine Kunden, bis settings wieder antwortet.`}`);
+  } else if (h.state === "gesperrt") {
+    console.error(`stack-perms: RECHTE GESPERRT — settings seit ${mins(h.failingSince)} und seit dem Start nie erreicht. Alle Konten außer Superusern: nur lesen${h.enforce === "off" ? "" : ", keine Kunden"}.`);
+  } else if (h.state === "kein-secret") {
+    if (h.enforce !== "off") console.error(`stack-perms: KEIN Dienst-Schlüssel für settings (SERVICE_KEY_<APP>), aber SCOPE_ENFORCE=${h.enforce} — der Kundenkreis gilt als „beschränkt, leer" für alle Konten außer Superusern.`);
+  }
+}
+
+function noteOk() {
+  health.lastOkAt = Date.now();
+  health.failingSince = 0;
+  health.noSecret = false;
+  scopeHealth();
+}
+
+function noteFail() {
+  if (!health.failingSince) health.failingSince = Date.now();
+  health.noSecret = false;
+  scopeHealth();
+}
+
+function noteNoSecret() {
+  health.noSecret = true;
+  scopeHealth();
+}
+
+// Eine Zeile für /healthz der Apps: "ok", solange der Kundenkreis nicht betroffen ist; sonst
+// "ok (kundenkreis: <zustand> …)". Bleibt bewusst HTTP 200 (Lebendigkeit, kein Neustart-Grund:
+// ein Neustart verlöre die letzten Antworten), steht aber im Health-Log von Docker und im Body.
+// Keine Fehlermeldungen (könnten interne Namen tragen), nur Zustand und Dauer.
+function healthLine(now = Date.now()) {
+  const h = scopeHealth(now);
+  if (!h.scopeAffected) return "ok";
+  const since = h.state === "veraltet" ? h.lastOkAt : h.failingSince;
+  return `ok (kundenkreis: ${h.state}${since ? `, seit ${Math.round((now - since) / 60000)} min` : ""}; SCOPE_ENFORCE=${h.enforce}: Konten ohne Superuser sehen keine Kunden)`;
+}
+
+// Nur für Tests: Zustand zurücksetzen.
+function resetHealth() {
+  health.lastOkAt = 0;
+  health.failingSince = 0;
+  health.noSecret = false;
+  loggedState = "ok";
 }
 
 // Rechte eines Nutzers (Form siehe Kopf). Frisch ist eine Antwort 60 s; ist settings nicht
@@ -527,6 +625,7 @@ async function permissionsFor(username, uid) {
   const id = cleanUid(uid);
   const { baseUrl } = config();
   if (!serviceAuth.canCall("settings") || typeof fetch !== "function") {
+    noteNoSecret();
     if (!strictMode()) return standardAnswer("kein-secret");
     warnOnce("stack-perms: Dienst-Schlüssel (SERVICE_KEY_<APP>) fehlt in Produktion — alle Nutzer ohne Admin-Gruppe sind gesperrt (nur lesen).");
     return lockedAnswer("kein-secret");
@@ -552,10 +651,12 @@ async function permissionsFor(username, uid) {
     };
     const entry = { at: Date.now(), value, rawScope: data.scope };
     cache.set(key, entry);
+    noteOk();
     const out = withScope(entry);
     if (out.scopeFallback) warnOnce(`stack-perms: Kundenkreis von settings ${out.scopeFallback} — ${user} gilt als „beschränkt, leer"`);
     return out;
   } catch (err) {
+    noteFail();
     const age = hit ? Date.now() - hit.at : Infinity;
     if (age < CACHE_MAX_AGE_MS) {
       warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — zuletzt bekannte Rechte für ${user}`);
@@ -672,6 +773,8 @@ function createGuard({ isAdmin, username, uid = uidOf }) {
 // Lauter Hinweis schon beim Start, nicht erst bei der ersten Anfrage.
 if (strictMode() && !serviceAuth.canCall("settings")) {
   console.error("stack-perms: KEIN Dienst-Schlüssel für die Rollenverwaltung (SERVICE_KEY_<APP>) — Produktion ist fail-closed, Rechte bleiben gesperrt, bis es gesetzt ist.");
+} else if (!serviceAuth.canCall("settings") && scopeEnforce() !== "off") {
+  console.error(`stack-perms: KEIN Dienst-Schlüssel für settings, aber SCOPE_ENFORCE=${scopeEnforce()} — der Kundenkreis gilt für alle Konten außer Superusern als „beschränkt, leer" (Review Welle 1 Nr. 6).`);
 }
 
 module.exports = {
@@ -680,4 +783,6 @@ module.exports = {
   keysOfApp, permissionsFor, isLocked, clearCache, labelOf, normPath, ruleFor, createGuard,
   // Kundenkreis (stack-scope.js setzt ihn durch)
   SCOPE_ALL, SCOPE_EMPTY, SCOPE_ENFORCE_VALUES, scopeEnforce, normalizeScope, effectiveScope, uidOf,
+  // Zustand der Rechte-Auskunft für Log und /healthz (Review Welle 1 Nr. 5/6)
+  scopeHealth, healthLine, resetHealth,
 };

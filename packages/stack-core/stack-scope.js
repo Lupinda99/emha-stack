@@ -228,6 +228,15 @@ function escapeRe(s) {
   return s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Einschränkung eines Parameters: Express 4 liest bis zur ersten `)`, Gruppen darin gehen also nie
+// so, wie sie aussehen. Leer, mit `(` oder kein gültiger Ausdruck → Regel beim Start abgelehnt.
+function checkConstraint(pattern, name, body) {
+  const bad = (why) => new TypeError(`stack-scope: Pfad ${JSON.stringify(pattern)}: Einschränkung von :${name} ${why}`);
+  if (!body) throw bad("ist leer");
+  if (body.includes("(")) throw bad("darf keine Klammern enthalten (Express liest nur bis zur ersten „)“)");
+  try { new RegExp(body); } catch (err) { throw bad(`ist kein gültiger Ausdruck (${err.message})`); }
+}
+
 function compilePattern(pattern) {
   if (pattern instanceof RegExp) {
     // Unverankert träfe die Regel jeden Pfad, der den Ausdruck irgendwo enthält (Review N7).
@@ -242,10 +251,18 @@ function compilePattern(pattern) {
   let i = 0;
   while (i < p.length) {
     const rest = p.slice(i);
-    const param = /^:([A-Za-z_][A-Za-z0-9_]*)(\([^)]*\))?(\?)?/.exec(rest);
+    // Wie Express 4 (path-to-regexp 0.1): Einschränkung `:id(\\d+)` bis zur ersten `)` wird
+    // übernommen (Review Welle 1 Nr. 8 — vorher fiel sie weg, die Regel traf mehr als die Route);
+    // `/:id?` macht auch den Schrägstrich davor optional.
+    const param = /^:([A-Za-z_][A-Za-z0-9_]*)(\(([^)]*)\))?(\?)?/.exec(rest);
     if (param) {
-      src += param[3] ? `(?<${param[1]}>[^/]+)?` : `(?<${param[1]}>[^/]+)`;
-      i += param[0].length;
+      const [whole, name, constraint, body, optional] = param;
+      if (constraint !== undefined) checkConstraint(pattern, name, body);
+      else if (rest[whole.length] === "(") throw new TypeError(`stack-scope: Pfad ${JSON.stringify(pattern)}: Einschränkung von :${name} ist nicht geschlossen`);
+      const group = `(?<${name}>${constraint !== undefined ? `(?:${body})` : "[^/]+"})`;
+      if (optional && src.endsWith("/")) src = `${src.slice(0, -1)}(?:/${group})?`;
+      else src += optional ? `${group}?` : group;
+      i += whole.length;
       continue;
     }
     if (rest[0] === "*") { src += ".*"; i += 1; continue; }

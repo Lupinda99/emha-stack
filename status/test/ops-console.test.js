@@ -434,7 +434,7 @@ test("Assistent: Profil vorhanden, aber kein interpret-Backend (Widget bleibt au
 });
 
 test("Die vier neuen Module stehen in der Prüfliste und bekommen einen festen Monitor", () => {
-  for (const name of ["customers", "tickets", "runbooks", "emergency"]) {
+  for (const name of ["customers", "tickets", "runbooks", "emergency", "settings"]) {
     assert.ok(INTERNAL_NAMES.includes(name), `${name} wird überwacht`);
     const row = db.prepare("SELECT id FROM monitors WHERE kind = 'internal' AND target = ?").get(name);
     assert.ok(row, `${name} hat einen fest eingerichteten Monitor`);
