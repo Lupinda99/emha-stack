@@ -426,6 +426,10 @@ test("Zeiteintrag am verschobenen Ticket: für Beschränkte unbekannt, im Nachwe
   assert.ok(!has(nachweisA, MARK_B), "Titel des fremden Tickets nicht im Nachweis");
   assert.ok(nachweisA.text.includes("Ticket eines anderen Kunden"));
   assert.equal(nachweisA.data.totals.minutes >= 30, true, "die Leistung selbst bleibt im Nachweis");
+  // Review Welle 4: auch die interne ID des fremden Tickets steht nirgends im Nachweis.
+  const fremdeIds = [];
+  JSON.stringify(nachweisA.data, (k, v) => { if (k === "ticketId" && v === t.data.id) fremdeIds.push(v); return v; });
+  assert.deepEqual(fremdeIds, [], "interne ID des fremden Tickets nicht im Nachweis");
   const nachweisAlle = await call("GET", url, userHdr("unbeschraenkt"));
   assert.ok(has(nachweisAlle, MARK_B), "unbeschränkt unverändert");
   const liste = await asA("GET", `/api/time-entries?customerId=${ids.A.customer}`);

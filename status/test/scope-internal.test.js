@@ -121,3 +121,38 @@ test("ohne Benutzer, unbeschränkt, Superuser, off und log: ungefiltert wie vorh
     assert.equal((await call(`/api/internal/customers/${CB}/summary`, account)).status, 200, `${mode}/${account}: summary`);
   }
 });
+
+// --- Review Welle 4: Monitore nach Ziel (Karte „Überwachung" der Geräteakte in doku) ------------
+// Ein Ziel wie 192.168.178.1 gibt es bei vielen Kunden. doku nennt den Aufrufer; status zeigt ihm
+// nur Monitore aus seinem Kreis. Steht am Ende der Datei, damit die zusätzlichen Monitore die
+// Tests darüber nicht berühren.
+test("by-target: genannter Benutzer sieht nur Monitore im eigenen Kreis, sonst unverändert", async () => {
+  const sameTarget = (customerId, name) => {
+    const id = monitor(customerId, name);
+    db.prepare("UPDATE monitors SET target = ? WHERE id = ?").run("192.168.178.1", id);
+    return Number(id);
+  };
+  const a = sameTarget(ids.a, "Router Anton");
+  sameTarget(ids.b, `Router ${markB}`);
+  sameTarget(null, `Router ${markG}`);
+  const byTarget = async (account) => {
+    const headers = { ...saKit.headers("doku", "status") };
+    if (account) {
+      const acc = kit.ACCOUNTS[account];
+      headers["X-Console-Actor"] = acc.username;
+      headers["X-Console-Groups"] = acc.groups.join("|");
+      headers["X-Console-Uid"] = `uid-${acc.username}`;
+    }
+    return kit.capture(await fetch(`${base}/api/internal/monitors/by-target?targets=192.168.178.1`, { headers }));
+  };
+  process.env.SCOPE_ENFORCE = "on";
+  const nurA = await byTarget("nurA");
+  assert.equal(nurA.status, 200);
+  kit.assertNoMarker(nurA, [markB, markG]);
+  assert.deepEqual(jsonOf(nurA).items.map((m) => m.id), [a]);
+  assert.deepEqual(jsonOf(await byTarget("leer")).items, []);
+  for (const [mode, account] of [["on", null], ["on", "unbeschraenkt"], ["on", "superuser"], ["off", "nurA"], ["log", "nurA"]]) {
+    process.env.SCOPE_ENFORCE = mode;
+    assert.equal(jsonOf(await byTarget(account)).items.length, 3, `${mode}/${account}: ungefiltert`);
+  }
+});

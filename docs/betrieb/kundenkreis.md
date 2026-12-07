@@ -13,10 +13,16 @@ Gesetzt wird er in `.env`: `SCOPE_ENFORCE=<wert>` gilt für alle Apps, `SCOPE_EN
 Container neu erstellen (`docker compose up -d`, ein `restart` liest `.env` nicht neu). Welche
 Dienste den Schalter bekommen, prüft `scripts/test/scope-enforce-env.test.js`.
 
+**settings nie lockerer als eine App.** Den Empfängerfilter für Gruppenmeldungen rechnet settings mit seinem
+eigenen Schalter. Steht eine App auf `on`, settings aber auf `off` oder `log`, gehen ihre Gruppenmeldungen
+ungefiltert an alle Mitglieder. Die Notbremse je App (`SCOPE_ENFORCE_<APP>`) deshalb nie für settings allein
+lockern, solange andere Apps auf `on` stehen; umgekehrt (settings strenger als die App) ist unschädlich, dann
+bekommen Beschränkte eher zu wenig als zu viel.
+
 | Wert | Wirkung |
 |---|---|
 | `off` (Vorgabe, auch leer/`0`/`false`/`no`) | nichts ändert sich: kein Abruf, alle sehen alle Kunden, kein Empfängerfilter |
-| `log` | Kreis wird gerechnet, Ablehnungen nur gemeldet (`stack-scope[<app>]: würde verweigern …` im Log), nie verweigert |
+| `log` | Kreis wird gerechnet, Ablehnungen nur gemeldet (`stack-scope[<app>]: würde verweigern …` im Log), nie verweigert und nie gefiltert — auch Listen (`log-sql`) und der Empfängerfilter in settings (`log-notify`) melden nur |
 | `on` (auch `1`/`true`/`yes`) | durchgesetzt: fremde Kunden antworten wie unbekannte (404), Apps ohne Filter sperren beschränkte Konten (403 mit Hinweis) |
 | alles andere | gilt als `on`, mit lauter Meldung im Log (ein Tippfehler darf den Schutz nicht abschalten) |
 
@@ -87,7 +93,9 @@ Danach Ursache klären und den Schalter zurück auf `on`.
 ## Benachrichtigungen an Gruppen
 
 `POST /api/internal/notify` in settings filtert Empfänger, die über eine **Gruppe** kommen (einzeln
-genannte Benutzer hat die App selbst gewählt und bleiben), sobald der Schalter von settings nicht `off` ist:
+genannte Benutzer hat die App selbst gewählt und bleiben), sobald der Schalter von settings auf `on` steht
+(bei `log` wird gerechnet und je Empfänger `stack-scope[settings]: würde verweigern (log-notify) …` gemeldet,
+aber niemand herausgefiltert):
 
 - mit `customerId` (zentrale Kennung des Kundenstamms): nur Mitglieder mit diesem Kunden im Kreis,
   Unbeschränkte und Superuser;

@@ -304,7 +304,10 @@ function createApp() {
   // nur ein einzelnes Gerät; ein einzelnes Gerät braucht weiter nur IP/ein bis zwei Hostnamen).
   // `target` wird kleingeschrieben verglichen: die Watchlist speichert Hosts ohne Schema/Port
   // bereits klein (isPlainHost oben verlangt es), eine IP ist ohnehin case-unabhängig.
-  app.get("/api/internal/monitors/by-target", consoleFrom("doku"), (req, res) => {
+  // Kundenkreis (Review Welle 4): doku nennt den Aufrufer; dessen Kreis filtert die Treffer, sonst
+  // verriete ein gängiges Ziel (private IP, geratene Domain) Namen und Zustand fremder Monitore.
+  // Ohne Aufrufer (Hintergrund) und für Unbeschränkte unverändert.
+  app.get("/api/internal/monitors/by-target", consoleFrom("doku"), async (req, res) => {
     const targets = String(req.query.targets || "")
       .split(",")
       .map((t) => t.trim().toLowerCase())
@@ -312,11 +315,12 @@ function createApp() {
       .slice(0, 200);
     if (targets.length === 0) return res.json({ items: [] });
     const placeholders = targets.map(() => "?").join(",");
+    const inScope = (await consoleScope(req)).sql("m.customer_id");
     const rows = db
       .prepare(
         `SELECT m.id, m.name, m.kind, m.target, COALESCE(s.state, 'unknown') AS state
            FROM monitors m LEFT JOIN monitor_state s ON s.monitor_id = m.id
-          WHERE lower(m.target) IN (${placeholders})
+          WHERE lower(m.target) IN (${placeholders})${inScope === "TRUE" ? "" : ` AND ${inScope}`}
           ORDER BY m.name`
       )
       .all(...targets);

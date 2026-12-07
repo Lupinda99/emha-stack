@@ -153,13 +153,16 @@ async function fetchDeviceRecurrences({ ticketsUrl, centralId, deviceKey, caller
 // (Paket T). Vorgabe 10 (ein einzelnes Gerät: IP, ein bis zwei Hostnamen) — die Geräteliste
 // (Paket T2) ruft mit `maxTargets: LIST_TARGET_LIMIT` (200, status' eigener Deckel dort) alle
 // Ziele einer Seite in einem Aufruf ab. Dieselbe Rückwärtsregel bei Ausfall wie oben.
-async function fetchMonitorsByTarget({ statusUrl, targets, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, maxTargets = 10 }) {
+// `caller` (Review Welle 4): der Aufrufer reist mit, status filtert die Treffer nach dessen
+// Kundenkreis — ein Ziel wie 192.168.178.1 gibt es bei vielen Kunden, und ohne Aufrufer lieferte
+// status die Monitore ALLER Kunden mit diesem Ziel.
+async function fetchMonitorsByTarget({ statusUrl, targets, caller = null, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, maxTargets = 10 }) {
   const list = (targets || []).map((t) => String(t || "").trim()).filter(Boolean).slice(0, maxTargets);
   if (!serviceAuth.canCall("status") || list.length === 0) return { available: !!serviceAuth.canCall("status"), items: [] };
   try {
     const res = await timeoutFetch(
       `${statusUrl}/api/internal/monitors/by-target?targets=${encodeURIComponent(list.join(","))}`,
-      { aud: "status", headers: { accept: "application/json" } },
+      { aud: "status", headers: { ...(caller && caller.actor ? callerHeaders(caller) : {}), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -732,6 +735,7 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
       await fetchMonitorsByTarget({
         statusUrl: process.env.STATUS_URL || "http://status:3000",
         targets,
+        caller: callerOf(req),
         fetchImpl,
         maxTargets: LIST_TARGET_LIMIT,
       })
@@ -793,6 +797,7 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
       await fetchMonitorsByTarget({
         statusUrl: process.env.STATUS_URL || "http://status:3000",
         targets,
+        caller: callerOf(req),
         fetchImpl,
         // Paket T2: dieser eine Endpunkt bedient sowohl die Karte "Überwachung" der Akte (1-2
         // Ziele) als auch die Geräteliste (bis zu einer ganzen Seite). Der höhere Deckel schadet

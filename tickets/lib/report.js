@@ -31,7 +31,9 @@ function parseSubject(raw) {
 const FOREIGN_TICKET_TITLE = "Ticket eines anderen Kunden";
 function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = todayIso(), scope = null }) {
   const foreign = (cid) => !!(scope && !scope.all && !scope.has(cid));
-  const mask = (r) => (foreign(r.ticket_customer_id) ? { ...r, number: 0, title: FOREIGN_TICKET_TITLE, status: null, category: null } : r);
+  // Auch die interne Ticket-ID fällt weg (Review Welle 4): sonst ließen sich Zahl und IDs fremder Tickets
+  // ablesen. Alle fremden Einträge landen so in EINER Gruppe ohne Ticket.
+  const mask = (r) => (foreign(r.ticket_customer_id) ? { ...r, ticket_id: null, number: 0, title: FOREIGN_TICKET_TITLE, status: null, category: null } : r);
   const customer = db.prepare("SELECT id, name, contact_name, contact_email FROM customers WHERE id = ?").get(customerId);
   if (!customer) return null;
   const params = [customerId, from, to];

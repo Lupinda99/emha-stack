@@ -513,6 +513,21 @@ test("log: alles offen (TRUE, has true, require ok), aber gemeldet; restricted u
   assert.ok(reports.length >= 3);
   assert.ok(reports.every((r) => r.enforced === false));
   assert.equal(reports.find((r) => r.reason === "log-filterRows").hidden, 1);
+  // Listen-Baustein: bleibt offen, meldet aber, dass die Liste bei „on" gefiltert würde.
+  assert.ok(reports.some((r) => r.reason === "log-sql"), "sql() meldet im Probebetrieb");
+  const before = reports.length;
+  assert.equal(sc.sqlOrGlobal("customer_id"), "TRUE");
+  assert.equal(reports.length, before + 1);
+  assert.equal(reports.at(-1).reason, "log-sql");
+});
+
+test("log: unbeschränkte Konten melden bei sql() nichts", async () => {
+  process.env.SCOPE_ENFORCE = "log";
+  const { s, reports } = make();
+  const sc = await s.load(req("alle"));
+  assert.equal(sc.sql("customer_id"), "TRUE");
+  assert.equal(sc.sqlOrGlobal("customer_id"), "TRUE");
+  assert.deepEqual(reports, []);
 });
 
 test("log: Fehler beim Auflösen bricht nichts (offen + Meldung); on: Fehler geht weiter", async () => {

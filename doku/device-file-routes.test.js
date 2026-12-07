@@ -230,6 +230,22 @@ test("fetchMonitorsByTarget: Ergebnis wird durchgereicht", async () => {
   assert.equal(r.items[0].state, "up");
 });
 
+test("fetchMonitorsByTarget: nennt status den Aufrufer samt Gruppen und Uid (Kundenkreis), ohne Aufrufer nichts davon", async () => {
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  const base = { statusUrl: "http://status:3000", secret: "s", targets: ["192.168.178.1"], fetchImpl: impl };
+  await fetchMonitorsByTarget({ ...base, caller: { actor: "ext.müller", groups: ["tool-doku", "rmm-operator"], uid: "uid-ext_1" } });
+  const h = impl.calls[0].options.headers;
+  assert.equal(Buffer.from(h["X-Console-Actor"], "latin1").toString("utf8"), "ext.müller");
+  assert.equal(Buffer.from(h["X-Console-Groups"], "latin1").toString("utf8"), "tool-doku|rmm-operator");
+  assert.equal(h["X-Console-Uid"], "uid-ext_1");
+  await fetchMonitorsByTarget(base);
+  await fetchMonitorsByTarget({ ...base, caller: { actor: "", groups: [] } });
+  for (const call of impl.calls.slice(1)) {
+    assert.equal(call.options.headers["X-Console-Actor"], undefined, "Hintergrund: kein leerer Aufrufer");
+    assert.equal(call.options.headers["X-Console-Uid"], undefined);
+  }
+});
+
 // --- centralIdFor -----------------------------------------------------------------------------
 
 test("centralIdFor: liest central_id über die lokale id, null wenn unbekannt/leer", async () => {

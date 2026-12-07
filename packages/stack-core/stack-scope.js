@@ -162,8 +162,13 @@ class Scope {
   }
 
   // Parameterloser SQL-Baustein (Zwilling von alive()): TRUE | FALSE | column IN (…).
+  // Probebetrieb (log) mit beschränktem Kreis: der Baustein bleibt TRUE, aber die Route wird gemeldet
+  // („log-sql" = diese Liste würde bei „on" gefiltert; die Drossel im Melder hält es bei einer Zeile
+  // je Konto und Route pro Minute). Ohne das sähe man im Probelauf gerade die Listen, Suchen und
+  // Zähler nicht, die später schrumpfen (Review Welle 4).
   sql(column) {
     checkColumn(column);
+    if (this.strict !== this && !this.strict.all) this._shadow("sql", null);
     if (this.all) return "TRUE";
     const list = this._literalList();
     return list ? `${column} IN (${list})` : "FALSE";
@@ -172,6 +177,7 @@ class Scope {
   // Wie sql(), lässt aber Zeilen ohne Kunden (NULL = global) durch — nur zum LESEN.
   sqlOrGlobal(column) {
     checkColumn(column);
+    if (this.strict !== this && !this.strict.all) this._shadow("sql", null);
     if (this.all) return "TRUE";
     const list = this._literalList();
     return list ? `(${column} IS NULL OR ${column} IN (${list}))` : `${column} IS NULL`;

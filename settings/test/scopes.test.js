@@ -519,8 +519,21 @@ test("Welle 2 (Spec 4.5): ohne Kundenkennung bekommen Beschränkte Gruppenmeldun
     assert.deepEqual(filtered((await send({ noCustomer: "ja" })).data), ["ext"], "nur true zählt");
     assert.deepEqual(filtered((await send({ noCustomer: true, customerName: "Kunde c2" })).data), ["ext"], "mit Kundennamen nie");
     assert.deepEqual(filtered((await send({ customerId: "c1" })).data), [], "mit eigener Kennung bleibt ext");
+    // Probebetrieb: rechnen und melden, aber niemanden wegfiltern (Review Welle 4).
     process.env.SCOPE_ENFORCE = "log";
-    assert.deepEqual(filtered((await send({})).data), ["ext"], "log rechnet wie on (Filter folgt wie bisher nur „off“)");
+    const warned = [];
+    const warn = console.warn;
+    console.warn = (msg) => warned.push(String(msg));
+    try {
+      assert.deepEqual(filtered((await send({})).data), [], "log filtert nicht");
+      assert.deepEqual(filtered((await send({ customerId: "c2" })).data), [], "log filtert auch mit fremder Kennung nicht");
+    } finally {
+      console.warn = warn;
+    }
+    const lines = warned.filter((m) => m.includes("stack-scope[settings]: würde verweigern (log-notify)"));
+    assert.ok(lines.some((m) => /user=ext ohne-kunde$/.test(m)), `Meldung ohne Kunde fehlt: ${warned.join(" | ")}`);
+    assert.ok(lines.some((m) => /user=ext kunde=c2$/.test(m)), `Meldung mit fremdem Kunden fehlt: ${warned.join(" | ")}`);
+    assert.ok(!lines.some((m) => /user=(offen|chef|direkt)\b/.test(m)), "Unbeschränkte, Superuser und einzeln Genannte werden nicht gemeldet");
     process.env.SCOPE_ENFORCE = "off";
     assert.deepEqual(filtered((await send({})).data), [], "off: unverändert");
   } finally {

@@ -1570,7 +1570,18 @@ function createApp(options = {}) {
     let tickets;
     try {
       const url = `${TICKETS_INTERNAL_URL}/api/internal/contacts/${encodeURIComponent(row.id)}/auskunft${row.email ? `?email=${encodeURIComponent(row.email)}` : ""}`;
-      const r = await serviceAuth.serviceFetch("tickets", url, { fetch: fetchImpl, headers: { "X-Console-Actor": ctx.actor || "" }, signal: AbortSignal.timeout(5000) });
+      // Aufrufer vollständig nennen (Review Welle 4): tickets filtert die Auskunft nach dessen Kundenkreis.
+      // Ohne Gruppen gäbe es dort keinen Admin-Bypass, ohne Uid gälte ein Konto mit gespeicherter Uid als
+      // „beschränkt, leer“ — die Auskunft enthielte dann still keine Tickets. UTF-8 als Latin-1 verpackt
+      // (Gegenstück headerUtf8), wie im Fanout der Console.
+      const u8 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
+      const callerUid = headerUtf8(req, "X-Authentik-Uid");
+      const callerHeaders = {
+        "X-Console-Actor": u8(String(ctx.actor || "").slice(0, 150)),
+        "X-Console-Groups": u8(authUser(req).groups.join("|")),
+        ...(/^[A-Za-z0-9._:-]{1,128}$/.test(callerUid) ? { "X-Console-Uid": callerUid } : {}),
+      };
+      const r = await serviceAuth.serviceFetch("tickets", url, { fetch: fetchImpl, headers: callerHeaders, signal: AbortSignal.timeout(5000) });
       tickets = r.ok ? await r.json() : { fehler: `Service Desk antwortet mit ${r.status}` };
     } catch {
       tickets = { fehler: "Service Desk nicht erreichbar" };
