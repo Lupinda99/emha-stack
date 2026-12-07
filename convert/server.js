@@ -923,6 +923,7 @@ app.post("/api/images/watermark", requireDiskSpace, uploadWatermarkFields, pdfIm
     if (!logo) throw userErr("Bitte ein Logo-Bild hochladen.");
     out = await imagepresets.watermarkImage(file.buffer, logo.buffer, { position: req.body.position, scale: parseFloat(req.body.scale) || 0.2 });
   } else {
+    if (!String(req.body.text || "").trim()) throw userErr("Bitte einen Text für das Wasserzeichen eingeben.");
     out = await imagepresets.watermarkText(file.buffer, { text: req.body.text || "", position: req.body.position, opacity: parseFloat(req.body.opacity) });
   }
   const meta = await sharp(out).metadata();
