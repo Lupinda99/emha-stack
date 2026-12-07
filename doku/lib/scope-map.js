@@ -153,7 +153,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     G("GET", "/api/rmm/script-library/:id"),
     U("*", "/api/rmm/script-library/*", "Übernahme in den globalen Skriptkatalog"),
     G("GET", "/api/rmm/signing-keys"),
-    G("GET", "/api/rmm/signing-keys/trustlist.json"),
+    U("GET", "/api/rmm/signing-keys/trustlist.json", "Vertrauensliste aller Kunden; Handler verlangt ohnehin Unbeschränkte (Review W1 Nr. 10)"),
     U("*", "/api/rmm/signing-keys/*", "Signaturschlüssel"),
     U("*", "/api/rmm/scripts/:id/versions/*", "Skriptversionen anlegen/signieren: Katalog"),
     U("POST,PATCH,PUT,DELETE", "/api/rmm/scripts/*", "Skriptkatalog ändern (auch kundeneigene Skripte: vorerst nur Unbeschränkte)"),
@@ -194,7 +194,9 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     L("GET", "/api/rmm/flags", "Schalter je Ebene: Kundenzeilen gefiltert"),
     U("*", "/api/starter/*", "Kunden-Starter legt neue Kunden an (Spec 3.1: U)"),
     U("*", "/api/offboarding/*", "Offboarding eines Technikers über alle Kunden (Spec 3.1: U)"),
-    U("*", "/api/assistant/*", "Assistent: Kontext nennt alle Kunden — bis P6 nur Unbeschränkte"),
+    G("GET", "/api/assistant/profile", "Fähigkeiten des Assistenten: keine Kundendaten"),
+    L("POST", "/api/assistant/interpret", "Kontext nur aus dem Kundenkreis (P6, routes/assistant.js); Vorschläge laufen über die normalen Routen"),
+    U("*", "/api/assistant/*", "künftige Assistenten-Routen: erst nach Einordnung"),
 
     // --- Kunde über Rumpf/Abfrage oder mehrere IDs -------------------------------------------------
     K("/api/attachments/:id/*", (p) => attachmentCustomer(p.id)),

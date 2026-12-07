@@ -21,16 +21,39 @@ function scopeOf(req) {
   return s;
 }
 
+// Ist der Kreis unbeschränkt? Wie scope.all — im Probebetrieb (log) ist scope.all aber immer wahr,
+// obwohl der gerechnete (strenge) Kreis beschränkt sein kann. Dann bleibt die Antwort true (log sperrt
+// nie), die Stelle meldet aber, dass `on` hier verweigern bzw. einschränken würde (Review W1 Nr. 8:
+// sonst unterschätzt der Probebetrieb, was `on` sperrt). `what` benennt die Stelle in der Meldung
+// (Grund `log-<what>`). Jede Entscheidung im Handler über „alle Kunden?" läuft über diese Funktion,
+// nie über scope.all direkt (statischer Test in rmm-scope.test.js).
+function unrestricted(scope, what = "nur-unbeschraenkt") {
+  if (!scope || !scope.all) return false;
+  const strict = scope.strict;
+  if (strict && strict !== scope && !strict.all) report(scope, what);
+  return true;
+}
+
+// Meldung „würde verweigern" im Probebetrieb über den Melder des Kreises (stack-scope reicht ihn nur
+// über _shadow heraus; Wunsch ans Fundament: öffentliches scope.report()).
+function report(scope, what, customer) {
+  try {
+    if (typeof scope._shadow === "function") scope._shadow(what, customer == null ? null : customer);
+  } catch (err) {
+    console.error("kundenkreis: Meldung fehlgeschlagen:", err && err.message);
+  }
+}
+
 // Zeilen ohne Kunden (global) ändern, kundenübergreifende Verwaltung: nur Unbeschränkte.
-// Im Probebetrieb (log) ist scope.all wahr — dann läuft die Anfrage wie bisher.
-function requireUnrestricted(scope) {
-  if (!scope || !scope.all) throw new ScopeDeniedError();
+// Im Probebetrieb (log) läuft die Anfrage wie bisher, gemeldet wird die Ablehnung, die `on` träfe.
+function requireUnrestricted(scope, what = "requireUnrestricted") {
+  if (!unrestricted(scope, what)) throw new ScopeDeniedError();
   return true;
 }
 
 // Kunde eines Ziels aus dem Rumpf: null/leer = global → nur Unbeschränkte; sonst require().
 function requireCustomerOrGlobal(scope, customerId) {
-  if (customerId == null || customerId === "") return requireUnrestricted(scope);
+  if (customerId == null || customerId === "") return requireUnrestricted(scope, "global-aendern");
   return scope.require(customerId);
 }
 
@@ -38,7 +61,7 @@ function requireCustomerOrGlobal(scope, customerId) {
 // Handler antwortet bei false GENAU wie bei einem unbekannten Kunden (eine 404-Form je Handler, keine
 // Auskunft über fremde Kunden). Unbeschränkt immer true; im Probebetrieb (log) true mit Meldung.
 function allows(scope, customerId) {
-  if (customerId == null || customerId === "") return Boolean(scope && scope.all);
+  if (customerId == null || customerId === "") return unrestricted(scope, "global-aendern");
   return scope.has(customerId);
 }
 
@@ -65,4 +88,4 @@ async function requireRows(scope, db, table, ids, { allowGlobal = false } = {}) 
   return true;
 }
 
-module.exports = { scopeOf, allows, requireUnrestricted, requireCustomerOrGlobal, requireRows, ScopeDeniedError };
+module.exports = { scopeOf, allows, unrestricted, requireUnrestricted, requireCustomerOrGlobal, requireRows, ScopeDeniedError };

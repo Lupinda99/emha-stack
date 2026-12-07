@@ -222,6 +222,31 @@ module.exports = function register(app, deps) {
     return getPermissions(view).set;
   }
 
+  // --- Kundenkreis auf Dienstpfaden (Spec 4.5, Paket P6) -------------------------------------------
+  // Nennt der Absender einen Benutzer (X-Console-Actor bzw. ?user=), rechnet doku dessen Kundenkreis
+  // genau wie für eine Browser-Anfrage (scopes.forUser) und filtert damit. null = kein Benutzer genannt
+  // (Systemaufruf): dann bleibt die Antwort ungefiltert, verantwortlich ist die aufrufende Route der
+  // anderen App (Bericht W4 kk2-doku, Tabelle der Dienstpfade).
+  //   trusted  Absender, deren Benutzer-Kopfzeilen gelten (wie bei den Rechtemengen oben)
+  //   user     Name, falls er nicht in X-Console-Actor steht (Gerätekarte: ?user=)
+  // Gruppen aus X-Console-Groups (vom Absender geprüft: nur „admins" hebt die Beschränkung auf),
+  // Authentik-Uid aus X-Console-Uid (Review N2: ohne Uid gilt eine Benutzerzeile mit gespeicherter
+  // Uid als „beschränkt, leer" — strenger, nie offener). Bei SCOPE_ENFORCE=off: „alle" ohne Abruf.
+  async function callerScope(req, { trusted = ["customers"], user } = {}) {
+    if (!serviceAuth.trustCallerContext(req, trusted)) return null;
+    const name = String(user !== undefined ? user : headerUtf8(req, "X-Console-Actor")).trim().slice(0, 150);
+    if (!name) return null;
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    const uid = headerUtf8(req, "X-Console-Uid").trim() || undefined;
+    return deps.scopes.forUser(name, groups, uid);
+  }
+
+  // Besitzer eines API-Schlüssels (lib/rmm-api.js): sein Kundenkreis, nie der Admin-Bypass (keine
+  // geprüften Gruppen, wie bei apiOwnerPermissions). Uid optional aus X-Api-Actor-Uid.
+  async function apiOwnerScope(username, uid) {
+    return deps.scopes.forUser(String(username || ""), [], uid || undefined);
+  }
+
   async function permissionSetFor(username, rawGroups) {
     if (!username) return null;
     const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
@@ -286,5 +311,5 @@ module.exports = function register(app, deps) {
   });
 
 
-  return { apiOwnerPermissions, briefPermissionSet, consoleMayViewAgents, consolePermissionSet, globalSearch };
+  return { apiOwnerPermissions, apiOwnerScope, briefPermissionSet, callerScope, consoleMayViewAgents, consolePermissionSet, globalSearch };
 };

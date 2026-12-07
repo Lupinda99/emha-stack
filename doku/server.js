@@ -79,7 +79,7 @@ const deps = {
   get assertUniqueInCustomer() { return assertUniqueInCustomer; },
   get auditSecretReveal() { return auditSecretReveal; },
   get autoLinkGeneralDevice() { return autoLinkGeneralDevice; }, get branding() { return branding; },
-  get briefPermissionSet() { return briefPermissionSet; },
+  get briefPermissionSet() { return briefPermissionSet; }, get callerScope() { return callerScope; },
   get buildItDokuPdfBuffer() { return buildItDokuPdfBuffer; },
   get buildRackPdfBuffer() { return buildRackPdfBuffer; },
   get buildWindowsImportPreview() { return buildWindowsImportPreview; },
@@ -221,6 +221,9 @@ app.use(
       return rmmApiLoopback.call(args);
     },
     ownerPermissions: (username) => apiOwnerPermissions(username),
+    // Kundenkreis des Besitzers (P6): Lesen gefiltert wie in der Oberfläche; Handlungen laufen über
+    // den Selbstaufruf ohnehin durch den Riegel.
+    ownerScope: (username, uid) => apiOwnerScope(username, uid),
     ownerEmail: (username) => rmmApiOwnerEmail(username),
     demoAmong: (db, ids) => require("./lib/demo-customers").among(db, ids),
     haltState: (db, agent) => commandGuard.haltState(db, agent),
@@ -1153,7 +1156,7 @@ async function expiringCredentialRows(days, customerId, activeOnly) {
 }
 
 // Globale Suche, Rechtemengen für Dienstaufrufe, Verlauf → routes/search.js
-const { apiOwnerPermissions, briefPermissionSet, consoleMayViewAgents, consolePermissionSet, globalSearch } = require("./routes/search")(app, deps);
+const { apiOwnerPermissions, apiOwnerScope, briefPermissionSet, callerScope, consoleMayViewAgents, consolePermissionSet, globalSearch } = require("./routes/search")(app, deps);
 
 // Ops-Assistent → routes/assistant.js
 require("./routes/assistant")(app, deps);

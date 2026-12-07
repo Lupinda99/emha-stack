@@ -70,13 +70,15 @@ const ALERT_SQL = (where) =>
      FROM rmm_alerts WHERE ${where} AND status IN ('open', 'acknowledged')
     ORDER BY opened_at DESC LIMIT ${MAX_ITEMS}`;
 
-async function forCustomer(pool, centralId, { domain, perms }) {
+async function forCustomer(pool, centralId, { domain, perms, scope }) {
   const { rows: found } = await pool.query(
     "SELECT id, central_id FROM customers WHERE central_id = $1 AND deleted_at IS NULL AND active IS NOT FALSE",
     [centralId]
   );
   if (!found.length) return [];
   const id = found[0].id;
+  // Kundenkreis des Aufrufers (P6): fremder Kunde wie unbekannter.
+  if (scope && !scope.has(id)) return [];
   const deep = deepFor(domain, centralId);
   const [devices, locations, alerts, creds] = await Promise.all([
     // Dieselbe Zählweise wie die Kachel „Geräte" (central-customers.js buildSummary): ein
@@ -110,18 +112,19 @@ async function forCustomer(pool, centralId, { domain, perms }) {
   return groups;
 }
 
-async function forDevice(pool, key, customer, { domain, perms, now }) {
+async function forDevice(pool, key, customer, { domain, perms, now, scope }) {
   if (!key.startsWith("g")) return []; // Schrankgeräte haben weder Agent noch Alarme noch Kennwort
   if (!perms.has("rmm.view") && !perms.has("doku.secrets")) return [];
   const deviceId = Number(key.slice(1));
   const { rows: found } = await pool.query(
-    `SELECT gd.id, gd.name, (gd.passwort <> '') AS has_pw, c.central_id
+    `SELECT gd.id, gd.name, (gd.passwort <> '') AS has_pw, gd.customer_id, c.central_id
        FROM general_devices gd JOIN customers c ON c.id = gd.customer_id
       WHERE gd.id = $1 AND c.deleted_at IS NULL AND c.active IS NOT FALSE`,
     [deviceId]
   );
   const device = found[0];
   if (!device || !device.central_id || (customer && customer !== device.central_id)) return [];
+  if (scope && !scope.has(device.customer_id)) return [];
   const deep = deepFor(domain, device.central_id);
   const page = deep("/geraet", key);
   const rmm = perms.has("rmm.view");
@@ -149,23 +152,26 @@ async function forDevice(pool, key, customer, { domain, perms, now }) {
   return groups;
 }
 
-async function buildRelated(pool, query, { domain = "localhost", perms = new Set(), now = Date.now() } = {}) {
+// scope: Kundenkreis des Aufrufers (stack-scope) oder null (ungefiltert).
+async function buildRelated(pool, query, { domain = "localhost", perms = new Set(), now = Date.now(), scope = null } = {}) {
   const ref = query.ref;
-  if (ref.app === "customers" && ref.type === "customer") return forCustomer(pool, ref.id, { domain, perms });
-  if (ref.app === "doku" && ref.type === "device") return forDevice(pool, ref.id, query.customer, { domain, perms, now });
+  if (ref.app === "customers" && ref.type === "customer") return forCustomer(pool, ref.id, { domain, perms, scope });
+  if (ref.app === "doku" && ref.type === "device") return forDevice(pool, ref.id, query.customer, { domain, perms, now, scope });
   return [];
 }
 
 // Eingehängt unter /api/internal/related VOR der App-eigenen Sperre (wie die übrigen Console-
 // Endpunkte, server.js), geprüft wird ein Dienst-Token von customers — sonst 404.
-function relatedRouter({ getPool, domain, permissionsOf }) {
+// scopeOf(req) → Promise<Scope|null> (P6): Kundenkreis des genannten Aufrufers; ein Kunde/Gerät
+// außerhalb antwortet wie ein unbekanntes (leere Gruppen).
+function relatedRouter({ getPool, domain, permissionsOf, scopeOf = null }) {
   return function relatedMiddleware(req, res, next) {
     if (req.method !== "GET" || (req.path !== "/" && req.path !== "")) return next();
     if (!secretMatches(req, ["customers"])) return res.status(404).end();
     const query = parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     Promise.resolve(permissionsOf(req))
-      .then((perms) => (perms ? buildRelated(getPool(), query, { domain, perms }) : []))
+      .then(async (perms) => (perms ? buildRelated(getPool(), query, { domain, perms, scope: scopeOf ? await scopeOf(req) : null }) : []))
       .then((groups) => res.json({ groups }))
       .catch(next);
   };

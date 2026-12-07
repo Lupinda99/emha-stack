@@ -30,6 +30,8 @@ const rmmReconcile = require("./lib/rmm-reconcile");
 // Resttage der Fristen (daysUntil, Berliner Kalendertag) — ebenfalls ohne node_modules.
 const assets = require("./assets");
 const enrollmentExpiry = require("./lib/enrollment-expiry");
+// Kundenkreis auf den Dienstpfaden (P6): „alle Kunden?" mit Meldung im Probebetrieb.
+const { unrestricted } = require("./lib/rmm-scope");
 
 // Dienst-Token (Paket service-auth, lib/service-auth.js) mit erlaubten Absendern `allow`; im
 // Übergang das gemeinsame Geheimnis (zeitkonstant, im strikten Betrieb — Standard — nicht mehr).
@@ -1562,7 +1564,13 @@ async function buildReconcile(pool) {
 // keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
 // `auditExport` (P12, zentrales Protokoll): Handler aus lib/audit-export.js für /audit-export —
 // dieselbe Prüfung wie die Console-Pfade, Absender aber nur settings.
-function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention }) {
+// Kundenkreis (P6): `scopeFor(req, trusted)` → Promise<Scope|null>. Nennt der Absender einen Benutzer
+// (X-Console-Actor), sieht die Antwort nur dessen Kunden: Befunde, Fristen und Suchtreffer fremder
+// Kunden fehlen ohne Hinweis, ein fremder ?customer= antwortet wie ein unbekannter, der
+// kundenübergreifende Abgleich (/reconcile) ist für Beschränkte leer. null (kein Benutzer, z. B. der
+// Monatsbericht von tickets) = ungefiltert wie bisher; verantwortlich ist die aufrufende Route.
+// `/audit-export` (settings, zentrales Protokoll für Admins) nennt nie einen Benutzer.
+function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, collectAblauf, rmmOrphanCounts, auditExport = null, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention, scopeFor = null }) {
   return function internalConsoleMiddleware(req, res, next) {
     if (req.method !== "GET") return next();
     const path = req.path;
@@ -1572,6 +1580,13 @@ function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiri
     const allow = path === "/deadlines" ? ["customers", "tickets"] : path === "/audit-export" ? ["settings"] : ["customers"];
     if (!secretMatches(req, allow)) return res.status(404).end();
     if (path === "/audit-export") return auditExport ? auditExport(req, res, next) : res.status(404).end();
+    if (!scopeFor) return consoleRoute(req, res, next, path, null);
+    Promise.resolve(scopeFor(req, allow))
+      .then((scope) => consoleRoute(req, res, next, path, scope))
+      .catch(next);
+  };
+
+  function consoleRoute(req, res, next, path, scope) {
     const pool = getPool();
 
     if (path === "/deadlines") {
@@ -1584,28 +1599,44 @@ function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiri
       // Wie die Quick-Action „Zugangsdaten“ der Console: wer in doku-no-secrets steht, sieht die
       // Erneuerungs-Fristen der Zugangsdaten nicht. Ohne Header (Systemaufruf) bleiben sie drin.
       const groups = String(req.header("X-Console-Groups") || "").split("|").filter(Boolean);
+      // Fremder Kunde: dieselbe Antwort wie ein unbekannter (buildDeadlines ohne Treffer).
+      if (rawCustomer && scope && !scope.hasCentral(rawCustomer)) return res.json({ items: [], days, customer: rawCustomer });
       return buildDeadlines(pool, { customerCentralId: rawCustomer || null, days, domain, collectAblauf, hideCredentials: groups.includes("doku-no-secrets") })
-        .then((data) => res.json(data))
+        .then((data) => res.json({ ...data, items: keepInScope(scope, data.items, (it) => it.customer && it.customer.id) }))
         .catch(next);
     }
 
     if (path === "/reconcile") {
+      // Kundenübergreifend (nicht übernommene Kunden, Zusammenführungen): nur Unbeschränkte.
+      if (scope && !unrestricted(scope, "reconcile")) return res.json({ unadopted: 0, unadoptedNames: [], mergedSourcesWithData: [] });
       return buildReconcile(pool)
         .then((data) => res.json(data))
         .catch(next);
     }
     if (path === "/attention") {
       return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials, expiringWarranties, rmmOrphanCounts, healthAttention, grundschutzAttention, maintenanceAttention, signatureAttention })
-        .then((data) => res.json(data))
+        .then((data) => res.json({ ...data, items: keepInScope(scope, data.items, (it) => it.customer && it.customer.id) }))
         .catch(next);
     }
     const q = String(req.query.q || "").trim();
     const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 20));
     if (q.length < 2) return res.json({ results: [] });
-    return Promise.all([Promise.resolve(search(q, req)), customerIndex(pool)])
+    return Promise.all([Promise.resolve(search(q, req, scope)), customerIndex(pool)])
       .then(([results, index]) => res.json(redactConsoleSearch(results, domain, limit, index)))
       .catch(next);
-  };
+  }
+}
+
+// Einträge (Befunde, Fristen) nach dem Kundenkreis eines genannten Benutzers (P6). `centralOf(item)` →
+// zentrale Kundenkennung oder leer. Einträge ohne Kunden (kundenübergreifend oder Kunde ohne zentrale
+// Kennung) sehen nur Unbeschränkte. Im Probebetrieb (log) bleibt alles drin, gemeldet wird, was fiele.
+// scope null = kein Benutzer genannt → unverändert.
+function keepInScope(scope, items, centralOf) {
+  if (!scope || !Array.isArray(items)) return items;
+  return items.filter((it) => {
+    const central = centralOf(it);
+    return central ? scope.hasCentral(central) : unrestricted(scope, "ohne-kunde");
+  });
 }
 
 // Eigene, frühe Middleware+Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich ein
@@ -1627,7 +1658,10 @@ function internalConsoleRouter({ getPool, domain, search, expiringAssets, expiri
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die bekannten Pfade (summary, devices, users, emergency-facts, billing-counts) werden von dieser
 // Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz }) {
+// scopeFor(req, trusted) → Promise<Scope|null> (Kundenkreis, P6): nennt der Absender einen Benutzer
+// (X-Console-Actor), ist ein Kunde außerhalb seines Kreises „unbekannt" (dieselbe leere 404). null =
+// kein Benutzer → ungefiltert; verantwortlich ist dann die aufrufende Route der anderen App.
+function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts, rmmCoverage, healthScore, grundschutz, scopeFor = null }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts|billing-counts)$/.exec(req.path);
     if (!m) return next();
@@ -1640,27 +1674,33 @@ function internalCustomersRouter({ getPool, domain, expiringAssets, expiringLice
       return res.status(404).end();
     }
     const pool = getPool();
-    const work =
-      m[2] === "summary"
-        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore, grundschutz })
-        : m[2] === "users"
-          ? buildUsers(pool, centralId)
-          : m[2] === "emergency-facts"
-            ? buildEmergencyFacts(pool, centralId, { domain, fetchCentralContacts })
-            : m[2] === "billing-counts"
-              ? buildBillingCounts(pool, centralId, { isDemo: async (id) => (await demoCustomers.among(pool, [id])).has(id) })
-              : buildDevices(pool, centralId, { domain });
-    // .then/.catch statt async/await: Express 4 fängt eine abgelehnte Promise aus einer async-
-    // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle
-    // schreibt) — hier gibt es diese Hülle nicht, also wird die Ablehnung ausdrücklich an next()
-    // weitergereicht, statt die Anfrage für immer hängen zu lassen.
-    work
+    Promise.resolve(scopeFor ? scopeFor(req, CUSTOMER_PATH_CALLERS[m[2]]) : null)
+      .then((scope) => {
+        if (scope && !scope.hasCentral(centralId)) return null;
+        return buildCustomerPath(m[2], pool, centralId);
+      })
       .then((result) => {
         if (!result) return res.status(404).end();
         res.json(result);
       })
       .catch(next);
   };
+
+  function buildCustomerPath(kind, pool, centralId) {
+    return kind === "summary"
+      ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, rmmCoverage, healthScore, grundschutz })
+      : kind === "users"
+        ? buildUsers(pool, centralId)
+        : kind === "emergency-facts"
+          ? buildEmergencyFacts(pool, centralId, { domain, fetchCentralContacts })
+          : kind === "billing-counts"
+            ? buildBillingCounts(pool, centralId, { isDemo: async (id) => (await demoCustomers.among(pool, [id])).has(id) })
+            : buildDevices(pool, centralId, { domain });
+  }
+  // .then/.catch statt async/await (oben): Express 4 fängt eine abgelehnte Promise aus einer async-
+  // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle
+  // schreibt) — hier gibt es diese Hülle nicht, also wird die Ablehnung ausdrücklich an next()
+  // weitergereicht, statt die Anfrage für immer hängen zu lassen.
 }
 
 // Reaktivierung im Kundenstamm beim Wiederherstellen aus dokus eigenem Papierkorb (Auftrag
@@ -1727,6 +1767,7 @@ module.exports = {
   reactivateCentral,
   // Console-Fan-out (Ops-Console 2026-09-22)
   internalConsoleRouter,
+  keepInScope,
   buildAttention,
   buildDeadlines,
   deadlineSeverity,
