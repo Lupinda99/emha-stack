@@ -89,6 +89,13 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         && !(await pool.query(`SELECT 1 FROM rmm_notification_rules WHERE id = $1 AND ${sc.sqlOrGlobal("customer_id")}`, [p.ruleId])).rowCount) {
         return `Aktion ${i + 1}: Benachrichtigungsregel nicht gefunden.`;
       }
+      // Nachzug 2 (Review Nr. 5): Skriptversion samt Skript nur im Kreis oder global — derselbe Text wie
+      // prepareSteps für eine unbekannte Version, und vor prepareSteps (Parameter, „kundeneigenes Skript“).
+      if (a.kind === "run_script" && p.scriptVersionId != null
+        && !(await pool.query(`SELECT 1 FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id
+                                 WHERE v.id = $1 AND ${sc.sqlOrGlobal("s.customer_id")}`, [p.scriptVersionId])).rowCount) {
+        return `Aktion ${i + 1}: Skriptversion nicht gefunden.`;
+      }
     }
     return null;
   };

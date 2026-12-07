@@ -20,6 +20,10 @@ const scopes = createScope({
 // Jobs: 5 = Kunde 1, 6 = Kunde 2 (PowerShell-Schritt), 7 = global. Benachrichtigungsregeln: 8 = Kunde 2, 9 = Kunde 1.
 const JOBS = { 5: { id: 5, customer_id: 1, steps: [] }, 6: { id: 6, customer_id: 2, steps: [{ type: "RUN_POWERSHELL" }] }, 7: { id: 7, customer_id: null, steps: [] } };
 const NRULES = { 8: { id: 8, customer_id: 2 }, 9: { id: 9, customer_id: 1 } };
+const SCRIPT_VERSIONS = {
+  11: { id: 11, customer_id: 2, script_customer_id: 2, language: "powershell", sha256: "a".repeat(64), params: [{ name: "geheim", secret: true, required: true }] },
+  12: { id: 12, customer_id: null, script_customer_id: null, language: "powershell", sha256: "b".repeat(64), params: [] },
+};
 function scoped(table, sql, id) {
   const row = table[id];
   if (!row) return [];
@@ -34,6 +38,8 @@ const pool = {
   query: async (sql, p) => {
     if (/FROM rmm_jobs/.test(sql)) { const rows = scoped(JOBS, sql, p[0]); return { rows, rowCount: rows.length }; }
     if (/FROM rmm_notification_rules/.test(sql)) { const rows = scoped(NRULES, sql, p[0]); return { rows, rowCount: rows.length }; }
+    // Skriptversionen (Nachzug 2, N4): 11 = Skript von Kunde 2, 12 = globales Skript (Kreis über s.customer_id).
+    if (/FROM rmm_script_versions/.test(sql)) { const rows = scoped(SCRIPT_VERSIONS, sql, p[0]); return { rows, rowCount: rows.length }; }
     if (/FROM customers WHERE id/.test(sql)) return { rows: [{ "?column?": 1 }], rowCount: 1 };
     if (/INSERT INTO rmm_automation_rules|UPDATE rmm_automation_rules/.test(sql)) return { rows: [{ id: 3, customer_id: 1, name: "R" }], rowCount: 1 };
     if (/FROM rmm_automation_rules/.test(sql)) return { rows: [{ id: 3, customer_id: 1, actions: [], secret_args: "", enabled: false }], rowCount: 1 };
@@ -77,5 +83,20 @@ for (const key of ["POST /api/rmm/automation/rules", "PUT /api/rmm/automation/ru
     assert.notEqual((await call(key, rule({ kind: "run_job", params: { jobId: 5 } }), params)).status, 404);
     assert.notEqual((await call(key, rule({ kind: "run_job", params: { jobId: 7 } }), params)).status, 404);
     assert.notEqual((await call(key, rule({ kind: "notify", params: { ruleId: 9 } }), params)).status, 404);
+  });
+}
+
+// Nachzug 2 (Review Nr. 5, N4): run_script.scriptVersionId ebenso — fremde Skriptversion wie unbekannte,
+// VOR prepareSteps (das sonst Parameter oder „kundeneigenes Skript" eines fremden Kunden verriete).
+for (const key of ["POST /api/rmm/automation/rules", "PUT /api/rmm/automation/rules/:id"]) {
+  test(`${key}: fremde Skriptversion = unbekannte (gleiche 404, gleicher Text)`, async () => {
+    const params = { id: "3" };
+    const unknown = await call(key, rule({ kind: "run_script", params: { scriptVersionId: 999, args: {} } }), params);
+    const foreign = await call(key, rule({ kind: "run_script", params: { scriptVersionId: 11, args: {} } }), params);
+    assert.equal(unknown.status, 404);
+    assert.deepEqual(foreign, unknown, "fremd byte-gleich zu unbekannt");
+    assert.equal(unknown.body.error, "Aktion 1: Skriptversion nicht gefunden.");
+    assert.doesNotMatch(JSON.stringify(foreign.body), /geheim|kundeneigen/);
+    assert.notEqual((await call(key, rule({ kind: "run_script", params: { scriptVersionId: 12, args: {} } }), params)).status, 404, "globales Skript bleibt zulässig");
   });
 }
