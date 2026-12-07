@@ -9,6 +9,7 @@ const stackMail = require("@emha/stack-core/stack-mail");
 const sms = require("../lib/sms");
 const central = require("../lib/central-channels");
 const oncall = require("../lib/oncall");
+const { scopeOf, allows } = require("../lib/rmm-scope");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 
 // "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + Spalte settings_channel_id
@@ -131,12 +132,17 @@ function publicRule(r, channels = []) {
 }
 
 function register(app, { pool, requirePermission, logAudit, currentUser, env = process.env, smsFetch }) {
-  const load = async (id) => (await pool.query(`SELECT * FROM rmm_notification_rules WHERE id = $1`, [Number(id)])).rows[0] || null;
+  // Kundenkreis: Regel eines fremden Kunden ist „nicht gefunden"; Regeln für alle Kunden bleiben lesbar,
+  // ändern/testen nur Unbeschränkte (writable).
+  const load = async (id, sc) => (await pool.query(`SELECT * FROM rmm_notification_rules WHERE id = $1 AND ${sc.sqlOrGlobal("customer_id")}`, [Number(id)])).rows[0] || null;
+  const writable = (sc, rule) => rule.customer_id != null || sc.all;
+  const GLOBAL_LOCKED = "Eine Regel für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung.";
 
   app.get("/api/rmm/notification-rules", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const { rows } = await pool.query(
-      `SELECT r.*, c.name AS customer_name FROM rmm_notification_rules r LEFT JOIN customers c ON c.id = r.customer_id ORDER BY lower(r.name)`);
+      `SELECT r.*, c.name AS customer_name FROM rmm_notification_rules r LEFT JOIN customers c ON c.id = r.customer_id
+        WHERE ${scopeOf(req).sqlOrGlobal("r.customer_id")} ORDER BY lower(r.name)`);
     const mail = await stackMail.mailStatus();
     // SMS: Gateway eingerichtet? Und je SMS-Regel die Zustellungen von heute (Berliner Tag) gegen den Tagesdeckel —
     // die Oberfläche zeigt „Tagesdeckel erreicht“ als Wort (Attention in der Regelliste).
@@ -169,9 +175,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
 
   app.get("/api/rmm/notification-log", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    // Kundenkreis: Zustellungen eigener und globaler Regeln, aber nur zu Alarmen sichtbarer Kunden.
+    const sc = scopeOf(req);
     const { rows } = await pool.query(
       `SELECT l.id, l.kind, l.ok, l.skipped, l.detail, l.created_at, r.name AS rule_name, r.channel, a.title AS alert_title, a.device_name
          FROM rmm_notification_log l JOIN rmm_notification_rules r ON r.id = l.rule_id LEFT JOIN rmm_alerts a ON a.id = l.alert_id
+        WHERE ${sc.sqlOrGlobal("r.customer_id")} AND (a.id IS NULL OR ${sc.sql("a.customer_id")})
         ORDER BY l.created_at DESC LIMIT 100`);
     res.json({ items: rows });
   });
@@ -181,6 +190,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     const c = cleanRule(req.body, { existingSecret: existing && existing.channel === req.body?.channel && !central.settingsChannelOf(existing) ? openSecret(existing) : null });
     if (c.error) return res.status(400).json({ error: c.error });
     const v = c.value;
+    // Kundenkreis: fremder Kunde wie ein unbekannter (23503-Antwort unten), globale Regel nur Unbeschränkte.
+    if (!allows(scopeOf(req), v.customerId)) return res.status(400).json({ error: "Kunde oder Bereitschaftsplan nicht gefunden." });
     // Der gewählte Kanal muss in den Einstellungen existieren (eigener, ablehnender Schritt, Bauregel 16).
     if (req.body.channel === "settings") {
       const id = v.settingsChannelId;
@@ -249,15 +260,17 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
 
   app.put("/api/rmm/notification-rules/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.notifications.edit")) return;
-    const existing = await load(req.params.id);
+    const existing = await load(req.params.id, scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
+    if (!writable(scopeOf(req), existing)) return res.status(403).json({ error: GLOBAL_LOCKED });
     await save(req, res, existing);
   });
 
   app.delete("/api/rmm/notification-rules/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.notifications.edit")) return;
-    const existing = await load(req.params.id);
+    const existing = await load(req.params.id, scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
+    if (!writable(scopeOf(req), existing)) return res.status(403).json({ error: GLOBAL_LOCKED });
     await pool.query(`DELETE FROM rmm_notification_rules WHERE id = $1`, [existing.id]);
     await logAudit(pool, { customerId: existing.customer_id || undefined, entityType: "rmm_notification_rules", entityName: existing.name, action: "delete", actor: currentUser(req) });
     res.json({ ok: true });
@@ -266,8 +279,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
   // Testnachricht über genau diese Regel — ohne Alarm, ohne Protokoll-Eintrag zu einem Alarm.
   app.post("/api/rmm/notification-rules/:id/test", async (req, res) => {
     if (!requirePermission(req, res, "rmm.notifications.edit")) return;
-    const rule = await load(req.params.id);
+    const rule = await load(req.params.id, scopeOf(req));
     if (!rule) return res.status(404).json({ error: "Regel nicht gefunden." });
+    if (!writable(scopeOf(req), rule)) return res.status(403).json({ error: GLOBAL_LOCKED });
     const fake = {
       id: 0, customer_id: rule.customer_id || 0, customer_name: "Testkunde", device_name: "TEST-PC", title: "Testnachricht der Alarmregel",
       detail: `Regel „${rule.name}" von ${currentUser(req)}`, severity: rule.min_severity, status: "open", opened_at: new Date().toISOString(),

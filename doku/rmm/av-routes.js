@@ -12,6 +12,7 @@ const engine = require("./av-engine");
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const demoCustomers = require("../lib/demo-customers");
+const { scopeOf } = require("../lib/rmm-scope");
 
 const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
@@ -100,33 +101,34 @@ function policyView(eff) {
 }
 
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
-  async function liveCustomer(id) {
-    return id ? (await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [id])).rows[0] : null;
+  // sc: Kundenkreis der Anfrage — ein fremder Kunde ist „nicht gefunden" (gleiche 404 wie unbekannt).
+  async function liveCustomer(id, sc) {
+    return id ? (await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL AND ${sc.sql("id")}`, [id])).rows[0] : null;
   }
-  async function agentsOf({ customerId = null, deviceId = null, agentId = null }) {
+  async function agentsOf({ customerId = null, deviceId = null, agentId = null }, sc) {
     return (await pool.query(
       `SELECT a.*, gd.name AS device_name FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
         WHERE a.status = 'active' AND ($1::int IS NULL OR a.customer_id = $1) AND ($2::int IS NULL OR a.general_device_id = $2)
-          AND ($3::int IS NULL OR a.id = $3)
+          AND ($3::int IS NULL OR a.id = $3) AND ${sc.sql("a.customer_id")}
         ORDER BY lower(a.hostname)`, [customerId, deviceId, agentId])).rows;
   }
-  async function customerOf(q) {
+  async function customerOf(q, sc) {
     const deviceId = intId(q.deviceId);
     if (deviceId) {
       const d = (await pool.query(`SELECT customer_id FROM general_devices WHERE id = $1`, [deviceId])).rows[0];
-      return { deviceId, customer: d ? await liveCustomer(d.customer_id) : null };
+      return { deviceId, customer: d ? await liveCustomer(d.customer_id, sc) : null };
     }
-    return { deviceId: null, customer: await liveCustomer(intId(q.customerId)) };
+    return { deviceId: null, customer: await liveCustomer(intId(q.customerId), sc) };
   }
   const isDemo = async (customerId) => (await demoCustomers.among(pool, [customerId])).has(customerId);
 
   // Übersicht: ?customerId= (Kunde › RMM › Virenschutz) oder ?deviceId= (Geräteansicht).
   app.get("/api/rmm/av", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const { deviceId, customer } = await customerOf(req.query);
+    const { deviceId, customer } = await customerOf(req.query, scopeOf(req));
     if (!customer) return res.status(404).json({ error: deviceId ? "Gerät nicht gefunden." : "Kunde nicht gefunden." });
-    const list = await loadAgents(pool, await agentsOf({ customerId: customer.id, deviceId }));
+    const list = await loadAgents(pool, await agentsOf({ customerId: customer.id, deviceId }, scopeOf(req)));
     const custEff = policies.effectivePolicy(await policyStore.loadLayers(pool, { customerId: customer.id }));
     res.json({ customer, demo: await isDemo(customer.id), policy: policyView(custEff), agents: list, counts: countsOf(list) });
   });
@@ -135,7 +137,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.get("/api/rmm/av/agents/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const id = intId(req.params.id);
-    const agents = id ? await agentsOf({ agentId: id }) : [];
+    const agents = id ? await agentsOf({ agentId: id }, scopeOf(req)) : [];
     if (!agents.length) return res.status(404).json({ error: "Gerät nicht gefunden." });
     const [view] = await loadAgents(pool, agents);
     const row = (await pool.query(`SELECT firewall FROM rmm_av_agents WHERE agent_id = $1`, [id])).rows[0];
@@ -156,10 +158,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // „Jetzt abfragen": an allen erreichbaren Geräten des Kunden (bzw. am Gerät) mit Überwachung an.
   app.post("/api/rmm/av/poll", async (req, res) => {
     if (!requirePermission(req, res, "rmm.command.inventory")) return;
-    const { deviceId, customer } = await customerOf(req.body || {});
+    const { deviceId, customer } = await customerOf(req.body || {}, scopeOf(req));
     if (!customer) return res.status(404).json({ error: deviceId ? "Gerät nicht gefunden." : "Kunde nicht gefunden." });
     if (await isDemo(customer.id)) return res.status(409).json({ error: "Demo-Kunde: die Geräte gibt es nicht, es wird nichts abgefragt." });
-    const all = await agentsOf({ customerId: customer.id, deviceId });
+    const all = await agentsOf({ customerId: customer.id, deviceId }, scopeOf(req));
     const targets = [];
     let off = 0;
     for (const a of all.slice(0, 500)) {
@@ -182,7 +184,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.post("/api/rmm/av/agents/:id/quick-scan", async (req, res) => {
     if (!requirePermission(req, res, "rmm.command.service")) return;
     const id = intId(req.params.id);
-    const agents = id ? await agentsOf({ agentId: id }) : [];
+    const agents = id ? await agentsOf({ agentId: id }, scopeOf(req)) : [];
     if (!agents.length) return res.status(404).json({ error: "Gerät nicht gefunden." });
     const agent = agents[0];
     if (await isDemo(agent.customer_id)) return res.status(409).json({ error: "Demo-Kunde: das Gerät gibt es nicht, es wird nichts gestartet." });
@@ -205,7 +207,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
          JOIN rmm_av_agents v ON v.agent_id = a.id AND v.last_result_at IS NOT NULL
          LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-        WHERE a.status = 'active'`)).rows;
+        WHERE a.status = 'active' AND ${scopeOf(req).sql("a.customer_id")}`)).rows;
     const list = await loadAgents(pool, agents);
     const names = new Map(agents.map((a) => [a.customer_id, a.customer_name]));
     const per = new Map();

@@ -29,12 +29,22 @@ function cleanEntry(body) {
   return { name, wingetId, version, description, customerId };
 }
 
+const { scopeOf, allows } = require("../lib/rmm-scope");
+
+// Kundenkreis: Katalogeintrag eines sichtbaren Kunden oder (nur Unbeschränkte) ein globaler Eintrag.
+async function catalogEntryAllowed(pool, sc, id) {
+  if (sc.all) return true;
+  const row = (await pool.query(`SELECT customer_id FROM rmm_software_catalog WHERE id = $1`, [id])).rows[0];
+  return !row || allows(sc, row.customer_id);
+}
+
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.get("/api/rmm/software-catalog", async (req, res) => {
     if (!requirePermission(req, res, "rmm.software.read")) return;
     const customerId = Number(req.query.customer);
     const params = [];
-    let where = "k.archived_at IS NULL";
+    // Kundenkreis: globale Einträge und Einträge sichtbarer Kunden (lesen).
+    let where = `k.archived_at IS NULL AND ${scopeOf(req).sqlOrGlobal("k.customer_id")}`;
     if (Number.isInteger(customerId) && customerId > 0) {
       params.push(customerId);
       where += ` AND (k.customer_id IS NULL OR k.customer_id = $1)`;
@@ -50,6 +60,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!requirePermission(req, res, "rmm.software.catalog")) return;
     const e = cleanEntry(req.body);
     if (e.error) return res.status(400).json({ error: e.error });
+    // Fremder Kunde wie ein unbekannter (23503-Antwort unten); globaler Eintrag nur Unbeschränkte.
+    if (!allows(scopeOf(req), e.customerId)) return res.status(400).json({ error: "Kunde nicht gefunden." });
     try {
       const { rows } = await pool.query(
         `INSERT INTO rmm_software_catalog (customer_id, name, winget_id, version, description, created_by)
@@ -71,6 +83,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!requirePermission(req, res, "rmm.software.catalog")) return;
     const e = cleanEntry(req.body);
     if (e.error) return res.status(400).json({ error: e.error });
+    const sc = scopeOf(req);
+    if (!(await catalogEntryAllowed(pool, sc, Number(req.params.id)))) return res.status(404).json({ error: "Eintrag nicht gefunden." });
+    if (!allows(sc, e.customerId)) return res.status(400).json({ error: "Kunde nicht gefunden." });
     // Wird der Eintrag einem Kunden zugeordnet (oder einem anderen), dürfen gespeicherte Jobs und
     // Check-Behebungen anderer Kunden bzw. für alle Kunden ihn nicht weiter nutzen (Review
     // 2026-09-26). Ablehnen statt still ändern — die Verwendungen muss jemand bewusst anpassen.
@@ -108,6 +123,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // Entfernen = archivieren: installierte Pakete und das Audit verweisen weiter auf den Eintrag.
   app.delete("/api/rmm/software-catalog/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.software.catalog")) return;
+    if (!(await catalogEntryAllowed(pool, scopeOf(req), Number(req.params.id)))) return res.status(404).json({ error: "Eintrag nicht gefunden." });
     const { rows } = await pool.query(
       `UPDATE rmm_software_catalog SET archived_at = now() WHERE id = $1 AND archived_at IS NULL RETURNING name, customer_id`,
       [Number(req.params.id)]);

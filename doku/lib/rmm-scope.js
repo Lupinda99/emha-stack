@@ -50,14 +50,16 @@ const CUSTOMER_TABLES = new Set([
 
 // Alle Kunden der genannten Zeilen gegen den Kreis prüfen (Sammelaktion: ganz oder gar nicht).
 // Unbekannte IDs zählen nicht (der Handler behandelt sie wie bisher); globale Zeilen (NULL) nur für
-// Unbeschränkte. Unbeschränkt: keine Abfrage.
-async function requireRows(scope, db, table, ids) {
+// Unbeschränkte (allowGlobal: globale Zeilen gelten als sichtbar, z. B. eine Gruppe „für alle Kunden" als
+// Ziel eines kundengebundenen Jobs — die Engine schneidet die Ziele dann auf den Kunden des Jobs).
+// Unbeschränkt: keine Abfrage.
+async function requireRows(scope, db, table, ids, { allowGlobal = false } = {}) {
   if (!CUSTOMER_TABLES.has(table)) throw new TypeError(`rmm-scope: unbekannte Tabelle ${table}`);
   if (scope.all && scope.strict === scope) return true;
   const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter((n) => Number.isInteger(n) && n > 0);
   if (!list.length) return true;
   const { rows } = await db.query(`SELECT DISTINCT customer_id FROM ${table} WHERE id = ANY($1::int[])`, [list]);
-  if (rows.some((r) => r.customer_id == null)) requireUnrestricted(scope);
+  if (!allowGlobal && rows.some((r) => r.customer_id == null)) requireUnrestricted(scope);
   const customers = rows.map((r) => r.customer_id).filter((c) => c != null);
   if (customers.length) scope.require(customers);
   return true;

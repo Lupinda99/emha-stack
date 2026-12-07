@@ -13,6 +13,7 @@ const policyStore = require("./policy-store");
 const featureFlags = require("../feature-flags");
 const commandQueue = require("./command-queue");
 const rmmHold = require("../lib/rmm-hold");
+const { scopeOf, allows } = require("../lib/rmm-scope");
 
 const TZ = swupdates.TZ;
 const fmt = (d) => (d ? new Date(d).toLocaleString("de-DE", { timeZone: TZ, weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
@@ -32,14 +33,15 @@ function rowReason(row, d, ready, { brake, window, next }) {
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
-  async function liveCustomer(id) {
-    return id ? (await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [id])).rows[0] : null;
+  // sc: Kundenkreis der Anfrage — ein fremder Kunde ist „nicht gefunden" (gleiche 404 wie unbekannt).
+  async function liveCustomer(id, sc) {
+    return id ? (await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL AND ${sc.sql("id")}`, [id])).rows[0] : null;
   }
 
   // Übersicht eines Kunden: je Paket, je Gerät, Verlauf.
   app.get("/api/rmm/swupdates", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const customer = await liveCustomer(intId(req.query.customerId));
+    const customer = await liveCustomer(intId(req.query.customerId), scopeOf(req));
     if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const now = new Date();
     const custEff = policies.effectivePolicy(await policyStore.loadLayers(pool, { customerId: customer.id }));
@@ -151,7 +153,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
          FROM rmm_swupdate_state s
          JOIN rmm_agents a ON a.id = s.agent_id AND a.status = 'active'
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-        WHERE s.status IN ('detected', 'failed')`)).rows;
+        WHERE s.status IN ('detected', 'failed') AND ${scopeOf(req).sql("a.customer_id")}`)).rows;
     const byCustomer = new Map();
     for (const r of states) {
       if (!byCustomer.has(r.customer_id)) byCustomer.set(r.customer_id, { name: r.customer_name, rows: [] });
@@ -178,7 +180,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const rawCustomer = req.body?.customerId;
     const customerId = rawCustomer === null || rawCustomer === undefined || rawCustomer === "" ? null : intId(rawCustomer);
     if (rawCustomer !== null && rawCustomer !== undefined && rawCustomer !== "" && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
-    const customer = customerId ? await liveCustomer(customerId) : null;
+    // Kundenkreis: Freigabe für alle Kunden nur Unbeschränkte, fremder Kunde wie unbekannt.
+    if (!allows(scopeOf(req), customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
+    const customer = customerId ? await liveCustomer(customerId, scopeOf(req)) : null;
     if (customerId && !customer) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const note = String(req.body?.note || "").trim().slice(0, 500);
     let effectiveAt = null;
@@ -219,7 +223,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // „Jetzt suchen": WinGet-Liste an allen erreichbaren Geräten des Kunden neu abfragen.
   app.post("/api/rmm/swupdates/scan", async (req, res) => {
     if (!requirePermission(req, res, "rmm.patch.scan")) return;
-    const customer = await liveCustomer(intId(req.body?.customerId));
+    const customer = await liveCustomer(intId(req.body?.customerId), scopeOf(req));
     if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const all = (await pool.query(
       `SELECT *, last_heartbeat_at > now() - interval '10 minutes' AS online FROM rmm_agents
