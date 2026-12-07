@@ -195,7 +195,7 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
       <div class="center" id="reveal-start">
         <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
         <h1>Jemand hat Ihnen ein Geheimnis geschickt</h1>
-        <p class="sub">Es wird erst hier in Ihrem Browser entschlüsselt — der Server sieht den Inhalt nie.<br>Gültig bis ${escapeHtml(new Date(expiresAt).toLocaleString("de-DE"))}.</p>
+        <p class="sub">Es wird erst hier in Ihrem Browser entschlüsselt — der Server sieht den Inhalt nie.<br>Gültig bis ${escapeHtml(new Date(expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }))} Uhr (deutsche Zeit).</p>
         ${hasPassphrase ? `<input type="password" id="reveal-passphrase" placeholder="Zusätzliche Passphrase" class="pw-input" autofocus>` : ""}
         <p class="pw-error" id="reveal-error" hidden></p>
         <button type="button" class="btn btn-primary" id="reveal-btn">Geheimnis anzeigen</button>
