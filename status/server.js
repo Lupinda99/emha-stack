@@ -44,6 +44,8 @@ const RELATED = require("./lib/related");
 const { sameOriginGuard } = require("@emha/stack-core/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
+const { createScope } = require("@emha/stack-core/stack-scope");
+const { windowVisible } = require("./lib/scope-helpers");
 const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildStatusExport } = require("./lib/customer-export");
 
@@ -474,6 +476,19 @@ function createApp() {
   // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
   // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
   app.use(perms.middleware(PERM_RULES));
+  // Kundenkreis (Spec 2026-12-07 „Rechte je Kunde", 4.2): Riegel nach der Rechte-Prüfung. Jede Route
+  // ist in lib/scope-map.js eingeordnet, nicht eingeordnete /api/-Routen sind für beschränkte Konten
+  // zu. Unbeschränkte, Superuser und SCOPE_ENFORCE=off (Vorgabe) berührt er nicht. Fremde ID: dieselbe
+  // 404 wie bei einer unbekannten ID.
+  const scopes = createScope({
+    app: "status",
+    isAdmin: (req) => authUser(req).isAdmin,
+    username: (req) => authUser(req).username,
+    localCustomers: async (centrals) =>
+      db.prepare(`SELECT id, central_id FROM customers WHERE central_id IN (${centrals.map(() => "?").join(",")})`).all(...centrals),
+    notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
+  });
+  app.use(scopes.guard(require("./lib/scope-map")(db)));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -534,7 +549,7 @@ function createApp() {
   // braucht Quittierung, Wartungsfenster, letzte erfolgreiche Prüfung und die Gruppierung.
   app.get("/api/attention", (req, res) => {
     const now = Date.now();
-    const alerts = collectAlerts(db, { now, baseUrl: PUBLIC_BASE_URL });
+    const alerts = collectAlerts(db, { now, baseUrl: PUBLIC_BASE_URL, scope: req.scope });
     res.json({ groups: groupAlerts(alerts), generatedAt: now });
   });
 
@@ -568,6 +583,17 @@ function createApp() {
   }
   // `dependsOnId` allein sagt der Oberfläche nicht, WIE der Eltern-Monitor heißt — für eine
   // einzelne Zeile lohnt keine JOIN-Abfrage, hier reicht ein kleiner Nachschlag je Aufruf.
+  function monitorCustomerId(id) {
+    const row = db.prepare("SELECT customer_id FROM monitors WHERE id = ?").get(id);
+    return row ? row.customer_id : null;
+  }
+  // Monitor aus dem Rumpf (Eltern-Monitor, Wartungsfenster): muss im Kundenkreis liegen. Unbekannt und
+  // fremd sind für beschränkte Konten dieselbe 404; leer heißt „keiner“ und braucht nichts.
+  function requireMonitorRef(req, raw) {
+    if (raw == null || raw === "") return;
+    const id = Number(raw);
+    req.scope.require(Number.isInteger(id) && id > 0 ? monitorCustomerId(id) : null);
+  }
   function dependsOnName(id) {
     if (id == null) return null;
     const row = db.prepare("SELECT name FROM monitors WHERE id = ?").get(id);
@@ -670,7 +696,7 @@ function createApp() {
   // Liste; `summary=0` spart dort die Verfügbarkeit. Zustand und Verfügbarkeit werden gesammelt
   // mit je einer Abfrage geholt, nicht acht Abfragen je Monitor (Audit A6, N+1).
   app.get("/api/monitors", (req, res) => {
-    const where = [visibleCustomerSql("m.customer_id")];
+    const where = [visibleCustomerSql("m.customer_id"), req.scope.sql("m.customer_id")];
     const args = [];
     if (req.query.kind) { where.push("m.kind = ?"); args.push(String(req.query.kind)); }
     if (req.query.locked != null) where.push(req.query.locked === "true" ? "m.locked = 1" : "m.locked = 0");
@@ -696,11 +722,13 @@ function createApp() {
     const withSummary = req.query.summary !== "0";
     const availability = withSummary ? summarizeMonitors(db, ids) : new Map();
     // Einmal je Aufruf statt einmal je Zeile mit einer Abhängigkeit nachschlagen.
-    const nameById = new Map(db.prepare("SELECT id, name FROM monitors").all().map((r) => [r.id, r.name]));
+    // Nur Monitore im Kundenkreis: der Name eines Eltern-Monitors außerhalb verrät sonst einen fremden Monitor.
+    const nameById = new Map(db.prepare(`SELECT id, name FROM monitors WHERE ${req.scope.sql("customer_id")}`).all().map((r) => [r.id, r.name]));
     const out = rows.map((r) => {
       const m = monitorRow(r);
       m.config = redactConfig(m.kind, m.config, { dropBaseline: true });
       m.dependsOnName = m.dependsOnId != null ? nameById.get(m.dependsOnId) || null : null;
+      if (!req.scope.all && m.dependsOnId != null && !nameById.has(m.dependsOnId)) m.dependsOnId = null;
       m.state = stateRow(stateById.get(r.id));
       m.availability = withSummary ? availability.get(r.id) : null;
       return m;
@@ -714,6 +742,11 @@ function createApp() {
     const m = monitorRow(row);
     if (!authUser(req).isAdmin) m.config = redactConfig(m.kind, m.config);
     m.dependsOnName = dependsOnName(m.dependsOnId);
+    // Eltern-Monitor außerhalb des Kundenkreises: weder ID noch Name.
+    if (!req.scope.all && m.dependsOnId != null && !req.scope.has(monitorCustomerId(m.dependsOnId))) {
+      m.dependsOnId = null;
+      m.dependsOnName = null;
+    }
     m.state = stateRow(db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?").get(row.id));
     m.availability = summarizeMonitor(db, row.id);
     m.recentChecks = db.prepare("SELECT ts, up, latency_ms as latencyMs FROM checks_raw WHERE monitor_id = ? ORDER BY ts DESC LIMIT 100").all(row.id).reverse();
@@ -800,6 +833,8 @@ function createApp() {
   }
 
   app.post("/api/monitors", requireAdmin, async (req, res) => {
+    req.scope.require(req.body.customerId);
+    requireMonitorRef(req, req.body.dependsOnId);
     const err = validateMonitorInput(req.body);
     if (err) return res.status(400).json({ error: err });
     // Ablehnender Schritt vor dem Persistieren: kein Selbstbezug, kein Ringschluss, Tiefe begrenzt
@@ -854,6 +889,9 @@ function createApp() {
   app.put("/api/monitors/:id", requireAdmin, async (req, res) => {
     const row = findVisibleMonitor(req, res);
     if (!row) return;
+    // Zielkunde (auch „ohne Kunde“) und ein neuer Eltern-Monitor müssen im Kundenkreis liegen.
+    req.scope.require(req.body.customerId);
+    if (req.body.dependsOnId !== undefined && req.body.dependsOnId !== row.depends_on_id) requireMonitorRef(req, req.body.dependsOnId);
     if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht bearbeitet werden" });
     const err = validateMonitorInput(req.body, row.kind);
     if (err) return res.status(400).json({ error: err });
@@ -1219,7 +1257,7 @@ function createApp() {
 
   app.get("/api/customers", async (req, res) => {
     if (sync) await sync.ensureFresh();
-    res.json({ customers: db.prepare("SELECT * FROM customers ORDER BY name ASC").all().map(customerRow) });
+    res.json({ customers: db.prepare(`SELECT * FROM customers WHERE ${req.scope.sql("id")} ORDER BY name ASC`).all().map(customerRow) });
   });
 
   app.post("/api/customers", requireAdmin, async (req, res) => {
@@ -1302,6 +1340,7 @@ function createApp() {
     const inactiveIds = inactiveCustomerIds(db);
     const getMonitorCustomer = db.prepare("SELECT customer_id FROM monitors WHERE id = ?");
     rows = rows.filter((w) => {
+      if (!windowVisible(req.scope, monitorCustomerId, w)) return false;
       if (w.customer_id != null && inactiveIds.has(w.customer_id)) return false;
       if (w.monitor_id != null) {
         const m = getMonitorCustomer.get(w.monitor_id);
@@ -1319,6 +1358,13 @@ function createApp() {
   });
   app.post("/api/maintenance", requireAdmin, (req, res) => {
     const b = req.body || {};
+    // Kunde und Monitor des Fensters müssen im Kundenkreis liegen; ein Fenster ohne beides gilt für alle
+    // und bleibt Unbeschränkten vorbehalten.
+    const hasCustomer = b.customerId != null && b.customerId !== "";
+    const hasMonitor = b.monitorId != null && b.monitorId !== "";
+    if (hasCustomer) req.scope.require(b.customerId);
+    if (hasMonitor) requireMonitorRef(req, b.monitorId);
+    if (!hasCustomer && !hasMonitor) req.scope.require(null);
     if (!b.title || !b.kind) return res.status(400).json({ error: "Titel und Art erforderlich" });
     // Typen und Bereiche prüfen, bevor etwas gespeichert wird (Audit 2026-09-23): vorher ging jede
     // Art und jeder Text als Zeitstempel durch, das Fenster war dann still wirkungslos.
@@ -1363,7 +1409,7 @@ function createApp() {
 
   // --- Manual incidents -------------------------------------------------------------------------
   app.get("/api/incidents/manual", (req, res) => {
-    let rows = db.prepare("SELECT * FROM manual_incidents ORDER BY created_at DESC LIMIT 100").all();
+    let rows = db.prepare(`SELECT * FROM manual_incidents WHERE ${req.scope.sql("customer_id")} ORDER BY created_at DESC LIMIT 100`).all();
     rows = filterVisibleRows(rows, inactiveCustomerIds(db));
     if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
     const getUpdates = db.prepare("SELECT status, message, ts FROM manual_incident_updates WHERE incident_id = ? ORDER BY ts ASC");
@@ -1386,6 +1432,7 @@ function createApp() {
   }
   app.post("/api/incidents/manual", requireAdmin, (req, res) => {
     const b = req.body || {};
+    req.scope.require(b.customerId);
     const inputErr = incidentInputError(b, { needsTitle: true });
     if (inputErr) return res.status(400).json({ error: inputErr });
     const customerId = checkedCustomerId(b.customerId, res);
@@ -1539,9 +1586,13 @@ function createApp() {
 
   // --- Public customer status pages ---------------------------------------------------------------
   app.get("/api/public-pages", requireAdmin, (req, res) => {
-    let rows = db.prepare("SELECT * FROM public_pages ORDER BY created_at DESC").all();
+    let rows = db.prepare(`SELECT * FROM public_pages WHERE ${req.scope.sql("customer_id")} ORDER BY created_at DESC`).all();
     rows = filterVisibleRows(rows, inactiveCustomerIds(db));
-    const getMonitors = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?");
+    // Verknüpfte Monitore nur, soweit sie im Kundenkreis liegen (Altbestand mit fremdem Monitor bleibt verborgen).
+    const getMonitors = db.prepare(
+      `SELECT p.monitor_id as monitorId, p.display_name as displayName FROM public_page_monitors p JOIN monitors m ON m.id = p.monitor_id
+        WHERE p.public_page_id = ? AND ${req.scope.sql("m.customer_id")}`
+    );
     res.json({
       pages: rows.map((r) => ({
         id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at,
@@ -1552,7 +1603,7 @@ function createApp() {
   // Monitore einer Kunden-Statusseite: jeder muss existieren und darf keinem ANDEREN Kunden
   // gehören als die Seite (Monitore ohne Kunde — gemeinsame Infrastruktur — sind erlaubt).
   // Ablehnend vor dem Speichern; Rückgabe: bereinigte Liste oder null (Antwort ist geschrieben).
-  function pageMonitorsInput(list, pageCustomerId, res) {
+  function pageMonitorsInput(list, pageCustomerId, res, scope) {
     if (list == null) return [];
     if (!Array.isArray(list) || list.length > 200) {
       res.status(400).json({ error: "Ungültige Monitorliste" });
@@ -1563,6 +1614,8 @@ function createApp() {
     for (const entry of list) {
       const id = Number(entry && typeof entry === "object" ? entry.monitorId : entry);
       const m = Number.isInteger(id) && id > 0 ? db.prepare("SELECT id, customer_id FROM monitors WHERE id = ?").get(id) : null;
+      // Beschränkte Konten: unbekannt, fremd und ohne Kunde sind dieselbe 404 (kein Abzählen fremder Monitore).
+      scope.require(m ? m.customer_id : null);
       if (!m) {
         res.status(400).json({ error: "Unbekannter Monitor" });
         return null;
@@ -1581,9 +1634,10 @@ function createApp() {
   app.post("/api/public-pages", requireAdmin, (req, res) => {
     const b = req.body || {};
     if (!b.title) return res.status(400).json({ error: "Titel erforderlich" });
+    req.scope.require(b.customerId);
     const customerId = checkedCustomerId(b.customerId, res);
     if (customerId === undefined) return;
-    const monitors = pageMonitorsInput(b.monitorIds, customerId, res);
+    const monitors = pageMonitorsInput(b.monitorIds, customerId, res, req.scope);
     if (!monitors) return;
     const token = crypto.randomBytes(20).toString("hex");
     const pageId = db.transaction(() => {
@@ -1600,7 +1654,7 @@ function createApp() {
     const row = db.prepare("SELECT * FROM public_pages WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const b = req.body || {};
-    const monitors = b.monitorIds ? pageMonitorsInput(b.monitorIds, row.customer_id, res) : null;
+    const monitors = b.monitorIds ? pageMonitorsInput(b.monitorIds, row.customer_id, res, req.scope) : null;
     if (b.monitorIds && !monitors) return;
     // `revoked` unangetastet lassen, wenn dieser PUT es gar nicht mitschickt (z. B. ein Aufruf, der
     // nur die Logo-Einstellung ändert) — sonst würde er eine widerrufene Seite nebenbei wieder
@@ -1613,7 +1667,9 @@ function createApp() {
     );
     if (monitors) {
       db.transaction(() => {
-        db.prepare("DELETE FROM public_page_monitors WHERE public_page_id = ?").run(row.id);
+        // Beschränkte Konten ersetzen nur die Verknüpfungen, die sie sehen; verborgene bleiben stehen.
+        if (req.scope.all) db.prepare("DELETE FROM public_page_monitors WHERE public_page_id = ?").run(row.id);
+        else db.prepare(`DELETE FROM public_page_monitors WHERE public_page_id = ? AND monitor_id IN (SELECT id FROM monitors WHERE ${req.scope.sql("customer_id")})`).run(row.id);
         const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
         for (const m of monitors) insertM.run(row.id, m.id, m.displayName);
       })();
@@ -1748,6 +1804,9 @@ function createApp() {
   app.get("*", (req, res) => {
     res.sendFile(path.join(__dirname, "public", "index.html"));
   });
+
+  // ScopeDeniedError aus req.scope.require() → dieselbe 404 wie bei einer unbekannten ID.
+  app.use(scopes.errorHandler());
 
   // Central error handler (4-arg signature, registered last as Express requires). It never returns
   // err.message: anything arriving here is by definition an error no route turned into its own clear
