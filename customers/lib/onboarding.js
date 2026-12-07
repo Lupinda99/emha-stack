@@ -211,8 +211,13 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
       if (detail != null && detail !== prev.detail) q.detailOnly.run(detail, t, customerId, key);
       return;
     }
+    // "" löscht den Hinweis, null/undefined behält den bisherigen.
+    let nextDetail;
+    if (detail === "") nextDetail = null;
+    else if (detail == null) nextDetail = (prev && prev.detail) || null;
+    else nextDetail = String(detail).slice(0, 300);
     q.upsert.run({
-      customer_id: customerId, key, state, detail: detail === "" ? null : detail == null ? (prev && prev.detail) || null : String(detail).slice(0, 300),
+      customer_id: customerId, key, state, detail: nextDetail,
       done_at: state === "open" ? null : t, by: state === "open" ? null : by || null, updated_at: t,
     });
   }

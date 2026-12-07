@@ -256,6 +256,13 @@ function createWebhooks(opts) {
   }
   // Liegt der Kunde (lokale ID) im Kreis? Ereignisse ohne Kunde nur für unbeschränkte Besitzer.
   const inScope = (scope, localId) => (localId == null ? scope.all : scope.has(localId));
+  // Lokaler Kunde eines Stack-Ereignisses: der des Tickets, sonst der zur zentralen Kennung;
+  // 0 = zentrale Kennung hier unbekannt (fremd), null = Ereignis ohne Kunde.
+  function eventCustomerId(ticketRow, local, centralId) {
+    if (ticketRow) return ticketRow.customer_id;
+    if (local) return local.id;
+    return centralId ? 0 : null;
+  }
   const dto = createDto(db, { baseUrl });
   let running = null;
 
@@ -577,7 +584,7 @@ function createWebhooks(opts) {
         const ticketRow = entry.producer === "tickets" && e.subject.type === "ticket" && /^\d+$/.test(String(e.subject.id || ""))
           ? db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(e.subject.id)) : null;
         // Kunde des Ereignisses (lokal); eine zentrale Kennung, die hier unbekannt ist, zählt als fremd.
-        const localId = ticketRow ? ticketRow.customer_id : local ? local.id : e.customer_id ? 0 : null;
+        const localId = eventCustomerId(ticketRow, local, e.customer_id);
         for (const c of ctx) {
           if (!c.events.has(e.type)) continue;
           if (!inScope(c.scope, localId)) continue;

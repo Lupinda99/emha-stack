@@ -48,7 +48,7 @@ const { createExportHandler } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const CONTACTS_CSV = require("./lib/contacts-csv");
 const PREFS = require("./lib/console/prefs");
-const { ALL_KEYS: CATALOG_KEYS, uidOf: STACK_PERMS_UID } = require("@emha/stack-core/stack-perms");
+const { ALL_KEYS: CATALOG_KEYS, uidOf } = require("@emha/stack-core/stack-perms");
 
 // Die Kundenakte darf öfter geladen werden als die Attention Queue (man klickt sich durch
 // mehrere Kunden), aber nicht in einer Schleife.
@@ -2093,7 +2093,7 @@ function createApp(options = {}) {
     const allowed = new Set(allowedWithCapability("summary", authUser(req).groups).map((m) => m.slug));
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
     const caller = authUser(req);
-    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups, uid: STACK_PERMS_UID(req), circle: circleKey(req.scope) });
+    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups, uid: uidOf(req), circle: circleKey(req.scope) });
     // Kacheln mit eigenem Recht (doku kennzeichnet alles aus dem RMM mit `perm`: Offene Alarme, RMM-Abdeckung,
     // Gesundheitsscore, Grundschutz, die einzelnen stillen Rechner) bekommt nur, wer es hat — je Aufrufer beim
     // Ausliefern, der Zwischenspeicher bleibt unberührt (Nachbesserung Welle G; Live-Befund Welle B: vorher nur
@@ -2114,7 +2114,7 @@ function createApp(options = {}) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const caller = authUser(req);
     const mods = allowedWithCapability("deadlines", caller.groups);
-    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups, uid: STACK_PERMS_UID(req), scope: req.scope }));
+    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups, uid: uidOf(req), scope: req.scope }));
   });
 
   app.post("/api/customers/:id/merge-preview", (req, res) => {

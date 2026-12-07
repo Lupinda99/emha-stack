@@ -454,20 +454,23 @@ function createApp(options = {}) {
     // Benutzer bleiben in beiden Fällen (die App hat sie gewählt), Chat-Kanäle unverändert.
     const memberOpts = (member) => ({ uid: member && member.uid, isSuperuser: (u) => directory.isSuperuser(u) });
     const enforce = scopeEnforce();
-    const decide = n.customerId ? (username, member) => allowsCustomer(scopes, username, n.customerId, memberOpts(member))
-      : n.noCustomer ? null
-        : (username, member) => allowsWithoutCustomer(scopes, username, memberOpts(member));
+    let decide = null;
+    if (n.customerId) decide = (username, member) => allowsCustomer(scopes, username, n.customerId, memberOpts(member));
+    else if (!n.noCustomer) decide = (username, member) => allowsWithoutCustomer(scopes, username, memberOpts(member));
     // Probebetrieb (log): rechnen und melden, aber nie wegfiltern (Review Welle 4) — sonst verlören
     // Beschränkte schon im Probelauf ihre Meldungen und die Notbremse „auf log stellen“ brächte sie
     // nicht zurück. Gefiltert wird nur bei „on“.
-    const groupMemberAllowed = enforce === "off" || !decide ? null
-      : enforce === "log" ? async (username, _n, member) => {
+    let groupMemberAllowed = null;
+    if (enforce === "log" && decide) {
+      groupMemberAllowed = async (username, _n, member) => {
         if (!(await decide(username, member))) {
           console.warn(`stack-scope[settings]: würde verweigern (log-notify) ${n.event} user=${username}${n.customerId ? ` kunde=${n.customerId}` : " ohne-kunde"}`);
         }
         return true;
-      }
-        : (username, _n, member) => decide(username, member);
+      };
+    } else if (enforce !== "off" && decide) {
+      groupMemberAllowed = (username, _n, member) => decide(username, member);
+    }
     const planned = await notify.plan(db, n, { directory, groupMemberAllowed });
     pushInbox(n, planned.inappTargets);
     runChat(n); // dritter Kanal „Chat": unabhängig von Mail und Glocke, auch bei „nur Posteingang"
