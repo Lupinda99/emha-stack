@@ -37,7 +37,9 @@ internal static class PowerShellRunner
     // Mit eigener Zeitgrenze und Fehlertext (Windows Update braucht für eine Suche gern mehrere
     // Minuten, für eine Installation eine Stunde). Die Ausgabe ist UTF-8 — ohne die erste Zeile
     // käme sie in der OEM-Codepage, und jeder Umlaut in einem Update-Titel wäre verstümmelt.
-    public static JsonElement? Run(string script, TimeSpan timeout, out string error, CancellationToken ct = default)
+    // env (optional): Werte, die das Skript als $env:NAME liest — für Daten vom Gerät oder Server, die nie als
+    // Text ins Skript gehören (LocalUserTools.ExpirePassword, Review Agent-Paket B Nr. 2).
+    public static JsonElement? Run(string script, TimeSpan timeout, out string error, CancellationToken ct = default, IReadOnlyDictionary<string, string>? env = null)
     {
         error = "";
         var wrapped =
@@ -64,6 +66,8 @@ internal static class PowerShellRunner
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        if (env is not null)
+            foreach (var kv in env) psi.Environment[kv.Key] = kv.Value;
 
         try
         {

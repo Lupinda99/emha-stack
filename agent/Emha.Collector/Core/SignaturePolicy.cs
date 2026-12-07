@@ -73,6 +73,17 @@ internal static class SignaturePolicy
     // Normalfall auf Servern) sofort neu startet.
     private static readonly HashSet<string> OnServers = new(StringComparer.Ordinal) { "REBOOT", "SHUTDOWN", "REBOOT_PROMPT" };
 
+    // Review Agent-Paket B Nr. 4: lokale Konten ändern läuft NUR signiert — unabhängig von der Richtlinie
+    // „Signierte Befehle“ (die kommt unsigniert vom Server; ein übernommener Server stellte sie auf „aus“
+    // und legte ein Admin-Konto mit bekanntem Kennwort an). doku stellt sie bei „aus“ gar nicht erst aus
+    // (command-state.js signedAlways, command-queue.js alwaysSignedMode). Ansehen (LIST) bleibt frei.
+    private static readonly HashSet<string> AlwaysEnforced = new(StringComparer.Ordinal)
+    {
+        "LOCALUSER_CREATE", "LOCALUSER_PASSWORD", "LOCALUSER_ENABLE", "LOCALUSER_GROUP",
+    };
+
+    public static Mode ModeFor(string type, Mode mode) => AlwaysEnforced.Contains(type) ? Mode.Enforce : mode;
+
     public static bool Requires(string type, bool serverClass) =>
         Always.Contains(type) || (serverClass && OnServers.Contains(type));
 

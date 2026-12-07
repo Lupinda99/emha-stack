@@ -110,6 +110,18 @@ async function baseRefusal(db, agent, type, { source = "manual", powerOverride =
   return out(null);
 }
 
+// Typen mit signedAlways (LOCALUSER_* außer LIST, Review Agent-Paket B Nr. 4): nur signiert. Der Agent lehnt
+// sie unsigniert unabhängig von der Richtlinie ab (SignaturePolicy.AlwaysEnforced) — der Server stellt sie
+// deshalb bei „Signierte Befehle: aus" gar nicht erst aus und behandelt „warnen" wie „erzwingen" (kein
+// unsignierter Versand mit Hinweis). → { mode } (wirksamer Modus) oder { error }. Rein.
+const ALWAYS_SIGNED_OFF = "Lokale Konten ändern geht nur mit signierten Befehlen — die Richtlinie „Signierte Befehle“ steht für dieses Gerät auf „aus“. Unter RMM › Richtlinien auf „warnen“ oder „erzwingen“ stellen und einen Signierschlüssel registrieren.";
+function alwaysSignedMode(type, gate) {
+  const mode = (gate && gate.mode) || "off";
+  if (!commandState.commandDef(type) || commandState.commandDef(type).signedAlways !== true) return { mode };
+  if (!gate || !gate.required || gate.kind !== "command" || (mode !== "warn" && mode !== "enforce")) return { error: ALWAYS_SIGNED_OFF };
+  return { mode: "enforce" };
+}
+
 // Legt den Befehl an. Liefert {id, expiresAt} oder {error}. Prüft refusal() selbst.
 //
 // signing (Paket H2): { user, capable } der anlegenden Route (lib/signing.js contextFrom) — fehlt es,
@@ -144,11 +156,14 @@ async function enqueue(db, {
   let awaiting = false;
   let allow = [];
   let signatureNotice = "";
-  if (gate.required && gate.kind === "command" && gate.mode !== "off") {
+  const always = alwaysSignedMode(type, gate);
+  if (always.error) return { error: always.error };
+  const signMode = always.mode;
+  if (gate.required && gate.kind === "command" && signMode !== "off") {
     const human = source === "manual" && Boolean(signCtx && signCtx.user);
     const capable = human && signCtx.capable === true;
     const usable = capable ? await signing.usableKeys(db, signCtx.user) : [];
-    const d = signing.decideCommand({ mode: gate.mode, agentVersion: agent.agent_version, machineGuid: agent.machine_guid, human, capable, usableKeys: usable });
+    const d = signing.decideCommand({ mode: signMode, agentVersion: agent.agent_version, machineGuid: agent.machine_guid, human, capable, usableKeys: usable });
     if (d.action === "refuse") {
       if (d.block) await signing.recordBlock(db, { customerId: agent.customer_id, kind: "command", ref: type, source, reason: d.reason });
       return { error: d.reason };
@@ -224,7 +239,7 @@ async function enqueue(db, {
   const createdAt = new Date();
   const values = [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore, status, holdId, automationRunId,
-    Boolean(gate.required), gate.mode || "off", gate.versionKid || null, gate.versionKid ? gate.versionSignedBy || null : null,
+    Boolean(gate.required), signMode || "off", gate.versionKid || null, gate.versionKid ? gate.versionSignedBy || null : null,
     automationRunId && automationStep ? String(automationStep).slice(0, 32) : null];
   const insertSql = `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
                                script_version_id, job_run_id, secret_params, run_limit_seconds, not_before, status, hold_id, automation_run_id,
@@ -273,7 +288,7 @@ async function enqueue(db, {
     return {
       id: rows[0].id, expiresAt: rows[0].expires_at, awaitingSignature: true,
       signing: {
-        kind: "command", commandId: rows[0].id, payload, rpId: signing.rpId(), allowCredentials: allow, mode: gate.mode,
+        kind: "command", commandId: rows[0].id, payload, rpId: signing.rpId(), allowCredentials: allow, mode: signMode,
         type, label: def.label || type, hostname: agent.hostname, windowMinutes: signing.SIGN_WINDOW_MINUTES,
       },
     };
@@ -346,4 +361,4 @@ function agentStatusSentence(agent) {
   return `Agent ist ${AGENT_STATUS_WORDS[agent.status] || agent.status}.`;
 }
 
-module.exports = { enqueue, refusal, check, openSecrets, secretAad, agentStatusSentence, deliveryForm };
+module.exports = { enqueue, refusal, check, alwaysSignedMode, openSecrets, secretAad, agentStatusSentence, deliveryForm };

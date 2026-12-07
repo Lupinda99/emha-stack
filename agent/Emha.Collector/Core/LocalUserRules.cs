@@ -35,6 +35,7 @@ internal static class LocalUserRules
         {
             "500" => "eingebautes Administratorkonto",
             "501" => "Gastkonto",
+            "502" => "krbtgt-Konto (Kerberos)",   // Review Agent-Paket B Nr. 1
             "503" => "DefaultAccount",
             "504" => "WDAGUtilityAccount",
             _ => "",
@@ -49,25 +50,56 @@ internal static class LocalUserRules
         return "";
     }
 
-    // Anmeldekonten der Dienste (Win32_Service.StartName) → Namen LOKALER Konten, klein geschrieben.
-    // ".\name" und "RECHNER\name" sind lokal; "DOMÄNE\name", "name@domäne", LocalSystem und
-    // "NT AUTHORITY\…" nicht.
+    // Anmeldekonten der Dienste (Win32_Service.StartName) → Kontonamen, die nie Ziel sind.
+    // ".\name", "RECHNER\name", "DOMÄNE\name" und "name@domäne" zählen (Review Agent-Paket B Nr. 1: auch
+    // Domänen-Dienstkonten — ein gleichnamiges lokales Konto gilt im Zweifel als geschützt). LocalSystem und
+    // die Systemkonten (NT AUTHORITY / NT-AUTORITÄT / NT SERVICE) stehen nicht in der SAM und fallen weg.
+    // `computer` bleibt Teil der Signatur (Aufrufer, Tests), wird aber nicht mehr gebraucht.
+    private static readonly string[] SystemPrefixes = { "NT AUTHORITY", "NT-AUTORITÄT", "NT SERVICE", "NT-DIENST" };
+
     public static HashSet<string> ServiceAccounts(IEnumerable<string> startNames, string computer)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in startNames)
         {
             var s = (raw ?? "").Trim();
-            if (s.Length == 0 || s.Contains('@')) continue;
+            if (s.Length == 0) continue;
+            var at = s.IndexOf('@');
+            if (at > 0) { set.Add(s[..at]); continue; }
             var slash = s.IndexOf('\\');
             if (slash < 0) continue;
             var prefix = s[..slash];
-            if (prefix != "." && !string.Equals(prefix, computer, StringComparison.OrdinalIgnoreCase)) continue;
+            if (SystemPrefixes.Any(p => string.Equals(prefix, p, StringComparison.OrdinalIgnoreCase))) continue;
             var name = s[(slash + 1)..];
             if (name.Length > 0) set.Add(name);
         }
         return set;
     }
+
+    // Domänencontroller (Review Agent-Paket B Nr. 1): dort gibt es keine lokale SAM — NetUserAdd legte ein
+    // DOMÄNENkonto an, S-1-5-32-544 wäre Admin auf allen DCs. ProductType aus
+    // HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions: LanmanNT = DC. Leer/unlesbar: im Zweifel ablehnen.
+    // "" = erlaubt.
+    public static string DomainControllerError(string? productType)
+    {
+        var t = (productType ?? "").Trim();
+        if (string.Equals(t, "WinNT", StringComparison.OrdinalIgnoreCase) || string.Equals(t, "ServerNT", StringComparison.OrdinalIgnoreCase)) return "";
+        return t.Length == 0
+            ? "Gerätetyp nicht lesbar — lokale Konten werden im Zweifel nicht geändert"
+            : "Domänencontroller: hier gibt es keine lokalen Konten — Änderungen träfen Domänenkonten";
+    }
+
+    // Zeichen, die nie in einem Kontonamen oder vollen Namen stehen dürfen: was Windows verbietet
+    // (" / \ [ ] : ; | = , + * ? < >), Anführungszeichen jeder Art (auch typografische U+2018–U+201F, die
+    // PowerShell als Anführungszeichen liest — Review Agent-Paket B Nr. 2), Backtick und Steuerzeichen.
+    private static bool QuoteOrControl(char c) => c < 0x20 || c == 0x7f || c is '\'' or '"' or '`' || (c >= '‘' && c <= '‟');
+
+    // Name eines Kontos, wie ihn das Gerät meldet (umbenannte Konten): nur so verwenden, wenn er sauber ist.
+    public static bool DeviceNameSafe(string? name) =>
+        !string.IsNullOrEmpty(name) && name.Length <= 104 && !name.Any(c => QuoteOrControl(c) || "/\\[]:;|=,+*?<>@".Contains(c));
+
+    public static bool FullNameValid(string? fullName) =>
+        fullName is not null && fullName.Length <= 100 && !fullName.Any(c => c != '\'' && QuoteOrControl(c) || c == '\\');
 
     public sealed record User(string Sid, string Name, string FullName, bool Enabled, string? LastLogon, string? PasswordExpires);
     public sealed record Group(string Sid, string Name, IReadOnlyList<string> Members);

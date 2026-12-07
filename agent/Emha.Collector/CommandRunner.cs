@@ -140,7 +140,8 @@ internal static class CommandRunner
         // ihrem signierten Mindestmodus (min_mode) nur anheben, nie senken. Dieselbe Liste prüft danach die Signatur.
         var trust = Signing.Store.Current;
         var choice = Core.SignaturePolicy.EffectiveMode(Core.SignaturePolicy.ParseMode(Policy.Text("signedCommands")), trust);
-        var mode = choice.Mode;
+        // LOCALUSER_* (außer LIST): immer „erzwingen“, egal was die Richtlinie sagt (SignaturePolicy.ModeFor).
+        var mode = Core.SignaturePolicy.ModeFor(type, choice.Mode);
         if (mode == Core.SignaturePolicy.Mode.Off) return Core.SignaturePolicy.Decide(mode, false, null);
         if (!Core.SignaturePolicy.Requires(type, AgentIdentityStore.ServerClass)) return Core.SignaturePolicy.Decide(mode, false, null);
         Core.SignatureCheck check;

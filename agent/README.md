@@ -599,8 +599,10 @@ Aufgabenpfade, XML je Auslöser, Liste aus echter `Get-ScheduledTask`-Ausgabe). 
 ## Agent 2.9.0 — Lokale Benutzer (gebaut, Rollout nach Code-Signing)
 
 RMM-Abgleich Nr. 32. Befehle **`LOCALUSER_LIST`** (Werkzeug-Richtlinie, keine Signatur), **`LOCALUSER_CREATE`**,
-**`LOCALUSER_PASSWORD`**, **`LOCALUSER_ENABLE`**, **`LOCALUSER_GROUP`** (Skript-Richtlinie, immer signaturpflichtig,
-`SignaturePolicy.Always`). Nur über `POST /api/agents/:id/localusers` (doku `rmm/localusers-routes.js`), Recht
+**`LOCALUSER_PASSWORD`**, **`LOCALUSER_ENABLE`**, **`LOCALUSER_GROUP`** (Skript-Richtlinie, signaturpflichtig
+unabhängig von der Richtlinie: der Agent prüft sie immer wie „erzwingen“ (`SignaturePolicy.ModeFor`), doku stellt sie
+bei „Signierte Befehle: aus“ nicht aus und behandelt „warnen“ wie „erzwingen“). **Nie auf Domänencontrollern**
+(ProductType `LanmanNT`, auch LIST; doku lehnt ab, sobald es die Rolle kennt). Nur über `POST /api/agents/:id/localusers` (doku `rmm/localusers-routes.js`), Recht
 `rmm.localusers.manage` (Vorgabe nur Admins), Kundenkreis „nur Unbeschränkte“. Kein Löschen.
 
 - **Kennwort:** nie in `params`, sondern als Geheimnis (`secret_params`, AES-GCM) mit Zufallssalz; die Signatur
@@ -609,11 +611,13 @@ RMM-Abgleich Nr. 32. Befehle **`LOCALUSER_LIST`** (Werkzeug-Richtlinie, keine Si
   Der Agent übergibt es per `NetUserAdd`/`NetUserSetInfo(1003)` als Speicherblock (danach überschrieben), nie
   über eine Befehlszeile; kein Log und kein Ergebnis nennt es.
 - **Regeln** (`Core/LocalUserRules.cs`, gleich mit doku `command-state.js`): Konten per SID; eingebaute Konten
-  nach RID (500, 501, 503, 504) und lokale Dienst-Anmeldekonten (`Win32_Service.StartName` `.\x`/`RECHNER\x`)
-  sind geschützt; das letzte aktive lokale Konto in `S-1-5-32-544` lässt sich weder sperren noch aus der Gruppe
+  nach RID (500, 501, 502 krbtgt, 503, 504) und Dienst-Anmeldekonten (`Win32_Service.StartName` `.\x`,
+  `RECHNER\x`, `DOMÄNE\x`, `x@domäne`) sind geschützt; das letzte aktive lokale Konto in `S-1-5-32-544` lässt sich weder sperren noch aus der Gruppe
   nehmen (Domänenkonten zählen nicht). Jede Änderung prüft auf einem frisch gelesenen Zustand.
 - **Lesen:** `Get-LocalUser`/`Get-LocalGroup` (64-Bit-PowerShell, Modul LocalAccounts), Mitglieder per
-  `NetLocalGroupGetMembers`. „Bei nächster Anmeldung ändern“ per ADSI `PasswordExpired = 1`.
+  `NetLocalGroupGetMembers`. „Bei nächster Anmeldung ändern“ per ADSI `PasswordExpired = 1` — der Kontoname
+  geht als Umgebungsvariable mit, nie als Skripttext, und nur mit in Windows zulässigen Zeichen (keine
+  Anführungszeichen, auch keine typografischen).
 
 **Tests:** `LocalUserRulesTests` (xUnit), doku `agent29-localusers.test.js`, settings `roles-localusers.test.js`.
 
@@ -626,7 +630,11 @@ RMM-Abgleich Nr. 32. Befehle **`LOCALUSER_LIST`** (Werkzeug-Richtlinie, keine Si
 3. Kennwort setzen, sperren/entsperren, Gruppe hinzu/weg; letzter aktiver Admin sperren → abgelehnt.
 4. Kennwort taucht nicht auf: Agent-Log, Ereignisanzeige (4688-Befehlszeilen), doku-Verlauf, `rmm_commands`
    (`secret_params` nach Zustellung leer).
-5. In `enforce` ohne Signatur → keine Änderung; alter Agent (2.8) → Werkzeug zeigt „Ab Agent 2.9“.
+5. In `enforce` ohne Signatur → keine Änderung; Richtlinie `off` → doku stellt Änderungen nicht aus, ein
+   unsigniert eingeschleuster Befehl wird vom Agenten abgelehnt; alter Agent (2.8) → Werkzeug zeigt „Ab Agent 2.9“.
+6. **Domänencontroller** (Test-DC): jede Aktion inkl. Liste → „Domänencontroller: hier gibt es keine lokalen
+   Konten“, nichts geändert; doku mit bekannter Rolle → 409 vor dem Einreihen.
+7. Konto mit `’` im Namen (auf dem Testgerät umbenannt) + „bei Anmeldung ändern“ → abgelehnt, kein PowerShell-Code.
 
 ## Agent 2.9.0 — Zertifikate, DNS, Traceroute (gebaut, Rollout nach Code-Signing)
 

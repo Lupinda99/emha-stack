@@ -124,7 +124,8 @@ const LOCAL_GROUP_SID_RE = /^S-1-5-(?:32-\d{3}|21-\d{1,10}-\d{1,10}-\d{1,10}-\d{
 // Leerzeichen und ohne Punkt am Ende.
 const LOCAL_USER_NAME_RE = /^[A-Za-z0-9ÄÖÜäöüß](?:[A-Za-z0-9ÄÖÜäöüß._-]{0,18}[A-Za-z0-9ÄÖÜäöüß_-])?$/;
 // Eingebaute Konten nach RID (letzter Teil der SID): nie ändern, egal wie sie umbenannt wurden.
-const PROTECTED_LOCAL_RIDS = { 500: "eingebautes Administratorkonto", 501: "Gastkonto", 503: "DefaultAccount", 504: "WDAGUtilityAccount" };
+// 502 = krbtgt (Kerberos; Review Agent-Paket B Nr. 1, gleich mit LocalUserRules.BuiltinReason im Agenten).
+const PROTECTED_LOCAL_RIDS = { 500: "eingebautes Administratorkonto", 501: "Gastkonto", 502: "krbtgt-Konto (Kerberos)", 503: "DefaultAccount", 504: "WDAGUtilityAccount" };
 const ADMINS_GROUP_SID = "S-1-5-32-544";
 function localUserProtection(sid) {
   const m = /-(\d+)$/.exec(String(sid || ""));
@@ -264,21 +265,23 @@ const COMMAND_TYPES = {
   LOCALUSER_LIST:     { label: "Lokale Benutzer anzeigen", expiresMinutes: 5, permission: "rmm.localusers.manage", lane: "interactive", capability: "toolsEnabled",
                         audit: "read", result: true, dedicatedRoute: true, minAgent: "2.9.0", params: {} },
   LOCALUSER_CREATE:   { label: "Lokalen Benutzer anlegen", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
-                        dedicatedRoute: true, minAgent: "2.9.0", secretsOnce: ["password"],
+                        dedicatedRoute: true, signedAlways: true, minAgent: "2.9.0", secretsOnce: ["password"],
                         params: {
                           name: { kind: "text", max: 20, re: LOCAL_USER_NAME_RE },
-                          fullName: { kind: "text", max: 100, re: /^[^"\\]*$/, optional: true },
+                          // Kein " \ `, keine typografischen Anführungszeichen (U+2018–U+201F), keine Steuerzeichen
+                          // (Review Agent-Paket B Nr. 2; gleich mit LocalUserRules.FullNameValid im Agenten).
+                          fullName: { kind: "text", max: 100, re: /^[^"\\`\u2018-\u201f\u0000-\u001f\u007f]*$/, optional: true },
                           groups: { kind: "list", maxItems: 10, item: { kind: "text", max: 80, re: LOCAL_GROUP_SID_RE }, optional: true },
                           mustChange: { kind: "bool", optional: true },
                         } },
   LOCALUSER_PASSWORD: { label: "Kennwort eines lokalen Benutzers setzen", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
-                        dedicatedRoute: true, minAgent: "2.9.0", secretsOnce: ["password"],
+                        dedicatedRoute: true, signedAlways: true, minAgent: "2.9.0", secretsOnce: ["password"],
                         params: { sid: LOCAL_USER_SID_SPEC, mustChange: { kind: "bool", optional: true } }, check: protectedSidCheck },
   LOCALUSER_ENABLE:   { label: "Lokalen Benutzer sperren/entsperren", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
-                        dedicatedRoute: true, minAgent: "2.9.0",
+                        dedicatedRoute: true, signedAlways: true, minAgent: "2.9.0",
                         params: { sid: LOCAL_USER_SID_SPEC, enabled: { kind: "bool" } }, check: protectedSidCheck },
   LOCALUSER_GROUP:    { label: "Gruppenmitgliedschaft ändern", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
-                        dedicatedRoute: true, minAgent: "2.9.0",
+                        dedicatedRoute: true, signedAlways: true, minAgent: "2.9.0",
                         params: { sid: LOCAL_USER_SID_SPEC, group: { kind: "text", max: 80, re: LOCAL_GROUP_SID_RE }, member: { kind: "bool" } }, check: protectedSidCheck },
 
   // Windows Update (Kap. 90–94). Suchen ist harmlos und läuft mit patchMode "scan"; Installieren von

@@ -15,6 +15,7 @@ const commandState = require("./command-state");
 const commandQueue = require("./command-queue");
 const signing = require("../lib/signing");
 const rateLimit = require("../rate-limit");
+const policyStore = require("./policy-store");
 
 const ACTIONS = {
   list: "LOCALUSER_LIST",
@@ -72,6 +73,22 @@ function auditText(type, p) {
   }
 }
 
+// Domänencontroller (Review Agent-Paket B Nr. 1): dort gibt es keine lokale SAM — NetUserAdd legte ein
+// DOMÄNENkonto an, S-1-5-32-544 wäre Admin auf allen DCs. Kennt der Server die Rolle (gesetzt, aus dem
+// Inventar erkannt oder als Gerätetyp gemeldet), lehnt er jede LOCALUSER-Aktion ab. Kennt er sie nicht
+// (Server-Betriebssystem ohne Rollenangabe), entscheidet der Agent (ProductType LanmanNT) — die Antwort
+// sagt das dazu. Arbeitsplätze sind nie DCs.
+const DC_REFUSAL = "Domänencontroller: hier gibt es keine lokalen Konten — Änderungen träfen Domänenkonten. Konten bitte im Active Directory pflegen.";
+const DC_NOTICE = "Rolle des Servers unbekannt: ist er ein Domänencontroller, lehnt der Agent die Aktion ab.";
+const roleKnown = (agent) => Boolean(agent && (agent.role || agent.detected_role || agent.device_type));
+function dcRefusal(agent) {
+  return roleKnown(agent) && policyStore.roleOf(agent) === "domain-controller" ? DC_REFUSAL : "";
+}
+function dcNotice(agent) {
+  if (!agent || roleKnown(agent)) return "";
+  return /server/i.test(String(agent.os || "")) ? DC_NOTICE : "";
+}
+
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.post("/api/agents/:id/localusers", rateLimit.perUser(30, "localusers", currentUser), async (req, res) => {
     // Das Kennwort sofort aus dem Rumpf nehmen: nichts danach (Fehlerbehandlung, Protokoll) soll es sehen.
@@ -84,19 +101,23 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const id = Number(req.params.id);
     const agent = Number.isInteger(id) && id > 0 ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [id])).rows[0] : null;
     if (!agent) return res.status(404).json({ error: "Agent nicht gefunden." });
+    const dc = dcRefusal(agent);
+    if (dc) return res.status(409).json({ error: dc });
+    const notice = dcNotice(agent);
     const out = await commandQueue.enqueue(pool, {
       agent, type: built.type, params: built.params, secrets: built.secrets, createdBy: currentUser(req), logAudit,
       auditDetail: auditText(built.type, built.params), signing: signing.contextFrom(req, currentUser),
     });
     built.secrets = null;
     if (out.error) return res.status(409).json({ error: out.error });
-    if (out.awaitingSignature) return res.status(202).json(signing.awaitingResponse(out, { id: out.id, expiresAt: out.expiresAt }));
+    const dcInfo = notice ? { dcNotice: notice } : {};
+    if (out.awaitingSignature) return res.status(202).json({ ...signing.awaitingResponse(out, { id: out.id, expiresAt: out.expiresAt }), ...dcInfo });
     if (out.held) {
       const { notice: _n, ...held } = out;
-      return res.status(202).json({ id: out.id, expiresAt: out.expiresAt, status: "held", ...held });
+      return res.status(202).json({ id: out.id, expiresAt: out.expiresAt, status: "held", ...held, ...dcInfo });
     }
-    res.json({ id: out.id, expiresAt: out.expiresAt, ...(out.signatureNotice ? { signatureNotice: out.signatureNotice } : {}) });
+    res.json({ id: out.id, expiresAt: out.expiresAt, ...(out.signatureNotice ? { signatureNotice: out.signatureNotice } : {}), ...dcInfo });
   });
 }
 
-module.exports = { register, buildCommand, auditText, ACTIONS };
+module.exports = { register, buildCommand, auditText, dcRefusal, dcNotice, ACTIONS };
