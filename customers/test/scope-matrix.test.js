@@ -126,7 +126,8 @@ before(async () => {
   stub.set(ACC.nurA.username, { mode: "beschraenkt", customers: [A.id], locations: {} });
 
   // Außerhalb von /api (GET /healthz, GET * = Oberflächen-Rückfall) greift der Riegel nicht; eigener Test unten.
-  const all = kit.listRoutes(app);
+  // Einhängung ohne Route: die Dienst-Anmeldung vor /api/internal/portal reicht nur weiter (Klasse intern in der scope-map).
+  const all = kit.listRoutes(app, { allowMiddleware: [/^\/api\/internal\/portal$/] });
   routes = all.filter((r) => r.path && r.path.startsWith("/api/"));
   assert.deepEqual(all.filter((r) => !routes.includes(r)).map((r) => r.key).sort(), ["GET /*", "GET /healthz"]);
   classified = kit.assertScopeMapComplete(routes, scopeMap(getDb()), { samples: { id: "x", key: "x", file: "x", name: "x" }, noUnused: true });
