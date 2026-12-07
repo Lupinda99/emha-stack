@@ -41,6 +41,7 @@
 "use strict";
 
 const R = require("./automation-rules");
+const { RULE_SCOPE_UNKNOWN } = require("./owner-scope");
 
 const LOCK_TICK = 7781;
 const LOCK_RULE = 7782;  // pg_advisory_xact_lock(LOCK_RULE, rule_id): Deckel/Abstand atomar je Regel
@@ -280,6 +281,12 @@ async function guardReason(db, rule, ctx) {
   return null;
 }
 
+// Läufe, die etwas ausgeführt haben können: nicht übersprungen und nicht nur wegen eines nicht
+// ermittelbaren Kreises fehlgeschlagen (Nachprüfung N-1: so ein Lauf hat nichts getan und darf nach
+// der Rückkehr von settings weder den Stundendeckel füllen noch Abstand/Schleifenschutz auslösen).
+// $n = RULE_SCOPE_UNKNOWN.
+const ran = (n) => `status <> 'skipped' AND NOT (status = 'failed' AND starts_with(reason, $${n}::text))`;
+
 // preset: Grund, der schon vor dem Lauf feststeht (Kundenkreis des Anlegers) → Lauf übersprungen;
 // { status: "failed", reason } → Lauf gleich als fehlgeschlagen gebucht (Kreis nicht ermittelbar).
 async function startRun(db, rule, ev, ref, ctx, preset = null) {
@@ -299,8 +306,8 @@ async function startRun(db, rule, ev, ref, ctx, preset = null) {
     }
     let reason = presetReason || null;
     const perHour = (await client.query(
-      `SELECT count(*)::int AS n FROM rmm_automation_runs WHERE rule_id = $1 AND status <> 'skipped' AND started_at > now() - interval '1 hour'`,
-      [rule.id])).rows[0].n;
+      `SELECT count(*)::int AS n FROM rmm_automation_runs WHERE rule_id = $1 AND ${ran(2)} AND started_at > now() - interval '1 hour'`,
+      [rule.id, RULE_SCOPE_UNKNOWN])).rows[0].n;
     if (perHour >= rule.max_per_hour) reason = `Deckel erreicht: höchstens ${rule.max_per_hour} Läufe je Stunde.`;
     if (!reason && (agentId || deviceId)) {
       // Schleifenschutz (Befund 7): auch eine ältere Regel, die vor der Prüfung gespeichert wurde, hält die 24 h ein.
@@ -308,9 +315,9 @@ async function startRun(db, rule, ev, ref, ctx, preset = null) {
       const minutes = loop ? R.LOOP_COOLDOWN_MINUTES : rule.cooldown_minutes;
       const recent = (await client.query(
         `SELECT 1 FROM rmm_automation_runs
-          WHERE rule_id = $1 AND status <> 'skipped' AND started_at > now() - ($4 || ' minutes')::interval
+          WHERE rule_id = $1 AND ${ran(5)} AND started_at > now() - ($4 || ' minutes')::interval
             AND (($2::int IS NOT NULL AND agent_id = $2) OR ($3::int IS NOT NULL AND general_device_id = $3)) LIMIT 1`,
-        [rule.id, agentId, deviceId, String(minutes)])).rows[0];
+        [rule.id, agentId, deviceId, String(minutes), RULE_SCOPE_UNKNOWN])).rows[0];
       if (recent) {
         reason = loop
           ? "Schleifenschutz: Regel auf Neustart/offline/online mit Skript oder Job läuft je Gerät höchstens alle 24 Stunden (sie könnte den Neustart selbst auslösen)."

@@ -159,3 +159,39 @@ test("Automatik: settings bei on aus → Lauf fehlgeschlagen mit klarem Grund (s
   assert.equal(runs[0].status, "failed");
   assert.match(runs[0].reason, /nicht ermittelbar/);
 });
+
+// Nachprüfung N-1: ein Lauf, der nur wegen des nicht ermittelbaren Kreises fehlschlug, hat nichts
+// ausgeführt. Er darf weder den Stundendeckel füllen noch Abstand/Schleifenschutz auslösen — sonst
+// bleibt dasselbe Gerät nach der Rückkehr von settings bis zu 24 h ausgesperrt.
+test("Automatik: Ausfall-Läufe zählen nicht für Stundendeckel, Abstand und Schleifenschutz", async () => {
+  const engine = require("./lib/automation-engine");
+  const { RULE_SCOPE_UNKNOWN } = require("./lib/owner-scope");
+  const counts = [];
+  const db = {
+    query: async (sql, p) => {
+      if (/FROM rmm_automation_rules r/.test(sql)) return { rows: [{ id: 1, name: "A1", enabled: true, customer_id: null, trigger: { event: "alarm.raised" }, conditions: [], actions: [], max_per_hour: 10, cooldown_minutes: 0, created_by: "chefin" }] };
+      if (/FROM customers WHERE id = \$1/.test(sql)) return { rows: [{ id: 1, name: "K1", central_id: null, deleted_at: null }] };
+      if (/count\(\*\)::int AS n FROM rmm_automation_runs/.test(sql)) { counts.push({ sql, p }); return { rows: [{ n: 0 }] }; }
+      if (/INSERT INTO rmm_automation_runs/.test(sql)) return { rows: [{ id: 1, rule_id: p[0], status: p[7], reason: p[9] }] };
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  db.connect = async () => db;
+  const h = harness();
+  h.dirDown = true;
+  engine.configure({ pool: db, ownerSession: () => h.owners.session(), logAudit: null });
+  try {
+    await quiet(() => engine.handleEvent({ type: "alarm.raised", customerId: 1, eventId: "e-2", data: {} }));
+  } finally {
+    engine.reset();
+  }
+  assert.equal(counts.length, 1, "Stundendeckel wurde gezählt");
+  assert.match(counts[0].sql, /NOT \(status = 'failed' AND starts_with\(reason, \$\d+::text\)\)/);
+  assert.ok(counts[0].p.includes(RULE_SCOPE_UNKNOWN), "Ausfall-Grund als Parameter");
+  // Abstand/Schleifenschutz (braucht ein Gerät, hier statisch): dieselbe Ausnahme in beiden Zählungen.
+  const src = require("fs").readFileSync(require("path").join(__dirname, "lib/automation-engine.js"), "utf8");
+  assert.equal(src.split("${ran(").length - 1, 2, "beide Zählungen nutzen dieselbe Bedingung");
+  assert.equal(/status <> 'skipped' AND started_at/.test(src), false, "keine Zählung mehr ohne die Ausnahme");
+  assert.match(src, /const ran = \(n\) => `status <> 'skipped' AND NOT \(status = 'failed' AND starts_with\(reason, \$\$\{n\}::text\)\)`;/);
+});
