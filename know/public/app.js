@@ -1548,7 +1548,7 @@ async function openDetail(id) {
       ${canWrite ? `<button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>` : ""}
       <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
       ${canShare ? `<button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>` : ""}
-      ${canWrite ? `<button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>` : ""}
+      ${canWrite ? `<button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Nicht mehr anpinnen" : "Anpinnen"}</button>` : ""}
       <button class="btn btn-ghost" id="detail-portal-btn">Zum Portal</button>
       ${canDelete ? `<button class="btn btn-danger" id="detail-delete-btn">Löschen</button>` : ""}
     </div>

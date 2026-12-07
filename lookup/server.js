@@ -251,6 +251,8 @@ const DNS_TYPES = ["A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA"];
 
 function mapDnsError(err) {
   if (err.code === "ENOTFOUND" || err.code === "ENODATA") return "Kein Eintrag gefunden";
+  // Durchklick 2026-12-08: bei ungültigen Namen stand der Rohcode („queryA EBADNAME …") in der Ausgabe.
+  if (err.code === "EBADNAME" || err.code === "EBADQUERY" || err.code === "EFORMERR") return "Kein gültiger Domainname";
   if (err.code === "ETIMEOUT" || err.code === "ECONNREFUSED") return "Zeitüberschreitung / DNS-Server nicht erreichbar";
   return err.message || "DNS-Abfrage fehlgeschlagen";
 }
