@@ -78,7 +78,7 @@ async function renderRmmAutomation(id) {
           <th scope="col" class="num">Läufe 24 h</th><th scope="col" class="num">Fehler 24 h</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${items.map((r) => `<tr class="${r.enabled ? "" : "is-disabled"}" data-row-menu="" data-customer-id="${r.customer_id || ""}">
           <td data-label="Regel"><a class="row-link" href="#/rmm/automatik/${r.id}">${escapeHtml(r.name)}</a>
-            <div class="text-xs muted">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</div></td>
+            <div class="text-xs muted">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}${r.responsible_by && r.responsible_by !== r.created_by ? ` · verantwortlich: ${escapeHtml(r.responsible_by)}` : ""}</div></td>
           <td data-label="Auslöser">${escapeHtml(r.triggerLabel)}${r.conditions.length ? `<div class="text-xs muted">${r.conditions.length} ${r.conditions.length === 1 ? "Bedingung" : "Bedingungen"}</div>` : ""}</td>
           <td data-label="Aktionen" class="text-sm">${escapeHtml(r.actionsText)}</td>
           <td data-label="Stand">${amStandBadge(r)}</td>

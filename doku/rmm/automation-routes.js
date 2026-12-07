@@ -30,6 +30,7 @@ const ssrf = require("../lib/ssrf");
 const rmmHold = require("../lib/rmm-hold");
 const commandGuard = require("../lib/command-guard");
 const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
+const { responsibleOf } = require("../lib/owner-scope");
 
 // Kundenkreis: Regeln für alle Kunden lesen Beschränkte mit, ändern nur Unbeschränkte (die Regel ist
 // sichtbar, darum keine 404, sondern ein klares Nein).
@@ -324,12 +325,16 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const r = await readRule(req);
     if (r.error) return res.status(r.status || 400).json({ error: r.error });
     const actor = currentUser(req);
+    // Verantwortlicher (Nachzug 2, N2/N3): wer anlegt, ändert oder schaltet — danach prüft der Takt den Kreis.
+    const resp = responsibleOf(req, currentUser);
     const insert = async (holdId) => (await pool.query(
       `INSERT INTO rmm_automation_rules (customer_id, name, description, enabled, trigger, conditions, actions, secret_args,
-                                         cooldown_minutes, max_per_hour, stop_on_error, run_in_maintenance, created_by, updated_by, hold_id)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $13, $14) RETURNING *`,
+                                         cooldown_minutes, max_per_hour, stop_on_error, run_in_maintenance, created_by, updated_by, hold_id,
+                                         responsible_by, responsible_uid)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $13, $14, $15, $16) RETURNING *`,
       [r.customerId, r.name, r.description, r.enabled, JSON.stringify(r.trigger), JSON.stringify(r.conditions), JSON.stringify(r.actions),
-       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, actor, holdId])).rows[0];
+       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, actor, holdId,
+       resp.name, resp.uid])).rows[0];
     const risk = await ruleRisk(r.customerId, r.actions, r.enabled);
     const held = risk ? await holdRule(req, r, insert) : null;
     const row = held ? held.result : await insert(null);
@@ -352,16 +357,18 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (existing.hold_id && (risk || changed || !r.enabled)) {
       await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "durch eine neuere Änderung ersetzt", logAudit });
     }
+    const resp = responsibleOf(req, currentUser);
     const keepHold = existing.hold_id && !(risk || changed || !r.enabled) ? existing.hold_id : null;
     // Kundenwechsel: geheime Werte hängen per AAD am Kunden — neu versiegelt mit dem neuen Kunden.
     const update = async (holdId) => (await pool.query(
       `UPDATE rmm_automation_rules SET customer_id = $2, name = $3, description = $4, enabled = $5, trigger = $6::jsonb, conditions = $7::jsonb,
               actions = $8::jsonb, secret_args = $9, cooldown_minutes = $10, max_per_hour = $11, stop_on_error = $12, run_in_maintenance = $13,
-              updated_by = $14, updated_at = now(),
+              updated_by = $14, updated_at = now(), responsible_by = $16, responsible_uid = $17,
               hold_id = (SELECT id FROM rmm_holds WHERE id = $15::int AND status = 'waiting')
         WHERE id = $1 RETURNING *`,
       [existing.id, r.customerId, r.name, r.description, r.enabled, JSON.stringify(r.trigger), JSON.stringify(r.conditions), JSON.stringify(r.actions),
-       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, currentUser(req), holdId])).rows[0];
+       engine.sealSecrets(r.customerId, r.secrets), r.cooldownMinutes, r.maxPerHour, r.stopOnError, r.runInMaintenance, currentUser(req), holdId,
+       resp.name, resp.uid])).rows[0];
     const held = risk ? await holdRule(req, r, update) : null;
     const row = held ? held.result : await update(keepHold);
     await auditRule(req, "automation-rule-updated", row, `${describe(r)}${held ? " · in der Bedenkzeit" : ""}`);
@@ -392,11 +399,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!req.body.enabled && existing.hold_id) {
       await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "Regel ausgeschaltet", logAudit });
     }
+    const resp = responsibleOf(req, currentUser);
     const write = async (holdId) => (await pool.query(
-      `UPDATE rmm_automation_rules SET enabled = $2, updated_by = $3, updated_at = now(),
+      `UPDATE rmm_automation_rules SET enabled = $2, updated_by = $3, updated_at = now(), responsible_by = $5, responsible_uid = $6,
               hold_id = CASE WHEN $4::int IS NOT NULL THEN $4::int WHEN $2 THEN hold_id ELSE NULL END
         WHERE id = $1 RETURNING *`,
-      [existing.id, req.body.enabled, currentUser(req), holdId])).rows[0];
+      [existing.id, req.body.enabled, currentUser(req), holdId, resp.name, resp.uid])).rows[0];
     const risk = turningOn ? await ruleRisk(existing.customer_id, existing.actions, true) : null;
     const held = risk ? await holdRule(req, existing, write) : null;
     const row = held ? held.result : await write(null);

@@ -10,6 +10,7 @@ const sms = require("../lib/sms");
 const central = require("../lib/central-channels");
 const oncall = require("../lib/oncall");
 const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
+const { responsibleOf } = require("../lib/owner-scope");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 
 // "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + Spalte settings_channel_id
@@ -128,6 +129,7 @@ function publicRule(r, channels = []) {
     target_host: s.url ? hostOf(s.url) : "", has_token: Boolean(s.token),
     quiet_start: r.quiet_start, quiet_end: r.quiet_end, quiet_except_critical: r.quiet_except_critical,
     repeat_minutes: r.repeat_minutes, notify_resolved: r.notify_resolved, created_by: r.created_by, created_at: r.created_at,
+    responsible_by: r.responsible_by || null,
   };
 }
 
@@ -216,6 +218,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
       const missing = st.value.find((x) => x.plan_id && !found.includes(x.plan_id));
       if (missing) return res.status(400).json({ error: `Stufe ${missing.stage_no}: Bereitschaftsplan nicht gefunden.` });
     }
+    // Verantwortlicher (Nachzug 2, N2/N3): wer anlegt ODER ändert — danach prüft der Takt den Kundenkreis.
+    const resp = responsibleOf(req, currentUser);
     const client = await pool.connect();
     let id;
     try {
@@ -224,14 +228,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
         await client.query(
           `UPDATE rmm_notification_rules SET name=$2, enabled=$3, customer_id=$4, min_severity=$5, channel=$6, recipients=$7, target_secret=$8,
                   quiet_start=$9, quiet_end=$10, quiet_except_critical=$11, repeat_minutes=$12, notify_resolved=$13,
-                  settings_channel_id=$14, updated_at=now()
-            WHERE id=$1`, [existing.id, ...params]);
+                  settings_channel_id=$14, responsible_by=$15, responsible_uid=$16, updated_at=now()
+            WHERE id=$1`, [existing.id, ...params, resp.name, resp.uid]);
         id = existing.id;
       } else {
         id = (await client.query(
           `INSERT INTO rmm_notification_rules (name, enabled, customer_id, min_severity, channel, recipients, target_secret,
-                  quiet_start, quiet_end, quiet_except_critical, repeat_minutes, notify_resolved, settings_channel_id, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, [...params, currentUser(req)])).rows[0].id;
+                  quiet_start, quiet_end, quiet_except_critical, repeat_minutes, notify_resolved, settings_channel_id, created_by,
+                  responsible_by, responsible_uid)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`, [...params, currentUser(req), resp.name, resp.uid])).rows[0].id;
       }
       if (st.value) {
         await client.query(`DELETE FROM rmm_notification_stages WHERE rule_id = $1`, [id]);
