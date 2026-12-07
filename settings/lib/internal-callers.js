@@ -5,7 +5,7 @@
 // 2026-10-01 (Kanten-Tabelle, Inventar Punkt 1). Pfade relativ zu /api/internal, klein geschrieben.
 "use strict";
 
-const PERMS = ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "runbooks", "share", "status", "tickets"];
+const PERMS = ["customers", "doku", "emergency", "go", "know", "labels", "lookup", "pass", "runbooks", "share", "speak", "status", "tickets"];
 const MAIL = ["doku", "emergency", "go", "runbooks", "share", "sites", "status", "tickets"];
 // speak holt nur das Bundesland für die Feiertags-Vorbelegung (stack-company), sonst nichts aus MAIL.
 const COMPANY = [...MAIL, "speak"];
