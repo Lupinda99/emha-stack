@@ -102,7 +102,7 @@ app.use(require("@emha/stack-core/http").apiPathGuard());
 const OPAQUE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 for (const name of ["id", "fileId", "uploadId"]) {
   app.param(name, (req, res, next, value) => {
-    if (!OPAQUE_ID_RE.test(value)) return res.status(400).json({ error: "Ungueltige Kennung." });
+    if (!OPAQUE_ID_RE.test(value)) return res.status(400).json({ error: "Ungültige Kennung." });
     next();
   });
 }
@@ -811,13 +811,14 @@ app.get("/api/stats", async (req, res) => {
 
 app.post("/api/shares", async (req, res) => {
   const { kind, title, message, ttl, password, maxDownloads, maxFiles, maxTotalSize, notifyOnDownload, notifyOnUpload } = req.body || {};
-  if (kind !== "send" && kind !== "request") return res.status(400).json({ error: "Ungueltige Art der Freigabe." });
+  if (kind !== "send" && kind !== "request") return res.status(400).json({ error: "Ungültige Art der Freigabe." });
   // Zahlenfelder als eigener, ablehnender Schritt: "abc" landete sonst als NaN im Index
   // (maxDownloads NaN = Limit greift nie, maxTotalSize NaN = kein Speicherlimit der Anfrage).
   const optionalPositiveInt = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
   const limits = { maxDownloads: optionalPositiveInt(maxDownloads), maxFiles: optionalPositiveInt(maxFiles), maxTotalSize: optionalPositiveInt(maxTotalSize) };
+  const LIMIT_LABELS = { maxDownloads: "„Max. Downloads“", maxFiles: "„Max. Dateien“", maxTotalSize: "„Max. Gesamtgröße“" };
   for (const [key, v] of Object.entries(limits)) {
-    if (v !== null && (!Number.isInteger(v) || v < 1)) return res.status(400).json({ error: `Ungueltiger Wert fuer ${key}.` });
+    if (v !== null && (!Number.isInteger(v) || v < 1)) return res.status(400).json({ error: `Ungültiger Wert für ${LIMIT_LABELS[key] || key}.` });
   }
   // P9 portal-eins: „Im Kundenportal anzeigen“ -- nur „send“, nur mit Kunde aus dem Kundenstamm.
   const assignment = sanitizeAssignment(req.body);
@@ -931,7 +932,7 @@ app.patch("/api/shares/:id", async (req, res) => {
       // das als "aktiv", die Freigabe lief nie mehr ab. Negative Werte kuerzten sie stillschweigend.
       const hours = Number(b.extendHours);
       if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_EXTEND_HOURS) {
-        res.status(400).json({ error: "Ungueltige Verlaengerung." });
+        res.status(400).json({ error: "Ungültige Verlängerung." });
         return store.UNCHANGED;
       }
       entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + hours * 3600e3;
@@ -1111,11 +1112,11 @@ app.post("/api/shares/:id/uploads", (req, res) => {
   const entry = found.items[found.idx];
   const { filename, size, mime } = req.body || {};
   const declaredSize = Number(size) || 0;
-  if (!filename || declaredSize <= 0) return res.status(400).json({ error: "Dateiname/Groesse fehlt." });
+  if (!filename || declaredSize <= 0) return res.status(400).json({ error: "Dateiname/Größe fehlt." });
   if (declaredSize > MAX_FILE_SIZE) return res.status(400).json({ error: `Datei ist groesser als das Limit von ${Math.round(MAX_FILE_SIZE / 1024 / 1024 / 1024)} GB.` });
   const totalNow = activeStorageBytes(store.loadIndex()) + totalRunningSize();
   if (totalNow + declaredSize > MAX_TOTAL_SIZE || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
-    return res.status(507).json({ error: "Speicherplatz fuer Freigaben ist erschoepft. Bitte alte Freigaben loeschen." });
+    return res.status(507).json({ error: "Speicherplatz für Freigaben ist erschöpft. Bitte alte Freigaben löschen." });
   }
   const uploadId = startUpload({ shareId: entry.id, filename, mime, declaredSize });
   res.status(201).json({ uploadId });
@@ -1490,14 +1491,14 @@ app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), async (req, res) =>
   if (!entry) return;
   const { filename, size, mime, senderName } = req.body || {};
   const declaredSize = Number(size) || 0;
-  if (!filename || declaredSize <= 0 || !senderName) return res.status(400).json({ error: "Name/Dateiname/Groesse fehlt." });
+  if (!filename || declaredSize <= 0 || !senderName) return res.status(400).json({ error: "Name/Dateiname/Größe fehlt." });
   const room = requestRoomLeft(entry);
-  if (room.filesLeft <= 0) return res.status(400).json({ error: "Maximale Anzahl Dateien fuer diese Anfrage erreicht." });
+  if (room.filesLeft <= 0) return res.status(400).json({ error: "Maximale Anzahl Dateien für diese Anfrage erreicht." });
   if (declaredSize > room.bytesLeft) return res.status(400).json({ error: "Speicherlimit dieser Anfrage erreicht." });
   if (declaredSize > MAX_FILE_SIZE) return res.status(400).json({ error: `Datei ist groesser als das Limit von ${Math.round(MAX_FILE_SIZE / 1024 / 1024 / 1024)} GB.` });
   const totalNow = activeStorageBytes(store.loadIndex()) + totalRunningSize();
   if (totalNow + declaredSize > MAX_TOTAL_SIZE || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
-    return res.status(507).json({ error: "Speicherplatz ist erschoepft, bitte spaeter erneut versuchen." });
+    return res.status(507).json({ error: "Speicherplatz ist erschöpft, bitte später erneut versuchen." });
   }
   const uploadId = startUpload({ shareId: entry.id, filename, mime, declaredSize, uploaderName: sanitizeFilename(senderName) });
   res.status(201).json({ uploadId });

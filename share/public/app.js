@@ -589,6 +589,12 @@ function wireCreateForm() {
     resultEl.innerHTML = "";
     try {
       const opts = currentQueueOptions();
+      // Durchklick 2026-12-08: ein leeres Formular legte still eine namenlose Freigabe an.
+      if (!opts.title) {
+        resultEl.innerHTML = `<p class="field-error" role="alert">„Titel“ fehlt.</p>`;
+        document.getElementById("opt-title")?.focus();
+        return;
+      }
       const created = await apiFetch("/api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts) });
       resultEl.innerHTML = `<div class="share-result"><p class="muted">${created.kind === "send" ? "Freigabe erstellt" : "Anfrage erstellt"}:</p>
         <div class="share-link-row"><input type="text" readonly value="${escapeHtml(created.url)}" id="new-link-input"><button type="button" class="btn btn-primary" id="copy-new-link-btn">Kopieren</button></div></div>`;
@@ -604,6 +610,8 @@ function wireCreateForm() {
         document.getElementById("send-files-hint")?.remove();
         wireFileQueue(fileInput, panel.querySelector("#drop-zone"), panel.querySelector("#upload-queue"), created.id, panel.querySelector("#upload-announce"));
       }
+      // Eingaben leeren: ein zweiter Klick legt sonst dieselbe Freigabe noch einmal an.
+      document.getElementById("create-options-form")?.reset();
       loadShares();
     } catch (e) {
       resultEl.innerHTML = `<p class="field-error">${escapeHtml(e.message)}</p>`;
