@@ -99,7 +99,7 @@ module.exports = function scopeMap(db) {
 
     // --- Disposition, Kalender ---------------------------------------------------------------------
     { path: "/api/dispatch/*", class: "liste" },
-    { path: "/api/ical/feed", class: "persoenlich", note: "Token des eigenen Feeds; der Feed selbst ist öffentlich (P7)" },
+    { path: "/api/ical/feed", class: "nur-unbeschraenkt", note: "der öffentliche Feed filtert erst mit P7 nach Kundenkreis; bis dahin kein Feed für Beschränkte" },
 
     // --- Angebote ----------------------------------------------------------------------------------
     { method: "GET,POST", path: "/api/quotes", class: "liste", note: "POST: req.scope.require(customerId)" },

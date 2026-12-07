@@ -3920,7 +3920,8 @@ function createApp(options = {}) {
       res.json({ ok: true });
     } catch (err) {
       if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
-      if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+      // Beschränkte erfahren nicht, welcher (womöglich fremde) Kunde den Namen schon trägt (Review Welle 1).
+      if (err.status === 409) return res.status(409).json(req.scope && !req.scope.all ? { error: "Name ist bereits vergeben" } : { error: err.message, existing: err.existing });
       throw err;
     }
   });
@@ -4286,6 +4287,11 @@ function createApp(options = {}) {
       const d = dokuDevices.sanitizeRef(body.deviceRef);
       if (d.error) return res.status(400).json({ error: d.error });
       deviceRef = d.value;
+      // Wie PUT …/device: ein Gerät eines anderen Kunden hängt nicht an diesem Ticket (Review Welle 1).
+      const ticketCentralId = v.value.customerId ? (q.customer.get(v.value.customerId) || {}).central_id || null : null;
+      if (deviceRef.customerCentralId && ticketCentralId && deviceRef.customerCentralId !== ticketCentralId) {
+        return res.status(400).json({ error: "Das Gerät gehört zu einem anderen Kunden als das Ticket." });
+      }
     }
     let activity = null;
     if (body.activity != null && body.activity !== false) {
@@ -5149,6 +5155,8 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const link = db.prepare("SELECT * FROM ticket_links WHERE id = ?").get(req.params.linkId);
     if (!link || (link.a_id !== row.id && link.b_id !== row.id)) return res.status(404).json({ error: "Verknüpfung nicht gefunden" });
+    const otherEnd = q.ticket.get(link.a_id === row.id ? link.b_id : link.a_id);
+    if (otherEnd && !req.scope.has(otherEnd.customer_id)) return res.status(404).json({ error: "Verknüpfung nicht gefunden" });
     db.prepare("DELETE FROM ticket_links WHERE id = ?").run(link.id);
     res.json({ links: linksFor(row.id, req.scope) });
   });
@@ -5790,6 +5798,9 @@ function createApp(options = {}) {
     if (req.query.from) { where.push("e.worked_on >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { where.push("e.worked_on <= ?"); params.push(String(req.query.to)); }
     where.push(VIS.activeCustomerSql("e.customer_id", req.scope));
+    // Einträge, deren Ticket inzwischen bei einem Kunden außerhalb des Kreises liegt (verschoben ohne
+    // Mitnahme), würden Nummer und Titel des fremden Tickets zeigen (Review Welle 1).
+    if (!req.scope.all) where.push(VIS.activeCustomerSql("t.customer_id", req.scope));
     const vis = PERMISSIONS.visibilityCondition(req, authUser(req).username);
     if (vis) { where.push(vis.sql); params.push(...vis.values); }
     const rows = db
@@ -5947,6 +5958,8 @@ function createApp(options = {}) {
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie löschen" });
     if (billedLock(res, row)) return undefined;
     if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
+    const entryTicket = q.ticket.get(row.ticket_id);
+    if (entryTicket && !req.scope.has(entryTicket.customer_id)) return res.status(404).json({ error: "Nicht gefunden" });
     const now = Date.now();
     db.transaction(() => {
       db.prepare("DELETE FROM time_entries WHERE id = ?").run(row.id);

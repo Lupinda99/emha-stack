@@ -263,6 +263,11 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     L("GET", "/api/rmm/groups"),
     L("GET", "/api/rmm/fleet"),
     L("GET", "/api/rmm/overview"),
+    // über route() in rmm/rmm-overview-routes.js angelegt; die Daten-Schicht filtert mit scopeOf(req) (Review Welle 1)
+    L("GET", "/api/rmm/patching"),
+    L("GET", "/api/rmm/software"),
+    L("GET", "/api/rmm/activity"),
+    L("GET", "/api/rmm/actions-summary"),
     L("GET", "/api/rmm/recovery"),
     L("GET", "/api/rmm/fleet-summary"),
     L("GET", "/api/rmm/tab-counts"),
