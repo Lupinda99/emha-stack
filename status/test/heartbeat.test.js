@@ -20,3 +20,12 @@ test("past interval + grace is down", () => {
   const r = heartbeatFreshness({ heartbeatIntervalSec: 3600, heartbeatGraceSec: 300 }, lastBeat, now);
   assert.equal(r.up, false);
 });
+
+test("neuer Heartbeat ohne Signal ist erst nach Intervall plus Kulanz gestört", () => {
+  const cfg = { heartbeatIntervalSec: 3600, heartbeatGraceSec: 300 };
+  const created = 1_000_000;
+  const waiting = heartbeatFreshness(cfg, null, created + 60_000, null, created);
+  assert.equal(waiting.up, true);
+  assert.match(waiting.detail, /erste Signal/);
+  assert.equal(heartbeatFreshness(cfg, null, created + 3_900_001, null, created).up, false);
+});

@@ -1602,17 +1602,33 @@ function openHeartbeatDialog() {
 
 async function openHeartbeatUrlDialog(id) {
   const data = await api(`/api/monitors/${id}/heartbeat-url`);
+  // Die Beispiele zeigen die Adresse (mit dem geheimen Token) nicht im Klartext; „Mit Adresse kopieren"
+  // legt das vollständige Beispiel in die Zwischenablage (Durchklick 2026-12-08).
+  const shown = (text) => escapeHtml(String(text || "").split(data.url).join("‹Heartbeat-Adresse›"));
+  const snippet = (key, label, cls) => `
+    <label class="${cls}">${label}</label>
+    <pre class="mono pre-box">${shown(data.snippets[key])}</pre>
+    <div class="cluster"><button type="button" class="btn btn-sm" data-snippet="${key}">Mit Adresse kopieren</button></div>`;
   const overlay = openDialog(`
     <h2>Heartbeat-Adresse</h2>
     <p class="muted">Diese Adresse muss der Job/Cron/Agent regelmäßig aufrufen. Das Token ist geheim — wie ein Passwort behandeln.</p>
     ${maskedFieldHtml("hb-url-field", data.url, "Heartbeat-Adresse")}
-    <label class="mt-3">bash / cron</label>
-    <pre class="mono pre-box">${escapeHtml(data.snippets.bash)}</pre>
-    <label>PowerShell</label>
-    <pre class="mono pre-box">${escapeHtml(data.snippets.powershell)}</pre>
+    ${snippet("bash", "bash / cron", "mt-3")}
+    ${snippet("powershell", "PowerShell", "")}
     <div class="actions"><button type="button" class="btn btn-primary" id="hb-url-close">Schließen</button></div>
   `);
   wireMaskedFields(overlay);
+  overlay.querySelectorAll("[data-snippet]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(data.snippets[btn.dataset.snippet] || "");
+        btn.textContent = "Kopiert";
+        setTimeout(() => (btn.textContent = "Mit Adresse kopieren"), 1200);
+      } catch {
+        btn.textContent = "Kopieren fehlgeschlagen";
+      }
+    });
+  });
   overlay.querySelector("#hb-url-close").addEventListener("click", () => overlay.remove());
 }
 

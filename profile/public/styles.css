@@ -40,8 +40,15 @@ main > .card + .card { margin-top: var(--space-5); }
 }
 .state-word { min-width: 2.2em; display: inline-block; }
 .notify-table td { vertical-align: middle; }
-.notify-table td + td { width: 9rem; }
-.notify-table td:first-child { min-width: 10rem; }
+@media (min-width: 641px) {
+  .notify-table td + td { width: 9rem; }
+  .notify-table td:first-child { min-width: 10rem; }
+}
+/* Handy: je Ereignis eine Karte (gemeinsames .is-cards); der Ereignisname steht als Block darüber. */
+@media (max-width: 640px) {
+  .notify-table.is-cards tbody td:first-child { display: block; }
+  .notify-table.is-cards tbody td[data-label] { flex-wrap: wrap; align-items: center; }
+}
 
 .vcard-qr {
   display: block;

@@ -239,7 +239,7 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   } else if (monitor.kind === "heartbeat") {
     const hb = db.prepare("SELECT last_beat_at, last_beat_ok, last_beat_detail FROM heartbeat_state WHERE monitor_id = ?").get(monitor.id);
     const config = JSON.parse(monitor.config || "{}");
-    result = heartbeatFreshness(config, hb ? hb.last_beat_at : null, now, hb ? { ok: hb.last_beat_ok, detail: hb.last_beat_detail } : null);
+    result = heartbeatFreshness(config, hb ? hb.last_beat_at : null, now, hb ? { ok: hb.last_beat_ok, detail: hb.last_beat_detail } : null, monitor.created_at || null);
   } else {
     const config = JSON.parse(monitor.config || "{}");
     result = await runCheck(monitor.kind, monitor.target, config);

@@ -1540,6 +1540,7 @@ legend.sr-only {
    oben setzt nur Schriftart/-größe), braucht also keine höhere Spezifität. */
 .pre-box {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

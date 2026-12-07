@@ -180,7 +180,7 @@ function channelCell(e, channel) {
   const key = (inapp ? "inapp:" : "") + e.event;
   const id = (inapp ? "ni-" : "n-") + e.event.replace(/\W/g, "-");
   const label = (inapp ? "In der App: " : "Per E-Mail: ") + e.label;
-  return `<td><label class="check"><input type="checkbox" id="${id}" data-event="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"${on ? " checked" : ""}> <span class="state-word">${on ? "an" : "aus"}</span></label>
+  return `<td data-label="${inapp ? "In der App" : "Per E-Mail"}"><label class="check"><input type="checkbox" id="${id}" data-event="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"${on ? " checked" : ""}> <span class="state-word">${on ? "an" : "aus"}</span></label>
     <div class="hint">${own === null ? "Vorgabe" : "eigene Wahl"}</div>
     ${own !== null ? `<button type="button" class="btn btn-ghost btn-sm" data-reset="${escapeHtml(key)}">Zurück zur Vorgabe</button>` : ""}</td>`;
 }
@@ -206,7 +206,7 @@ async function loadNotifications(focusId) {
   area.innerHTML = `
     ${data.email ? `<p class="muted">Mails gehen an <strong>${escapeHtml(data.email)}</strong>.</p>` : `<div class="callout callout-warn">! Für dein Konto ist keine E-Mail-Adresse hinterlegt — Mails können nicht zugestellt werden.</div>`}
     ${data.mailConfigured ? "" : `<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — bis dahin werden keine Mails verschickt. Deine Auswahl bleibt gespeichert.</div>`}
-    <div class="table-wrap"><table class="data-table notify-table"><caption class="sr-only">Benachrichtigungen je Ereignis</caption>
+    <div class="table-wrap"><table class="data-table notify-table is-cards"><caption class="sr-only">Benachrichtigungen je Ereignis</caption>
       <thead><tr><th scope="col">Ereignis</th><th scope="col">Per E-Mail</th><th scope="col">In der App</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <p class="hint">Über deine eigenen Aktionen bekommst du keine Nachricht.</p>`;

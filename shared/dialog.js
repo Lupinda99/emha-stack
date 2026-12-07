@@ -299,7 +299,7 @@
 // Formulare mit einer eigenen Fehlerzeile (.form-error) zeigten bei leerem Pflichtfeld trotzdem
 // die Sprechblase des Browsers (in der Sprache des Browsers), weil die Prüfung vor dem
 // submit-Ereignis greift. Hier wird das invalid-Ereignis abgefangen und die Meldung in die
-// Fehlerzeile des Formulars geschrieben. Formulare ohne .form-error bleiben unverändert.
+// Fehlerzeile des Formulars geschrieben; fehlt sie, wird sie angelegt. Ausnahme: data-native-validation.
 (function () {
   "use strict";
   var pending = false;
@@ -314,11 +314,24 @@
     if (v.valueMissing) return name ? "„" + name + "“ fehlt." : "Ein Pflichtfeld ist leer.";
     return name ? "„" + name + "“ ist ungültig." : "Eine Eingabe ist ungültig.";
   }
+  // Formulare ohne eigene Fehlerzeile bekommen eine: vor der Zeile mit dem Absende-Knopf, sonst am Ende.
+  function addLine(form) {
+    var line = document.createElement("p");
+    line.className = "form-error field-error";
+    line.setAttribute("role", "alert");
+    line.hidden = true;
+    var submit = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+    var row = submit;
+    while (row && row.parentNode !== form) row = row.parentNode;
+    if (row && row !== submit) form.insertBefore(line, row);
+    else form.appendChild(line);
+    return line;
+  }
   document.addEventListener("invalid", function (event) {
     var field = event.target;
     var form = field && field.form;
-    var line = form && form.querySelector(".form-error");
-    if (!line) return;
+    if (!form || form.hasAttribute("data-native-validation")) return;
+    var line = form.querySelector(".form-error") || addLine(form);
     event.preventDefault();
     if (pending) return; // nur das erste ungültige Feld je Absendeversuch melden
     pending = true;

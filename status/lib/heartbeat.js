@@ -53,8 +53,14 @@ const FAILED_BEAT_PREFIX = "Fehlschlag gemeldet";
 
 // config: { heartbeatIntervalSec, heartbeatGraceSec }; lastBeat: { ok, detail } des letzten Signals
 // (optional — ohne Angabe zählt es als Erfolg, wie bei allen Signalen vor Migration 17).
-function heartbeatFreshness(config, lastBeatAt, now = Date.now(), lastBeat = null) {
-  if (!lastBeatAt) return { up: false, latencyMs: null, detail: "noch kein Signal empfangen", meta: null };
+// createdAt (optional): ein neuer Heartbeat gilt erst als gestört, wenn seit dem Anlegen Intervall plus
+// Kulanz ohne Signal verstrichen sind — nicht schon bei der ersten Prüfung (Durchklick 2026-12-08).
+function heartbeatFreshness(config, lastBeatAt, now = Date.now(), lastBeat = null, createdAt = null) {
+  if (!lastBeatAt) {
+    const firstDeadline = createdAt ? createdAt + (config.heartbeatIntervalSec || 3600) * 1000 + (config.heartbeatGraceSec || 300) * 1000 : 0;
+    if (now <= firstDeadline) return { up: true, latencyMs: null, detail: "wartet auf das erste Signal", meta: null };
+    return { up: false, latencyMs: null, detail: "noch kein Signal empfangen", meta: null };
+  }
   if (lastBeat && lastBeat.ok === 0) {
     const msg = lastBeat.detail ? `: ${lastBeat.detail}` : "";
     return { up: false, latencyMs: null, detail: `${FAILED_BEAT_PREFIX} ${minutesAgo(now - lastBeatAt)}${msg}`, meta: { lastBeatAt, failed: true } };
