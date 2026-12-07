@@ -37,9 +37,11 @@
 //
 // KUNDENKREIS (Spec 2026-12-07 „Rechte je Kunde", Abschnitt 2.1/4.4): settings liefert in derselben
 // Antwort `scope: { mode: "alle"|"beschraenkt", customers: [<central_id>…], locations: {<central_id>:
-// [<standort>…]} }`. Er teilt Cache und Rückfall der Rechte (60 s frisch, 8 h letzte Antwort).
+// [<standort>…]} }`. Er teilt Cache und Rückfall der Rechte (60 s frisch), aber die letzte Antwort
+// gilt für den KREIS bei einem Ausfall von settings nur 1 h (SCOPE_STALE_MAX_MS, Review N1), danach
+// „beschränkt, leer" (scopeFallback "veraltet") — die Rechte bleiben bis 8 h.
 // Fehlt das Feld oder ist es ungültig, gilt „beschränkt, leer" (scopeFallback "fehlt"|"ungueltig");
-// der gesperrte Zustand ist ebenfalls „beschränkt, leer". Beides NUR, wenn SCOPE_ENFORCE nicht
+// der gesperrte Zustand ist ebenfalls „beschränkt, leer". All das NUR, wenn SCOPE_ENFORCE nicht
 // "off" ist — bei "off" (Vorgabe) ist `scope` immer „alle" und nichts ändert sich. Durchgesetzt
 // wird der Kreis in stack-scope.js.
 "use strict";
@@ -387,6 +389,8 @@ const TIMEOUT_MS = 3000;
 const FRESH_MS = 60 * 1000;
 // Wie lange die zuletzt bekannte Antwort bei einem Ausfall von settings noch gilt: ein Arbeitstag.
 const CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+// Für den Kundenkreis kürzer: ein altes „alle" soll einen Entzug nicht einen Arbeitstag lang überdauern.
+const SCOPE_STALE_MAX_MS = 60 * 60 * 1000;
 const cache = new Map(); // "username\0uid" → { at, value, rawScope }
 let lastWarn = 0;
 
@@ -552,9 +556,15 @@ async function permissionsFor(username, uid) {
     if (out.scopeFallback) warnOnce(`stack-perms: Kundenkreis von settings ${out.scopeFallback} — ${user} gilt als „beschränkt, leer"`);
     return out;
   } catch (err) {
-    if (hit && Date.now() - hit.at < CACHE_MAX_AGE_MS) {
+    const age = hit ? Date.now() - hit.at : Infinity;
+    if (age < CACHE_MAX_AGE_MS) {
       warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — zuletzt bekannte Rechte für ${user}`);
-      return { ...withScope(hit), cachedAt: hit.at };
+      const out = { ...withScope(hit), cachedAt: hit.at };
+      if (age >= SCOPE_STALE_MAX_MS && scopeEnforce() !== "off") {
+        out.scope = SCOPE_EMPTY;
+        out.scopeFallback = "veraltet";
+      }
+      return out;
     }
     warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — ${user} ist bis zur nächsten Antwort gesperrt (nur lesen)`);
     return lockedAnswer("nicht-erreichbar");
@@ -666,7 +676,7 @@ if (strictMode() && !serviceAuth.canCall("settings")) {
 
 module.exports = {
   strictMode,
-  CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS, CACHE_MAX_AGE_MS, LOCKED_MESSAGE,
+  CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS, CACHE_MAX_AGE_MS, SCOPE_STALE_MAX_MS, LOCKED_MESSAGE,
   keysOfApp, permissionsFor, isLocked, clearCache, labelOf, normPath, ruleFor, createGuard,
   // Kundenkreis (stack-scope.js setzt ihn durch)
   SCOPE_ALL, SCOPE_EMPTY, SCOPE_ENFORCE_VALUES, scopeEnforce, normalizeScope, effectiveScope, uidOf,

@@ -19,6 +19,8 @@
 //   PUT    /:id/scope            { mode: "alle"|"beschraenkt", customers[], groups[] } → { scope }
 //   GET    /user/:username/scope → { scope: Beschreibung des wirksamen Kreises (scopes.describe) }
 //   PUT    /user/:username/scope { mode: "rollen"|"alle"|"beschraenkt", customers[], groups[] } → { scope }
+//   GET    /:id/scope-impact     → { widened: [username], count } — sähen nach dem Löschen der Rolle alle Kunden
+//   GET    /user/:username/scope-impact?roleIds=1,2 → dito für neu gesetzte Rollen eines Benutzers
 "use strict";
 const express = require("express");
 const R = require("../lib/roles");
@@ -125,7 +127,8 @@ module.exports = function rolesRouter({ db, requireAdmin, audit, scopes = null, 
     for (const [name, s] of Object.entries(subjects.users)) users[name] = { mode: s.mode, customers: s.customers, groups: s.groups };
     const customers = [...snap.customers].sort((a, b) => a.name.localeCompare(b.name, "de"));
     res.set("Cache-Control", "no-store");
-    res.json({ roles: out, users, customers, groups: snap.catalog, mirror: { at: snap.at || null, error: snap.error || null } });
+    const expired = !!snap.at && Date.now() - snap.at > S.MIRROR_MAX_AGE_MS;
+    res.json({ roles: out, users, customers, groups: snap.catalog, mirror: { at: snap.at || null, error: snap.error || null, expired } });
   }));
 
   // Konto im Verzeichnis nachschlagen: nur Konten, die es dort gibt (Spec 8: andere Schreibweise
@@ -168,6 +171,25 @@ module.exports = function rolesRouter({ db, requireAdmin, audit, scopes = null, 
     const scope = await scopes.describe(a.username, { uid: a.uid });
     res.json({ scope: { ...scope, superuser: a.superuser } });
   }));
+
+  // Vorschau vor dem Löschen einer Rolle bzw. dem Neusetzen der Rollen eines Benutzers (Review N8):
+  // wer ist heute beschränkt und sähe danach ALLE Kunden? Die Oberfläche fragt vorher nach.
+  router.get("/:id/scope-impact", (req, res) => {
+    if (!scopesReady(res)) return;
+    const role = R.getRole(db, req.params.id);
+    if (!role) return res.status(404).json({ error: "Rolle nicht gefunden." });
+    const widened = scopes.widenedBy({ deleteRoleId: role.id });
+    res.set("Cache-Control", "no-store");
+    res.json({ widened, count: widened.length });
+  });
+
+  router.get("/user/:username/scope-impact", (req, res) => {
+    if (!scopesReady(res)) return;
+    const roleIds = String(req.query.roleIds || "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
+    const widened = scopes.widenedBy({ username: req.params.username, roleIds });
+    res.set("Cache-Control", "no-store");
+    res.json({ widened, count: widened.length });
+  });
 
   router.put("/:id/scope", (req, res) => {
     if (!scopesReady(res)) return;

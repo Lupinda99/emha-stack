@@ -50,6 +50,7 @@ const { checkLogo } = require("@emha/stack-core/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
 const { createScopes, allowsCustomer } = require("./lib/scopes");
+const { scopeEnforce } = require("@emha/stack-core/stack-perms");
 const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
@@ -299,9 +300,16 @@ function createApp(options = {}) {
     const user = String(req.query.user || "").trim();
     if (!user || user.length > 150) return res.status(400).json({ error: "user erforderlich" });
     const uid = String(req.query.uid || "").trim().slice(0, 150) || null;
-    const scope = await scopes.scopeFor(user, { uid });
-    res.set("Cache-Control", "no-store");
-    res.json({ ...roles.effectivePermissions(db, user), scope });
+    // Express 4 fängt verworfene Promises nicht: ohne catch hinge die Anfrage, bis die App nach 3 s
+    // aufgibt (Review N3). 503 → die App nimmt sofort ihre letzte Antwort bzw. den gesperrten Zustand.
+    try {
+      const scope = await scopes.scopeFor(user, { uid });
+      res.set("Cache-Control", "no-store");
+      res.json({ ...roles.effectivePermissions(db, user), scope });
+    } catch (err) {
+      console.error("settings: Rechte-Auskunft fehlgeschlagen:", (err && err.message) || err);
+      res.status(503).json({ error: "Rechte gerade nicht ermittelbar." });
+    }
   });
 
   // Mengenbremse je App und gesamt (lib/ratelimit.js), vor der Validierung: auch kaputte Anfragen
@@ -439,8 +447,10 @@ function createApp(options = {}) {
     if (v.errors) return badRequest(res, v.errors);
     const n = v.value;
     // Kundenkreis (Spec 4.5): mit Kundenkennung bekommen Gruppenmitglieder ohne diesen Kunden nichts.
-    const groupMemberAllowed = n.customerId
-      ? (username) => allowsCustomer(scopes, username, n.customerId, { isSuperuser: (u) => directory.isSuperuser(u) })
+    // Vertrag (Review N4): customerId = ZENTRALE Kundenkennung des Kundenstamms. Der Filter folgt dem
+    // Schalter SCOPE_ENFORCE von settings: bei „off" (alle sehen alles) wird nicht gefiltert.
+    const groupMemberAllowed = n.customerId && scopeEnforce() !== "off"
+      ? (username, _n, member) => allowsCustomer(scopes, username, n.customerId, { uid: member && member.uid, isSuperuser: (u) => directory.isSuperuser(u) })
       : null;
     const planned = await notify.plan(db, n, { directory, groupMemberAllowed });
     pushInbox(n, planned.inappTargets);

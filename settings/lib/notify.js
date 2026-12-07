@@ -137,7 +137,8 @@ function dedupeHash(n, username) {
 }
 
 // n: validateNotify().value. Liefert { targets:[{username,name,email}], skipped:[{username,reason}] }.
-// groupMemberAllowed (optional, async (username, n) → bool): Kundenkreis (Spec „Rechte je Kunde" 4.5) —
+// groupMemberAllowed (optional, async (username, n, member) → bool; member = Verzeichniseintrag samt
+// uid): Kundenkreis (Spec „Rechte je Kunde" 4.5; n.customerId = zentrale Kundenkennung) —
 // gilt nur für Empfänger, die über eine GRUPPE kommen. Einzeln genannte Benutzer hat die App selbst
 // ausgewählt und gefiltert; wer auch einzeln genannt ist, bleibt deshalb drin.
 async function plan(db, n, { directory, now = Date.now(), groupMemberAllowed = null }) {
@@ -153,7 +154,7 @@ async function plan(db, n, { directory, now = Date.now(), groupMemberAllowed = n
     const members = await directory.groupMembers(group);
     for (const u of members) {
       if (candidates.has(u.username) || outOfScope.has(u.username)) continue;
-      if (groupMemberAllowed && !(await groupMemberAllowed(u.username, n))) {
+      if (groupMemberAllowed && !(await groupMemberAllowed(u.username, n, u))) {
         outOfScope.add(u.username);
         skipped.push({ username: u.username, reason: "kundenkreis" });
         continue;

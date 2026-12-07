@@ -16,15 +16,26 @@
 //   5. „Gruppe" heißt hier Rolle aus settings, nicht Authentik-Gruppe.
 //   6. Kundengruppen werden beim Auflösen expandiert (Spiegel aus dem Kundenstamm, unten).
 // Dazu Entscheidung 5: an der Benutzerzeile steht die Authentik-Uid beim Speichern. Meldet der
-// Aufrufer eine andere Uid (neues Konto mit altem Namen), gilt „beschränkt, leer".
+// Aufrufer eine andere Uid (neues Konto mit altem Namen), gilt „beschränkt, leer". Meldet er KEINE
+// Uid, gilt eine Zeile mit gespeicherter Uid ebenfalls als „beschränkt, leer" (Review N2) — die
+// Apps müssen die Uid mitschicken (stack-perms tut es aus X-Authentik-Uid).
+// Umbenennung (Review M1): gefunden wird eine Benutzerzeile ZUERST über die Uid. Liegt sie unter
+// einem anderen Namen, gilt diese Zeile (Quelle „umbenannt", die Oberfläche zeigt es an) — eine
+// Umbenennung in Authentik hebt den Kreis nicht auf. ROLLEN hängen weiter am Namen: ein
+// umbenanntes Konto ohne eigene Zeile verliert seine Rollen und fällt auf die Standard-Rolle
+// zurück (Rechte UND Kreis), bis ein Admin die Rollen unter dem neuen Namen vergibt.
 //
 // Antwortform (Vertrag mit packages/stack-core, fest):
 //   scope: { mode: "alle"|"beschraenkt", customers: ["<central_id>", …], locations: { "<central_id>": ["<standort>", …] } }
 //
 // Spiegel der Kundengruppen: GET /api/internal/customers?since=0 über lib/customers.js (serviceFetch).
 // Frisch 60 s; nach einem Fehlschlag frühestens nach 15 s neu versucht. Fällt der Kundenstamm aus,
-// gilt die letzte bekannte Zuordnung (auch über einen Neustart, gespeichert in kv). Gab es nie eine,
-// expandiert eine Gruppe zu NICHTS — nie zu „alle".
+// gilt die letzte bekannte Zuordnung (auch über einen Neustart, gespeichert in kv) — höchstens 24 h
+// (MIRROR_MAX_AGE_MS, Review N1); ist sie älter oder gab es nie eine, expandiert eine Gruppe zu
+// NICHTS — nie zu „alle" — mit Warnung im Log und in der Oberfläche.
+// Die Rechte-Auskunft wartet NIE auf den Kundenstamm (Review M4): sie rechnet mit dem letzten
+// Spiegel und stößt die Auffrischung im Hintergrund an. Ein Entzug über eine Kundengruppe wirkt
+// deshalb nach bis zu 60 s (Spiegel) + 60 s (Cache der App) = 120 s.
 "use strict";
 
 const R = require("./roles");
@@ -38,6 +49,7 @@ const MAX_GROUPS = 200;
 const MIRROR_KEY = "scope.customer-mirror";
 const TTL_MS = 60 * 1000;
 const RETRY_MS = 15 * 1000;
+const MIRROR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 // --- Validierung (eigener, ablehnender Schritt vor dem Speichern, Bauregel 16) -----------------------
 function idList(input, field, max, errors) {
@@ -215,7 +227,12 @@ function createMirror({ db, client, now = () => Date.now(), ttlMs = TTL_MS, retr
     return snap ? { ...snap, error: lastError } : { at: 0, error: lastError || "noch nicht abgeglichen", groups: new Map(), catalog: [], customers: [], unknown: true };
   }
 
-  return { refresh, fresh, snapshot, stale };
+  // Laufende Auffrischung (oder sofort erfüllt) — für Tests und geordnetes Herunterfahren.
+  function idle() {
+    return inflight || Promise.resolve(true);
+  }
+
+  return { refresh, fresh, snapshot, stale, idle };
 }
 
 // --- Auflösung ---------------------------------------------------------------------------------------
@@ -246,23 +263,48 @@ function finish(acc) {
   return { mode: "beschraenkt", customers, locations };
 }
 
+// Benutzerzeile finden: zuerst über die Uid (bei mehreren die unter dem angefragten Namen, sonst die
+// zuletzt geänderte), sonst über den exakten Namen. → { subj, name } | null
+function findUserRow(db, user, uid) {
+  if (uid) {
+    const row = db
+      .prepare("SELECT subject FROM scope_subjects WHERE subject_type = 'user' AND subject_uid = ? ORDER BY (subject = ? COLLATE BINARY) DESC, updated_at DESC LIMIT 1")
+      .get(String(uid), user);
+    if (row) return { subj: getSubject(db, "user", row.subject), name: row.subject };
+  }
+  const own = getSubject(db, "user", user);
+  return own ? { subj: own, name: user } : null;
+}
+
 // Rein auf der Datenbank und einem Spiegel-Abzug. Liefert { scope, detail }.
-// detail: { source: "benutzer"|"uid-abweichung"|"rollen"|"standard", roles: [{id,name,restricted}],
-//           openedBy: [Rollennamen ohne Kundenkreis, die eine beschränkte Rolle aufheben], usesGroups }
-function resolveScope(db, username, { uid = null, mirror } = {}) {
+// detail: { source: "benutzer"|"umbenannt"|"uid-abweichung"|"uid-fehlt"|"rollen"|"standard",
+//           roles: [{id,name,restricted}], openedBy: [Rollennamen ohne Kundenkreis, die eine
+//           beschränkte Rolle aufheben], usesGroups, own (Benutzerzeile oder null), renamedFrom? }
+// uidRequired (Vorgabe true): ohne Uid gilt eine Zeile mit gespeicherter Uid als „beschränkt, leer"
+// (N2). Nur die Admin-Ansicht schaltet das ab, wenn das Verzeichnis keine Uid liefern konnte.
+// roles (optional): Rollenliste statt der gespeicherten — für die Vorschau „wer sähe danach alles" (N8).
+function resolveScope(db, username, { uid = null, mirror, uidRequired = true, roles: roleOverride = null } = {}) {
   const m = mirror || { groups: new Map() };
   const user = String(username || "");
-  const own = getSubject(db, "user", user);
-  if (own) {
-    if (own.uid && uid && own.uid !== String(uid)) {
-      return { scope: emptyRestricted(), detail: { source: "uid-abweichung", roles: [], openedBy: [], usesGroups: false } };
+  const found = findUserRow(db, user, uid ? String(uid) : null);
+  if (found) {
+    const own = found.subj;
+    const renamedFrom = found.name !== user ? found.name : null;
+    const base = { roles: [], openedBy: [], usesGroups: false, own };
+    if (!renamedFrom && own.uid && uid && own.uid !== String(uid)) {
+      return { scope: emptyRestricted(), detail: { ...base, source: "uid-abweichung" } };
     }
-    if (own.mode === "alle") return { scope: { mode: "alle", customers: [], locations: {} }, detail: { source: "benutzer", roles: [], openedBy: [], usesGroups: false } };
+    if (!renamedFrom && own.uid && !uid && uidRequired) {
+      return { scope: emptyRestricted(), detail: { ...base, source: "uid-fehlt" } };
+    }
+    const source = renamedFrom ? "umbenannt" : "benutzer";
+    const extra = renamedFrom ? { renamedFrom } : {};
+    if (own.mode === "alle") return { scope: { mode: "alle", customers: [], locations: {} }, detail: { ...base, ...extra, source } };
     const acc = { customers: new Set(), locations: new Map(), usesGroups: false };
     expandInto(own, m, acc);
-    return { scope: finish(acc), detail: { source: "benutzer", roles: [], openedBy: [], usesGroups: acc.usesGroups } };
+    return { scope: finish(acc), detail: { ...base, ...extra, source, usesGroups: acc.usesGroups } };
   }
-  let roles = R.rolesOfUser(db, user).filter((r) => !r.isDefault);
+  let roles = (roleOverride || R.rolesOfUser(db, user)).filter((r) => r && !r.isDefault);
   let source = "rollen";
   if (roles.length === 0) {
     const d = R.defaultRole(db);
@@ -284,10 +326,10 @@ function resolveScope(db, username, { uid = null, mirror } = {}) {
     const restrictedCount = info.filter((x) => x.restricted).length;
     return {
       scope: { mode: "alle", customers: [], locations: {} },
-      detail: { source, roles: info, openedBy: restrictedCount ? open : [], usesGroups: acc.usesGroups },
+      detail: { source, roles: info, openedBy: restrictedCount ? open : [], usesGroups: acc.usesGroups, own: null },
     };
   }
-  return { scope: finish(acc), detail: { source, roles: info, openedBy: [], usesGroups: acc.usesGroups } };
+  return { scope: finish(acc), detail: { source, roles: info, openedBy: [], usesGroups: acc.usesGroups, own: null } };
 }
 
 // Zugewiesene Kunden und Gruppen, die es im Kundenstamm (laut Spiegel) nicht gibt. null = unbekannt.
@@ -302,22 +344,38 @@ function missingTargets(subj, mirror) {
 }
 
 // Dienst mit Spiegel: was server.js und routes/roles.js benutzen.
-function createScopes({ db, customersClient, now, ttlMs, retryMs, log } = {}) {
+function createScopes({ db, customersClient, now, ttlMs, retryMs, log = console, mirrorMaxAgeMs = MIRROR_MAX_AGE_MS } = {}) {
+  const clock = typeof now === "function" ? now : () => Date.now();
   const mirror = createMirror({ db, client: customersClient, now, ttlMs, retryMs, log });
+  let lastExpiredWarn = 0;
 
-  // Für GET /api/internal/permissions. Den Spiegel nur auffrischen, wenn die Auflösung Gruppen
-  // braucht — die übliche Anfrage (keine Zeile) kostet keinen Aufruf beim Kundenstamm.
+  // Spiegel älter als 24 h: Kundengruppen zählen nicht mehr (nie „alle"), mit Warnung (N1).
+  function usable(snap) {
+    if (!snap.at || clock() - snap.at <= mirrorMaxAgeMs) return snap;
+    if (clock() - lastExpiredWarn > 10 * 60 * 1000) {
+      lastExpiredWarn = clock();
+      log.warn(`settings: Spiegel der Kundengruppen ist älter als ${Math.round(mirrorMaxAgeMs / 3600000)} h (Kundenstamm nicht erreichbar) — Kundengruppen zählen nicht, betroffene Konten sehen nur ihre einzeln zugewiesenen Kunden.`);
+    }
+    return { ...snap, groups: new Map(), expired: true };
+  }
+
+  // Für GET /api/internal/permissions. Wartet NIE auf den Kundenstamm (M4): gerechnet wird mit dem
+  // letzten Spiegel; ist er veraltet und braucht die Auflösung Gruppen, wird im Hintergrund
+  // aufgefrischt — die übliche Anfrage (keine Zeile) kostet keinen Aufruf beim Kundenstamm.
+  // uid: X-Authentik-Uid des anfragenden Kontos — Pflicht, sobald bekannt (N2, siehe Kopf).
   async function scopeFor(username, { uid = null } = {}) {
-    let r = resolveScope(db, username, { uid, mirror: mirror.snapshot() });
-    if (r.detail.usesGroups && mirror.stale()) r = resolveScope(db, username, { uid, mirror: await mirror.fresh() });
+    const r = resolveScope(db, username, { uid, mirror: usable(mirror.snapshot()) });
+    if (r.detail.usesGroups && mirror.stale()) mirror.fresh().catch(() => {});
     return r.scope;
   }
 
-  // Für die Oberfläche: wirksamer Kreis samt Herkunft und Hinweisen.
+  // Für die Oberfläche: wirksamer Kreis samt Herkunft und Hinweisen. Ohne Uid (Verzeichnis nicht
+  // erreichbar) wird die Uid-Bindung nicht ausgewertet — die Ansicht soll die gespeicherte
+  // Einstellung zeigen, nicht den Rückfall.
   async function describe(username, { uid = null } = {}) {
-    const snap = await mirror.fresh();
-    const r = resolveScope(db, username, { uid, mirror: snap });
-    const own = getSubject(db, "user", username);
+    const snap = usable(await mirror.fresh());
+    const r = resolveScope(db, username, { uid, mirror: snap, uidRequired: !!uid });
+    const own = r.detail.own;
     const restrictedRoles = r.detail.roles.filter((x) => x.restricted);
     const missing = { customers: new Set(), groups: new Set() };
     const subjects = own ? [own] : restrictedRoles.map((x) => getSubject(db, "role", x.id));
@@ -335,10 +393,11 @@ function createScopes({ db, customersClient, now, ttlMs, retryMs, log } = {}) {
       own: own ? { mode: own.mode, customers: own.customers, groups: own.groups, uidBound: !!own.uid } : null,
       effective: r.scope,
       source: r.detail.source,
+      ...(r.detail.renamedFrom ? { renamedFrom: r.detail.renamedFrom } : {}),
       roles: r.detail.roles,
       openedBy: r.detail.openedBy,
       missing: unknown ? null : { customers: [...missing.customers], groups: [...missing.groups] },
-      mirror: { at: snap.at || null, error: snap.error || null },
+      mirror: { at: snap.at || null, error: snap.error || null, expired: !!snap.expired },
     };
   }
 
@@ -350,15 +409,37 @@ function createScopes({ db, customersClient, now, ttlMs, retryMs, log } = {}) {
     return members.filter((u) => !getSubject(db, "user", u) && resolveScope(db, u, { mirror: mirror.snapshot() }).scope.mode === "alle");
   }
 
-  return { mirror, scopeFor, describe, openedForRole, missingTargets: (subj) => missingTargets(subj, mirror.snapshot()) };
+  // Vorschau (N8): wer sieht nach der Änderung ALLE Kunden, obwohl er heute beschränkt ist?
+  //   { deleteRoleId }      Rolle löschen (Mitglieder verlieren sie, ggf. → Standard-Rolle)
+  //   { username, roleIds } Rollen eines Benutzers neu setzen
+  // Benutzer mit eigener Zeile ändern sich nicht (die Zeile übersteuert die Rollen). → [Benutzernamen]
+  function widenedBy({ deleteRoleId = null, username = null, roleIds = null } = {}) {
+    const snap = usable(mirror.snapshot());
+    const opts = { mirror: snap, uidRequired: false };
+    const widens = (u, roles) => resolveScope(db, u, opts).scope.mode === "beschraenkt" && resolveScope(db, u, { ...opts, roles }).scope.mode === "alle";
+    if (deleteRoleId != null) {
+      const id = Number(deleteRoleId);
+      const members = db.prepare("SELECT username FROM user_roles WHERE role_id = ?").all(id).map((x) => x.username);
+      return members.filter((u) => widens(u, R.rolesOfUser(db, u).filter((r) => r.id !== id)));
+    }
+    if (username) {
+      const roles = (Array.isArray(roleIds) ? roleIds : []).map((id) => R.getRole(db, id)).filter(Boolean);
+      return widens(String(username), roles) ? [String(username)] : [];
+    }
+    return [];
+  }
+
+  return { mirror, scopeFor, describe, openedForRole, widenedBy, missingTargets: (subj) => missingTargets(subj, mirror.snapshot()) };
 }
 
 // Gruppen-Empfänger einer Benachrichtigung filtern (Spec 4.5): ist eine Kundenkennung angegeben,
 // bekommt ein Mitglied ohne diesen Kunden im Kreis nichts. Superuser sehen immer alles (Regel 4).
+// Vertrag (Review N4): `customerId` ist die ZENTRALE Kundenkennung des Kundenstamms (nie eine
+// lokale ID einer App); `uid` die Authentik-Uid des Empfängers, wo bekannt (Uid-Bindung, N2).
 // isSuperuser: async (username) → bool. Liefert true = darf benachrichtigt werden.
-async function allowsCustomer(service, username, customerId, { isSuperuser } = {}) {
+async function allowsCustomer(service, username, customerId, { isSuperuser, uid = null } = {}) {
   if (!customerId) return true;
-  const scope = await service.scopeFor(username);
+  const scope = await service.scopeFor(username, { uid: uid || null });
   if (scope.mode === "alle" || scope.customers.includes(customerId)) return true;
   if (isSuperuser) {
     try {
@@ -371,7 +452,7 @@ async function allowsCustomer(service, username, customerId, { isSuperuser } = {
 }
 
 module.exports = {
-  MODES, USER_MODES, MAX_CUSTOMERS, MAX_GROUPS, MIRROR_KEY,
+  MODES, USER_MODES, MAX_CUSTOMERS, MAX_GROUPS, MIRROR_KEY, MIRROR_MAX_AGE_MS,
   validateScope, getSubject, listSubjects, saveSubject, deleteSubject,
   createMirror, mirrorFromResponse, resolveScope, missingTargets, createScopes, allowsCustomer,
 };

@@ -49,7 +49,8 @@ function createDirectory(options = {}) {
     if (hit && hit.at + CACHE_MS > now()) return hit.value;
     try {
       const list = await ak().usersInGroup(name);
-      const value = list.map((u) => ({ username: u.username, name: u.name || "", email: u.email || "", isActive: true, isSuperuser: false }));
+      // uid: für die Uid-Bindung des Kundenkreises (Benachrichtigungsfilter, lib/scopes.js).
+      const value = list.map((u) => ({ username: u.username, uid: u.uid || "", name: u.name || "", email: u.email || "", isActive: true, isSuperuser: false }));
       groups.set(name, { at: now(), value });
       return value;
     } catch (err) {

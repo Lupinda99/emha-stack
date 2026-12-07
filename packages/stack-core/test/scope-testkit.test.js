@@ -61,9 +61,48 @@ test("listRoutes: nicht auslesbare Einhängung wirft (strict), sonst in .unresol
   assert.throws(() => kit.listRoutes({}), /Express/);
 });
 
+test("listRoutes: Middleware mit Mount-Pfad ohne Route → unresolved, außer per allowMiddleware (Review M2)", () => {
+  const files = { name: "serveStatic", regexp: mountRe("/files"), keys: [], handle: () => {} };
+  const nested = router("/api/x", [{ name: "proxy", regexp: mountRe("/relay"), keys: [], handle: () => {} }, route("/y", ["get"])]);
+  const app = { _router: { stack: [mw("jsonParser"), files, nested, route("/z", ["get"])] } };
+  assert.throws(() => kit.listRoutes(app), /Handler ohne Route/);
+  const r = kit.listRoutes(app, { strict: false });
+  assert.deepEqual(r.unresolved.map((u) => u.mount), ["/files", "/api/x/relay"]);
+  assert.deepEqual(kit.listRoutes(app, { allowMiddleware: ["/files", /^\/api\/x\/relay$/] }).map((x) => x.key), ["GET /api/x/y", "GET /z"]);
+  assert.throws(() => kit.listRoutes(app, { allowMiddleware: ["/fil"] }), /\/files/, "Präfix nur an Segmentgrenzen");
+});
+
+test("listRoutes: RegExp-Mount (Router oder Handler) → unresolved statt Literalpfad (Review N6)", () => {
+  const reRouter = { name: "router", regexp: /^\/re/i, keys: [], handle: Object.assign(() => {}, { stack: [route("/x", ["get"])] }) };
+  const reHandler = { name: "h", regexp: /^\/dl/i, keys: [], handle: () => {} };
+  const r = kit.listRoutes({ _router: { stack: [reRouter, reHandler] } }, { strict: false });
+  assert.equal(r.length, 0);
+  assert.equal(r.unresolved.length, 2);
+  assert.match(r.unresolved[0].reason, /nicht rueckfuehrbar/);
+  assert.match(r.unresolved[1].reason, /RegExp-Mount/);
+});
+
+test("assertScopeMapComplete: noUnused ist Vorgabe; verdeckte kunde-Regel wird gemeldet (Review N7)", () => {
+  const routes = [{ method: "GET", path: "/api/t/:id", key: "GET /api/t/:id" }, { method: "GET", path: "/api/t", key: "GET /api/t" }];
+  const unusedMap = [{ path: "/api/t/*", class: "liste" }, { path: "/api/nie", class: "liste" }];
+  assert.throws(() => kit.assertScopeMapComplete(routes, unusedMap), /keine Route/);
+  assert.doesNotThrow(() => kit.assertScopeMapComplete(routes, unusedMap, { noUnused: false }));
+  const warnings = [];
+  const shadowMap = [{ method: "GET", path: "/api/t/*", class: "liste" }, { path: "/api/t/:id", class: "kunde", customer: "id" }];
+  const res = kit.checkScopeMap(routes, shadowMap);
+  assert.deepEqual(res.shadowed.map((s) => [s.rule, s.by]), [["* /api/t/:id", "GET /api/t/*"]]);
+  kit.assertScopeMapComplete(routes, shadowMap, { noUnused: false, onWarn: (t) => warnings.push(t) });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /verdeckt von GET \/api\/t\/\*/);
+  const clean = [{ path: "/api/t/:id", class: "kunde", customer: "id" }, { method: "GET", path: "/api/t/*", class: "liste" }];
+  assert.deepEqual(kit.checkScopeMap(routes, clean).shadowed, []);
+});
+
+// In der CI hat dieser Container kein express; dort läuft derselbe Abgleich mit echtem express in
+// settings/test/scope-testkit-express.test.js (Image stack-settings, Review N6).
 test("listRoutes mit echtem express (wenn auflösbar)", (t) => {
   let express;
-  try { express = require("express"); } catch { t.skip("express nicht installiert (CI-Container ohne Abhängigkeiten)"); return; }
+  try { express = require("express"); } catch { t.skip("express nicht installiert — Gegenstück: settings/test/scope-testkit-express.test.js"); return; }
   const app = express();
   const r = express.Router();
   r.get("/agents/:id", () => {});
@@ -98,7 +137,8 @@ test("checkScopeMap / assertScopeMapComplete: fehlende Routen und ungenutzte Reg
   assert.throws(() => kit.assertScopeMapComplete(routes, map), /ohne Eintrag/);
   const full = [...map, { path: "/api/*", class: "nur-unbeschraenkt" }, { path: "/re/:n", class: "global" }, { path: "/healthz", class: "oeffentlich" }];
   const regexKey = routes.find((r) => r.regexp).key;
-  const classified = kit.assertScopeMapComplete(routes, full, { paths: { [regexKey]: "/re/5" } });
+  assert.throws(() => kit.assertScopeMapComplete(routes, full, { paths: { [regexKey]: "/re/5" } }), /keine Route/, "noUnused ist Vorgabe");
+  const classified = kit.assertScopeMapComplete(routes, full, { paths: { [regexKey]: "/re/5" }, noUnused: false });
   assert.equal(classified.find((c) => c.key === "GET /api/customers/:cid/devices").cls, "kunde");
   assert.throws(() => kit.assertScopeMapComplete(routes, full, { paths: { [regexKey]: "/re/5" }, noUnused: true }), /keine Route/);
 });

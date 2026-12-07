@@ -148,6 +148,32 @@ test("permissionsFor: settings weg → letzte Antwort samt Kundenkreis; ohne Ant
   }
 });
 
+test("permissionsFor: settings länger als 1 h weg → Kreis „beschränkt, leer“ (veraltet), Rechte bleiben; off unverändert (Review N1)", async () => {
+  const stub = kit.settingsStub({ app: "doku", scopes: { u1: { mode: "alle" } } });
+  const warn = console.warn;
+  console.warn = () => {};
+  const realNow = Date.now;
+  try {
+    process.env.SCOPE_ENFORCE = "on";
+    const fresh = await perms.permissionsFor("u1");
+    assert.equal(fresh.scope.mode, "alle");
+    globalThis.fetch = async () => { throw new Error("weg"); };
+    Date.now = () => realNow() + 30 * 60 * 1000;
+    assert.equal((await perms.permissionsFor("u1")).scope.mode, "alle", "nach 30 min noch die letzte Antwort");
+    Date.now = () => realNow() + perms.SCOPE_STALE_MAX_MS + 1000;
+    const stale = await perms.permissionsFor("u1");
+    assert.deepEqual(stale.scope, perms.SCOPE_EMPTY);
+    assert.equal(stale.scopeFallback, "veraltet");
+    assert.deepEqual([...stale.permissions], [...fresh.permissions], "Rechte gelten weiter bis 8 h");
+    process.env.SCOPE_ENFORCE = "off";
+    assert.equal((await perms.permissionsFor("u1")).scope.mode, "alle");
+  } finally {
+    Date.now = realNow;
+    console.warn = warn;
+    stub.restore();
+  }
+});
+
 test("permissionsFor schickt die Uid als &uid= mit; Cache je Benutzer und Uid; createScope/forUser/createGuard reichen sie durch", async () => {
   const stub = kit.settingsStub({ app: "doku", scopes: { u1: { mode: "alle" } } });
   try {
@@ -288,6 +314,58 @@ test("require: fremdes oder leeres Ziel → ScopeDeniedError (404); errorHandler
   const passed = await kit.runMiddleware((rq, rs, next) => handler(new Error("x"), rq, rs, next));
   assert.equal(passed.next, true);
   assert.equal(passed.err.message, "x");
+});
+
+test("require([]): beschränkt → ScopeDeniedError, unbeschränkt/Superuser/off true, log meldet (Review M3)", async () => {
+  process.env.SCOPE_ENFORCE = "on";
+  const { s, reports } = make();
+  const restricted = await s.load(req("nur-a"));
+  assert.throws(() => restricted.require([]), ScopeDeniedError);
+  assert.equal(reports.at(-1).reason, "leere-zielliste");
+  assert.equal((await s.load(req("alle"))).require([]), true);
+  assert.equal((await s.load(req("x", { headers: { "x-authentik-username": "x", "x-authentik-groups": "admins" } }))).require([]), true);
+  assert.equal(SYSTEM.require([]), true);
+  process.env.SCOPE_ENFORCE = "log";
+  const logged = make();
+  assert.equal((await logged.s.load(req("nur-a"))).require([]), true);
+  assert.equal(logged.reports.at(-1).reason, "log-require");
+  delete process.env.SCOPE_ENFORCE;
+  assert.equal((await make().s.load(req("nur-a"))).require([]), true, "off");
+});
+
+test("notFound je Stelle und je Regel: require(ids, { notFound }), rule.notFound, errorHandler (Review M5)", async () => {
+  process.env.SCOPE_ENFORCE = "on";
+  const { s } = make();
+  const device404 = (rq, rs) => rs.status(404).json({ error: "Gerät nicht gefunden" });
+  const sc = await s.load(req("nur-a"));
+  const err = (() => { try { sc.require(7, { notFound: device404 }); } catch (e) { return e; } })();
+  assert.ok(err instanceof ScopeDeniedError);
+  assert.equal(err.notFound, device404);
+  const handler = s.errorHandler();
+  const viaErr = await kit.runMiddleware((rq, rs, next) => handler(err, rq, rs, next));
+  assert.deepEqual(viaErr.json, { error: "Gerät nicht gefunden" });
+
+  // Regel mit eigener 404: Riegel UND ScopeDeniedError aus dem Handler dieser Route nehmen sie.
+  const g = s.guard([
+    { path: "/api/devices/:id", class: "kunde", customer: "id", notFound: device404 },
+    { method: "GET", path: "/api/devices", class: "liste", notFound: device404 },
+    { path: "/api/customers/:id", class: "kunde", customer: "id" },
+  ]);
+  const fremd = await through(g, "nur-a", "GET", "/api/devices/7");
+  assert.deepEqual(fremd.json, { error: "Gerät nicht gefunden" });
+  const app404 = await through(g, "nur-a", "GET", "/api/customers/7");
+  assert.deepEqual(app404.json, NOT_FOUND_BODY, "ohne Regel-404 die der App");
+  const list = await through(g, "nur-a", "GET", "/api/devices");
+  assert.equal(list.next, true);
+  const fromHandler = await kit.runMiddleware((rq, rs, next) => handler(new ScopeDeniedError(), list.req, rs, next));
+  assert.deepEqual(fromHandler.json, { error: "Gerät nicht gefunden" }, "ScopeDeniedError im liste-Handler → 404 der Regel");
+  assert.throws(() => s.guard([{ path: "/api/x", class: "liste", notFound: "x" }]), /notFound/);
+});
+
+test("guard: RegExp-Regel ohne ^ wird abgelehnt (Review N7)", () => {
+  const { s } = make();
+  assert.throws(() => s.guard([{ path: /\/api\/checks\/(\d+)$/, class: "kunde", customer: "1" }]), /verankert/);
+  assert.doesNotThrow(() => s.guard([{ path: /^\/api\/checks\/(\d+)$/, class: "kunde", customer: "1" }]));
 });
 
 test("log: alles offen (TRUE, has true, require ok), aber gemeldet; restricted und strict gesetzt", async () => {

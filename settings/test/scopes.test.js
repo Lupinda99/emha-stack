@@ -136,7 +136,7 @@ test("Uid: abweichende Uid ergibt „beschränkt, leer“, gleiche Uid und fehle
   const sc = service(db, fakeCustomers(DATA));
   save(db, "user", "alt", { mode: "alle" }, { uid: "uid-1" });
   assert.equal((await sc.scopeFor("alt", { uid: "uid-1" })).mode, "alle");
-  assert.equal((await sc.scopeFor("alt")).mode, "alle", "ohne Uid-Angabe keine Prüfung möglich");
+  assert.deepEqual(await sc.scopeFor("alt"), { mode: "beschraenkt", customers: [], locations: {} }, "ohne Uid-Angabe: gebundene Zeile = leer (Review N2)");
   assert.deepEqual(await sc.scopeFor("alt", { uid: "uid-2" }), { mode: "beschraenkt", customers: [], locations: {} });
   assert.equal((await sc.describe("alt", { uid: "uid-2" })).source, "uid-abweichung");
   // Ohne gemerkte Uid (Verzeichnis lieferte keine) keine Prüfung.
@@ -151,6 +151,8 @@ test("Regel 6: Gruppe wird expandiert; ein neues Mitglied ist nach dem nächsten
   const clock = { t: 1_000_000 };
   const sc = service(db, client, clock);
   save(db, "user", "g1", { mode: "beschraenkt", groups: ["g-nord"], customers: ["c3"] });
+  assert.deepEqual((await sc.scopeFor("g1")).customers, ["c3"], "noch nie abgeglichen: Gruppe zählt nichts, es wird nicht gewartet");
+  await sc.mirror.idle();
   assert.deepEqual((await sc.scopeFor("g1")).customers, ["c1", "c2", "c3"], "c5 ist zusammengeführt und fällt weg");
 
   client.state.data.customers.push(cust("c9", ["g-nord"]));
@@ -158,6 +160,8 @@ test("Regel 6: Gruppe wird expandiert; ein neues Mitglied ist nach dem nächsten
   assert.deepEqual((await sc.scopeFor("g1")).customers, ["c1", "c2", "c3"], "innerhalb von 60 s kein neuer Abruf");
   assert.equal(client.state.calls, calls);
   clock.t += 61_000;
+  assert.deepEqual((await sc.scopeFor("g1")).customers, ["c1", "c2", "c3"], "veraltet: letzter Spiegel, Abgleich im Hintergrund (M4)");
+  await sc.mirror.idle();
   assert.deepEqual((await sc.scopeFor("g1")).customers, ["c1", "c2", "c3", "c9"]);
 });
 
@@ -186,6 +190,8 @@ test("Spiegel: Kundenstamm nicht erreichbar — letzte bekannte Zuordnung, auch 
   // Erreichbar: Spiegel wird gefüllt und gespeichert.
   client.state.down = false;
   clock.t += 20_000;
+  await cold.scopeFor("g2");
+  await cold.mirror.idle();
   assert.deepEqual((await cold.scopeFor("g2")).customers, ["c1", "c2"]);
   assert.ok(kvGet(db, S.MIRROR_KEY, null), "Spiegel liegt in kv");
 
@@ -205,10 +211,13 @@ test("Spiegel: nach einem Fehlschlag frühestens nach 15 s erneut gefragt", asyn
   const sc = service(db, client, clock);
   save(db, "user", "g3", { mode: "beschraenkt", groups: ["g-nord"] });
   await sc.scopeFor("g3");
+  await sc.mirror.idle();
   await sc.scopeFor("g3");
+  await sc.mirror.idle();
   assert.equal(client.state.calls, 1);
   clock.t += 16_000;
   await sc.scopeFor("g3");
+  await sc.mirror.idle();
   assert.equal(client.state.calls, 2);
 });
 
@@ -366,4 +375,139 @@ test("Rollen-Kreis über die Oberfläche: Speichern, Übersicht, Warnung, Lösch
   assert.equal((await call("DELETE", `/api/roles/${ida}`)).status, 204);
   const after = await call("GET", "/api/roles/scopes");
   assert.equal(after.data.roles[String(ida)], undefined);
+});
+
+// --- Nach dem Sicherheits-Review 2026-12-07 ---------------------------------------------------------
+test("M1: Umbenennung — Zeile wird über die Uid gefunden; neues Konto mit altem Namen erbt nichts; Rollen hängen am Namen", async () => {
+  const db = tmpDb();
+  const sc = service(db, fakeCustomers(DATA));
+  save(db, "user", "max", { mode: "beschraenkt", customers: ["c1"] }, { uid: "uid-max" });
+  assert.deepEqual((await sc.scopeFor("max.m", { uid: "uid-max" })).customers, ["c1"], "umbenannt: Kreis bleibt");
+  const d = await sc.describe("max.m", { uid: "uid-max" });
+  assert.equal(d.source, "umbenannt");
+  assert.equal(d.renamedFrom, "max");
+  assert.deepEqual(d.own.customers, ["c1"]);
+  assert.deepEqual(await sc.scopeFor("max", { uid: "uid-neu" }), { mode: "beschraenkt", customers: [], locations: {} });
+  // Danach unter dem neuen Namen gespeichert: die Zeile unter dem angefragten Namen gewinnt.
+  save(db, "user", "max.m", { mode: "beschraenkt", customers: ["c2"] }, { uid: "uid-max" });
+  assert.deepEqual((await sc.scopeFor("max.m", { uid: "uid-max" })).customers, ["c2"]);
+  // Rollen-Kreis ohne eigene Zeile: hängt am Namen, nach Umbenennung gilt die Standard-Rolle (dokumentiert).
+  const r = role(db, "Nur Nord");
+  save(db, "role", r.id, { mode: "beschraenkt", customers: ["c3"] });
+  R.setUserRoles(db, "eva", [r.id]);
+  assert.deepEqual((await sc.scopeFor("eva", { uid: "uid-eva" })).customers, ["c3"]);
+  assert.equal((await sc.scopeFor("eva.k", { uid: "uid-eva" })).mode, "alle", "bekannte Grenze: Rollen folgen der Umbenennung nicht");
+  assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'scope_subjects_uid'").get(), "Index aus neuer Migration");
+});
+
+test("M4: Rechte-Auskunft wartet nie auf einen hängenden Kundenstamm", async () => {
+  const db = tmpDb();
+  let release;
+  const client = { calls: 0, list() { this.calls++; return new Promise((r) => { release = () => r({ status: 200, data: DATA }); }); } };
+  const sc = service(db, client);
+  save(db, "user", "g5", { mode: "beschraenkt", groups: ["g-nord"], customers: ["c3"] });
+  const t = Date.now();
+  const got = await Promise.race([sc.scopeFor("g5"), new Promise((r) => setTimeout(() => r("hängt"), 200))]);
+  assert.notEqual(got, "hängt");
+  assert.ok(Date.now() - t < 150);
+  assert.deepEqual(got.customers, ["c3"]);
+  assert.equal(client.calls, 1, "Auffrischung im Hintergrund angestoßen");
+  release();
+  await sc.mirror.idle();
+  assert.deepEqual((await sc.scopeFor("g5")).customers, ["c1", "c2", "c3"]);
+});
+
+test("N1: Spiegel älter als 24 h — Kundengruppen zählen nicht mehr, Warnung in Log und Oberfläche", async () => {
+  const db = tmpDb();
+  const client = fakeCustomers(DATA);
+  const clock = { t: 1_000_000 };
+  const warnings = [];
+  const sc = S.createScopes({ db, customersClient: client, now: () => clock.t, log: { warn: (t) => warnings.push(t) } });
+  save(db, "user", "g6", { mode: "beschraenkt", groups: ["g-nord"], customers: ["c3"] });
+  await sc.mirror.refresh();
+  assert.deepEqual((await sc.scopeFor("g6")).customers, ["c1", "c2", "c3"]);
+  client.state.down = true;
+  clock.t += 23 * 3600 * 1000;
+  assert.deepEqual((await sc.scopeFor("g6")).customers, ["c1", "c2", "c3"], "bis 24 h die letzte Zuordnung");
+  clock.t += 2 * 3600 * 1000;
+  await sc.mirror.idle();
+  assert.deepEqual((await sc.scopeFor("g6")).customers, ["c3"], "danach nur einzeln zugewiesene");
+  assert.ok(warnings.some((w) => /älter als 24 h/.test(w)));
+  const d = await sc.describe("g6");
+  assert.equal(d.mirror.expired, true);
+  assert.deepEqual(d.effective.customers, ["c3"]);
+});
+
+test("N2: ohne Uid zählt eine Zeile mit gespeicherter Uid als „beschränkt, leer“ — auch im Benachrichtigungsfilter", async () => {
+  const db = tmpDb();
+  const sc = service(db, fakeCustomers(DATA));
+  save(db, "user", "alle-gebunden", { mode: "alle" }, { uid: "uid-a" });
+  assert.equal((await sc.scopeFor("alle-gebunden")).mode, "beschraenkt");
+  assert.equal((await sc.scopeFor("alle-gebunden", { uid: "uid-a" })).mode, "alle");
+  assert.equal(await S.allowsCustomer(sc, "alle-gebunden", "c1"), false);
+  assert.equal(await S.allowsCustomer(sc, "alle-gebunden", "c1", { uid: "uid-a" }), true);
+  // Admin-Ansicht ohne Uid (Verzeichnis weg): zeigt die gespeicherte Einstellung, nicht den Rückfall.
+  assert.equal((await sc.describe("alle-gebunden")).source, "benutzer");
+});
+
+test("N3: Fehler in der Rechte-Auskunft → 503 statt hängender Anfrage", async () => {
+  const broken = { scopeFor: async () => { throw new Error("db kaputt"); }, mirror: { fresh: async () => ({}) , snapshot: () => ({}) } };
+  const err = console.error;
+  console.error = () => {};
+  const srv = await H.listen(createApp({ directory, usersDirectory, scopes: broken, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() } }));
+  try {
+    const r = await H.caller(() => `http://127.0.0.1:${srv.address().port}`)("GET", "/api/internal/permissions?user=b.keller", { headers: H.INTERNAL });
+    assert.equal(r.status, 503);
+  } finally {
+    console.error = err;
+    srv.close();
+  }
+});
+
+test("N4: Empfängerfilter folgt SCOPE_ENFORCE (off = kein Filter) und reicht die Uid des Mitglieds durch", async () => {
+  const members = {
+    ext: { username: "ext", uid: "uid-ext", name: "Ext", email: "ext@example.test", isActive: true },
+    leer: { username: "leer", uid: "uid-leer", name: "Leer", email: "leer@example.test", isActive: true },
+  };
+  const dir = H.fakeDirectory({ users: { ...members, "a.schmidt": { username: "a.schmidt", name: "Anna", email: "a@example.test", isActive: true, isSuperuser: true } }, groups: { "tool-tickets": ["ext", "leer"] } });
+  const accounts = { async findByUsername(name) { return members[name] ? { username: name, uid: members[name].uid, superuser: false } : null; } };
+  const srv = await H.listen(createApp({ directory: dir, usersDirectory: accounts, customersClient: fakeCustomers(DATA), deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() } }));
+  const c = H.caller(() => `http://127.0.0.1:${srv.address().port}`);
+  const prev = process.env.SCOPE_ENFORCE;
+  try {
+    assert.equal((await c("PUT", "/api/roles/user/ext/scope", { body: { mode: "beschraenkt", customers: ["c1"] } })).status, 200);
+    assert.equal((await c("PUT", "/api/roles/user/leer/scope", { body: { mode: "beschraenkt", customers: [] } })).status, 200);
+    const body = { app: "tickets", event: "tickets.customer_reply", subject: "s", text: "t", customerId: "c1", recipients: { groups: ["tool-tickets"] } };
+    process.env.SCOPE_ENFORCE = "off";
+    const off = await c("POST", "/api/internal/notify", { headers: H.INTERNAL, body });
+    assert.equal(off.status, 200, JSON.stringify(off.data));
+    const filtered = (d) => d.skipped.filter((x) => x.reason === "kundenkreis").map((x) => x.username).sort();
+    assert.deepEqual(filtered(off.data), [], "off: kein Filter");
+    process.env.SCOPE_ENFORCE = "on";
+    const on = await c("POST", "/api/internal/notify", { headers: H.INTERNAL, body: { ...body, subject: "s2" } });
+    assert.deepEqual(filtered(on.data), ["leer"], "on: ext bleibt (Uid durchgereicht, sonst wäre die gebundene Zeile leer)");
+  } finally {
+    if (prev === undefined) delete process.env.SCOPE_ENFORCE; else process.env.SCOPE_ENFORCE = prev;
+    await c("PUT", "/api/roles/user/ext/scope", { body: { mode: "rollen" } });
+    await c("PUT", "/api/roles/user/leer/scope", { body: { mode: "rollen" } });
+    srv.close();
+  }
+});
+
+test("N8: Vorschau — wer sieht nach Löschen der Rolle bzw. neuen Rollen alle Kunden", async () => {
+  const r = await call("POST", "/api/roles", { body: { name: "Nur C1", permissions: [] } });
+  const id = r.data.role.id;
+  try {
+    await call("PUT", `/api/roles/${id}/scope`, { body: { mode: "beschraenkt", customers: ["c1"] } });
+    await call("PUT", "/api/roles/user/b.keller", { body: { roleIds: [id] } });
+    const del = await call("GET", `/api/roles/${id}/scope-impact`);
+    assert.equal(del.status, 200);
+    assert.deepEqual(del.data, { widened: ["b.keller"], count: 1 });
+    assert.deepEqual((await call("GET", "/api/roles/user/b.keller/scope-impact?roleIds=")).data.widened, ["b.keller"]);
+    assert.deepEqual((await call("GET", `/api/roles/user/b.keller/scope-impact?roleIds=${id}`)).data.widened, []);
+    assert.equal((await call("GET", `/api/roles/${id}/scope-impact`, { headers: H.USER })).status, 403);
+  } finally {
+    await call("PUT", "/api/roles/user/b.keller", { body: { roleIds: [] } });
+    await call("DELETE", `/api/roles/${id}`);
+  }
 });

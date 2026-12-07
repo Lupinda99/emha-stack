@@ -64,9 +64,12 @@
           ["alle", "Alle Kunden", "Wie bisher."],
           ["beschraenkt", "Nur ausgewählte Kunden", "Ohne Auswahl sehen Benutzer dieser Rolle keinen Kunden."],
         ];
-    const warn = o.catalog.mirror && o.catalog.mirror.error
-      ? `<div class="callout callout-warn" role="note">! Kundenstamm gerade nicht erreichbar (${esc(o.catalog.mirror.error)}). Die Auswahlliste ist ${o.catalog.mirror.at ? "vom letzten Abgleich" : "leer"}.</div>`
+    const expired = o.catalog.mirror && o.catalog.mirror.expired
+      ? '<div class="callout callout-warn" role="note">! Der letzte Abgleich mit dem Kundenstamm ist älter als 24 Stunden: Kundengruppen zählen in den Apps gerade nicht, bis der Kundenstamm wieder antwortet.</div>'
       : "";
+    const warn = o.catalog.mirror && o.catalog.mirror.error
+      ? `${expired}<div class="callout callout-warn" role="note">! Kundenstamm gerade nicht erreichbar (${esc(o.catalog.mirror.error)}). Die Auswahlliste ist ${o.catalog.mirror.at ? "vom letzten Abgleich" : "leer"}.</div>`
+      : expired;
     return `<fieldset class="field-group scope-editor" data-scope-editor="${esc(o.id)}">
         <legend>Kundenkreis</legend>
         ${o.intro ? `<p class="hint">${o.intro}</p>` : ""}
@@ -162,6 +165,8 @@
     const from = {
       benutzer: "eigene Einstellung dieses Benutzers",
       "uid-abweichung": "eigene Einstellung — gehört aber zu einem früheren Konto mit diesem Namen",
+      "uid-fehlt": "eigene Einstellung — Konto ohne Kennung angefragt",
+      umbenannt: `eigene Einstellung, gespeichert unter dem früheren Namen „${esc(s.renamedFrom || "")}“`,
       rollen: `aus ${s.roles.length === 1 ? "der Rolle" : "den Rollen"} ${s.roles.map((r) => `„${esc(r.name)}“`).join(", ")}`,
       standard: "aus der Standard-Rolle (keine Rolle vergeben)",
     }[s.source] || "";
@@ -181,10 +186,15 @@
     const uid = s.source === "uid-abweichung"
       ? '<div class="callout callout-warn" role="note">! Die Einstellung wurde für ein früheres Konto mit demselben Namen gespeichert. Bis sie neu gespeichert wird, sieht dieser Benutzer keinen Kunden.</div>'
       : "";
-    const mirror = s.mirror && s.mirror.error && s.effective.mode === "beschraenkt"
-      ? `<p class="hint">Kundengruppen nach dem letzten Abgleich${s.mirror.at ? "" : " (noch keiner gelungen: Gruppen zählen nicht)"}; Kundenstamm gerade nicht erreichbar.</p>`
+    const renamed = s.source === "umbenannt"
+      ? `<div class="callout callout-warn" role="note">! Konto umbenannt: Die Einstellung wurde unter dem früheren Namen „${esc(s.renamedFrom || "")}“ gespeichert und gilt weiter. Rollen hängen am Namen — bitte unter dem neuen Namen neu vergeben.</div>`
       : "";
-    return `<div class="scope-effective stack"><p><strong>Wirksam:</strong> ${head} <span class="muted">${from}</span></p>${opened}${uid}${missingHtml(s.missing)}${mirror}${list}</div>`;
+    const mirror = s.mirror && s.mirror.expired && s.effective.mode === "beschraenkt"
+      ? '<div class="callout callout-warn" role="note">! Der letzte Abgleich mit dem Kundenstamm ist älter als 24 Stunden. Kundengruppen zählen deshalb gerade nicht — nur einzeln zugewiesene Kunden sind sichtbar.</div>'
+      : s.mirror && s.mirror.error && s.effective.mode === "beschraenkt"
+        ? `<p class="hint">Kundengruppen nach dem letzten Abgleich${s.mirror.at ? "" : " (noch keiner gelungen: Gruppen zählen nicht)"}; Kundenstamm gerade nicht erreichbar.</p>`
+        : "";
+    return `<div class="scope-effective stack"><p><strong>Wirksam:</strong> ${head} <span class="muted">${from}</span></p>${renamed}${opened}${uid}${missingHtml(s.missing)}${mirror}${list}</div>`;
   }
 
   window.settingsScopes = { load, editorHtml, wire, effectiveHtml, missingHtml, openedForHtml, chipsHtml, optionsHtml };

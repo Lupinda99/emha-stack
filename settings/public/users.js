@@ -670,6 +670,17 @@
           const done = [];
           // Stand beim Klick: was während des Speicherns getippt wird, bleibt „ungespeichert“.
           const now = { edit: snap(edit), access: snap(access), roles: snap(rolesForm), scope: snap(scopeForm) };
+          // Kundenkreis (Review N8): nimmt die neue Rollenauswahl die letzte beschränkte Rolle weg, sieht
+          // der Benutzer danach alle Kunden — vorher fragen. Gilt nicht, wenn im selben Zug eine eigene
+          // Einstellung gespeichert wird (sie übersteuert die Rollen).
+          const ownScopeNow = scopeForm && state.scopes && now.scope !== base.scope && scopeDraft.mode !== "rollen";
+          if (rolesForm && state.scopes && now.roles !== base.roles && !ownScopeNow) {
+            const ids = [...rolesForm.querySelectorAll('input[name="role"]:checked')].map((i) => Number(i.value));
+            const impact = await rolesApi(`/user/${encodeURIComponent(user.username)}/scope-impact?roleIds=${ids.join(",")}`).catch(() => null);
+            if (impact && impact.count && !(await stackDialog.confirm(`${user.name || user.username} sieht danach alle Kunden statt nur der zugewiesenen, weil keine beschränkte Rolle mehr übrig bleibt. Trotzdem speichern?`, { title: "Kundenkreis wird aufgehoben", confirmLabel: "Trotzdem speichern" }))) {
+              throw new Error("abgebrochen"); // die Leiste bleibt offen, nichts gespeichert
+            }
+          }
           try {
             if (edit && now.edit !== base.edit) {
               const body = { name: edit.querySelector("#su-f-name").value, email: edit.querySelector("#su-f-email").value };

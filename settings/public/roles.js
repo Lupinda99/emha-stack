@@ -119,7 +119,17 @@
       const r = state.roles.find((x) => x.id === id);
       if (!r) return;
       const who = r.memberCount ? ` ${r.memberCount} Benutzer verlieren sie; wer danach keine Rolle mehr hat, bekommt die Rechte der Standard-Rolle.` : "";
-      if (!(await window.stackDialog.confirm(`Rolle „${r.name}“ löschen?${who}`))) return;
+      // Kundenkreis: wer heute beschränkt ist und danach alle Kunden sähe (Review N8).
+      let widened = "";
+      if (r.memberCount) {
+        try {
+          const impact = await api(`/api/roles/${id}/scope-impact`);
+          if (impact.count) widened = ` ${impact.count === 1 ? "1 Benutzer sieht" : `${impact.count} Benutzer sehen`} danach alle Kunden statt nur ${impact.count === 1 ? "seiner" : "ihrer"} zugewiesenen.`;
+        } catch {
+          widened = " Ob Benutzer danach alle Kunden sehen, ließ sich gerade nicht prüfen.";
+        }
+      }
+      if (!(await window.stackDialog.confirm(`Rolle „${r.name}“ löschen?${who}${widened}`, widened ? { title: "Kundenkreis wird aufgehoben", confirmLabel: "Trotzdem löschen" } : undefined))) return;
       try {
         await api("/api/roles/" + id, { method: "DELETE" });
         toast("Rolle gelöscht.");

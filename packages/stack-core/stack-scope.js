@@ -37,14 +37,18 @@ const LOCK_MESSAGE = "Diese App ist für Konten mit Kundenkreis noch nicht freig
 const COLUMN_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const TEXT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const READ_METHODS = new Set(["GET", "HEAD"]);
+const RULE = Symbol.for("stack-scope.rule"); // vom Riegel gefundene Regel an der Anfrage (für notFound je Regel)
 
+// `notFound` (optional): die 404 genau dieser Stelle (req, res) — errorHandler nimmt sie vor der
+// 404 der Regel und der App, damit „fremd" und „unbekannt" auch auf Handler-Ebene byte-gleich sind.
 class ScopeDeniedError extends Error {
-  constructor(message = "Nicht gefunden") {
+  constructor(message = "Nicht gefunden", { notFound } = {}) {
     super(message);
     this.name = "ScopeDeniedError";
     this.status = 404;
     this.statusCode = 404;
     this.code = "scope-denied";
+    if (typeof notFound === "function") Object.defineProperty(this, "notFound", { value: notFound });
   }
 }
 
@@ -134,13 +138,25 @@ class Scope {
 
   // Kunde(n) aus dem Rumpf (anlegen, verschieben, Sammelaktion, Jobziele). Wirft ScopeDeniedError
   // (404), sobald EIN Ziel außerhalb liegt — nie still auslassen. Leeres/fehlendes Ziel (null) ist
-  // für beschränkte Konten ebenfalls außerhalb (Ticket ohne Kunde, Entscheidung 6).
-  require(ids) {
+  // für beschränkte Konten ebenfalls außerhalb (Ticket ohne Kunde, Entscheidung 6). Eine LEERE
+  // Liste ebenso: „keine Ziele = alle" darf ein beschränktes Konto nie auslösen (Review M3);
+  // unbeschränkt bleibt require([]) true.
+  // opts.notFound: (req, res) → die 404 dieser Stelle (siehe ScopeDeniedError, Review M5).
+  require(ids, { notFound } = {}) {
     const list = Array.isArray(ids) ? ids : [ids];
+    if (!list.length) {
+      if (this.strict !== this) {
+        if (!this.strict.all) this._shadow("require", []);
+        return true;
+      }
+      if (this.all) return true;
+      if (this._report) this._report({ reason: "leere-zielliste", customer: [], enforced: true });
+      throw new ScopeDeniedError(undefined, { notFound });
+    }
     const bad = list.filter((id) => !this.has(id));
     if (bad.length) {
       if (this._report) this._report({ reason: "fremder-kunde", customer: bad, enforced: true });
-      throw new ScopeDeniedError();
+      throw new ScopeDeniedError(undefined, { notFound });
     }
     return true;
   }
@@ -205,13 +221,17 @@ function allScope(mode, user, idType) {
 //   customer nur bei "kunde": Name des Parameters, der die LOKALE Kunden-ID trägt ("id"; bei RegExp
 //            auch "1" für die erste Gruppe), oder (params, req) => lokale ID | [IDs] | GLOBAL | null
 //            (auch als Promise). null/undefined = Datensatz unbekannt → 404 für Beschränkte.
-// Die erste passende Regel gilt.
+//   notFound optional (req, res): die 404 der Routen dieser Regel, wenn sie von der App-404 abweicht;
+//            gilt für den Riegel und für ScopeDeniedError aus Handlern dieser Regel.
+// Die erste passende Regel gilt. RegExp-Pfade müssen mit ^ verankert sein.
 function escapeRe(s) {
   return s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function compilePattern(pattern) {
   if (pattern instanceof RegExp) {
+    // Unverankert träfe die Regel jeden Pfad, der den Ausdruck irgendwo enthält (Review N7).
+    if (!pattern.source.startsWith("^")) throw new TypeError(`stack-scope: RegExp-Pfad ${pattern} muss mit ^ beginnen (verankert)`);
     return new RegExp(pattern.source, pattern.flags.includes("i") ? pattern.flags.replace("g", "") : pattern.flags.replace("g", "") + "i");
   }
   if (typeof pattern !== "string" || !pattern.startsWith("/")) throw new TypeError(`stack-scope: Pfad ${JSON.stringify(pattern)} muss mit / beginnen`);
@@ -250,6 +270,9 @@ function compileScopeMap(map) {
     if (!CLASSES.includes(rule.class)) throw new TypeError(`stack-scope: Regel ${i} (${rule.path}): unbekannte Klasse ${JSON.stringify(rule.class)}`);
     if (rule.class === "kunde" && !(typeof rule.customer === "string" || typeof rule.customer === "function")) {
       throw new TypeError(`stack-scope: Regel ${i} (${rule.path}): Klasse "kunde" braucht customer (Parametername oder Funktion)`);
+    }
+    if (rule.notFound != null && typeof rule.notFound !== "function") {
+      throw new TypeError(`stack-scope: Regel ${i} (${rule.path}): notFound muss eine Funktion (req, res) sein`);
     }
     return Object.freeze({
       index: i,
@@ -386,6 +409,9 @@ function createScope(opts = {}) {
   // Kundenkreis für einen in einer Kopfzeile genannten Benutzer (Console, Gerätekarte, Besitzer
   // eines API-Schlüssels). Admin nur mit GEPRÜFTEN Gruppen (vom berechtigten Absender); ohne
   // Gruppen kein Admin-Bypass.
+  // uidValue ist PFLICHT (Authentik-Uid des genannten Kontos, Review N2): ohne Uid wertet settings
+  // eine Benutzerzeile mit gespeicherter Uid als „beschränkt, leer" — ein neues Konto mit altem
+  // Namen erbt so nichts. Die Signatur bleibt (drittes Argument) wegen der Abwärtskompatibilität.
   async function forUser(user, groups, uidValue) {
     const m = mode();
     const name = String(user || "");
@@ -403,12 +429,22 @@ function createScope(opts = {}) {
   }
 
   // 404 wie bei einer unbekannten ID, mit Meldung.
+  // info.notFound (optional): 404 dieser Stelle statt der der Regel/App.
   function deny(req, res, info = {}) {
+    const { notFound: own, ...rest } = info;
     report(req, {
       app, user: req.scope ? req.scope.user : String(username(req) || ""), method: req.method,
-      path: rawPath((req.baseUrl || "") + (req.path || "")), reason: "fremder-kunde", enforced: true, ...info,
+      path: rawPath((req.baseUrl || "") + (req.path || "")), reason: "fremder-kunde", enforced: true, ...rest,
     });
-    return notFound(req, res);
+    return notFoundFor(req, own)(req, res);
+  }
+
+  // Welche 404: die der Stelle, sonst die der Regel, die der Riegel für diese Anfrage gefunden hat,
+  // sonst die der App (Review M5).
+  function notFoundFor(req, own) {
+    if (typeof own === "function") return own;
+    const rule = req && req[RULE];
+    return rule && typeof rule.notFound === "function" ? rule.notFound : notFound;
   }
 
   // Der zentrale Riegel (4.2). `covers`: Pfade, auf denen eine NICHT eingeordnete Route für
@@ -419,6 +455,7 @@ function createScope(opts = {}) {
     async function check(req, res) {
       const path = rawPath((req.baseUrl || "") + (req.path || ""));
       const hit = classifyRoute(compiled, req.method, path);
+      if (hit) Object.defineProperty(req, RULE, { value: hit.rule, configurable: true });
       if (!hit && !covers.test(path)) return true;
       if (hit && NO_USER_CLASSES.has(hit.cls)) return true;
       const scope = await load(req);
@@ -465,7 +502,7 @@ function createScope(opts = {}) {
     return (err, req, res, next) => {
       if (err && (err instanceof ScopeDeniedError || err.code === "scope-denied")) {
         if (res.headersSent) return next(err);
-        return notFound(req, res);
+        return notFoundFor(req, err.notFound)(req, res);
       }
       return next(err);
     };

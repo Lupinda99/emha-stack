@@ -24,11 +24,14 @@ const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 // Mount-Pfad aus der RegExp einer Express-4-Schicht zurückgewinnen ("/api/rmm", "/api/c/:cid").
 // null = nicht rückführbar.
+// Nur Mounts aus TEXT-Pfaden enden auf die Express-Standardendung `\/?(?=\/|$)`; ein RegExp-Mount
+// (`app.use(/^\/re/, r)`) übernimmt die RegExp unverändert und trifft auch `/rexyz/…` → null (Review N6).
+const MOUNT_END = /\\\/\?\(\?=\\\/\|\$\)$/;
 function mountPath(layer) {
   if (!layer.regexp || layer.regexp.fast_slash) return "";
   let src = layer.regexp.source;
-  if (!src.startsWith("^")) return null;
-  src = src.slice(1).replace(/\\\/\?\(\?=\\\/\|\$\)$/, "");
+  if (!src.startsWith("^") || !MOUNT_END.test(src)) return null;
+  src = src.slice(1).replace(MOUNT_END, "");
   const keys = Array.isArray(layer.keys) ? [...layer.keys] : [];
   src = src.replace(/\(\?:\\\/\(\[\^\/\]\+\?\)\)(\?)?/g, (all, opt) => {
     const k = keys.shift();
@@ -54,7 +57,14 @@ const joinPath = (a, b) => (`${a}${b.startsWith("/") || !b ? b : `/${b}`}`.repla
 // Ergebnis: [{ method, path, key: "GET /api/x/:id" }] (RegExp-Routen: path null, regexp gesetzt).
 // Nicht rückführbare Einhängungen (eingehängte Express-Apps, RegExp-Mounts) stehen in
 // `.unresolved`; mit { strict: true } (Vorgabe) wirft listRoutes dann — kein stilles Übersehen.
-function listRoutes(appOrRouter, { strict = true } = {}) {
+// Ebenso jede Middleware mit eigenem Mount-Pfad (`app.use("/files", handler)`, `express.static`
+// unter einem Präfix, Proxys): sie beantwortet Anfragen ohne Route, die scope-map sieht sie nicht,
+// und außerhalb von `covers` ließe der Riegel sie durch (Review M2). Bewusst geprüfte Präfixe
+// stehen in `allowMiddleware` (Text = Mount-Pfad oder Präfix davon, oder RegExp über den Pfad).
+function listRoutes(appOrRouter, { strict = true, allowMiddleware = [] } = {}) {
+  const allowed = (p) => [].concat(allowMiddleware).some((a) => (a instanceof RegExp
+    ? a.test(p)
+    : p === String(a).replace(/\/+$/, "") || p.startsWith(`${String(a).replace(/\/+$/, "")}/`)));
   const root = appOrRouter && (appOrRouter._router || appOrRouter.router || appOrRouter);
   if (!root || !Array.isArray(root.stack)) throw new TypeError("scope-testkit: listRoutes braucht eine Express-App oder einen Router (mit .stack)");
   const out = [];
@@ -77,7 +87,15 @@ function listRoutes(appOrRouter, { strict = true } = {}) {
       }
       const isRouter = layer.handle && Array.isArray(layer.handle.stack);
       if (!isRouter) {
-        if (layer.name === "mounted_app") unresolved.push({ mount: mountPath(layer) ?? String(layer.regexp), reason: "eingehaengte Express-App" });
+        const mp = mountPath(layer);
+        if (layer.name === "mounted_app") {
+          unresolved.push({ mount: mp == null ? String(layer.regexp) : joinPath(base, mp), reason: "eingehaengte Express-App" });
+        } else if (mp == null) {
+          unresolved.push({ mount: String(layer.regexp), reason: "Handler ohne Route (RegExp-Mount)" });
+        } else if (mp !== "") {
+          const full = joinPath(base, mp);
+          if (!allowed(full)) unresolved.push({ mount: full, reason: `Handler ohne Route (${layer.name || "anonym"}) — in die scope-map aufnehmen und per allowMiddleware freigeben` });
+        }
         continue;
       }
       const mp = mountPath(layer);
@@ -107,27 +125,56 @@ function compiledOf(mapOrGuard) {
 
 // Ordnet jede Route über denselben Abgleich wie der Riegel ein. `samples`: Werte je Parametername;
 // `paths`: Beispielpfad je Routen-Schlüssel (für RegExp-Routen oder Sonderfälle).
-// Liefert { classified: [{ key, cls, rule, path }], missing: [key], unused: [Regel-Label] }.
+// Liefert { classified: [{ key, cls, rule, path }], missing: [key], unused: [Regel-Label],
+//           shadowed: [{ rule, by, path }] }.
+// `shadowed` (Review N7): eine kunde-Regel, die für einen Pfad passen würde, aber von einer FRÜHEREN
+// Regel anderer Klasse verdeckt wird (erste passende Regel gilt) — geprüft an jeder Route und am
+// Beispielpfad jeder kunde-Regel mit Text-Pfad.
 function checkScopeMap(routes, mapOrGuard, { samples = {}, paths = {} } = {}) {
   const compiled = compiledOf(mapOrGuard);
   const used = new Set();
   const classified = [];
   const missing = [];
+  const shadowed = [];
+  const shadowSeen = new Set();
+  const checkShadow = (method, p) => {
+    const first = classifyRoute(compiled, method, p);
+    if (!first || first.cls === "kunde") return;
+    const later = compiled.find((c) => c.index > first.index && c.cls === "kunde" && c.methodOk(method === "HEAD" ? "GET" : method) && c.re.test(p.replace(/\/+$/, "") || "/"));
+    if (!later) return;
+    const k = `${later.index}|${first.index}`;
+    if (shadowSeen.has(k)) return;
+    shadowSeen.add(k);
+    shadowed.push({ rule: later.label, by: first.label, path: `${method} ${p}` });
+  };
   for (const r of routes) {
     const p = paths[r.key] || (r.path == null ? null : samplePath(r.path, samples));
     const hit = p == null ? null : classifyRoute(compiled, r.method, p);
     if (!hit) { missing.push(r.key); continue; }
     used.add(hit.index);
     classified.push({ key: r.key, cls: hit.cls, rule: hit.label, path: p });
+    checkShadow(r.method, p);
+  }
+  for (const c of compiled) {
+    if (c.cls !== "kunde" || typeof c.rule.path !== "string") continue;
+    const p = samplePath(c.rule.path, samples);
+    for (const m of METHODS) if (c.methodOk(m)) checkShadow(m, p);
   }
   const unused = compiled.filter((c) => !used.has(c.index)).map((c) => c.label);
-  return { classified, missing, unused };
+  return { classified, missing, unused, shadowed };
 }
 
+// noUnused (Vorgabe AN, Review N7): eine Regel, die keine Route trifft, ist meist ein Tippfehler —
+// oder eine verdeckte Regel. Abschalten nur mit Begründung ({ noUnused: false }).
+// Verdeckte kunde-Regeln werden gemeldet (console.warn bzw. opts.onWarn(text)), nicht geworfen.
 function assertScopeMapComplete(routes, mapOrGuard, opts = {}) {
-  const { missing, unused, classified } = checkScopeMap(routes, mapOrGuard, opts);
+  const { missing, unused, classified, shadowed } = checkScopeMap(routes, mapOrGuard, opts);
   assert.deepEqual(missing, [], `Routen ohne Eintrag in der scope-map (für beschränkte Konten 404):\n  ${missing.join("\n  ")}`);
-  if (opts.noUnused) assert.deepEqual(unused, [], `Regeln der scope-map, die keine Route treffen:\n  ${unused.join("\n  ")}`);
+  if (opts.noUnused !== false) assert.deepEqual(unused, [], `Regeln der scope-map, die keine Route treffen:\n  ${unused.join("\n  ")}`);
+  if (shadowed.length) {
+    const warn = typeof opts.onWarn === "function" ? opts.onWarn : (t) => console.warn(t);
+    warn(`scope-testkit: kunde-Regeln von früheren Regeln anderer Klasse verdeckt (erste passende gilt):\n  ${shadowed.map((s) => `${s.rule} ← verdeckt von ${s.by} (${s.path})`).join("\n  ")}`);
+  }
   return classified;
 }
 

@@ -183,7 +183,7 @@ function createDirectory({ client, cacheMs = 60 * 1000, now = () => Date.now() }
       include_groups: "false",
       include_roles: "false",
     });
-    return raw.filter((u) => !isInternalAccount(u)).map((u) => ({ username: u.username, name: u.name || "", email: u.email || "" }));
+    return raw.filter((u) => !isInternalAccount(u)).map((u) => ({ username: u.username, uid: u.uid || "", name: u.name || "", email: u.email || "" }));
   }
 
   return {
