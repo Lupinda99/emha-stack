@@ -66,6 +66,7 @@ module.exports = function register(app, deps) {
     buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),
     buildPdf: (report) => rmmMonthlyReportRoutes.buildReportPdf(RMM_MONTHLY_REPORT_PDF, report),
     notify: require("@emha/stack-core/stack-mail").notify,
+    centralOf: require("../lib/notify-audience").centralLookup(pool),
     baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   });
   rmmMonthlyReportJob.start();

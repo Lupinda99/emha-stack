@@ -165,7 +165,10 @@ module.exports = function register(app, deps) {
     if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
     try {
       const directory = await require("../lib/settings-users").fetchUsers();
-      const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit });
+      // Kundenkreis (P7): Rechte auf Geräte außerhalb des heutigen Kreises zurücknehmen (nur bei SCOPE_ENFORCE=on wirksam).
+      const scopeFor = deps.scopes ? (username, uid) => deps.scopes.forUser(username, [], uid) : null;
+      const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit, scopeFor });
+      if (r.outOfScope) console.log(`Fernsteuerung: ${r.outOfScope} Rechte außerhalb des Kundenkreises entzogen`);
       // Review (S5): Rechte, die die heutige Richtlinie bzw. der Agent-Status nicht mehr erlauben.
       const p = await require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor: "Aufräumlauf" });
       if (p.requested) console.log(`Fernsteuerung: ${p.requested} Rechte entzogen (Richtlinie/Agent-Status)`);
@@ -272,6 +275,7 @@ module.exports = function register(app, deps) {
     baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
     brandName: BRAND_NAME,
     excludeCustomers: (ids) => require("../lib/demo-customers").among(pool, ids),
+    centralOf: require("../lib/notify-audience").centralLookup(pool),
   });
   deadlineDigest.start();
 
@@ -409,6 +413,15 @@ module.exports = function register(app, deps) {
   setInterval(runHealthScore, 10 * 60 * 1000).unref();
   // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
   const jobEngine = require("./job-engine");
+  // Kundenkreis des Job-Besitzers (P7): Uid aus dem Verzeichnis von settings (ohne Uid gälte eine
+  // eigene Benutzerzeile als „beschränkt, leer"). Bei SCOPE_ENFORCE=off kein Abruf.
+  jobEngine.onOwnerScope(async (owner) => {
+    if (require("@emha/stack-core/stack-scope").scopeEnforce() === "off" || !deps.scopes) return null;
+    const dir = await require("../lib/settings-users").fetchUsers().catch(() => null);
+    const hit = Array.isArray(dir) ? dir.find((d) => d && String(d.username || "").toLowerCase() === owner.toLowerCase()) : null;
+    // Exakter Name aus dem Verzeichnis (settings vergleicht den Benutzernamen genau).
+    return deps.scopes.forUser(hit ? hit.username : owner, [], hit && hit.uid ? hit.uid : undefined);
+  });
   setInterval(async () => {
     try {
       const r = await jobEngine.tick(pool, { logAudit, groupMembers: rmmMonitor.groupMembers });

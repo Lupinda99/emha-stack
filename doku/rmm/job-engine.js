@@ -74,6 +74,23 @@ async function resolveTargets(db, job, { groupMembers } = {}) {
   return rows;
 }
 
+// Kundenkreis des Besitzers (P7): ein Job läuft im Namen seines Besitzers (owner, sonst created_by).
+// Bei JEDEM Lauf — Zeitplan, Onboarding, Automatik, von Hand — werden die Ziele mit dessen HEUTIGEM
+// Kreis geschnitten; ein enger gewordener Kreis wirkt also ab dem nächsten Lauf. ownerScope(name) →
+// Scope (server: scopes.forUser mit der Uid aus dem Verzeichnis); wirft es (settings bei on nicht
+// erreichbar), startet der Lauf nicht. Bei off liefert es null (kein Abruf), im Probebetrieb meldet
+// filterRows, was on auslassen würde.
+let ownerScopeFn = null;
+function onOwnerScope(fn) {
+  ownerScopeFn = typeof fn === "function" ? fn : null;
+}
+async function cutToOwnerScope(job, agents) {
+  const owner = String(job.owner || job.created_by || "").trim();
+  if (!ownerScopeFn || !owner || !agents.length) return agents;
+  const sc = await ownerScopeFn(owner);
+  return sc ? sc.filterRows(agents, "customer_id") : agents;
+}
+
 // Einen Schritt für ein Gerät einreichen. Aktualisiert den Zieleintrag.
 async function submitStep(db, run, agentId, agent, stepIndex, { logAudit, secrets }) {
   const step = run.steps[stepIndex];
@@ -160,6 +177,7 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
   let agents = agentIds
     ? await resolveTargets(db, { ...job, target: { agentIds } })
     : await resolveTargets(db, job, { groupMembers });
+  agents = await cutToOwnerScope(job, agents);
   // Review M3: ein Job (auch per Zeitplan oder Onboarding) mit Neustart-Schritt — REBOOT,
   // SHUTDOWN, PATCH_INSTALL mit Neustart — lässt Server und Domänencontroller aus, außer sein Ziel
   // erlaubt sie ausdrücklich (includeServers, beim Anlegen nur mit rmm.mass.unlimited). Die
@@ -549,7 +567,7 @@ async function prepareSteps(rawSteps, versionLookup, commandState, { existing = 
 }
 
 module.exports = {
-  startRun, onCommandFinished, tick, onAgentEnrolled, resolveTargets, prepareSteps,
+  startRun, onCommandFinished, tick, onAgentEnrolled, resolveTargets, prepareSteps, onOwnerScope, cutToOwnerScope,
   planRollout, testFailPercent, releaseHeld, releaseRunHold, advanceRollouts, cancelRun,
   sealJobSecrets, openJobSecrets, FINAL,
 };

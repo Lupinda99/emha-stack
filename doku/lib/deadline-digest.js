@@ -1,4 +1,5 @@
 const serviceAuth = require("@emha/stack-core/service-auth");
+const audience = require("./notify-audience");
 // Wöchentlicher Fristen-Digest (Vertrag Einstellungen, Abschnitt 4: `doku.deadlines_weekly`).
 // Montags früh geht an die Mitglieder der Gruppe tool-doku eine Mail mit allen Fristen der
 // nächsten 30 Tage (und den bereits überfälligen), gruppiert nach Kunde, mit Link auf die
@@ -140,7 +141,8 @@ function buildDigest(items, { baseUrl, brandName, now = Date.now() }) {
 // „jetzt senden"-Knopf). Liefert, was passiert ist; wirft nie.
 // `excludeCustomers(ids)` (optional) liefert aus den Kunden-IDs die, die im Digest fehlen sollen — server.js gibt die
 // Demo-Kunden mit (lib/demo-customers.js), deren Fristen sind erfunden.
-function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null }) {
+// `centralOf(ids)` (optional): Map lokale Kunden-ID → zentrale Kennung für den Kundenkreis (P7).
+function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null, centralOf = null, enforce }) {
   let lastWeek = null;
   let running = false;
   async function runOnce({ now = Date.now(), force = false } = {}) {
@@ -168,6 +170,9 @@ function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = consol
         dedupeKey: `${EVENT}:${week}`,
       };
       if (baseUrl) payload.url = `${baseUrl}/#/ablauf?tage=${WINDOW_DAYS}`;
+      // Kundenkreis (P7): Sammelmail über mehrere Kunden nur an Unbeschränkte, über einen Kunden an dessen Kreis.
+      const customerId = await audience.forCustomers(items.map((i) => i.customerId), centralOf, { enforce, what: "fristen-digest", log });
+      if (customerId) payload.customerId = customerId;
       const r = await notify(payload);
       // Nur ein angenommener Auftrag gilt als erledigt; sonst versucht es der nächste Takt im
       // Fenster erneut (settings erkennt eine Doppelung am dedupeKey).

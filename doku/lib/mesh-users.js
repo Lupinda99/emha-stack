@@ -412,11 +412,47 @@ async function usersFor(db, { uid, username, email }) {
   return rows;
 }
 
+// Kundenkreis (P7): ein Recht gilt bis zu GRANT_MINUTES. Wird der Kreis des Technikers in der
+// Zeit enger, nimmt der Aufräumlauf Rechte auf Geräte außerhalb zurück (ohne laufende Sitzungen zu
+// trennen — wie beim Ablauf; neu verbinden geht nicht mehr). scopeFor(username, uid) → Scope; wirft
+// es (settings nicht erreichbar bei SCOPE_ENFORCE=on), bleibt der Benutzer diesen Lauf unangetastet.
+// Im Probebetrieb meldet scope.has, was on entziehen würde, und entzieht nichts.
+async function revokeOutsideScope(db, mesh, scopeFor) {
+  const { rows } = await db.query(
+    `SELECT g.id, g.mesh_user, a.customer_id, u.username, u.authentik_uid
+       FROM rmm_remote_grants g
+       JOIN rmm_agents a ON a.id = g.agent_id
+       JOIN rmm_mesh_users u ON u.mesh_user = g.mesh_user
+      WHERE g.revoked_at IS NULL AND g.expires_at > now()`);
+  const byUser = new Map();
+  for (const r of rows) {
+    if (!byUser.has(r.mesh_user)) byUser.set(r.mesh_user, { username: r.username, uid: r.authentik_uid, grants: [] });
+    byUser.get(r.mesh_user).grants.push(r);
+  }
+  const grantIds = [];
+  const errors = [];
+  for (const [meshUser, u] of byUser) {
+    if (!u.username) continue; // ohne Namen kein Kreis zu rechnen (Konto aus der Zeit vor der Namensspalte)
+    let sc;
+    try {
+      sc = await scopeFor(u.username || "", u.uid || undefined);
+    } catch (err) {
+      errors.push(`Kundenkreis für ${meshUser} nicht ermittelt: ${reasonOf(err)}`);
+      continue;
+    }
+    for (const g of u.grants) if (!sc.has(g.customer_id)) grantIds.push(g.id);
+  }
+  if (!grantIds.length) return { requested: 0, errors };
+  const r = await revokeGrants(db, mesh, { filter: { grantIds }, reason: "kundenkreis", actor: "Aufräumlauf" });
+  return { requested: r.requested, errors: errors.concat(r.errors || []) };
+}
+
 // Aufräumlauf. `directory`: null (settings nicht erreichbar → nur Ablauf, Nachziehen, Leerlauf)
-// oder Liste {uid, active} aus settings (GET /api/internal/users).
-async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
+// oder Liste {uid, active} aus settings (GET /api/internal/users). `scopeFor` (optional): siehe
+// revokeOutsideScope.
+async function cleanup(pool, mesh, { directory = null, logAudit = null, scopeFor = null } = {}) {
   const client = await pool.connect();
-  const out = { expired: 0, retried: 0, errors: [], deleted: [], missing: [], closed: [] };
+  const out = { expired: 0, retried: 0, outOfScope: 0, errors: [], deleted: [], missing: [], closed: [] };
   try {
     const got = (await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [CLEANUP_LOCK])).rows[0].ok;
     if (!got) return out;
@@ -443,6 +479,11 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
             }).catch(() => {});
           }
         }
+      }
+      if (scopeFor) {
+        const s = await revokeOutsideScope(client, mesh, scopeFor);
+        out.outOfScope = s.requested;
+        out.errors.push(...s.errors);
       }
       const { rows: users } = await client.query(
         `SELECT u.*, EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.mesh_user = u.mesh_user AND ${LIVE_SQL}) AS busy
@@ -482,7 +523,7 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
 }
 
 module.exports = {
-  identityOf, openGrant, revokeGrants, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  identityOf, openGrant, revokeGrants, revokeOutsideScope, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
   syncPendingDetailed, onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
   MISSING_RETRY_HOURS, MISSING_CLOSE_DAYS,
 };
