@@ -32,7 +32,16 @@
 // Keine npm-Abhängigkeiten. Auth per Dienst-Token (eigener SERVICE_KEY_<APP>; settings lässt
 // GET /api/internal/permissions für alle Apps zu); ohne Schlüssel: Standardrechte (Produktion: gesperrt).
 // SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen. Antwort-Form:
-// { source: "rollen"|"standard"|"gesperrt", roles, permissions: Set, reason?, cachedAt? }.
+// { source: "rollen"|"standard"|"gesperrt", roles, permissions: Set, scope, scopeFallback?,
+//   reason?, cachedAt? }.
+//
+// KUNDENKREIS (Spec 2026-12-07 „Rechte je Kunde", Abschnitt 2.1/4.4): settings liefert in derselben
+// Antwort `scope: { mode: "alle"|"beschraenkt", customers: [<central_id>…], locations: {<central_id>:
+// [<standort>…]} }`. Er teilt Cache und Rückfall der Rechte (60 s frisch, 8 h letzte Antwort).
+// Fehlt das Feld oder ist es ungültig, gilt „beschränkt, leer" (scopeFallback "fehlt"|"ungueltig");
+// der gesperrte Zustand ist ebenfalls „beschränkt, leer". Beides NUR, wenn SCOPE_ENFORCE nicht
+// "off" ist — bei "off" (Vorgabe) ist `scope` immer „alle" und nichts ändert sich. Durchgesetzt
+// wird der Kreis in stack-scope.js.
 "use strict";
 
 const CATALOG = [
@@ -378,7 +387,7 @@ const TIMEOUT_MS = 3000;
 const FRESH_MS = 60 * 1000;
 // Wie lange die zuletzt bekannte Antwort bei einem Ausfall von settings noch gilt: ein Arbeitstag.
 const CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
-const cache = new Map(); // username → { at, value }
+const cache = new Map(); // "username\0uid" → { at, value, rawScope }
 let lastWarn = 0;
 
 // Produktion? Dann gibt es ohne Geheimnis keine Standardrechte (fail-closed, R-S2).
@@ -393,14 +402,96 @@ function config() {
   };
 }
 
-function standardAnswer(reason) {
-  return { source: "standard", roles: [], permissions: new Set(STANDARD_KEYS), reason };
+// --- Kundenkreis --------------------------------------------------------------------------------
+// Schalter je App: off (Vorgabe) | log (rechnen und melden, nie verweigern) | on. Groß/klein egal;
+// 1/true/yes = on, 0/false/no/leer = off. Ein unbekannter Wert gilt als "on" (fail-closed) mit
+// lautem Hinweis — ein Tippfehler darf einen Kundenkreis nicht still abschalten.
+const SCOPE_ENFORCE_VALUES = ["off", "log", "on"];
+let lastScopeWarn = "";
+function scopeEnforce(env = process.env) {
+  const v = String(env.SCOPE_ENFORCE == null ? "" : env.SCOPE_ENFORCE).trim().toLowerCase();
+  if (v === "" || v === "off" || v === "0" || v === "false" || v === "no") return "off";
+  if (v === "log") return "log";
+  if (v === "on" || v === "1" || v === "true" || v === "yes") return "on";
+  if (lastScopeWarn !== v) {
+    lastScopeWarn = v;
+    console.error(`stack-perms: SCOPE_ENFORCE="${v}" ist unbekannt (erlaubt: off, log, on) — gilt als "on".`);
+  }
+  return "on";
 }
 
-// Der sichere Zustand: keine Rechte. `reason` sagt den Apps, warum (für eine verständliche
-// Meldung statt „Dafür fehlt das Recht").
+const freezeScope = (mode, customers, locations) => Object.freeze({
+  mode,
+  customers: Object.freeze(customers),
+  locations: Object.freeze(Object.fromEntries(Object.entries(locations).map(([k, v]) => [k, Object.freeze(v)]))),
+});
+const SCOPE_ALL = freezeScope("alle", [], {});
+const SCOPE_EMPTY = freezeScope("beschraenkt", [], {});
+
+// Eine Kennung (zentrale Kunden- oder Standortkennung): nicht leerer Text ohne Steuerzeichen,
+// höchstens 128 Zeichen, oder eine nicht negative Ganzzahl (wird Text). Sonst null.
+function scopeRef(v) {
+  if (Number.isSafeInteger(v) && v >= 0) return String(v);
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  return s && s.length <= 128 && !/[\u0000-\u001f\u007f]/.test(s) ? s : null;
+}
+const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+
+// Prüft die Form aus settings. Liefert einen eingefrorenen, bereinigten Kundenkreis oder null
+// (= ungültig). Streng: ein einziger kaputter Eintrag macht das Ganze ungültig — lieber „leer"
+// als ein halb gelesener Kreis.
+function normalizeScope(raw) {
+  if (!isPlainObject(raw)) return null;
+  if (raw.mode === "alle") return SCOPE_ALL;
+  if (raw.mode !== "beschraenkt" || !Array.isArray(raw.customers)) return null;
+  const customers = [];
+  for (const c of raw.customers) {
+    const ref = scopeRef(c);
+    if (ref == null) return null;
+    if (!customers.includes(ref)) customers.push(ref);
+  }
+  const locations = {};
+  if (raw.locations != null) {
+    if (!isPlainObject(raw.locations)) return null;
+    for (const [key, list] of Object.entries(raw.locations)) {
+      const cust = scopeRef(key);
+      if (cust == null || !Array.isArray(list)) return null;
+      const refs = [];
+      for (const l of list) {
+        const ref = scopeRef(l);
+        if (ref == null) return null;
+        if (!refs.includes(ref)) refs.push(ref);
+      }
+      locations[cust] = refs;
+    }
+  }
+  return freezeScope("beschraenkt", customers, locations);
+}
+
+// Kundenkreis-Felder einer Antwort: gültiger Kreis wie geliefert; sonst bei "off" „alle" (keine
+// Änderung zum heutigen Verhalten), bei "log"/"on" „beschränkt, leer" mit Grund.
+function scopeFields(raw, fallback) {
+  const scope = raw === undefined ? null : normalizeScope(raw);
+  if (scope) return { scope };
+  if (scopeEnforce() === "off") return { scope: SCOPE_ALL };
+  return { scope: SCOPE_EMPTY, scopeFallback: fallback || (raw === undefined || raw === null ? "fehlt" : "ungueltig") };
+}
+
+// Wirksamer Kundenkreis einer (beliebigen) Rechte-Antwort, auch einer ohne `scope`-Feld.
+function effectiveScope(answer) {
+  return scopeFields(answer ? answer.scope : undefined).scope;
+}
+
+function standardAnswer(reason) {
+  // Nur Entwicklung/Tests ohne Geheimnis: wie heute alles offen.
+  return { source: "standard", roles: [], permissions: new Set(STANDARD_KEYS), scope: SCOPE_ALL, reason };
+}
+
+// Der sichere Zustand: keine Rechte, Kundenkreis leer. `reason` sagt den Apps, warum (für eine
+// verständliche Meldung statt „Dafür fehlt das Recht").
 function lockedAnswer(reason) {
-  return { source: "gesperrt", roles: [], permissions: new Set(), reason };
+  return { source: "gesperrt", roles: [], permissions: new Set(), ...scopeFields(undefined, "gesperrt"), reason };
 }
 
 function warnOnce(text) {
@@ -413,8 +504,23 @@ function warnOnce(text) {
 // Rechte eines Nutzers (Form siehe Kopf). Frisch ist eine Antwort 60 s; ist settings nicht
 // erreichbar, gilt die letzte Antwort bis zu CACHE_MAX_AGE_MS, danach (oder ohne jede Antwort) der
 // gesperrte Zustand — nie die Standardrechte (fail-closed, siehe Kopf).
-async function permissionsFor(username) {
+// `uid` (optional): Authentik-Uid des Kontos (Kopfzeile X-Authentik-Uid). Geht als &uid= an settings
+// (Bindung des Kundenkreises an die Uid, Entscheidung 5) und gehört zum Cache-Schlüssel.
+function cleanUid(uid) {
+  const s = uid == null ? "" : String(uid).trim();
+  return s && s.length <= 128 && !/[\u0000-\u001f\u007f]/.test(s) ? s : "";
+}
+
+// Uid aus der Anfrage (Authentik-Kopfzeile), sonst "".
+function uidOf(req) {
+  if (!req) return "";
+  const h = req.headers || {};
+  return cleanUid(typeof req.get === "function" ? req.get("x-authentik-uid") : h["x-authentik-uid"]);
+}
+
+async function permissionsFor(username, uid) {
   const user = String(username || "");
+  const id = cleanUid(uid);
   const { baseUrl } = config();
   if (!serviceAuth.canCall("settings") || typeof fetch !== "function") {
     if (!strictMode()) return standardAnswer("kein-secret");
@@ -422,10 +528,14 @@ async function permissionsFor(username) {
     return lockedAnswer("kein-secret");
   }
   if (!user) return lockedAnswer("kein-nutzer");
-  const hit = cache.get(user);
-  if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
+  const key = `${user}\u0000${id}`;
+  const hit = cache.get(key);
+  // Der Kundenkreis wird erst beim Ausliefern eingesetzt (Rohwert im Cache), damit der Rückfall
+  // „fehlt → leer" immer dem aktuellen SCOPE_ENFORCE folgt.
+  const withScope = (h) => ({ ...h.value, ...scopeFields(h.rawScope) });
+  if (hit && Date.now() - hit.at < FRESH_MS) return withScope(hit);
   try {
-    const res = await serviceFetch("settings", `${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}`, {
+    const res = await serviceFetch("settings", `${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}${id ? `&uid=${encodeURIComponent(id)}` : ""}`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -436,12 +546,15 @@ async function permissionsFor(username) {
       roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
       permissions: new Set((Array.isArray(data.permissions) ? data.permissions : []).filter((k) => ALL_KEYS.includes(k))),
     };
-    cache.set(user, { at: Date.now(), value });
-    return value;
+    const entry = { at: Date.now(), value, rawScope: data.scope };
+    cache.set(key, entry);
+    const out = withScope(entry);
+    if (out.scopeFallback) warnOnce(`stack-perms: Kundenkreis von settings ${out.scopeFallback} — ${user} gilt als „beschränkt, leer"`);
+    return out;
   } catch (err) {
     if (hit && Date.now() - hit.at < CACHE_MAX_AGE_MS) {
       warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — zuletzt bekannte Rechte für ${user}`);
-      return { ...hit.value, cachedAt: hit.at };
+      return { ...withScope(hit), cachedAt: hit.at };
     }
     warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — ${user} ist bis zur nächsten Antwort gesperrt (nur lesen)`);
     return lockedAnswer("nicht-erreichbar");
@@ -488,13 +601,13 @@ function ruleFor(rules, method, path) {
   return null;
 }
 
-function createGuard({ isAdmin, username }) {
+function createGuard({ isAdmin, username, uid = uidOf }) {
   // Einmal je Anfrage: req.perms (Set) und req.permAnswer (volle Antwort).
   async function load(req) {
     if (req.permAnswer) return req.permAnswer;
     const answer = isAdmin(req)
-      ? { source: "admin", roles: [], permissions: new Set(ALL_KEYS) }
-      : await permissionsFor(username(req));
+      ? { source: "admin", roles: [], permissions: new Set(ALL_KEYS), scope: SCOPE_ALL }
+      : await permissionsFor(username(req), uid(req));
     req.permAnswer = answer;
     req.perms = answer.permissions;
     return answer;
@@ -555,4 +668,6 @@ module.exports = {
   strictMode,
   CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS, CACHE_MAX_AGE_MS, LOCKED_MESSAGE,
   keysOfApp, permissionsFor, isLocked, clearCache, labelOf, normPath, ruleFor, createGuard,
+  // Kundenkreis (stack-scope.js setzt ihn durch)
+  SCOPE_ALL, SCOPE_EMPTY, SCOPE_ENFORCE_VALUES, scopeEnforce, normalizeScope, effectiveScope, uidOf,
 };

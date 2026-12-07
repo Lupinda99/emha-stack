@@ -176,6 +176,9 @@ const FUNCTIONS = {
   "portal-context": ["sign", "verify", "hasSection"],
   http: ["headerUtf8", "appLock", "appLockHeaders", "apiPathGuard"],
   migrate: ["migrateSqlite", "migratePostgres", "listMigrations", "validateMigrations", "checksumOf"],
+  "stack-scope": ["createScope", "scopeLock", "compileScopeMap", "classifyRoute", "scopeEnforce"],
+  "stack-perms": ["permissionsFor", "createGuard", "scopeEnforce", "normalizeScope", "effectiveScope"],
+  "scope-testkit": ["listRoutes", "assertScopeMapComplete", "checkScopeMap", "permissionsStub", "settingsStub", "headersFor", "marker", "assertNoMarker", "capture", "assertSame404", "runMiddleware"],
 };
 for (const [lib, names] of Object.entries(FUNCTIONS)) {
   test(`${lib}.js exportiert die vereinbarten Funktionen`, () => {
