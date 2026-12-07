@@ -8,7 +8,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## 2026-12-08 – kundenkreis
 
-Zwei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`). Neuer, optionaler Env-Schlüssel
+Drei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`; doku
+`202612071900_rmm_commands_secret_clear`: geheime Befehlsparameter werden bei jedem Endzustand sofort geleert). Neuer, optionaler Env-Schlüssel
 `SCOPE_ENFORCE` (`off`/`log`/`on`, Vorgabe `off`): ohne ihn ändert sich am Verhalten nichts. Er gilt für alle Apps;
 `SCOPE_ENFORCE_<APP>` übersteuert ihn für eine einzelne App (Notbremse).
 
@@ -21,11 +22,16 @@ Zwei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis
   Leistungsnachweis halten den Kreis ein. Gruppenmeldungen filtert settings nach dem Kunden der Meldung (`customerId`;
   Sammelmeldungen ohne Kunden gehen bei `on` nur an Unbeschränkte). Im Probebetrieb `log` wird nie gesperrt oder gefiltert,
   nur gemeldet (`stack-scope[<app>]: würde verweigern …`). Der Schalter kam bisher in keinem Container an: er steht jetzt
-  in `docker-compose.yml`, geprüft von `scripts/test/scope-enforce-env.test.js`.
+  in `docker-compose.yml`, geprüft von `scripts/test/scope-enforce-env.test.js`. Alarm- und Automatik-Regeln wirken nur noch
+  für Kunden, die ihr Anleger heute im Kreis hat (übersprungene Läufe stehen im Protokoll); Superuser sind auch im
+  Hintergrund immer unbeschränkt.
+- **doku-Assistent**: bedient die angebotene Suche jetzt wirklich (Treffer mit Link, nur im Kundenkreis), bietet Lesenden
+  keine Schreibaktionen mehr an und kennt den Kunden aus dem Seitenkopf.
 - **RMM – neue Befehle (Server-Teil, wirksam ab Agent 2.9)**: Ausführen als angemeldeter Benutzer, Programm starten,
   Registry durchsuchen/exportieren, geplante Aufgaben, lokale Benutzerkonten verwalten (neues Recht
   `rmm.localusers.manage`, Kennwort nur verschlüsselt und einmalig zugestellt), Zertifikate auslesen samt Ablauf-Probe,
-  DNS-Auflösung und Traceroute vom Gerät aus. Für ältere Agenten lehnt der Server sie ab. Der Agent 2.9 ist
+  DNS-Auflösung und Traceroute vom Gerät aus. Konten-Änderungen laufen nur signiert und nie auf Domänencontrollern.
+  Für ältere Agenten lehnt der Server sie ab. Der Agent 2.9 ist
   gebaut, aber nicht ausgeliefert (Windows-Prüfung und Signatur stehen aus).
 - **Betrieb – Browser-Netz** `scripts/e2e/` (`docs/betrieb/browser-netz.md`): 16 Abläufe mit Playwright gegen die laufende
   Installation; `promote.sh` startet sie als letzten Schritt, wenn sie eingerichtet ist, und meldet nur.
