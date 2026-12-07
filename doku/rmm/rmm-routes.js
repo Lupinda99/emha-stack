@@ -5,6 +5,8 @@ const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("../lib/alive-customer");
+const { scopeOf, requireRows, requireCustomerOrGlobal, requireUnrestricted } = require("../lib/rmm-scope");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const fleet = require("../lib/rmm-fleet");
 const rmmHealth = require("../lib/rmm-health");
 const { PENDING_PATCH_SQL, pendingPatchCountSql } = require("../lib/patch-states");
@@ -47,6 +49,13 @@ const ALERT_TRANSITIONS = {
 // Quelltext sichtbar statt nur in einem Dokument.
 function register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  // Eingangslage (Übersicht, Wiederanlauf) für einen Kundenkreis: stille Standorte nur sichtbarer
+  // Kunden; die Lücke über alle Kunden ohne Zahlen (sie beschriebe den Bestand fremder Kunden).
+  const scopedIntake = (intake, sc) => (sc.all ? intake : {
+    ...intake,
+    gap: intake.gap ? { kind: intake.gap.kind, since: intake.gap.since } : null,
+    sitesOffline: sc.filterRows(intake.sitesOffline || [], "customerId"),
+  });
   const page = (req, max = 200) => ({
     offset: Math.max(0, parseInt(req.query.offset, 10) || 0),
     limit: Math.min(max, Math.max(1, parseInt(req.query.limit, 10) || 50)),
@@ -62,7 +71,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.view")) return;
     const { offset, limit } = page(req);
     const { rows } = await pool.query(
-      `${ALERT_SELECT} WHERE al.customer_id = $1 AND ${liveOrAll(String(req.query.status || ""))} AND ${alive("al.customer_id")}
+      `${ALERT_SELECT} WHERE al.customer_id = $1 AND ${liveOrAll(String(req.query.status || ""))} AND ${alive("al.customer_id", scopeOf(req))}
         ORDER BY al.status = 'resolved', al.opened_at DESC LIMIT $2 OFFSET $3`,
       [req.params.id, limit, offset]
     );
@@ -79,8 +88,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     live: "al.status IN ('open','acknowledged','suppressed')", active: "al.status IN ('open','acknowledged')", all: "TRUE",
     open: "al.status = 'open'", acknowledged: "al.status = 'acknowledged'", suppressed: "al.status = 'suppressed'", resolved: "al.status = 'resolved'",
   };
-  function alertFilter(query) {
-    const where = [alive("al.customer_id")];
+  function alertFilter(query, sc) {
+    const where = [alive("al.customer_id", sc)];
     const params = [];
     const add = (v) => { params.push(v); return `$${params.length}`; };
     const status = Object.prototype.hasOwnProperty.call(STATUS_SQL, String(query.status || "")) ? String(query.status) : "live";
@@ -104,7 +113,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.get("/api/rmm/alerts", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const { offset, limit } = page(req);
-    const f = alertFilter({ ...req.query, status: req.query.status === "" || req.query.status === undefined ? "live" : req.query.status });
+    const f = alertFilter({ ...req.query, status: req.query.status === "" || req.query.status === undefined ? "live" : req.query.status }, scopeOf(req));
     const p = f.params.length;
     const { rows } = await pool.query(
       `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type,
@@ -148,7 +157,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // nicht von Hand auflösen — sie schließen mit ihrem Zustand (lib/alert-kinds.js); sie zählen als
   // übersprungen (special). Von Hand aufgelöste Alarme mit Ticket melden das an tickets (interne
   // Notiz „von Hand aufgelöst von …"; lösen nur nach der Einstellung „automatisch lösen").
-  async function transitionAlerts(ids, action, body, actor) {
+  async function transitionAlerts(ids, action, body, actor, sc) {
     const t = ALERT_TRANSITIONS[action];
     const sup = t.to === "suppressed" ? suppressInterval(body) : { seconds: 0, label: "" };
     if (sup.error) return { error: sup.error };
@@ -169,7 +178,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               note = CASE WHEN $6::text IS NULL OR $6 = '' THEN note ELSE $6 END,
               note_by = CASE WHEN $6::text IS NULL OR $6 = '' THEN note_by ELSE $3 END,
               note_at = CASE WHEN $6::text IS NULL OR $6 = '' THEN note_at ELSE now() END
-        WHERE id = ANY($1::int[]) AND status = ANY($5::text[]) AND ${alive("customer_id")} RETURNING *`,
+        WHERE id = ANY($1::int[]) AND status = ANY($5::text[]) AND ${alive("customer_id", sc)} RETURNING *`,
       [ids, t.to, actor, String(sup.seconds), t.from, note]
     );
     for (const a of rows) {
@@ -194,7 +203,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) return res.status(400).json({ error: "Keine Alarme gewählt." });
     if (ids.length > 500) return res.status(400).json({ error: "Höchstens 500 Alarme auf einmal." });
-    const out = await transitionAlerts(ids, action, req.body, currentUser(req));
+    // Kundenkreis: liegt ein gewählter Alarm außerhalb, wird die ganze Sammelaktion abgelehnt (404).
+    const sc = scopeOf(req);
+    await requireRows(sc, pool, "rmm_alerts", ids);
+    const out = await transitionAlerts(ids, action, req.body, currentUser(req), sc);
     if (out.error) return res.status(400).json({ error: out.error });
     res.json({ updated: out.rows.length, skipped: ids.length - out.rows.length, ids: out.rows.map((a) => a.id), special: out.special.length });
   });
@@ -214,7 +226,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               note_by = CASE WHEN $2 THEN $6 ELSE note_by END,
               note_at = CASE WHEN $2 THEN now() ELSE note_at END,
               assignee = CASE WHEN $4 THEN $5 ELSE assignee END
-        WHERE id = $1 AND ${alive("customer_id")} RETURNING *`,
+        WHERE id = $1 AND ${alive("customer_id", scopeOf(req))} RETURNING *`,
       [id, hasNote, hasNote ? b.note.trim().slice(0, 1000) : "", hasAssignee, hasAssignee ? b.assignee.trim().slice(0, 120) : "", actor]);
     if (!rows[0]) return res.status(404).json({ error: "Alarm nicht gefunden." });
     const a = rows[0];
@@ -232,7 +244,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const a = id ? (await pool.query(
       `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type
          FROM rmm_alerts al LEFT JOIN customers c ON c.id = al.customer_id LEFT JOIN rmm_checks ck ON ck.id = al.check_id
-        WHERE al.id = $1 AND ${alive("al.customer_id")}`, [id])).rows[0] : null;
+        WHERE al.id = $1 AND ${alive("al.customer_id", scopeOf(req))}`, [id])).rows[0] : null;
     if (!a) return res.status(404).json({ error: "Alarm nicht gefunden." });
     const { rows } = await pool.query(
       `SELECT created_at, action, detail, actor FROM audit_log
@@ -265,7 +277,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.alerts.ack")) return;
     const id = intId(req.params.id);
     if (!id) return res.status(404).json({ error: "Alarm nicht gefunden." });
-    const out = await transitionAlerts([id], req.params.action, req.body, currentUser(req));
+    const out = await transitionAlerts([id], req.params.action, req.body, currentUser(req), scopeOf(req));
     if (out.error) return res.status(400).json({ error: out.error });
     if (out.special.length) return res.status(409).json({ error: alertKinds.resolveRefusal(out.special[0]), code: "special-alert" });
     if (out.rows.length === 0) return res.status(409).json({ error: "Dieser Übergang ist im aktuellen Zustand nicht möglich." });
@@ -278,9 +290,11 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // Der Schnappschuss aller Geräte ist teuer (LATERAL je Gerät) — 60 s zwischengespeichert, die
   // Zahl ist eine Orientierung, keine Buchhaltung.
   let snapCache = { at: 0, items: null };
-  async function matchCounts(items) {
+  // Kundenkreis: ein globaler Check zählt nur Geräte und SNMP-Ziele der sichtbaren Kunden (der
+  // Zwischenspeicher hält alle Geräte; gefiltert wird je Anfrage).
+  async function matchCounts(items, sc) {
     if (!snapCache.items || snapCache.at < Date.now() - 60000) snapCache = { at: Date.now(), items: await monitor.loadSnapshots(pool, null) };
-    const snapshots = snapCache.items;
+    const snapshots = sc.filterRows(snapCache.items, "customer_id");
     const groupIds = [...new Set(items.map((c) => c.scope_group_id).filter(Boolean))];
     const groups = new Map(groupIds.length
       ? (await pool.query(`SELECT id, rules FROM rmm_device_groups WHERE id = ANY($1::int[])`, [groupIds])).rows.map((g) => [g.id, g]) : []);
@@ -290,7 +304,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       .map((o) => `${o.check_id}:${o.general_device_id}`));
     const snmp = (await pool.query(
       `SELECT t.customer_id, count(DISTINCT t.general_device_id)::int AS n FROM rmm_snmp_targets t
-         JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL WHERE t.enabled GROUP BY t.customer_id`)).rows;
+         JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL WHERE t.enabled AND ${sc.sql("t.customer_id")} GROUP BY t.customer_id`)).rows;
     const out = new Map();
     for (const c of items) {
       if (checks.SNMP_TYPES.includes(c.type)) {
@@ -304,17 +318,20 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   app.get("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    const sc = scopeOf(req);
+    // Globale Checks (customer_id NULL) bleiben lesbar; ihre Zähler (offene Alarme, Treffer) zählen
+    // nur sichtbare Kunden.
     const { rows } = await pool.query(
       `SELECT ck.*, COALESCE(c.name, '') AS customer_name, g.name AS scope_group_name, l.name AS scope_location_name,
-              (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged')) AS open_alerts,
+              (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged') AND ${sc.sql("al.customer_id")}) AS open_alerts,
               (SELECT count(*)::int FROM rmm_check_overrides o WHERE o.check_id = ck.id) AS override_count
          FROM rmm_checks ck LEFT JOIN customers c ON c.id = ck.customer_id
          LEFT JOIN rmm_device_groups g ON g.id = ck.scope_group_id
          LEFT JOIN locations l ON l.id = ck.scope_location_id
-        WHERE ${aliveOrGlobal("ck.customer_id")}
+        WHERE ${aliveOrGlobal("ck.customer_id", sc)}
         ORDER BY ck.customer_id NULLS FIRST, ck.name`
     );
-    const counts = await matchCounts(rows);
+    const counts = await matchCounts(rows, sc);
     for (const r of rows) {
       r.matches = counts.get(r.id) ?? 0;
       // Verwaister Bezug (Gruppe/Standort gelöscht): trifft kein Gerät mehr — die Oberfläche sagt das.
@@ -483,6 +500,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.post("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const c = checkBody(req);
+    // Kundenkreis: Check für einen fremden Kunden → 404; für alle Kunden (NULL) nur Unbeschränkte.
+    requireCustomerOrGlobal(scopeOf(req), c.customer_id);
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
     const sc = globalCheckError(req, c.customer_id) || (await checkScriptCheck(req, c)) || probePermError(req, c.type);
@@ -510,6 +529,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const cur = (await pool.query(`SELECT * FROM rmm_checks WHERE id = $1`, [req.params.id])).rows[0];
     if (!cur) return res.status(404).json({ error: "Check nicht gefunden." });
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
+    // Kundenkreis: der Riegel prüft den bisherigen Kunden; ein Umzug zu einem fremden Kunden oder
+    // auf „alle Kunden" ist für Beschränkte ebenfalls zu.
+    requireCustomerOrGlobal(scopeOf(req), c.customer_id);
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
     // Ein globaler Check (bisher oder künftig) bleibt nur ohne das Massenrecht änderbar, wenn er
@@ -609,7 +631,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       `SELECT o.*, gd.name AS device_name, gd.customer_id, c.name AS customer_name
          FROM rmm_check_overrides o JOIN general_devices gd ON gd.id = o.general_device_id
          JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL
-        WHERE o.check_id = $1 ORDER BY lower(gd.name)`, [id]);
+        WHERE o.check_id = $1 AND ${scopeOf(req).sql("gd.customer_id")} ORDER BY lower(gd.name)`, [id]);
     res.json({ items: rows });
   });
 
@@ -621,6 +643,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       `SELECT gd.id, gd.name, gd.customer_id FROM general_devices gd JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL WHERE gd.id = $1`,
       [intId(req.params.deviceId)])).rows[0];
     if (!dev) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    scopeOf(req).require(dev.customer_id);
     if (check.customer_id && check.customer_id !== dev.customer_id) return res.status(400).json({ error: "Das Gerät gehört nicht zum Kunden dieses Checks." });
     const v = checks.validateOverride(check, req.body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -646,6 +669,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const { rows } = await pool.query(
       `DELETE FROM rmm_check_overrides o USING rmm_checks ck, general_devices gd
         WHERE o.check_id = $1 AND o.general_device_id = $2 AND ck.id = o.check_id AND gd.id = o.general_device_id
+          AND ${scopeOf(req).sql("gd.customer_id")}
         RETURNING ck.name AS check_name, gd.name AS device_name, gd.customer_id, gd.id AS device_id`,
       [intId(req.params.id), intId(req.params.deviceId)]);
     if (!rows[0]) return res.status(404).json({ error: "Ausnahme nicht gefunden." });
@@ -665,6 +689,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden." });
     const customerId = req.body?.customer_id ? intId(req.body.customer_id) : null;
     if (req.body?.customer_id && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
+    requireCustomerOrGlobal(scopeOf(req), customerId);
     const tplGlobal = globalCheckError(req, customerId);
     if (tplGlobal) return res.status(tplGlobal.status).json({ error: tplGlobal.error });
     if (customerId && !(await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rowCount) {
@@ -730,8 +755,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) return res.status(400).json({ error: "Keine Geräte mit Agent gewählt." });
     if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Geräte auf einmal." });
+    const sc = scopeOf(req);
+    await requireRows(sc, pool, "rmm_agents", ids);
     const { rows } = await pool.query(
-      `UPDATE rmm_agents SET role = $1 WHERE id = ANY($2::int[]) AND status <> 'revoked' AND ${alive("customer_id")}
+      `UPDATE rmm_agents SET role = $1 WHERE id = ANY($2::int[]) AND status <> 'revoked' AND ${alive("customer_id", sc)}
        RETURNING id, customer_id, hostname, general_device_id`, [role, ids]);
     for (const a of rows) {
       await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "role-set",
@@ -751,11 +778,14 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.get("/api/rmm/agents/lifecycle", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const days = [30, 90, 180].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+    // Kundenkreis: nur Agenten und Profile sichtbarer Kunden — auch die Dubletten-Suche läuft nur
+    // über sie (sonst verriete eine Dublette den Hostnamen eines fremden Kunden).
+    const sc = scopeOf(req);
     const base = `SELECT a.id, a.hostname, a.customer_id, c.name AS customer_name, a.general_device_id, a.status, a.agent_version,
                          a.machine_guid, a.smbios_uuid, a.serial, a.enrolled_at, ${SEEN_SQL} AS seen_at,
                          a.link_conflict_device_id, a.link_conflict_at,
                          (SELECT gd.name FROM general_devices gd WHERE gd.id = COALESCE(a.general_device_id, a.link_conflict_device_id)) AS device_name
-                    FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL`;
+                    FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL AND ${sc.sql("a.customer_id")}`;
     const [stale, dup, profiles, trash] = await Promise.all([
       pool.query(`${base} WHERE a.status <> 'revoked'
                     AND (${SEEN_SQL} < now() - ($1 || ' days')::interval OR (${SEEN_SQL} IS NULL AND a.enrolled_at < now() - ($1 || ' days')::interval))
@@ -776,7 +806,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       pool.query(`SELECT p.id, p.name, p.customer_id, c.name AS customer_name, p.expires_at, p.use_count, p.max_uses, p.last_used_at,
                          p.auto_approve, p.purpose, p.token_hash
                     FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
-                   WHERE p.enabled AND p.revoked_at IS NULL
+                   WHERE p.enabled AND p.revoked_at IS NULL AND ${sc.sql("p.customer_id")}
                    ORDER BY p.expires_at NULLS LAST, c.name LIMIT 500`),
       pool.query(`${base.replace("a.enrolled_at,", "a.enrolled_at, a.retired_at, a.retired_by,")}
                    WHERE a.retired_at IS NOT NULL AND a.retired_at > now() - interval '${RETIRE_DAYS} days' ORDER BY a.retired_at DESC`),
@@ -808,7 +838,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // Liste „wartet auf Freigabe" mit Hardware- und Netzdaten. Die Seriennummer (Identität) nur mit
   // rmm.agent.link, wie in der Agentenliste (server.js, Befund 5).
   async function pendingForClient(req, customerId) {
-    const rows = await enrollGuard.pendingList(pool, { customerId });
+    const rows = scopeOf(req).filterRows(await enrollGuard.pendingList(pool, { customerId }), "customer_id");
     if (!hasPermission(req, "rmm.agent.link")) for (const r of rows) delete r.serial;
     return rows;
   }
@@ -824,6 +854,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const ids = Array.isArray(req.body?.agentIds) ? req.body.agentIds : [];
     if (!ids.length) return res.status(400).json({ error: "Keine Agenten gewählt." });
     if (ids.length > enrollGuard.APPROVE_MAX) return res.status(400).json({ error: `Höchstens ${enrollGuard.APPROVE_MAX} Agenten auf einmal.` });
+    await requireRows(scopeOf(req), pool, "rmm_agents", ids);
     const out = await enrollGuard.approveAgents(pool, ids, { actor: currentUser(req), logAudit });
     res.json({
       approved: out.approved.length, skipped: out.skipped,
@@ -840,10 +871,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Agenten auf einmal." });
     const reason = String(req.body?.reason || "").trim().slice(0, 300);
     const actor = currentUser(req);
+    const sc = scopeOf(req);
+    await requireRows(sc, pool, "rmm_agents", ids);
     // Bedenkzeit (lib/rmm-hold.js): Agenten von Kunden mit Bedenkzeit gehen je Kunde in EINEN
     // Sammelantrag (kind agent_retire), die übrigen sofort — dieselbe Weiche wie beim Einzel-Sperren.
     const cand = (await pool.query(
-      `SELECT id, customer_id, hostname FROM rmm_agents WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id")}`, [ids])).rows;
+      `SELECT id, customer_id, hostname FROM rmm_agents WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id", sc)}`, [ids])).rows;
     const enabled = await rmmHold.enabledCustomers(pool, cand.map((a) => a.customer_id));
     const byCustomer = new Map();
     for (const a of cand.filter((x) => enabled.has(x.customer_id))) {
@@ -860,7 +893,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       holds.push(hold);
     }
     const heldIds = new Set([...byCustomer.values()].flat().map((a) => a.id));
-    const now = await retireNow(ids.filter((id) => !heldIds.has(id)), actor, reason);
+    const now = await retireNow(ids.filter((id) => !heldIds.has(id)), actor, reason, sc);
     const heldCount = heldIds.size;
     res.status(holds.length ? 202 : 200).json({
       retired: now, skipped: ids.length - now - heldCount, heldAgents: heldCount,
@@ -870,11 +903,11 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 
   // Die Außerbetriebnahme selbst (Route und Ablauf der Bedenkzeit). Liefert die Zahl der Agenten.
-  async function retireNow(ids, actor, reason) {
+  async function retireNow(ids, actor, reason, sc) {
     if (!ids.length) return 0;
     const { rows } = await pool.query(
       `UPDATE rmm_agents SET status = 'revoked', revoked_at = now(), retired_at = now(), retired_by = $2
-        WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id")}
+        WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id", sc)}
         RETURNING id, customer_id, hostname, general_device_id`, [ids, actor]);
     if (rows.length) {
       await pool.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE agent_id = ANY($1::int[]) AND status IN ('held', 'queued', 'delivered')`,
@@ -890,7 +923,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   rmmHold.registerAction("agent_retire", async (hold) => {
     const d = hold.detail || {};
     const n = await retireNow(Array.isArray(d.agentIds) ? d.agentIds.map(Number) : [], hold.requested_by,
-      `${d.reason ? `${d.reason} ` : ""}(nach Ablauf der Bedenkzeit)`);
+      `${d.reason ? `${d.reason} ` : ""}(nach Ablauf der Bedenkzeit)`, SYSTEM);
     return n ? { note: `${n} Agenten außer Betrieb` } : { error: "Alle Agenten fehlen oder sind schon gesperrt." };
   });
 
@@ -908,7 +941,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               link_conflict_device_id = CASE WHEN ${TAKEN} THEN a.general_device_id ELSE a.link_conflict_device_id END,
               link_conflict_at = CASE WHEN ${TAKEN} THEN now() ELSE a.link_conflict_at END,
               general_device_id = CASE WHEN ${TAKEN} THEN NULL ELSE a.general_device_id END
-        WHERE a.id = $1 AND a.retired_at IS NOT NULL AND a.retired_at > now() - interval '${RETIRE_DAYS} days' AND ${alive("a.customer_id")}
+        WHERE a.id = $1 AND a.retired_at IS NOT NULL AND a.retired_at > now() - interval '${RETIRE_DAYS} days' AND ${alive("a.customer_id", scopeOf(req))}
         RETURNING a.id, a.customer_id, a.hostname, a.general_device_id, a.link_conflict_device_id`, [intId(req.params.id)]);
     if (!rows[0]) return res.status(409).json({ error: `Nur außer Betrieb genommene Agenten der letzten ${RETIRE_DAYS} Tage lassen sich wiederherstellen.` });
     const a = rows[0];
@@ -936,7 +969,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const range = Object.prototype.hasOwnProperty.call(RANGES, String(req.query.range)) ? String(req.query.range) : "24h";
     const hours = RANGES[range];
     const dev = id ? (await pool.query(
-      `SELECT gd.id, gd.customer_id, gd.location_id, gd.os FROM general_devices gd WHERE gd.id = $1 AND ${alive("gd.customer_id")}`, [id])).rows[0] : null;
+      `SELECT gd.id, gd.customer_id, gd.location_id, gd.os FROM general_devices gd WHERE gd.id = $1 AND ${alive("gd.customer_id", scopeOf(req))}`, [id])).rows[0] : null;
     if (!dev) return res.status(404).json({ error: "Gerät nicht gefunden." });
     let points;
     if (range === "24h" || range === "1h") {
@@ -1084,7 +1117,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                   (m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now()) DESC,
                   CASE WHEN m.recurrence IS NULL AND m.ended_at IS NULL AND m.ends_at > now() THEN m.starts_at END ASC,
                   m.starts_at DESC, m.id DESC) AS keep_rank
-           FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL
+           FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL AND ${scopeOf(req).sql("m.customer_id")}
            LEFT JOIN locations l ON l.id = m.location_id
            LEFT JOIN general_devices gd ON gd.id = m.general_device_id
            LEFT JOIN rmm_maintenance sm ON sm.series_id = m.series_id AND sm.recurrence IS NOT NULL AND m.recurrence IS NULL
@@ -1132,17 +1165,20 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       values.push(v.value);
     }
     // Bezug gegen die Datenbank: Kunde des Geräts/Standorts; nie ein Kunde im Papierkorb.
+    // Kundenkreis: ein Ziel außerhalb sieht aus wie ein unbekanntes (dieselbe Meldung) — bei vielen
+    // Geräten scheitert damit die ganze Anfrage, nichts wird teilweise angelegt.
+    const sc = scopeOf(req);
     for (const v of values) {
       if (v.scope === "device") {
-        const d = (await pool.query(`SELECT gd.customer_id, gd.name FROM general_devices gd JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL WHERE gd.id = $1`, [v.deviceId])).rows[0];
+        const d = (await pool.query(`SELECT gd.customer_id, gd.name FROM general_devices gd JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL WHERE gd.id = $1 AND ${sc.sql("gd.customer_id")}`, [v.deviceId])).rows[0];
         if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
         v.customerId = d.customer_id; v.label = d.name;
       } else if (v.scope === "location") {
-        const l = (await pool.query(`SELECT l.customer_id, l.name FROM locations l JOIN customers c ON c.id = l.customer_id AND c.deleted_at IS NULL WHERE l.id = $1`, [v.locationId])).rows[0];
+        const l = (await pool.query(`SELECT l.customer_id, l.name FROM locations l JOIN customers c ON c.id = l.customer_id AND c.deleted_at IS NULL WHERE l.id = $1 AND ${sc.sql("l.customer_id")}`, [v.locationId])).rows[0];
         if (!l) return res.status(404).json({ error: "Standort nicht gefunden." });
         v.customerId = l.customer_id; v.label = l.name;
       } else {
-        const c = (await pool.query(`SELECT name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [v.customerId])).rows[0];
+        const c = (await pool.query(`SELECT name FROM customers WHERE id = $1 AND deleted_at IS NULL AND ${sc.sql("id")}`, [v.customerId])).rows[0];
         if (!c) return res.status(404).json({ error: "Kunde nicht gefunden." });
         v.label = c.name;
       }
@@ -1253,7 +1289,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.view")) return;
     const { rows } = await pool.query(
       `SELECT g.*, COALESCE(c.name, '') AS customer_name FROM rmm_device_groups g LEFT JOIN customers c ON c.id = g.customer_id
-        WHERE ${aliveOrGlobal("g.customer_id")}
+        WHERE ${aliveOrGlobal("g.customer_id", scopeOf(req))}
         ORDER BY g.customer_id NULLS FIRST, g.name`
     );
     res.json({ items: rows, fields: deviceGroups.FIELDS, operators: deviceGroups.OPERATORS, booleanOperators: deviceGroups.BOOLEAN_OPERATORS });
@@ -1264,13 +1300,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // dieselbe Suche noch einmal zu machen.
   app.get("/api/rmm/groups/:id/devices", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    const sc = scopeOf(req);
     const group = (await pool.query(
-      `SELECT g.* FROM rmm_device_groups g WHERE g.id = $1 AND ${aliveOrGlobal("g.customer_id")}`,
+      `SELECT g.* FROM rmm_device_groups g WHERE g.id = $1 AND ${aliveOrGlobal("g.customer_id", sc)}`,
       [req.params.id]
     )).rows[0];
     if (!group) return res.status(404).json({ error: "Gruppe nicht gefunden." });
     const { offset, limit } = page(req, 500);
-    const items = await monitor.groupMembers(pool, group, intId(req.query.customer_id));
+    // Eine globale Gruppe trifft Geräte aller Kunden: nur die sichtbaren zeigen und zählen.
+    const items = sc.filterRows(await monitor.groupMembers(pool, group, intId(req.query.customer_id)), "customer_id");
     res.json({ total: items.length, items: items.slice(offset, offset + limit).map((d) => ({
       id: d.id, customer_id: d.customer_id, customer_name: d.customer_name, name: d.name, os: d.os, geraetetyp: d.geraetetyp,
       agent_version: d.agent.agent_version, last_heartbeat_at: d.agent.last_heartbeat_at, last_seen_at: d.agent.last_seen_at,
@@ -1282,7 +1320,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.view")) return;
     const err = deviceGroups.validateRules(req.body?.rules);
     if (err) return res.status(400).json({ error: err });
-    const snapshots = await monitor.loadSnapshots(pool, intId(req.body?.customer_id));
+    const snapshots = scopeOf(req).filterRows(await monitor.loadSnapshots(pool, intId(req.body?.customer_id)), "customer_id");
     const now = Date.now();
     const items = snapshots.filter((d) => deviceGroups.matchesGroup(req.body.rules, d, now));
     res.json({ total: items.length, sample: items.slice(0, 20).map((d) => ({ id: d.id, name: d.name, customer_name: d.customer_name })) });
@@ -1293,6 +1331,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const name = String(req.body?.name || "").trim().slice(0, 120);
     const err = name ? deviceGroups.validateRules(req.body?.rules) : "Name fehlt.";
     if (err) return res.status(400).json({ error: err });
+    // Kundenkreis: Gruppe eines fremden Kunden → 404; Gruppe für alle Kunden nur Unbeschränkte.
+    requireCustomerOrGlobal(scopeOf(req), intId(req.body?.customer_id));
     const { rows } = await pool.query(
       `INSERT INTO rmm_device_groups (customer_id, name, rules, created_by) VALUES ($1,$2,$3,$4) RETURNING *`,
       [intId(req.body?.customer_id), name, JSON.stringify(req.body.rules), currentUser(req)]
@@ -1381,7 +1421,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const customerId = Number.parseInt(req.query.customer, 10);
     const scope = Number.isInteger(customerId) && customerId > 0 ? customerId : null;
     // ?flags=1: je Gerät die Merker der Gesundheit (lib/rmm-health.js) — Grundlage der Filter ?filter=… in Kunde › Geräte.
-    const items = req.query.flags === "1" ? await rmmHealth.loadFlaggedFleet(pool, { customerId: scope }) : await fleet.loadFleet(pool, { customerId: scope });
+    // Kundenkreis: beide Quellen schneiden ihr (für alle gemeinsames) Lagebild auf req.scope zu.
+    const sc = scopeOf(req);
+    const items = req.query.flags === "1" ? await rmmHealth.loadFlaggedFleet(pool, { customerId: scope, scope: sc }) : await fleet.loadFleet(pool, { customerId: scope, scope: sc });
     res.json(fleet.pageFleet(items, {
       state: String(req.query.state || ""), q: String(req.query.q || "").slice(0, 100),
       page: req.query.page, pageSize: req.query.pageSize, device: req.query.device,
@@ -1390,6 +1432,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   app.get("/api/rmm/overview", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    const sc = scopeOf(req);
     const [agents, alerts, groups, checksRes, matrix] = await Promise.all([
       pool.query(
         `SELECT count(*)::int AS total,
@@ -1405,13 +1448,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 -- Lagebild-Kachel „Warten auf Freigabe“ (Navigations-Umbau Welle 2).
                 count(*) FILTER (WHERE approval_pending_at IS NOT NULL)::int AS pending_approval,
                 array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
-           FROM rmm_agents WHERE status NOT IN ('revoked', 'disabled') AND ${alive("customer_id")}`
+           FROM rmm_agents WHERE status NOT IN ('revoked', 'disabled') AND ${alive("customer_id", sc)}`
       ),
       pool.query(
-        `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') AND ${alive("customer_id")} GROUP BY severity`
+        `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') AND ${alive("customer_id", sc)} GROUP BY severity`
       ),
-      pool.query(`SELECT * FROM rmm_device_groups WHERE ${aliveOrGlobal("customer_id")} ORDER BY name`),
-      pool.query(`SELECT count(*)::int AS n FROM rmm_checks WHERE enabled AND ${aliveOrGlobal("customer_id")}`),
+      pool.query(`SELECT * FROM rmm_device_groups WHERE ${aliveOrGlobal("customer_id", sc)} ORDER BY name`),
+      pool.query(`SELECT count(*)::int AS n FROM rmm_checks WHERE enabled AND ${aliveOrGlobal("customer_id", sc)}`),
       pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`),
     ]);
     const perCustomer = await pool.query(
@@ -1431,13 +1474,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               -- (Dashboard › Kunden, Spalte „> 5 Jahre“; ohne Datum bei keinem Kunden gibt es die Spalte nicht).
               (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id AND ${hardwareAge.datedSql("g.anschaffungsdatum")}) AS hw_dated,
               (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id AND ${hardwareAge.olderThanSql("g.anschaffungsdatum", 5)}) AS hw_old
-         FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
+         FROM customers c WHERE c.deleted_at IS NULL AND ${sc.sql("c.id")} AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );
     // Gruppen nacheinander, aber aus dem 60-s-Cache — der Schnappschuss wird je Gruppe höchstens
     // einmal pro Minute geladen.
     const groupCounts = [];
     for (const g of groups.rows) {
-      groupCounts.push({ id: g.id, name: g.name, customer_id: g.customer_id, count: (await monitor.groupMembers(pool, g, null)).length });
+      groupCounts.push({ id: g.id, name: g.name, customer_id: g.customer_id, count: sc.filterRows(await monitor.groupMembers(pool, g, null), "customer_id").length });
     }
     res.json({
       agents: agents.rows[0],
@@ -1447,7 +1490,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       matrix: matrix.rows[0],
       customers: perCustomer.rows,
       // P0-2: Wiederanlauf, Eingangslücke, stille Standorte (für den Hinweis über der Übersicht).
-      intake: monitor.intakeStatus(),
+      intake: scopedIntake(monitor.intakeStatus(), sc),
     });
   });
 
@@ -1460,7 +1503,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   const RECOVERY_WINDOW_MS = 2 * 3600000;
   app.get("/api/rmm/recovery", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const intake = monitor.intakeStatus();
+    const sc = scopeOf(req);
+    const intake = scopedIntake(monitor.intakeStatus(), sc);
     let since = intake.lastOutage ? new Date(intake.lastOutage.to) : null;
     let from = intake.lastOutage ? new Date(new Date(intake.lastOutage.from).getTime() - RECOVERY_WINDOW_MS) : null;
     if (req.query.since) {
@@ -1478,10 +1522,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 COALESCE(l.name, '') AS location_name, ${SEEN_SQL} AS seen_at, (a.mesh_node_id <> '') AS mesh_ready
            FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
            LEFT JOIN locations l ON l.id = a.location_id
-          WHERE a.status = 'active' AND ${SEEN_SQL} < $1 AND ${SEEN_SQL} >= $2
+          WHERE a.status = 'active' AND ${SEEN_SQL} < $1 AND ${SEEN_SQL} >= $2 AND ${sc.sql("a.customer_id")}
           ORDER BY c.name, lower(a.hostname) LIMIT 2000`, [since, from])).rows;
     }
-    const failures = agentRecovery.listFailures();
+    // Abgewiesene Credentials: Beschränkte sehen nur Einträge, deren Quelle ausschließlich zu
+    // sichtbaren Kunden gehört (eine Quell-IP mit fremden Kunden verriete deren Lage).
+    const failures = sc.all ? agentRecovery.listFailures()
+      : agentRecovery.listFailures().filter((f) => f.customerIds.length && f.customerIds.every((id) => sc.has(id)));
     const custIds = [...new Set(failures.flatMap((f) => f.customerIds))];
     const names = new Map(custIds.length
       ? (await pool.query(`SELECT id, name FROM customers WHERE id = ANY($1::int[]) AND deleted_at IS NULL`, [custIds])).rows.map((c) => [c.id, c.name])
@@ -1504,6 +1551,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) return res.status(400).json({ error: "Keine Agenten gewählt." });
     if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Agenten auf einmal." });
+    await requireRows(scopeOf(req), pool, "rmm_agents", ids);
     const { rows } = await pool.query(
       `SELECT a.id, a.hostname, a.customer_id, c.name AS customer_name, a.general_device_id, a.mesh_node_id
          FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL

@@ -7,6 +7,7 @@
 "use strict";
 
 const { alive } = require("./alive-customer");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 
 // Dieselben Schwellen wie die Ressourcen-Kacheln der Geräteansicht (app.js resourcesHtml).
@@ -110,7 +111,7 @@ const FLEET_SQL = `
                          FROM rmm_alerts WHERE general_device_id = gd.id AND status IN ('open', 'acknowledged')) al ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS n FROM rmm_device_patches dp
                         WHERE dp.agent_id = a.id AND dp.status IN (${PENDING_PATCH_SQL})) pt ON true
-   WHERE a.status NOT IN ('revoked', 'disabled') AND ${alive("gd.customer_id")}
+   WHERE a.status NOT IN ('revoked', 'disabled') AND ${alive("gd.customer_id", SYSTEM)}
    ORDER BY gd.id`;
 
 // Übersicht, Filter und Blättern laden dasselbe Lagebild; 30 s Zwischenspeicher je Kunde (bzw.
@@ -118,13 +119,18 @@ const FLEET_SQL = `
 const CACHE_MS = 30000;
 const cache = new Map();
 
+// Kundenkreis (Rechte je Kunde): der Zwischenspeicher hält das Lagebild aller Kunden (SYSTEM, eine
+// Abfrage für alle Benutzer); gefiltert wird beim Ausliefern mit opts.scope — PFLICHT (req.scope oder
+// SYSTEM für Läufe ohne Benutzer). Ohne Kundenkreis wird geworfen, nie still alles geliefert.
 async function loadFleet(pool, opts = {}) {
+  const scope = opts.scope;
+  if (!scope || typeof scope.filterRows !== "function") throw new TypeError("loadFleet: Kundenkreis fehlt (opts.scope)");
   const key = String(opts.customerId || "all");
   const hit = cache.get(key);
-  if (!opts.now && hit && Date.now() - hit.at < CACHE_MS) return hit.items;
+  if (!opts.now && hit && Date.now() - hit.at < CACHE_MS) return scope.filterRows(hit.items, "customerId");
   const items = await queryFleet(pool, opts);
   cache.set(key, { at: Date.now(), items });
-  return items;
+  return scope.filterRows(items, "customerId");
 }
 
 async function queryFleet(pool, { customerId = null, now = Date.now() } = {}) {
