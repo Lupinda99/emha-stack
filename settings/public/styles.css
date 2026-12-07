@@ -199,4 +199,6 @@ form.su-panel-form + .su-section { margin-top: var(--space-5); }
 .field-row:has(#role-desc) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
 @media (max-width: 640px) { .field-row:has(#role-desc) { grid-template-columns: minmax(0, 1fr); } }
 .toolbar > #role-filter { flex: 1 1 16rem; min-width: 0; max-width: none; }
+/* Der leere Trefferhinweis (Live-Region) blieb als Flex-Element samt Lücke stehen: Suchfeld endete ~11 px vor dem Kartenrand. */
+#role-filter-note:empty { margin-left: calc(-1 * var(--space-3)); }
 .roles-list { margin: 0; padding: 0; }
