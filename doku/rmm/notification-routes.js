@@ -9,7 +9,7 @@ const stackMail = require("@emha/stack-core/stack-mail");
 const sms = require("../lib/sms");
 const central = require("../lib/central-channels");
 const oncall = require("../lib/oncall");
-const { scopeOf, allows } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 
 // "settings" ist ein Kanal aus Einstellungen › Kanäle; gespeichert als webhook + Spalte settings_channel_id
@@ -135,7 +135,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
   // Kundenkreis: Regel eines fremden Kunden ist „nicht gefunden"; Regeln für alle Kunden bleiben lesbar,
   // ändern/testen nur Unbeschränkte (writable).
   const load = async (id, sc) => (await pool.query(`SELECT * FROM rmm_notification_rules WHERE id = $1 AND ${sc.sqlOrGlobal("customer_id")}`, [Number(id)])).rows[0] || null;
-  const writable = (sc, rule) => rule.customer_id != null || sc.all;
+  const writable = (sc, rule) => rule.customer_id != null || unrestricted(sc, "global-aendern");
   const GLOBAL_LOCKED = "Eine Regel für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung.";
 
   app.get("/api/rmm/notification-rules", async (req, res) => {

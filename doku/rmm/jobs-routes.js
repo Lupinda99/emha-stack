@@ -12,20 +12,21 @@ const schedule = require("./job-schedule");
 const rmmMonitor = require("./rmm-monitor");
 const commandGuard = require("../lib/command-guard");
 const rmmHold = require("../lib/rmm-hold");
-const { scopeOf, allows, requireRows } = require("../lib/rmm-scope");
+const { scopeOf, allows, requireRows, unrestricted } = require("../lib/rmm-scope");
 
 // Kundenkreis (Rechte je Kunde): Beschränkte legen nur kundengebundene Jobs an (ein Job „für alle
 // Kunden" erreicht Geräte jedes Kunden) — job-engine.resolveTargets schneidet die Ziele eines
 // kundengebundenen Jobs auf dessen Kunden. Zusätzlich lehnt targetsInScope die GANZE Anfrage ab, wenn
 // ein genanntes Ziel (Agent, Gruppe) außerhalb liegt, statt es still auszulassen.
 async function targetsInScope(sc, pool, target) {
-  if (!target || sc.all) return;
+  // requireRows kehrt für Unbeschränkte ohne Abfrage zurück und meldet im Probebetrieb (Review W1 Nr. 8).
+  if (!target) return;
   if (Array.isArray(target.agentIds)) await requireRows(sc, pool, "rmm_agents", target.agentIds);
   if (target.groupId) await requireRows(sc, pool, "rmm_device_groups", [target.groupId], { allowGlobal: true });
 }
 // Zähler der Läufe (Ziele je Zustand) für Beschränkte nur über sichtbare Agenten: ein Job „für alle
 // Kunden" trifft auch fremde Geräte, deren Zahl hier nicht erscheinen darf.
-const targetCountScope = (sc) => (sc.all ? "" : ` AND agent_id IN (SELECT id FROM rmm_agents WHERE ${sc.sql("customer_id")})`);
+const targetCountScope = (sc) => (unrestricted(sc, "zielzaehler") ? "" : ` AND agent_id IN (SELECT id FROM rmm_agents WHERE ${sc.sql("customer_id")})`);
 
 const MAX_TARGETS_WITHOUT_CONFIRM = 50;
 

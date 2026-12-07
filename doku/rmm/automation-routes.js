@@ -29,7 +29,7 @@ const engine = require("../lib/automation-engine");
 const ssrf = require("../lib/ssrf");
 const rmmHold = require("../lib/rmm-hold");
 const commandGuard = require("../lib/command-guard");
-const { scopeOf, allows } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
 
 // Kundenkreis: Regeln für alle Kunden lesen Beschränkte mit, ändern nur Unbeschränkte (die Regel ist
 // sichtbar, darum keine 404, sondern ein klares Nein).
@@ -81,7 +81,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (v.error) return { error: v.error };
     const rule = v.value;
     const sc = scopeOf(req);
-    if (existing && !existing.customer_id && !sc.all) return { status: 403, error: GLOBAL_RULE_LOCKED };
+    if (existing && !existing.customer_id && !unrestricted(sc, "global-aendern")) return { status: 403, error: GLOBAL_RULE_LOCKED };
     if (!allows(sc, rule.customerId)) return { status: 404, error: "Kunde nicht gefunden." };
     const unlimited = hasPermission(req, "rmm.mass.unlimited");
     if (!rule.customerId && !unlimited) return { status: 403, error: "Regeln für alle Kunden darf nur anlegen, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat — sonst bitte einen Kunden wählen." };
@@ -345,7 +345,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.automation.edit")) return;
     const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
-    if (!existing.customer_id && !scopeOf(req).all) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
+    if (!existing.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." });
     if (typeof (req.body || {}).enabled !== "boolean") return res.status(400).json({ error: "enabled fehlt." });
     // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
@@ -379,7 +379,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.automation.edit")) return;
     const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
-    if (!existing.customer_id && !scopeOf(req).all) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
+    if (!existing.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden löscht nur, wer das Recht rmm.mass.unlimited hat." });
     if (existing.hold_id) await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "Regel gelöscht", logAudit });
     await pool.query(`DELETE FROM rmm_automation_rules WHERE id = $1`, [existing.id]);

@@ -40,6 +40,7 @@ const commandState = require("./command-state");
 const commandGuard = require("../lib/command-guard");
 const meshControl = require("../lib/mesh-control");
 const meshUsersLib = require("../lib/mesh-users");
+const { unrestricted } = require("../lib/rmm-scope");
 
 const MODES = ["desktop", "terminal", "files"];
 const MODE_LABELS = { desktop: "Bildschirm", terminal: "Konsole", files: "Dateien" };
@@ -287,7 +288,7 @@ function register(app, {
     const user = req.header("X-Authentik-Username") || "";
     // Kundenkreis: die MeshCentral-Oberfläche zeigt die Geräte ALLER Kunden — für beschränkte Konten zu
     // (Fernsteuerung je Gerät bleibt über /api/agents/:id/… möglich). Ohne Riegel (kein req.scope) wie bisher.
-    const restricted = Boolean(req.scope && !req.scope.all);
+    const restricted = Boolean(req.scope && !unrestricted(req.scope, "fernsteuerung-gate"));
     if (user && !restricted && hasPermission(req, "rmm.remote.desktop")) return res.status(204).end();
     if (user && forwardedPath(req) === "/") {
       logAudit(pool, {

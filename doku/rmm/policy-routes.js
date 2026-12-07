@@ -9,7 +9,7 @@ const policies = require("./policies");
 const policyStore = require("./policy-store");
 const compliance = require("../lib/compliance");
 const signing = require("../lib/signing");
-const { scopeOf, allows } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
 
 function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null, onRulesChanged = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -141,7 +141,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const customerId = intId(req.query.customerId);
     // Kundenkreis: Global und Rollen (gelten für alle) plus Ebenen sichtbarer Kunden (auch über Standort/Gerät).
     const sc = scopeOf(req);
-    const own = sc.all ? "TRUE" : `(${sc.sql("p.customer_id")} OR ${sc.sql("l.customer_id")} OR ${sc.sql("d.customer_id")})`;
+    const own = unrestricted(sc, "richtlinien-alle") ? "TRUE" : `(${sc.sql("p.customer_id")} OR ${sc.sql("l.customer_id")} OR ${sc.sql("d.customer_id")})`;
     const { rows } = await pool.query(
       `SELECT p.*, c.name AS customer_name, l.name AS location_name, d.name AS device_name,
               COALESCE(p.customer_id, l.customer_id, d.customer_id) AS owner_customer_id,

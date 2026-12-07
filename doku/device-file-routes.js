@@ -31,6 +31,8 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
+// „Alle Kunden?" mit Meldung im Probebetrieb (Review W1 Nr. 8).
+const { unrestricted } = require("./lib/rmm-scope");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./lib/maintenance");
 // Geräte-Lagebild (Zustand/Befunde je Gerät mit Agent) — seit der Abschluss-Fixrunde (D1) Spalte
 // und Filter der einen kundenübergreifenden Geräteliste (RMM › Lagebild › Alle Geräte).
@@ -635,7 +637,7 @@ function combineFanout(results, listFields) {
 // Konten gehen nur Ziele weiter, die ein Allgemeines Gerät eines Kunden im Kreis trägt (bei der
 // Route je Kunde: dieses Kunden). Rack-Geräte und freie Ziele fallen für sie weg.
 async function scopedTargets(pool, scope, customerId, targets) {
-  if (!scope || scope.all) return targets;
+  if (!scope || unrestricted(scope, "monitor-ziele")) return targets;
   const list = (targets || []).map((t) => String(t || "").trim()).filter(Boolean).slice(0, LIST_TARGET_LIMIT);
   if (!list.length) return [];
   const lower = list.map((t) => t.toLowerCase());
@@ -707,7 +709,7 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
         if (f) { it.fleetState = f.state; it.issues = f.issues; }
       }
       // Zähler über alle Kunden nur für Unbeschränkte (Kundenkreis, P1).
-      if (!out.stateCounts && (!req.scope || req.scope.all)) out.stateCounts = index.counts;
+      if (!out.stateCounts && (!req.scope || unrestricted(req.scope, "zaehler-alle-kunden"))) out.stateCounts = index.counts;
     }
     res.json(out);
     } catch (err) {

@@ -5,7 +5,7 @@ const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("../lib/alive-customer");
-const { scopeOf, requireRows, allows } = require("../lib/rmm-scope");
+const { scopeOf, requireRows, allows, unrestricted } = require("../lib/rmm-scope");
 const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const fleet = require("../lib/rmm-fleet");
 const rmmHealth = require("../lib/rmm-health");
@@ -51,7 +51,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   // Eingangslage (Übersicht, Wiederanlauf) für einen Kundenkreis: stille Standorte nur sichtbarer
   // Kunden; die Lücke über alle Kunden ohne Zahlen (sie beschriebe den Bestand fremder Kunden).
-  const scopedIntake = (intake, sc) => (sc.all ? intake : {
+  const scopedIntake = (intake, sc) => (unrestricted(sc, "eingangsluecke") ? intake : {
     ...intake,
     gap: intake.gap ? { kind: intake.gap.kind, since: intake.gap.since } : null,
     sitesOffline: sc.filterRows(intake.sitesOffline || [], "customerId"),
@@ -1527,7 +1527,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     }
     // Abgewiesene Credentials: Beschränkte sehen nur Einträge, deren Quelle ausschließlich zu
     // sichtbaren Kunden gehört (eine Quell-IP mit fremden Kunden verriete deren Lage).
-    const failures = sc.all ? agentRecovery.listFailures()
+    const failures = unrestricted(sc, "abgewiesene-credentials") ? agentRecovery.listFailures()
       : agentRecovery.listFailures().filter((f) => f.customerIds.length && f.customerIds.every((id) => sc.has(id)));
     const custIds = [...new Set(failures.flatMap((f) => f.customerIds))];
     const names = new Map(custIds.length

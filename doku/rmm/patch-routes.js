@@ -15,7 +15,7 @@ const commandGuard = require("../lib/command-guard");
 const commandBus = require("../lib/command-bus");
 const alertTickets = require("../lib/alert-tickets");
 const rmmHold = require("../lib/rmm-hold");
-const { scopeOf, allows, requireRows, requireUnrestricted } = require("../lib/rmm-scope");
+const { scopeOf, allows, requireRows, requireUnrestricted, unrestricted } = require("../lib/rmm-scope");
 
 const DECISION_LABELS = { approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt", pending: "wartet auf Freigabe" };
 
@@ -367,7 +367,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
       `SELECT f.scope, f.scope_id, f.enabled, f.updated_by, f.updated_at, c.name AS customer_name
          FROM rmm_feature_flags f LEFT JOIN customers c ON f.scope = 'customer' AND c.id = f.scope_id
         WHERE f.flag = 'patch_rollout' AND f.enabled = false
-          AND (f.scope = 'global' OR (f.scope = 'customer' AND ${sc.sql("f.scope_id")}) OR ${sc.all ? "TRUE" : "FALSE"})`)).rows;
+          AND (f.scope = 'global' OR (f.scope = 'customer' AND ${sc.sql("f.scope_id")}) OR ${unrestricted(sc, "notbremse-alle") ? "TRUE" : "FALSE"})`)).rows;
     const holds = (await pool.query(
       `SELECT h.id, h.update_id, h.customer_id, h.source, h.reason, h.held_by, h.held_at, c.name AS customer_name,
               (SELECT p.kb FROM rmm_device_patches p WHERE p.update_id = h.update_id LIMIT 1) AS kb,

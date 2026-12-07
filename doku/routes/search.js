@@ -7,6 +7,7 @@ const deviceAudit = require("../lib/device-audit");
 const documentsRoutes = require("../documents-routes");
 const assetsRoutes = require("../assets-routes");
 const searchLinks = require("../lib/search-links");
+const { unrestricted } = require("../lib/rmm-scope");
 
 module.exports = function register(app, deps) {
   const { RECORD_TYPE_REGISTRY, getPermissions, hasPermission, headerUtf8, isAdminReq, pool, serviceAuth,
@@ -280,7 +281,7 @@ module.exports = function register(app, deps) {
     if (customerId) { params.push(customerId); where.push(`customer_id = $${params.length}`); }
     // Kundenkreis (P1): Beschränkte sehen nur Einträge zu Kunden im Kreis — keine ohne Kunden (deren
     // Text kann fremde Kunden nennen). Ein ?customer_id außerhalb ergibt die leere Liste.
-    if (!req.scope.all) where.push(req.scope.sql("customer_id"));
+    if (!unrestricted(req.scope, "verlauf-ohne-kunde")) where.push(req.scope.sql("customer_id"));
     if (requestId) { params.push(requestId); where.push(`request_id = $${params.length}`); }
     // Filter oben auf der Seite: Gegenstand (entity_type), Handlung (action), Suchtext, Zeitraum in Tagen.
     const entity = String(req.query.entity || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);

@@ -18,7 +18,7 @@
 "use strict";
 const signing = require("../lib/signing");
 const commandState = require("./command-state");
-const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
+const { scopeOf, requireUnrestricted, unrestricted } = require("../lib/rmm-scope");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -129,7 +129,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const scriptId = intId(req.params.id);
     const version = intId(req.params.v);
     const sc = scopeOf(req);
-    const ok = scriptId && version && (sc.all || (await pool.query(
+    const ok = scriptId && version && (unrestricted(sc, "skriptversion-global") || (await pool.query(
       `SELECT 1 FROM rmm_scripts WHERE id = $1 AND customer_id IS NOT NULL AND ${sc.sql("customer_id")}`, [scriptId])).rowCount);
     if (!ok) {
       res.status(404).json({ error: "Skriptversion nicht gefunden." });
