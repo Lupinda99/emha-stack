@@ -1209,6 +1209,10 @@ etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale 
   den Check **„Zertifikat im Gerätespeicher läuft in weniger als … Tagen ab“** (Speicher, Tage, optional ein Teil
   des Namens): geprüft wird je Name nur das neueste Zertifikat, ein erneuertes lässt also keinen Alarm für den
   liegengebliebenen Vorgänger aus. Mit Namensfilter und ohne passendes Zertifikat schlägt der Check an.
+- **Werkzeuge › DNS & Traceroute** (Recht „Netzwerk scannen“): fragt einen Namen über die DNS-Server des Geräts
+  oder einen angegebenen ab (A, AAAA, CNAME, MX, NS, PTR, SRV, TXT) und verfolgt den Weg zu einem Ziel (bis 30
+  Sprünge). Dazu der Check **„DNS-Name vom Gerät aus nicht auflösbar“** (Name, Typ, optional erwarteter Wert) —
+  etwa, ob ein PC seinen Domänencontroller noch findet (`_ldap._tcp.dc._msdcs.<domäne>`, Typ SRV).
 
 Ältere Agenten zeigen diese Knöpfe ausgegraut mit „ab Agent 2.9“.
 

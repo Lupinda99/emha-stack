@@ -21,6 +21,7 @@ namespace Emha.Collector.Tools;
 internal static class ProbeTools
 {
     private static readonly Regex HostRe = new(@"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$", RegexOptions.Compiled);
+    public static bool HostValid(string? host) => host is not null && HostRe.IsMatch(host);
     private static readonly Regex LogRe = new(@"^[A-Za-z0-9 _./\-]{1,120}$", RegexOptions.Compiled);
     private static readonly Regex SourceRe = new(@"^[A-Za-z0-9 _.()\-]{1,120}$", RegexOptions.Compiled);
 
@@ -49,6 +50,8 @@ internal static class ProbeTools
             "cert_expiry" => await CertAsync(S("host"), I("port") ?? 443),
             // Agent 2.9 (Abgleich Nr. 15): Zertifikat im eigenen Speicher (CertTools.Probe).
             "local_cert_expiry" => CertTools.Probe(S("store"), S("subjectContains")),
+            // Agent 2.9 (Abgleich Nr. 17): Namensauflösung über die DNS-Server des Geräts.
+            "dns_resolve" => await NetTools.DnsProbeAsync(S("name"), S("recordType")),
             _ => new ProbeResult { Error = "Unbekannte Probe" },
         };
     }

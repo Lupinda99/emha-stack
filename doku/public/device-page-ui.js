@@ -50,6 +50,7 @@
     { key: "ereignisse", label: "Ereignisse", group: "System" },
     { key: "aufgaben", label: "Geplante Aufgaben", group: "System" },
     { key: "zertifikate", label: "Zertifikate", group: "System" },
+    { key: "netzdiagnose", label: "DNS & Traceroute", group: "System" },
     { key: "skripte", label: "Skripte", group: "Automatisierung" },
     { key: "befehl", label: "Befehl", group: "Automatisierung" },
   ];

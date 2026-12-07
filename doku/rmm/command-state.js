@@ -98,7 +98,19 @@ function taskChangeError(path, action) {
 // CurrentUser\My der angemeldeten Sitzung fehlt bewusst: der Agent läuft als SYSTEM und sähe dort seinen eigenen.
 const CERT_STORES = ["LocalMachine\\My", "LocalMachine\\Root", "LocalMachine\\CA", "LocalMachine\\WebHosting"];
 
-const LOCAL_USER_SID_RE =/^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10}$/;
+// DNS-Abfrage/Traceroute (Abgleich Nr. 17; gleich mit agent Core/DnsWire.cs, Tools/ProbeTools.cs HostRe).
+const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SRV", "TXT"];
+const DNS_NAME_RE = /^(?=.{1,253}$)[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,62})(?:\.[A-Za-z0-9_][A-Za-z0-9_-]{0,62})*\.?$/;
+const DNS_SERVER_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+const NET_HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+// PTR darf auch eine IP-Adresse nachschlagen (IPv4 oder IPv6), alle anderen Typen nur Namen.
+function nslookupError(p) {
+  const ip = DNS_SERVER_RE.test(p.name) || (/^[0-9A-Fa-f:.]{2,45}$/.test(p.name) && p.name.includes(":"));
+  if (!DNS_NAME_RE.test(p.name) && !((p.type || "A") === "PTR" && ip)) return "Ungültiger Name.";
+  return null;
+}
+
+const LOCAL_USER_SID_RE = /^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10}$/;
 const LOCAL_GROUP_SID_RE = /^S-1-5-(?:32-\d{3}|21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10})$/;
 // Windows erlaubt bis 20 Zeichen ohne " / \ [ ] : ; | = , + * ? < > @; wir nehmen die engere Form ohne
 // Leerzeichen und ohne Punkt am Ende.
@@ -364,6 +376,16 @@ const COMMAND_TYPES = {
   // fasst er nie an (kein Export, kein Öffnen). Speicher wie die Probe local_cert_expiry (checks.js).
   CERT_LIST: { label: "Zertifikate anzeigen", expiresMinutes: 5, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled",
                audit: "read", result: true, minAgent: "2.9.0", params: { store: { kind: "enum", values: CERT_STORES } } },
+
+  // Agent 2.9 (Abgleich Nr. 17): Namensauflösung und Weg zum Ziel vom Gerät aus — wie die Netzwerk-Proben
+  // Recht rmm.network.scan. Der Agent ruft weder nslookup.exe noch tracert.exe auf (keine Befehlszeile).
+  NET_NSLOOKUP:   { label: "DNS abfragen", expiresMinutes: 5, permission: "rmm.network.scan", lane: "interactive", capability: "toolsEnabled",
+                    result: true, minAgent: "2.9.0", check: nslookupError,
+                    params: { name: { kind: "text", max: 253 }, type: { kind: "enum", values: DNS_TYPES, optional: true },
+                              server: { kind: "text", max: 15, re: DNS_SERVER_RE, optional: true } } },
+  NET_TRACEROUTE: { label: "Traceroute", expiresMinutes: 5, permission: "rmm.network.scan", lane: "interactive", capability: "toolsEnabled",
+                    result: true, minAgent: "2.9.0",
+                    params: { host: { kind: "text", max: 253, re: NET_HOST_RE }, maxHops: { kind: "int", min: 1, max: 30, optional: true } } },
 
   // Netzwerk-Knoten (Kap. 106–108): ein Agent am Standort weckt ein anderes Gerät bzw. sucht das
   // lokale Netz ab. WAKE_ON_LAN legt network-routes.js an (Ziel ist ein ANDERES Gerät).
@@ -775,5 +797,5 @@ module.exports = {
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
   paramsMinAgent, runsAsUser, runContextText, registryAccess, taskChangeError,
   localUserProtection, localPasswordError, LOCAL_USER_NAME_RE, LOCAL_USER_SID_RE, LOCAL_GROUP_SID_RE, ADMINS_GROUP_SID,
-  LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery, CERT_STORES,
+  LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery, CERT_STORES, DNS_TYPES, DNS_NAME_RE, DNS_SERVER_RE,
 };

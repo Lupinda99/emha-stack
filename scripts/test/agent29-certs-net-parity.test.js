@@ -28,3 +28,18 @@ test("Befehle und Proben im Agenten verdrahtet", () => {
   assert.match(runner, /case "CERT_LIST":/);
   assert.match(agentSrc("Tools", "ProbeTools.cs"), /"local_cert_expiry" => CertTools\.Probe\(S\("store"\), S\("subjectContains"\)\)/);
 });
+
+test("DNS: Typen und Eingaberegeln gleich (DnsWire.cs = command-state.js), ohne nslookup/tracert", () => {
+  const wire = agentSrc("Core", "DnsWire.cs");
+  const types = wire.match(/Types = \{([^}]*)\}/);
+  assert.deepEqual([...types[1].matchAll(/"([A-Z]+)"/g)].map((x) => x[1]), cs.DNS_TYPES);
+  const re = (name) => wire.match(new RegExp(`${name} = new[(]@"([^"]+)"`))[1];
+  assert.equal(re("NameRe"), cs.DNS_NAME_RE.source);
+  assert.equal(re("Ipv4Re"), cs.DNS_SERVER_RE.source);
+  const net = agentSrc("Tools", "NetTools.cs");
+  assert.doesNotMatch(net, /"(?:nslookup|tracert)|Process\.Start|PowerShellRunner/);
+  const runner = agentSrc("CommandRunner.cs");
+  assert.match(runner, /\["NET_NSLOOKUP"\] = new\("interactive", "toolsEnabled"/);
+  assert.match(runner, /\["NET_TRACEROUTE"\] = new\("interactive", "toolsEnabled"/);
+  assert.match(agentSrc("Tools", "ProbeTools.cs"), /"dns_resolve" => await NetTools\.DnsProbeAsync\(S\("name"\), S\("recordType"\)\)/);
+});

@@ -90,3 +90,78 @@ test("Oberfläche: Werkzeug „Zertifikate“", () => {
   assert.match(pub("device-page-ui.js"), /\{ key: "zertifikate", label: "Zertifikate", group: "System" \}/);
   assert.match(pub("index.html"), /<script src="\/rmm-certs-ui\.js\?v=__BUILD__"><\/script>/);
 });
+
+// --- Nr. 17 DNS und Traceroute -------------------------------------------------------------------
+
+// Dieselben Fälle wie DnsWireTests.Names/Servers.
+test("NET_NSLOOKUP: Namen, Typen, Server streng; PTR auch mit IP", () => {
+  const d = cs.commandDef("NET_NSLOOKUP");
+  assert.equal(d.minAgent, "2.9.0");
+  assert.equal(d.permission, "rmm.network.scan");
+  assert.equal(d.capability, "toolsEnabled");
+  assert.equal(d.signed, false);
+  for (const name of ["firma.de", "mail.firma.de.", "_sip._tcp.firma.de", "srv-dc01", `${"a".repeat(63)}.de`]) ok("NET_NSLOOKUP", { name });
+  for (const name of ["a..b", "-a.de", "a b.de", "a;calc.de", "a&b", `${"a".repeat(64)}.de`, Array(26).fill("abcdefghi").join(".")]) bad("NET_NSLOOKUP", { name });
+  for (const type of cs.DNS_TYPES) ok("NET_NSLOOKUP", { name: "firma.de", type });
+  bad("NET_NSLOOKUP", { name: "firma.de", type: "ANY" });
+  for (const server of ["1.1.1.1", "192.168.178.1"]) ok("NET_NSLOOKUP", { name: "firma.de", server });
+  for (const server of ["256.1.1.1", "1.1.1", "dns.google", "::1", "1.1.1.1 -x"]) bad("NET_NSLOOKUP", { name: "firma.de", server });
+  ok("NET_NSLOOKUP", { name: "192.168.1.10", type: "PTR" });
+  ok("NET_NSLOOKUP", { name: "2001:db8::1", type: "PTR" });
+  bad("NET_NSLOOKUP", { name: "2001:db8::1", type: "A" });
+  bad("NET_NSLOOKUP", { name: "192.168.1.10;x", type: "PTR" });
+  bad("NET_NSLOOKUP", {});
+});
+
+test("NET_TRACEROUTE: Host wie die Proben, höchstens 30 Sprünge", () => {
+  const d = cs.commandDef("NET_TRACEROUTE");
+  assert.equal(d.minAgent, "2.9.0");
+  assert.equal(d.permission, "rmm.network.scan");
+  assert.equal(d.signed, false);
+  ok("NET_TRACEROUTE", { host: "8.8.8.8" });
+  ok("NET_TRACEROUTE", { host: "srv-dc01.firma.local", maxHops: 30 });
+  for (const maxHops of [0, 31, 2.5, "10"]) bad("NET_TRACEROUTE", { host: "8.8.8.8", maxHops });
+  for (const host of ["8.8.8.8 && calc", "-n 8.8.8.8", "a b", "", "x".repeat(254)]) bad("NET_TRACEROUTE", { host });
+});
+
+test("Probe dns_resolve: Prüfung, Schlüssel, Urteil", () => {
+  const base = { type: "dns_resolve", name: "DC", severity: "warning", failure_threshold: 2 };
+  assert.equal(checks.validateCheck({ ...base, params: { name: "_ldap._tcp.dc._msdcs.firma.local", recordType: "SRV" } }), null);
+  assert.equal(checks.validateCheck({ ...base, params: { name: "srv-dc01.firma.local", expect: "192.168.1.10" } }), null);
+  assert.equal(checks.validateCheck({ ...base, params: { name: "192.168.1.10", recordType: "PTR" } }), null);
+  assert.match(checks.validateCheck({ ...base, params: { name: "192.168.1.10;x", recordType: "PTR" } }), /Name/);
+  assert.match(checks.validateCheck({ ...base, params: { name: "a b" } }), /Name/);
+  assert.match(checks.validateCheck({ ...base, params: { name: "firma.de", recordType: "ANY" } }), /Eintragstyp/);
+  assert.match(checks.validateCheck({ ...base, params: { name: "firma.de", expect: "a,b" } }), /Erwarteter/);
+  assert.ok(checks.PROBE_TYPES.includes("dns_resolve"));
+  assert.equal(checks.CHECK_TYPES.dns_resolve.minAgent, "2.9.0");
+  const k = (p) => checks.probeKey({ type: "dns_resolve", params: p });
+  assert.equal(k({ name: "firma.de", expect: "1.2.3.4" }), k({ name: "firma.de" }));
+  assert.notEqual(k({ name: "firma.de" }), k({ name: "firma.de", recordType: "MX" }));
+
+  const ev = (params, r) => checks.evaluateCheck({ type: "dns_resolve", params }, { metrics: { watch: { probes: { [k(params)]: r } } } });
+  assert.deepEqual(ev({ name: "firma.de" }, undefined), { failed: false, value: "" });
+  assert.deepEqual(ev({ name: "firma.de" }, { ok: true, ms: 12, n: 1, last: "192.0.2.1" }), { failed: false, value: "192.0.2.1, 12 ms" });
+  assert.equal(ev({ name: "firma.de" }, { ok: false, error: "Name existiert nicht (NXDOMAIN)" }).failed, true);
+  assert.match(ev({ name: "firma.de" }, { ok: false, error: "Name existiert nicht (NXDOMAIN)" }).value, /NXDOMAIN/);
+  assert.equal(ev({ name: "firma.de", expect: "192.0.2.1" }, { ok: true, ms: 3, last: "192.0.2.9, 192.0.2.1" }).failed, false);
+  assert.equal(ev({ name: "firma.de", expect: "192.0.2.1" }, { ok: true, ms: 3, last: "192.0.2.11" }).failed, true);
+  assert.equal(ev({ name: "firma.de", recordType: "MX", expect: "MAIL.firma.de" }, { ok: true, last: "10 mail.firma.de" }).failed, false);
+  assert.match(fs.readFileSync(path.join(__dirname, "rmm", "rmm-routes.js"), "utf8"), /dns_resolve: "rmm\.network\.scan"/);
+  assert.equal(checks.probeKnownBy("2.8.9", "dns_resolve"), false);
+});
+
+test("Oberfläche: Werkzeug „DNS & Traceroute“", () => {
+  const ui = pub("rmm-netdiag-ui.js");
+  assert.match(ui, /RMM_TOOLS\.push\(\{ key: "netzdiagnose", label: "DNS & Traceroute", group: "System", perm: "rmm\.network\.scan"/);
+  assert.match(ui, /rmmRun\(agent\.id, type, params/);
+  assert.match(ui, /"NET_NSLOOKUP"/);
+  assert.match(ui, /"NET_TRACEROUTE"/);
+  assert.match(ui, /Ab Agent 2\.9/);
+  assert.doesNotMatch(ui, /(?<!\.)\b(?:alert|confirm|prompt)\(|onclick=/);
+  assert.ok(ui.includes(`const NETDIAG_TYPES = ${JSON.stringify(cs.DNS_TYPES).split(",").join(", ")};`), "Typen gleich wie DNS_TYPES");
+  // Werte vom Gerät/aus dem Netz laufen durch escapeHtml.
+  assert.doesNotMatch(ui, /[>"]\s*\$\{(?:a|h|r)\.(?:name|value|address|server|host|error|status)\}/);
+  assert.match(pub("device-page-ui.js"), /\{ key: "netzdiagnose", label: "DNS & Traceroute", group: "System" \}/);
+  assert.match(pub("index.html"), /<script src="\/rmm-netdiag-ui\.js\?v=__BUILD__"><\/script>/);
+});

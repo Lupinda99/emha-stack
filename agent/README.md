@@ -627,3 +627,33 @@ RMM-Abgleich Nr. 32. Befehle **`LOCALUSER_LIST`** (Werkzeug-Richtlinie, keine Si
 4. Kennwort taucht nicht auf: Agent-Log, Ereignisanzeige (4688-Befehlszeilen), doku-Verlauf, `rmm_commands`
    (`secret_params` nach Zustellung leer).
 5. In `enforce` ohne Signatur → keine Änderung; alter Agent (2.8) → Werkzeug zeigt „Ab Agent 2.9“.
+
+## Agent 2.9.0 — Zertifikate, DNS, Traceroute (gebaut, Rollout nach Code-Signing)
+
+RMM-Abgleich Nr. 15 und 17. Alles nur lesend, keine Signatur.
+
+- **`CERT_LIST`** {store} (Recht `rmm.service.read`): Speicher `LocalMachine\My|Root|CA|WebHosting`
+  (`Core/CertRules.cs` = doku `CERT_STORES`), geöffnet `ReadOnly | OpenExistingOnly`; gemeldet wird nur
+  `HasPrivateKey`, der Schlüssel wird nie geöffnet oder exportiert. `CurrentUser\My` fehlt bewusst (als SYSTEM
+  sähe der Agent seinen eigenen Speicher). Probe **`local_cert_expiry`** {store, days, subjectContains?}: je
+  Betreff das neueste Zertifikat, davon das am frühesten ablaufende.
+- **`NET_NSLOOKUP`** {name, type?, server?} und **`NET_TRACEROUTE`** {host, maxHops ≤ 30} (Recht
+  `rmm.network.scan`): DNS als eigenes UDP-Paket (`Core/DnsWire.cs`, 3 s je Server, höchstens drei Server des
+  Geräts), Traceroute als Ping mit steigender TTL (1,5 s je Sprung) — kein `nslookup.exe`/`tracert.exe`, keine
+  Befehlszeile. Probe **`dns_resolve`** {name, recordType?, expect?}.
+- Proben mit `minAgent` (checks.js) bekommt nur ein Agent, der sie kennt (`agent-extras.js watchExtras`).
+
+**Tests:** `CertRulesTests`, `DnsWireTests` (xUnit); doku `agent29-certs-net.test.js`; Parität
+`scripts/test/agent29-certs-net-parity.test.js`.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, Zertifikate/DNS)
+
+1. Zertifikate: alle vier Speicher; „WebHosting“ auf einem PC ohne IIS → klare Meldung; Spalte „Schlüssel“
+   stimmt (Zertifikat mit Schlüssel im Speicher „Eigene“); kein Ereignis „Zugriff auf privaten Schlüssel“.
+2. Check „Zertifikat im Gerätespeicher“ mit 400 Tagen → schlägt an; erneuertes Zertifikat lässt den alten
+   liegen → kein Alarm für den alten.
+3. DNS: A/MX/TXT/SRV/PTR gegen den DC und gegen `1.1.1.1`; NXDOMAIN → „Name existiert nicht“; gesperrter
+   UDP-53-Ausgang → „keine Antwort in 3 s“. Lange TXT-Antwort (> 512 Byte) → „gekürzt“ (kein TCP-Rückfall).
+4. Traceroute zu `8.8.8.8` und zu einem internen Server; Firewall blockiert ICMP → Sprünge „keine Antwort“,
+   nach 30 Sprüngen Ende (höchstens ~1 Minute).
+5. Agent 2.8 im selben Kunden: bekommt die neuen Proben nicht (Agent-Log ohne „Unbekannte Probe“).

@@ -39,6 +39,10 @@ const CHECK_TYPES = {
   local_cert_expiry:     { label: "Zertifikat im Gerätespeicher läuft in weniger als … Tagen ab (ab Agent 2.9)", probe: true, minAgent: "2.9.0",
                            params: { store: "string", days: "number", subjectContains: "string?" },
                            example: { store: "LocalMachine\\My", days: 21, subjectContains: "" } },
+  // Agent 2.9 (Abgleich Nr. 17): Name über die DNS-Server des Geräts auflösen (z. B. „findet der PC den DC?“).
+  dns_resolve:           { label: "DNS-Name vom Gerät aus nicht auflösbar (ab Agent 2.9)", probe: true, minAgent: "2.9.0",
+                           params: { name: "string", recordType: "string?", expect: "string?" },
+                           example: { name: "_ldap._tcp.dc._msdcs.firma.local", recordType: "SRV", expect: "" } },
   disk_health:           { label: "Festplattenzustand (SMART/Speicher-Subsystem) nicht in Ordnung", params: {}, example: {} },
   hyperv_vm:             { label: "Hyper-V-VM läuft nicht („*“ = alle mit automatischem Start)", params: { vm: "string" }, example: { vm: "*" } },
   // Tiefen-Audit A8, P1-5: Uhrzeit des Geräts gegen die Serverzeit (Abweichung beim Empfang der
@@ -94,7 +98,7 @@ function evaluateSnmp(check, status, now = new Date()) {
   }
 }
 const PROBE_TYPES = Object.keys(CHECK_TYPES).filter((t) => CHECK_TYPES[t].probe);
-const { CERT_STORES } = require("./command-state");
+const { CERT_STORES, DNS_TYPES, DNS_NAME_RE, DNS_SERVER_RE } = require("./command-state");
 // Proben, die erst ein neuerer Agent kennt: ein älterer meldete „Unbekannte Probe“ — die bekommt er gar nicht
 // erst (agent-extras.js watchExtras).
 function probeKnownBy(version, type) {
@@ -125,6 +129,7 @@ const PROBE_FIELDS = {
   eventlog_match: ["log", "source", "eventId", "level", "minutes"],
   ping_host: ["host"], tcp_port: ["host", "port"], http_check: ["url", "contains"], cert_expiry: ["host", "port"],
   local_cert_expiry: ["store", "subjectContains"],
+  dns_resolve: ["name", "recordType"],
 };
 function probeParams(check) {
   const p = check.params || {};
@@ -264,7 +269,7 @@ function evaluateCheck(check, { metrics, agent, now, scriptResult, hardware }) {
       return { failed: r.status === "failed", value: `Exit ${r.exit_code ?? "–"}${firstLine ? `: ${firstLine.slice(0, 120)}` : ""}` };
     }
     case "eventlog_match": case "ping_host": case "tcp_port": case "http_check": case "cert_expiry":
-    case "local_cert_expiry":
+    case "local_cert_expiry": case "dns_resolve":
       return evaluateProbe(check, metrics?.watch?.probes?.[probeKey(check)]);
     case "disk_health": {
       const disks = Array.isArray(metrics?.disk_health) ? metrics.disk_health : null;
@@ -336,6 +341,15 @@ function evaluateProbe(check, r) {
       const days = Math.floor(r.daysLeft);
       const when = days < 0 ? `seit ${-days} Tagen abgelaufen` : `${days} Tage`;
       return { failed: r.daysLeft < Number(p.days), value: `${when}${r.last ? ` (${r.last})` : ""}, ${r.n} geprüft`.slice(0, 300) };
+    }
+    case "dns_resolve": {
+      if (r.ok !== true) return { failed: true, value: `nicht aufgelöst${r.error ? ` (${r.error})` : ""}`.slice(0, 300) };
+      const answers = String(r.last || "");
+      // Erwarteter Wert (z. B. eine IP): muss unter den Antworten sein (ohne Groß/Klein).
+      if (p.expect && !answers.toLowerCase().split(/,\s*/).some((a) => a === String(p.expect).toLowerCase() || a.endsWith(` ${String(p.expect).toLowerCase()}`))) {
+        return { failed: true, value: `${answers || "–"} (erwartet ${p.expect})`.slice(0, 300) };
+      }
+      return { failed: false, value: `${answers}${r.ms !== undefined ? `, ${r.ms} ms` : ""}`.slice(0, 300) };
     }
     default:
       return { failed: false, value: "" };
@@ -543,6 +557,13 @@ function validateCheck(check) {
     if (!(Number(p.days) >= 1 && Number(p.days) <= 365)) return "Tage: 1 bis 365.";
     if (p.subjectContains && (String(p.subjectContains).length > 100 || /[\u0000-\u001f]/.test(p.subjectContains))) return "Betreff-Filter: bis 100 Zeichen.";
   }
+  if (check.type === "dns_resolve") {
+    const type = p.recordType || "A";
+    if (!DNS_TYPES.includes(type)) return `Eintragstyp: ${DNS_TYPES.join(", ")}.`;
+    const ip = DNS_SERVER_RE.test(p.name) || (/^[0-9A-Fa-f:.]{2,45}$/.test(p.name) && String(p.name).includes(":"));
+    if (!DNS_NAME_RE.test(p.name) && !(type === "PTR" && ip)) return "Ungültiger Name.";
+    if (p.expect && (String(p.expect).length > 200 || /[\u0000-\u001f,]/.test(p.expect))) return "Erwarteter Wert: bis 200 Zeichen, ohne Komma.";
+  }
   if (check.type === "ping_host" && p.maxMs !== undefined && p.maxMs !== "" && !(Number(p.maxMs) >= 1 && Number(p.maxMs) <= 10000)) return "maxMs: 1 bis 10000.";
   if (check.type === "http_check") {
     let u;
@@ -613,6 +634,10 @@ const PARAM_FIELDS = {
   store:          { label: "Zertifikatsspeicher", kind: "select", options: [["LocalMachine\\My", "Computer › Eigene Zertifikate"],
                     ["LocalMachine\\WebHosting", "Computer › Webhosting"], ["LocalMachine\\CA", "Computer › Zwischenzertifizierungsstellen"],
                     ["LocalMachine\\Root", "Computer › Vertrauenswürdige Stammzertifizierungsstellen"]] },
+  name:           { label: "DNS-Name", placeholder: "srv-dc01.firma.local", hint: "Bei PTR auch eine IP-Adresse" },
+  recordType:     { label: "Eintragstyp", kind: "select", options: [["", "A (IPv4)"], ["AAAA", "AAAA (IPv6)"], ["CNAME", "CNAME"], ["MX", "MX"],
+                    ["NS", "NS"], ["PTR", "PTR (Rückwärts)"], ["SRV", "SRV"], ["TXT", "TXT"]] },
+  expect:         { label: "Erwarteter Wert", placeholder: "192.168.1.10", hint: "Optional: muss unter den Antworten sein (bei MX/SRV genügt der Zielname)" },
   subjectContains:{ label: "Name enthält", placeholder: "mail.firma.de", hint: "Teil des Betreffs oder eines DNS-Namens; leer = alle im Speicher (je Name das neueste)" },
 };
 

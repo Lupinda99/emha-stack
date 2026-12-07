@@ -99,6 +99,9 @@ internal static class CommandRunner
         ["TASK_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
         // Abgleich Nr. 15: Zertifikate nur lesen.
         ["CERT_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
+        // Abgleich Nr. 17: DNS-Abfrage und Traceroute ohne Shell (Tools/NetTools.cs).
+        ["NET_NSLOOKUP"] = new("interactive", "toolsEnabled", "", TimeSpan.FromSeconds(30)),
+        ["NET_TRACEROUTE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
         ["TASK_RUN"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_ENABLE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_DELETE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
@@ -288,6 +291,10 @@ internal static class CommandRunner
                     return ProcessTools.Start(Str(pars, "path"), Str(pars, "args"), Bool(pars, "asUser"));
                 case "CERT_LIST":
                     return CertTools.List(Str(pars, "store"));
+                case "NET_NSLOOKUP":
+                    return await NetTools.NsLookupAsync(Str(pars, "name"), Str(pars, "type"), Str(pars, "server"), ct);
+                case "NET_TRACEROUTE":
+                    return await NetTools.TracerouteAsync(Str(pars, "host"), Int(pars, "maxHops") ?? 30, ct);
                 case "TASK_LIST":
                     return TaskTools.List(Bool(pars, "includeMicrosoft"), ct);
                 case "TASK_RUN":
