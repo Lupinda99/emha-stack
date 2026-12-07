@@ -66,6 +66,27 @@ function cardCellHtml(html) {
   return `<div>${html}</div>`;
 }
 
+// Kann der Agent dieses Geräts das schon? (Mindestversion aus dem Katalog, command-state.js minAgent.)
+// Numerisch je Stelle wie compareVersions auf dem Server — „2.10" ist neuer als „2.9".
+function rmmAgentAtLeast(agent, min) {
+  const a = String((agent && agent.agent_version) || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const b = String(min).split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+}
+
+// Auswahl „Ausführen als" (Agent 2.9, runAs). Vor 2.9 nur SYSTEM — die Option ist dann gesperrt und
+// sagt warum, statt still zu fehlen.
+function rmmRunAsFieldHtml(id, agent, { hint = "" } = {}) {
+  const ok = rmmAgentAtLeast(agent, "2.9.0");
+  return `<div class="field"><label for="${id}">Ausführen als</label>
+    <select id="${id}">
+      <option value="system">SYSTEM (ohne Fenster)</option>
+      <option value="user"${ok ? "" : " disabled"}>Angemeldeter Benutzer${ok ? "" : " (ab Agent 2.9)"}</option>
+    </select>
+    <p class="hint">${hint || "Als angemeldeter Benutzer läuft es in dessen Sitzung mit seinen Rechten; ohne angemeldeten Benutzer wird nichts ausgeführt."}</p></div>`;
+}
+
 function rmmErrorHtml(message, retry = true) {
   return `<div class="callout callout-danger" role="alert">
     <p class="m-0">${escapeHtml(message)}</p>
@@ -384,6 +405,9 @@ function renderProcessesTool(panel, agent) {
         </select>
         <span class="spacer"></span>
         <span class="text-sm muted">${list.length} Prozesse · ${Math.round(totalMem / 1024 * 10) / 10} GB · ${state.cores} Kerne · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
+        ${can("rmm.script.run") ? (rmmAgentAtLeast(agent, "2.9.0")
+          ? `<button type="button" class="btn btn-ghost btn-sm" data-start>Programm starten …</button>`
+          : `<button type="button" class="btn btn-ghost btn-sm" disabled title="Ab Agent 2.9">Programm starten (ab Agent 2.9)</button>`) : ""}
         <button type="button" class="btn btn-ghost btn-sm" data-reload>${RMM_ICON_REFRESH} Aktualisieren</button>
       </div>
       <div class="table-scroll">
@@ -421,6 +445,18 @@ function renderProcessesTool(panel, agent) {
     });
     panel.querySelector("#proc-sort").addEventListener("change", (e) => { state.sort = e.target.value; draw(); });
     panel.querySelector("[data-reload]").addEventListener("click", load);
+    panel.querySelector("[data-start]")?.addEventListener("click", async () => {
+      const answer = await rmmStartProcessDialog(agent);
+      if (!answer) return;
+      try {
+        const c = await rmmRun(agent.id, "PROCESS_START", answer);
+        if (c.held) return;
+        if (c.status === "success") stackDialog.notice(c.output || "Gestartet."); else stackDialog.error(rmmFailureText(c));
+      } catch (err) {
+        stackDialog.error(err.message);
+      }
+      load();
+    });
     panel.querySelectorAll("[data-kill]").forEach((btn) => btn.addEventListener("click", async () => {
       const pid = Number(btn.dataset.kill);
       const answer = await rmmConfirmKill(btn.dataset.name, pid);
@@ -437,6 +473,37 @@ function renderProcessesTool(panel, agent) {
   }
 
   load();
+}
+
+// Programm starten (PROCESS_START, Agent 2.9). Liefert {path, args?, asUser?} oder null. Der Agent
+// startet nur eine .exe unter „Programme" oder im Windows-Ordner, die kein normaler Benutzer ändern kann.
+const RMM_EXE_PATH = /^[A-Za-z]:\\[^*?"<>|]*\.exe$/i;
+function rmmStartProcessDialog(agent) {
+  return rmmDialog(`
+    <h2>Programm starten</h2>
+    <form id="pstart-form" class="stack" novalidate>
+      <div class="field"><label for="pstart-path">Programm (.exe)</label>
+        <input id="pstart-path" class="mono" required placeholder="C:\\Program Files\\…\\programm.exe" autocomplete="off" spellcheck="false">
+        <p class="hint">Nur unter „Programme“ oder im Windows-Ordner.</p></div>
+      <div class="field"><label for="pstart-args">Argumente <span class="muted">(optional)</span></label>
+        <input id="pstart-args" class="mono" autocomplete="off" spellcheck="false" maxlength="2000"></div>
+      ${rmmRunAsFieldHtml("pstart-runas", agent, { hint: "Als angemeldeter Benutzer öffnet sich das Programm sichtbar auf dessen Bildschirm; als SYSTEM läuft es unsichtbar im Hintergrund." })}
+      <p class="field-error" id="pstart-error" role="alert" hidden></p>
+      <div class="cluster">
+        <button type="submit" class="btn btn-primary">Starten</button>
+        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
+      </div>
+    </form>`, "pstart-form", (form) => {
+    const path = form.querySelector("#pstart-path").value.trim();
+    const args = form.querySelector("#pstart-args").value;
+    const err = form.querySelector("#pstart-error");
+    if (!RMM_EXE_PATH.test(path)) {
+      err.textContent = "Vollständigen Pfad zu einer .exe angeben, z. B. C:\\Windows\\System32\\notepad.exe.";
+      err.hidden = false;
+      return undefined;
+    }
+    return { path, ...(args.trim() ? { args } : {}), ...(form.querySelector("#pstart-runas").value === "user" ? { asUser: true } : {}) };
+  });
 }
 
 // Bestätigung mit Wahl "samt untergeordneten Prozessen". Liefert {tree} oder null (abgebrochen).

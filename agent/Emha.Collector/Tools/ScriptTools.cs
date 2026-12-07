@@ -52,18 +52,29 @@ internal static class ScriptTools
                 if (n.Length > 0) types[n] = t;
             }
         }
+        var runAs = Core.ToolRules.ParseRunAs(CommandRunner.Str(pars, "runAs"));
+        if (runAs == Core.ToolRules.RunAs.Invalid) return new(false, 2, "Unbekannter Ausführungskontext (runAs)");
+        var secrets = command.TryGetProperty("secrets", out var s) ? s : default;
+        // Geheime Parameter nie in einen Benutzerprozess: der Benutzer kann dessen Umgebung lesen.
+        // doku lehnt das schon beim Anlegen ab (command-queue.js); hier die zweite Sperre.
+        if (runAs == Core.ToolRules.RunAs.User && secrets.ValueKind == JsonValueKind.Object && secrets.EnumerateObject().Any())
+            return new(false, 2, "Skripte mit geheimen Parametern laufen nur als SYSTEM");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Collect(pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("args", out var args) ? args : default, values);
-        Collect(command.TryGetProperty("secrets", out var secrets) ? secrets : default, values);
-        return await RunAsync(commandId, language, body, values, types, TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 4 * 3600)), ct);
+        Collect(secrets, values);
+        return await RunAsync(commandId, language, body, values, types, TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 4 * 3600)), ct,
+            runAs == Core.ToolRules.RunAs.User);
     }
 
     public static Task<CommandRunner.Outcome> RunCommandAsync(string commandId, string language, JsonElement pars, CancellationToken ct)
     {
         var body = CommandRunner.Str(pars, "command");
         if (body.Trim().Length == 0) return Task.FromResult(new CommandRunner.Outcome(false, 2, "Kein Befehl angegeben"));
+        var runAs = Core.ToolRules.ParseRunAs(CommandRunner.Str(pars, "runAs"));
+        if (runAs == Core.ToolRules.RunAs.Invalid) return Task.FromResult(new CommandRunner.Outcome(false, 2, "Unbekannter Ausführungskontext (runAs)"));
         var timeout = CommandRunner.Int(pars, "timeoutSeconds") ?? 300;
-        return RunAsync(commandId, language, body, new(), new(), TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 3600)), ct);
+        return RunAsync(commandId, language, body, new(), new(), TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 3600)), ct,
+            runAs == Core.ToolRules.RunAs.User);
     }
 
     // Seit 2.8: ein im Agenten mitgeliefertes Skript (Köder-Isolation: Resources/isolate-device.ps1,
@@ -95,13 +106,25 @@ internal static class ScriptTools
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     private static async Task<CommandRunner.Outcome> RunAsync(string commandId, string language, string body,
-        Dictionary<string, string> values, Dictionary<string, string> types, TimeSpan timeout, CancellationToken ct)
+        Dictionary<string, string> values, Dictionary<string, string> types, TimeSpan timeout, CancellationToken ct, bool asUser = false)
     {
         if (language is not ("powershell" or "cmd")) return new(false, 2, $"Unbekannte Sprache {language}");
         Config.EnsureDataDir();
         Directory.CreateDirectory(RunDir);
         var safeId = new string(commandId.Where(char.IsLetterOrDigit).Take(40).ToArray());
-        var file = Path.Combine(RunDir, $"{safeId}{(language == "powershell" ? ".ps1" : ".cmd")}");
+        // Seit 2.9 (runAs "user"): in der aktiven Benutzersitzung. Ohne angemeldeten Benutzer nichts
+        // ausführen — schon gar nicht ersatzweise als SYSTEM.
+        UserRun.Session? session = null;
+        string? userDir = null;
+        if (asUser)
+        {
+            session = UserRun.ActiveSession(out var why);
+            if (session is null) return new(false, 2, why ?? "Kein angemeldeter Benutzer — nicht ausgeführt");
+            // Der Datenordner des Agenten ist für Benutzer gesperrt; das Skript liegt deshalb in einem
+            // eigenen Ordner, den nur dieser Benutzer (und SYSTEM/Administratoren) lesen darf.
+            userDir = UserRun.UserReadableDir(session, safeId);
+        }
+        var file = Path.Combine(userDir ?? RunDir, $"{safeId}{(language == "powershell" ? ".ps1" : ".cmd")}");
         try
         {
             ProcessStartInfo psi;
@@ -167,6 +190,19 @@ internal static class ScriptTools
             psi.StandardOutputEncoding = Encoding.UTF8;
             psi.StandardErrorEncoding = Encoding.UTF8;
             psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (session is not null)
+            {
+                var env = values.ToDictionary(kv => $"EMHA_{kv.Key.ToUpperInvariant()}", kv => kv.Value);
+                var exe = Path.Combine(Environment.SystemDirectory, psi.FileName == "cmd.exe" ? "cmd.exe" : @"WindowsPowerShell\v1.0\powershell.exe");
+                var sw0 = Stopwatch.StartNew();
+                var r = await UserRun.RunCapturedAsync(session, exe, psi.ArgumentList.ToList(), env, psi.WorkingDirectory, timeout, KeepChars, ct);
+                var out0 = r.Output.Length > 16000 ? "…(gekürzt)\n" + r.Output[^15900..] : r.Output;
+                var secs = Math.Round(sw0.Elapsed.TotalSeconds, 1);
+                var who = $"[als {session.User}, Sitzung {session.Id}]";
+                if (r.Cancelled) return new(false, 4, $"{who} Abgebrochen nach {secs} s — Prozessbaum beendet.\n{out0}");
+                if (r.TimedOut) return new(false, 4, $"{who} Zeitlimit von {timeout.TotalSeconds:0} s erreicht — abgebrochen.\n{out0}");
+                return new(r.ExitCode == 0, r.ExitCode, $"{who}\n" + (out0.Length > 0 ? out0 : $"(keine Ausgabe, Exitcode {r.ExitCode}, {secs} s)"));
+            }
             foreach (var (name, value) in values) psi.Environment[$"EMHA_{name.ToUpperInvariant()}"] = value;
 
             var output = new StringBuilder();
@@ -223,6 +259,7 @@ internal static class ScriptTools
         finally
         {
             try { if (File.Exists(file)) File.Delete(file); } catch { }
+            try { if (userDir is not null && Directory.Exists(userDir)) Directory.Delete(userDir, recursive: true); } catch { }
         }
     }
 }

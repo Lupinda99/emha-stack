@@ -24,6 +24,11 @@ const CHUNK_MAX = 16 * 1024 * 1024;
 const TTL_MINUTES = 60;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WIN_PATH = /^(?:[A-Za-z]:\\|\\\\[^\\/:*?"<>|]+\\)[^*?"<>|\u0000-\u001f]*$/;
+const commandState = require("./rmm/command-state");
+// Registry-Export (REG_EXPORT, Agent 2.9): Übertragung mit Pfad „registry:HKLM\…", höchstens 4 MB.
+const REGISTRY_PREFIX = "registry:";
+const REGISTRY_MAX_BYTES = 4 * 1024 * 1024;
+const isRegistryTransfer = (t) => String(t.path || "").startsWith(REGISTRY_PREFIX);
 
 function register(app, { pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent, uploadDir }) {
   const dir = path.join(uploadDir, "transfers");
@@ -65,6 +70,34 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
     res.json({ transferId: t.id, commandId: out.id });
   });
 
+  // Registry als .reg exportieren (Agent 2.9, Abgleich Nr. 30): derselbe Kanal wie FILE_PULL, aber mit
+  // dem Registry-Recht und höchstens 4 MB. Der Pfad der Übertragung beginnt mit „registry:" — daran
+  // erkennen Download und Blockannahme die Art.
+  app.post("/api/agents/:id/registry/export", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.registry.read")) return;
+    const agent = await agentFor(req, res);
+    if (!agent) return;
+    const hive = String(req.body?.hive || "");
+    const keyPath = String(req.body?.path || "").replace(/^\\+|\\+$/g, "");
+    const bad = commandState.validateParams("REG_EXPORT", { transferId: "00000000-0000-4000-8000-000000000000", hive, path: keyPath });
+    if (bad || !keyPath) return res.status(400).json({ error: bad || "Schlüssel fehlt — ganze Zweige exportiert der Agent nicht." });
+    const fileName = `${hive}-${keyPath.split("\\").pop()}`.replace(/[^A-Za-z0-9ÄÖÜäöüß._-]+/g, "_").slice(0, 120) + ".reg";
+    const t = (await pool.query(
+      `INSERT INTO rmm_file_transfers (agent_id, customer_id, direction, path, file_name, created_by, expires_at)
+       VALUES ($1, $2, 'from_device', $3, $4, $5, now() + ($6 || ' minutes')::interval) RETURNING id`,
+      [agent.id, agent.customer_id, `${REGISTRY_PREFIX}${hive}\\${keyPath}`, fileName, currentUser(req), String(TTL_MINUTES)])).rows[0];
+    const out = await commandQueue.enqueue(pool, {
+      agent, type: "REG_EXPORT", params: { transferId: t.id, hive, path: keyPath }, createdBy: currentUser(req), logAudit,
+      auditDetail: `Registry exportieren: ${hive}\\${keyPath}`,
+    });
+    if (out.error) {
+      await pool.query(`UPDATE rmm_file_transfers SET status = 'failed', detail = $2 WHERE id = $1`, [t.id, out.error]);
+      return res.status(409).json({ error: out.error });
+    }
+    await pool.query(`UPDATE rmm_file_transfers SET command_id = $2 WHERE id = $1`, [t.id, out.id]);
+    res.json({ transferId: t.id, commandId: out.id });
+  });
+
   app.get("/api/transfers/:id", async (req, res) => {
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: "Nicht gefunden." });
     const t = (await pool.query(`SELECT id, direction, path, file_name, size, received, sha256, status, detail, created_by, created_at, expires_at
@@ -74,11 +107,12 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
   });
 
   app.get("/api/transfers/:id/file", async (req, res) => {
-    if (!requirePermission(req, res, "rmm.files.read")) return;
     if (!UUID.test(req.params.id)) return res.status(404).json({ error: "Nicht gefunden." });
     const t = (await pool.query(`SELECT * FROM rmm_file_transfers WHERE id = $1`, [req.params.id])).rows[0];
     // Nur wer die Übertragung angestoßen hat (Kap. 81: "an Benutzer gebunden").
     if (!t || t.created_by !== currentUser(req) || t.direction !== "from_device") return res.status(404).json({ error: "Nicht gefunden." });
+    // Registry-Export: Registry-Recht statt Datei-Recht (dieselbe Prüfung wie beim Anlegen).
+    if (!requirePermission(req, res, isRegistryTransfer(t) ? "rmm.registry.read" : "rmm.files.read")) return;
     if (t.status !== "ready" && t.status !== "done") return res.status(409).json({ error: "Die Datei ist noch nicht vollständig." });
     if (new Date(t.expires_at) < new Date() || !fs.existsSync(fileOf(t.id))) return res.status(410).json({ error: "Die Übertragung ist abgelaufen." });
     await pool.query(`UPDATE rmm_file_transfers SET status = 'done' WHERE id = $1`, [t.id]);
@@ -157,6 +191,7 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
     // Nur lückenlos anhängen: ein Block an falscher Stelle ist ein Fehler, keine Datei.
     if (!Number.isInteger(offset) || offset !== Number(t.received)) return res.status(409).json({ error: "Falscher Versatz.", expected: Number(t.received) });
     if (offset + chunk.length > MAX_BYTES) return res.status(413).json({ error: "Datei zu groß (höchstens 512 MB)." });
+    if (isRegistryTransfer(t) && offset + chunk.length > REGISTRY_MAX_BYTES) return res.status(413).json({ error: "Registry-Export zu groß (höchstens 4 MB)." });
     fs.appendFileSync(fileOf(t.id), chunk);
     await pool.query(`UPDATE rmm_file_transfers SET received = received + $2, status = 'transferring' WHERE id = $1`, [t.id, chunk.length]);
     res.json({ received: offset + chunk.length });
@@ -201,4 +236,4 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
   };
 }
 
-module.exports = { register, WIN_PATH };
+module.exports = { register, WIN_PATH, REGISTRY_PREFIX, REGISTRY_MAX_BYTES, isRegistryTransfer };

@@ -47,6 +47,7 @@
     { key: "prozesse", label: "Prozesse", group: "System" },
     { key: "dienste", label: "Dienste", group: "System" },
     { key: "ereignisse", label: "Ereignisse", group: "System" },
+    { key: "aufgaben", label: "Geplante Aufgaben", group: "System" },
     { key: "skripte", label: "Skripte", group: "Automatisierung" },
     { key: "befehl", label: "Befehl", group: "Automatisierung" },
   ];
@@ -915,7 +916,7 @@ function dpNeedsService(ctx, el) {
 // Werkzeuge, die beim Öffnen sofort einen Leseauftrag an den Agenten schicken. Bei einem Agenten, der
 // offline ist, wartete das bis etwa 100 s mit „Warte auf den Agenten …" (rmmRun) und der Auftrag blieb
 // danach eingereiht (Live-Check B12). Deshalb erst sagen, was passiert, und nur auf Knopfdruck fragen.
-const DP_AUTO_RUN_TOOLS = ["dienste", "prozesse", "ereignisse", "dateien", "registry", "software"];
+const DP_AUTO_RUN_TOOLS = ["dienste", "prozesse", "ereignisse", "aufgaben", "dateien", "registry", "software"];
 
 function dpToolPanel(el, toolKey, agent) {
   const tool = typeof RMM_TOOLS !== "undefined" ? RMM_TOOLS.find((t) => t.key === toolKey && can(t.perm)) : null;

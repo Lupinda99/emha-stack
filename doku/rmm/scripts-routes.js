@@ -227,7 +227,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const a = scripts.validateArgs(v.parameters || [], req.body?.args);
     if (a.error) return res.status(400).json({ error: a.error });
-    const params = { versionId: v.id, sha256: v.sha256, ...(Object.keys(a.values).length ? { args: a.values } : {}) };
+    // Agent 2.9: runAs "user" = in der Sitzung des angemeldeten Benutzers (command-queue.js prüft
+    // Agent-Version und dass keine geheimen Parameter dabei sind). Fehlt es, läuft es wie immer als SYSTEM.
+    const runAs = req.body?.runAs;
+    if (runAs !== undefined && runAs !== "system" && runAs !== "user") return res.status(400).json({ error: "runAs muss system oder user sein." });
+    const params = { versionId: v.id, sha256: v.sha256, ...(Object.keys(a.values).length ? { args: a.values } : {}), ...(runAs === "user" ? { runAs } : {}) };
     const out = await commandQueue.enqueue(pool, {
       agent, type: "RUN_SCRIPT", params, secrets: a.secrets, createdBy: currentUser(req),
       scriptVersionId: v.id, logAudit, source: commandSource(req),

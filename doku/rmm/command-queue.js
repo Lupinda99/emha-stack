@@ -78,6 +78,11 @@ async function baseRefusal(db, agent, type, { source = "manual", powerOverride =
   if (def.minAgent && commandState.compareVersions(agent.agent_version || "0.0.0", def.minAgent) < 0) {
     return out(`Agent ${agent.agent_version || "?"} ist zu alt (nötig ${def.minAgent}).`);
   }
+  // Agent 2.9: Parameter, die ein älterer Agent still überginge (runAs "user" liefe dort als SYSTEM).
+  const paramMin = commandState.paramsMinAgent(type, params);
+  if (paramMin && commandState.compareVersions(agent.agent_version || "0.0.0", paramMin) < 0) {
+    return out(`Agent ${agent.agent_version || "?"} kann nicht als angemeldeter Benutzer ausführen (nötig ${paramMin}).`);
+  }
   const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
   if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) {
     return out(featureFlags.offSentence(def.flag));
@@ -129,6 +134,11 @@ async function enqueue(db, {
   const def = commandState.commandDef(type);
   const paramError = commandState.validateParams(type, params);
   if (paramError) return { error: paramError };
+  // Geheime Parameter nie in einen Benutzerprozess: der angemeldete Benutzer kann die Umgebung seiner
+  // eigenen Prozesse lesen (Agent 2.9 lehnt dasselbe ab, Tools/UserRun.cs).
+  if (commandState.runsAsUser(type, params) && secrets && Object.keys(secrets).length) {
+    return { error: "Skripte mit geheimen Parametern laufen nur als SYSTEM — der angemeldete Benutzer könnte die Werte sonst lesen." };
+  }
 
   // Signatur (Paket H2): Pflicht und Modus halten wir am Befehl fest (Anzeige, Attention).
   let awaiting = false;
@@ -252,7 +262,8 @@ async function enqueue(db, {
     await logAudit(db, {
       customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
       action: "command-created", agentId: agent.id, deviceId: agent.general_device_id || undefined,
-      detail: (auditDetail || `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`) + secretNote + (source !== "manual" ? ` [${source}]` : "")
+      detail: (auditDetail || `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`) + secretNote
+        + commandState.runContextText(type, params) + (source !== "manual" ? ` [${source}]` : "")
         + (awaiting ? " [wartet auf Signatur]" : signatureNotice ? " [unsigniert]" : ""),
       actor: createdBy || "system",
     });

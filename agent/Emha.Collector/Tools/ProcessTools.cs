@@ -108,6 +108,117 @@ internal static class ProcessTools
         }
     }
 
+    // Seit 2.9 (PROCESS_START, Abgleich Nr. 28): ein Programm starten — als SYSTEM ohne Fenster oder
+    // sichtbar in der aktiven Benutzersitzung. Nur .exe unter Programme/Windows (Core/ToolRules.cs).
+    // Wartet nicht auf das Ende: das Programm läuft weiter, das Ergebnis nennt die PID. Es kommt
+    // bewusst NICHT in das Job-Objekt des Befehls — sonst beendete ein späterer Abbruch ein Programm,
+    // das der Techniker absichtlich gestartet hat.
+    public static CommandRunner.Outcome Start(string rawPath, string args, bool asUser)
+    {
+        // Einmal trimmen und überall denselben Wert benutzen (Review Nr. 12).
+        var path = (rawPath ?? "").Trim();
+        var why = Core.ToolRules.ExeAllowed(path, AllowedRoots());
+        if (why.Length > 0) return new(false, 2, why);
+        if (!File.Exists(path)) return new(false, 2, "Programm nicht gefunden");
+        if (args.Any(c => c < 0x20)) return new(false, 2, "Argumente enthalten Steuerzeichen");
+        // Die Datei bleibt bis zum Start offen, ohne Schreib-/Löschfreigabe: zwischen Prüfung und Start
+        // kann sie niemand austauschen (Review Nr. 2, TOCTOU).
+        var writable = CheckTrusted(path, out var hold);
+        using (hold)
+        {
+            if (writable.Length > 0) return new(false, 2, writable);
+            var workDir = Path.GetDirectoryName(path) ?? Environment.SystemDirectory;
+            if (asUser)
+            {
+                var session = UserRun.ActiveSession(out var ambiguous);
+                if (session is null) return new(false, 2, ambiguous ?? "Kein angemeldeter Benutzer — nicht gestartet");
+                var pid = UserRun.Start(session, path, args, workDir);
+                return new(true, 0, $"{Path.GetFileName(path)} gestartet als {session.User} (Sitzung {session.Id}, PID {pid})",
+                    new { pid, user = session.User, session = session.Id });
+            }
+            var psi = new ProcessStartInfo(path) { Arguments = args, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workDir };
+            using var p = Process.Start(psi);
+            if (p is null) return new(false, 1, "Programm konnte nicht gestartet werden");
+            return new(true, 0, $"{Path.GetFileName(path)} gestartet als SYSTEM (PID {p.Id})", new { pid = p.Id, user = "SYSTEM" });
+        }
+    }
+
+    // Auch unter Programme/Windows gibt es Ordner, in die andere schreiben dürfen (Windows\Temp,
+    // System32\Tasks, Programme mit „Domänen-Benutzer: Ändern", Ordner im Besitz eines Benutzers). Ein
+    // Programm, das jemand außer SYSTEM/Administratoren/TrustedInstaller austauschen kann, startet der Agent
+    // nicht als SYSTEM (Positivliste, Core/ToolRules.UntrustedWriter — Review Nr. 2). Geprüft werden Datei
+    // und alle Ordner darüber; keiner davon darf ein Reparse-Point sein, und der aufgelöste Pfad muss der
+    // geprüfte sein. "" = in Ordnung, sonst der Grund.
+    internal static string WritableByNonAdmins(string path)
+    {
+        var why = CheckTrusted(path, out var hold);
+        hold?.Dispose();
+        return why;
+    }
+
+    // Wie WritableByNonAdmins; bei "" bleibt hold offen (FileShare.Read: weder schreiben noch löschen).
+    internal static string CheckTrusted(string path, out FileStream? hold)
+    {
+        hold = null;
+        static string Untrusted(System.Security.AccessControl.FileSystemSecurity sec)
+        {
+            var aces = new List<Core.ToolRules.Ace>();
+            foreach (System.Security.AccessControl.FileSystemAccessRule rule in sec.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+                aces.Add(new(rule.IdentityReference.Value, (long)rule.FileSystemRights,
+                    rule.AccessControlType == System.Security.AccessControl.AccessControlType.Allow,
+                    rule.PropagationFlags.HasFlag(System.Security.AccessControl.PropagationFlags.InheritOnly)));
+            return Core.ToolRules.UntrustedWriter(aces, sec.GetOwner(typeof(SecurityIdentifier))?.Value);
+        }
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var file = new FileInfo(full);
+            if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "Das Programm ist eine Verknüpfung (Reparse-Point) — nicht gestartet";
+            var who = Untrusted(file.GetAccessControl());
+            if (who.Length > 0) return $"Die Programmdatei dürfen nicht nur Administratoren ändern ({who}) — nicht gestartet";
+            for (var dir = file.Directory; dir is not null && dir.Parent is not null; dir = dir.Parent)
+            {
+                if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return $"Der Ordner {dir.FullName} ist eine Verknüpfung (Reparse-Point) — nicht gestartet";
+                who = Untrusted(dir.GetAccessControl());
+                if (who.Length > 0) return $"Den Ordner {dir.FullName} dürfen nicht nur Administratoren ändern ({who}) — nicht gestartet";
+            }
+            var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!string.Equals(FinalPath(fs), full, StringComparison.OrdinalIgnoreCase))
+            {
+                fs.Dispose();
+                return "Der Pfad löst sich auf einen anderen Ort auf — nicht gestartet";
+            }
+            hold = fs;
+            return "";
+        }
+        catch (Exception ex)
+        {
+            return $"Berechtigungen nicht prüfbar ({ex.GetType().Name}) — nicht gestartet";
+        }
+    }
+
+    private static string FinalPath(FileStream fs)
+    {
+        var buf = new char[1024];
+        var n = GetFinalPathNameByHandleW(fs.SafeFileHandle, buf, buf.Length, 0);
+        if (n == 0 || n >= buf.Length) return "";
+        var p = new string(buf, 0, (int)n);
+        const string unc = @"\\?\UNC\", local = @"\\?\";
+        if (p.StartsWith(unc, StringComparison.Ordinal)) return "";
+        return p.StartsWith(local, StringComparison.Ordinal) ? p[local.Length..] : p;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle hFile, [Out] char[] lpszFilePath, int cchFilePath, uint dwFlags);
+
+    // Ordner, aus denen gestartet werden darf — aus der Umgebung des Dienstes, nicht vom Server.
+    internal static IEnumerable<string> AllowedRoots() => new[]
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+    }.Where(r => !string.IsNullOrEmpty(r));
+
     private static string SafeName(Process p)
     {
         try { return p.ProcessName; } catch { return ""; }

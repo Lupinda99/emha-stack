@@ -58,11 +58,14 @@ test("Fähigkeiten je Version: 2.6 kann weder abbrechen noch sich deinstallieren
   assert.equal(neu.cancel, true);
   assert.equal(neu.uninstall, true);
   assert.equal(neu.remoteReset, false, "Trennen der Fernsteuerung erst ab 2.7.4");
-  assert.equal(neu.knownTypes, neu.totalTypes - 1);
+  // Ab 2.9 (Paket B) kommen weitere Typen dazu; 2.7.x kennt sie nicht.
+  const v29 = Object.values(commandState.COMMAND_TYPES).filter((d) => d.minAgent === "2.9.0").length;
+  assert.equal(neu.knownTypes, neu.totalTypes - 1 - v29);
   assert.ok(neu.list.includes("Laufende Befehle abbrechen"));
   const aktuell = commandState.agentFeatures("2.7.4");
   assert.equal(aktuell.remoteReset, true);
-  assert.equal(aktuell.knownTypes, aktuell.totalTypes);
+  assert.equal(aktuell.knownTypes, aktuell.totalTypes - v29);
+  assert.equal(commandState.agentFeatures("2.9.0").knownTypes, aktuell.totalTypes);
   assert.equal(commandState.agentFeatures(null).version, null);
   // publicCatalog nennt die Mindestversion, damit die Oberfläche nichts Unmögliches anbietet.
   assert.equal(commandState.publicCatalog().CANCEL_COMMAND.minAgent, "2.7.0");
