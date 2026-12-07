@@ -534,6 +534,8 @@ function canTransition(from, to) {
 // Was ein Agent als Ergebnis melden darf. "cancelled" und "expired" seit 2.7 (abgebrochen nach
 // CANCEL_COMMAND; vor der Ausführung abgelaufen, mit Grund in output).
 const AGENT_RESULT_STATUSES = ["running", "success", "failed", "warning", "cancelled", "expired"];
+// Endzustände. Beim Wechsel hierher leert der Datenbank-Trigger rmm_commands_clear_secret
+// (Migration 202612071900) secret_params sofort — für jeden Abbruchweg; Liste dort gleich halten.
 const FINAL_STATUSES = ["success", "failed", "warning", "expired", "cancelled"];
 
 // Rückwärtskompatibilität (Kap. 103/153): ein Agent vor der Warnung-Version kennt nur
