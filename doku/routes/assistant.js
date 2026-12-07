@@ -39,6 +39,61 @@ module.exports = function register(app, deps) {
     prepare_reboot: { method: "POST", path: (p) => `/api/agents/${p.agent_id}/commands`, risk: "critical" },
   };
 
+  // Nachzug W4 C1/C2: Prompt-Zeile je Aktion; welche davon das Modell sieht, entscheiden die Rechte
+  // des Aufrufers (allowedActions) — dieselbe Menge prüft der Server an der Antwort.
+  const ACTION_PROMPTS = {
+    search: "- search: query (Pflicht, string, der Suchbegriff) — LESEND, findet Kunden, Geräte, Standorte, " +
+      "Zugänge und Dokumente nach Namen (\"finde …\", \"wo ist …\")\n",
+    device_dependencies: "- device_dependencies: device_id (Pflicht, Zahl) — LESEND, beantwortet \"woran hängt dieses " +
+      "Gerät / welche Systeme hängen daran\" aus den erfassten Verknüpfungen\n",
+    doku_gaps: "- doku_gaps: customer_id (Pflicht, Zahl) — LESEND, beantwortet \"welche Dokumentation ist " +
+      "unvollständig oder veraltet\"\n",
+    create_connection: "- create_connection: port_a_id, port_b_id (Pflicht, Zahlen), vlan (optional, Zahl), speed (optional, string), " +
+      "cable_type (optional, string), note (optional, string), trunk (optional, bool), tagged_vlans (optional, " +
+      "kommagetrennter string)\n",
+    delete_connection: "- delete_connection: connection_id (Pflicht, Zahl)\n",
+    rename_device: "- rename_device: device_id (Pflicht, Zahl), name (Pflicht, string — der NEUE Name)\n",
+    add_device: "- add_device: rack_id (Pflicht, Zahl), name (Pflicht, string), type (Pflicht, einer von: switch, patchpanel, " +
+      "firewall, router, server, ups, other), height_u (Pflicht, Zahl, HE-Höhe), position_u (Pflicht, Zahl, Position " +
+      "von oben gezählt — nenne der Nutzer keine, wähle aus den unten pro Schrank aufgeführten 'freien Positionen' " +
+      "einen Bereich, der mindestens height_u HE groß ist, und setze position_u auf dessen Anfang), " +
+      "port_count (optional, Zahl, Standard 0), " +
+      "sfp_port_count (optional, Zahl, Standard 0), poe (optional, bool)\n",
+    prepare_reboot: "- prepare_reboot: agent_id (Pflicht, Zahl), type (Pflicht, REBOOT oder RESTART_SERVICE), " +
+      "service (Pflicht NUR bei RESTART_SERVICE, string) — bereitet den Befehl VOR; ausgeführt " +
+      "wird er erst nach ausdrücklicher Bestätigung durch den Menschen\n",
+  };
+  const READ_ONLY_MESSAGE = "Du darfst hier nur lesen.";
+  const WRITE_ACTIONS = ["create_connection", "delete_connection", "rename_device", "add_device"];
+  function allowedActions(perms) {
+    const set = new Set(["search", "device_dependencies", "doku_gaps"]);
+    if (perms && perms.canWrite) WRITE_ACTIONS.forEach((k) => set.add(k));
+    if (perms && perms.set && perms.set.has("rmm.command.reboot")) set.add("prepare_reboot");
+    return set;
+  }
+  // Nachzug W4 C3: zentrale Kennung des Kopf-Kunden aus dem Widget (context.customer: Zeichenkette oder,
+  // von älteren Widgets, { id }). Nur die Form einer UUID zählt; aufgelöst wird im Kreis des Aufrufers.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function headerCustomerId(context) {
+    const raw = context && typeof context === "object" ? context.customer : null;
+    const id = typeof raw === "string" ? raw : raw && typeof raw === "object" && typeof raw.id === "string" ? raw.id : "";
+    return UUID_RE.test(id) ? id : null;
+  }
+  // Treffer der globalen Suche als lesende Antwort: höchstens 10, nur Links innerhalb dieser App.
+  const SEARCH_MAX_HITS = 10;
+  function searchAnswer(query, hits) {
+    const list = (Array.isArray(hits) ? hits : [])
+      .filter((h) => h && typeof h.link === "string" && h.link.startsWith("/") && !h.link.startsWith("//"))
+      .slice(0, SEARCH_MAX_HITS)
+      .map((h) => ({ type: String(h.type || ""), label: String(h.label || ""), customerName: String(h.customerName || ""), link: h.link }));
+    return {
+      understood: true,
+      source: "search",
+      description: list.length ? `Treffer für „${query}“:` : `Keine Treffer für „${query}“.`,
+      results: list,
+    };
+  }
+
   // Vertrag 2.4: ohne Profil zeigt das Widget einen generischen Text. doku hat eins — mit
   // Beispielen, die zu dieser App passen, und einer ehrlichen Risikoangabe je Fähigkeit.
   app.get("/api/assistant/profile", (req, res) => {
@@ -56,20 +111,23 @@ module.exports = function register(app, deps) {
         { key: "rename_device", label: "Gerät umbenennen", risk: "write" }
       );
     }
-    if (perms.set.has("rmm.command.reboot")) {
+    const mayReboot = perms.set.has("rmm.command.reboot");
+    if (mayReboot) {
       capabilities.push({ key: "prepare_reboot", label: "Neustart eines Geräts vorbereiten (nur Vorschlag)", risk: "critical" });
     }
+    // Nachzug W4 C2/C4: Lesende bekommen weder Schreib-Fähigkeiten noch ein Beispiel, das danach
+    // abgelehnt würde; die Einleitung ist kurz und nennt Änderungen nur, wenn es welche gibt.
+    const mayChange = perms.canWrite || mayReboot;
     res.json({
       title: "Dokumentations-Assistent",
-      intro:
-        "Frag nach Geräten, Standorten, Abhängigkeiten oder fehlender Dokumentation. " +
-        "Schreibende Schritte schlägt der Assistent nur vor — ausgeführt wird erst nach deiner Bestätigung.",
-      placeholder: "Was möchtest du wissen oder vorbereiten?",
+      intro: "Frag nach Geräten, Standorten oder Lücken in der Doku." +
+        (mayChange ? " Änderungen schlage ich nur vor — du bestätigst." : ""),
+      placeholder: mayChange ? "Was möchtest du wissen oder vorbereiten?" : "Was möchtest du wissen?",
       examples: [
         "Finde das Gerät sw-core-01",
         "Erkläre die Abhängigkeiten von <Server>",
         "Welche Dokumentation von <Kunde> ist veraltet?",
-        "Bereite einen Neustart von <Gerät> vor (nur Vorschlag)",
+        ...(mayReboot ? ["Bereite einen Neustart von <Gerät> vor"] : []),
         "Welche Systeme hängen an <Switch>?",
         "Öffne die Etikettenerstellung für <Gerät>",
       ],
@@ -187,6 +245,11 @@ module.exports = function register(app, deps) {
     doku_gaps(p) {
       const customer_id = posInt(p.customer_id);
       return customer_id === null ? null : { customer_id };
+    },
+    // Nachzug W4 C1: Suchbegriff für die vorhandene globale Suche (2–100 Zeichen, eine Zeile).
+    search(p) {
+      const query = typeof p.query === "string" ? p.query.replace(/\s+/g, " ").trim() : "";
+      return query.length >= 2 && query.length <= 100 ? { query } : null;
     },
     // `agent_id` landet im Pfad, `type` im Body — beide streng geprüft. `type` ist eine feste
     // Positivliste mit genau den zwei Befehlen, die ein Vorschlag überhaupt anstoßen darf; alles
@@ -504,6 +567,13 @@ module.exports = function register(app, deps) {
       if (!Number.isInteger(scopeCustomerId) && typeof pageContext.customer === "string" && pageContext.customer) {
         scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
       }
+      // Nachzug W4 C3: Kunde aus dem Kopf der App-Shell (das Widget schickt seine zentrale Kennung als
+      // context.customer). Nur wenn die Seite selbst keinen nennt; aufgelöst wird er gleich darunter
+      // IM KREIS des Aufrufers — ein fremder zählt wie keiner.
+      const headerCustomer = headerCustomerId(req.body.context);
+      if (!Number.isInteger(scopeCustomerId) && headerCustomer) {
+        scopeCustomerId = await centralCustomers.findLocalId(pool, headerCustomer);
+      }
       // Kundenkreis (P6): ein Kunde im Seitenkontext außerhalb des Kreises zählt wie keiner — dann gehen
       // nur die Namen der eigenen Kunden an das Modell, nie die Topologie eines fremden.
       const kk = scopeOf(req);
@@ -521,29 +591,18 @@ module.exports = function register(app, deps) {
         .filter((m) => m && typeof m.content === "string" && m.content.trim())
         .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, ASSISTANT_MAX_CHARS) }));
 
+      // Nachzug W4 C2: Aktionen nach den Rechten des Aufrufers — Lesende sehen Schreibaktionen gar nicht.
+      const perms = getPermissions(req);
+      const allowed = allowedActions(perms);
       const system =
           "Du bist ein Aktions-Assistent für \"doku\", eine interne App zur Dokumentation von Kunden-Serverschränken " +
           "(Patchfelder, Switches, Verbindungen, VLANs). Du FÜHRST NIE selbst etwas aus — du übersetzt eine Anfrage in " +
           "GENAU EINEN konkreten Vorschlag, den ein Mensch danach noch bestätigen muss.\n\n" +
           "Verfügbare Aktionen und ihre params:\n" +
-          "- create_connection: port_a_id, port_b_id (Pflicht, Zahlen), vlan (optional, Zahl), speed (optional, string), " +
-          "cable_type (optional, string), note (optional, string), trunk (optional, bool), tagged_vlans (optional, " +
-          "kommagetrennter string)\n" +
-          "- delete_connection: connection_id (Pflicht, Zahl)\n" +
-          "- rename_device: device_id (Pflicht, Zahl), name (Pflicht, string — der NEUE Name)\n" +
-          "- add_device: rack_id (Pflicht, Zahl), name (Pflicht, string), type (Pflicht, einer von: switch, patchpanel, " +
-          "firewall, router, server, ups, other), height_u (Pflicht, Zahl, HE-Höhe), position_u (Pflicht, Zahl, Position " +
-          "von oben gezählt — nenne der Nutzer keine, wähle aus den unten pro Schrank aufgeführten 'freien Positionen' " +
-          "einen Bereich, der mindestens height_u HE groß ist, und setze position_u auf dessen Anfang), " +
-          "port_count (optional, Zahl, Standard 0), " +
-          "sfp_port_count (optional, Zahl, Standard 0), poe (optional, bool)\n" +
-          "- device_dependencies: device_id (Pflicht, Zahl) — LESEND, beantwortet \"woran hängt dieses " +
-          "Gerät / welche Systeme hängen daran\" aus den erfassten Verknüpfungen\n" +
-          "- doku_gaps: customer_id (Pflicht, Zahl) — LESEND, beantwortet \"welche Dokumentation ist " +
-          "unvollständig oder veraltet\"\n" +
-          "- prepare_reboot: agent_id (Pflicht, Zahl), type (Pflicht, REBOOT oder RESTART_SERVICE), " +
-          "service (Pflicht NUR bei RESTART_SERVICE, string) — bereitet den Befehl VOR; ausgeführt " +
-          "wird er erst nach ausdrücklicher Bestätigung durch den Menschen\n\n" +
+          [...allowed].map((key) => ACTION_PROMPTS[key]).join("") + "\n" +
+          (perms.canWrite ? "" :
+            "Der Nutzer darf in doku NUR LESEN. Bittet er um eine Änderung (anlegen, umbenennen, verbinden, " +
+            "löschen, neu starten): " + JSON.stringify({ understood: false, message: READ_ONLY_MESSAGE }) + "\n\n") +
           // Aktionen anderer Apps (Paket P5): nur, wenn das Widget den Sammel-Katalog mitgeschickt hat.
           assistantForeign.promptSection(assistantEntries) +
           "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
@@ -554,6 +613,8 @@ module.exports = function register(app, deps) {
           "- Erfinde NIEMALS eine ID, die nicht oben im Kontext steht.\n" +
           "- Nenne in description und message NIE interne IDs (wie customer_id=33 oder port_a_id=4) — nur Namen, " +
           "die ein Mensch kennt. IDs gehören ausschließlich in params.\n" +
+          "- Nenne in description und message NIE interne Aktionsnamen (wie doku_gaps oder create_connection) — " +
+          "beschreibe in Worten, was du tun kannst.\n" +
           // Optionale Angaben einer Übergabe (z. B. Ticket ohne Problemtext) sind kein Grund zur Rückfrage.
           assistantForeign.promptRules(assistantEntries) +
           "- Ist ein belegter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
@@ -623,6 +684,23 @@ module.exports = function register(app, deps) {
         deviceOfCustomer: scoped ? async (key) => ((await assistantDeviceOfCustomer(scopeCustomerId, { key })) ? key : null) : null,
       });
       if (handoffBody) return res.json(handoffBody);
+
+      // Nachzug W4 C2: serverseitig, nicht dem Modell überlassen — eine Aktion, die nicht im Prompt
+      // stand (Schreiben ohne Recht), wird nie zum Vorschlag.
+      const ownAction = parsed.understood && typeof parsed.action === "string" &&
+        (Object.prototype.hasOwnProperty.call(ASSISTANT_ACTIONS, parsed.action) || parsed.action === "search");
+      if (ownAction && !allowed.has(parsed.action)) {
+        return res.json({ understood: false, message: READ_ONLY_MESSAGE });
+      }
+      // Nachzug W4 C1: Suche wirklich bedienen — die globale Suche der App im Kreis des Aufrufers,
+      // Treffer mit Link. Rein lesend, nichts zu bestätigen.
+      if (ownAction && parsed.action === "search") {
+        const p = ASSISTANT_PARAM_VALIDATORS.search(parsed.params && typeof parsed.params === "object" ? parsed.params : {});
+        if (!p) return res.json({ understood: false, message: "Wonach soll ich suchen? Bitte einen Namen oder Begriff nennen." });
+        const includeAgents = typeof deps.hasPermission === "function" && deps.hasPermission(req, "rmm.view");
+        const hits = await deps.globalSearch(p.query, { includeAgents, scope: kk });
+        return res.json(searchAnswer(p.query, hits));
+      }
 
       if (parsed.understood && typeof parsed.action === "string" && Object.prototype.hasOwnProperty.call(ASSISTANT_ACTIONS, parsed.action)) {
         const endpoint = ASSISTANT_ACTIONS[parsed.action];

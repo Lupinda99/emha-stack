@@ -168,3 +168,34 @@ test("fillExamples: Platzhalter aus dem Seitenkontext; ohne gültigen Wert fäll
   assert.equal(W.fillExamples(Array(10).fill("a"), {}).length, 6);
   assert.deepEqual(W.fillExamples(null, {}), []);
 });
+
+// --- Nachzug W4 C1/C3: Kopf-Kunde und Suchtreffer ---------------------------------------------------
+test("headerCustomerId: nur die zentrale Kennung des Kopf-Kunden, sonst null", () => {
+  const id = "aaaaaaaa-0000-4000-8000-00000000000a";
+  assert.equal(W.headerCustomerId({ id, name: "A", number: "1" }), id);
+  assert.equal(W.headerCustomerId({ id: "<script>" }), null);
+  assert.equal(W.headerCustomerId({ id: 5 }), null);
+  assert.equal(W.headerCustomerId(null), null);
+});
+
+test("buildSearchResult: Treffer als Links nur auf Pfade dieser Seite", () => {
+  const made = [];
+  const node = (tag) => {
+    const n = { tag, attrs: {}, children: [], textContent: "", setAttribute(k, v) { n.attrs[k] = v; }, append(...c) { n.children.push(...c); } };
+    made.push(n);
+    return n;
+  };
+  const doc = { createElement: node };
+  const parent = node("div");
+  W.buildSearchResult(doc, parent, {
+    description: "Treffer für „sw“:",
+    results: [
+      { type: "Rack-Gerät", label: "sw-core-01", customerName: "Kunde A", link: "/kunden/1" },
+      { label: "fremd", link: "//fremd.example/x" },
+      { label: "js", link: "javascript:void(0)" },
+    ],
+  });
+  const links = made.filter((n) => n.tag === "a");
+  assert.deepEqual(links.map((a) => a.attrs.href), ["/kunden/1"]);
+  assert.equal(links[0].textContent, "sw-core-01");
+});
