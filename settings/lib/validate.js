@@ -442,6 +442,10 @@ function validateNotify(input, getEvent) {
   };
   const customerId = line(src.customerId, 80);
   if (/^[A-Za-z0-9_-]{1,80}$/.test(customerId)) value.customerId = customerId;
+  // Kundenkreis (Spec 4.5): die App versichert ausdrücklich, dass Betreff und Text keinen Kunden nennen
+  // (z. B. „Wartung des Stacks heute Abend"). Nur dann gehen Meldungen ohne Kundenkennung auch an
+  // Gruppenmitglieder mit beschränktem Kundenkreis. Nur `true` zählt; mit Kunde (Kennung oder Name) nie.
+  value.noCustomer = src.noCustomer === true && !value.customerId && !value.customerName;
   if (src.channels !== undefined) {
     const ch = Array.isArray(src.channels) ? [...new Set(src.channels.map((c) => String(c)))] : null;
     if (!ch || !ch.length || ch.some((c) => c !== "inapp" && c !== "mail")) errors.channels = "channels: Liste aus \"mail\" und/oder \"inapp\".";

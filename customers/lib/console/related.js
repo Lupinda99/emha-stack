@@ -80,7 +80,7 @@ function sanitizeRelatedGroups(raw, slug, appLabel) {
 // `query` ist bereits geprüft (object-ref.js parseRelatedQuery, in console-api.js). Ein Kunde als
 // Referenz bringt sich selbst als Kundenkontext mit; ein unbekannter, zusammengeführter oder
 // gelöschter Kunde liefert nichts — und fragt kein Modul.
-async function related(db, { query, groups = [], actor = "", scope = null, fetchImpl, cache, timeoutMs, isLiveCustomer } = {}) {
+async function related(db, { query, groups = [], actor = "", uid = "", scope = null, fetchImpl, cache, timeoutMs, isLiveCustomer } = {}) {
   const ref = query.ref;
   let customer = query.customer || null;
   if (ref.app === "customers" && ref.type === "customer") {
@@ -105,7 +105,7 @@ async function related(db, { query, groups = [], actor = "", scope = null, fetch
     pathname: `/api/internal/related?${qs}`,
     cache, ttlMs: TTL_MS,
     keyOf: (m) => `related:${m.slug}:${qs}`,
-    actor, groups, circle: circleKey(scope), timeoutMs, fetchImpl,
+    actor, groups, uid, circle: circleKey(scope), timeoutMs, fetchImpl,
   });
   const out = [];
   for (const entry of r.results) out.push(...sanitizeRelatedGroups(entry.data, entry.slug, entry.label));

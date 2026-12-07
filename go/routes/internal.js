@@ -15,6 +15,8 @@
 "use strict";
 
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { headerUtf8 } = require("@emha/stack-core/http");
+const { createScope, SYSTEM } = require("@emha/stack-core/stack-scope");
 const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
 const { sharedCustomersProxy } = require("../lib/customers");
@@ -24,6 +26,21 @@ const { BROKEN_ALERT_AFTER } = require("../lib/link-health");
 // Gemeinsame Proxy-Instanz (lib/customers.js) für die Existenzprüfung (Wunsch 3) und die
 // Papierkorb-Kennungen — ein 60-s-Cache für alle Routen.
 const customersProxy = sharedCustomersProxy();
+
+// Kundenkreis (Spec 2026-12-07 „Rechte je Kunde", 4.5): die Oberfläche von go ist für beschränkte
+// Konten gesperrt (scopeLock in server.js), die Dienstpfade hier aber nicht. Fragt der Kundenstamm MIT
+// genanntem Benutzer (X-Console-Actor, -Groups, -Uid), gilt dessen Kundenkreis: go speichert die zentrale
+// Kundenkennung direkt an jeder Zeile (idType "text", lokale = zentrale ID); Zeilen fremder Kunden und —
+// für Beschränkte — ohne Kunden fallen weg. OHNE Benutzer: SYSTEM (ungefiltert); verantwortlich ist dann
+// die aufrufende Route im Kundenstamm (Kundenakte hinter dem Riegel).
+const scopes = createScope({ app: "go", idType: "text", isAdmin: () => false, username: () => "" });
+function consoleScope(req) {
+  const actor = headerUtf8(req, "X-Console-Actor");
+  if (!actor) return Promise.resolve(SYSTEM);
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  return scopes.forUser(actor, groups, headerUtf8(req, "X-Console-Uid") || undefined);
+}
+const customerIdOf = (entry) => (entry && entry.customer ? entry.customer.id : null);
 
 // Reine Zähl-Logik, unabhängig vom echten Pool testbar (jedes Objekt mit `.query(sql, params)`
 // reicht).
@@ -54,6 +71,9 @@ function mount(app) {
     // Wunsch 3: eine central_id, die der Kundenstamm selbst nicht (mehr) kennt, ist 404 — vorher
     // lieferte go hier immer 0 (siehe Kommentar oben). `null` (Kundenstamm nicht erreichbar) bleibt
     // absichtlich beim alten Verhalten, sonst würde ein Netzfehler wie ein gelöschter Kunde aussehen.
+    // Fremder Kunde des genannten Benutzers: dieselbe 404 wie ein unbekannter, vor jeder Abfrage.
+    const scope = await consoleScope(req);
+    if (!scope.has(centralId)) return res.status(404).json({ error: "Nicht gefunden" });
     const known = await customersProxy.exists(centralId);
     if (known === false) return res.status(404).json({ error: "Nicht gefunden" });
     res.json(await buildSummary(pool, centralId));
@@ -61,12 +81,16 @@ function mount(app) {
 
   // --- Console-Fan-out: attention/search ------------------------------------------------------
   app.get("/api/internal/attention", async (req, res) => {
-    res.json(await buildAttention(pool, BASE_URL, await customersProxy.trashedIds()));
+    const scope = await consoleScope(req);
+    const out = await buildAttention(pool, BASE_URL, await customersProxy.trashedIds());
+    res.json({ ...out, items: scope.filterRows(out.items, customerIdOf) });
   });
   app.get("/api/internal/search", async (req, res) => {
     const q = String(req.query.q || "").trim();
     const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
-    res.json(await buildSearch(pool, q, limit, BASE_URL, await customersProxy.trashedIds()));
+    const scope = await consoleScope(req);
+    const out = await buildSearch(pool, q, limit, BASE_URL, await customersProxy.trashedIds());
+    res.json({ ...out, results: scope.filterRows(out.results, customerIdOf) });
   });
 }
 

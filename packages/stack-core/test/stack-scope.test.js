@@ -174,6 +174,108 @@ test("permissionsFor: settings länger als 1 h weg → Kreis „beschränkt, lee
   }
 });
 
+// Laute Meldungen einsammeln statt in die Testausgabe zu schreiben.
+async function quiet(fn) {
+  const orig = { warn: console.warn, error: console.error };
+  const lines = { warn: [], error: [] };
+  console.warn = (...a) => lines.warn.push(a.join(" "));
+  console.error = (...a) => lines.error.push(a.join(" "));
+  try { await fn(lines); } finally { console.warn = orig.warn; console.error = orig.error; }
+  return lines;
+}
+
+test("ohne Dienstschlüssel und ohne Produktionskennung: off „alle“, log/on fail-closed „beschränkt, leer“ und laut (Review W1 Nr. 6)", async (t) => {
+  const savedOff = process.env.SERVICE_OFF;
+  process.env.SERVICE_OFF = "settings"; // Anbindung an settings abgeschaltet = kein Dienstschlüssel
+  t.after(() => { if (savedOff === undefined) delete process.env.SERVICE_OFF; else process.env.SERVICE_OFF = savedOff; });
+  assert.equal(require("../service-auth").canCall("settings"), false);
+  perms.resetHealth();
+  const off = await perms.permissionsFor("u1");
+  assert.equal(off.source, "standard");
+  assert.equal(off.scope.mode, "alle", "off: wie bisher");
+  assert.equal(perms.healthLine(), "ok");
+  for (const mode of ["on", "log"]) {
+    process.env.SCOPE_ENFORCE = mode;
+    perms.resetHealth();
+    const lines = await quiet(async () => {
+      const a = await perms.permissionsFor("u1");
+      assert.deepEqual(a.scope, perms.SCOPE_EMPTY, `${mode}: nie still „alle“`);
+      assert.equal(a.scopeFallback, "kein-secret");
+      assert.deepEqual([...a.permissions].sort(), [...perms.STANDARD_KEYS].sort(), "Rechte (Entwicklung) unverändert");
+      assert.deepEqual(perms.effectiveScope(a), perms.SCOPE_EMPTY);
+    });
+    assert.ok(lines.error.some((l) => /KEIN Dienst-Schlüssel/.test(l) && l.includes(`SCOPE_ENFORCE=${mode}`)), "laut im Log");
+    const h = perms.scopeHealth();
+    assert.equal(h.state, "kein-secret");
+    assert.equal(h.scopeAffected, true);
+    assert.match(perms.healthLine(), /^ok \(kundenkreis: kein-secret/);
+  }
+  perms.resetHealth();
+});
+
+test("scopeHealth/healthLine: ok → gestoert → veraltet (laut, /healthz) → ok; gesperrt ohne je eine Antwort (Review W1 Nr. 5)", async () => {
+  const stub = kit.settingsStub({ app: "doku", scopes: { u1: { mode: "beschraenkt", customers: ["c-a"] } } });
+  const realNow = Date.now;
+  const realFetch = globalThis.fetch;
+  try {
+    process.env.SCOPE_ENFORCE = "on";
+    perms.resetHealth();
+    assert.equal(perms.scopeHealth().state, "ok", "vor der ersten Anfrage");
+    const lines = await quiet(async (l) => {
+      await perms.permissionsFor("u1");
+      assert.equal(perms.scopeHealth().state, "ok");
+      const t0 = realNow();
+      const okFetch = globalThis.fetch;
+      globalThis.fetch = async () => { throw new Error("weg"); };
+      Date.now = () => t0 + 2 * 60 * 1000;
+      await perms.permissionsFor("u1");
+      assert.equal(perms.scopeHealth().state, "gestoert");
+      assert.equal(perms.scopeHealth().scopeAffected, false, "letzte Kreise gelten noch");
+      assert.equal(perms.healthLine(), "ok");
+      assert.equal(l.error.length, 0, "gestört allein ist nicht laut");
+      Date.now = () => t0 + perms.SCOPE_STALE_MAX_MS + 1000;
+      const stale = await perms.permissionsFor("u1");
+      assert.equal(stale.scopeFallback, "veraltet");
+      const h = perms.scopeHealth();
+      assert.equal(h.state, "veraltet");
+      assert.equal(h.scopeAffected, true);
+      assert.match(perms.healthLine(), /^ok \(kundenkreis: veraltet, seit 60 min; SCOPE_ENFORCE=on/);
+      assert.equal(l.error.filter((x) => /KUNDENKREIS VERALTET/.test(x)).length, 1, "genau einmal laut");
+      await perms.permissionsFor("u1");
+      perms.scopeHealth();
+      assert.equal(l.error.filter((x) => /KUNDENKREIS VERALTET/.test(x)).length, 1, "nicht bei jeder Anfrage");
+      // off: der Kreis ist nicht betroffen, /healthz bleibt "ok"
+      process.env.SCOPE_ENFORCE = "off";
+      assert.equal(perms.scopeHealth().scopeAffected, false);
+      assert.equal(perms.healthLine(), "ok");
+      process.env.SCOPE_ENFORCE = "on";
+      // settings wieder da
+      globalThis.fetch = okFetch;
+      perms.clearCache();
+      await perms.permissionsFor("u1");
+      assert.equal(perms.scopeHealth().state, "ok");
+      assert.ok(l.warn.some((x) => /wieder erreichbar \(vorher: veraltet\)/.test(x)));
+    });
+    assert.ok(lines.error.length >= 1);
+    // Neustart während des Ausfalls: nie eine Antwort → gesperrt
+    perms.resetHealth();
+    perms.clearCache();
+    globalThis.fetch = async () => { throw new Error("weg"); };
+    const l2 = await quiet(async () => {
+      const a = await perms.permissionsFor("u1");
+      assert.equal(a.source, "gesperrt");
+    });
+    assert.equal(perms.scopeHealth().state, "gesperrt");
+    assert.match(perms.healthLine(), /^ok \(kundenkreis: gesperrt/);
+    assert.ok(l2.error.some((x) => /RECHTE GESPERRT/.test(x)));
+  } finally {
+    Date.now = realNow;
+    globalThis.fetch = realFetch;
+    stub.restore();
+    perms.resetHealth();
+  }
+});
+
 test("permissionsFor schickt die Uid als &uid= mit; Cache je Benutzer und Uid; createScope/forUser/createGuard reichen sie durch", async () => {
   const stub = kit.settingsStub({ app: "doku", scopes: { u1: { mode: "alle" } } });
   try {
@@ -366,6 +468,34 @@ test("guard: RegExp-Regel ohne ^ wird abgelehnt (Review N7)", () => {
   const { s } = make();
   assert.throws(() => s.guard([{ path: /\/api\/checks\/(\d+)$/, class: "kunde", customer: "1" }]), /verankert/);
   assert.doesNotThrow(() => s.guard([{ path: /^\/api\/checks\/(\d+)$/, class: "kunde", customer: "1" }]));
+});
+
+test("compilePattern: Express-Einschränkung :id(\\d+) wird übernommen, Unbrauchbares beim Start abgelehnt (Review W1 Nr. 8)", () => {
+  const { compilePattern, compileScopeMap, classifyRoute } = scopeMod;
+  const re = compilePattern("/api/checks/:id(\\d+)");
+  assert.ok(re.test("/api/checks/17"));
+  assert.ok(!re.test("/api/checks/abc"), "vorher traf die Regel jedes Segment");
+  assert.ok(!re.test("/api/checks/17/x"));
+  // Eine spätere, strengere Regel wird nicht mehr verdeckt: /api/checks/stats fällt durch zur nächsten Regel.
+  const compiled = compileScopeMap([
+    { path: "/api/checks/:id(\\d+)", class: "kunde", customer: "id" },
+    { method: "GET", path: "/api/checks/stats", class: "nur-unbeschraenkt" },
+  ]);
+  assert.equal(classifyRoute(compiled, "GET", "/api/checks/stats").cls, "nur-unbeschraenkt");
+  const hit = classifyRoute(compiled, "DELETE", "/api/checks/42");
+  assert.equal(hit.cls, "kunde");
+  assert.equal(hit.params.id, "42");
+  // Mehrere Einschränkungen, Alternativen, optional
+  const multi = compilePattern("/api/rmm/:kind(job|run)/:id(\\d+)/*");
+  assert.ok(multi.test("/api/rmm/job/3") && multi.test("/api/RMM/Run/3/log") && !multi.test("/api/rmm/check/3"));
+  const opt = compilePattern("/api/x/:id(\\d+)?");
+  assert.ok(opt.test("/api/x") && opt.test("/api/x/5") && !opt.test("/api/x/a"), "wie Express: Schrägstrich davor ebenfalls optional");
+  assert.ok(compilePattern("/api/y/:id?").test("/api/y"), "auch ohne Einschränkung");
+  // Ablehnen: leer, Klammern (Express liest nur bis zur ersten „)“), ungültiger Ausdruck
+  assert.throws(() => compilePattern("/api/x/:id()"), /leer/);
+  assert.throws(() => compilePattern("/api/x/:id((?:a|b))"), /Klammern/);
+  assert.throws(() => compilePattern("/api/x/:id([a-)"), /kein gültiger Ausdruck/);
+  assert.throws(() => compileScopeMap([{ path: "/api/x/:id(", class: "liste" }]), TypeError);
 });
 
 test("log: alles offen (TRUE, has true, require ok), aber gemeldet; restricted und strict gesetzt", async () => {

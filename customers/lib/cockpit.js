@@ -62,7 +62,7 @@ function withoutGatedItems(apps, can) {
   });
 }
 
-async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [], circle = "" } = {}) {
+async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [], uid = "", circle = "" } = {}) {
   // Der Schlüssel enthält den Kunden: eine 404 heißt hier „diese App kennt DIESEN Kunden nicht"
   // und darf deshalb nie im modulweiten Negativ-Cache landen.
   // Der Aufrufer gehört in den Schlüssel: tickets blendet Beträge nach seinen Rechten ein (Welle 3b, B3).
@@ -76,7 +76,7 @@ async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = 
   // `?name=`: Apps ohne eigenen Kunden-Cache (know, go, lookup) zaehlen Alteintraege nur ueber
   // den Freitext-Kundennamen — der Name reist deshalb als optionaler Parameter mit.
   const pathname = summaryPath(centralId) + (name ? "?name=" + encodeURIComponent(name) : "");
-  const r = await callModule(app.slug, pathname, { timeoutMs, fetchImpl, actor, groups });
+  const r = await callModule(app.slug, pathname, { timeoutMs, fetchImpl, actor, groups, uid });
   let out;
   if (r.ok) {
     out = { slug: app.slug, label: app.label, ok: true, items: sanitizeItems(r.data), known: true };
@@ -99,8 +99,8 @@ async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = 
 // gefragt werden. Dieselbe Regel wie in der Console: ein Modul, für das der Nutzer keine Gruppe
 // hat, wird nicht angefragt, sonst wäre die Kundenakte die Umgehung der Authentik-Policy.
 // `circle`: Kundenkreis des Aufrufers (console/scope-filter.js circleKey) im Cache-Schlüssel, Rechte je Kunde.
-async function cockpit(centralId, { apps = COCKPIT_APPS, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [], circle = "" } = {}) {
-  const results = await Promise.all(apps.map((app) => appSummary(app, centralId, { timeoutMs, fetchImpl, name, cache, actor, groups, circle })));
+async function cockpit(centralId, { apps = COCKPIT_APPS, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [], uid = "", circle = "" } = {}) {
+  const results = await Promise.all(apps.map((app) => appSummary(app, centralId, { timeoutMs, fetchImpl, name, cache, actor, groups, uid, circle })));
   return { apps: results, checkedAt: Date.now() };
 }
 

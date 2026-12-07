@@ -172,13 +172,13 @@ function eventItems(db, { groups = [], env = process.env, now = Date.now() } = {
 
 // `scope`: Kundenkreis des Aufrufers (req.scope, Rechte je Kunde). Beschränkte sehen nur Einträge ihrer Kunden;
 // Einträge ohne Kunde (Betriebsmeldungen, Abgleich-Zähler) sind für sie unsichtbar. Fehlt `scope`: ungefiltert (Tests).
-async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", perms, scope, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+async function attention(db, { groups = [], actor = "", uid = "", customer = null, mine = false, includeMine = false, username = "", perms, scope, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "attention",
     pathname: "/api/internal/attention",
     cache, ttlMs: TTL_MS, keyOf: (m) => `attention:${m.slug}`,
-    actor, groups, circle: circleKey(scope), timeoutMs, fetchImpl,
+    actor, groups, uid, circle: circleKey(scope), timeoutMs, fetchImpl,
   });
 
   let items = [];

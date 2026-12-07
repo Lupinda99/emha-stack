@@ -51,7 +51,26 @@ Dienste den Schalter bekommen, prüft `scripts/test/scope-enforce-env.test.js`.
 | settings-Datenbankfehler bei der Auskunft | settings antwortet 503; die App nimmt sofort ihre letzte Antwort bzw. den gesperrten Zustand. |
 
 Folge bei `on`: Fällt settings länger aus und werden Apps neu gestartet, sehen alle Konten außer
-Superusern **keine Kunden** (Apps mit Sperrriegel: 403). Superuser arbeiten weiter.
+Superusern **keine Kunden** (Apps mit Sperrriegel: 403). Superuser arbeiten weiter. Das ist gewollt
+(fail-closed) und wird so sichtbar:
+
+- **status** überwacht settings als festen Dienst („settings (Rechte, Kundenkreis)") und alarmiert
+  wie bei jedem anderen Stack-Dienst.
+- **Log der Apps**: jeder Zustandswechsel einmal laut (`stack-perms: KUNDENKREIS VERALTET …`,
+  `RECHTE GESPERRT …`, `KEIN Dienst-Schlüssel … SCOPE_ENFORCE=on …`) und „wieder erreichbar".
+- **`/healthz`** von customers, status und go (andere Apps können `healthLine()` aus
+  `@emha/stack-core/stack-perms` genauso einbinden) antwortet weiter **200**, aber mit
+  `ok (kundenkreis: veraltet, seit 63 min; SCOPE_ENFORCE=on: …)` statt `ok`. Das steht im Health-Log von
+  Docker (`docker inspect --format '{{json .State.Health}}' <container>`). Bewusst kein 503: ein
+  Neustart würde die letzten Antworten verwerfen und nichts bessern.
+
+| Zustand (`scopeHealth().state`) | Bedeutung |
+|---|---|
+| `ok` | settings antwortet |
+| `gestoert` | settings antwortet nicht, letzte Kreise gelten noch (< 1 h) |
+| `veraltet` | ≥ 1 h ohne Antwort: Kreis aller Nicht-Superuser leer |
+| `gesperrt` | seit dem Start der App nie eine Antwort: Rechte gesperrt, Kreis leer |
+| `kein-secret` | kein Dienstschlüssel für settings: Kreis leer, sobald `log`/`on` (auch außerhalb der Produktion — `on` wirkt nie still nicht) |
 
 ## Notbremse
 
@@ -64,3 +83,18 @@ Sperrt der Kundenkreis fälschlich (falsche scope-map, settings-Ausfall, kaputte
 3. Notfalls als Superuser arbeiten (immer unbeschränkt).
 
 Danach Ursache klären und den Schalter zurück auf `on`.
+
+## Benachrichtigungen an Gruppen
+
+`POST /api/internal/notify` in settings filtert Empfänger, die über eine **Gruppe** kommen (einzeln
+genannte Benutzer hat die App selbst gewählt und bleiben), sobald der Schalter von settings nicht `off` ist:
+
+- mit `customerId` (zentrale Kennung des Kundenstamms): nur Mitglieder mit diesem Kunden im Kreis,
+  Unbeschränkte und Superuser;
+- ohne `customerId`: nur Unbeschränkte und Superuser — eine Sammelmeldung (Fristen-Übersicht,
+  Monatsbericht, Alarm) kann Kunden nennen, ohne einen zu tragen;
+- ohne `customerId` mit `noCustomer: true`: alle Mitglieder. Die App versichert damit, dass Betreff und
+  Text keinen Kunden nennen (mit `customerName` gilt das nie).
+
+Im Protokoll der Antwort stehen Herausgefilterte unter `skipped` mit `reason: "kundenkreis"`. status
+schickt bei Alarmen eines Kunden-Monitors die zentrale Kennung mit.

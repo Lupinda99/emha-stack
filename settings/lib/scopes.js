@@ -451,7 +451,24 @@ async function allowsCustomer(service, username, customerId, { isSuperuser, uid 
   return false;
 }
 
+// Gruppen-Empfänger einer Benachrichtigung OHNE Kundenkennung (Spec 4.5, Welle 2): Sammelmeldungen
+// können Kunden nennen, ohne einen zu tragen (Fristen-Übersicht, Monatsbericht, Stack-Alarm). Solange die
+// App nicht ausdrücklich `noCustomer: true` sagt, bekommen sie nur Unbeschränkte und Superuser.
+async function allowsWithoutCustomer(service, username, { isSuperuser, uid = null } = {}) {
+  const scope = await service.scopeFor(username, { uid: uid || null });
+  if (scope.mode === "alle") return true;
+  if (isSuperuser) {
+    try {
+      if (await isSuperuser(username)) return true;
+    } catch {
+      /* unbekannt = kein Superuser */
+    }
+  }
+  return false;
+}
+
 module.exports = {
+  allowsWithoutCustomer,
   MODES, USER_MODES, MAX_CUSTOMERS, MAX_GROUPS, MIRROR_KEY, MIRROR_MAX_AGE_MS,
   validateScope, getSubject, listSubjects, saveSubject, deleteSubject,
   createMirror, mirrorFromResponse, resolveScope, missingTargets, createScopes, allowsCustomer,

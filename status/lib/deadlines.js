@@ -64,8 +64,9 @@ function monitorUrl(baseUrl, monitorId, centralId) {
   return `${baseUrl}/#/monitors?${q.toString()}`;
 }
 
-// `customerCentralId` null = alle Kunden.
-function deadlineItems(db, { customerCentralId = null, days = 90, now = Date.now(), baseUrl = "" } = {}) {
+// `customerCentralId` null = alle Kunden. `scope` (Pflicht): Kundenkreis des genannten Benutzers oder
+// SYSTEM (ohne Benutzer) — fremde Kunden fallen weg, auch bei ausdrücklich genanntem Kunden.
+function deadlineItems(db, { customerCentralId = null, days = 90, now = Date.now(), baseUrl = "", scope } = {}) {
   const today = berlinToday(now);
   const rows = db
     .prepare(
@@ -73,7 +74,7 @@ function deadlineItems(db, { customerCentralId = null, days = 90, now = Date.now
          FROM monitors m
          JOIN monitor_state s ON s.monitor_id = m.id
          JOIN customers c ON c.id = m.customer_id
-        WHERE m.active = 1 AND m.kind IN ('domain', 'tls', 'smtp') AND ${visibleCustomerSql("m.customer_id")}
+        WHERE m.active = 1 AND m.kind IN ('domain', 'tls', 'smtp') AND ${visibleCustomerSql("m.customer_id", scope)}
           ${customerCentralId ? "AND c.central_id = ?" : ""}
         ORDER BY m.id ASC`
     )

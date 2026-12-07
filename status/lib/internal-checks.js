@@ -26,6 +26,10 @@ const INTERNAL_SERVICES = [
   { name: "tickets", label: "tickets", url: "http://tickets:3000/healthz" },
   { name: "runbooks", label: "runbooks", url: "http://runbooks:3000/readyz" },
   { name: "emergency", label: "emergency", url: "http://emergency:3000/healthz" },
+  // Rechte und Kundenkreis aller Apps hängen an settings (Review Kundenkreis Welle 1 Nr. 5): ist es
+  // länger als 1 h weg, sehen bei SCOPE_ENFORCE=on alle Konten außer Superusern keine Kunden mehr.
+  // Der Ausfall muss deshalb hier alarmieren, nicht erst im Log der Apps auffallen.
+  { name: "settings", label: "settings (Rechte, Kundenkreis)", url: "http://settings:3000/healthz" },
 ];
 
 async function checkOne(svc) {
