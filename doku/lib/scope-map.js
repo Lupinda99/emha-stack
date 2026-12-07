@@ -113,7 +113,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     return intId(b.customerId);
   }
 
-  const owner = (kind, id) => (ownerSql && ownerSql[kind] ? one(ownerSql[kind], id) : null);
+  const owner = (kind, id) => (ownerSql && Object.hasOwn(ownerSql, kind) ? one(ownerSql[kind], id) : null);
 
   const K = (path, customer, extra = {}) => ({ path, class: "kunde", customer, ...extra });
   const L = (method, path, note) => ({ method, path, class: "liste", note });

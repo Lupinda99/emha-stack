@@ -462,7 +462,15 @@ function createScope(opts = {}) {
       const strict = scope.strict;
       if (strict.all) return true;
       const enforced = scope.mode === "on";
-      const verdict = await decide(hit, strict, req);
+      let verdict;
+      try {
+        verdict = await decide(hit, strict, req);
+      } catch (err) {
+        // Probebetrieb darf nichts sperren: ein Fehler im Auflöser wird gemeldet, nicht zur 500.
+        if (enforced) throw err;
+        report(req, { app, user: scope.user, method: req.method, path, reason: "aufloeser-fehler", rule: hit ? hit.label : null, enforced });
+        return true;
+      }
       if (verdict.ok) return true;
       const info = { reason: verdict.reason, customer: verdict.customer, rule: hit ? hit.label : null, enforced };
       if (!enforced) {
