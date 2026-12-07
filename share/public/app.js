@@ -18,13 +18,18 @@ function formatSize(bytes) {
   return `${val.toFixed(val < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
 }
 
+// Einzahl/Mehrzahl ohne „Datei(en)“-Klammer.
+function plural(n, one, many) {
+  return n + " " + (n === 1 ? one : many);
+}
+
 function formatRelativeExpiry(expiresAt) {
   const ms = expiresAt - Date.now();
   if (ms <= 0) return "abgelaufen";
   const hours = Math.round(ms / 3600e3);
   if (hours < 1) return "läuft in < 1 Std. ab";
   if (hours < 24) return `läuft in ${hours} Std. ab`;
-  return `läuft in ${Math.round(hours / 24)} Tag(en) ab`;
+  return `läuft in ${plural(Math.round(hours / 24), "Tag", "Tagen")} ab`;
 }
 
 function formatDateTime(ms) {
@@ -245,7 +250,7 @@ function renderCreatePanel() {
         </div>
         <div class="field">
           <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
-          ${passwordFieldHtml("opt-password", "Ohne Passwort leer lassen")}
+          ${passwordFieldHtml("opt-password", "Leer = kein Passwort")}
         </div>
         <p class="label mt-4">Zuordnung <span class="muted">(optional)</span></p>
         <div class="field-row">
@@ -322,7 +327,7 @@ function renderShareCard(s) {
       <button type="button" class="share-item-summary" aria-expanded="${isOpen}" aria-controls="share-detail-${s.id}" data-toggle="${s.id}">
         <div class="share-item-info">
           <div class="share-item-name">${escapeHtml(s.title)} <span class="kind-tag">${kindLabel}</span></div>
-          <div class="muted">${s.fileCount} Datei(en) · ${formatSize(s.size)} · ${s.status === "active" ? formatRelativeExpiry(s.expiresAt) : statusLabel(s.status)} · ${s.downloadCount}× heruntergeladen</div>
+          <div class="muted">${plural(s.fileCount, "Datei", "Dateien")} · ${formatSize(s.size)} · ${s.status === "active" ? formatRelativeExpiry(s.expiresAt) : statusLabel(s.status)} · ${s.downloadCount}× heruntergeladen</div>
           ${
             s.customerName || s.ticketNumber
               ? `<div class="muted">${[s.customerName ? `Kunde: ${escapeHtml(s.customerName)}` : "", s.ticketNumber ? `Ticket ${escapeHtml(s.ticketNumber)}` : ""].filter(Boolean).join(" · ")}</div>`
@@ -362,7 +367,7 @@ function renderEventLog(s) {
   const rows = events
     .map((e) => {
       const when = new Date(e.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
-      const detail = [e.file ? escapeHtml(e.file) : "", e.count ? `${e.count} Datei(en)` : "", e.by ? `von ${escapeHtml(e.by)}` : "", e.ip ? escapeHtml(e.ip) : "", e.ua ? escapeHtml(e.ua) : ""].filter(Boolean).join(" · ");
+      const detail = [e.file ? escapeHtml(e.file) : "", e.count ? plural(e.count, "Datei", "Dateien") : "", e.by ? `von ${escapeHtml(e.by)}` : "", e.ip ? escapeHtml(e.ip) : "", e.ua ? escapeHtml(e.ua) : ""].filter(Boolean).join(" · ");
       return `<li><span class="muted">${when}</span> — ${escapeHtml(EVENT_LABELS[e.type] || e.type)}${detail ? ` <span class="muted">(${detail})</span>` : ""}</li>`;
     })
     .join("");
@@ -399,7 +404,9 @@ function renderShareDetail(s) {
           : ""
       }
       ${
-        s.portalInbox
+        s.status === "trash"
+          ? `<p class="muted">Im Papierkorb — der Link ist ungültig. Wiederherstellen oder endgültig löschen.</p>`
+          : s.portalInbox
           ? `<p class="muted">Eingang aus dem Kundenportal („Datei an uns senden“) — ohne öffentlichen Link. Dateien bitte abholen und in der Dokumentation ablegen; ein Eingang ohne neue Datei läuft nach 30 Tagen ab und wird 30 Tage später entfernt.</p>`
           : `<div class="share-link-row">
         <input type="text" readonly value="${escapeHtml(s.url)}" id="link-${s.id}">
@@ -412,7 +419,7 @@ function renderShareDetail(s) {
           : ""
       }
       ${
-        s.kind === "send" && s.canManage !== false
+        s.kind === "send" && s.canManage !== false && s.status !== "trash"
           ? `<div id="add-files-${s.id}" class="add-files-panel">
               <label for="add-file-input-${s.id}" class="drop-zone drop-zone-sm">
                 <span>Weitere Datei(en) hinzufügen</span>
@@ -429,7 +436,7 @@ function renderShareDetail(s) {
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-extend="${s.id}">+24 Std.</button>` : ""}
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-toggle-disabled="${s.id}">${s.disabled ? "Aktivieren" : "Deaktivieren"}</button>` : ""}
         ${s.status !== "trash" && s.kind === "send" && s.customerCentralId ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-portal-toggle="${s.id}">${s.portalVisible ? "Aus dem Kundenportal nehmen" : "Im Kundenportal anzeigen"}</button>` : ""}
-        <button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-branding="${s.id}">Logo…</button>
+        ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-branding="${s.id}">Logo…</button>` : ""}
         ${
           s.status === "trash"
             ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-restore="${s.id}">Wiederherstellen</button>
@@ -659,7 +666,7 @@ function wireFileQueue(fileInput, dropZone, queueEl, shareId, announceEl) {
       localQueue.push({ file: f, pct: 0, status: tooBig ? `zu groß (max. ${formatSize(maxSize)})` : "wartet", skip: tooBig });
     }
     queueEl.innerHTML = renderQueueHtml(localQueue);
-    if (announceEl) announceEl.textContent = `${list.length} Datei(en) zur Warteschlange hinzugefügt.`;
+    if (announceEl) announceEl.textContent = `${plural(list.length, "Datei", "Dateien")} zur Warteschlange hinzugefügt.`;
     runQueue();
   }
   fileInput.addEventListener("change", () => fileInput.files.length && addFiles(fileInput.files));
@@ -793,8 +800,8 @@ function wireListEvents(el) {
       const s = shares.find((x) => x.id === btn.dataset.toggleDisabled);
       if (!s.disabled) {
         const confirmed = await stackDialog.confirm(
-          "Diese Freigabe sperren? Der Link funktioniert dann nicht mehr, bis sie wieder aktiviert wird.",
-          { title: "Sperren", confirmLabel: "Sperren" }
+          "Diese Freigabe deaktivieren? Der Link funktioniert dann nicht mehr, bis sie wieder aktiviert wird.",
+          { title: "Deaktivieren", confirmLabel: "Deaktivieren" }
         );
         if (!confirmed) return;
       }
