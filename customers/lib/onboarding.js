@@ -212,7 +212,7 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
       return;
     }
     q.upsert.run({
-      customer_id: customerId, key, state, detail: detail == null ? (prev && prev.detail) || null : String(detail).slice(0, 300),
+      customer_id: customerId, key, state, detail: detail === "" ? null : detail == null ? (prev && prev.detail) || null : String(detail).slice(0, 300),
       done_at: state === "open" ? null : t, by: state === "open" ? null : by || null, updated_at: t,
     });
   }
@@ -347,7 +347,7 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
     if (def.mode === "check") return { status: 400, error: "Dieser Schritt wird geprüft, nicht abgehakt." };
     if (state === "skipped" && !def.skippable) return { status: 400, error: "Dieser Schritt lässt sich nicht überspringen." };
     const note = String(ctx.note || "").trim().slice(0, 200);
-    const detail = state === "done" ? note || "von Hand abgehakt" : state === "skipped" ? note || "übersprungen" : null;
+    const detail = state === "done" ? note || "von Hand abgehakt" : state === "skipped" ? note || "übersprungen" : ""; // "" = Hinweis löschen (Wieder öffnen)
     save(customer.id, key, { state, detail }, ctx.by);
     if (logChange) logChange(customer.id, { actor: ctx.by, summary: `Einrichtung: „${def.label}“ ${STATE_WORDS[state]}${note ? ` — ${note}` : ""}` });
     settle(customer, ctx.by);

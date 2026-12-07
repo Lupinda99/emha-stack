@@ -73,3 +73,10 @@ test("Tag: Farbe muss aus der Liste kommen", () => {
   assert.deepEqual(V.validateTag({ name: "Bau", color: "gruen" }).value, { name: "Bau", color: "gruen" });
   assert.match(V.validateTag({ name: "Bau", color: "#ff0000" }).error, /Farbe/);
 });
+
+test("USt-ID: unbekanntes Länderkürzel wird abgelehnt, bekannte Länder ohne eigenes Muster bleiben möglich", () => {
+  assert.match(V.checkVatId("XX123").error, /Format/);
+  assert.equal(V.checkVatId("NO 123 456 789 MVA").value, "NO123456789MVA");
+  assert.equal(V.checkVatId("ATU12345678").value, "ATU12345678");
+  assert.equal(V.checkVatId("").value, null);
+});
