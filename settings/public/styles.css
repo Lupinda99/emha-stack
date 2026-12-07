@@ -147,6 +147,10 @@ details.roles-app { padding: 0; }
 /* Kundenkreis (scopes.js) im Rollen-Editor und im Nutzer-Panel; Chips und Felder aus tokens.css. */
 .scope-editor .taginput { margin-bottom: var(--space-2); }
 .scope-modes .hint { display: block; }
+/* Optionsfelder immer untereinander (.check ist inline-flex und stand im breiten Rollen-Editor nebeneinander). */
+.scope-modes { display: grid; }
+/* Rollen-Editor: .field-group setzt margin-top: 0 und überstimmt den Abstand von .stack, deshalb ohne Luft unter Name/Beschreibung. */
+.roles-editor .stack > .scope-editor { margin-top: var(--space-5); }
 .scope-targets[hidden] { display: none; }
 .scope-effective { font-size: var(--fs-sm); }
 .scope-effective ul { margin: var(--space-1) 0 var(--space-2) var(--space-4); padding: 0; }
