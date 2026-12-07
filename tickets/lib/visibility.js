@@ -16,7 +16,7 @@ const TRASH_MESSAGE = "Kunde im Papierkorb";
 // `req.scope` im Handler, `SYSTEM` (ausdrücklich „alle") in Hintergrundjobs und Dienstpfaden ohne
 // Benutzer. Ein Aufruf ohne Kreis wirft; ein statischer Test (test/scope-static.test.js) verbietet
 // solche Aufrufe zusätzlich im Quelltext. So bleibt keine Stelle still offen.
-const { SYSTEM } = require("@emha/stack-core/stack-scope");
+const { SYSTEM, createScope } = require("@emha/stack-core/stack-scope");
 
 function requireScope(scope, fn) {
   if (!scope || typeof scope.sql !== "function" || typeof scope.has !== "function") {
@@ -100,4 +100,18 @@ const CUSTOMER_REFS = [
   ["ortung_visits", "customer_id"],
 ];
 
-module.exports = { SYSTEM, requireScope, TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };
+// Kundenkreise ohne Anfrage (forUser) für Bibliotheken, die ohne die Kreise der App aufgebaut werden
+// (Tests von public-api/webhooks): derselbe Weg über stack-scope, Kunden aus der eigenen Tabelle, der
+// Sammelkunde ohne central_id fällt dabei von selbst weg. Die App reicht ihre eigenen Kreise durch.
+function fallbackScopes(db) {
+  return createScope({
+    app: "tickets",
+    isAdmin: () => false,
+    username: () => "",
+    localCustomers: async (centrals) => (centrals.length
+      ? db.prepare(`SELECT id, central_id FROM customers WHERE central_id IN (${centrals.map(() => "?").join(",")})`).all(...centrals)
+      : []),
+  });
+}
+
+module.exports = { SYSTEM, fallbackScopes, requireScope, TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };

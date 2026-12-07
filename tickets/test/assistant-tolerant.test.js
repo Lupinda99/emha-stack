@@ -18,6 +18,7 @@ process.env.ANTHROPIC_API_KEY = "test-key";
 delete process.env.TICKETS_SMTP_HOST;
 
 const assistant = require("../lib/assistant");
+const { SYSTEM } = require("../lib/visibility");
 const H = require("@emha/stack-core/assistant-handoff");
 const { createApp } = require("../server");
 
@@ -62,9 +63,9 @@ async function run(message, replies, { entries = ENTRIES, pageContext } = {}) {
   const calls = [];
   const queue = [...replies];
   const out = await assistant.interpret({
-    message, ctx: assistant.buildContext(db()), brandName: "X",
+    message, ctx: assistant.buildContext(db(), { scope: SYSTEM }), brandName: "X",
     callModel: async (request) => { calls.push(request); const r = queue.shift(); return r === undefined ? "" : r; },
-    read: { loadTicket: (id) => assistant.buildTicketContext(db(), id), links: { know: "https://know.beispiel.test", runbooks: "https://runbooks.beispiel.test" } },
+    read: { loadTicket: (id) => assistant.buildTicketContext(db(), id, { scope: SYSTEM }), links: { know: "https://know.beispiel.test", runbooks: "https://runbooks.beispiel.test" } },
     handoff: { entries, domain: "beispiel.test" },
     pageContext,
   });

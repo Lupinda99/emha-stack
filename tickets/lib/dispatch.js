@@ -154,7 +154,7 @@ async function technicians(db, { from, to, me, permsFor, isLocked, names }) {
 }
 
 function registerDispatchRoutes(app, deps) {
-  const { db, authUser, userDisplayNames, ticketLabel, ticketUrl, slaCalendar, absences, permsFor, isLocked, baseUrl, brandName } = deps;
+  const { db, authUser, userDisplayNames, ticketLabel, ticketUrl, slaCalendar, absences, permsFor, isLocked, baseUrl, brandName, feedScope } = deps;
   const base = String(baseUrl || "").replace(/\/+$/, "");
 
   function rangeOf(f) {
@@ -307,12 +307,17 @@ function registerDispatchRoutes(app, deps) {
       allowed = !!answer && !(isLocked && isLocked(answer)) && !!answer.permissions && (answer.permissions.has("tickets.bearbeiten") || answer.permissions.has("tickets.planen"));
     } catch { allowed = false; }
     if (!allowed) return notFound();
+    // Kundenkreis des Feed-Besitzers (Welle 2 P7): nur Einsätze bei Kunden im Kreis. Nicht
+    // feststellbar → wie ein unbekannter Schlüssel (fail-closed).
+    let scope = VIS.SYSTEM;
+    if (typeof feedScope === "function") {
+      try { scope = await feedScope(username); } catch { return notFound(); }
+    }
     ICAL.touchFeed(db, username, now);
     const names = userDisplayNames();
     const body = ICAL.buildCalendar({
       name: `${brandName ? `${brandName} ` : ""}Einsätze ${names.get(username) || username}`.trim(),
-      // Öffentlicher Feed per Schlüssel (Klasse oeffentlich): Kundenkreis des Feed-Besitzers folgt in P7.
-      events: ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope: VIS.SYSTEM }),
+      events: ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }),
       now,
       uidDomain: base.replace(/^https?:\/\//i, "") || "tickets",
     });

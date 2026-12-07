@@ -18,6 +18,11 @@
 // Einheitliche Fehler: { "error": { "code": "…", "message": "…", …Details } } mit passendem Status.
 // Rate-Limit je Schlüssel (X-RateLimit-*, 429 mit Retry-After), Idempotency-Key für POST,
 // Audit-Log je Aufruf (Methode, Routenmuster, Status, IP, Dauer — ohne Nutzdaten).
+//
+// Kundenkreis (Spec 2026-12-07, 4.5): der Schlüssel sieht nur Kunden aus dem Kreis seines Besitzers
+// (req.apiKey.scope, gerechnet mit Benutzername + Authentik-Uid des Besitzers, ohne Admin-Gruppe).
+// Lesen filtert hier neben der Ticket-Sichtbarkeit; ein fremder Kunde/ein fremdes Ticket antwortet
+// wie ein unbekanntes. Schreiben läuft als Selbstaufruf durch den Riegel der Oberfläche (mit der Uid).
 "use strict";
 const { serviceHeaders } = require("@emha/stack-core/service-auth");
 const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
@@ -82,6 +87,8 @@ function createDispatcher(app, secret) {
         "X-Authentik-Username": enc(user.username),
         "X-Authentik-Name": enc(user.name || user.username),
         "X-Authentik-Groups": "",
+        // Uid des Besitzers: der Kundenkreis im Riegel gilt für genau dieses Konto (Spec 2.1, Entscheidung 5).
+        ...(user.uid ? { "X-Authentik-Uid": enc(user.uid) } : {}),
         Accept: "application/json",
       },
     });
@@ -157,6 +164,7 @@ function install(app, deps) {
     dokuUrl = "http://doku:3000", fetchImpl,
     rateMax = 120, failMax = 20, actionRateMax = 60, ownerActive: ownerActiveOverride,
   } = deps;
+  const scopes = deps.scopes || VIS.fallbackScopes(db);
   const store = K.createStore(db);
   const dto = createDto(db, { baseUrl });
   const limiter = K.createLimiter({ max: rateMax, windowMs: 60000 });
@@ -242,11 +250,20 @@ function install(app, deps) {
     if (owner.state !== "active") return fail(res, 403, "owner_inactive", "Der Besitzer dieses Schlüssels ist deaktiviert. Der Schlüssel gilt nicht mehr.");
     // Altschlüssel ohne uid: beim ersten erfolgreichen Abgleich die heutige uid nachtragen.
     if (!row.owner_uid && owner.uid) store.setOwnerUid(row.id, owner.uid);
-    const answer = await PERMS.permissionsFor(row.owner);
+    const ownerUid = row.owner_uid || owner.uid || undefined;
+    const answer = await PERMS.permissionsFor(row.owner, ownerUid);
+    // Kundenkreis des Besitzers (ohne Gruppen: kein Admin-Bypass über den Schlüssel). Nicht
+    // feststellbar (settings weg, Modus on) = 503 wie bei gesperrten Rechten, nie offen.
+    let scope;
+    try {
+      scope = await scopes.forUser(row.owner, [], ownerUid);
+    } catch {
+      return fail(res, 503, "permissions_unavailable", PERMS.LOCKED_MESSAGE);
+    }
     const info = K.describe(row);
     req.apiKey = {
-      id: row.id, name: row.name, keyHint: row.key_hint, owner: row.owner, ownerName: row.owner_name || row.owner, expiresAt: row.expires_at || null,
-      scopes: new Set(info.scopes), perms: answer.permissions, locked: PERMS.isLocked(answer),
+      id: row.id, name: row.name, keyHint: row.key_hint, owner: row.owner, ownerName: row.owner_name || row.owner, ownerUid: ownerUid || null, expiresAt: row.expires_at || null,
+      scopes: new Set(info.scopes), perms: answer.permissions, locked: PERMS.isLocked(answer), scope,
     };
     store.touch(row.id, ip);
     next();
@@ -297,27 +314,28 @@ function install(app, deps) {
     next();
   }
 
-  const ownerUser = (req) => ({ username: req.apiKey.owner, name: req.apiKey.ownerName });
+  const ownerUser = (req) => ({ username: req.apiKey.owner, name: req.apiKey.ownerName, uid: req.apiKey.ownerUid });
   const permReq = (req) => ({ perms: req.apiKey.perms });
 
   function idParam(raw) {
     const n = Number(raw);
     return /^\d{1,12}$/.test(String(raw)) && Number.isSafeInteger(n) && n > 0 ? n : null;
   }
-  // Ticket nur, wenn es existiert, sein Kunde nicht im Papierkorb liegt und der Besitzer es sehen darf.
+  // Ticket nur, wenn es existiert, sein Kunde nicht im Papierkorb und im Kundenkreis des Besitzers
+  // liegt und der Besitzer es sehen darf.
   function visibleTicket(req, rawId) {
     const id = idParam(rawId);
     if (!id) return null;
     const row = db.prepare("SELECT * FROM tickets WHERE id = ?").get(id);
-    if (!row || !VIS.isActiveCustomerId(db, row.customer_id)) return null;
+    if (!row || !req.apiKey.scope.has(row.customer_id) || !VIS.isActiveCustomerId(db, row.customer_id)) return null;
     if (!PERMISSIONS.ticketVisible(permReq(req), row, req.apiKey.owner)) return null;
     return row;
   }
-  function visibleCustomer(rawId) {
+  function visibleCustomer(req, rawId) {
     const id = idParam(rawId);
     if (!id) return null;
     const row = db.prepare("SELECT * FROM customers WHERE id = ?").get(id);
-    return row && VIS.isActiveCustomerId(db, row.id) ? row : null;
+    return row && req.apiKey.scope.has(row.id) && VIS.isActiveCustomerId(db, row.id) ? row : null;
   }
 
   // --- Wer bin ich ---
@@ -343,7 +361,7 @@ function install(app, deps) {
     if (cur.error || (cur.value && (cur.value.o !== order || !Number.isSafeInteger(cur.value.i) || (order === "updated" && !Number.isSafeInteger(cur.value.u))))) {
       return fail(res, 400, "invalid_cursor", "cursor: ungültig oder gehört zu einer anderen Sortierung.");
     }
-    const conds = [VIS.activeCustomerSql("t.customer_id", VIS.SYSTEM)]; // Kundenkreis des Schlüssel-Besitzers folgt in P6 (Welle 2); bis dahin unverändert
+    const conds = [VIS.activeCustomerSql("t.customer_id", req.apiKey.scope)];
     const params = [];
     const vis = PERMISSIONS.visibilityCondition(permReq(req), req.apiKey.owner);
     if (vis) { conds.push(vis.sql); params.push(...vis.values); }
@@ -448,7 +466,7 @@ function install(app, deps) {
       body.dueAt = t.value;
     }
     const cid = idParam(body.customerId);
-    if (!cid || !visibleCustomer(cid)) return fail(res, 400, "validation_error", "customerId: unbekannter oder gelöschter Kunde.");
+    if (!cid || !visibleCustomer(req, cid)) return fail(res, 400, "validation_error", "customerId: unbekannter oder gelöschter Kunde.");
     const r = await dispatcher.call({ method: "POST", path: "/api/tickets", body, user: ownerUser(req) });
     if (r.status !== 201 || !r.data || !r.data.id) return internalError(res, r);
     const row = db.prepare("SELECT * FROM tickets WHERE id = ?").get(r.data.id);
@@ -539,7 +557,7 @@ function install(app, deps) {
     const cur = decodeCursor(req.query.cursor);
     if (cur.error || (cur.value && !Number.isSafeInteger(cur.value.i))) return fail(res, 400, "invalid_cursor", "cursor: ungültig.");
     await freshCustomers();
-    const conds = ["COALESCE(active, 1) = 1"];
+    const conds = ["COALESCE(active, 1) = 1", req.apiKey.scope.sql("id")];
     const params = [];
     if (req.query.q != null && req.query.q !== "") { conds.push("name LIKE ?"); params.push(`%${String(req.query.q).slice(0, 100)}%`); }
     if (cur.value) { conds.push("id > ?"); params.push(cur.value.i); }
@@ -552,14 +570,14 @@ function install(app, deps) {
 
   app.get(`${BASE}/customers/:id`, route("/customers/:id"), need("customers:read"), async (req, res) => {
     await freshCustomers();
-    const row = visibleCustomer(req.params.id);
+    const row = visibleCustomer(req, req.params.id);
     if (!row) return fail(res, 404, "not_found", "Kunde nicht gefunden.");
     res.json({ data: dto.customer(row, openCounts(req, [row.id]).get(row.id) || 0) });
   });
 
   // --- Geräte (doku, nur Grunddaten; Seriennummer/IP nur mit devices:details; nie Zugangsdaten) ---
   app.get(`${BASE}/customers/:id/devices`, route("/customers/:id/devices"), need("devices:read"), async (req, res) => {
-    const row = visibleCustomer(req.params.id);
+    const row = visibleCustomer(req, req.params.id);
     if (!row) return fail(res, 404, "not_found", "Kunde nicht gefunden.");
     if (!row.central_id || !canCall("doku")) return res.json({ data: [], available: false, reason: !row.central_id ? "nicht-im-kundenstamm" : "keine-anbindung" });
     const details = req.apiKey.scopes.has("devices:details");

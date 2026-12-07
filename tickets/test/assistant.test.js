@@ -11,6 +11,7 @@ delete process.env.TICKETS_SMTP_HOST;
 delete process.env.ANTHROPIC_API_KEY;
 
 const assistant = require("../lib/assistant");
+const { SYSTEM } = require("../lib/visibility");
 const { createApp } = require("../server");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
@@ -65,7 +66,7 @@ test("parseModelJson: Codezaun, Vorrede und abgeschnittene Ausgabe", () => {
 
 test("Der Kontext nennt nur Kennungen und Namen, keine Beschreibungen oder Melderdaten", () => {
   const db = require("../lib/db").getDb();
-  const ctx = assistant.buildContext(db);
+  const ctx = assistant.buildContext(db, { scope: SYSTEM });
   assert.ok(ctx.customerIds.includes(customerId));
   assert.ok(ctx.ticketIds.includes(ticketId));
   const text = assistant.contextText(ctx);
@@ -174,7 +175,7 @@ test("Nicht verwertbar: einmal mit „nur JSON“ nachgefragt — die zweite Ant
   // Ohne Kontingent kein zweiter Aufruf (retryAllowed → false).
   let calls = 0;
   const out = await assistant.interpret({
-    message: "Tu was", ctx: assistant.buildContext(require("../lib/db").getDb()), callModel: async () => { calls += 1; return "kein JSON"; }, retryAllowed: () => false,
+    message: "Tu was", ctx: assistant.buildContext(require("../lib/db").getDb(), { scope: SYSTEM }), callModel: async () => { calls += 1; return "kein JSON"; }, retryAllowed: () => false,
   });
   assert.equal(calls, 1);
   assert.match(out.body.message, /nicht verwertbar/);
@@ -185,8 +186,8 @@ test("Nicht verwertbar: einmal mit „nur JSON“ nachgefragt — die zweite Ant
 const direct = (message, callModel) => {
   const db = require("../lib/db").getDb();
   return assistant.interpret({
-    message, ctx: assistant.buildContext(db), brandName: "X", callModel,
-    read: { loadTicket: (id) => assistant.buildTicketContext(db, id), links: { know: "https://know.example.test" } },
+    message, ctx: assistant.buildContext(db, { scope: SYSTEM }), brandName: "X", callModel,
+    read: { loadTicket: (id) => assistant.buildTicketContext(db, id, { scope: SYSTEM }), links: { know: "https://know.example.test" } },
   });
 };
 
@@ -205,7 +206,7 @@ test("Interne Kennungen erscheinen nie im Text der Karte", async () => {
 test("Wissenseintrag aus einem gelösten Ticket der letzten 90 Tage geht; andere Lese-Aktionen fragen nicht „Zu welchem Ticket?“", async () => {
   const done = (await call("POST", "/api/tickets", { body: { customerId, title: "VPN bricht ab" } })).data;
   assert.equal((await call("PATCH", `/api/tickets/${done.id}`, { body: { status: "geloest" } })).status, 200);
-  const ctx = assistant.buildContext(require("../lib/db").getDb());
+  const ctx = assistant.buildContext(require("../lib/db").getDb(), { scope: SYSTEM });
   assert.ok(!ctx.ticketIds.includes(done.id));
   assert.ok(ctx.recentIds.includes(done.id));
   assert.ok(assistant.systemPrompt(ctx, "X", "").includes(`ticketId=${done.id} (T-${done.number}, geloest`), "steht auch ohne Übergabe-Katalog im Prompt");
@@ -218,7 +219,7 @@ test("Wissenseintrag aus einem gelösten Ticket der letzten 90 Tage geht; andere
   assert.equal(s.body.understood, false);
   assert.ok(s.body.message.startsWith(`T-${done.number} ist bereits gelöst`), s.body.message);
   // Älter als 90 Tage: nicht im Kontext.
-  const old = assistant.buildContext(require("../lib/db").getDb(), { now: Date.now() + 91 * 86400000 });
+  const old = assistant.buildContext(require("../lib/db").getDb(), { scope: SYSTEM, now: Date.now() + 91 * 86400000 });
   assert.ok(!old.recentIds.includes(done.id));
   const unknown = await direct("Wissenseintrag aus T-9", async () => JSON.stringify({ understood: true, action: "draft_knowledge", description: "x", params: { ticketId: 999999 } }));
   assert.match(unknown.body.message, /Zu welchem Ticket/);

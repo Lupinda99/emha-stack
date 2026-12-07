@@ -293,10 +293,46 @@ function createApp(options = {}) {
     const actor = consoleHeader(req, "X-Console-Actor");
     const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
     if (!actor || groups.includes("admins")) return null;
-    const perms = (await PERMISSIONS.PERMS.permissionsFor(actor)).permissions;
+    const perms = (await PERMISSIONS.PERMS.permissionsFor(actor, consoleUid(req))).permissions;
     if (perms.has("tickets.alle-sehen")) return null;
     const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
     return (id) => PERMISSIONS.ticketVisible({ perms }, row.get(Number(id)), actor);
+  }
+
+  // Kundenkreis auf Dienstpfaden (Spec 4.5, Welle 2 P6). Mit genanntem Aufrufer (X-Console-Actor vom
+  // legitimen Absender): dessen Kreis, gerechnet wie für eine Browser-Anfrage. Die Authentik-Uid reist
+  // als X-Console-Uid; fehlt sie, wertet settings eine Benutzerzeile mit gespeicherter Uid als
+  // „beschränkt, leer" (strenger, nie offener). Ohne Aufrufer: SYSTEM — verantwortlich ist dann die
+  // aufrufende Route der anderen App (Liste im Bericht w4-kk2-tickets).
+  function consoleUid(req) {
+    return consoleHeader(req, "X-Console-Uid") || undefined;
+  }
+  function consoleScope(req) {
+    const actor = consoleHeader(req, "X-Console-Actor");
+    if (!actor) return Promise.resolve(SYSTEM);
+    const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
+    return scopes.forUser(actor, groups, consoleUid(req));
+  }
+  // Wie consoleScope, aber bei nicht erreichbarer Rechteverwaltung (Modus on) 503 statt offener
+  // Antwort; liefert dann null.
+  async function consoleScopeOr503(req, res) {
+    try {
+      return await consoleScope(req);
+    } catch (err) {
+      console.error("tickets: Kundenkreis des Console-Aufrufers nicht prüfbar:", err && err.message);
+      res.status(503).json({ error: "Kundenkreis nicht prüfbar" });
+      return null;
+    }
+  }
+  // Ticket-Prüffunktion (oder null) um den Kundenkreis ergänzt: ein Ticket eines fremden Kunden gilt
+  // als unsichtbar. Für unbeschränkte Kreise und SYSTEM bleibt `visible` unverändert.
+  function scopedVisible(visible, sc) {
+    if (!sc.restricted) return visible;
+    const stmt = db.prepare("SELECT customer_id FROM tickets WHERE id = ?");
+    return (id) => {
+      const row = stmt.get(Number(id));
+      return !!row && sc.has(row.customer_id) && (!visible || visible(id));
+    };
   }
 
   // Zentrales Protokoll (P12): settings holt ticket_events (Änderungsarten), api_audit,
@@ -307,13 +343,15 @@ function createApp(options = {}) {
   app.get("/api/internal/attention", async (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "attention");
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const visible = await consoleVisibility(req);
-    let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames(), scope: SYSTEM }); // intern: Kundenkreis des Console-Aufrufers folgt in P6
+    let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames(), scope: sc });
     // Wiederkehrende Störungen (Paket D2) tragen ihre Vorfälle in ticketIds: sichtbar, wenn einer davon
     // sichtbar ist. Das Feld bleibt intern.
     if (visible) items = items.filter((it) => { if (Array.isArray(it.ticketIds)) return it.ticketIds.some((id) => visible(id)); const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
     items = items.map(({ ticketIds, ...rest }) => rest);
-    res.json({ items });
+    return res.json({ items });
   });
 
   // Aktionskatalog für den Assistenten (Paket P5): Übergabe-Ziele dieser App. Gleicher Schutz wie
@@ -326,7 +364,7 @@ function createApp(options = {}) {
   // Fristen der Verträge (Paket P17 fristen): Normalform {kind, title, due, daysLeft, url, severity}
   // je Vertrag mit Ablaufdatum, für die Fristen-Zentrale der Kundenakte und den Monatsbericht.
   // Ohne `customer` alle Kunden (Dashboard-Kachel). Keine Beträge, keine Konditionen.
-  app.get("/api/internal/deadlines", (req, res) => {
+  app.get("/api/internal/deadlines", async (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     const raw = String(req.query.customer || "").trim();
     if (raw && !/^[0-9a-f-]{8,64}$/i.test(raw)) return res.status(400).json({ error: "Ungültiger Kunde" });
@@ -334,9 +372,11 @@ function createApp(options = {}) {
     const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
     if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
     logConsoleCaller(req, "deadlines");
-    const items = CONTRACT_REMINDERS.deadlineItems(db, { customerCentralId: raw || null, days, baseUrl: PUBLIC_BASE_URL, scope: SYSTEM }); // intern (P6)
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
+    const items = CONTRACT_REMINDERS.deadlineItems(db, { customerCentralId: raw || null, days, baseUrl: PUBLIC_BASE_URL, scope: sc });
     items.sort((a, b) => a.daysLeft - b.daysLeft || a.title.localeCompare(b.title, "de"));
-    res.json({ items, days, customer: raw || null });
+    return res.json({ items, days, customer: raw || null });
   });
 
   // Startseite „Meine Tickets": zwei Zahlen für den Aufrufer (X-Console-Actor). Ohne Aufrufer gibt
@@ -348,8 +388,10 @@ function createApp(options = {}) {
     const raw = String(req.query.customer || "").trim();
     const customerCentralId = /^[0-9a-f-]{8,64}$/i.test(raw) ? raw : null;
     if (raw && !customerCentralId) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const visible = await consoleVisibility(req);
-    res.json(CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible, scope: SYSTEM })); // intern (P6)
+    return res.json(CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible, scope: sc }));
   });
 
   app.get("/api/internal/search", async (req, res) => {
@@ -358,10 +400,12 @@ function createApp(options = {}) {
     const q = String(req.query.q || "").trim();
     if (q.length < 2) return res.json({ results: [] });
     const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 20));
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const visible = await consoleVisibility(req);
-    let results = CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL, scope: SYSTEM }); // intern (P6)
+    let results = CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL, scope: sc });
     if (visible) results = results.filter((r) => { const m = /#\/tickets\/(\d+)/.exec(String(r.url || "")); return !m || visible(m[1]); });
-    res.json({ results });
+    return res.json({ results });
   });
 
   // Kundenportal (Spec §1.2, Schritt 1+2): nur lesende Endpunkte, nur Dienst-Token von portal,
@@ -440,6 +484,10 @@ function createApp(options = {}) {
     logConsoleCaller(req, "summary");
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).end();
+    // Fremder Kunde des Aufrufers: dieselbe Antwort wie ein unbekannter.
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
+    if (!sc.has(row.id)) return res.status(404).end();
     const visible = await consoleVisibility(req);
     // Projektzeilen nur mit „projekte.sehen" (wie die Angebote unten); Betragsprozent nur zusätzlich mit „preise.sehen".
     const canProjects = await consoleHasPerm(req, "projekte.sehen");
@@ -459,7 +507,7 @@ function createApp(options = {}) {
     }
     // Zufriedenheit (P16 csat): Kachel direkt hinter den Zählern, nur mit dem Recht der Berichte (wie die
     // Auswertung selbst) und nur, wenn es etwas zu zeigen gibt.
-    const csatItem = CSAT.summaryItem(db, row, { url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/stats", row.central_id), scope: SYSTEM }); // intern (P6)
+    const csatItem = CSAT.summaryItem(db, row, { url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/stats", row.central_id), scope: sc });
     if (csatItem && await consoleHasPerm(req, "abrechnung.sehen")) {
       let at = items.map((it) => it.kind).lastIndexOf("count");
       at = at < 0 ? 0 : at + 1;
@@ -490,7 +538,7 @@ function createApp(options = {}) {
     const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
     if (groups.includes("admins")) return true;
     try {
-      const answer = await PERMISSIONS.PERMS.permissionsFor(actor);
+      const answer = await PERMISSIONS.PERMS.permissionsFor(actor, consoleUid(req));
       return !PERMISSIONS.PERMS.isLocked(answer) && answer.permissions.has(key);
     } catch {
       return false;
@@ -507,7 +555,7 @@ function createApp(options = {}) {
       try {
         if (groups.includes("admins")) withPrices = true;
         else {
-          const answer = await PERMISSIONS.PERMS.permissionsFor(actor);
+          const answer = await PERMISSIONS.PERMS.permissionsFor(actor, consoleUid(req));
           // fail-closed: bei nicht erreichbarer Rechteverwaltung (gesperrte Antwort) kein Betrag
           withPrices = !PERMISSIONS.PERMS.isLocked(answer) && answer.permissions.has("preise.sehen");
         }
@@ -531,9 +579,12 @@ function createApp(options = {}) {
   // Welche Tickets hängen an diesem zentralen Kontakt (Ansprechpartner, Portal-Antworten) oder an
   // seiner Adresse (Melder)? Nur Nummer, Titel, Status und Rolle — keine Inhalte; die Auskunft
   // nennt, WO Daten liegen. Dieselbe Auth wie die Console-Endpunkte oben (immer 404).
-  app.get("/api/internal/contacts/:contactId/auskunft", (req, res) => {
+  app.get("/api/internal/contacts/:contactId/auskunft", async (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "auskunft");
+    // Mit genanntem Aufrufer nur Tickets seines Kundenkreises (Spec 4.5); ohne Aufrufer alle.
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const id = String(req.params.contactId || "").slice(0, 64);
     const email = String(req.query.email || "").trim().toLowerCase().slice(0, 254);
     const rows = db.prepare(
@@ -542,12 +593,13 @@ function createApp(options = {}) {
               (@email != '' AND lower(t.reporter_email) = @email) AS asReporter,
               EXISTS (SELECT 1 FROM ticket_comments c WHERE c.ticket_id = t.id AND c.origin_contact_id = @id) AS asAuthor
          FROM tickets t
-        WHERE t.contact_central_id = @id
+        WHERE (t.contact_central_id = @id
            OR (@email != '' AND lower(t.reporter_email) = @email)
-           OR EXISTS (SELECT 1 FROM ticket_comments c WHERE c.ticket_id = t.id AND c.origin_contact_id = @id)
+           OR EXISTS (SELECT 1 FROM ticket_comments c WHERE c.ticket_id = t.id AND c.origin_contact_id = @id))
+          AND ${sc.sql("t.customer_id")}
         ORDER BY t.number ASC LIMIT 1000`
     ).all({ id, email });
-    res.json({
+    return res.json({
       tickets: rows.map((r) => ({
         nummer: r.number, titel: r.title, status: r.status, angelegt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
         rolle: [r.asContact ? "Ansprechpartner" : null, r.asReporter ? "Melder" : null, r.asAuthor ? "Antwort im Portal" : null].filter(Boolean),
@@ -572,8 +624,11 @@ function createApp(options = {}) {
     const deviceKey = String(req.query.device || "").trim().slice(0, 40);
     if (!centralId || !deviceKey) return res.status(404).end();
     logConsoleCaller(req, "devices/tickets");
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
+    // Fremder Kunde des Aufrufers: dieselbe Antwort wie ein unbekannter (Spec 4.5).
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
-    if (!customer) return res.json({ open: [], closed: [], canCreate: await consoleHasPerm(req, "tickets.anlegen") });
+    if (!customer || !sc.has(customer.id)) return res.json({ open: [], closed: [], canCreate: await consoleHasPerm(req, "tickets.anlegen") });
     // Sichtbarkeit des Aufrufers (X-Console-Actor/-Groups): ohne „Alle Tickets sehen“ nur die eigenen
     // bzw. die der Rolle — dieselbe Regel wie die Ticketliste.
     const visible = await consoleVisibility(req);
@@ -598,7 +653,7 @@ function createApp(options = {}) {
       .sort((a, b) => (b.resolved_at || b.closed_at || b.updated_at) - (a.resolved_at || a.closed_at || a.updated_at))
       .slice(0, 10)
       .map(toItem);
-    res.json({ open, closed, canCreate });
+    return res.json({ open, closed, canCreate });
   });
 
   // --- Wiederkehrende Störungen (Paket D2): Hinweis auf der doku-Geräteseite ----------------------
@@ -612,8 +667,10 @@ function createApp(options = {}) {
     const deviceKey = String(req.query.device || "").trim().toLowerCase();
     if (!centralId || !/^[gr][1-9][0-9]{0,11}$/.test(deviceKey)) return res.status(404).end();
     logConsoleCaller(req, "recurrences");
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
-    if (!customer || !VIS.isActiveCustomerId(db, customer.id)) return res.json({ items: [] });
+    if (!customer || !VIS.isActiveCustomerId(db, customer.id) || !sc.has(customer.id)) return res.json({ items: [] });
     const visible = await consoleVisibility(req);
     const now = Date.now();
     const rows = db
@@ -645,30 +702,42 @@ function createApp(options = {}) {
     if (!query.ok) return res.status(400).json({ error: query.error });
     if (!consoleHeader(req, "X-Console-Actor")) return res.json({ groups: [] });
     logConsoleCaller(req, "related");
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
+    // Kundenkreis (Spec 4.5): Tickets fremder Kunden gelten als unsichtbar; ein fremder Kunde als
+    // Bezug liefert nichts (auch keine Vertragsnamen), wie ein unbekannter.
+    if (sc.restricted && query.ref.app === "customers" && query.ref.type === "customer") {
+      const local = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(String(query.ref.id));
+      if (!local || !sc.has(local.id)) return res.json({ groups: [] });
+    }
     const [visible, canQuotes, canProjects] = await Promise.all([
       consoleVisibility(req), consoleHasPerm(req, "angebote.sehen"), consoleHasPerm(req, "projekte.sehen"),
     ]);
-    res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL, domain: DOMAIN, visible, canQuotes, canProjects }) });
+    return res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL, domain: DOMAIN, visible: scopedVisible(visible, sc), canQuotes, canProjects }) });
   });
 
   // --- Offboarding (doku, Paket rmm-p1-offboarding): offene Tickets eines Technikers -----------
   // Nur lesend, dieselbe Auth/Antwortregel wie oben. `user` ist der Anmeldename (tickets.assignee).
   // Umgehängt wird in tickets selbst (Liste gefiltert nach Zuständigem → Sammelaktion), deshalb
   // liefert die Antwort den passenden Link mit.
-  app.get("/api/internal/offboarding", (req, res) => {
+  // `user` ist der Techniker, um den es geht — nicht der Aufrufer. Mit genanntem Aufrufer
+  // (X-Console-Actor) nur Tickets aus dessen Kundenkreis (Spec 4.5).
+  app.get("/api/internal/offboarding", async (req, res) => {
     if (!consoleAuthOk(req, ["doku"])) return res.status(404).end();
     const user = String(req.query.user || "").trim().slice(0, 150);
     if (!user) return res.status(404).end();
     logConsoleCaller(req, "offboarding");
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const rows = db
       .prepare(
         `SELECT t.id, t.number, t.title, t.status, t.updated_at, c.name AS customer_name FROM tickets t
            LEFT JOIN customers c ON c.id = t.customer_id
-          WHERE lower(t.assignee) = lower(?) ORDER BY t.updated_at DESC`
+          WHERE lower(t.assignee) = lower(?) AND ${sc.sql("t.customer_id")} ORDER BY t.updated_at DESC`
       )
       .all(user)
       .filter((r) => !DEVICE_TICKET_CLOSED.has(r.status));
-    res.json({
+    return res.json({
       count: rows.length,
       items: rows.slice(0, 50).map((r) => ({
         id: r.id, label: ticketLabel(r.number), title: r.title, customer: r.customer_name || "",
@@ -682,15 +751,25 @@ function createApp(options = {}) {
   // Tickets, Kommentare (ohne interne), Zeiten, Verträge, Angebote (JSON + CSV) und
   // Einsatzprotokolle (PDF) eines Kunden. Geheimnis wie oben (404), danach nur der Kundenstamm als
   // Aufrufer, 3 Exporte je Kunde und Stunde (lib/customer-export-kit.js).
-  const exportCustomer = EXPORT_KIT.exportHandler({
-    app: "tickets",
-    version: require("./package.json").version,
-    build: (centralId, envelope) => buildTicketsExport(db, centralId, envelope, { brandName: BRAND_NAME }),
-  });
-  app.get("/api/internal/export", (req, res) => {
+  // Mit genanntem Aufrufer (Spec 4.5): ein Kunde außerhalb seines Kreises antwortet wie ein
+  // unbekannter (envelope.notFound). Die Drossel ist eine für alle Anfragen.
+  const exportLimiter = EXPORT_KIT.createExportLimiter();
+  const exportVersion = require("./package.json").version;
+  app.get("/api/internal/export", async (req, res) => {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "export");
-    return exportCustomer(req, res);
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
+    return EXPORT_KIT.exportHandler({
+      app: "tickets",
+      version: exportVersion,
+      limiter: exportLimiter,
+      build: (centralId, envelope) => {
+        const local = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
+        if (local && !sc.has(local.id)) return envelope.notFound();
+        return buildTicketsExport(db, centralId, envelope, { brandName: BRAND_NAME });
+      },
+    })(req, res);
   });
 
   // --- Geräteliste (doku, Paket T2 2026-09-24): offene Tickets je Gerät, gebündelt ---------------
@@ -709,8 +788,10 @@ function createApp(options = {}) {
       .slice(0, 200);
     if (!centralId || keys.length === 0) return res.json({ items: [] });
     logConsoleCaller(req, "devices/tickets-by-device");
+    const sc = await consoleScopeOr503(req, res);
+    if (!sc) return undefined;
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
-    if (!customer) return res.json({ items: keys.map((k) => ({ device: k, open: 0 })) });
+    if (!customer || !sc.has(customer.id)) return res.json({ items: keys.map((k) => ({ device: k, open: 0 })) });
     const placeholders = keys.map(() => "?").join(",");
     const visible = await consoleVisibility(req);
     const rows = db
@@ -728,7 +809,7 @@ function createApp(options = {}) {
       if (visible && !visible(r.id)) continue;
       counts.set(r.device_key, (counts.get(r.device_key) || 0) + 1);
     }
-    res.json({ items: keys.map((k) => ({ device: k, open: counts.get(k) || 0 })) });
+    return res.json({ items: keys.map((k) => ({ device: k, open: counts.get(k) || 0 })) });
   });
 
   // --- Wissensdatenbank (know, Ausbau-Runde 2026-09-24 "Rückverweise"): welche(s) Ticket(s) hat
@@ -1076,6 +1157,13 @@ function createApp(options = {}) {
     notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
   });
   app.scopes = scopes;
+  // Besitzer-/Kontoprüfung über settings (aktiv? heutige Uid?) für API-Schlüssel, Webhooks und den
+  // Kundenkreis von Empfängern und Kalender-Feed (lib/notify-scope.js, Welle 2 P7).
+  const API_KEYS = require("./lib/api-keys");
+  const apiOwnerActive = options.apiOwnerActive || API_KEYS.createOwnerCheck();
+  const recipientScope = require("./lib/notify-scope").createRecipientScope({ db, scopes, ownerCheck: apiOwnerActive });
+  N.setRecipientScope(recipientScope);
+  app.recipientScope = recipientScope;
   app.scopeGuard = scopes.guard(require("./lib/scope-map")(db));
   app.use(app.scopeGuard);
 
@@ -3116,7 +3204,8 @@ function createApp(options = {}) {
         if (!report) continue;
         const buffer = await monthlyReportPdfBuffer(report);
         const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
-        const r = await stackMail.notify({
+        // Kundenkreis (P7): nur Empfänger, die den Kunden sehen; Gruppen filtert settings (customerId).
+        const reportPayload = await recipientScope.scopePayload({
           app: "tickets",
           event: "tickets.report_monthly",
           recipients: reportRecipients,
@@ -3124,7 +3213,8 @@ function createApp(options = {}) {
           text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
           dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
           attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
-        });
+        }, c.id);
+        const r = reportPayload ? await stackMail.notify(reportPayload) : { ok: true, sent: 0 };
         if (r && r.ok) sentCustomers += 1;
         else {
           allOk = false;
@@ -3184,6 +3274,7 @@ function createApp(options = {}) {
     recipients: () => staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked }),
     baseUrl: PUBLIC_BASE_URL,
     isDemoCustomer: (database, customerId) => BILLING.isDemoCustomer(database, customerId),
+    recipientScope,
   });
   app.runContractReminderJob = async (now = Date.now(), opts = {}) => {
     if (!serviceAuth.canCall("settings")) return { skipped: "kein-secret" };
@@ -5984,6 +6075,7 @@ function createApp(options = {}) {
     absences: () => profileClient.absences(),
     permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked,
     baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME,
+    feedScope: (username) => recipientScope.scopeOf(username),
   });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
@@ -6482,7 +6574,7 @@ function createApp(options = {}) {
       const ticket = Number.isInteger(ticketId) && ticketId > 0 ? q.ticket.get(ticketId) : null;
       if (!ticket || ticket.customer_id !== customerId) return res.status(400).json({ error: "Ticket gehört nicht zu diesem Kunden" });
     }
-    const report = leistungsnachweis(db, { customerId, from, to, ticketId });
+    const report = leistungsnachweis(db, { customerId, from, to, ticketId, scope: req.scope });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const ticketPart = ticketId ? `_T-${report.tickets[0] ? report.tickets[0].number : ticketId}` : "";
     const stem = `leistungsnachweis_${report.customer.name.slice(0, 60)}${ticketPart}_${from}_${to}`;
@@ -6844,17 +6936,15 @@ function createApp(options = {}) {
   });
   // --- Öffentliche REST-API v1 + Webhooks (lib/public-api.js, lib/webhooks.js, lib/api-admin.js,
   // Migration 44). /api/public/v1/* liegt wie 3CX im offenen Caddy-Zweig; Schutz = API-Schlüssel.
-  const API_KEYS = require("./lib/api-keys");
-  const apiOwnerActive = options.apiOwnerActive || API_KEYS.createOwnerCheck();
   const publicApi = require("./lib/public-api").install(app, {
     db, VIS, PERMISSIONS, sync, baseUrl: PUBLIC_BASE_URL, internalSecret: INTERNAL_SECRET, dokuUrl: process.env.DOKU_URL || "http://doku:3000",
     rateMax: Number(process.env.API_RATE_MAX) || 120, failMax: Number(process.env.API_FAIL_MAX) || 20,
     actionRateMax: Number(process.env.API_ACTION_RATE_MAX) || 60,
-    ownerActive: apiOwnerActive, fetchImpl: options.apiFetch,
+    ownerActive: apiOwnerActive, fetchImpl: options.apiFetch, scopes,
   });
   app.publicApi = publicApi;
   app.webhooks = require("./lib/webhooks").createWebhooks({
-    db, baseUrl: PUBLIC_BASE_URL, PERMISSIONS, VIS, ownerActive: apiOwnerActive,
+    db, baseUrl: PUBLIC_BASE_URL, PERMISSIONS, VIS, ownerActive: apiOwnerActive, scopes,
     transport: options.webhookTransport, resolveTarget: options.webhookResolve,
     // Glocke + Mail an den Besitzer, wenn sich ein Webhook nach Dauerfehlern abschaltet
     // (settings-Ereignis tickets.webhook_disabled).
@@ -7065,15 +7155,16 @@ function createApp(options = {}) {
   app.setAssistantModel = (fn) => { callAssistantModel = fn; };
 
   // Lesende Suche für die Aktion „Ticket suchen" — läuft serverseitig, es gibt nichts zu bestätigen.
-  // `visibleSql`: Ticket-Sichtbarkeit des Nutzers (PERMISSIONS.visibilitySqlInline, Audit G1).
-  function assistantSearch(query, visibleSql = "") {
+  // `visibleSql`: Ticket-Sichtbarkeit des Nutzers (PERMISSIONS.visibilitySqlInline, Audit G1);
+  // `scope`: Kundenkreis des Nutzers (Pflicht, req.scope).
+  function assistantSearch(query, visibleSql, scope) {
     const like = `%${query}%`;
     const numeric = query.replace(/^t-?/i, "");
     const rows = db
       .prepare(
         `SELECT t.id, t.number, t.title, t.status FROM tickets t
           WHERE (t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
-            AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}${visibleSql}
+            AND ${VIS.activeCustomerSql("t.customer_id", scope)}${visibleSql || ""}
           ORDER BY t.updated_at DESC LIMIT 20`
       )
       .all(like, like, like, numeric);
@@ -7089,8 +7180,8 @@ function createApp(options = {}) {
 
   // Zugang der lesenden Fähigkeiten zu GENAU EINEM Ticket plus die Adressen der Nachbarmodule.
   // Mehr sieht das Modell bei diesen Fähigkeiten nicht (kein Kundenverzeichnis, keine Fremdtickets).
+  // Der Kundenkreis kommt je Anfrage dazu (unten, req.scope).
   const assistantRead = {
-    loadTicket: (ticketId) => assistant.buildTicketContext(db, ticketId),
     links: { runbooks: `https://runbooks.${DOMAIN}`, know: `https://know.${DOMAIN}` },
   };
 
@@ -7116,17 +7207,20 @@ function createApp(options = {}) {
     const username = authUser(req).username;
     const visibleSql = PERMISSIONS.visibilitySqlInline(req, username);
     const visibleRow = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
+    // Kundenkreis (Spec 4.5): Kundenliste, Tickets, Suche und das Laden einzelner Tickets nur aus dem
+    // Kreis des Nutzers. Vorgeschlagene Handlungen laufen danach über die normalen Routen (Riegel).
+    const scope = req.scope;
     const read = {
       ...assistantRead,
-      loadTicket: (ticketId) => (PERMISSIONS.ticketVisible(req, visibleRow.get(Number(ticketId)), username) ? assistantRead.loadTicket(ticketId) : null),
+      loadTicket: (ticketId) => (PERMISSIONS.ticketVisible(req, visibleRow.get(Number(ticketId)), username) ? assistant.buildTicketContext(db, ticketId, { scope }) : null),
     };
     const result = await assistant.interpret({
       message: body.message,
       history: body.history,
-      ctx: assistant.buildContext(db, { visibleSql }),
+      ctx: assistant.buildContext(db, { visibleSql, scope }),
       brandName: BRAND_NAME,
       callModel: callAssistantModel,
-      runSearch: (query) => assistantSearch(query, visibleSql),
+      runSearch: (query) => assistantSearch(query, visibleSql, scope),
       read,
       // Sammel-Katalog vom Kundenstamm (oben): wird hier noch einmal vollständig geprüft; der Host
       // entsteht aus Slug + DOMAIN, nie aus einer Antwort oder dem Request.

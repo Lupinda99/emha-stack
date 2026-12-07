@@ -24,7 +24,14 @@ function parseSubject(raw) {
   }
 }
 
-function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = todayIso() }) {
+// Kundenkreis (Review Welle 1 Nr. 2): Einträge des Kunden, deren Ticket inzwischen bei einem Kunden
+// außerhalb des Kreises liegt, bleiben im Nachweis (es sind Leistungen DIESES Kunden), aber ohne
+// Nummer (0 = „T-0“), Titel, Status und Kategorie des fremden Tickets. Ohne scope bzw. für
+// Unbeschränkte unverändert.
+const FOREIGN_TICKET_TITLE = "Ticket eines anderen Kunden";
+function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = todayIso(), scope = null }) {
+  const foreign = (cid) => !!(scope && !scope.all && !scope.has(cid));
+  const mask = (r) => (foreign(r.ticket_customer_id) ? { ...r, number: 0, title: FOREIGN_TICKET_TITLE, status: null, category: null } : r);
   const customer = db.prepare("SELECT id, name, contact_name, contact_email FROM customers WHERE id = ?").get(customerId);
   if (!customer) return null;
   const params = [customerId, from, to];
@@ -37,14 +44,15 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
     .prepare(
       `SELECT e.id, e.ticket_id, e.contract_id, e.author, e.minutes, e.billable, e.description, e.worked_on,
               e.activity_type, e.started_at, e.ended_at, e.location, e.subject_kind, e.subject_ref_json, e.km,
-              t.number, t.title, t.status, t.category, u.name AS author_name
+              t.number, t.title, t.status, t.category, t.customer_id AS ticket_customer_id, u.name AS author_name
        FROM time_entries e
        JOIN tickets t ON t.id = e.ticket_id
        LEFT JOIN users_seen u ON u.username = e.author
        WHERE e.customer_id = ? AND e.worked_on >= ? AND e.worked_on <= ?${ticketSql}
        ORDER BY e.worked_on ASC, e.id ASC`
     )
-    .all(...params);
+    .all(...params)
+    .map(mask);
 
   const types = AT.typeMap(db);
   const byTicket = new Map();
@@ -98,14 +106,15 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
   const materialRows = db
     .prepare(
       `SELECT m.id, m.ticket_id, m.name, m.article_no, m.quantity, m.unit, m.unit_price_cents, m.serial_no, m.used_on, m.created_by,
-              t.number, t.title, u.name AS created_by_name
+              t.number, t.title, t.customer_id AS ticket_customer_id, u.name AS created_by_name
        FROM ticket_materials m
        JOIN tickets t ON t.id = m.ticket_id
        LEFT JOIN users_seen u ON u.username = m.created_by
        WHERE m.customer_id = ? AND m.used_on >= ? AND m.used_on <= ?${matTicketSql}
        ORDER BY m.used_on ASC, m.id ASC`
     )
-    .all(...matParams);
+    .all(...matParams)
+    .map(mask);
   const materials = materialRows.map((m) => ({
     id: m.id, ticketId: m.ticket_id, ticketNumber: m.number, ticketTitle: m.title,
     name: m.name, articleNo: m.article_no, quantity: m.quantity, unit: m.unit,
