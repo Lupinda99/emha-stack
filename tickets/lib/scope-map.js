@@ -111,7 +111,7 @@ module.exports = function scopeMap(db) {
     { method: "GET", path: "/api/billing/unit-classes", class: "global" },
     { method: "PUT", path: "/api/billing/unit-classes", class: "nur-unbeschraenkt", note: "globaler Katalog" },
     { method: "GET", path: /^\/api\/billing\/(overview|preview)$/, class: "liste" },
-    { method: "GET,POST", path: "/api/billing/runs", class: "liste", note: "POST: alle Zielkunden req.scope.require(); „alle Kunden“ nur unbeschränkt" },
+    { method: "GET,POST", path: "/api/billing/runs", class: "liste", note: "POST: Zielkunde req.scope.require(); „alle Kunden“ = alle Kunden im Kreis" },
     { path: "/api/billing/runs/:id", class: "kunde", customer: resolve("billingRun") },
     { path: "/api/billing/runs/:id/*", class: "kunde", customer: resolve("billingRun") },
 
