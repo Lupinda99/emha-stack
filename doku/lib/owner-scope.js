@@ -7,8 +7,12 @@
 // einer Angabe des Kontos selbst (Name, Kopfzeile, Regel). Mit dem Merkmal rechnet forUser mit der
 // Admin-Gruppe, also „alle" wie in der Oberfläche.
 //
-// Eine Sitzung (session()) gilt für EINEN Durchlauf: Verzeichnis höchstens einmal abrufen, Kreis je
-// Konto höchstens einmal rechnen. Ergebnis von scopeOf(name, {uid}):
+// Verzeichnis (Nachzug 2, N1): prozessweit geteilt, höchstens DIRECTORY_TTL_MS alt. Scheitert ein
+// Abruf, gilt die LETZTE GUTE Antwort weiter (Alter im Log) — ein Superuser bleibt so auch bei einem
+// settings-Ausfall unbeschränkt, ein Entzug wirkt erst, wenn settings wieder antwortet. Nur wenn es nie
+// eine gab, ist der Kreis „nicht ermittelbar“. Neuer Versuch frühestens nach DIRECTORY_TTL_MS.
+// Eine Sitzung (session()) gilt für EINEN Durchlauf: Kreis je Konto höchstens einmal rechnen.
+// Ergebnis von scopeOf(name, {uid}):
 //   null    Kundenkreis aus (SCOPE_ENFORCE=off) oder kein Kundenkreis verdrahtet → nichts schneiden
 //   Scope   der heutige Kreis (bei log offen, meldet aber, was on auslassen würde)
 //   wirft   Kreis nicht ermittelbar (settings bei on nicht erreichbar) → Aufrufer lässt die Handlung aus
@@ -17,25 +21,77 @@
 const stackScope = require("@emha/stack-core/stack-scope");
 
 const ADMIN_GROUPS = ["admins"]; // = adminGroups-Vorgabe von createScope in server.js
-const RULE_OUT_OF_SCOPE = "übersprungen (Kundenkreis): Kunde liegt außerhalb des Kreises des Regel-Anlegers.";
-const RULE_SCOPE_UNKNOWN = "übersprungen (Kundenkreis): Kreis des Regel-Anlegers nicht ermittelbar (settings nicht erreichbar).";
+const RULE_OUT_OF_SCOPE = "übersprungen (Kundenkreis): Kunde liegt außerhalb des Kreises des Regel-Verantwortlichen.";
+const RULE_OWNER_GONE = "übersprungen (Kundenkreis): Verantwortlicher der Regel ist nicht mehr im Verzeichnis — Regel übergeben oder löschen.";
+const RULE_OWNER_AMBIGUOUS = "übersprungen (Kundenkreis): Verantwortlicher der Regel ist nicht eindeutig (mehrere Konten mit dieser Mail) — Regel neu speichern.";
+// Authentik-Uid, wie sie Caddy/Authentik in X-Authentik-Uid durchreicht (gleiche Form wie lib/rmm-api.js).
+const UID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
-function createOwnerScopes({ scopes, fetchUsers = () => require("./settings-users").fetchUsers(), mode = () => stackScope.scopeEnforce() } = {}) {
-  function session({ directory } = {}) {
-    let dirP = directory !== undefined ? Promise.resolve(directory) : null;
-    const loadDir = () => dirP || (dirP = Promise.resolve().then(fetchUsers).catch(() => null));
+// Eintrag im Verzeichnis: zuerst über die Uid (strictUid: NUR darüber), dann Benutzername, dann Mail
+// (created_by/responsible_by ist currentUser(): die Mail, sonst der Benutzername). Mehrere Treffer
+// (Authentik erzwingt keine eindeutige Mail) → ambiguous, nie „irgendeiner".
+function lookup(dir, name, uid, { strictUid = false } = {}) {
+  if (uid) {
+    const byUid = dir.find((d) => d && d.uid && d.uid === uid);
+    if (byUid || strictUid) return { hit: byUid || null, ambiguous: false };
+  }
+  const lower = String(name || "").trim().toLowerCase();
+  if (!lower) return { hit: null, ambiguous: false };
+  for (const field of lower.includes("@") ? ["username", "email"] : ["username"]) {
+    const all = dir.filter((d) => d && String(d[field] || "").toLowerCase() === lower);
+    if (all.length === 1) return { hit: all[0], ambiguous: false };
+    if (all.length > 1) return { hit: null, ambiguous: true };
+  }
+  return { hit: null, ambiguous: false };
+}
+
+// Verantwortlicher einer Regel aus der Anfrage (Nachzug 2, N2/N3): Name wie created_by, Uid nur in
+// gültiger Form (sonst null — dann Nachschlagen über den Namen).
+function responsibleOf(req, currentUser) {
+  const get = (h) => (req && typeof req.get === "function" ? req.get(h) : req && typeof req.header === "function" ? req.header(h) : "") || "";
+  const uid = String(get("X-Authentik-Uid")).trim();
+  return { name: currentUser(req), uid: UID_RE.test(uid) ? uid : null };
+}
+// Kein „übersprungen“: der Aufrufer versucht es im nächsten Takt erneut (Alarm) bzw. bucht den Lauf als
+// fehlgeschlagen (Automatik, ein Ereignis wird nicht nachgeholt).
+const RULE_SCOPE_UNKNOWN = "Kundenkreis: Kreis des Regel-Verantwortlichen nicht ermittelbar (settings nicht erreichbar).";
+const DIRECTORY_TTL_MS = 60_000;
+
+function createOwnerScopes({
+  scopes, fetchUsers = () => require("./settings-users").fetchUsers(), mode = () => stackScope.scopeEnforce(),
+  now = Date.now, log = console,
+} = {}) {
+  let good = null;       // { list, at } — letzte gute Antwort
+  let triedAt = -Infinity;
+  let inflight = null;
+  function directory() {
+    if (now() - triedAt < DIRECTORY_TTL_MS) return Promise.resolve(good ? good.list : null);
+    if (!inflight) {
+      inflight = (async () => {
+        triedAt = now();
+        let list = null;
+        try { list = await fetchUsers(); } catch { list = null; }
+        if (Array.isArray(list)) { good = { list, at: now() }; return list; }
+        if (good) {
+          log.warn(`Kundenkreis: settings-Verzeichnis nicht erreichbar, nutze die letzte gute Antwort (${Math.round((now() - good.at) / 1000)} s alt).`);
+          return good.list;
+        }
+        log.warn("Kundenkreis: settings-Verzeichnis nicht erreichbar und noch nie geladen — Kreis der Verantwortlichen nicht ermittelbar.");
+        return null;
+      })().finally(() => { inflight = null; });
+    }
+    return inflight;
+  }
+
+  function session({ directory: given } = {}) {
+    let dirP = given !== undefined ? Promise.resolve(given) : null;
+    const loadDir = () => dirP || (dirP = directory());
     const cache = new Map();
 
     async function entry(name, uid) {
       const dir = await loadDir();
-      if (!Array.isArray(dir)) return { dir: null, hit: null };
-      const lower = String(name || "").toLowerCase();
-      // created_by/owner ist currentUser(): die Mail, sonst der Benutzername — beides nachschlagen.
-      const hit = (uid && dir.find((d) => d && d.uid && d.uid === uid))
-        || dir.find((d) => d && String(d.username || "").toLowerCase() === lower)
-        || (lower.includes("@") ? dir.find((d) => d && String(d.email || "").toLowerCase() === lower) : null)
-        || null;
-      return { dir, hit };
+      if (!Array.isArray(dir)) return { dir: null, hit: null, ambiguous: false };
+      return { dir, ...lookup(dir, name, uid) };
     }
 
     async function known(name) {
@@ -44,39 +100,57 @@ function createOwnerScopes({ scopes, fetchUsers = () => require("./settings-user
       return dir ? Boolean(hit) : null;
     }
 
-    function scopeOf(name, { uid } = {}) {
-      const owner = String(name || "").trim();
-      if (!scopes || mode() === "off" || !owner) return Promise.resolve(null);
-      const key = `${owner.toLowerCase()}|${uid || ""}`;
-      if (!cache.has(key)) {
-        const p = (async () => {
-          const { hit } = await entry(owner, uid);
-          // Exakter Name aus dem Verzeichnis (settings vergleicht den Benutzernamen genau), Uid von dort
-          // (ohne Uid gilt eine eigene Benutzerzeile als „beschränkt, leer").
-          const exact = hit ? hit.username : owner;
-          const theUid = (hit && hit.uid) || uid || undefined;
-          return scopes.forUser(exact, hit && hit.superuser === true ? ADMIN_GROUPS : [], theUid);
-        })();
-        // Fehler nicht cachen über den Durchlauf hinaus — die Sitzung lebt ohnehin nur einen Lauf.
-        cache.set(key, p);
-      }
+    // Kreis eines Verzeichnis-Eintrags: exakter Name (settings vergleicht genau), Uid von dort, Admin-
+    // Gruppe nur mit dem Merkmal aus dem Verzeichnis. Je Sitzung je Konto höchstens einmal gerechnet.
+    function scopeOfEntry(hit, fallbackName, uid) {
+      const exact = hit ? hit.username : fallbackName;
+      const theUid = (hit && hit.uid) || uid || undefined;
+      const key = `${String(exact).toLowerCase()}|${theUid || ""}|${hit && hit.superuser === true ? "su" : ""}`;
+      if (!cache.has(key)) cache.set(key, scopes.forUser(exact, hit && hit.superuser === true ? ADMIN_GROUPS : [], theUid));
       return cache.get(key);
     }
 
-    // Regel-Anleger (Alarm- und Automatik-Regeln, Review W4 doku Nr. 1): wirkt die Regel von
-    // `createdBy` heute noch für diesen Kunden? → { ok: true } | { ok: false, reason }.
-    //   off, ohne Kunde, Anleger leer / nicht (mehr) im Verzeichnis → ok (Firmenregel, wie bisher)
+    // Job-Besitzer, Mesh-Konten: wie bisher Uid, dann Name/Mail; eine mehrdeutige Mail trifft niemanden
+    // (Kreis dann für den rohen Namen, nie Superuser).
+    async function scopeOf(name, { uid } = {}) {
+      const owner = String(name || "").trim();
+      if (!scopes || mode() === "off" || !owner) return null;
+      const { hit } = await entry(owner, uid);
+      return scopeOfEntry(hit, owner, uid);
+    }
+
+    // Wirkt eine Alarm- oder Automatik-Regel heute noch für diesen Kunden? Geprüft wird ihr
+    // VERANTWORTLICHER (wer sie zuletzt angelegt/geändert/geschaltet hat, Nachzug 2 N2/N3), Altregeln
+    // ohne Verantwortlichen über created_by. → { ok: true } | { ok: false, reason } | { ok: false, retry: true, reason }
+    //   off, ohne Kunde, Altregel mit leerem oder unbekanntem Anleger → ok (Firmenregel, wie bisher)
+    //   Verantwortlicher mit Uid: nur über die Uid; nicht (mehr) im Verzeichnis → on: übersprungen, log: Warnung
+    //   mehrdeutige Mail (Verantwortlicher oder Altregel) → wie „nicht im Verzeichnis" (strenger), nie Superuser
     //   Kunde im heutigen Kreis (Superuser, Unbeschränkte: immer) → ok; log: ok, has() meldet
-    //   Kreis nicht ermittelbar (settings bei on aus) → nicht ok, nie „alle"
-    async function allowsRule(createdBy, customerId) {
+    //   Kreis nicht ermittelbar (settings bei on aus, nie ein Verzeichnis) → retry: nie „alle", nie endgültig (N1)
+    async function allowsRule(rule, customerId) {
       if (!scopes || mode() === "off" || customerId == null) return { ok: true };
-      const creator = String(createdBy || "").trim();
-      if (!creator || (await known(creator)) === false) return { ok: true };
+      const r = rule && typeof rule === "object" ? rule : { created_by: rule };
+      const respName = String(r.responsible_by || "").trim();
+      const respUid = String(r.responsible_uid || "").trim();
+      const responsible = Boolean(respName || respUid);
+      const name = responsible ? respName : String(r.created_by || "").trim();
+      if (!name && !respUid) return { ok: true };
+      const notKnowable = () => (mode() === "on" ? { ok: false, retry: true, reason: RULE_SCOPE_UNKNOWN } : { ok: true });
+      const dir = await loadDir();
+      if (!Array.isArray(dir)) return notKnowable();
+      const found = lookup(dir, name, respUid || null, { strictUid: Boolean(respUid) });
+      if (!found.hit) {
+        if (!responsible && !found.ambiguous) return { ok: true };
+        const reason = found.ambiguous ? RULE_OWNER_AMBIGUOUS : RULE_OWNER_GONE;
+        if (mode() === "on") return { ok: false, reason };
+        log.warn(`Kundenkreis (log, on würde überspringen): Regel ${r.id != null ? r.id : "?"} — ${reason}`);
+        return { ok: true };
+      }
       let sc;
       try {
-        sc = await scopeOf(creator);
+        sc = await scopeOfEntry(found.hit, name, respUid || undefined);
       } catch {
-        return mode() === "on" ? { ok: false, reason: RULE_SCOPE_UNKNOWN } : { ok: true };
+        return notKnowable();
       }
       return !sc || sc.has(customerId) ? { ok: true } : { ok: false, reason: RULE_OUT_OF_SCOPE };
     }
@@ -86,4 +160,4 @@ function createOwnerScopes({ scopes, fetchUsers = () => require("./settings-user
   return { session };
 }
 
-module.exports = { createOwnerScopes, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_SCOPE_UNKNOWN };
+module.exports = { createOwnerScopes, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };

@@ -300,7 +300,8 @@ async function notifyInternal(pool, event, { openSecret, stackMail, baseUrl, now
 // Fehlalarm-Schutz); haltState und logAudit sind für Tests einspeisbar.
 // ownerSession() → Sitzung aus lib/owner-scope.js (einmal je Takt): eine Regel wirkt für einen Alarm
 // nur, wenn ihr Anleger den Kunden heute im Kreis hat (Review W4 doku Nr. 1). Sonst steht die
-// Zustellung als übersprungen im Protokoll (je Art endgültig, kein Dauerfeuer).
+// Zustellung als übersprungen im Protokoll (je Art endgültig, kein Dauerfeuer). Ist der Kreis nur
+// nicht ermittelbar (settings aus, Nachzug 2 N1): nichts ins Protokoll, Warnzeile, nächster Takt prüft neu.
 async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), logAudit, holdFor, haltState, env, ownerSession }) {
   const client = await pool.connect();
   try {
@@ -338,7 +339,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
       }
       let sent = 0, failed = 0;
       const owners = typeof ownerSession === "function" ? ownerSession() : null;
-      const ownerCheck = async (rule, alert) => (owners ? owners.allowsRule(rule.created_by, alert.customer_id) : { ok: true });
+      const ownerCheck = async (rule, alert) => (owners ? owners.allowsRule(rule, alert.customer_id) : { ok: true });
       for (const rule of rules) {
         let secret = null;
         for (const alert of alerts) {
@@ -349,6 +350,10 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
           // Ruhezeit: verschoben, nicht verworfen — der nächste Takt nach dem Ende holt es nach.
           if (inQuietHours(rule, now) && !(rule.quiet_except_critical && alert.severity === "critical" && kind !== "resolved")) continue;
           const owner = await ownerCheck(rule, alert);
+          if (!owner.ok && owner.retry) {
+            console.warn(`Alarm-Benachrichtigung: Regel ${rule.id} für Alarm ${alert.id} zurückgestellt — ${owner.reason} Nächster Takt prüft neu.`);
+            continue;
+          }
           if (!owner.ok) {
             console.warn(`Alarm-Benachrichtigung: Regel ${rule.id} für Alarm ${alert.id} ${owner.reason}`);
             await logDelivery(client, rule.id, alert.id, kind, { ok: false, skipped: true, detail: owner.reason, channel: rule.channel });
