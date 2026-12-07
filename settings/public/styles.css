@@ -147,6 +147,12 @@ details.roles-app { padding: 0; }
 /* Kundenkreis (scopes.js) im Rollen-Editor und im Nutzer-Panel; Chips und Felder aus tokens.css. */
 .scope-editor .taginput { margin-bottom: var(--space-2); }
 .scope-modes .hint { display: block; }
+/* Optionsfelder immer untereinander (.check ist inline-flex und stand im breiten Rollen-Editor nebeneinander). */
+.scope-modes { display: grid; }
+/* Rollen-Editor: .field-group setzt margin-top: 0 und überstimmt den Abstand von .stack, deshalb ohne Luft unter Name/Beschreibung. */
+.roles-editor .stack > .scope-editor { margin-top: var(--space-5); }
+/* Feld „Kunden“ stand ohne Abstand unter dem Hinweistext der Option (das Fieldset ist kein .stack). */
+.scope-modes + .scope-targets { margin-top: var(--space-4); }
 .scope-targets[hidden] { display: none; }
 .scope-effective { font-size: var(--fs-sm); }
 .scope-effective ul { margin: var(--space-1) 0 var(--space-2) var(--space-4); padding: 0; }
@@ -195,4 +201,6 @@ form.su-panel-form + .su-section { margin-top: var(--space-5); }
 .field-row:has(#role-desc) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
 @media (max-width: 640px) { .field-row:has(#role-desc) { grid-template-columns: minmax(0, 1fr); } }
 .toolbar > #role-filter { flex: 1 1 16rem; min-width: 0; max-width: none; }
+/* Der leere Trefferhinweis (Live-Region) blieb als Flex-Element samt Lücke stehen: Suchfeld endete ~11 px vor dem Kartenrand. */
+#role-filter-note:empty { margin-left: calc(-1 * var(--space-3)); }
 .roles-list { margin: 0; padding: 0; }

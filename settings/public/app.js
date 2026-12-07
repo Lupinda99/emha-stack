@@ -209,10 +209,28 @@
       .map(({ g, items }) => '<optgroup label="' + escapeHtml(g) + '">' + items.map((x) => '<option value="' + x.id + '"' + (x.id === active.id ? " selected" : "") + ">" + (x.sub ? "› " : "") + escapeHtml(x.title) + "</option>").join("") + "</optgroup>")
       .join("");
   }
+  // Offenes Seitenpanel eines Bereichs (Benutzer): Wechselt die Adresse auf einen anderen Bereich (Zurück-Taste,
+  // Lesezeichen), muss das Panel zu und der Hintergrund-Overlay weg. Der Bereich meldet dafür eine Prüfung an:
+  // Promise<boolean> (false = Nutzer will bleiben, dann kehrt die Adresse zurück). `confirmed`: die
+  // Verwerfen-Rückfrage der Navigationsleiste ist schon beantwortet, nicht noch einmal fragen.
+  let activeRoute = null;
+  let leaveGuard = null;
+  let leaveConfirmed = false;
   async function route() {
     const { section, rest } = currentRoute();
     // Alte Adresse → neue, ohne den Verlauf zu füllen.
     const canonical = "#/" + section.id + (rest.length ? "/" + rest.join("/") : "");
+    if (activeRoute && leaveGuard && section.id !== activeRoute.id) {
+      const confirmed = leaveConfirmed;
+      leaveConfirmed = false;
+      if (!(await leaveGuard(confirmed))) {
+        history.replaceState(null, "", activeRoute.canonical);
+        return;
+      }
+    }
+    leaveConfirmed = false;
+    leaveGuard = null;
+    activeRoute = { id: section.id, canonical };
     if (location.hash && location.hash !== canonical) history.replaceState(null, "", canonical);
     renderNav(section);
     titleEl.textContent = section.title;
@@ -235,7 +253,10 @@
     const a = ev.target.closest && ev.target.closest(".side-nav-link");
     if (!a || !window.stackSaveBar || !window.stackSaveBar.isDirty()) return;
     ev.preventDefault();
-    if (await leaveOk()) location.hash = a.getAttribute("href");
+    if (await leaveOk()) {
+      if (a.getAttribute("href") !== location.hash) leaveConfirmed = true;
+      location.hash = a.getAttribute("href");
+    }
   });
   document.getElementById("nav-select").addEventListener("change", async (ev) => {
     const target = ev.target.value;
@@ -924,7 +945,7 @@
       return;
     }
     view.innerHTML = "";
-    await window.settingsUsers.render(view, { api, me, escapeHtml, toast, fmtDate, secretField, showFieldErrors, actionsEl, mailConfigured: me.mailConfigured });
+    await window.settingsUsers.render(view, { setLeaveGuard: (fn) => { leaveGuard = fn; }, api, me, escapeHtml, toast, fmtDate, secretField, showFieldErrors, actionsEl, mailConfigured: me.mailConfigured });
   }
 
   // --- Apps und Kundenstamm ---------------------------------------------------------------------------

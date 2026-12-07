@@ -115,7 +115,7 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
   };
   const empty = list.length === 0;
   const overlay = openDialog(`
-    <h2>Textbaustein einfügen</h2>
+    <h2>${escapeHtml((ctx && ctx.buttonLabel) || "Textbaustein")} einfügen</h2>
     <form id="rt-form" class="stack" novalidate>
       ${empty
         ? `<p class="muted">Noch keine Textbausteine dieser Art. Persönliche und Team-Bausteine legst du unter <a href="#/stammdaten/textbausteine">Einstellungen → Textbausteine</a> an.</p>`
@@ -187,7 +187,8 @@ function wireTextTemplateButton(textarea, kind, ctx = {}) {
   label.parentNode.insertBefore(row, label);
   row.appendChild(label);
   label.classList.add("field-label"); // behält die Label-Schrift, obwohl es nicht mehr direkt in .field steht
-  row.insertAdjacentHTML("beforeend", `<button type="button" class="btn btn-ghost btn-sm tpl-btn no-print" aria-haspopup="dialog" aria-label="Textbaustein einfügen: ${escapeHtml((ctx && ctx.buttonLabel) || TEXT_TEMPLATE_KINDS[kind].plural)}" title="Textbaustein einfügen — oder /kürzel tippen und Tab drücken">Textbaustein</button>`);
+  const btnLabel = (ctx && ctx.buttonLabel) || "Textbaustein";
+  row.insertAdjacentHTML("beforeend", `<button type="button" class="btn btn-ghost btn-sm tpl-btn no-print" aria-haspopup="dialog" aria-label="${escapeHtml(btnLabel)} einfügen${ctx && ctx.buttonLabel ? "" : `: ${escapeHtml(TEXT_TEMPLATE_KINDS[kind].plural)}`}" title="${escapeHtml(btnLabel)} einfügen — oder /kürzel tippen und Tab drücken">${escapeHtml(btnLabel)}</button>`);
   row.querySelector(".tpl-btn").addEventListener("click", () => openTextTemplatePicker(textarea, kind, ctx));
   // /kürzel + Tab (oder Enter): nur bei einem bekannten Kürzel; sonst bleibt Tab ganz normal Tab.
   // Synchron: preventDefault muss vor dem Standardverhalten (Fokuswechsel/Zeilenumbruch) passieren, deshalb
