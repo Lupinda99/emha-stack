@@ -35,6 +35,10 @@ const CHECK_TYPES = {
                            params: { url: "string", expectStatus: "number?", contains: "string?" }, example: { url: "https://intranet.firma.local/", expectStatus: 200, contains: "" } },
   cert_expiry:           { label: "Zertifikat läuft in weniger als … Tagen ab", probe: true,
                            params: { host: "string", port: "number?", days: "number" }, example: { host: "mail.firma.de", port: 443, days: 21 } },
+  // Agent 2.9 (Abgleich Nr. 15): Zertifikate im Speicher des Geräts (je Betreff das neueste) — nur lesend.
+  local_cert_expiry:     { label: "Zertifikat im Gerätespeicher läuft in weniger als … Tagen ab (ab Agent 2.9)", probe: true, minAgent: "2.9.0",
+                           params: { store: "string", days: "number", subjectContains: "string?" },
+                           example: { store: "LocalMachine\\My", days: 21, subjectContains: "" } },
   disk_health:           { label: "Festplattenzustand (SMART/Speicher-Subsystem) nicht in Ordnung", params: {}, example: {} },
   hyperv_vm:             { label: "Hyper-V-VM läuft nicht („*“ = alle mit automatischem Start)", params: { vm: "string" }, example: { vm: "*" } },
   // Tiefen-Audit A8, P1-5: Uhrzeit des Geräts gegen die Serverzeit (Abweichung beim Empfang der
@@ -90,6 +94,17 @@ function evaluateSnmp(check, status, now = new Date()) {
   }
 }
 const PROBE_TYPES = Object.keys(CHECK_TYPES).filter((t) => CHECK_TYPES[t].probe);
+const { CERT_STORES } = require("./command-state");
+// Proben, die erst ein neuerer Agent kennt: ein älterer meldete „Unbekannte Probe“ — die bekommt er gar nicht
+// erst (agent-extras.js watchExtras).
+function probeKnownBy(version, type) {
+  const min = (CHECK_TYPES[type] || {}).minAgent;
+  if (!min) return true;
+  const pa = String(version || "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = min.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== pb[i]) return (pa[i] || 0) > pb[i];
+  return true;
+}
 const HARDWARE_TYPES = Object.keys(CHECK_TYPES).filter((t) => CHECK_TYPES[t].hardware);
 // Das Inventar kommt täglich; ohne neues seit drei Tagen ist der Zustand unbekannt.
 const HARDWARE_STALE_MS = 3 * 24 * 3600000;
@@ -109,6 +124,7 @@ function bitlockerState(v) {
 const PROBE_FIELDS = {
   eventlog_match: ["log", "source", "eventId", "level", "minutes"],
   ping_host: ["host"], tcp_port: ["host", "port"], http_check: ["url", "contains"], cert_expiry: ["host", "port"],
+  local_cert_expiry: ["store", "subjectContains"],
 };
 function probeParams(check) {
   const p = check.params || {};
@@ -248,6 +264,7 @@ function evaluateCheck(check, { metrics, agent, now, scriptResult, hardware }) {
       return { failed: r.status === "failed", value: `Exit ${r.exit_code ?? "–"}${firstLine ? `: ${firstLine.slice(0, 120)}` : ""}` };
     }
     case "eventlog_match": case "ping_host": case "tcp_port": case "http_check": case "cert_expiry":
+    case "local_cert_expiry":
       return evaluateProbe(check, metrics?.watch?.probes?.[probeKey(check)]);
     case "disk_health": {
       const disks = Array.isArray(metrics?.disk_health) ? metrics.disk_health : null;
@@ -309,6 +326,16 @@ function evaluateProbe(check, r) {
       if (r.error || typeof r.daysLeft !== "number") return { failed: true, value: r.error || "kein Zertifikat" };
       const days = Math.floor(r.daysLeft);
       return { failed: r.daysLeft < Number(p.days), value: `${days} Tage${r.ok === false ? ", Kette ungültig" : ""}${r.last ? ` (${r.last})` : ""}` };
+    }
+    case "local_cert_expiry": {
+      if (r.error) return { failed: true, value: r.error };
+      // Kein Zertifikat: mit Filter fehlt das gesuchte (Alarm), ohne Filter ist der Speicher leer (kein Urteil).
+      if (!(Number(r.n) > 0) || typeof r.daysLeft !== "number") {
+        return p.subjectContains ? { failed: true, value: "kein passendes Zertifikat" } : { failed: false, value: "keine Zertifikate" };
+      }
+      const days = Math.floor(r.daysLeft);
+      const when = days < 0 ? `seit ${-days} Tagen abgelaufen` : `${days} Tage`;
+      return { failed: r.daysLeft < Number(p.days), value: `${when}${r.last ? ` (${r.last})` : ""}, ${r.n} geprüft`.slice(0, 300) };
     }
     default:
       return { failed: false, value: "" };
@@ -511,6 +538,11 @@ function validateCheck(check) {
     if (p.port !== undefined && p.port !== "" && !(Number.isInteger(Number(p.port)) && p.port >= 1 && p.port <= 65535)) return "Port 1 bis 65535.";
     if (!(Number(p.days) >= 1 && Number(p.days) <= 365)) return "Tage: 1 bis 365.";
   }
+  if (check.type === "local_cert_expiry") {
+    if (!CERT_STORES.includes(p.store)) return `Speicher: ${CERT_STORES.join(", ")}.`;
+    if (!(Number(p.days) >= 1 && Number(p.days) <= 365)) return "Tage: 1 bis 365.";
+    if (p.subjectContains && (String(p.subjectContains).length > 100 || /[\u0000-\u001f]/.test(p.subjectContains))) return "Betreff-Filter: bis 100 Zeichen.";
+  }
   if (check.type === "ping_host" && p.maxMs !== undefined && p.maxMs !== "" && !(Number(p.maxMs) >= 1 && Number(p.maxMs) <= 10000)) return "maxMs: 1 bis 10000.";
   if (check.type === "http_check") {
     let u;
@@ -578,6 +610,10 @@ const PARAM_FIELDS = {
   vm:             { label: "VM-Name", placeholder: "*", hint: "„*“ = alle VMs mit automatischem Start" },
   interface:      { label: "Portname", placeholder: "GigabitEthernet1/0/1" },
   maxSkewMinutes: { label: "Höchstens … Minuten Abweichung", min: 1, max: 1440, step: 1, hint: "Gegen die Serverzeit beim Empfang der Messwerte" },
+  store:          { label: "Zertifikatsspeicher", kind: "select", options: [["LocalMachine\\My", "Computer › Eigene Zertifikate"],
+                    ["LocalMachine\\WebHosting", "Computer › Webhosting"], ["LocalMachine\\CA", "Computer › Zwischenzertifizierungsstellen"],
+                    ["LocalMachine\\Root", "Computer › Vertrauenswürdige Stammzertifizierungsstellen"]] },
+  subjectContains:{ label: "Name enthält", placeholder: "mail.firma.de", hint: "Teil des Betreffs oder eines DNS-Namens; leer = alle im Speicher (je Name das neueste)" },
 };
 
 // Sammelrollen für den Geltungsbereich: "alle Server" / "alle Arbeitsplätze" über die Einzelrollen
@@ -759,7 +795,7 @@ function templateLibraryIds(key) {
 }
 
 module.exports = {
-  CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, HARDWARE_TYPES, HARDWARE_STALE_MS, bitlockerState, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
+  CHECK_TYPES, SEVERITIES, PROBE_TYPES, CERT_STORES, probeKnownBy, SNMP_TYPES, HARDWARE_TYPES, HARDWARE_STALE_MS, bitlockerState, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
   PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS, templateLibraryIds,
   ALWAYS_REPORT_TYPES, alwaysReports, templateAlwaysReports,
   diskList, diskVerdict,

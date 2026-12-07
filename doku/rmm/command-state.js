@@ -94,7 +94,11 @@ function taskChangeError(path, action) {
 // eines NEUEN Kontos ist Text. Dieselben Regeln prüft der Agent (Core/LocalUserRules.cs, Testfälle gleich
 // halten in agent29-localusers.test.js und LocalUserRulesTests.cs). Ob eine SID wirklich ein LOKALES Konto
 // ist und ob das letzte aktive Administratorkonto betroffen wäre, weiß nur das Gerät.
-const LOCAL_USER_SID_RE = /^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10}$/;
+// Zertifikatsspeicher, die der Agent lesen darf (CERT_LIST, Probe local_cert_expiry; gleich mit CertTools.cs).
+// CurrentUser\My der angemeldeten Sitzung fehlt bewusst: der Agent läuft als SYSTEM und sähe dort seinen eigenen.
+const CERT_STORES = ["LocalMachine\\My", "LocalMachine\\Root", "LocalMachine\\CA", "LocalMachine\\WebHosting"];
+
+const LOCAL_USER_SID_RE =/^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10}$/;
 const LOCAL_GROUP_SID_RE = /^S-1-5-(?:32-\d{3}|21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10})$/;
 // Windows erlaubt bis 20 Zeichen ohne " / \ [ ] : ; | = , + * ? < > @; wir nehmen die engere Form ohne
 // Leerzeichen und ohne Punkt am Ende.
@@ -354,6 +358,12 @@ const COMMAND_TYPES = {
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: { ...WINGET_ID_SPEC, re: /^(?:--all|[A-Za-z0-9][A-Za-z0-9.+_-]{1,120})$/ } } },
   WINGET_UNINSTALL:  { label: "Software entfernen", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC } },
+
+  // Agent 2.9 (Abgleich Nr. 15): Zertifikate eines Speichers ansehen — nur lesend. Der Agent liefert Betreff,
+  // Aussteller, Laufzeit, Daumenabdruck, Zweck und OB ein privater Schlüssel da ist; den Schlüssel selbst
+  // fasst er nie an (kein Export, kein Öffnen). Speicher wie die Probe local_cert_expiry (checks.js).
+  CERT_LIST: { label: "Zertifikate anzeigen", expiresMinutes: 5, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled",
+               audit: "read", result: true, minAgent: "2.9.0", params: { store: { kind: "enum", values: CERT_STORES } } },
 
   // Netzwerk-Knoten (Kap. 106–108): ein Agent am Standort weckt ein anderes Gerät bzw. sucht das
   // lokale Netz ab. WAKE_ON_LAN legt network-routes.js an (Ziel ist ein ANDERES Gerät).
@@ -765,5 +775,5 @@ module.exports = {
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
   paramsMinAgent, runsAsUser, runContextText, registryAccess, taskChangeError,
   localUserProtection, localPasswordError, LOCAL_USER_NAME_RE, LOCAL_USER_SID_RE, LOCAL_GROUP_SID_RE, ADMINS_GROUP_SID,
-  LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery,
+  LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery, CERT_STORES,
 };

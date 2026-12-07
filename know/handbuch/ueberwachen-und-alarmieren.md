@@ -1203,6 +1203,12 @@ etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale 
   geändert werden das eingebaute Administratorkonto (dafür gibt es LAPS), Gast, DefaultAccount,
   WDAGUtilityAccount und Konten, unter denen ein Dienst läuft; das letzte aktive lokale Administratorkonto lässt
   sich weder sperren noch aus „Administratoren“ nehmen. Domänenkonten erscheinen nicht. Löschen gibt es hier nicht.
+- **Werkzeuge › Zertifikate** (Recht „Dienste ansehen“): Zertifikate der Computer-Speicher (Eigene, Webhosting,
+  Zwischen- und Stammzertifizierungsstellen) mit Ablauf, Aussteller, Zweck und Daumenabdruck; nur lesend — ob ein
+  privater Schlüssel da ist, steht dabei, der Schlüssel selbst verlässt das Gerät nie. Zum Überwachen gibt es
+  den Check **„Zertifikat im Gerätespeicher läuft in weniger als … Tagen ab“** (Speicher, Tage, optional ein Teil
+  des Namens): geprüft wird je Name nur das neueste Zertifikat, ein erneuertes lässt also keinen Alarm für den
+  liegengebliebenen Vorgänger aus. Mit Namensfilter und ohne passendes Zertifikat schlägt der Check an.
 
 Ältere Agenten zeigen diese Knöpfe ausgegraut mit „ab Agent 2.9“.
 

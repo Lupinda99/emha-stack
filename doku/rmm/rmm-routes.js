@@ -414,7 +414,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // Prüfungen vom Gerät aus (Audit K5): Ereignisprotokoll lesen bzw. ins Kunden-Netz greifen ist
   // dasselbe wie die Werkzeuge dafür — also dasselbe Recht wie dort, nicht nur rmm.checks.edit.
-  const PROBE_PERMS = { eventlog_match: "rmm.eventlog.read", ping_host: "rmm.network.scan", tcp_port: "rmm.network.scan", http_check: "rmm.network.scan", cert_expiry: "rmm.network.scan" };
+  const PROBE_PERMS = { eventlog_match: "rmm.eventlog.read", ping_host: "rmm.network.scan", tcp_port: "rmm.network.scan", http_check: "rmm.network.scan", cert_expiry: "rmm.network.scan",
+    local_cert_expiry: "rmm.service.read" };
   function probePermError(req, type) {
     const perm = PROBE_PERMS[type];
     if (!perm || hasPermission(req, perm)) return null;

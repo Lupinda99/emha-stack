@@ -97,6 +97,8 @@ internal static class CommandRunner
         ["REG_SEARCH"] = new("interactive", "registryAccess", "", TimeSpan.FromMinutes(3)),
         ["REG_EXPORT"] = new("interactive", "registryAccess", "", TimeSpan.FromMinutes(4)),
         ["TASK_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
+        // Abgleich Nr. 15: Zertifikate nur lesen.
+        ["CERT_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_RUN"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_ENABLE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_DELETE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
@@ -284,6 +286,8 @@ internal static class CommandRunner
                     return await RegistryTools.ExportAsync(new ApiClient(serverUrl), Config.LoadCredential(), pars, ct);
                 case "PROCESS_START":
                     return ProcessTools.Start(Str(pars, "path"), Str(pars, "args"), Bool(pars, "asUser"));
+                case "CERT_LIST":
+                    return CertTools.List(Str(pars, "store"));
                 case "TASK_LIST":
                     return TaskTools.List(Bool(pars, "includeMicrosoft"), ct);
                 case "TASK_RUN":

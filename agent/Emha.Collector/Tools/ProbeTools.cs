@@ -47,6 +47,8 @@ internal static class ProbeTools
             "tcp_port" => await PortAsync(S("host"), I("port") ?? 0),
             "http_check" => await HttpAsync(S("url"), S("contains")),
             "cert_expiry" => await CertAsync(S("host"), I("port") ?? 443),
+            // Agent 2.9 (Abgleich Nr. 15): Zertifikat im eigenen Speicher (CertTools.Probe).
+            "local_cert_expiry" => CertTools.Probe(S("store"), S("subjectContains")),
             _ => new ProbeResult { Error = "Unbekannte Probe" },
         };
     }
