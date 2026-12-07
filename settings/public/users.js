@@ -399,6 +399,16 @@
       if (window.stackDialog) window.stackDialog.release();
     }
 
+    // Bereichswechsel per Adresse (Zurück-Taste, Lesezeichen): Panel schließen, mit derselben Rückfrage wie beim
+    // Schließen, wenn Änderungen offen sind. confirmed: die Nachfrage der Navigationsleiste kam schon.
+    async function leaveGuard(confirmed) {
+      if (!panel) return true;
+      if (confirmed) { removePanel(); return true; }
+      await closePanel();
+      return !panel;
+    }
+    if (typeof ctx.setLeaveGuard === "function") ctx.setLeaveGuard(leaveGuard);
+
     function fieldHtml(id, label, value, attrs) {
       return `<div class="field">
         <label for="${id}">${label}</label>
