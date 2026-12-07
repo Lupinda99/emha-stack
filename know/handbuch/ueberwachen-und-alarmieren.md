@@ -1447,8 +1447,8 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
    „erzwingen“ nicht einschalten: ein verlorener Schlüssel würde sonst den Betrieb sperren, und eine
    Notfall-Umgehung gibt es bewusst nicht.
 2. **Vertrauensliste signieren** (nur Admins, auf dem Arbeitsplatz mit dem Release-Schlüssel):
-   **Mindestmodus** wählen (siehe unten) und **Vertrauensliste exportieren** — das lädt `trustlist.json`. Im
-   Repo-Ordner `node agent/release/sign-trustlist.mjs trustlist.json` ausführen — das Skript zeigt den
+   **Mindestmodus** wählen (siehe unten) und **Vertrauensliste exportieren** — das lädt `trustlist.json`. Danach
+   das Signierwerkzeug für Vertrauenslisten auf die Datei anwenden (Aufruf: Entwicklerdokumentation `docs/rmm/signatur-format.md`) — es zeigt den
    Mindestmodus und jeden Schlüssel mit Benutzer, Name und Fingerabdruck. **Nur bestätigen, wenn du jeden Eintrag
    kennst.** Es schreibt `trustlist.signed.json` daneben.
 3. **Hochladen**: **Signierte Liste hochladen …** und die Datei `trustlist.signed.json` wählen (nicht die

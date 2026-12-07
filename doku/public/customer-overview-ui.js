@@ -106,7 +106,7 @@ function coWireDeviceSearch() {
 function coNoAgentsCardHtml(customerId) {
   return `<section class="card"><div class="card-head"><h2>Geräte-Betriebszustand</h2></div>
     <p class="m-0 muted">Keine Geräte mit Agent. Betriebszustand und Gerätegesundheit erscheinen, sobald der erste Agent installiert ist.</p>
-    <p class="mt-3 mb-0"><a class="btn btn-primary btn-sm" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a></p></section>`;
+    ${can("rmm.enrollment.manage") ? `<p class="mt-3 mb-0"><a class="btn btn-primary btn-sm" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a></p>` : ""}</section>`;
 }
 
 // --- Geräte nach Typ ---------------------------------------------------------------------------------

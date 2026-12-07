@@ -40,6 +40,25 @@
     el.setAttribute("aria-disabled", "true");
     el.setAttribute("title", hint());
     el.setAttribute("aria-description", hint());
+    // Der Grund steht auch sichtbar auf der Seite (ein Tooltip erreicht Tastatur und Handy nicht).
+    if (!el.closest(".overlay, [role=\"dialog\"], dialog")) showDisabledNote();
+  }
+
+  // Eine Zeile unter dem Seitenkopf, solange auf der Seite eine Aktion wegen fehlenden Rechts ausgegraut ist.
+  function showDisabledNote() {
+    if (document.getElementById("perms-disabled-note")) return;
+    const header = document.querySelector(".view-header");
+    if (!header) return;
+    const p = document.createElement("p");
+    p.id = "perms-disabled-note";
+    p.className = "hint";
+    p.setAttribute("role", "note");
+    p.textContent = "Ausgegraute Aktionen sind für dich gesperrt. " + hint();
+    (document.getElementById("perms-locked-notice") || header).after(p);
+  }
+  function refreshDisabledNote() {
+    const note = document.getElementById("perms-disabled-note");
+    if (note && !document.querySelector("[data-perm][aria-disabled=\"true\"]")) note.remove();
   }
 
   function apply(root) {
@@ -67,6 +86,7 @@
     if (!state.observer && typeof MutationObserver === "function") {
       state.observer = new MutationObserver((mutations) => {
         for (const m of mutations) m.addedNodes.forEach(apply);
+        refreshDisabledNote();
       });
       state.observer.observe(document.body, { childList: true, subtree: true });
     }

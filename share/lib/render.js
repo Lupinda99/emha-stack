@@ -177,7 +177,7 @@ function requestPage({ entry, error, senderName, message, done, brandName = DEFA
         <div class="center">
           <div class="icon-big">${ICONS.check}</div>
           <h1>Danke, Upload abgeschlossen</h1>
-          <p class="sub">Die Datei(en) wurden übertragen. Dieses Fenster kann geschlossen werden.</p>
+          <p class="sub">Die Dateien wurden übertragen. Dieses Fenster kann geschlossen werden.</p>
         </div>`,
     });
   }

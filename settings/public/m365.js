@@ -72,7 +72,7 @@
         '<p class="form-error flash flash-error" hidden></p>' +
         '<div class="form-actions"><button type="button" class="btn btn-secondary" id="m365-verify">Anmeldung testen</button></div>' +
         "</form>" +
-        '<label class="switch-line"><input type="checkbox" role="switch" id="m365-demo"' + (cfg.demo.active ? " checked" : "") + (cfg.demo.fromEnv ? " disabled" : "") + "> Demo-Modus " +
+        '<label class="switch-line"><input type="checkbox" role="switch" id="m365-demo"' + (cfg.demo.active ? " checked" : "") + (cfg.demo.fromEnv ? " disabled" : "") + "> <span class=\"nowrap\">Demo-Modus</span> " +
         '<span class="hint">' + (cfg.demo.fromEnv ? "Durch die Umgebung eingeschaltet (M365_DEMO=1)." : "An: „Verbinden“ legt ohne Microsoft einen Demo-Tenant mit Beispieldaten an. Echte Tenants liefern immer echte Daten; einschalten geht nur, solange kein echter Tenant verbunden ist.") + "</span></label>" +
         "</section>"
       );

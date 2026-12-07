@@ -187,7 +187,7 @@ function wireTextTemplateButton(textarea, kind, ctx = {}) {
   label.parentNode.insertBefore(row, label);
   row.appendChild(label);
   label.classList.add("field-label"); // behält die Label-Schrift, obwohl es nicht mehr direkt in .field steht
-  row.insertAdjacentHTML("beforeend", `<button type="button" class="btn btn-ghost btn-sm tpl-btn no-print" aria-haspopup="dialog" aria-label="Textbaustein einfügen: ${escapeHtml(TEXT_TEMPLATE_KINDS[kind].plural)}" title="Textbaustein einfügen — oder /kürzel tippen und Tab drücken">Textbaustein</button>`);
+  row.insertAdjacentHTML("beforeend", `<button type="button" class="btn btn-ghost btn-sm tpl-btn no-print" aria-haspopup="dialog" aria-label="Textbaustein einfügen: ${escapeHtml((ctx && ctx.buttonLabel) || TEXT_TEMPLATE_KINDS[kind].plural)}" title="Textbaustein einfügen — oder /kürzel tippen und Tab drücken">Textbaustein</button>`);
   row.querySelector(".tpl-btn").addEventListener("click", () => openTextTemplatePicker(textarea, kind, ctx));
   // /kürzel + Tab (oder Enter): nur bei einem bekannten Kürzel; sonst bleibt Tab ganz normal Tab.
   // Synchron: preventDefault muss vor dem Standardverhalten (Fokuswechsel/Zeilenumbruch) passieren, deshalb
@@ -239,7 +239,7 @@ async function renderTextTemplatesPage() {
   };
   view.innerHTML = `
     <section class="callout" aria-labelledby="h-tt-vars">
-      <p id="h-tt-vars"><strong>Variablen</strong> — der Server setzt sie beim Einfügen für das jeweilige Ticket ein, die Vorschau zeigt das Ergebnis. Was sich nicht auflösen lässt, bleibt als <code>[?name]</code> stehen.</p>
+      <p id="h-tt-vars"><strong>Variablen</strong> — sie werden beim Einfügen mit den Angaben des jeweiligen Tickets gefüllt, die Vorschau zeigt das Ergebnis. Was sich nicht auflösen lässt, bleibt als <code>[?name]</code> stehen.</p>
       ${textTemplateVariablesHtml()}
       <p class="muted">Texte an Kunden bitte in Sie-Form schreiben. Kürzel: im Textfeld <code>/kürzel</code> tippen und Tab drücken.</p>
     </section>

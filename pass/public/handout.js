@@ -100,4 +100,7 @@ function renderHandoutPreview() {
     })
     .join("");
   if (!wrap.innerHTML) wrap.innerHTML = `<p class="empty-state no-print">Mindestens ein Feld ausfüllen, um die Vorschau zu sehen.</p>`;
+  // Ein leerer Zettel wird nicht gedruckt: der Knopf ist aus, solange die Vorschau den Grund nennt.
+  const printBtn = document.getElementById("handout-print-btn");
+  if (printBtn) printBtn.disabled = !handoutSheets.some((s) => s.kunde || s.benutzername || s.passwort);
 }

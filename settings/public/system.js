@@ -84,7 +84,7 @@
     let filter = "aufmerksamkeit";
     container.innerHTML =
       '<div class="stack">' +
-      '<p class="muted small">Aus dem Rotationsprotokoll auf dem Server, nie aus der Konfiguration selbst; Werte sind hier nie sichtbar. Rotiert wird auf dem Server mit den Skripten unter <code>scripts/secrets/</code> (Anleitung: <code>docs/betrieb/secrets.md</code>); sie tragen jede Rotation selbst ein.</p>' +
+      '<p class="muted small">Aus dem Rotationsprotokoll auf dem Server, nie aus der Konfiguration selbst; Werte sind hier nie sichtbar. Rotiert wird auf dem Server mit den mitgelieferten Rotationsskripten (Anleitung im <a href="' + window.stack.url("know") + '/handbuch/betrieb">Handbuch</a>); sie tragen jede Rotation selbst ein.</p>' +
       noticeHtml(data, esc) +
       '<section class="card stack" aria-labelledby="sys-rot-h"><div class="card-head"><h2 id="sys-rot-h">Schlüsselrotation</h2></div>' +
       summaryHtml(data.summary) +

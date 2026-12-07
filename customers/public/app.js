@@ -115,7 +115,7 @@ function openDialog(html, { className = "" } = {}) {
 function confirmDialog(message, confirmLabel = "Löschen") {
   return new Promise((resolve) => {
     const overlay = openDialog(`
-      <h2>Bestätigen</h2>
+      <h2>${escapeHtml(confirmLabel === "Löschen" ? "Bitte bestätigen" : confirmLabel)}</h2>
       <p>${escapeHtml(message)}</p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
@@ -415,7 +415,7 @@ async function renderCustomers() {
       </div>
       <div class="list-toolbar-search">
         <label class="sr-only" for="f-q">Suche</label>
-        <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
+        <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort …" title="Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
       </div>
       <div class="list-toolbar-actions">
       <button type="button" class="btn btn-ghost btn-sm" id="f-reset"${filterActive() ? "" : " hidden"}>Zurücksetzen</button>
@@ -681,7 +681,7 @@ function wireBulkBar() {
     const value = fields[a] ? document.getElementById(fields[a]).value.trim() : null;
     const label = action.options[action.selectedIndex].textContent;
     const what = a === "trash" ? "in den Papierkorb legen (für alle Werkzeuge inaktiv, wiederherstellbar)" : `${label}${value ? `: „${a === "status" ? STATUS_LABELS[value] || value : value}“` : a === "owner" ? ": niemand" : ""}`;
-    if (!(await stackDialog.confirm(`${selectedIds.size} ${selectedIds.size === 1 ? "Kunden" : "Kunden"} ${a === "trash" ? what : `— ${what}`}?`, { title: "Massenaktion", confirmLabel: a === "trash" ? "In den Papierkorb" : "Ausführen" }))) return;
+    if (!(await stackDialog.confirm(`${selectedIds.size} ${selectedIds.size === 1 ? "Kunde" : "Kunden"} ${a === "trash" ? what : `— ${what}`}?`, { title: "Massenaktion", confirmLabel: a === "trash" ? "In den Papierkorb" : "Ausführen" }))) return;
     try {
       const r = await api("/api/customers/bulk", { method: "POST", body: { ids: [...selectedIds], action: a, value } });
       selectedIds.clear();
@@ -741,7 +741,7 @@ function portalSectionsFieldHtml(c) {
 
 function portalCardHtml(c, contacts) {
   return `
-    <section class="card" data-fold="portal">
+    <section class="card stack" data-fold="portal">
       <div class="card-head"><h2>Kundenportal</h2></div>
       <div class="field" id="starter-invite" hidden></div>
       <div class="field">
@@ -863,7 +863,7 @@ async function renderCustomerDetail(id) {
     ["Kundennummer", c.number ? `<span class="mono">${escapeHtml(c.number)}</span>` : "—"],
     ["Kurzname", c.shortName ? escapeHtml(c.shortName) : '<span class="is-empty">—</span>'],
     ["Branche", c.industry ? escapeHtml(c.industry) : '<span class="is-empty">—</span>'],
-    ["Anschrift", [c.street, [c.zip, c.city].filter(Boolean).join(" "), c.country].filter(Boolean).map(escapeHtml).join("<br>") || '<span class="is-empty">—</span>'],
+    ["Anschrift", (c.street || c.zip || c.city ? [c.street, [c.zip, c.city].filter(Boolean).join(" "), c.country].filter(Boolean).map(escapeHtml).join("<br>") : "") || '<span class="is-empty">—</span>'],
     ["Telefon", c.phone ? `<a href="tel:${escapeHtml(c.phone.replace(/\s+/g, ""))}">${escapeHtml(c.phone)}</a>` : '<span class="is-empty">—</span>'],
     ["E-Mail", c.email ? `<a href="mailto:${escapeHtml(c.email)}">${escapeHtml(c.email)}</a>` : '<span class="is-empty">—</span>'],
     ["Website", c.website ? `<a href="${escapeHtml(c.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.website)} ${EXTERNAL_ICON}</a>` : '<span class="is-empty">—</span>'],
@@ -1886,9 +1886,9 @@ async function renderImport() {
         <form id="import-form" class="stack">
           ${field(`<label for="im-file">CSV-Datei <span aria-hidden="true">*</span></label>`, `<input id="im-file" type="file" accept=".csv,text/csv" required>`)}
           <p class="field-error form-error" hidden></p>
-          <div class="actions" style="justify-content:flex-start;">
-            <button type="submit" class="btn btn-ghost" id="im-dry">Prüfen (nichts schreiben)</button>
-            <button type="button" class="btn btn-primary" id="im-go">Importieren</button>
+          <div class="actions actions-start">
+            <button type="submit" class="btn btn-ghost" id="im-dry">Vorschau (nichts schreiben)</button>
+            <button type="button" class="btn btn-primary" id="im-go" disabled>Importieren</button>
           </div>
         </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Werkzeuge an; dafür braucht es die Gruppe „admins“.</div>`}
         <p><a href="/api/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a></p>
@@ -1909,6 +1909,9 @@ async function renderImport() {
   if (!form) return;
   const fileInput = document.getElementById("im-file");
   const report = document.getElementById("import-report");
+  const goBtn = document.getElementById("im-go");
+  // Wie bei den Ansprechpartnern: Importieren erst nach einer Vorschau derselben Datei, mit Rückfrage vor dem Schreiben.
+  fileInput.addEventListener("change", () => { goBtn.disabled = true; });
 
   async function send(dryRun) {
     showFormError(form, "");
@@ -1922,30 +1925,38 @@ async function renderImport() {
       report.innerHTML = `
         <div class="callout ${r.failed ? "callout-warn" : ""} mt-4">
           <strong>${r.dryRun ? "Prüflauf" : "Import"}: ${r.created} ${r.dryRun ? "anzulegen" : "angelegt"}, ${r.skipped} übersprungen, ${r.failed} fehlerhaft</strong>
-          <span class="muted">(${r.rows} Zeilen, Trennzeichen „${r.delimiter === "\t" ? "Tabulator" : escapeHtml(r.delimiter)}“)</span>
+          <span class="muted">(${r.rows} ${r.rows === 1 ? "Zeile" : "Zeilen"}, Trennzeichen „${r.delimiter === "\t" ? "Tabulator" : escapeHtml(r.delimiter)}“)</span>
         </div>
         <div class="table-wrap"><table class="data-table">
           <caption class="sr-only">Ergebnis je Zeile der eingelesenen CSV-Datei</caption>
           <thead><tr><th scope="col">Zeile</th><th scope="col">Name</th><th scope="col">Ergebnis</th></tr></thead>
           <tbody>${r.messages.map((m) => `<tr><td class="num">${m.line}</td><td>${escapeHtml(m.name || "—")}</td><td><span class="badge ${m.level === "error" ? "badge-danger" : m.level === "skip" ? "badge-warn" : "badge-ok"}">${m.level === "error" ? "✕ Fehler" : m.level === "skip" ? "– übersprungen" : "✓ ok"}</span> ${escapeHtml(m.text)}</td></tr>`).join("")}</tbody>
         </table></div>`;
-      if (!r.dryRun && r.created > 0) await loadTags();
+      if (r.dryRun) goBtn.disabled = !(r.created > 0);
+      else { goBtn.disabled = true; if (r.created > 0) await loadTags(); }
     } catch (err) {
       report.innerHTML = "";
       showFormError(form, err.message);
     }
   }
   form.addEventListener("submit", (e) => { e.preventDefault(); send(true); });
-  document.getElementById("im-go").addEventListener("click", () => send(false));
+  goBtn.addEventListener("click", async () => {
+    if (goBtn.disabled) return;
+    if (!(await stackDialog.confirm("Die Vorschau jetzt ausführen? Die Kunden werden für alle Werkzeuge angelegt.", { title: "Kunden importieren", confirmLabel: "Importieren" }))) return;
+    send(false);
+  });
 }
 
 // --- Papierkorb -----------------------------------------------------------------------------------------
 async function renderTrash() {
   const [data, contactsHtml] = await Promise.all([api("/api/trash"), contactTrashHtml()]);
+  // Endgültig gelöschte Kunden bleiben als Nachweiszeile stehen, zählen aber nicht als „im Papierkorb“.
+  const trashPurged = data.customers.filter((c) => c.purgedAt).length;
+  const trashOpen = data.customers.length - trashPurged;
   const customersHtml = data.customers.length === 0
     ? `<p class="muted">Keine Kunden im Papierkorb. Deaktivierte Kunden landen hier. Sie bleiben in den Apps als inaktive Zeile erhalten — es gehen keine Tickets, Dokumente oder Messwerte verloren.</p>`
     : `
-    <p class="muted">${data.customers.length} ${data.customers.length === 1 ? "Kunde" : "Kunden"} im Papierkorb. Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
+    <p class="muted">${trashOpen} ${trashOpen === 1 ? "Kunde" : "Kunden"} im Papierkorb${trashPurged ? ` (dazu ${trashPurged} endgültig gelöscht, nur noch als Nachweis in der Liste)` : ""}. Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
     <div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Papierkorb, ${data.customers.length} Kunden mit Frist zum endgültigen Löschen</caption>
       <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -1955,7 +1966,7 @@ async function renderTrash() {
         <td>${escapeHtml(c.city || "—")}</td>
         <td>${fmtDay(c.deletedAt)}</td>
         <td>${c.purgedAt
-          ? `<span class="badge">✕ endgültig gelöscht am ${fmtDay(c.purgedAt)}</span>`
+          ? `<span class="muted"><span aria-hidden="true">✕</span> endgültig gelöscht am ${fmtDay(c.purgedAt)}</span>`
           : `<span class="muted">wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}</span>`}</td>
         <td>${c.purgedAt
           ? '<span class="muted">—</span>'

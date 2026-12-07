@@ -490,7 +490,7 @@ function openRecordEditDialog(rt, customerId, item, onSaved) {
         .join("")
     : dialogFields.map(renderField).join("");
   openDialog(`
-    <h2>${isEdit ? "Eintrag bearbeiten" : "Neuer Eintrag"}</h2>
+    <h2>${escapeHtml(rt.entityLabel || "Eintrag")} ${isEdit ? "bearbeiten" : "anlegen"}</h2>
     <form id="rt-form">
       ${fieldsHtml}
       ${rt.taggable ? tagInputHtml((item && item.tags) || []) : ""}

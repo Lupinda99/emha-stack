@@ -1056,7 +1056,7 @@ function dpPerfColHtml(ctx) {
     // Nur dokumentiert: Weg zum Agenten statt leerer Messwerte.
     return `<section class="card dp-noagent"><div class="card-head"><h2>Kein Agent</h2></div>
       <p class="mt-0 text-sm muted">Dieses Gerät ist nur dokumentiert. Leistung, Werkzeuge, Patching und Software gibt es, sobald ein Agent darauf läuft.</p>
-      ${can("rmm.view") ? `<a class="btn btn-primary btn-sm" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
+      ${can("rmm.view") && can("rmm.enrollment.manage") ? `<a class="btn btn-primary btn-sm" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
     </section>
     ${d ? dpDisksCardHtml(ctx) : ""}`;
   }

@@ -159,7 +159,9 @@ function ensureRmmAdmin() {
     rmmAdminFillCounts(nav);
   }
   const head = view.querySelector(":scope > .view-header");
-  if (head) head.after(nav); else view.prepend(nav);
+  // Eigene Unterreiter einer Seite (Software: Katalog · Bestand · Schwachstellen) stehen unter der Reiterzeile.
+  const sub = view.querySelector(":scope > .rmm-subtabs");
+  if (sub) sub.before(nav); else if (head) head.after(nav); else view.prepend(nav);
   rmmAdminRevealActive(nav);
 }
 

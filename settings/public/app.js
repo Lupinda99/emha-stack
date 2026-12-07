@@ -113,7 +113,7 @@
       '<label for="' + id + '">' + escapeHtml(label) + "</label>" +
       '<div class="input-with-actions">' +
       '<input id="' + id + '" name="' + escapeHtml(name) + '" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
-      (isSet ? "gespeichert — leer lassen = unverändert" : "noch nicht gesetzt") + '">' +
+      (isSet ? "gespeichert, leer = behalten" : "noch nicht gesetzt") + '">' +
       '<button type="button" class="btn-icon" data-reveal="' + id + '" aria-label="' + escapeHtml(label) + ' anzeigen" aria-pressed="false">' + ICON.eye + "</button>" +
       '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren"' +
       (isSet ? ' data-stored="1" disabled aria-disabled="true" title="Gespeichert – nur neu setzen möglich (der Wert wird nie wieder angezeigt)"' : "") + ">" + ICON.copy + "</button>" +
@@ -1160,8 +1160,10 @@
     }
   }
 
+  // Der Schlüssel bleibt „gruen“ (Daten, CSS-Klasse tag-gruen); angezeigt wird das deutsche Wort.
+  const COLOR_LABELS = { grau: "Grau", blau: "Blau", gruen: "Grün", gelb: "Gelb", rot: "Rot" };
   function colorSelect(id, current) {
-    return '<select id="' + id + '" name="color">' + customersColors.map((c) => '<option value="' + escapeHtml(c) + '"' + (c === current ? " selected" : "") + ">" + escapeHtml(c) + "</option>").join("") + "</select>";
+    return '<select id="' + id + '" name="color">' + customersColors.map((c) => '<option value="' + escapeHtml(c) + '"' + (c === current ? " selected" : "") + ">" + escapeHtml(COLOR_LABELS[c] || c) + "</option>").join("") + "</select>";
   }
 
   function wireCustomersSettings() {

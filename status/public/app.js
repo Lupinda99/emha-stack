@@ -140,6 +140,10 @@ function signed(sign, word, badgeClass) {
 function stateBadge(state) {
   return signed(STATE_SIGN[state] || "–", STATE_LABELS[state] || state, STATE_BADGE[state]);
 }
+// Ein pausierter Monitor zeigt „Pausiert“ statt seines letzten Zustands (sonst bleibt ein grüner Haken ohne laufende Prüfung).
+function monitorStateBadge(m) {
+  return stateBadge(m.active === false || m.active === 0 ? "paused" : m.state.state);
+}
 function severityBadge(severity) {
   return signed(SEVERITY_SIGN[severity] || "–", SEVERITY_WORDS[severity] || severity, SEVERITY_BADGE[severity]);
 }
@@ -523,7 +527,7 @@ async function renderOverview() {
                 (m) => `<tr>
                   <th scope="row" data-label="Signalgeber">${escapeHtml(m.name)}</th>
                   <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "stackintern")}</td>
-                  <td data-label="Zustand">${stateBadge(m.state.state)}</td>
+                  <td data-label="Zustand">${monitorStateBadge(m)}</td>
                   <td data-label="Letztes Signal">${escapeHtml(m.state.lastDetail || "noch kein Signal")}</td>
                 </tr>`
               )
@@ -542,7 +546,7 @@ async function renderOverview() {
               .map(({ m, days }) => {
                 const warn = m.state.lastMeta?.warn;
                 const badge = m.state.state !== "up"
-                  ? stateBadge(m.state.state)
+                  ? monitorStateBadge(m)
                   : warn
                     ? signed("!", days != null && days <= 3 ? "Läuft sehr bald ab" : "Läuft bald ab", days != null && days <= 3 ? "badge-danger" : "badge-warn")
                     : stateBadge("up");
@@ -759,7 +763,7 @@ async function renderMonitors() {
       <th scope="row" data-label="Name"><a class="row-link" href="#/monitors?monitor=${m.id}">${escapeHtml(m.name)}</a>${m.active ? "" : ` <span class="badge">Pausiert</span>`}</th>
       <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
       <td data-label="Typ">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
-      <td data-label="Zustand">${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "badge-warn")}` : ""}</td>
+      <td data-label="Zustand">${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "badge-warn")}` : ""}</td>
       <td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td>
       <td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td>
       <td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td>
@@ -1162,7 +1166,7 @@ function dependsOnOptionsHtml(monitors, excludeId, selectedId) {
 // „Automatische Vorgänge" (true/false), null = Monitor ohne Kunden, undefined = noch unbekannt.
 const TICKET_MODE_WORDS = { inherit: "Kundenvorgabe", always: "immer", never: "nie" };
 function ticketModeOptionsHtml(mode, customerAuto) {
-  const inheritHint = customerAuto === true ? " (derzeit an)" : customerAuto === false ? " (derzeit aus)" : customerAuto === null ? " (ohne Kunde: kein Ticket)" : "";
+  const inheritHint = customerAuto === true ? " (derzeit an)" : customerAuto === false ? " (derzeit aus)" : customerAuto === null ? " (ohne Kunde: aus)" : "";
   return Object.entries(TICKET_MODE_WORDS)
     .map(([value, word]) => `<option value="${value}"${value === mode ? " selected" : ""}>${escapeHtml(word + (value === "inherit" ? inheritHint : ""))}</option>`)
     .join("");
@@ -1431,7 +1435,7 @@ async function openMonitorDetail(id) {
   const m = await api(`/api/monitors/${id}`);
   const overlay = openDialog(`
     <h2>${escapeHtml(m.name)}</h2>
-    <p>${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
+    <p>${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
     <div class="table-wrap mt-3 mb-3 mx-0">${sparklineSvg(m.recentChecks)}</div>
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
@@ -1506,7 +1510,7 @@ async function openMonitorDetail(id) {
 function openTicketRefDialog(m) {
   const overlay = openDialog(`
     <h2>Ticket verknüpfen</h2>
-    <p class="muted">Nummer oder Adresse des Tickets zu „${escapeHtml(m.name)}".</p>
+    <p class="muted">Nummer oder Adresse des Tickets zu „${escapeHtml(m.name)}".${m.ticketRef ? " Leer speichern entfernt die Verknüpfung." : ""}</p>
     <form id="ticket-form" class="field-group">
       ${field(`<label for="ticket-ref">Ticket</label>`, `<input id="ticket-ref" maxlength="200" value="${escapeHtml(m.ticketRef || "")}" placeholder="T-1042">`)}
       <p id="ticket-error" class="field-error"></p>
@@ -1519,6 +1523,14 @@ function openTicketRefDialog(m) {
   overlay.querySelector("#ticket-cancel").addEventListener("click", () => overlay.remove());
   overlay.querySelector("#ticket-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    const ref = overlay.querySelector("#ticket-ref");
+    // Ohne bestehende Verknüpfung gibt es nichts zu entfernen: ein leeres Feld ist dann ein Fehler, kein stilles Speichern.
+    if (!ref.value.trim() && !m.ticketRef) {
+      overlay.querySelector("#ticket-error").textContent = "Bitte eine Ticketnummer oder -adresse eintragen.";
+      ref.setAttribute("aria-invalid", "true");
+      ref.focus();
+      return;
+    }
     try {
       await api(`/api/monitors/${m.id}/link-ticket`, { method: "POST", body: { ticketRef: overlay.querySelector("#ticket-ref").value } });
       overlay.remove();
@@ -1552,10 +1564,10 @@ async function renderHeartbeats() {
         (m) => `<tr>
       <td>${escapeHtml(m.name)}</td>
       <td>${escapeHtml(customerName(m.customerId) || "—")}</td>
-      <td>${stateBadge(m.state.state)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></td>
+      <td>${monitorStateBadge(m)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></td>
       <td>${Math.round((m.config.heartbeatIntervalSec || 0) / 60)} min</td>
       <td>${Math.round((m.config.heartbeatGraceSec || 0) / 60)} min</td>
-      <td><button class="btn btn-sm hb-url-btn" data-perm="status.monitore" data-id="${m.id}">URL / Snippets</button> ${can("status.monitore") ? `<button class="btn btn-sm hb-delete-btn" data-id="${m.id}">Löschen</button>` : ""}</td>
+      <td>${can("status.monitore") ? `<button class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button> <button class="btn btn-sm hb-delete-btn" data-id="${m.id}">Löschen</button>` : ""}</td>
     </tr>`
       )
       .join("")}</tbody>
@@ -1882,7 +1894,7 @@ function openWindowDialog(monitors) {
     <h2>Neues Wartungsfenster</h2>
     <form id="win-form" class="field-group">
       ${field(`<label for="win-title">Titel</label>`, `<input id="win-title" required placeholder="Firmware-Update Firewall">`)}
-      ${field(`<label for="win-customer">Kunde (optional)</label>`, `<select id="win-customer">${customerOptionsHtml(null)}</select><p class="hint">Ohne Kunde gilt das Fenster nur für den gewählten Monitor.</p>`)}
+      ${field(`<label for="win-customer">Kunde (optional)</label>`, `<select id="win-customer">${customerOptionsHtml(null)}</select><p class="hint">Ohne Kunde gilt das Fenster nur für den gewählten Monitor; ohne Kunde und ohne Monitor für alle Monitore aller Kunden.</p>`)}
       ${field(
         `<label for="win-monitor">Monitor (optional, sonst ganzer Kunde)</label>`,
         `<select id="win-monitor"><option value="">— alle Monitore des Kunden —</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`
@@ -1926,6 +1938,8 @@ function openWindowDialog(monitors) {
       body.durationMinutes = Number(document.getElementById("win-duration").value);
       body.tz = "Europe/Berlin";
     }
+    // Ohne Kunde und Monitor gilt das Fenster für alle: das nicht versehentlich anlegen.
+    if (!body.customerId && !body.monitorId && !(await stackDialog.confirm("Ohne Kunde und ohne Monitor gilt dieses Wartungsfenster für alle Monitore aller Kunden. Trotzdem anlegen?", { title: "Fenster für alle anlegen", confirmLabel: "Anlegen", danger: false }))) return;
     try {
       await api("/api/maintenance", { method: "POST", body });
       overlay.remove();
@@ -2141,9 +2155,9 @@ async function renderReports() {
           ${field(`<label for="sla-to">Bis</label>`, `<input id="sla-to" type="date">`)}
         </div>
         <p id="sla-error" class="field-error"></p>
-        <div class="actions">
+        <div class="actions mt-3">
           <button type="submit" class="btn btn-primary">Als PDF herunterladen</button>
-          <button type="button" class="btn" id="sla-preview-btn">Vorschau anzeigen</button>
+          <button type="button" class="btn btn-secondary" id="sla-preview-btn">Vorschau anzeigen</button>
         </div>
       </form>
       <div id="sla-preview"></div>
@@ -2161,7 +2175,12 @@ async function renderReports() {
         const [y, m, d] = String(value).split("-").map(Number);
         return new Date(y, m - 1, d);
       };
-      const toDay = local(document.getElementById("sla-to").value);
+      const fromValue = document.getElementById("sla-from").value;
+      const toValue = document.getElementById("sla-to").value;
+      // Ohne beide Tage oder mit Ende vor Beginn gibt es keinen Zeitraum — vorab melden statt NaN an den Server zu schicken.
+      if (!fromValue || !toValue) return { error: "Bitte „Von“ und „Bis“ wählen." };
+      if (toValue < fromValue) return { error: "„Bis“ liegt vor „Von“." };
+      const toDay = local(toValue);
       return { from: local(document.getElementById("sla-from").value).getTime(), to: new Date(toDay.getFullYear(), toDay.getMonth(), toDay.getDate() + 1).getTime() };
     }
     return slaPresetRange(presetSelect.value);
@@ -2173,22 +2192,24 @@ async function renderReports() {
     const customerId = document.getElementById("sla-customer").value;
     if (!customerId) { slaError.textContent = "Bitte Kunden wählen."; return; }
     slaError.textContent = "";
-    const { from, to } = computeRange();
+    const { from, to, error } = computeRange();
+    if (error) { slaError.textContent = error; return; }
     window.open(`/api/sla?customerId=${customerId}&from=${from}&to=${to}&format=pdf`, "_blank");
   });
   document.getElementById("sla-preview-btn").addEventListener("click", async () => {
     const customerId = document.getElementById("sla-customer").value;
     if (!customerId) { slaError.textContent = "Bitte Kunden wählen."; return; }
     slaError.textContent = "";
-    const { from, to } = computeRange();
+    const { from, to, error } = computeRange();
+    if (error) { slaError.textContent = error; return; }
     const previewEl = document.getElementById("sla-preview");
     previewEl.innerHTML = `<div class="skeleton-line"></div>`;
     try {
       const report = await api(`/api/sla?customerId=${customerId}&from=${from}&to=${to}`);
       previewEl.innerHTML = `<h3 class="mt-4">${escapeHtml(report.periodLabel)}</h3>
-        <div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorschau des Leistungsnachweises</caption><thead><tr><th scope="col">Monitor</th><th scope="col" class="num">Verfügbarkeit</th><th scope="col">Vorfälle</th></tr></thead><tbody>
+        ${report.monitors.length === 0 ? `<div class="empty-state"><p>Für diesen Kunden gibt es im Zeitraum keine Monitore.</p></div>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorschau des Leistungsnachweises</caption><thead><tr><th scope="col">Monitor</th><th scope="col" class="num">Verfügbarkeit</th><th scope="col">Vorfälle</th></tr></thead><tbody>
         ${report.monitors.map((m) => `<tr><td>${escapeHtml(m.name)}</td><td class="num">${fmtPct(m.availabilityPercent)}</td><td>${m.incidents.length}</td></tr>`).join("")}
-        </tbody></table></div>`;
+        </tbody></table></div>`}`;
     } catch (err) {
       previewEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
       announceError(err.message);

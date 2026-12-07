@@ -361,8 +361,8 @@ async function renderSigningKeys() {
               Senken geht nur mit einer neu signierten Liste.</p></div>
           <button type="button" class="btn btn-ghost btn-sm" id="sig-export">Vertrauensliste exportieren</button>
           — enthält alle registrierten Schlüssel, widerrufene mit Zeitpunkt, und den Mindestmodus.</li>
-        <li>Auf deinem Arbeitsplatz signieren (derselbe Schlüssel wie für Agent-Releases):
-          <code>node agent/release/sign-trustlist.mjs trustlist.json</code> — prüfe die angezeigten Benutzer und Namen, bevor du bestätigst.</li>
+        <li>Auf deinem Arbeitsplatz signieren (derselbe Schlüssel wie für Agent-Releases, Anleitung im
+          <a href="${window.stack.url("know")}/handbuch/ueberwachen-und-alarmieren">Handbuch</a>) — prüfe die angezeigten Benutzer und Namen, bevor du bestätigst.</li>
         <li><button type="button" class="btn btn-ghost btn-sm" id="sig-upload">Signierte Liste hochladen …</button>
           <input type="file" id="sig-upload-file" accept=".json,application/json" hidden> — die Datei <code>trustlist.signed.json</code>.
           Agenten holen sie mit dem nächsten Heartbeat.</li>

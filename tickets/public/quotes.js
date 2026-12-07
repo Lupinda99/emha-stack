@@ -79,7 +79,7 @@ async function renderQuotesPage(query) {
       <td data-label="Gültig bis">${x.validUntil ? escapeHtml(fmtDay(x.validUntil)) : "—"}</td>
       <td data-label="Netto" class="num">${quoteMoney(x.netCents)}</td>
       <td data-label="Brutto" class="num"><strong>${quoteMoney(x.grossCents)}</strong></td>
-      <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.number || `Entwurf „${x.subject || ""}“`}`)}<div data-row-actions hidden><a class="btn btn-secondary btn-sm" href="#/angebote?id=${x.id}">Öffnen</a>${x.orderTicketId ? `<a class="btn btn-ghost btn-sm" href="#/tickets/${x.orderTicketId}">Auftrag öffnen</a>` : ""}</div></td>
+      <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.number || `Entwurf „${x.subject || ""}“`}`)}<div data-row-actions hidden>${x.orderTicketId ? `<a class="btn btn-ghost btn-sm" href="#/tickets/${x.orderTicketId}">Auftrag öffnen</a>` : ""}</div></td>
     </tr>`).join("");
   view.innerHTML = `
     <div class="toolbar list-toolbar">
@@ -221,8 +221,13 @@ function quoteFactsCallouts(q) {
   if (q.mailFailed) out.push(`<p class="callout callout-warn" role="alert">! Die E-Mail mit dem Angebot konnte nicht zugestellt werden. Die Version ist festgeschrieben und die Nummer vergeben; mit „Erneut senden“ versuchst du den Versand noch einmal (auch an eine andere Adresse).</p>`);
   if ((q.status === "versendet" && !q.mailFailed) || q.status === "abgelaufen") out.push(`<p class="callout" role="status">${q.status === "abgelaufen" ? "! " : ""}Version ${q.sentVersion} ${q.sentAt ? `versendet am ${escapeHtml(fmtDate(q.sentAt))}` : "versendet"}${q.sentTo ? ` an ${escapeHtml(q.sentTo)}` : ""}${q.status === "abgelaufen" ? " — die Gültigkeit ist abgelaufen. Mit einer neuen Version kannst du das Angebot erneut senden." : ". Der Kunde kann es im Kundenportal annehmen oder ablehnen (mit Portalzugang), oder du trägst die Antwort selbst ein."}</p>`);
   if (q.status === "entwurf" && q.revisionFrom) out.push(`<p class="callout callout-warn" role="status">! Du überarbeitest ein bereits versendetes Angebot (Version ${q.currentVersion}). Im Kundenportal ist es bis zum erneuten Versand nicht sichtbar. „Überarbeitung verwerfen“ stellt den vorigen Stand wieder her.</p>`);
-  if (q.version && !q.version.locked && q.status === "entwurf" && q.problems && q.problems.length) out.push(`<p class="callout" role="status">Noch nicht versandfertig: ${q.problems.map(escapeHtml).join("; ")}.</p>`);
   return out.join("");
+}
+
+// Hinweis „Noch nicht versandfertig“: eigener Platz (#q-problems), damit er nach dem Ändern der Positionen sofort stimmt.
+function quoteProblemsHtml(q) {
+  if (!(q.version && !q.version.locked && q.status === "entwurf" && q.problems && q.problems.length)) return "";
+  return `<p class="callout" role="status">Noch nicht versandfertig: ${q.problems.map(escapeHtml).join("; ")}.</p>`;
 }
 
 async function renderQuoteDetail(id, versionParam) {
@@ -280,7 +285,7 @@ async function renderQuoteDetail(id, versionParam) {
   menu.push(`<a class="menu-item" role="menuitem" href="#/angebote?customer=${q.customerId}">Alle Angebote dieses Kunden</a>`);
   setHeader({
     crumbs: [SERVICE_DESK_CRUMB, { label: "Angebote", href: "#/angebote" }, { label: q.label || q.number || "Angebot" }],
-    titleHtml: `${escapeHtml(q.label || q.number)} <span class="view-title-status">${quoteStatusBadge(q.status)}</span>`,
+    titleHtml: `${escapeHtml(q.number || q.version.subject || q.label)} <span class="view-title-status">${quoteStatusBadge(q.status)}</span>`,
     title: q.number || `Angebotsentwurf ${q.version.subject || ""}`.trim(),
     after: `<span class="muted">${escapeHtml(q.customerName || "")} · Version ${q.version.version}${q.version.locked ? " (festgeschrieben)" : " (Entwurf)"} · angelegt von ${escapeHtml(q.createdByName || "—")}</span>`,
     primary, secondary, menuHtml: menu.join(""),
@@ -292,6 +297,7 @@ async function renderQuoteDetail(id, versionParam) {
   view.innerHTML = `
     ${viewingOld ? `<p class="callout callout-warn" role="status">Du siehst Version ${v.version} (festgeschrieben, nur lesbar). <a href="#/angebote?id=${q.id}">Zur aktuellen Version ${q.currentVersion}</a></p>` : ""}
     ${quoteFactsCallouts(q)}
+    <div id="q-problems">${quoteProblemsHtml(q)}</div>
     <form id="qf" class="stack" novalidate autocomplete="off" data-search-selects>
       <section class="card">
         <h2>Angebot</h2>
@@ -333,7 +339,7 @@ async function renderQuoteDetail(id, versionParam) {
           <td data-label="Version">${x.version === q.currentVersion ? `<strong>Version ${x.version}</strong>` : `Version ${x.version}`}${x.version === v.version ? ' <span class="muted">(angezeigt)</span>' : ""}</td>
           <td data-label="Stand">${x.locked ? `✓ festgeschrieben am ${escapeHtml(fmtDate(x.lockedAt))}` : "– Entwurf"}</td>
           <td data-label="Gültig bis">${x.validUntil ? escapeHtml(fmtDay(x.validUntil)) : "—"}</td>
-          <td data-label="Brutto" class="num">${quoteMoney(x.grossCents)}</td>
+          <td data-label="Brutto" class="num" data-gross-of="${x.version}">${quoteMoney(x.grossCents)}</td>
           <td data-label="Aktionen">${x.version === q.version.version ? `<span class="muted" aria-current="true">✓ Wird angezeigt</span>` : `<a class="btn btn-ghost btn-sm" href="#/angebote?id=${q.id}${x.version === q.currentVersion ? "" : `&version=${x.version}`}">Ansehen</a>`} ${mayEdit || can("angebote.sehen") ? `<a class="btn btn-ghost btn-sm" href="/api/quotes/${q.id}/pdf?version=${x.version}&inline=1" target="_blank" rel="noopener">PDF ansehen<span class="sr-only"> (Version ${x.version}, neuer Tab)</span></a>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>
     </section>
@@ -392,7 +398,7 @@ function wireQuoteForm(q) {
     }
   });
   for (const id of ["qf-intro", "qf-closing"]) {
-    wireTextTemplateButton(document.getElementById(id), "reply", { ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
+    wireTextTemplateButton(document.getElementById(id), "reply", { buttonLabel: "Angebotstexte", ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
   }
   wireAutosaveForm(form, {
     statusEl,
@@ -413,6 +419,16 @@ async function saveQuoteItems(q, items) {
   q.version.totals = r.totals;
   document.getElementById("qi-body").innerHTML = quoteItemsHtml(q, true);
   wireQuoteItems(q, true);
+  // Hinweis und Versionszeile (Brutto) sofort nachziehen, nicht erst nach Neuladen.
+  try {
+    const fresh = await api(`/api/quotes/${q.id}?version=${q.version.version}`);
+    q.problems = fresh.problems;
+    const slot = document.getElementById("q-problems");
+    if (slot) slot.innerHTML = quoteProblemsHtml(q);
+    const cell = view.querySelector(`[data-gross-of="${q.version.version}"]`);
+    const row = (fresh.versions || []).find((x) => x.version === q.version.version);
+    if (cell && row) cell.innerHTML = quoteMoney(row.grossCents);
+  } catch (_) { /* Anzeige bleibt wie sie ist; Neuladen zeigt den Stand */ }
 }
 
 function wireQuoteItems(q, editable) {
@@ -577,7 +593,7 @@ async function openQuoteSendDialog(q, resend) {
       <p class="field-error form-error" hidden></p>
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary"${blocked ? " disabled" : ""}>Senden …</button></div>
     </form>`);
-  wireTextTemplateButton(overlay.querySelector("#qs-text"), "reply", { ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
+  wireTextTemplateButton(overlay.querySelector("#qs-text"), "reply", { buttonLabel: "Angebotstexte", ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
   wireDialogForm(overlay, "#qs-form", async () => {
     const to = overlay.querySelector("#qs-to").value.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { showFormError(overlay, "Bitte eine gültige E-Mail-Adresse angeben"); return; }

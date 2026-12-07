@@ -302,6 +302,8 @@ function validateExercise(body, { scenarioIds = [] } = {}) {
     measures: text(b.measures, LIMITS.steps, "Maßnahmen"),
     measures_due: isoDate(b.measures_due, "Maßnahmen bis"),
   });
+  // Fehlen Titel und Datum zugleich, beides nennen (sonst kommt die zweite Meldung erst im zweiten Anlauf).
+  if (r.error === "Titel erforderlich" && !b.planned_on && !b.performed_on) return { error: "Titel sowie Geplant am oder Durchgeführt am erforderlich" };
   if (r.error) return r;
   if (!r.value.planned_on && !r.value.performed_on) return { error: "Geplant am oder Durchgeführt am erforderlich" };
   if (r.value.performed_on && r.value.performed_on > new Date(Date.now() + 86400000).toISOString().slice(0, 10)) return { error: "Durchgeführt am: liegt in der Zukunft" };

@@ -305,6 +305,8 @@ let rmmSoftwareTab = "katalog";
 
 async function renderRmmSoftware() {
   const view = document.getElementById("view");
+  // Ohne das Recht Software ansehen sofort die Sperrseite: sonst lädt die Ansicht den Katalog und läuft in ein 403.
+  if (!can("rmm.software.read")) { await rmmRenderDenied("Softwarekatalog", null, "Software ansehen"); return; }
   if (rmmSoftwareTab === "katalog") {
     await renderRmmSoftwareCatalog();
   } else {
@@ -318,12 +320,13 @@ async function renderRmmSoftware() {
   const header = view.querySelector(".view-header");
   if (!header) return;
   const tabs = document.createElement("div");
-  tabs.className = "tabs";
+  tabs.className = "tabs rmm-subtabs";
   tabs.setAttribute("role", "tablist");
   tabs.setAttribute("aria-label", "Software");
   tabs.innerHTML = [["katalog", "Katalog"], ["bestand", "Bestand"], ["schwachstellen", "Schwachstellen"]]
     .map(([k, l]) => `<button type="button" role="tab" class="tab-btn" id="swtab-${k}" data-swtab="${k}" aria-selected="${rmmSoftwareTab === k}">${l}</button>`).join("");
-  header.after(tabs);
+  // Unter der Reiterzeile der RMM-Einstellungen, wie bei Checks und Automatik (ensureRmmAdmin setzt sie sonst davor).
+  (view.querySelector(":scope > .rmm-admin-nav") || header).after(tabs);
   window.wireTablist(tabs, (tab) => {
     rmmSoftwareTab = tab.dataset.swtab;
     renderRmmSoftware().then(() => document.getElementById(`swtab-${rmmSoftwareTab}`)?.focus());

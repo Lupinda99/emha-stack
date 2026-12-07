@@ -44,7 +44,7 @@
   }
 
   window.renderCampaignDetail = async function (id) {
-    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns" })}<div class="card"><a href="#/campaigns" class="btn btn-ghost back-link">← Kampagnen</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Kampagne", { active: "campaigns", crumb: '<a href="#/campaigns">Kampagnen</a>' })}<div class="card"><a href="#/campaigns" class="btn btn-ghost back-link">← Kampagnen</a><div id="d"><p class="muted">Lade …</p></div></div>`;
     let data;
     try {
       data = await g.api("GET", `/api/campaigns/${id}`);

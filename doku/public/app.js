@@ -803,6 +803,8 @@ function openDialog(html, { wide = false } = {}) {
     dialogContent.removeAttribute("aria-labelledby");
   }
   dialogOverlay.classList.remove("hidden");
+  // Das Overlay behält seine Scrollposition vom vorigen Dialog; ein neuer Dialog beginnt immer oben (Überschrift sichtbar).
+  dialogOverlay.scrollTop = 0;
   dialogPreviouslyFocused = document.activeElement;
   // Gemeinsame Fokusfalle, wenn die Shell sie mitbringt (Vertrag 2.5) — sonst die eigene unten.
   // Sie darf nur EINE von beiden sein, sonst springt der Fokus bei Tab doppelt.

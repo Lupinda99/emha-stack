@@ -27,14 +27,38 @@
     return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
   }
 
+  function esc(text) {
+    const d = document.createElement("div");
+    d.textContent = text == null ? "" : String(text);
+    return d.innerHTML;
+  }
+
+  // Passwort anzeigen (Credential-Regel: maskiert, mit Auge-Aufdecken) — ohne Skript bleibt das Feld ein normales Passwortfeld.
+  const pwField = document.getElementById("req-password");
+  if (pwField) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "btn btn-ghost btn-sm";
+    toggle.textContent = "Anzeigen";
+    toggle.setAttribute("aria-pressed", "false");
+    toggle.setAttribute("aria-controls", "req-password");
+    toggle.addEventListener("click", () => {
+      const show = pwField.type === "password";
+      pwField.type = show ? "text" : "password";
+      toggle.textContent = show ? "Verbergen" : "Anzeigen";
+      toggle.setAttribute("aria-pressed", String(show));
+    });
+    pwField.insertAdjacentElement("afterend", toggle);
+  }
+
   function renderQueue() {
     queueEl.innerHTML = queue
       .map(
         (item, i) => `
       <div class="queue-item" data-i="${i}">
-        <div>${item.file.name} <span class="muted">(${formatSize(item.file.size)})</span></div>
+        <div>${esc(item.file.name)} <span class="muted">(${formatSize(item.file.size)})</span></div>
         <div class="progress-bar"><div class="progress-bar-fill" style="width:${item.pct || 0}%"></div></div>
-        <div class="muted" data-role="status">${item.status || "wartet"}</div>
+        <div class="${String(item.status).startsWith("Fehler") ? "field-error" : "muted"}" data-role="status">${esc(item.status || "wartet")}</div>
       </div>`
       )
       .join("");
@@ -114,7 +138,7 @@
       <div class="center">
         <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg></div>
         <h1>Danke, Upload abgeschlossen</h1>
-        <p class="sub">Die Datei(en) wurden übertragen. Dieses Fenster kann geschlossen werden.</p>
+        <p class="sub">Die Dateien wurden übertragen. Dieses Fenster kann geschlossen werden.</p>
       </div>`;
   }
 })();

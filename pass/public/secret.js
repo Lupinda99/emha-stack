@@ -182,7 +182,7 @@ function renderSecretResult() {
       <div class="tool-result-body">
         <input type="text" id="secret-link-value" class="mono" readonly value="${escapeHtml(r.fullUrl)}">
       </div>
-      <p class="muted">Gültig bis ${new Date(r.expiresAt).toLocaleString("de-DE")} · ${r.maxReads === 1 ? "einmal lesbar" : `bis zu ${r.maxReads}× lesbar`}${r.hasPassphrase ? " · mit Passphrase" : ""}</p>
+      <p class="muted">Gültig bis ${new Date(r.expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} Uhr (deutsche Zeit) · ${r.maxReads === 1 ? "einmal lesbar" : `bis zu ${r.maxReads}× lesbar`}${r.hasPassphrase ? " · mit Passphrase" : ""}</p>
     </div>`;
   document.getElementById("secret-link-copy").addEventListener("click", (ev) => copyToClipboard(ev.currentTarget, r.fullUrl));
   document.getElementById("secret-link-qr").addEventListener("click", () => showQrModal(r.fullUrl));

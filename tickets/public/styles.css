@@ -795,3 +795,9 @@ main.page-work #page-body > #view { margin-top: 0; }
 .recurrence-children .ticket-number,
 .recurrence-children .cell-date { white-space: nowrap; }
 #settings-sub[hidden] { display: none; }
+
+/* Handy: kleine Knöpfe in Dialogen (Termin-Dauer, Anfahrt/Rückfahrt, Bedingung/Aktion hinzufügen, Nach oben/unten …)
+   erreichen die Touch-Mindesthöhe von 44 px (Durchklick 2026-12-08). Am Desktop bleiben sie klein. */
+@media (max-width: 640px) {
+  .dialog-card :where(.btn-sm, .btn-xs) { min-height: 44px; }
+}

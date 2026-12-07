@@ -121,8 +121,8 @@ async function mountAgentReleases(container) {
   container.innerHTML = `
     <section class="mt-4 card stack">
       <h2 class="m-0">Selbstupdate der Agenten</h2>
-      <p class="m-0">Ein Release besteht aus MSI, Manifest und Signatur. Signiert wird auf dem Arbeitsplatz mit
-        <code>agent/release/sign-release.mjs</code> — der Schlüssel liegt nie auf dem Server. Jeder Agent prüft die Signatur, die Prüfsumme
+      <p class="m-0">Ein Release besteht aus MSI, Manifest und Signatur. Signiert wird auf dem Arbeitsplatz mit dem Release-Schlüssel
+        (Anleitung im <a href="${window.stack.url("know")}/handbuch/ueberwachen-und-alarmieren">Handbuch</a>) — der Schlüssel liegt nie auf dem Server. Jeder Agent prüft die Signatur, die Prüfsumme
         und die <strong>Authenticode-Signatur</strong> der MSI; ohne sie installiert er nicht. Angeboten wird bis zum gewählten Ring
         (0 intern, 1 Pilot, 2 Teilmenge, 3 alle) im Kanal der Richtlinie.</p>
       <p class="m-0 text-sm muted">Im Einsatz: ${data.fleet.map((f) => `${escapeHtml(f.agent_version || "?")} × ${f.n}`).join(" · ") || "keine Agenten"}</p>

@@ -126,7 +126,7 @@ test("Ereignisse: label.check-Liste gruppiert nach App, jeder Eintrag mit Namen;
 test("Formular bearbeiten: Adresse nur als „gespeichert“ (Kopieren gesperrt), Host als Hinweis, Ereignisse und Kunden aus dem Kanal", () => {
   const html = UI.formHtml(opts({ channel: channel({ events: ["status.outage"], customers: [{ id: "c-100", name: "Musterbau GmbH" }] }), selected: [{ id: "c-100", name: "Musterbau GmbH" }] }), ctx);
   assert.match(html, /Kanal „Alarme“/);
-  assert.match(html, /placeholder="gespeichert — leer lassen = unverändert"/);
+  assert.match(html, /placeholder="gespeichert, leer = behalten"/);
   assert.match(html, /data-stored="1" disabled aria-disabled="true"/);
   assert.match(html, /hooks\.slack\.test/);
   assert.doesNotMatch(html, /type="password"[^>]*value=/, "nie ein Wert im Adressfeld");

@@ -180,7 +180,7 @@
           ${scopeSectionHtml(d)}
           <div class="toolbar">
             <label class="sr-only" for="role-filter">Rechte durchsuchen</label>
-            <input id="role-filter" type="search" data-save-ignore placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}"><span class="muted small" id="role-filter-note" role="status"></span>
+            <input id="role-filter" type="search" data-save-ignore placeholder="Rechte durchsuchen …" title="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}"><span class="muted small" id="role-filter-note" role="status"></span>
           </div>
           ${state.catalog
             .map(

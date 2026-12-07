@@ -104,6 +104,7 @@
           fd.append("file", file);
           if (type === "text") {
             fields.text = document.getElementById("wm-text").value;
+            if (!fields.text.trim()) return resetPanelWithError(panel, renderWatermark, new Error("Bitte einen Text für das Wasserzeichen eingeben."));
             fields.opacity = document.getElementById("wm-opacity").value;
           } else {
             const logo = document.getElementById("wm-logo").files[0];

@@ -13,7 +13,7 @@ let kundenShowInactive = false;
 const KUNDEN_PENDING = `<span class="muted" aria-hidden="true">…</span><span class="sr-only">wird geladen</span>`;
 function kundenDevicesCell(risk) {
   if (!risk) return KUNDEN_PENDING;
-  if (!risk.agentsTotal) return `<span class="muted">keine</span>`;
+  if (!risk.agentsTotal) return `<span class="muted">kein Agent</span>`;
   return risk.agentsOffline > 0
     ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
     : `<span class="status-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
