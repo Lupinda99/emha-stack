@@ -193,11 +193,13 @@ function createStore(pool) {
 }
 
 // rows: [{ kind, ref }] → aufgelöste Einträge in derselben Reihenfolge; Unauffindbares fehlt.
-async function resolveItems(store, rows, { canRmm }) {
+// scope (Kundenkreis, P1): Einträge zu Kunden außerhalb des Kreises fehlen wie Unauffindbares —
+// ein alter Favorit nennt so keinen Kunden, den der Benutzer nicht mehr sehen darf.
+async function resolveItems(store, rows, { canRmm, scope = null }) {
   const parsed = [];
   for (const row of rows) {
     const p = parseRef(row.kind, row.ref);
-    if (p.ok) parsed.push(p);
+    if (p.ok && (!scope || scope.has(p.customerId))) parsed.push(p);
   }
   const customerIds = new Set(), general = new Set(), agents = new Set(), racks = new Set();
   for (const p of parsed) {
@@ -250,8 +252,8 @@ function register(app, { pool, currentUser, hasPermission, store = createStore(p
     return user;
   }
   const canRmm = (req) => !!hasPermission && hasPermission(req, "rmm.view");
-  const favoriteItems = async (user, req) => sortFavorites(await resolveItems(store, await store.listFavorites(user), { canRmm: canRmm(req) }));
-  const recentItems = async (user, req) => resolveItems(store, await store.listRecent(user), { canRmm: canRmm(req) });
+  const favoriteItems = async (user, req) => sortFavorites(await resolveItems(store, await store.listFavorites(user), { canRmm: canRmm(req), scope: req.scope }));
+  const recentItems = async (user, req) => resolveItems(store, await store.listRecent(user), { canRmm: canRmm(req), scope: req.scope });
   const bodyOf = (req) => (req.body && typeof req.body === "object" ? req.body : {});
 
   app.get("/api/me/favorites", async (req, res) => {
@@ -265,7 +267,7 @@ function register(app, { pool, currentUser, hasPermission, store = createStore(p
     if (!user) return;
     const p = parseRef(bodyOf(req).kind, bodyOf(req).ref);
     if (!p.ok) return res.status(400).json({ error: p.error });
-    const found = await resolveItems(store, [p], { canRmm: canRmm(req) });
+    const found = await resolveItems(store, [p], { canRmm: canRmm(req), scope: req.scope });
     if (!found.length) return res.status(404).json({ error: p.kind === "customer" ? "Kunde nicht gefunden." : "Gerät nicht gefunden." });
     const state = await store.favoriteState(user, p.kind, p.ref);
     if (!state.has && state.count >= FAVORITES_MAX) {
@@ -297,7 +299,7 @@ function register(app, { pool, currentUser, hasPermission, store = createStore(p
     if (!user) return;
     const p = parseRef(bodyOf(req).kind, bodyOf(req).ref);
     if (!p.ok) return res.status(400).json({ error: p.error });
-    const found = await resolveItems(store, [p], { canRmm: canRmm(req) });
+    const found = await resolveItems(store, [p], { canRmm: canRmm(req), scope: req.scope });
     if (found.length) await store.touchRecent(user, p.kind, p.ref);
     res.json({ ok: true, recorded: found.length > 0, items: await recentItems(user, req) });
   });

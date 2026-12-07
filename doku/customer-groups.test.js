@@ -170,7 +170,8 @@ test("Katalog-Route: Gruppen mit Zähler, Zuordnung je Kunde, ohne Papierkorb", 
   };
   routes.register({ get: (p, fn) => { handlers[p] = fn; } }, { pool });
   const res = { headers: {}, set(k, v) { this.headers[k] = v; }, json(b) { this.body = b; } };
-  await handlers["/api/customer-groups"]({}, res);
+  // req.scope setzt im Betrieb der Kundenkreis-Riegel (server.js); hier „System" = alle Kunden.
+  await handlers["/api/customer-groups"]({ scope: require("@emha/stack-core/stack-scope").SYSTEM }, res);
   assert.equal(res.headers["Cache-Control"], "no-store");
   assert.deepEqual(res.body.groups.map((g) => [g.id, g.color, g.count]), [["g1", "blau", 2], ["g2", "grau", 0]]);
   assert.deepEqual(res.body.members, { 1: ["g1", "g2"], 2: ["g1"] });

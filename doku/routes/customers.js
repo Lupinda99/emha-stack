@@ -36,7 +36,7 @@ module.exports = function register(app, deps) {
     const { rows } = await pool.query(
       `SELECT c.id, c.name, c.notes, c.created_at, c.central_id, c.number, c.active, count(r.id)::int AS rack_count
      FROM customers c LEFT JOIN racks r ON r.customer_id = c.id
-     WHERE c.deleted_at IS NULL
+     WHERE c.deleted_at IS NULL AND ${req.scope.sql("c.id")}
      GROUP BY c.id ORDER BY c.name`
     );
     res.json({ customers: rows });
@@ -101,7 +101,7 @@ module.exports = function register(app, deps) {
                       <= (now() + interval '30 days')::date)                                         AS credentials_due,
             (SELECT max(al2.created_at) FROM audit_log al2 WHERE al2.customer_id = c.id)             AS last_activity_at,
             c.merged_into_central_id IS NOT NULL                                                     AS merge_pending
-       FROM customers c WHERE c.deleted_at IS NULL`
+       FROM customers c WHERE c.deleted_at IS NULL AND ${req.scope.sql("c.id")}`
     );
     res.json({
       risks: rows.map((r) => ({

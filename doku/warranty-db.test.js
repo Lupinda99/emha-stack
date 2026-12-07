@@ -84,6 +84,8 @@ if (!enabled) {
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
     app.use(express.json({ limit: "1mb" }));
+    // Kundenkreis (P1): im Betrieb setzt der Riegel in server.js req.scope; hier „System" = alle Kunden.
+    app.use((req, res, next) => { req.scope = require("@emha/stack-core/stack-scope").SYSTEM; next(); });
     assetsRoutes.register(app, {
       pool: db.pool, logAudit: async () => {}, currentUser: () => "tester", isAdminReq: () => true,
       customerNameOf: async () => "", viaAssistant: (_r, d) => d, registerAttachmentRoutes: () => {},

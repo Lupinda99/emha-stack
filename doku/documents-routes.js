@@ -614,11 +614,12 @@ async function documentsFor(pool, entityType, entityId) {
 
 // --- Volltextsuche für die globale Suche in server.js -------------------------------------------
 // Gleicher Rückgabeform wie die übrigen Treffer dort ({ type, label, customerId, customerName, link }).
-async function searchDocuments(pool, q, limit) {
+// scope (Kundenkreis, P1): req.scope der Anfrage; ohne (Tests, Console bis P6) ungefiltert.
+async function searchDocuments(pool, q, limit, scope = null) {
   const { rows } = await pool.query(
     `SELECT d.id, d.title, d.customer_id, c.name AS customer_name
        FROM documents d JOIN customers c ON c.id = d.customer_id
-      WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL
+      WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL AND ${scope ? scope.sql("d.customer_id") : "TRUE"}
         AND (${DOC_TSVECTOR} @@ websearch_to_tsquery('german', $1) OR d.title ILIKE $2)
       ORDER BY d.pinned DESC, ts_rank(${DOC_TSVECTOR}, websearch_to_tsquery('german', $1)) DESC
       LIMIT $3`,

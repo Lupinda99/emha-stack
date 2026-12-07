@@ -20,6 +20,8 @@ if (!enabled) {
     store = nav.createStore(db.pool);
     const app = express();
     app.use(express.json());
+    // Kundenkreis (P1): im Betrieb setzt der Riegel in server.js req.scope; hier „System" = alle Kunden.
+    app.use((req, res, next) => { req.scope = require("@emha/stack-core/stack-scope").SYSTEM; next(); });
     ["get", "post", "put", "delete"].forEach((method) => {
       const original = app[method].bind(app);
       app[method] = (routePath, ...handlers) =>

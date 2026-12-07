@@ -725,12 +725,13 @@ async function restoreFromTrash(client, trashId) {
 // (soft-)gelöscht ist (derselbe Textbaustein wie überall sonst, lib/alive-customer.js). Holt NUR die
 // für die Liste nötigen Spalten plus den einen berechneten Namenswert — nie den vollen Payload
 // (der trägt Chiffrat und Tag/Kanten/Anhang-Arrays, die die Liste nicht braucht).
-async function listTrash(pool, customerId) {
+// scope: Kundenkreis der Anfrage (req.scope), für alive(column, scope) aus Paket P2.
+async function listTrash(pool, customerId, scope) {
   const { rows } = await pool.query(
     `SELECT id, table_name, record_id, deleted_at, deleted_by,
             COALESCE(NULLIF(payload ->> 'displayName', ''), payload -> 'row' ->> (payload ->> 'nameField')) AS name
        FROM record_trash
-      WHERE customer_id = $1 AND ${alive("customer_id")}
+      WHERE customer_id = $1 AND ${alive("customer_id", scope)} AND ${scope.sql("customer_id")}
       ORDER BY deleted_at DESC`,
     [customerId]
   );
@@ -847,7 +848,7 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
     ]);
     if (custRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
 
-    const rows = await listTrash(pool, req.params.id);
+    const rows = await listTrash(pool, req.params.id, req.scope);
     res.json(
       rows.map((t) => {
         const meta = byTable.get(t.table_name);

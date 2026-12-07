@@ -232,6 +232,18 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
     res.status(204).end();
   });
 
+  // Kundenkreis (lib/scope-map.js): Anhang-ID → Kunde über den Datensatz, wie checkAttachmentAccess.
+  // null = Anhang oder Datensatz unbekannt (für Beschränkte dieselbe 404 wie ein fremder Kunde).
+  registerAttachmentRoutes.customerOf = async (attachmentId) => {
+    const n = Number(attachmentId);
+    if (!Number.isInteger(n) || n < 1 || n > 2147483647) return null;
+    const { rows } = await pool.query(`SELECT entity_type, entity_id FROM attachments WHERE id = $1`, [n]);
+    const meta = rows[0] && byEntityType.get(rows[0].entity_type);
+    if (!meta) return null;
+    const owner = await meta.ownerLookup(rows[0].entity_id).catch(() => null);
+    return owner && owner.customer_id != null ? Number(owner.customer_id) : null;
+  };
+
   return registerAttachmentRoutes;
 }
 

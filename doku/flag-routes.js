@@ -19,7 +19,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
          LEFT JOIN general_devices g ON f.scope = 'device' AND g.id = f.scope_id
         ORDER BY f.flag, f.scope, f.scope_id`
     );
-    res.json({ flags: featureFlags.FLAGS, scopes: featureFlags.SCOPES, items: rows });
+    // Kundenkreis (P1): globale Zeilen für alle, Ausnahmen je Kunde/Standort/Gerät nur im Kreis.
+    const items = req.scope.all ? rows : rows.filter((r) => r.owner_customer_id == null || req.scope.has(r.owner_customer_id));
+    res.json({ flags: featureFlags.FLAGS, scopes: featureFlags.SCOPES, items });
   });
 
   app.put("/api/rmm/flags", async (req, res) => {
