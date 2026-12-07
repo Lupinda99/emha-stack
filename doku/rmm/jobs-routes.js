@@ -12,6 +12,20 @@ const schedule = require("./job-schedule");
 const rmmMonitor = require("./rmm-monitor");
 const commandGuard = require("../lib/command-guard");
 const rmmHold = require("../lib/rmm-hold");
+const { scopeOf, allows, requireRows } = require("../lib/rmm-scope");
+
+// Kundenkreis (Rechte je Kunde): Beschränkte legen nur kundengebundene Jobs an (ein Job „für alle
+// Kunden" erreicht Geräte jedes Kunden) — job-engine.resolveTargets schneidet die Ziele eines
+// kundengebundenen Jobs auf dessen Kunden. Zusätzlich lehnt targetsInScope die GANZE Anfrage ab, wenn
+// ein genanntes Ziel (Agent, Gruppe) außerhalb liegt, statt es still auszulassen.
+async function targetsInScope(sc, pool, target) {
+  if (!target || sc.all) return;
+  if (Array.isArray(target.agentIds)) await requireRows(sc, pool, "rmm_agents", target.agentIds);
+  if (target.groupId) await requireRows(sc, pool, "rmm_device_groups", [target.groupId], { allowGlobal: true });
+}
+// Zähler der Läufe (Ziele je Zustand) für Beschränkte nur über sichtbare Agenten: ein Job „für alle
+// Kunden" trifft auch fremde Geräte, deren Zahl hier nicht erscheinen darf.
+const targetCountScope = (sc) => (sc.all ? "" : ` AND agent_id IN (SELECT id FROM rmm_agents WHERE ${sc.sql("customer_id")})`);
 
 const MAX_TARGETS_WITHOUT_CONFIRM = 50;
 
@@ -119,6 +133,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const name = String(b.name || "").trim().slice(0, 120);
     if (!name) return { error: "Name fehlt." };
     const customerId = intId(b.customerId);
+    // Kundenkreis: fremder Kunde wie ein unbekannter; Job für alle Kunden nur für Unbeschränkte.
+    const sc = scopeOf(req);
+    if (!allows(sc, customerId)) return { error: "Kunde nicht gefunden.", status: 404 };
     if (customerId) {
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!c.rowCount) return { error: "Kunde nicht gefunden.", status: 404 };
@@ -137,6 +154,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const target = validateTarget(b.target, customerId);
     if (target.error) return target;
+    await targetsInScope(sc, pool, target.target);
     if (target.target.includeServers && prepared.steps.some((s) => commandGuard.isPowerCommand(s.type, s.params))
         && !hasPermission(req, "rmm.mass.unlimited")) {
       return { error: "Neustart-Schritte auf Servern und Domänencontrollern erlaubt nur das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited).", status: 403 };
@@ -155,15 +173,17 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   app.get("/api/rmm/jobs", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = intId(req.query.customerId);
+    // Kundenkreis: Jobs sichtbarer Kunden und Jobs für alle Kunden (lesen ja, ändern nur Unbeschränkte).
+    const sc = scopeOf(req);
     const { rows } = await pool.query(
       `SELECT j.id, j.customer_id, j.name, j.description, j.steps, j.target, j.schedule, j.window_minutes, j.enabled, j.paused_reason,
               j.next_run_at, j.last_run_at, j.created_by, j.updated_at, c.name AS customer_name,
               r.id AS last_run_id, r.finished_at AS last_run_finished,
-              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS last_run_counts
+              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id${targetCountScope(sc)} GROUP BY status) x) AS last_run_counts
          FROM rmm_jobs j
          LEFT JOIN customers c ON c.id = j.customer_id
          LEFT JOIN LATERAL (SELECT * FROM rmm_job_runs WHERE job_id = j.id ORDER BY started_at DESC LIMIT 1) r ON true
-        WHERE ($1::int IS NULL OR j.customer_id IS NULL OR j.customer_id = $1)
+        WHERE ($1::int IS NULL OR j.customer_id IS NULL OR j.customer_id = $1) AND ${sc.sqlOrGlobal("j.customer_id")}
         ORDER BY lower(j.name)`,
       [customerId]);
     res.json({ items: rows.map((j) => ({ ...j, scheduleText: schedule.describe(j.schedule) })), catalog: commandState.publicCatalog() });
@@ -198,7 +218,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const runs = (await pool.query(
       `SELECT r.id, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at,
-              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
+              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id${targetCountScope(scopeOf(req))} GROUP BY status) x) AS counts
          FROM rmm_job_runs r WHERE r.job_id = $1 ORDER BY r.started_at DESC LIMIT 20`, [id])).rows;
     res.json({ ...job, scheduleText: schedule.describe(job.schedule), runs });
   });
@@ -278,8 +298,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Vorschau: welche Geräte würde der Job jetzt erreichen?
   app.post("/api/rmm/jobs/preview-targets", async (req, res) => {
     if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    // Kundenkreis: Vorschau ohne Kunden (alle Kunden) nur für Unbeschränkte; fremde Ziele → ganze Anfrage ab.
+    const sc = scopeOf(req);
+    if (!allows(sc, intId(req.body?.customerId))) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const t = validateTarget(req.body?.target, intId(req.body?.customerId));
     if (t.error) return res.status(400).json({ error: t.error });
+    await targetsInScope(sc, pool, t.target);
     const agents = await jobEngine.resolveTargets(pool, { customer_id: intId(req.body?.customerId), target: t.target }, { groupMembers: rmmMonitor.groupMembers });
     res.json({ total: agents.length, sample: agents.slice(0, 20).map((a) => ({ id: a.id, hostname: a.hostname })) });
   });
@@ -401,7 +425,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
          FROM rmm_job_run_targets t
          LEFT JOIN rmm_commands c ON c.id = t.command_id
          LEFT JOIN rmm_agents a ON a.id = t.agent_id
-        WHERE t.run_id = $1 ORDER BY t.status, lower(t.hostname)`, [id])).rows;
+        WHERE t.run_id = $1 AND ${scopeOf(req).sql("a.customer_id")} ORDER BY t.status, lower(t.hostname)`, [id])).rows;
     for (const t of targets) {
       const def = commandState.commandDef(t.command_type);
       if (def && !hasPermission(req, def.permission)) t.output = t.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
@@ -416,6 +440,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
     const state = String(req.query.state || "");
     const trigger = String(req.query.trigger || "");
+    // Kundenkreis: nur Läufe sichtbarer Kunden; Läufe ohne Kunden (Massenaktion/Job über alle Kunden)
+    // tragen fremde Ziele und bleiben Unbeschränkten vorbehalten.
+    const sc = scopeOf(req);
     const { rows } = await pool.query(
       `SELECT r.id, r.job_id, r.job_name, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at, r.customer_id,
               r.cancelled_at, r.cancelled_by, r.rollout, r.retry_of,
@@ -423,7 +450,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
               count(*) OVER ()::int AS total_count
          FROM rmm_job_runs r
         WHERE ($1 = '' OR ($1 = 'open' AND r.finished_at IS NULL) OR ($1 = 'finished' AND r.finished_at IS NOT NULL))
-          AND ($2 = '' OR r.trigger = $2)
+          AND ($2 = '' OR r.trigger = $2) AND ${sc.sql("r.customer_id")}
         ORDER BY r.started_at DESC, r.id DESC LIMIT $3 OFFSET $4`, [state, trigger, limit, offset]);
     const total = rows.length ? rows[0].total_count : 0;
     for (const r of rows) delete r.total_count;

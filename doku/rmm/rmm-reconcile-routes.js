@@ -22,6 +22,7 @@
 const deviceMatch = require("../device-match");
 const R = require("../lib/rmm-reconcile");
 const { alive } = require("../lib/alive-customer");
+const { scopeOf } = require("../lib/rmm-scope");
 
 const RIGHT_READ = "rmm.view";
 const RIGHT_WRITE = "rmm.agent.link";
@@ -72,10 +73,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
   }
 
-  async function lockAgent(client, agentId) {
+  // sc: Kundenkreis der Anfrage — ein fremder Agent ist hier „nicht gefunden" (der Riegel lehnt ihn vorher ab).
+  async function lockAgent(client, agentId, sc) {
     const a = (await client.query(
       `SELECT a.*, c.name AS customer_name FROM rmm_agents a JOIN customers c ON c.id = a.customer_id
-        WHERE a.id = $1 AND ${alive("a.customer_id")} FOR UPDATE OF a`, [agentId])).rows[0];
+        WHERE a.id = $1 AND ${alive("a.customer_id", sc)} FOR UPDATE OF a`, [agentId])).rows[0];
     if (!a) throw new Refusal(404, "Agent nicht gefunden.");
     return a;
   }
@@ -89,13 +91,15 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (raw !== undefined && raw !== "") {
       customerId = R.parseId(raw);
       if (!customerId) return res.status(400).json({ error: "Ungültige Kundennummer." });
-      const found = await pool.query(`SELECT id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
+      // Kundenkreis: ein fremder Kunde antwortet wie ein unbekannter.
+      const found = await pool.query(`SELECT id FROM customers WHERE id = $1 AND deleted_at IS NULL AND ${scopeOf(req).sql("id")}`, [customerId]);
       if (!found.rows.length) return res.status(404).json({ error: "Kunde nicht gefunden." });
     }
     const edit = hasPermission(req, RIGHT_WRITE);
+    const sc = scopeOf(req);
     const [data, customers] = await Promise.all([
-      R.loadReconcile(pool, { customerId, maySeeIdentity: edit }),
-      pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY lower(name), id`),
+      R.loadReconcile(pool, { customerId, maySeeIdentity: edit, scope: sc }),
+      pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL AND ${sc.sql("id")} ORDER BY lower(name), id`),
     ]);
     res.set("Cache-Control", "no-store");
     res.json({
@@ -118,10 +122,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (key.error) return res.status(400).json({ error: key.error });
     const actor = currentUser(req);
     const out = await inTx(res, async (client) => {
-      const agent = await lockAgent(client, agentId);
+      const agent = await lockAgent(client, agentId, scopeOf(req));
       const refusal = agentRefusal(agent);
       if (refusal) throw refusal;
-      const device = (await client.query(`SELECT id, customer_id, name FROM general_devices WHERE id = $1 FOR UPDATE`, [key.id])).rows[0];
+      // Kundenkreis: ein Gerät eines fremden Kunden ist „nicht gefunden" (kein Hinweis „anderer Kunde").
+      const device = (await client.query(`SELECT id, customer_id, name FROM general_devices WHERE id = $1 AND ${scopeOf(req).sql("customer_id")} FOR UPDATE`, [key.id])).rows[0];
       if (!device) throw new Refusal(404, "Gerät nicht gefunden.");
       if (device.customer_id !== agent.customer_id) {
         throw new Refusal(409, "Das Gerät gehört zu einem anderen Kunden als der Agent.", { reason: "customer" });
@@ -167,7 +172,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!agentId) return res.status(400).json({ error: "Ungültige Agent-Kennung." });
     const actor = currentUser(req);
     const out = await inTx(res, async (client) => {
-      const agent = await lockAgent(client, agentId);
+      const agent = await lockAgent(client, agentId, scopeOf(req));
       const refusal = agentRefusal(agent);
       if (refusal) throw refusal;
       // Gibt es das Gerät schon (starke Identität)? Dann dort verknüpfen statt eine Dublette anlegen —
@@ -218,7 +223,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!agentId) return res.status(400).json({ error: "Ungültige Agent-Kennung." });
     const actor = currentUser(req);
     const out = await inTx(res, async (client) => {
-      const agent = await lockAgent(client, agentId);
+      const agent = await lockAgent(client, agentId, scopeOf(req));
       if (!agent.link_conflict_device_id || agent.general_device_id) {
         throw new Refusal(409, "Für diesen Agenten liegt kein Konflikt vor.", { reason: "no-conflict" });
       }
@@ -252,7 +257,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         `SELECT gd.id, gd.customer_id, gd.name, gd.geraetetyp, gd.os, gd.rmm_exempt, c.name AS customer_name,
                 EXISTS (SELECT 1 FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status IN ('active', 'quarantined')) AS has_agent
            FROM general_devices gd JOIN customers c ON c.id = gd.customer_id
-          WHERE gd.id = $1 AND ${alive("gd.customer_id")} FOR UPDATE OF gd`, [key.id])).rows[0];
+          WHERE gd.id = $1 AND ${alive("gd.customer_id", scopeOf(req))} FOR UPDATE OF gd`, [key.id])).rows[0];
       if (!d) throw new Refusal(404, "Gerät nicht gefunden.");
       if (exempt && d.has_agent) throw new Refusal(409, "An diesem Gerät hängt ein Agent — eine Ausnahme ist nicht nötig.", { reason: "has-agent" });
       if (exempt && !R.isAgentCapable(d.geraetetyp, d.os)) {

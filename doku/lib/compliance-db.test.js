@@ -7,6 +7,7 @@
 "use strict";
 
 const { test, before, after } = require("node:test");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("../test-db");
 
@@ -282,7 +283,7 @@ if (!enabled) {
   });
 
   test("Lagebild, Kachel, Attention und Monatsbericht lesen dieselben Zeilen", async () => {
-    const o = await store.overview(db.pool);
+    const o = await store.overview(db.pool, { scope: SYSTEM });
     assert.ok(o.high >= 3);
     assert.ok(o.top.length >= 1 && o.top[0].severity === "high");
     assert.ok(!o.top.some((x) => x.customerName === "Gelöscht AG"));
@@ -291,7 +292,7 @@ if (!enabled) {
     assert.match(t.item.value, /^\d+ % · \d+ Abweichungen hoch$/);
     assert.equal(t.item.severity, "warning");
     assert.equal(t.grundschutz.percent, (await store.customerCompliance(db.pool, ids.A)).percent);
-    const att = await store.attentionItems(db.pool, { now: NOW, link: (id) => `https://x/${id}`, customer: (id) => ({ id }) });
+    const att = await store.attentionItems(db.pool, { now: NOW, link: (id) => `https://x/${id}`, customer: (id) => ({ id }), scope: SYSTEM });
     const a = att.find((x) => x.customer.id === ids.A);
     assert.equal(a.problem, "1 Gerät mit verbotener Software");
     assert.equal(a.severity, "warning");

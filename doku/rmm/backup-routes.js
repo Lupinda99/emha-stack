@@ -11,6 +11,7 @@ const parse = require("../lib/backup-parse");
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const demoCustomers = require("../lib/demo-customers");
+const { scopeOf } = require("../lib/rmm-scope");
 
 const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
@@ -113,13 +114,15 @@ function policyView(eff) {
 }
 
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
-  async function liveCustomer(id) {
-    return id ? (await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [id])).rows[0] : null;
+  // sc: Kundenkreis der Anfrage — ein fremder Kunde ist „nicht gefunden" (gleiche 404 wie unbekannt).
+  async function liveCustomer(id, sc) {
+    return id ? (await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL AND ${sc.sql("id")}`, [id])).rows[0] : null;
   }
-  async function agentsOf({ customerId = null, deviceId = null }) {
+  async function agentsOf({ customerId = null, deviceId = null }, sc) {
     return (await pool.query(
       `SELECT a.*, gd.name AS device_name FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
         WHERE a.status = 'active' AND ($1::int IS NULL OR a.customer_id = $1) AND ($2::int IS NULL OR a.general_device_id = $2)
+          AND ${sc.sql("a.customer_id")}
         ORDER BY lower(a.hostname)`, [customerId, deviceId])).rows;
   }
 
@@ -130,10 +133,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     let customer;
     if (deviceId) {
       const d = (await pool.query(`SELECT customer_id FROM general_devices WHERE id = $1`, [deviceId])).rows[0];
-      customer = d ? await liveCustomer(d.customer_id) : null;
-    } else customer = await liveCustomer(intId(req.query.customerId));
+      customer = d ? await liveCustomer(d.customer_id, scopeOf(req)) : null;
+    } else customer = await liveCustomer(intId(req.query.customerId), scopeOf(req));
     if (!customer) return res.status(404).json({ error: deviceId ? "Gerät nicht gefunden." : "Kunde nicht gefunden." });
-    const agents = await agentsOf({ customerId: customer.id, deviceId });
+    const agents = await agentsOf({ customerId: customer.id, deviceId }, scopeOf(req));
     const { jobs, agentViews } = await loadJobs(pool, agents);
     const custEff = policies.effectivePolicy(await policyStore.loadLayers(pool, { customerId: customer.id }));
     const demo = (await demoCustomers.among(pool, [customer.id])).has(customer.id);
@@ -156,7 +159,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const job = id ? (await pool.query(`SELECT * FROM rmm_backup_jobs WHERE id = $1`, [id])).rows[0] : null;
     const agent = job ? (await pool.query(
       `SELECT a.*, gd.name AS device_name FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-        JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL WHERE a.id = $1`, [job.agent_id])).rows[0] : null;
+        JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL WHERE a.id = $1 AND ${scopeOf(req).sql("a.customer_id")}`, [job.agent_id])).rows[0] : null;
     if (!job || !agent) return res.status(404).json({ error: "Sicherungsjob nicht gefunden." });
     const { jobs } = await loadJobs(pool, [agent]);
     const view = jobs.find((j) => j.id === job.id);
@@ -178,7 +181,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const id = intId(req.params.id);
     const job = id ? (await pool.query(`SELECT * FROM rmm_backup_jobs WHERE id = $1`, [id])).rows[0] : null;
     const agent = job ? (await pool.query(
-      `SELECT a.* FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL WHERE a.id = $1`, [job.agent_id])).rows[0] : null;
+      `SELECT a.* FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL WHERE a.id = $1 AND ${scopeOf(req).sql("a.customer_id")}`, [job.agent_id])).rows[0] : null;
     if (!job || !agent) return res.status(404).json({ error: "Sicherungsjob nicht gefunden." });
     const b = req.body || {};
     const sets = [];
@@ -225,13 +228,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     let customer;
     if (deviceId) {
       const d = (await pool.query(`SELECT customer_id FROM general_devices WHERE id = $1`, [deviceId])).rows[0];
-      customer = d ? await liveCustomer(d.customer_id) : null;
-    } else customer = await liveCustomer(intId(req.body && req.body.customerId));
+      customer = d ? await liveCustomer(d.customer_id, scopeOf(req)) : null;
+    } else customer = await liveCustomer(intId(req.body && req.body.customerId), scopeOf(req));
     if (!customer) return res.status(404).json({ error: deviceId ? "Gerät nicht gefunden." : "Kunde nicht gefunden." });
     if ((await demoCustomers.among(pool, [customer.id])).has(customer.id)) {
       return res.status(409).json({ error: "Demo-Kunde: die Geräte gibt es nicht, es wird nichts abgefragt." });
     }
-    const all = await agentsOf({ customerId: customer.id, deviceId });
+    const all = await agentsOf({ customerId: customer.id, deviceId }, scopeOf(req));
     const targets = [];
     let off = 0;
     for (const a of all.slice(0, 500)) {
@@ -256,7 +259,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
       `SELECT a.*, gd.name AS device_name, c.name AS customer_name FROM rmm_agents a
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
          LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-        WHERE a.status = 'active' AND EXISTS (SELECT 1 FROM rmm_backup_jobs j WHERE j.agent_id = a.id)`)).rows;
+        WHERE a.status = 'active' AND EXISTS (SELECT 1 FROM rmm_backup_jobs j WHERE j.agent_id = a.id) AND ${scopeOf(req).sql("a.customer_id")}`)).rows;
     const { jobs } = await loadJobs(pool, agents, { withStrip: false });
     const names = new Map(agents.map((a) => [a.customer_id, a.customer_name]));
     const per = new Map();

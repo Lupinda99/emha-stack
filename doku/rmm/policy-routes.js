@@ -9,6 +9,7 @@ const policies = require("./policies");
 const policyStore = require("./policy-store");
 const compliance = require("../lib/compliance");
 const signing = require("../lib/signing");
+const { scopeOf, allows } = require("../lib/rmm-scope");
 
 function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null, onRulesChanged = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -138,6 +139,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     // Optional auf einen Kunden eingeschränkt: seine Ebene, die seiner Standorte und Geräte, dazu
     // Global und alle Rollen (die gelten für ihn mit).
     const customerId = intId(req.query.customerId);
+    // Kundenkreis: Global und Rollen (gelten für alle) plus Ebenen sichtbarer Kunden (auch über Standort/Gerät).
+    const sc = scopeOf(req);
+    const own = sc.all ? "TRUE" : `(${sc.sql("p.customer_id")} OR ${sc.sql("l.customer_id")} OR ${sc.sql("d.customer_id")})`;
     const { rows } = await pool.query(
       `SELECT p.*, c.name AS customer_name, l.name AS location_name, d.name AS device_name,
               COALESCE(p.customer_id, l.customer_id, d.customer_id) AS owner_customer_id,
@@ -149,6 +153,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
          LEFT JOIN locations l ON l.id = p.location_id
          LEFT JOIN general_devices d ON d.id = p.general_device_id
         WHERE ($1::int IS NULL OR p.scope IN ('global', 'role') OR COALESCE(p.customer_id, l.customer_id, d.customer_id) = $1)
+          AND (p.scope IN ('global', 'role') OR ${own})
         ORDER BY array_position(ARRAY['global','role','customer','location','device'], p.scope), p.role, c.name, l.name, d.name`,
       [customerId]
     );
@@ -169,7 +174,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
       wantRules = r.rules;
     }
     const owner = await customerOf(ref);
-    if (!owner) return res.status(404).json({ error: "Bezug nicht gefunden." });
+    // Kundenkreis: fremder Bezug wie ein unbekannter; Global/Rolle (wirkt auf alle Kunden) nur Unbeschränkte.
+    if (!owner || !allows(scopeOf(req), owner.id)) return res.status(404).json({ error: "Bezug nicht gefunden." });
 
     const w = whereFor(ref);
     const after = checked.settings;
@@ -262,15 +268,17 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const agentId = intId(req.query.agentId);
     const deviceId = intId(req.query.deviceId);
     let agent = null;
+    // Kundenkreis: Agent oder Gerät eines fremden Kunden ist „nicht gefunden".
+    const sc = scopeOf(req);
     if (agentId) {
-      agent = (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [agentId])).rows[0];
+      agent = (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1 AND ${sc.sql("customer_id")}`, [agentId])).rows[0];
     } else if (deviceId) {
       agent = (await pool.query(
-        `SELECT * FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
+        `SELECT * FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' AND ${sc.sql("customer_id")} ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
         [deviceId])).rows[0];
       if (!agent) {
         // Gerät ohne Agent: trotzdem rechnen (was würde gelten, wenn hier einer installiert wird).
-        const d = (await pool.query(`SELECT id, customer_id, location_id, os, geraetetyp FROM general_devices WHERE id = $1`, [deviceId])).rows[0];
+        const d = (await pool.query(`SELECT id, customer_id, location_id, os, geraetetyp FROM general_devices WHERE id = $1 AND ${sc.sql("customer_id")}`, [deviceId])).rows[0];
         if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
         agent = { customer_id: d.customer_id, location_id: d.location_id, general_device_id: d.id, os: d.os, device_type: d.geraetetyp };
       }
@@ -308,7 +316,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
     const role = String(req.body?.role || "");
     if (role && !policies.ROLES[role]) return res.status(400).json({ error: "Unbekannte Geräterolle." });
     const { rows } = await pool.query(
-      `UPDATE rmm_agents SET role = $1 WHERE id = $2 RETURNING customer_id, hostname, general_device_id`,
+      `UPDATE rmm_agents SET role = $1 WHERE id = $2 AND ${scopeOf(req).sql("customer_id")} RETURNING customer_id, hostname, general_device_id`,
       [role, agentId]
     );
     if (!rows[0]) return res.status(404).json({ error: "Agent nicht gefunden." });

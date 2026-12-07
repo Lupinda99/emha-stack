@@ -29,12 +29,13 @@ function fakePool(answers = {}) {
   };
 }
 
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const SCOPES = {
-  global: { customerId: null, agentIds: null, generalDeviceId: null, deviceKey: null, deviceName: "", rack: null, device: null },
-  kunde: { customerId: 7, agentIds: null, generalDeviceId: null, deviceKey: null, deviceName: "", rack: null, device: null },
-  geraet: { customerId: 7, agentIds: [3, 4], generalDeviceId: 5, deviceKey: "5", deviceName: "PC-1", rack: null, device: { kind: "g", id: 5 } },
-  agent: { customerId: 7, agentIds: [9], generalDeviceId: null, deviceKey: "agent-9", deviceName: "NB-X", rack: null, device: { kind: "a", id: 9 } },
-  schrank: { customerId: 7, agentIds: [], generalDeviceId: null, deviceKey: "r2", deviceName: "Switch-1", rack: { id: 2, name: "Switch-1" }, device: { kind: "r", id: 2 } },
+  global: { customerId: null, agentIds: null, generalDeviceId: null, deviceKey: null, deviceName: "", rack: null, device: null, kk: SYSTEM },
+  kunde: { customerId: 7, agentIds: null, generalDeviceId: null, deviceKey: null, deviceName: "", rack: null, device: null, kk: SYSTEM },
+  geraet: { customerId: 7, agentIds: [3, 4], generalDeviceId: 5, deviceKey: "5", deviceName: "PC-1", rack: null, device: { kind: "g", id: 5 }, kk: SYSTEM },
+  agent: { customerId: 7, agentIds: [9], generalDeviceId: null, deviceKey: "agent-9", deviceName: "NB-X", rack: null, device: { kind: "a", id: 9 }, kk: SYSTEM },
+  schrank: { customerId: 7, agentIds: [], generalDeviceId: null, deviceKey: "r2", deviceName: "Switch-1", rack: { id: 2, name: "Switch-1" }, device: { kind: "r", id: 2 }, kk: SYSTEM },
 };
 const HOSTILE = "o'brien'; DROP TABLE rmm_agents; --";
 
@@ -161,21 +162,21 @@ test("Platzhalter: Karte „Ausgeführte Aktionen“", async () => {
 });
 
 test("Bereich auflösen: unbekanntes Gerät → notFound, Schrankgerät ohne Agenten", async () => {
-  const none = await data.resolveScope(fakePool(), { customerId: 7, device: { kind: "g", id: 99 } });
+  const none = await data.resolveScope(fakePool(), { customerId: 7, device: { kind: "g", id: 99 } }, SYSTEM);
   assert.equal(none.notFound, true);
-  assert.equal((await data.resolveScope(fakePool(), { customerId: 7, device: { kind: "a", id: 99 } })).notFound, true);
-  assert.equal((await data.resolveScope(fakePool(), { customerId: 7, device: { kind: "r", id: 99 } })).notFound, true);
-  const g = await data.resolveScope(fakePool({ "FROM general_devices": [{ id: 5, name: "PC-1" }], "FROM rmm_agents WHERE general_device_id": [{ id: 3 }, { id: 4 }] }), { customerId: 7, device: { kind: "g", id: 5 } });
+  assert.equal((await data.resolveScope(fakePool(), { customerId: 7, device: { kind: "a", id: 99 } }, SYSTEM)).notFound, true);
+  assert.equal((await data.resolveScope(fakePool(), { customerId: 7, device: { kind: "r", id: 99 } }, SYSTEM)).notFound, true);
+  const g = await data.resolveScope(fakePool({ "FROM general_devices": [{ id: 5, name: "PC-1" }], "FROM rmm_agents WHERE general_device_id": [{ id: 3 }, { id: 4 }] }), { customerId: 7, device: { kind: "g", id: 5 } }, SYSTEM);
   assert.deepEqual([g.scope.agentIds, g.scope.generalDeviceId, g.scope.deviceKey, g.scope.deviceName], [[3, 4], 5, "5", "PC-1"]);
-  const a = await data.resolveScope(fakePool({ "FROM rmm_agents WHERE id": [{ id: 9, hostname: "NB-X", general_device_id: null }] }), { customerId: 7, device: { kind: "a", id: 9 } });
+  const a = await data.resolveScope(fakePool({ "FROM rmm_agents WHERE id": [{ id: 9, hostname: "NB-X", general_device_id: null }] }), { customerId: 7, device: { kind: "a", id: 9 } }, SYSTEM);
   assert.deepEqual([a.scope.agentIds, a.scope.deviceKey, a.scope.deviceName], [[9], "agent-9", "NB-X"]);
-  const linked = await data.resolveScope(fakePool({ "FROM rmm_agents WHERE id": [{ id: 9, hostname: "NB-X", general_device_id: 5 }] }), { customerId: 7, device: { kind: "a", id: 9 } });
+  const linked = await data.resolveScope(fakePool({ "FROM rmm_agents WHERE id": [{ id: 9, hostname: "NB-X", general_device_id: 5 }] }), { customerId: 7, device: { kind: "a", id: 9 } }, SYSTEM);
   assert.equal(linked.scope.deviceKey, "5", "ein inzwischen verknüpfter Agent gehört zum Doku-Gerät");
-  const r = await data.resolveScope(fakePool({ "FROM devices d": [{ id: 2, name: "Switch-1" }] }), { customerId: 7, device: { kind: "r", id: 2 } });
+  const r = await data.resolveScope(fakePool({ "FROM devices d": [{ id: 2, name: "Switch-1" }] }), { customerId: 7, device: { kind: "r", id: 2 } }, SYSTEM);
   assert.deepEqual([r.scope.agentIds, r.scope.deviceKey, r.scope.rack], [[], "r2", { id: 2, name: "Switch-1" }]);
   // Nur der Kunde, kein Gerät: keine Abfrage nötig.
   const none2 = fakePool();
-  assert.deepEqual((await data.resolveScope(none2, { customerId: 7, device: null })).scope.agentIds, null);
+  assert.deepEqual((await data.resolveScope(none2, { customerId: 7, device: null }, SYSTEM)).scope.agentIds, null);
   assert.equal(none2.calls.length, 0);
 });
 

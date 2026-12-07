@@ -484,7 +484,7 @@ if (!enabled) {
     assert.equal((await instances(made.seriesId)).length >= 1, true);
     assert.equal((await maintenance.devicesInMaintenance(db.pool)).has(dev.id), true, "das Gerät steht in Wartung");
     // Lagebild: das Gerät im Serienfenster zählt als „Im Wartungsmodus“ (Merker wartung der Gerätegesundheit).
-    const fleetItem = (await require("./rmm-fleet").loadFleet(db.pool, { customerId: cid, now: Date.now() })).find((i) => i.id === dev.id);
+    const fleetItem = (await require("./rmm-fleet").loadFleet(db.pool, { customerId: cid, now: Date.now(), scope: require("@emha/stack-core/stack-scope").SYSTEM })).find((i) => i.id === dev.id);
     assert.equal(fleetItem.inMaintenance, true);
     assert.ok(require("./rmm-health").deviceFlags(fleetItem).includes("wartung"));
 

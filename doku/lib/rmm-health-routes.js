@@ -16,6 +16,7 @@
 
 const health = require("./rmm-health");
 const { alive } = require("./alive-customer");
+const { scopeOf } = require("./rmm-scope");
 
 function register(app, { pool, requirePermission }) {
   app.get("/api/rmm/fleet-summary", async (req, res) => {
@@ -27,7 +28,11 @@ function register(app, { pool, requirePermission }) {
       if (!/^\d{1,9}$/.test(String(raw)) || Number(raw) < 1) return res.status(400).json({ error: "Ungültiger Kunde." });
       customerId = Number(raw);
     }
-    const data = await health.loadHealth(pool, { fresh: req.query.frisch === "1" });
+    // Kundenkreis: ein fremder Kunde antwortet wie ein unbekannter (vor jeder Abfrage); ohne ?customer=
+    // zählen nur sichtbare Kunden (der Zwischenspeicher gilt für alle, geschnitten wird hier).
+    const sc = scopeOf(req);
+    if (customerId !== null && !sc.has(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
+    const data = health.scopeHealth(await health.loadHealth(pool, { fresh: req.query.frisch === "1" }), sc);
     if (customerId !== null && !data.names.has(customerId) && !data.docDevices.has(customerId)) {
       const found = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!found.rows.length) return res.status(404).json({ error: "Kunde nicht gefunden." });
@@ -40,14 +45,15 @@ function register(app, { pool, requirePermission }) {
     if (!requirePermission(req, res, "rmm.view")) return;
     // Erst hier laden: device-file-routes hängt selbst an lib/rmm-health.
     const { allDevicesBaseSql } = require("../device-file-routes");
+    const sc = scopeOf(req);
     const { rows } = await pool.query(
       `SELECT
          -- Kunden: dieselbe Menge wie die Tabelle „Kunden" (Kunden mit irgendeinem Agenten, /api/rmm/overview)
-         (SELECT count(*)::int FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id)) AS customers,
+         (SELECT count(*)::int FROM customers c WHERE c.deleted_at IS NULL AND ${sc.sql("c.id")} AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id)) AS customers,
          -- Geräte: alles, was die Tabelle „Geräte" zeigt (Doku-Geräte und Schrankgeräte ohne Doku-Datensatz)
-         (SELECT count(*)::int FROM (${allDevicesBaseSql(false)}) b) AS devices,
+         (SELECT count(*)::int FROM (${allDevicesBaseSql(false)}) b WHERE ${sc.sql("b.customer_id")}) AS devices,
          -- Alarme: offen und bestätigt, wie die Zahl in der Seitenleiste
-         (SELECT count(*)::int FROM rmm_alerts WHERE status IN ('open', 'acknowledged') AND ${alive("customer_id")}) AS alerts`);
+         (SELECT count(*)::int FROM rmm_alerts WHERE status IN ('open', 'acknowledged') AND ${alive("customer_id", sc)}) AS alerts`);
     res.set("Cache-Control", "no-store");
     res.json(rows[0] || { customers: 0, devices: 0, alerts: 0 });
   });

@@ -18,6 +18,7 @@
 "use strict";
 const signing = require("../lib/signing");
 const commandState = require("./command-state");
+const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -78,6 +79,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // ?minMode=off|warn|enforce (Review M3): signierter Mindestmodus für alle Agenten, ablehnend geprüft.
   app.get("/api/rmm/signing-keys/trustlist.json", async (req, res) => {
     if (!requirePermission(req, res, "rmm.script.run") || !requireAdmin(req, res)) return;
+    requireUnrestricted(scopeOf(req)); // Vertrauensliste gilt für alle Kunden
     const minMode = req.query.minMode === undefined ? "off" : String(req.query.minMode);
     const out = await signing.exportTrustlist(pool, { minMode });
     if (out.error) return send(res, out);
@@ -88,6 +90,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   app.post("/api/rmm/signing-keys/trustlist", async (req, res) => {
     if (!requirePermission(req, res, "rmm.script.run") || !requireAdmin(req, res)) return;
+    requireUnrestricted(scopeOf(req)); // Vertrauensliste gilt für alle Kunden
     const signed = req.body && req.body.signed;
     if (!signed || typeof signed !== "object" || Array.isArray(signed)) return res.status(400).json({ error: "Signierte Liste fehlt (Datei trustlist.signed.json)." });
     if (isUnsignedExport(signed)) return res.status(400).json({ error: UNSIGNED_EXPORT_ERROR });
@@ -98,7 +101,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   app.post("/api/commands/:id/signature", async (req, res) => {
     if (!UUID.test(String(req.params.id))) return res.status(404).json({ error: "Befehl nicht gefunden." });
-    const cmd = (await pool.query(`SELECT type FROM rmm_commands WHERE id = $1`, [req.params.id])).rows[0];
+    // Kundenkreis: Befehl an ein Gerät eines fremden Kunden ist „nicht gefunden".
+    const cmd = (await pool.query(
+      `SELECT c.type FROM rmm_commands c LEFT JOIN rmm_agents a ON a.id = c.agent_id WHERE c.id = $1 AND ${scopeOf(req).sql("a.customer_id")}`,
+      [req.params.id])).rows[0];
     if (!cmd) return res.status(404).json({ error: "Befehl nicht gefunden." });
     const def = commandState.commandDef(cmd.type);
     if (!requirePermission(req, res, def ? def.permission : "rmm.script.run")) return;
@@ -117,10 +123,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // --- Skriptversionen -------------------------------------------------------------------------------
 
-  const versionParams = (req, res) => {
+  // Kundenkreis: Skript eines fremden Kunden ist „nicht gefunden"; ein Skript für alle Kunden signieren
+  // (= ändern) nur Unbeschränkte — für Beschränkte ebenfalls „nicht gefunden" (eine 404-Form).
+  const versionParams = async (req, res) => {
     const scriptId = intId(req.params.id);
     const version = intId(req.params.v);
-    if (!scriptId || !version) {
+    const sc = scopeOf(req);
+    const ok = scriptId && version && (sc.all || (await pool.query(
+      `SELECT 1 FROM rmm_scripts WHERE id = $1 AND customer_id IS NOT NULL AND ${sc.sql("customer_id")}`, [scriptId])).rowCount);
+    if (!ok) {
       res.status(404).json({ error: "Skriptversion nicht gefunden." });
       return null;
     }
@@ -129,7 +140,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   app.get("/api/rmm/scripts/:id/versions/:v/signing", async (req, res) => {
     if (!requirePermission(req, res, "rmm.scripts.edit")) return;
-    const p = versionParams(req, res);
+    const p = await versionParams(req, res);
     if (!p) return;
     const out = await signing.versionSigning(pool, { ...p, user: currentUser(req) });
     if (!out) return res.status(404).json({ error: "Skriptversion nicht gefunden." });
@@ -139,7 +150,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   app.post("/api/rmm/scripts/:id/versions/:v/signature", async (req, res) => {
     if (!requirePermission(req, res, "rmm.scripts.edit")) return;
-    const p = versionParams(req, res);
+    const p = await versionParams(req, res);
     if (!p) return;
     send(res, await signing.acceptVersionSignature(pool, { ...p, user: currentUser(req), signature: (req.body || {}).signature, logAudit }));
   });

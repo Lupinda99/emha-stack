@@ -13,9 +13,10 @@ const EXPORT = {
   keys: [{ kid: "aaaa", user: "t1@example.test", alg: "ES256", spki: "MFkw", name: "Eins", created_at: "2026-09-30T09:00:00.000Z", revoked_at: null }],
 };
 
+const withScope = (h) => (req, ...rest) => h(Object.assign(req, { scope: req.scope || require("@emha/stack-core/stack-scope").SYSTEM }), ...rest); // Kundenkreis: unbeschränkt (ohne Riegel)
 function setup({ admin = true, allowed = true } = {}) {
   const posts = new Map();
-  const app = { get() {}, post(p, ...handlers) { posts.set(p, handlers[handlers.length - 1]); } };
+  const app = { get() {}, post(p, ...handlers) { posts.set(p, withScope(handlers[handlers.length - 1])); } };
   // Die Datenbank darf auf diesem Weg nie gefragt werden: wer abgelehnt wird, kostet keine Abfrage.
   const pool = { async query() { throw new Error("Datenbank gefragt"); } };
   routes.register(app, {

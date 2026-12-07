@@ -9,18 +9,20 @@
 "use strict";
 const library = require("./script-library");
 const scripts = require("./scripts");
+const { scopeOf, allows } = require("../lib/rmm-scope");
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
   // Welche eigenen Skripte stammen aus dieser Bibliothek, mit Name/Kunde/übernommener Fassung —
   // für den Hinweis "Neue Bibliotheksversion verfügbar" auf der Übersicht und der Detailseite.
-  async function adoptedFor(libraryIds) {
+  // sc: Kundenkreis — „übernommen von" nennt nur globale Skripte und Skripte sichtbarer Kunden.
+  async function adoptedFor(libraryIds, sc) {
     if (!libraryIds.length) return new Map();
     const { rows } = await pool.query(
       `SELECT s.id, s.name, s.library_id, s.library_version, s.customer_id, c.name AS customer_name, s.archived_at
          FROM rmm_scripts s LEFT JOIN customers c ON c.id = s.customer_id
-        WHERE s.library_id = ANY($1::text[])`,
+        WHERE s.library_id = ANY($1::text[]) AND ${sc.sqlOrGlobal("s.customer_id")}`,
       [libraryIds]
     );
     const byLib = new Map();
@@ -42,7 +44,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     } catch (err) {
       return res.status(500).json({ error: `Skriptbibliothek nicht lesbar: ${err.message}` });
     }
-    const adopted = await adoptedFor(items.map((e) => e.id));
+    const adopted = await adoptedFor(items.map((e) => e.id), scopeOf(req));
     res.json({
       items: items.map((e) => ({
         ...e,
@@ -63,7 +65,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     if (!entry) return res.status(404).json({ error: "Bibliothekseintrag nicht gefunden." });
     const mayRead = hasPermission(req, "rmm.script.run") || hasPermission(req, "rmm.scripts.edit");
-    const adopted = (await adoptedFor([entry.id])).get(entry.id) || [];
+    const adopted = (await adoptedFor([entry.id], scopeOf(req))).get(entry.id) || [];
     const { body, ...meta } = entry;
     res.json({
       ...meta,
@@ -100,8 +102,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const targetId = intId(b.targetScriptId);
 
     if (targetId) {
-      const target = (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1`, [targetId])).rows[0];
+      const target = (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1 AND ${scopeOf(req).sqlOrGlobal("customer_id")}`, [targetId])).rows[0];
       if (!target) return res.status(404).json({ error: "Skript nicht gefunden." });
+      if (!target.customer_id && !scopeOf(req).all) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
       if (target.library_id !== entry.id) {
         return res.status(409).json({ error: "Dieses Skript stammt nicht aus diesem Bibliothekseintrag." });
       }
@@ -144,6 +147,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const name = String(b.name || entry.name || "").trim().slice(0, 120);
     if (!name) return res.status(400).json({ error: "Name fehlt." });
     const customerId = intId(b.customerId);
+    if (!allows(scopeOf(req), customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     if (customerId) {
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!c.rowCount) return res.status(404).json({ error: "Kunde nicht gefunden." });

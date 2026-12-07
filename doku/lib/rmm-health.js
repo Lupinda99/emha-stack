@@ -17,6 +17,7 @@ const fleet = require("./rmm-fleet");
 const policies = require("../rmm/policies");
 const policyStore = require("../rmm/policy-store");
 const { alive } = require("./alive-customer");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { PENDING_PATCH_SQL } = require("./patch-states");
 const map = require("../public/rmm-health-map");
 
@@ -194,6 +195,9 @@ function bulkPolicyResolver(policyRows) {
 
 // --- Laden ------------------------------------------------------------------------------------------
 
+// Kundenkreis: loadBase/loadExtras/buildHealth rechnen EINMAL für alle Kunden (SYSTEM) — der
+// Zwischenspeicher ist für alle Benutzer derselbe. Jede Auslieferung an einen Benutzer geht durch
+// scopeHealth()/loadFlaggedFleet() mit dessen Kundenkreis.
 async function loadBase(pool) {
   const [agentsRes, alertsRes, docRes, invRes, patchRes, failedRes] = await Promise.all([
     pool.query(
@@ -209,19 +213,19 @@ async function loadBase(pool) {
         GROUP BY a.customer_id, c.name`),
     pool.query(
       `SELECT customer_id, severity, count(*)::int AS n FROM rmm_alerts
-        WHERE status IN ('open', 'acknowledged') AND ${alive("customer_id")} GROUP BY customer_id, severity`),
-    pool.query(`SELECT customer_id, count(*)::int AS n FROM general_devices WHERE ${alive("customer_id")} GROUP BY customer_id`),
+        WHERE status IN ('open', 'acknowledged') AND ${alive("customer_id", SYSTEM)} GROUP BY customer_id, severity`),
+    pool.query(`SELECT customer_id, count(*)::int AS n FROM general_devices WHERE ${alive("customer_id", SYSTEM)} GROUP BY customer_id`),
     pool.query(
       `SELECT customer_id, count(*)::int AS n FROM rmm_inventory_uploads
-        WHERE status = 'pending' AND ${alive("customer_id")} GROUP BY customer_id`),
+        WHERE status = 'pending' AND ${alive("customer_id", SYSTEM)} GROUP BY customer_id`),
     pool.query(
       `SELECT a.customer_id, count(*)::int AS n FROM rmm_device_patches p
          JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
-        WHERE p.status IN (${PENDING_PATCH_SQL}) AND ${alive("a.customer_id")} GROUP BY a.customer_id`),
+        WHERE p.status IN (${PENDING_PATCH_SQL}) AND ${alive("a.customer_id", SYSTEM)} GROUP BY a.customer_id`),
     pool.query(
       `SELECT p.agent_id, count(*)::int AS n FROM rmm_device_patches p
          JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
-        WHERE p.status = 'failed' AND ${alive("a.customer_id")} GROUP BY p.agent_id`),
+        WHERE p.status = 'failed' AND ${alive("a.customer_id", SYSTEM)} GROUP BY p.agent_id`),
   ]);
   const names = new Map();
   const agents = new Map();
@@ -314,7 +318,7 @@ async function loadExtras(pool, log = console) {
 async function buildHealth(pool, opts = {}) {
   const now = opts.now || Date.now();
   const log = opts.log || console;
-  const [base, rows, extras] = await Promise.all([loadBase(pool), fleet.loadFleet(pool, opts.now || opts.fresh ? { now } : {}), loadExtras(pool, log)]);
+  const [base, rows, extras] = await Promise.all([loadBase(pool), fleet.loadFleet(pool, opts.now || opts.fresh ? { now, scope: SYSTEM } : { scope: SYSTEM }), loadExtras(pool, log)]);
   return {
     generatedAt: new Date(now).toISOString(),
     items: withFlags(rows, { backup: extras.backup, av: extras.av, sw: extras.sw, wuFailed: base.wuFailed }),
@@ -340,9 +344,31 @@ function loadHealth(pool, opts = {}) {
 function resetHealthCache() { cache = null; }
 
 // Geräte (Lagebild-Zeilen mit Merkern) eines Bereichs — für /api/rmm/fleet?flags=1 und die globale Liste.
-async function loadFlaggedFleet(pool, { customerId = null } = {}) {
+// scope (Pflicht): Kundenkreis des Aufrufers (req.scope) oder SYSTEM.
+async function loadFlaggedFleet(pool, { customerId = null, scope } = {}) {
+  if (!scope || typeof scope.filterRows !== "function") throw new TypeError("loadFlaggedFleet: Kundenkreis fehlt (scope)");
   const health = await loadHealth(pool);
-  return customerId ? health.items.filter((i) => i.customerId === Number(customerId)) : health.items;
+  const items = customerId ? health.items.filter((i) => i.customerId === Number(customerId)) : health.items;
+  return scope.filterRows(items, "customerId");
+}
+
+// Lagebild auf den Kundenkreis eines Benutzers zuschneiden (Rechte je Kunde): Geräte und alle Maps je
+// Kunde nur für sichtbare Kunden; wuFailed/available tragen keinen Kundenbezug (je Agent bzw. global).
+// Unbeschränkt: dasselbe Objekt (keine Kopie, kein Unterschied zur bisherigen Antwort).
+function scopeHealth(health, scope) {
+  if (!scope || typeof scope.has !== "function") throw new TypeError("scopeHealth: Kundenkreis fehlt (scope)");
+  if (scope.all) {
+    // Probebetrieb (log): melden, was der strenge Kreis verbergen würde — ohne etwas wegzulassen.
+    if (scope.strict !== scope) scope.filterRows(health.items, "customerId");
+    return health;
+  }
+  const keep = (m) => new Map([...m].filter(([cid]) => scope.has(cid)));
+  return {
+    ...health,
+    items: scope.filterRows(health.items, "customerId"),
+    names: keep(health.names), agents: keep(health.agents), alerts: keep(health.alerts), docDevices: keep(health.docDevices),
+    inventory: keep(health.inventory), patchUnits: keep(health.patchUnits), swUnits: keep(health.swUnits),
+  };
 }
 
 // Schlüssel g<id> der Geräte mit einem Merker (globale Liste, ?filter=).
@@ -352,5 +378,5 @@ function keysWithFlag(items, flag) {
 
 module.exports = {
   deviceFlags, withFlags, tally, summaryFor, valuesOf, compareCustomers, isServer, bulkPolicyResolver,
-  loadHealth, loadFlaggedFleet, resetHealthCache, keysWithFlag,
+  loadHealth, loadFlaggedFleet, scopeHealth, resetHealthCache, keysWithFlag,
 };

@@ -18,6 +18,7 @@
 "use strict";
 
 const C = require("./compliance");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const hs = require("./health-score");
 const { PENDING_PATCH_SQL } = require("./patch-states");
 const policies = require("../rmm/policies");
@@ -436,7 +437,14 @@ function layerRef(layer) {
 }
 
 // Gespeicherte Zeilen aktiver, nicht ausgenommener Agenten (eines Kunden oder aller lebenden Kunden).
-async function storedRows(db, { customerId = null } = {}) {
+// Kundenkreis (Rechte je Kunde): scope ist Pflicht (req.scope oder SYSTEM); ohne wird geworfen.
+function needScope(scope, fn) {
+  if (!scope || typeof scope.sql !== "function") throw new TypeError(`${fn}: Kundenkreis fehlt (scope)`);
+  return scope;
+}
+
+async function storedRows(db, { customerId = null, scope } = {}) {
+  needScope(scope, "storedRows");
   const { rows } = await db.query(
     `SELECT c.agent_id, c.rule_id, c.state, c.detail, c.first_at, c.last_at, r.kind, r.severity, r.config, r.policy_id,
             a.customer_id, cu.name AS customer_name, a.general_device_id, COALESCE(gd.name, a.hostname) AS name,
@@ -451,7 +459,7 @@ async function storedRows(db, { customerId = null } = {}) {
        JOIN rmm_agents a ON a.id = c.agent_id AND a.status = 'active' AND a.approval_pending_at IS NULL
        JOIN customers cu ON cu.id = a.customer_id AND cu.deleted_at IS NULL
        LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-      WHERE NOT COALESCE(gd.rmm_exempt, false) AND ($1::int IS NULL OR a.customer_id = $1::int)
+      WHERE NOT COALESCE(gd.rmm_exempt, false) AND ($1::int IS NULL OR a.customer_id = $1::int) AND ${scope.sql("a.customer_id")}
       ORDER BY name, c.agent_id, c.rule_id`, [customerId]);
   return rows.map((r) => ({
     agentId: r.agent_id, ruleId: r.rule_id, state: r.state, detail: r.detail || {}, since: iso(r.first_at), checkedAt: iso(r.last_at),
@@ -474,7 +482,8 @@ const bySeverityThenSince = (x, y) => SEVERITY_ORDER[x.severity] - SEVERITY_ORDE
 // Kundenakte › RMM-Einstellungen › Grundschutz, Nachweis-PDF und Monatsbericht: Prozentwert, Zahl je
 // Regel, Abweichungen (Gerät, Regel, seit, Schwere), Zahl je Gerät, Herkunft der Regeln.
 async function customerCompliance(db, customerId) {
-  const rows = await storedRows(db, { customerId });
+  // Ein Kunde (Kundenakte/Kachel; der Kunde selbst wird vom Riegel bzw. Aufrufer geprüft).
+  const rows = await storedRows(db, { customerId, scope: SYSTEM });
   const summary = C.summarize(rows);
   const byKind = new Map();
   for (const r of rows) {
@@ -517,8 +526,8 @@ async function customerCompliance(db, customerId) {
 }
 
 // Lagebild #/rmm: Abweichungen hoch über alle Kunden, Prozentwert, die ältesten hohen Abweichungen.
-async function overview(db, { limit = 8 } = {}) {
-  const rows = await storedRows(db);
+async function overview(db, { limit = 8, scope } = {}) {
+  const rows = await storedRows(db, { scope: needScope(scope, "overview") });
   const s = C.summarize(rows);
   const high = rows.filter((r) => r.state === "deviation" && r.severity === "high");
   return {
@@ -546,7 +555,9 @@ async function summaryTile(db, customerId, { url } = {}) {
 }
 
 // Attention (Console-Fan-out): „n Geräte mit verbotener Software“ (warning), Schlüssel mit Tag.
+// Nur Dienstpfad (/api/internal/*, Console-Fan-out — spätere Welle): rechnet ausdrücklich mit SYSTEM.
 async function attentionItems(db, { now = Date.now(), link, customer } = {}) {
+  const scope = SYSTEM;
   const { rows } = await db.query(
     `SELECT a.customer_id, count(DISTINCT c.agent_id)::int AS n
        FROM rmm_compliance c
@@ -554,7 +565,7 @@ async function attentionItems(db, { now = Date.now(), link, customer } = {}) {
        JOIN rmm_agents a ON a.id = c.agent_id AND a.status = 'active' AND a.approval_pending_at IS NULL
        JOIN customers cu ON cu.id = a.customer_id AND cu.deleted_at IS NULL
        LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-      WHERE c.state = 'deviation' AND NOT COALESCE(gd.rmm_exempt, false)
+      WHERE c.state = 'deviation' AND NOT COALESCE(gd.rmm_exempt, false) AND ${scope.sql("a.customer_id")}
       GROUP BY a.customer_id ORDER BY a.customer_id`);
   const day = hs.berlinDay(now);
   return rows.map((r) => {

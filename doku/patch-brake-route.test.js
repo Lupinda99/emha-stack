@@ -5,9 +5,10 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { register } = require("./rmm/patch-routes");
 
+const withScope = (h) => (req, ...rest) => h(Object.assign(req, { scope: req.scope || require("@emha/stack-core/stack-scope").SYSTEM }), ...rest); // Kundenkreis: unbeschränkt (ohne Riegel)
 function setup(rights) {
   const routes = {};
-  const app = new Proxy({}, { get: (_t, m) => (path, h) => { routes[`${String(m).toUpperCase()} ${path}`] = h; } });
+  const app = new Proxy({}, { get: (_t, m) => (path, h) => { routes[`${String(m).toUpperCase()} ${path}`] = withScope(h); } });
   const calls = [];
   const pool = {
     async query(sql, params) {

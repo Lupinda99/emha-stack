@@ -24,6 +24,7 @@ if (!enabled) {
   before(async () => {
     db = await freshDb();
     const app = express();
+    app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
     app.use(express.json());
     // Wie server.js: Rechte kommen aus dem Header (leer = kein Recht), Verlauf abschaltbar.
     const requirePermission = (req, res, name) => {

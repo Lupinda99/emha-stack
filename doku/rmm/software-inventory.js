@@ -289,26 +289,31 @@ async function runCve(pool, { apiKey = process.env.NVD_API_KEY || "", maxRequest
 
 // --- Oberfläche ---------------------------------------------------------------------------------
 
+const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
+
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // Bestand: gruppiert nach Programm (normalisiert), mit Versionen und Anzahl Geräte.
   app.get("/api/rmm/software-inventory", async (req, res) => {
     if (!requirePermission(req, res, "rmm.software.read")) return;
     const q = String(req.query.q || "").trim().toLowerCase().slice(0, 100);
     const customerId = Number(req.query.customer) || null;
+    // Kundenkreis: nur Geräte sichtbarer Kunden (auch die Versionen hinter der CVE-Zahl).
+    const sc = scopeOf(req);
+    const xScope = sc.all ? "" : ` AND x.agent_id IN (SELECT id FROM rmm_agents WHERE ${sc.sql("customer_id")})`;
     const { rows } = await pool.query(
       `SELECT s.name_key, min(s.name) AS name, max(s.publisher) AS publisher,
               count(DISTINCT s.agent_id)::int AS devices,
               array_agg(DISTINCT s.version) AS versions,
               max(c.status) AS cpe_status, max(c.vendor) AS vendor, max(c.product) AS product,
-              (SELECT count(DISTINCT v.cve_id)::int FROM rmm_software_cves v WHERE v.name_key = s.name_key AND v.version IN (SELECT version FROM rmm_device_software x WHERE x.name_key = s.name_key)) AS cves
+              (SELECT count(DISTINCT v.cve_id)::int FROM rmm_software_cves v WHERE v.name_key = s.name_key AND v.version IN (SELECT version FROM rmm_device_software x WHERE x.name_key = s.name_key${xScope})) AS cves
          FROM rmm_device_software s JOIN rmm_agents a ON a.id = s.agent_id AND a.status <> 'revoked'
          LEFT JOIN rmm_software_cpe c ON c.name_key = s.name_key
         WHERE ($1 = '' OR lower(s.name) LIKE '%' || $1 || '%' OR lower(s.publisher) LIKE '%' || $1 || '%')
-          AND ($2::int IS NULL OR a.customer_id = $2)
+          AND ($2::int IS NULL OR a.customer_id = $2) AND ${sc.sql("a.customer_id")}
         GROUP BY s.name_key ORDER BY count(DISTINCT s.agent_id) DESC, min(s.name) LIMIT 500`, [q, customerId]);
     const scanned = (await pool.query(
       `SELECT count(*) FILTER (WHERE software_scanned_at IS NOT NULL)::int AS scanned, count(*)::int AS total
-         FROM rmm_agents WHERE status <> 'revoked' AND ($1::int IS NULL OR customer_id = $1)`, [customerId])).rows[0];
+         FROM rmm_agents WHERE status <> 'revoked' AND ($1::int IS NULL OR customer_id = $1) AND ${sc.sql("customer_id")}`, [customerId])).rows[0];
     res.json({ items: rows, ...scanned });
   });
 
@@ -319,7 +324,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const devices = (await pool.query(
       `SELECT s.name, s.version, s.publisher, s.install_date, a.id AS agent_id, a.hostname, a.general_device_id, a.customer_id, c.name AS customer_name
          FROM rmm_device_software s JOIN rmm_agents a ON a.id = s.agent_id AND a.status <> 'revoked' JOIN customers c ON c.id = a.customer_id
-        WHERE s.name_key = $1 ORDER BY c.name, a.hostname`, [key])).rows;
+        WHERE s.name_key = $1 AND ${scopeOf(req).sql("a.customer_id")} ORDER BY c.name, a.hostname`, [key])).rows;
     const cves = (await pool.query(
       `SELECT version, cve_id, cvss, severity, summary, published, kev FROM rmm_software_cves WHERE name_key = $1 ORDER BY kev DESC, cvss DESC NULLS LAST`, [key])).rows;
     const cpe = (await pool.query(`SELECT * FROM rmm_software_cpe WHERE name_key = $1`, [key])).rows[0] || null;
@@ -340,7 +345,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
          FROM rmm_software_cves v
          JOIN rmm_device_software s ON s.name_key = v.name_key AND s.version = v.version
          JOIN rmm_agents a ON a.id = s.agent_id AND a.status <> 'revoked'
-        WHERE ($1::int IS NULL OR a.customer_id = $1) AND ($2::int IS NULL OR a.general_device_id = $2)
+        WHERE ($1::int IS NULL OR a.customer_id = $1) AND ($2::int IS NULL OR a.general_device_id = $2) AND ${scopeOf(req).sql("a.customer_id")}
         GROUP BY v.name_key, v.version, v.cve_id
         ORDER BY bool_or(v.kev) DESC, max(v.cvss) DESC NULLS LAST LIMIT 500`, [customerId, deviceId]);
     const status = (await pool.query(
@@ -353,6 +358,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   // Zuordnung von Hand: ausschließen oder auf vendor:product festlegen.
   app.put("/api/rmm/software-cpe", async (req, res) => {
     if (!requirePermission(req, res, "rmm.software.catalog")) return;
+    requireUnrestricted(scopeOf(req)); // globaler Katalog: ändern nur Unbeschränkte
     const key = String(req.body?.key || "").slice(0, 120);
     const ignore = req.body?.ignore === true;
     const vendor = String(req.body?.vendor || "").trim();

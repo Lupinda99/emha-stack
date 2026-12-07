@@ -38,6 +38,7 @@ let server, base;
 before(async () => {
   if (!express) return;
   const app = express();
+  app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
   // Wie server.js: das Recht kommt aus den Gruppen (permissions.js), hier per Kopfzeile simuliert.
   const { permissionsFor } = require("../permissions");
   const requirePermission = (req, res, name) => {

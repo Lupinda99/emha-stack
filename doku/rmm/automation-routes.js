@@ -29,6 +29,11 @@ const engine = require("../lib/automation-engine");
 const ssrf = require("../lib/ssrf");
 const rmmHold = require("../lib/rmm-hold");
 const commandGuard = require("../lib/command-guard");
+const { scopeOf, allows } = require("../lib/rmm-scope");
+
+// Kundenkreis: Regeln für alle Kunden lesen Beschränkte mit, ändern nur Unbeschränkte (die Regel ist
+// sichtbar, darum keine 404, sondern ein klares Nein).
+const GLOBAL_RULE_LOCKED = "Eine Regel für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung.";
 
 // JSON mit sortierten Schlüsseln — für „hat sich am Riskanten etwas geändert?“.
 function stable(v) {
@@ -75,6 +80,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const v = R.validateRule(req.body, { existingSecrets: oldSecrets, knownKeys, newKey, ssrf: { isBlockedHostname: ssrf.isBlockedHostname, isBlockedIp: ssrf.isBlockedIp } });
     if (v.error) return { error: v.error };
     const rule = v.value;
+    const sc = scopeOf(req);
+    if (existing && !existing.customer_id && !sc.all) return { status: 403, error: GLOBAL_RULE_LOCKED };
+    if (!allows(sc, rule.customerId)) return { status: 404, error: "Kunde nicht gefunden." };
     const unlimited = hasPermission(req, "rmm.mass.unlimited");
     if (!rule.customerId && !unlimited) return { status: 403, error: "Regeln für alle Kunden darf nur anlegen, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat — sonst bitte einen Kunden wählen." };
     if (existing && !existing.customer_id && !unlimited) return { status: 403, error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." };
@@ -235,21 +243,22 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
          LEFT JOIN rmm_holds h ON h.id = r.hold_id AND h.status = 'waiting'
          LEFT JOIN LATERAL (SELECT id, status, started_at FROM rmm_automation_runs WHERE rule_id = r.id ORDER BY started_at DESC LIMIT 1) l ON true
         WHERE (r.customer_id IS NULL OR c.deleted_at IS NULL)
-          AND ($1::int IS NULL OR r.customer_id IS NULL OR r.customer_id = $1)
+          AND ($1::int IS NULL OR r.customer_id IS NULL OR r.customer_id = $1) AND ${scopeOf(req).sqlOrGlobal("r.customer_id")}
         ORDER BY lower(r.name), r.id`, [customerId]);
     res.json({ items: rows.map(publicRule), flagHint: await flagHint() });
   });
 
-  async function loadRule(id) {
+  // sc: Kundenkreis — Regel eines fremden Kunden ist „nicht gefunden", globale Regeln bleiben lesbar.
+  async function loadRule(id, sc) {
     return id ? (await pool.query(
       `SELECT r.*, c.name AS customer_name, h.hold_until FROM rmm_automation_rules r LEFT JOIN customers c ON c.id = r.customer_id
          LEFT JOIN rmm_holds h ON h.id = r.hold_id AND h.status = 'waiting'
-        WHERE r.id = $1 AND (r.customer_id IS NULL OR c.deleted_at IS NULL)`, [id])).rows[0] || null : null;
+        WHERE r.id = $1 AND (r.customer_id IS NULL OR c.deleted_at IS NULL) AND ${sc.sqlOrGlobal("r.customer_id")}`, [id])).rows[0] || null : null;
   }
 
   app.get("/api/rmm/automation/rules/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const row = await loadRule(intId(req.params.id));
+    const row = await loadRule(intId(req.params.id), scopeOf(req));
     if (!row) return res.status(404).json({ error: "Regel nicht gefunden." });
     const out = publicRule(row);
     // Skript-Aktionen mit Name und Parametern der Version (der Editor kennt sonst nur die neueste).
@@ -263,7 +272,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.get("/api/rmm/automation/rules/:id/runs", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const row = await loadRule(intId(req.params.id));
+    const row = await loadRule(intId(req.params.id), scopeOf(req));
     if (!row) return res.status(404).json({ error: "Regel nicht gefunden." });
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
     const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
@@ -273,7 +282,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
          FROM rmm_automation_runs x
          LEFT JOIN general_devices gd ON gd.id = x.general_device_id
          LEFT JOIN customers c ON c.id = x.customer_id
-        WHERE x.rule_id = $1 AND (x.customer_id IS NULL OR c.deleted_at IS NULL)
+        WHERE x.rule_id = $1 AND (x.customer_id IS NULL OR c.deleted_at IS NULL) AND ${scopeOf(req).sql("x.customer_id")}
         ORDER BY x.started_at DESC, x.id DESC LIMIT $2 OFFSET $3`, [row.id, limit, offset]);
     res.json({
       total: rows.length ? rows[0].total : 0,
@@ -302,7 +311,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.put("/api/rmm/automation/rules/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.automation.edit")) return;
-    const existing = await loadRule(intId(req.params.id));
+    const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     const r = await readRule(req, existing);
     if (r.error) return res.status(r.status || 400).json({ error: r.error });
@@ -334,8 +343,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Nur Ein/Aus (Schalter in der Liste) — dieselben Rechte wie Ändern.
   app.post("/api/rmm/automation/rules/:id/enabled", async (req, res) => {
     if (!requirePermission(req, res, "rmm.automation.edit")) return;
-    const existing = await loadRule(intId(req.params.id));
+    const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
+    if (!existing.customer_id && !scopeOf(req).all) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." });
     if (typeof (req.body || {}).enabled !== "boolean") return res.status(400).json({ error: "enabled fehlt." });
     // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
@@ -367,8 +377,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.delete("/api/rmm/automation/rules/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.automation.edit")) return;
-    const existing = await loadRule(intId(req.params.id));
+    const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
+    if (!existing.customer_id && !scopeOf(req).all) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
     if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden löscht nur, wer das Recht rmm.mass.unlimited hat." });
     if (existing.hold_id) await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "Regel gelöscht", logAudit });
     await pool.query(`DELETE FROM rmm_automation_rules WHERE id = $1`, [existing.id]);
@@ -382,6 +393,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const b = req.body || {};
     const v = R.validateRule({ ...b, name: b.name || "Trockenlauf", actions: [{ kind: "create_ticket", params: {} }] }, { newKey });
     if (v.error) return res.status(400).json({ error: v.error });
+    // Kundenkreis: der Trockenlauf liest Ereignisse aller Kunden, wenn kein Kunde gesetzt ist.
+    if (!allows(scopeOf(req), v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     res.json(await engine.dryRun(pool, v.value));
   });
 }

@@ -21,6 +21,7 @@
 // ausdrücklich verlangt wird.
 const params = require("../lib/rmm-overview-params");
 const data = require("../lib/rmm-overview-data");
+const { scopeOf } = require("../lib/rmm-scope");
 
 // Welches Recht jede Route verlangt. Rechte wie heute 1:1: der Softwarebestand mit Schwachstellen
 // (installierte Programme je Gerät, verwundbare Versionen) verlangt an den älteren Routen
@@ -37,7 +38,9 @@ function register(app, { pool, requirePermission, canViewHistory = () => true, r
       if (!requirePermission(req, res, need[name])) return;
       const q = parse(req.query);
       if (q.error) return res.status(400).json({ error: q.error });
-      const resolved = await data.resolveScope(pool, q.value);
+      // Kundenkreis: der Bereich trägt req.scope; jede Abfrage darunter filtert damit (fremder Kunde = leer,
+      // fremdes Gerät = 404 wie ein unbekanntes).
+      const resolved = await data.resolveScope(pool, q.value, scopeOf(req));
       if (resolved.notFound) return res.status(404).json({ error: "Gerät nicht gefunden." });
       res.set("Cache-Control", "no-store");
       await run(req, res, resolved.scope, q.value);

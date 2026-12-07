@@ -27,6 +27,7 @@ const { attachmentHeader } = require("../lib/content-disposition");
 const rateLimit = require("../rate-limit");
 const alertKinds = require("../lib/alert-kinds");
 const deviceAge = require("../public/device-age");
+const { scopeOf } = require("../lib/rmm-scope");
 
 const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
 const ALERT_STATUS_LABEL = { open: "Offen", acknowledged: "Bestätigt", resolved: "Behoben", suppressed: "Unterdrückt" };
@@ -496,6 +497,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, pdf }) 
       const month = resolveMonth(req, res);
       if (!month) return;
       try {
+        // Kundenkreis: fremder Kunde wie ein unbekannter (der Riegel prüft :id schon; hier zur Sicherheit).
+        if (!scopeOf(req).has(Number(req.params.id))) return res.status(404).json({ error: "Kunde nicht gefunden." });
         const report = await buildMonthlyReport(pool, Number(req.params.id), month);
         if (!report) return res.status(404).json({ error: "Kunde nicht gefunden." });
         const buffer = await buildReportPdf(pdf, report);
@@ -522,7 +525,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, pdf }) 
       const month = resolveMonth(req, res);
       if (!month) return;
       try {
-        const customers = await customersWithAgents(pool);
+        // Kundenkreis: nur Berichte sichtbarer Kunden ins ZIP (customersWithAgents bleibt global für den
+        // Monatsversand im Hintergrund).
+        const customers = scopeOf(req).filterRows(await customersWithAgents(pool), "id");
         const files = [];
         for (const c of customers) {
           const report = await buildMonthlyReport(pool, c.id, month);

@@ -15,6 +15,7 @@ const commandGuard = require("../lib/command-guard");
 const commandBus = require("../lib/command-bus");
 const alertTickets = require("../lib/alert-tickets");
 const rmmHold = require("../lib/rmm-hold");
+const { scopeOf, allows, requireRows, requireUnrestricted } = require("../lib/rmm-scope");
 
 const DECISION_LABELS = { approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt", pending: "wartet auf Freigabe" };
 
@@ -120,6 +121,8 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
   app.get("/api/rmm/patches", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = intId(req.query.customerId);
+    // Kundenkreis: nur Geräte sichtbarer Kunden zählen; Freigaben und Halte sichtbarer Kunden oder für alle.
+    const sc = scopeOf(req);
     const { rows } = await pool.query(
       // Schwere nach Rang (Critical > Important > Moderate > Low), nicht nach Alphabet; Kategorien
       // aus der jüngsten Meldung per Unterabfrage — array_agg über Arrays verschiedener Länge
@@ -133,7 +136,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
          FROM rmm_device_patches p
          JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-        WHERE ($1::int IS NULL OR a.customer_id = $1)
+        WHERE ($1::int IS NULL OR a.customer_id = $1) AND ${sc.sql("a.customer_id")}
         GROUP BY p.update_id
         HAVING count(*) FILTER (WHERE p.status IN ('detected', 'installing', 'failed')) > 0 OR $2::boolean
         ORDER BY COALESCE(min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END), 5), max(p.released_at) DESC NULLS LAST
@@ -141,11 +144,11 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
       [customerId, req.query.all === "1"]);
     const approvals = rows.length ? (await pool.query(
       `SELECT ap.*, c.name AS customer_name FROM rmm_patch_approvals ap LEFT JOIN customers c ON c.id = ap.customer_id
-        WHERE ap.update_id = ANY($1::text[])`, [rows.map((r) => r.update_id)])).rows : [];
+        WHERE ap.update_id = ANY($1::text[]) AND ${sc.sqlOrGlobal("ap.customer_id")}`, [rows.map((r) => r.update_id)])).rows : [];
     const holds = rows.length ? (await pool.query(
       `SELECT h.update_id, h.customer_id, h.source, h.reason, h.held_by, h.held_at, c.name AS customer_name
          FROM rmm_patch_holds h LEFT JOIN customers c ON c.id = h.customer_id
-        WHERE h.lifted_at IS NULL AND h.update_id = ANY($1::text[])`, [rows.map((r) => r.update_id)])).rows : [];
+        WHERE h.lifted_at IS NULL AND h.update_id = ANY($1::text[]) AND ${sc.sqlOrGlobal("h.customer_id")}`, [rows.map((r) => r.update_id)])).rows : [];
     res.json({
       items: rows.map((r) => ({
         ...r,
@@ -197,6 +200,8 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     if (ids.length > 500) return res.status(400).json({ error: "Höchstens 500 Updates auf einmal." });
     const d = readDecision(req.body);
     if (d.error) return res.status(400).json({ error: d.error });
+    // Kundenkreis: Entscheidung für einen fremden Kunden wie für einen unbekannten; für alle Kunden nur Unbeschränkte.
+    if (!allows(scopeOf(req), d.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     for (const id of ids) await decide(req, id, d);
     res.json({ updated: ids.length });
   });
@@ -207,6 +212,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
   app.post("/api/rmm/patches/quick-approve", async (req, res) => {
     if (!requirePermission(req, res, "rmm.patch.approve")) return;
     const customerId = intId(req.body?.customerId);
+    if (!allows(scopeOf(req), customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const days = Math.min(365, Math.max(1, parseInt(req.body?.days, 10) || 31));
     const { rows } = await pool.query(
       `SELECT p.update_id, COALESCE((ARRAY['Critical','Important','Moderate','Low'])[min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END)], '') AS severity, (SELECT p2.categories FROM rmm_device_patches p2 WHERE p2.update_id = p.update_id ORDER BY p2.last_seen_at DESC LIMIT 1) AS categories
@@ -233,7 +239,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
               a.hostname, a.customer_id, a.general_device_id, c.name AS customer_name
          FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-        WHERE p.update_id = $1 AND ($2::int IS NULL OR a.customer_id = $2)
+        WHERE p.update_id = $1 AND ($2::int IS NULL OR a.customer_id = $2) AND ${scopeOf(req).sql("a.customer_id")}
         ORDER BY CASE p.status WHEN 'failed' THEN 0 WHEN 'detected' THEN 1 WHEN 'installing' THEN 2 WHEN 'reboot_required' THEN 3 ELSE 4 END, c.name, lower(a.hostname)
         LIMIT 2000`, [updateId, customerId]);
     res.json({ items: rows.map((r) => ({ ...r, errorText: r.status === "failed" ? explainWuError(r.last_result) : "" })) });
@@ -247,6 +253,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
     const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000);
     if (!ids.length) return res.status(400).json({ error: "Keine Geräte gewählt." });
+    await requireRows(scopeOf(req), pool, "rmm_agents", ids);
     const agents = (await pool.query(
       `SELECT a.* FROM rmm_agents a JOIN rmm_device_patches p ON p.agent_id = a.id AND p.update_id = $2 AND p.status IN ('detected', 'failed')
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -337,6 +344,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
     const d = readDecision(req.body);
     if (d.error) return res.status(400).json({ error: d.error });
+    if (!allows(scopeOf(req), d.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     await decide(req, updateId, d);
     res.json({ ok: true });
   });
@@ -353,16 +361,19 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
   // Stand der Notbremse und alle lebenden Halte (für den Kopf von Windows Update).
   app.get("/api/rmm/patches/brake", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    const sc = scopeOf(req);
+    // Kundenkreis: Bremsen und Halte fremder Kunden fehlen; „other" (Standort/Gerät) zählt Beschränkten nichts.
     const flags = (await pool.query(
       `SELECT f.scope, f.scope_id, f.enabled, f.updated_by, f.updated_at, c.name AS customer_name
          FROM rmm_feature_flags f LEFT JOIN customers c ON f.scope = 'customer' AND c.id = f.scope_id
-        WHERE f.flag = 'patch_rollout' AND f.enabled = false`)).rows;
+        WHERE f.flag = 'patch_rollout' AND f.enabled = false
+          AND (f.scope = 'global' OR (f.scope = 'customer' AND ${sc.sql("f.scope_id")}) OR ${sc.all ? "TRUE" : "FALSE"})`)).rows;
     const holds = (await pool.query(
       `SELECT h.id, h.update_id, h.customer_id, h.source, h.reason, h.held_by, h.held_at, c.name AS customer_name,
               (SELECT p.kb FROM rmm_device_patches p WHERE p.update_id = h.update_id LIMIT 1) AS kb,
               (SELECT p.title FROM rmm_device_patches p WHERE p.update_id = h.update_id LIMIT 1) AS title
          FROM rmm_patch_holds h LEFT JOIN customers c ON c.id = h.customer_id
-        WHERE h.lifted_at IS NULL ORDER BY h.held_at DESC LIMIT 200`)).rows;
+        WHERE h.lifted_at IS NULL AND ${sc.sqlOrGlobal("h.customer_id")} ORDER BY h.held_at DESC LIMIT 200`)).rows;
     const global = flags.find((f) => f.scope === "global");
     res.json({
       stopped: global ? { by: global.updated_by, at: global.updated_at } : null,
@@ -383,6 +394,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     const stop = req.body?.stop === true;
     const miss = missingRight(killSwitchRightsNeeded({ flag: "patch_rollout", killSwitch: true, release: !stop }), (r) => hasPermission(req, r));
     if (miss && !requirePermission(req, res, miss)) return;
+    requireUnrestricted(scopeOf(req)); // globale Notbremse: wirkt auf alle Kunden
     if (req.body?.customerId !== undefined && req.body?.customerId !== null && req.body?.customerId !== "") {
       return res.status(400).json({ error: "Die Notbremse je Kunde schaltet man beim Kunden (RMM-Einstellungen › Notaus)." });
     }
@@ -410,6 +422,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     const updateId = String(req.params.updateId || "").toLowerCase();
     if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
     const customerId = intId(req.body?.customerId);
+    if (!allows(scopeOf(req), customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     if (customerId && !(await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rowCount) {
       return res.status(404).json({ error: "Kunde nicht gefunden." });
     }
@@ -436,6 +449,8 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     const updateId = String(req.params.updateId || "").toLowerCase();
     if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
     const customerId = intId(req.body?.customerId);
+    const sc = scopeOf(req);
+    if (!allows(sc, customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const { rows } = await pool.query(
       `UPDATE rmm_patch_holds SET lifted_at = now(), lifted_by = $3
         WHERE update_id = $1 AND lifted_at IS NULL AND COALESCE(customer_id, 0) = COALESCE($2::int, 0) RETURNING source`,
@@ -444,7 +459,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     if (rows.some((r) => r.source === "gate")) {
       const closed = await pool.query(
         `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2
-          WHERE kind = 'patch-gate' AND status IN ('open', 'acknowledged', 'suppressed') AND detail LIKE $1 RETURNING id`,
+          WHERE kind = 'patch-gate' AND status IN ('open', 'acknowledged', 'suppressed') AND detail LIKE $1 AND ${sc.sql("customer_id")} RETURNING id`,
         [`%(Update ${updateId})%`, currentUser(req)]);
       // Re-Audit R1 (N9): Tor-Alarme mit Ticket erfahren das Aufheben des Halts (interne Notiz).
       if (closed.rows.length) {

@@ -28,12 +28,13 @@ function fakePool(rowsByPattern) {
   };
 }
 
+const withScope = (h) => (req, ...rest) => h(Object.assign(req, { scope: req.scope || require("@emha/stack-core/stack-scope").SYSTEM }), ...rest); // Kundenkreis: unbeschränkt (ohne Riegel)
 function fakeApp() {
   const routes = { get: {}, post: {} };
   return {
     routes,
-    get(path, handler) { routes.get[path] = handler; },
-    post(path, handler) { routes.post[path] = handler; },
+    get(path, handler) { routes.get[path] = withScope(handler); },
+    post(path, handler) { routes.post[path] = withScope(handler); },
   };
 }
 

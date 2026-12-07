@@ -6,6 +6,7 @@
 "use strict";
 
 const { test, before, after } = require("node:test");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("../test-db");
 
@@ -209,7 +210,7 @@ if (!enabled) {
 
   test("Live gegen gespeichert: die Geräteseite rechnet dasselbe wie der Tagesjob, Verlauf 30 Tage", async () => {
     await q(`INSERT INTO rmm_health_daily (agent_id, day, score) VALUES ($1, $2, 70)`, [ids.aKrank, hs.addDays(TODAY, -10)]);
-    const d = await store.agentDetail(db.pool, ids.aKrank, { now: Date.now() });
+    const d = await store.agentDetail(db.pool, ids.aKrank, { now: Date.now(), scope: SYSTEM });
     const stored = (await q(`SELECT score FROM rmm_health_daily WHERE agent_id = $1 AND day = $2`, [ids.aKrank, TODAY])).rows[0].score;
     assert.equal(d.score, stored);
     assert.equal(d.stored, stored);
@@ -222,15 +223,15 @@ if (!enabled) {
     assert.equal(d.history[19].score, 70);
     assert.equal(d.customerId, ids.A);
     assert.equal(d.deviceId, ids.gKrank);
-    const q1 = await store.agentDetail(db.pool, ids.aQuar, { now: Date.now() });
+    const q1 = await store.agentDetail(db.pool, ids.aQuar, { now: Date.now(), scope: SYSTEM });
     assert.equal(q1.score, null);
     assert.match(q1.note, /Freigabe|Quarantäne/);
-    assert.equal(await store.agentDetail(db.pool, 999999, { now: Date.now() }), null);
+    assert.equal(await store.agentDetail(db.pool, 999999, { now: Date.now(), scope: SYSTEM }), null);
   });
 
   test("Gerätekarte der Ticketakte (D4): healthFor rechnet denselben Wert wie die Geräteseite, ohne Wert null", async () => {
     const { healthFor } = require("./device-brief");
-    const d = await store.agentDetail(db.pool, ids.aKrank, { now: Date.now() });
+    const d = await store.agentDetail(db.pool, ids.aKrank, { now: Date.now(), scope: SYSTEM });
     const h = await healthFor(db.pool, { agentId: ids.aKrank, now: Date.now() });
     assert.equal(h.score, d.score);
     assert.equal(h.word, "kritisch");
@@ -240,7 +241,7 @@ if (!enabled) {
 
   test("Kunde: Wert, Wort, Trend gegen vor 7 Tagen, schlechteste Geräte mit Hauptgrund", async () => {
     await q(`INSERT INTO rmm_health_customer_daily (customer_id, day, score, devices) VALUES ($1, $2, 75, 3)`, [ids.A, hs.addDays(TODAY, -7)]);
-    const c = await store.customerHealth(db.pool, ids.A, { now: Date.now() });
+    const c = await store.customerHealth(db.pool, ids.A, { now: Date.now(), scope: SYSTEM });
     assert.equal(c.available, true);
     assert.equal(c.live, false);
     assert.equal(c.score, Math.round((100 + 25 + 60) / 3));
@@ -255,18 +256,18 @@ if (!enabled) {
     const e = await customer("Neu KG");
     const g = await device(e, "PC-NEU");
     await agent(e, g, "PC-NEU", 1);
-    const live = await store.customerHealth(db.pool, e, { now: Date.now() });
+    const live = await store.customerHealth(db.pool, e, { now: Date.now(), scope: SYSTEM });
     assert.equal(live.live, true);
     assert.equal(live.trend, null);
     assert.ok(Number.isInteger(live.score));
     // Kunde ohne agentenfähige Geräte: kein Wert.
-    const none = await store.customerHealth(db.pool, await customer("Leer KG"), { now: Date.now() });
+    const none = await store.customerHealth(db.pool, await customer("Leer KG"), { now: Date.now(), scope: SYSTEM });
     assert.equal(none.available, false);
     assert.equal(none.score, null);
   });
 
   test("Lagebild: Verteilung über alle Kunden und die schlechtesten Geräte mit Hauptgrund", async () => {
-    const o = await store.overview(db.pool, { now: Date.now() });
+    const o = await store.overview(db.pool, { now: Date.now(), scope: SYSTEM });
     assert.equal(o.day, TODAY);
     assert.equal(o.devices.total, 5, "ohne das bewusst ausgenommene Gerät");
     assert.equal(o.devices.gut + o.devices.beobachten + o.devices.kritisch, 5);
@@ -282,7 +283,7 @@ if (!enabled) {
   });
 
   test("Attention: Kunde unter 60 mit Zahl der kritischen Geräte, Schlüssel mit Tag", async () => {
-    const items = await store.attentionItems(db.pool, { now: Date.now(), link: (id) => `https://x/${id}`, customer: (id) => ({ id: `c${id}`, name: `K${id}` }) });
+    const items = await store.attentionItems(db.pool, { now: Date.now(), link: (id) => `https://x/${id}`, customer: (id) => ({ id: `c${id}`, name: `K${id}` }), scope: SYSTEM });
     const beta = items.find((i) => i.customer.id === `c${ids.B}`);
     assert.ok(beta, JSON.stringify(items));
     assert.equal(beta.severity, "warning");

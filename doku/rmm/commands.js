@@ -12,6 +12,7 @@ const policies = require("./policies");
 const featureFlags = require("../feature-flags");
 const rateLimit = require("../rate-limit");
 const commandSource = require("../lib/rmm-api").commandSource;
+const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
 
 module.exports = function register(app, deps) {
   const { currentUser, hasPermission, logAudit, pool, requirePermission, revokeRemoteForLock } = deps;
@@ -176,6 +177,7 @@ module.exports = function register(app, deps) {
 
   app.put("/api/rmm/agent-versions", async (req, res) => {
     if (!requirePermission(req, res, "rmm.versions.edit")) return;
+    requireUnrestricted(scopeOf(req)); // Matrix gilt für alle Kunden
     const v = (x) => String(x || "").trim().slice(0, 20);
     const body = { current: v(req.body?.current_version), recommended: v(req.body?.recommended_version), minimum: v(req.body?.minimum_version) };
     for (const [k, val] of Object.entries(body)) {

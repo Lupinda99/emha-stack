@@ -183,6 +183,7 @@ function start() {
 async function startServer() {
   const express = require("express");
   const app = express();
+  app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
   app.use(express.json());
   require("./incident-routes").register(app, {
     pool: fakePool,

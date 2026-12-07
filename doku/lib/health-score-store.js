@@ -16,6 +16,7 @@
 
 const hs = require("./health-score");
 const { alive } = require("./alive-customer");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { PENDING_PATCH_SQL } = require("./patch-states");
 const maintenance = require("./maintenance");
 const { DEVICE_IN_MAINTENANCE_SQL } = maintenance;
@@ -325,11 +326,19 @@ const firstReason = (reasons) => {
 };
 
 // Geräteseite: live gerechnet, dazu der gespeicherte Wert von heute und der Verlauf. null = Agent unbekannt.
-async function agentDetail(db, agentId, { now = Date.now() } = {}) {
+// Kundenkreis (Rechte je Kunde): agentDetail, overview, attentionItems und storedDeviceRows nehmen
+// `scope` als Pflichtangabe (req.scope oder SYSTEM); ohne wird geworfen.
+function needScope(scope, fn) {
+  if (!scope || typeof scope.sql !== "function") throw new TypeError(`${fn}: Kundenkreis fehlt (scope)`);
+  return scope;
+}
+
+async function agentDetail(db, agentId, { now = Date.now(), scope } = {}) {
+  needScope(scope, "agentDetail");
   const found = await db.query(
     `SELECT a.id, a.customer_id, a.general_device_id, a.status, a.approval_pending_at, COALESCE(gd.name, a.hostname) AS name
        FROM rmm_agents a LEFT JOIN general_devices gd ON gd.id = a.general_device_id
-      WHERE a.id = $1 AND ${alive("a.customer_id")}`, [agentId]);
+      WHERE a.id = $1 AND ${alive("a.customer_id", scope)}`, [agentId]);
   if (!found.rows.length) return null;
   const a = found.rows[0];
   const today = hs.berlinDay(now);
@@ -349,7 +358,8 @@ async function agentDetail(db, agentId, { now = Date.now() } = {}) {
 }
 
 // Gespeicherte Gerätezeilen eines Tags (ohne ausgenommene, nur aktive Agenten lebender Kunden).
-async function storedDeviceRows(db, day, { customerId = null } = {}) {
+async function storedDeviceRows(db, day, { customerId = null, scope } = {}) {
+  needScope(scope, "storedDeviceRows");
   const { rows } = await db.query(
     `SELECT h.agent_id, h.score, h.reasons_json, a.customer_id, c.name AS customer_name, a.general_device_id,
             COALESCE(gd.name, a.hostname) AS name
@@ -358,6 +368,7 @@ async function storedDeviceRows(db, day, { customerId = null } = {}) {
        JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
        LEFT JOIN general_devices gd ON gd.id = a.general_device_id
       WHERE h.day = $1::date AND NOT COALESCE(gd.rmm_exempt, false) AND ($2::int IS NULL OR a.customer_id = $2::int)
+        AND ${scope.sql("a.customer_id")}
       ORDER BY h.score ASC, name ASC`, [day, customerId]);
   return rows.map((r) => ({
     agentId: r.agent_id, customerId: r.customer_id, customerName: r.customer_name, deviceId: r.general_device_id || null,
@@ -394,7 +405,8 @@ async function customerHealth(db, customerId, { now = Date.now(), worst = 5 } = 
   const earlier = series.filter((r) => r.day < latest.day);
   const ref = [...earlier].reverse().find((r) => r.day <= week) || earlier.find((r) => r.day >= week) || null;
   const trend = ref ? { ...hs.trendOf(latest.score, ref.score), since: ref.day, before: ref.score } : null;
-  const devices = await storedDeviceRows(db, latest.day, { customerId });
+  // Ein Kunde (Kundenakte; der Riegel prüft den Kunden im Pfad): seine Geräte, ohne weiteren Kreis.
+  const devices = await storedDeviceRows(db, latest.day, { customerId, scope: SYSTEM });
   return {
     customerId: Number(customerId), available: true, live: false, day: latest.day, score: latest.score, ...levelFields(latest.score), devices: latest.devices,
     counts: countLevels(devices), trend, worst: devices.slice(0, worst), history: hs.historySeries(series, { today: latest.day, days: HISTORY_DAYS }),
@@ -402,29 +414,28 @@ async function customerHealth(db, customerId, { now = Date.now(), worst = 5 } = 
 }
 
 // Lagebild #/rmm: Verteilung der Geräte und Kunden über die Stufen, die schlechtesten zehn Geräte.
-// Vor dem ersten Tageslauf live (5 min gemerkt).
+// Vor dem ersten Tageslauf live (5 min gemerkt — die Rohzeilen aller Kunden; geschnitten wird je Aufruf
+// mit dem Kundenkreis `scope`, Pflicht).
 let liveOverview = null; // { at, promise }
-async function overview(db, { now = Date.now(), limit = 10 } = {}) {
+async function overview(db, { now = Date.now(), limit = 10, scope } = {}) {
+  needScope(scope, "overview");
   const today = hs.berlinDay(now);
   const { rows } = await db.query(`SELECT to_char(max(day), 'YYYY-MM-DD') AS day FROM rmm_health_daily WHERE day BETWEEN $1::date - 1 AND $1::date`, [today]);
   const day = rows[0] && rows[0].day ? dayText(rows[0].day) : null;
   if (!day) {
     if (!liveOverview || Date.now() - liveOverview.at > 5 * 60000) {
-      const promise = (async () => {
-        const live = await computeLive(db, { now });
-        const list = worstOfLive(live);
-        const customers = [...aggregateCustomers(live).values()].map((c) => ({ level: c.level }));
-        return { day: today, live: true, devices: { total: list.length, ...countLevels(list) }, customers: { total: customers.length, ...countLevels(customers) }, worst: list };
-      })();
+      const promise = computeLive(db, { now });
       liveOverview = { at: Date.now(), promise };
       promise.catch(() => { liveOverview = null; });
     }
-    const o = await liveOverview.promise;
-    return { ...o, worst: o.worst.slice(0, limit) };
+    const live = scope.filterRows(await liveOverview.promise, "customerId");
+    const list = worstOfLive(live);
+    const customers = [...aggregateCustomers(live).values()].map((c) => ({ level: c.level }));
+    return { day: today, live: true, devices: { total: list.length, ...countLevels(list) }, customers: { total: customers.length, ...countLevels(customers) }, worst: list.slice(0, limit) };
   }
   const [devices, custRes] = await Promise.all([
-    storedDeviceRows(db, day),
-    db.query(`SELECT h.score FROM rmm_health_customer_daily h WHERE h.day = $1::date AND ${alive("h.customer_id")}`, [day]),
+    storedDeviceRows(db, day, { scope }),
+    db.query(`SELECT h.score FROM rmm_health_customer_daily h WHERE h.day = $1::date AND ${alive("h.customer_id", scope)}`, [day]),
   ]);
   const customers = custRes.rows.map((r) => levelFields(r.score));
   return {
@@ -436,7 +447,9 @@ async function overview(db, { now = Date.now(), limit = 10 } = {}) {
 }
 
 // Attention (Console-Fan-out): „Kunde unter 60: <n> Geräte kritisch", Schlüssel mit Tag.
+// Nur Dienstpfad (/api/internal/*, Console-Fan-out — spätere Welle): rechnet ausdrücklich mit SYSTEM.
 async function attentionItems(db, { now = Date.now(), link, customer } = {}) {
+  const scope = SYSTEM;
   const today = hs.berlinDay(now);
   const { rows } = await db.query(
     `SELECT DISTINCT ON (h.customer_id) h.customer_id, to_char(h.day, 'YYYY-MM-DD') AS day, h.score,
@@ -445,7 +458,7 @@ async function attentionItems(db, { now = Date.now(), link, customer } = {}) {
                LEFT JOIN general_devices gd ON gd.id = a.general_device_id
               WHERE d.day = h.day AND d.score < $2 AND NOT COALESCE(gd.rmm_exempt, false)) AS critical
        FROM rmm_health_customer_daily h
-      WHERE h.day BETWEEN $1::date - 1 AND $1::date AND ${alive("h.customer_id")}
+      WHERE h.day BETWEEN $1::date - 1 AND $1::date AND ${alive("h.customer_id", scope)}
       ORDER BY h.customer_id, h.day DESC`, [today, hs.THRESHOLD]);
   const items = [];
   for (const r of rows) {

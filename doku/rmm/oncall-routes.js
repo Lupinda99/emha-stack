@@ -10,6 +10,7 @@
 "use strict";
 const oncall = require("../lib/oncall");
 const { loadPlans } = require("../lib/escalation");
+const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
 
 const PREVIEW_DAYS = 7;
 const RECENT_UNSTAFFED_MS = 7 * 24 * 3600 * 1000;
@@ -53,11 +54,13 @@ function publicPlan(p, { usedBy = [], now = new Date(), segments = null } = {}) 
 }
 
 function register(app, { pool, requirePermission, logAudit, currentUser, clock = () => new Date() }) {
-  async function usage(ids) {
+  // sc: Kundenkreis — „verwendet von" nennt nur Regeln sichtbarer Kunden und globale Regeln. Beim
+  // Löschen (nur Unbeschränkte) zählen alle, damit kein Plan unter einer fremden Regel verschwindet.
+  async function usage(ids, sc) {
     if (!ids.length) return new Map();
     const { rows } = await pool.query(
       `SELECT DISTINCT s.plan_id, r.id, r.name FROM rmm_notification_stages s JOIN rmm_notification_rules r ON r.id = s.rule_id
-        WHERE s.plan_id = ANY($1::int[]) ORDER BY r.name`, [ids]);
+        WHERE s.plan_id = ANY($1::int[]) AND ${sc.sqlOrGlobal("r.customer_id")} ORDER BY r.name`, [ids]);
     const m = new Map();
     for (const r of rows) {
       if (!m.has(r.plan_id)) m.set(r.plan_id, []);
@@ -71,7 +74,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, clock =
     const now = clock();
     const ids = (await pool.query(`SELECT id FROM rmm_oncall_plans ORDER BY lower(name)`)).rows.map((r) => r.id);
     const plans = await loadPlans(pool, ids, now);
-    const used = await usage(ids);
+    const used = await usage(ids, scopeOf(req));
     res.json({ items: ids.filter((id) => plans.has(id)).map((id) => publicPlan(plans.get(id), { usedBy: used.get(id) || [], now })) });
   });
 
@@ -87,6 +90,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, clock =
   });
 
   async function save(req, res, existing) {
+    // Bereitschaftspläne gelten für alle Kunden (Personal des Betreibers): ändern nur Unbeschränkte.
+    requireUnrestricted(scopeOf(req));
     const c = oncall.cleanPlan(req.body, { now: clock() });
     if (c.error) return res.status(400).json({ error: c.error });
     const v = c.value;
@@ -154,7 +159,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, clock =
     if (!requirePermission(req, res, "rmm.notifications.edit")) return;
     const existing = await load(req.params.id);
     if (!existing) return res.status(404).json({ error: "Plan nicht gefunden." });
-    const used = (await usage([existing.id])).get(existing.id) || [];
+    requireUnrestricted(scopeOf(req));
+    const used = (await usage([existing.id], scopeOf(req))).get(existing.id) || [];
     if (used.length) {
       return res.status(409).json({ error: `Der Plan wird noch in Eskalationsstufen verwendet: ${used.map((r) => `„${r.name}“`).join(", ")}. Erst dort ersetzen.` });
     }
