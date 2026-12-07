@@ -132,6 +132,34 @@ Fristen für Lizenzen, Garantien und Zugangsdaten bleiben für alle sichtbar. Ad
 > bis zu einer Minute später. Ist ein Agent älter als 2.7.4, kann er das nicht — dann steht im
 > Verlauf „Offene Fernsteuerungs-Sitzungen nicht getrennt“, und eine offene Sitzung läuft weiter.
 
+# Kundenkreis: welche Kunden jemand sieht
+
+Rollen regeln, **was** jemand tun darf; der **Kundenkreis** regelt, **bei welchen Kunden**. Ab Werk
+hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
+
+- **An der Rolle** (Benutzer › Rollen, Abschnitt „Kundenkreis“): „Alle Kunden“ oder „Nur
+  ausgewählte Kunden“ mit einzelnen Kunden und **Kundengruppen** aus dem Kundenstamm. Kommt ein
+  Kunde später in eine gewählte Gruppe, gehört er ohne weiteres Zutun dazu.
+- **Am Benutzer** (Panel, Abschnitt „Kundenkreis“): „Wie seine Rollen“ (Vorgabe), „Alle Kunden“
+  oder „Nur ausgewählte Kunden“. Eine Einstellung am Benutzer **übersteuert** seine Rollen.
+- Hat jemand mehrere Rollen, gilt die **Vereinigung**. Eine Rolle ohne Kundenkreis zählt als „alle
+  Kunden“ und öffnet damit alles — das Panel und der Rollen-Editor warnen dann.
+- „Nur ausgewählte Kunden“ ohne Auswahl heißt: **kein** Kunde. Das Entfernen des letzten Kunden
+  öffnet also nichts.
+- Administratoren sehen immer alle Kunden.
+- Das Panel zeigt den **wirksamen** Kundenkreis. „! n zugewiesene Kunden nicht auffindbar“ heißt:
+  der Kunde wurde gelöscht oder zusammengeführt — bitte entfernen oder ersetzen.
+- Wird ein Konto gelöscht und unter demselben Namen neu angelegt, gilt eine am alten Konto
+  gespeicherte Einstellung nicht weiter: das neue Konto sieht keinen Kunden, bis du sie neu speicherst.
+- Benachrichtigungen an Gruppen, die zu einem Kunden gehören, bekommt nur, wer den Kunden im
+  Kundenkreis hat.
+- Änderungen wirken wie Rollen nach spätestens einer Minute, Änderungen an Kundengruppen nach
+  rund zwei Minuten. Jede Änderung steht im Protokoll.
+
+> [!hinweis] Stand 2026-12-07: Der Kundenkreis lässt sich pflegen, die Apps setzen ihn aber erst
+> nach und nach durch. Bis das abgeschlossen ist, sehen auch beschränkte Konten in den Apps noch
+> alle Kunden.
+
 # Passwort zurücksetzen
 
 Am Benutzer **„Passwort zurücksetzen“**: der Mitarbeiter bekommt einen Link zum Neusetzen. Eine

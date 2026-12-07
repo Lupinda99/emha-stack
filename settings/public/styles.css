@@ -144,6 +144,12 @@ details.roles-app { padding: 0; }
 .su-effective { font-size: var(--fs-sm); }
 .su-effective ul { margin: var(--space-1) 0 var(--space-2) var(--space-4); padding: 0; }
 .role-switch[hidden], .roles-group[hidden], .roles-app[hidden] { display: none; }
+/* Kundenkreis (scopes.js) im Rollen-Editor und im Nutzer-Panel; Chips und Felder aus tokens.css. */
+.scope-editor .taginput { margin-bottom: var(--space-2); }
+.scope-modes .hint { display: block; }
+.scope-targets[hidden] { display: none; }
+.scope-effective { font-size: var(--fs-sm); }
+.scope-effective ul { margin: var(--space-1) 0 var(--space-2) var(--space-4); padding: 0; }
 
 /* --- Chat-Kanäle (chat.js) ---------------------------------------------------------------------
    Ereignisse je App als Gruppe nebeneinander (schmal untereinander); Kundenfilter als Chips in der

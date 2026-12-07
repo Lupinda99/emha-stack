@@ -10,11 +10,21 @@
 //   DELETE /:id                                                              → 204
 //   GET    /user/:username       → { roles, effective: { source, roles, permissions } }
 //   PUT    /user/:username       { roleIds[] }                               → { roles, effective }
+//
+// Kundenkreis (lib/scopes.js, Spec „Rechte je Kunde" 2.1) — gleiche Admin-Sperre, gleiches Protokoll:
+//   GET    /scopes               → { roles: { <roleId>: { mode, customers, groups, missing, openedFor } },
+//                                    users: { <username>: { mode, customers, groups } },
+//                                    customers: [{ id, name, number, active }], groups: [{ id, name, color }],
+//                                    mirror: { at, error } }
+//   PUT    /:id/scope            { mode: "alle"|"beschraenkt", customers[], groups[] } → { scope }
+//   GET    /user/:username/scope → { scope: Beschreibung des wirksamen Kreises (scopes.describe) }
+//   PUT    /user/:username/scope { mode: "rollen"|"alle"|"beschraenkt", customers[], groups[] } → { scope }
 "use strict";
 const express = require("express");
 const R = require("../lib/roles");
+const S = require("../lib/scopes");
 
-module.exports = function rolesRouter({ db, requireAdmin, audit, onRolesChanged = () => {} }) {
+module.exports = function rolesRouter({ db, requireAdmin, audit, scopes = null, accountOf = null, onRolesChanged = () => {} }) {
   const router = express.Router();
   router.use(requireAdmin);
   const log = (req, entry) => {
@@ -59,8 +69,12 @@ module.exports = function rolesRouter({ db, requireAdmin, audit, onRolesChanged 
     const role = R.getRole(db, req.params.id);
     if (!role) return res.status(204).end();
     if (role.isDefault) return res.status(400).json({ error: "Die Standard-Rolle gilt für alle ohne Rolle und lässt sich nicht löschen — nur bearbeiten." });
-    R.deleteRole(db, role.id);
-    log(req, { action: "roles.delete", target: `Rolle „${role.name}"` });
+    const scopeBefore = S.getSubject(db, "role", role.id);
+    db.transaction(() => {
+      R.deleteRole(db, role.id);
+      S.deleteSubject(db, "role", role.id);
+    })();
+    log(req, { action: "roles.delete", target: `Rolle „${role.name}"`, ...(scopeBefore ? { before: { kundenkreis: scopeLog(scopeBefore) } } : {}) });
     res.status(204).end();
   });
 
@@ -83,6 +97,93 @@ module.exports = function rolesRouter({ db, requireAdmin, audit, onRolesChanged 
       }
     }
     res.json({ roles: r.roles, effective: R.effectivePermissions(db, req.params.username) });
+  });
+
+  // --- Kundenkreis ---------------------------------------------------------------------------------
+  function scopeLog(s) {
+    if (!s) return { modus: "keine Angabe" };
+    return { modus: s.mode, kunden: s.customers, kundengruppen: s.groups };
+  }
+  // Express 4 fängt verworfene Promises im Router nicht ab.
+  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const bad = (res, fields) => res.status(400).json({ error: "Bitte die markierten Felder prüfen.", fields });
+  function scopesReady(res) {
+    if (scopes) return true;
+    res.status(503).json({ error: "Kundenkreis ist nicht eingerichtet." });
+    return false;
+  }
+
+  router.get("/scopes", wrap(async (req, res) => {
+    if (!scopesReady(res)) return;
+    const snap = await scopes.mirror.fresh();
+    const subjects = S.listSubjects(db);
+    const out = {};
+    for (const [id, s] of Object.entries(subjects.roles)) {
+      out[id] = { mode: s.mode, customers: s.customers, groups: s.groups, missing: S.missingTargets(s, snap), openedFor: scopes.openedForRole(id) };
+    }
+    const users = {};
+    for (const [name, s] of Object.entries(subjects.users)) users[name] = { mode: s.mode, customers: s.customers, groups: s.groups };
+    const customers = [...snap.customers].sort((a, b) => a.name.localeCompare(b.name, "de"));
+    res.set("Cache-Control", "no-store");
+    res.json({ roles: out, users, customers, groups: snap.catalog, mirror: { at: snap.at || null, error: snap.error || null } });
+  }));
+
+  // Konto im Verzeichnis nachschlagen: nur Konten, die es dort gibt (Spec 8: andere Schreibweise
+  // würde sonst still „alle" öffnen), Uid für Entscheidung 5.
+  async function account(req, res) {
+    if (typeof accountOf !== "function") {
+      res.status(503).json({ error: "Das Benutzerverzeichnis ist nicht angebunden." });
+      return null;
+    }
+    try {
+      const a = await accountOf(req.params.username);
+      if (!a || a.username !== req.params.username) {
+        res.status(404).json({ error: "Diesen Benutzer gibt es im Verzeichnis nicht (Schreibweise beachten)." });
+        return null;
+      }
+      return a;
+    } catch {
+      res.status(502).json({ error: "Das Benutzerverzeichnis ist gerade nicht erreichbar. Bitte später erneut versuchen." });
+      return null;
+    }
+  }
+
+  router.get("/user/:username/scope", wrap(async (req, res) => {
+    if (!scopesReady(res)) return;
+    const a = typeof accountOf === "function" ? await accountOf(req.params.username).catch(() => null) : null;
+    const scope = await scopes.describe(req.params.username, { uid: a && a.uid });
+    res.set("Cache-Control", "no-store");
+    res.json({ scope: { ...scope, superuser: !!(a && a.superuser) } });
+  }));
+
+  router.put("/user/:username/scope", wrap(async (req, res) => {
+    if (!scopesReady(res)) return;
+    const v = S.validateScope(req.body, { subjectType: "user" });
+    if (v.errors) return bad(res, v.errors);
+    const a = await account(req, res);
+    if (!a) return;
+    const before = S.getSubject(db, "user", a.username);
+    const after = S.saveSubject(db, "user", a.username, v.value, { actor: req.user && req.user.username, uid: a.uid });
+    log(req, { action: "scope.user", target: `Nutzer ${a.username}`, before: { kundenkreis: before ? scopeLog(before) : { modus: "wie Rollen" } }, after: { kundenkreis: after ? scopeLog(after) : { modus: "wie Rollen" } } });
+    const scope = await scopes.describe(a.username, { uid: a.uid });
+    res.json({ scope: { ...scope, superuser: a.superuser } });
+  }));
+
+  router.put("/:id/scope", (req, res) => {
+    if (!scopesReady(res)) return;
+    const role = R.getRole(db, req.params.id);
+    if (!role) return res.status(404).json({ error: "Rolle nicht gefunden." });
+    const v = S.validateScope(req.body, { subjectType: "role" });
+    if (v.errors) return bad(res, v.errors);
+    const before = S.getSubject(db, "role", role.id);
+    const after = S.saveSubject(db, "role", role.id, v.value, { actor: req.user && req.user.username });
+    log(req, { action: "scope.role", target: `Rolle „${role.name}"`, before: { kundenkreis: before ? scopeLog(before) : { modus: "alle" } }, after: { kundenkreis: after ? scopeLog(after) : { modus: "alle" } } });
+    const snap = scopes.mirror.snapshot();
+    res.json({
+      scope: after
+        ? { mode: after.mode, customers: after.customers, groups: after.groups, missing: S.missingTargets(after, snap), openedFor: scopes.openedForRole(role.id) }
+        : null,
+    });
   });
 
   return router;

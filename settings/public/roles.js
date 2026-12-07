@@ -6,7 +6,8 @@
 
   function render(container, ctx) {
     const { api, escapeHtml: esc, toast } = ctx;
-    const state = { roles: [], catalog: [], selectedId: null, draft: null, bar: null, filter: "", openApps: new Set() };
+    const state = { roles: [], catalog: [], selectedId: null, draft: null, bar: null, filter: "", openApps: new Set(), scopes: null, scopeError: null };
+    const S = window.settingsScopes;
 
     container.innerHTML = `
       <div class="stack">
@@ -26,11 +27,35 @@
       const data = await api("/api/roles");
       state.roles = data.roles;
       state.catalog = data.catalog;
+      // Kundenkreis (Spec „Rechte je Kunde"): Kunden, Kundengruppen und die Kreise der Rollen.
+      try {
+        state.scopes = S ? await S.load(api) : null;
+        state.scopeError = S ? null : "nicht geladen";
+      } catch (err) {
+        state.scopes = null;
+        state.scopeError = err.message;
+      }
       state.selectedId = selectId !== undefined ? selectId : state.selectedId || (state.roles[0] && state.roles[0].id) || null;
       const sel = state.roles.find((r) => r.id === state.selectedId);
-      state.draft = sel ? { ...sel, permissions: [...sel.permissions] } : null;
+      state.draft = sel ? draftOf(sel) : null;
       renderList();
       renderEditor();
+    }
+
+    // Kundenkreis einer Rolle: ohne Eintrag „alle“.
+    function scopeOf(id) {
+      const s = state.scopes && id != null ? state.scopes.roles[String(id)] : null;
+      return s || { mode: "alle", customers: [], groups: [], missing: null, openedFor: [] };
+    }
+    function draftOf(r) {
+      const sc = scopeOf(r.id);
+      return { ...r, permissions: [...r.permissions], scope: { mode: sc.mode, customers: [...sc.customers], groups: [...sc.groups] } };
+    }
+    function scopeMeta(r) {
+      const sc = scopeOf(r.id);
+      if (sc.mode !== "beschraenkt") return "alle Kunden";
+      const n = sc.customers.length + sc.groups.length;
+      return n ? `Kundenkreis: ${sc.customers.length} Kunden, ${sc.groups.length} Gruppen` : "Kundenkreis: kein Kunde";
     }
 
     function renderList() {
@@ -40,7 +65,7 @@
               (r) => `<li class="list-row roles-row${r.id === state.selectedId ? " is-current" : ""}" data-row-menu="" data-id="${r.id}">
                 <div>
                   <button type="button" class="row-link role-open" data-id="${r.id}"${r.id === state.selectedId ? ' aria-current="true"' : ""}>${esc(r.name)}</button>
-                  <div class="meta">${r.permissions.length} Rechte · ${r.isDefault ? "gilt für alle ohne Rolle" : `${r.memberCount} Benutzer`}</div>
+                  <div class="meta">${r.permissions.length} Rechte · ${r.isDefault ? "gilt für alle ohne Rolle" : `${r.memberCount} Benutzer`} · ${esc(scopeMeta(r))}</div>
                 </div>
                 <span>${window.stackRowMenu ? window.stackRowMenu.buttonHtml("Aktionen für " + r.name) : ""}<span data-row-actions hidden>
                   <button type="button" class="role-copy" data-id="${r.id}">Kopieren</button>
@@ -67,7 +92,7 @@
       if (!(await confirmDiscard())) return;
       state.selectedId = id;
       const r = state.roles.find((x) => x.id === id);
-      state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
+      state.draft = r ? draftOf(r) : null;
       renderList();
       renderEditor();
     }
@@ -80,6 +105,7 @@
         name: from ? from.name.replace(/^Standard – alle ohne Rolle$/, "Standard") + " (Kopie)" : "",
         description: from ? from.description : "",
         permissions: from ? [...from.permissions] : [],
+        scope: from ? { ...scopeOf(from.id), customers: [...scopeOf(from.id).customers], groups: [...scopeOf(from.id).groups] } : { mode: "alle", customers: [], groups: [] },
       };
       renderList();
       renderEditor();
@@ -112,6 +138,18 @@
       </label>`;
     }
 
+    function scopeSectionHtml(d) {
+      if (!S || !state.scopes) {
+        return `<div class="callout callout-warn" role="note">! Kundenkreis kann gerade nicht geladen werden${state.scopeError ? ` (${esc(state.scopeError)})` : ""}.</div>`;
+      }
+      const sc = scopeOf(d.id);
+      const intro = d.isDefault
+        ? "Welche Kunden Benutzer <strong>ohne Rolle</strong> sehen. Ein Kundenkreis am Benutzer übersteuert das."
+        : "Welche Kunden Benutzer mit dieser Rolle sehen. Hat jemand mehrere Rollen, gilt die Vereinigung; eine Rolle mit „Alle Kunden“ öffnet alles. Ein Kundenkreis am Benutzer übersteuert die Rollen.";
+      return `${S.editorHtml({ id: "role-scope", draft: d.scope, catalog: state.scopes, userMode: false, intro })}
+        ${d.id ? S.missingHtml(sc.missing) + S.openedForHtml(sc.openedFor) : ""}`;
+    }
+
     function renderEditor() {
       if (state.bar) { state.bar.detach(); state.bar = null; }
       const d = state.draft;
@@ -129,6 +167,7 @@
             <div class="field"><label for="role-name">Name</label><input id="role-name" maxlength="60" required value="${esc(d.name)}"><p class="field-error" id="role-name-err"></p></div>
             <div class="field"><label for="role-desc">Beschreibung</label><input id="role-desc" maxlength="300" value="${esc(d.description)}"></div>
           </div>
+          ${scopeSectionHtml(d)}
           <div class="toolbar">
             <label class="sr-only" for="role-filter">Rechte durchsuchen</label>
             <input id="role-filter" type="search" data-save-ignore placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}"><span class="muted small" id="role-filter-note" role="status"></span>
@@ -153,6 +192,7 @@
           <input type="hidden" id="role-unsaved" value="0">
         </form>`;
       const form = editorEl.querySelector("#role-form");
+      if (S && state.scopes) S.wire(form, { id: "role-scope", draft: d.scope, catalog: state.scopes }, () => {});
       // Zähler je App („Service Desk · 18 von 32“) neben dem Gesamtzähler.
       const syncCount = () => {
         state.draft.permissions = [...form.querySelectorAll("input[data-key]:checked")].map((i) => i.dataset.key);
@@ -210,6 +250,11 @@
           const res = state.draft.id
             ? await api("/api/roles/" + state.draft.id, { method: "PUT", body })
             : await api("/api/roles", { method: "POST", body });
+          // Kundenkreis nur senden, wenn er sich geändert hat (eigener Protokolleintrag „scope.role“).
+          const sc = state.draft.scope;
+          const old = scopeOf(state.draft.id);
+          const changed = state.scopes && sc && JSON.stringify([sc.mode, sc.customers, sc.groups]) !== JSON.stringify([old.mode, old.customers, old.groups]);
+          if (changed) await api("/api/roles/" + res.role.id + "/scope", { method: "PUT", body: { mode: sc.mode, customers: sc.customers, groups: sc.groups } });
           toast(state.draft.id ? "Rolle gespeichert. Die Apps übernehmen sie innerhalb einer Minute." : "Rolle angelegt.");
           await load(res.role.id);
         } catch (err) {
@@ -225,7 +270,7 @@
       const discard = () => {
         if (state.draft.id) {
           const r = state.roles.find((x) => x.id === state.selectedId);
-          state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
+          state.draft = r ? draftOf(r) : null;
           renderEditor();
         } else {
           load().catch(() => {});

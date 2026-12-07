@@ -49,6 +49,7 @@ const BC = require("@emha/stack-core/business-calendar");
 const { checkLogo } = require("@emha/stack-core/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
+const { createScopes, allowsCustomer } = require("./lib/scopes");
 const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
@@ -288,10 +289,19 @@ function createApp(options = {}) {
   // Rechte eines Nutzers aus seinen Rollen (lib/roles.js). Die Apps fragen hier über
   // client/stack-perms.js nach; Admins prüfen sie selbst vorher.
   roles.ensureRolesSchema(db);
-  app.get("/api/internal/permissions", (req, res) => {
+  // Kundenkreis (lib/scopes.js, Spec „Rechte je Kunde" 2.1): reist in derselben Antwort, IMMER mit
+  // `scope` — ohne Zeile { mode: "alle" }. Optional ?uid= (X-Authentik-Uid des anfragenden Kontos):
+  // weicht sie von der beim Speichern gemerkten Uid ab, gilt „beschränkt, leer" (Entscheidung 5).
+  // Der Spiegel der Kundengruppen fragt den Kundenstamm über denselben Client wie die Werkzeuge
+  // (`customers` unten; erst zur Laufzeit gelesen).
+  const scopes = options.scopes || createScopes({ db, customersClient: { list: () => customers.list() } });
+  app.get("/api/internal/permissions", async (req, res) => {
     const user = String(req.query.user || "").trim();
     if (!user || user.length > 150) return res.status(400).json({ error: "user erforderlich" });
-    res.json(roles.effectivePermissions(db, user));
+    const uid = String(req.query.uid || "").trim().slice(0, 150) || null;
+    const scope = await scopes.scopeFor(user, { uid });
+    res.set("Cache-Control", "no-store");
+    res.json({ ...roles.effectivePermissions(db, user), scope });
   });
 
   // Mengenbremse je App und gesamt (lib/ratelimit.js), vor der Validierung: auch kaputte Anfragen
@@ -428,7 +438,11 @@ function createApp(options = {}) {
     const v = V.validateNotify(req.body, getEvent);
     if (v.errors) return badRequest(res, v.errors);
     const n = v.value;
-    const planned = await notify.plan(db, n, { directory });
+    // Kundenkreis (Spec 4.5): mit Kundenkennung bekommen Gruppenmitglieder ohne diesen Kunden nichts.
+    const groupMemberAllowed = n.customerId
+      ? (username) => allowsCustomer(scopes, username, n.customerId, { isSuperuser: (u) => directory.isSuperuser(u) })
+      : null;
+    const planned = await notify.plan(db, n, { directory, groupMemberAllowed });
     pushInbox(n, planned.inappTargets);
     runChat(n); // dritter Kanal „Chat": unabhängig von Mail und Glocke, auch bei „nur Posteingang"
     // Nur Posteingang (Nahtstellen R3): die App verschickt ihre Mails selbst.
@@ -1011,8 +1025,14 @@ function createApp(options = {}) {
     app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser }));
   }
   // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
+  // Kundenkreis: Konten nur aus dem Verzeichnis (Uid für Entscheidung 5, Superuser für die Anzeige).
+  const accountOf = async (username) => {
+    const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
+    const u = await dir.findByUsername(username);
+    return u && !u.internal ? { username: u.username, uid: u.uid || null, superuser: !!u.superuser } : null;
+  };
   app.use("/api/roles", require("./routes/roles")({
-    db, requireAdmin, audit,
+    db, requireAdmin, audit, scopes, accountOf,
     onRolesChanged: (req, info) => settingsEvents.roleChanged({ ...info, actor: actorOf(req) }),
   }));
   // Chat-Kanäle (P14): Teams, Slack, Mattermost, generisch.

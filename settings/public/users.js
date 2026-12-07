@@ -83,7 +83,7 @@
     const apiBase = ctx.apiBase || "/api/users";
     injectStyle();
 
-    const state = { data: null, roles: null, q: "", status: "alle", module: "", internal: false, error: null };
+    const state = { data: null, roles: null, scopes: null, scopeError: null, q: "", status: "alle", module: "", internal: false, error: null };
     let panel = null;
 
     function toast(text, kind) {
@@ -226,6 +226,13 @@
         const r = state.roles.roles.find((x) => x.id === id);
         if (r) chips.push(`<span class="badge badge-ok">Rolle: ${esc(r.name)}</span>`);
       }
+      // Eigener Kundenkreis (übersteuert die Rollen); den wirksamen zeigt das Panel.
+      const own = state.scopes && state.scopes.users[String(u.username)];
+      if (own) {
+        const n = own.customers.length + own.groups.length;
+        const text = own.mode === "alle" ? "alle Kunden" : n ? `${own.customers.length} Kunden, ${own.groups.length} Gruppen` : "kein Kunde";
+        chips.push(`<span class="badge badge-warn">Kundenkreis: ${esc(text)}</span>`);
+      }
       if (!chips.length) chips.push('<span class="muted">keine</span>');
       return `<div class="su-mods">${chips.join("")}</div>`;
     }
@@ -288,6 +295,7 @@
       try {
         state.data = await api(state.internal ? "/?internal=1" : "/");
         state.roles = await rolesApi("").catch(() => null);
+        await loadScopes();
         state.error = null;
         fillModuleFilter();
       } catch (err) {
@@ -311,6 +319,34 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || data.error || `Fehler (${res.status})`);
       return data;
+    }
+
+    // Kundenkreis (Spec „Rechte je Kunde", public/scopes.js): Kunden, Kundengruppen, Kreise je Benutzer/Rolle.
+    async function loadScopes() {
+      if (!window.settingsScopes) {
+        state.scopes = null;
+        state.scopeError = "Baustein nicht geladen";
+        return;
+      }
+      try {
+        state.scopes = await rolesApi("/scopes");
+        state.scopeError = null;
+      } catch (err) {
+        state.scopes = null;
+        state.scopeError = err.message;
+      }
+    }
+    function ownScope(username) {
+      const s = state.scopes && state.scopes.users[String(username)];
+      return s ? { mode: s.mode, customers: [...s.customers], groups: [...s.groups] } : { mode: "rollen", customers: [], groups: [] };
+    }
+    function scopeFormHtml(u, readonly, draft) {
+      const head = '<h3>Kundenkreis</h3><p class="hint">Welche Kunden der Benutzer in den Apps sieht. Ohne eigene Einstellung gilt der Kundenkreis seiner Rollen.</p>';
+      if (!state.scopes) {
+        return `<section class="su-section su-scope-form stack">${head}<div class="callout callout-warn" role="note">! Kundenkreis kann gerade nicht geladen werden${state.scopeError ? ` (${esc(state.scopeError)})` : ""}.</div><div class="su-scope-effective"></div></section>`;
+      }
+      const editor = readonly ? "" : window.settingsScopes.editorHtml({ id: "su-scope", draft, catalog: state.scopes, userMode: true });
+      return `<section class="su-section su-scope-form stack">${head}${editor}<div class="su-scope-effective"><p class="muted">Lädt …</p></div></section>`;
     }
 
     // Was darf dieser Benutzer? Aus der Auskunft von /api/roles/user/:name, nach App gruppiert.
@@ -470,6 +506,7 @@
       const isNew = !user;
       const me = state.data.me;
       const readonly = Boolean(user && user.readonly);
+      const scopeDraft = user ? ownScope(user.username) : null;
       const isSelf = user && me && user.username.toLowerCase() === String(me.username).toLowerCase();
       const overlay = document.createElement("div");
       overlay.className = "sidepanel-overlay";
@@ -515,6 +552,7 @@
                   ${modulesHtml(user, readonly)}
                 </section>
                 ${rolesFormHtml(user, readonly)}
+                ${scopeFormHtml(user, readonly, scopeDraft)}
                 </form>
                 ${
                   readonly
@@ -600,6 +638,20 @@
       const edit = el.querySelector(".su-edit");
       const access = el.querySelector(".su-access");
       const rolesForm = el.querySelector(".su-roles-form");
+      const scopeForm = el.querySelector(".su-scope-form");
+      const showScope = (sc) => {
+        const box = scopeForm && scopeForm.querySelector(".su-scope-effective");
+        if (box && window.settingsScopes) box.innerHTML = window.settingsScopes.effectiveHtml(sc, state.scopes || { customers: [], groups: [] });
+      };
+      const loadScope = () => {
+        if (!scopeForm || !state.scopes) return Promise.resolve();
+        return rolesApi(`/user/${encodeURIComponent(user.username)}/scope`).then((r) => showScope(r.scope)).catch((err) => {
+          const box = scopeForm.querySelector(".su-scope-effective");
+          if (box) box.innerHTML = `<div class="callout callout-warn" role="note">! Wirksamer Kundenkreis nicht ermittelbar: ${esc(err.message)}</div>`;
+        });
+      };
+      if (scopeForm && state.scopes && !readonly) window.settingsScopes.wire(scopeForm, { id: "su-scope", draft: scopeDraft, catalog: state.scopes }, () => {});
+      loadScope();
       const fieldsOf = (sec) => (sec ? sec.querySelectorAll("input, select, textarea") : []);
       const snap = (sec) => window.stackSaveBar.snapshot(fieldsOf(sec));
       const showEffective = (eff) => {
@@ -613,11 +665,11 @@
         });
       }
       if (panelForm && !readonly && window.stackSaveBar) {
-        const base = { edit: snap(edit), access: snap(access), roles: snap(rolesForm) };
+        const base = { edit: snap(edit), access: snap(access), roles: snap(rolesForm), scope: snap(scopeForm) };
         const save = async () => {
           const done = [];
           // Stand beim Klick: was während des Speicherns getippt wird, bleibt „ungespeichert“.
-          const now = { edit: snap(edit), access: snap(access), roles: snap(rolesForm) };
+          const now = { edit: snap(edit), access: snap(access), roles: snap(rolesForm), scope: snap(scopeForm) };
           try {
             if (edit && now.edit !== base.edit) {
               const body = { name: edit.querySelector("#su-f-name").value, email: edit.querySelector("#su-f-email").value };
@@ -642,6 +694,15 @@
               renderList();
               base.roles = now.roles;
               done.push("Rollen (die Apps übernehmen sie innerhalb einer Minute)");
+              loadScope(); // andere Rollen → anderer wirksamer Kundenkreis
+            }
+            if (scopeForm && state.scopes && now.scope !== base.scope) {
+              const body = { mode: scopeDraft.mode, customers: scopeDraft.customers, groups: scopeDraft.groups };
+              const r = await rolesApi(`/user/${encodeURIComponent(user.username)}/scope`, { method: "PUT", body });
+              showScope(r.scope);
+              await loadScopes();
+              base.scope = now.scope;
+              done.push("Kundenkreis (die Apps übernehmen ihn innerhalb einer Minute)");
             }
           } catch (err) {
             if (err.fields) showFieldErrors(el, err.fields);
