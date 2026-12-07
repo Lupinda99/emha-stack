@@ -312,6 +312,8 @@
     var name = labelOf(field);
     var v = field.validity || {};
     if (v.valueMissing) return name ? "„" + name + "“ fehlt." : "Ein Pflichtfeld ist leer.";
+    // Eigene Prüfung der App (setCustomValidity): ihr Text sagt genauer, was zu ändern ist.
+    if (v.customError && field.validationMessage) return field.validationMessage;
     return name ? "„" + name + "“ ist ungültig." : "Eine Eingabe ist ungültig.";
   }
   // Eine Zeile je Formular, die zum jeweils gemeldeten Feld wandert.

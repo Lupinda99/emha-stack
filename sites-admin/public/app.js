@@ -783,13 +783,22 @@
   wirePasswordInputs(document.getElementById("f-password-field"));
 
   labelInput.addEventListener("input", () => {
-    if (!slugTouched) slugInput.value = slugify(labelInput.value);
+    if (!slugTouched) { slugInput.value = slugify(labelInput.value); slugInput.setCustomValidity(""); }
   });
+  // Eine eingegebene Adresse wird nicht still umgeschrieben (aus „Ab_c“ wurde „ab-c“): sie wird geprüft und mit
+  // Meldung am Feld abgelehnt. Nur der Vorschlag aus dem Namen (oben) ist bereinigt.
+  const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+  function slugProblem(value) {
+    if (!value || SLUG_RE.test(value)) return "";
+    const hint = slugify(value);
+    return "Nur Kleinbuchstaben, Ziffern und Bindestrich, mindestens 2 Zeichen, nicht mit Bindestrich am Anfang." + (SLUG_RE.test(hint) ? ` Vorschlag: „${hint}“.` : "");
+  }
   slugInput.addEventListener("input", () => {
     slugTouched = true;
-    slugInput.value = slugify(slugInput.value);
+    slugInput.setCustomValidity(slugProblem(slugInput.value.trim()));
     slugError.textContent = "";
   });
+  slugInput.addEventListener("change", () => { if (!slugInput.checkValidity()) slugInput.reportValidity(); });
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -798,6 +807,8 @@
     const slug = slugInput.value.trim();
     const password = document.getElementById("f-password").value;
     if (!slug) { slugError.textContent = "Adresse darf nicht leer sein."; return; }
+    const problem = slugProblem(slug);
+    if (problem) { slugInput.setCustomValidity(problem); slugInput.reportValidity(); return; }
     if (passwordTooShort(password)) {
       createError.textContent = `Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`;
       return;
@@ -811,6 +822,7 @@
         body: JSON.stringify({ slug, label, password: password || undefined }),
       });
       form.reset();
+      slugInput.setCustomValidity("");
       slugTouched = false;
       await loadList();
     } catch (err) {
