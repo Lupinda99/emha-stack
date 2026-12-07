@@ -8,6 +8,10 @@ durch. Superuser sehen immer alle Kunden.
 ## Schalter `SCOPE_ENFORCE`
 
 Je App als Umgebungsvariable (auch für settings selbst, dort steuert er den Benachrichtigungsfilter).
+Gesetzt wird er in `.env`: `SCOPE_ENFORCE=<wert>` gilt für alle Apps, `SCOPE_ENFORCE_<APP>=<wert>`
+(z. B. `SCOPE_ENFORCE_DOKU=log`) übersteuert ihn für eine einzelne App. Danach die betroffenen
+Container neu erstellen (`docker compose up -d`, ein `restart` liest `.env` nicht neu). Welche
+Dienste den Schalter bekommen, prüft `scripts/test/scope-enforce-env.test.js`.
 
 | Wert | Wirkung |
 |---|---|

@@ -11,7 +11,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const REF_RE = /(?<!\$)\$\{([A-Z_][A-Z0-9_]*)(?:[:?+-][^}]*)?\}/g;
+// Nur der Anfang „${NAME" zählt: so wird auch eine verschachtelte Vorgabe gefunden
+// (`${SCOPE_ENFORCE_DOKU:-${SCOPE_ENFORCE:-off}}` nennt zwei Schlüssel).
+const REF_RE = /(?<!\$)\$\{([A-Z_][A-Z0-9_]*)(?=[:?+\-}])/g;
 
 const indentOf = (line) => line.length - line.trimStart().length;
 // Kommentar ab „#" am Zeilenanfang oder nach Leerraum (in compose-Werten kommt „ #" nicht vor).
