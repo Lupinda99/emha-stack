@@ -8,6 +8,7 @@
 const policies = require("./policies");
 const { pendingPatchCountSql } = require("../lib/patch-states");
 const maintenanceLib = require("../lib/maintenance");
+const { scopeOf, allows } = require("../lib/rmm-scope");
 
 const KILL_SWITCHES = ["agent_commands", "automation_commands", "patch_rollout"];
 
@@ -127,6 +128,16 @@ async function summary(db, customerId) {
   };
 }
 
+// Kundenkreis (Rechte je Kunde): Beschränkte sehen die Übersicht nur für einen sichtbaren Kunden; die
+// kundenübergreifenden Zähler (Einträge/Zahl anderer Kunden) werden auf den eigenen Kunden gekürzt.
+function scopeSummary(out) {
+  for (const k of ["checks", "notifications", "groups", "software", "scripts"]) {
+    const o = out[k];
+    if (o) { o.customers = o.own || 0; o.customer_count = o.own ? 1 : 0; }
+  }
+  return out;
+}
+
 function register(app, { pool, requirePermission }) {
   app.get("/api/rmm/admin/summary", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
@@ -137,7 +148,10 @@ function register(app, { pool, requirePermission }) {
       const k = (await pool.query(`SELECT id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rows[0];
       if (!k) return res.status(404).json({ error: "Kunde nicht gefunden." });
     }
-    res.json(await summary(pool, customerId));
+    const sc = scopeOf(req);
+    if (!allows(sc, customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
+    const out = await summary(pool, customerId);
+    res.json(sc.all ? out : scopeSummary(out));
   });
 }
 

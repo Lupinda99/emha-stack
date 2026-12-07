@@ -6,6 +6,7 @@
 // Ein Gerät gilt als konform, wenn kein Kriterium "fail" ist.
 const commandState = require("./command-state");
 const hardwareInventory = require("../lib/hardware-inventory");
+const { scopeOf } = require("../lib/rmm-scope");
 
 const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
 
@@ -102,10 +103,12 @@ async function recommendedVersion(db) {
 // Übersicht über alle Kunden mit Agenten: je Kunde Anteil konformer Geräte und die schlimmsten
 // Kriterien. Baut je Kunde den vollen Bericht — bei der Größe eines Systemhauses (zweistellig
 // viele Kunden) ist das billiger als eine zweite, abweichende Bewertungslogik in SQL.
-async function buildOverview(db) {
+// scope: Kundenkreis (Pflicht) — nur sichtbare Kunden.
+async function buildOverview(db, scope) {
+  if (!scope || typeof scope.sql !== "function") throw new TypeError("buildOverview(db, scope): Kundenkreis fehlt");
   const customers = (await db.query(
     `SELECT DISTINCT c.id FROM customers c JOIN rmm_agents a ON a.customer_id = c.id AND a.status <> 'revoked'
-      WHERE c.deleted_at IS NULL ORDER BY c.id`)).rows;
+      WHERE c.deleted_at IS NULL AND ${scope.sql("c.id")} ORDER BY c.id`)).rows;
   const out = [];
   for (const { id } of customers) {
     const r = await buildReport(db, id);
@@ -195,14 +198,15 @@ function toCsv(report) {
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.get("/api/rmm/compliance", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    res.json({ items: await buildOverview(pool) });
+    res.json({ items: await buildOverview(pool, scopeOf(req)) });
   });
 
   app.get("/api/customers/:id/rmm-report", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     // Die CSV-Fassung ist ein Export (Review 2026-09-26): dasselbe Recht wie alle doku-Exporte.
     if (req.query.format === "csv" && !requirePermission(req, res, "doku.export")) return;
-    const report = await buildReport(pool, Number(req.params.id));
+    // Kundenkreis: fremder Kunde wie ein unbekannter (der Riegel prüft :id schon; hier zur Sicherheit).
+    const report = scopeOf(req).has(Number(req.params.id)) ? await buildReport(pool, Number(req.params.id)) : null;
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden." });
     if (req.query.format === "csv") {
       // Export ist ein Datenabfluss — ins Audit wie andere Exporte.

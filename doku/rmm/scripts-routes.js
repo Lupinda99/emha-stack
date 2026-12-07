@@ -10,6 +10,7 @@ const commandBus = require("../lib/command-bus");
 // Signierte Befehle (Paket H2): Signatur je Version, Nutzlast nach dem Veröffentlichen.
 const signing = require("../lib/signing");
 const signatureVerify = require("../lib/webauthn-verify");
+const { scopeOf, allows } = require("../lib/rmm-scope");
 
 // commandSource(req): 'api' für Aufrufe der öffentlichen API (lib/rmm-api.js), sonst 'manual'.
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express, commandSource = () => "manual" }) {
@@ -33,9 +34,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     ? { signed: true, signedBy: row.signed_by || null, signedAt: row.signed_at || null, keyName: (info.get(row.signature_kid) || {}).keyName || null, valid: Boolean((info.get(row.signature_kid) || {}).valid) }
     : { signed: false });
 
-  async function scriptWithVersions(id, withBody) {
+  // sc: Kundenkreis — kundeneigenes Skript eines fremden Kunden ist „nicht gefunden", globale lesbar.
+  async function scriptWithVersions(id, withBody, sc) {
     const s = (await pool.query(
-      `SELECT s.*, c.name AS customer_name FROM rmm_scripts s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = $1`, [id])).rows[0];
+      `SELECT s.*, c.name AS customer_name FROM rmm_scripts s LEFT JOIN customers c ON c.id = s.customer_id
+        WHERE s.id = $1 AND ${sc.sqlOrGlobal("s.customer_id")}`, [id])).rows[0];
     if (!s) return null;
     const v = await pool.query(
       `SELECT id, version, ${withBody ? "body," : ""} sha256, parameters, timeout_seconds, note, published_by, published_at,
@@ -76,7 +79,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
          LEFT JOIN customers c ON c.id = s.customer_id
          LEFT JOIN LATERAL (SELECT * FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) v ON true
         WHERE ($1::int IS NULL OR s.customer_id IS NULL OR s.customer_id = $1)
-          AND ($2::boolean OR s.archived_at IS NULL)
+          AND ($2::boolean OR s.archived_at IS NULL) AND ${scopeOf(req).sqlOrGlobal("s.customer_id")}
         ORDER BY s.category, lower(s.name)`,
       [customerId, req.query.archived === "1"]);
     const info = await signatureInfo(rows);
@@ -92,7 +95,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!id) return res.status(404).json({ error: "Skript nicht gefunden." });
     // Den Text sieht nur, wer Skripte ausführen oder bearbeiten darf.
     const mayRead = hasPermission(req, "rmm.script.run") || hasPermission(req, "rmm.scripts.edit");
-    const s = await scriptWithVersions(id, mayRead);
+    const s = await scriptWithVersions(id, mayRead, scopeOf(req));
     if (!s) return res.status(404).json({ error: "Skript nicht gefunden." });
     res.json({ ...s, bodyVisible: mayRead, languages: scripts.LANGUAGES, paramTypes: scripts.PARAM_TYPES });
   });
@@ -105,6 +108,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const v = scripts.validateVersionInput({ language: b.language, body: b.body, parameters: b.parameters, timeoutSeconds: b.timeoutSeconds });
     if (v.error) return res.status(400).json({ error: v.error });
     const customerId = intId(b.customerId);
+    // Kundenkreis: fremder Kunde wie unbekannt; Skript für alle Kunden nur Unbeschränkte.
+    if (!allows(scopeOf(req), customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     if (customerId) {
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!c.rowCount) return res.status(404).json({ error: "Kunde nicht gefunden." });
@@ -141,8 +146,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   app.post("/api/rmm/scripts/:id/versions", bigBody, async (req, res) => {
     if (!requirePermission(req, res, "rmm.scripts.edit")) return;
     const id = intId(req.params.id);
-    const s = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1`, [id])).rows[0] : null;
+    const s = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1 AND ${scopeOf(req).sqlOrGlobal("customer_id")}`, [id])).rows[0] : null;
     if (!s) return res.status(404).json({ error: "Skript nicht gefunden." });
+    if (!s.customer_id && !scopeOf(req).all) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
     const b = req.body || {};
     const v = scripts.validateVersionInput({ language: s.language, body: b.body, parameters: b.parameters, timeoutSeconds: b.timeoutSeconds });
     if (v.error) return res.status(400).json({ error: v.error });
@@ -183,8 +189,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.scripts.edit")) return;
     const id = intId(req.params.id);
     const b = req.body || {};
-    const cur = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1`, [id])).rows[0] : null;
+    const cur = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1 AND ${scopeOf(req).sqlOrGlobal("customer_id")}`, [id])).rows[0] : null;
     if (!cur) return res.status(404).json({ error: "Skript nicht gefunden." });
+    if (!cur.customer_id && !scopeOf(req).all) return res.status(403).json({ error: "Ein Skript für alle Kunden ändert nur ein Konto ohne Kundenbeschränkung." });
     const name = b.name !== undefined ? String(b.name).trim().slice(0, 120) : cur.name;
     if (!name) return res.status(400).json({ error: "Name fehlt." });
     const { rows } = await pool.query(
@@ -206,12 +213,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   app.post("/api/agents/:id/scripts/run", async (req, res) => {
     if (!requirePermission(req, res, "rmm.script.run")) return;
     const agentId = intId(req.params.id);
-    const agent = agentId ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [agentId])).rows[0] : null;
+    const agent = agentId ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1 AND ${scopeOf(req).sql("customer_id")}`, [agentId])).rows[0] : null;
     if (!agent) return res.status(404).json({ error: "Agent nicht gefunden." });
     const versionId = intId(req.body?.versionId);
     const v = versionId ? (await pool.query(
       `SELECT v.*, s.name, s.customer_id AS script_customer_id, s.archived_at FROM rmm_script_versions v
-         JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [versionId])).rows[0] : null;
+         JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1 AND ${scopeOf(req).sqlOrGlobal("s.customer_id")}`, [versionId])).rows[0] : null;
     if (!v) return res.status(404).json({ error: "Skriptversion nicht gefunden." });
     if (v.archived_at) return res.status(409).json({ error: "Das Skript ist archiviert." });
     // Ein kundeneigenes Skript läuft nur bei diesem Kunden.
