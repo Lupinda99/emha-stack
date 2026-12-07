@@ -3964,7 +3964,10 @@ function createApp(options = {}) {
   app.get("/api/contracts", (req, res) => {
     const today = todayIso();
     let rows = db.prepare(`SELECT * FROM contracts WHERE ${VIS.activeCustomerSql("customer_id", req.scope)} ORDER BY customer_id ASC, active DESC, id ASC`).all();
-    if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === String(req.query.customerId));
+    if (req.query.customerId) {
+      req.scope.require(Number(req.query.customerId) || null); // Kundenfilter gegen den Kundenkreis
+      rows = rows.filter((r) => String(r.customer_id) === String(req.query.customerId));
+    }
     res.json({ contracts: rows.map((c) => contractRow(c, today)) });
   });
 
@@ -4002,6 +4005,7 @@ function createApp(options = {}) {
     if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, ...NO_PRICES };
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    req.scope.require(v.value.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, v.value.customerId, res, req.scope)) return undefined;
     const c = v.value;
@@ -4128,7 +4132,7 @@ function createApp(options = {}) {
     } else if (f.open === "1") {
       cond("status", "t.status NOT IN ('geloest','geschlossen')");
     }
-    if (f.customerId) cond("customer", "t.customer_id = ?", Number(f.customerId) || 0);
+    if (f.customerId) { req.scope.require(Number(f.customerId) || null); cond("customer", "t.customer_id = ?", Number(f.customerId) || 0); }
     // Zuständigkeit als Mehrfachauswahl (wie die Token im Altsystem): Personen, Gruppen und
     // „nicht zugewiesen" verbinden sich per ODER zu EINER Bedingung.
     const listOf = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 50);
@@ -4464,6 +4468,7 @@ function createApp(options = {}) {
     const v = V.validateTicket({ ...req.body, priority: row.priority });
     if (v.error) return res.status(400).json({ error: v.error });
     const val = v.value;
+    req.scope.require(val.customerId); // Kundenwechsel nur in den eigenen Kreis (fremd = unbekannt)
     if (!q.customer.get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, val.customerId, res, req.scope)) return undefined;
     if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
@@ -5751,15 +5756,29 @@ function createApp(options = {}) {
     res.json({ watching: watch, watcherCount: N.watchers(db, row.id).length });
   });
 
+  // Kundenkreis: Beschränkte sehen nur Meldungen zu Tickets im Kreis (auch im Zähler); Meldungen
+  // ohne Ticket (gelöscht) fallen für sie weg, weil der Text den Titel eines fremden Tickets tragen
+  // kann. lib/notify.js bleibt unverändert (Welle 2) — die Filterung steht deshalb hier.
+  function scopedNotifications(req, username) {
+    if (req.scope.all) return { notifications: N.list(db, username), unread: N.unreadCount(db, username) };
+    if (!username) return { notifications: [], unread: 0 };
+    const inScope = `EXISTS (SELECT 1 FROM tickets st WHERE st.id = n.ticket_id AND ${VIS.activeCustomerSql("st.customer_id", req.scope)})`;
+    const notifications = N.list(db, username, { limit: 200 })
+      .filter((r) => r.ticketId != null && req.scope.has((q.ticket.get(r.ticketId) || {}).customer_id))
+      .slice(0, 50); // wie LIST_LIMIT in lib/notify.js
+    const unread = db.prepare(`SELECT COUNT(*) AS n FROM notifications n WHERE n.username = ? AND n.read = 0 AND ${inScope}`).get(username).n;
+    return { notifications, unread };
+  }
+
   app.get("/api/notifications", (req, res) => {
     const u = authUser(req);
-    res.json({ notifications: N.list(db, u.username), unread: N.unreadCount(db, u.username) });
+    res.json(scopedNotifications(req, u.username));
   });
 
   app.post("/api/notifications/read", (req, res) => {
     const u = authUser(req);
     const changed = N.markRead(db, u.username, (req.body || {}).ids);
-    res.json({ ok: true, changed, unread: N.unreadCount(db, u.username) });
+    res.json({ ok: true, changed, unread: scopedNotifications(req, u.username).unread });
   });
 
   // --- Time entries ---------------------------------------------------------------------------------
@@ -5767,7 +5786,7 @@ function createApp(options = {}) {
     const where = [];
     const params = [];
     if (req.query.ticketId) { where.push("e.ticket_id = ?"); params.push(Number(req.query.ticketId) || 0); }
-    if (req.query.customerId) { where.push("e.customer_id = ?"); params.push(Number(req.query.customerId) || 0); }
+    if (req.query.customerId) { req.scope.require(Number(req.query.customerId) || null); where.push("e.customer_id = ?"); params.push(Number(req.query.customerId) || 0); }
     if (req.query.from) { where.push("e.worked_on >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { where.push("e.worked_on <= ?"); params.push(String(req.query.to)); }
     where.push(VIS.activeCustomerSql("e.customer_id", req.scope));
@@ -5785,18 +5804,21 @@ function createApp(options = {}) {
   // Ein Nutzer hat höchstens EINE laufende Uhr (Primärschlüssel username). Ein Start auf einem
   // anderen Ticket löst die vorige ab und meldet das zurück, statt sie stillschweigend zu
   // verwerfen — sonst wäre die Zeit weg und niemand wüsste, warum.
-  function timerRow(username) {
+  // Kundenkreis: eine Uhr auf einem Ticket außerhalb des Kreises (z. B. nach einem Entzug) gilt als
+  // nicht vorhanden — weder Nummer noch Titel gehen hinaus, Stoppen antwortet 404.
+  function timerRow(username, scope) {
+    VIS.requireScope(scope, "timerRow");
     if (!username) return null;
     const row = db.prepare(
-      `SELECT tt.username, tt.ticket_id AS ticketId, tt.started_at AS startedAt, t.number, t.title
+      `SELECT tt.username, tt.ticket_id AS ticketId, tt.started_at AS startedAt, t.number, t.title, t.customer_id
          FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE tt.username = ?`
     ).get(username);
-    if (!row) return null;
+    if (!row || !scope.has(row.customer_id)) return null;
     return { ticketId: row.ticketId, startedAt: row.startedAt, number: row.number, label: ticketLabel(row.number), title: row.title, elapsedMs: Date.now() - row.startedAt };
   }
 
   app.get("/api/timer", (req, res) => {
-    res.json({ timer: timerRow(authUser(req).username) });
+    res.json({ timer: timerRow(authUser(req).username, req.scope) });
   });
 
   app.post("/api/tickets/:id/timer/start", (req, res) => {
@@ -5804,13 +5826,13 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!u.username) return res.status(400).json({ error: "Kein angemeldeter Nutzer" });
-    const previous = timerRow(u.username);
+    const previous = timerRow(u.username, req.scope);
     if (previous && previous.ticketId === row.id) return res.status(409).json({ error: "Für dieses Ticket läuft bereits eine Zeitmessung", timer: previous });
     db.prepare(
       `INSERT INTO time_timers (username, ticket_id, started_at) VALUES (?, ?, ?)
        ON CONFLICT(username) DO UPDATE SET ticket_id = excluded.ticket_id, started_at = excluded.started_at`
     ).run(u.username, row.id, Date.now());
-    res.status(201).json({ timer: timerRow(u.username), replaced: previous });
+    res.status(201).json({ timer: timerRow(u.username, req.scope), replaced: previous });
   });
 
   // Stoppen erzeugt KEINEN Zeiteintrag: es liefert nur die gelaufenen Minuten zurück, damit die
@@ -5818,7 +5840,7 @@ function createApp(options = {}) {
   // niemand soll aus Versehen eine Nachtpause abrechnen, weil die Uhr weiterlief.
   app.post("/api/timer/stop", (req, res) => {
     const u = authUser(req);
-    const current = timerRow(u.username);
+    const current = timerRow(u.username, req.scope);
     if (!current) return res.status(404).json({ error: "Es läuft keine Zeitmessung" });
     // Auf ganze Minuten aufgerundet, mindestens 1 — eine Messung mit „0 Minuten" wäre kein
     // erfassbarer Eintrag und die Validierung lehnte sie ab.
@@ -6101,6 +6123,7 @@ function createApp(options = {}) {
     const v = V.validateRecurring(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
+    req.scope.require(p.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(p.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, p.customerId, res, req.scope)) return undefined;
     if (p.contractId) {
@@ -6127,6 +6150,7 @@ function createApp(options = {}) {
     const v = V.validateRecurring(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
+    req.scope.require(p.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(p.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, p.customerId, res, req.scope)) return undefined;
     if (p.contractId) {
@@ -6180,7 +6204,7 @@ function createApp(options = {}) {
     const assignee = req.query.assignee ? String(req.query.assignee) : null;
     const params = [];
     let sql = `SELECT r.* FROM recurring_tickets r WHERE r.active = 1 AND ${VIS.activeCustomerSql("r.customer_id", req.scope)}`;
-    if (customerId) { sql += " AND r.customer_id = ?"; params.push(customerId); }
+    if (customerId) { req.scope.require(customerId); sql += " AND r.customer_id = ?"; params.push(customerId); }
     if (assignee) { sql += " AND r.assignee = ?"; params.push(assignee); }
     const plans = db.prepare(sql).all(...params);
     const events = [];
@@ -6411,7 +6435,8 @@ function createApp(options = {}) {
     const rawCustomer = String(req.query.customer || "").trim();
     if (rawCustomer) {
       const customer = /^\d{1,12}$/.test(rawCustomer) ? q.customer.get(Number(rawCustomer)) : db.prepare("SELECT * FROM customers WHERE central_id = ?").get(rawCustomer.slice(0, 64));
-      if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden" });
+      // Kundenkreis: fremder Kunde = unbekannter Kunde (byte-gleiche 404)
+      if (!customer || !req.scope.has(customer.id)) return res.status(404).json({ error: "Kunde nicht gefunden" });
       if (!VIS.guardCustomer(db, customer.id, res, req.scope)) return undefined;
       customerId = customer.id;
     }
