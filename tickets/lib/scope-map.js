@@ -25,8 +25,8 @@ module.exports = function scopeMap(db) {
   const ticket = resolve("ticket");
   return [
     // --- Dienstpfade und Öffentliches: eigener Prüfweg, spätere Welle -------------------------------
-    { path: "/api/internal/*", class: "intern", note: "Dienst-Token; Benutzer-Kontext (Console) folgt in P6" },
-    { path: "/api/public/v1/*", class: "oeffentlich", note: "API-Schlüssel; Schreiben läuft als Selbstaufruf durch diesen Riegel, Lesen filtert P6" },
+    { path: "/api/internal/*", class: "intern", note: "Dienst-Token; mit X-Console-Actor filtert der Handler nach dessen Kreis (consoleScope, P6)" },
+    { path: "/api/public/v1/*", class: "oeffentlich", note: "API-Schlüssel; Kreis des Besitzers (req.apiKey.scope), Schreiben als Selbstaufruf durch diesen Riegel" },
     { path: "/api/public/*", class: "oeffentlich", note: "Formular-/Status-Token, Kalender-Feed per Token (P7), 3CX, OwnTracks" },
 
     // --- Eigenes Profil, Kataloge ------------------------------------------------------------------
@@ -50,7 +50,8 @@ module.exports = function scopeMap(db) {
     { path: "/api/settings/*", class: "nur-unbeschraenkt", note: "Einstellungen, Postfächer, Mail-Regeln (Domain → Kunde), 3CX, Ortung, API-Schlüssel, Webhooks" },
     { path: "/api/automations", class: "nur-unbeschraenkt", note: "Automatisierungen mit Kundenfiltern wirken auf alle Kunden" },
     { path: "/api/automations/*", class: "nur-unbeschraenkt" },
-    { path: "/api/assistant/*", class: "nur-unbeschraenkt", note: "Kontext enthält Kunden und Tickets; Umbau mit lib/assistant.js in P6" },
+    { method: "GET", path: "/api/assistant/profile", class: "global", note: "festes Profil des Widgets, keine Kundendaten" },
+    { method: "POST", path: "/api/assistant/interpret", class: "liste", note: "Kontext (Kunden, Tickets, Suche, einzelnes Ticket) nur aus req.scope (P6); Handlungen laufen danach über die normalen Routen" },
 
     // --- Kunden ------------------------------------------------------------------------------------
     { method: "GET", path: "/api/customers", class: "liste" },

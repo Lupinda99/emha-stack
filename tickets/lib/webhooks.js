@@ -230,6 +230,7 @@ function parseList(json) {
 function createWebhooks(opts) {
   const {
     db, baseUrl, PERMISSIONS, VIS,
+    scopes = VIS.fallbackScopes(db),
     permissionsFor = PERMS.permissionsFor,
     ownerActive,
     notifyOwner = () => {},
@@ -239,6 +240,22 @@ function createWebhooks(opts) {
     log = console,
   } = opts;
   const sealer = createSealer();
+
+  // Kundenkreis des Besitzers (Spec 2026-12-07, 4.5). Jeder Webhook hat einen Besitzer (webhooks.owner
+  // NOT NULL; leer = deaktiviert, ownerActive("") ist false). Uid: die heutige des Kontos aus settings
+  // (dieselbe gecachte Abfrage wie „aktiv?"), damit eine Benutzerzeile mit gespeicherter Uid greift.
+  // Wirft, wenn der Kreis nicht feststellbar ist (Modus on, settings weg) — die Aufrufer behandeln das
+  // wie gesperrte Rechte (nichts zustellen, Stand nicht weiterschieben).
+  async function ownerScope(owner) {
+    let uid;
+    if (scopes.mode() !== "off" && ownerActive && typeof ownerActive.check === "function") {
+      const acc = await ownerActive.check(owner);
+      uid = (acc && acc.uid) || undefined;
+    }
+    return scopes.forUser(owner, [], uid);
+  }
+  // Liegt der Kunde (lokale ID) im Kreis? Ereignisse ohne Kunde nur für unbeschränkte Besitzer.
+  const inScope = (scope, localId) => (localId == null ? scope.all : scope.has(localId));
   const dto = createDto(db, { baseUrl });
   let running = null;
 
@@ -542,7 +559,13 @@ function createWebhooks(opts) {
       if (!active) continue;
       const answer = await permissionsFor(h.hook.owner);
       if (PERMS.isLocked(answer)) return { status: 503, body: { error: "Rechte nicht prüfbar" } };
-      ctx.push({ ...h, perms: answer.permissions });
+      let scope;
+      try {
+        scope = await ownerScope(h.hook.owner);
+      } catch {
+        return { status: 503, body: { error: "Kundenkreis nicht prüfbar" } };
+      }
+      ctx.push({ ...h, perms: answer.permissions, scope });
     }
     let accepted = 0;
     db.transaction(() => {
@@ -553,8 +576,11 @@ function createWebhooks(opts) {
         if (local && !VIS.isActiveCustomerId(db, local.id)) continue;
         const ticketRow = entry.producer === "tickets" && e.subject.type === "ticket" && /^\d+$/.test(String(e.subject.id || ""))
           ? db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(e.subject.id)) : null;
+        // Kunde des Ereignisses (lokal); eine zentrale Kennung, die hier unbekannt ist, zählt als fremd.
+        const localId = ticketRow ? ticketRow.customer_id : local ? local.id : e.customer_id ? 0 : null;
         for (const c of ctx) {
           if (!c.events.has(e.type)) continue;
+          if (!inScope(c.scope, localId)) continue;
           if (entry.perm && !c.perms.has(entry.perm)) continue;
           if (entry.producer === "tickets" && (!ticketRow || !PERMISSIONS.ticketVisible({ perms: c.perms }, ticketRow, c.hook.owner))) continue;
           const data = { event: { id: e.event_id, type: e.type, title: entry.title, ts: e.ts, customerId: e.customer_id, actor: e.actor, subject: e.subject, data: e.data } };
@@ -612,7 +638,13 @@ function createWebhooks(opts) {
       }
       const answer = await permissionsFor(hook.owner);
       if (PERMS.isLocked(answer)) return 0;
-      ctx.push({ hook, perms: answer.permissions, events: new Set(parseList(hook.events_json)) });
+      let scope;
+      try {
+        scope = await ownerScope(hook.owner);
+      } catch {
+        return 0;
+      }
+      ctx.push({ hook, perms: answer.permissions, scope, events: new Set(parseList(hook.events_json)) });
     }
 
     const items = [];
@@ -658,6 +690,7 @@ function createWebhooks(opts) {
         for (const c of ctx) {
           if (!c.events.has(item.event)) continue;
           if (item.internal && !c.hook.include_internal) continue;
+          if (!c.scope.has(row.customer_id)) continue;
           if (!PERMISSIONS.ticketVisible({ perms: c.perms }, row, c.hook.owner)) continue;
           if (!snapshot) snapshot = dto.ticket(row);
           insertDelivery({ hook: c.hook, event: item.event, ticketId: row.id, data: { ticket: snapshot, ...(item.extra || {}) } });
