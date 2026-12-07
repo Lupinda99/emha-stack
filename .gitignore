@@ -35,3 +35,6 @@ agent/dist/
 agent/**/bin/
 agent/**/obj/
 
+
+# Browser-Netz (scripts/e2e): Screenshots roter Abläufe, nur lokal.
+scripts/e2e/out/

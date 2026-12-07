@@ -31,3 +31,14 @@ stack_aktualisieren "$BEFORE" "$AFTER"
 sleep 8
 docker compose ps --format '{{.Name}} {{.Status}}' | grep -v healthy || echo "alle Dienste gesund"
 echo "Produktiv auf $(git log --oneline -1)"
+
+# Browser-Netz (scripts/e2e, docs/betrieb/browser-netz.md): prüft nach dem Umschalten Anmeldung und
+# Kernwege im Browser. Nur Meldung — der Exitcode von promote.sh ändert sich dadurch nie. Läuft nur,
+# wenn es eingerichtet ist (Node, installierte Abhängigkeiten, Zugangsdatei), sonst ein Hinweis.
+if command -v node >/dev/null 2>&1 && [ -d scripts/e2e/node_modules/playwright ] && [ -f "${E2E_ENV_FILE:-$HOME/.config/stack-e2e.env}" ]; then
+  echo "== Browser-Netz =="
+  # timeout, damit ein hängender Browser promote nicht aufhält (ein Lauf der Suite dauert rund 3 Minuten).
+  (cd scripts/e2e && timeout 900 node run.mjs) || echo "Browser-Netz: ROT oder abgebrochen (Befund oben, Screenshots in scripts/e2e/out/) — promote selbst ist durch."
+else
+  echo "Browser-Netz nicht eingerichtet (docs/betrieb/browser-netz.md)."
+fi
