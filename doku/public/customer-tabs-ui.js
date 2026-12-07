@@ -275,8 +275,8 @@ async function renderCustomerTickets(customerId) {
       ${centralId && openHref
         ? `<div class="empty-state">
              <h2>Tickets dieses Kunden</h2>
-             <p>doku fragt die offenen Tickets eines Kunden (noch) nicht selbst ab — die Liste lebt in tickets.</p>
-             <div class="cluster"><a class="btn btn-primary" href="${openHref}">Tickets dieses Kunden in tickets öffnen</a>
+             <p>Die Tickets dieses Kunden werden im Ticketsystem geführt. Von hier öffnest du die Liste oder legst ein neues Ticket an.</p>
+             <div class="cluster"><a class="btn btn-primary" href="${openHref}">Tickets dieses Kunden öffnen</a>
                ${newHref ? `<a class="btn btn-secondary" href="${newHref}">Neues Ticket</a>` : ""}</div>
            </div>`
         : `<div class="empty-state"><h2>Kein Kundenstamm-Verweis</h2><p>Dieser Kunde ist nicht mit dem Kundenstamm verknüpft — tickets kann ihn nicht zuordnen.</p></div>`}

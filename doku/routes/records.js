@@ -235,6 +235,9 @@ module.exports = function register(app, deps) {
     return { ...row, [rt.encryptedField]: decryptField(row[rt.encryptedField], fieldAad(rt.table, rt.encryptedField, customerId)) };
   }
 
+  // Anzeigename des Pflichtfelds je Datensatztyp (das Feld, das den Eintrag in Listen benennt).
+  const NAME_FIELD_LABELS = { name: "Name", benutzer: "Benutzer", anwendung: "Anwendung", produkt: "Produkt", vlan_id: "VLAN-ID" };
+
   function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, dateFields, fieldTypes, uniqueFields, rotationTracking }) {
     const rt = {
       table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField,
@@ -292,10 +295,15 @@ module.exports = function register(app, deps) {
       });
     });
 
+    const nameMissing = (value) => !String(value ?? "").trim();
+    const nameMissingMessage = `${NAME_FIELD_LABELS[nameField] || "Bezeichnung"} fehlt.`;
+
     app.post(`/api/customers/:id/${urlSegment}`, async (req, res) => {
       if (encryptedField && denySecretChange(req, res, (req.body || {})[encryptedField], null, null)) return;
       const customerName = await customerNameOf(req.params.id);
       if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+      // Durchklick 2026-12-07, Befund 1: ein leeres Formular legte einen namenlosen Eintrag an.
+      if (nameMissing((req.body || {})[nameField])) return res.status(400).json({ error: nameMissingMessage, field: nameField });
       let item;
       try {
         item = await insertRecordRow(req, rt, req.params.id, customerName, req.body, currentUser(req));
@@ -316,6 +324,10 @@ module.exports = function register(app, deps) {
       const existing = existingRes.rows[0];
       const customerName = await customerNameOf(existing.customer_id);
       const body = table === "it_users" ? await autoLinkGeneralDevice(existing.customer_id, req.body) : req.body;
+      // Die Bezeichnung lässt sich nicht leeren; ein alter Eintrag ohne Bezeichnung bleibt bearbeitbar.
+      if (body && body[nameField] !== undefined && nameMissing(body[nameField]) && !nameMissing(existing[nameField])) {
+        return res.status(400).json({ error: nameMissingMessage, field: nameField });
+      }
       const aad = fieldAad(table, encryptedField, existing.customer_id);
       // A "doku-no-secrets" user can never be shown the real current value, so the form field they're
       // editing starts blank instead of pre-filled (see app.js) — submitting it blank here must mean

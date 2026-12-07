@@ -292,3 +292,53 @@
     error: (m) => show(m, "danger"),
   });
 })();
+
+// ----------------------------------------------------------------------------
+// Pflichtfelder im gemeinsamen Fehlerstil (Durchklick 2026-12-07, Befund 2)
+// ----------------------------------------------------------------------------
+// Formulare mit einer eigenen Fehlerzeile (.form-error) zeigten bei leerem Pflichtfeld trotzdem
+// die Sprechblase des Browsers (in der Sprache des Browsers), weil die Prüfung vor dem
+// submit-Ereignis greift. Hier wird das invalid-Ereignis abgefangen und die Meldung in die
+// Fehlerzeile des Formulars geschrieben. Formulare ohne .form-error bleiben unverändert.
+(function () {
+  "use strict";
+  var pending = false;
+  function labelOf(field) {
+    var label = (field.labels && field.labels[0]) || (field.closest && field.closest("label"));
+    var text = label ? label.textContent : field.getAttribute("aria-label") || field.placeholder || "";
+    return text.replace(/\s+/g, " ").replace(/[*:]\s*$/, "").trim();
+  }
+  function messageFor(field) {
+    var name = labelOf(field);
+    var v = field.validity || {};
+    if (v.valueMissing) return name ? "„" + name + "“ fehlt." : "Ein Pflichtfeld ist leer.";
+    return name ? "„" + name + "“ ist ungültig." : "Eine Eingabe ist ungültig.";
+  }
+  document.addEventListener("invalid", function (event) {
+    var field = event.target;
+    var form = field && field.form;
+    var line = form && form.querySelector(".form-error");
+    if (!line) return;
+    event.preventDefault();
+    if (pending) return; // nur das erste ungültige Feld je Absendeversuch melden
+    pending = true;
+    setTimeout(function () { pending = false; }, 0);
+    line.textContent = messageFor(field);
+    line.hidden = false;
+    line.dataset.autoInvalid = "1";
+    field.setAttribute("aria-invalid", "true");
+    if (typeof field.focus === "function") field.focus();
+  }, true);
+  document.addEventListener("input", function (event) {
+    var field = event.target;
+    var form = field && field.form;
+    if (!form || !field.hasAttribute("aria-invalid")) return;
+    field.removeAttribute("aria-invalid");
+    var line = form.querySelector(".form-error");
+    if (line && line.dataset.autoInvalid) {
+      line.hidden = true;
+      line.textContent = "";
+      delete line.dataset.autoInvalid;
+    }
+  });
+})();
