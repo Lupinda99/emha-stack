@@ -80,9 +80,9 @@
 .hb-body p, .hb-body ul, .hb-body ol { margin: 0 0 var(--space-3); }
 .hb-body li { margin-bottom: var(--space-1); }
 .hb-body li > ul, .hb-body li > ol { margin: var(--space-1) 0 0; }
-.hb-body code { font-family: var(--font-mono); font-size: .92em; background: var(--surface-2); padding: 1px 5px; border-radius: var(--radius-sm); }
+.hb-body code { font-family: var(--font-mono); font-size: .92em; background: var(--surface-2); padding: 1px 5px; border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .hb-body pre { background: var(--surface-2); padding: var(--space-3); border-radius: var(--radius-sm); overflow-x: auto; }
-.hb-body pre code { background: none; padding: 0; }
+.hb-body pre code { background: none; padding: 0; overflow-wrap: normal; }
 .hb-body .callout { margin: var(--space-4) 0; }
 .hb-body .callout > :last-child { margin-bottom: 0; }
 .hb-table-wrap { overflow-x: auto; margin: var(--space-3) 0 var(--space-4); }
