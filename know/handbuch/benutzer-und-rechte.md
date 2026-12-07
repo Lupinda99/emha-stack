@@ -165,12 +165,16 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
   Kunden gilt (globale Jobs, Skripte, Regeln), kann es lesen, aber weder ändern noch auslösen.
 - **Werkzeuge ohne Kundenfilter** (Wissen, Abläufe, Notfall, Kurzlinks, Ansagen, Dateien teilen,
   Prüfungen, Etiketten) sind für beschränkte Konten gesperrt und zeigen einen Hinweis. Wer sie
-  braucht, bekommt „Alle Kunden“.
+  braucht, bekommt „Alle Kunden“. Dieses Handbuch bleibt für sie lesbar.
 - **Fernsteuerung** steht beschränkten Konten nicht zur Verfügung.
 - **API-Schlüssel, Webhooks, Kalender-Abo und der Assistent** sehen genau das, was ihr Besitzer
   sieht. Wird der Kundenkreis kleiner, werden es auch sie.
-- **Eigene Jobs, Alarm- und Automatik-Regeln** wirken nur noch für Kunden, die der Anleger heute
-  im Kundenkreis hat. Fällt ein Kunde heraus, überspringt der Lauf ihn und vermerkt das.
+- **Eigene Jobs, Alarm- und Automatik-Regeln** wirken nur noch für Kunden, die ihr Verantwortlicher
+  heute im Kundenkreis hat. Fällt ein Kunde heraus, überspringt der Lauf ihn und vermerkt das.
+  Verantwortlich ist bei einem Job der Besitzer, bei einer Regel, wer sie zuletzt angelegt, geändert
+  oder ein- bzw. ausgeschaltet hat. Die Regelliste nennt ihn („verantwortlich: …“), wenn es nicht
+  der Anleger ist. Gibt es sein Konto nicht mehr, wird die Regel übersprungen, bis jemand sie neu
+  speichert. Regeln aus der Zeit davor, deren Anleger es nicht mehr gibt, laufen als Firmenregeln weiter.
 - **Sammelmeldungen**, die mehrere Kunden nennen können (Fristen-Übersicht, Monatsbericht,
   Zusammenfassungen), gehen nur an Konten mit „Alle Kunden“.
 

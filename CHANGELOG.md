@@ -8,8 +8,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## 2026-12-08 – kundenkreis
 
-Drei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`; doku
-`202612071900_rmm_commands_secret_clear`: geheime Befehlsparameter werden bei jedem Endzustand sofort geleert). Neuer, optionaler Env-Schlüssel
+Vier Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`; doku
+`202612071900_rmm_commands_secret_clear`: geheime Befehlsparameter werden bei jedem Endzustand sofort geleert;
+`202612072200_regel_verantwortlicher`: Verantwortlicher je Alarm- und Automatik-Regel, zwei leere Spalten). Neuer, optionaler Env-Schlüssel
 `SCOPE_ENFORCE` (`off`/`log`/`on`, Vorgabe `off`): ohne ihn ändert sich am Verhalten nichts. Er gilt für alle Apps;
 `SCOPE_ENFORCE_<APP>` übersteuert ihn für eine einzelne App (Notbremse).
 
@@ -23,8 +24,12 @@ Drei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis
   Sammelmeldungen ohne Kunden gehen bei `on` nur an Unbeschränkte). Im Probebetrieb `log` wird nie gesperrt oder gefiltert,
   nur gemeldet (`stack-scope[<app>]: würde verweigern …`). Der Schalter kam bisher in keinem Container an: er steht jetzt
   in `docker-compose.yml`, geprüft von `scripts/test/scope-enforce-env.test.js`. Alarm- und Automatik-Regeln wirken nur noch
-  für Kunden, die ihr Anleger heute im Kreis hat (übersprungene Läufe stehen im Protokoll); Superuser sind auch im
-  Hintergrund immer unbeschränkt.
+  für Kunden, die ihr Verantwortlicher heute im Kreis hat (übersprungene Läufe stehen im Protokoll); Superuser sind auch im
+  Hintergrund immer unbeschränkt. Verantwortlich ist, wer die Regel zuletzt angelegt, geändert oder geschaltet hat
+  (die Listen zeigen es, wenn es nicht der Anleger ist). Fällt settings aus, wird eine Alarm-Benachrichtigung
+  zurückgestellt und im nächsten Takt neu geprüft, nie verworfen.
+- **Handbuch für beschränkte Konten**: know bleibt für sie gesperrt, das Handbuch darin ist aber lesbar (neue Option
+  `readable` am Sperrriegel, nur GET/HEAD). Der Assistent-Knopf in tickets und doku bleibt für sie sichtbar.
 - **doku-Assistent**: bedient die angebotene Suche jetzt wirklich (Treffer mit Link, nur im Kundenkreis), bietet Lesenden
   keine Schreibaktionen mehr an und kennt den Kunden aus dem Seitenkopf.
 - **RMM – neue Befehle (Server-Teil, wirksam ab Agent 2.9)**: Ausführen als angemeldeter Benutzer, Programm starten,
@@ -39,6 +44,8 @@ Drei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis
   Browsers (`shared/dialog.js`); Rückfragen mit „(optional)“ lassen sich leer bestätigen.
 - **Durchklick aller Apps**: rund 60 kleine Korrekturen aus dem Durchklick mit drei Rollen (Überschriften und Brotkrumen,
   Hinweiszeile für Konten ohne Schreibrecht, Meldungen bei leeren Eingaben, Handy-Ansichten, einheitliche Knopfbeschriftungen).
+  Nach der Sichtprüfung: Kundenkreis-Optionen im Rollen-Editor untereinander, Rechte-Suche bündig, das Benutzer-Panel
+  schließt beim Wechsel des Bereichs, der Knopf in der Angebotsakte heißt „Angebotstexte“.
 - **doku**: ein Eintrag ohne Bezeichnung wird abgelehnt. **status**: ein neuer Heartbeat gilt erst nach Intervall plus
   Kulanz als gestört; die Beispiele zur Heartbeat-Adresse zeigen das Token nicht mehr. **tickets**: neuer Vertrag mit
   Ablauf vor Beginn wird abgelehnt. **share**: Titel ist im Formular Pflicht. **profile**: Benachrichtigungen auf dem Handy lesbar.
