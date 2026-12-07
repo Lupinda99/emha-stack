@@ -686,11 +686,11 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
     // D1: Zustand/Befunde aus dem Lagebild nur mit rmm.view (wie /api/rmm/fleet), 30 s gecacht.
     const withFleet = !hasPermission || hasPermission(req, "rmm.view");
     const state = FLEET_STATES.includes(String(q.state || "")) ? String(q.state) : "";
-    const index = withFleet ? fleetStateIndex(await rmmFleet.loadFleet(pool), state) : null;
+    const index = withFleet ? fleetStateIndex(await rmmFleet.loadFleet(pool, { scope: req.scope }), state) : null;
     // Wie state nur mit rmm.view; ein unbekannter Schlüssel filtert nicht (Rückfall wie bei einem alten Link).
     const healthFlag = withFleet && healthMap.isDeviceFilter(q.flag) ? String(q.flag) : "";
     try {
-    const problemKeys = healthFlag ? rmmHealth.keysWithFlag(await rmmHealth.loadFlaggedFleet(pool), healthFlag) : undefined;
+    const problemKeys = healthFlag ? rmmHealth.keysWithFlag(await rmmHealth.loadFlaggedFleet(pool, { scope: req.scope }), healthFlag) : undefined;
     const out = await queryDeviceFileItemsAllCustomers(pool, {
       activeOnly: flag(q.activeOnly), q: q.q, rmm: withFleet, alter5: flag(q.alter5), type: q.type, location: q.location, customer: q.customer, group: q.group,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),

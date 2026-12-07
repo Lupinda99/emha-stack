@@ -18,6 +18,8 @@
 "use strict";
 
 const { secretMatches } = require("../central-customers");
+// Dienstpfad (Gerätekarte für andere Apps): rechnet bis zur Welle „Dienstpfade“ mit SYSTEM, der Aufrufer filtert.
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 
 const KEY_RE = /^[gr][1-9]\d{0,9}$/;
 const ACTIVITY_LIMIT = 5;
@@ -91,7 +93,7 @@ function agentWord(agent, now = Date.now()) {
 // der der RMM-Aktivitätsliste (lib/rmm-overview-data.js), nicht eine zweite Fassung davon.
 async function activityFor(pool, { customerId, deviceId }, { overview } = {}) {
   const o = overview || require("./rmm-overview-data");
-  const { scope, notFound } = await o.resolveScope(pool, { customerId, device: { kind: "g", id: deviceId } });
+  const { scope, notFound } = await o.resolveScope(pool, { customerId, device: { kind: "g", id: deviceId } }, SYSTEM);
   if (notFound || !scope) return [];
   const lists = await Promise.all(["commands", "updates", "remote"].map((kind) =>
     o.loadActivity(pool, scope, { customerId, device: { kind: "g", id: deviceId }, limit: ACTIVITY_LIMIT, kind, days: null, before: null }, { canChanges: false })
