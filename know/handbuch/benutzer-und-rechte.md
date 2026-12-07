@@ -156,9 +156,27 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
 - Änderungen wirken wie Rollen nach spätestens einer Minute, Änderungen an Kundengruppen nach
   rund zwei Minuten. Jede Änderung steht im Protokoll.
 
-> [!hinweis] Stand 2026-12-07: Der Kundenkreis lässt sich pflegen, die Apps setzen ihn aber erst
-> nach und nach durch. Bis das abgeschlossen ist, sehen auch beschränkte Konten in den Apps noch
-> alle Kunden.
+## Was ein beschränktes Konto erlebt
+
+- **Doku, Service Desk, Kundenstamm, Überwachung** zeigen nur die Kunden aus dem Kundenkreis: in
+  Listen, Suchen, Zählern, Auswahlfeldern, Berichten, Exporten und in der Suche mit Strg+K. Ein
+  fremder Kunde verhält sich wie einer, den es nicht gibt („Nicht gefunden“).
+- **Tickets ohne Kunden** sieht ein beschränktes Konto nicht. Was im Fernwartungsbereich für alle
+  Kunden gilt (globale Jobs, Skripte, Regeln), kann es lesen, aber weder ändern noch auslösen.
+- **Werkzeuge ohne Kundenfilter** (Wissen, Abläufe, Notfall, Kurzlinks, Ansagen, Dateien teilen,
+  Prüfungen, Etiketten) sind für beschränkte Konten gesperrt und zeigen einen Hinweis. Wer sie
+  braucht, bekommt „Alle Kunden“.
+- **Fernsteuerung** steht beschränkten Konten nicht zur Verfügung.
+- **API-Schlüssel, Webhooks, Kalender-Abo und der Assistent** sehen genau das, was ihr Besitzer
+  sieht. Wird der Kundenkreis kleiner, werden es auch sie.
+- **Eigene Jobs, Alarm- und Automatik-Regeln** wirken nur noch für Kunden, die der Anleger heute
+  im Kundenkreis hat. Fällt ein Kunde heraus, überspringt der Lauf ihn und vermerkt das.
+- **Sammelmeldungen**, die mehrere Kunden nennen können (Fristen-Übersicht, Monatsbericht,
+  Zusammenfassungen), gehen nur an Konten mit „Alle Kunden“.
+
+> [!hinweis] Ob der Kundenkreis durchgesetzt wird, bestimmt ein Schalter im Betrieb (aus, Probebetrieb,
+> ein). Im Probebetrieb sehen beschränkte Konten noch alle Kunden; im Protokoll des Servers steht dann,
+> was gesperrt würde. Den Stand nennt dir dein Administrator.
 
 # Passwort zurücksetzen
 
