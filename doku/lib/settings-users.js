@@ -23,7 +23,8 @@ async function fetchUsers({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {
     if (!data || !Array.isArray(data.users)) return null;
     return data.users
       .filter((u) => u && typeof u.username === "string")
-      .map((u) => ({ uid: String(u.uid || ""), username: u.username, name: String(u.name || ""), email: String(u.email || ""), active: Boolean(u.active) }));
+      // superuser: Merkmal aus Authentik (settings), für den Kundenkreis im Hintergrund (lib/owner-scope.js).
+      .map((u) => ({ uid: String(u.uid || ""), username: u.username, name: String(u.name || ""), email: String(u.email || ""), active: Boolean(u.active), superuser: u.superuser === true }));
   } catch {
     return null;
   } finally {

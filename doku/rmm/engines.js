@@ -28,6 +28,10 @@ module.exports = function register(app, deps) {
   const { BRAND_NAME, DOMAIN, UPLOAD_DIR, agentFileInfo, commandForClient, currentUser,
     expiringCredentialRows, expiringLicenseRows, hasPermission, headerUtf8, isAdminReq, logAudit, pool,
     purgeDeletedCustomers, requirePermission, revokeRemoteForAgents, revokeRemoteForLock } = deps;
+  // Kundenkreis von Konten, die im Hintergrund handeln (Job-Besitzer, Regel-Anleger, Mesh-Konten).
+  // deps.scopes entsteht in server.js erst später → beim ersten Aufruf anlegen.
+  let ownerScopesInst = null;
+  const ownerScopes = () => ownerScopesInst || (ownerScopesInst = require("../lib/owner-scope").createOwnerScopes({ scopes: deps.scopes }));
 
   // --- Grundschutz (Paket G2, lib/compliance-store.js) -------------------------------------------
   // Abgleich der Soll-Vorgaben: täglich ab 05:45 Berlin (nach dem Gesundheitsscore, der die Abweichungen
@@ -168,7 +172,9 @@ module.exports = function register(app, deps) {
     try {
       const directory = await require("../lib/settings-users").fetchUsers();
       // Kundenkreis (P7): Rechte auf Geräte außerhalb des heutigen Kreises zurücknehmen (nur bei SCOPE_ENFORCE=on wirksam).
-      const scopeFor = deps.scopes ? (username, uid) => deps.scopes.forUser(username, [], uid) : null;
+      // Superuser laut Verzeichnis bleiben unbeschränkt (lib/owner-scope.js, Review W4 doku Nr. 2).
+      const ownerSession = deps.scopes ? ownerScopes().session({ directory }) : null;
+      const scopeFor = ownerSession ? (username, uid) => ownerSession.scopeOf(username, { uid }) : null;
       const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit, scopeFor });
       if (r.outOfScope) console.log(`Fernsteuerung: ${r.outOfScope} Rechte außerhalb des Kundenkreises entzogen`);
       // Review (S5): Rechte, die die heutige Richtlinie bzw. der Agent-Status nicht mehr erlauben.
@@ -415,15 +421,9 @@ module.exports = function register(app, deps) {
   setInterval(runHealthScore, 10 * 60 * 1000).unref();
   // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
   const jobEngine = require("./job-engine");
-  // Kundenkreis des Job-Besitzers (P7): Uid aus dem Verzeichnis von settings (ohne Uid gälte eine
-  // eigene Benutzerzeile als „beschränkt, leer"). Bei SCOPE_ENFORCE=off kein Abruf.
-  jobEngine.onOwnerScope(async (owner) => {
-    if (require("@emha/stack-core/stack-scope").scopeEnforce() === "off" || !deps.scopes) return null;
-    const dir = await require("../lib/settings-users").fetchUsers().catch(() => null);
-    const hit = Array.isArray(dir) ? dir.find((d) => d && String(d.username || "").toLowerCase() === owner.toLowerCase()) : null;
-    // Exakter Name aus dem Verzeichnis (settings vergleicht den Benutzernamen genau).
-    return deps.scopes.forUser(hit ? hit.username : owner, [], hit && hit.uid ? hit.uid : undefined);
-  });
+  // Kundenkreis des Job-Besitzers (P7): Name, Uid und Superuser-Merkmal aus dem Verzeichnis von
+  // settings (lib/owner-scope.js). Bei SCOPE_ENFORCE=off kein Abruf.
+  jobEngine.onOwnerScope((owner) => (deps.scopes ? ownerScopes().session().scopeOf(owner) : null));
   setInterval(async () => {
     try {
       const r = await jobEngine.tick(pool, { logAudit, groupMembers: rmmMonitor.groupMembers });

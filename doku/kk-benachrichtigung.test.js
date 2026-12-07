@@ -107,7 +107,8 @@ test("Jobziele: bei jedem Lauf mit dem heutigen Kreis des Besitzers geschnitten;
     const db = { query: async (sql, p) => {
       if (/FROM rmm_agents a JOIN customers c/.test(sql)) return { rows: agents };
       if (/INSERT INTO rmm_job_runs/.test(sql)) return { rows: [{ id: 99, steps: [] }] };
-      if (/INSERT INTO rmm_job_run_targets/.test(sql)) { inserted.push(p[1]); return { rows: [] }; }
+      // Abgeschnittene Ziele stehen seit dem Nachzug als „übersprungen (Kundenkreis)" im Lauf.
+      if (/INSERT INTO rmm_job_run_targets/.test(sql) && !/'skipped'/.test(sql)) { inserted.push(p[1]); return { rows: [] }; }
       return { rows: [], rowCount: 0 };
     } };
     const out = await engine.startRun(db, { id: 1, name: "J", owner: "tech", customer_id: null, steps: [], target: { agentIds: [11, 22] } }, { holdId: 7 });
