@@ -180,6 +180,8 @@ details.roles-app { padding: 0; }
 
 /* Benutzer-Panel: „Stammdaten“ klebte ohne Abstand unter der Zeile „Letzter Login“. */
 dl.facts + form.su-panel-form { margin-top: var(--space-5); }
+/* Abschnitt „Konto“ unter dem Formular (Wirksam … / Konto standen ohne Abstand untereinander). */
+form.su-panel-form + .su-section { margin-top: var(--space-5); }
 
 /* Microsoft 365: Umleitungs-URI in voller Breite, damit die Adresse nicht abgeschnitten wird. */
 #f-m365-redirect { min-width: 0; width: 100%; max-width: none; text-overflow: clip; }
@@ -188,3 +190,9 @@ dl.facts + form.su-panel-form { margin-top: var(--space-5); }
 .field:has(#f-m365-redirect) { grid-column: 1 / -1; }
 
 .notify-table td, .notify-table th { vertical-align: middle; }
+
+/* Rollen (Durchklick 2026-12-08): Beschreibung breiter, Rechte-Suche in voller Breite, Liste ohne Einzug. */
+.field-row:has(#role-desc) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+@media (max-width: 640px) { .field-row:has(#role-desc) { grid-template-columns: minmax(0, 1fr); } }
+.toolbar > #role-filter { flex: 1 1 16rem; min-width: 0; max-width: none; }
+.roles-list { margin: 0; padding: 0; }
