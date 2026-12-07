@@ -325,3 +325,78 @@ test("Assistent: Kontext (Kunden, Tickets) nur aus dem Kreis", async () => {
   const alle = await ask("unbeschraenkt");
   assert.ok(alle.seen.includes(MARK_A) && alle.seen.includes(MARK_B));
 });
+
+// --- 5. Benachrichtigungen und Kalender-Feed (P7) ----------------------------------------------------
+const stackMail = require("@emha/stack-core/stack-mail");
+const N = require("../lib/notify");
+const RM = require("../lib/contract-reminders");
+const ICAL = require("../lib/ical");
+
+async function captureNotify(fn) {
+  const out = [];
+  const orig = stackMail.notify;
+  stackMail.notify = async (p) => { out.push(p); return { ok: true, sent: 1, skipped: [] }; };
+  try { await fn(); await N.settle(); } finally { stackMail.notify = orig; }
+  return out;
+}
+
+test("Empfänger-Auswahl: einzelne Empfänger nach Kreis gefiltert, Gruppen mit zentraler Kundenkennung", async () => {
+  const users = [ACC.leer.username, ACC.nurA.username, ACC.unbeschraenkt.username];
+  const ticketOf = (k) => getDb().prepare("SELECT * FROM tickets WHERE id = ?").get(ids[k].ticket);
+  const out = await captureNotify(async () => {
+    N.sendEvent({ event: N.EVENTS.watchUpdate, ticket: ticketOf("B"), text: "x", actor: null, recipients: { users, groups: ["admins"] }, dedupeKey: "b" });
+    N.sendEvent({ event: N.EVENTS.watchUpdate, ticket: ticketOf("A"), text: "x", actor: null, recipients: { users }, dedupeKey: "a" });
+    N.sendEvent({ event: N.EVENTS.assigned, ticket: ticketOf("B"), text: "x", actor: null, recipients: { users: [ACC.nurA.username] }, dedupeKey: "c" });
+  });
+  const by = Object.fromEntries(out.map((p) => [p.dedupeKey, p]));
+  assert.deepEqual(by.b.recipients, { users: [ACC.unbeschraenkt.username], groups: ["admins"] });
+  assert.equal(by.b.customerId, CENTRAL_B, "Gruppen: settings filtert über die zentrale Kennung");
+  assert.deepEqual(by.a.recipients, { users: [ACC.nurA.username, ACC.unbeschraenkt.username] });
+  assert.equal(by.a.customerId, CENTRAL_A);
+  assert.equal(by.c, undefined, "niemand übrig: keine Nachricht");
+});
+
+test("Sammelmail Vertragsablauf: Unbeschränkte die ganze Liste, Beschränkte nur ihre Kunden", async () => {
+  const db = getDb();
+  const day = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  for (const k of ["A", "B"]) {
+    db.prepare("INSERT INTO contracts (customer_id, name, kind, period, period_start, renews_at, active, created_at) VALUES (?, ?, 'flatrate', 'jahr', '2026-01-01', ?, 1, 0)").run(ids[k].customer, `Vertrag ${k}`, day);
+  }
+  const sentMails = [];
+  const job = RM.createContractReminderJob({
+    db, notify: async (p) => { sentMails.push(p); return { ok: true }; },
+    recipients: async () => ({ users: [ACC.leer.username, ACC.nurA.username, ACC.unbeschraenkt.username], groups: ["admins"] }),
+    recipientScope: app.recipientScope, log: { error() {} },
+  });
+  const r = await job.runOnce({ force: true });
+  assert.equal(r.sent, true, JSON.stringify(r));
+  const main = sentMails.find((p) => p.recipients.groups);
+  assert.deepEqual(main.recipients, { users: [ACC.unbeschraenkt.username], groups: ["admins"] });
+  assert.ok(main.text.includes(MARK_A) && main.text.includes(MARK_B));
+  const own = sentMails.filter((p) => !p.recipients.groups);
+  assert.equal(own.length, 1, "leer bekommt nichts");
+  assert.deepEqual(own[0].recipients, { users: [ACC.nurA.username] });
+  assert.ok(own[0].text.includes(MARK_A) && !own[0].text.includes(MARK_B));
+});
+
+test("Kalender-Feed: nur Einsätze bei Kunden im Kreis des Feed-Besitzers", async () => {
+  const db = getDb();
+  const now = Date.now();
+  const feed = async (account) => {
+    const u = ACC[account].username;
+    for (const k of ["A", "B"]) {
+      db.prepare("INSERT INTO ticket_appointments (ticket_id, username, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(ids[k].ticket, u, now + 3600000, now + 7200000, now, now);
+    }
+    const key = ICAL.createFeed(db, u, now);
+    const r = await fetch(`${base}/api/public/ical/${key}.ics`, { headers: { "X-Internal-Auth": "test" } });
+    return { status: r.status, text: await r.text() };
+  };
+  const nurA = await feed("nurA");
+  assert.equal(nurA.status, 200);
+  assert.ok(nurA.text.includes(MARK_A) && !nurA.text.includes(MARK_B));
+  const leer = await feed("leer");
+  assert.equal(leer.status, 200);
+  assert.ok(!leer.text.includes(MARK_A) && !leer.text.includes(MARK_B));
+  const alle = await feed("unbeschraenkt");
+  assert.ok(alle.text.includes(MARK_A) && alle.text.includes(MARK_B));
+});

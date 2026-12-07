@@ -11,6 +11,14 @@ const { envSmtpAvailable, sendStaffNotice, staffNoticeMessage } = require("./mai
 const stackMail = require("@emha/stack-core/stack-mail");
 
 const MAIL_THROTTLE_MS = 10 * 60 * 1000;
+
+// Kundenkreis der Empfänger (lib/notify-scope.js), von createApp gesetzt. Ohne (Tests, Skripte)
+// bleibt alles wie bisher.
+let recipientScope = null;
+function setRecipientScope(rs) {
+  recipientScope = rs || null;
+}
+const scoped = (ticket) => !!(recipientScope && recipientScope.active() && ticket);
 const EVENTS = {
   assigned: "tickets.assigned",
   newUnassigned: "tickets.new_unassigned",
@@ -177,6 +185,11 @@ function sendEvent({ event, ticket, text, url, actor, recipients, dedupeKey }) {
   if (url) payload.url = url;
   if (dedupeKey) payload.dedupeKey = dedupeKey;
   if (envSmtpAvailable()) payload.channels = ["inapp"];
+  // Kundenkreis: einzelne Empfänger filtert tickets, Gruppen filtert settings über customerId.
+  if (scoped(ticket)) {
+    return track(recipientScope.scopePayload(payload, ticket.customer_id)
+      .then((p) => (p ? stackMail.notify(p) : { ok: false, reason: "kein-empfaenger" })));
+  }
   return track(stackMail.notify(payload));
 }
 
@@ -186,7 +199,8 @@ async function notifyTicket(db, { ticket, kind, text, actor, url, event, now = D
   const plan = inboxReachable() ? centralPlan(db, { ticket, kind, event, actor, now }) : null;
   if (plan) sendEvent({ ...plan, ticket, text, url, actor });
   if (centralEnabled()) return { notified: targets, mailed: [], event: plan ? plan.event : null };
-  const mails = mailTargets(db, ticket.id, targets, now);
+  const mailable = scoped(ticket) ? await recipientScope.filterUsers(targets, ticket.customer_id) : targets;
+  const mails = mailTargets(db, ticket.id, mailable, now);
   for (const target of mails) {
     await sendStaffNotice({ to: target.email, ticket, text, url });
   }
@@ -229,5 +243,5 @@ function markRead(db, username, ids) {
 module.exports = {
   MAIL_THROTTLE_MS, watchers, isWatching, addWatcher, removeWatcher, recipients,
   insertNotifications, mailTargets, notifyTicket, unreadCount, list, markRead,
-  EVENTS, centralEnabled, inboxReachable, centralPlan, sendEvent, settle,
+  EVENTS, centralEnabled, inboxReachable, centralPlan, sendEvent, settle, setRecipientScope,
 };

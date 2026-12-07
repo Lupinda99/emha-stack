@@ -100,7 +100,7 @@ module.exports = function scopeMap(db) {
 
     // --- Disposition, Kalender ---------------------------------------------------------------------
     { path: "/api/dispatch/*", class: "liste" },
-    { path: "/api/ical/feed", class: "nur-unbeschraenkt", note: "der öffentliche Feed filtert erst mit P7 nach Kundenkreis; bis dahin kein Feed für Beschränkte" },
+    { path: "/api/ical/feed", class: "nur-unbeschraenkt", note: "Link verwalten bleibt Unbeschränkten vorbehalten (Betreiber entscheidet); der öffentliche Feed filtert seit P7 nach dem Kreis des Besitzers, auch für vor einer Beschränkung angelegte Links" },
 
     // --- Angebote ----------------------------------------------------------------------------------
     { method: "GET,POST", path: "/api/quotes", class: "liste", note: "POST: req.scope.require(customerId)" },

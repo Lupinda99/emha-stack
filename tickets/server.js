@@ -1157,6 +1157,13 @@ function createApp(options = {}) {
     notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
   });
   app.scopes = scopes;
+  // Besitzer-/Kontoprüfung über settings (aktiv? heutige Uid?) für API-Schlüssel, Webhooks und den
+  // Kundenkreis von Empfängern und Kalender-Feed (lib/notify-scope.js, Welle 2 P7).
+  const API_KEYS = require("./lib/api-keys");
+  const apiOwnerActive = options.apiOwnerActive || API_KEYS.createOwnerCheck();
+  const recipientScope = require("./lib/notify-scope").createRecipientScope({ db, scopes, ownerCheck: apiOwnerActive });
+  N.setRecipientScope(recipientScope);
+  app.recipientScope = recipientScope;
   app.scopeGuard = scopes.guard(require("./lib/scope-map")(db));
   app.use(app.scopeGuard);
 
@@ -3197,7 +3204,8 @@ function createApp(options = {}) {
         if (!report) continue;
         const buffer = await monthlyReportPdfBuffer(report);
         const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
-        const r = await stackMail.notify({
+        // Kundenkreis (P7): nur Empfänger, die den Kunden sehen; Gruppen filtert settings (customerId).
+        const reportPayload = await recipientScope.scopePayload({
           app: "tickets",
           event: "tickets.report_monthly",
           recipients: reportRecipients,
@@ -3205,7 +3213,8 @@ function createApp(options = {}) {
           text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
           dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
           attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
-        });
+        }, c.id);
+        const r = reportPayload ? await stackMail.notify(reportPayload) : { ok: true, sent: 0 };
         if (r && r.ok) sentCustomers += 1;
         else {
           allOk = false;
@@ -3265,6 +3274,7 @@ function createApp(options = {}) {
     recipients: () => staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked }),
     baseUrl: PUBLIC_BASE_URL,
     isDemoCustomer: (database, customerId) => BILLING.isDemoCustomer(database, customerId),
+    recipientScope,
   });
   app.runContractReminderJob = async (now = Date.now(), opts = {}) => {
     if (!serviceAuth.canCall("settings")) return { skipped: "kein-secret" };
@@ -6065,6 +6075,7 @@ function createApp(options = {}) {
     absences: () => profileClient.absences(),
     permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked,
     baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME,
+    feedScope: (username) => recipientScope.scopeOf(username),
   });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
@@ -6925,8 +6936,6 @@ function createApp(options = {}) {
   });
   // --- Öffentliche REST-API v1 + Webhooks (lib/public-api.js, lib/webhooks.js, lib/api-admin.js,
   // Migration 44). /api/public/v1/* liegt wie 3CX im offenen Caddy-Zweig; Schutz = API-Schlüssel.
-  const API_KEYS = require("./lib/api-keys");
-  const apiOwnerActive = options.apiOwnerActive || API_KEYS.createOwnerCheck();
   const publicApi = require("./lib/public-api").install(app, {
     db, VIS, PERMISSIONS, sync, baseUrl: PUBLIC_BASE_URL, internalSecret: INTERNAL_SECRET, dokuUrl: process.env.DOKU_URL || "http://doku:3000",
     rateMax: Number(process.env.API_RATE_MAX) || 120, failMax: Number(process.env.API_FAIL_MAX) || 20,

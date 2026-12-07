@@ -214,7 +214,12 @@ function buildMail(events, { baseUrl = "" } = {}) {
 //   recipients(db)    {users, groups} (staffRecipients) — Rolle mit „abrechnung.sehen" + Admins
 //   isDemoCustomer    (db, customerId) => bool; Demo-Kunden lösen nichts nach außen aus
 // `force` umgeht Fenster und Tagesmerker (Tests, späterer „jetzt senden"-Knopf).
-function createContractReminderJob({ db, notify, recipients, baseUrl = "", isDemoCustomer = () => false, log = console } = {}) {
+//   recipientScope    lib/notify-scope.js (Kundenkreis, Welle 2 P7); fehlt er oder ist der Modus off,
+//                     bleibt alles wie bisher.
+// Sammelmail und Kundenkreis: Unbeschränkte (und die Gruppen, die settings auflöst) bekommen die
+// ganze Liste wie bisher; jeder einzeln genannte BESCHRÄNKTE Empfänger bekommt eine eigene Mail nur
+// mit den Verträgen seiner Kunden (oder keine).
+function createContractReminderJob({ db, notify, recipients, baseUrl = "", isDemoCustomer = () => false, log = console, recipientScope = null } = {}) {
   let lastDay = null;
   let running = false;
 
@@ -241,7 +246,7 @@ function createContractReminderJob({ db, notify, recipients, baseUrl = "", isDem
         if (!due.length) continue;
         // Erste Begegnung mit einem schon weit fortgeschrittenen Vertrag: EINE Zeile mit der
         // engsten Stufe, nicht drei — alle erreichten Stufen kommen ins Protokoll.
-        events.push({ contractId: row.id, customer: row.customer_name, name: row.name, renewsAt: row.renews_at, left, stage: due[due.length - 1] });
+        events.push({ contractId: row.id, customerId: row.customer_id, customer: row.customer_name, name: row.name, renewsAt: row.renews_at, left, stage: due[due.length - 1] });
         for (const s of due) toLog.push({ contractId: row.id, stage: s, renewsAt: row.renews_at });
       }
       if (!events.length) {
@@ -249,7 +254,25 @@ function createContractReminderJob({ db, notify, recipients, baseUrl = "", isDem
         return { skipped: "keine-faelligen-stufen", day: today };
       }
       const mail = buildMail(events, { baseUrl });
-      const who = await recipients(db);
+      let who = await recipients(db);
+      const own = []; // eigene Mails für beschränkte Empfänger
+      if (recipientScope && recipientScope.active() && who && Array.isArray(who.users) && who.users.length) {
+        const keep = [];
+        for (const [u, sc] of await recipientScope.scopesOf(who.users)) {
+          if (!sc) continue; // nicht prüfbar: nicht zustellen
+          if (sc.all) { keep.push(u); continue; }
+          const mine = events.filter((e) => sc.has(e.customerId));
+          if (mine.length) own.push({ user: u, mail: buildMail(mine, { baseUrl }) });
+        }
+        who = { ...who, users: keep };
+        if (!keep.length) delete who.users;
+      }
+      for (const o of own) {
+        const p = { app: "tickets", event: EVENT, recipients: { users: [o.user] }, subject: o.mail.subject, text: o.mail.text, dedupeKey: `${EVENT}:${today}:${o.user}` };
+        if (baseUrl) p.url = `${baseUrl}/#/contracts`;
+        const r = await notify(p);
+        if (!r || !r.ok) log.error(`tickets: Vertragsablauf-Erinnerung (eigener Ausschnitt) nicht zugestellt: ${(r && r.reason) || "unbekannt"}`);
+      }
       const payload = {
         app: "tickets", event: EVENT, recipients: who, subject: mail.subject, text: mail.text,
         dedupeKey: `${EVENT}:${today}`,
