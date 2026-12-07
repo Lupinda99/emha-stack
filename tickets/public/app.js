@@ -529,7 +529,11 @@ function formValidityMessage(form, skip = "") {
   if (!bad) return "";
   const label = bad && bad.id ? form.querySelector(`label[for="${bad.id}"]`) : null;
   const name = label ? label.textContent.replace("*", "").trim() : "";
-  return `${name ? `${name}: ` : ""}${(bad && bad.validationMessage) || "Eingabe ungültig."}`;
+  // Deutsche Texte statt des Browser-Wortlauts („Fülle dieses Feld aus.“) — wie shared/dialog.js am Feld.
+  const v = bad.validity || {};
+  if (v.valueMissing) return name ? `„${name}“ fehlt.` : "Ein Pflichtfeld ist leer.";
+  if (v.customError && bad.validationMessage) return bad.validationMessage;
+  return name ? `„${name}“ ist ungültig.` : "Eine Eingabe ist ungültig.";
 }
 
 // Jeder Dialog verdrahtet dasselbe: „Abbrechen" schließt, Absenden ruft `onSubmit`. Ein Fehler
@@ -4376,7 +4380,7 @@ async function renderCustomers() {
 }
 // Zeilenmenü der Kundenverwaltung: was vorher als vier Knöpfe in jeder Zeile stand.
 async function deactivateCustomer(id) {
-  if (!(await confirmDialog("Kunden wirklich deaktivieren? Das geht nur ohne Tickets. Er verschwindet aus Auswahlfeldern; seine Daten (Verträge, Leistungsnachweis) bleiben erhalten."))) return;
+  if (!(await confirmDialog("Kunden wirklich deaktivieren? Das geht nur ohne Tickets. Er verschwindet aus Auswahlfeldern; seine Daten (Verträge, Leistungsnachweis) bleiben erhalten.", "Deaktivieren"))) return;
   try {
     await api(`/api/customers/${id}`, { method: "DELETE" });
     render();
@@ -4579,7 +4583,7 @@ async function openContractDialog(existing, prefill = null) {
   const c = existing || prefill || {};
   // Neuer Vertrag: Vorgabe Geschäftszeiten; ein bestehender zeigt seinen gespeicherten Kalender.
   const slaCal = existing ? (c.slaCalendar === "business" ? "business" : "24x7") : "business";
-  const slaInputs = (prefix, values) => `<div class="field-row">${meta.priorities.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" value="${values && values[p] != null ? values[p] : ""}" placeholder="Std.">`)).join("")}</div>`;
+  const slaInputs = (prefix, values) => `<div class="field-row">${meta.priorities.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" max="8760" step="0.25" value="${values && values[p] != null ? values[p] : ""}" placeholder="Std.">`)).join("")}</div>`;
   const overlay = openDialog(`
     <h2>${existing ? "Vertrag bearbeiten" : "Vertrag anlegen"}</h2>
     <form id="contract-form" class="stack">
@@ -5542,7 +5546,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   templatesCache = templates.templates;
   const prios = meta.priorities;
   const slaInputs = (prefix, values) =>
-    `<div class="field-row">${prios.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" required value="${values[p] != null ? values[p] : ""}">`)).join("")}</div>`;
+    `<div class="field-row">${prios.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" max="8760" step="0.25" required value="${values[p] != null ? values[p] : ""}">`)).join("")}</div>`;
 
   view.innerHTML = `
     <section class="card admin-sec" data-sec="cat">
