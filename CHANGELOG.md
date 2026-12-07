@@ -9,20 +9,30 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## 2026-12-08 – kundenkreis
 
 Zwei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`). Neuer, optionaler Env-Schlüssel
-`SCOPE_ENFORCE` (`off`/`log`/`on`, Vorgabe `off`): ohne ihn ändert sich am Verhalten nichts.
+`SCOPE_ENFORCE` (`off`/`log`/`on`, Vorgabe `off`): ohne ihn ändert sich am Verhalten nichts. Er gilt für alle Apps;
+`SCOPE_ENFORCE_<APP>` übersteuert ihn für eine einzelne App (Notbremse).
 
 - **Rechte je Kunde („Kundenkreis“)**: Mitarbeiter lassen sich in settings auf einzelne Kunden beschränken. settings liefert
   den Kreis mit den Rechten aus, `packages/stack-core/stack-scope.js` setzt ihn je App durch (Riegel mit Einordnung jeder
   `/api`-Route in `lib/scope-map.js`, gefilterte Listen in doku, tickets, customers und status; Apps ohne Kundenfilter sperren
   beschränkte Konten). Ausgeliefert mit `off`; Einschalten in der Reihenfolge aus `docs/betrieb/kundenkreis.md`.
-  Dienstpfade, öffentliche API, Assistent und Benachrichtigungen folgen (Welle 2), vorher nicht auf `on` stellen.
+- **Kundenkreis – Dienstpfade und Hintergrund**: Auch Aufrufe zwischen den Apps (Strg+K, Kundenakte, Gerätekarte, „Verknüpft“),
+  die öffentliche API (Kreis des Schlüsselbesitzers), Webhooks, Kalender-Feed, Assistent, Hintergrundjobs und der
+  Leistungsnachweis halten den Kreis ein. Gruppenmeldungen filtert settings nach dem Kunden der Meldung (`customerId`;
+  Sammelmeldungen ohne Kunden gehen bei `on` nur an Unbeschränkte). Im Probebetrieb `log` wird nie gesperrt oder gefiltert,
+  nur gemeldet (`stack-scope[<app>]: würde verweigern …`). Der Schalter kam bisher in keinem Container an: er steht jetzt
+  in `docker-compose.yml`, geprüft von `scripts/test/scope-enforce-env.test.js`.
 - **RMM – neue Befehle (Server-Teil, wirksam ab Agent 2.9)**: Ausführen als angemeldeter Benutzer, Programm starten,
-  Registry durchsuchen/exportieren, geplante Aufgaben. Für ältere Agenten lehnt der Server sie ab. Der Agent 2.9 ist
+  Registry durchsuchen/exportieren, geplante Aufgaben, lokale Benutzerkonten verwalten (neues Recht
+  `rmm.localusers.manage`, Kennwort nur verschlüsselt und einmalig zugestellt), Zertifikate auslesen samt Ablauf-Probe,
+  DNS-Auflösung und Traceroute vom Gerät aus. Für ältere Agenten lehnt der Server sie ab. Der Agent 2.9 ist
   gebaut, aber nicht ausgeliefert (Windows-Prüfung und Signatur stehen aus).
 - **Betrieb – Browser-Netz** `scripts/e2e/` (`docs/betrieb/browser-netz.md`): 16 Abläufe mit Playwright gegen die laufende
   Installation; `promote.sh` startet sie als letzten Schritt, wenn sie eingerichtet ist, und meldet nur.
 - **Oberfläche**: leere Pflichtfelder melden sich überall in der Fehlerzeile des Formulars statt in der Sprechblase des
   Browsers (`shared/dialog.js`); Rückfragen mit „(optional)“ lassen sich leer bestätigen.
+- **Durchklick aller Apps**: rund 60 kleine Korrekturen aus dem Durchklick mit drei Rollen (Überschriften und Brotkrumen,
+  Hinweiszeile für Konten ohne Schreibrecht, Meldungen bei leeren Eingaben, Handy-Ansichten, einheitliche Knopfbeschriftungen).
 - **doku**: ein Eintrag ohne Bezeichnung wird abgelehnt. **status**: ein neuer Heartbeat gilt erst nach Intervall plus
   Kulanz als gestört; die Beispiele zur Heartbeat-Adresse zeigen das Token nicht mehr. **tickets**: neuer Vertrag mit
   Ablauf vor Beginn wird abgelehnt. **share**: Titel ist im Formular Pflicht. **profile**: Benachrichtigungen auf dem Handy lesbar.
