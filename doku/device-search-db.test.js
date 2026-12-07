@@ -247,6 +247,8 @@ if (!enabled) {
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (rq, rs, n) => Promise.resolve(h(rq, rs, n)).catch(n) : h)));
     });
     app.use(express.json());
+    // Kundenkreis (P1): im Betrieb setzt der Riegel in server.js req.scope; hier „System" = alle Kunden.
+    app.use((req, res, next) => { req.scope = require("@emha/stack-core/stack-scope").SYSTEM; next(); });
     deviceFile.register(app, { pool: db.pool, fetchImpl: async () => { throw new Error("kein Netz"); }, hasPermission: (_req, perm) => (perm === "rmm.view" ? rmmAllowed : true) });
     rmmRoutes.register(app, { pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester", isAdminReq: () => true });
     const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });

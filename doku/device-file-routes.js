@@ -491,7 +491,11 @@ function allDevicesOrder(opts, params) {
 async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
   const pageSize = Math.min(DEVICE_PAGE_SIZE_MAX, Math.max(1, Number.parseInt(opts.pageSize, 10) || DEVICE_PAGE_SIZE));
   const page = Math.max(1, Number.parseInt(opts.page, 10) || 1);
-  const base = allDevicesBaseSql(!!opts.activeOnly);
+  // Kundenkreis (P1): opts.scope = req.scope filtert schon die Basis — damit gelten Liste, Auswahllisten
+  // und Zähler je Zustand nur für Kunden im Kreis. Ohne scope (Tests, interne Aufrufer) ungefiltert.
+  const base = opts.scope
+    ? `SELECT sb.* FROM (${allDevicesBaseSql(!!opts.activeOnly)}) sb WHERE ${opts.scope.sql("sb.customer_id")}`
+    : allDevicesBaseSql(!!opts.activeOnly);
   const { where, params, reason } = allDevicesFilter(opts);
   const orderSql = allDevicesOrder(opts, params);
   // Review Abschluss-Fixrunde C1: Platzhalter MIT `$` (sonst Literale → Postgres lehnt die
@@ -627,6 +631,27 @@ function combineFanout(results, listFields) {
   return out;
 }
 
+// Kundenkreis (P1): status kennt Monitore nur nach Ziel (IP/Name), ohne Kunden. Für beschränkte
+// Konten gehen nur Ziele weiter, die ein Allgemeines Gerät eines Kunden im Kreis trägt (bei der
+// Route je Kunde: dieses Kunden). Rack-Geräte und freie Ziele fallen für sie weg.
+async function scopedTargets(pool, scope, customerId, targets) {
+  if (!scope || scope.all) return targets;
+  const list = (targets || []).map((t) => String(t || "").trim()).filter(Boolean).slice(0, LIST_TARGET_LIMIT);
+  if (!list.length) return [];
+  const lower = list.map((t) => t.toLowerCase());
+  const cid = Number(customerId);
+  const byCustomer = Number.isInteger(cid) && cid > 0;
+  const { rows } = await pool.query(
+    `SELECT lower(ip_adresse) AS ip, lower(name) AS name FROM general_devices
+      WHERE ${scope.sql("customer_id")}${byCustomer ? " AND customer_id = $2" : ""}
+        AND (lower(ip_adresse) = ANY($1::text[]) OR lower(name) = ANY($1::text[]))`,
+    byCustomer ? [lower, cid] : [lower]
+  );
+  const ok = new Set();
+  for (const r of rows) { if (r.ip) ok.add(r.ip); if (r.name) ok.add(r.name); }
+  return list.filter((t) => ok.has(t.toLowerCase()));
+}
+
 // centralPermission(req, key): Rechte anderer Apps aus dem Rechte-Katalog (lib/central-permission.js).
 function register(app, { pool, fetchImpl, hasPermission, centralPermission = null, callerOf = () => ({ actor: "", groups: [] }) }) {
   // Der Schlüssel selbst plus alle alten Schlüssel, die nach einer Gerätezusammenführung auf ihn
@@ -674,13 +699,15 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
       sort: q.sort === "name" ? "name" : "dringlichkeit",
       rankKeys: index ? index.rankKeys : undefined,
       page: q.page, pageSize: q.pageSize,
+      scope: req.scope,
     });
     if (index) {
       for (const it of out.items) {
         const f = index.byKey.get(it.key);
         if (f) { it.fleetState = f.state; it.issues = f.issues; }
       }
-      if (!out.stateCounts) out.stateCounts = index.counts;
+      // Zähler über alle Kunden nur für Unbeschränkte (Kundenkreis, P1).
+      if (!out.stateCounts && (!req.scope || req.scope.all)) out.stateCounts = index.counts;
     }
     res.json(out);
     } catch (err) {
@@ -694,7 +721,7 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
   // Kundenpfad davor — "Alle Geräte" mischt Ziele mehrerer Kunden in einem Aufruf, und die
   // bestehende Route ignoriert :id ohnehin (sie reicht nur `targets` weiter).
   app.get("/api/device-file-monitors-all", async (req, res) => {
-    const targets = String(req.query.targets || "").split(",");
+    const targets = await scopedTargets(pool, req.scope, null, String(req.query.targets || "").split(","));
     res.json(
       await fetchMonitorsByTarget({
         statusUrl: process.env.STATUS_URL || "http://status:3000",
@@ -755,7 +782,7 @@ function register(app, { pool, fetchImpl, hasPermission, centralPermission = nul
   });
 
   app.get("/api/customers/:id/device-file-monitors", async (req, res) => {
-    const targets = String(req.query.targets || "").split(",");
+    const targets = await scopedTargets(pool, req.scope, req.params.id, String(req.query.targets || "").split(","));
     res.json(
       await fetchMonitorsByTarget({
         statusUrl: process.env.STATUS_URL || "http://status:3000",

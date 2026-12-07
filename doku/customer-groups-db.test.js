@@ -88,7 +88,7 @@ if (!enabled) {
     const handlers = {};
     routes.register({ get: (p, fn) => { handlers[p] = fn; } }, { pool: db.pool });
     const res = { set() {}, json(body) { this.body = body; } };
-    await handlers["/api/customer-groups"]({}, res);
+    await handlers["/api/customer-groups"]({ scope: require("@emha/stack-core/stack-scope").SYSTEM }, res);
     const byId = Object.fromEntries(res.body.groups.map((g) => [g.id, g]));
     assert.equal(byId["g-sued"].count, 2);
     assert.equal(byId["g-gold"].count, 1);
@@ -96,7 +96,7 @@ if (!enabled) {
     // Kunde im doku-Papierkorb zählt nicht mehr
     await q(`UPDATE customers SET deleted_at = now() WHERE id = $1`, [b]);
     const res2 = { set() {}, json(body) { this.body = body; } };
-    await handlers["/api/customer-groups"]({}, res2);
+    await handlers["/api/customer-groups"]({ scope: require("@emha/stack-core/stack-scope").SYSTEM }, res2);
     assert.equal(res2.body.groups.find((g) => g.id === "g-sued").count, 1);
     assert.equal(res2.body.members[b], undefined);
     await q(`UPDATE customers SET deleted_at = NULL WHERE id = $1`, [b]);

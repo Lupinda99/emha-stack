@@ -180,8 +180,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
       const id = await require("../central-customers").findLocalId(getPool(), c);
       return id == null ? null : Number(id);
     }),
-    L("GET", "/api/customers-deleted", "Papierkorb der Kunden, gefiltert"),
-    U("*", "/api/customers-deleted/*", "Papierkorb endgültig leeren"),
+    U("*", "/api/customers-deleted/*", "Papierkorb der Kunden: Liste und Leeren nur für Admins"),
     L("GET", "/api/customer-risks"),
     L("GET", "/api/customer-groups", "Kundengruppen mit Kunden-IDs, gefiltert"),
     L("GET", "/api/customer-completeness"),

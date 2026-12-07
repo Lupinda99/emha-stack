@@ -23,14 +23,17 @@ module.exports = function register(app, deps) {
   // GET /api/internal/search des Kundenstamms muss GENAU diese Suche benutzen und nicht eine zweite
   // danebenstellen — die Redaktion für die Console (keine Zugangsdaten, keine Hardware-Kennungen)
   // sitzt danach in central-customers.js' redactConsoleSearch, nicht in einer Parallelabfrage.
-  async function globalSearch(q, { includeAgents = false } = {}) {
+  // scope (Kundenkreis, P1): req.scope der Browser-Anfrage. Die Console ruft ohne (Dienstpfad, P6:
+  // forUser) und bekommt bis dahin alles wie bisher.
+  async function globalSearch(q, { includeAgents = false, scope = null } = {}) {
     if (String(q || "").trim().length < 2) return [];
+    const inScope = (col) => (scope ? scope.sql(col) : "TRUE");
     // Audit 2026-09-23: % und _ aus der Eingabe sind Text, keine Platzhalter; Länge begrenzt.
     const like = `%${String(q).trim().slice(0, 200).replace(/[\\%_]/g, (c) => "\\" + c)}%`;
     const results = [];
 
     const customerRows = await pool.query(
-      `SELECT id, name FROM customers WHERE deleted_at IS NULL AND (name ILIKE $1 OR notes ILIKE $1) LIMIT 10`,
+      `SELECT id, name FROM customers WHERE deleted_at IS NULL AND ${inScope("id")} AND (name ILIKE $1 OR notes ILIKE $1) LIMIT 10`,
       [like]
     );
     customerRows.rows.forEach((c) =>
@@ -40,7 +43,7 @@ module.exports = function register(app, deps) {
     const deviceRows = await pool.query(
       `SELECT d.id, d.name, r.id AS rack_id, r.customer_id, c.name AS customer_name
      FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
-     WHERE d.name ILIKE $1 LIMIT 10`,
+     WHERE ${inScope("r.customer_id")} AND d.name ILIKE $1 LIMIT 10`,
       [like]
     );
     deviceRows.rows.forEach((d) =>
@@ -73,7 +76,7 @@ module.exports = function register(app, deps) {
       const { rows } = await pool.query(
         `SELECT t.id, t.customer_id, t.${rt.nameField} AS name, c.name AS customer_name
        FROM ${rt.table} t JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
-       WHERE ${whereClause} LIMIT 10`,
+       WHERE ${inScope("t.customer_id")} AND (${whereClause}) LIMIT 10`,
         [like]
       );
       rows.forEach((r) =>
@@ -127,7 +130,7 @@ module.exports = function register(app, deps) {
         const { rows } = await pool.query(
           `SELECT a.id, a.customer_id, a.hostname, c.name AS customer_name
          FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-         WHERE a.general_device_id IS NULL AND a.status NOT IN ('revoked', 'disabled') AND a.revoked_at IS NULL
+         WHERE ${inScope("a.customer_id")} AND a.general_device_id IS NULL AND a.status NOT IN ('revoked', 'disabled') AND a.revoked_at IS NULL
            AND a.hostname ILIKE $1
          ORDER BY lower(a.hostname) LIMIT 10`,
           [like]
@@ -150,7 +153,7 @@ module.exports = function register(app, deps) {
     // ein Dokument ist Fließtext, und "Backup" soll auch "Backups" und "Backup-Konzept" finden. Der
     // GIN-Index aus Migration 014 trägt das; siehe documents-routes.js, searchDocuments.
     try {
-      for (const hit of await documentsRoutes.searchDocuments(pool, q, 10)) results.push(hit);
+      for (const hit of await documentsRoutes.searchDocuments(pool, q, 10, scope)) results.push(hit);
     } catch (err) {
       // Die Suche darf an einem Teilbereich nicht ganz scheitern: die übrigen Treffer stehen schon.
       console.error("Dokumentsuche fehlgeschlagen:", err.message);
@@ -160,12 +163,13 @@ module.exports = function register(app, deps) {
     // ein Asset hat keine festen Spalten, die man wie oben einzeln mit ILIKE abfragen könnte. Der
     // GIN-Index aus Migration 015 trägt das; siehe assets-routes.js, searchAssets.
     try {
-      for (const hit of await assetsRoutes.searchAssets(pool, q, 10)) results.push(hit);
+      for (const hit of await assetsRoutes.searchAssets(pool, q, 10, scope)) results.push(hit);
     } catch (err) {
       console.error("Asset-Suche fehlgeschlagen:", err.message);
     }
 
-    return results.slice(0, 60);
+    // Zweiter Riegel: auch Treffer aus Hilfsabfragen ohne eigenen Filter (extraDeviceHits) nur im Kreis.
+    return (scope ? scope.filterRows(results, (r) => r.customerId) : results).slice(0, 60);
   }
 
   // Strg+K (Befehlspalette des Kundenstamms): der Aufrufer reist als X-Console-Actor/-Groups mit.
@@ -234,7 +238,7 @@ module.exports = function register(app, deps) {
   }
 
   app.get("/api/search", async (req, res) => {
-    res.json({ results: await globalSearch(req.query.q, { includeAgents: hasPermission(req, "rmm.view") }) });
+    res.json({ results: await globalSearch(req.query.q, { includeAgents: hasPermission(req, "rmm.view"), scope: req.scope }) });
   });
 
   // --- Audit log ---
@@ -249,6 +253,9 @@ module.exports = function register(app, deps) {
     const where = [];
     const params = [];
     if (customerId) { params.push(customerId); where.push(`customer_id = $${params.length}`); }
+    // Kundenkreis (P1): Beschränkte sehen nur Einträge zu Kunden im Kreis — keine ohne Kunden (deren
+    // Text kann fremde Kunden nennen). Ein ?customer_id außerhalb ergibt die leere Liste.
+    if (!req.scope.all) where.push(req.scope.sql("customer_id"));
     if (requestId) { params.push(requestId); where.push(`request_id = $${params.length}`); }
     // Filter oben auf der Seite: Gegenstand (entity_type), Handlung (action), Suchtext, Zeitraum in Tagen.
     const entity = String(req.query.entity || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);

@@ -1120,7 +1120,8 @@ async function expiringLicenseRows(days, customerId, activeOnly) {
 
 app.get("/api/licenses/expiring", async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days, 10) || 60, 1), 365);
-  res.json({ items: await expiringLicenseRows(days, null) });
+  // Kundenkreis (P1): Zeilen tragen customer_id.
+  res.json({ items: req.scope.filterRows(await expiringLicenseRows(days, null), "customer_id") });
 });
 
 // Erneuerungs-Erinnerung für Zugangsdaten (Auftrag Punkt 2): dieselbe Idee wie

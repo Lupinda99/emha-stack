@@ -57,6 +57,8 @@ if (!enabled) {
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
     app.use(express.json());
+    // Kundenkreis (P1): im Betrieb setzt der Riegel in server.js req.scope; hier „System" = alle Kunden.
+    app.use((req, res, next) => { req.scope = require("@emha/stack-core/stack-scope").SYSTEM; next(); });
     const logAudit = async (_db, entry) => { audit.push(entry); };
     sync = m365.createM365Sync({ pool, settings, logAudit, log: { error() {} } });
     m365Routes.register(app, {

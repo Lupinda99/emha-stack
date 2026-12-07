@@ -231,7 +231,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, registr
     if (!wanted.length) return res.json({ flags: [] });
     const { rows } = await pool.query(
       `SELECT id, table_name, record_id, field, reason, flagged_by, flagged_at FROM secret_rotation_flags
-        WHERE cleared_at IS NULL AND (table_name, record_id) IN (SELECT * FROM unnest($1::text[], $2::int[]))`,
+        WHERE cleared_at IS NULL AND ${req.scope.sql("customer_id")} AND (table_name, record_id) IN (SELECT * FROM unnest($1::text[], $2::int[]))`,
       [wanted.map((w) => w.hit.kind.table), wanted.map((w) => w.hit.recordId)]
     );
     const flags = [];

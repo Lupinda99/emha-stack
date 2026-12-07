@@ -381,7 +381,8 @@ function register(app, deps) {
   // soll sofort stehen, die Zahl darf nachwachsen. Geliefert wird nur der Prozentwert; die
   // Prüfliste holt sich die Kachel des Kunden-Dashboards weiterhin einzeln.
   app.get("/api/customer-completeness", async (req, res) => {
-    const all = await collectFactsForAll();
+    // Kundenkreis (P1): nur Kunden im Kreis.
+    const all = req.scope.filterRows(await collectFactsForAll(), (r) => r.customerId);
     res.json({
       items: all.map(({ customerId, facts }) => ({
         customer_id: customerId,

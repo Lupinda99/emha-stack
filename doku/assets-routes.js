@@ -274,13 +274,14 @@ async function collectAblaufItems(pool, { days, customerId, kind, expiringLicens
 
 // --- Volltextsuche für die globale Suche in server.js --------------------------------------------
 // Gleiche Rückgabeform wie die übrigen Treffer dort ({ type, label, customerId, customerName, link }).
-async function searchAssets(pool, q, limit) {
+// scope (Kundenkreis, P1): req.scope der Anfrage; ohne (Tests, Console bis P6) ungefiltert.
+async function searchAssets(pool, q, limit, scope = null) {
   const { rows } = await pool.query(
     `SELECT a.id, a.name, a.customer_id, t.name AS type_name, c.name AS customer_name
        FROM assets a
        JOIN asset_types t ON t.id = a.type_id
        JOIN customers c ON c.id = a.customer_id
-      WHERE a.deleted_at IS NULL AND c.deleted_at IS NULL
+      WHERE a.deleted_at IS NULL AND c.deleted_at IS NULL AND ${scope ? scope.sql("a.customer_id") : "TRUE"}
         AND (${ASSET_TSVECTOR} @@ websearch_to_tsquery('german', $1) OR a.name ILIKE $2)
       ORDER BY ts_rank(${ASSET_TSVECTOR}, websearch_to_tsquery('german', $1)) DESC, lower(a.name)
       LIMIT $3`,
@@ -790,10 +791,13 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     const customerId = /^\d+$/.test(String(req.query.customerId || "")) ? Number(req.query.customerId) : null;
     const kind = ["asset", "license", "credential", "m365", "warranty"].includes(String(req.query.art || "")) ? String(req.query.art) : "";
 
-    const [items, reminderConfig] = await Promise.all([
+    const [all, reminderConfig] = await Promise.all([
       collectAblaufItems(pool, { days, customerId, kind, expiringLicenses, expiringCredentials }),
       deadlineReminder.loadReminderConfig(pool),
     ]);
+    // Kundenkreis (P1): nur Fristen von Kunden im Kreis; ein ?customerId außerhalb ergibt die leere Liste
+    // wie ein unbekannter Kunde.
+    const items = req.scope.filterRows(all, (r) => r.customerId);
     for (const item of items) item.reminder = deadlineReminder.reminderInfoFor(item, reminderConfig);
     res.json({ items, days, total: items.length });
   });
