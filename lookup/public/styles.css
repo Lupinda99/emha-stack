@@ -181,3 +181,13 @@
 .history-filter { margin-bottom: var(--space-3); }
 .history-filter input { flex: 1 1 10rem; }
 .history-pager { margin-top: var(--space-3); }
+
+/* Verlauf auf dem Handy (Durchklick 2026-12-08): je Prüfung ein gestapelter Block statt einer
+   seitlich abgeschnittenen Zeile — Auswahl und Zeit oben, Wiederholen rechts, darunter Art, Host,
+   Ergebnis und Kunde. */
+@media (max-width: 640px) {
+  .history-rows { overflow-x: visible; }
+  .history-row { grid-template-columns: auto minmax(0, 1fr) auto; white-space: normal; gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; }
+  .history-row > :nth-child(n+3):nth-child(-n+6) { grid-column: 2 / -1; overflow-wrap: anywhere; }
+  .history-row > .history-repeat { grid-column: 3; grid-row: 1; }
+}
