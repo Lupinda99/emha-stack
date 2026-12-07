@@ -44,7 +44,7 @@
   }
 
   window.renderMailingDetail = async function (id) {
-    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings" })}<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Mailing", { active: "mailings", crumb: '<a href="#/mailings">Mailings</a>' })}<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d"><p class="muted">Lade …</p></div></div>`;
     let m;
     try {
       m = (await g.api("GET", `/api/mailings/${id}`)).item;
@@ -118,6 +118,11 @@
     });
     document.getElementById("refresh-preview").addEventListener("click", preview);
     document.getElementById("add-rec").addEventListener("click", async () => {
+      if (!document.getElementById("rec-csv").value.trim()) {
+        document.getElementById("rec-result").innerHTML = `<p class="field-error" role="alert">Bitte Empfänger eintragen (eine Zeile pro Empfänger).</p>`;
+        document.getElementById("rec-csv").focus();
+        return;
+      }
       const r = await g.api("POST", `/api/mailings/${id}/recipients`, { csv: document.getElementById("rec-csv").value });
       document.getElementById("rec-result").innerHTML = `<p class="muted">${r.added} hinzugefügt.${r.errors.length ? " " + r.errors.length + " Fehler: " + r.errors.map((e) => esc(e.message)).join("; ") : ""}</p>`;
       document.getElementById("rec-csv").value = "";
@@ -134,7 +139,7 @@
   };
 
   window.renderRecipientDetail = async function (mid, rid) {
-    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings" })}<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Empfänger", { active: "mailings", crumb: '<a href="#/mailings">Mailings</a>' })}<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d"><p class="muted">Lade …</p></div></div>`;
     let data;
     try {
       data = await g.api("GET", `/api/mailings/${mid}/recipient/${rid}`);

@@ -165,7 +165,8 @@
     const title = type === "link" ? esc(it.short_code) + (it.title ? " · " + esc(it.title) : "") : esc(it.name);
     const base = type === "link" ? esc(it.target_url) : type === "site" ? esc(it.domain || "—") : `erstellt ${g.formatDate(it.created_at)}`;
     const sub = base + customerSuffix(it);
-    const flags = type === "link" ? linkFlags(it) : "";
+    // Archiviertes trägt das Wort in der Zeile (die Liste „Archiv“ zeigt es sonst wie ein aktives Element).
+    const flags = [it.archived_at ? `<span class="badge">– Archiviert</span>` : "", type === "link" ? linkFlags(it) : ""].filter(Boolean).join(" ");
     // Kurzlink je Zeile sichtbar + Kopieren-Knopf (vorher nur im Erstellen-/Detail-Dialog zu sehen,
     // in der Liste musste man dafuer erst in die Zeile klicken). Der Kopieren-Knopf liegt IN der
     // Zeilenflaeche (.row-link-Regel in tokens.css hebt Buttons/Inputs dafuer per z-index heraus,
@@ -412,7 +413,7 @@
 
   window.renderCarrierDetail = async function (type, id) {
     const c = CFG[type];
-    g.view.innerHTML = `${g.pageHead(c.plural, { active: c.nav })}<div class="card"><a href="#/${c.nav}" class="btn btn-ghost back-link">← ${c.plural}</a><div id="detail"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead(c.singular, { active: c.nav, crumb: `<a href="#/${c.nav}">${c.plural}</a>` })}<div class="card"><a href="#/${c.nav}" class="btn btn-ghost back-link">← ${c.plural}</a><div id="detail"><p class="muted">Lade …</p></div></div>`;
     let item;
     try {
       item = (await g.api("GET", `/api/${c.api}/${id}`)).item;
