@@ -122,7 +122,7 @@ async function renderRmmAlarms(query, opts = {}) {
       <div class="cluster"><a class="btn btn-ghost" href="#/rmm/wartung">Wartungsfenster</a></div>
     </div>`}
     <div class="toolbar">
-      <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">
+      <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde …" title="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">
       <select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
       ${resolvedMode ? "" : `<select id="wl-status" aria-label="Status">${Object.entries(WL_STATUS_LABEL).filter(([k]) => k !== "resolved" && k !== "all").map(([k, label]) => `<option value="${k}"${sel(k, f.status)}>${label}</option>`).join("")}</select>`}
       <select id="wl-age" aria-label="Alter">${WL_AGES.map(([v, label]) => `<option value="${v}"${sel(v, f.age)}>${label}</option>`).join("")}</select>

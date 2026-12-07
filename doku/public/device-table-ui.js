@@ -587,7 +587,7 @@ function dtToolbarHtml() {
       ${allTags.length ? `<select id="dt-tag" aria-label="Tag"><option value="">Alle Tags</option>${allTags.map((t) => opt(t, t, s.tag)).join("")}</select>` : ""}
       ${s.fileItems.some((i) => i.acquiredAt) || s.old ? `<label class="check"><input type="checkbox" id="dt-old"${s.old ? " checked" : ""}> Älter als 5 Jahre</label>` : ""}
     </div>
-    <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="${rmm ? "Name, IP, MAC, Seriennummer, Tag, Benutzer" : "Name, IP, MAC, Seriennummer, Tag"}" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
+    <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="Name, IP, MAC, Tag …" title="${rmm ? "Name, IP, MAC, Seriennummer, Tag, Benutzer" : "Name, IP, MAC, Seriennummer, Tag"}" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
     <div class="list-toolbar-actions">
       ${rmm ? `<a class="btn btn-ghost" href="#/kunden/${cid}/geraete/bericht">Compliance-Bericht</a>` : ""}
       ${mayWrite ? toolsMenuHtml([
@@ -599,7 +599,7 @@ function dtToolbarHtml() {
         { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
       ], { id: "dev-import", label: "Importieren" }) : ""}
       ${mayWrite ? `<button type="button" class="btn btn-secondary" id="dev-add-btn">Gerät erfassen</button>` : ""}
-      ${rmm ? `<a class="btn btn-primary" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
+      ${rmm && can("rmm.enrollment.manage") ? `<a class="btn btn-primary" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
       ${dtColumnCsvButtonsHtml()}
     </div>
   </div>`;
@@ -1248,7 +1248,7 @@ function dtGlobalToolbarHtml() {
       <label class="check"><input type="checkbox" id="dt-g-active"${dtState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>
       ${data.hasAge || f.alter5 ? `<label class="check"><input type="checkbox" id="dt-g-old"${f.alter5 ? " checked" : ""}> Älter als 5 Jahre</label>` : ""}
     </div>
-    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="${can("rmm.view") ? "Name, IP, MAC, Seriennummer, Tag, Benutzer, Kunde" : "Name, IP, MAC, Seriennummer, Tag, Kunde"}" aria-label="Geräte suchen"></div>
+    <div class="list-toolbar-search"><input type="search" id="dt-g-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, MAC, Kunde …" title="${can("rmm.view") ? "Name, IP, MAC, Seriennummer, Tag, Benutzer, Kunde" : "Name, IP, MAC, Seriennummer, Tag, Kunde"}" aria-label="Geräte suchen"></div>
     <div class="list-toolbar-actions">${dtColumnCsvButtonsHtml()}</div>
   </div>`;
 }

@@ -686,10 +686,11 @@ async function renderAgentVersions() {
   view.innerHTML = loadingHtml("Lädt...");
   const m = await api("/api/rmm/agent-versions");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Versionen");
+  const mayEdit = can("rmm.versions.edit");
   const field = (name, label, value, hint) => `
     <div class="field">
       <label for="ver-${name}">${label}</label>
-      <input id="ver-${name}" name="${name}" type="text" inputmode="numeric" pattern="\\d+\\.\\d+\\.\\d+" placeholder="z. B. 2.0.0" value="${escapeHtml(value || "")}">
+      <input id="ver-${name}" name="${name}" type="text" inputmode="numeric" pattern="\\d+\\.\\d+\\.\\d+" placeholder="z. B. 2.0.0" value="${escapeHtml(value || "")}"${mayEdit ? "" : " readonly"}>
       <span class="hint">${hint}</span>
     </div>`;
   view.innerHTML = `
@@ -704,7 +705,8 @@ async function renderAgentVersions() {
         ${field("recommended_version", "Empfohlene Version", m.recommended_version, "Ab hier gilt ein Agent als in Ordnung; darunter „veraltet“.")}
         ${field("minimum_version", "Mindestversion", m.minimum_version, "Darunter „nicht unterstützt“ — Pflichtfeld.")}
         <div class="cluster">
-          <button type="submit" class="btn btn-primary" ${can("rmm.versions.edit") ? "" : "disabled"}>Speichern</button>
+          <button type="submit" class="btn btn-primary" ${mayEdit ? "" : "disabled"}>Speichern</button>
+          ${mayEdit ? "" : `<span class="text-xs muted">Nur lesbar: zum Ändern fehlt das Recht „Agent-Versionen verwalten“.</span>`}
           <span class="text-xs muted">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(rmmAuthorName(m.updated_by))}` : ""}</span>
         </div>
       </form>

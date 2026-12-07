@@ -107,7 +107,7 @@ function rmmDashHeadHtml(tab, { intro = "" } = {}) {
     <nav class="page-crumbs" aria-label="Pfad"><a href="#/rmm">RMM</a>${sep}<a href="#/rmm">Dashboard</a>${sep}<span aria-current="page">${escapeHtml(tab.label)}</span></nav>
     <div class="page-title-row">
       <div class="page-title"><span class="page-icon">${rmmIcon("dash", 20)}</span>
-        <div><div class="page-title-line"><h1>Dashboard</h1></div>
+        <div><div class="page-title-line"><h1>${escapeHtml(tab.key === "lagebild" ? "Dashboard" : tab.label)}</h1></div>
           <p class="page-intro">${intro || escapeHtml(RMM_DASH_DEFAULT_INTRO)}</p></div></div>
       <div class="page-actions">${config}</div>
     </div>
@@ -192,7 +192,7 @@ function rmmNoAccessHtml(title, { right = RMM_VIEW_RIGHT, head = true } = {}) {
   return `${header}<div class="empty-state"><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
 }
 // Zeichnet die Sperrseite. Mit customerId im Kundenrahmen (withCustomerTabs setzt den Kundenkopf und die Reiter darüber).
-async function rmmRenderDenied(title, customerId = null) {
+async function rmmRenderDenied(title, customerId = null, right = RMM_VIEW_RIGHT) {
   if (customerId) {
     let name = "";
     try { name = (await api(`/api/customers/${encodeURIComponent(customerId)}`)).customer.name; } catch { /* der Kopf heißt dann nur nach der Ansicht */ }
@@ -201,7 +201,7 @@ async function rmmRenderDenied(title, customerId = null) {
     setHeaderPath(["RMM", "#/rmm"], title);
     setShellCustomer(null);
   }
-  view.innerHTML = rmmNoAccessHtml(title);
+  view.innerHTML = rmmNoAccessHtml(title, { right });
 }
 
 // --- Karten der Gerätegesundheit -------------------------------------------------------------------

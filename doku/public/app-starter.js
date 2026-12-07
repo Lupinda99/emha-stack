@@ -333,7 +333,7 @@
         .map((f) => `<div class="field">${controlHtml(`vertrag.${f.key}`, f, p.vertrag, { locked: f.key === "rmmPaket" && noEnroll })}</div>`)
         .join("");
       return `<div class="form-grid">${grid}</div><div class="form-grid">${checks}</div>
-        ${noEnroll ? lockNote("Das RMM-Installationspaket braucht das Recht „RMM-Zugänge verwalten“ (rmm.enrollment.manage).") : ""}`;
+        ${noEnroll ? lockNote("Das RMM-Installationspaket braucht das Recht „RMM-Zugänge verwalten“.") : ""}`;
     }
     return "";
   }
@@ -357,7 +357,7 @@
           return `<h3>${esc(g.title)}</h3><div class="form-grid">${g.fields.map((f) => fieldHtml(`${base}.${f.key}`, f, S.payload.netzwerk[ni][g.key], { section: "netzwerk" })).join("")}</div>`;
         }
         const locked = g.key === "wlans" && secretsLocked();
-        return `<h3>${esc(g.title)}</h3>${locked ? lockNote("WLAN-Passwörter brauchen das Recht „Passwörter ändern“ (doku.secrets-edit).") : ""}${tableHtml({ arrPath: base, fields: g.fields, key: "netzwerk", group: g.key, caption: g.key === "vlans" ? "VLAN" : "WLAN", lockSecrets: locked })}`;
+        return `<h3>${esc(g.title)}</h3>${locked ? lockNote("WLAN-Passwörter brauchen das Recht „Passwörter ändern“.") : ""}${tableHtml({ arrPath: base, fields: g.fields, key: "netzwerk", group: g.key, caption: g.key === "vlans" ? "VLAN" : "WLAN", lockSecrets: locked })}`;
       })
       .join("");
     return `${switcher}${groups}`;

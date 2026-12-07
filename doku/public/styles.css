@@ -1888,3 +1888,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
 
 /* Hinweis „Aus Ticket … geöffnet“ (ticket-handoff.js): beim Hinrollen nicht hinter die feste Kopfleiste. */
 [data-ticket-handoff] { scroll-margin-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-3)); }
+
+/* Handy (Durchklick 2026-12-07): Suchfeld der Alarmliste in voller Breite, lange Auswahltexte enden mit „…“ vor dem Pfeil. */
+@media (max-width: 640px) {
+  #wl-q { flex: 1 1 100%; min-width: 0; }
+  #view select, #dialog-overlay select { text-overflow: ellipsis; }
+}

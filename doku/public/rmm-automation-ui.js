@@ -553,7 +553,7 @@ async function renderRmmJobs(id) {
   const mayEdit = can("rmm.jobs.edit");
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Jobs und Massenaktionen</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Jobs</h1></div>
       ${mayEdit ? `<div class="cluster"><a class="btn btn-primary" href="#/rmm/jobs/neu">Neuer Job</a>
         <button type="button" class="btn btn-ghost" data-mass>Massenaktion …</button></div>` : ""}
     </div>
