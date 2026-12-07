@@ -120,6 +120,11 @@ function apiRoutes() {
 test("Einordnung: jede /api-Route steht in der scope-map, keine Regel ist tot", () => {
   const routes = apiRoutes();
   assert.ok(routes.length > 300, `zu wenige Routen gefunden (${routes.length})`);
+  // Express beantwortet OPTIONS selbst (Allow-Kopfzeile), dafür gibt es keine eigene Route. Das Assistent-Widget
+  // bestätigt sich so; die Regel dazu in der scope-map ist deshalb nicht tot (Probebetrieb 12-07).
+  const post = routes.find((r) => r.method === "POST" && r.path === "/api/assistant/interpret");
+  assert.ok(post, "POST /api/assistant/interpret gibt es");
+  routes.push({ ...post, method: "OPTIONS", key: "OPTIONS /api/assistant/interpret" });
   kit.assertScopeMapComplete(routes, app.scopeGuard, { samples: { id: "1", file: "x.ics", key: "k", kind: "ticket", ref: "1" }, noUnused: true });
 });
 
