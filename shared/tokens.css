@@ -915,6 +915,9 @@ select {
 :root[data-theme="dark"] select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23eef0ea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
 }
+/* Ein Auswahltext, der nicht in das Feld passt, endet mit „…“ vor dem Pfeil statt hart abgeschnitten zu werden
+   (Durchklick 2026-12: speak Stimme, doku Check-Art, status Kundenvorgabe, Berichte). */
+select:where(:not([multiple]):not([size])) { text-overflow: ellipsis; }
 
 /* --- Die aufgeklappte Liste (2026-09-23) ------------------------------------
    Bisher zeigte jedes <select> beim Aufklappen die nackte Betriebssystem-Liste:
