@@ -26,8 +26,8 @@ const scopes = createScope({
   onDeny: () => {},
 });
 const DIR = [
-  { uid: "u-chefin", username: "chefin", name: "", email: "", active: true, superuser: true },
-  { uid: "u-tech", username: kit.ACCOUNTS.nurA.username, name: "", email: "", active: true, superuser: false },
+  { uid: "u-chefin", username: "chefin", name: "", email: "chefin@example.test", active: true, superuser: true },
+  { uid: "u-tech", username: kit.ACCOUNTS.nurA.username, name: "", email: "tech@example.test", active: true, superuser: false },
 ];
 const owners = createOwnerScopes({ scopes, fetchUsers: async () => DIR, mode: () => mode });
 
@@ -40,6 +40,9 @@ test("owner-scope: Superuser laut Verzeichnis unbeschränkt, auch wenn settings 
   assert.equal(tech.all, false);
   assert.equal(tech.has(1), true);
   assert.equal(tech.has(2), false);
+  // created_by/owner ist oft die Mail (currentUser): auch darüber gefunden.
+  assert.equal((await s.scopeOf("Chefin@Example.test")).all, true);
+  assert.equal((await s.scopeOf("tech@example.test")).has(2), false);
   // Uid aus dem Verzeichnis reist mit, Kreis je Konto pro Durchlauf nur einmal.
   asked.length = 0;
   await s.scopeOf(kit.ACCOUNTS.nurA.username);

@@ -17,6 +17,8 @@
 const stackScope = require("@emha/stack-core/stack-scope");
 
 const ADMIN_GROUPS = ["admins"]; // = adminGroups-Vorgabe von createScope in server.js
+const RULE_OUT_OF_SCOPE = "übersprungen (Kundenkreis): Kunde liegt außerhalb des Kreises des Regel-Anlegers.";
+const RULE_SCOPE_UNKNOWN = "übersprungen (Kundenkreis): Kreis des Regel-Anlegers nicht ermittelbar (settings nicht erreichbar).";
 
 function createOwnerScopes({ scopes, fetchUsers = () => require("./settings-users").fetchUsers(), mode = () => stackScope.scopeEnforce() } = {}) {
   function session({ directory } = {}) {
@@ -28,8 +30,10 @@ function createOwnerScopes({ scopes, fetchUsers = () => require("./settings-user
       const dir = await loadDir();
       if (!Array.isArray(dir)) return { dir: null, hit: null };
       const lower = String(name || "").toLowerCase();
+      // created_by/owner ist currentUser(): die Mail, sonst der Benutzername — beides nachschlagen.
       const hit = (uid && dir.find((d) => d && d.uid && d.uid === uid))
         || dir.find((d) => d && String(d.username || "").toLowerCase() === lower)
+        || (lower.includes("@") ? dir.find((d) => d && String(d.email || "").toLowerCase() === lower) : null)
         || null;
       return { dir, hit };
     }
@@ -59,9 +63,27 @@ function createOwnerScopes({ scopes, fetchUsers = () => require("./settings-user
       return cache.get(key);
     }
 
-    return { scopeOf, known };
+    // Regel-Anleger (Alarm- und Automatik-Regeln, Review W4 doku Nr. 1): wirkt die Regel von
+    // `createdBy` heute noch für diesen Kunden? → { ok: true } | { ok: false, reason }.
+    //   off, ohne Kunde, Anleger leer / nicht (mehr) im Verzeichnis → ok (Firmenregel, wie bisher)
+    //   Kunde im heutigen Kreis (Superuser, Unbeschränkte: immer) → ok; log: ok, has() meldet
+    //   Kreis nicht ermittelbar (settings bei on aus) → nicht ok, nie „alle"
+    async function allowsRule(createdBy, customerId) {
+      if (!scopes || mode() === "off" || customerId == null) return { ok: true };
+      const creator = String(createdBy || "").trim();
+      if (!creator || (await known(creator)) === false) return { ok: true };
+      let sc;
+      try {
+        sc = await scopeOf(creator);
+      } catch {
+        return mode() === "on" ? { ok: false, reason: RULE_SCOPE_UNKNOWN } : { ok: true };
+      }
+      return !sc || sc.has(customerId) ? { ok: true } : { ok: false, reason: RULE_OUT_OF_SCOPE };
+    }
+
+    return { scopeOf, known, allowsRule };
   }
   return { session };
 }
 
-module.exports = { createOwnerScopes, ADMIN_GROUPS };
+module.exports = { createOwnerScopes, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_SCOPE_UNKNOWN };

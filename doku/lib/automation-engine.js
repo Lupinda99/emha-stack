@@ -228,12 +228,18 @@ async function handleEvent(ev) {
   const ctx = await buildContext(db, ev, ids);
   if (!ctx.customer) return { rules: rules.length, started: 0 };
   const out = { rules: rules.length, matched: 0, started: 0, skipped: 0, duplicate: 0 };
+  // Anleger-Prüfung (Review W4 doku Nr. 1, lib/owner-scope.js): eine Regel wirkt nur, wenn ihr Anleger
+  // den Kunden heute im Kreis hat — sonst steht der Lauf als übersprungen im Automatik-Verlauf.
+  // Eine Sitzung je Ereignis: Verzeichnis und Kreis je Anleger höchstens einmal.
+  const owners = typeof deps.ownerSession === "function" ? deps.ownerSession() : null;
   for (const rule of rules) {
     try {
       ctx.groupIds = R.needsGroups(rule.conditions) ? await groupIdsFor(db, ctx, rule.conditions) : null;
       if (!R.matches(rule, ctx)) continue;
       out.matched++;
-      const r = await startRun(db, rule, ev, ref, ctx);
+      const owner = owners ? await owners.allowsRule(rule.created_by, ctx.customer.id) : { ok: true };
+      if (!owner.ok) console.warn(`Automatik: Regel ${rule.id} ${owner.reason}`);
+      const r = await startRun(db, rule, ev, ref, ctx, owner.ok ? null : owner.reason);
       if (r.duplicate) out.duplicate++;
       else if (r.skipped) out.skipped++;
       else out.started++;
@@ -269,7 +275,8 @@ async function guardReason(db, rule, ctx) {
   return null;
 }
 
-async function startRun(db, rule, ev, ref, ctx) {
+// presetReason: Grund, der schon vor dem Lauf feststeht (Kundenkreis des Anlegers) → Lauf übersprungen.
+async function startRun(db, rule, ev, ref, ctx, presetReason = null) {
   const deviceId = ctx.device ? ctx.device.id : ctx.ids.deviceId || null;
   const agentId = ctx.agent ? ctx.agent.id : null;
   const client = await db.connect();
@@ -282,7 +289,7 @@ async function startRun(db, rule, ev, ref, ctx) {
       await client.query("COMMIT");
       return { duplicate: true, id: dup.id };
     }
-    let reason = null;
+    let reason = presetReason || null;
     const perHour = (await client.query(
       `SELECT count(*)::int AS n FROM rmm_automation_runs WHERE rule_id = $1 AND status <> 'skipped' AND started_at > now() - interval '1 hour'`,
       [rule.id])).rows[0].n;

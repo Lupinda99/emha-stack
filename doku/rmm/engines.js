@@ -101,6 +101,8 @@ module.exports = function register(app, deps) {
   const automationEngine = require("../lib/automation-engine");
   automationEngine.configure({
     pool, logAudit, groupMembers: rmmMonitor.groupMembers,
+    // Anleger-Prüfung je Ereignis (lib/owner-scope.js, Review W4 doku Nr. 1).
+    ownerSession: () => (deps.scopes ? ownerScopes().session() : null),
     baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   });
   automationEngine.attach();
@@ -348,6 +350,8 @@ module.exports = function register(app, deps) {
   setTimeout(() => setInterval(async () => {
     try {
       const r = await alertNotifier.run(pool, {
+        // Anleger-Prüfung je Takt (lib/owner-scope.js, Review W4 doku Nr. 1).
+        ownerSession: () => (deps.scopes ? ownerScopes().session() : null),
         openSecret: require("./notification-routes").openSecret,
         stackMail: require("@emha/stack-core/stack-mail"),
         baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
