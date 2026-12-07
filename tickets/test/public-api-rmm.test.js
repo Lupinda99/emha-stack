@@ -152,6 +152,18 @@ test("Weitergabe an doku: Pfad, Besitzer und Schlüsselname im Kopf, kein altes 
   assert.equal(decodeURIComponent(c.headers["x-api-actor"]), "a.schmidt");
   assert.equal(decodeURIComponent(c.headers["x-api-key-name"]), "Monitoring Überwachung");
   assert.equal(c.headers["x-internal-auth"], undefined);
+  // Uid des Besitzers (Kundenkreis in doku): nur wenn der Schlüssel eine kennt, nie ein leerer Kopf.
+  const keyRow = db.prepare("SELECT id, owner_uid FROM api_keys WHERE name = ?").get("Monitoring Überwachung");
+  assert.equal(c.headers["x-api-actor-uid"], keyRow.owner_uid || undefined);
+  db.prepare("UPDATE api_keys SET owner_uid = ? WHERE id = ?").run("uid-a.schmidt_1", keyRow.id);
+  try {
+    dokuCalls.length = 0;
+    const r2 = await api("GET", "/devices/g12/inventory", keys.full);
+    assert.equal(r2.status, 200, JSON.stringify(r2.data));
+    assert.equal(dokuCalls[0].headers["x-api-actor-uid"], "uid-a.schmidt_1");
+  } finally {
+    db.prepare("UPDATE api_keys SET owner_uid = ? WHERE id = ?").run(keyRow.owner_uid, keyRow.id);
+  }
   // Kunde: zentrale Kennung → Kunden-ID dieser API.
   assert.deepEqual(r.data.data.customer, { id: custA, name: "Musterbau GmbH" });
   assert.equal(r.data.data.hardware.serial, "SN-1");

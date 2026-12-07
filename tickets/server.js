@@ -5425,7 +5425,7 @@ function createApp(options = {}) {
     const u = authUser(req);
     res.set("Cache-Control", "no-store");
     return res.json(await deviceBrief.fetchBrief(
-      { key: dokuDevices.normalizeKey(ref.key, ref.deviceId), customerCentralId: centralId, user: u.username, groups: u.groups },
+      { key: dokuDevices.normalizeKey(ref.key, ref.deviceId), customerCentralId: centralId, user: u.username, groups: u.groups, uid: headerUtf8(req, "X-Authentik-Uid") },
       { baseUrl: process.env.DOKU_URL || "http://doku:3000" }
     ));
   });

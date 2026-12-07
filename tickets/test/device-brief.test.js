@@ -134,6 +134,15 @@ test("fetchBrief: Aufruf mit Schlüssel, Nutzer und Kunde in der Adresse, Gruppe
   assert.equal(f.calls[0].opts.redirect, "manual");
 });
 
+test("fetchBrief: die Authentik-Uid reist als ?uid= mit, ungültige Werte fallen weg (Kundenkreis)", async () => {
+  const f = fakeFetch(() => okJson(RAW));
+  await B.fetchBrief({ ...ARGS, uid: "abc123DEF" }, { fetchImpl: f, now: () => NOW });
+  assert.match(f.calls[0].url, /&customer=[^&]+&uid=abc123DEF$/);
+  B._resetCache();
+  await B.fetchBrief({ ...ARGS, uid: "a b&user=admin" }, { fetchImpl: f, now: () => NOW });
+  assert.doesNotMatch(f.calls[1].url, /uid=/);
+});
+
 test("fetchBrief: Nutzer und Kunde werden kodiert, ungültige Eingaben erreichen doku nie", async () => {
   const f = fakeFetch(() => okJson(RAW));
   await B.fetchBrief({ ...ARGS, user: "ä b&c=d" }, { fetchImpl: f, now: () => NOW });

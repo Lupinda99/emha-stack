@@ -107,9 +107,14 @@ function cachePut(id, result, ttl, now) {
 // UTF-8-Bytes als Latin-1 verpackt (Gegenstück headerUtf8, wie doku/device-file-routes callerHeaders).
 const latin1 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
 
-// args: { key, customerCentralId, user, groups[] }. opts: baseUrl, fetchImpl,
+// Authentik-Uid, wie doku sie auf dem Dienstpfad annimmt (routes/search.js callerScope).
+const UID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+// args: { key, customerCentralId, user, groups[], uid }. Die Uid des Nutzers reist als ?uid= mit:
+// ohne sie rechnet settings ein Konto mit gespeicherter Uid als „beschränkt, leer“ (Kundenkreis).
+// opts: baseUrl, fetchImpl,
 // timeoutMs, now() — für Tests.
-async function fetchBrief({ key, customerCentralId, user, groups } = {}, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = {}) {
+async function fetchBrief({ key, customerCentralId, user, groups, uid } = {}, { baseUrl = DEFAULT_BASE_URL, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = {}) {
   const name = str(user, 150);
   if (!KEY_RE.test(String(key || "")) || !CENTRAL_RE.test(String(customerCentralId || "")) || !name) return { available: false, reason: "ungueltig" };
   // Mit Kunde im Schlüssel: dasselbe Gerät an einem Ticket eines anderen Kunden fragt doku neu
@@ -124,7 +129,7 @@ async function fetchBrief({ key, customerCentralId, user, groups } = {}, { baseU
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await serviceFetch("doku", `${root}/api/internal/devices/${key}/brief?user=${encodeURIComponent(name)}&customer=${encodeURIComponent(customerCentralId)}`, {
+    const res = await serviceFetch("doku", `${root}/api/internal/devices/${key}/brief?user=${encodeURIComponent(name)}&customer=${encodeURIComponent(customerCentralId)}${UID_RE.test(String(uid || "")) ? `&uid=${encodeURIComponent(uid)}` : ""}`, {
       fetch: doFetch,
       iss: "tickets",
       headers: { accept: "application/json", "X-Console-Groups": latin1((groups || []).join("|")) },

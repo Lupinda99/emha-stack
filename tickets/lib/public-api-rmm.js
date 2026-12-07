@@ -96,6 +96,9 @@ function installRmm(app, ctx) {
           accept: "application/json",
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
           "X-Api-Actor": encodeURIComponent(req.apiKey.owner),
+          // Uid des Besitzers: doku rechnet damit dessen Kundenkreis (ohne sie gilt ein Konto mit
+          // gespeicherter Uid dort als „beschränkt, leer“).
+          ...(/^[A-Za-z0-9._:-]{1,128}$/.test(String(req.apiKey.ownerUid || "")) ? { "X-Api-Actor-Uid": String(req.apiKey.ownerUid) } : {}),
           "X-Api-Key-Name": encodeURIComponent(String(req.apiKey.name || "").slice(0, 80)),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
