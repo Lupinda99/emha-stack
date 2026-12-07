@@ -254,10 +254,13 @@ function groupHeader(groups, max = 500) {
 // dann wäre eine ungeteilte Zwischenablage die Antwort des ersten Anfragers für alle anderen.
 // Sortiert, damit die Reihenfolge im Header den Schlüssel nicht sprengt; gehasht, damit ein
 // Nutzer mit vielen Gruppen keine endlosen Schlüssel erzeugt.
-function groupScope(groups, actor = "") {
+// `circle`: Kundenkreis des Aufrufers (scope-filter.js circleKey, Rechte je Kunde). Leer = unbeschränkt,
+// der Schlüssel bleibt dann byte-gleich zu früher; ein beschränkter Kreis teilt nie einen Eintrag mit
+// einem anderen Kreis, auch nicht beim selben Benutzer vor und nach einer Änderung der Zuweisung.
+function groupScope(groups, actor = "", circle = "") {
   const sorted = [...new Set((Array.isArray(groups) ? groups : []).map(String))].sort();
   // Seit 2026-09-29 auch der Nutzer: doku filtert Agent-Treffer nach seiner Rolle, nicht nur nach Gruppen.
-  return crypto.createHash("sha256").update(sorted.join("|") + "|@" + String(actor || "")).digest("hex").slice(0, 16);
+  return crypto.createHash("sha256").update(sorted.join("|") + "|@" + String(actor || "") + (circle ? `|#${circle}` : "")).digest("hex").slice(0, 16);
 }
 
 // Ein Aufruf an ein Modul. Liefert nie einen Fehler zurück, sondern immer ein Ergebnis mit
@@ -329,11 +332,11 @@ async function postModule(slug, pathname, body, { timeoutMs = TIMEOUT_MS, fetchI
 // Fan-out an mehrere Module. `mods` sind bereits auf die Rechte des Nutzers gefiltert — was hier
 // ankommt, darf angefragt werden. Nicht berechtigte Module tauchen weder in `results` noch in
 // `degraded` auf (Sicherheitsbericht 3.8: „kein Zugriff" ist nicht „nicht erreichbar").
-async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, actor, groups, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
+async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, actor, groups, circle = "", timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
   const results = [];
   const degraded = [];
   // Der Aufrufer-Kontext steckt im Schlüssel, weil er auch im Aufruf steckt (siehe groupScope).
-  const scope = groupScope(groups, actor);
+  const scope = groupScope(groups, actor, circle);
 
   await Promise.all(mods.map(async (mod) => {
     if (cache && cache.isMissing(mod.slug, capability)) {

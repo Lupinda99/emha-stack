@@ -34,6 +34,7 @@ const inbox = require("./lib/console/inbox");
 const { zoneOf } = require("./lib/console/clock");
 const { recordSyncStatus } = require("./lib/reconcile");
 const { callModule } = require("./lib/console/fanout");
+const { circleKey, scopePrefs } = require("./lib/console/scope-filter");
 const { related } = require("./lib/console/related");
 const { parseRelatedQuery } = require("@emha/stack-core/object-ref");
 const { assistantCatalog } = require("./lib/console/assistant-catalog");
@@ -153,15 +154,30 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     const user = authUser(req);
     return { user, groups: user.groups, username: user.username };
   };
-  const fanoutOpts = (c) => ({ fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username });
+  // Kundenkreis (Rechte je Kunde): req.scope setzt der Riegel in server.js vor diesem Router. Die Console-Funktionen
+  // filtern das zusammengeführte Ergebnis der Module damit ein zweites Mal (Schutznetz) und nehmen den Kreis in
+  // den Cache-Schlüssel auf. Fehlt es (Router ohne Riegel), ist das ein Programmierfehler: 500 statt offen.
+  const scopeOf = (req) => {
+    if (!req.scope) throw new Error("console-api: req.scope fehlt (Kundenkreis-Riegel nicht vorgeschaltet)");
+    return req.scope;
+  };
+  const fanoutOpts = (c, req) => ({ fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username, scope: scopeOf(req) });
+  // Ein ausdrücklich genannter Kunde (?customer=) muss im Kundenkreis liegen: fremd = 404 wie eine unbekannte ID.
+  const requireCustomerParam = (req, res, id) => {
+    if (id && !scopeOf(req).has(id)) {
+      res.status(404).json({ error: "Nicht gefunden" });
+      return false;
+    }
+    return true;
+  };
 
   // Rechte des Aufrufers aus den Rollen (Einstellungen), für Einträge mit eigenem Recht: die Queue, "Heute", die
   // Glocke und die Timeline lassen weg, was er ohne dieses Recht nicht sehen darf (z. B. rmm.view). Admins:
   // null (alles, ohne Nachfrage). Ohne Rechteauskunft die leere Menge — fail-closed.
-  async function permsOf(c) {
+  async function permsOf(c, req) {
     if (c.groups.includes("admins")) return null;
     try {
-      const answer = await permissionsFor(c.username);
+      const answer = await permissionsFor(c.username, STACK_PERMS.uidOf(req));
       return answer && answer.permissions instanceof Set ? answer.permissions : new Set();
     } catch {
       return new Set();
@@ -173,7 +189,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     res.json({
       user: { username: c.user.username, name: c.user.name, email: c.user.email, isAdmin: c.user.isAdmin },
       modules: listModules(c.groups, env),
-      prefs: readPrefs(db, c.username),
+      prefs: scopePrefs(readPrefs(db, c.username), scopeOf(req)),
     });
   });
 
@@ -185,8 +201,8 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
   router.get("/attention", limitBy(attentionLimiter), safe(async (req, res) => {
     const c = ctx(req);
     const result = await attention(db, {
-      ...fanoutOpts(c),
-      perms: await permsOf(c),
+      ...fanoutOpts(c, req),
+      perms: await permsOf(c, req),
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       mine: req.query.mine === "1" || req.query.mine === "true",
       // Ein Aufrufer, der beide Sichten braucht (Dashboard), bekommt "items" (alles) und "mine"
@@ -206,7 +222,9 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     if (!needUser(c, res)) return;
     if (!isAllowed(bySlug("tickets"), c.groups)) return res.status(403).json({ error: "Kein Zugriff auf den Service Desk" });
     const customer = req.query.customer ? String(req.query.customer).trim().slice(0, 64) : "";
-    const key = `my-tickets:${c.username}:${customer}`;
+    // Kundenkreis: ein fremder Kunde im Filter ist 404 wie ein unbekannter; der Kreis steht im Schlüssel.
+    if (!requireCustomerParam(req, res, customer)) return;
+    const key = `my-tickets:${c.username}:${customer}:${circleKey(req.scope)}`;
     const cached = cache.get(key);
     if (cached !== undefined) return res.json(cached);
     const pathname = `/api/internal/my-tickets${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`;
@@ -229,7 +247,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     if (!needUser(c, res)) return;
     const v = parseRelatedQuery(req.query);
     if (!v.ok) return res.status(400).json({ error: v.error });
-    res.json(await related(db, { ...fanoutOpts(c), query: v, isLiveCustomer: (id) => !!liveCustomer(db, id) }));
+    res.json(await related(db, { ...fanoutOpts(c, req), query: v, isLiveCustomer: (id) => !!liveCustomer(db, id) }));
   }));
 
   // Sammel-Katalog des Assistenten (Paket P5): die Übergabe-Ziele aller Apps, die dieser Nutzer
@@ -238,7 +256,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
   // /api/assistant/interpret der App weiter; ausgeführt wird dadurch nichts — es sind nur Ziele.
   router.get("/assistant-catalog", limitBy(assistantLimiter), safe(async (req, res) => {
     const c = ctx(req);
-    res.json(await assistantCatalog({ ...fanoutOpts(c), permissionsFor }));
+    res.json(await assistantCatalog({ ...fanoutOpts(c, req), permissionsFor: (user) => permissionsFor(user, STACK_PERMS.uidOf(req)) }));
   }));
 
   router.get("/search", limitBy(searchLimiter), safe(async (req, res) => {
@@ -249,11 +267,13 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     let active = null;
     if (queryCustomer) {
       const row = liveCustomer(db, queryCustomer);
-      active = row ? { id: row.id, name: row.name, number: row.number } : null;
+      // Kundenkreis: ein fremder Kunde wird wie ein unbekannter behandelt (kein Name, keine Aktion „Neues Ticket für …“).
+      active = row && scopeOf(req).has(row.id) ? { id: row.id, name: row.name, number: row.number } : null;
     } else {
-      active = activeCustomerOf(db, c.username);
+      const fromPrefs = activeCustomerOf(db, c.username);
+      active = fromPrefs && scopeOf(req).has(fromPrefs.id) ? fromPrefs : null;
     }
-    const result = await search(db, { ...fanoutOpts(c), q: req.query.q, limit: req.query.limit, customer: active });
+    const result = await search(db, { ...fanoutOpts(c, req), q: req.query.q, limit: req.query.limit, customer: active });
     res.json(result);
   }));
 
@@ -268,11 +288,11 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     let customer = null;
     if (req.query.customer) {
       const row = liveCustomer(db, String(req.query.customer).slice(0, 64));
-      if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+      if (!row || !scopeOf(req).has(row.id)) return res.status(404).json({ error: "Nicht gefunden" });
       customer = row.id;
     }
     const mods = allowedWithCapability("deadlines", c.groups);
-    const result = await fristenDeadlines({ mods, customer, days: parsed.days, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups });
+    const result = await fristenDeadlines({ mods, customer, days: parsed.days, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups, scope: scopeOf(req) });
     if (req.query.count === "1" || req.query.count === "true") {
       return res.json({ due30: result.due30, overdue: result.overdue, total: result.total, degraded: result.degraded, days: result.days, checkedAt: result.checkedAt });
     }
@@ -299,13 +319,13 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
   });
 
   router.get("/prefs", (req, res) => {
-    res.json({ prefs: readPrefs(db, ctx(req).username) });
+    res.json({ prefs: scopePrefs(readPrefs(db, ctx(req).username), scopeOf(req)) });
   });
 
   router.put("/prefs", (req, res) => {
     const c = ctx(req);
     if (!c.username) return res.status(400).json({ error: "Kein Benutzer im Kontext" });
-    res.json({ prefs: mergePrefs(db, c.username, req.body) });
+    res.json({ prefs: scopePrefs(mergePrefs(db, c.username, req.body), scopeOf(req)) });
   });
 
   router.post("/recent", (req, res) => {
@@ -314,18 +334,19 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     const b = req.body || {};
     const result = pushRecent(db, c.username, { customer: b.customer, module: b.module, groups: c.groups });
     if (result.error) return res.status(400).json({ error: result.error });
-    res.json({ prefs: result.value });
+    res.json({ prefs: scopePrefs(result.value, scopeOf(req)) });
   });
 
   router.get("/timeline", safe(async (req, res) => {
     const c = ctx(req);
     // Ereignisse mit eigenem Recht im Katalog (Zugangsdaten eingesehen, Einmal-Geheimnis abgerufen …)
     // nur mit diesem Recht (lib/console/timeline.js). Ohne Rechteauskunft: gesperrt (fail-closed).
-    const perms = await permsOf(c);
+    const perms = await permsOf(c, req);
     res.json(timeline(db, {
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       limit: req.query.limit,
       groups: c.groups,
+      scope: scopeOf(req),
       app: typeof req.query.app === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(req.query.app) ? req.query.app : null,
       perms,
     }));
@@ -346,7 +367,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
 
   router.get("/today", limitBy(panelLimiter), safe(async (req, res) => {
     const c = ctx(req);
-    res.json(await today(db, { ...fanoutOpts(c), perms: await permsOf(c), username: c.username }));
+    res.json(await today(db, { ...fanoutOpts(c, req), perms: await permsOf(c, req), username: c.username }));
   }));
 
   // Zähler der Glocke: ungelesen im Posteingang plus aktive „Heute"-Einträge (überfällig und heute
@@ -358,7 +379,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     const unread = inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) });
     let due = null;
     try {
-      const t = await today(db, { ...fanoutOpts(c), perms: await permsOf(c), username: c.username });
+      const t = await today(db, { ...fanoutOpts(c, req), perms: await permsOf(c, req), username: c.username });
       due = { overdue: t.counts.overdue, today: t.counts.today, soon: t.counts.soon, degraded: t.degraded.length, severe: t.counts.severe };
     } catch {
       due = null; // Fan-out gescheitert: der Posteingang zählt trotzdem.

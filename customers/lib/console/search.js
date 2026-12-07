@@ -10,6 +10,7 @@
 "use strict";
 
 const { fanout, sanitizeSearchResults } = require("./fanout");
+const { circleKey, filterByCustomerRef } = require("./scope-filter");
 const { allowedWithCapability, allowedSlugs, bySlug, isAllowed, moduleUrl, MODULES, SEARCH_GROUP_OF_MODULE } = require("./modules");
 
 const TTL_MS = 10000;
@@ -61,13 +62,15 @@ function escapeLike(value) {
   return String(value).replace(/[\\%_]/g, "\\$&");
 }
 
-function searchCustomers(db, q, { limit, env = process.env }) {
+function searchCustomers(db, q, { limit, env = process.env, scope = null }) {
+  // Kundenkreis (Rechte je Kunde): ohne scope kein Filter, mit scope nur sichtbare Kunden.
+  const visible = scope ? scope.sql("c.id") : "TRUE";
   const like = `%${escapeLike(q)}%`;
   const rows = db
     .prepare(
       `SELECT c.id, c.name, c.short_name, c.number, c.city, c.status
          FROM customers c
-        WHERE c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL
+        WHERE c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL AND ${visible}
           AND (c.name LIKE ? ESCAPE '\\' OR c.short_name LIKE ? ESCAPE '\\' OR c.number LIKE ? ESCAPE '\\' OR c.city LIKE ? ESCAPE '\\'
                OR c.id IN (SELECT customer_id FROM contacts WHERE deleted_at IS NULL AND (name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')))
         ORDER BY c.name COLLATE NOCASE ASC LIMIT ?`
@@ -89,7 +92,7 @@ function searchCustomers(db, q, { limit, env = process.env }) {
 
 // Schnellzugriffe. `customer` ist der aktive Kunde — er ist ein UI-Zustand, keine Autorisierung:
 // die Zielroute prüft das Recht selbst.
-function actionResults(q, { groups, customer, env = process.env }) {
+function actionResults(q, { groups, customer, env = process.env, scope = null }) {
   const out = [];
   const needle = q.toLowerCase();
   const matches = (label) => !q || label.toLowerCase().includes(needle);
@@ -104,7 +107,9 @@ function actionResults(q, { groups, customer, env = process.env }) {
       });
     }
   }
-  if (isAllowed(bySlug("customers"), groups) && (matches("Neuer Kunde") || matches("kunde anlegen"))) {
+  // Kunden anlegen dürfen nur Unbeschränkte (Rechte je Kunde).
+  const mayCreate = !scope || scope.all;
+  if (mayCreate && isAllowed(bySlug("customers"), groups) && (matches("Neuer Kunde") || matches("kunde anlegen"))) {
     out.push({
       type: "action", label: "Neuer Kunde", sub: "Kundenstamm",
       url: `${moduleUrl("customers", env)}/#/kunden?neu=1`,
@@ -136,7 +141,7 @@ function groupOf(result) {
   return SEARCH_GROUP_OF_MODULE[result.module] || "docs";
 }
 
-async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", customer = null, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", customer = null, scope = null, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const q = normalizeQuery(rawQ);
   const limit = normalizeLimit(rawLimit);
   const buckets = new Map(GROUP_ORDER.map((k) => [k, []]));
@@ -144,7 +149,7 @@ async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", c
 
   let degraded = [];
   if (q.length >= MIN_QUERY) {
-    push("customers", searchCustomers(db, q, { limit, env }));
+    push("customers", searchCustomers(db, q, { limit, env, scope }));
     const mods = allowedWithCapability("search", groups);
     const suffix = customer ? `&customer=${encodeURIComponent(customer.id)}` : "";
     const r = await fanout(mods, {
@@ -152,14 +157,15 @@ async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", c
       pathname: (m) => `${m.searchPath || "/api/internal/search"}?q=${encodeURIComponent(q)}&limit=${limit}${suffix}`,
       cache, ttlMs: TTL_MS,
       keyOf: (m) => `search:${m.slug}:${q}:${limit}:${customer ? customer.id : ""}`,
-      actor, groups, timeoutMs, fetchImpl,
+      actor, groups, circle: circleKey(scope), timeoutMs, fetchImpl,
     });
     degraded = r.degraded;
     for (const entry of r.results) {
-      for (const result of sanitizeSearchResults(entry.data, entry.slug)) push(groupOf(result), [result]);
+      // Schutznetz Kundenkreis: Treffer fremder Kunden und Treffer ohne Kunde fallen für Beschränkte weg.
+      for (const result of filterByCustomerRef(sanitizeSearchResults(entry.data, entry.slug), scope)) push(groupOf(result), [result]);
     }
   }
-  push("actions", actionResults(q, { groups, customer, env }));
+  push("actions", actionResults(q, { groups, customer, env, scope }));
   push("modules", moduleResults(q, { groups, env }));
 
   const out = [];

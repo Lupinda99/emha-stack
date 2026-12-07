@@ -54,7 +54,10 @@ function permissionMiddleware(authUser) {
     if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/console/")) return next();
     try {
       const u = authUser(req);
-      const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username);
+      // Mit Authentik-Uid (Kundenkreis je Benutzer: Zeile gilt nur bei passender Uid). req.permAnswer reicht die
+      // Antwort an den Kundenkreis-Riegel (stack-scope) weiter: eine Abfrage je Anfrage.
+      const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username, PERMS.uidOf(req));
+      req.permAnswer = answer;
       req.perms = answer ? answer.permissions : new Set(PERMS.ALL_KEYS);
       const key = ruleFor(req.method, p);
       if (key && !req.perms.has(key)) {

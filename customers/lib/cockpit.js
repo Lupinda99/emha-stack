@@ -62,11 +62,11 @@ function withoutGatedItems(apps, can) {
   });
 }
 
-async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [] } = {}) {
+async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [], circle = "" } = {}) {
   // Der Schlüssel enthält den Kunden: eine 404 heißt hier „diese App kennt DIESEN Kunden nicht"
   // und darf deshalb nie im modulweiten Negativ-Cache landen.
   // Der Aufrufer gehört in den Schlüssel: tickets blendet Beträge nach seinen Rechten ein (Welle 3b, B3).
-  const key = `summary:${app.slug}:${centralId}:${groupScope(groups, actor)}`;
+  const key = `summary:${app.slug}:${centralId}:${groupScope(groups, actor, circle)}`;
   if (cache) {
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
@@ -98,8 +98,9 @@ async function appSummary(app, centralId, { timeoutMs = TIMEOUT_MS, fetchImpl = 
 // `apps` ist bereits auf die Rechte des Aufrufers gefiltert (server.js) — was hier ankommt, darf
 // gefragt werden. Dieselbe Regel wie in der Console: ein Modul, für das der Nutzer keine Gruppe
 // hat, wird nicht angefragt, sonst wäre die Kundenakte die Umgehung der Authentik-Policy.
-async function cockpit(centralId, { apps = COCKPIT_APPS, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [] } = {}) {
-  const results = await Promise.all(apps.map((app) => appSummary(app, centralId, { timeoutMs, fetchImpl, name, cache, actor, groups })));
+// `circle`: Kundenkreis des Aufrufers (console/scope-filter.js circleKey) im Cache-Schlüssel, Rechte je Kunde.
+async function cockpit(centralId, { apps = COCKPIT_APPS, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null, actor = "", groups = [], circle = "" } = {}) {
+  const results = await Promise.all(apps.map((app) => appSummary(app, centralId, { timeoutMs, fetchImpl, name, cache, actor, groups, circle })));
   return { apps: results, checkedAt: Date.now() };
 }
 
