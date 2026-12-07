@@ -500,6 +500,7 @@
     panel.setAttribute("aria-label", profile.title);
     fab.setAttribute("aria-label", profile.title + " öffnen");
     input.setAttribute("placeholder", profile.placeholder);
+    input.setAttribute("title", profile.placeholder); // der Platzhalter kann in einem schmalen Feld abgeschnitten sein
 
     // Seitenkontext der Host-Seite (Objekt oder Funktion), bei jedem Aufruf neu gelesen.
     function pageContextNow() {
@@ -523,6 +524,10 @@
         chip.addEventListener("click", () => {
           input.value = text;
           input.focus();
+          // Ein Beispiel mit Platzhalter („<Server>“) markiert ihn, damit die erste Eingabe ihn ersetzt
+          // und nicht die spitzen Klammern mitgeschickt werden.
+          const ph = /<[^<>]{1,40}>/.exec(text);
+          if (ph && typeof input.setSelectionRange === "function") input.setSelectionRange(ph.index, ph.index + ph[0].length);
         });
         examplesEl.appendChild(chip);
       });
