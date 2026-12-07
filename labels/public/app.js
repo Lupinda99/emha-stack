@@ -9,6 +9,14 @@ const csvImportWrap = document.getElementById("csv-import-wrap");
 // Werkzeugleiste — er löst weiterhin nur das versteckte <input type="file"> aus.
 document.getElementById("csv-import-btn").addEventListener("click", () => csvFile.click());
 const formStatus = document.getElementById("form-status");
+// Meldungen, die einen Fehler sagen, stehen im gemeinsamen Fehlerstil statt im grauen Hinweisstil (Durchklick 2026-12-08).
+const STATUS_ERROR_RE = /^(Fehler|Ungültig|Keine gültigen|Maximal|Bitte )/;
+new MutationObserver(() => {
+  const isError = STATUS_ERROR_RE.test(formStatus.textContent);
+  formStatus.classList.toggle("field-error", isError);
+  formStatus.classList.toggle("muted", !isError);
+  if (isError) formStatus.scrollIntoView({ block: "nearest" });
+}).observe(formStatus, { childList: true, characterData: true, subtree: true });
 const typeSelect = document.getElementById("type-select");
 const codetypeWrap = document.getElementById("codetype-wrap");
 const codetypeSelect = document.getElementById("codetype-select");
@@ -812,7 +820,13 @@ generateBtn.addEventListener("click", async () => {
         "patchfeld.pdf"
       );
     } else {
-      const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
+      // Ganz leere Zeilen werden gar nicht erst geschickt (der Server zählte sie sonst als „übersprungen“).
+      const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow)
+        .filter((e) => !Object.entries(e).every(([k, v]) => typeof v !== "string" || v === "" || k === "encryption"));
+      if (entries.length === 0) {
+        formStatus.textContent = "Bitte mindestens eine Zeile ausfüllen.";
+        return;
+      }
       const outputFormat = outputformatWrap.classList.contains("hidden") ? "pdf" : outputformatSelect.value;
       // Druckprotokoll (lib/printLog.js): derselbe Kundenkontext wie beim Vorlagen-Speichern
       // (templateCustomerInput — von Hand eingetragen oder per Deep-Link `?customer=` vorbelegt,
