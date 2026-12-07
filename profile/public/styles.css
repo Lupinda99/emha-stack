@@ -47,6 +47,7 @@ main > .card + .card { margin-top: var(--space-5); }
 /* Handy: je Ereignis eine Karte (gemeinsames .is-cards); der Ereignisname steht als Block darüber. */
 @media (max-width: 640px) {
   .notify-table.is-cards tbody td:first-child { display: block; }
+  .notify-table.is-cards tbody td:first-child::before { content: none; }
   .notify-table.is-cards tbody td[data-label] { flex-wrap: wrap; align-items: center; }
 }
 

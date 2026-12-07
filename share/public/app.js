@@ -592,7 +592,9 @@ function wireCreateForm() {
       // Durchklick 2026-12-08: ein leeres Formular legte still eine namenlose Freigabe an.
       if (!opts.title) {
         resultEl.innerHTML = `<p class="field-error" role="alert">„Titel“ fehlt.</p>`;
-        document.getElementById("opt-title")?.focus();
+        const titleInput = document.getElementById("opt-title");
+        titleInput?.focus();
+        titleInput?.addEventListener("input", () => { resultEl.innerHTML = ""; }, { once: true });
         return;
       }
       const created = await apiFetch("/api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts) });

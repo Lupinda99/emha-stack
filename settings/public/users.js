@@ -345,7 +345,7 @@
       if (!state.scopes) {
         return `<section class="su-section su-scope-form stack">${head}<div class="callout callout-warn" role="note">! Kundenkreis kann gerade nicht geladen werden${state.scopeError ? ` (${esc(state.scopeError)})` : ""}.</div><div class="su-scope-effective"></div></section>`;
       }
-      const editor = readonly ? "" : window.settingsScopes.editorHtml({ id: "su-scope", draft, catalog: state.scopes, userMode: true });
+      const editor = readonly ? "" : window.settingsScopes.editorHtml({ id: "su-scope", draft, catalog: state.scopes, userMode: true, hideLegend: true }); // die Überschrift steht schon über dem Abschnitt
       return `<section class="su-section su-scope-form stack">${head}${editor}<div class="su-scope-effective"><p class="muted">Lädt …</p></div></section>`;
     }
 

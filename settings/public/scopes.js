@@ -71,7 +71,7 @@
       ? `${expired}<div class="callout callout-warn" role="note">! Kundenstamm gerade nicht erreichbar (${esc(o.catalog.mirror.error)}). Die Auswahlliste ist ${o.catalog.mirror.at ? "vom letzten Abgleich" : "leer"}.</div>`
       : expired;
     return `<fieldset class="field-group scope-editor" data-scope-editor="${esc(o.id)}">
-        <legend>Kundenkreis</legend>
+        <legend${o.hideLegend ? ' class="sr-only"' : ""}>Kundenkreis</legend>
         ${o.intro ? `<p class="hint">${o.intro}</p>` : ""}
         <div class="stack scope-modes">${modes
           .map(([value, label, hint]) => `<label class="check"><input type="radio" name="${esc(name)}" value="${value}"${d.mode === value ? " checked" : ""}> <span><strong>${esc(label)}</strong> <span class="hint">${esc(hint)}</span></span></label>`)

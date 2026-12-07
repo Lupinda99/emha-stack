@@ -32,8 +32,8 @@
     try {
       const { items } = await g.api("GET", `/api/live${g._bots ? "?bots=1" : ""}`);
       el.innerHTML = liveList(items.slice(0, 15));
-    } catch {
-      el.innerHTML = `<p class="muted">—</p>`;
+    } catch (err) {
+      el.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     }
   }
 
@@ -50,13 +50,26 @@
       g._bots = e.target.checked;
       tick();
     });
+    // Durchklick 2026-12-08: ohne das Recht hing die Ansicht auf „Lade …" und fragte alle 5 s neu. Ein Fehler
+    // wird jetzt gezeigt, und nach dem ersten Fehlschlag wird nicht weiter abgefragt.
+    let timer = null;
+    let failed = false;
     async function tick() {
       try {
         const { items } = await g.api("GET", `/api/live${g._bots ? "?bots=1" : ""}`);
-        document.getElementById("live-body").innerHTML = liveList(items);
-      } catch {}
+        const body = document.getElementById("live-body");
+        if (body) body.innerHTML = liveList(items);
+      } catch (err) {
+        failed = true;
+        if (timer) clearInterval(timer);
+        const body = document.getElementById("live-body");
+        if (body) body.innerHTML = `<div class="callout callout-warn" role="note">! ${esc(err.message)}</div>`;
+      }
     }
     await tick();
-    g._timers.push(setInterval(tick, 5000));
+    if (!failed) {
+      timer = setInterval(tick, 5000);
+      g._timers.push(timer);
+    }
   };
 })();
