@@ -108,6 +108,89 @@ internal static class ProcessTools
         }
     }
 
+    // Seit 2.9 (PROCESS_START, Abgleich Nr. 28): ein Programm starten — als SYSTEM ohne Fenster oder
+    // sichtbar in der aktiven Benutzersitzung. Nur .exe unter Programme/Windows (Core/ToolRules.cs).
+    // Wartet nicht auf das Ende: das Programm läuft weiter, das Ergebnis nennt die PID. Es kommt
+    // bewusst NICHT in das Job-Objekt des Befehls — sonst beendete ein späterer Abbruch ein Programm,
+    // das der Techniker absichtlich gestartet hat.
+    public static CommandRunner.Outcome Start(string path, string args, bool asUser)
+    {
+        var why = Core.ToolRules.ExeAllowed(path, AllowedRoots());
+        if (why.Length > 0) return new(false, 2, why);
+        if (!File.Exists(path)) return new(false, 2, "Programm nicht gefunden");
+        if (args.Any(c => c < 0x20)) return new(false, 2, "Argumente enthalten Steuerzeichen");
+        var writable = WritableByNonAdmins(path);
+        if (writable.Length > 0) return new(false, 2, writable);
+        var workDir = Path.GetDirectoryName(path) ?? Environment.SystemDirectory;
+        if (asUser)
+        {
+            var session = UserRun.ActiveSession();
+            if (session is null) return new(false, 2, "Kein angemeldeter Benutzer — nicht gestartet");
+            var pid = UserRun.Start(session, path, args, workDir);
+            return new(true, 0, $"{Path.GetFileName(path)} gestartet als {session.User} (Sitzung {session.Id}, PID {pid})",
+                new { pid, user = session.User, session = session.Id });
+        }
+        var psi = new ProcessStartInfo(path) { Arguments = args, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = workDir };
+        using var p = Process.Start(psi);
+        if (p is null) return new(false, 1, "Programm konnte nicht gestartet werden");
+        return new(true, 0, $"{Path.GetFileName(path)} gestartet als SYSTEM (PID {p.Id})", new { pid = p.Id, user = "SYSTEM" });
+    }
+
+    // Auch unter Programme/Windows gibt es Ordner, in die jeder schreiben darf (Windows\Temp,
+    // System32\Tasks, schlecht installierte Programme mit „Benutzer: Ändern"). Ein Programm, das ein
+    // Benutzer dort hinlegen oder austauschen kann, startet der Agent nicht als SYSTEM — geprüft werden
+    // die Datei und alle Ordner darüber. "" = in Ordnung, sonst der Grund.
+    internal static string WritableByNonAdmins(string path)
+    {
+        var nonAdmins = new[]
+        {
+            new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+            new SecurityIdentifier(WellKnownSidType.InteractiveSid, null),
+        };
+        const System.Security.AccessControl.FileSystemRights write =
+            System.Security.AccessControl.FileSystemRights.WriteData | System.Security.AccessControl.FileSystemRights.AppendData
+            | System.Security.AccessControl.FileSystemRights.Delete | System.Security.AccessControl.FileSystemRights.ChangePermissions
+            | System.Security.AccessControl.FileSystemRights.TakeOwnership | System.Security.AccessControl.FileSystemRights.WriteAttributes;
+        bool Writable(System.Security.AccessControl.FileSystemSecurity sec, bool isDir)
+        {
+            foreach (System.Security.AccessControl.FileSystemAccessRule rule in sec.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                if (rule.AccessControlType != System.Security.AccessControl.AccessControlType.Allow) continue;
+                if (!nonAdmins.Contains(rule.IdentityReference)) continue;
+                // Nur Rechte, die für dieses Objekt selbst gelten (nicht „nur Unterobjekte").
+                if (rule.PropagationFlags.HasFlag(System.Security.AccessControl.PropagationFlags.InheritOnly)) continue;
+                var rights = rule.FileSystemRights & write;
+                // Bei Ordnern heißt WriteData „Dateien anlegen", AppendData „Ordner anlegen" — beides
+                // reicht, um ein Programm daneben- oder ein DLL-Suchpfad-Opfer hineinzulegen.
+                if (rights != 0 && (isDir || (rights & ~System.Security.AccessControl.FileSystemRights.WriteAttributes) != 0)) return true;
+            }
+            return false;
+        }
+        try
+        {
+            if (Writable(new FileInfo(path).GetAccessControl(), false)) return "Die Programmdatei ist für normale Benutzer beschreibbar — nicht als SYSTEM gestartet";
+            for (var dir = new DirectoryInfo(Path.GetDirectoryName(path)!); dir is not null && dir.Parent is not null; dir = dir.Parent)
+            {
+                if (Writable(dir.GetAccessControl(), true)) return $"Der Ordner {dir.FullName} ist für normale Benutzer beschreibbar — nicht gestartet";
+            }
+            return "";
+        }
+        catch (Exception ex)
+        {
+            return $"Berechtigungen nicht prüfbar ({ex.GetType().Name}) — nicht gestartet";
+        }
+    }
+
+    // Ordner, aus denen gestartet werden darf — aus der Umgebung des Dienstes, nicht vom Server.
+    internal static IEnumerable<string> AllowedRoots() => new[]
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+    }.Where(r => !string.IsNullOrEmpty(r));
+
     private static string SafeName(Process p)
     {
         try { return p.ProcessName; } catch { return ""; }

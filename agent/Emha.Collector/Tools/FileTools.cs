@@ -180,6 +180,12 @@ internal static class FileTools
         var f = new FileInfo(Full(CommandRunner.Str(pars, "path")));
         if (!f.Exists) return new(false, 2, "Datei nicht gefunden");
         if (f.Length > MaxBytes) return new(false, 2, "Datei zu groß (höchstens 512 MB)");
+        return await UploadAsync(api, credential, id, f, f.Name, ct);
+    }
+
+    // Eine Datei in Blöcken an eine Übertragung schicken (FILE_PULL; seit 2.9 auch REG_EXPORT).
+    public static async Task<CommandRunner.Outcome> UploadAsync(ApiClient api, string credential, string id, FileInfo f, string label, CancellationToken ct)
+    {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[ChunkSize];
         long offset = 0;
@@ -204,7 +210,7 @@ internal static class FileTools
         var done = await api.PostJsonAsync(credential, $"/api/agent/v1/transfers/{Uri.EscapeDataString(id)}/complete",
             JsonSerializer.Serialize(new { size = offset, sha256 = hash }), ct);
         return done.Ok
-            ? new(true, 0, $"{f.Name}: {offset} Bytes übertragen, SHA-256 {hash}")
+            ? new(true, 0, $"{label}: {offset} Bytes übertragen, SHA-256 {hash}")
             : new(false, 1, $"Abschluss abgelehnt: {ApiClient.Describe(done)}");
     }
 

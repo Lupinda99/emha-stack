@@ -309,7 +309,8 @@ Welle H. Alles Neue ist **standardmäßig aus** bzw. nur lesend: ohne `signedCom
 (Skriptsignatur), `TERMINAL_OPEN` (nur die Sitzungsöffnung), alle Dateibefehle mit `filesAccess full`
 (`FILE_PUSH`, `FILE_MKDIR`, `FILE_RENAME`, `FILE_COPY`, `FILE_MOVE`, `FILE_DELETE`), Registry-Schreiben
 (`REG_SET_VALUE`, `REG_DELETE_VALUE`, `REG_CREATE_KEY`, `REG_DELETE_KEY`), **`REMOTE_INSTALL`** (lädt eine
-EXE und startet sie als SYSTEM — im Format nicht genannt, ohne Signatur aber der Weg an enforce vorbei) und
+EXE und startet sie als SYSTEM — im Format nicht genannt, ohne Signatur aber der Weg an enforce vorbei), seit
+2.9 **`PROCESS_START`** und **`TASK_CREATE`** (Programm starten, Aufgabe mit Befehl hinterlegen) und
 auf Servern `REBOOT`, **`SHUTDOWN`** und **`REBOOT_PROMPT`** (startet ohne angemeldeten Benutzer sofort neu)
 — nach der eigenen Einordnung des Agenten (`ProductOptions\ProductType` ServerNT/LanmanNT; unlesbar gilt als
 Server). Nicht: `WINGET_INSTALL` (nur aus dem Katalog), `LAPS_ROTATE`/`BITLOCKER_BACKUP` (kein Code; die
@@ -458,7 +459,7 @@ Totmannschalter des Isolier-Skripts).
 
 ## Agent 2.9.0 — Inventar-Tiefe (gebaut, Rollout nach Code-Signing)
 
-Grundlage: Spec `agent-29` Paket A (Paket B „Werkzeuge“ bleibt Spec). Dazu aus dem Review Welle H: **N2** —
+Grundlage: Spec `agent-29` Paket A (Paket B „Werkzeuge“: eigener Abschnitt unten). Dazu aus dem Review Welle H: **N2** —
 `TrustList.TryTime` nimmt nur noch die ISO-8601-Form des Servers (`webauthn-verify.js` `ISO_RE`; ungültige
 Kalendertage, 24:00 und fremde Ziffern lehnt der Agent zusätzlich ab), **N3** — ungültiges UTF-8 in
 `clientDataJSON` ist „invalid“ mit Grund statt einer Ausnahme. Format v2 (N1) nicht.
@@ -519,3 +520,53 @@ mit eingeschränktem Konto zusätzlich ohne TPM-Bereitschaft und mit Store-Apps 
    Entra-ID-Gerät → „Entra ID (Cloud)“ mit Mandant; RAM-Riegel tauschen → `hardware.changed` „Speicherriegel …“.
 4. **Server ohne GUI / Server 2016:** Inventar kommt an, fehlende Klassen (z. B. `MSFT_NetAdapter`, Store-Apps)
    stehen als Grund im Block, nichts scheitert.
+
+## Agent 2.9.0 — Paket B Werkzeuge (gebaut, Rollout nach Code-Signing)
+
+Grundlage: Spec `agent-29` Paket B, Punkte des RMM-Abgleichs Nr. 37, 28, 30, 33. Dieselbe Version 2.9.0 wie die
+Inventar-Tiefe; neue Typen im Katalog mit `minAgent: "2.9.0"`, ältere Agenten bekommen sie nie.
+
+| Typ | Was | Recht / Richtlinie | signiert |
+|---|---|---|---|
+| `RUN_SCRIPT`, `RUN_POWERSHELL`, `RUN_CMD` + `runAs: "user"` | in der aktiven Benutzersitzung statt als SYSTEM, Ausgabe über eine anonyme Pipe | wie bisher | wie bisher |
+| `PROCESS_START` {path, args, asUser} | Programm starten — als SYSTEM ohne Fenster oder sichtbar beim Benutzer; wartet nicht | `rmm.script.run` / `scriptsEnabled` | ja |
+| `REG_SEARCH` {hive, path, pattern, in, max, timeoutSeconds} | Text in Schlüsseln, Wertnamen, Daten (Groß/klein egal, kein Muster); 200 000 Schlüssel, Zeitlimit | `rmm.registry.read` / `registryAccess` | nein |
+| `REG_EXPORT` {transferId, hive, path} | `reg.exe export` → Übertragungskanal von FILE_PULL, höchstens 4 MB | `rmm.registry.read` / `registryAccess` | nein |
+| `TASK_LIST` {includeMicrosoft} | `Get-ScheduledTask` + `Get-ScheduledTaskInfo` als JSON (sprachunabhängig) | `rmm.service.read` / `toolsEnabled` | nein |
+| `TASK_RUN`, `TASK_ENABLE`, `TASK_DELETE` {path} | `schtasks /Run`, `/Change /ENABLE|/DISABLE`, `/Delete` | `rmm.service.control` / `toolsEnabled` | nein |
+| `TASK_CREATE` {name, folder, trigger, time, date, day, command, args, runAs, highest} | Aufgaben-XML (`Core/TaskXml.cs`) → `schtasks /Create /XML`, nur unter `\EMHA\Aufgaben\`, ohne `/F` | `rmm.script.run` / `scriptsEnabled` | ja |
+
+**Sicherheit (Agentseite, `Core/ToolRules.cs`, `Tools/UserRun.cs`):**
+- `runAs`: fehlt → SYSTEM wie bisher; ein unbekannter Wert ist ein Fehler, nie stillschweigend SYSTEM. doku lehnt
+  `runAs: "user"` an Agenten < 2.9 ab (`command-state.js paramsMinAgent`) — ein 2.8-Agent liefe sonst als SYSTEM.
+- Ohne aktive Sitzung: `failed` „Kein angemeldeter Benutzer“, nie ersatzweise SYSTEM. Mehrere Sitzungen
+  (Terminalserver): die Konsolensitzung, sonst die erste aktive; das Ergebnis nennt Benutzer und Sitzung.
+- Geheime Skriptparameter nie in einen Benutzerprozess (der Benutzer kann dessen Umgebung lesen): doku lehnt beim
+  Anlegen ab, der Agent noch einmal.
+- Benutzerprozess erbt nur die Pipe-Enden (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), startet angehalten, kommt ins
+  Job-Objekt des Befehls (Abbruch erreicht ihn), Skriptdatei in `%SystemRoot%\Temp\emha-run-<id>` mit ACL nur
+  SYSTEM/Administratoren/dieser Benutzer (lesen), danach gelöscht.
+- `PROCESS_START`/`TASK_CREATE`: nur `.exe` mit Laufwerkspfad unter `%ProgramFiles%`, `%ProgramFiles(x86)%`,
+  `%SystemRoot%` (Textprüfung ohne `..`, Kurznamen, Datenströme, UNC) **und** weder die Datei noch ein Ordner darüber
+  ist für Jeder/Authentifizierte Benutzer/Benutzer/INTERAKTIV beschreibbar (fängt `Windows\Temp`, `System32\Tasks`
+  und schlecht installierte Programme). Die „Bibliotheksskript-Ablage“ der Spec gibt es nicht — nicht gebaut.
+- Aufgaben: die eigenen des Agenten (`\EMHA\Collector …`, `\EmhaAgentUninstall`) lassen sich weder ausführen noch
+  schalten noch löschen; Windows-Aufgaben (`\Microsoft\…`) schalten ja, löschen nie. Angelegte Aufgaben bleiben
+  bei einer Deinstallation stehen (der Ordner `\EMHA` wird dann nicht leer und bleibt).
+
+**Tests:** `ToolRulesTests`, `TaskXmlTests` (53 xUnit-Fälle: runAs, Pfadregeln, Befehlszeilen-Quoting,
+Aufgabenpfade, XML je Auslöser, Liste aus echter `Get-ScheduledTask`-Ausgabe). doku: `agent29-paket-b.test.js`.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, Paket B)
+
+1. **Als Benutzer:** „Befehl“ mit „Angemeldeter Benutzer“ → `whoami` liefert den Benutzer, `[als <Name>, Sitzung n]`
+   steht vorn; ohne Anmeldung `failed` „Kein angemeldeter Benutzer“; Skript mit geheimem Parameter → abgelehnt.
+   Abbrechen während `Start-Sleep 300` beendet den Prozess. Prozessliste: kein fremdes Handle im Benutzerprozess
+   (Process Explorer › Handles).
+2. **Programm starten:** `C:\Windows\System32\notepad.exe` als Benutzer → sichtbar auf dem Desktop; als SYSTEM → nur
+   in der Prozessliste; `C:\Windows\Temp\x.exe` und ein Programm in einem Ordner mit „Benutzer: Ändern“ → abgelehnt.
+   In `enforce` ohne Signatur → nicht ausgeführt.
+3. **Registry:** Suche „Mozilla“ in HKLM\SOFTWARE (Zeitlimit greift bei HKLM gesamt), Export eines Schlüssels →
+   .reg lässt sich auf einem anderen PC importieren; Export > 4 MB → klare Ablehnung.
+4. **Aufgaben:** Liste deutsch/englisch identisch; anlegen täglich 03:00 als SYSTEM → in der Aufgabenplanung unter
+   `\EMHA\Aufgaben\`, „Ausführen“ startet sie, Aus/Ein, Löschen; `\EMHA\Collector Inventar` hat keine Knöpfe.

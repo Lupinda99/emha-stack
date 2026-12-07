@@ -140,9 +140,10 @@ function renderScriptsTool(panel, agent) {
           <div class="field"><label for="run-script">Skript</label>
             <select id="run-script">${scriptOptions()}</select></div>
           <div id="run-args" class="stack"></div>
+          ${rmmRunAsFieldHtml("run-runas", agent, { hint: "Als angemeldeter Benutzer läuft das Skript in dessen Sitzung mit seinen Rechten. Skripte mit geheimen Parametern laufen nur als SYSTEM." })}
           <p class="field-error" id="run-error" role="alert" hidden></p>
           <div class="cluster"><button type="submit" class="btn btn-primary" id="run-go" disabled>Ausführen</button>
-            <span class="text-sm muted">Läuft als SYSTEM. Nur wo die Richtlinie Skripte erlaubt.</span></div>
+            <span class="text-sm muted">Nur wo die Richtlinie Skripte erlaubt.</span></div>
         </form>`}
       </section>
       <section class="mt-4 card">
@@ -181,7 +182,9 @@ function renderScriptsTool(panel, agent) {
       try {
         // Ohne wait: die Antwort samt Hinweis („Unsigniert gesendet …“, Modus warnen) kommt sofort, nicht erst nach der Zustellung;
         // danach höchstens 25 s auf das Ergebnis (wie rmmRun in rmm-tools-ui.js).
-        const r = await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({ versionId: selected.version_id, args: collectArgs(argsBox) }) });
+        const runAs = panel.querySelector("#run-runas").value;
+        const r = await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({
+          versionId: selected.version_id, args: collectArgs(argsBox), ...(runAs === "user" ? { runAs } : {}) }) });
         if (!rmmHoldNotice(r) && r && r.id && !r.done) await api(`/api/commands/${r.id}?wait=25`).catch(() => null);
         const runs = await api(`/api/agents/${agent.id}/script-runs`);
         draw(runs.items);
@@ -205,7 +208,7 @@ function runsListHtml(runs) {
     return `<li class="run-item">
       <details class="fold">
         <summary><span class="cluster" style="display:inline-flex;">${runBadge(r.status)} <strong>${what}</strong>${cmd ? ` <code>${escapeHtml(cmd)}</code>` : ""}
-          <span class="text-xs muted">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
+          <span class="text-xs muted">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${r.params && r.params.runAs === "user" ? " · als angemeldeter Benutzer" : ""}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
         ${r.type !== "RUN_SCRIPT" && r.params && r.params.command ? `<pre class="run-output is-command">${escapeHtml(r.params.command)}</pre>` : ""}
         ${window.dokuSigning && r.signature_info ? `<p class="run-signature text-sm m-0">${window.dokuSigning.commandSignatureHtml(r.signature_info)}</p>` : ""}
         ${outputBlockHtml(r.output)}
@@ -228,10 +231,11 @@ function renderCommandTool(panel, agent) {
         <div class="field-row">
           <div class="field"><label for="cmd-shell">Shell</label><select id="cmd-shell">${shells.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
           <div class="field"><label for="cmd-timeout">Zeitlimit (Sekunden)</label><input id="cmd-timeout" type="number" min="10" max="3600" value="120"></div>
+          ${rmmRunAsFieldHtml("cmd-runas", agent)}
         </div>
         <div class="field"><label for="cmd-text">Befehl</label>
           <textarea id="cmd-text" rows="5" class="mono" spellcheck="false" placeholder="Get-Service | Where-Object Status -eq 'Stopped'"></textarea>
-          <p class="hint">Läuft als SYSTEM, ohne Fenster, ohne Eingabe. Strg+Enter führt aus.</p></div>
+          <p class="hint">Läuft ohne Fenster und ohne Eingabe. Strg+Enter führt aus.</p></div>
         <p class="field-error" id="cmd-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary" id="cmd-go">Ausführen</button></div>
       </form>
@@ -255,8 +259,11 @@ function renderCommandTool(panel, agent) {
     go.disabled = true;
     go.textContent = "Läuft …";
     try {
+      // runAs nur mitschicken, wenn nicht SYSTEM: ein Agent vor 2.9 kennt den Parameter nicht (der Server lehnt „user“ dort ab).
+      const runAs = panel.querySelector("#cmd-runas").value;
       const c = await rmmRun(agent.id, panel.querySelector("#cmd-shell").value, {
         command: text.value, timeoutSeconds: Number(panel.querySelector("#cmd-timeout").value) || 120,
+        ...(runAs === "user" ? { runAs } : {}),
       }, { rounds: 4 });
       if (!c.done) { err.textContent = rmmFailureText(c); err.hidden = false; }
       await loadRuns();

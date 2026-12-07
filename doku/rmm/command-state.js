@@ -30,6 +30,17 @@ const REG_HIVE_SPEC = { kind: "enum", values: ["HKLM", "HKCU", "HKCR", "HKU", "H
 const REG_PATH_SPEC = { kind: "text", max: 1024, re: /^[^\u0000-\u001f]*$/ };
 // WinGet-Paket-ID (Publisher.Name[.Variante]) — dieselbe Form, die SoftwareTools.cs annimmt.
 const WINGET_ID_SPEC = { kind: "text", max: 122, re: /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/ };
+// Agent 2.9 (Paket B): Kontext eines Laufs. "user" = in der aktiven Sitzung des angemeldeten
+// Benutzers (CreateProcessAsUser), sonst SYSTEM. Ältere Agenten kennen den Parameter nicht und
+// liefen still als SYSTEM — deshalb verlangt "user" mindestens 2.9.0 (paramsMinAgent unten).
+const RUN_AS_SPEC = { kind: "enum", values: ["system", "user"], optional: true };
+// Aufgabenplanung: vollständiger Pfad einer Aufgabe (\Ordner\Name), ohne Steuer- und Jokerzeichen.
+const TASK_PATH_SPEC = { kind: "text", max: 400, re: /^\\(?:[^\\\u0000-\u001f*?"<>|:]+\\)*[^\\\u0000-\u001f*?"<>|:]+$/ };
+const TASK_NAME_RE = /^[A-Za-z0-9ÄÖÜäöüß][A-Za-z0-9ÄÖÜäöüß ._-]{0,99}$/;
+// Programme starten (PROCESS_START, Aufgaben): nur eine .exe mit absolutem Pfad. Wo genau sie liegen
+// darf (Programme/Windows), prüft der Agent gegen seine eigenen Umgebungsordner (Core/ToolRules.cs).
+const EXE_PATH_SPEC = { ...WIN_PATH_SPEC, re: /^[A-Za-z]:\\[^*?"<>|]*\.exe$/i };
+const ARGS_SPEC = { kind: "text", max: 2000, optional: true };
 const COMMAND_TYPES = {
   RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
@@ -83,15 +94,61 @@ const COMMAND_TYPES = {
       versionId: { kind: "int", min: 1, max: 2147483647 },
       sha256: { kind: "text", max: 64, re: /^[0-9a-f]{64}$/ },
       args: { kind: "args", optional: true },
+      runAs: RUN_AS_SPEC,
     },
   },
   RUN_POWERSHELL: {
     label: "PowerShell-Befehl", expiresMinutes: 30, permission: "rmm.terminal.powershell", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
-    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
+    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true }, runAs: RUN_AS_SPEC },
   },
   RUN_CMD: {
     label: "CMD-Befehl", expiresMinutes: 30, permission: "rmm.terminal.cmd", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
-    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
+    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true }, runAs: RUN_AS_SPEC },
+  },
+
+  // Agent 2.9 (Paket B, Abgleich Nr. 28): ein Programm starten. Startet Code — deshalb dasselbe
+  // Recht und dieselbe Richtlinie wie Skripte und signaturpflichtig. Nur .exe unter Programme bzw.
+  // Windows (prüft der Agent); asUser = in der aktiven Benutzersitzung, sonst SYSTEM ohne Fenster.
+  PROCESS_START: {
+    label: "Programm starten", expiresMinutes: 10, permission: "rmm.script.run", lane: "interactive", capability: "scriptsEnabled", result: true,
+    minAgent: "2.9.0",
+    params: { path: EXE_PATH_SPEC, args: ARGS_SPEC, asUser: { kind: "bool", optional: true } },
+  },
+
+  // Aufgabenplanung (Abgleich Nr. 33). Ansehen/Ausführen/Ein-Aus/Löschen sind Werkzeuge wie Dienste;
+  // Anlegen hinterlegt Code, der später als SYSTEM läuft — Skriptrecht, Skript-Richtlinie, Signatur.
+  // Angelegt wird nur unter \EMHA\ (der Agent setzt den Ordner selbst davor), gelöscht nie unter
+  // \Microsoft\ und nie die eigenen Aufgaben des Agenten.
+  TASK_LIST:   { label: "Geplante Aufgaben anzeigen", expiresMinutes: 5, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true,
+                 minAgent: "2.9.0", params: { includeMicrosoft: { kind: "bool", optional: true } } },
+  TASK_RUN:    { label: "Geplante Aufgabe ausführen", expiresMinutes: 10, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
+                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC } },
+  TASK_ENABLE: { label: "Geplante Aufgabe ein-/ausschalten", expiresMinutes: 10, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
+                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC, enabled: { kind: "bool" } } },
+  TASK_DELETE: { label: "Geplante Aufgabe löschen", expiresMinutes: 10, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
+                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC } },
+  TASK_CREATE: {
+    label: "Geplante Aufgabe anlegen", expiresMinutes: 30, permission: "rmm.script.run", lane: "interactive", capability: "scriptsEnabled", minAgent: "2.9.0",
+    params: {
+      name: { kind: "text", max: 100, re: TASK_NAME_RE },
+      folder: { kind: "text", max: 60, re: TASK_NAME_RE, optional: true },
+      trigger: { kind: "enum", values: ["daily", "weekly", "logon", "startup", "once"] },
+      time: { kind: "text", max: 5, re: /^(?:[01]\d|2[0-3]):[0-5]\d$/, optional: true },
+      date: { kind: "text", max: 10, re: /^20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/, optional: true },
+      day: { kind: "enum", values: ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"], optional: true },
+      command: EXE_PATH_SPEC,
+      args: ARGS_SPEC,
+      runAs: { kind: "enum", values: ["system", "user"] },
+      highest: { kind: "bool", optional: true },
+    },
+    // Felder, die nur zusammen Sinn ergeben (der Agent prüft dasselbe in Core/TaskXml.cs).
+    check(p) {
+      if (["daily", "weekly", "once"].includes(p.trigger) && !p.time) return "Für diesen Auslöser fehlt die Uhrzeit.";
+      if (p.trigger === "weekly" && !p.day) return "Für „wöchentlich“ fehlt der Wochentag.";
+      if (p.trigger === "once" && !p.date) return "Für „einmal“ fehlt das Datum.";
+      if (p.runAs === "user" && p.trigger === "startup") return "Beim Systemstart ist niemand angemeldet — als SYSTEM anlegen.";
+      return null;
+    },
   },
 
   // Windows Update (Kap. 90–94). Suchen ist harmlos und läuft mit patchMode "scan"; Installieren von
@@ -147,6 +204,16 @@ const COMMAND_TYPES = {
                       params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC } },
   REG_DELETE_KEY:   { label: "Registry-Schlüssel löschen", expiresMinutes: 10, permission: "rmm.registry.write", lane: "interactive", capability: "registryAccess", capabilityLevel: "full",
                       params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC } },
+  // Agent 2.9 (Abgleich Nr. 30): suchen (Text, kein Muster — keine Regex-Fallen auf dem Gerät) und als
+  // .reg exportieren. Der Export geht als Datei über den Übertragungskanal von FILE_PULL (files-routes.js,
+  // höchstens 4 MB) — daher dedicatedRoute; er legt die Übertragung an.
+  REG_SEARCH:       { label: "Registry durchsuchen", expiresMinutes: 5, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", audit: "read", result: true,
+                      minAgent: "2.9.0",
+                      params: { hive: REG_HIVE_SPEC, path: { ...REG_PATH_SPEC, optional: true }, pattern: { kind: "text", max: 200 },
+                                in: { kind: "list", maxItems: 3, item: { kind: "enum", values: ["keys", "values", "data"] }, optional: true },
+                                max: { kind: "int", min: 1, max: 500, optional: true }, timeoutSeconds: { kind: "int", min: 5, max: 120, optional: true } } },
+  REG_EXPORT:       { label: "Registry exportieren", expiresMinutes: 30, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", dedicatedRoute: true,
+                      minAgent: "2.9.0", params: { transferId: UUID_SPEC, hive: REG_HIVE_SPEC, path: REG_PATH_SPEC } },
 
   // Live-Terminal (Kap. 86, Interactive Mode). Der Befehl startet nur die Sitzung; Ein- und Ausgabe
   // laufen über den Terminal-Kanal (lib/terminal-hub.js). Recht je Shell prüft terminal-routes.js.
@@ -252,6 +319,8 @@ const SIGNED_ALWAYS = [
   "FILE_PUSH", "FILE_MKDIR", "FILE_RENAME", "FILE_COPY", "FILE_MOVE", "FILE_DELETE",
   "REG_SET_VALUE", "REG_DELETE_VALUE", "REG_CREATE_KEY", "REG_DELETE_KEY",
   "REMOTE_INSTALL",
+  // Agent 2.9 (Paket B): ein Programm starten und eine Aufgabe hinterlegen, die später Code ausführt.
+  "PROCESS_START", "TASK_CREATE",
 ];
 // Neustart, Herunterfahren und die Neustart-Rückfrage (startet ohne angemeldeten Benutzer sofort neu).
 const SIGNED_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
@@ -397,7 +466,31 @@ function validateParams(type, params) {
   }
   for (const k of Object.keys(p)) if (!Object.prototype.hasOwnProperty.call(def.params, k)) return `Unbekannter Parameter: ${k}`;
   if (JSON.stringify(p).length > (def.maxParamsBytes || MAX_PARAMS_BYTES)) return "Parameter zu groß.";
+  if (typeof def.check === "function") return def.check(p);
   return null;
+}
+
+// Agent 2.9 (Paket B): Parameter, die ein älterer Agent nicht kennt und still übergehen würde. Ein
+// RUN_POWERSHELL mit runAs "user" liefe auf 2.8 als SYSTEM — das darf nie zugestellt werden. Liefert
+// die nötige Mindestversion oder null. Geprüft in command-queue.js (jeder Weg zum Befehl).
+function paramsMinAgent(type, params) {
+  const p = params && typeof params === "object" ? params : {};
+  if (["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"].includes(type) && p.runAs === "user") return "2.9.0";
+  return null;
+}
+
+// Läuft der Befehl in der Sitzung des angemeldeten Benutzers? (Audit, Geheimnis-Sperre)
+function runsAsUser(type, params) {
+  const p = params && typeof params === "object" ? params : {};
+  if (type === "PROCESS_START") return p.asUser === true;
+  if (["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD", "TASK_CREATE"].includes(type)) return p.runAs === "user";
+  return false;
+}
+
+// Kontext für das Audit („Audit nennt Kontext“, Spec agent-29 B4). Leer für Typen ohne Kontext.
+function runContextText(type, params) {
+  if (!["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD", "PROCESS_START", "TASK_CREATE"].includes(type)) return "";
+  return runsAsUser(type, params) ? " [als angemeldeter Benutzer]" : " [als SYSTEM]";
 }
 
 // Was im Katalog an den Browser geht: ohne RegExp-Objekte (die JSON nicht kennt) und ohne
@@ -543,4 +636,5 @@ module.exports = {
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
   KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
+  paramsMinAgent, runsAsUser, runContextText,
 };

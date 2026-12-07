@@ -91,6 +91,16 @@ internal static class CommandRunner
         // plant nur die entkoppelte Deinstallation (SelfUninstall.cs) — deshalb kurz.
         ["CANCEL_COMMAND"] = new("interactive", "", "", TimeSpan.FromMinutes(1)),
         ["UNINSTALL_AGENT"] = new("job", "", "", TimeSpan.FromMinutes(2)),
+        // Seit 2.9 (Paket B). Programm starten und Aufgabe anlegen führen Code aus → Skript-Richtlinie
+        // (wie doku command-state.js); Aufgaben ansehen/ausführen/schalten/löschen sind Werkzeuge.
+        ["PROCESS_START"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(1)),
+        ["REG_SEARCH"] = new("interactive", "registryAccess", "", TimeSpan.FromMinutes(3)),
+        ["REG_EXPORT"] = new("interactive", "registryAccess", "", TimeSpan.FromMinutes(4)),
+        ["TASK_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
+        ["TASK_RUN"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
+        ["TASK_ENABLE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
+        ["TASK_DELETE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
+        ["TASK_CREATE"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(1)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
@@ -255,6 +265,30 @@ internal static class CommandRunner
                     return RegistryTools.CreateKey(Str(pars, "hive"), Str(pars, "path"));
                 case "REG_DELETE_KEY":
                     return RegistryTools.DeleteKey(Str(pars, "hive"), Str(pars, "path"));
+                case "REG_SEARCH":
+                {
+                    var where = pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("in", out var inList) && inList.ValueKind == JsonValueKind.Array
+                        ? inList.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString() ?? "").ToList()
+                        : new List<string>();
+                    return RegistryTools.Search(Str(pars, "hive"), Str(pars, "path"), Str(pars, "pattern"), where,
+                        Math.Clamp(Int(pars, "max") ?? 200, 1, 500), TimeSpan.FromSeconds(Math.Clamp(Int(pars, "timeoutSeconds") ?? 30, 5, 120)), ct);
+                }
+                case "REG_EXPORT":
+                    return await RegistryTools.ExportAsync(new ApiClient(serverUrl), Config.LoadCredential(), pars, ct);
+                case "PROCESS_START":
+                    return ProcessTools.Start(Str(pars, "path"), Str(pars, "args"), Bool(pars, "asUser"));
+                case "TASK_LIST":
+                    return TaskTools.List(Bool(pars, "includeMicrosoft"), ct);
+                case "TASK_RUN":
+                    return TaskTools.Run(Str(pars, "path"));
+                case "TASK_ENABLE":
+                    if (!(pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False))
+                        return new Outcome(false, 2, "enabled fehlt");
+                    return TaskTools.Enable(Str(pars, "path"), Bool(pars, "enabled"));
+                case "TASK_DELETE":
+                    return TaskTools.Delete(Str(pars, "path"));
+                case "TASK_CREATE":
+                    return TaskTools.Create(pars);
                 case "TERMINAL_OPEN":
                     return TerminalTools.Open(new ApiClient(serverUrl), Config.LoadCredential(), pars);
                 case "REMOTE_INSTALL":

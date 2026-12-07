@@ -181,6 +181,87 @@ function renderFilesTool(panel, agent) {
 function renderRegistryTool(panel, agent) {
   let hive = "HKLM", path = "";
   const mayWrite = can("rmm.registry.write");
+  // Suchen und als .reg exportieren (REG_SEARCH/REG_EXPORT) kann der Agent ab 2.9.
+  const v29 = rmmAgentAtLeast(agent, "2.9.0");
+  let lastSearch = null;
+
+  function searchResultHtml(s) {
+    const what = { key: "Schlüssel", value: "Wertname", data: "Daten" };
+    return `<section class="card stack" aria-label="Suchergebnis">
+      <div class="toolbar"><h3 class="m-0">Treffer für „${escapeHtml(s.pattern)}“ in ${escapeHtml(s.hive)}${s.path ? `\\${escapeHtml(s.path)}` : ""}</h3>
+        <span class="spacer"></span><button type="button" class="btn btn-ghost btn-sm" data-search-close>Schließen</button></div>
+      <p class="m-0 text-sm muted">${s.hits.length} Treffer in ${s.visited} Schlüsseln${s.complete ? "" : ` · ${rmmStatusBadge("warn", s.note || "unvollständig")}`}</p>
+      ${s.hits.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
+        <caption class="sr-only">Treffer der Registry-Suche</caption>
+        <thead><tr><th scope="col">Schlüssel</th><th scope="col">Fundstelle</th><th scope="col">Name</th><th scope="col">Daten</th></tr></thead>
+        <tbody>${s.hits.map((h) => `<tr>
+          <th scope="row" data-label="Schlüssel"><button type="button" class="btn btn-ghost btn-sm mono break-all" data-key="${escapeHtml(h.path)}">${escapeHtml(h.path || "(Wurzel)")}</button></th>
+          <td data-label="Fundstelle">${escapeHtml(what[h.match] || h.match)}</td>
+          <td data-label="Name" class="mono text-xs">${h.match === "key" ? "–" : escapeHtml(h.name || "(Standard)")}</td>
+          <td data-label="Daten" class="mono text-xs break-all">${escapeHtml(h.data || "")}</td></tr>`).join("")}</tbody>
+      </table></div>` : `<p class="m-0 muted">Nichts gefunden.</p>`}
+    </section>`;
+  }
+
+  async function search(r) {
+    const answer = await rmmDialog(`
+      <h2>Registry durchsuchen</h2>
+      <form id="rs-form" class="stack" novalidate>
+        <div class="field"><label for="rs-pattern">Suchtext</label><input id="rs-pattern" class="mono" required maxlength="200" autocomplete="off" spellcheck="false">
+          <p class="hint">Groß-/Kleinschreibung egal, kein Muster. Gesucht wird ab ${escapeHtml(hive)}${r.path ? `\\${escapeHtml(r.path)}` : ""} abwärts.</p></div>
+        <fieldset class="stack"><legend>Suchen in</legend>
+          <label class="check"><input type="checkbox" name="rs-in" value="keys" checked> Schlüsselnamen</label>
+          <label class="check"><input type="checkbox" name="rs-in" value="values" checked> Wertnamen</label>
+          <label class="check"><input type="checkbox" name="rs-in" value="data" checked> Daten</label>
+        </fieldset>
+        <p class="field-error" id="rs-error" role="alert" hidden></p>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Suchen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "rs-form", (form) => {
+      const pattern = form.querySelector("#rs-pattern").value.trim();
+      const where = [...form.querySelectorAll("[name=rs-in]:checked")].map((x) => x.value);
+      const err = form.querySelector("#rs-error");
+      if (!pattern || !where.length) { err.textContent = !pattern ? "Suchtext fehlt." : "Mindestens eine Fundstelle wählen."; err.hidden = false; return undefined; }
+      return { pattern, in: where };
+    });
+    if (!answer) return;
+    const status = panel.querySelector("#reg-status");
+    status.textContent = "Sucht auf dem Gerät … (höchstens 30 Sekunden)";
+    try {
+      const c = await rmmRun(agent.id, "REG_SEARCH", { hive, ...(r.path ? { path: r.path } : {}), pattern: answer.pattern, in: answer.in, max: 200 });
+      if (c.status !== "success" || !c.result) { status.textContent = rmmFailureText(c); return; }
+      lastSearch = c.result;
+      draw(r);
+    } catch (err) { status.textContent = err.message; }
+  }
+
+  // Export: wie „Herunterladen“ bei Dateien — der Agent schickt die .reg-Datei an den Server, der
+  // Browser holt sie dort ab. Scheitert der Befehl (zu groß, Schlüssel weg), steht der Grund im Befehl.
+  async function exportKey(r) {
+    const status = panel.querySelector("#reg-status");
+    status.textContent = `Exportiert ${hive}\\${r.path} …`;
+    try {
+      const t = await api(`/api/agents/${agent.id}/registry/export`, { method: "POST", body: JSON.stringify({ hive, path: r.path }) });
+      for (let i = 0; i < 200; i++) {
+        const s = await api(`/api/transfers/${t.transferId}`);
+        if (s.status === "ready" || s.status === "done") {
+          status.textContent = `${s.file_name}: ${fmtBytes(s.size)} — Download startet.`;
+          const a = document.createElement("a");
+          a.href = `/api/transfers/${t.transferId}/file`;
+          a.download = s.file_name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return;
+        }
+        if (s.status === "failed" || s.status === "expired") { status.textContent = `Fehlgeschlagen: ${s.detail || s.status}`; return; }
+        const c = await api(`/api/commands/${t.commandId}`);
+        if (c.done && c.status !== "success") { status.textContent = rmmFailureText(c); return; }
+        status.textContent = s.received ? `Überträgt … ${fmtBytes(s.received)}` : "Wartet auf das Gerät …";
+        await new Promise((res) => setTimeout(res, 1500));
+      }
+      status.textContent = "Das Gerät hat nicht geantwortet — später erneut versuchen.";
+    } catch (err) { status.textContent = err.message; }
+  }
 
   async function open(h, p) {
     hive = h; path = p;
@@ -205,8 +286,13 @@ function renderRegistryTool(panel, agent) {
         <input type="text" id="reg-path" class="mono rmm-reg-path" aria-label="Pfad" value="${escapeHtml(r.path)}">
         <button type="button" class="btn btn-ghost btn-sm" data-goto>Öffnen</button>
         ${mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-newkey>Neuer Schlüssel …</button><button type="button" class="btn btn-ghost btn-sm" data-newval>Neuer Wert …</button>` : ""}
+        ${v29 ? `<button type="button" class="btn btn-ghost btn-sm" data-search>Suchen …</button>
+          ${r.path ? `<button type="button" class="btn btn-ghost btn-sm" data-export>Exportieren (.reg)</button>` : ""}`
+          : `<button type="button" class="btn btn-ghost btn-sm" disabled title="Ab Agent 2.9">Suchen und Exportieren (ab Agent 2.9)</button>`}
       </div>
       <p class="text-sm muted">HKCU ist die Registry des Agenten (SYSTEM). Die Einstellungen angemeldeter Benutzer stehen unter HKU\\&lt;SID&gt;.</p>
+      <p class="text-sm m-0" id="reg-status" role="status"></p>
+      ${lastSearch ? searchResultHtml(lastSearch) : ""}
       <div class="grid-auto" style="grid-template-columns:minmax(12rem,1fr) 2fr; align-items:start;">
         <section class="card">
           <h3 class="mt-0">Schlüssel</h3>
@@ -231,9 +317,12 @@ function renderRegistryTool(panel, agent) {
           </table></div>
         </section>
       </div>`;
-    panel.querySelector("#reg-hive").addEventListener("change", (e) => open(e.target.value, ""));
+    panel.querySelector("#reg-hive").addEventListener("change", (e) => { lastSearch = null; open(e.target.value, ""); });
     panel.querySelector("[data-goto]").addEventListener("click", () => open(panel.querySelector("#reg-hive").value, panel.querySelector("#reg-path").value.replace(/^\\+|\\+$/g, "")));
     panel.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => open(hive, b.dataset.key)));
+    panel.querySelector("[data-search]")?.addEventListener("click", () => search(r));
+    panel.querySelector("[data-export]")?.addEventListener("click", () => exportKey(r));
+    panel.querySelector("[data-search-close]")?.addEventListener("click", () => { lastSearch = null; draw(r); });
     const write = async (type, params, question) => {
       if (question && !await stackDialog.confirm(question)) return;
       try {

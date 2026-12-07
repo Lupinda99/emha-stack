@@ -55,6 +55,9 @@ internal static class SignaturePolicy
         // Authenticode — ohne Signatur wäre das der Weg an enforce vorbei (Format §5 nennt den Typ
         // nicht; Review 2026-10-02).
         "REMOTE_INSTALL",
+        // Seit 2.9 (Paket B): ein Programm starten (auch in der Benutzersitzung) und eine geplante
+        // Aufgabe anlegen, die später einen Befehl als SYSTEM ausführt.
+        "PROCESS_START", "TASK_CREATE",
     };
 
     // Auf Servern und Domänencontrollern: Neustart (Format §5) und alles, was auf dasselbe

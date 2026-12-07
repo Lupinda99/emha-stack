@@ -1176,6 +1176,23 @@ aus), der Richtlinie des Geräts oder eines Notaus —, steht ausgegraut da. Ein
 der Hinweis am Menüeintrag und die gelbe Hinweisleiste über dem geöffneten Werkzeug nennen den Grund,
 etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale Einstellungen)“.
 
+### Neu ab Agent 2.9: als Benutzer ausführen, Programme, Registry-Suche, geplante Aufgaben
+
+- **Ausführen als:** Bei Befehl und Skript wählst du **SYSTEM** (wie bisher) oder **Angemeldeter Benutzer**. Als
+  Benutzer läuft es in dessen Sitzung, etwa für Drucker oder Laufwerke des Benutzers; ist niemand angemeldet, läuft
+  nichts und der Befehl meldet „Kein angemeldeter Benutzer“. Skripte mit geheimen Parametern laufen nur als SYSTEM.
+- **Werkzeuge › Prozesse › Programm starten …** startet eine .exe aus „Programme“ oder dem Windows-Ordner, als
+  SYSTEM ohne Fenster oder sichtbar beim Benutzer. Programme in Ordnern, die normale Benutzer ändern können, lehnt
+  der Agent ab. Braucht das Recht „Skripte ausführen“ und eine Unterschrift.
+- **Werkzeuge › Registry:** **Suchen …** findet Text in Schlüsseln, Wertnamen und Daten ab dem geöffneten Schlüssel;
+  **Exportieren (.reg)** lädt den geöffneten Schlüssel als .reg-Datei herunter (höchstens 4 MB).
+- **Werkzeuge › Geplante Aufgaben:** Liste mit Status, Auslöser, letztem und nächstem Lauf; **Ausführen**,
+  **Aus-/Einschalten**, **Löschen …** (Aufgaben von Windows nur schalten, die des Agenten gar nicht).
+  **Aufgabe anlegen …** legt eine Aufgabe im Ordner des Agenten in der Aufgabenplanung an (Unterordner „Aufgaben“) (täglich, wöchentlich, einmal, bei Anmeldung,
+  beim Systemstart) — mit dem Recht „Skripte ausführen“ und einer Unterschrift.
+
+Ältere Agenten zeigen diese Knöpfe ausgegraut mit „ab Agent 2.9“.
+
 ## Aus dem Ticket handeln
 
 Die Karte **Gerät** in der Ticketakte (siehe [Gerät im Ticket](kapitel:stoerung-bearbeiten#geraet-im-ticket))
