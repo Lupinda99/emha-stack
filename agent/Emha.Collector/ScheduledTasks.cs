@@ -100,6 +100,9 @@ internal static class ScheduledTasks
         Run($"/Delete /F /TN \"{MetricsTask}\"", out _);
         Run($"/Delete /F /TN \"{InventoryTask}\"", out _);
         Run($"/Delete /F /TN \"{TrayTask}\"", out _);
+        // Seit 2.9: auch die per TASK_CREATE angelegten Aufgaben (\EMHA\Aufgaben\…) — sie liefen sonst als
+        // SYSTEM weiter, ohne dass jemand sie noch verwaltet, und der Ordner \EMHA bliebe stehen.
+        PowerShellRunner.Run(Core.ToolRules.RemoveCreatedTasksScript());
         RemoveFolder();
     }
 

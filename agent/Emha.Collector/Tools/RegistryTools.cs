@@ -35,8 +35,12 @@ internal static class RegistryTools
 
     public static CommandRunner.Outcome List(string hive, string path)
     {
-        using var root = Root(hive);
         var p = Clean(path);
+        // Seit 2.9: Kontendatenbank, LSA-Geheimnisse und die Schlüssel des Agenten auch nicht anzeigen.
+        // HKU bleibt lesbar (Einstellungen angemeldeter Benutzer), nur Suchen/Exportieren sperren dort.
+        if (hive != "HKU" && Core.ToolRules.RegistryAccess(hive, p) == Core.ToolRules.RegAccess.Blocked)
+            return new(false, 2, "Dieser Schlüssel ist gesperrt (Kontendatenbank, LSA-Geheimnisse, Agent)");
+        using var root = Root(hive);
         using var key = p.Length == 0 ? root : root.OpenSubKey(p, writable: false);
         if (key is null) return new(false, 2, "Schlüssel nicht gefunden");
         var subkeys = new List<string>();
@@ -126,8 +130,10 @@ internal static class RegistryTools
         var inKeys = where.Count == 0 || where.Contains("keys");
         var inValues = where.Count == 0 || where.Contains("values");
         var inData = where.Count == 0 || where.Contains("data");
-        using var root = Root(hive);
         var start = Clean(path);
+        if (Core.ToolRules.RegistryAccess(hive, start) == Core.ToolRules.RegAccess.Blocked)
+            return new(false, 2, "Hier wird nicht gesucht (Kontendatenbank, LSA-Geheimnisse, Agent, Benutzer-Hives)");
+        using var root = Root(hive);
         var hits = new List<Dictionary<string, object?>>();
         var queue = new Queue<string>();
         queue.Enqueue(start);
@@ -138,7 +144,7 @@ internal static class RegistryTools
         {
             if (hits.Count >= max) { stopped = $"nach {max} Treffern angehalten"; break; }
             if (DateTime.UtcNow > deadline || ct.IsCancellationRequested) { stopped = "Zeitlimit erreicht — Ergebnis unvollständig"; break; }
-            if (++visited > 200_000) { stopped = "zu viele Schlüssel — Suche eingrenzen"; break; }
+            if (++visited > 200_000 || queue.Count > QueueMax) { stopped = "zu viele Schlüssel — Suche eingrenzen"; break; }
             var current = queue.Dequeue();
             RegistryKey? key;
             try { key = current.Length == 0 ? root : root.OpenSubKey(current, writable: false); }
@@ -174,6 +180,8 @@ internal static class RegistryTools
                 foreach (var sub in subs)
                 {
                     var child = current.Length == 0 ? sub : $"{current}\\{sub}";
+                    // Gesperrte Bereiche weder nennen noch betreten (Sperrliste in Core/ToolRules.cs).
+                    if (Core.ToolRules.RegistryAccess(hive, child) == Core.ToolRules.RegAccess.Blocked) continue;
                     if (inKeys && hits.Count < max && Core.ToolRules.RegistryMatch(sub, pattern))
                         hits.Add(new() { ["path"] = child, ["match"] = "key", ["name"] = sub, ["type"] = "", ["data"] = "" });
                     queue.Enqueue(child);
@@ -190,6 +198,9 @@ internal static class RegistryTools
 
     public const long ExportMaxBytes = 4 * 1024 * 1024;
 
+    // Obergrenze der Warteschlange der Breitensuche (Review Nr. 10): ganz HKLM hätte sonst 100+ MB im Dienst.
+    private const int QueueMax = 50_000;
+
     // .reg-Export über reg.exe (dasselbe Format wie regedit, UTF-16) in eine Zwischendatei im
     // Datenordner, dann über den Übertragungskanal von FILE_PULL zum Server (höchstens 4 MB).
     public static async Task<CommandRunner.Outcome> ExportAsync(ApiClient api, string credential, JsonElement pars, CancellationToken ct)
@@ -200,6 +211,8 @@ internal static class RegistryTools
         if (hive is not ("HKLM" or "HKCU" or "HKCR" or "HKU" or "HKCC")) return new(false, 2, "Unbekannter Zweig");
         if (p.Length == 0) return new(false, 2, "Schlüssel fehlt — ganze Zweige werden nicht exportiert");
         if (p.Any(c => c < 0x20 || c == '"')) return new(false, 2, "Schlüssel enthält unzulässige Zeichen");
+        if (Core.ToolRules.RegistryAccess(hive, p) != Core.ToolRules.RegAccess.Allowed)
+            return new(false, 2, "Dieser Schlüssel wird nicht exportiert (Kontendatenbank, LSA-Geheimnisse, Agent, Benutzer-Hives oder ein Schlüssel darüber)");
         using (var root = Root(hive))
         using (var probe = root.OpenSubKey(p))
             if (probe is null) return new(false, 2, "Schlüssel nicht gefunden");
@@ -220,8 +233,23 @@ internal static class RegistryTools
                 _ = proc.StandardOutput.ReadToEndAsync(ct);
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(TimeSpan.FromMinutes(2));
-                try { await proc.WaitForExitAsync(limit.Token); }
+                // Die Datei wächst während des Exports: über 4 MB sofort abbrechen statt erst Hunderte MB
+                // in den Datenordner schreiben zu lassen (Review Nr. 10).
+                var tooBig = false;
+                try
+                {
+                    while (!proc.HasExited)
+                    {
+                        var wait = proc.WaitForExitAsync(limit.Token);
+                        var done = await Task.WhenAny(wait, Task.Delay(250, limit.Token));
+                        limit.Token.ThrowIfCancellationRequested();
+                        if (done == wait) break;
+                        try { if (File.Exists(file) && new FileInfo(file).Length > ExportMaxBytes) { tooBig = true; break; } } catch { }
+                    }
+                }
                 catch (OperationCanceledException) { try { proc.Kill(true); } catch { } return new(false, 4, "Export dauerte zu lange — Schlüssel eingrenzen"); }
+                if (tooBig) { try { proc.Kill(true); proc.WaitForExit(5000); } catch { } return new(false, 2, "Export zu groß (über 4 MB) — Schlüssel eingrenzen"); }
+                await proc.WaitForExitAsync(ct);
                 if (proc.ExitCode != 0) return new(false, proc.ExitCode, $"reg.exe: {(await err).Trim()}");
             }
             var size = new FileInfo(file).Length;

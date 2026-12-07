@@ -31,18 +31,25 @@ internal static class UserRun
 {
     public sealed record Session(int Id, string User);
 
-    // Die Sitzung, in der „der angemeldete Benutzer" arbeitet: die Konsolensitzung, wenn dort jemand
-    // aktiv angemeldet ist, sonst die erste aktive (Terminalserver: mehrere — dann die erste, und das
-    // Ergebnis nennt den Namen).
-    public static Session? ActiveSession()
+    // Die Sitzung, in der „der angemeldete Benutzer" arbeitet (Core/ToolRules.PickSession): die
+    // Konsolensitzung, sonst die einzige aktive. null mit Grund in why, wenn keine oder keine eindeutige.
+    public static Session? ActiveSession(out string? why)
     {
+        why = null;
         var active = UserSession.ActiveSessions();
-        if (active.Count == 0) return null;
-        var console = (int)WTSGetActiveConsoleSessionId();
-        var pick = active.FirstOrDefault(s => s.Id == console);
-        if (pick == default) pick = active[0];
-        return new Session(pick.Id, pick.User);
+        var i = Core.ToolRules.PickSession(active.Select(s => s.Id).ToList(), (int)WTSGetActiveConsoleSessionId());
+        if (i == -2)
+        {
+            why = $"Mehrere Benutzer angemeldet ({string.Join(", ", active.Select(s => s.User))}), keiner an der Konsole — nicht ausgeführt";
+            return null;
+        }
+        if (i < 0) { why = "Kein angemeldeter Benutzer — nicht ausgeführt"; return null; }
+        return new Session(active[i].Id, active[i].User);
     }
+
+    // Prozessstarts mit vererbbaren Handles nacheinander (Review Nr. 9): solange die Pipe-Enden vererbbar
+    // sind, darf kein anderer Start dieses Programms sie erben.
+    private static readonly object StartLock = new();
 
     // Programm sichtbar starten, nicht warten. Liefert die PID.
     public static int Start(Session session, string exe, string args, string workDir)
@@ -51,7 +58,9 @@ internal static class UserRun
         var env = IntPtr.Zero;
         try
         {
-            CreateEnvironmentBlock(out env, token.DangerousGetHandle(), false);
+            // Ohne eigene Umgebung erbte der Benutzerprozess die des SYSTEM-Dienstes (Review Nr. 8).
+            if (!CreateEnvironmentBlock(out env, token.DangerousGetHandle(), false))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateEnvironmentBlock");
             var si = new STARTUPINFOEX();
             si.StartupInfo.cb = Marshal.SizeOf<STARTUPINFO>();   // ohne Attributliste: die einfache Form
             si.StartupInfo.lpDesktop = @"winsta0\default";
@@ -76,12 +85,17 @@ internal static class UserRun
         IReadOnlyDictionary<string, string> extraEnv, string workDir, TimeSpan timeout, int keepChars, CancellationToken ct)
     {
         using var token = UserToken(session.Id);
-        var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = true };
+        // Zunächst nichts vererbbar; die Kind-Enden werden es erst unter StartLock direkt um
+        // CreateProcessAsUser herum (Review Nr. 9).
+        var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = false };
         if (!CreatePipe(out var outRead, out var outWrite, ref sa, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreatePipe");
-        if (!CreatePipe(out var inRead, out var inWrite, ref sa, 0)) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreatePipe");
-        // Unsere Enden nicht vererben.
-        SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
-        SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
+        if (!CreatePipe(out var inRead, out var inWrite, ref sa, 0))
+        {
+            var err = Marshal.GetLastWin32Error();
+            outRead.Dispose();
+            outWrite.Dispose();
+            throw new Win32Exception(err, "CreatePipe");
+        }
 
         var attrList = IntPtr.Zero;
         var handles = IntPtr.Zero;
@@ -109,10 +123,19 @@ internal static class UserRun
             si.StartupInfo.hStdOutput = outWrite.DangerousGetHandle();
             si.StartupInfo.hStdError = outWrite.DangerousGetHandle();
             var cmd = new StringBuilder(Core.ToolRules.CommandLine(exe, args));
-            if (!CreateProcessAsUserW(token.DangerousGetHandle(), exe, cmd, IntPtr.Zero, IntPtr.Zero, true,
+            PROCESS_INFORMATION pi;
+            lock (StartLock)
+            {
+                SetHandleInformation(outWrite, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                SetHandleInformation(inRead, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                var ok = CreateProcessAsUserW(token.DangerousGetHandle(), exe, cmd, IntPtr.Zero, IntPtr.Zero, true,
                     CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-                    envBlock, workDir, ref si, out var pi))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
+                    envBlock, workDir, ref si, out pi);
+                var err = Marshal.GetLastWin32Error();
+                SetHandleInformation(outWrite, HANDLE_FLAG_INHERIT, 0);
+                SetHandleInformation(inRead, HANDLE_FLAG_INHERIT, 0);
+                if (!ok) throw new Win32Exception(err, "CreateProcessAsUser");
+            }
             try
             {
                 proc = Process.GetProcessById(pi.dwProcessId);
@@ -183,10 +206,15 @@ internal static class UserRun
         try { return p.ExitCode; } catch { return 1; }
     }
 
-    // Ein Ordner unter %SystemRoot%\Temp, den außer SYSTEM und den Administratoren nur der Benutzer
-    // dieser Sitzung lesen (nicht schreiben) darf. Vererbung von oben abgeschnitten.
+    // Ein Ordner im geschützten Datenordner des Agenten (DataDirGuard: nur SYSTEM/Administratoren
+    // schreiben), den außer SYSTEM und den Administratoren nur der Benutzer dieser Sitzung lesen (nicht
+    // schreiben) darf. Vererbung abgeschnitten. Nicht mehr unter Windows\Temp (Review Nr. 5): dort kann
+    // ein Benutzer den Ordner vorab anlegen, Create(security) übernähme ihn dann still — und das Löschen
+    // danach liefe über eine Verknüpfung des Benutzers. Benutzer erreichen die Datei über den direkten
+    // Pfad (Durchsuchen-Recht „Bypass traverse checking" hat jeder), auflisten können sie den Datenordner nicht.
     public static string UserReadableDir(Session session, string runId)
     {
+        if (runId.Length == 0 || !runId.All(char.IsLetterOrDigit)) throw new ArgumentException("Lauf-ID ungültig");
         using var token = UserToken(session.Id);
         using var identity = new WindowsIdentity(token.DangerousGetHandle());
         var userSid = identity.User ?? throw new InvalidOperationException("Benutzer-SID nicht lesbar");
@@ -196,9 +224,17 @@ internal static class UserRun
         security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         security.AddAccessRule(new FileSystemAccessRule(userSid, FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
-        var dir = new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", $"emha-run-{runId}"));
-        if (dir.Exists) dir.Delete(recursive: true);
+        Config.EnsureDataDir();
+        var parent = Directory.CreateDirectory(Path.Combine(Config.DataDir, "userrun"));
+        if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("userrun ist eine Verknüpfung — nicht ausgeführt");
+        var dir = new DirectoryInfo(Path.Combine(parent.FullName, runId));
+        if (dir.Exists) dir.Delete(recursive: true);   // Reste eines abgebrochenen Laufs (nur Administratoren können hier anlegen)
         dir.Create(security);
+        dir.Refresh();
+        // Nur übernehmen, was wir eben selbst angelegt haben: kein Reparse-Point, Besitzer SYSTEM oder Administratoren.
+        var owner = dir.GetAccessControl().GetOwner(typeof(SecurityIdentifier))?.Value;
+        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint) || owner is not ("S-1-5-18" or "S-1-5-32-544"))
+            throw new IOException("Arbeitsordner nicht vertrauenswürdig — nicht ausgeführt");
         return dir.FullName;
     }
 
@@ -212,7 +248,8 @@ internal static class UserRun
     private static IntPtr BuildEnvironment(SafeAccessTokenHandle token, IReadOnlyDictionary<string, string> extra)
     {
         var vars = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (CreateEnvironmentBlock(out var block, token.DangerousGetHandle(), false))
+        if (!CreateEnvironmentBlock(out var block, token.DangerousGetHandle(), false))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateEnvironmentBlock");
         {
             try
             {

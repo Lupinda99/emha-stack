@@ -75,6 +75,22 @@ public sealed class ToolRulesTests
     [InlineData(@"\Kunde\", "run", "x")]
     [InlineData(@"\Kunde\\Backup", "run", "x")]
     [InlineData(@"\Kunde\Ba*", "run", "x")]
+    // Review Nr. 4: relative Bestandteile, ganz \EMHA\ außer \EMHA\Aufgaben\ geschützt
+    [InlineData(@"\EMHA\Aufgaben\..\Collector Messwerte", "delete", "x")]
+    [InlineData(@"\EMHA\Aufgaben\.\X", "run", "x")]
+    [InlineData(@"\Kunde\Backup.", "run", "x")]
+    [InlineData(@"\Kunde \Backup", "run", "x")]
+    [InlineData(@" \Kunde\Backup", "run", "x")]
+    [InlineData(@"\EMHA\Irgendwas Neues", "disable", "x")]
+    [InlineData(@"\EMHA\Aufgaben", "run", "x")]
+    [InlineData(@"\EMHA\Aufgaben\Wartung\Neustart", "disable", "")]
+    // Review Nr. 3: Schutz-Aufgaben von Windows nicht aus- oder abschalten, ausführen und einschalten ja
+    [InlineData(@"\Microsoft\Windows\Windows Defender\Windows Defender Scheduled Scan", "disable", "x")]
+    [InlineData(@"\Microsoft\Windows\Windows Defender\Windows Defender Scheduled Scan", "enable", "")]
+    [InlineData(@"\Microsoft\Windows\Windows Defender\Windows Defender Scheduled Scan", "run", "")]
+    [InlineData(@"\Microsoft\Windows\UpdateOrchestrator\Schedule Scan", "disable", "x")]
+    [InlineData(@"\Microsoft\Windows\Backup\ConfigNotification", "delete", "x")]
+    [InlineData(@"\Microsoft\Windows\Defrag\ScheduledDefrag", "disable", "")]
     public void TaskChangeAllowed(string path, string action, string expectRefusal)
     {
         var why = ToolRules.TaskChangeAllowed(path, action);
@@ -91,6 +107,12 @@ public sealed class ToolRulesTests
         Assert.Null(ToolRules.TaskCreatePath("x", @"a\b"));
         Assert.Null(ToolRules.TaskCreatePath("", ""));
         Assert.Null(ToolRules.TaskCreatePath(" x", ""));
+        // Review Nr. 15: wie TASK_NAME_RE im Server — kein Punkt am Ende, Anfang Buchstabe/Ziffer.
+        Assert.Null(ToolRules.TaskCreatePath("x.", ""));
+        Assert.Null(ToolRules.TaskCreatePath("...", ""));
+        Assert.Null(ToolRules.TaskCreatePath("x", "Wartung."));
+        Assert.Null(ToolRules.TaskCreatePath("-x", ""));
+        Assert.Equal(@"\EMHA\Aufgaben\v1.2 Lauf", ToolRules.TaskCreatePath("v1.2 Lauf", ""));
         Assert.False(ToolRules.IsAgentTask(ToolRules.TaskCreatePath("Collector Inventar", "")!), "angelegte Aufgaben sind nie Aufgaben des Agenten");
     }
 
@@ -101,6 +123,104 @@ public sealed class ToolRulesTests
         Assert.False(ToolRules.RegistryMatch("abc", ".*"));
         Assert.False(ToolRules.RegistryMatch(null, "a"));
         Assert.False(ToolRules.RegistryMatch("a", ""));
+    }
+
+    // Review Nr. 1 — dieselben Fälle wie doku/agent29-paket-b.test.js (registryAccess).
+    [Theory]
+    [InlineData("HKLM", "SAM", "Blocked")]
+    [InlineData("HKLM", @"sam\SAM\Domains", "Blocked")]
+    [InlineData("HKLM", @"SECURITY\Policy\Secrets", "Blocked")]
+    [InlineData("HKLM", @"\SAM\", "Blocked")]
+    [InlineData("HKLM", " SAM ", "Blocked")]
+    [InlineData("HKLM", @"SYSTEM\CurrentControlSet\Control\Lsa\JD", "Blocked")]
+    [InlineData("HKLM", @"SYSTEM\ControlSet001\Control\Lsa\Skew1", "Blocked")]
+    [InlineData("HKLM", @"SYSTEM\CurrentControlSet\Control\Lsa\GBG", "Blocked")]
+    [InlineData("HKLM", @"SYSTEM\CurrentControlSet\Control\Lsa\Data", "Blocked")]
+    [InlineData("HKLM", @"SYSTEM\CurrentControlSet\Control\Lsa\Kerberos", "Allowed")]
+    [InlineData("HKLM", @"SYSTEM\CurrentControlSet\Control\Lsa", "Ancestor")]
+    [InlineData("HKLM", "SYSTEM", "Ancestor")]
+    [InlineData("HKLM", "", "Ancestor")]
+    [InlineData("HKLM", "SOFTWARE", "Ancestor")]
+    [InlineData("HKLM", @"SOFTWARE\EMHA\Collector", "Blocked")]
+    [InlineData("HKLM", @"SOFTWARE\Mozilla", "Allowed")]
+    [InlineData("HKLM", @"SYSTEM\CurrentControlSet\Services", "Allowed")]
+    [InlineData("HKLM", @"SYSTEM\Setup", "Allowed")]
+    [InlineData("HKU", "", "Ancestor")]
+    [InlineData("HKU", @"S-1-5-21-1-2-3-1001\Software\SimonTatham", "Blocked")]
+    [InlineData("HKU", "S-1-12-1-5-6", "Blocked")]
+    [InlineData("HKU", "S-1-5-21-1-2-3-1001_Classes", "Blocked")]
+    [InlineData("HKU", @".DEFAULT\Software", "Allowed")]
+    [InlineData("HKU", "S-1-5-18", "Allowed")]
+    [InlineData("HKCU", "Software", "Allowed")]
+    [InlineData("HKCR", "", "Allowed")]
+    public void RegistryAccess_blocklist(string hive, string path, string expected) =>
+        Assert.Equal(expected, ToolRules.RegistryAccess(hive, path).ToString());
+
+    // Review Nr. 2 — Positivliste: nur SYSTEM, Administratoren, TrustedInstaller dürfen schreiben und besitzen.
+    private const string TI = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+    [Fact]
+    public void UntrustedWriter_typical_program_files_acl_is_trusted()
+    {
+        var aces = new[]
+        {
+            new ToolRules.Ace(TI, 0x1F01FF, true, false),
+            new ToolRules.Ace("S-1-5-18", 0x1301BF, true, false),
+            new ToolRules.Ace("S-1-5-32-544", 0x1301BF, true, false),
+            new ToolRules.Ace("S-1-5-32-545", 0x1200A9, true, false),          // Benutzer: lesen/ausführen
+            new ToolRules.Ace("S-1-15-2-1", 0x1200A9, true, false),            // ALL APPLICATION PACKAGES
+            new ToolRules.Ace("S-1-3-0", 0x10000000, true, true),             // CREATOR OWNER, nur vererbt
+        };
+        Assert.Equal("", ToolRules.UntrustedWriter(aces, TI));
+        Assert.Equal("", ToolRules.UntrustedWriter(aces, "S-1-5-32-544"));
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-513", 0x1301BF)]       // Domänen-Benutzer: Ändern
+    [InlineData("S-1-5-21-1-2-3-1001", 0x2)]           // ein bestimmter Benutzer: Datei schreiben
+    [InlineData("S-1-1-0", 0x40000)]                  // Jeder: Rechte ändern
+    [InlineData("S-1-5-11", 0x80000)]                 // Authentifizierte: Besitz übernehmen
+    [InlineData("S-1-5-32-545", 0x40)]                // Benutzer: Unterobjekte löschen
+    [InlineData("S-1-5-4", 0x40000000)]               // INTERAKTIV: GENERIC_WRITE
+    public void UntrustedWriter_flags_any_other_writer(string sid, long rights)
+    {
+        var aces = new[] { new ToolRules.Ace("S-1-5-18", 0x1F01FF, true, false), new ToolRules.Ace(sid, rights, true, false) };
+        Assert.Equal(sid, ToolRules.UntrustedWriter(aces, "S-1-5-18"));
+    }
+
+    [Fact]
+    public void UntrustedWriter_checks_owner_and_ignores_deny_and_inherit_only()
+    {
+        var aces = new[]
+        {
+            new ToolRules.Ace("S-1-5-21-1-2-3-1001", 0x1F01FF, false, false),   // Verweigern zählt nicht als Schreibrecht
+            new ToolRules.Ace("S-1-5-21-1-2-3-1001", 0x1F01FF, true, true),     // gilt nur für Unterobjekte
+        };
+        Assert.Equal("", ToolRules.UntrustedWriter(aces, "S-1-5-18"));
+        Assert.StartsWith("Besitzer", ToolRules.UntrustedWriter(aces, "S-1-5-21-1-2-3-1001"));
+        Assert.StartsWith("Besitzer", ToolRules.UntrustedWriter(aces, null));
+    }
+
+    // Review Nr. 6: Konsole vor allem; sonst nur eine eindeutige Sitzung.
+    [Fact]
+    public void PickSession_prefers_console_and_refuses_ambiguity()
+    {
+        Assert.Equal(-1, ToolRules.PickSession(Array.Empty<int>(), 1));
+        Assert.Equal(1, ToolRules.PickSession(new[] { 3, 1 }, 1));
+        Assert.Equal(0, ToolRules.PickSession(new[] { 3 }, 1));
+        Assert.Equal(-2, ToolRules.PickSession(new[] { 3, 4 }, 1));
+    }
+
+    // Nutzervorgabe: die Deinstallation entfernt die per TASK_CREATE angelegten Aufgaben.
+    [Fact]
+    public void RemoveCreatedTasksScript_clears_only_the_create_root()
+    {
+        var s = ToolRules.RemoveCreatedTasksScript();
+        Assert.Contains(@"$s.GetFolder('\EMHA\Aufgaben')", s);
+        Assert.Contains(@"$s.GetFolder('\EMHA').DeleteFolder('Aufgaben', 0)", s);
+        Assert.Contains("DeleteTask($t.Name, 0)", s);
+        Assert.Contains("GetTasks(1)", s);   // auch versteckte
+        Assert.DoesNotContain("GetFolder('\\')", s);
     }
 }
 

@@ -45,7 +45,7 @@ internal static class TaskTools
     public static CommandRunner.Outcome Run(string path) => Change(path, "run", "/Run", "gestartet");
 
     public static CommandRunner.Outcome Enable(string path, bool enabled) =>
-        Change(path, "enable", "/Change", enabled ? "eingeschaltet" : "ausgeschaltet", enabled ? "/ENABLE" : "/DISABLE");
+        Change(path, enabled ? "enable" : "disable", "/Change", enabled ? "eingeschaltet" : "ausgeschaltet", enabled ? "/ENABLE" : "/DISABLE");
 
     public static CommandRunner.Outcome Delete(string path) => Change(path, "delete", "/Delete", "gelöscht", "/F");
 
@@ -65,7 +65,7 @@ internal static class TaskTools
         var folder = CommandRunner.Str(pars, "folder");
         var path = Core.ToolRules.TaskCreatePath(name, folder);
         if (path is null) return new(false, 2, "Ungültiger Name oder Ordner");
-        var command = CommandRunner.Str(pars, "command");
+        var command = CommandRunner.Str(pars, "command").Trim();   // geprüfter = benutzter Wert (Review Nr. 12)
         var why = Core.ToolRules.ExeAllowed(command, ProcessTools.AllowedRoots());
         if (why.Length > 0) return new(false, 2, why);
         if (!File.Exists(command)) return new(false, 2, "Programm nicht gefunden");

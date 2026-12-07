@@ -9,7 +9,8 @@
 
 const TASK_STATE = { bereit: ["ok", "bereit"], "läuft": ["info", "läuft"], ausgeschaltet: ["info", "ausgeschaltet"], wartet: ["warn", "wartet"] };
 const TASK_TRIGGERS = [["daily", "Täglich"], ["weekly", "Wöchentlich"], ["once", "Einmal"], ["logon", "Bei Anmeldung"], ["startup", "Beim Systemstart"]];
-const TASK_DAYS = [["MON", "Montag"], ["TUE", "Dienstag"], ["WED", "Mittwoch"], ["THU", "Donnerstag"], ["FRI", "Freitag"], ["SAT", "Samstag"], ["SUN", "Sonntag"]];
+const TASK_GUARDED = /^\\Microsoft\\Windows\\(?:Windows Defender|WindowsUpdate|UpdateOrchestrator|WaaSMedic|Backup|FileHistory|SystemRestore|ExploitGuard)\\/i;
+const TASK_DAYS =[["MON", "Montag"], ["TUE", "Dienstag"], ["WED", "Mittwoch"], ["THU", "Donnerstag"], ["FRI", "Freitag"], ["SAT", "Samstag"], ["SUN", "Sonntag"]];
 
 function taskResultBadge(t) {
   if (t.lastResult === null || t.lastResult === undefined) return rmmStatusBadge("info", "–");
@@ -72,10 +73,12 @@ function renderTasksTool(panel, agent) {
             const actions = [];
             if (mayControl && !t.protected) {
               actions.push(`<button type="button" class="btn btn-ghost btn-sm" data-task="run" data-path="${escapeHtml(t.path)}">Ausführen</button>`);
-              actions.push(t.state === "ausgeschaltet"
-                ? `<button type="button" class="btn btn-ghost btn-sm" data-task="on" data-path="${escapeHtml(t.path)}">Einschalten</button>`
-                : `<button type="button" class="btn btn-ghost btn-sm" data-task="off" data-path="${escapeHtml(t.path)}">Ausschalten</button>`);
-              if (!/^\\Microsoft\\/i.test(t.path)) actions.push(`<button type="button" class="btn btn-ghost btn-sm" data-task="delete" data-path="${escapeHtml(t.path)}">Löschen …</button>`);
+              // Schutz-Aufgaben von Windows (Virenschutz, Updates, Sicherung) nur ausführen — Server und Agent
+              // lehnen Aus/Löschen ab (command-state.js taskChangeError).
+              const guarded = TASK_GUARDED.test(t.path);
+              if (t.state === "ausgeschaltet") actions.push(`<button type="button" class="btn btn-ghost btn-sm" data-task="on" data-path="${escapeHtml(t.path)}">Einschalten</button>`);
+              else if (!guarded) actions.push(`<button type="button" class="btn btn-ghost btn-sm" data-task="off" data-path="${escapeHtml(t.path)}">Ausschalten</button>`);
+              if (!guarded && !/^\\Microsoft\\/i.test(t.path)) actions.push(`<button type="button" class="btn btn-ghost btn-sm" data-task="delete" data-path="${escapeHtml(t.path)}">Löschen …</button>`);
             }
             return `<tr>
               <th scope="row" data-label="Aufgabe"><span>${escapeHtml(t.name)}</span>

@@ -310,7 +310,8 @@ Welle H. Alles Neue ist **standardmäßig aus** bzw. nur lesend: ohne `signedCom
 (`FILE_PUSH`, `FILE_MKDIR`, `FILE_RENAME`, `FILE_COPY`, `FILE_MOVE`, `FILE_DELETE`), Registry-Schreiben
 (`REG_SET_VALUE`, `REG_DELETE_VALUE`, `REG_CREATE_KEY`, `REG_DELETE_KEY`), **`REMOTE_INSTALL`** (lädt eine
 EXE und startet sie als SYSTEM — im Format nicht genannt, ohne Signatur aber der Weg an enforce vorbei), seit
-2.9 **`PROCESS_START`** und **`TASK_CREATE`** (Programm starten, Aufgabe mit Befehl hinterlegen) und
+2.9 **`PROCESS_START`**, **`TASK_CREATE`** (Programm starten, Aufgabe mit Befehl hinterlegen) sowie **`TASK_RUN`**,
+**`TASK_ENABLE`**, **`TASK_DELETE`** (bestehende Aufgaben; Review Paket B Nr. 3) und
 auf Servern `REBOOT`, **`SHUTDOWN`** und **`REBOOT_PROMPT`** (startet ohne angemeldeten Benutzer sofort neu)
 — nach der eigenen Einordnung des Agenten (`ProductOptions\ProductType` ServerNT/LanmanNT; unlesbar gilt als
 Server). Nicht: `WINGET_INSTALL` (nur aus dem Katalog), `LAPS_ROTATE`/`BITLOCKER_BACKUP` (kein Code; die
@@ -533,28 +534,51 @@ Inventar-Tiefe; neue Typen im Katalog mit `minAgent: "2.9.0"`, ältere Agenten b
 | `REG_SEARCH` {hive, path, pattern, in, max, timeoutSeconds} | Text in Schlüsseln, Wertnamen, Daten (Groß/klein egal, kein Muster); 200 000 Schlüssel, Zeitlimit | `rmm.registry.read` / `registryAccess` | nein |
 | `REG_EXPORT` {transferId, hive, path} | `reg.exe export` → Übertragungskanal von FILE_PULL, höchstens 4 MB | `rmm.registry.read` / `registryAccess` | nein |
 | `TASK_LIST` {includeMicrosoft} | `Get-ScheduledTask` + `Get-ScheduledTaskInfo` als JSON (sprachunabhängig) | `rmm.service.read` / `toolsEnabled` | nein |
-| `TASK_RUN`, `TASK_ENABLE`, `TASK_DELETE` {path} | `schtasks /Run`, `/Change /ENABLE|/DISABLE`, `/Delete` | `rmm.service.control` / `toolsEnabled` | nein |
+| `TASK_RUN`, `TASK_ENABLE`, `TASK_DELETE` {path} | `schtasks /Run`, `/Change /ENABLE|/DISABLE`, `/Delete` | `rmm.service.control` / `toolsEnabled` | ja |
 | `TASK_CREATE` {name, folder, trigger, time, date, day, command, args, runAs, highest} | Aufgaben-XML (`Core/TaskXml.cs`) → `schtasks /Create /XML`, nur unter `\EMHA\Aufgaben\`, ohne `/F` | `rmm.script.run` / `scriptsEnabled` | ja |
 
 **Sicherheit (Agentseite, `Core/ToolRules.cs`, `Tools/UserRun.cs`):**
 - `runAs`: fehlt → SYSTEM wie bisher; ein unbekannter Wert ist ein Fehler, nie stillschweigend SYSTEM. doku lehnt
   `runAs: "user"` an Agenten < 2.9 ab (`command-state.js paramsMinAgent`) — ein 2.8-Agent liefe sonst als SYSTEM.
 - Ohne aktive Sitzung: `failed` „Kein angemeldeter Benutzer“, nie ersatzweise SYSTEM. Mehrere Sitzungen
-  (Terminalserver): die Konsolensitzung, sonst die erste aktive; das Ergebnis nennt Benutzer und Sitzung.
+  (Terminalserver): die Konsolensitzung, sonst die einzige aktive; mehrere aktive ohne Konsole → `failed` „Mehrere
+  Benutzer angemeldet“ (`ToolRules.PickSession`). Das Ergebnis nennt Benutzer und Sitzung. Schlägt
+  `CreateEnvironmentBlock` fehl, startet nichts (sonst erbte der Prozess die SYSTEM-Umgebung).
 - Geheime Skriptparameter nie in einen Benutzerprozess (der Benutzer kann dessen Umgebung lesen): doku lehnt beim
   Anlegen ab, der Agent noch einmal.
 - Benutzerprozess erbt nur die Pipe-Enden (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), startet angehalten, kommt ins
-  Job-Objekt des Befehls (Abbruch erreicht ihn), Skriptdatei in `%SystemRoot%\Temp\emha-run-<id>` mit ACL nur
-  SYSTEM/Administratoren/dieser Benutzer (lesen), danach gelöscht.
+  Job-Objekt des Befehls (Abbruch erreicht ihn). Die Pipe-Enden sind nur unter einer Sperre direkt um
+  `CreateProcessAsUser` vererbbar. Skriptdatei im geschützten Datenordner (`…\Collector\userrun\<id>`, nicht mehr
+  `Windows\Temp`, wo ein Benutzer den Ordner vorab anlegen könnte), ACL nur SYSTEM/Administratoren/dieser Benutzer
+  (lesen); Besitzer und „kein Reparse-Point“ werden nach dem Anlegen geprüft, danach gelöscht. Der Benutzer kann
+  Ausgabe und Exitcode seines Laufs fälschen und das Skript lesen — keine Kennwörter fest ins Skript schreiben.
+- `runAs` ist nicht Teil der Skriptsignatur (Stufe 1): ein signiertes Skript darf als SYSTEM oder als Benutzer laufen
+  (Review Nr. 7, bewusst so — SYSTEM erlaubt die Skriptsignatur ohnehin). RUN_POWERSHELL/RUN_CMD binden `runAs` über
+  die Befehlssignatur.
 - `PROCESS_START`/`TASK_CREATE`: nur `.exe` mit Laufwerkspfad unter `%ProgramFiles%`, `%ProgramFiles(x86)%`,
-  `%SystemRoot%` (Textprüfung ohne `..`, Kurznamen, Datenströme, UNC) **und** weder die Datei noch ein Ordner darüber
-  ist für Jeder/Authentifizierte Benutzer/Benutzer/INTERAKTIV beschreibbar (fängt `Windows\Temp`, `System32\Tasks`
-  und schlecht installierte Programme). Die „Bibliotheksskript-Ablage“ der Spec gibt es nicht — nicht gebaut.
-- Aufgaben: die eigenen des Agenten (`\EMHA\Collector …`, `\EmhaAgentUninstall`) lassen sich weder ausführen noch
-  schalten noch löschen; Windows-Aufgaben (`\Microsoft\…`) schalten ja, löschen nie. Angelegte Aufgaben bleiben
-  bei einer Deinstallation stehen (der Ordner `\EMHA` wird dann nicht leer und bleibt).
+  `%SystemRoot%` (Textprüfung ohne `..`, Kurznamen, Datenströme, UNC) **und** an der Datei und den Ordnern darüber
+  darf außer SYSTEM, Administratoren und TrustedInstaller niemand etwas ändern (Positivliste inkl. Rechte ändern, Besitz
+  übernehmen, löschen, GENERIC_WRITE; der Besitzer muss einer der drei sein — `ToolRules.UntrustedWriter`). Kein
+  Bestandteil des Pfads darf ein Reparse-Point sein, `GetFinalPathNameByHandle` muss den geprüften Pfad liefern, und
+  bei PROCESS_START bleibt die Datei bis zum Start ohne Schreib-/Löschfreigabe offen (TOCTOU). Lokal geprüft: 40
+  Programme unter Programme und System32 ok, eine Kopie im Benutzerprofil und `Windows\Temp` abgelehnt. Die
+  Pfadprüfung ist keine Sicherheitsgrenze (`cmd.exe`, `powershell.exe`, `rundll32.exe` mit Argumenten = beliebiger
+  Code) — die Grenze sind Signatur, `rmm.script.run` und `scriptsEnabled`. Die ACL wird nur beim Anlegen einer
+  Aufgabe geprüft. Die „Bibliotheksskript-Ablage“ der Spec gibt es nicht — nicht gebaut.
+- Aufgabenpfade ohne leere, `.`/`..`-Bestandteile und ohne Punkt/Leerzeichen am Rand (`ToolRules.TaskPathError`,
+  ebenso doku `taskChangeError`). Geschützt: ganz `\EMHA\` außer `\EMHA\Aufgaben\` sowie `\EmhaAgent…` (weder
+  ausführen noch schalten noch löschen); Windows-Aufgaben (`\Microsoft\…`) schalten ja, löschen nie; Schutz-Aufgaben
+  unter `\Microsoft\Windows\` (Windows Defender, WindowsUpdate, UpdateOrchestrator, WaaSMedic, Backup, FileHistory,
+  SystemRestore, ExploitGuard) nur ausführen und einschalten. Die Deinstallation löscht alle Aufgaben und Ordner
+  unter `\EMHA\Aufgaben` (`ToolRules.RemoveCreatedTasksScript`, vor dem Ordner `\EMHA`).
+- Registry-Sperrliste für Suchen und Exportieren (`ToolRules.RegistryAccess`, doku `registryAccess`): `HKLM\SAM`,
+  `HKLM\SECURITY`, `SYSTEM\<ControlSet>\Control\Lsa\{JD,Skew1,GBG,Data}`, `HKLM\SOFTWARE\EMHA`, unter HKU alles außer
+  `.DEFAULT` und den Dienstkonten. Der Export lehnt auch Schlüssel ab, die einen gesperrten enthalten (`HKLM\SYSTEM`,
+  `HKLM\SOFTWARE`); die Suche überspringt gesperrte Teilbäume. REG_LIST sperrt SAM/SECURITY/LSA/Agent ebenfalls, HKU
+  bleibt dort lesbar. Suche: Warteschlange höchstens 50 000; der Export bricht `reg.exe` ab, sobald die Datei 4 MB
+  übersteigt.
 
-**Tests:** `ToolRulesTests`, `TaskXmlTests` (53 xUnit-Fälle: runAs, Pfadregeln, Befehlszeilen-Quoting,
+**Tests:** `ToolRulesTests`, `TaskXmlTests` (103 xUnit-Fälle, 50 davon aus der Review-Nacharbeit: runAs, Pfadregeln, Befehlszeilen-Quoting,
 Aufgabenpfade, XML je Auslöser, Liste aus echter `Get-ScheduledTask`-Ausgabe). doku: `agent29-paket-b.test.js`.
 
 ### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, Paket B)

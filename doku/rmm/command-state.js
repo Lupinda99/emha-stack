@@ -41,6 +41,54 @@ const TASK_NAME_RE = /^[A-Za-z0-9ÄÖÜäöüß][A-Za-z0-9ÄÖÜäöüß ._-]{0,
 // darf (Programme/Windows), prüft der Agent gegen seine eigenen Umgebungsordner (Core/ToolRules.cs).
 const EXE_PATH_SPEC = { ...WIN_PATH_SPEC, re: /^[A-Za-z]:\\[^*?"<>|]*\.exe$/i };
 const ARGS_SPEC = { kind: "text", max: 2000, optional: true };
+
+// Sperrliste für Registry-Suche und -Export (Review Paket B, Nr. 1) — dieselbe Regel wie im Agenten
+// (Core/ToolRules.RegistryAccess), Testfälle in agent29-paket-b.test.js und ToolRulesTests.cs gleich
+// halten. "blocked": im gesperrten Bereich (HKLM\SAM, HKLM\SECURITY, Lsa\JD/Skew1/GBG/Data, die
+// Schlüssel des Agenten HKLM\SOFTWARE\EMHA, unter HKU alles außer .DEFAULT und den Dienstkonten);
+// "ancestor": enthält einen gesperrten Bereich (Export abgelehnt, Suche überspringt ihn); sonst "allowed".
+const LSA_SECRET_KEYS = ["jd", "skew1", "gbg", "data"];
+const SYSTEM_USER_HIVES = [".default", "s-1-5-18", "s-1-5-19", "s-1-5-20"];
+function registryAccess(hive, path) {
+  const s = String(path || "").split("\\").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (hive === "HKU") {
+    if (s.length === 0) return "ancestor";
+    return SYSTEM_USER_HIVES.includes(s[0]) ? "allowed" : "blocked";
+  }
+  if (hive !== "HKLM") return "allowed";
+  if (s.length === 0) return "ancestor";
+  if (s[0] === "sam" || s[0] === "security") return "blocked";
+  if (s[0] === "software" && s[1] === "emha") return "blocked";
+  if (s[0] === "software" && s.length === 1) return "ancestor";
+  if (s[0] !== "system") return "allowed";
+  if (s.length === 1) return "ancestor";
+  if (!/^(?:currentcontrolset|controlset\d{3})$/.test(s[1])) return "allowed";
+  if (s.length === 2) return "ancestor";
+  if (s[2] !== "control") return "allowed";
+  if (s.length === 3) return "ancestor";
+  if (s[3] !== "lsa") return "allowed";
+  if (s.length === 4) return "ancestor";
+  return LSA_SECRET_KEYS.includes(s[4]) ? "blocked" : "allowed";
+}
+const REGISTRY_BLOCKED_TEXT = "Dieser Schlüssel ist gesperrt (Kontendatenbank, LSA-Geheimnisse, Agent, Benutzer-Hives unter HKU).";
+
+// Aufgabenpfade (Review Nr. 4/3, wie Core/ToolRules.TaskPathError/IsAgentTask/TaskChangeAllowed):
+// keine leeren, „."/„.."-Bestandteile und keine mit Punkt oder Leerzeichen am Rand; die Aufgaben des
+// Agenten (\EMHA\… außer \EMHA\Aufgaben\…, \EmhaAgent…) und Schutz-Aufgaben von Windows (Virenschutz,
+// Updates, Sicherung) nicht aus-/abschalten. Der Agent prüft dasselbe noch einmal.
+const TASK_CREATE_ROOT = "\\EMHA\\Aufgaben\\";
+const PROTECTED_WINDOWS_TASK_FOLDERS = ["Windows Defender", "WindowsUpdate", "UpdateOrchestrator", "WaaSMedic", "Backup", "FileHistory", "SystemRestore", "ExploitGuard"]
+  .map((f) => `\\microsoft\\windows\\${f.toLowerCase()}\\`);
+function taskChangeError(path, action) {
+  const p = String(path || "");
+  if (p.slice(1).split("\\").some((s) => s.length === 0 || s.trim() !== s || s.endsWith("."))) return "Aufgabenpfad enthält leere oder relative Bestandteile.";
+  const l = p.toLowerCase();
+  if (l.startsWith("\\emhaagent") || (l.startsWith("\\emha\\") && !l.startsWith(TASK_CREATE_ROOT.toLowerCase()))) return "Aufgaben des Agenten selbst lassen sich hier nicht ändern.";
+  if ((action === "disable" || action === "delete") && PROTECTED_WINDOWS_TASK_FOLDERS.some((f) => l.startsWith(f))) return "Schutz-Aufgaben von Windows (Virenschutz, Updates, Sicherung) werden nicht aus- oder abgeschaltet.";
+  if (action === "delete" && l.startsWith("\\microsoft\\")) return "Aufgaben von Windows (\\Microsoft\\…) werden nicht gelöscht — höchstens ausgeschaltet.";
+  return null;
+}
+
 const COMMAND_TYPES = {
   RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
@@ -122,11 +170,12 @@ const COMMAND_TYPES = {
   TASK_LIST:   { label: "Geplante Aufgaben anzeigen", expiresMinutes: 5, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true,
                  minAgent: "2.9.0", params: { includeMicrosoft: { kind: "bool", optional: true } } },
   TASK_RUN:    { label: "Geplante Aufgabe ausführen", expiresMinutes: 10, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
-                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC } },
+                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC }, check: (p) => taskChangeError(p.path, "run") },
   TASK_ENABLE: { label: "Geplante Aufgabe ein-/ausschalten", expiresMinutes: 10, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
-                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC, enabled: { kind: "bool" } } },
+                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC, enabled: { kind: "bool" } },
+                 check: (p) => taskChangeError(p.path, p.enabled ? "enable" : "disable") },
   TASK_DELETE: { label: "Geplante Aufgabe löschen", expiresMinutes: 10, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
-                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC } },
+                 minAgent: "2.9.0", params: { path: TASK_PATH_SPEC }, check: (p) => taskChangeError(p.path, "delete") },
   TASK_CREATE: {
     label: "Geplante Aufgabe anlegen", expiresMinutes: 30, permission: "rmm.script.run", lane: "interactive", capability: "scriptsEnabled", minAgent: "2.9.0",
     params: {
@@ -193,7 +242,9 @@ const COMMAND_TYPES = {
 
   // Registry (Kap. 82): lokale Registry-API des Agenten, kein Remote-Registry-Dienst.
   REG_LIST:         { label: "Registry anzeigen", expiresMinutes: 5, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", audit: "read", result: true,
-                      params: { hive: REG_HIVE_SPEC, path: { ...REG_PATH_SPEC, optional: true } } },
+                      params: { hive: REG_HIVE_SPEC, path: { ...REG_PATH_SPEC, optional: true } },
+                      // HKU bleibt hier lesbar (Einstellungen angemeldeter Benutzer); gesperrt nur SAM/SECURITY/LSA/Agent.
+                      check: (p) => (p.hive !== "HKU" && registryAccess(p.hive, p.path) === "blocked" ? REGISTRY_BLOCKED_TEXT : null) },
   REG_SET_VALUE:    { label: "Registry-Wert setzen", expiresMinutes: 10, permission: "rmm.registry.write", lane: "interactive", capability: "registryAccess", capabilityLevel: "full",
                       params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC, name: { kind: "text", max: 255, optional: true },
                                 type: { kind: "enum", values: ["REG_SZ", "REG_EXPAND_SZ", "REG_DWORD", "REG_QWORD", "REG_MULTI_SZ", "REG_BINARY"] },
@@ -211,9 +262,12 @@ const COMMAND_TYPES = {
                       minAgent: "2.9.0",
                       params: { hive: REG_HIVE_SPEC, path: { ...REG_PATH_SPEC, optional: true }, pattern: { kind: "text", max: 200 },
                                 in: { kind: "list", maxItems: 3, item: { kind: "enum", values: ["keys", "values", "data"] }, optional: true },
-                                max: { kind: "int", min: 1, max: 500, optional: true }, timeoutSeconds: { kind: "int", min: 5, max: 120, optional: true } } },
+                                max: { kind: "int", min: 1, max: 500, optional: true }, timeoutSeconds: { kind: "int", min: 5, max: 120, optional: true } },
+                      // Gesperrte Teilbäume überspringt der Agent; HKU ohne Pfad hieße „alle Benutzer-Hives".
+                      check: (p) => (registryAccess(p.hive, p.path) === "blocked" || (p.hive === "HKU" && !String(p.path || "").trim()) ? REGISTRY_BLOCKED_TEXT : null) },
   REG_EXPORT:       { label: "Registry exportieren", expiresMinutes: 30, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", dedicatedRoute: true,
-                      minAgent: "2.9.0", params: { transferId: UUID_SPEC, hive: REG_HIVE_SPEC, path: REG_PATH_SPEC } },
+                      minAgent: "2.9.0", params: { transferId: UUID_SPEC, hive: REG_HIVE_SPEC, path: REG_PATH_SPEC },
+                      check: (p) => (registryAccess(p.hive, p.path) !== "allowed" ? `${REGISTRY_BLOCKED_TEXT} Ein Schlüssel, der einen gesperrten enthält, wird nicht exportiert.` : null) },
 
   // Live-Terminal (Kap. 86, Interactive Mode). Der Befehl startet nur die Sitzung; Ein- und Ausgabe
   // laufen über den Terminal-Kanal (lib/terminal-hub.js). Recht je Shell prüft terminal-routes.js.
@@ -321,6 +375,9 @@ const SIGNED_ALWAYS = [
   "REMOTE_INSTALL",
   // Agent 2.9 (Paket B): ein Programm starten und eine Aufgabe hinterlegen, die später Code ausführt.
   "PROCESS_START", "TASK_CREATE",
+  // Review Paket B Nr. 3: bestehende Aufgaben ausführen, schalten, löschen — sonst baut ein manipulierter
+  // Kanal ohne Signatur Schutz ab (Backup-/Virenschutz-Aufgaben) oder startet vorhandene SYSTEM-Aufgaben.
+  "TASK_RUN", "TASK_ENABLE", "TASK_DELETE",
 ];
 // Neustart, Herunterfahren und die Neustart-Rückfrage (startet ohne angemeldeten Benutzer sofort neu).
 const SIGNED_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
@@ -636,5 +693,5 @@ module.exports = {
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
   KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
-  paramsMinAgent, runsAsUser, runContextText,
+  paramsMinAgent, runsAsUser, runContextText, registryAccess, taskChangeError,
 };

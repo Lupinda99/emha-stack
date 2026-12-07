@@ -23,10 +23,12 @@ test("Neue Typen: erst ab Agent 2.9, ältere Agenten kennen sie nicht", () => {
   }
 });
 
-test("Signaturpflicht: Programm starten und Aufgabe anlegen ja, Lesen/Schalten nein", () => {
+test("Signaturpflicht: Programm starten und alle Aufgaben-Änderungen ja, Lesen nein", () => {
   assert.equal(cs.commandDef("PROCESS_START").signed, true);
   assert.equal(cs.commandDef("TASK_CREATE").signed, true);
-  for (const t of ["REG_SEARCH", "REG_EXPORT", "TASK_LIST", "TASK_RUN", "TASK_ENABLE", "TASK_DELETE"]) assert.equal(cs.commandDef(t).signed, false, t);
+  for (const t of ["REG_SEARCH", "REG_EXPORT", "TASK_LIST"]) assert.equal(cs.commandDef(t).signed, false, t);
+  // Review Nr. 3: Aufgaben ausführen/schalten/löschen nur signiert (im Agenten fest, SignaturePolicy.Always).
+  for (const t of ["TASK_RUN", "TASK_ENABLE", "TASK_DELETE"]) assert.equal(cs.commandDef(t).signed, true, t);
   assert.ok(cs.SIGNED_ALWAYS.includes("PROCESS_START") && cs.SIGNED_ALWAYS.includes("TASK_CREATE"));
 });
 
@@ -92,7 +94,7 @@ test("PROCESS_START: nur eine .exe mit Laufwerkspfad", () => {
 
 test("REG_SEARCH / REG_EXPORT: Parameter", () => {
   ok("REG_SEARCH", { hive: "HKLM", pattern: "Mozilla" });
-  ok("REG_SEARCH", { hive: "HKU", path: "S-1-5-21\\Software", pattern: "x", in: ["keys", "data"], max: 500, timeoutSeconds: 120 });
+  ok("REG_SEARCH", { hive: "HKU", path: "S-1-5-18\\Software", pattern: "x", in: ["keys", "data"], max: 500, timeoutSeconds: 120 });
   bad("REG_SEARCH", { hive: "HKLM" });
   bad("REG_SEARCH", { hive: "HKLM", pattern: "x", in: ["files"] });
   bad("REG_SEARCH", { hive: "HKLM", pattern: "x", max: 501 });
@@ -205,4 +207,51 @@ test("rmmAgentAtLeast vergleicht numerisch", () => {
   assert.equal(fn({ agent_version: "2.10.1" }, "2.9.0"), true);
   assert.equal(fn({ agent_version: "2.8.12" }, "2.9.0"), false);
   assert.equal(fn({}, "2.9.0"), false);
+});
+
+// --- Nacharbeit Review (2026-12-08) ---------------------------------------------------------------
+// Dieselben Fälle stehen in agent/Emha.Collector.Tests/ToolRulesTests.cs (RegistryAccess) — gleich halten.
+test("Review Nr. 1: Sperrliste Registry — SAM, SECURITY, LSA-Geheimnisse, Agent, fremde Benutzer-Hives", () => {
+  const cases = [
+    ["HKLM", "SAM", "blocked"], ["HKLM", "sam\\SAM\\Domains", "blocked"], ["HKLM", "SECURITY\\Policy\\Secrets", "blocked"],
+    ["HKLM", "\\SAM\\", "blocked"], ["HKLM", " SAM ", "blocked"],
+    ["HKLM", "SYSTEM\\CurrentControlSet\\Control\\Lsa\\JD", "blocked"], ["HKLM", "SYSTEM\\ControlSet001\\Control\\Lsa\\Skew1", "blocked"],
+    ["HKLM", "SYSTEM\\CurrentControlSet\\Control\\Lsa\\GBG", "blocked"], ["HKLM", "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Data", "blocked"],
+    ["HKLM", "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos", "allowed"],
+    ["HKLM", "SYSTEM\\CurrentControlSet\\Control\\Lsa", "ancestor"], ["HKLM", "SYSTEM", "ancestor"], ["HKLM", "", "ancestor"],
+    ["HKLM", "SOFTWARE", "ancestor"], ["HKLM", "SOFTWARE\\EMHA\\Collector", "blocked"], ["HKLM", "SOFTWARE\\Mozilla", "allowed"],
+    ["HKLM", "SYSTEM\\CurrentControlSet\\Services", "allowed"], ["HKLM", "SYSTEM\\Setup", "allowed"],
+    ["HKU", "", "ancestor"], ["HKU", "S-1-5-21-1-2-3-1001\\Software\\SimonTatham", "blocked"], ["HKU", "S-1-12-1-5-6", "blocked"],
+    ["HKU", "S-1-5-21-1-2-3-1001_Classes", "blocked"], ["HKU", ".DEFAULT\\Software", "allowed"], ["HKU", "S-1-5-18", "allowed"],
+    ["HKCU", "Software", "allowed"], ["HKCR", "", "allowed"],
+  ];
+  for (const [hive, p, want] of cases) assert.equal(cs.registryAccess(hive, p), want, `${hive}\\${p}`);
+  const T = "00000000-0000-4000-8000-000000000000";
+  bad("REG_EXPORT", { transferId: T, hive: "HKLM", path: "SAM" });
+  bad("REG_EXPORT", { transferId: T, hive: "HKLM", path: "SYSTEM" });            // enthält Lsa\JD …
+  bad("REG_EXPORT", { transferId: T, hive: "HKU", path: "S-1-5-21-1-2-3-1001\\Software" });
+  ok("REG_EXPORT", { transferId: T, hive: "HKLM", path: "SOFTWARE\\Mozilla" });
+  bad("REG_SEARCH", { hive: "HKLM", path: "SECURITY", pattern: "x" });
+  bad("REG_SEARCH", { hive: "HKU", pattern: "x" });                               // alle Benutzer-Hives
+  ok("REG_SEARCH", { hive: "HKLM", pattern: "x" });                               // Agent überspringt gesperrte Teile
+  bad("REG_LIST", { hive: "HKLM", path: "SAM\\SAM" });
+  ok("REG_LIST", { hive: "HKLM", path: "SYSTEM" });
+  ok("REG_LIST", { hive: "HKU", path: "S-1-5-21-1-2-3-1001\\Software" });       // Ansehen bleibt (Bestand)
+});
+
+test("Review Nr. 3/4: Aufgabenpfade — relative Bestandteile, Agent-Ordner, Schutz-Aufgaben von Windows", () => {
+  bad("TASK_RUN", { path: "\\EMHA\\Aufgaben\\..\\Collector Messwerte" });
+  bad("TASK_RUN", { path: "\\EMHA\\Aufgaben\\.\\X" });
+  bad("TASK_RUN", { path: "\\Kunde\\Backup." });
+  bad("TASK_RUN", { path: "\\Kunde \\Backup" });
+  bad("TASK_DELETE", { path: "\\EMHA\\Collector Inventar" });
+  bad("TASK_ENABLE", { path: "\\EMHA\\Irgendwas Neues", enabled: false });       // ganz \EMHA\ geschützt
+  bad("TASK_RUN", { path: "\\EmhaAgentUninstall" });
+  ok("TASK_DELETE", { path: "\\EMHA\\Aufgaben\\Wartung\\Neustart" });
+  bad("TASK_ENABLE", { path: "\\Microsoft\\Windows\\Windows Defender\\Windows Defender Scheduled Scan", enabled: false });
+  ok("TASK_ENABLE", { path: "\\Microsoft\\Windows\\Windows Defender\\Windows Defender Scheduled Scan", enabled: true });
+  ok("TASK_RUN", { path: "\\Microsoft\\Windows\\Windows Defender\\Windows Defender Scheduled Scan" });
+  bad("TASK_ENABLE", { path: "\\Microsoft\\Windows\\UpdateOrchestrator\\Schedule Scan", enabled: false });
+  ok("TASK_ENABLE", { path: "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater", enabled: false });
+  bad("TASK_DELETE", { path: "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater" });
 });

@@ -118,8 +118,8 @@ internal static class ScriptTools
         string? userDir = null;
         if (asUser)
         {
-            session = UserRun.ActiveSession();
-            if (session is null) return new(false, 2, "Kein angemeldeter Benutzer — nicht ausgeführt");
+            session = UserRun.ActiveSession(out var why);
+            if (session is null) return new(false, 2, why ?? "Kein angemeldeter Benutzer — nicht ausgeführt");
             // Der Datenordner des Agenten ist für Benutzer gesperrt; das Skript liegt deshalb in einem
             // eigenen Ordner, den nur dieser Benutzer (und SYSTEM/Administratoren) lesen darf.
             userDir = UserRun.UserReadableDir(session, safeId);
