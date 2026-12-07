@@ -113,7 +113,7 @@ function registerQuoteRoutes(app, deps) {
   function load(req, res) {
     const quote = Q.getQuote(db, req.params.id);
     if (!quote) { res.status(404).json({ error: "Angebot nicht gefunden" }); return null; }
-    if (!VIS.guardCustomer(db, quote.customer_ref, res)) return null;
+    if (!VIS.guardCustomer(db, quote.customer_ref, res, req.scope)) return null;
     return quote;
   }
   const out = (quote, opts = {}) => Q.quoteOut(db, quote, { names: userDisplayNames(), customerName: svc.customerName, now: now(), ...opts });
@@ -135,6 +135,7 @@ function registerQuoteRoutes(app, deps) {
       customerId = Number(req.query.customerId);
       if (!Number.isInteger(customerId) || customerId < 1) return res.status(400).json({ error: "Ungültiger Kunde" });
     }
+    if (customerId) req.scope.require(customerId); // Kundenfilter gegen den Kundenkreis
     let ticketId = null;
     if (req.query.ticketId) {
       ticketId = Number(req.query.ticketId);
@@ -142,7 +143,7 @@ function registerQuoteRoutes(app, deps) {
     }
     const result = Q.listQuotes(db, {
       status, customerId, ticketId, q: req.query.q, limit: req.query.limit, offset: req.query.offset,
-      activeCustomerSql: VIS.activeCustomerSql, customerName: svc.customerName, now: now(),
+      scope: req.scope, customerName: svc.customerName, now: now(),
     });
     res.json(result);
   });
@@ -154,12 +155,13 @@ function registerQuoteRoutes(app, deps) {
     if (body.ticketId != null && body.ticketId !== "") {
       ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(body.ticketId) || 0);
       // Ohne Sichtrecht auf das Ticket wie „gibt es nicht" (sonst landen Titel und Melder-Mail im Angebot).
-      if (!ticket || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return res.status(404).json({ error: "Ticket nicht gefunden" });
+      if (!ticket || !req.scope.has(ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return res.status(404).json({ error: "Ticket nicht gefunden" });
     }
     const customerId = Number(body.customerId || (ticket && ticket.customer_id));
+    req.scope.require(Number.isInteger(customerId) && customerId > 0 ? customerId : null); // Kunde im Rumpf
     const customer = Number.isInteger(customerId) ? svc.customerRow(customerId) : null;
     if (!customer) return res.status(400).json({ error: "Bitte einen Kunden wählen" });
-    if (!VIS.guardCustomer(db, customer.id, res)) return undefined;
+    if (!VIS.guardCustomer(db, customer.id, res, req.scope)) return undefined;
     if (ticket && ticket.customer_id !== customer.id) return res.status(400).json({ error: "Das Ticket gehört zu einem anderen Kunden" });
     const h = Q.validateHeader(body, { forCreate: true });
     if (h.error) return res.status(400).json({ error: h.error });
@@ -409,7 +411,7 @@ function portalExtension(deps, svc) {
     router.get("/quotes", (req, res) => {
       const ctx = portalCtx(req);
       if (!ctx) return res.status(404).end();
-      res.json({ quotes: Q.portalList(db, ctx, { now: now(), activeCustomerSql: VIS.activeCustomerSql }) });
+      res.json({ quotes: Q.portalList(db, ctx, { now: now() }) });
     });
 
     router.get("/quotes/:ref", (req, res) => {

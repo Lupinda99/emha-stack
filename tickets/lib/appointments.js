@@ -185,18 +185,21 @@ function rowOut(r, names) {
 // Andere Termine derselben Person, die sich mit [startsAt, endsAt) überschneiden. Abgesagte zählen
 // nicht (die Zeit ist wieder frei), erledigte schon (da war die Person ja wirklich unterwegs).
 // Termine an Tickets eines Kunden im Papierkorb bleiben außen vor — die sieht niemand mehr.
-function conflictsFor(db, { username, startsAt, endsAt, excludeId = null }, names = new Map()) {
+// Kundenkreis (`scope`, Pflicht): Überschneidungen zählen immer (die Zeit ist belegt), Nummer und
+// Titel eines Tickets außerhalb des Kreises fallen aber weg.
+function conflictsFor(db, { username, startsAt, endsAt, excludeId = null, scope }, names = new Map()) {
+  VIS.requireScope(scope, "conflictsFor");
   if (!username) return [];
   const rows = db
     .prepare(
-      `SELECT a.*, t.number AS ticket_number, t.title AS ticket_title
+      `SELECT a.*, t.number AS ticket_number, t.title AS ticket_title, t.customer_id AS ticket_customer_id
          FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
         WHERE a.username = ? AND a.status <> 'abgesagt' AND a.starts_at < ? AND a.ends_at > ? AND a.id <> ?
-          AND ${VIS.activeCustomerSql("t.customer_id")}
+          AND ${VIS.activeCustomerSql("t.customer_id", VIS.SYSTEM)}
         ORDER BY a.starts_at ASC LIMIT 20`
     )
     .all(username, endsAt, startsAt, excludeId || 0);
-  return rows.map((r) => ({
+  return rows.map((r) => (scope.has(r.ticket_customer_id) ? r : { ...r, ticket_id: null, ticket_number: null, ticket_title: "Termin" })).map((r) => ({
     id: r.id, ticketId: r.ticket_id, ticketNumber: r.ticket_number, ticketTitle: r.ticket_title,
     startsAt: r.starts_at, endsAt: r.ends_at, status: r.status, userName: names.get(r.username) || r.username,
   }));
@@ -212,7 +215,7 @@ function forTicket(db, ticketId, names) {
   // Überschneidungen je Termin mitliefern, damit die Akte das Warnzeichen ohne Zusatzabfrage zeigt.
   return rows.map((r) => {
     const out = rowOut(r, names);
-    out.conflictCount = r.status === "abgesagt" ? 0 : conflictsFor(db, { username: r.username, startsAt: r.starts_at, endsAt: r.ends_at, excludeId: r.id }).length;
+    out.conflictCount = r.status === "abgesagt" ? 0 : conflictsFor(db, { username: r.username, startsAt: r.starts_at, endsAt: r.ends_at, excludeId: r.id, scope: VIS.SYSTEM }).length;
     return out;
   });
 }
@@ -322,7 +325,7 @@ function registerAppointmentRoutes(app, deps) {
   function loadTicketOr404(id, res) {
     const ticket = getTicket.get(id);
     if (!ticket) { res.status(404).json({ error: "Nicht gefunden" }); return null; }
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return null;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, VIS.SYSTEM)) return null; // Kundenkreis: Riegel (Pfad → Ticket → Kunde) hat schon geprüft
     return ticket;
   }
 
@@ -355,7 +358,7 @@ function registerAppointmentRoutes(app, deps) {
       notifyTechnician(ticket, a, u, "geplant", now);
       return Number(info.lastInsertRowid);
     })();
-    const conflicts = conflictsFor(db, { username: a.username, startsAt: a.startsAt, endsAt: a.endsAt, excludeId: id }, names);
+    const conflicts = conflictsFor(db, { username: a.username, startsAt: a.startsAt, endsAt: a.endsAt, excludeId: id, scope: req.scope }, names);
     res.status(201).json({ appointment: rowOut(getAppointment.get(id), names), conflicts });
   });
 
@@ -407,7 +410,7 @@ function registerAppointmentRoutes(app, deps) {
         notifyTechnician(ticket, a, u, "geplant", now);
       } else if (notifyMoved) notifyTechnician(ticket, a, u, "verschoben", now);
     })();
-    const conflicts = a.status === "abgesagt" ? [] : conflictsFor(db, { username: a.username, startsAt: a.startsAt, endsAt: a.endsAt, excludeId: row.id }, names);
+    const conflicts = a.status === "abgesagt" ? [] : conflictsFor(db, { username: a.username, startsAt: a.startsAt, endsAt: a.endsAt, excludeId: row.id, scope: req.scope }, names);
     res.json({ appointment: rowOut(getAppointment.get(row.id), names), conflicts });
   });
 
@@ -457,11 +460,11 @@ function registerAppointmentRoutes(app, deps) {
     const start = zonedDayStart(f.from);
     const end = zonedDayStart(addDays(f.to, 1));
     if (end - start > RANGE_MAX_DAYS * DAY_MS + 2 * 3600 * 1000) return res.status(400).json({ error: `Höchstens ${RANGE_MAX_DAYS} Tage auf einmal` });
-    const where = ["a.starts_at < ?", "a.ends_at > ?", VIS.activeCustomerSql("t.customer_id")];
+    const where = ["a.starts_at < ?", "a.ends_at > ?", VIS.activeCustomerSql("t.customer_id", req.scope)];
     const params = [end, start];
     // Kunde oben in der Shell filtert die Planung wie Liste und Board (Navigation Welle 3).
     const customerId = Number(f.customerId);
-    if (Number.isInteger(customerId) && customerId > 0) { where.push("t.customer_id = ?"); params.push(customerId); }
+    if (Number.isInteger(customerId) && customerId > 0) { req.scope.require(customerId); where.push("t.customer_id = ?"); params.push(customerId); }
     const parts = [];
     const users = listOf(f.username);
     if (users.length) { parts.push(`a.username IN (${users.map(() => "?").join(",")})`); params.push(...users); }

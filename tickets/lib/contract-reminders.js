@@ -23,7 +23,7 @@
 // Zeit: Kalendertage in Europe/Berlin, nicht UTC — dieselbe Lesart wie die Fristen in doku.
 "use strict";
 
-const { activeCustomerSql } = require("./visibility");
+const { activeCustomerSql, SYSTEM } = require("./visibility");
 const { isIsoDay } = require("./contracts");
 
 const STAGES = [60, 30, 7];
@@ -116,12 +116,13 @@ function renewalInfo(contract, today) {
 
 // --- Abfragen ------------------------------------------------------------------------------------
 
-function activeContracts(db) {
+// scope: Kundenkreis (Pflicht; der Erinnerungsjob läuft als SYSTEM).
+function activeContracts(db, scope) {
   return db
     .prepare(
       `SELECT ct.id, ct.customer_id, ct.name, ct.renews_at, c.name AS customer_name, c.central_id AS customer_central_id
          FROM contracts ct JOIN customers c ON c.id = ct.customer_id
-        WHERE ct.active = 1 AND ct.renews_at IS NOT NULL AND ct.renews_at <> '' AND ${activeCustomerSql("ct.customer_id")}
+        WHERE ct.active = 1 AND ct.renews_at IS NOT NULL AND ct.renews_at <> '' AND ${activeCustomerSql("ct.customer_id", scope)}
         ORDER BY ct.renews_at ASC, ct.id ASC`
     )
     .all();
@@ -134,10 +135,10 @@ function contractUrl(baseUrl, centralId) {
 
 // Attention-Einträge (Vertrag 2.1/2.3 der Console): ein Eintrag je Vertrag, der seine erste Stufe
 // erreicht hat (<= 60 Tage) und nicht länger als 14 Tage abgelaufen ist.
-function attentionItems(db, { now = Date.now(), baseUrl = "" } = {}) {
+function attentionItems(db, { now = Date.now(), baseUrl = "", scope } = {}) {
   const today = berlinToday(now);
   const items = [];
-  for (const row of activeContracts(db)) {
+  for (const row of activeContracts(db, scope)) {
     const left = daysLeft(row.renews_at, today);
     const stage = currentStage(left);
     if (stage === null || left < OVERDUE_FLOOR) continue;
@@ -168,10 +169,10 @@ function attentionItems(db, { now = Date.now(), baseUrl = "" } = {}) {
 // Normalform der Fristen-Route (GET /api/internal/deadlines): {kind, title, due, daysLeft, url,
 // severity}. `customer` (zentrale Kennung + Name) kommt dazu, damit eine Antwort über alle Kunden
 // (Dashboard-Kachel) die Zeilen zuordnen kann. Keine Beträge, keine Konditionen.
-function deadlineItems(db, { customerCentralId = null, days = 90, now = Date.now(), baseUrl = "" } = {}) {
+function deadlineItems(db, { customerCentralId = null, days = 90, now = Date.now(), baseUrl = "", scope } = {}) {
   const today = berlinToday(now);
   const out = [];
-  for (const row of activeContracts(db)) {
+  for (const row of activeContracts(db, scope)) {
     if (customerCentralId && row.customer_central_id !== customerCentralId) continue;
     const left = daysLeft(row.renews_at, today);
     if (left === null || left > days) continue;
@@ -232,7 +233,7 @@ function createContractReminderJob({ db, notify, recipients, baseUrl = "", isDem
       }
       const events = [];
       const toLog = [];
-      for (const row of activeContracts(db)) {
+      for (const row of activeContracts(db, SYSTEM)) {
         const left = daysLeft(row.renews_at, today);
         if (left === null || left > STAGES[0] || left < OVERDUE_FLOOR) continue;
         if (isDemoCustomer(db, row.customer_id)) continue;

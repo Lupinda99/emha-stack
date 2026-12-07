@@ -22,6 +22,7 @@
 // Ein Besuch, den es für diese Person nicht gibt, ist kein Fehler: recorded false, damit die Oberfläche beim Öffnen
 // einer veralteten Adresse nichts in die Konsole schreibt.
 
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const KINDS = new Set(["ticket"]);
 const PREF_KEYS = new Set(["work-side-collapsed", "ticket-table-columns"]);
 // Angezeigt werden höchstens RECENT_MAX / FAVORITES_MAX SICHTBARE Einträge. Gespeichert wird mehr (…_STORE_MAX): erst
@@ -127,13 +128,14 @@ function createStore(db, { activeCustomerSql }) {
       try { return JSON.parse(row.value); } catch { return null; }
     },
     setPref: (user, key, value) => { sql.setPref.run(user, key, JSON.stringify(value), Date.now()); },
-    // Auflösung der Ziele: nur, was es gibt und zu keinem Kunden im Papierkorb gehört.
+    // Auflösung der Ziele: nur, was es gibt und zu keinem Kunden im Papierkorb gehört. Der Kundenkreis
+    // greift danach in visible() (register: req.scope.has), deshalb hier der Kreis „alle“ (SYSTEM).
     findTickets(ids) {
       if (!ids.length) return [];
       return db.prepare(
         `SELECT t.id, t.number, t.title, t.customer_id, t.assignee, t.created_by, c.name AS customer_name
            FROM tickets t JOIN customers c ON c.id = t.customer_id
-          WHERE t.id IN (${ids.map(() => "?").join(",")}) AND ${activeCustomerSql("t.customer_id")}`
+          WHERE t.id IN (${ids.map(() => "?").join(",")}) AND ${activeCustomerSql("t.customer_id", SYSTEM)}`
       ).all(...ids);
     },
   };
@@ -174,7 +176,8 @@ function register(app, { db, authUser, PERMISSIONS, VIS, ticketLabel, store = cr
     return user;
   }
   const ctxOf = (req) => ({
-    visible: (t) => PERMISSIONS.ticketVisible(req, t, authUser(req).username),
+    // Kundenkreis: Favoriten und zuletzt Besuchtes fremder Kunden erscheinen nicht (auch nicht nach einem Entzug).
+    visible: (t) => req.scope.has(t.customer_id) && PERMISSIONS.ticketVisible(req, t, authUser(req).username),
     label: ticketLabel,
   });
   const favoriteItems = (user, req) => sortFavorites(resolveItems(store, store.listFavorites(user), ctxOf(req)));

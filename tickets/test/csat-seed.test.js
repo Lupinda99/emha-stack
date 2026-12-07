@@ -3,6 +3,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -50,12 +51,12 @@ test("Seed legt Bewertungen an, schaltet die Abfrage beim Demo-Kunden ein und is
 
 test("Demo-Auswertung: Durchschnitt, Antwortquote und Attention stehen nach dem Seed bereit", () => {
   const db = getDb();
-  const s = CSAT.summary(db, { startMs: Date.now() - 90 * 86400000, endMs: Date.now() + 86400000 });
+  const s = CSAT.summary(db, { scope: SYSTEM, startMs: Date.now() - 90 * 86400000, endMs: Date.now() + 86400000 });
   assert.ok(s.ratings >= 4);
   assert.ok(s.average >= 1 && s.average <= 5);
   assert.ok(s.technicians.length >= 2, "beide Demo-Techniker kommen vor");
   assert.ok(s.requests >= 1 && s.responseRate !== null);
   const CONSOLE = require("../lib/console");
-  const items = CONSOLE.attentionItems(db, { now: Date.now(), baseUrl: "https://tickets.example.test" }).filter((i) => i.id.startsWith("tickets:csat:"));
+  const items = CONSOLE.attentionItems(db, { scope: SYSTEM, now: Date.now(), baseUrl: "https://tickets.example.test" }).filter((i) => i.id.startsWith("tickets:csat:"));
   assert.ok(items.length >= 1);
 });

@@ -294,7 +294,7 @@ function registerProjectRoutes(app, deps) {
   function loadProject(req, res) {
     const row = getProject.get(Number(req.params.id) || 0);
     if (!row) { res.status(404).json({ error: "Projekt nicht gefunden" }); return null; }
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return null;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return null;
     return row;
   }
 
@@ -305,10 +305,10 @@ function registerProjectRoutes(app, deps) {
   }
 
   app.get("/api/projects", (req, res) => {
-    const where = [VIS.activeCustomerSql("p.customer_id")];
+    const where = [VIS.activeCustomerSql("p.customer_id", req.scope)];
     const values = [];
     const customerId = Number(req.query.customerId);
-    if (req.query.customerId && Number.isInteger(customerId) && customerId > 0) { where.push("p.customer_id = ?"); values.push(customerId); }
+    if (req.query.customerId && Number.isInteger(customerId) && customerId > 0) { req.scope.require(customerId); where.push("p.customer_id = ?"); values.push(customerId); }
     const status = String(req.query.status || "");
     if (status === "offen") where.push("p.status <> 'abgeschlossen'");
     else if (STATUSES.includes(status)) { where.push("p.status = ?"); values.push(status); }
@@ -330,8 +330,9 @@ function registerProjectRoutes(app, deps) {
     const v = validateProject(req.body, { canPrice: canPrice(req) });
     if (v.error) return res.status(v.forbidden ? 403 : 400).json({ error: v.error });
     const val = v.value;
+    req.scope.require(val.customerId); // Kunde im Rumpf: fremd = unbekannt (404)
     if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, val.customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, val.customerId, res, req.scope)) return undefined;
     const u = authUser(req);
     const now = Date.now();
     const info = db
@@ -379,8 +380,9 @@ function registerProjectRoutes(app, deps) {
     if (val.customerId !== undefined && val.customerId !== row.customer_id) {
       const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE project_id = ?").get(row.id).n;
       if (tickets) return res.status(400).json({ error: "Der Kunde lässt sich nicht ändern, solange Tickets zum Projekt gehören. Erst die Tickets herauslösen." });
+      req.scope.require(val.customerId);
       if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-      if (!VIS.guardCustomer(db, val.customerId, res)) return undefined;
+      if (!VIS.guardCustomer(db, val.customerId, res, req.scope)) return undefined;
     }
     const pick = (key, cur) => (val[key] !== undefined ? val[key] : cur);
     db.prepare(
@@ -445,7 +447,7 @@ function registerProjectRoutes(app, deps) {
     const task = getTask.get(Number(req.params.id) || 0);
     if (!task) { res.status(404).json({ error: "Aufgabe nicht gefunden" }); return null; }
     const project = getProject.get(task.project_id);
-    if (!project || !VIS.guardCustomer(db, project.customer_id, res)) return null;
+    if (!project || !VIS.guardCustomer(db, project.customer_id, res, req.scope)) return null;
     return task;
   }
 

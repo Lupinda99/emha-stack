@@ -5,6 +5,7 @@
 require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["portal"] }); // Dienst-Schlüssel statt alter Dienst-Geheimnisse (vf-w3b-auth)
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const crypto = require("node:crypto");
 const fs = require("fs");
 const os = require("os");
@@ -359,5 +360,5 @@ test("Tageslauf: runRecurrenceJob läuft höchstens einmal am Tag und ist idempo
   const first = await app.runRecurrenceJob();
   assert.equal(first.created, 0);
   assert.equal((await app.runRecurrenceJob()).skipped, true);
-  assert.equal(R.listRecurrences(getDb(), { dismissed: true }).length, 3);
+  assert.equal(R.listRecurrences(getDb(), { scope: SYSTEM, dismissed: true }).length, 3);
 });

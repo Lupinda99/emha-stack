@@ -77,6 +77,7 @@ const QUOTES = require("./lib/quotes");
 const QUOTE_ROUTES = require("./lib/quotes-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
 const { headerUtf8, appLock } = require("@emha/stack-core/http");
+const { createScope, SYSTEM } = require("@emha/stack-core/stack-scope");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
 const MR = require("./lib/monthly-report");
@@ -307,7 +308,7 @@ function createApp(options = {}) {
     if (!consoleAuthOk(req, ["customers"])) return res.status(404).end();
     logConsoleCaller(req, "attention");
     const visible = await consoleVisibility(req);
-    let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
+    let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames(), scope: SYSTEM }); // intern: Kundenkreis des Console-Aufrufers folgt in P6
     // Wiederkehrende Störungen (Paket D2) tragen ihre Vorfälle in ticketIds: sichtbar, wenn einer davon
     // sichtbar ist. Das Feld bleibt intern.
     if (visible) items = items.filter((it) => { if (Array.isArray(it.ticketIds)) return it.ticketIds.some((id) => visible(id)); const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
@@ -333,7 +334,7 @@ function createApp(options = {}) {
     const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
     if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
     logConsoleCaller(req, "deadlines");
-    const items = CONTRACT_REMINDERS.deadlineItems(db, { customerCentralId: raw || null, days, baseUrl: PUBLIC_BASE_URL });
+    const items = CONTRACT_REMINDERS.deadlineItems(db, { customerCentralId: raw || null, days, baseUrl: PUBLIC_BASE_URL, scope: SYSTEM }); // intern (P6)
     items.sort((a, b) => a.daysLeft - b.daysLeft || a.title.localeCompare(b.title, "de"));
     res.json({ items, days, customer: raw || null });
   });
@@ -348,7 +349,7 @@ function createApp(options = {}) {
     const customerCentralId = /^[0-9a-f-]{8,64}$/i.test(raw) ? raw : null;
     if (raw && !customerCentralId) return res.status(400).json({ error: "Ungültiger Kunde" });
     const visible = await consoleVisibility(req);
-    res.json(CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible }));
+    res.json(CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible, scope: SYSTEM })); // intern (P6)
   });
 
   app.get("/api/internal/search", async (req, res) => {
@@ -358,7 +359,7 @@ function createApp(options = {}) {
     if (q.length < 2) return res.json({ results: [] });
     const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 20));
     const visible = await consoleVisibility(req);
-    let results = CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL });
+    let results = CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL, scope: SYSTEM }); // intern (P6)
     if (visible) results = results.filter((r) => { const m = /#\/tickets\/(\d+)/.exec(String(r.url || "")); return !m || visible(m[1]); });
     res.json({ results });
   });
@@ -458,7 +459,7 @@ function createApp(options = {}) {
     }
     // Zufriedenheit (P16 csat): Kachel direkt hinter den Zählern, nur mit dem Recht der Berichte (wie die
     // Auswertung selbst) und nur, wenn es etwas zu zeigen gibt.
-    const csatItem = CSAT.summaryItem(db, row, { url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/stats", row.central_id) });
+    const csatItem = CSAT.summaryItem(db, row, { url: CONSOLE.absUrl(PUBLIC_BASE_URL, "/#/stats", row.central_id), scope: SYSTEM }); // intern (P6)
     if (csatItem && await consoleHasPerm(req, "abrechnung.sehen")) {
       let at = items.map((it) => it.kind).lastIndexOf("count");
       at = at < 0 ? 0 : at + 1;
@@ -1058,6 +1059,25 @@ function createApp(options = {}) {
     if (row && !PERMISSIONS.ticketVisible(req, row, authUser(req).username)) return res.status(404).json({ error: "Nicht gefunden" });
     next();
   });
+
+  // Kundenkreis („Rechte je Kunde", Spec 2026-12-07): zentraler Riegel über lib/scope-map.js für ALLE
+  // Routen. Beschränkte Konten: fremder oder unbekannter Kunde 404 (byte-gleich), nicht eingeordnete
+  // /api/-Route 404; Listen filtern im Handler mit req.scope. Unbeschränkte, Superuser und
+  // SCOPE_ENFORCE=off: keine Änderung. Der Sammelkunde „Unzugeordnet" (Mails ohne passenden Absender
+  // = Tickets ohne Kunde) liegt NIE im Kreis eines beschränkten Kontos (Entscheidung 6).
+  const scopes = createScope({
+    app: "tickets",
+    isAdmin: (req) => authUser(req).isAdmin,
+    username: (req) => authUser(req).username,
+    localCustomers: async (centrals) => {
+      if (!centrals.length) return [];
+      return db.prepare(`SELECT id, central_id FROM customers WHERE name <> ? AND central_id IN (${centrals.map(() => "?").join(",")})`).all(UNASSIGNED_CUSTOMER, ...centrals);
+    },
+    notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
+  });
+  app.scopes = scopes;
+  app.scopeGuard = scopes.guard(require("./lib/scope-map")(db));
+  app.use(app.scopeGuard);
 
   // --- Statements ---------------------------------------------------------------------------------
   const q = {
@@ -2027,7 +2047,7 @@ function createApp(options = {}) {
       // interne Anlage tragen eine bewusste Wahl. Gruppe nur, wenn noch keine gesetzt ist. Nie die Priorität.
       if (cfg.autoCategory && suggestion.category && (row.source === "email" || row.source === "formular")) fields.push("category");
       if (cfg.autoTeam && suggestion.teamId && !row.team_id) fields.push("team");
-      return fields.length ? applyKiFields(ticketId, fields, { actor: null, now: Date.now(), auto: true }).applied : [];
+      return fields.length ? applyKiFields(ticketId, fields, { actor: null, now: Date.now(), auto: true, scope: SYSTEM }).applied : [];
     },
   });
   app.settleKiTriage = () => triage.settle();
@@ -2046,7 +2066,8 @@ function createApp(options = {}) {
   // (Kategorie/Gruppe noch aktiv, Kunde nicht im Papierkorb, Gerät gültig) und schreibt seinen eigenen
   // Verlaufseintrag; dazu EIN Eintrag „KI-Vorschlag übernommen“. Gibt die übernommenen und die
   // übersprungenen Felder zurück.
-  function applyKiFields(ticketId, keys, { actor, now, auto = false }) {
+  function applyKiFields(ticketId, keys, { actor, now, auto = false, scope }) {
+    VIS.requireScope(scope, "applyKiFields");
     const applied = [];
     const skipped = [];
     db.transaction(() => {
@@ -2077,7 +2098,7 @@ function createApp(options = {}) {
           changes.push({ feld: "Gruppe", von: teamName(row.team_id), nach: teamName(s.teamId) });
         } else if (key === "customer") {
           const target = s.customer ? q.customer.get(s.customer.id) : null;
-          if (!target || (target.active != null && !target.active) || !VIS.isActiveCustomerId(db, target.id)) { skipped.push({ key, reason: "Kunde nicht verfügbar" }); continue; }
+          if (!target || (target.active != null && !target.active) || !VIS.isActiveCustomerId(db, target.id) || !scope.has(target.id)) { skipped.push({ key, reason: "Kunde nicht verfügbar" }); continue; }
           const resolved = resolveContract(target.id, null);
           if (resolved.error) { skipped.push({ key, reason: resolved.error }); continue; }
           const contract = resolved.contract;
@@ -2114,11 +2135,13 @@ function createApp(options = {}) {
     if (!stored || stored.state !== "offen") return null;
     const s = stored.suggestion;
     // Ist-Werte live aus dem Ticket (nicht aus dem gespeicherten Vorschlag): Gruppe und Kunde per Name.
-    const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json), { team: teamName, customer: customerName });
+    // Kundenkreis: ein vorgeschlagener Kunde außerhalb des Kreises wird weder genannt noch angeboten.
+    const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json), { team: teamName, customer: customerName })
+      .filter((f) => f.key !== "customer" || !s.customer || req.scope.has(s.customer.id));
     const similar = (Array.isArray(s.similar) ? s.similar : [])
       .map((x) => db.prepare("SELECT id, number, title, status, customer_id, assignee, created_by FROM tickets WHERE id = ? AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
       // Nur Tickets, die der Nutzer auch sonst sehen dürfte (ohne „Alle Tickets sehen“ kein Fremdtitel).
-      .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id) && PERMISSIONS.ticketVisible(req, r, authUser(req).username))
+      .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id) && req.scope.has(r.customer_id) && PERMISSIONS.ticketVisible(req, r, authUser(req).username))
       .map((r) => ({ id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status }));
     return { summary: s.summary || "", fields, applied: Array.isArray(stored.applied) ? stored.applied : [], similar, createdAt: stored.created_at, model: stored.model, demo: !!stored.demo };
   }
@@ -2126,7 +2149,7 @@ function createApp(options = {}) {
   app.post("/api/tickets/:id/ai-suggestion/apply", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const stored = AI.parseStored(AI.getRow(db, row.id));
     if (!stored || stored.state !== "offen") return res.status(404).json({ error: "Zu diesem Ticket gibt es keinen offenen KI-Vorschlag" });
     const pending = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json)).map((f) => f.key);
@@ -2140,7 +2163,7 @@ function createApp(options = {}) {
     if (!keys.length) return res.status(400).json({ error: "Es gibt nichts zu übernehmen" });
     const actor = authUser(req).username;
     const now = Date.now();
-    const result = applyKiFields(row.id, keys, { actor, now });
+    const result = applyKiFields(row.id, keys, { actor, now, scope: req.scope });
     // Wie PATCH: die Prioritätsänderung geht nach dem Commit an die Beobachter.
     if (result.applied.includes("priority")) {
       const updated = q.ticket.get(row.id);
@@ -2152,7 +2175,7 @@ function createApp(options = {}) {
   app.post("/api/tickets/:id/ai-suggestion/discard", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const stored = AI.parseStored(AI.getRow(db, row.id));
     if (!stored || stored.state !== "offen") return res.status(404).json({ error: "Zu diesem Ticket gibt es keinen offenen KI-Vorschlag" });
     const now = Date.now();
@@ -2436,7 +2459,7 @@ function createApp(options = {}) {
     let customer = null;
     if (ticketId != null) {
       ticket = q.ticket.get(ticketId);
-      if (!ticket || !VIS.isActiveCustomerId(db, ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return { status: 404, error: "Ticket nicht gefunden" };
+      if (!ticket || !VIS.isActiveCustomerId(db, ticket.customer_id) || !req.scope.has(ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return { status: 404, error: "Ticket nicht gefunden" };
       customer = q.customer.get(ticket.customer_id);
     }
     // Kein Ticket (z. B. im Angebot): die Oberfläche nennt Kunde, Ansprechpartner und Nummer selbst.
@@ -2708,7 +2731,7 @@ function createApp(options = {}) {
   async function runTimedAutomations(now = Date.now()) {
     const rules = [...activeRules("inaktiv"), ...activeRules("zeit")];
     if (rules.length === 0) return [];
-    const open = db.prepare(`SELECT t.id FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id")}`).all();
+    const open = db.prepare(`SELECT t.id FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`).all();
     const ranRows = db.prepare("SELECT ticket_id FROM automation_runs WHERE automation_id = ?");
     const done = [];
     const applied = [];
@@ -2750,7 +2773,7 @@ function createApp(options = {}) {
         let why = null;
         if (!rule.active) why = "die Regel ist ausgeschaltet";
         else if (ticket.status === "geschlossen" || ticket.status === "geloest") why = ticket.status === "geloest" ? "Ticket gelöst" : "Ticket geschlossen";
-        else if (!db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${VIS.activeCustomerSql("t.customer_id")}`).get(ticket.id)) why = "der Kunde liegt im Papierkorb";
+        else if (!db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`).get(ticket.id)) why = "der Kunde liegt im Papierkorb";
         else if (!AU.matches(rule, ticket, automationCtx(ticket, now, { commentBody: d.comment_body || "", ignoreDays: true }))) why = "die Bedingung gilt nicht mehr";
         if (why) {
           db.transaction(() => recordRun(rule, ticket.id, d.trigger, "abgebrochen", [`Wartezeit vorbei, aber ${why} — weitere Schritte nicht ausgeführt`], now))();
@@ -2977,7 +3000,7 @@ function createApp(options = {}) {
       .prepare(
         `SELECT t.* FROM tickets t
           WHERE t.status NOT IN ('geloest','geschlossen') AND t.sla_paused_at IS NULL
-            AND ${VIS.activeCustomerSql("t.customer_id")}`
+            AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`
       )
       .all();
     const events = slaEventsOf();
@@ -3027,7 +3050,7 @@ function createApp(options = {}) {
       .prepare(
         `SELECT t.* FROM tickets t
           WHERE t.status NOT IN ('geloest','geschlossen')
-            AND ${VIS.activeCustomerSql("t.customer_id")}`
+            AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`
       )
       .all();
     const events = slaEventsOf();
@@ -3071,8 +3094,9 @@ function createApp(options = {}) {
   // VIS.activeCustomerSql("id"): in `SELECT … FROM customers WHERE EXISTS (… vc_.id = id …)` bindet das
   // unqualifizierte `id` an die innere Tabelle — die Bedingung wäre immer wahr und Kunden im Papierkorb
   // bekämen weiter einen Bericht.
-  function activeCustomerRows() {
-    return db.prepare("SELECT id, name FROM customers WHERE COALESCE(active, 1) = 1 ORDER BY name COLLATE NOCASE").all();
+  function activeCustomerRows(scope) {
+    VIS.requireScope(scope, "activeCustomerRows");
+    return db.prepare(`SELECT id, name FROM customers WHERE COALESCE(active, 1) = 1 AND ${scope.sql("id")} ORDER BY name COLLATE NOCASE`).all();
   }
   let monthlyReportSendRunning = false;
   async function runMonthlyReportSend(now = Date.now()) {
@@ -3084,11 +3108,11 @@ function createApp(options = {}) {
     if (monthlyReportSendRunning) return { skipped: "laeuft" };
     monthlyReportSendRunning = true;
     try {
-      const customers = activeCustomerRows();
+      const customers = activeCustomerRows(SYSTEM);
       let sentCustomers = 0;
       let allOk = true;
       for (const c of customers) {
-        const report = await activeCustomerReport(c.id, month, { now });
+        const report = await activeCustomerReport(c.id, month, { now, scope: SYSTEM });
         if (!report) continue;
         const buffer = await monthlyReportPdfBuffer(report);
         const reportRecipients = await staffRecipients(db, { anyPerms: ["abrechnung.sehen"], permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked });
@@ -3133,7 +3157,7 @@ function createApp(options = {}) {
     unitJob.running = true;
     try {
       const from = UP.previousMonthStart(today);
-      let ids = db.prepare(`SELECT DISTINCT c.customer_id AS id FROM contracts c WHERE c.active = 1 AND c.unit_pricing IS NOT NULL AND ${VIS.activeCustomerSql("c.customer_id")}`).all().map((r) => r.id);
+      let ids = db.prepare(`SELECT DISTINCT c.customer_id AS id FROM contracts c WHERE c.active = 1 AND c.unit_pricing IS NOT NULL AND ${VIS.activeCustomerSql("c.customer_id", SYSTEM)}`).all().map((r) => r.id);
       if (unitJob.day === today && unitJob.pending) ids = ids.filter((id) => unitJob.pending.has(id));
       const failed = new Set();
       let taken = 0;
@@ -3210,14 +3234,16 @@ function createApp(options = {}) {
   const LINK_WORDS = { bezug: "Bezug zu", duplikat: "Duplikat von", blockiert: "blockiert", reklamation: "Reklamation zu" };
   const LINK_WORDS_REVERSE = { bezug: "Bezug zu", duplikat: "hat als Duplikat", blockiert: "wird blockiert von", reklamation: "reklamiert in" };
 
-  function linksFor(ticketId) {
+  // Kundenkreis: verknüpfte Tickets fremder Kunden erscheinen nicht (Titel wären sonst lesbar).
+  function linksFor(ticketId, scope) {
+    VIS.requireScope(scope, "linksFor");
     const rows = db
       .prepare(
         `SELECT l.id, l.kind, l.a_id AS aId, l.b_id AS bId, l.created_at AS createdAt,
                 t.id AS otherId, t.number, t.title, t.status
            FROM ticket_links l
            JOIN tickets t ON t.id = CASE WHEN l.a_id = ? THEN l.b_id ELSE l.a_id END
-          WHERE l.a_id = ? OR l.b_id = ?
+          WHERE (l.a_id = ? OR l.b_id = ?) AND ${scope.sql("t.customer_id")}
           ORDER BY l.created_at ASC, l.id ASC`
       )
       .all(ticketId, ticketId, ticketId);
@@ -3253,9 +3279,10 @@ function createApp(options = {}) {
     // einmal geöffnet haben, fallen so heraus.
     const work = new Map();
     const add = (rows) => { for (const r of rows) if (r.k) work.set(r.k, (work.get(r.k) || 0) + r.n); };
-    add(db.prepare("SELECT assignee AS k, COUNT(*) AS n FROM tickets GROUP BY assignee").all());
-    add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM time_entries GROUP BY author").all());
-    add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM ticket_comments GROUP BY author").all());
+    // Kundenkreis: gezählt wird nur Arbeit an Kunden im Kreis (Zähler verraten sonst fremde Bestände).
+    add(db.prepare(`SELECT assignee AS k, COUNT(*) AS n FROM tickets WHERE ${req.scope.sql("customer_id")} GROUP BY assignee`).all());
+    add(db.prepare(`SELECT author AS k, COUNT(*) AS n FROM time_entries WHERE ${req.scope.sql("customer_id")} GROUP BY author`).all());
+    add(db.prepare(`SELECT c.author AS k, COUNT(*) AS n FROM ticket_comments c JOIN tickets t ON t.id = c.ticket_id WHERE ${req.scope.sql("t.customer_id")} GROUP BY c.author`).all());
     const rows = db.prepare("SELECT username, name, email, last_seen_at AS lastSeenAt FROM users_seen ORDER BY name COLLATE NOCASE ASC, username ASC").all();
     // Abwesenheit aus „Mein Konto" (profile): die Auswahl „Zuständig" zeigt sie als Hinweis. Ist
     // profile nicht erreichbar, fehlt der Hinweis — die Liste selbst kommt immer.
@@ -3267,7 +3294,7 @@ function createApp(options = {}) {
   app.get("/api/teams", (req, res) => {
     const rows = db.prepare(
       `SELECT tm.id, tm.name, tm.active, tm.sort_order AS sortOrder,
-         (SELECT COUNT(*) FROM tickets t WHERE t.team_id = tm.id) AS ticketCount
+         (SELECT COUNT(*) FROM tickets t WHERE t.team_id = tm.id AND ${req.scope.sql("t.customer_id")}) AS ticketCount
        FROM teams tm ORDER BY tm.sort_order ASC, tm.name COLLATE NOCASE ASC`
     ).all();
     // Mitglieder je Team dazuholen (eigene Abfrage statt GROUP_CONCAT: bleibt eine saubere Liste
@@ -3367,7 +3394,7 @@ function createApp(options = {}) {
   // --- Verwaltung: Kategorien ---------------------------------------------------------------------
   app.get("/api/categories", (req, res) => {
     const rows = db.prepare("SELECT id, name, sort_order AS sortOrder, active, portal_visible AS portalVisible FROM categories ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
-    const used = db.prepare("SELECT category, COUNT(*) AS n FROM tickets WHERE category IS NOT NULL GROUP BY category").all();
+    const used = db.prepare(`SELECT category, COUNT(*) AS n FROM tickets WHERE category IS NOT NULL AND ${req.scope.sql("customer_id")} GROUP BY category`).all();
     const counts = new Map(used.map((r) => [r.category, r.n]));
     res.json({ categories: rows.map((r) => ({ ...r, active: !!r.active, portalVisible: !!r.portalVisible, ticketCount: counts.get(r.name) || 0 })) });
   });
@@ -3419,7 +3446,7 @@ function createApp(options = {}) {
   // --- Verwaltung: Tags ---------------------------------------------------------------------------
   app.get("/api/tags", (req, res) => {
     const rows = db
-      .prepare("SELECT t.*, (SELECT COUNT(*) FROM ticket_tags tt WHERE tt.tag_id = t.id) AS ticket_count FROM tags t ORDER BY t.name COLLATE NOCASE ASC")
+      .prepare(`SELECT t.*, (SELECT COUNT(*) FROM ticket_tags tt JOIN tickets tk ON tk.id = tt.ticket_id WHERE tt.tag_id = t.id AND ${req.scope.sql("tk.customer_id")}) AS ticket_count FROM tags t ORDER BY t.name COLLATE NOCASE ASC`)
       .all();
     res.json({ tags: rows.map(tagRow), colors: V.TAG_COLORS });
   });
@@ -3517,13 +3544,16 @@ function createApp(options = {}) {
   // Lesen dürfen alle (das Tätigkeitsformular braucht die Liste), schreiben nur Admins — wie die
   // übrigen Stammdaten. Eine Zeitart mit Tätigkeiten lässt sich nicht löschen, nur deaktivieren:
   // sonst stünde im alten Leistungsnachweis ein Kürzel ohne Bedeutung.
-  function activityTypeUsage() {
-    return new Map(db.prepare("SELECT activity_type AS code, COUNT(*) AS n FROM time_entries GROUP BY activity_type").all().map((r) => [r.code, r.n]));
+  function activityTypeUsage(scope) {
+    VIS.requireScope(scope, "activityTypeUsage");
+    return new Map(db.prepare(`SELECT activity_type AS code, COUNT(*) AS n FROM time_entries WHERE ${scope.sql("customer_id")} GROUP BY activity_type`).all().map((r) => [r.code, r.n]));
   }
 
   app.get("/api/activity-types", (req, res) => {
-    const usage = activityTypeUsage();
-    const contract = req.query.contractId ? q.contract.get(req.query.contractId) : null;
+    const usage = activityTypeUsage(req.scope);
+    // Kundenkreis: ein fremder Vertrag zählt wie kein Vertrag (Vorgabe ohne Vertrag).
+    const contractRowRaw = req.query.contractId ? q.contract.get(req.query.contractId) : null;
+    const contract = contractRowRaw && req.scope.has(contractRowRaw.customer_id) ? contractRowRaw : null;
     res.json({
       activityTypes: AT.list(db).map((t) => ({ ...t, entryCount: usage.get(t.code) || 0 })),
       default: AT.defaultFor(db, { contract, username: authUser(req).username }),
@@ -3568,7 +3598,7 @@ function createApp(options = {}) {
     if (existing.code === AT.FALLBACK_CODE || existing.code === AT.NON_BILLABLE_CODE) {
       return res.status(409).json({ error: `Die Zeitart „${existing.code}“ ist fest eingebaut (Vorgabe für abrechenbare bzw. nicht abrechenbare Zeit) und lässt sich nicht löschen — Bezeichnung, Takt und Faktor sind änderbar.` });
     }
-    const used = activityTypeUsage().get(existing.code) || 0;
+    const used = activityTypeUsage(SYSTEM).get(existing.code) || 0;
     if (used > 0) return res.status(409).json({ error: `${used} Tätigkeit(en) tragen diese Zeitart — bitte deaktivieren statt löschen`, entryCount: used });
     const contracts = db.prepare("SELECT COUNT(*) AS n FROM contracts WHERE default_activity_type = ?").get(existing.code).n;
     if (contracts > 0) return res.status(409).json({ error: `${contracts} Vertrag/Verträge nutzen diese Zeitart als Vorgabe — bitte deaktivieren statt löschen` });
@@ -3813,11 +3843,12 @@ function createApp(options = {}) {
   // Anbindung. So bleibt tickets ohne den Kundenstamm-Dienst voll benutzbar (auch alle Tests).
   app.get("/api/customers", async (req, res) => {
     if (CENTRAL_READY) await sync.ensureFresh();
-    const rows = db.prepare("SELECT * FROM customers ORDER BY name COLLATE NOCASE ASC").all();
+    // Kundenkreis: nur Kunden im Kreis (der Sammelkunde „Unzugeordnet" liegt nie darin).
+    const rows = db.prepare(`SELECT * FROM customers WHERE ${req.scope.sql("id")} ORDER BY name COLLATE NOCASE ASC`).all();
     // Die Zähler zählen nur Datensätze sichtbarer Kunden — ein Kunde im Papierkorb steht damit
     // überall auf 0, auch wenn seine Zeilen bis zum endgültigen Löschen noch in der Datei liegen.
-    const openCount = db.prepare(`SELECT t.customer_id, COUNT(*) AS n FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id")} GROUP BY t.customer_id`).all();
-    const contractCount = db.prepare(`SELECT customer_id, COUNT(*) AS n FROM contracts WHERE active = 1 AND ${VIS.activeCustomerSql("customer_id")} GROUP BY customer_id`).all();
+    const openCount = db.prepare(`SELECT t.customer_id, COUNT(*) AS n FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id", req.scope)} GROUP BY t.customer_id`).all();
+    const contractCount = db.prepare(`SELECT customer_id, COUNT(*) AS n FROM contracts WHERE active = 1 AND ${VIS.activeCustomerSql("customer_id", req.scope)} GROUP BY customer_id`).all();
     const open = new Map(openCount.map((r) => [r.customer_id, r.n]));
     const contracts = new Map(contractCount.map((r) => [r.customer_id, r.n]));
     res.json({ customers: rows.map((r) => ({ ...customerRow(r), openTickets: open.get(r.id) || 0, activeContracts: contracts.get(r.id) || 0 })) });
@@ -3932,15 +3963,18 @@ function createApp(options = {}) {
   // --- Contracts ------------------------------------------------------------------------------------
   app.get("/api/contracts", (req, res) => {
     const today = todayIso();
-    let rows = db.prepare(`SELECT * FROM contracts WHERE ${VIS.activeCustomerSql("customer_id")} ORDER BY customer_id ASC, active DESC, id ASC`).all();
-    if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === String(req.query.customerId));
+    let rows = db.prepare(`SELECT * FROM contracts WHERE ${VIS.activeCustomerSql("customer_id", req.scope)} ORDER BY customer_id ASC, active DESC, id ASC`).all();
+    if (req.query.customerId) {
+      req.scope.require(Number(req.query.customerId) || null); // Kundenfilter gegen den Kundenkreis
+      rows = rows.filter((r) => String(r.customer_id) === String(req.query.customerId));
+    }
     res.json({ contracts: rows.map((c) => contractRow(c, today)) });
   });
 
   app.get("/api/contracts/:id", (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     res.json(contractRow(row, todayIso()));
   });
 
@@ -3971,8 +4005,9 @@ function createApp(options = {}) {
     if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, ...NO_PRICES };
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    req.scope.require(v.value.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, v.value.customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, v.value.customerId, res, req.scope)) return undefined;
     const c = v.value;
     const typeErr = checkContractActivityType(c.defaultActivityType, null);
     if (typeErr) return res.status(400).json({ error: typeErr });
@@ -4048,7 +4083,7 @@ function createApp(options = {}) {
   app.get("/api/contracts/:id/unit-count", (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const overview = UP.currentOverview(db, row, todayIso());
     if (!overview) return res.status(404).json({ error: "Dieser Vertrag hat keine Pauschalen je Gerät/Benutzer" });
     const list = overview.count ? UP.countRow(db.prepare("SELECT * FROM device_counts WHERE id = ?").get(overview.count.id), { withList: true }).list : [];
@@ -4058,7 +4093,7 @@ function createApp(options = {}) {
   app.post("/api/contracts/:id/unit-count", async (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     if (!UP.configOf(row)) return res.status(404).json({ error: "Dieser Vertrag hat keine Pauschalen je Gerät/Benutzer" });
     const today = todayIso();
     const r = await UP.ensureCounts(db, {
@@ -4097,7 +4132,7 @@ function createApp(options = {}) {
     } else if (f.open === "1") {
       cond("status", "t.status NOT IN ('geloest','geschlossen')");
     }
-    if (f.customerId) cond("customer", "t.customer_id = ?", Number(f.customerId) || 0);
+    if (f.customerId) { req.scope.require(Number(f.customerId) || null); cond("customer", "t.customer_id = ?", Number(f.customerId) || 0); }
     // Zuständigkeit als Mehrfachauswahl (wie die Token im Altsystem): Personen, Gruppen und
     // „nicht zugewiesen" verbinden sich per ODER zu EINER Bedingung.
     const listOf = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 50);
@@ -4133,7 +4168,7 @@ function createApp(options = {}) {
     // der eigenen Datenbank) in die Bedingung, damit Seiten, Status- und Zuständigkeitszähler wie bei jedem Filter stimmen.
     if (["verletzt", "bald_faellig", "gefahr"].includes(f.sla)) {
       const wanted = f.sla === "gefahr" ? ["verletzt", "bald_faellig"] : [f.sla];
-      const where = ["t.status NOT IN ('geloest','geschlossen')", VIS.activeCustomerSql("t.customer_id")];
+      const where = ["t.status NOT IN ('geloest','geschlossen')", VIS.activeCustomerSql("t.customer_id", req.scope)];
       const slaValues = [];
       if (vis) { where.push(vis.sql); slaValues.push(...vis.values); }
       const calendar = settings.slaCalendar(db);
@@ -4176,7 +4211,7 @@ function createApp(options = {}) {
     }
     // Papierkorb: Tickets eines gelöschten Kunden sind aus jeder Liste raus (lib/visibility.js).
     // Papierkorb-Bedingung steht immer drin — damit hat jede Abfrage unten ein WHERE.
-    cond("trash", VIS.activeCustomerSql("t.customer_id"));
+    cond("trash", VIS.activeCustomerSql("t.customer_id", req.scope));
     const sortCol = Object.hasOwn(SORTABLE, f.sort) ? SORTABLE[f.sort] : SORTABLE.updated;
     const dir = f.dir === "asc" ? "ASC" : "DESC";
     const page = Math.max(1, Number(f.page) || 1);
@@ -4243,6 +4278,8 @@ function createApp(options = {}) {
     const body = req.body || {};
     const v = V.validateTicket(body);
     if (v.error) return res.status(400).json({ error: v.error });
+    // Kundenkreis: Kunde im Rumpf muss im Kreis liegen (ohne Kunde = außerhalb), sonst 404.
+    req.scope.require(v.value.customerId ?? null);
     const u = authUser(req);
     let deviceRef = null;
     if (body.deviceRef != null && body.deviceRef !== "") {
@@ -4308,7 +4345,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const now = Date.now();
     const names = userDisplayNames();
     const t = ticketRow(row, now, names);
@@ -4346,7 +4383,7 @@ function createApp(options = {}) {
     const inbox = row.mailbox_id ? MB.get(db, row.mailbox_id) : null;
     t.mailboxId = inbox ? inbox.id : null;
     t.mailboxName = inbox ? inbox.name : null;
-    t.links = linksFor(row.id);
+    t.links = linksFor(row.id, req.scope);
     t.statusUrl = statusUrl(row);
     // Der Geräte-Baustein braucht die zentrale Kundenkennung; ohne Kundenstamm gibt es keine.
     t.customerCentralId = (q.customer.get(row.customer_id) || {}).central_id || null;
@@ -4431,9 +4468,10 @@ function createApp(options = {}) {
     const v = V.validateTicket({ ...req.body, priority: row.priority });
     if (v.error) return res.status(400).json({ error: v.error });
     const val = v.value;
+    req.scope.require(val.customerId); // Kundenwechsel nur in den eigenen Kreis (fremd = unbekannt)
     if (!q.customer.get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, val.customerId, res)) return undefined;
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, val.customerId, res, req.scope)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     // Bleibt der Kunde und kommt kein Vertrag mit, bleibt der bisherige Vertrag stehen. Früher lief
     // hier die Automatik („erster aktiver Vertrag") — eine reine Titelkorrektur hängte so ein
     // vertragsloses Ticket samt Zeiten an ein später gebuchtes Stundenpaket.
@@ -4914,6 +4952,12 @@ function createApp(options = {}) {
     const v = V.validateBulk(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const { ticketIds, changes } = v.value;
+    // Kundenkreis: ein einziges Ticket (oder ein Zielkunde) außerhalb → die ganze Anfrage 404,
+    // vor jeder weiteren Prüfung (unbekannte Ticket-ID zählt wie eine fremde).
+    if (req.scope.restricted) {
+      req.scope.require(ticketIds.map((id) => PERMISSIONS.customerFor(db, "ticket", id)));
+      if (changes.customerId != null) req.scope.require(changes.customerId);
+    }
     const u = authUser(req);
     const now = Date.now();
     // Ohne „Alle Tickets sehen" nur sichtbare Tickets (lib/permissions.js) — sonst ließen sich fremde
@@ -4922,7 +4966,7 @@ function createApp(options = {}) {
     if (invisible.length) return res.status(404).json({ error: "Ticket nicht gefunden", ids: invisible });
 
     if (changes.customerId != null && !q.customer.get(changes.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, changes.customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, changes.customerId, res, req.scope)) return undefined;
     if (changes.teamId != null && teamError(changes.teamId)) return res.status(404).json({ error: "Gruppe nicht gefunden" });
     for (const key of ["addTagId", "removeTagId"]) {
       if (changes[key] && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(changes[key])) return res.status(404).json({ error: "Tag nicht gefunden" });
@@ -4935,7 +4979,7 @@ function createApp(options = {}) {
     // Tickets eines Kunden im Papierkorb sind für die Massenaktion nicht vorhanden — sie fehlen
     // dann in `rows` und die Aktion scheitert insgesamt, statt die Hälfte zu ändern.
     const rows = db
-      .prepare(`SELECT t.* FROM tickets t WHERE t.id IN (${ticketIds.map(() => "?").join(",")}) AND ${VIS.activeCustomerSql("t.customer_id")}`)
+      .prepare(`SELECT t.* FROM tickets t WHERE t.id IN (${ticketIds.map(() => "?").join(",")}) AND ${VIS.activeCustomerSql("t.customer_id", req.scope)}`)
       .all(...ticketIds);
     if (rows.length !== ticketIds.length) {
       const found = new Set(rows.map((r) => r.id));
@@ -5043,7 +5087,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/links", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    res.json({ links: linksFor(row.id) });
+    res.json({ links: linksFor(row.id, req.scope) });
   });
 
   // Reklamation: neues Ticket beim selben Kunden (Vertrag, Melder, Gerät, Zuständigkeit übernommen),
@@ -5051,7 +5095,7 @@ function createApp(options = {}) {
   app.post("/api/tickets/:id/complaint", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const reason = typeof (req.body || {}).description === "string" ? req.body.description.trim().slice(0, V.LIMITS.description) : "";
     if (!reason) return res.status(400).json({ error: "Bitte kurz beschreiben, was reklamiert wird" });
     const u = authUser(req);
@@ -5084,7 +5128,7 @@ function createApp(options = {}) {
     if (v.error) return res.status(400).json({ error: v.error });
     if (v.value.otherId === row.id) return res.status(400).json({ error: "Ein Ticket kann nicht mit sich selbst verknüpft werden" });
     const other = q.ticket.get(v.value.otherId);
-    if (!other || !PERMISSIONS.ticketVisible(req, other, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!other || !req.scope.has(other.customer_id) || !PERMISSIONS.ticketVisible(req, other, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
     const now = Date.now();
     const u = authUser(req);
     try {
@@ -5097,7 +5141,7 @@ function createApp(options = {}) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Verknüpfung gibt es bereits" });
       throw err;
     }
-    res.status(201).json({ links: linksFor(row.id) });
+    res.status(201).json({ links: linksFor(row.id, req.scope) });
   });
 
   app.delete("/api/tickets/:id/links/:linkId", (req, res) => {
@@ -5106,7 +5150,7 @@ function createApp(options = {}) {
     const link = db.prepare("SELECT * FROM ticket_links WHERE id = ?").get(req.params.linkId);
     if (!link || (link.a_id !== row.id && link.b_id !== row.id)) return res.status(404).json({ error: "Verknüpfung nicht gefunden" });
     db.prepare("DELETE FROM ticket_links WHERE id = ?").run(link.id);
-    res.json({ links: linksFor(row.id) });
+    res.json({ links: linksFor(row.id, req.scope) });
   });
 
   // Zusammenführen: die QUELLE (:id) geht im ZIEL (targetId) auf. Kommentare, Zeiten und Anhänge
@@ -5117,13 +5161,13 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/merge-preview", (req, res) => {
     const source = q.ticket.get(req.params.id);
     if (!source) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, source.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, source.customer_id, res, req.scope)) return undefined;
     const targetId = Number(req.query.targetId);
     if (!Number.isInteger(targetId) || targetId <= 0) return res.status(400).json({ error: "targetId erforderlich" });
     if (targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
     const target = q.ticket.get(targetId);
-    if (!target || !PERMISSIONS.ticketVisible(req, target, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
-    if (!VIS.guardCustomer(db, target.customer_id, res)) return undefined;
+    if (!target || !req.scope.has(target.customer_id) || !PERMISSIONS.ticketVisible(req, target, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!VIS.guardCustomer(db, target.customer_id, res, req.scope)) return undefined;
     const count = (sql) => db.prepare(sql).get(source.id).n;
     res.json({
       source: { id: source.id, label: ticketLabel(source.number), title: source.title, customerName: customerName(source.customer_id) },
@@ -5151,10 +5195,10 @@ function createApp(options = {}) {
     if (v.error) return res.status(400).json({ error: v.error });
     if (v.value.targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
     const target = q.ticket.get(v.value.targetId);
-    if (!target || !PERMISSIONS.ticketVisible(req, target, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!target || !req.scope.has(target.customer_id) || !PERMISSIONS.ticketVisible(req, target, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
     // Wie in der Vorschau: Tickets eines Kunden im Papierkorb werden nicht zusammengeführt.
-    if (!VIS.guardCustomer(db, source.customer_id, res)) return undefined;
-    if (!VIS.guardCustomer(db, target.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, source.customer_id, res, req.scope)) return undefined;
+    if (!VIS.guardCustomer(db, target.customer_id, res, req.scope)) return undefined;
     if (source.status === "geschlossen" && db.prepare("SELECT 1 FROM ticket_links WHERE a_id = ? AND kind = 'duplikat'").get(source.id)) {
       return res.status(409).json({ error: "Dieses Ticket wurde bereits zusammengeführt" });
     }
@@ -5244,7 +5288,7 @@ function createApp(options = {}) {
   app.put("/api/tickets/:id/device", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const actor = authUser(req).username;
     const before = parseJsonObject(row.device_ref_json);
     const raw = (req.body || {}).deviceRef;
@@ -5272,7 +5316,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/device-brief", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const ref = parseJsonObject(row.device_ref_json);
     if (!ref) return res.json({ available: false, reason: "kein-geraet" });
     const centralId = (q.customer.get(row.customer_id) || {}).central_id || null;
@@ -5291,7 +5335,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/subjects", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const customer = q.customer.get(row.customer_id) || {};
     res.json(await subjectsFor(customer));
   });
@@ -5299,7 +5343,7 @@ function createApp(options = {}) {
   app.get("/api/customers/:id/subjects", async (req, res) => {
     const customer = q.customer.get(req.params.id);
     if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, customer.id, res)) return undefined;
+    if (!VIS.guardCustomer(db, customer.id, res, req.scope)) return undefined;
     res.json(await subjectsFor(customer));
   });
   function subjectsFor(customer) {
@@ -5327,7 +5371,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/runbook-suggestion", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const customer = q.customer.get(row.customer_id);
     if (!row.category || !customer || !customer.central_id) return res.json({ available: true, templates: [] });
     res.json(await runbooksClient.fetchSuggestion(row.category));
@@ -5339,7 +5383,7 @@ function createApp(options = {}) {
   app.post("/api/tickets/:id/runbook-start", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const customer = q.customer.get(row.customer_id);
     if (!customer || !customer.central_id) return res.status(400).json({ error: "Kunde ist nicht mit dem Kundenstamm verbunden" });
     const templateId = Number((req.body || {}).templateId);
@@ -5373,7 +5417,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/runbook-runs", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     res.json(await runbooksClient.fetchLinkedRuns(row.id));
   });
 
@@ -5383,7 +5427,7 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/shares", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     res.json(await sharesClient.sharesForTicket(row.number));
   });
 
@@ -5401,7 +5445,7 @@ function createApp(options = {}) {
   function knowEntryPayloadFor(req, res) {
     const row = q.ticket.get(req.params.id);
     if (!row) { res.status(404).json({ error: "Nicht gefunden" }); return null; }
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return null;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return null;
     if (row.status !== "geloest" && row.status !== "geschlossen") {
       res.status(400).json({ error: "Nur gelöste oder geschlossene Tickets lassen sich als Wissensartikel übernehmen." });
       return null;
@@ -5437,7 +5481,7 @@ function createApp(options = {}) {
   app.post("/api/tickets/:id/know-entry/dismiss", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     db.prepare("UPDATE tickets SET know_dismissed_at = COALESCE(know_dismissed_at, ?) WHERE id = ?").run(Date.now(), row.id);
     res.json({ ok: true });
   });
@@ -5712,15 +5756,29 @@ function createApp(options = {}) {
     res.json({ watching: watch, watcherCount: N.watchers(db, row.id).length });
   });
 
+  // Kundenkreis: Beschränkte sehen nur Meldungen zu Tickets im Kreis (auch im Zähler); Meldungen
+  // ohne Ticket (gelöscht) fallen für sie weg, weil der Text den Titel eines fremden Tickets tragen
+  // kann. lib/notify.js bleibt unverändert (Welle 2) — die Filterung steht deshalb hier.
+  function scopedNotifications(req, username) {
+    if (req.scope.all) return { notifications: N.list(db, username), unread: N.unreadCount(db, username) };
+    if (!username) return { notifications: [], unread: 0 };
+    const inScope = `EXISTS (SELECT 1 FROM tickets st WHERE st.id = n.ticket_id AND ${VIS.activeCustomerSql("st.customer_id", req.scope)})`;
+    const notifications = N.list(db, username, { limit: 200 })
+      .filter((r) => r.ticketId != null && req.scope.has((q.ticket.get(r.ticketId) || {}).customer_id))
+      .slice(0, 50); // wie LIST_LIMIT in lib/notify.js
+    const unread = db.prepare(`SELECT COUNT(*) AS n FROM notifications n WHERE n.username = ? AND n.read = 0 AND ${inScope}`).get(username).n;
+    return { notifications, unread };
+  }
+
   app.get("/api/notifications", (req, res) => {
     const u = authUser(req);
-    res.json({ notifications: N.list(db, u.username), unread: N.unreadCount(db, u.username) });
+    res.json(scopedNotifications(req, u.username));
   });
 
   app.post("/api/notifications/read", (req, res) => {
     const u = authUser(req);
     const changed = N.markRead(db, u.username, (req.body || {}).ids);
-    res.json({ ok: true, changed, unread: N.unreadCount(db, u.username) });
+    res.json({ ok: true, changed, unread: scopedNotifications(req, u.username).unread });
   });
 
   // --- Time entries ---------------------------------------------------------------------------------
@@ -5728,10 +5786,10 @@ function createApp(options = {}) {
     const where = [];
     const params = [];
     if (req.query.ticketId) { where.push("e.ticket_id = ?"); params.push(Number(req.query.ticketId) || 0); }
-    if (req.query.customerId) { where.push("e.customer_id = ?"); params.push(Number(req.query.customerId) || 0); }
+    if (req.query.customerId) { req.scope.require(Number(req.query.customerId) || null); where.push("e.customer_id = ?"); params.push(Number(req.query.customerId) || 0); }
     if (req.query.from) { where.push("e.worked_on >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { where.push("e.worked_on <= ?"); params.push(String(req.query.to)); }
-    where.push(VIS.activeCustomerSql("e.customer_id"));
+    where.push(VIS.activeCustomerSql("e.customer_id", req.scope));
     const vis = PERMISSIONS.visibilityCondition(req, authUser(req).username);
     if (vis) { where.push(vis.sql); params.push(...vis.values); }
     const rows = db
@@ -5746,18 +5804,21 @@ function createApp(options = {}) {
   // Ein Nutzer hat höchstens EINE laufende Uhr (Primärschlüssel username). Ein Start auf einem
   // anderen Ticket löst die vorige ab und meldet das zurück, statt sie stillschweigend zu
   // verwerfen — sonst wäre die Zeit weg und niemand wüsste, warum.
-  function timerRow(username) {
+  // Kundenkreis: eine Uhr auf einem Ticket außerhalb des Kreises (z. B. nach einem Entzug) gilt als
+  // nicht vorhanden — weder Nummer noch Titel gehen hinaus, Stoppen antwortet 404.
+  function timerRow(username, scope) {
+    VIS.requireScope(scope, "timerRow");
     if (!username) return null;
     const row = db.prepare(
-      `SELECT tt.username, tt.ticket_id AS ticketId, tt.started_at AS startedAt, t.number, t.title
+      `SELECT tt.username, tt.ticket_id AS ticketId, tt.started_at AS startedAt, t.number, t.title, t.customer_id
          FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE tt.username = ?`
     ).get(username);
-    if (!row) return null;
+    if (!row || !scope.has(row.customer_id)) return null;
     return { ticketId: row.ticketId, startedAt: row.startedAt, number: row.number, label: ticketLabel(row.number), title: row.title, elapsedMs: Date.now() - row.startedAt };
   }
 
   app.get("/api/timer", (req, res) => {
-    res.json({ timer: timerRow(authUser(req).username) });
+    res.json({ timer: timerRow(authUser(req).username, req.scope) });
   });
 
   app.post("/api/tickets/:id/timer/start", (req, res) => {
@@ -5765,13 +5826,13 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!u.username) return res.status(400).json({ error: "Kein angemeldeter Nutzer" });
-    const previous = timerRow(u.username);
+    const previous = timerRow(u.username, req.scope);
     if (previous && previous.ticketId === row.id) return res.status(409).json({ error: "Für dieses Ticket läuft bereits eine Zeitmessung", timer: previous });
     db.prepare(
       `INSERT INTO time_timers (username, ticket_id, started_at) VALUES (?, ?, ?)
        ON CONFLICT(username) DO UPDATE SET ticket_id = excluded.ticket_id, started_at = excluded.started_at`
     ).run(u.username, row.id, Date.now());
-    res.status(201).json({ timer: timerRow(u.username), replaced: previous });
+    res.status(201).json({ timer: timerRow(u.username, req.scope), replaced: previous });
   });
 
   // Stoppen erzeugt KEINEN Zeiteintrag: es liefert nur die gelaufenen Minuten zurück, damit die
@@ -5779,7 +5840,7 @@ function createApp(options = {}) {
   // niemand soll aus Versehen eine Nachtpause abrechnen, weil die Uhr weiterlief.
   app.post("/api/timer/stop", (req, res) => {
     const u = authUser(req);
-    const current = timerRow(u.username);
+    const current = timerRow(u.username, req.scope);
     if (!current) return res.status(404).json({ error: "Es läuft keine Zeitmessung" });
     // Auf ganze Minuten aufgerundet, mindestens 1 — eine Messung mit „0 Minuten" wäre kein
     // erfassbarer Eintrag und die Validierung lehnte sie ab.
@@ -5805,7 +5866,7 @@ function createApp(options = {}) {
   app.post("/api/tickets/:id/time", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const v = V.validateTimeEntry(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const u = authUser(req);
@@ -5837,7 +5898,7 @@ function createApp(options = {}) {
     if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return undefined;
     const v = V.validateTimeEntry(req.body, { existing: activityInput(row) });
     if (v.error) return res.status(400).json({ error: v.error });
     const r = resolveActivity(v.value, { ticket, actor: u.username, existing: row });
@@ -5885,7 +5946,7 @@ function createApp(options = {}) {
     const u = authUser(req);
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie löschen" });
     if (billedLock(res, row)) return undefined;
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const now = Date.now();
     db.transaction(() => {
       db.prepare("DELETE FROM time_entries WHERE id = ?").run(row.id);
@@ -5928,7 +5989,7 @@ function createApp(options = {}) {
     const rows = db
       .prepare(
         `SELECT name, article_no, unit, unit_price_cents FROM ticket_materials
-         WHERE name LIKE ? ESCAPE '\\' AND ${VIS.activeCustomerSql("customer_id")} ORDER BY created_at DESC, id DESC LIMIT 500`
+         WHERE name LIKE ? ESCAPE '\\' AND ${VIS.activeCustomerSql("customer_id", req.scope)} ORDER BY created_at DESC, id DESC LIMIT 500`
       )
       .all(like);
     const seen = new Map();
@@ -5943,14 +6004,14 @@ function createApp(options = {}) {
   app.get("/api/tickets/:id/materials", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     res.json(ticketMaterials(row.id, userDisplayNames()));
   });
 
   app.post("/api/tickets/:id/materials", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
     const u = authUser(req);
     if (!u.can("preise.sehen") && req.body) req.body = Object.fromEntries(Object.entries(req.body).filter(([k]) => k !== "unitPriceCents"));
     const v = V.validateMaterial(req.body);
@@ -5970,7 +6031,7 @@ function createApp(options = {}) {
     if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return undefined;
     const v = V.validateMaterial(req.body, { existing: materialInput(row) });
     if (v.error) return res.status(400).json({ error: v.error });
     const x = v.value;
@@ -6010,7 +6071,7 @@ function createApp(options = {}) {
     if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return undefined;
     const now = Date.now();
     db.transaction(() => {
       db.prepare("DELETE FROM ticket_materials WHERE id = ?").run(row.id);
@@ -6054,7 +6115,7 @@ function createApp(options = {}) {
   // --- Verwaltung: Wartungspläne ------------------------------------------------------------------
   app.get("/api/recurring", (req, res) => {
     const names = userDisplayNames();
-    const rows = db.prepare(`SELECT * FROM recurring_tickets WHERE ${VIS.activeCustomerSql("customer_id")} ORDER BY active DESC, next_run_at ASC, id ASC`).all();
+    const rows = db.prepare(`SELECT * FROM recurring_tickets WHERE ${VIS.activeCustomerSql("customer_id", req.scope)} ORDER BY active DESC, next_run_at ASC, id ASC`).all();
     res.json({ recurring: rows.map((r) => ({ ...recurringRow(r), assigneeName: r.assignee ? names.get(r.assignee) || r.assignee : null })) });
   });
 
@@ -6062,8 +6123,9 @@ function createApp(options = {}) {
     const v = V.validateRecurring(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
+    req.scope.require(p.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(p.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, p.customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, p.customerId, res, req.scope)) return undefined;
     if (p.contractId) {
       const contract = q.contract.get(p.contractId);
       if (!contract || contract.customer_id !== p.customerId) return res.status(400).json({ error: "Vertrag gehört nicht zu diesem Kunden" });
@@ -6088,8 +6150,9 @@ function createApp(options = {}) {
     const v = V.validateRecurring(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
+    req.scope.require(p.customerId); // Kunde im Rumpf: fremd = unbekannt
     if (!q.customer.get(p.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, p.customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, p.customerId, res, req.scope)) return undefined;
     if (p.contractId) {
       const contract = q.contract.get(p.contractId);
       if (!contract || contract.customer_id !== p.customerId) return res.status(400).json({ error: "Vertrag gehört nicht zu diesem Kunden" });
@@ -6140,8 +6203,8 @@ function createApp(options = {}) {
     const customerId = Number.isInteger(Number(req.query.customer)) && Number(req.query.customer) > 0 ? Number(req.query.customer) : null;
     const assignee = req.query.assignee ? String(req.query.assignee) : null;
     const params = [];
-    let sql = `SELECT r.* FROM recurring_tickets r WHERE r.active = 1 AND ${VIS.activeCustomerSql("r.customer_id")}`;
-    if (customerId) { sql += " AND r.customer_id = ?"; params.push(customerId); }
+    let sql = `SELECT r.* FROM recurring_tickets r WHERE r.active = 1 AND ${VIS.activeCustomerSql("r.customer_id", req.scope)}`;
+    if (customerId) { req.scope.require(customerId); sql += " AND r.customer_id = ?"; params.push(customerId); }
     if (assignee) { sql += " AND r.assignee = ?"; params.push(assignee); }
     const plans = db.prepare(sql).all(...params);
     const events = [];
@@ -6352,7 +6415,7 @@ function createApp(options = {}) {
     const to = String(req.query.to || "");
     const rangeErr = R.validateRange(from, to);
     if (rangeErr) return res.status(400).json({ error: rangeErr });
-    const report = R.overview(db, { from, to });
+    const report = R.overview(db, { from, to, scope: req.scope });
     if (req.query.format === "csv") {
       const table = String(req.query.table || "");
       if (!R.CSV_TABLES.includes(table)) return res.status(400).json({ error: `table muss eine aus ${R.CSV_TABLES.join(", ")} sein` });
@@ -6372,8 +6435,9 @@ function createApp(options = {}) {
     const rawCustomer = String(req.query.customer || "").trim();
     if (rawCustomer) {
       const customer = /^\d{1,12}$/.test(rawCustomer) ? q.customer.get(Number(rawCustomer)) : db.prepare("SELECT * FROM customers WHERE central_id = ?").get(rawCustomer.slice(0, 64));
-      if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden" });
-      if (!VIS.guardCustomer(db, customer.id, res)) return undefined;
+      // Kundenkreis: fremder Kunde = unbekannter Kunde (byte-gleiche 404)
+      if (!customer || !req.scope.has(customer.id)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+      if (!VIS.guardCustomer(db, customer.id, res, req.scope)) return undefined;
       customerId = customer.id;
     }
     let from = String(req.query.from || "");
@@ -6383,7 +6447,7 @@ function createApp(options = {}) {
       to = today.toISOString().slice(0, 10);
       from = new Date(today.getTime() - 89 * 24 * 3600 * 1000).toISOString().slice(0, 10);
     }
-    const out = CSAT.summaryForDays(db, { customerId, from, to, names: userDisplayNames() });
+    const out = CSAT.summaryForDays(db, { customerId, from, to, names: userDisplayNames(), scope: req.scope });
     if (out.error) return res.status(400).json({ error: out.error });
     res.json(out.summary);
   });
@@ -6395,7 +6459,7 @@ function createApp(options = {}) {
     const to = String(req.query.to || "");
     const rangeErr = validateRange(from, to);
     if (rangeErr) return res.status(400).json({ error: rangeErr });
-    if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, customerId, res, req.scope)) return undefined;
     // Optional: nur ein Ticket („Leistungsnachweis dieses Tickets" im Mehr-Menü der Ticketakte).
     let ticketId = null;
     if (req.query.ticketId != null && req.query.ticketId !== "") {
@@ -6453,7 +6517,8 @@ function createApp(options = {}) {
   // direkt aus lib/csat.js (P16) für den Berliner Kalendermonat des Berichts — ohne Umweg über die
   // Route im Namen eines Nutzers, damit auch der automatische Versand sie enthält. Im Test durch
   // options.reportSources ersetzt.
-  function reportSourcesFor() {
+  function reportSourcesFor(scope) {
+    VIS.requireScope(scope, "reportSourcesFor");
     if (options.reportSources) return options.reportSources;
     const dokuUrl = process.env.DOKU_URL || "http://doku:3000";
     return {
@@ -6463,23 +6528,23 @@ function createApp(options = {}) {
       csat: ({ customerId, from }) => {
         const bounds = MR.monthBounds(String(from || "").slice(0, 7));
         if (!bounds) return { available: false, reason: "antwort-ungueltig" };
-        return REPORT_SOURCES.csatFromSummary(CSAT.summary(db, { customerId, startMs: bounds.start, endMs: bounds.end }));
+        return REPORT_SOURCES.csatFromSummary(CSAT.summary(db, { customerId, startMs: bounds.start, endMs: bounds.end, scope }));
       },
     };
   }
   // Der eine Kundenbericht: Ticket-/SLA-/Zeitenteil plus die Fan-out-Abschnitte. null = Kunde unbekannt.
-  async function fullMonthlyReport(customerId, month, { now = Date.now() } = {}) {
-    const report = MR.buildMonthlyReport(db, customerId, month, { now });
+  async function fullMonthlyReport(customerId, month, { now = Date.now(), scope } = {}) {
+    const report = MR.buildMonthlyReport(db, customerId, month, { now, scope });
     if (!report) return null;
-    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(), { now });
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(scope), { now });
     return report;
   }
   // Wie fullMonthlyReport, aber nur für Kunden mit Aktivität im Monat (ZIP, Versand) — für die anderen
   // wird nicht einmal im Fan-out nachgefragt.
-  async function activeCustomerReport(customerId, month, { now = Date.now() } = {}) {
-    const report = MR.buildMonthlyReport(db, customerId, month, { now });
+  async function activeCustomerReport(customerId, month, { now = Date.now(), scope } = {}) {
+    const report = MR.buildMonthlyReport(db, customerId, month, { now, scope });
     if (!report || !CUSTOMER_REPORT.hasActivity(report)) return null;
-    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(), { now });
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(scope), { now });
     return report;
   }
 
@@ -6499,10 +6564,10 @@ function createApp(options = {}) {
   app.get("/api/reports/monatsbericht", async (req, res) => {
     const customerId = Number(req.query.customerId);
     if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "customerId erforderlich" });
-    if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, customerId, res, req.scope)) return undefined;
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const report = await fullMonthlyReport(customerId, month);
+    const report = await fullMonthlyReport(customerId, month, { scope: req.scope });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (req.query.format === "pdf") {
       const buffer = await monthlyReportPdfBuffer(report);
@@ -6546,7 +6611,7 @@ function createApp(options = {}) {
       res.status(400).json({ error: "customerId erforderlich" });
       return null;
     }
-    if (!VIS.guardCustomer(db, customerId, res)) return null;
+    if (!VIS.guardCustomer(db, customerId, res, req.scope)) return null;
     const month = resolveMonth({ query: { month: src.month } }, res);
     if (!month) return null;
     return { customerId, month };
@@ -6554,19 +6619,19 @@ function createApp(options = {}) {
   app.get("/api/reports/monatsbericht/portal", async (req, res) => {
     const t = portalReportTarget(req, res);
     if (!t) return undefined;
-    const report = MR.buildMonthlyReport(db, t.customerId, t.month);
+    const report = MR.buildMonthlyReport(db, t.customerId, t.month, { scope: req.scope });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     res.json({ ...portalReportState(t.customerId, t.month), withheldTickets: (await withheldTicketIds(report)).size });
   });
   app.put("/api/reports/monatsbericht/portal", async (req, res) => {
     const t = portalReportTarget(req, res);
     if (!t) return undefined;
-    const report = MR.buildMonthlyReport(db, t.customerId, t.month);
+    const report = MR.buildMonthlyReport(db, t.customerId, t.month, { scope: req.scope });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
     // Portal-Fassung: nicht sichtbare Vorgänge nur als Sammelzeile, Technikernamen nur auf Wunsch
     // („Techniker anzeigen“, Vorgabe aus). Die interne Fassung (/api/reports/monatsbericht) bleibt vollständig.
     // Die Abschnitte aus status/doku/CSAT stehen auch in der Kundenfassung (der eine Kundenbericht).
-    await CUSTOMER_REPORT.enrich(report, reportSourcesFor());
+    await CUSTOMER_REPORT.enrich(report, reportSourcesFor(req.scope));
     const showTechnicians = (req.body || {}).showTechnicians === true;
     const portalReport = MR.portalVersion(report, { withheldIds: await withheldTicketIds(report), showTechnicians });
     const buffer = await monthlyReportPdfBuffer(portalReport);
@@ -6615,9 +6680,9 @@ function createApp(options = {}) {
   app.get("/api/reports/monatsberichte.zip", async (req, res) => {
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const customers = activeCustomerRows();
+    const customers = activeCustomerRows(req.scope);
     const built = await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
-      const report = await activeCustomerReport(c.id, month);
+      const report = await activeCustomerReport(c.id, month, { scope: req.scope });
       return report ? { name: MR.reportFileName(report.customer.name, month), data: await monthlyReportPdfBuffer(report) } : null;
     });
     const files = built.filter(Boolean);
@@ -6636,9 +6701,9 @@ function createApp(options = {}) {
   app.get("/api/reports/monatsuebersicht.csv", async (req, res) => {
     const month = resolveMonth(req, res);
     if (!month) return undefined;
-    const customers = activeCustomerRows();
+    const customers = activeCustomerRows(req.scope);
     const reports = (await CUSTOMER_REPORT.mapLimit(customers, 4, async (c) => {
-      const report = await fullMonthlyReport(c.id, month);
+      const report = await fullMonthlyReport(c.id, month, { scope: req.scope });
       if (!report) return null;
       if (c.name === UNASSIGNED_CUSTOMER && !CUSTOMER_REPORT.hasActivity(report)) return null;
       return report;
@@ -6658,7 +6723,7 @@ function createApp(options = {}) {
     // Shell ein Kunde gewählt, zählt die Übersicht nur dessen Tickets (ganze Zahl, also sicher
     // direkt in der Bedingung).
     const scopeCustomer = Number.isInteger(Number(req.query.customerId)) && Number(req.query.customerId) > 0 ? Number(req.query.customerId) : null;
-    const visible = `${VIS.activeCustomerSql("t.customer_id")}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}${PERMISSIONS.visibilitySqlInline(req, u.username)}`;
+    const visible = `${VIS.activeCustomerSql("t.customer_id", req.scope)}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}${PERMISSIONS.visibilitySqlInline(req, u.username)}`;
     for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
     const openRows = db.prepare(`SELECT t.*, c.name AS customer_name, tm.name AS team_name FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
     const open = openRows.map((r) => ticketRow(r, now, names));
@@ -6674,7 +6739,7 @@ function createApp(options = {}) {
     // der Browser schickt seinen eigenen Kalendertag mit, damit es abends nicht um einen Tag kippt.
     const today = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.today || "")) ? String(req.query.today) : todayIso(now);
     const todayMinutes = u.username
-      ? db.prepare(`SELECT COALESCE(SUM(e.minutes), 0) AS m FROM time_entries e WHERE e.author = ? AND e.worked_on = ? AND ${VIS.activeCustomerSql("e.customer_id")}${scopeCustomer ? ` AND e.customer_id = ${scopeCustomer}` : ""}`).get(u.username, today).m
+      ? db.prepare(`SELECT COALESCE(SUM(e.minutes), 0) AS m FROM time_entries e WHERE e.author = ? AND e.worked_on = ? AND ${VIS.activeCustomerSql("e.customer_id", req.scope)}${scopeCustomer ? ` AND e.customer_id = ${scopeCustomer}` : ""}`).get(u.username, today).m
       : 0;
     // Kennzahl „Meine Gruppen" (Navigation Welle 3): offene Tickets in einer Gruppe, in der der
     // Angemeldete Mitglied ist.
@@ -6712,7 +6777,7 @@ function createApp(options = {}) {
       groupsCount,
       todayPlannedCount,
       // Ortung: eigene Besuche, die noch bestätigt werden wollen (Eintrag „Besuche“ in der Leiste).
-      visitsOpenCount: db.prepare(`SELECT COUNT(*) AS n FROM ortung_visits WHERE username = ? AND status IN ('open','onsite')${VIS.andActiveCustomer("ortung_visits.customer_id")}`).get(u.username || "").n,
+      visitsOpenCount: db.prepare(`SELECT COUNT(*) AS n FROM ortung_visits WHERE username = ? AND status IN ('open','onsite')${VIS.andActiveCustomer("ortung_visits.customer_id", req.scope)}`).get(u.username || "").n,
       overdueCount: overdue.length,
       resolvedLast7,
       today,
@@ -6993,7 +7058,7 @@ function createApp(options = {}) {
       .prepare(
         `SELECT t.id, t.number, t.title, t.status FROM tickets t
           WHERE (t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
-            AND ${VIS.activeCustomerSql("t.customer_id")}${visibleSql}
+            AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}${visibleSql}
           ORDER BY t.updated_at DESC LIMIT 20`
       )
       .all(like, like, like, numeric);
@@ -7241,6 +7306,8 @@ function createApp(options = {}) {
   // err.message: anything arriving here carries internal detail that must not reach a client.
   // Logged is only the stack, not the error object: body-parser hangs the raw request body
   // (Melder-Daten aus dem öffentlichen Formular) as `err.body` onto parse errors.
+  // Kundenkreis: req.scope.require() wirft ScopeDeniedError → dieselbe 404 wie der Riegel.
+  app.use(scopes.errorHandler());
   app.use((err, req, res, next) => {
     console.error("Unhandled route error:", (err && err.stack) || err);
     if (res.headersSent) return next(err);

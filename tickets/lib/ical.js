@@ -14,6 +14,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { activeCustomerSql } = require("./visibility");
 
 const KEY_PREFIX = "ics_";
 const KEY_RE = /^ics_[A-Za-z0-9_-]{43}$/;
@@ -177,14 +178,14 @@ function buildCalendar({ name, events, now = Date.now(), uidDomain = "tickets" }
 
 // Termine der Person für den Feed: geplante und erledigte (abgesagte fallen weg), 14 Tage zurück
 // bis 180 Tage voraus, nur Tickets sichtbarer Kunden. Nur Titel, Kunde, Ort und Link.
-function eventsFor(db, username, { now, ticketLabel, ticketUrl, activeCustomerSql }) {
+function eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }) {
   const rows = db
     .prepare(
       `SELECT a.id, a.ticket_id, a.starts_at, a.ends_at, a.location, a.updated_at, t.number, t.title, c.name AS customer_name
          FROM ticket_appointments a
          JOIN tickets t ON t.id = a.ticket_id
          JOIN customers c ON c.id = t.customer_id
-        WHERE a.username = ? AND a.status <> 'abgesagt' AND a.ends_at > ? AND a.starts_at < ? AND ${activeCustomerSql("t.customer_id")}
+        WHERE a.username = ? AND a.status <> 'abgesagt' AND a.ends_at > ? AND a.starts_at < ? AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY a.starts_at ASC, a.id ASC LIMIT 2000`
     )
     .all(username, now - PAST_DAYS * DAY_MS, now + FUTURE_DAYS * DAY_MS);

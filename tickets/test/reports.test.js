@@ -2,6 +2,7 @@
 // die beiden HTTP-Formen (JSON und CSV je Tabelle).
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -71,7 +72,7 @@ test("median: leere Liste hat keinen Median, gerade Anzahl mittelt", () => {
 
 test("Tickets je Kunde und Monat: Kreuztabelle mit Monatsspalten und Summe", () => {
   const db = seed();
-  const r = R.ticketsByCustomerMonth(db, R.rangeMs("2026-01-01", "2026-02-28"));
+  const r = R.ticketsByCustomerMonth(db, R.rangeMs("2026-01-01", "2026-02-28"), SYSTEM);
   assert.deepEqual(r.months, ["2026-01", "2026-02"]);
   assert.equal(r.total, 4);
   const kanzlei = r.rows.find((x) => x.customerId === 20);
@@ -82,7 +83,7 @@ test("Tickets je Kunde und Monat: Kreuztabelle mit Monatsspalten und Summe", () 
 
 test("Durchlaufzeit: Median über die im Zeitraum gelösten Tickets, je Priorität getrennt", () => {
   const db = seed();
-  const r = R.cycleTime(db, R.rangeMs("2026-01-01", "2026-02-28"));
+  const r = R.cycleTime(db, R.rangeMs("2026-01-01", "2026-02-28"), undefined, SYSTEM);
   assert.equal(r.count, 3);
   // 4 h, 10 h, 6 h → sortiert 4/6/10 → Median 6 h
   assert.equal(r.medianHours, 6);
@@ -93,14 +94,14 @@ test("Durchlaufzeit: Median über die im Zeitraum gelösten Tickets, je Priorit�
 
 test("Durchlaufzeit: Zeitraum ohne gelöste Tickets liefert keinen Median statt 0", () => {
   const db = seed();
-  const r = R.cycleTime(db, R.rangeMs("2026-03-01", "2026-03-31"));
+  const r = R.cycleTime(db, R.rangeMs("2026-03-01", "2026-03-31"), undefined, SYSTEM);
   assert.equal(r.count, 0);
   assert.equal(r.medianHours, null);
 });
 
 test("SLA-Quote: nur entschiedene Fristen zählen, offene nicht", () => {
   const db = seed();
-  const r = R.slaQuote(db, R.rangeMs("2026-01-01", "2026-02-28"), T("2026-02-11T08:00:00Z"));
+  const r = R.slaQuote(db, R.rangeMs("2026-01-01", "2026-02-28"), T("2026-02-11T08:00:00Z"), undefined, SYSTEM);
   assert.equal(r.tickets, 4);
   // Reaktion: T1 ok, T2 verletzt, T3 ok, T4 offen und noch nicht fällig → 2 von 3 = 66,7 %
   assert.equal(r.response.decided, 3);
@@ -113,7 +114,7 @@ test("SLA-Quote: nur entschiedene Fristen zählen, offene nicht", () => {
 
 test("Auslastung je Techniker: Minuten abrechenbar und nicht abrechenbar getrennt", () => {
   const db = seed();
-  const r = R.utilization(db, "2026-01-01", "2026-02-28");
+  const r = R.utilization(db, "2026-01-01", "2026-02-28", SYSTEM);
   const anna = r.rows.find((x) => x.author === "a.schmidt");
   assert.equal(anna.authorName, "Anna Schmidt");
   assert.equal(anna.minutes, 90);
@@ -126,7 +127,7 @@ test("Auslastung je Techniker: Minuten abrechenbar und nicht abrechenbar getrenn
 
 test("Top-Kategorien: Anteil in Prozent, Tickets ohne Kategorie mit Wort", () => {
   const db = seed();
-  const r = R.topCategories(db, R.rangeMs("2026-01-01", "2026-02-28"));
+  const r = R.topCategories(db, R.rangeMs("2026-01-01", "2026-02-28"), undefined, SYSTEM);
   assert.equal(r.total, 4);
   assert.equal(r.rows[0].category, "Störung");
   assert.equal(r.rows[0].count, 2);
@@ -135,7 +136,7 @@ test("Top-Kategorien: Anteil in Prozent, Tickets ohne Kategorie mit Wort", () =>
 
 test("CSV je Tabelle: BOM, Semikolon und die erwarteten Kopfzeilen", () => {
   const db = seed();
-  const report = R.overview(db, { from: "2026-01-01", to: "2026-02-28", now: T("2026-02-11T08:00:00Z") });
+  const report = R.overview(db, { scope: SYSTEM, from: "2026-01-01", to: "2026-02-28", now: T("2026-02-11T08:00:00Z") });
   const kunden = R.toCsv(report, "kunden");
   assert.ok(kunden.startsWith("﻿"));
   assert.equal(kunden.slice(1).split("\r\n")[0], "Kunde;2026-01;2026-02;Gesamt");

@@ -5,6 +5,7 @@
 require("@emha/stack-core/service-auth-testkit").install("tickets", { off: ["customers", "settings"] }); // Dienst-Schlüssel (vf-w3b-auth); Kundenstamm/settings wie früher nur, wenn die Datei ihr Geheimnis setzte
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -105,7 +106,7 @@ function seedDb() {
 // --- Fristen aus Verträgen -----------------------------------------------------------------------------
 test("contractDeadlines: aktive Verträge mit Ablauf in den nächsten 90 Tagen oder überfällig, Wort statt nur Zahl, sortiert", () => {
   const db = seedDb();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   const items = CR.contractDeadlines(report.contracts, "2026-10-05", 90);
   assert.deepEqual(items.map((i) => i.title), ["Flatrate Alt", "Stundenpaket"], "überfällig zuerst; inaktiv und weit entfernt fehlen");
   assert.deepEqual(items.map((i) => i.daysLeft), [-15, 20]);
@@ -254,7 +255,7 @@ test("csatFromSummary: liest lib/csat.js summary() (Welle C) — Bewertungen aus
   // Gegen die echte Auswertung: die Schlüssel von summary() passen zur Abbildung.
   const db = new (require("better-sqlite3"))(":memory:");
   migrate(db);
-  const live = RS.csatFromSummary(CSAT.summary(db, { customerId: null, startMs: 0, endMs: Date.now() }));
+  const live = RS.csatFromSummary(CSAT.summary(db, { scope: SYSTEM, customerId: null, startMs: 0, endMs: Date.now() }));
   assert.deepEqual(live, { available: true, average: null, answered: 0, requested: 0, responseRate: null, distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } });
   db.close();
 });
@@ -277,7 +278,7 @@ test("mapLimit: Reihenfolge bleibt, es laufen nie mehr als limit Aufgaben gleich
 // --- Zusammenführung -----------------------------------------------------------------------------------
 test("enrich (voll): alle Abschnitte gefüllt, Fristen aus doku + Verträgen gemischt und sortiert", async () => {
   const db = seedDb();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   const src = okSources();
   await CR.enrich(report, src, { now: NOW });
   assert.equal(report.availability.available, true);
@@ -299,7 +300,7 @@ test("enrich (voll): alle Abschnitte gefüllt, Fristen aus doku + Verträgen gem
 
 test("enrich (degraded): jede ausgefallene Quelle wird zu „keine Daten“ mit Grund, Bericht entsteht trotzdem", async () => {
   const db = seedDb();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   await CR.enrich(report, okSources({ availability: async () => DOWN, security: async () => ({ available: false, reason: "http-500" }), deadlines: async () => ({ available: false, reason: "nicht-gefunden", items: [] }), csat: async () => ({ available: false, reason: "http-500" }) }), { now: NOW });
   assert.deepEqual(report.availability, DOWN);
   assert.deepEqual(report.security, { available: false, reason: "http-500" });
@@ -313,7 +314,7 @@ test("enrich (degraded): jede ausgefallene Quelle wird zu „keine Daten“ mit 
 
 test("enrich: eine Quelle, die wirft, wird wie ausgefallen behandelt, nie als Fehler nach außen", async () => {
   const db = seedDb();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   await CR.enrich(report, okSources({ availability: async () => { throw new Error("kaputt"); } }), { now: NOW });
   assert.deepEqual(report.availability, { available: false, reason: "fehler" });
   assert.equal(report.security.available, true);
@@ -322,7 +323,7 @@ test("enrich: eine Quelle, die wirft, wird wie ausgefallen behandelt, nie als Fe
 test("enrich (leer): ohne Fristen nirgends, ohne CSAT-Route (null) fehlt der Abschnitt, Kunde ohne zentrale Kennung = keine Daten", async () => {
   const db = seedDb();
   db.prepare("UPDATE contracts SET active = 0").run();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   await CR.enrich(report, okSources({ deadlines: async () => ({ available: true, items: [] }), csat: async () => null }), { now: NOW });
   assert.equal(report.deadlines.available, true);
   assert.deepEqual(report.deadlines.items, []);
@@ -330,7 +331,7 @@ test("enrich (leer): ohne Fristen nirgends, ohne CSAT-Route (null) fehlt der Abs
 
   const db2 = seedDb();
   db2.prepare("UPDATE customers SET central_id = NULL").run();
-  const r2 = MR.buildMonthlyReport(db2, 10, "2026-09", { now: NOW });
+  const r2 = MR.buildMonthlyReport(db2, 10, "2026-09", { scope: SYSTEM, now: NOW });
   const src = okSources();
   await CR.enrich(r2, src, { now: NOW });
   assert.deepEqual(r2.availability, { available: false, reason: "keine-central-id" });
@@ -341,7 +342,7 @@ test("enrich (leer): ohne Fristen nirgends, ohne CSAT-Route (null) fehlt der Abs
 test("enrich: ohne doku-Fristen und ohne Verträge ist es „keine Daten“, nicht „keine Fristen“", async () => {
   const db = seedDb();
   db.prepare("UPDATE contracts SET active = 0").run();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   await CR.enrich(report, okSources({ deadlines: async () => ({ available: false, reason: "nicht-gefunden", items: [] }), csat: async () => null }), { now: NOW });
   assert.equal(report.deadlines.available, false);
 });
@@ -361,7 +362,7 @@ const idx = (texts, needle) => texts.findIndex((t) => t === needle);
 
 async function fullReport(sources = okSources()) {
   const db = seedDb();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   await CR.enrich(report, sources, { now: NOW });
   return report;
 }
@@ -498,7 +499,7 @@ test("PDF-Spaltenköpfe: kein Wort ist breiter als seine Spalte — nichts brich
 
 test("PDF: der alte Bericht ohne Fan-out-Daten (Portal-Fassung, ältere Aufrufer) rendert weiter", () => {
   const db = seedDb();
-  const report = MR.buildMonthlyReport(db, 10, "2026-09", { now: NOW });
+  const report = MR.buildMonthlyReport(db, 10, "2026-09", { scope: SYSTEM, now: NOW });
   const { texts } = renderTexts(report);
   assert.ok(idx(texts, "Tickets und SLA") >= 0);
 });

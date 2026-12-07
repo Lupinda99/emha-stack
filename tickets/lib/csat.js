@@ -87,14 +87,15 @@ function emptyDistribution() {
 
 // [startMs, endMs): Bewertungen nach created_at, Abfragen nach sent_at. customerId (lokale Id) optional.
 // names: Map username -> Anzeigename (aus users_seen), optional.
-function summary(db, { customerId = null, startMs, endMs, names = new Map() } = {}) {
+// scope: Kundenkreis (Pflicht; req.scope oder SYSTEM).
+function summary(db, { customerId = null, startMs, endMs, names = new Map(), scope } = {}) {
   const customerSql = customerId != null ? " AND t.customer_id = ?" : "";
   const customerParams = customerId != null ? [customerId] : [];
   const ratings = db
     .prepare(
       `SELECT r.score, r.assignee
          FROM ticket_ratings r JOIN tickets t ON t.id = r.ticket_id
-        WHERE r.created_at >= ? AND r.created_at < ? AND ${activeCustomerSql("t.customer_id")}${customerSql}`
+        WHERE r.created_at >= ? AND r.created_at < ? AND ${activeCustomerSql("t.customer_id", scope)}${customerSql}`
     )
     .all(startMs, endMs, ...customerParams);
 
@@ -125,7 +126,7 @@ function summary(db, { customerId = null, startMs, endMs, names = new Map() } = 
       `SELECT COUNT(*) AS requests,
               COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM ticket_ratings r WHERE r.ticket_id = q.ticket_id) THEN 1 ELSE 0 END), 0) AS answered
          FROM csat_requests q JOIN tickets t ON t.id = q.ticket_id
-        WHERE q.sent_at >= ? AND q.sent_at < ? AND ${activeCustomerSql("t.customer_id")}${customerSql}`
+        WHERE q.sent_at >= ? AND q.sent_at < ? AND ${activeCustomerSql("t.customer_id", scope)}${customerSql}`
     )
     .get(startMs, endMs, ...customerParams);
 
@@ -142,19 +143,19 @@ function summary(db, { customerId = null, startMs, endMs, names = new Map() } = 
 }
 
 // Dieselbe Auswertung für ISO-Tage (UTC, wie lib/reports.js). Liefert { summary } oder { error }.
-function summaryForDays(db, { customerId = null, from, to, names } = {}) {
+function summaryForDays(db, { customerId = null, from, to, names, scope } = {}) {
   const rangeError = validateRange(from, to);
   if (rangeError) return { error: rangeError };
   const { start, end } = rangeMs(from, to);
-  return { summary: { from, to, customerId, ...summary(db, { customerId, startMs: start, endMs: end, names }) } };
+  return { summary: { from, to, customerId, ...summary(db, { customerId, startMs: start, endMs: end, names, scope }) } };
 }
 
 // --- Kachel in der Kundenakte -----------------------------------------------------------------------
 
 // Ein Element für den Summary-Fan-out (customers-Cockpit): kind "count", Wert mit Zahl UND Wort,
 // meta.csat = Durchschnitt (Zahl). Nichts, solange der Kunde weder Bewertungen noch die Abfrage hat.
-function summaryItem(db, customer, { now = Date.now(), url = null } = {}) {
-  const s = summary(db, { customerId: customer.id, startMs: now - TILE_DAYS * DAY_MS, endMs: now + 1 });
+function summaryItem(db, customer, { now = Date.now(), url = null, scope } = {}) {
+  const s = summary(db, { customerId: customer.id, startMs: now - TILE_DAYS * DAY_MS, endMs: now + 1, scope });
   const label = `Zufriedenheit (${TILE_DAYS} Tage)`;
   if (!s.ratings) {
     if (!customer.csat_enabled) return null;
@@ -178,7 +179,7 @@ function summaryItem(db, customer, { now = Date.now(), url = null } = {}) {
 
 // Schlechte Bewertungen der letzten ATTENTION_DAYS Tage, neueste zuerst, nur aktive Kunden. Der
 // Kommentar des Kunden bleibt im Ticket (interne Notiz) und geht nie in die Console.
-function badRatings(db, { now = Date.now(), limit = 50 } = {}) {
+function badRatings(db, { now = Date.now(), limit = 50, scope } = {}) {
   return db
     .prepare(
       `SELECT r.id AS rating_id, r.ticket_id, r.score, r.created_at,
@@ -187,7 +188,7 @@ function badRatings(db, { now = Date.now(), limit = 50 } = {}) {
          FROM ticket_ratings r
          JOIN tickets t ON t.id = r.ticket_id
          JOIN customers c ON c.id = t.customer_id
-        WHERE r.score <= ? AND r.created_at >= ? AND ${activeCustomerSql("t.customer_id")}
+        WHERE r.score <= ? AND r.created_at >= ? AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY r.created_at DESC, r.id DESC
         LIMIT ?`
     )

@@ -343,7 +343,7 @@ function install(app, deps) {
     if (cur.error || (cur.value && (cur.value.o !== order || !Number.isSafeInteger(cur.value.i) || (order === "updated" && !Number.isSafeInteger(cur.value.u))))) {
       return fail(res, 400, "invalid_cursor", "cursor: ungültig oder gehört zu einer anderen Sortierung.");
     }
-    const conds = [VIS.activeCustomerSql("t.customer_id")];
+    const conds = [VIS.activeCustomerSql("t.customer_id", VIS.SYSTEM)]; // Kundenkreis des Schlüssel-Besitzers folgt in P6 (Welle 2); bis dahin unverändert
     const params = [];
     const vis = PERMISSIONS.visibilityCondition(permReq(req), req.apiKey.owner);
     if (vis) { conds.push(vis.sql); params.push(...vis.values); }

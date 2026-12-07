@@ -15,6 +15,7 @@
 //   - Alles, was Sie-Form braucht (Portal, Mail, PDF), steht in den Routen bzw. im PDF; diese Datei
 //     enthält nur die Fachlogik und wirft nie für erwartbare Fehler ({ error, status }).
 const crypto = require("crypto");
+const VIS = require("./visibility");
 
 const TZ = process.env.TICKETS_TZ || "Europe/Berlin";
 const STATUSES = ["entwurf", "versendet", "angenommen", "abgelehnt", "abgelaufen", "storniert"];
@@ -446,11 +447,12 @@ function quoteOut(db, row, { names = new Map(), customerName = () => "", version
 }
 
 // Listenzeile: ohne Positionen, aber mit Summe der aktuellen Version.
-function listQuotes(db, { status = "", customerId = null, ticketId = null, q = "", limit = 200, offset = 0, activeCustomerSql, customerName = () => "", now = Date.now() } = {}) {
+// scope: Kundenkreis (Pflicht; req.scope).
+function listQuotes(db, { status = "", customerId = null, ticketId = null, q = "", limit = 200, offset = 0, scope, customerName = () => "", now = Date.now() } = {}) {
   const today = dayIso(now);
   const where = [];
   const args = [];
-  if (activeCustomerSql) where.push(activeCustomerSql("q.customer_ref"));
+  where.push(VIS.activeCustomerSql("q.customer_ref", scope));
   if (customerId) { where.push("q.customer_ref = ?"); args.push(Number(customerId)); }
   if (ticketId) { where.push("(q.ticket_id = ? OR q.order_ticket_id = ?)"); args.push(Number(ticketId), Number(ticketId)); }
   const term = String(q || "").trim();
@@ -792,13 +794,14 @@ function portalVisible(row, sent, ctx) {
   return !!sent.contact_central_id && String(sent.contact_central_id) === String(ctx.contactId);
 }
 
-function portalList(db, ctx, { now = Date.now(), activeCustomerSql = null } = {}) {
+// Portal (Kontext eines Ansprechpartners, ein Kunde): Kundenkreis SYSTEM, Filter auf ctx.localCustomerId.
+function portalList(db, ctx, { now = Date.now() } = {}) {
   expireDue(db, now);
   const rows = db.prepare(
     `SELECT q.*, v.subject, v.valid_until, v.items_json, v.contact_central_id, v.contact_name FROM quotes q
        JOIN quote_versions v ON v.quote_id = q.id AND v.version = q.sent_version
       WHERE q.customer_ref = ? AND q.sent_version IS NOT NULL AND q.status IN (${PORTAL_STATUSES.map(() => "?").join(",")})
-        ${activeCustomerSql ? `AND ${activeCustomerSql("q.customer_ref")}` : ""}
+        AND ${VIS.activeCustomerSql("q.customer_ref", VIS.SYSTEM)}
       ORDER BY q.sent_at DESC, q.id DESC LIMIT 200`
   ).all(ctx.localCustomerId, ...PORTAL_STATUSES);
   const today = dayIso(now);
