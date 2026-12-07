@@ -345,7 +345,8 @@ drückt, der ohnehin abgelehnt würde:
 2. Knöpfe und Felder bekommen `data-perm="<schlüssel>"` (mehrere durch Leerzeichen, alle nötig).
    Ohne Recht werden sie **deaktiviert** und tragen den Grund als Hinweis; Links und Elemente mit
    `data-perm-mode="hide"` werden ausgeblendet. Später gerenderte Elemente erfasst das Skript
-   selbst.
+   selbst. Ist auf der Seite etwas ausgegraut, steht unter dem Seitenkopf eine Zeile mit dem Grund
+   (`#perms-disabled-note`) — der Tooltip allein erreicht weder Tastatur noch Handy.
 3. Ganze Bereiche, die ohne Recht keinen Sinn ergeben (Löschen im Detail, Protokoll-Karte), rendert
    die App gar nicht erst: `stackPerms.can("<schlüssel>")`.
 4. Ist die Rechteverwaltung nicht erreichbar, blendet das Skript unter dem Seitenkopf einen
