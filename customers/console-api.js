@@ -152,7 +152,8 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
 
   const ctx = (req) => {
     const user = authUser(req);
-    return { user, groups: user.groups, username: user.username };
+    // uid: Authentik-Uid, reist als X-Console-Uid zu den Modulen (Kundenkreis, forUser braucht sie).
+    return { user, groups: user.groups, username: user.username, uid: STACK_PERMS.uidOf(req) };
   };
   // Kundenkreis (Rechte je Kunde): req.scope setzt der Riegel in server.js vor diesem Router. Die Console-Funktionen
   // filtern das zusammengeführte Ergebnis der Module damit ein zweites Mal (Schutznetz) und nehmen den Kreis in
@@ -161,7 +162,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     if (!req.scope) throw new Error("console-api: req.scope fehlt (Kundenkreis-Riegel nicht vorgeschaltet)");
     return req.scope;
   };
-  const fanoutOpts = (c, req) => ({ fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username, scope: scopeOf(req) });
+  const fanoutOpts = (c, req) => ({ fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username, uid: c.uid, scope: scopeOf(req) });
   // Ein ausdrücklich genannter Kunde (?customer=) muss im Kundenkreis liegen: fremd = 404 wie eine unbekannte ID.
   const requireCustomerParam = (req, res, id) => {
     if (id && !scopeOf(req).has(id)) {
@@ -228,7 +229,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     const cached = cache.get(key);
     if (cached !== undefined) return res.json(cached);
     const pathname = `/api/internal/my-tickets${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`;
-    const r = await callModule("tickets", pathname, { actor: c.username, groups: c.groups, timeoutMs, fetchImpl });
+    const r = await callModule("tickets", pathname, { actor: c.username, groups: c.groups, uid: c.uid, timeoutMs, fetchImpl });
     const d = r.ok && r.data && typeof r.data === "object" ? r.data : null;
     const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
     if (!d || count(d.assigned) === null || count(d.groups) === null) return res.status(502).json({ error: "Service Desk nicht erreichbar" });
@@ -292,7 +293,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
       customer = row.id;
     }
     const mods = allowedWithCapability("deadlines", c.groups);
-    const result = await fristenDeadlines({ mods, customer, days: parsed.days, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups, scope: scopeOf(req) });
+    const result = await fristenDeadlines({ mods, customer, days: parsed.days, fetchImpl, timeoutMs, cache, actor: c.username, groups: c.groups, uid: c.uid, scope: scopeOf(req) });
     if (req.query.count === "1" || req.query.count === "true") {
       return res.json({ due30: result.due30, overdue: result.overdue, total: result.total, degraded: result.degraded, days: result.days, checkedAt: result.checkedAt });
     }

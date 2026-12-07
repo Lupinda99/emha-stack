@@ -464,7 +464,8 @@ test("Ein Host mehrerer Kunden gehört keinem allein", () => {
   setState(mId, { state: "up" });
   setState(m2Id, { state: "up" });
   const { search } = require("../lib/search");
-  const domain = search(db, "geteilt.test", 20, { baseUrl: "https://status.example.test" }).results.find((r) => r.type === "domain");
+  const { SYSTEM } = require("@emha/stack-core/stack-scope");
+  const domain = search(db, "geteilt.test", 20, { baseUrl: "https://status.example.test", scope: SYSTEM }).results.find((r) => r.type === "domain");
   assert.ok(domain);
   assert.equal(domain.customer, null, "kein Kunde wird stillschweigend bevorzugt");
   assert.match(domain.sub, /2 Monitore · 2 Kunden/);

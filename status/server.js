@@ -44,7 +44,7 @@ const RELATED = require("./lib/related");
 const { sameOriginGuard } = require("@emha/stack-core/sameOrigin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { createPortalRouter } = require("./lib/portal-routes");
-const { createScope } = require("@emha/stack-core/stack-scope");
+const { createScope, SYSTEM } = require("@emha/stack-core/stack-scope");
 const { windowVisible } = require("./lib/scope-helpers");
 const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { buildStatusExport } = require("./lib/customer-export");
@@ -137,6 +137,27 @@ function createApp() {
   }
   // Dasselbe mit erlaubten Absendern je Route (Kanten-Tabelle, Inventar 2026-10-01).
   const consoleFrom = (...allow) => (req, res, next) => (consoleSecretOk(req, allow) ? next() : res.status(404).json({ error: "Nicht gefunden" }));
+
+  // Kundenkreis (Spec 2026-12-07 „Rechte je Kunde", 4.2/4.5). Der Riegel für die Oberfläche hängt
+  // weiter unten nach der Rechte-Prüfung; hier angelegt, weil die Dienstpfade forUser() brauchen.
+  const scopes = createScope({
+    app: "status",
+    isAdmin: (req) => authUser(req).isAdmin,
+    username: (req) => authUser(req).username,
+    localCustomers: async (centrals) =>
+      db.prepare(`SELECT id, central_id FROM customers WHERE central_id IN (${centrals.map(() => "?").join(",")})`).all(...centrals),
+    notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
+  });
+  // Dienstpfade der Console (4.5): MIT genanntem Benutzer (X-Console-Actor, dazu -Groups und -Uid vom
+  // Kundenstamm) gilt dessen Kundenkreis wie bei einer Browser-Anfrage. OHNE Benutzer: SYSTEM, also
+  // ungefiltert — verantwortlich ist dann die aufrufende Route der anderen App (in ihrem Riegel).
+  // Fehler beim Rechnen im Modus on: geworfen → 500, nie offen.
+  function consoleScope(req) {
+    const actor = headerUtf8(req, "X-Console-Actor");
+    if (!actor) return Promise.resolve(SYSTEM);
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    return scopes.forUser(actor, groups, headerUtf8(req, "X-Console-Uid") || undefined);
+  }
 
   // Kunde aus einer zentralen uuid für die internen Übernahme-Routen. Ohne Angabe oder ohne lokalen
   // Treffer: null (Monitor ohne Kunde, wie bisher). Ein Kunde im Papierkorb wird abgelehnt statt
@@ -343,8 +364,8 @@ function createApp() {
   // /attention, dazu die Aufrufer-Allowlist (nur settings) in lib/audit-export.js.
   app.get("/api/internal/audit-export", createAuditExport({ app: "status", auth: consoleSecretOk, sources: auditSources(db) }));
 
-  app.get("/api/internal/attention", consoleFrom("customers"), (req, res) => {
-    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
+  app.get("/api/internal/attention", consoleFrom("customers"), async (req, res) => {
+    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL, scope: await consoleScope(req) });
     res.json({ items: toAttentionItems(alerts) });
   });
 
@@ -356,32 +377,36 @@ function createApp() {
   // Fristen (Paket P17 fristen): Domain-Ablauf und Zertifikat-Resttage je Monitor mit Kunde in der
   // Normalform {kind, title, due, daysLeft, url, severity} — Quelle ist die letzte Messung, kein
   // Netzaufruf. Ohne `customer` über alle Kunden (Dashboard-Kachel), `days` 1–365 (Vorgabe 90).
-  app.get("/api/internal/deadlines", consoleFrom("customers"), (req, res) => {
+  app.get("/api/internal/deadlines", consoleFrom("customers"), async (req, res) => {
     const rawCustomer = String(req.query.customer || "").trim();
     if (rawCustomer && !/^[0-9a-f-]{8,64}$/i.test(rawCustomer)) return res.status(400).json({ error: "Ungültiger Kunde" });
     const rawDays = req.query.days === undefined ? "90" : String(req.query.days);
     const days = /^\d{1,3}$/.test(rawDays) ? Number(rawDays) : NaN;
     if (!(days >= 1 && days <= 365)) return res.status(400).json({ error: "days muss zwischen 1 und 365 liegen" });
-    res.json({ items: deadlineItems(db, { customerCentralId: rawCustomer || null, days, baseUrl: PUBLIC_BASE_URL }), days, customer: rawCustomer || null });
+    const scope = await consoleScope(req);
+    res.json({ items: deadlineItems(db, { customerCentralId: rawCustomer || null, days, baseUrl: PUBLIC_BASE_URL, scope }), days, customer: rawCustomer || null });
   });
 
-  app.get("/api/internal/search", consoleFrom("customers"), (req, res) => {
-    res.json(searchStatus(db, req.query.q, req.query.limit, { baseUrl: PUBLIC_BASE_URL }));
+  app.get("/api/internal/search", consoleFrom("customers"), async (req, res) => {
+    res.json(searchStatus(db, req.query.q, req.query.limit, { baseUrl: PUBLIC_BASE_URL, scope: await consoleScope(req) }));
   });
 
   // „Verknüpft" (Paket objektref, 2026-10-01): Monitore eines Kunden mit Zustand als Wort
   // (lib/related.js). Abfrage als eigener, ablehnender Schritt (400); ohne Aufrufer leer — status
   // kennt keine feinere Sichtbarkeit, aber der Fan-out fragt immer mit X-Console-Actor.
-  app.get("/api/internal/related", consoleFrom("customers"), (req, res) => {
+  app.get("/api/internal/related", consoleFrom("customers"), async (req, res) => {
     const query = OBJECT_REF.parseRelatedQuery(req.query);
     if (!query.ok) return res.status(400).json({ error: query.error });
     if (!req.header("X-Console-Actor")) return res.json({ groups: [] });
-    res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL }) });
+    res.json({ groups: RELATED.relatedGroups(db, query, { baseUrl: PUBLIC_BASE_URL, scope: await consoleScope(req) }) });
   });
 
-  app.get("/api/internal/customers/:centralId/summary", consoleFrom("customers"), (req, res) => {
+  // Kundenakte (Cockpit des Kundenstamms, mit X-Console-Actor): ein Kunde außerhalb des Kreises des
+  // genannten Benutzers ist dieselbe 404 wie ein unbekannter; ohne Benutzer ungefiltert.
+  app.get("/api/internal/customers/:centralId/summary", consoleFrom("customers"), async (req, res) => {
     const customer = db.prepare("SELECT id, central_id, name FROM customers WHERE central_id = ?").get(req.params.centralId);
-    if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+    const scope = await consoleScope(req);
+    if (!customer || !scope.has(customer.id)) return res.status(404).json({ error: "Nicht gefunden" });
     const monitorCount = db.prepare("SELECT COUNT(*) AS n FROM monitors WHERE customer_id = ? AND active = 1").get(customer.id).n;
     const openIncidents = db.prepare("SELECT COUNT(*) AS n FROM manual_incidents WHERE customer_id = ? AND status != 'resolved'").get(customer.id).n;
     // Deep-Links tragen ab jetzt die zentrale uuid, nicht die lokale Zahl (Vertrag 1, Punkt 4).
@@ -393,7 +418,7 @@ function createApp() {
     // `customerId` engt schon die SQL-Abfragen ein. Vorher las diese Route bei jedem Aufruf der
     // Kundenakte den gesamten Monitorbestand des Stacks und filterte danach in JavaScript
     // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 15).
-    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL, customerId: customer.id });
+    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL, customerId: customer.id, scope });
     for (const alert of alerts) {
       items.push({
         kind: alert.objectType === "backup" ? "backup" : "alarm",
@@ -481,14 +506,7 @@ function createApp() {
   // ist in lib/scope-map.js eingeordnet, nicht eingeordnete /api/-Routen sind für beschränkte Konten
   // zu. Unbeschränkte, Superuser und SCOPE_ENFORCE=off (Vorgabe) berührt er nicht. Fremde ID: dieselbe
   // 404 wie bei einer unbekannten ID.
-  const scopes = createScope({
-    app: "status",
-    isAdmin: (req) => authUser(req).isAdmin,
-    username: (req) => authUser(req).username,
-    localCustomers: async (centrals) =>
-      db.prepare(`SELECT id, central_id FROM customers WHERE central_id IN (${centrals.map(() => "?").join(",")})`).all(...centrals),
-    notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
-  });
+  // (scopes ist oben vor den internen Routen angelegt; die Dienstpfade brauchen forUser.)
   app.use(scopes.guard(require("./lib/scope-map")(db)));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
@@ -697,7 +715,7 @@ function createApp() {
   // Liste; `summary=0` spart dort die Verfügbarkeit. Zustand und Verfügbarkeit werden gesammelt
   // mit je einer Abfrage geholt, nicht acht Abfragen je Monitor (Audit A6, N+1).
   app.get("/api/monitors", (req, res) => {
-    const where = [visibleCustomerSql("m.customer_id"), req.scope.sql("m.customer_id")];
+    const where = [visibleCustomerSql("m.customer_id", req.scope)];
     const args = [];
     if (req.query.kind) { where.push("m.kind = ?"); args.push(String(req.query.kind)); }
     if (req.query.locked != null) where.push(req.query.locked === "true" ? "m.locked = 1" : "m.locked = 0");

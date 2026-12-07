@@ -54,7 +54,10 @@ function appUrl(baseUrl, hash, customer) {
 /**
  * @returns {{results: Array<{type,label,sub,url,customer,score}>}} bereits sortiert und gekürzt
  */
-function search(db, rawQuery, rawLimit, { baseUrl = "" } = {}) {
+// `scope` (Pflicht): Kundenkreis des genannten Benutzers oder SYSTEM; Treffer fremder Kunden und
+// (für Beschränkte) ohne Kunden fallen weg, eine geteilte Domain zählt nur sichtbare Monitore.
+function search(db, rawQuery, rawLimit, { baseUrl = "", scope } = {}) {
+  if (!scope || typeof scope.sql !== "function") throw new TypeError("status search: Kundenkreis fehlt — scope oder SYSTEM übergeben");
   const q = String(rawQuery || "").trim().toLowerCase();
   if (q.length < MIN_QUERY) return { results: [] };
   const limit = Math.min(Math.max(Number(rawLimit) || 10, 1), MAX_LIMIT);
@@ -67,7 +70,7 @@ function search(db, rawQuery, rawLimit, { baseUrl = "" } = {}) {
          FROM monitors m
          LEFT JOIN monitor_state s ON s.monitor_id = m.id
          LEFT JOIN customers c ON c.id = m.customer_id
-        WHERE ${visibleCustomerSql("m.customer_id")}`
+        WHERE ${visibleCustomerSql("m.customer_id", scope)}`
     )
     .all();
 
@@ -132,7 +135,7 @@ function search(db, rawQuery, rawLimit, { baseUrl = "" } = {}) {
               c.central_id, c.name AS customer_name
          FROM manual_incidents i
          LEFT JOIN customers c ON c.id = i.customer_id
-        WHERE ${visibleCustomerSql("i.customer_id")}`
+        WHERE ${visibleCustomerSql("i.customer_id", scope)}`
     )
     .all();
   for (const row of incidents) {

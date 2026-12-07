@@ -11,6 +11,8 @@ const { isInMaintenance, loadActiveWindows } = require("./maintenance");
 const { compact } = require("./availability");
 const { sendToChannel } = require("./alerts");
 const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility");
+// Hintergrundläufe ohne Benutzer: ausdrücklich SYSTEM (Kundenkreis „alle", Spec 4.1).
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { emitStackEvent } = require("./events");
 const { notifyTransition } = require("./mail-notify");
 const { consequenceOf, ancestorInMaintenance } = require("./dependencies");
@@ -174,7 +176,7 @@ async function runEscalations(db, now, maintenanceWindows = loadActiveWindows(db
   // Ein Kunde im Papierkorb bekommt keine Eskalationen mehr — offene Vorgänge bleiben stehen
   // (nichts wird gelöscht), aber es wird nichts Neues für sie gemeldet.
   const downMonitors = db
-    .prepare(`SELECT m.* FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id WHERE s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id")}`)
+    .prepare(`SELECT m.* FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id WHERE s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id", SYSTEM)}`)
     .all();
   for (const monitor of downMonitors) {
     // Eine Folgestörung eskaliert nicht gesondert — sie hat ja nie einen eigenen Alarm bekommen,
@@ -370,7 +372,7 @@ async function releaseConsequences(db, now, maintenanceWindows = loadActiveWindo
          JOIN monitors m ON m.id = i.monitor_id
          JOIN monitor_state s ON s.monitor_id = m.id
         WHERE i.resolved_at IS NULL AND i.consequence_of_id IS NOT NULL AND i.consequence_released_at IS NULL
-          AND s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id")}`
+          AND s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id", SYSTEM)}`
     )
     .all();
   const released = [];
@@ -408,7 +410,7 @@ async function tick(db) {
   const now = Date.now();
   // Ein Monitor eines Kunden im Papierkorb wird gar nicht erst als fällig betrachtet — kein Check,
   // kein Vorfall, kein Alarm, solange der Kunde inaktiv ist.
-  const monitors = db.prepare(`SELECT * FROM monitors WHERE active = 1 AND ${visibleCustomerSql("customer_id")}`).all();
+  const monitors = db.prepare(`SELECT * FROM monitors WHERE active = 1 AND ${visibleCustomerSql("customer_id", SYSTEM)}`).all();
   const maintenanceWindows = loadActiveWindows(db);
   const due = monitors.filter((m) => {
     if (inFlight.has(m.id)) return false; // läuft noch aus einem früheren Tick oder aus einer Route

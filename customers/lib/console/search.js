@@ -141,7 +141,7 @@ function groupOf(result) {
   return SEARCH_GROUP_OF_MODULE[result.module] || "docs";
 }
 
-async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", customer = null, scope = null, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", uid = "", customer = null, scope = null, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const q = normalizeQuery(rawQ);
   const limit = normalizeLimit(rawLimit);
   const buckets = new Map(GROUP_ORDER.map((k) => [k, []]));
@@ -157,7 +157,7 @@ async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", c
       pathname: (m) => `${m.searchPath || "/api/internal/search"}?q=${encodeURIComponent(q)}&limit=${limit}${suffix}`,
       cache, ttlMs: TTL_MS,
       keyOf: (m) => `search:${m.slug}:${q}:${limit}:${customer ? customer.id : ""}`,
-      actor, groups, circle: circleKey(scope), timeoutMs, fetchImpl,
+      actor, groups, uid, circle: circleKey(scope), timeoutMs, fetchImpl,
     });
     degraded = r.degraded;
     for (const entry of r.results) {

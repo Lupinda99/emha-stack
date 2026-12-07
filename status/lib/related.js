@@ -11,11 +11,13 @@ const TONES = { down: "danger", flapping: "warn", up: "ok" };
 const ORDER = { down: 0, flapping: 1, unknown: 2, up: 3 };
 const MAX_ITEMS = 5;
 
-function relatedGroups(db, query, { baseUrl } = {}) {
+// `scope` (Pflicht): Kundenkreis des genannten Benutzers; ein fremder Kunde ist wie ein unbekannter (leer).
+function relatedGroups(db, query, { baseUrl, scope } = {}) {
+  if (!scope || typeof scope.has !== "function") throw new TypeError("status relatedGroups: Kundenkreis fehlt");
   const ref = query.ref;
   if (ref.app !== "customers" || ref.type !== "customer") return [];
   const customer = db.prepare("SELECT id, central_id FROM customers WHERE central_id = ? AND active = 1").get(ref.id);
-  if (!customer) return [];
+  if (!customer || !scope.has(customer.id)) return [];
   const rows = db
     .prepare(
       `SELECT m.id, m.name, COALESCE(s.state, 'unknown') AS state, s.last_change_at

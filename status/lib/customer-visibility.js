@@ -9,8 +9,16 @@
 
 // SQL-Fragment für eine WHERE-Klausel, z. B. in lib/scheduler.js' Tick-Abfragen, wo ein zweiter
 // Query pro Zeile (isCustomerVisible) den Tick unnötig verlangsamen würde.
-function visibleCustomerSql(column = "customer_id") {
-  return `(${column} IS NULL OR ${column} NOT IN (SELECT id FROM customers WHERE active = 0))`;
+// Kundenkreis (Spec 2026-12-07, 4.1): `scope` ist Pflicht — req.scope, ein Kreis aus forUser() oder
+// ausdrücklich SYSTEM für Hintergrundläufe. Ohne wirft der Aufruf (und scripts/test/kundenkreis-
+// static.test.js findet ihn vorher). Für unbeschränkte Kreise ist der Text unverändert wie vorher;
+// für beschränkte kommt `scope.sql(column)` dazu (Zeilen ohne Kunden fallen dann weg).
+function visibleCustomerSql(column, scope) {
+  if (typeof column !== "string" || !column) throw new TypeError("visibleCustomerSql(column, scope): Spalte fehlt");
+  if (!scope || typeof scope.sql !== "function") throw new TypeError("visibleCustomerSql(column, scope): Kundenkreis fehlt — req.scope oder SYSTEM übergeben");
+  const base = `(${column} IS NULL OR ${column} NOT IN (SELECT id FROM customers WHERE active = 0))`;
+  const inScope = scope.sql(column);
+  return inScope === "TRUE" ? base : `(${base} AND ${inScope})`;
 }
 
 // Für Routen, die schon eine einzelne Zeile per :id geladen haben und nur noch wissen wollen, ob

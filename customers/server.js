@@ -48,7 +48,7 @@ const { createExportHandler } = require("@emha/stack-core/audit-export");
 const { auditSources } = require("./lib/audit-source");
 const CONTACTS_CSV = require("./lib/contacts-csv");
 const PREFS = require("./lib/console/prefs");
-const { ALL_KEYS: CATALOG_KEYS } = require("@emha/stack-core/stack-perms");
+const { ALL_KEYS: CATALOG_KEYS, uidOf: STACK_PERMS_UID } = require("@emha/stack-core/stack-perms");
 
 // Die Kundenakte darf öfter geladen werden als die Attention Queue (man klickt sich durch
 // mehrere Kunden), aber nicht in einer Schleife.
@@ -1250,12 +1250,17 @@ function createApp(options = {}) {
   app.get("/api/customers/:id", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    // Kundenkreis (Review Welle 1 Nr. 7): ein zusammengeführter Kunde verweist auf sein Ziel, und die
+    // Quellen eines Ziels stehen in mergedFrom. Liegt die Gegenseite außerhalb des Kreises, bekommt ein
+    // beschränktes Konto weder ihre Kennung noch Name/Nummer (log: nur gemeldet, unverändert).
+    const customer = customerOut(row);
+    if (row.merged_into && !req.scope.has(row.merged_into)) customer.mergedInto = null;
     res.json({
       logo: logos.info(db, row.id),
-      customer: customerOut(row),
+      customer,
       contacts: q.contactsOf.all(row.id).map(contactOut),
       changes: CHANGES.listChanges(db, row.id),
-      mergedFrom: db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(row.id),
+      mergedFrom: req.scope.filterRows(db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(row.id), "id"),
     });
   });
 
@@ -2077,7 +2082,7 @@ function createApp(options = {}) {
     const allowed = new Set(allowedWithCapability("summary", authUser(req).groups).map((m) => m.slug));
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
     const caller = authUser(req);
-    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups, circle: circleKey(req.scope) });
+    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups, uid: STACK_PERMS_UID(req), circle: circleKey(req.scope) });
     // Kacheln mit eigenem Recht (doku kennzeichnet alles aus dem RMM mit `perm`: Offene Alarme, RMM-Abdeckung,
     // Gesundheitsscore, Grundschutz, die einzelnen stillen Rechner) bekommt nur, wer es hat — je Aufrufer beim
     // Ausliefern, der Zwischenspeicher bleibt unberührt (Nachbesserung Welle G; Live-Befund Welle B: vorher nur
@@ -2098,7 +2103,7 @@ function createApp(options = {}) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const caller = authUser(req);
     const mods = allowedWithCapability("deadlines", caller.groups);
-    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups, scope: req.scope }));
+    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups, uid: STACK_PERMS_UID(req), scope: req.scope }));
   });
 
   app.post("/api/customers/:id/merge-preview", (req, res) => {

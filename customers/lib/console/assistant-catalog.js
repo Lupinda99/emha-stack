@@ -31,13 +31,13 @@ function hostOf(slug, env) {
   }
 }
 
-async function assistantCatalog({ groups = [], actor = "", fetchImpl, cache, timeoutMs, env = process.env, permissionsFor } = {}) {
+async function assistantCatalog({ groups = [], actor = "", uid = "", fetchImpl, cache, timeoutMs, env = process.env, permissionsFor } = {}) {
   const mods = allowedWithCapability("assistant", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "assistant",
     pathname: "/api/internal/assistant-catalog",
     cache, ttlMs: TTL_MS, keyOf: (m) => `assistant:${m.slug}`,
-    actor, groups, timeoutMs, fetchImpl,
+    actor, groups, uid, timeoutMs, fetchImpl,
   });
 
   const raw = [];
@@ -50,7 +50,7 @@ async function assistantCatalog({ groups = [], actor = "", fetchImpl, cache, tim
   let have = new Set();
   if (!isAdmin && entries.some((e) => e.actions.some((a) => a.permission))) {
     try {
-      const answer = await permissionsFor(actor);
+      const answer = await permissionsFor(actor, uid || undefined);
       have = answer && answer.permissions instanceof Set ? answer.permissions : new Set();
     } catch {
       have = new Set();

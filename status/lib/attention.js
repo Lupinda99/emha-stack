@@ -11,6 +11,7 @@
 
 const { loadActiveWindows, isInMaintenance } = require("./maintenance");
 const { visibleCustomerSql } = require("./customer-visibility");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { loadDependencyMap, consequenceOfMap } = require("./dependencies");
 const { FAILED_BEAT_PREFIX } = require("./heartbeat");
 
@@ -123,7 +124,6 @@ function applySuppression(alert) {
 // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 15).
 function monitorRowsWithState(db, customerId, scope = null) {
   const only = customerId == null ? "" : "AND m.customer_id = ? ";
-  const circle = scope ? scope.sql("m.customer_id") : "TRUE";
   const stmt = db.prepare(
     `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref, m.ticket_url, m.depends_on_id,
             s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
@@ -131,7 +131,7 @@ function monitorRowsWithState(db, customerId, scope = null) {
        FROM monitors m
        LEFT JOIN monitor_state s ON s.monitor_id = m.id
        LEFT JOIN customers c ON c.id = m.customer_id
-      WHERE m.active = 1 ${only}AND ${visibleCustomerSql("m.customer_id")} AND ${circle}
+      WHERE m.active = 1 ${only}AND ${visibleCustomerSql("m.customer_id", scope || SYSTEM)}
       ORDER BY m.sort_order ASC, m.id ASC`
   );
   return customerId == null ? stmt.all() : stmt.all(customerId);
@@ -258,13 +258,12 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null, 
 
   // Offene manuelle Störungsmeldungen — kein Monitor dahinter, deshalb ohne Quittierung.
   const incidentScope = customerId == null ? "" : "AND i.customer_id = ? ";
-  const incidentCircle = scope ? scope.sql("i.customer_id") : "TRUE";
   const incidentStmt = db.prepare(
     `SELECT i.id, i.title, i.status, i.created_at, i.customer_id,
             c.central_id, c.name AS customer_name, c.number AS customer_number
        FROM manual_incidents i
        LEFT JOIN customers c ON c.id = i.customer_id
-      WHERE i.status != 'resolved' ${incidentScope}AND ${visibleCustomerSql("i.customer_id")} AND ${incidentCircle}
+      WHERE i.status != 'resolved' ${incidentScope}AND ${visibleCustomerSql("i.customer_id", scope || SYSTEM)}
       ORDER BY i.created_at DESC`
   );
   const incidents = customerId == null ? incidentStmt.all() : incidentStmt.all(customerId);
