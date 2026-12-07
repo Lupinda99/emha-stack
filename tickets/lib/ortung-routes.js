@@ -171,7 +171,7 @@ function install(app, deps) {
     const rows = done
       ? db.prepare("SELECT * FROM ortung_visits WHERE username = ? AND status IN ('booked','dismissed') ORDER BY arrived_at DESC LIMIT 200").all(u.username)
       : db.prepare("SELECT * FROM ortung_visits WHERE username = ? AND status IN ('open','onsite') ORDER BY arrived_at ASC LIMIT 200").all(u.username);
-    res.json({ visits: rows.filter((v) => VIS.isActiveCustomerId(db, v.customer_id)).map(visitOut) });
+    res.json({ visits: rows.filter((v) => VIS.isActiveCustomerId(db, v.customer_id) && req.scope.has(v.customer_id)).map(visitOut) }); // Kundenkreis: Besuche bei fremden Kunden fehlen
   });
 
   function ownVisit(req, res) {
@@ -212,7 +212,7 @@ function install(app, deps) {
     const visit = ownVisit(req, res);
     if (!visit) return undefined;
     if (!["open", "onsite"].includes(visit.status)) return res.status(409).json({ error: "Der Besuch ist schon erledigt" });
-    if (!VIS.guardCustomer(db, visit.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, visit.customer_id, res, req.scope)) return undefined;
     const u = authUser(req);
     const b = req.body || {};
 

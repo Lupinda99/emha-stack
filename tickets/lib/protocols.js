@@ -264,14 +264,14 @@ function registerProtocolRoutes(app, deps) {
   app.get("/api/tickets/:id/protocols", (req, res) => {
     const ticket = getTicket.get(req.params.id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return undefined;
     res.json({ protocols: forTicket(db, ticket.id, userDisplayNames()) });
   });
 
   app.post("/api/tickets/:id/protocols", (req, res) => {
     const ticket = getTicket.get(req.params.id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return undefined;
     const v = validateProtocol(req.body, { today: todayIso() });
     if (v.error) return res.status(400).json({ error: v.error });
     const entries = pick("time_entries", "worked_on", ticket.id, v.value.entryIds, v.value.workDate, "Tätigkeiten");
@@ -310,7 +310,7 @@ function registerProtocolRoutes(app, deps) {
     if (!p) { res.status(404).json({ error: "Nicht gefunden" }); return null; }
     const ticket = getTicket.get(p.ticket_id);
     if (!ticket) { res.status(404).json({ error: "Nicht gefunden" }); return null; }
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return null;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return null;
     return { p, ticket };
   }
 

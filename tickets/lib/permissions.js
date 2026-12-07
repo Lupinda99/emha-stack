@@ -137,7 +137,10 @@ function permissionMiddleware(authUser) {
     if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/public/")) return next();
     try {
       const u = authUser(req);
-      const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username);
+      // Mit Authentik-Uid (Kundenkreis: ein neu angelegtes Konto mit altem Namen erbt nichts).
+      const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username, PERMS.uidOf(req));
+      // Dieselbe Antwort nutzt der Kundenkreis (stack-scope liest req.permAnswer).
+      if (answer) req.permAnswer = answer;
       req.perms = answer ? answer.permissions : new Set(PERMS.ALL_KEYS);
       const locked = PERMS.isLocked(answer);
       for (const key of ruleFor(req.method, p)) if (!req.perms.has(key)) return deny(res, key, locked);
@@ -197,6 +200,74 @@ function ticketIdForPath(db, path) {
   }
   return null;
 }
+// Kundenkreis (Spec 2026-12-07, 4.2): „Pfad → Kunde". Je Objektart die Abfrage der LOKALEN
+// Kunden-ID; Kind-Objekte gehen über ihr Ticket, Projektaufgaben über ihr Projekt. Ungültige oder
+// unbekannte IDs → null (der Riegel antwortet dann wie bei einem fremden Kunden: 404).
+const CUSTOMER_LOOKUPS = {
+  ticket: "SELECT customer_id AS c FROM tickets WHERE id = ?",
+  attachment: "SELECT t.customer_id AS c FROM attachments x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  protocol: "SELECT t.customer_id AS c FROM ticket_protocols x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  appointment: "SELECT t.customer_id AS c FROM ticket_appointments x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  checklist: "SELECT t.customer_id AS c FROM ticket_checklist x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  time: "SELECT customer_id AS c FROM time_entries WHERE id = ?",
+  material: "SELECT customer_id AS c FROM ticket_materials WHERE id = ?",
+  contract: "SELECT customer_id AS c FROM contracts WHERE id = ?",
+  project: "SELECT customer_id AS c FROM projects WHERE id = ?",
+  projectTask: "SELECT p.customer_id AS c FROM project_tasks x JOIN projects p ON p.id = x.project_id WHERE x.id = ?",
+  quote: "SELECT customer_ref AS c FROM quotes WHERE id = ?",
+  billingRun: "SELECT customer_ref AS c FROM billing_runs WHERE id = ?",
+  recurring: "SELECT customer_id AS c FROM recurring_tickets WHERE id = ?",
+  recurrence: "SELECT customer_id AS c FROM ticket_recurrences WHERE id = ?",
+  visit: "SELECT customer_id AS c FROM ortung_visits WHERE id = ?",
+};
+const statementCache = new WeakMap();
+function customerFor(db, kind, id) {
+  if (kind === "central") {
+    const ref = String(id == null ? "" : id).trim();
+    if (!ref) return null;
+    const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(ref);
+    return row ? row.id : null;
+  }
+  const sql = CUSTOMER_LOOKUPS[kind];
+  if (!sql) throw new TypeError(`customerFor: unbekannte Objektart ${kind}`);
+  if (!/^[1-9][0-9]{0,15}$/.test(String(id))) return null;
+  let cache = statementCache.get(db);
+  if (!cache) statementCache.set(db, (cache = new Map()));
+  if (!cache.has(kind)) cache.set(kind, db.prepare(sql));
+  const row = cache.get(kind).get(Number(id));
+  return row && row.c != null ? row.c : null;
+}
+// Kunde hinter einem Pfad (Ticket, Kind-Objekt, Vertrag, Projekt, Angebot, Lauf, Wiederkehrendes,
+// Muster, Besuch); undefined = der Pfad trägt kein Objekt mit Kunden, null = Objekt unbekannt.
+const PATH_KINDS = [
+  [/^\/api\/tickets\/(\d+)(\/|$)/, "ticket"],
+  [/^\/api\/attachments\/(\d+)(\/|$)/, "attachment"],
+  [/^\/api\/protocols\/(\d+)(\/|$)/, "protocol"],
+  [/^\/api\/appointments\/(\d+)(\/|$)/, "appointment"],
+  [/^\/api\/checklist\/(\d+)(\/|$)/, "checklist"],
+  [/^\/api\/time-entries\/(\d+)(\/|$)/, "time"],
+  [/^\/api\/materials\/(\d+)(\/|$)/, "material"],
+  [/^\/api\/contracts\/(\d+)(\/|$)/, "contract"],
+  [/^\/api\/projects\/(\d+)(\/|$)/, "project"],
+  [/^\/api\/project-tasks\/(\d+)(\/|$)/, "projectTask"],
+  [/^\/api\/quotes\/(\d+)(\/|$)/, "quote"],
+  [/^\/api\/billing\/runs\/(\d+)(\/|$)/, "billingRun"],
+  [/^\/api\/recurring\/(\d+)(\/|$)/, "recurring"],
+  [/^\/api\/recurrences\/(\d+)(\/|$)/, "recurrence"],
+  [/^\/api\/ortung\/visits\/(\d+)(\/|$)/, "visit"],
+  [/^\/api\/customers\/(\d+)(\/|$)/, null],
+];
+function customerIdForPath(db, path) {
+  const p = normPath(path);
+  for (const [re, kind] of PATH_KINDS) {
+    const m = re.exec(p);
+    if (!m) continue;
+    if (kind === null) return db.prepare("SELECT id FROM customers WHERE id = ?").get(Number(m[1]))?.id ?? null;
+    return customerFor(db, kind, m[1]);
+  }
+  return undefined;
+}
+
 function ticketVisible(req, row, username) {
   const perms = req.perms;
   if (!perms || perms.has("tickets.alle-sehen")) return true;
@@ -205,4 +276,4 @@ function ticketVisible(req, row, username) {
   return perms.has("tickets.offene-pool-sehen") && !row.assignee;
 }
 
-module.exports = { permissionMiddleware, deny, visibilityCondition, visibilitySqlInline, ticketVisible, ticketIdForPath, ruleFor, normPath, stripPrices, LABELS, PERMS };
+module.exports = { permissionMiddleware, deny, visibilityCondition, visibilitySqlInline, ticketVisible, ticketIdForPath, customerFor, customerIdForPath, CUSTOMER_LOOKUPS, ruleFor, normPath, stripPrices, LABELS, PERMS };

@@ -31,10 +31,14 @@ function createRecurrenceApi(deps) {
     note: db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)"),
   };
 
+  // Sichtbarkeit je Ticket: Rolle (eigene/alle) UND Kundenkreis (req.scope). Ein fremdes Ticket ist
+  // damit überall „nicht gefunden“ — Eltern, Kinder, Problem-Ticket als Ziel.
   function visibleFn(req) {
     const u = authUser(req);
-    if (!req.perms || req.perms.has("tickets.alle-sehen")) return null;
-    return (row) => PERMISSIONS.ticketVisible(req, row, u.username);
+    const allTickets = !req.perms || req.perms.has("tickets.alle-sehen");
+    const scoped = !req.scope.all;
+    if (allTickets && !scoped) return null;
+    return (row) => (row.customer_id === undefined || req.scope.has(row.customer_id)) && (allTickets || PERMISSIONS.ticketVisible(req, row, u.username));
   }
   const ctxFor = (req) => ({ ticketLabel, statusWord, visible: visibleFn(req) });
   const briefTicket = (row) => (row ? { id: row.id, number: row.number, label: ticketLabel(row.number), title: row.title, status: row.status, statusWord: statusWord(row.status), createdAt: row.created_at } : null);
@@ -113,8 +117,9 @@ function createRecurrenceApi(deps) {
       if (kind && !REC.KINDS.includes(kind)) return res.status(400).json({ error: `Art muss eine aus ${REC.KINDS.join(", ")} sein` });
       const customerId = req.query.customerId ? posInt(String(req.query.customerId)) : null;
       if (req.query.customerId && !customerId) return res.status(400).json({ error: "Ungültiger Kunde" });
+      if (customerId) req.scope.require(customerId); // Kundenfilter gegen den Kundenkreis (404 wie unbekannt)
       const dismissed = req.query.dismissed === "1" || req.query.dismissed === "true";
-      const items = REC.listRecurrences(db, { customerId, kind, dismissed }).map((row) => viewFor(req, row)).filter(Boolean);
+      const items = REC.listRecurrences(db, { customerId, kind, dismissed, scope: req.scope }).map((row) => viewFor(req, row)).filter(Boolean);
       res.json({ items, windows: { alarm: REC.ALARM_WINDOW_DAYS, anfrage: REC.DESK_WINDOW_DAYS }, minCount: REC.MIN_COUNT });
     });
 
@@ -136,6 +141,7 @@ function createRecurrenceApi(deps) {
     app.get("/api/problems", (req, res) => {
       const customerId = posInt(String(req.query.customerId || ""));
       if (!customerId) return res.status(400).json({ error: "Kunde erforderlich" });
+      req.scope.require(customerId);
       const visible = visibleFn(req);
       res.json({ items: REC.problemChoices(db, customerId).filter((t) => !visible || visible(t)).map(briefTicket) });
     });
@@ -148,7 +154,7 @@ function createRecurrenceApi(deps) {
       const rec = REC.getRecurrence(db, posInt(req.params.id));
       const view = rec && viewFor(req, rec);
       if (!view) return res.status(404).json({ error: "Muster nicht gefunden" });
-      if (!VIS.guardCustomer(db, rec.customer_id, res)) return undefined;
+      if (!VIS.guardCustomer(db, rec.customer_id, res, req.scope)) return undefined;
       if (view.problem && view.problem.word === "offen") return res.status(409).json({ error: `Es gibt schon ein offenes Problem-Ticket ${view.problem.label}` });
       const u = authUser(req);
       const now = Date.now();
@@ -219,7 +225,7 @@ function createRecurrenceApi(deps) {
       if (body.parentId !== null && !parentId) return res.status(400).json({ error: "Ungültiges Problem-Ticket" });
       const child = q.ticket.get(req.params.id);
       if (!child) return res.status(404).json({ error: "Nicht gefunden" });
-      if (!VIS.guardCustomer(db, child.customer_id, res)) return undefined;
+      if (!VIS.guardCustomer(db, child.customer_id, res, req.scope)) return undefined;
       const u = authUser(req);
       const now = Date.now();
       if (parentId === null) {

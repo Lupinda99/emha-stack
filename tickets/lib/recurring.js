@@ -4,7 +4,7 @@
 // Alle Zeitpunkte sind Millisekunden in UTC; die Fälligkeit liegt immer auf 07:00 UTC, also
 // morgens vor Arbeitsbeginn — das Ticket steht da, wenn jemand den Rechner anmacht. Wochentage
 // folgen ISO-8601: 1 = Montag … 7 = Sonntag.
-const { activeCustomerSql } = require("./visibility");
+const { activeCustomerSql, SYSTEM } = require("./visibility");
 
 const INTERVALS = ["woechentlich", "monatlich", "quartal", "jaehrlich"];
 const RUN_HOUR_UTC = 7;
@@ -75,11 +75,12 @@ function advance(currentMs, { interval, dayOfMonth }) {
 // nächste Termin wieder in der Zukunft liegt (siehe catchUp).
 // Pläne eines Kunden im Papierkorb (customers.active = 0) laufen NICHT mit: sonst entstünden
 // weiter Tickets für einen gelöschten Kunden (siehe lib/visibility.js).
+// Hintergrundjob (Wartungspläne ausführen): handelt als System, Kundenkreis SYSTEM.
 function due(db, now = Date.now()) {
   return db
     .prepare(
       `SELECT r.* FROM recurring_tickets r
-        WHERE r.active = 1 AND r.next_run_at <= ? AND ${activeCustomerSql("r.customer_id")}
+        WHERE r.active = 1 AND r.next_run_at <= ? AND ${activeCustomerSql("r.customer_id", SYSTEM)}
         ORDER BY r.next_run_at ASC, r.id ASC`
     )
     .all(now);

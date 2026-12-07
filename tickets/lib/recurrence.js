@@ -23,7 +23,7 @@
 "use strict";
 
 const { UNASSIGNED_CUSTOMER } = require("./db");
-const { activeCustomerSql } = require("./visibility");
+const { activeCustomerSql, SYSTEM } = require("./visibility");
 
 const DAY = 86400000;
 const ALARM_WINDOW_DAYS = 30;
@@ -141,7 +141,7 @@ function detectAlarmPatterns(db, { now = Date.now(), source = null, externalId =
         WHERE e.kind = 'alarm_erneut' AND e.created_at >= ?${one ? " AND json_extract(e.payload, '$.quelle') = ? AND json_extract(e.payload, '$.alarm') = ?" : ""}`
     )
     .all(...(one ? [since, source, externalId, since, source, externalId] : [since, since]));
-  const ticketQ = db.prepare(`SELECT id, customer_id, device_ref_json FROM tickets t WHERE id = ? AND ${activeCustomerSql("t.customer_id")}`);
+  const ticketQ = db.prepare(`SELECT id, customer_id, device_ref_json FROM tickets t WHERE id = ? AND ${activeCustomerSql("t.customer_id", SYSTEM)}`); // Erkennung = Hintergrundarbeit (System)
   const titleQ = db.prepare("SELECT title FROM ticket_alerts WHERE source = ? AND external_id = ? ORDER BY id DESC LIMIT 1");
   const skip = unassignedId(db);
   const ticketCache = new Map();
@@ -182,7 +182,7 @@ function detectAlarmPatterns(db, { now = Date.now(), source = null, externalId =
 
 function detectDeskPatterns(db, { now = Date.now(), customerId = null, category = undefined } = {}) {
   const since = now - DESK_WINDOW_DAYS * DAY;
-  const where = ["t.created_at >= ?", "t.source <> 'monitoring'", "COALESCE(t.category, '') <> ?", activeCustomerSql("t.customer_id"), "t.customer_id <> ?",
+  const where = ["t.created_at >= ?", "t.source <> 'monitoring'", "COALESCE(t.category, '') <> ?", activeCustomerSql("t.customer_id", SYSTEM), "t.customer_id <> ?",
     "NOT EXISTS (SELECT 1 FROM ticket_links l WHERE l.a_id = t.id AND l.kind = 'duplikat')"];
   const params = [since, PROBLEM_CATEGORY, unassignedId(db)];
   if (customerId != null) { where.push("t.customer_id = ?"); params.push(customerId); }
@@ -318,8 +318,9 @@ function recurrenceForTicket(db, ticketId) {
 }
 
 // filter: { customerId, kind, dismissed (true = ignorierte mit anzeigen) }
-function listRecurrences(db, { customerId = null, kind = null, dismissed = false } = {}) {
-  const where = [activeCustomerSql("r.customer_id")];
+// scope: Kundenkreis (Pflicht; req.scope in der Übersicht, SYSTEM in Dienstpfaden).
+function listRecurrences(db, { customerId = null, kind = null, dismissed = false, scope } = {}) {
+  const where = [activeCustomerSql("r.customer_id", scope)];
   const params = [];
   if (!dismissed) where.push("r.dismissed_at IS NULL");
   if (customerId != null) { where.push("r.customer_id = ?"); params.push(customerId); }
@@ -428,11 +429,11 @@ function problemChoices(db, customerId) {
 // die Console jede Woche einen neuen Eintrag. ticketIds (Vorfälle) braucht server.js für die
 // Sichtbarkeitsprüfung und nimmt sie vor der Antwort wieder heraus.
 const ATTENTION_MAX_AGE = 7 * DAY;
-function attentionItems(db, { now = Date.now(), baseUrl = "" } = {}) {
+function attentionItems(db, { now = Date.now(), baseUrl = "", scope } = {}) {
   const rows = db
     .prepare(
       `SELECT r.*, c.name AS customer_name, c.central_id AS customer_central_id FROM ticket_recurrences r JOIN customers c ON c.id = r.customer_id
-        WHERE r.dismissed_at IS NULL AND r.problem_ticket_id IS NULL AND r.last_at >= ? AND ${activeCustomerSql("r.customer_id")}
+        WHERE r.dismissed_at IS NULL AND r.problem_ticket_id IS NULL AND r.last_at >= ? AND ${activeCustomerSql("r.customer_id", scope)}
         ORDER BY r.last_at DESC LIMIT 50`
     )
     .all(now - ATTENTION_MAX_AGE);

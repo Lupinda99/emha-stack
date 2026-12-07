@@ -12,6 +12,7 @@
 // Zeitzonenbezug — dafür genügt reine Kalenderrechnung (isoDayRangeOfMonth()).
 "use strict";
 const R = require("./reports");
+const { requireScope } = require("./visibility");
 const CT = require("./contracts");
 const PRICING = require("./pricing");
 
@@ -189,7 +190,10 @@ function contractsSummary(db, customerId, days, today) {
 }
 
 // --- Gesamtbild -------------------------------------------------------------------------------------
-function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {}) {
+function buildMonthlyReport(db, customerId, monthKey, { now = Date.now(), scope } = {}) {
+  // Kundenkreis: Pflicht (req.scope im Bericht, SYSTEM im automatischen Versand).
+  requireScope(scope, "buildMonthlyReport");
+  if (!scope.has(customerId)) return null;
   const customer = db.prepare("SELECT id, name, contact_name, contact_email, central_id FROM customers WHERE id = ?").get(customerId);
   if (!customer) return null;
   const bounds = monthBounds(monthKey);
@@ -199,10 +203,10 @@ function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {})
 
   const counts = ticketCounts(db, customerId, bounds);
   const tickets = ticketList(db, customerId, bounds, days);
-  const cycle = R.cycleTime(db, bounds, customerId);
-  const response = R.responseTime(db, bounds, customerId);
-  const sla = R.slaQuote(db, bounds, now, customerId);
-  const activities = R.activityBreakdown(db, days.fromDay, days.toDayInclusive, customerId);
+  const cycle = R.cycleTime(db, bounds, customerId, scope);
+  const response = R.responseTime(db, bounds, customerId, scope);
+  const sla = R.slaQuote(db, bounds, now, customerId, scope);
+  const activities = R.activityBreakdown(db, days.fromDay, days.toDayInclusive, customerId, scope);
   const contracts = contractsSummary(db, customerId, days, today);
 
   return {

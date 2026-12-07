@@ -61,8 +61,8 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     const month = req.query.month ? String(req.query.month) : previousMonthKey();
     const range = monthRange(month);
     if (!range) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein" });
-    const runs = db.prepare("SELECT * FROM billing_runs WHERE period_from <= ? AND period_to >= ? ORDER BY id DESC").all(range.to, range.from).map((r) => B.runRow(db, r));
-    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name COLLATE NOCASE`).all();
+    const runs = db.prepare(`SELECT * FROM billing_runs WHERE period_from <= ? AND period_to >= ? AND ${req.scope.sql("customer_ref")} ORDER BY id DESC`).all(range.to, range.from).map((r) => B.runRow(db, r));
+    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id", req.scope)} ORDER BY name COLLATE NOCASE`).all();
     const rows = [];
     for (const c of customers) {
       const draft = B.computeDraft(db, { customerId: c.id, from: range.from, to: range.to });
@@ -97,8 +97,9 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     if (!range) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein" });
     const customerId = Number(req.query.customerId);
     if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "Kunde erforderlich" });
+    req.scope.require(customerId); // Kundenkreis vor der Existenzprüfung: fremd = unbekannt
     if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, customerId, res, req.scope)) return undefined;
     // Die Vorschau schreibt keinen Entwurf — eine Gerätezählung darf sie anlegen (sie ist Stand
     // der Daten, keine Abrechnung; vor dem Stichtag vorläufig).
     await ensureCounts(customerId, range.from, range.to, authUser(req).username);
@@ -125,7 +126,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
   });
 
   app.get("/api/billing/runs", (req, res) => {
-    const where = [];
+    const where = [req.scope.sql("customer_ref")];
     const params = [];
     if (req.query.month) {
       const range = monthRange(req.query.month);
@@ -133,7 +134,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       where.push("period_from <= ? AND period_to >= ?");
       params.push(range.to, range.from);
     }
-    if (req.query.customerId) { where.push("customer_ref = ?"); params.push(Number(req.query.customerId) || 0); }
+    if (req.query.customerId) { req.scope.require(Number(req.query.customerId) || null); where.push("customer_ref = ?"); params.push(Number(req.query.customerId) || 0); }
     const rows = db.prepare(`SELECT * FROM billing_runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT 500`).all(...params);
     res.json({ runs: rows.map((r) => B.runRow(db, r)) });
   });
@@ -177,12 +178,14 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     const u = authUser(req);
     const now = Date.now();
     let ids = v.value.customerIds;
-    if (v.value.all) ids = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")}`).all().map((r) => r.id).filter((id) => !B.isDemoCustomer(db, id));
+    // „Alle“ heißt: alle Kunden im Kundenkreis; einzelne Ziele müssen im Kreis liegen (sonst 404).
+    if (!v.value.all) req.scope.require(ids);
+    if (v.value.all) ids = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id", req.scope)}`).all().map((r) => r.id).filter((id) => !B.isDemoCustomer(db, id));
     const created = [];
     for (const customerId of ids) {
       if (!v.value.all) {
         if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
-        if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+        if (!VIS.guardCustomer(db, customerId, res, req.scope)) return undefined;
       }
       await ensureCounts(customerId, from, to, u.username);
       const b = await billingFor(customerId);
@@ -208,7 +211,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     const run = getRun(req.params.id);
     if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
     if (run.status !== "entwurf") return res.status(409).json({ error: "Nur ein Entwurf lässt sich neu rechnen" });
-    if (!VIS.guardCustomer(db, run.customer_ref, res)) return undefined;
+    if (!VIS.guardCustomer(db, run.customer_ref, res, req.scope)) return undefined;
     await ensureCounts(run.customer_ref, run.period_from, run.period_to, authUser(req).username);
     const b = await billingFor(run.customer_ref);
     const draft = B.computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to, billing: b.billing, billingUnknown: b.unknown });

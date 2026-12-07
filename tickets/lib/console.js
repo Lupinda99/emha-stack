@@ -156,12 +156,13 @@ function dueFor(key, row, now, calendar = null) {
 
 // Alle offenen Tickets aktiver Kunden, bewertet. Ohne Kundenfilter — die Console filtert selbst
 // (Vertrag 2.2). `names` ist die Anzeigenamen-Tabelle aus server.js (username -> Name).
-function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limit = 200 } = {}) {
+// scope: Kundenkreis (Pflicht). Die Console-Routen sind Dienstpfade (Welle 2, P6) und geben bis dahin SYSTEM mit.
+function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limit = 200, scope } = {}) {
   const rows = db
     .prepare(
       `SELECT t.*, c.name AS customer_name, c.central_id AS customer_central_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id")}
+        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY t.updated_at DESC`
     )
     .all();
@@ -194,15 +195,15 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
       _since: hit.since || row.created_at,
     });
   }
-  items.push(...floodAttentionItems(db, { now, baseUrl }));
-  items.push(...csatAttentionItems(db, { now, baseUrl, names }));
+  items.push(...floodAttentionItems(db, { now, baseUrl, scope }));
+  items.push(...csatAttentionItems(db, { now, baseUrl, names, scope }));
   // Vertragsablauf (Paket P17 fristen): ein Eintrag je Vertrag ab der Stufe 60 Tage; wie ein überfälliges
   // Fälligkeitsdatum einsortiert, älteste Frist zuerst.
-  for (const it of CONTRACT_REMINDERS.attentionItems(db, { now, baseUrl })) {
+  for (const it of CONTRACT_REMINDERS.attentionItems(db, { now, baseUrl, scope })) {
     items.push({ ...it, _rank: RULE_RANK.faellig_ueberfaellig, _since: Date.parse(it.dueAt) });
   }
   // Wiederkehrende Störungen (Paket D2, lib/recurrence.js): Schwere info, ganz hinten in der Rangfolge.
-  items.push(...RECUR.attentionItems(db, { now, baseUrl }).map((it) => ({ ...it, _rank: RULES.length, _since: Date.parse(it.since) || now })));
+  items.push(...RECUR.attentionItems(db, { now, baseUrl, scope }).map((it) => ({ ...it, _rank: RULES.length, _since: Date.parse(it.since) || now })));
   items.sort((a, b) => a._rank - b._rank || a._since - b._since);
   return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
 }
@@ -211,14 +212,14 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
 // letzten 24 Stunden, solange sein Sammelticket offen ist. Schlüssel (id = dedupeKey) mit
 // Stundenanteil, damit die Console eine neue Flut als neuen Eintrag sieht.
 const FLOOD_MAX_AGE = DAY;
-function floodAttentionItems(db, { now = Date.now(), baseUrl } = {}) {
+function floodAttentionItems(db, { now = Date.now(), baseUrl, scope } = {}) {
   const rows = db
     .prepare(
       `SELECT f.*, c.name AS customer_name, c.central_id AS customer_central_id, t.number AS storm_number
          FROM alert_floods f
          JOIN customers c ON c.id = f.customer_id
          JOIN tickets t ON t.id = f.storm_ticket_id
-        WHERE f.last_at >= ? AND t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("f.customer_id")}
+        WHERE f.last_at >= ? AND t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("f.customer_id", scope)}
           AND f.id = (SELECT f2.id FROM alert_floods f2 WHERE f2.customer_id = f.customer_id AND f2.source = f.source
                        ORDER BY f2.last_at DESC, f2.id DESC LIMIT 1)
         ORDER BY f.last_at DESC LIMIT 50`
@@ -250,8 +251,8 @@ function floodAttentionItems(db, { now = Date.now(), baseUrl } = {}) {
 // "warning") ans Team; Eigentümer ist der aktuelle Zuständige. Id mit Ticketkennung am Ende, damit die
 // Sichtbarkeitsprüfung der Route (server.js, /:ticket:(d+)$/) auch diesen Eintrag je Ticket filtert.
 // Kein Kommentar des Kunden in der Antwort -- er steht als interne Notiz im Ticket.
-function csatAttentionItems(db, { now = Date.now(), baseUrl, names = new Map() } = {}) {
-  return CSAT.badRatings(db, { now }).map((row) => {
+function csatAttentionItems(db, { now = Date.now(), baseUrl, names = new Map(), scope } = {}) {
+  return CSAT.badRatings(db, { now, scope }).map((row) => {
     const url = absUrl(baseUrl, ticketPath({ id: row.ticket_id }), row.customer_central_id);
     return {
       id: `${MODULE}:csat:ticket:${row.ticket_id}`,
@@ -278,7 +279,7 @@ function csatAttentionItems(db, { now = Date.now(), baseUrl, names = new Map() }
 // views.js scopeFilter) und die Kennzahlen in /api/dashboard: offene Tickets aktiver Kunden, als
 // Gruppe zählen nur aktive Teams. `visible` ist die Sichtbarkeitsprüfung je Ticket-ID aus
 // server.js (null = alles sichtbar), `customerCentralId` der Kunde aus der Shell (optional).
-function myTicketCounts(db, { username, customerCentralId = null, visible = null } = {}) {
+function myTicketCounts(db, { username, customerCentralId = null, visible = null, scope } = {}) {
   if (!username) return { assigned: 0, groups: 0, hasGroups: false };
   const teamIds = new Set(db
     .prepare("SELECT tm.team_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE tm.username = ? AND t.active = 1")
@@ -288,7 +289,7 @@ function myTicketCounts(db, { username, customerCentralId = null, visible = null
     .prepare(
       `SELECT t.id, t.assignee, t.team_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id")}
+        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id", scope)}
           ${customerCentralId ? "AND c.central_id = ?" : ""}`
     )
     .all(...(customerCentralId ? [customerCentralId] : []))
@@ -304,7 +305,7 @@ function myTicketCounts(db, { username, customerCentralId = null, visible = null
 
 // Tickets (Nummer, Titel, Melder) und Verträge. `q` mindestens zwei Zeichen, `limit` höchstens 20 —
 // beides prüft der Aufrufer, hier wird nur noch gekappt.
-function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
+function searchResults(db, { q, limit = 20, baseUrl, now = Date.now(), scope } = {}) {
   const term = String(q || "").trim().slice(0, 100);
   if (term.length < 2) return [];
   const max = Math.min(20, Math.max(1, Number(limit) || 20));
@@ -320,7 +321,7 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
               c.name AS customer_name, c.central_id AS customer_central_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
         WHERE (t.title LIKE ? ESCAPE '\\' OR t.reporter_name LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) = ?)
-          AND ${activeCustomerSql("t.customer_id")}
+          AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY (CAST(t.number AS TEXT) = ?) DESC, t.updated_at DESC
         LIMIT ?`
     )
@@ -341,7 +342,7 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
       .prepare(
         `SELECT ct.id, ct.name, ct.kind, ct.active, c.name AS customer_name, c.central_id AS customer_central_id
            FROM contracts ct JOIN customers c ON c.id = ct.customer_id
-          WHERE ct.name LIKE ? ESCAPE '\\' AND ${activeCustomerSql("ct.customer_id")}
+          WHERE ct.name LIKE ? ESCAPE '\\' AND ${activeCustomerSql("ct.customer_id", scope)}
           ORDER BY ct.active DESC, ct.name COLLATE NOCASE ASC
           LIMIT ?`
       )

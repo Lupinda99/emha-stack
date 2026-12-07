@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Kundenkreis: Direktaufrufe der Bausteine ausdrücklich ohne Einschränkung
 const http = require("http");
 const { execFile } = require("child_process");
 
@@ -165,7 +166,7 @@ test("Nummernkreis: Entwurf ohne Nummer, Nummer erst beim ersten Versand, lücke
   assert.equal(Q.hasNumber(d), false, "ein Entwurf hat noch keine Nummer");
   assert.equal(Q.quoteOut(db, d).number, null);
   assert.equal(Q.quoteOut(db, d).label, "Entwurf");
-  assert.ok(Q.listQuotes(db, {}).quotes.filter((x) => x.id === draft).every((x) => x.number === null && x.label === "Entwurf"));
+  assert.ok(Q.listQuotes(db, { scope: SYSTEM }).quotes.filter((x) => x.id === draft).every((x) => x.number === null && x.label === "Entwurf"));
   const nums = [];
   for (let i = 0; i < 10; i += 1) {
     const id = sendable(`Nr ${i}`);
@@ -198,7 +199,7 @@ test("Nummernkreis: Entwurf ohne Nummer, Nummer erst beim ersten Versand, lücke
   assert.throws(() => db.prepare("UPDATE quotes SET number = 'ENTWURF-anders' WHERE id = ?").run(draft), /unveränderlich/, "Platzhalter nur gegen eine echte Nummer tauschbar");
   assert.equal(Q.getQuote(db, draft).number, placeholder);
   // Suche nach „ENTWURF" findet keine Platzhalter.
-  assert.equal(Q.listQuotes(db, { q: "ENTWURF-" }).quotes.length, 0);
+  assert.equal(Q.listQuotes(db, { q: "ENTWURF-", scope: SYSTEM }).quotes.length, 0);
 });
 
 test("Nummernkreis: vier Prozesse versenden gleichzeitig und ergeben eine lückenlose Reihe ohne Doppelte", async () => {

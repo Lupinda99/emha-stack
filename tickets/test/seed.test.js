@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -448,7 +449,7 @@ test("Verlaufs-Tickets (Kundenbericht): fünf Tickets der Musterbau GmbH im Vorm
   const muster = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get();
   const history = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND created_at >= ? AND created_at < ? AND title LIKE '%(Verlauf %'").get(muster.id, bounds.start, bounds.end).n;
   assert.equal(history, HISTORY_TICKETS, "alle Verlaufs-Tickets liegen im Vormonat");
-  const report = MR.buildMonthlyReport(db, muster.id, key);
+  const report = MR.buildMonthlyReport(db, muster.id, key, { scope: SYSTEM });
   assert.ok(report.tickets.new >= HISTORY_TICKETS, "mindestens die Verlaufs-Tickets (früh im Monat kommen ältere Demo-Tickets dazu)");
   assert.ok(report.tickets.closed >= 3, "gelöste Tickets im Monat");
   assert.ok(report.activities.totals.minutes >= 200, "erfasste Zeit im Monat");

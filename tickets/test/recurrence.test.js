@@ -3,6 +3,7 @@
 // Eltern/Kind-Regeln, Attention-Eintrag und Migration 53.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 
 const { openDb, migrate, UNASSIGNED_CUSTOMER } = require("../lib/db");
 const VIS = require("../lib/visibility");
@@ -247,10 +248,10 @@ test("Ignorieren braucht einen Grund; ein ignoriertes Muster bleibt ignoriert un
   assert.ok(row.dismissed_at, "neues Vorkommen holt das Muster nicht zurück");
   assert.equal(row.dismiss_reason, "Bekannt, Hardware bestellt");
   assert.equal(row.count, 4);
-  assert.equal(R.listRecurrences(db, {}).length, 0);
-  assert.equal(R.listRecurrences(db, { dismissed: true }).length, 1);
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM }).length, 0);
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM, dismissed: true }).length, 1);
   R.restore(db, rec.id, { now: NOW });
-  assert.equal(R.listRecurrences(db, {}).length, 1);
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM }).length, 1);
 });
 
 test("listRecurrences: Filter Kunde und Art", () => {
@@ -260,10 +261,10 @@ test("listRecurrences: Filter Kunde und Art", () => {
   for (const d of [3, 2, 1]) ticket(db, a, "Outlook startet nicht", { daysAgo: d });
   for (const d of [3, 2, 1]) ticket(db, b, "Scanner scannt nicht", { daysAgo: d });
   R.runAll(db, { now: NOW });
-  assert.equal(R.listRecurrences(db, {}).length, 2);
-  assert.equal(R.listRecurrences(db, { customerId: a }).length, 1);
-  assert.equal(R.listRecurrences(db, { kind: "alarm" }).length, 0);
-  assert.equal(R.listRecurrences(db, { kind: "anfrage", customerId: b })[0].title, "Scanner scannt nicht");
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM }).length, 2);
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM, customerId: a }).length, 1);
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM, kind: "alarm" }).length, 0);
+  assert.equal(R.listRecurrences(db, { scope: SYSTEM, kind: "anfrage", customerId: b })[0].title, "Scanner scannt nicht");
 });
 
 // --- Eltern/Kind ------------------------------------------------------------------------------------
@@ -298,7 +299,7 @@ test("attentionItems: „Wiederkehrende Störung bei <Kunde>“, Schwere info, d
   const c = customer(db, "Musterbau GmbH", "c-1");
   const ids = [10, 5, 1].map((d) => ticket(db, c, "Outlook startet nicht", { daysAgo: d }));
   R.runAll(db, { now: NOW });
-  const items = R.attentionItems(db, { now: NOW, baseUrl: "https://tickets.example.test" });
+  const items = R.attentionItems(db, { scope: SYSTEM, now: NOW, baseUrl: "https://tickets.example.test" });
   assert.equal(items.length, 1);
   const it = items[0];
   assert.equal(it.severity, "info");
@@ -312,7 +313,7 @@ test("attentionItems: „Wiederkehrende Störung bei <Kunde>“, Schwere info, d
   const rec = R.recurrenceForTicket(db, ids[0]);
   const p = ticket(db, c, "Problem: Outlook", { category: R.PROBLEM_CATEGORY });
   db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = ? WHERE id = ?").run(p, rec.id);
-  assert.equal(R.attentionItems(db, { now: NOW, baseUrl: "" }).length, 0);
+  assert.equal(R.attentionItems(db, { scope: SYSTEM, now: NOW, baseUrl: "" }).length, 0);
 });
 
 test("isoWeek: Kalenderwoche nach ISO 8601", () => {

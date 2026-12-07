@@ -2,6 +2,7 @@
 // und ein Demo-Alarm, der dreimal ausgelöst hat; daraus zwei Muster. Idempotent, --dry-run schreibt nichts.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -29,7 +30,7 @@ test("Demo „Wiederkehrend“: drei gleichartige Tickets + ein Alarm 3× ergebe
   assert.equal(first.recurrenceTicketsCreated, 4);
   assert.equal(first.recurrencesCreated, 2);
   const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
-  const rows = R.listRecurrences(db, { customerId: musterbau });
+  const rows = R.listRecurrences(db, { scope: SYSTEM, customerId: musterbau });
   assert.deepEqual(rows.map((r) => r.kind).sort(), ["alarm", "anfrage"]);
   const alarm = rows.find((r) => r.kind === "alarm");
   assert.equal(alarm.count, 3);

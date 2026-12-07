@@ -12,16 +12,32 @@
 // als aktiv, nicht als gelöscht.
 const TRASH_MESSAGE = "Kunde im Papierkorb";
 
-// SQL-Fragment für ein WHERE: „der Kunde dieser Zeile ist nicht im Papierkorb".
+// Kundenkreis (Spec 2026-12-07, 4.1): jeder Baustein bekommt den Kundenkreis als PFLICHTargument —
+// `req.scope` im Handler, `SYSTEM` (ausdrücklich „alle") in Hintergrundjobs und Dienstpfaden ohne
+// Benutzer. Ein Aufruf ohne Kreis wirft; ein statischer Test (test/scope-static.test.js) verbietet
+// solche Aufrufe zusätzlich im Quelltext. So bleibt keine Stelle still offen.
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
+
+function requireScope(scope, fn) {
+  if (!scope || typeof scope.sql !== "function" || typeof scope.has !== "function") {
+    throw new TypeError(`visibility.${fn}: Kundenkreis fehlt (req.scope oder SYSTEM mitgeben)`);
+  }
+}
+
+// SQL-Fragment für ein WHERE: „der Kunde dieser Zeile ist nicht im Papierkorb UND im Kundenkreis".
 // `column` ist die Spalte mit der Kundenkennung, optional mit Tabellen-Alias ("t.customer_id").
-// Der Unterabfrage-Alias `vc_` kollidiert mit keinem Alias in diesem Projekt.
-function activeCustomerSql(column) {
-  return `EXISTS (SELECT 1 FROM customers vc_ WHERE vc_.id = ${column} AND COALESCE(vc_.active, 1) = 1)`;
+// Der Unterabfrage-Alias `vc_` kollidiert mit keinem Alias in diesem Projekt. Für unbeschränkte
+// Konten ist der Text unverändert wie vor dem Kundenkreis.
+function activeCustomerSql(column, scope) {
+  requireScope(scope, "activeCustomerSql");
+  const active = `EXISTS (SELECT 1 FROM customers vc_ WHERE vc_.id = ${column} AND COALESCE(vc_.active, 1) = 1)`;
+  const inScope = scope.sql(column);
+  return inScope === "TRUE" ? active : `(${inScope} AND ${active})`;
 }
 
 // Fertiges WHERE-Fragment mit führendem AND, für Abfragen, die schon ein WHERE haben.
-function andActiveCustomer(column) {
-  return ` AND ${activeCustomerSql(column)}`;
+function andActiveCustomer(column, scope) {
+  return ` AND ${activeCustomerSql(column, scope)}`;
 }
 
 function isActiveCustomerId(db, customerId) {
@@ -37,8 +53,17 @@ function isActiveCustomerId(db, customerId) {
 //
 // Einen Kunden, den es gar nicht gibt, lässt diese Prüfung durch: dafür hat der Aufrufer seine
 // eigene, genauere Meldung („Kunde nicht gefunden"). Hier geht es nur um den Papierkorb.
-function guardCustomer(db, customerId, res) {
+// Kundenkreis: ein Kunde außerhalb des Kreises antwortet ebenfalls 404 — mit der Antwort des Riegels
+// („Nicht gefunden"), nicht mit der Papierkorb-Meldung, damit nichts über fremde Kunden verraten wird.
+// `null` (kein Kunde) bleibt erlaubt wie bisher; Kunden im RUMPF prüft der Handler mit
+// req.scope.require() (Ticket ohne Kunde gilt dort als außerhalb).
+function guardCustomer(db, customerId, res, scope) {
+  requireScope(scope, "guardCustomer");
   if (customerId == null) return true;
+  if (!scope.has(customerId)) {
+    res.status(404).json({ error: "Nicht gefunden" });
+    return false;
+  }
   const row = db.prepare("SELECT active FROM customers WHERE id = ?").get(customerId);
   if (!row || row.active == null || row.active) return true;
   res.status(404).json({ error: TRASH_MESSAGE });
@@ -75,4 +100,4 @@ const CUSTOMER_REFS = [
   ["ortung_visits", "customer_id"],
 ];
 
-module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };
+module.exports = { SYSTEM, requireScope, TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };

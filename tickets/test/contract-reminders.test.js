@@ -3,6 +3,7 @@
 // Versand ist ein Platzhalter, der die Aufrufe mitschreibt.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 
 const RM = require("../lib/contract-reminders");
 const { openDb, migrate } = require("../lib/db");
@@ -289,7 +290,7 @@ test("Attention: Eintrag je erreichter Stufe mit Wort, Schwere nach Stufe, dedup
   addContract(db, 5, 90, "Weit voraus", "2027-05-01");
   addContract(db, 6, 90, "Inaktiv", "2026-10-05", { active: 0 });
   addContract(db, 7, 90, "Alt", "2026-01-01");
-  const items = RM.attentionItems(db, { now: NOON, baseUrl: "https://tickets.example.test" });
+  const items = RM.attentionItems(db, { scope: SYSTEM, now: NOON, baseUrl: "https://tickets.example.test" });
   const byName = Object.fromEntries(items.map((i) => [i.object.label, i]));
   assert.deepEqual(Object.keys(byName).sort(), ["Basis", "Dringend", "Flatrate", "Überfällig"].sort());
   assert.equal(byName.Basis.severity, "info");
@@ -316,9 +317,9 @@ test("Attention: Kunde im Papierkorb erscheint nicht, Schlüssel ändert sich mi
   addCustomer(db, 91, "Papierkorb GmbH", { active: 0 });
   addContract(db, 1, 90, "Flatrate", "2026-10-21");
   addContract(db, 2, 91, "Weg", "2026-10-21");
-  const a = RM.attentionItems(db, { now: NOON, baseUrl: "https://t.test" });
+  const a = RM.attentionItems(db, { scope: SYSTEM, now: NOON, baseUrl: "https://t.test" });
   assert.equal(a.length, 1);
-  const later = RM.attentionItems(db, { now: NOON + 14 * DAY, baseUrl: "https://t.test" }); // 6 Tage: Stufe 7
+  const later = RM.attentionItems(db, { scope: SYSTEM, now: NOON + 14 * DAY, baseUrl: "https://t.test" }); // 6 Tage: Stufe 7
   assert.notEqual(a[0].id, later[0].id);
   assert.match(later[0].id, /:7:/);
 });

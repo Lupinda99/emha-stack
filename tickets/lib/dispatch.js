@@ -89,11 +89,11 @@ function like(v) {
 // (Ticket ohne Frist zuletzt), dann nach Alter. Sichtbarkeit wie in der Liste.
 function unplannedTickets(db, req, { now, calendar, ticketLabel, username, q = "", wartend = false, customerId = null }) {
   const statuses = wartend ? [...PLAN_STATUSES, "wartet_kunde"] : PLAN_STATUSES;
-  const where = [`t.status IN (${statuses.map(() => "?").join(",")})`, VIS.activeCustomerSql("t.customer_id"),
+  const where = [`t.status IN (${statuses.map(() => "?").join(",")})`, VIS.activeCustomerSql("t.customer_id", req.scope),
     "NOT EXISTS (SELECT 1 FROM ticket_appointments a WHERE a.ticket_id = t.id AND a.status = 'geplant' AND a.ends_at > ?)"];
   const params = [...statuses, now];
   const cid = Number(customerId);
-  if (Number.isInteger(cid) && cid > 0) { where.push("t.customer_id = ?"); params.push(cid); }
+  if (Number.isInteger(cid) && cid > 0) { req.scope.require(cid); where.push("t.customer_id = ?"); params.push(cid); }
   const text = String(q || "").trim().slice(0, 100);
   if (text) {
     const num = /^t?-?(\d{1,9})$/i.exec(text);
@@ -211,22 +211,24 @@ function registerDispatchRoutes(app, deps) {
         ? db.prepare(
             `SELECT a.id, a.username, a.starts_at, a.ends_at, a.status, t.number
                FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
-              WHERE a.username = ? AND a.status <> 'abgesagt' AND a.starts_at < ? AND a.ends_at > ? AND ${VIS.activeCustomerSql("t.customer_id")}
+              WHERE a.username = ? AND a.status <> 'abgesagt' AND a.starts_at < ? AND a.ends_at > ? AND ${VIS.activeCustomerSql("t.customer_id", VIS.SYSTEM)}
               ORDER BY a.starts_at ASC LIMIT 20`
           ).all(username, endsAt, startsAt)
         : [];
-      // Sichtbarkeit: Termine an Tickets, die die Person nicht sehen darf, zählen mit, tragen aber
-      // keine Ticketnummer im Text (nur „Termin").
+      // Sichtbarkeit: Termine an Tickets, die die Person nicht sehen darf (Rolle oder Kundenkreis),
+      // zählen mit (die Zeit des Technikers ist belegt), tragen aber keine Ticketnummer (nur „Termin").
+      // Darum oben bewusst SYSTEM: die Belegung zählt, die Kennung nicht.
       const vis = PERMISSIONS.visibilityCondition(req, u.username);
+      const filtered = !!vis || !req.scope.all;
       const visibleIds = new Set();
-      if (vis && appts.length) {
+      if (filtered && appts.length) {
         const ids = appts.map((a) => a.id);
-        const rows = db.prepare(`SELECT a.id FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id IN (${ids.map(() => "?").join(",")}) AND ${vis.sql}`).all(...ids, ...vis.values);
+        const rows = db.prepare(`SELECT a.id FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id IN (${ids.map(() => "?").join(",")}) AND ${req.scope.sql("t.customer_id")}${vis ? ` AND ${vis.sql}` : ""}`).all(...ids, ...(vis ? vis.values : []));
         for (const row of rows) visibleIds.add(row.id);
       }
       const ctxAppts = appts.map((a) => ({
         id: a.id, username: a.username, startsAt: a.starts_at, endsAt: a.ends_at, status: a.status,
-        ticketLabel: !vis || visibleIds.has(a.id) ? ticketLabel(a.number) : "Termin",
+        ticketLabel: !filtered || visibleIds.has(a.id) ? ticketLabel(a.number) : "Termin",
       }));
       const fromIso = new Date(startsAt - DAY_MS).toISOString().slice(0, 10);
       const toIso = new Date(endsAt + DAY_MS).toISOString().slice(0, 10);
@@ -309,7 +311,8 @@ function registerDispatchRoutes(app, deps) {
     const names = userDisplayNames();
     const body = ICAL.buildCalendar({
       name: `${brandName ? `${brandName} ` : ""}Einsätze ${names.get(username) || username}`.trim(),
-      events: ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, activeCustomerSql: VIS.activeCustomerSql }),
+      // Öffentlicher Feed per Schlüssel (Klasse oeffentlich): Kundenkreis des Feed-Besitzers folgt in P7.
+      events: ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope: VIS.SYSTEM }),
       now,
       uidDomain: base.replace(/^https?:\/\//i, "") || "tickets",
     });

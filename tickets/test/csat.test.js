@@ -6,6 +6,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -195,7 +196,7 @@ test("Freigeben: nach einem Versandfehler darf ein späterer Abschluss erneut an
 test("summary: Durchschnitt, Verteilung, schlecht, je Techniker -- Fenster und Kunde wirken, Papierkorb fällt weg", () => {
   const db = seed();
   const names = new Map([["a.schmidt", "Anna Schmidt"], ["b.keller", "Ben Keller"]]);
-  const s = CSAT.summary(db, { customerId: 10, startMs: NOW - 30 * DAY, endMs: NOW + DAY, names });
+  const s = CSAT.summary(db, { scope: SYSTEM, customerId: 10, startMs: NOW - 30 * DAY, endMs: NOW + DAY, names });
   assert.equal(s.ratings, 4); // Tickets 1,2,3,5 (Ticket 4 liegt 40 Tage zurück)
   assert.equal(s.average, 3.5); // (5+4+2+3)/4
   assert.deepEqual(s.distribution, { 1: 0, 2: 1, 3: 1, 4: 1, 5: 1 });
@@ -214,16 +215,16 @@ test("summary: Durchschnitt, Verteilung, schlecht, je Techniker -- Fenster und K
 
 test("summary: ohne Kunde über alle aktiven Kunden, nie Papierkorb; leerer Zeitraum -> null statt 0", () => {
   const db = seed();
-  const all = CSAT.summary(db, { startMs: NOW - 30 * DAY, endMs: NOW + DAY });
+  const all = CSAT.summary(db, { scope: SYSTEM, startMs: NOW - 30 * DAY, endMs: NOW + DAY });
   assert.equal(all.ratings, 5); // + Kunde 20 (Ticket 6), ohne Papierkorb (Ticket 7)
   assert.equal(all.average, Math.round(((5 + 4 + 2 + 3 + 5) / 5) * 100) / 100);
-  const none = CSAT.summary(db, { customerId: 10, startMs: NOW + 10 * DAY, endMs: NOW + 20 * DAY });
+  const none = CSAT.summary(db, { scope: SYSTEM, customerId: 10, startMs: NOW + 10 * DAY, endMs: NOW + 20 * DAY });
   assert.equal(none.ratings, 0);
   assert.equal(none.average, null);
   assert.deepEqual(none.distribution, { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
   assert.equal(none.responseRate, null);
   assert.deepEqual(none.technicians, []);
-  const trash = CSAT.summary(db, { customerId: 30, startMs: NOW - 30 * DAY, endMs: NOW + DAY });
+  const trash = CSAT.summary(db, { scope: SYSTEM, customerId: 30, startMs: NOW - 30 * DAY, endMs: NOW + DAY });
   assert.equal(trash.ratings, 0);
 });
 
@@ -235,7 +236,7 @@ test("summary: Antwortquote = beantwortete Abfragen / gesendete Abfragen im Zeit
   req.run(5, "k-3", NOW - 4 * DAY); // beantwortet
   req.run(8, "k-1", NOW - 2 * DAY); // unbeantwortet
   req.run(2, "k-1", NOW - 90 * DAY); // außerhalb des Fensters
-  const s = CSAT.summary(db, { customerId: 10, startMs: NOW - 30 * DAY, endMs: NOW + DAY });
+  const s = CSAT.summary(db, { scope: SYSTEM, customerId: 10, startMs: NOW - 30 * DAY, endMs: NOW + DAY });
   assert.equal(s.requests, 4);
   assert.equal(s.answered, 3);
   assert.equal(s.responseRate, 0.75);
@@ -244,16 +245,16 @@ test("summary: Antwortquote = beantwortete Abfragen / gesendete Abfragen im Zeit
 test("summaryForDays: ISO-Tage als UTC-Fenster [von 00:00, bis+1 Tag); falsche Angaben -> Fehlertext", () => {
   const db = seed();
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
-  const ok = CSAT.summaryForDays(db, { customerId: 10, from: day(NOW - 30 * DAY), to: day(NOW) });
+  const ok = CSAT.summaryForDays(db, { scope: SYSTEM, customerId: 10, from: day(NOW - 30 * DAY), to: day(NOW) });
   assert.equal(ok.error, undefined);
   assert.equal(ok.summary.ratings, 4);
   assert.equal(ok.summary.from, day(NOW - 30 * DAY));
   assert.equal(ok.summary.to, day(NOW));
   // genau der letzte Tag zählt noch mit
   db.prepare("UPDATE ticket_ratings SET created_at = ? WHERE ticket_id = 3").run(Date.parse(`${day(NOW)}T23:59:59Z`));
-  assert.equal(CSAT.summaryForDays(db, { customerId: 10, from: day(NOW), to: day(NOW) }).summary.ratings, 1);
-  assert.match(CSAT.summaryForDays(db, { from: "gestern", to: "heute" }).error, /JJJJ-MM-TT/);
-  assert.match(CSAT.summaryForDays(db, { from: "2026-02-02", to: "2026-01-01" }).error, /vor dem Anfang/);
+  assert.equal(CSAT.summaryForDays(db, { scope: SYSTEM, customerId: 10, from: day(NOW), to: day(NOW) }).summary.ratings, 1);
+  assert.match(CSAT.summaryForDays(db, { scope: SYSTEM, from: "gestern", to: "heute" }).error, /JJJJ-MM-TT/);
+  assert.match(CSAT.summaryForDays(db, { scope: SYSTEM, from: "2026-02-02", to: "2026-01-01" }).error, /vor dem Anfang/);
 });
 
 // --- Kachel in der Kundenakte -----------------------------------------------------------------------
@@ -261,7 +262,7 @@ test("summaryForDays: ISO-Tage als UTC-Fenster [von 00:00, bis+1 Tag); falsche A
 test("summaryItem: Wert mit Wort und Zahl, meta.csat, Warnung nur bei niedrigem Schnitt mit genug Bewertungen", () => {
   const db = seed();
   db.prepare("UPDATE ticket_ratings SET score = 2 WHERE ticket_id = 4").run(); // 90-Tage-Fenster: 5+4+2+2+3
-  const item = CSAT.summaryItem(db, customerRow(db, 10), { now: NOW, url: "https://tickets.example.test/#/reports?customer=cust-10" });
+  const item = CSAT.summaryItem(db, customerRow(db, 10), { scope: SYSTEM, now: NOW, url: "https://tickets.example.test/#/reports?customer=cust-10" });
   assert.equal(item.kind, "count");
   assert.match(item.label, /Zufriedenheit/);
   assert.match(item.value, /3,2 von 5/); // deutsches Komma
@@ -274,7 +275,7 @@ test("summaryItem: Wert mit Wort und Zahl, meta.csat, Warnung nur bei niedrigem 
   assert.ok(String(item.value).length <= 80);
   // niedriger Schnitt bei mindestens drei Bewertungen: Warnung
   db.prepare("UPDATE ticket_ratings SET score = 1 WHERE ticket_id IN (1,2)").run();
-  const low = CSAT.summaryItem(db, customerRow(db, 10), { now: NOW });
+  const low = CSAT.summaryItem(db, customerRow(db, 10), { scope: SYSTEM, now: NOW });
   assert.equal(low.severity, "warning");
   assert.match(low.value, /niedrig/);
 });
@@ -282,17 +283,17 @@ test("summaryItem: Wert mit Wort und Zahl, meta.csat, Warnung nur bei niedrigem 
 test("summaryItem: ohne Bewertung nur mit eingeschalteter Abfrage; sonst nichts", () => {
   const db = seed();
   db.prepare("DELETE FROM ticket_ratings").run();
-  const on = CSAT.summaryItem(db, customerRow(db, 10), { now: NOW });
+  const on = CSAT.summaryItem(db, customerRow(db, 10), { scope: SYSTEM, now: NOW });
   assert.match(on.value, /noch keine Bewertung/);
   assert.ok(!on.meta || on.meta.csat === undefined, "ohne Bewertung kein Durchschnitt");
-  assert.equal(CSAT.summaryItem(db, customerRow(db, 20), { now: NOW }), null);
+  assert.equal(CSAT.summaryItem(db, customerRow(db, 20), { scope: SYSTEM, now: NOW }), null);
 });
 
 // --- Attention bei schlechter Bewertung -------------------------------------------------------------
 
 test("Attention: schlechte Bewertung (<= 2) der letzten 14 Tage, Warnung, ohne Kommentar, Zuständiger als Eigentümer", () => {
   const db = seed();
-  const items = CONSOLE.attentionItems(db, { now: NOW, baseUrl: "https://tickets.example.test", names: new Map([["b.keller", "Ben Keller"]]) });
+  const items = CONSOLE.attentionItems(db, { scope: SYSTEM, now: NOW, baseUrl: "https://tickets.example.test", names: new Map([["b.keller", "Ben Keller"]]) });
   const csat = items.filter((i) => i.id.startsWith("tickets:csat:"));
   assert.equal(csat.length, 1, "nur Ticket 3: Ticket 4 ist zu alt, Ticket 7 liegt im Papierkorb");
   const it = csat[0];
@@ -311,7 +312,7 @@ test("Attention: schlechte Bewertung (<= 2) der letzten 14 Tage, Warnung, ohne K
 
 test("Attention: nach 14 Tagen verschwindet der Eintrag, Bewertung 3 erzeugt keinen", () => {
   const db = seed();
-  const at = (now) => CONSOLE.attentionItems(db, { now, baseUrl: "https://tickets.example.test" }).filter((i) => i.id.startsWith("tickets:csat:"));
+  const at = (now) => CONSOLE.attentionItems(db, { scope: SYSTEM, now, baseUrl: "https://tickets.example.test" }).filter((i) => i.id.startsWith("tickets:csat:"));
   assert.equal(at(NOW + 11 * DAY).length, 1); // 13 Tage nach der Bewertung
   assert.equal(at(NOW + 13 * DAY).length, 0); // 15 Tage danach
   db.prepare("UPDATE ticket_ratings SET score = 3 WHERE ticket_id = 3").run();

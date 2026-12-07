@@ -4,6 +4,7 @@
 // test/nachweis.test.js.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { SYSTEM } = require("@emha/stack-core/stack-scope"); // Bausteine direkt: Kundenkreis ausdrücklich „alle“
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -105,7 +106,7 @@ const NOW = T("2026-03-25T00:00:00Z"); // vor allen Fristen von T3 — die Frist
 
 test("buildMonthlyReport: Tickets neu/gelöst/offen", () => {
   const db = seed();
-  const r = MR.buildMonthlyReport(db, 10, "2026-03", { now: NOW });
+  const r = MR.buildMonthlyReport(db, 10, "2026-03", { scope: SYSTEM, now: NOW });
   assert.equal(r.tickets.new, 3); // T1, T2, T3 — nicht T4 (Februar)
   assert.equal(r.tickets.closed, 2); // T1, T2 im März gelöst
   assert.equal(r.tickets.openNow, 2); // T3 (offen) + T4 (wartet_kunde), Stand: Berichtserstellung
@@ -118,7 +119,7 @@ test("buildMonthlyReport: Tickets neu/gelöst/offen", () => {
 
 test("buildMonthlyReport: Reaktions- und Lösungszeit (Median/90.-Perzentil) über die im Monat gelösten Tickets", () => {
   const db = seed();
-  const r = MR.buildMonthlyReport(db, 10, "2026-03", { now: NOW });
+  const r = MR.buildMonthlyReport(db, 10, "2026-03", { scope: SYSTEM, now: NOW });
   // Reaktion: T1 1 h, T2 10 h -> Median 5,5 h, 90 % = 1 + 0,9*(10-1) = 9,1 h.
   assert.equal(r.responseTime.count, 2);
   assert.equal(r.responseTime.medianHours, 5.5);
@@ -131,7 +132,7 @@ test("buildMonthlyReport: Reaktions- und Lösungszeit (Median/90.-Perzentil) üb
 
 test("buildMonthlyReport: SLA-Quote je Kunde — nur entschiedene Fristen der im Monat angelegten Tickets", () => {
   const db = seed();
-  const r = MR.buildMonthlyReport(db, 10, "2026-03", { now: NOW });
+  const r = MR.buildMonthlyReport(db, 10, "2026-03", { scope: SYSTEM, now: NOW });
   // Reaktion: T1 erfüllt, T2 verletzt, T3 offen/nicht entschieden -> 1 von 2 = 50 %.
   assert.equal(r.sla.response.decided, 2);
   assert.equal(r.sla.response.met, 1);
@@ -144,7 +145,7 @@ test("buildMonthlyReport: SLA-Quote je Kunde — nur entschiedene Fristen der im
 
 test("buildMonthlyReport: Kontingentverbrauch vs. Vertrag im Berichtsmonat", () => {
   const db = seed();
-  const r = MR.buildMonthlyReport(db, 10, "2026-03", { now: NOW });
+  const r = MR.buildMonthlyReport(db, 10, "2026-03", { scope: SYSTEM, now: NOW });
   assert.equal(r.contracts.length, 1);
   const c = r.contracts[0];
   // 60 + 90 + 30 = 180 Minuten von 600 (10 h) Kontingent = 30 %.
@@ -156,7 +157,7 @@ test("buildMonthlyReport: Kontingentverbrauch vs. Vertrag im Berichtsmonat", () 
 
 test("buildMonthlyReport: Tätigkeiten je Zeitart — abrechenbar vs. nicht, alle drei Einträge im Monat", () => {
   const db = seed();
-  const r = MR.buildMonthlyReport(db, 10, "2026-03", { now: NOW });
+  const r = MR.buildMonthlyReport(db, 10, "2026-03", { scope: SYSTEM, now: NOW });
   assert.equal(r.activities.totals.entries, 3);
   assert.equal(r.activities.totals.minutes, 180);
   assert.equal(r.activities.totals.billableMinutes, 180);
@@ -168,8 +169,8 @@ test("buildMonthlyReport: Tätigkeiten je Zeitart — abrechenbar vs. nicht, all
 
 test("buildMonthlyReport: unbekannter Kunde liefert null, unbekannter Monat auch", () => {
   const db = seed();
-  assert.equal(MR.buildMonthlyReport(db, 999999, "2026-03"), null);
-  assert.equal(MR.buildMonthlyReport(db, 10, "quatsch"), null);
+  assert.equal(MR.buildMonthlyReport(db, 999999, "2026-03", { scope: SYSTEM }), null);
+  assert.equal(MR.buildMonthlyReport(db, 10, "quatsch", { scope: SYSTEM }), null);
 });
 
 // --- HTTP: Route, Rechte, PDF, ZIP ------------------------------------------------------------------

@@ -82,6 +82,8 @@ function install(app, deps) {
     } else if (number) {
       contacts = tcx.lookup(number).contacts;
     }
+    // Kundenkreis: Ansprechpartner (und damit Tickets) fremder Kunden fallen still weg.
+    contacts = req.scope.filterRows(contacts, "customerId");
     const customerIds = [...new Set(contacts.map((c) => c.customerId))];
     const tickets = [];
     for (const cid of customerIds) {
@@ -161,7 +163,7 @@ function install(app, deps) {
   app.post("/api/tickets/:id/calls/:callId/book", (req, res) => {
     const ticket = q.ticket.get(req.params.id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
-    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, ticket.customer_id, res, req.scope)) return undefined;
     const call = db.prepare("SELECT * FROM phone_calls WHERE id = ? AND ticket_id = ?").get(req.params.callId, ticket.id);
     if (!call) return res.status(404).json({ error: "Anruf nicht gefunden" });
     if (call.booked_entry_id != null) return res.status(409).json({ error: "Aus diesem Anruf wurde schon eine Tätigkeit erfasst" });

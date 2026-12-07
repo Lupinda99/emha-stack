@@ -18,8 +18,10 @@ const { csvCell } = require("./report");
 const AT = require("./activity-types");
 
 const DAY_MS = 24 * 3600 * 1000;
-const ACTIVE_CUSTOMER = activeCustomerSql("t.customer_id");
-const ACTIVE_CUSTOMER_TIME = activeCustomerSql("e.customer_id");
+// Kundenkreis (Spec 2026-12-07): jede Auswertung bekommt ihn als Pflichtargument `scope`
+// (req.scope im Bericht, SYSTEM im Monatsversand) — Zähler und Summen enthalten nur Kunden im Kreis.
+const ACTIVE_CUSTOMER = (scope) => activeCustomerSql("t.customer_id", scope);
+const ACTIVE_CUSTOMER_TIME = (scope) => activeCustomerSql("e.customer_id", scope);
 
 function rangeMs(from, to) {
   return { start: Date.parse(`${from}T00:00:00.000Z`), end: Date.parse(`${to}T00:00:00.000Z`) + DAY_MS };
@@ -67,12 +69,12 @@ function round1(n) {
 // --- Tickets je Kunde und Monat -----------------------------------------------------------------
 // Gezählt wird nach Anlagezeitpunkt. Die Monatsspalten stehen getrennt daneben, damit die Tabelle
 // im Frontend eine echte Kreuztabelle sein kann und die CSV dieselben Spalten hat.
-function ticketsByCustomerMonth(db, { start, end }) {
+function ticketsByCustomerMonth(db, { start, end }, scope) {
   const rows = db
     .prepare(
       `SELECT t.customer_id AS customerId, c.name AS customerName, t.created_at AS createdAt
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER}`
+        WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}`
     )
     .all(start, end);
   const months = new Set();
@@ -100,14 +102,14 @@ function ticketsByCustomerMonth(db, { start, end }) {
 // wäre die Zahl für den laufenden Monat immer zu gut, weil die langen Fälle noch offen sind.
 // `customerId` (optional) schränkt auf einen Kunden ein — für den Monatsbericht (lib/monthly-report.js);
 // ohne Angabe unverändert wie bisher über alle Kunden.
-function cycleTime(db, { start, end }, customerId = null) {
+function cycleTime(db, { start, end }, customerId, scope) {
   const rows = db
     .prepare(
       `SELECT t.priority, t.created_at AS createdAt, COALESCE(t.resolved_at, t.closed_at) AS doneAt
          FROM tickets t
         WHERE COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
           AND COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?
-          AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`
+          AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`
     )
     .all(...(customerId ? [start, end, customerId] : [start, end]));
   const all = rows.map((r) => r.doneAt - r.createdAt);
@@ -135,7 +137,7 @@ function cycleTime(db, { start, end }, customerId = null) {
 // Wie cycleTime() oben (im Zeitraum gelöste Tickets), aber die Zeit bis zur ERSTEN öffentlichen
 // Antwort (first_response_at), nicht bis zur Lösung. Ein Ticket ohne first_response_at (nie
 // beantwortet, direkt gelöst) fließt nicht ein — „keine Reaktion nötig" ist keine Reaktionszeit.
-function responseTime(db, { start, end }, customerId = null) {
+function responseTime(db, { start, end }, customerId, scope) {
   const rows = db
     .prepare(
       `SELECT t.created_at AS createdAt, t.first_response_at AS firstResponseAt
@@ -143,7 +145,7 @@ function responseTime(db, { start, end }, customerId = null) {
         WHERE COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
           AND COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?
           AND t.first_response_at IS NOT NULL
-          AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`
+          AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`
     )
     .all(...(customerId ? [start, end, customerId] : [start, end]));
   const all = rows.map((r) => r.firstResponseAt - r.createdAt);
@@ -157,9 +159,10 @@ function responseTime(db, { start, end }, customerId = null) {
 // verletzt. Ein noch laufendes Ticket, dessen Frist weder erreicht noch überschritten ist, zählt
 // in keine der beiden Richtungen — sonst schönte jede frische Anlage die Quote.
 // `customerId` (optional) wie bei cycleTime() — für den Monatsbericht.
-function slaQuote(db, { start, end }, now = Date.now(), customerId = null) {
+function slaQuote(db, { start, end }, now, customerId, scope) {
+  if (now == null) now = Date.now();
   const rows = db
-    .prepare(`SELECT t.* FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`)
+    .prepare(`SELECT t.* FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`)
     .all(...(customerId ? [start, end, customerId] : [start, end]));
   const tally = { response: { met: 0, missed: 0 }, resolve: { met: 0, missed: 0 } };
   const calendar = settings.slaCalendar(db);
@@ -180,12 +183,12 @@ function slaQuote(db, { start, end }, now = Date.now(), customerId = null) {
 }
 
 // --- Auslastung je Techniker --------------------------------------------------------------------
-function utilization(db, from, to) {
+function utilization(db, from, to, scope) {
   const rows = db
     .prepare(
       `SELECT e.author, u.name AS authorName, e.billable, SUM(e.minutes) AS minutes, COUNT(*) AS entries
          FROM time_entries e LEFT JOIN users_seen u ON u.username = e.author
-        WHERE e.worked_on >= ? AND e.worked_on <= ? AND ${ACTIVE_CUSTOMER_TIME}
+        WHERE e.worked_on >= ? AND e.worked_on <= ? AND ${ACTIVE_CUSTOMER_TIME(scope)}
         GROUP BY e.author, e.billable`
     )
     .all(from, to);
@@ -216,7 +219,7 @@ function utilization(db, from, to) {
 // Leistungsnachweis benutzt; für einen Kunden und Zeitraum stimmen die Zahlen deshalb überein.
 // `customerId` (optional) schränkt auf einen Kunden ein — für den Monatsbericht; ohne Angabe
 // unverändert wie bisher über alle Kunden (Reiter „Berichte").
-function activityBreakdown(db, from, to, customerId = null) {
+function activityBreakdown(db, from, to, customerId, scope) {
   const types = AT.typeMap(db);
   const rows = db
     .prepare(
@@ -224,7 +227,7 @@ function activityBreakdown(db, from, to, customerId = null) {
          FROM time_entries e
          JOIN customers c ON c.id = e.customer_id
          LEFT JOIN users_seen u ON u.username = e.author
-        WHERE e.worked_on >= ? AND e.worked_on <= ? AND ${ACTIVE_CUSTOMER_TIME}${customerId ? " AND e.customer_id = ?" : ""}`
+        WHERE e.worked_on >= ? AND e.worked_on <= ? AND ${ACTIVE_CUSTOMER_TIME(scope)}${customerId ? " AND e.customer_id = ?" : ""}`
     )
     .all(...(customerId ? [from, to, customerId] : [from, to]));
   const empty = () => ({ minutes: 0, billedMinutes: 0, entries: 0 });
@@ -266,11 +269,12 @@ function activityBreakdown(db, from, to, customerId = null) {
 }
 
 // --- Top-Kategorien -----------------------------------------------------------------------------
-function topCategories(db, { start, end }, limit = 10) {
+function topCategories(db, { start, end }, limit, scope) {
+  if (limit == null) limit = 10;
   const rows = db
     .prepare(
       `SELECT COALESCE(t.category, '') AS category, COUNT(*) AS count
-         FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER}
+         FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}
         GROUP BY COALESCE(t.category, '') ORDER BY count DESC, category ASC`
     )
     .all(start, end);
@@ -285,18 +289,18 @@ function topCategories(db, { start, end }, limit = 10) {
   };
 }
 
-function overview(db, { from, to, now = Date.now(), topLimit = 10 }) {
+function overview(db, { from, to, now = Date.now(), topLimit = 10, scope }) {
   const window = rangeMs(from, to);
   return {
     from,
     to,
     generatedAt: now,
-    byCustomerMonth: ticketsByCustomerMonth(db, window),
-    cycleTime: cycleTime(db, window),
-    sla: slaQuote(db, window, now),
-    utilization: utilization(db, from, to),
-    activities: activityBreakdown(db, from, to),
-    topCategories: topCategories(db, window, topLimit),
+    byCustomerMonth: ticketsByCustomerMonth(db, window, scope),
+    cycleTime: cycleTime(db, window, null, scope),
+    sla: slaQuote(db, window, now, null, scope),
+    utilization: utilization(db, from, to, scope),
+    activities: activityBreakdown(db, from, to, null, scope),
+    topCategories: topCategories(db, window, topLimit, scope),
   };
 }
 
