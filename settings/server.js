@@ -49,7 +49,7 @@ const BC = require("@emha/stack-core/business-calendar");
 const { checkLogo } = require("@emha/stack-core/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
-const { createScopes, allowsCustomer } = require("./lib/scopes");
+const { createScopes, allowsCustomer, allowsWithoutCustomer } = require("./lib/scopes");
 const { scopeEnforce } = require("@emha/stack-core/stack-perms");
 const settingsEvents = require("./lib/settings-events");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
@@ -449,9 +449,14 @@ function createApp(options = {}) {
     // Kundenkreis (Spec 4.5): mit Kundenkennung bekommen Gruppenmitglieder ohne diesen Kunden nichts.
     // Vertrag (Review N4): customerId = ZENTRALE Kundenkennung des Kundenstamms. Der Filter folgt dem
     // Schalter SCOPE_ENFORCE von settings: bei „off" (alle sehen alles) wird nicht gefiltert.
-    const groupMemberAllowed = n.customerId && scopeEnforce() !== "off"
-      ? (username, _n, member) => allowsCustomer(scopes, username, n.customerId, { uid: member && member.uid, isSuperuser: (u) => directory.isSuperuser(u) })
-      : null;
+    // Ohne Kundenkennung (Welle 2, Spec 4.5): nur Unbeschränkte und Superuser, es sei denn, die App
+    // versichert mit `noCustomer: true`, dass die Meldung keinen Kunden nennt. Einzeln genannte
+    // Benutzer bleiben in beiden Fällen (die App hat sie gewählt), Chat-Kanäle unverändert.
+    const memberOpts = (member) => ({ uid: member && member.uid, isSuperuser: (u) => directory.isSuperuser(u) });
+    const groupMemberAllowed = scopeEnforce() === "off" ? null
+      : n.customerId ? (username, _n, member) => allowsCustomer(scopes, username, n.customerId, memberOpts(member))
+        : n.noCustomer ? null
+          : (username, _n, member) => allowsWithoutCustomer(scopes, username, memberOpts(member));
     const planned = await notify.plan(db, n, { directory, groupMemberAllowed });
     pushInbox(n, planned.inappTargets);
     runChat(n); // dritter Kanal „Chat": unabhängig von Mail und Glocke, auch bei „nur Posteingang"

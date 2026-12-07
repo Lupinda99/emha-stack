@@ -1,4 +1,5 @@
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { scopeEnforce } = require("@emha/stack-core/stack-perms");
 // Mail-Benachrichtigungen über den zentralen Dienst `settings` (Vertrag Einstellungen, Abschnitt 4):
 // `status.outage` / `status.recovered` an die Mitglieder der Gruppe tool-status. settings löst die
 // Gruppe auf, prüft die Vorlieben je Nutzer (Vorgabe: Störung an, Entwarnung aus) und versendet.
@@ -68,7 +69,9 @@ function buildMessage({ transition, monitorName, customerName, detail, now, sinc
 }
 
 // transition: "down" | "up". `since` = Beginn des gerade beendeten Vorfalls (nur bei "up").
-function notifyTransition({ monitor, transition, detail, customerName, now, since, baseUrl, brandName }) {
+// customerCentralId: zentrale Kundenkennung (Vertrag /api/internal/notify, Review N4). settings filtert
+// damit die Gruppe tool-status nach Kundenkreis; ohne Kunden (Stack-Monitor) bekommen Beschränkte nichts.
+function notifyTransition({ monitor, transition, detail, customerName, customerCentralId = null, now, since, baseUrl, brandName }) {
   if (!serviceAuth.canCall("settings")) return null;
   if (transition !== "down" && transition !== "up") return null;
   const event = transition === "down" ? EVENTS.outage : EVENTS.recovered;
@@ -83,6 +86,12 @@ function notifyTransition({ monitor, transition, detail, customerName, now, sinc
     dedupeKey: `${event}:${monitor.id}:${now}`,
   };
   if (url) payload.url = url;
+  // Nur wenn der Kundenkreis gerechnet wird: customerId wirkt in settings auch auf die Kundenfilter der
+  // Chat-Kanäle, und bei SCOPE_ENFORCE=off soll sich am Versand nichts ändern.
+  if (customerCentralId && scopeEnforce() !== "off") {
+    payload.customerId = String(customerCentralId);
+    if (customerName) payload.customerName = customerName;
+  }
   return track(stackMail.notify(payload));
 }
 

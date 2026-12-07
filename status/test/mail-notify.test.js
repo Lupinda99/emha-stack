@@ -164,3 +164,22 @@ test("Nachrichtentext: Dauer in Worten", () => {
   assert.equal(mailNotify.formatDuration(90 * 60000), "1 h 30 min");
   assert.equal(mailNotify.formatDuration(3 * 24 * 3600000), "3 Tage");
 });
+
+test("Kundenkreis (Spec 4.5): mit Kunde geht die zentrale Kennung mit, aber nur wenn SCOPE_ENFORCE nicht off ist", async () => {
+  const prev = process.env.SCOPE_ENFORCE;
+  const monitor = { id: 4711, name: "Webseite" };
+  const base = { monitor, transition: "down", detail: "x", customerName: "Kunde A", customerCentralId: "0000000a-0000-4000-8000-00000000000a", now: Date.now(), since: null, baseUrl: null, brandName: null };
+  try {
+    process.env.SCOPE_ENFORCE = "on";
+    calls.length = 0;
+    await mailNotify.notifyTransition(base);
+    assert.equal(notifies()[0].customerId, base.customerCentralId);
+    assert.equal(notifies()[0].customerName, "Kunde A");
+    process.env.SCOPE_ENFORCE = "off";
+    calls.length = 0;
+    await mailNotify.notifyTransition({ ...base, now: base.now + 1 });
+    assert.equal(notifies()[0].customerId, undefined, "off: Versand unverändert");
+  } finally {
+    if (prev === undefined) delete process.env.SCOPE_ENFORCE; else process.env.SCOPE_ENFORCE = prev;
+  }
+});

@@ -330,9 +330,9 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
 
   if (transition && !suppressed) {
     // Persönliche Mail an tool-status über settings (lib/mail-notify.js), läuft im Hintergrund.
-    const customer = monitor.customer_id ? db.prepare("SELECT name FROM customers WHERE id = ?").get(monitor.customer_id) : null;
+    const customer = monitor.customer_id ? db.prepare("SELECT name, central_id FROM customers WHERE id = ?").get(monitor.customer_id) : null;
     notifyTransition({
-      monitor, transition, detail: result.detail, customerName: customer ? customer.name : null, now,
+      monitor, transition, detail: result.detail, customerName: customer ? customer.name : null, customerCentralId: customer ? customer.central_id : null, now,
       since: openIncident ? openIncident.started_at : null, baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME,
     });
   }
@@ -397,8 +397,8 @@ async function releaseConsequences(db, now, maintenanceWindows = loadActiveWindo
     const lastDetail = state && state.last_detail ? ` — ${state.last_detail}` : "";
     const detail = `Weiterhin gestört, obwohl „${parent ? parent.name : "der Eltern-Monitor"}“ wieder erreichbar ist${lastDetail}`;
     db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, NULL, 'consequence_released', ?, 1, ?)").run(row.id, now, detail);
-    const customer = row.customer_id ? db.prepare("SELECT name FROM customers WHERE id = ?").get(row.customer_id) : null;
-    notifyTransition({ monitor, transition: "down", detail, customerName: customer ? customer.name : null, now, since: null, baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME });
+    const customer = row.customer_id ? db.prepare("SELECT name, central_id FROM customers WHERE id = ?").get(row.customer_id) : null;
+    notifyTransition({ monitor, transition: "down", detail, customerName: customer ? customer.name : null, customerCentralId: customer ? customer.central_id : null, now, since: null, baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME });
     await dispatchAlerts(db, monitor, "down", detail, now);
     await ticketAlerts.reportMonitor(db, monitor, "firing", { detail, now, url: monitorUrl(monitor.id) });
     released.push(row.id);

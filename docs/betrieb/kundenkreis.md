@@ -79,3 +79,18 @@ Sperrt der Kundenkreis fälschlich (falsche scope-map, settings-Ausfall, kaputte
 3. Notfalls als Superuser arbeiten (immer unbeschränkt).
 
 Danach Ursache klären und den Schalter zurück auf `on`.
+
+## Benachrichtigungen an Gruppen
+
+`POST /api/internal/notify` in settings filtert Empfänger, die über eine **Gruppe** kommen (einzeln
+genannte Benutzer hat die App selbst gewählt und bleiben), sobald der Schalter von settings nicht `off` ist:
+
+- mit `customerId` (zentrale Kennung des Kundenstamms): nur Mitglieder mit diesem Kunden im Kreis,
+  Unbeschränkte und Superuser;
+- ohne `customerId`: nur Unbeschränkte und Superuser — eine Sammelmeldung (Fristen-Übersicht,
+  Monatsbericht, Alarm) kann Kunden nennen, ohne einen zu tragen;
+- ohne `customerId` mit `noCustomer: true`: alle Mitglieder. Die App versichert damit, dass Betreff und
+  Text keinen Kunden nennen (mit `customerName` gilt das nie).
+
+Im Protokoll der Antwort stehen Herausgefilterte unter `skipped` mit `reason: "kundenkreis"`. status
+schickt bei Alarmen eines Kunden-Monitors die zentrale Kennung mit.

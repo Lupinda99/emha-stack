@@ -494,6 +494,42 @@ test("N4: Empfängerfilter folgt SCOPE_ENFORCE (off = kein Filter) und reicht di
   }
 });
 
+test("Welle 2 (Spec 4.5): ohne Kundenkennung bekommen Beschränkte Gruppenmeldungen nur mit noCustomer: true", async () => {
+  const members = {
+    ext: { username: "ext", uid: "uid-ext", name: "Ext", email: "ext@example.test", isActive: true },
+    offen: { username: "offen", uid: "uid-offen", name: "Offen", email: "offen@example.test", isActive: true },
+    chef: { username: "chef", uid: "uid-chef", name: "Chef", email: "chef@example.test", isActive: true, isSuperuser: true },
+    direkt: { username: "direkt", uid: "uid-direkt", name: "Direkt", email: "direkt@example.test", isActive: true },
+  };
+  const dir = H.fakeDirectory({ users: { ...members, "a.schmidt": { username: "a.schmidt", name: "Anna", email: "a@example.test", isActive: true, isSuperuser: true } }, groups: { "tool-tickets": ["ext", "offen", "chef", "direkt"] } });
+  const accounts = { async findByUsername(name) { return members[name] ? { username: name, uid: members[name].uid, superuser: !!members[name].isSuperuser } : null; } };
+  const srv = await H.listen(createApp({ directory: dir, usersDirectory: accounts, customersClient: fakeCustomers(DATA), deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() } }));
+  const c = H.caller(() => `http://127.0.0.1:${srv.address().port}`);
+  const prev = process.env.SCOPE_ENFORCE;
+  const filtered = (d) => d.skipped.filter((x) => x.reason === "kundenkreis").map((x) => x.username).sort();
+  let n = 0;
+  const send = (extra) => c("POST", "/api/internal/notify", { headers: H.INTERNAL, body: { app: "tickets", event: "tickets.customer_reply", subject: `s${++n}`, text: "t", recipients: { users: ["direkt"], groups: ["tool-tickets"] }, ...extra } });
+  try {
+    for (const u of ["ext", "chef", "direkt"]) assert.equal((await c("PUT", `/api/roles/user/${u}/scope`, { body: { mode: "beschraenkt", customers: ["c1"] } })).status, 200);
+    process.env.SCOPE_ENFORCE = "on";
+    const plain = await send({});
+    assert.equal(plain.status, 200, JSON.stringify(plain.data));
+    assert.deepEqual(filtered(plain.data), ["ext"], "ohne Kennung: Beschränkte raus; unbeschränkt, Superuser und einzeln Genannte bleiben");
+    assert.deepEqual(filtered((await send({ noCustomer: true })).data), [], "noCustomer: true = Inhalt nennt keinen Kunden");
+    assert.deepEqual(filtered((await send({ noCustomer: "ja" })).data), ["ext"], "nur true zählt");
+    assert.deepEqual(filtered((await send({ noCustomer: true, customerName: "Kunde c2" })).data), ["ext"], "mit Kundennamen nie");
+    assert.deepEqual(filtered((await send({ customerId: "c1" })).data), [], "mit eigener Kennung bleibt ext");
+    process.env.SCOPE_ENFORCE = "log";
+    assert.deepEqual(filtered((await send({})).data), ["ext"], "log rechnet wie on (Filter folgt wie bisher nur „off“)");
+    process.env.SCOPE_ENFORCE = "off";
+    assert.deepEqual(filtered((await send({})).data), [], "off: unverändert");
+  } finally {
+    if (prev === undefined) delete process.env.SCOPE_ENFORCE; else process.env.SCOPE_ENFORCE = prev;
+    for (const u of ["ext", "chef", "direkt"]) await c("PUT", `/api/roles/user/${u}/scope`, { body: { mode: "rollen" } });
+    srv.close();
+  }
+});
+
 test("N8: Vorschau — wer sieht nach Löschen der Rolle bzw. neuen Rollen alle Kunden", async () => {
   const r = await call("POST", "/api/roles", { body: { name: "Nur C1", permissions: [] } });
   const id = r.data.role.id;
