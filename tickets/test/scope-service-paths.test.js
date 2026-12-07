@@ -315,6 +315,16 @@ async function ask(account) {
   }
 }
 
+// Probebetrieb 12-07: das Widget bestätigt sich per OPTIONS (Allow: POST). Der Riegel darf diese
+// Nachfrage für Beschränkte nicht ablehnen, sonst bleibt der Knopf des Assistenten verborgen.
+test("Assistent: OPTIONS-Nachfrage des Widgets geht auch für Beschränkte durch (Allow nennt POST)", async () => {
+  for (const account of ["nurA", "leer", "unbeschraenkt"]) {
+    const res = await fetch(base + "/api/assistant/interpret", { method: "OPTIONS", headers: userHdr(account) });
+    assert.ok(res.status < 300, `${account}: ${res.status}`);
+    assert.match(res.headers.get("allow") || "", /(^|,)POST(,|$)/, account);
+  }
+});
+
 test("Assistent: Kontext (Kunden, Tickets) nur aus dem Kreis", async () => {
   const nurA = await ask("nurA");
   assert.ok(requests.length > 0 || nurA.status !== 200, "Modell gefragt");

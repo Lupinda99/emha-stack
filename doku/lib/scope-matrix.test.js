@@ -262,3 +262,15 @@ test("Favoriten/Zuletzt: Einträge zu fremden Kunden fallen weg", async () => {
   assert.deepEqual(items.map((i) => i.ref), ["1", "1:10"]);
   assert.equal((await userNav.resolveItems(store, rows, { canRmm: false })).length, 4, "ohne scope (System) unverändert");
 });
+
+// Probebetrieb 12-07: das Assistent-Widget bestätigt sich per OPTIONS (Express antwortet selbst mit
+// Allow: POST). Vorher fiel die Nachfrage unter „/api/assistant/* nur für Unbeschränkte“ und der
+// Knopf wäre für beschränkte Konten bei „on“ verschwunden, obwohl sie den Assistenten nutzen dürfen.
+test("Assistent: OPTIONS-Nachfrage des Widgets ist eingeordnet, der Rest von /api/assistant/* bleibt zu", () => {
+  const hit = classifyRoute(COMPILED, "OPTIONS", "/api/assistant/interpret");
+  assert.ok(hit, "eingeordnet");
+  assert.equal(hit.cls, "global");
+  assert.equal(classifyRoute(COMPILED, "POST", "/api/assistant/interpret").cls, "liste");
+  assert.equal(classifyRoute(COMPILED, "OPTIONS", "/api/assistant/etwas-neues").cls, "nur-unbeschraenkt");
+  assert.equal(classifyRoute(COMPILED, "DELETE", "/api/assistant/interpret").cls, "nur-unbeschraenkt");
+});

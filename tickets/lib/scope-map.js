@@ -51,6 +51,7 @@ module.exports = function scopeMap(db) {
     { path: "/api/automations", class: "nur-unbeschraenkt", note: "Automatisierungen mit Kundenfiltern wirken auf alle Kunden" },
     { path: "/api/automations/*", class: "nur-unbeschraenkt" },
     { method: "GET", path: "/api/assistant/profile", class: "global", note: "festes Profil des Widgets, keine Kundendaten" },
+    { method: "OPTIONS", path: "/api/assistant/interpret", class: "global", note: "Das Widget fragt per OPTIONS, ob es den Assistenten hier gibt (Allow: POST); ohne diese Zeile bliebe sein Knopf für Beschränkte verborgen (Probebetrieb 12-07). Express antwortet selbst, kein Handler, keine Daten" },
     { method: "POST", path: "/api/assistant/interpret", class: "liste", note: "Kontext (Kunden, Tickets, Suche, einzelnes Ticket) nur aus req.scope (P6); Handlungen laufen danach über die normalen Routen" },
 
     // --- Kunden ------------------------------------------------------------------------------------

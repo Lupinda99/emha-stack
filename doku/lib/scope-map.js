@@ -196,6 +196,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     U("*", "/api/offboarding/*", "Offboarding eines Technikers über alle Kunden (Spec 3.1: U)"),
     G("GET", "/api/assistant/profile", "Fähigkeiten des Assistenten: keine Kundendaten"),
     L("POST", "/api/assistant/interpret", "Kontext nur aus dem Kundenkreis (P6, routes/assistant.js); Vorschläge laufen über die normalen Routen"),
+    G("OPTIONS", "/api/assistant/interpret", "Das Widget fragt per OPTIONS, ob es den Assistenten hier gibt (Allow: POST); ohne diese Zeile bliebe sein Knopf für Beschränkte verborgen (Probebetrieb 12-07). Express antwortet selbst, kein Handler, keine Daten"),
     U("*", "/api/assistant/*", "künftige Assistenten-Routen: erst nach Einordnung"),
 
     // --- Kunde über Rumpf/Abfrage oder mehrere IDs -------------------------------------------------
