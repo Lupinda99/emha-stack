@@ -1,4 +1,8 @@
 :80 {
+	# Ohne Cache-Control hält der Browser die Seite nach Faustregel (10 % des Dateialters) für frisch: nach dem
+	# Abmelden zeigte ein Aufruf weiter das Dashboard aus dem Cache statt der Anmeldung (Browser-Netz, Ablauf 2,
+	# 2026-12-07). no-cache = immer nachfragen; der Aufruf läuft damit wieder durch die Anmeldeprüfung.
+	header Cache-Control "no-cache"
 	templates
 	root * /srv
 	file_server
