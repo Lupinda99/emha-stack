@@ -418,6 +418,8 @@ app.use("/api", sameOriginGuard);
 // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
 // allen Routen der Mitarbeiter-API; fail-closed: ohne Auskunft von settings (nach Cache) 503.
 app.use(perms.middleware(PERM_RULES));
+// Kundenkreis (Spec 2026-12-07, 4.5): Konten mit eingeschränktem Kundenkreis bekommen auf /api/* 403, weil diese App noch nicht nach Kunden filtert. Ohne Wirkung bei SCOPE_ENFORCE=off (Vorgabe).
+app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "share", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username") }));
 
 // --- Passwort-Hashing (lib/password.js) --------------------------------------------------------
 const { hashPassword, verifyPassword } = require("./lib/password");
