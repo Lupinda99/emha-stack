@@ -559,11 +559,16 @@ function scopeLock(opts = {}) {
     permissions,
     permissionsFor = perms.permissionsFor,
     skip = /^\/api\/(internal|health)(\/|$)/i,
+    // Pfade, die für beschränkte Konten zum LESEN (GET/HEAD) offen bleiben: nur Inhalte ohne
+    // Kundenbezug, vollständig verankert (z. B. das Handbuch in know). Schreiben bleibt gesperrt.
+    readable = null,
     message = LOCK_MESSAGE,
     onDeny,
     enforce,
   } = opts;
   if (!app || typeof isAdmin !== "function" || typeof username !== "function") throw new TypeError("stack-scope: scopeLock braucht app, isAdmin(req), username(req)");
+  // Kein g/y: test() wäre sonst zustandsbehaftet und träfe nur jede zweite Anfrage.
+  if (readable !== null && (!(readable instanceof RegExp) || readable.global || readable.sticky)) throw new TypeError("stack-scope: scopeLock readable muss ein RegExp ohne g/y sein");
   const report = createReporter(app, onDeny);
   const mode = () => (typeof enforce === "function" ? enforce() : enforce || perms.scopeEnforce());
   async function check(req, res) {
@@ -571,6 +576,7 @@ function scopeLock(opts = {}) {
     if (m === "off") return true;
     const path = rawPath((req.baseUrl || "") + (req.path || ""));
     if (!/^\/api\//i.test(path) || skip.test(path)) return true;
+    if (readable && READ_METHODS.has(String(req.method || "GET").toUpperCase()) && readable.test(path)) return true;
     if (isAdmin(req)) return true;
     const user = String(username(req) || "");
     let restricted;

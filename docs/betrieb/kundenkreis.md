@@ -23,7 +23,7 @@ bekommen Beschränkte eher zu wenig als zu viel.
 |---|---|
 | `off` (Vorgabe, auch leer/`0`/`false`/`no`) | nichts ändert sich: kein Abruf, alle sehen alle Kunden, kein Empfängerfilter |
 | `log` | Kreis wird gerechnet, Ablehnungen nur gemeldet (`stack-scope[<app>]: würde verweigern …` im Log), nie verweigert und nie gefiltert — auch Listen (`log-sql`) und der Empfängerfilter in settings (`log-notify`) melden nur |
-| `on` (auch `1`/`true`/`yes`) | durchgesetzt: fremde Kunden antworten wie unbekannte (404), Apps ohne Filter sperren beschränkte Konten (403 mit Hinweis) |
+| `on` (auch `1`/`true`/`yes`) | durchgesetzt: fremde Kunden antworten wie unbekannte (404), Apps ohne Filter sperren beschränkte Konten (403 mit Hinweis; in know bleibt das Handbuch lesbar, `readable` am Sperrriegel) |
 | alles andere | gilt als `on`, mit lauter Meldung im Log (ein Tippfehler darf den Schutz nicht abschalten) |
 
 ## Reihenfolge beim Ausrollen

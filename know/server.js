@@ -563,7 +563,10 @@ app.use(express.json({ limit: "2mb" }));
 // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
 app.use(perms.middleware(PERM_RULES));
 // Kundenkreis (Spec 2026-12-07, 4.5): Konten mit eingeschränktem Kundenkreis bekommen auf /api/* 403, weil diese App noch nicht nach Kunden filtert. Ohne Wirkung bei SCOPE_ENFORCE=off (Vorgabe).
-app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "know", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username") }));
+app.use(require("@emha/stack-core/stack-scope").scopeLock({ app: "know", isAdmin: (req) => headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins"), username: (req) => headerUtf8(req, "X-Authentik-Username"),
+  // Das Handbuch (Kapitel aus handbuch/*.md, kein Kundenbezug) bleibt für beschränkte Konten lesbar,
+  // dazu /api/me (nur das eigene Konto, für das Kontomenü der Handbuchseite). Nur GET/HEAD.
+  readable: /^\/api\/(me|handbuch(\/suche|\/kapitel\/[^/]+)?)$/i }));
 
 const pool = new Pool({
   host: process.env.PGHOST || "postgresql",

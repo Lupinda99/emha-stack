@@ -86,3 +86,35 @@ test("SCOPE_ENFORCE=off (Vorgabe) und log: nichts ändert sich", async () => {
   }
   assert.ok(stub.calls.length > 0, "im Modus on wurde die Rechte-Auskunft befragt");
 });
+
+// Probebetrieb 12-07: das Handbuch (Kapitel aus know/handbuch/*.md, kein Kundenbezug) bleibt für
+// beschränkte Konten lesbar — sonst führte „Handbuch“ für sie ins Leere. /api/me nennt nur das eigene
+// Konto (Kontomenü der Handbuchseite). Schreiben und der Rest von know bleiben gesperrt.
+test("Handbuch bleibt für beschränkte Konten lesbar, Schreiben und der Rest von know nicht", async () => {
+  for (const acct of ["nurA", "leer"]) {
+    for (const p of ["/api/handbuch", "/api/handbuch/suche", "/api/handbuch/kapitel/benutzer-und-rechte", "/api/me"]) {
+      assert.equal((await run(acct, p)).next, true, `${acct} GET ${p}`);
+      assert.equal((await run(acct, p, "HEAD")).next, true, `${acct} HEAD ${p}`);
+    }
+    for (const [method, p] of [
+      ["PUT", "/api/handbuch/kapitel/x/portal"], ["GET", "/api/handbuch/kapitel/x/portal"], ["POST", "/api/handbuch"],
+      ["PUT", "/api/me"], ["GET", "/api/me/x"], ["GET", "/api/handbuchx"], ["GET", "/api/people"], ["GET", "/api/entries"],
+    ]) {
+      const r = await run(acct, p, method);
+      assert.equal(r.status, 403, `${acct} ${method} ${p}`);
+      assert.deepEqual(r.json, { error: LOCK_MESSAGE, scopeLocked: true });
+    }
+  }
+});
+
+test("lesbare Pfade sind genau die Lese-Routen des Handbuchs und /api/me", () => {
+  const { readable } = mountedOptions();
+  assert.ok(readable instanceof RegExp);
+  const sample = (p) => p.replace(/:[A-Za-z]+/g, "x");
+  const routes = [...SRC.matchAll(/\bapp\.(get|post|put|patch|delete|all)\(\s*["'`](\/api\/[^"'`]*)["'`]/g)].map((m) => ({ method: m[1], path: m[2] }));
+  assert.ok(routes.length > 30, `zu wenige Routen gefunden (${routes.length})`);
+  const open = routes.filter((r) => readable.test(sample(r.path)));
+  assert.deepEqual(open.map((r) => `${r.method} ${r.path}`).sort(), [
+    "get /api/handbuch", "get /api/handbuch/kapitel/:slug", "get /api/handbuch/suche", "get /api/me",
+  ]);
+});

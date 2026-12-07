@@ -721,3 +721,28 @@ test("scopeLock: off nichts; on beschränkte Konten 403 auf /api, interne Pfade 
   assert.equal(reports.at(-1).enforced, false);
   assert.equal(reports.at(-1).reason, "app-gesperrt");
 });
+
+// Probebetrieb 12-07: in know liegt auch das Handbuch (Kapitel aus Dateien, ohne Kundenbezug). Mit
+// `readable` bleiben einzelne Pfade zum LESEN offen; Schreiben und alles andere bleibt gesperrt.
+test("scopeLock: readable öffnet einzelne Pfade nur für GET/HEAD", async () => {
+  const saved = process.env.SCOPE_ENFORCE;
+  const { mw, reports } = lock({ readable: /^\/api\/handbuch(\/kapitel\/[^/]+)?$/i });
+  const run = (acc, path, method = "GET") => kit.runMiddleware(mw, { method, path, headers: kit.headersFor(acc) });
+  process.env.SCOPE_ENFORCE = "on";
+  try {
+    for (const acc of ["nurA", "leer"]) {
+      assert.equal((await run(acc, "/api/handbuch")).next, true, acc);
+      assert.equal((await run(acc, "/api/handbuch/")).next, true, "Schrägstrich am Ende");
+      assert.equal((await run(acc, "/api/Handbuch/kapitel/start", "HEAD")).next, true, "HEAD, Großschreibung");
+      assert.equal((await run(acc, "/api/handbuch", "POST")).status, 403, "Schreiben bleibt zu");
+      assert.equal((await run(acc, "/api/handbuch/kapitel/start", "PUT")).status, 403);
+      assert.equal((await run(acc, "/api/handbuch/kapitel/start/portal")).status, 403, "tiefer liegender Pfad");
+      assert.equal((await run(acc, "/api/entries")).status, 403, "Rest der App");
+    }
+    assert.equal(reports.some((r) => r.method === "GET" && r.path === "/api/handbuch"), false, "Lesbares wird nicht gemeldet");
+  } finally {
+    if (saved === undefined) delete process.env.SCOPE_ENFORCE;
+    else process.env.SCOPE_ENFORCE = saved;
+  }
+  assert.throws(() => lock({ readable: "/api/handbuch" }), TypeError, "readable muss ein RegExp sein");
+});
