@@ -531,6 +531,8 @@ app.post("/api/labels/templates", upload.single("logo"), (req, res) => {
   if (!req.body.type || !req.body.formatId) {
     return res.status(400).json({ error: "Typ und Format sind erforderlich" });
   }
+  // Durchklick 2026-12-08: ein leerer Name wurde still zu „Unbenannte Vorlage".
+  if (!String(req.body.name || "").trim()) return res.status(400).json({ error: "Name fehlt." });
   let logoMime = null;
   let logoBase64 = null;
   if (req.file) {

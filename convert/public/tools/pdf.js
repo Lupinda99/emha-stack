@@ -231,11 +231,13 @@
         <button type="button" class="btn btn-primary mt-4" id="toimg-go">Seiten als Bilder</button>
       `;
       document.getElementById("toimg-go").addEventListener("click", async () => {
+        // Werte lesen, bevor busyPanel() das Formular ersetzt.
+        const fields = { format: document.getElementById("toimg-format").value, dpi: document.getElementById("toimg-dpi").value };
         busyPanel("Wandle Seiten um...");
         try {
           const res = await apiUpload("/api/pdf/to-images", {
             file,
-            fields: { format: document.getElementById("toimg-format").value, dpi: document.getElementById("toimg-dpi").value },
+            fields,
           });
           await downloadResponse(res, "seiten.zip");
           renderHome();
@@ -313,9 +315,10 @@
         <button type="button" class="btn btn-primary mt-4" id="compress-go">Komprimieren</button>
       `;
       document.getElementById("compress-go").addEventListener("click", async () => {
+        const level = document.getElementById("compress-level").value; // vor busyPanel(): danach gibt es das Feld nicht mehr
         busyPanel("Komprimiere...");
         try {
-          const res = await apiUpload("/api/pdf/compress", { file, fields: { level: document.getElementById("compress-level").value } });
+          const res = await apiUpload("/api/pdf/compress", { file, fields: { level } });
           await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-komprimiert.pdf");
           renderHome();
         } catch (err) {
@@ -346,17 +349,16 @@
           </div>
         `;
         document.getElementById("meta-save").addEventListener("click", async () => {
+          // Werte lesen, bevor busyPanel() das Formular ersetzt.
+          const fields = {
+            title: document.getElementById("meta-title").value,
+            author: document.getElementById("meta-author").value,
+            subject: document.getElementById("meta-subject").value,
+            keywords: document.getElementById("meta-keywords").value,
+          };
           busyPanel("Speichere...");
           try {
-            const res = await apiUpload("/api/pdf/metadata/set", {
-              file,
-              fields: {
-                title: document.getElementById("meta-title").value,
-                author: document.getElementById("meta-author").value,
-                subject: document.getElementById("meta-subject").value,
-                keywords: document.getElementById("meta-keywords").value,
-              },
-            });
+            const res = await apiUpload("/api/pdf/metadata/set", { file, fields });
             await downloadResponse(res, file.name);
             renderHome();
           } catch (err) {
@@ -419,9 +421,10 @@
       `;
       wirePasswordToggle("unprotect-pw");
       document.getElementById("unprotect-go").addEventListener("click", async () => {
+        const password = document.getElementById("unprotect-pw").value; // vor busyPanel(): danach gibt es das Feld nicht mehr
         busyPanel("Entschlüssele...");
         try {
-          const res = await apiUpload("/api/pdf/unprotect", { file, fields: { password: document.getElementById("unprotect-pw").value } });
+          const res = await apiUpload("/api/pdf/unprotect", { file, fields: { password } });
           await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-entsperrt.pdf");
           renderHome();
         } catch (err) {

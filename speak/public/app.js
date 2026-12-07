@@ -994,6 +994,14 @@ function renderFeiertageSection(panel) {
     }
     const voice = document.getElementById("hol-voice").value;
     const music = readMusicFields(panel, "hol");
+    // Durchklick 2026-12-08: ein Klick erzeugte ohne Rückfrage ein ganzes Set (je Feiertag eine Ansage, bei
+    // Azure/ElevenLabs kostenpflichtig). Erst nachfragen.
+    const paid = holidayForm.engine !== "piper";
+    const sure = await stackDialog.confirm(
+      `Feiertagsset ${holidayForm.year} erzeugen? Es entsteht je Feiertag eine Ansage${paid ? " — bei diesem Sprachdienst kostet jede Ansage Guthaben" : ""}.`,
+      { title: "Feiertagsset erzeugen", confirmLabel: "Set erzeugen" }
+    );
+    if (!sure) return;
     btn.disabled = true;
     resultEl.innerHTML = `<p class="muted">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern...</p>`;
     try {
