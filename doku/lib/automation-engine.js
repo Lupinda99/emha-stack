@@ -237,11 +237,16 @@ async function handleEvent(ev) {
       ctx.groupIds = R.needsGroups(rule.conditions) ? await groupIdsFor(db, ctx, rule.conditions) : null;
       if (!R.matches(rule, ctx)) continue;
       out.matched++;
-      const owner = owners ? await owners.allowsRule(rule.created_by, ctx.customer.id) : { ok: true };
+      const owner = owners ? await owners.allowsRule(rule, ctx.customer.id) : { ok: true };
       if (!owner.ok) console.warn(`Automatik: Regel ${rule.id} ${owner.reason}`);
-      const r = await startRun(db, rule, ev, ref, ctx, owner.ok ? null : owner.reason);
+      // Kreis nur nicht ermittelbar (Nachzug 2, N1): ein Ereignis wird nicht nachgeholt — der Lauf steht
+      // sichtbar als fehlgeschlagen mit Grund im Verlauf, nie still übersprungen.
+      const preset = owner.ok ? null : owner.retry
+        ? { status: "failed", reason: `${owner.reason} Lauf nicht ausgeführt.` }
+        : owner.reason;
+      const r = await startRun(db, rule, ev, ref, ctx, preset);
       if (r.duplicate) out.duplicate++;
-      else if (r.skipped) out.skipped++;
+      else if (r.skipped || r.failed) out.skipped++;
       else out.started++;
     } catch (err) {
       console.error(`Automatik: Regel ${rule.id} gescheitert:`, err.message);
@@ -275,8 +280,11 @@ async function guardReason(db, rule, ctx) {
   return null;
 }
 
-// presetReason: Grund, der schon vor dem Lauf feststeht (Kundenkreis des Anlegers) → Lauf übersprungen.
-async function startRun(db, rule, ev, ref, ctx, presetReason = null) {
+// preset: Grund, der schon vor dem Lauf feststeht (Kundenkreis des Anlegers) → Lauf übersprungen;
+// { status: "failed", reason } → Lauf gleich als fehlgeschlagen gebucht (Kreis nicht ermittelbar).
+async function startRun(db, rule, ev, ref, ctx, preset = null) {
+  const presetFailed = preset && typeof preset === "object" && preset.status === "failed";
+  const presetReason = presetFailed ? preset.reason : preset;
   const deviceId = ctx.device ? ctx.device.id : ctx.ids.deviceId || null;
   const agentId = ctx.agent ? ctx.agent.id : null;
   const client = await db.connect();
@@ -315,9 +323,10 @@ async function startRun(db, rule, ev, ref, ctx, presetReason = null) {
     }));
     run = (await client.query(
       `INSERT INTO rmm_automation_runs (rule_id, rule_name, customer_id, general_device_id, agent_id, event_type, event_ref, status, steps, reason, finished_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, CASE WHEN $8 = 'skipped' THEN now() END)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, CASE WHEN $8 IN ('skipped', 'failed') THEN now() END)
        ON CONFLICT (rule_id, event_ref) DO NOTHING RETURNING *`,
-      [rule.id, rule.name, ctx.customer.id, deviceId, agentId, ev.type, ref, reason ? "skipped" : "queued", JSON.stringify(steps), reason || ""])).rows[0] || null;
+      [rule.id, rule.name, ctx.customer.id, deviceId, agentId, ev.type, ref,
+       reason ? (presetFailed && reason === presetReason ? "failed" : "skipped") : "queued", JSON.stringify(steps), reason || ""])).rows[0] || null;
     if (run && !reason) await client.query(`UPDATE rmm_automation_rules SET last_run_at = now() WHERE id = $1`, [rule.id]);
     await client.query("COMMIT");
   } catch (err) {
@@ -328,6 +337,7 @@ async function startRun(db, rule, ev, ref, ctx, presetReason = null) {
   }
   if (!run) return { duplicate: true };
   if (run.status === "skipped") return { skipped: true, reason: run.reason, id: run.id };
+  if (run.status === "failed") return { failed: true, reason: run.reason, id: run.id };
   await audit(db, {
     customerId: ctx.customer.id, entityType: "rmm_automation_rules", entityName: rule.name, action: "automation-run-started",
     deviceId: deviceId || undefined, actor: "system",

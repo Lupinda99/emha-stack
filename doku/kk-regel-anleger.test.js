@@ -79,12 +79,14 @@ test("Alarmregel: Anleger ohne den Kunden im Kreis → übersprungen und protoko
   assert.equal(fetches, 1, "Verzeichnis einmal je Durchlauf");
 });
 
-test("Alarmregel: settings bei on aus → Regel beschränkbarer Anleger übersprungen (nie „alle\"); log meldet nur; off unverändert", async () => {
+// Nachzug 2 (N1): settings aus ist kein endgültiges „übersprungen" mehr — nichts im Protokoll, nichts
+// gesendet, der nächste Takt prüft neu (kk-ausfall.test.js).
+test("Alarmregel: settings bei on aus → nichts gesendet, nichts endgültig gebucht (nie „alle\"); log meldet nur; off unverändert", async () => {
   settingsDown = true;
   mode = "on";
   let r = await notifyRun([ruleOf(1, "tech@example.test")], [alertOf(10, 1)]);
-  assert.equal(r.log[0].skipped, true);
-  assert.match(r.log[0].detail, /nicht ermittelbar/);
+  assert.deepEqual(r.log, []);
+  assert.equal(r.mails.length, 0);
   settingsDown = false;
 
   mode = "log";
@@ -147,7 +149,7 @@ test("Automatik: Regel eines Anlegers ohne den Kunden im Kreis → Lauf „über
 
   settingsDown = true;
   const down = await automationEvent([autoRule(1, "tech@example.test")], 1);
-  assert.equal(down.runs[0].status, "skipped", "settings aus bei on: nie „alle\"");
+  assert.equal(down.runs[0].status, "failed", "settings aus bei on: nie „alle\", sichtbar fehlgeschlagen (Nachzug 2, N1)");
   settingsDown = false;
 
   mode = "log";

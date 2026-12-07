@@ -55,6 +55,7 @@ bekommen Beschränkte eher zu wenig als zu viel.
 | Kundenstamm länger als **24 h** weg | Kundengruppen zählen nicht mehr (nie „alle"): betroffene Konten sehen nur ihre einzeln zugewiesenen Kunden. Warnung im settings-Log und in der Oberfläche. |
 | settings nicht erreichbar | jede App nutzt ihre letzte Antwort je Konto: den **Kundenkreis höchstens 1 h**, die Rechte bis 8 h. Danach bzw. ohne frühere Antwort (App neu gestartet): Kreis „beschränkt, leer", Rechte gesperrt. |
 | settings-Datenbankfehler bei der Auskunft | settings antwortet 503; die App nimmt sofort ihre letzte Antwort bzw. den gesperrten Zustand. |
+| settings nicht erreichbar, doku im Hintergrund (Alarm-/Automatik-Regeln, Jobs) | doku hält die Benutzerliste samt Superuser-Merkmal prozessweit (höchstens 60 s alt) und nutzt bei einem Ausfall die letzte gute Antwort: ein Superuser bleibt unbeschränkt, ein Entzug (Merkmal, Konto deaktiviert) wirkt dafür erst, wenn settings wieder antwortet. Ist der Kreis eines Regel-Verantwortlichen nicht ermittelbar, wird eine Alarm-Benachrichtigung **zurückgestellt** (Warnzeile, nächster Takt prüft neu, nichts geht verloren); ein Automatik-Lauf steht als **fehlgeschlagen** mit Grund im Verlauf. |
 
 Folge bei `on`: Fällt settings länger aus und werden Apps neu gestartet, sehen alle Konten außer
 Superusern **keine Kunden** (Apps mit Sperrriegel: 403). Superuser arbeiten weiter. Das ist gewollt
