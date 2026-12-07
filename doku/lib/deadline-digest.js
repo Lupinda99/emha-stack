@@ -142,7 +142,7 @@ function buildDigest(items, { baseUrl, brandName, now = Date.now() }) {
 // `excludeCustomers(ids)` (optional) liefert aus den Kunden-IDs die, die im Digest fehlen sollen — server.js gibt die
 // Demo-Kunden mit (lib/demo-customers.js), deren Fristen sind erfunden.
 // `centralOf(ids)` (optional): Map lokale Kunden-ID → zentrale Kennung für den Kundenkreis (P7).
-function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null, centralOf = null, enforce }) {
+function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null, centralOf = null }) {
   let lastWeek = null;
   let running = false;
   async function runOnce({ now = Date.now(), force = false } = {}) {
@@ -171,7 +171,7 @@ function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = consol
       };
       if (baseUrl) payload.url = `${baseUrl}/#/ablauf?tage=${WINDOW_DAYS}`;
       // Kundenkreis (P7): Sammelmail über mehrere Kunden nur an Unbeschränkte, über einen Kunden an dessen Kreis.
-      const customerId = await audience.forCustomers(items.map((i) => i.customerId), centralOf, { enforce, what: "fristen-digest", log });
+      const customerId = await audience.forCustomers(items.map((i) => i.customerId), centralOf);
       if (customerId) payload.customerId = customerId;
       const r = await notify(payload);
       // Nur ein angenommener Auftrag gilt als erledigt; sonst versucht es der nächste Takt im

@@ -312,3 +312,30 @@ test("Assistent: Prompt nennt nur Kunden im Kreis; fremder Kunde im Seitenkontex
   await ask(unbeschraenkt, {});
   assert.match(system, new RegExp(MARK_B), "unbeschränkt: alle Kunden wie bisher");
 });
+
+// --- Uid des genannten Kontos (Vertrag kk2: X-Console-Uid, ?uid=, X-Api-Actor-Uid) ------------------------
+test("Uid reist mit: X-Console-Uid bzw. ?uid= an forUser, ungültige Uid fällt weg; RMM-API nimmt X-Console-Uid", async () => {
+  const seenUid = [];
+  const spy = { ...scopes, forUser: (n, g, u) => { seenUid.push(u); return scopes.forUser(n, g, u); } };
+  const m = require("./routes/search")({ get() {}, post() {}, use() {} }, {
+    RECORD_TYPE_REGISTRY: [], getPermissions: () => ({ set: new Set() }), hasPermission: () => false,
+    headerUtf8, isAdminReq: () => false, pool: {}, serviceAuth, stackPerms: {}, scopes: spy,
+  });
+  const authed = (headers) => { const r = mkReq({ headers }); serviceAuth.authenticateService(r, { app: "doku", allow: ["customers", "tickets"] }); return r; };
+  await quiet(async () => {
+    await m.callerScope(authed(as("customers", nurA, { "X-Console-Uid": "uid-123" })));
+    await m.callerScope(authed(as("customers", nurA, { "X-Console-Uid": "bad uid!" })));
+    await m.callerScope(authed(sat.headers("tickets", "doku")), { trusted: ["tickets"], user: nurA.username, uid: "uid-9" });
+  });
+  assert.deepEqual(seenUid, ["uid-123", undefined, "uid-9"]);
+
+  const api = require("./lib/rmm-api");
+  const owners = [];
+  const mw = api.rmmApiRouter({
+    getPool: () => ({ query: async () => ({ rows: [] }) }), dispatch: async () => ({ status: 500 }),
+    ownerPermissions: async () => new Set(["rmm.view"]), ownerScope: (u, uid) => { owners.push(uid); return apiOwnerScope(u, uid); },
+    customerSummary: async () => ({}), customerHealth: async () => null,
+  });
+  await quiet(() => run(mw, mkReq({ path: "/alerts", headers: sat.headers("tickets", "doku", { "X-Api-Actor": nurA.username, "X-Console-Uid": "uid-7" }) })));
+  assert.deepEqual(owners, ["uid-7"]);
+});

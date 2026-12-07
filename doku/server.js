@@ -997,7 +997,7 @@ const { getRackFullData, racksForCustomer, overlaps: rackOverlaps, createPorts: 
 // Ziel-URL selbst aus der Umgebung (Dienst-Token per serviceFetch,
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
 // Der Aufrufer geht an tickets weiter (X-Console-Actor/-Groups); tickets filtert nach seinen eigenen Rechten.
-const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean) });
+const callerOf = (req) => ({ actor: headerUtf8(req, "X-Authentik-Username"), groups: headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean), uid: headerUtf8(req, "X-Authentik-Uid") });
 require("./device-file-routes").register(app, { pool, hasPermission, callerOf, centralPermission: require("./lib/central-permission").createCentralPermission(deps) });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------

@@ -579,7 +579,7 @@ function inSendWindow(now) {
 // Zeitfenster, Monatsmerker und die Versandschleife selbst ohne Datenbank testen lassen
 // (rmm-monthly-report-routes.test.js). register() unten verdrahtet die echten Funktionen.
 // centralOf(ids) (optional): Map lokale Kunden-ID → zentrale Kennung für den Kundenkreis (P7, lib/notify-audience.js).
-function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, baseUrl, log = console, centralOf = null, enforce }) {
+function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, baseUrl, log = console, centralOf = null }) {
   let lastMonth = null;
   let running = false;
 
@@ -628,7 +628,7 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
         };
         if (baseUrl) payload.url = `${baseUrl}/#/rmm`;
         // Kundenkreis (P7): Sammelmail über mehrere Kunden nur an Unbeschränkte, über einen Kunden an dessen Kreis.
-        const customerId = await audience.forCustomers(part.map((it) => it.customerId), centralOf, { enforce, what: "monatsbericht", log });
+        const customerId = await audience.forCustomers(part.map((it) => it.customerId), centralOf);
         if (customerId) payload.customerId = customerId;
         const r = await notify(payload);
         if (r && r.ok) {

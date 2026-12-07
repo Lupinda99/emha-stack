@@ -197,7 +197,7 @@ function buildReminderMail(events, { baseUrl, brandName } = {}) {
 // `force` umgeht Fenster und Tagesmerker (für Tests und einen späteren "jetzt senden"-Knopf).
 // `excludeCustomers(ids)` liefert aus den Kunden-IDs der Fristen die, die nie gemeldet werden
 // (Standard: Demo-Kunden, lib/demo-customers.js — deren Fristen sind erfunden).
-function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null, enforce }) {
+function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null }) {
   let lastDay = null;
   let running = false;
 
@@ -277,7 +277,7 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
         };
         if (baseUrl) payload.url = `${baseUrl}/#/ablauf`;
         // Kundenkreis (P7): Sammelmail über mehrere Kunden nur an Unbeschränkte, über einen Kunden an dessen Kreis.
-        const customerId = await audience.forCustomers(events.map((e) => e.item.customerId), audience.centralLookup(client), { enforce, what: "fristen-erinnerung", log });
+        const customerId = await audience.forCustomers(events.map((e) => e.item.customerId), audience.centralLookup(client));
         if (customerId) payload.customerId = customerId;
         const r = await notify(payload);
         if (!r || !r.ok) {

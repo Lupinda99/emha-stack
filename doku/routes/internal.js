@@ -22,7 +22,9 @@ module.exports = function register(app, deps) {
   // Kundenkreis des auf dem Dienstpfad genannten Benutzers (routes/search.js callerScope, P6); null =
   // kein Benutzer genannt → ungefiltert (Verantwortung bei der aufrufenden Route).
   const callerScope = (req, trusted) => deps.callerScope(req, { trusted });
-  const briefScope = (req) => deps.callerScope(req, { trusted: ["tickets"], user: String((req.query && req.query.user) || "") });
+  const briefScope = (req) => deps.callerScope(req, {
+    trusted: ["tickets"], user: String((req.query && req.query.user) || ""), uid: String((req.query && req.query.uid) || ""),
+  });
 
   // Ansprechpartner aus dem Kundenstamm für buildEmergencyFacts (Notfallplan-Übernahme, K2,
   // 2026-09-24 Live-Test-Befund): dieselbe interne Route, mit der auch der Kundenstamm-Abgleich und

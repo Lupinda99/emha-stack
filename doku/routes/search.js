@@ -233,12 +233,15 @@ module.exports = function register(app, deps) {
   // Gruppen aus X-Console-Groups (vom Absender geprüft: nur „admins" hebt die Beschränkung auf),
   // Authentik-Uid aus X-Console-Uid (Review N2: ohne Uid gilt eine Benutzerzeile mit gespeicherter
   // Uid als „beschränkt, leer" — strenger, nie offener). Bei SCOPE_ENFORCE=off: „alle" ohne Abruf.
-  async function callerScope(req, { trusted = ["customers"], user } = {}) {
+  async function callerScope(req, { trusted = ["customers"], user, uid: uidOverride } = {}) {
     if (!serviceAuth.trustCallerContext(req, trusted)) return null;
     const name = String(user !== undefined ? user : headerUtf8(req, "X-Console-Actor")).trim().slice(0, 150);
     if (!name) return null;
     const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
-    const uid = headerUtf8(req, "X-Console-Uid").trim() || undefined;
+    // Uid des genannten Kontos (X-Console-Uid, bei der Gerätekarte auch ?uid=): ohne sie gilt eine
+    // Benutzerzeile mit gespeicherter Uid in settings als „beschränkt, leer".
+    const rawUid = String(uidOverride || headerUtf8(req, "X-Console-Uid") || "").trim();
+    const uid = /^[A-Za-z0-9._:-]{1,128}$/.test(rawUid) ? rawUid : undefined;
     return deps.scopes.forUser(name, groups, uid);
   }
 

@@ -1,6 +1,6 @@
 // Kundenkreis Welle 2, Paket P7 (Spec 4.5, 5.6): Benachrichtigungen und Jobs — ohne Datenbank.
-// Empfänger-Auswahl: Gruppen über settings mit Kundenkennung (settings filtert), Sammelmails nur an
-// Unbeschränkte, feste Adressen/Rufnummern/Kanäle unverändert. Jobziele: bei jedem Lauf mit dem
+// Empfänger-Auswahl: Gruppen über settings mit Kundenkennung (settings filtert), Sammelmails ohne
+// Kennung (settings: nur Unbeschränkte), feste Adressen/Rufnummern/Kanäle unverändert. Jobziele: bei jedem Lauf mit dem
 // heutigen Kreis des Besitzers geschnitten. Fernsteuerungs-Rechte außerhalb des Kreises zurück.
 "use strict";
 require("@emha/stack-core/service-auth-testkit").install("doku");
@@ -26,20 +26,15 @@ const scopes = createScope({
 const quietLog = { warn() {}, error() {}, log() {} };
 
 // --- Empfänger-Auswahl --------------------------------------------------------------------------------
-test("notify-audience: ein Kunde → dessen Kennung, mehrere/ohne Kennung → nur Unbeschränkte; off/log ohne Kennung", async () => {
+test("notify-audience: ein Kunde → dessen Kennung, mehrere/ohne zentrale Kennung → keine (settings: nur Unbeschränkte)", async () => {
   const centralOf = async (ids) => new Map(ids.filter((i) => i === 1).map((i) => [i, CA]));
-  assert.equal(audience.forCustomer(CA, { enforce: "on" }), CA);
-  assert.equal(audience.forCustomer(null, { enforce: "on" }), audience.ONLY_UNRESTRICTED);
-  assert.equal(audience.forCustomer(CA, { enforce: "off" }), undefined);
-  assert.equal(audience.forCustomer(CA, { enforce: "log", log: quietLog }), undefined, "Probebetrieb sperrt nichts");
-  assert.equal(await audience.forCustomers([1, 1], centralOf, { enforce: "on" }), CA);
-  assert.equal(await audience.forCustomers([1, 2], centralOf, { enforce: "on" }), audience.ONLY_UNRESTRICTED);
-  assert.equal(await audience.forCustomers([2], centralOf, { enforce: "on" }), audience.ONLY_UNRESTRICTED, "Kunde ohne zentrale Kennung");
-  assert.equal(await audience.forCustomers([1, 2], centralOf, { enforce: "off" }), undefined);
-  // Die Kennung „nur Unbeschränkte" passt durch die Prüfung von settings (validateNotify) …
-  assert.match(audience.ONLY_UNRESTRICTED, /^[A-Za-z0-9_-]{1,80}$/);
-  // … und gehört nie zu einem Kunden (zentrale Kennungen sind UUIDs).
-  assert.doesNotMatch(audience.ONLY_UNRESTRICTED, /^[0-9a-f]{8}-/);
+  assert.equal(audience.forCustomer(CA), CA);
+  assert.equal(audience.forCustomer(null), undefined);
+  assert.equal(await audience.forCustomers([1, 1], centralOf), CA);
+  assert.equal(await audience.forCustomers([1, 2], centralOf), undefined);
+  assert.equal(await audience.forCustomers([2], centralOf), undefined, "Kunde ohne zentrale Kennung");
+  assert.equal(await audience.forCustomers([1], async () => { throw new Error("db"); }), undefined);
+  assert.equal(Object.hasOwn(audience, "NO_CUSTOMER"), false, "doku setzt noCustomer nirgends");
 });
 
 test("Alarm-Mail: Gruppen mit Kundenkennung, feste Adressen unverändert, Webhook-Inhalt ohne neue Felder", async () => {
@@ -61,17 +56,18 @@ test("Alarm-Mail: Gruppen mit Kundenkennung, feste Adressen unverändert, Webhoo
     assert.equal(Object.hasOwn(msg.alert, "customerCentral"), false, "msg.alert geht unverändert an Webhooks");
     process.env.SCOPE_ENFORCE = "off";
     await notifier.sendTo(rule, {}, msg, { stackMail });
-    assert.equal(calls.notify[1].customerId, undefined, "off: wie bisher ohne Kennung");
+    assert.equal(calls.notify[1].customerId, CA, "Kennung immer (settings entscheidet nach seinem Schalter)");
     // Interne Meldung (kein Kunde): nie eine Kennung.
     process.env.SCOPE_ENFORCE = "on";
     await notifier.sendTo(rule, {}, { ...msg, customerCentral: null, alert: { id: null, customerId: null } }, { stackMail });
     assert.equal(calls.notify[2].customerId, undefined);
+    assert.equal(calls.notify[2].noCustomer, undefined, "Eingangsstörung nennt Zahlen über alle Kunden: kein noCustomer");
   } finally {
     if (prev === undefined) delete process.env.SCOPE_ENFORCE; else process.env.SCOPE_ENFORCE = prev;
   }
 });
 
-test("Fristen-Digest: über mehrere Kunden nur an Unbeschränkte, bei off unverändert", async () => {
+test("Fristen-Digest: über mehrere Kunden ohne Kennung (nur Unbeschränkte), über einen Kunden mit dessen Kennung", async () => {
   const D = require("./lib/deadline-digest");
   const MONDAY_0630 = Date.UTC(2026, 8, 28, 4, 30);
   const collectDeps = {
@@ -79,18 +75,17 @@ test("Fristen-Digest: über mehrere Kunden nur an Unbeschränkte, bei off unver�
     expiringLicenses: async () => [{ id: 1, produkt: "P", ablaufdatum: "2026-10-01", customer_id: 1, customer_name: "A" }],
     expiringCredentials: async () => [],
   };
-  const run = async (enforce, deps = collectDeps) => {
+  const run = async (deps = collectDeps) => {
     const calls = [];
     const j = D.createDigestJob({ collectDeps: deps, notify: async (p) => { calls.push(p); return { ok: true }; }, log: quietLog,
-      centralOf: async (ids) => new Map(ids.map((i) => [i, i === 1 ? CA : null]).filter(([, c]) => c)), enforce });
+      centralOf: async (ids) => new Map(ids.map((i) => [i, i === 1 ? CA : null]).filter(([, c]) => c)) });
     await j.runOnce({ now: MONDAY_0630, force: true });
     return calls[0];
   };
-  assert.equal((await run("on")).customerId, audience.ONLY_UNRESTRICTED);
-  assert.equal(Object.hasOwn(await run("off"), "customerId"), false, "off: Nutzlast wie bisher");
-  assert.equal(Object.hasOwn(await run("log"), "customerId"), false, "log: nichts gesperrt");
-  const nurA = { ...collectDeps, expiringAssets: async () => [] };
-  assert.equal((await run("on", nurA)).customerId, CA, "nur ein Kunde → dessen Kreis");
+  const multi = await run();
+  assert.equal(Object.hasOwn(multi, "customerId"), false);
+  assert.equal(Object.hasOwn(multi, "noCustomer"), false, "nennt Kunden: nie noCustomer");
+  assert.equal((await run({ ...collectDeps, expiringAssets: async () => [] })).customerId, CA, "nur ein Kunde → dessen Kreis");
 });
 
 // --- Jobziele -----------------------------------------------------------------------------------------

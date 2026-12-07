@@ -99,7 +99,11 @@ async function timeoutFetch(url, opts, timeoutMs, fetchImpl) {
 function callerHeaders(caller) {
   const u8 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
   const c = caller || {};
-  return { "X-Console-Actor": u8(String(c.actor || "").slice(0, 150)), "X-Console-Groups": u8((c.groups || []).join("|")) };
+  const h = { "X-Console-Actor": u8(String(c.actor || "").slice(0, 150)), "X-Console-Groups": u8((c.groups || []).join("|")) };
+  // Uid des Aufrufers (Kundenkreis, Vertrag kk2): nur wenn bekannt.
+  const uid = String(c.uid || "").trim();
+  if (/^[A-Za-z0-9._:-]{1,128}$/.test(uid)) h["X-Console-Uid"] = uid;
+  return h;
 }
 
 async function fetchDeviceTickets({ ticketsUrl, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {

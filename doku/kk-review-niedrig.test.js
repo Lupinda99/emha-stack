@@ -91,4 +91,8 @@ test("Nr. 3, 5, 9: Prüfungen am Quelltext", () => {
   const remote = src("rmm/remote-routes.js");
   const refuse = remote.indexOf('unrestricted(req.scope, "fernsteuerung-sitzung")');
   assert.ok(refuse > 0 && refuse < remote.indexOf("meshUsers.openGrant"), "Ablehnung vor openGrant");
+  // Nachtrag Hauptsitzung: 409 bei Namenskonflikt ohne `existing` für Beschränkte.
+  const cust = src("routes/customers.js");
+  assert.ok(!cust.includes("existing: err.existing });"), "keine 409 mit existing an allen vorbei");
+  assert.ok(cust.includes('unrestricted(scopeOf(req), "namenskonflikt") ? { error: err.message, existing: err.existing } : { error: err.message }'));
 });

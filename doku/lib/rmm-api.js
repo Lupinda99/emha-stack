@@ -1176,7 +1176,8 @@ function rmmApiRouter(deps) {
       req.apiPerms = await d.ownerPermissions(actor);
       if (!(req.apiPerms instanceof Set)) req.apiPerms = new Set(req.apiPerms || []);
       // Kundenkreis des Besitzers (P6). Uid nur, wenn tickets sie schickt (X-Api-Actor-Uid).
-      const uid = String((req.get && req.get("x-api-actor-uid")) || "").trim();
+      // Uid des Besitzers: X-Api-Actor-Uid, sonst X-Console-Uid (Vertrag tickets, kk2-tickets).
+      const uid = String((req.get && (req.get("x-api-actor-uid") || req.get("x-console-uid"))) || "").trim();
       req.apiActorUid = UID_RE.test(uid) ? uid : "";
       if (d.ownerScope) req.apiScope = await d.ownerScope(actor, req.apiActorUid || undefined);
       return await route[2](req, res, route[1].exec(path));

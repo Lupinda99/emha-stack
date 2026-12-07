@@ -281,7 +281,7 @@ async function notifyAdmins(db, hold) {
       subject: `Bedenkzeit: ${hold.summary}${names.customer_name ? ` (${names.customer_name})` : ""}`.slice(0, 200),
       text, url: link, dedupeKey: `rmm-hold-${hold.id}`,
       // Kundenkreis (P7): nur wer den Kunden sieht (oder unbeschränkt ist); ein globaler Antrag nur an Unbeschränkte.
-      customerId: require("./notify-audience").forCustomer(names.customer_central, { what: "bedenkzeit" }),
+      customerId: require("./notify-audience").forCustomer(names.customer_central),
     });
     if (r && r.ok) {
       await db.query(`UPDATE rmm_holds SET notified_at = now(), notify_error = '' WHERE id = $1`, [hold.id]);

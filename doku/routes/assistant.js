@@ -244,6 +244,8 @@ module.exports = function register(app, deps) {
           // know prüft seit 2026-12-02 das Leserecht des Endnutzers (know.lesen) selbst.
           "X-Console-Actor": u8(headerUtf8(req, "X-Authentik-Username").slice(0, 150)),
           "X-Console-Groups": u8(headerUtf8(req, "X-Authentik-Groups")),
+          // Uid für den Kundenkreis in know (Vertrag kk2); nur wenn bekannt.
+          ...(/^[A-Za-z0-9._:-]{1,128}$/.test(headerUtf8(req, "X-Authentik-Uid")) ? { "X-Console-Uid": headerUtf8(req, "X-Authentik-Uid") } : {}),
         },
         body: JSON.stringify({ question, history: [] }),
         signal: controller.signal,

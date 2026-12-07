@@ -25,11 +25,12 @@ const sms = require("./sms");
 const central = require("./central-channels");
 const audience = require("./notify-audience");
 
-// Kundenkennung für die Gruppenauflösung: nur bei einem Alarm mit Kunden (interne Meldungen haben keinen).
+// Kundenkennung für die Gruppenauflösung (lib/notify-audience.js). Interne Meldungen (Agent-Eingang)
+// tragen keine und auch kein noCustomer: ihr Text nennt Zahlen über alle Kunden — nur Unbeschränkte.
 function alertAudience(msg) {
   const a = msg && msg.alert;
   if (!a || a.customerId == null) return undefined;
-  return audience.forCustomer(msg.customerCentral, { what: "alarm" });
+  return audience.forCustomer(msg.customerCentral);
 }
 const escalation = require("./escalation");
 

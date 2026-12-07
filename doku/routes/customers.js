@@ -10,6 +10,13 @@ const attachmentsRoutes = require("../attachments-routes");
 const centralCustomers = require("../central-customers");
 const trash = require("../trash");
 const { createCentralPermission } = require("../lib/central-permission");
+const { scopeOf, unrestricted } = require("../lib/rmm-scope");
+
+// 409 bei Namenskonflikt (Kundenstamm): `existing` nennt den vorhandenen Kunden — für Konten mit
+// Kundenbeschränkung nicht (er kann außerhalb ihres Kreises liegen; wie in status gebaut).
+function conflictBody(req, err) {
+  return unrestricted(scopeOf(req), "namenskonflikt") ? { error: err.message, existing: err.existing } : { error: err.message };
+}
 
 module.exports = function register(app, deps) {
   const { SERVICE_READY, CUSTOMERS_URL, CustomersUnavailableError, UPLOAD_DIR, currentUser,
@@ -62,7 +69,7 @@ module.exports = function register(app, deps) {
       local = await sync.create({ name, actor: currentUser(req) });
     } catch (err) {
       if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
-      if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+      if (err.status === 409) return res.status(409).json(conflictBody(req, err));
       throw err;
     }
     // notes ist ein rein lokales Feld (der Kundenstamm kennt es nicht) — nach dem zentralen Anlegen
@@ -470,7 +477,7 @@ module.exports = function register(app, deps) {
         if (renamed) await sync.rename(req.params.id, name, currentUser(req));
       } catch (err) {
         if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
-        if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+        if (err.status === 409) return res.status(409).json(conflictBody(req, err));
         throw err;
       }
       await pool.query(`UPDATE customers SET notes = $1 WHERE id = $2`, [notes, req.params.id]);
