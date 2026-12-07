@@ -76,7 +76,8 @@ async function loadPlans(db, planIds, now = new Date()) {
 
 // rules: aktive Regeln; alerts: wie in alert-notifier.run (offen, bestätigt, kürzlich behoben; ohne Demo).
 // deps: { notifier (attempt, logDelivery, messageFor, ruleMatches, mutedByMaintenance), stackMail, env, baseUrl,
-//         now, holdFor(alert) → Grund|null, haltState(db, scope) → { all, scripts }, logAudit }
+//         now, holdFor(alert) → Grund|null, haltState(db, scope) → { all, scripts }, logAudit,
+//         allowPair(rule, alert) → bool (optional: Anleger hat den Kunden heute im Kreis, lib/owner-scope.js) }
 async function runChain(db, rules, alerts, deps) {
   const { notifier, now = new Date() } = deps;
   if (!rules.length || !alerts.length) return { sent: 0, failed: 0, held: 0 };
@@ -116,6 +117,9 @@ async function runChain(db, rules, alerts, deps) {
   for (const rule of chainRules) {
     const stages = byRule.get(rule.id);
     for (const alert of alerts) {
+      // Regel eines Anlegers ohne diesen Kunden im Kreis: keine Stufe (die Zustellung selbst steht
+      // schon als übersprungen im Protokoll).
+      if (deps.allowPair && !(await deps.allowPair(rule, alert))) continue;
       const fires = firesFor.get(`${rule.id}:${alert.id}`) || [];
       if (alert.status === "resolved") {
         if (!rule.notify_resolved) continue;

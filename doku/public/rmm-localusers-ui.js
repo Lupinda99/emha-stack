@@ -14,6 +14,8 @@ const LU_ADMINS_SID = "S-1-5-32-544";
 // Wie rmmRun, nur über die eigene Route. Bedenkzeit: nicht warten.
 async function luRun(agentId, body, { onWaiting, rounds = 3 } = {}) {
   let c = await api(`/api/agents/${agentId}/localusers`, { method: "POST", body: JSON.stringify(body) });
+  // Server ohne bekannte Rolle: ist er ein Domänencontroller, lehnt der Agent ab (localusers-routes.js dcNotice).
+  if (c && c.dcNotice && body.action !== "list") stackDialog.notice(c.dcNotice);
   if (c && c.held) { rmmHoldNotice(c); return c; }
   for (let i = 0; i <= rounds && !c.done; i++) {
     if (i > 0 && onWaiting) onWaiting(c);

@@ -322,6 +322,32 @@
     });
   }
 
+  // --- Kopf-Kunde und Suchtreffer (Nachzug W4 C1/C3) --------------------------------------------------
+  // Zentrale Kennung des Kunden aus dem Kopf der App-Shell; alles andere (Name, Nummer) bleibt hier.
+  function headerCustomerId(customer) {
+    const id = customer && typeof customer === "object" ? customer.id : null;
+    return typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
+  }
+  // Trefferliste als Text + Links; nur Pfade dieser Seite („/…“, nie „//…“ oder fremde Schemata).
+  function buildSearchResult(doc, parent, data) {
+    parent.append(String((data && data.description) || ""));
+    const hits = Array.isArray(data && data.results) ? data.results : [];
+    if (!hits.length) return;
+    const list = doc.createElement("ul");
+    for (const hit of hits) {
+      if (!hit || typeof hit.link !== "string" || !hit.link.startsWith("/") || hit.link.startsWith("//")) continue;
+      const item = doc.createElement("li");
+      const a = doc.createElement("a");
+      a.setAttribute("href", hit.link);
+      a.textContent = String(hit.label || hit.link);
+      item.append(a);
+      const meta = [hit.type, hit.customerName].filter((v) => typeof v === "string" && v).join(" · ");
+      if (meta) item.append(" (" + meta + ")");
+      list.append(item);
+    }
+    parent.append(list);
+  }
+
   // --- Beispiele aus dem Seitenkontext ----------------------------------------------------------------
   // Ein Profil darf Platzhalter wie {ticket} tragen; der Wert kommt aus window.opsAssistantContext
   // (z. B. { ticket: "T-1021" }). Ohne gültigen Wert fällt das Beispiel weg — ein Beispiel, das auf ein
@@ -581,6 +607,13 @@
       messagesEl.appendChild(msg);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
+    function addSearchResult(data) {
+      const msg = document.createElement("div");
+      msg.className = "ops-assistant-msg ops-assistant-msg-bot";
+      buildSearchResult(document, msg, data);
+      messagesEl.appendChild(msg);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
     function addHandoff(data) {
       const check = isSafeHandoffUrl(data.url);
       if (!check.ok || check.app !== data.app) {
@@ -707,9 +740,10 @@
         // benutzen, um die Auswahl einzugrenzen — als Berechtigung zählt er
         // ausdrücklich NICHT (der Server leitet Rechte aus der Sitzung ab, nie
         // aus einem Wert, den der Browser mitschickt).
+        // Nur die zentrale Kennung reist mit (Nachzug W4 C3), nicht Name oder Nummer.
         let activeCustomer = null;
         try {
-          activeCustomer = (window.stackShell && window.stackShell.customer) || null;
+          activeCustomer = headerCustomerId(window.stackShell && window.stackShell.customer);
         } catch (err) {
           activeCustomer = null;
         }
@@ -745,6 +779,10 @@
           }
           history.push({ role: "assistant", content: data.description });
           addProposal(data);
+        } else if (data.understood && data.source === "search") {
+          // Treffer der App-eigenen Suche (Nachzug W4 C1): lesend, nichts zu bestätigen.
+          history.push({ role: "assistant", content: String(data.description || "") });
+          addSearchResult(data);
         } else if (data.understood && data.source === "know") {
           // Read-only KB answer — nothing to confirm/execute, just show it.
           let msg = data.description;
@@ -768,7 +806,7 @@
   // Ohne document (Node-Test): die reinen Teile herausgeben, nichts starten.
   if (typeof document === "undefined") {
     if (typeof module === "object" && module.exports) {
-      module.exports = { isSafeHandoffUrl, describeTarget, buildHandoffCard, maskParams, appendRichText, fillExamples };
+      module.exports = { isSafeHandoffUrl, describeTarget, buildHandoffCard, maskParams, appendRichText, fillExamples, headerCustomerId, buildSearchResult };
     }
     return;
   }

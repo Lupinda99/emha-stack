@@ -298,7 +298,10 @@ async function notifyInternal(pool, event, { openSecret, stackMail, baseUrl, now
 // Eskalationsstufen (lib/escalation.js) laufen am Ende desselben Takts unter derselben Sperre.
 // holdFor(alert) → Grund|null: Agent-Eingang gestört / Standort offline (engines.js, aus dem
 // Fehlalarm-Schutz); haltState und logAudit sind für Tests einspeisbar.
-async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), logAudit, holdFor, haltState, env }) {
+// ownerSession() → Sitzung aus lib/owner-scope.js (einmal je Takt): eine Regel wirkt für einen Alarm
+// nur, wenn ihr Anleger den Kunden heute im Kreis hat (Review W4 doku Nr. 1). Sonst steht die
+// Zustellung als übersprungen im Protokoll (je Art endgültig, kein Dauerfeuer).
+async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), logAudit, holdFor, haltState, env, ownerSession }) {
   const client = await pool.connect();
   try {
     const got = (await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK_NOTIFY])).rows[0].ok;
@@ -334,6 +337,8 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
         logFor.get(k).push(l);
       }
       let sent = 0, failed = 0;
+      const owners = typeof ownerSession === "function" ? ownerSession() : null;
+      const ownerCheck = async (rule, alert) => (owners ? owners.allowsRule(rule.created_by, alert.customer_id) : { ok: true });
       for (const rule of rules) {
         let secret = null;
         for (const alert of alerts) {
@@ -343,6 +348,12 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
           if (!kind) continue;
           // Ruhezeit: verschoben, nicht verworfen — der nächste Takt nach dem Ende holt es nach.
           if (inQuietHours(rule, now) && !(rule.quiet_except_critical && alert.severity === "critical" && kind !== "resolved")) continue;
+          const owner = await ownerCheck(rule, alert);
+          if (!owner.ok) {
+            console.warn(`Alarm-Benachrichtigung: Regel ${rule.id} für Alarm ${alert.id} ${owner.reason}`);
+            await logDelivery(client, rule.id, alert.id, kind, { ok: false, skipped: true, detail: owner.reason, channel: rule.channel });
+            continue;
+          }
           const msg = messageFor(kind, alert, baseUrl);
           msg.dedupe = `rmm-${alert.id}-${rule.id}-${kind}-${log.length}`;
           msg.alert = { id: alert.id, customerId: alert.customer_id, customer: alert.customer_name, device: alert.device_name, title: alert.title, severity: alert.severity, status: alert.status };
@@ -355,6 +366,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
       }
       const chain = await escalation.runChain(client, rules, alerts, {
         notifier: module.exports, stackMail, baseUrl, now, logAudit, holdFor, haltState, env,
+        allowPair: owners ? async (rule, alert) => (await ownerCheck(rule, alert)).ok : null,
       });
       return { sent: sent + chain.sent, failed: failed + chain.failed, stages: chain.sent };
     } finally {

@@ -9,7 +9,7 @@ const clockSkew = require("../lib/clock-skew");
 const CHECK_TYPES = {
   // P1-6 (Tiefen-Audit A8, Szenario 3): drive "*" = alle festen Laufwerke, Urteil nach dem
   // schlechtesten; Grenze in Prozent und/oder in GB (10 % von 8 TB sind 800 GB — da ist Alarm unnötig).
-  disk_free_percent:     { label: "Freier Platz auf Laufwerk unter …% bzw. … GB", params: { drive: "string", lessThan: "number?", lessThanGb: "number?" },
+  disk_free_percent:     { label: "Laufwerk: frei unter …% / … GB",      params: { drive: "string", lessThan: "number?", lessThanGb: "number?" },
                            example: { drive: "*", lessThan: 10, lessThanGb: "" } },
   cpu_percent:           { label: "CPU-Auslastung über …%",            params: { greaterThan: "number" } },
   mem_percent:           { label: "Arbeitsspeicher über …%",            params: { greaterThan: "number" } },

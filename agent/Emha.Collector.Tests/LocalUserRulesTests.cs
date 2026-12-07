@@ -87,12 +87,57 @@ public sealed class LocalUserRulesTests
         Assert.DoesNotContain("Geheim1", LocalUserRules.PasswordError("Geheim1"));
     }
 
+    // Review Agent-Paket B Nr. 1: auch Dienstkonten der Form DOMÄNE\name und name@domäne sind nie Ziel (ein
+    // gleichnamiges lokales Konto gilt im Zweifel als geschützt). Systemkonten (LocalSystem, NT AUTHORITY,
+    // NT-AUTORITÄT, NT SERVICE) sind keine Konten der SAM und fallen weg.
     [Fact]
-    public void Service_accounts_only_local_ones()
+    public void Service_accounts_local_and_domain()
     {
-        var set = LocalUserRules.ServiceAccounts(new[] { "LocalSystem", ".\\svc1", "PC01\\svc2", "pc01\\svc3", "FIRMA\\svc4", "svc5@firma", "NT AUTHORITY\\NetworkService" }, "PC01");
-        Assert.Equal(new[] { "svc1", "svc2", "svc3" }, set.OrderBy(x => x));
+        var set = LocalUserRules.ServiceAccounts(new[] { "LocalSystem", ".\\svc1", "PC01\\svc2", "pc01\\svc3", "FIRMA\\svc4", "svc5@firma", "NT AUTHORITY\\NetworkService", "NT-AUTORITÄT\\Netzwerkdienst", "NT SERVICE\\MSSQLSERVER" }, "PC01");
+        Assert.Equal(new[] { "svc1", "svc2", "svc3", "svc4", "svc5" }, set.OrderBy(x => x));
     }
+
+    [Fact]
+    public void Krbtgt_is_protected() => Assert.Equal("krbtgt-Konto (Kerberos)", LocalUserRules.BuiltinReason("S-1-5-21-1-2-3-502"));
+
+    // Review Agent-Paket B Nr. 1: auf einem Domänencontroller (ProductType LanmanNT) gibt es keine lokale SAM —
+    // jede LOCALUSER-Aktion (auch LIST) wird abgelehnt. Unlesbar/leer: im Zweifel ablehnen.
+    [Theory]
+    [InlineData("LanmanNT", false)]
+    [InlineData("lanmannt", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    [InlineData("WinNT", true)]
+    [InlineData("ServerNT", true)]
+    public void Domain_controller_refused(string? productType, bool allowed) =>
+        Assert.Equal(allowed, LocalUserRules.DomainControllerError(productType).Length == 0);
+
+    // Review Agent-Paket B Nr. 2: Namen vom Gerät (umbenannte Konten) nur mit Zeichen, die Windows erlaubt, und
+    // ohne Anführungszeichen jeder Art (auch typografische) und Steuerzeichen.
+    [Theory]
+    [InlineData("max", true)]
+    [InlineData("Max Müller", true)]
+    [InlineData("a’+(calc)+’", false)]
+    [InlineData("a‘b", false)]
+    [InlineData("a‚b", false)]
+    [InlineData("a‛b", false)]
+    [InlineData("a“b", false)]
+    [InlineData("a'b", false)]
+    [InlineData("a`b", false)]
+    [InlineData("a,b", false)]
+    [InlineData("a/b", false)]
+    [InlineData("", false)]
+    public void Device_account_names_only_windows_characters(string name, bool ok) => Assert.Equal(ok, LocalUserRules.DeviceNameSafe(name));
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("Anna Müller-Lüdenscheidt (IT)", true)]
+    [InlineData("Anna ’Admin’", false)]
+    [InlineData("x“y", false)]
+    [InlineData("x\"y", false)]
+    [InlineData("x\\y", false)]
+    [InlineData("x`y", false)]
+    public void Full_name_form(string fullName, bool ok) => Assert.Equal(ok, LocalUserRules.FullNameValid(fullName));
 
     [Fact]
     public void Parse_reads_users_groups_members_and_protection()

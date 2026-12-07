@@ -84,12 +84,20 @@ let ownerScopeFn = null;
 function onOwnerScope(fn) {
   ownerScopeFn = typeof fn === "function" ? fn : null;
 }
-async function cutToOwnerScope(job, agents) {
+// → { kept, cut }: cut = Ziele, die der Kreis des Besitzers heute ausschließt (nur bei on nicht leer).
+async function splitByOwnerScope(job, agents) {
   const owner = String(job.owner || job.created_by || "").trim();
-  if (!ownerScopeFn || !owner || !agents.length) return agents;
+  if (!ownerScopeFn || !owner || !agents.length) return { kept: agents, cut: [] };
   const sc = await ownerScopeFn(owner);
-  return sc ? sc.filterRows(agents, "customer_id") : agents;
+  if (!sc) return { kept: agents, cut: [] };
+  const kept = sc.filterRows(agents, "customer_id");
+  const keptIds = new Set(kept.map((a) => a.id));
+  return { kept, cut: agents.filter((a) => !keptIds.has(a.id)) };
 }
+async function cutToOwnerScope(job, agents) {
+  return (await splitByOwnerScope(job, agents)).kept;
+}
+const SKIPPED_SCOPE = "übersprungen (Kundenkreis): Kunde liegt außerhalb des Kreises des Job-Besitzers";
 
 // Einen Schritt für ein Gerät einreichen. Aktualisiert den Zieleintrag.
 async function submitStep(db, run, agentId, agent, stepIndex, { logAudit, secrets }) {
@@ -177,7 +185,8 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
   let agents = agentIds
     ? await resolveTargets(db, { ...job, target: { agentIds } })
     : await resolveTargets(db, job, { groupMembers });
-  agents = await cutToOwnerScope(job, agents);
+  const split = await splitByOwnerScope(job, agents);
+  agents = split.kept;
   // Review M3: ein Job (auch per Zeitplan oder Onboarding) mit Neustart-Schritt — REBOOT,
   // SHUTDOWN, PATCH_INSTALL mit Neustart — lässt Server und Domänencontroller aus, außer sein Ziel
   // erlaubt sie ausdrücklich (includeServers, beim Anlegen nur mit rmm.mass.unlimited). Die
@@ -205,6 +214,12 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
     await db.query(
       `INSERT INTO rmm_job_run_targets (run_id, agent_id, hostname, status, detail) VALUES ($1, $2, $3, 'skipped', $4) ON CONFLICT DO NOTHING`,
       [run.id, agent.id, agent.hostname, "Server/DC ausgelassen (Neustart-Schritt, im Ziel nicht erlaubt)"]);
+  }
+  // Review W4 doku Nr. 2: abgeschnittene Ziele nicht still verlieren, sondern im Lauf zeigen.
+  for (const agent of split.cut) {
+    await db.query(
+      `INSERT INTO rmm_job_run_targets (run_id, agent_id, hostname, status, detail) VALUES ($1, $2, $3, 'skipped', $4) ON CONFLICT DO NOTHING`,
+      [run.id, agent.id, agent.hostname, SKIPPED_SCOPE]);
   }
   for (const agent of agents) {
     const rolloutHeld = plan && !plan.testIds.has(agent.id);

@@ -559,6 +559,26 @@ public sealed class SignaturePolicyTests
     [InlineData(null, true)]
     public void Server_class_from_product_type(string? productType, bool expected) => Assert.Equal(expected, SignaturePolicy.IsServerClass(productType));
 
+    // Review Agent-Paket B Nr. 4: lokale Konten ändern nur signiert — unabhängig von der Richtlinie (auch „aus“/„warnen“).
+    [Theory]
+    [InlineData("LOCALUSER_CREATE", "off", "enforce")]
+    [InlineData("LOCALUSER_PASSWORD", "warn", "enforce")]
+    [InlineData("LOCALUSER_ENABLE", "off", "enforce")]
+    [InlineData("LOCALUSER_GROUP", "enforce", "enforce")]
+    [InlineData("LOCALUSER_LIST", "off", "off")]
+    [InlineData("RUN_POWERSHELL", "warn", "warn")]
+    [InlineData("RUN_POWERSHELL", "off", "off")]
+    public void Local_user_changes_always_enforced(string type, string policy, string expected) =>
+        Assert.Equal(expected, SignaturePolicy.Name(SignaturePolicy.ModeFor(type, SignaturePolicy.ParseMode(policy))));
+
+    [Fact]
+    public void Local_user_change_without_signature_is_not_executed_even_with_policy_off()
+    {
+        var mode = SignaturePolicy.ModeFor("LOCALUSER_PASSWORD", SignaturePolicy.Mode.Off);
+        var d = SignaturePolicy.Decide(mode, SignaturePolicy.Requires("LOCALUSER_PASSWORD", false), new SignatureCheck(SignatureClass.Missing, "keine Signatur"));
+        Assert.False(d.Execute);
+    }
+
     [Fact]
     public void Decision_matrix()
     {

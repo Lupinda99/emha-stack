@@ -153,6 +153,20 @@ internal static class AgentIdentityStore
         }
     }
 
+    // ProductType selbst (WinNT, ServerNT, LanmanNT; "" = unlesbar) — LocalUserTools lehnt auf
+    // Domänencontrollern ab (Review Agent-Paket B Nr. 1).
+    public static string ProductType
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (_productType.Length == 0) _productType = ReadHklm(@"SYSTEM\CurrentControlSet\Control\ProductOptions", "ProductType");
+                return _productType;
+            }
+        }
+    }
+
     // ProductType: WinNT (Arbeitsplatz), ServerNT, LanmanNT (Domänencontroller). Für REBOOT, das
     // nur auf Servern signaturpflichtig ist — bewusst die eigene Einordnung, nicht die des Servers.
     public static bool ServerClass

@@ -73,6 +73,26 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     return null;
   };
 
+  // Kundenkreis (Review W4 doku Nr. 6): Job und Benachrichtigungsregel einer Aktion nur im Kreis des
+  // Aufrufers (global oder eigener Kunde). Ein fremder gilt wie ein unbekannter — gleiche 404, gleicher
+  // Text — und das VOR missingActionPerm, das sonst Schritte und Rechte des fremden Jobs nennen würde.
+  const missingRef = async (req, actions) => {
+    const sc = scopeOf(req);
+    for (let i = 0; i < (actions || []).length; i++) {
+      const a = actions[i];
+      const p = (a && a.params) || {};
+      if (a.kind === "run_job" && p.jobId
+        && !(await pool.query(`SELECT 1 FROM rmm_jobs WHERE id = $1 AND ${sc.sqlOrGlobal("customer_id")}`, [p.jobId])).rowCount) {
+        return `Aktion ${i + 1}: Job nicht gefunden.`;
+      }
+      if (a.kind === "notify" && p.ruleId
+        && !(await pool.query(`SELECT 1 FROM rmm_notification_rules WHERE id = $1 AND ${sc.sqlOrGlobal("customer_id")}`, [p.ruleId])).rowCount) {
+        return `Aktion ${i + 1}: Benachrichtigungsregel nicht gefunden.`;
+      }
+    }
+    return null;
+  };
+
   // Regel aus dem Request prüfen (ablehnend, vor dem Persistieren). existing = gespeicherte Zeile beim Ändern.
   async function readRule(req, existing = null) {
     const oldSecrets = existing ? engine.openSecrets(existing) : {};
@@ -91,6 +111,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       if (!c.rowCount) return { status: 404, error: "Kunde nicht gefunden." };
     }
     const secrets = { ...rule.secrets };
+    const foreign = await missingRef(req, rule.actions);
+    if (foreign) return { status: 404, error: foreign };
     const missing = await missingActionPerm(req, rule.actions);
     if (missing) return { status: 403, error: missing };
     for (let i = 0; i < rule.actions.length; i++) {
@@ -351,6 +373,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
     const turningOn = req.body.enabled && !existing.enabled;
     if (turningOn) {
+      const foreign = await missingRef(req, existing.actions);
+      if (foreign) return res.status(404).json({ error: foreign });
       const missing = await missingActionPerm(req, existing.actions);
       if (missing) return res.status(403).json({ error: missing });
       // Ablehnend vor dem Speichern: eine ältere Regel oder ein inzwischen geänderter Job darf keine Schleife ergeben.

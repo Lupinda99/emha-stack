@@ -40,8 +40,18 @@ internal static class LocalUserTools
         return s with { Groups = groups };
     }
 
+    // Domänencontroller (Review Agent-Paket B Nr. 1): jede Aktion ablehnen, auch das Auflisten — dort gibt es
+    // keine lokale SAM, und Get-LocalUser/NetUser* träfen Domänenkonten. Die eigene Einordnung des Agenten
+    // (ProductType), nicht die des Servers.
+    private static CommandRunner.Outcome? RefuseOnDomainController()
+    {
+        var why = LocalUserRules.DomainControllerError(AgentIdentityStore.ProductType);
+        return why.Length > 0 ? new(false, 2, why) : null;
+    }
+
     public static CommandRunner.Outcome List(CancellationToken ct)
     {
+        if (RefuseOnDomainController() is { } dc) return dc;
         var s = Load(ct, out var error);
         if (s is null) return new(false, 1, $"Lokale Benutzer nicht lesbar: {error}");
         return new(true, 0, $"{s.Users.Count} lokale Benutzer, {s.Groups.Count} Gruppen", LocalUserRules.ListData(s));
@@ -49,6 +59,7 @@ internal static class LocalUserTools
 
     public static CommandRunner.Outcome Create(JsonElement pars, string password, CancellationToken ct)
     {
+        if (RefuseOnDomainController() is { } dc) return dc;
         var name = CommandRunner.Str(pars, "name").Trim();
         var fullName = CommandRunner.Str(pars, "fullName").Trim();
         var groups = pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("groups", out var g) && g.ValueKind == JsonValueKind.Array
@@ -58,7 +69,7 @@ internal static class LocalUserTools
         if (s is null) return new(false, 1, $"Lokale Benutzer nicht lesbar: {error}");
         var why = LocalUserRules.CreateError(s, name, password, groups);
         if (why.Length > 0) return new(false, 2, why);
-        if (fullName.Length > 100 || fullName.Any(c => c < 0x20 || c == '"' || c == '\\')) return new(false, 2, "Ungültiger voller Name");
+        if (!LocalUserRules.FullNameValid(fullName)) return new(false, 2, "Ungültiger voller Name");
 
         var rc = AddUser(name, password);
         if (rc != 0) return new(false, 1, $"Konto nicht angelegt: {NetError(rc)}");
@@ -82,6 +93,7 @@ internal static class LocalUserTools
 
     public static CommandRunner.Outcome SetPassword(string sid, string password, bool mustChange, CancellationToken ct)
     {
+        if (RefuseOnDomainController() is { } dc) return dc;
         var pw = LocalUserRules.PasswordError(password);
         if (pw.Length > 0) return new(false, 2, pw);
         var s = Load(ct, out var error);
@@ -98,6 +110,7 @@ internal static class LocalUserTools
 
     public static CommandRunner.Outcome Enable(string sid, bool enabled, CancellationToken ct)
     {
+        if (RefuseOnDomainController() is { } dc) return dc;
         var s = Load(ct, out var error);
         if (s is null) return new(false, 1, $"Lokale Benutzer nicht lesbar: {error}");
         var why = LocalUserRules.ChangeError(s, enabled ? LocalUserRules.Action.Enable : LocalUserRules.Action.Disable, sid);
@@ -111,6 +124,7 @@ internal static class LocalUserTools
 
     public static CommandRunner.Outcome Group(string sid, string groupSid, bool member, CancellationToken ct)
     {
+        if (RefuseOnDomainController() is { } dc) return dc;
         var s = Load(ct, out var error);
         if (s is null) return new(false, 1, $"Lokale Benutzer nicht lesbar: {error}");
         var why = LocalUserRules.ChangeError(s, member ? LocalUserRules.Action.GroupAdd : LocalUserRules.Action.GroupRemove, sid, groupSid);
@@ -290,13 +304,18 @@ internal static class LocalUserTools
         return sids;
     }
 
-    // „Kennwort bei der nächsten Anmeldung ändern“: PasswordExpired über ADSI. Ohne Kennwort, nur mit dem
-    // Namen des Kontos (vom Gerät gelesen; einfache Anführungszeichen verdoppelt).
+    // „Kennwort bei der nächsten Anmeldung ändern“: PasswordExpired über ADSI. Ohne Kennwort. Der Name des
+    // Kontos (vom Gerät gelesen, kann umbenannt sein) steht NIE im Skripttext (Review Agent-Paket B Nr. 2:
+    // PowerShell liest auch ‘ ’ ‚ ‛ als Anführungszeichen) — er geht als Umgebungsvariable mit, und nur,
+    // wenn er aus Zeichen besteht, die Windows in Kontonamen erlaubt (LocalUserRules.DeviceNameSafe).
+    private const string ExpireScript =
+        "$u = [ADSI]('WinNT://' + $env:COMPUTERNAME + '/' + $env:EMHA_LOCALUSER_NAME + ',user'); $u.PasswordExpired = 1; $u.SetInfo(); 'ok'";
+
     private static bool ExpirePassword(string name, out string error)
     {
-        var quoted = name.Replace("'", "''");
-        var script = $"$u = [ADSI]('WinNT://' + $env:COMPUTERNAME + '/' + '{quoted}' + ',user'); $u.PasswordExpired = 1; $u.SetInfo(); 'ok'";
-        return PowerShellRunner.Run(script, TimeSpan.FromSeconds(30), out error) is not null;
+        if (!LocalUserRules.DeviceNameSafe(name)) { error = "Kontoname mit unzulässigen Zeichen"; return false; }
+        var env = new Dictionary<string, string> { ["EMHA_LOCALUSER_NAME"] = name };
+        return PowerShellRunner.Run(ExpireScript, TimeSpan.FromSeconds(30), out error, default, env) is not null;
     }
 
     // NET_API_STATUS → Satz. Nennt nie Eingaben (Kennwort).

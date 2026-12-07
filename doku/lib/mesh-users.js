@@ -440,6 +440,7 @@ async function revokeOutsideScope(db, mesh, scopeFor) {
       errors.push(`Kundenkreis für ${meshUser} nicht ermittelt: ${reasonOf(err)}`);
       continue;
     }
+    if (!sc) continue; // Kundenkreis aus (off): nichts zu entziehen
     for (const g of u.grants) if (!sc.has(g.customer_id)) grantIds.push(g.id);
   }
   if (!grantIds.length) return { requested: 0, errors };
