@@ -1094,7 +1094,12 @@ async function renderBatchTab() {
       .value.split(/[\n,]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (domains.length === 0) return;
+    if (domains.length === 0) {
+      // Durchklick 2026-12-08: leere Liste brach still ab.
+      progressEl.innerHTML = `<p class="field-error" role="alert">Bitte mindestens eine Domain eintragen.</p>`;
+      document.getElementById("batch-domains").focus();
+      return;
+    }
     const truncated = domains.length > BATCH_MAX_DOMAINS;
     domains = domains.slice(0, BATCH_MAX_DOMAINS);
     const checks = {

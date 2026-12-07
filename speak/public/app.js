@@ -467,6 +467,27 @@ function updateCostEstimate() {
 
 // ============================== Seiten-Tabs ==============================
 
+// Leeres Pflichtfeld bei Knopf-Formularen ohne <form>: Meldung direkt am Feld (Durchklick 2026-12-08:
+// vorher brach der Klick still ab).
+function fieldMissing(input, text) {
+  let line = input.parentElement.querySelector("[data-missing-for='" + input.id + "']");
+  if (!line) {
+    line = document.createElement("p");
+    line.className = "field-error";
+    line.setAttribute("role", "alert");
+    line.dataset.missingFor = input.id;
+    input.insertAdjacentElement("afterend", line);
+    input.addEventListener("input", () => {
+      line.hidden = true;
+      input.removeAttribute("aria-invalid");
+    });
+  }
+  line.textContent = text;
+  line.hidden = false;
+  input.setAttribute("aria-invalid", "true");
+  input.focus();
+}
+
 const PAGE_TABS = ["erzeugen", "vorlagen", "feiertage", "zweisprachig", "bibliothek"];
 function render() {
   const isTab = PAGE_TABS.includes(section);
@@ -746,8 +767,9 @@ function renderErzeugen(panel) {
           <button type="button" class="btn btn-primary mt-2" id="lib-save-confirm">Speichern</button>
         `;
         document.getElementById("lib-save-confirm").addEventListener("click", async () => {
-          const name = document.getElementById("lib-name").value.trim();
-          if (!name) return;
+          const nameInput = document.getElementById("lib-name");
+          const name = nameInput.value.trim();
+          if (!name) return fieldMissing(nameInput, "„Name für die Bibliothek“ fehlt.");
           const customerId = document.getElementById("lib-customer").value;
           const tags = document
             .getElementById("lib-tags")
@@ -1616,8 +1638,9 @@ function renderBibliothekSection(panel) {
       <p class="muted">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
       <button type="button" class="btn btn-primary mt-2" id="new-cust-confirm">Anlegen</button>`;
     document.getElementById("new-cust-confirm").addEventListener("click", async () => {
-      const name = document.getElementById("new-cust-name").value.trim();
-      if (!name) return;
+      const nameInput = document.getElementById("new-cust-name");
+      const name = nameInput.value.trim();
+      if (!name) return fieldMissing(nameInput, "„Name des Kunden“ fehlt.");
       try {
         const res = await fetch("/api/customers", {
           method: "POST",
