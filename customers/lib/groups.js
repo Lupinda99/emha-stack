@@ -57,11 +57,13 @@ function catalog(db) {
   return db.prepare(`SELECT g.* FROM customer_groups g ORDER BY ${ORDER}`).all().map((r) => groupOut(r));
 }
 
-// Katalog für die Oberfläche mit der Zahl lebender Kunden je Gruppe.
-function listGroups(db) {
+// Katalog für die Oberfläche mit der Zahl lebender Kunden je Gruppe. `scope` (req.scope, Rechte je Kunde) ist
+// Pflicht: der Katalog selbst ist für alle lesbar, die Zähler zählen nur Kunden im Kundenkreis.
+function listGroups(db, scope) {
+  if (!scope || typeof scope.sql !== "function") throw new TypeError("listGroups: scope (Kundenkreis) fehlt");
   return db.prepare(
     `SELECT g.*, (SELECT COUNT(*) FROM customer_group_members m JOIN customers c ON c.id = m.customer_id
-                   WHERE m.group_id = g.id AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL) AS n
+                   WHERE m.group_id = g.id AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL AND ${scope.sql("c.id")}) AS n
        FROM customer_groups g ORDER BY ${ORDER}`).all().map((r) => groupOut(r, r.n));
 }
 

@@ -63,8 +63,10 @@ function eventOut(row) {
 }
 
 // Bedingung für die Ereignisse, die der Nutzer sehen darf (Module, Typen mit eigenem Recht, Kunde).
-function visibleWhere(slugs, { customer, hidden }) {
+function visibleWhere(slugs, { customer, hidden, scope = null }) {
   const where = [`app IN (${slugs.map(() => "?").join(", ")})`];
+  // Kundenkreis (Rechte je Kunde): Ereignisse ohne Kunde und fremder Kunden bleiben Beschränkten verborgen.
+  if (scope) where.push(scope.sql("customer_id"));
   const params = [...slugs];
   if (hidden.length) {
     where.push(`type NOT IN (${hidden.map(() => "?").join(", ")})`);
@@ -79,7 +81,8 @@ function visibleWhere(slugs, { customer, hidden }) {
 
 // `apps` (nur mit Kunde): ALLE Apps mit sichtbaren Ereignissen dieses Kunden — für den App-Filter der
 // Kundenakte, unabhängig vom gewählten Filter und davon, was gerade unter den neuesten Einträgen steht.
-function timeline(db, { customer = null, limit: rawLimit, groups = [], app = null, perms = null } = {}) {
+// `scope`: req.scope; ohne Angabe ungefiltert (Tests).
+function timeline(db, { customer = null, limit: rawLimit, groups = [], app = null, perms = null, scope = null } = {}) {
   const visible = allowedSlugs(groups);
   for (const [producer, via] of Object.entries(VISIBLE_VIA)) if (visible.includes(via)) visible.push(producer);
   // Filter nach App: nur innerhalb dessen, was der Nutzer ohnehin sehen darf.
@@ -91,11 +94,11 @@ function timeline(db, { customer = null, limit: rawLimit, groups = [], app = nul
   let apps;
   try {
     if (allowed.length) {
-      const w = visibleWhere(allowed, { customer, hidden });
+      const w = visibleWhere(allowed, { customer, hidden, scope });
       rows = db.prepare(`SELECT * FROM events WHERE ${w.sql} ORDER BY id DESC LIMIT ?`).all(...w.params, limit);
     }
     if (customer) {
-      const w = visibleWhere(visible, { customer, hidden });
+      const w = visibleWhere(visible, { customer, hidden, scope });
       apps = db.prepare(`SELECT DISTINCT app FROM events WHERE ${w.sql}`).all(...w.params)
         .map((r) => ({ app: r.app, label: PRODUCER_LABELS[r.app] || r.app }));
     }

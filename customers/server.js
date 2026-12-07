@@ -64,6 +64,10 @@ const ONBOARDING = require("./lib/onboarding");
 const EXPORT_PKG = require("./lib/export-package");
 const KIT = require("@emha/stack-core/customer-export-kit");
 const { headerUtf8 } = require("@emha/stack-core/http");
+// Rechte je Kunde (Kundenkreis): Riegel + Einordnung jeder Route, Cache-/Schutznetz-Bausteine der Console.
+const { createScope, SYSTEM } = require("@emha/stack-core/stack-scope");
+const scopeMap = require("./lib/scope-map");
+const { circleKey } = require("./lib/console/scope-filter");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -220,6 +224,19 @@ function createApp(options = {}) {
   app.use(express.json({ limit: "256kb" }));
   // Rechte aus den Rollen der Einstellungen (lib/permissions.js) — vor allen Routen.
   app.use(PERMISSIONS.permissionMiddleware(authUser));
+  // Kundenkreis (SCOPE_ENFORCE=off|log|on, Vorgabe off): der Kundenstamm führt die zentrale Kundenkennung selbst,
+  // lokale ID = zentrale ID (idType "text"). Der Riegel ordnet JEDE Route ein (lib/scope-map.js); beschränkte Konten
+  // bekommen für fremde und unbekannte Kunden dieselbe 404 wie die Handler, nicht eingeordnete /api/-Routen sind
+  // für sie zu. Unbeschränkte und Superuser: unverändert.
+  const scopes = createScope({
+    app: "customers",
+    idType: "text",
+    isAdmin: (req) => authUser(req).isAdmin,
+    username: (req) => authUser(req).username,
+    permissionsFor: options.permissionsFor || undefined,
+    notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
+  });
+  app.use(scopes.guard(scopeMap(db)));
   app.use(express.static(path.join(__dirname, "public"), {
     maxAge: "5m",
     // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
@@ -792,6 +809,14 @@ function createApp(options = {}) {
     return row && !row.purged_at ? row : null;
   }
 
+  // Kundenkreis: ein Namens-/Debitorenkonflikt mit einem Kunden AUSSERHALB des Kreises verrät sonst dessen Kennung,
+  // Namen und Nummer („existing", Fehlertext mit „Name“). Beschränkte bekommen nur die Tatsache des Konflikts.
+  function conflictOut(req, result) {
+    const ex = result.existing;
+    if (!ex || req.scope.has(ex.id)) return { error: result.error, existing: ex };
+    return { error: String(result.error).replace(/„[^“]*“/g, "einen anderen Kunden"), existing: undefined };
+  }
+
   // --- Interne API ---------------------------------------------------------------------------------
   // Pull: alles mit version > since, inklusive Tombstones (deletedAt/mergedInto). Ohne sie erführe
   // eine App nie, dass ein Kunde gelöscht oder zusammengeführt wurde.
@@ -1007,9 +1032,11 @@ function createApp(options = {}) {
     city: (dir) => `(c.city IS NULL OR c.city = '') ASC, c.city COLLATE NOCASE ${dir}`,
     updated: (dir) => `c.updated_at ${dir}`,
   };
-  function listWhere({ q: search, status, tag, owner, group, trash }) {
+  // `scope` (req.scope bzw. SYSTEM für Dienstaufrufer) ist Pflicht: ein Aufruf ohne Kundenkreis wirft.
+  function listWhere({ q: search, status, tag, owner, group, trash, scope }) {
+    if (!scope || typeof scope.sql !== "function") throw new TypeError("listWhere: scope (Kundenkreis) fehlt");
     const where = trash ? ["c.deleted_at IS NOT NULL"] : ["c.deleted_at IS NULL"];
-    where.push("c.merged_into IS NULL");
+    where.push("c.merged_into IS NULL", scope.sql("c.id"));
     const params = [];
     if (status && V.STATUSES.includes(status)) { where.push("c.status = ?"); params.push(status); }
     if (search) {
@@ -1045,22 +1072,23 @@ function createApp(options = {}) {
     const { where, params } = listWhere(opts);
     return db.prepare(`SELECT COUNT(*) AS n FROM customers c WHERE ${where}`).get(...params).n;
   }
-  function listQuery(query) {
-    return { q: query.q, status: query.status, tag: query.tag, owner: query.owner, group: query.group, sort: query.sort, dir: query.dir };
+  function listQuery(query, scope) {
+    return { q: query.q, status: query.status, tag: query.tag, owner: query.owner, group: query.group, sort: query.sort, dir: query.dir, scope };
   }
 
   // Ohne `page` wie bisher bis zu LIST_LIMIT Kunden am Stück (Zusammenführen-Dialog, ältere
   // Aufrufer); mit `page` seitenweise (Kundenliste).
   app.get("/api/customers", (req, res) => {
-    const opts = listQuery(req.query);
+    const opts = listQuery(req.query, req.scope);
     const paged = req.query.page !== undefined;
     const pageSize = PAGE_SIZES.includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 50;
     const matched = countCustomers(opts);
     const pages = Math.max(1, Math.ceil(matched / pageSize));
     const page = paged ? Math.min(pages, Math.max(1, Math.floor(Number(req.query.page)) || 1)) : 1;
     const customers = paged ? listCustomers({ ...opts, limit: pageSize, offset: (page - 1) * pageSize }) : listCustomers(opts);
-    const total = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL").get().n;
-    const trash = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NOT NULL AND merged_into IS NULL").get().n;
+    // Zähler nur über den Kundenkreis: sonst verriete total/trashCount die Zahl fremder Kunden.
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL AND ${req.scope.sql("id")}`).get().n;
+    const trash = db.prepare(`SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NOT NULL AND merged_into IS NULL AND ${req.scope.sql("id")}`).get().n;
     res.json({
       customers, total, matched, trashCount: trash, limit: LIST_LIMIT,
       page, pageSize: paged ? pageSize : customers.length, pages: paged ? pages : 1,
@@ -1070,7 +1098,7 @@ function createApp(options = {}) {
 
   // Zuständige, die schon vergeben sind (Vorschläge für Filter und Massenaktion).
   app.get("/api/owners", (req, res) => {
-    const rows = db.prepare("SELECT owner, COUNT(*) AS n FROM customers WHERE owner IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL GROUP BY owner ORDER BY owner COLLATE NOCASE").all();
+    const rows = db.prepare(`SELECT owner, COUNT(*) AS n FROM customers WHERE owner IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL AND ${req.scope.sql("id")} GROUP BY owner ORDER BY owner COLLATE NOCASE`).all();
     res.json({ owners: rows.map((r) => ({ name: r.owner, count: r.n })) });
   });
 
@@ -1079,7 +1107,7 @@ function createApp(options = {}) {
   // `directory: false` sagt der Oberfläche, dass settings gerade nicht antwortet.
   const staffDirectory = options.staffDirectory || createStaffDirectory();
   app.get("/api/staff", async (req, res) => {
-    const owners = db.prepare("SELECT DISTINCT owner FROM customers WHERE owner IS NOT NULL AND owner <> '' AND deleted_at IS NULL AND merged_into IS NULL").all().map((r) => r.owner);
+    const owners = db.prepare(`SELECT DISTINCT owner FROM customers WHERE owner IS NOT NULL AND owner <> '' AND deleted_at IS NULL AND merged_into IS NULL AND ${req.scope.sql("id")}`).all().map((r) => r.owner);
     const users = await staffDirectory.list();
     res.json({ staff: mergeStaff(users, owners, authUser(req)), directory: users !== null });
   });
@@ -1118,6 +1146,11 @@ function createApp(options = {}) {
     const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(String))] : [];
     if (!ids.length) return res.status(400).json({ error: "Keine Kunden ausgewählt" });
     if (ids.length > BULK_MAX) return res.status(400).json({ error: `Höchstens ${BULK_MAX} Kunden auf einmal` });
+    // Kundenkreis: Löschen (Papierkorb) nur Unbeschränkte; jedes Ziel muss im Kreis liegen, sonst wird die GANZE
+    // Anfrage mit der 404 der unbekannten ID abgelehnt (vor jeder weiteren Prüfung, die etwas über fremde Kunden
+    // verraten könnte). ids ist hier nie leer (400 oben): eine leere Liste ginge sonst nicht durch require().
+    if (action === "trash" && !req.scope.all) return res.status(403).json({ error: "Kunden in den Papierkorb legen dürfen nur Konten ohne Kundenkreis." });
+    req.scope.require(ids);
     let value = null;
     if (action === "tag-add" || action === "tag-remove") {
       const t = V.checkTagName(b.value);
@@ -1170,7 +1203,7 @@ function createApp(options = {}) {
   });
 
   app.get("/api/trash", (req, res) => {
-    res.json({ customers: listCustomers({ trash: true }) });
+    res.json({ customers: listCustomers({ trash: true, scope: req.scope }) });
   });
 
   // Papierkorb der Ansprechpartner (Paket 3): einzeln entfernte Kontakte lebender Kunden, mit
@@ -1178,7 +1211,7 @@ function createApp(options = {}) {
   app.get("/api/contacts/trash", (req, res) => {
     const rows = db.prepare(
       `SELECT k.*, c.name AS customer_name, c.number AS customer_number FROM contacts k JOIN customers c ON c.id = k.customer_id
-        WHERE k.deleted_at IS NOT NULL AND k.purged_at IS NULL AND k.merged_into IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL
+        WHERE k.deleted_at IS NOT NULL AND k.purged_at IS NULL AND k.merged_into IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL AND ${req.scope.sql("k.customer_id")}
         ORDER BY k.deleted_at DESC LIMIT 500`
     ).all();
     res.json({ contacts: rows.map((r) => ({ ...contactOut(r), customerName: r.customer_name, customerNumber: r.customer_number })), trashDays: trashDays(db) });
@@ -1247,7 +1280,7 @@ function createApp(options = {}) {
     const portalError = rejectPortalChange(req, v.value);
     if (portalError) return res.status(403).json({ error: portalError });
     const result = updateCustomer(row, v.value, { actor: ctx.actor, app: "customers" });
-    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    if (result.error) return res.status(result.status).json(conflictOut(req, result));
     res.json({ customer: customerOut(result.customer) });
   });
 
@@ -1255,7 +1288,7 @@ function createApp(options = {}) {
   // Lesen darf jeder mit App-Zugang (Filter, Chips); Katalog pflegen und zuordnen verlangt
   // „Stammdaten bearbeiten“ (lib/permissions.js, kein neues Recht).
   app.get("/api/groups", (req, res) => {
-    res.json({ groups: GROUPS.listGroups(db), colors: GROUPS.COLORS });
+    res.json({ groups: GROUPS.listGroups(db, req.scope), colors: GROUPS.COLORS });
   });
 
   app.post("/api/groups", (req, res) => {
@@ -1314,7 +1347,7 @@ function createApp(options = {}) {
     const v = V.validateBilling(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const result = updateBilling(row, v.value, { actor: ctx.actor, app: "customers" });
-    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    if (result.error) return res.status(result.status).json(conflictOut(req, result));
     res.json({ customer: customerOut(result.customer) });
   });
 
@@ -1482,7 +1515,15 @@ function createApp(options = {}) {
     res.json({ contact: contactOut(updated) });
   });
 
+  // Kundenkreis: ein Ziel-Ansprechpartner außerhalb des Kreises verhält sich wie ein unbekannter (sonst verriete die
+  // Meldung „Nur … desselben Kunden“ seine Existenz).
+  const foreignContact = (req, id) => {
+    const t = q.contact.get(id);
+    return !!t && !req.scope.has(t.customer_id);
+  };
+  const UNKNOWN_CONTACT = "Ansprechpartner nicht gefunden";
   app.post("/api/contacts/:id/merge-preview", (req, res) => {
+    if (foreignContact(req, String((req.body || {}).targetId || ""))) return res.status(400).json({ error: UNKNOWN_CONTACT });
     const r = CONTACTS.contactMergePreview(db, req.params.id, String((req.body || {}).targetId || ""));
     if (r.error) return res.status(400).json({ error: r.error });
     res.json({ preview: r.value });
@@ -1490,6 +1531,7 @@ function createApp(options = {}) {
   app.post("/api/contacts/:id/merge", (req, res) => {
     const ctx = ctxOf(req);
     const targetId = String((req.body || {}).targetId || "");
+    if (foreignContact(req, targetId)) return res.status(400).json({ error: UNKNOWN_CONTACT });
     const source = q.contact.get(req.params.id);
     if (source && !writableCustomer(source.customer_id)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const r = CONTACTS.mergeContacts(db, { sourceId: req.params.id, targetId, actor: ctx.actor, app: "customers" });
@@ -1558,9 +1600,11 @@ function createApp(options = {}) {
     const ctx = ctxOf(req);
     if (!canKey(req, "customers.export")) return res.status(403).json({ error: "Dafür fehlt das Recht „Ansprechpartner exportieren“." });
     const customerId = req.query.customerId ? String(req.query.customerId) : null;
+    // Kundenkreis: ein ausdrücklich genannter Kunde muss im Kreis liegen (sonst 404 wie unbekannt), sonst nur sichtbare Kunden.
+    if (customerId) req.scope.require(customerId);
     const rows = db.prepare(
       `SELECT k.*, c.name AS customer_name, c.number AS customer_number FROM contacts k JOIN customers c ON c.id = k.customer_id
-        WHERE k.deleted_at IS NULL AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL ${customerId ? "AND c.id = ?" : ""}
+        WHERE k.deleted_at IS NULL AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL AND ${req.scope.sql("c.id")} ${customerId ? "AND c.id = ?" : ""}
         ORDER BY c.name COLLATE NOCASE, k.is_primary DESC, k.name COLLATE NOCASE`
     ).all(...(customerId ? [customerId] : []));
     const list = rows.map((r) => ({ ...contactOut(r), customerName: r.customer_name, customerNumber: r.customer_number }));
@@ -1812,9 +1856,10 @@ function createApp(options = {}) {
   // ist (frische Authentik-Auskunft), und ruft dann die Spiegelrouten unter /api/internal/* mit
   // X-Actor = echter Benutzername auf — so steht im Änderungsprotokoll der Mensch, nicht „settings".
   // Unter /api/* bleiben dieselben Handler für die eigene Oberfläche (lesen: alle, ändern: nur admins).
-  function tagUsage() {
+  // `scope`: nur Kunden im Kundenkreis zählen (Rechte je Kunde); Dienstaufrufer übergeben SYSTEM.
+  function tagUsage(scope) {
     const counts = new Map();
-    for (const row of db.prepare("SELECT tags_json FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL").all()) {
+    for (const row of db.prepare(`SELECT tags_json FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL AND ${scope.sql("id")}`).all()) {
       for (const t of parseTags(row.tags_json)) {
         const key = t.toLowerCase();
         counts.set(key, (counts.get(key) || 0) + 1);
@@ -1824,8 +1869,8 @@ function createApp(options = {}) {
   }
   const tagExists = (name) => db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE").get(name);
 
-  function listTags(req, res) {
-    const counts = tagUsage();
+  function listTags(req, res, scope) {
+    const counts = tagUsage(scope);
     const rows = db.prepare("SELECT name, color FROM tags ORDER BY name COLLATE NOCASE ASC").all();
     res.json({ tags: rows.map((t) => ({ name: t.name, color: t.color || "grau", count: counts.get(t.name.toLowerCase()) || 0 })) });
   }
@@ -1993,7 +2038,7 @@ function createApp(options = {}) {
   }
 
   // Oberfläche: lesen darf jeder (Filter, Tag-Dialog), ändern nur admins.
-  app.get("/api/tags", listTags);
+  app.get("/api/tags", (req, res) => listTags(req, res, req.scope));
   app.post("/api/tags", createTag);
   app.put("/api/tags/:name", updateTag);
   app.delete("/api/tags/:name", deleteTag);
@@ -2001,7 +2046,7 @@ function createApp(options = {}) {
   app.put("/api/settings", requireAdmin, putSettings);
   // Intern (settings, Reiter „Werkzeuge"): settings hat die Admin-Prüfung schon gemacht und
   // schickt den echten Nutzer als X-Actor. Caddy beantwortet /api/internal/* von außen mit 404.
-  app.get("/api/internal/tags", listTags);
+  app.get("/api/internal/tags", (req, res) => listTags(req, res, SYSTEM)); // Dienstpfad ohne Benutzer: ungefiltert
   app.post("/api/internal/tags", createTag);
   app.put("/api/internal/tags/:name", updateTag);
   app.delete("/api/internal/tags/:name", deleteTag);
@@ -2010,9 +2055,12 @@ function createApp(options = {}) {
 
   app.get("/api/changes", (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+    // Kundenkreis: Einträge ohne Kunde (Kataloge, Importe) und fremder Kunden sind für Beschränkte unsichtbar; ein
+    // fremder customerId liefert leer, genau wie eine unbekannte.
+    const visible = req.scope.sql("ch.customer_id");
     const rows = req.query.customerId
-      ? db.prepare("SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id WHERE ch.customer_id = ? ORDER BY ch.id DESC LIMIT ?").all(req.query.customerId, limit)
-      : db.prepare("SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id ORDER BY ch.id DESC LIMIT ?").all(limit);
+      ? db.prepare(`SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id WHERE ch.customer_id = ? AND ${visible} ORDER BY ch.id DESC LIMIT ?`).all(req.query.customerId, limit)
+      : db.prepare(`SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id WHERE ${visible} ORDER BY ch.id DESC LIMIT ?`).all(limit);
     res.json({ changes: rows.map((r) => ({ id: r.id, customerId: r.customer_id, customerName: r.customer_name, ts: r.ts, actor: r.actor, app: r.app, summary: r.summary })) });
   });
 
@@ -2028,7 +2076,7 @@ function createApp(options = {}) {
     const allowed = new Set(allowedWithCapability("summary", authUser(req).groups).map((m) => m.slug));
     const apps = cockpitApps.filter((a) => allowed.has(a.slug));
     const caller = authUser(req);
-    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups });
+    const result = await cockpit(row.id, { apps, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache, actor: caller.username, groups: caller.groups, circle: circleKey(req.scope) });
     // Kacheln mit eigenem Recht (doku kennzeichnet alles aus dem RMM mit `perm`: Offene Alarme, RMM-Abdeckung,
     // Gesundheitsscore, Grundschutz, die einzelnen stillen Rechner) bekommt nur, wer es hat — je Aufrufer beim
     // Ausliefern, der Zwischenspeicher bleibt unberührt (Nachbesserung Welle G; Live-Befund Welle B: vorher nur
@@ -2049,7 +2097,7 @@ function createApp(options = {}) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const caller = authUser(req);
     const mods = allowedWithCapability("deadlines", caller.groups);
-    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups }));
+    res.json(await fristenDeadlines({ mods, customer: row.id, days: parsed.days, fetchImpl, timeoutMs: cockpitTimeoutMs, cache: consoleCache, actor: caller.username, groups: caller.groups, scope: req.scope }));
   });
 
   app.post("/api/customers/:id/merge-preview", (req, res) => {
@@ -2110,7 +2158,7 @@ function createApp(options = {}) {
 
   // --- Import und Export ----------------------------------------------------------------------------
   app.get("/api/export.csv", (req, res) => {
-    const customers = listCustomers({ ...listQuery(req.query), limit: 10000 });
+    const customers = listCustomers({ ...listQuery(req.query, req.scope), limit: 10000 });
     const activeFields = fields.listFieldDefs(db).map(fieldDefOut);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", 'attachment; filename="kunden.csv"');
@@ -2194,6 +2242,9 @@ function createApp(options = {}) {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
     res.sendFile(path.join(__dirname, "public", "index.html"));
   });
+
+  // req.scope.require() wirft ScopeDeniedError → die 404 der unbekannten ID (vor dem allgemeinen Fehler-Handler).
+  app.use(scopes.errorHandler());
 
   // Central error handler (4-arg signature, registered last as Express requires). It never returns
   // err.message: anything arriving here carries internal detail that must not reach a client.

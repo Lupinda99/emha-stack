@@ -15,6 +15,7 @@
 "use strict";
 
 const { fanout, text, httpUrl } = require("./fanout");
+const { circleKey, filterRelatedGroups } = require("./scope-filter");
 const { allowedWithCapability } = require("./modules");
 const { parseRef } = require("@emha/stack-core/object-ref");
 
@@ -79,11 +80,13 @@ function sanitizeRelatedGroups(raw, slug, appLabel) {
 // `query` ist bereits geprüft (object-ref.js parseRelatedQuery, in console-api.js). Ein Kunde als
 // Referenz bringt sich selbst als Kundenkontext mit; ein unbekannter, zusammengeführter oder
 // gelöschter Kunde liefert nichts — und fragt kein Modul.
-async function related(db, { query, groups = [], actor = "", fetchImpl, cache, timeoutMs, isLiveCustomer } = {}) {
+async function related(db, { query, groups = [], actor = "", scope = null, fetchImpl, cache, timeoutMs, isLiveCustomer } = {}) {
   const ref = query.ref;
   let customer = query.customer || null;
   if (ref.app === "customers" && ref.type === "customer") {
     if (typeof isLiveCustomer === "function" && !isLiveCustomer(ref.id)) return { ref: ref.ref, groups: [], degraded: [] };
+    // Fremder Kunde (Rechte je Kunde): wie ein unbekannter — leer, kein Modul wird gefragt.
+    if (scope && !scope.has(ref.id)) return { ref: ref.ref, groups: [], degraded: [] };
     customer = ref.id;
   }
   const params = new URLSearchParams({ ref: ref.ref });
@@ -97,11 +100,11 @@ async function related(db, { query, groups = [], actor = "", fetchImpl, cache, t
     pathname: `/api/internal/related?${qs}`,
     cache, ttlMs: TTL_MS,
     keyOf: (m) => `related:${m.slug}:${qs}`,
-    actor, groups, timeoutMs, fetchImpl,
+    actor, groups, circle: circleKey(scope), timeoutMs, fetchImpl,
   });
   const out = [];
   for (const entry of r.results) out.push(...sanitizeRelatedGroups(entry.data, entry.slug, entry.label));
-  return { ref: ref.ref, groups: out, degraded: r.degraded };
+  return { ref: ref.ref, groups: filterRelatedGroups(out, scope), degraded: r.degraded };
 }
 
 module.exports = { related, sanitizeRelatedGroups, sanitizeItem, TTL_MS, MAX_ITEMS, MAX_GROUPS_PER_MODULE, TONES };

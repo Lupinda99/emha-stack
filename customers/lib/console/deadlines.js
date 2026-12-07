@@ -15,6 +15,7 @@
 "use strict";
 
 const { fanout, text, httpUrl, customerRef } = require("./fanout");
+const { circleKey } = require("./scope-filter");
 
 const TTL_MS = 30000;
 const MAX_ITEMS_PER_MODULE = 300;
@@ -76,7 +77,7 @@ function byDueThenTitle(a, b) {
 }
 
 // `mods` sind bereits auf die Rechte des Nutzers gefiltert (allowedWithCapability("deadlines", groups)).
-async function deadlines({ mods, customer = null, days = 90, fetchImpl = fetch, cache = null, actor = "", groups = [], timeoutMs, now = Date.now() }) {
+async function deadlines({ mods, customer = null, days = 90, fetchImpl = fetch, cache = null, actor = "", groups = [], scope = null, timeoutMs, now = Date.now() }) {
   const pathname = `/api/internal/deadlines?${customer ? `customer=${encodeURIComponent(customer)}&` : ""}days=${days}`;
   const { results, degraded } = await fanout(mods, {
     capability: "deadlines",
@@ -87,13 +88,18 @@ async function deadlines({ mods, customer = null, days = 90, fetchImpl = fetch, 
     
     actor,
     groups,
+    circle: circleKey(scope),
     timeoutMs,
     fetchImpl,
   });
-  const items = [];
+  let items = [];
   for (const r of results) {
     for (const it of sanitizeDeadlineItems(r.data, r.slug, now)) items.push({ ...it, moduleLabel: r.label });
   }
+  // Schutznetz Kundenkreis (Rechte je Kunde): vor Sortierung und Zählern, damit auch due30/overdue stimmen.
+  // Bei einer Kundenakte (customer gesetzt, vom Riegel schon gegen den Kreis geprüft) gilt ein Eintrag ohne eigene
+  // Kundenangabe als zu diesem Kunden gehörig; mit Angabe zählt die Angabe.
+  if (scope) items = scope.filterRows(items, (i) => (i.customer && i.customer.id ? i.customer.id : customer));
   items.sort(byDueThenTitle);
   const labelOf = new Map(mods.map((m) => [m.slug, m.label]));
   return {

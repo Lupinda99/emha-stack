@@ -20,6 +20,7 @@
 const { fanout, sanitizeAttentionItems, bySeverityThenSince } = require("./fanout");
 const { allowedWithCapability, moduleUrl } = require("./modules");
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { circleKey, filterByCustomerRef } = require("./scope-filter");
 
 const TTL_MS = 30000;
 const MAX_TOTAL = 200;
@@ -169,18 +170,22 @@ function eventItems(db, { groups = [], env = process.env, now = Date.now() } = {
   return out;
 }
 
-async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", perms, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+// `scope`: Kundenkreis des Aufrufers (req.scope, Rechte je Kunde). Beschränkte sehen nur Einträge ihrer Kunden;
+// Einträge ohne Kunde (Betriebsmeldungen, Abgleich-Zähler) sind für sie unsichtbar. Fehlt `scope`: ungefiltert (Tests).
+async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", perms, scope, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "attention",
     pathname: "/api/internal/attention",
     cache, ttlMs: TTL_MS, keyOf: (m) => `attention:${m.slug}`,
-    actor, groups, timeoutMs, fetchImpl,
+    actor, groups, circle: circleKey(scope), timeoutMs, fetchImpl,
   });
 
   let items = [];
   for (const r of results) items = items.concat(sanitizeAttentionItems(r.data, r.slug));
   items = items.concat(ownItems(db, { env }), scrubItems(db, { env }), eventItems(db, { groups, env }));
+  // Schutznetz Kundenkreis: zweiter Filter über das Gesamtergebnis (ein Modul filtert vielleicht noch nicht).
+  items = filterByCustomerRef(items, scope);
 
   // Rechte je Aufrufer, VOR allem anderen: Kundenfilter, „meine Arbeit“, die Kappung und die Zählung
   // „ohne Befund“ sehen nur noch, was der Aufrufer sehen darf.
