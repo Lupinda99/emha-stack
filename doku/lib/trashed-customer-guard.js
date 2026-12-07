@@ -61,6 +61,83 @@ const UUID_LOOKUPS = {
   terminal: "SELECT customer_id FROM rmm_terminal_sessions WHERE id = $1::uuid",
 };
 
+// Kundenkreis (Rechte je Kunde, Paket P1, 2026-12-07): dieselbe Auflösung „Pfad → Kunde" für die
+// Routen unter /api/rmm/<ding>/:id, die vorher in KEINER Tabelle standen (Spec 1.3: das Pfadmuster
+// griff nur auf das erste Segment). Schlüssel = Pfadsegmente nach /api/ bis vor die ID. Damit
+// schließt der Papierkorb-Riegel nebenbei diese Lücke, und der Kundenkreis-Riegel (lib/scope-map.js)
+// nutzt genau dieselbe Tabelle.
+const RMM_LOOKUPS = {
+  "rmm/customers": "SELECT id AS customer_id FROM customers WHERE id = $1",
+  "rmm/agents": "SELECT customer_id FROM rmm_agents WHERE id = $1",
+  "rmm/alerts": "SELECT customer_id FROM rmm_alerts WHERE id = $1",
+  "rmm/incidents": "SELECT customer_id FROM rmm_incidents WHERE id = $1",
+  // customer_id NULL = kundenübergreifender Job/Lauf: für Beschränkte unbekannt (kein GLOBAL_OK).
+  "rmm/jobs": "SELECT customer_id FROM rmm_jobs WHERE id = $1",
+  "rmm/job-runs": "SELECT customer_id FROM rmm_job_runs WHERE id = $1",
+  "rmm/holds": "SELECT customer_id FROM rmm_holds WHERE id = $1",
+  "rmm/checks": "SELECT customer_id FROM rmm_checks WHERE id = $1",
+  "rmm/automation/rules": "SELECT customer_id FROM rmm_automation_rules WHERE id = $1",
+  "rmm/maintenance": "SELECT customer_id FROM rmm_maintenance WHERE id = $1",
+  "rmm/groups": "SELECT customer_id FROM rmm_device_groups WHERE id = $1",
+  "rmm/notification-rules": "SELECT customer_id FROM rmm_notification_rules WHERE id = $1",
+  "rmm/scripts": "SELECT customer_id FROM rmm_scripts WHERE id = $1",
+  "rmm/backups/jobs": "SELECT a.customer_id FROM rmm_backup_jobs j JOIN rmm_agents a ON a.id = j.agent_id WHERE j.id = $1",
+  "rmm/av/agents": "SELECT customer_id FROM rmm_agents WHERE id = $1",
+  "rmm/health-score/agents": "SELECT customer_id FROM rmm_agents WHERE id = $1",
+  "rmm/health-score/customers": "SELECT id AS customer_id FROM customers WHERE id = $1",
+  "m365/suggestions": "SELECT customer_id FROM m365_suggestions WHERE id = $1",
+  // Papierkorb-Einträge (record_trash): nur für den Kundenkreis; der Papierkorb-Riegel lässt sie aus
+  // (NOT_CUSTOMER_SCOPED.trash, trash.js prüft selbst).
+  trash: "SELECT customer_id FROM record_trash WHERE id = $1",
+};
+
+// Zeilen, deren customer_id NULL sein darf und dann „für alle Kunden" heißt (globale Checks,
+// Gerätegruppen, Benachrichtigungsregeln, Automatik-Regeln, Skripte): für den Kundenkreis GLOBAL
+// (lesen ja, ändern nur Unbeschränkte, Spec 4.2).
+const GLOBAL_OK = new Set(["rmm/checks", "rmm/groups", "rmm/notification-rules", "rmm/automation/rules", "rmm/scripts"]);
+
+// Pfade, deren :id NICHT die Tabelle des ersten Segments meint: unter /api/devices/:id/… sind
+// incident, wake, metrics und snmp Allgemeine Geräte (general_devices), keine Schrankgeräte.
+// Vorher fragte der Papierkorb-Riegel dort die falsche Tabelle.
+const SUBPATH_LOOKUPS = [
+  { re: /^\/api\/devices\/(\d{1,9})\/(incident|wake|metrics|snmp)$/, key: "general-devices", sql: "SELECT customer_id FROM general_devices WHERE id = $1" },
+];
+
+const NUM_RE = /^\d{1,9}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// Gemeinsame, reine Auflösung Pfad → { key, sql, id, rest } (ohne Datenbank). Der kürzeste passende
+// Schlüssel gewinnt: /api/rmm/customers/5/grundschutz/agents/7 → rmm/customers, ID 5.
+function refFor(path) {
+  const p = String(path || "").toLowerCase().replace(/\/+$/, "");
+  for (const s of SUBPATH_LOOKUPS) {
+    const m = s.re.exec(p);
+    if (m) return { key: s.key, sql: s.sql, id: Number(m[1]), rest: `/${m[2]}`, globalOk: false };
+  }
+  if (!p.startsWith("/api/")) return null;
+  const segs = p.slice(5).split("/");
+  for (let i = 1; i < Math.min(segs.length, 4); i += 1) {
+    const key = segs.slice(0, i).join("/");
+    const raw = segs[i];
+    const rest = segs.length > i + 1 ? `/${segs.slice(i + 1).join("/")}` : "";
+    if (NUM_RE.test(raw)) {
+      const sql = LOOKUPS[key] || RMM_LOOKUPS[key];
+      if (sql) return { key, sql, id: Number(raw), rest, globalOk: GLOBAL_OK.has(key) };
+    } else if (UUID_RE.test(raw) && UUID_LOOKUPS[key]) {
+      return { key, sql: UUID_LOOKUPS[key], id: raw, rest, globalOk: false };
+    }
+  }
+  return null;
+}
+
+// Kunde zu einer Auflösung: { found: false } = Datensatz unbekannt; { found: true, customerId }
+// (customerId null = Zeile ohne Kunden).
+async function customerOfRef(pool, ref) {
+  const { rows } = await pool.query(ref.sql, [ref.id]);
+  if (!rows.length) return { found: false, customerId: null };
+  return { found: true, customerId: rows[0].customer_id == null ? null : Number(rows[0].customer_id) };
+}
+
 // ID-Routen, die bewusst NICHT über LOOKUPS laufen — mit Grund. Der Test gleicht LOOKUPS + diese
 // Liste gegen jede `/api/<segment>/:param`-Route der App ab: eine neue kundengebundene Route ohne
 // Eintrag hier oder oben wird rot.
@@ -79,19 +156,13 @@ const CUSTOMER_ALLOW = [
   { method: "POST", rest: "/restore" },
 ];
 
-const PATH_RE = /^\/api\/([a-z-]+)\/(\d{1,9}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/.*)?$/;
-
-// Reine Auswertung des Pfads, ohne Datenbank — für den Test.
+// Reine Auswertung des Pfads, ohne Datenbank — für den Test. Express routet ohne Groß-/
+// Kleinschreibung und mit Schrägstrich am Ende — dieselbe Sicht in refFor().
 function lookupFor(method, path) {
-  // Express routet ohne Groß-/Kleinschreibung und mit Schrägstrich am Ende — dieselbe Sicht hier.
-  const m = PATH_RE.exec(String(path || "").toLowerCase().replace(/\/+$/, ""));
-  if (!m) return null;
-  const [, segment, id, rest = ""] = m;
-  const isUuid = id.includes("-");
-  const sql = isUuid ? UUID_LOOKUPS[segment] : LOOKUPS[segment];
-  if (!sql) return null;
-  if (segment === "customers" && CUSTOMER_ALLOW.some((a) => a.method === method && a.rest === rest)) return null;
-  return { sql, id: isUuid ? id : Number(id) };
+  const ref = refFor(path);
+  if (!ref || NOT_CUSTOMER_SCOPED[ref.key]) return null;
+  if (ref.key === "customers" && CUSTOMER_ALLOW.some((a) => a.method === method && a.rest === ref.rest)) return null;
+  return { sql: ref.sql, id: ref.id };
 }
 
 function trashedCustomerGuard(getPool) {
@@ -113,4 +184,7 @@ function trashedCustomerGuard(getPool) {
   };
 }
 
-module.exports = { trashedCustomerGuard, lookupFor, LOOKUPS, UUID_LOOKUPS, NOT_CUSTOMER_SCOPED };
+module.exports = {
+  trashedCustomerGuard, lookupFor, refFor, customerOfRef,
+  LOOKUPS, UUID_LOOKUPS, RMM_LOOKUPS, GLOBAL_OK, SUBPATH_LOOKUPS, NOT_CUSTOMER_SCOPED,
+};

@@ -116,6 +116,7 @@ const deps = {
   get registerAttachmentRoutes() { return registerAttachmentRoutes; },
   get registerRecordType() { return registerRecordType; },
   get requirePermission() { return requirePermission; },
+  get scopes() { return scopes; },
   get resolveLocationId() { return resolveLocationId; },
   get revokeRemoteForAgents() { return revokeRemoteForAgents; },
   get revokeRemoteForLock() { return revokeRemoteForLock; }, get safeUrl() { return safeUrl; },
@@ -401,7 +402,8 @@ app.use(async (req, res, next) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   if (groups.includes("admins")) return next();
   try {
-    req.rolePerms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"));
+    // Mit Authentik-Uid (Kundenkreis, Spec 7.5): ein neu angelegtes Konto mit altem Namen erbt nichts.
+    req.rolePerms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"), stackPerms.uidOf(req));
   } catch {
     // Fail-closed (Opus-Review portal-rechte): ein Fehler beim Laden heißt "gesperrt", nie die
     // offenere Gruppenlogik.
@@ -464,6 +466,54 @@ app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool)
 // Lösch- bzw. Exportwege, statt es an jeder Route einzeln zu prüfen. Die Pfadlisten stehen in
 // lib/permission-gates.js, permission-gates.test.js hält sie vollständig.
 app.use(require("./lib/permission-gates").permissionGates(requirePermission));
+
+// --- Kundenkreis (Rechte je Kunde, Spec 4.2, Paket P1) ---------------------------------------------
+// Ein Riegel vor allen Routen: lib/scope-map.js ordnet jede Route ein, der Kunde zu einer ID kommt aus
+// derselben Tabelle wie beim Papierkorb-Riegel direkt darüber. Für unbeschränkte Konten, Superuser und
+// SCOPE_ENFORCE=off tut er nichts. Fremde und unbekannte IDs bekommen für Beschränkte dieselbe 404.
+const scopes = require("@emha/stack-core/stack-scope").createScope({
+  app: "doku",
+  isAdmin: (req) => isAdminReq(req),
+  username: (req) => headerUtf8(req, "X-Authentik-Username"),
+  // Rollen und Kundenkreis kommen aus derselben Antwort (oben je Anfrage geladen, mit Uid).
+  permissions: (req) => req.rolePerms || stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"), stackPerms.uidOf(req)),
+  localCustomers: async (centrals) => (await pool.query(
+    `SELECT id, central_id FROM customers WHERE central_id::text = ANY($1::text[])`, [centrals])).rows,
+  notFound: (req, res) => res.status(404).json({ error: "Nicht gefunden" }),
+  onDeny: scopeDenied,
+});
+// Ablehnungen in den Verlauf (result 'denied', Spec 4.3), gedrosselt je Benutzer/Grund/Pfad (60 s),
+// damit Ausprobieren auffällt, ohne den Verlauf zu fluten. Im Probebetrieb (log) nur die Konsole.
+const scopeDeniedSeen = new Map();
+function scopeDenied(req, info) {
+  const key = `${info.user}|${info.reason}|${info.method} ${info.path}|${info.enforced}`;
+  const now = Date.now();
+  if (scopeDeniedSeen.has(key) && now - scopeDeniedSeen.get(key) < 60 * 1000) return;
+  if (scopeDeniedSeen.size > 500) scopeDeniedSeen.clear();
+  scopeDeniedSeen.set(key, now);
+  const cust = info.customer == null ? "" : ` kunde=${[].concat(info.customer).join(",")}`;
+  console.warn(`kundenkreis: ${info.enforced ? "verweigert" : "würde verweigern"} (${info.reason}) ${info.method || ""} ${info.path || ""} user=${info.user || "-"}${cust}`);
+  if (!info.enforced || !req) return;
+  logAudit(pool, {
+    entityType: "request", entityName: `${info.method} ${info.path}`, action: "denied",
+    detail: `Kundenkreis: ${info.reason}`, actor: currentUser(req), result: "denied",
+  }).catch((e) => console.error("audit:", e.message));
+}
+// Ohne Authentik-Identität erreicht nur GET /api/customers (go) diese Stelle (IDENTITYLESS_GET_PATHS):
+// ausdrücklich der Kreis „System", wie bisher die ganze Liste. Die aufrufende App filtert selbst.
+app.use((req, res, next) => {
+  if (!hasAuthentikIdentity(req) && req.method === "GET" && req.path === "/api/customers") req.scope = scopes.SYSTEM;
+  next();
+});
+app.use(scopes.guard(require("./lib/scope-map").createScopeMap({
+  pool: () => pool,
+  attachmentCustomer: (id) => registerAttachmentRoutes.customerOf(id),
+  scanCustomer: async (token) => {
+    const data = await require("./lib/scan-routes").loadScan(pool, token, { rmm: false });
+    return data && data.customer ? data.customer.id : null;
+  },
+  ownerSql: require("./assets-routes").OWNER_SQL,
+})));
 
 // --- Datei-Anhänge (Racks, Rack-Geräte, die fünf registerRecordType()-Typen, Dokumente, Assets) ---
 // Ausgelagert nach attachments-routes.js (Review Runde 1, Important 2): server.js' eigene DB-Tests
@@ -1148,6 +1198,9 @@ app.use("/api", (req, res, next) => {
   res.status(404).json({ error: "Unbekannter Endpunkt" });
 });
 app.get("*", sendIndexHtml);
+
+// req.scope.require() im Handler wirft bei fremdem Kunden → dieselbe 404 wie der Riegel.
+app.use(scopes.errorHandler());
 
 // Centralized error handler — every async route's rejection now lands here (see the app.get/post/
 // patch/put/delete wrapping near the top of this file) instead of hanging the request. Registered
