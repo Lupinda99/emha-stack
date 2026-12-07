@@ -142,6 +142,8 @@ module.exports = function register(app, deps) {
   const fileTransfers = require("../files-routes").register(app, {
     pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
   });
+  // Lokale Benutzer am Gerät (Agent 2.9, Abgleich Nr. 32): Kennwort als Geheimnis, nur hier.
+  require("./localusers-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Fernsteuerung mit eigenem MeshCentral-Benutzer je Techniker (Paket rmm-p1-offboarding): EIN
   // Steuerkanal-Client für Sitzungsstart, Offboarding und den Aufräumlauf unten.
   const meshClient = require("../lib/mesh-control").createClient();

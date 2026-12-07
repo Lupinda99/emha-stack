@@ -165,7 +165,7 @@ function intakeAuditText(ev) {
 // demselben Advisory-Lock wie die Checks; eine Anweisung, die in der Regel null Zeilen trifft.
 async function expireStaleCommands(db) {
   const { rowCount } = await db.query(
-    `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+    `UPDATE rmm_commands SET status = 'expired', finished_at = now(), secret_params = ''
       WHERE ( (status IN ('queued', 'delivered') AND expires_at < now())
            OR (status = 'running' AND GREATEST(expires_at, CASE WHEN run_limit_seconds > 0
                                     THEN COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval

@@ -1196,6 +1196,13 @@ etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale 
   **Aufgabe anlegen …** legt eine Aufgabe im Ordner des Agenten in der Aufgabenplanung an (Unterordner „Aufgaben“;
   täglich, wöchentlich, einmal, bei Anmeldung, beim Systemstart) — mit dem Recht „Skripte ausführen“ und einer
   Unterschrift. Wird der Agent deinstalliert, verschwinden diese Aufgaben mit.
+- **Werkzeuge › Lokale Benutzer** (Recht „Lokale Benutzer verwalten“, ab Werk nur Admins): lokale Konten des
+  Geräts mit Status, Gruppen, letzter Anmeldung und Kennwortablauf; **Benutzer anlegen …**, **Kennwort setzen …**,
+  **Sperren/Entsperren**, **Gruppen …** — jeweils mit einer Unterschrift. Das Kennwort geht nur an das Gerät und
+  wird danach nirgends gespeichert; wer es weitergeben muss, kopiert es vorher (Kopieren-Knopf am Feld). Nicht
+  geändert werden das eingebaute Administratorkonto (dafür gibt es LAPS), Gast, DefaultAccount,
+  WDAGUtilityAccount und Konten, unter denen ein Dienst läuft; das letzte aktive lokale Administratorkonto lässt
+  sich weder sperren noch aus „Administratoren“ nehmen. Domänenkonten erscheinen nicht. Löschen gibt es hier nicht.
 
 Ältere Agenten zeigen diese Knöpfe ausgegraut mit „ab Agent 2.9“.
 
@@ -1433,7 +1440,7 @@ Betreibers signiert werden kann.
 **Was eine Unterschrift braucht**: PowerShell und CMD, Skripte aus der Bibliothek (die Unterschrift hängt an der
 **Version**, nicht am einzelnen Lauf), das Live-Terminal (nur das Öffnen), Dateien aufs Gerät schreiben,
 umbenennen, kopieren, verschieben oder löschen, Registry ändern, „Fernsteuerung einrichten“, ab Agent 2.9 Programme
-starten und geplante Aufgaben anlegen, ausführen, schalten oder löschen, und auf **Servern**
+starten, geplante Aufgaben anlegen, ausführen, schalten oder löschen und lokale Benutzer ändern, und auf **Servern**
 Neustart, Herunterfahren und Neustart mit Rückfrage. Ansehen, Inventar, Messwerte, Dienste neu starten,
 Software aus dem Katalog und Windows-Updates brauchen keine.
 

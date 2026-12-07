@@ -314,7 +314,9 @@ async function deliveryForm(db, c) {
     if (Object.keys(secrets).length) out.secrets = secrets;
   }
   // SNMP-Community der Netzwerksuche: ebenso ein Geheimnis, das nicht in params gehört.
-  if (c.type === "NETWORK_SCAN") {
+  // Kennwort eines lokalen Kontos (LOCALUSER_CREATE/PASSWORD): nur einmal — agent-api.js leert
+  // secret_params gleich nach dieser Zustellung (commandState.secretsDiscardedOnDelivery).
+  if (c.type === "NETWORK_SCAN" || commandState.secretsDiscardedOnDelivery(c.type)) {
     const secrets = openSecrets(c);
     if (Object.keys(secrets).length) out.secrets = secrets;
   }

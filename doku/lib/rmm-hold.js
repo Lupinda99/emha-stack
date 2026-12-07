@@ -311,10 +311,10 @@ async function cancelHold(db, id, { user, reason = "", logAudit = state.logAudit
   }
   const note = `In der Bedenkzeit abgebrochen von ${user}${why ? `: ${why}` : ""}`;
   if (hold.kind === "command") {
-    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE id = $1 AND status = 'held'`,
+    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2, secret_params = '' WHERE id = $1 AND status = 'held'`,
       [hold.command_id, note]);
   } else if (hold.kind === "command_batch") {
-    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE hold_id = $1 AND status = 'held'`,
+    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2, secret_params = '' WHERE hold_id = $1 AND status = 'held'`,
       [hold.id, note]);
   } else if (hold.kind === "job_run" && hold.job_run_id) {
     await require("../rmm/job-engine").cancelRun(db, hold.job_run_id, { actor: user, logAudit });
@@ -349,7 +349,7 @@ async function releaseCommandRow(db, cmd) {
   const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [cmd.agent_id])).rows[0];
   const why = await require("../rmm/command-queue").refusal(db, agent, cmd.type, { source: cmd.source, params: cmd.params || {} });
   if (why) {
-    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE id = $1 AND status = 'held'`,
+    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2, secret_params = '' WHERE id = $1 AND status = 'held'`,
       [cmd.id, `Nach der Bedenkzeit abgewiesen: ${why}`]);
     return { error: why };
   }

@@ -89,8 +89,39 @@ function taskChangeError(path, action) {
   return null;
 }
 
+// Lokale Benutzer (Agent 2.9, Abgleich Nr. 32). Benutzer und Gruppen werden über ihre SID angesprochen
+// (sprachunabhängig — „Administratoren“/„Administrators“ —, eindeutig, ohne Sonderzeichen); nur der Name
+// eines NEUEN Kontos ist Text. Dieselben Regeln prüft der Agent (Core/LocalUserRules.cs, Testfälle gleich
+// halten in agent29-localusers.test.js und LocalUserRulesTests.cs). Ob eine SID wirklich ein LOKALES Konto
+// ist und ob das letzte aktive Administratorkonto betroffen wäre, weiß nur das Gerät.
+const LOCAL_USER_SID_RE = /^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10}$/;
+const LOCAL_GROUP_SID_RE = /^S-1-5-(?:32-\d{3}|21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10})$/;
+// Windows erlaubt bis 20 Zeichen ohne " / \ [ ] : ; | = , + * ? < > @; wir nehmen die engere Form ohne
+// Leerzeichen und ohne Punkt am Ende.
+const LOCAL_USER_NAME_RE = /^[A-Za-z0-9ÄÖÜäöüß](?:[A-Za-z0-9ÄÖÜäöüß._-]{0,18}[A-Za-z0-9ÄÖÜäöüß_-])?$/;
+// Eingebaute Konten nach RID (letzter Teil der SID): nie ändern, egal wie sie umbenannt wurden.
+const PROTECTED_LOCAL_RIDS = { 500: "eingebautes Administratorkonto", 501: "Gastkonto", 503: "DefaultAccount", 504: "WDAGUtilityAccount" };
+const ADMINS_GROUP_SID = "S-1-5-32-544";
+function localUserProtection(sid) {
+  const m = /-(\d+)$/.exec(String(sid || ""));
+  const what = m ? PROTECTED_LOCAL_RIDS[Number(m[1])] : null;
+  return what ? `Das ${what} wird hier nicht geändert.` : null;
+}
+// Kennwort eines lokalen Kontos: nur die Form. Die Kennwortrichtlinie des Geräts prüft Windows selbst. Die
+// Meldung nennt den Wert nie.
+const LOCAL_PASSWORD_MIN = 8;
+const LOCAL_PASSWORD_MAX = 127;
+function localPasswordError(pw) {
+  if (typeof pw !== "string" || pw.length < LOCAL_PASSWORD_MIN || pw.length > LOCAL_PASSWORD_MAX || /[\u0000-\u001f\u007f]/.test(pw)) {
+    return `Kennwort: ${LOCAL_PASSWORD_MIN} bis ${LOCAL_PASSWORD_MAX} Zeichen, keine Steuerzeichen.`;
+  }
+  return null;
+}
+const LOCAL_USER_SID_SPEC = { kind: "text", max: 80, re: LOCAL_USER_SID_RE };
+const protectedSidCheck = (p) => localUserProtection(p.sid);
+
 const COMMAND_TYPES = {
-  RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
+  RUN_INVENTORY:  { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RESTART_SERVICE: { label: "Dienst neu starten",  expiresMinutes: 30,      params: { service: "string" }, permission: "rmm.command.service", lane: "interactive", flag: "service_restart_command" },
   REBOOT:          { label: "Neustart",            expiresMinutes: 10,      params: {},                    permission: "rmm.command.reboot", lane: "job", flag: "reboot_command" },
@@ -199,6 +230,32 @@ const COMMAND_TYPES = {
       return null;
     },
   },
+
+  // Lokale Benutzer (Agent 2.9, Abgleich Nr. 32). Eigenes Recht rmm.localusers.manage (Vorgabe: nur
+  // Admins), alle nur über die eigene Route POST /api/agents/:id/localusers (localusers-routes.js) —
+  // dort und nur dort kommt das Kennwort als Geheimnis dazu (secretsOnce: verschlüsselt in secret_params,
+  // nach der Zustellung verworfen, nie in params, Audit, Ausgabe oder Fehlermeldung). Ändern heißt ein
+  // Konto mit Rechten ausstatten → Skript-Richtlinie und Signaturpflicht wie PROCESS_START. Löschen gibt es
+  // bewusst nicht (Auftrag nennt es nicht; Sperren reicht und ist umkehrbar).
+  LOCALUSER_LIST:     { label: "Lokale Benutzer anzeigen", expiresMinutes: 5, permission: "rmm.localusers.manage", lane: "interactive", capability: "toolsEnabled",
+                        audit: "read", result: true, dedicatedRoute: true, minAgent: "2.9.0", params: {} },
+  LOCALUSER_CREATE:   { label: "Lokalen Benutzer anlegen", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0", secretsOnce: ["password"],
+                        params: {
+                          name: { kind: "text", max: 20, re: LOCAL_USER_NAME_RE },
+                          fullName: { kind: "text", max: 100, re: /^[^"\\]*$/, optional: true },
+                          groups: { kind: "list", maxItems: 10, item: { kind: "text", max: 80, re: LOCAL_GROUP_SID_RE }, optional: true },
+                          mustChange: { kind: "bool", optional: true },
+                        } },
+  LOCALUSER_PASSWORD: { label: "Kennwort eines lokalen Benutzers setzen", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0", secretsOnce: ["password"],
+                        params: { sid: LOCAL_USER_SID_SPEC, mustChange: { kind: "bool", optional: true } }, check: protectedSidCheck },
+  LOCALUSER_ENABLE:   { label: "Lokalen Benutzer sperren/entsperren", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0",
+                        params: { sid: LOCAL_USER_SID_SPEC, enabled: { kind: "bool" } }, check: protectedSidCheck },
+  LOCALUSER_GROUP:    { label: "Gruppenmitgliedschaft ändern", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0",
+                        params: { sid: LOCAL_USER_SID_SPEC, group: { kind: "text", max: 80, re: LOCAL_GROUP_SID_RE }, member: { kind: "bool" } }, check: protectedSidCheck },
 
   // Windows Update (Kap. 90–94). Suchen ist harmlos und läuft mit patchMode "scan"; Installieren von
   // Hand ebenso (ein Techniker entscheidet ausdrücklich), automatisch nur mit approve/auto
@@ -378,6 +435,10 @@ const SIGNED_ALWAYS = [
   // Review Paket B Nr. 3: bestehende Aufgaben ausführen, schalten, löschen — sonst baut ein manipulierter
   // Kanal ohne Signatur Schutz ab (Backup-/Virenschutz-Aufgaben) oder startet vorhandene SYSTEM-Aufgaben.
   "TASK_RUN", "TASK_ENABLE", "TASK_DELETE",
+  // Abgleich Nr. 32: lokale Konten anlegen, Kennwort setzen, sperren/entsperren, Gruppen ändern — ein
+  // manipulierter Kanal könnte sonst ein Administratorkonto mit bekanntem Kennwort anlegen. Die Signatur
+  // bindet auch das Kennwort (secrets_sha256 über {password, salt}).
+  "LOCALUSER_CREATE", "LOCALUSER_PASSWORD", "LOCALUSER_ENABLE", "LOCALUSER_GROUP",
 ];
 // Neustart, Herunterfahren und die Neustart-Rückfrage (startet ohne angemeldeten Benutzer sofort neu).
 const SIGNED_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
@@ -534,6 +595,15 @@ function paramsMinAgent(type, params) {
   const p = params && typeof params === "object" ? params : {};
   if (["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"].includes(type) && p.runAs === "user") return "2.9.0";
   return null;
+}
+
+// Typen, deren Geheimnisse (Kennwort eines lokalen Kontos) nur EINMAL zugestellt werden: agent-api.js
+// leert secret_params gleich nach der Zustellung. Geht die Antwort verloren, scheitert die zweite
+// Zustellung auf dem Gerät („Kennwort fehlt“, Signatur passt nicht) — lieber das als ein Kennwort, das
+// bis zum Ergebnis in der Datenbank liegt.
+function secretsDiscardedOnDelivery(type) {
+  const def = commandDef(type);
+  return Boolean(def && Array.isArray(def.secretsOnce) && def.secretsOnce.length);
 }
 
 // Läuft der Befehl in der Sitzung des angemeldeten Benutzers? (Audit, Geheimnis-Sperre)
@@ -694,4 +764,6 @@ module.exports = {
   KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
   paramsMinAgent, runsAsUser, runContextText, registryAccess, taskChangeError,
+  localUserProtection, localPasswordError, LOCAL_USER_NAME_RE, LOCAL_USER_SID_RE, LOCAL_GROUP_SID_RE, ADMINS_GROUP_SID,
+  LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery,
 };

@@ -62,6 +62,10 @@ internal static class SignaturePolicy
         // ein manipulierter Server-Kanal ohne Signatur Schutz ab (Backup-/Virenschutz-Aufgaben) oder
         // startet beliebige vorhandene SYSTEM-Aufgaben.
         "TASK_RUN", "TASK_ENABLE", "TASK_DELETE",
+        // Abgleich Nr. 32: lokale Konten anlegen, Kennwort setzen, sperren/entsperren, Gruppen ändern — sonst
+        // legte ein manipulierter Kanal ein Administratorkonto mit bekanntem Kennwort an. Die Befehlssignatur
+        // bindet das Kennwort über secrets_sha256.
+        "LOCALUSER_CREATE", "LOCALUSER_PASSWORD", "LOCALUSER_ENABLE", "LOCALUSER_GROUP",
     };
 
     // Auf Servern und Domänencontrollern: Neustart (Format §5) und alles, was auf dasselbe

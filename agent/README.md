@@ -594,3 +594,36 @@ Aufgabenpfade, XML je Auslöser, Liste aus echter `Get-ScheduledTask`-Ausgabe). 
    .reg lässt sich auf einem anderen PC importieren; Export > 4 MB → klare Ablehnung.
 4. **Aufgaben:** Liste deutsch/englisch identisch; anlegen täglich 03:00 als SYSTEM → in der Aufgabenplanung unter
    `\EMHA\Aufgaben\`, „Ausführen“ startet sie, Aus/Ein, Löschen; `\EMHA\Collector Inventar` hat keine Knöpfe.
+5. **Lokale Benutzer** (Abschnitt unten): siehe „Pflicht-Test (2.9, lokale Benutzer)“.
+
+## Agent 2.9.0 — Lokale Benutzer (gebaut, Rollout nach Code-Signing)
+
+RMM-Abgleich Nr. 32. Befehle **`LOCALUSER_LIST`** (Werkzeug-Richtlinie, keine Signatur), **`LOCALUSER_CREATE`**,
+**`LOCALUSER_PASSWORD`**, **`LOCALUSER_ENABLE`**, **`LOCALUSER_GROUP`** (Skript-Richtlinie, immer signaturpflichtig,
+`SignaturePolicy.Always`). Nur über `POST /api/agents/:id/localusers` (doku `rmm/localusers-routes.js`), Recht
+`rmm.localusers.manage` (Vorgabe nur Admins), Kundenkreis „nur Unbeschränkte“. Kein Löschen.
+
+- **Kennwort:** nie in `params`, sondern als Geheimnis (`secret_params`, AES-GCM) mit Zufallssalz; die Signatur
+  bindet es über `secrets_sha256`. doku stellt es genau einmal zu und leert `secret_params` beim Abruf
+  (`DISCARD_SECRETS_SQL`), beim Ablauf und beim Abbrechen. Fehlt es beim Agenten → `failed` „Kennwort fehlt“.
+  Der Agent übergibt es per `NetUserAdd`/`NetUserSetInfo(1003)` als Speicherblock (danach überschrieben), nie
+  über eine Befehlszeile; kein Log und kein Ergebnis nennt es.
+- **Regeln** (`Core/LocalUserRules.cs`, gleich mit doku `command-state.js`): Konten per SID; eingebaute Konten
+  nach RID (500, 501, 503, 504) und lokale Dienst-Anmeldekonten (`Win32_Service.StartName` `.\x`/`RECHNER\x`)
+  sind geschützt; das letzte aktive lokale Konto in `S-1-5-32-544` lässt sich weder sperren noch aus der Gruppe
+  nehmen (Domänenkonten zählen nicht). Jede Änderung prüft auf einem frisch gelesenen Zustand.
+- **Lesen:** `Get-LocalUser`/`Get-LocalGroup` (64-Bit-PowerShell, Modul LocalAccounts), Mitglieder per
+  `NetLocalGroupGetMembers`. „Bei nächster Anmeldung ändern“ per ADSI `PasswordExpired = 1`.
+
+**Tests:** `LocalUserRulesTests` (xUnit), doku `agent29-localusers.test.js`, settings `roles-localusers.test.js`.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, lokale Benutzer)
+
+1. Liste deutsch und englisch: Administrator/Gast/DefaultAccount/WDAGUtilityAccount „geschützt“, Gruppen und
+   letzte Anmeldung stimmen; ein Dienst unter `.\svc` → Konto geschützt.
+2. Anlegen mit Gruppe „Administratoren“ und „bei Anmeldung ändern“ → Anmeldung verlangt neues Kennwort;
+   zu kurzes Kennwort nach Richtlinie → klare Meldung, kein halbes Konto.
+3. Kennwort setzen, sperren/entsperren, Gruppe hinzu/weg; letzter aktiver Admin sperren → abgelehnt.
+4. Kennwort taucht nicht auf: Agent-Log, Ereignisanzeige (4688-Befehlszeilen), doku-Verlauf, `rmm_commands`
+   (`secret_params` nach Zustellung leer).
+5. In `enforce` ohne Signatur → keine Änderung; alter Agent (2.8) → Werkzeug zeigt „Ab Agent 2.9“.

@@ -236,17 +236,20 @@ function collectedAtOrNull(value) {
 // 864.000 Befehlen: 0,5–1 s je Abruf; bei 3.000 Agenten kommen 120 Abrufe pro Sekunde). Beide
 // laufen jetzt über den partiellen Index idx_commands_open (Migration 040), der nur offene Befehle
 // enthält; getrennt bleibt der Plan auch dann stabil, wenn der Planer das OR nicht auflöst.
+// Abgelaufen heißt: läuft nie mehr — die geheimen Parameter braucht niemand mehr (Kap. 88).
 const POLL_EXPIRE_SQL = [
-  `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+  `UPDATE rmm_commands SET status = 'expired', finished_at = now(), secret_params = ''
     WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at < now()`,
   // Der running-Zombie. Mit Karenz, siehe command-state.js.
-  `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+  `UPDATE rmm_commands SET status = 'expired', finished_at = now(), secret_params = ''
     WHERE agent_id = $1 AND status = 'running'
       AND GREATEST(expires_at, CASE WHEN run_limit_seconds > 0
                                     THEN COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval
                                     ELSE expires_at END)
           + ($2 || ' minutes')::interval < now()`,
 ];
+// Kennwörter lokaler Konten (command-state.js secretsOnce) gleich nach der Zustellung verwerfen.
+const DISCARD_SECRETS_SQL = `UPDATE rmm_commands SET secret_params = '' WHERE id = ANY($1::uuid[]) AND secret_params <> ''`;
 
 // Prüfskripte des Check-Laufs (source 'check') laufen je Gerät alle 15 Minuten — 288.000 Ergebnisse
 // am Tag bei 3.000 Geräten, jedes bisher mit eigener Audit-Zeile (Tiefe-Audit A8, Bug 22). Ins
@@ -1640,7 +1643,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         ({ rows } = await deliver());
         rows = await signatureMatrix(rows);
       }
-      res.json({ commands: await Promise.all(rows.map(withScript)) });
+      const commands = await Promise.all(rows.map(withScript));
+      // Kennwörter lokaler Konten (secretsOnce): nach dem Zusammenstellen der Antwort sofort verwerfen.
+      const once = rows.filter((c) => commandState.secretsDiscardedOnDelivery(c.type)).map((c) => c.id);
+      if (once.length) await pool.query(DISCARD_SECRETS_SQL, [once]);
+      res.json({ commands });
     })
   );
 
@@ -1846,7 +1853,7 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 }
 
 module.exports = {
-  LONG_POLL_MAX_SECONDS, POLL_EXPIRE_SQL, ENDPOINT_LIMITS, normalizeWatch, invalidateWatchCache,
+  LONG_POLL_MAX_SECONDS, POLL_EXPIRE_SQL, DISCARD_SECRETS_SQL, ENDPOINT_LIMITS, normalizeWatch, invalidateWatchCache,
   register, newToken, isEnrollmentToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

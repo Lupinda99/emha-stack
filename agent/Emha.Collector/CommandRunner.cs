@@ -101,6 +101,13 @@ internal static class CommandRunner
         ["TASK_ENABLE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_DELETE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["TASK_CREATE"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(1)),
+        // Lokale Benutzer (Abgleich Nr. 32): ansehen ist ein Werkzeug, ändern gibt einem Konto Rechte →
+        // Skript-Richtlinie (wie doku command-state.js). Das Kennwort kommt als Geheimnis neben params.
+        ["LOCALUSER_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
+        ["LOCALUSER_CREATE"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(3)),
+        ["LOCALUSER_PASSWORD"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(3)),
+        ["LOCALUSER_ENABLE"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(3)),
+        ["LOCALUSER_GROUP"] = new("interactive", "scriptsEnabled", "", TimeSpan.FromMinutes(3)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
@@ -289,6 +296,26 @@ internal static class CommandRunner
                     return TaskTools.Delete(Str(pars, "path"));
                 case "TASK_CREATE":
                     return TaskTools.Create(pars);
+                case "LOCALUSER_LIST":
+                    return LocalUserTools.List(ct);
+                case "LOCALUSER_CREATE":
+                case "LOCALUSER_PASSWORD":
+                {
+                    // Nur einmal zugestellt (doku leert es danach): fehlt es, nicht raten, sondern abbrechen.
+                    var password = command.ValueKind == JsonValueKind.Object && command.TryGetProperty("secrets", out var lsec) ? Str(lsec, "password") : "";
+                    if (password.Length == 0) return new Outcome(false, 2, "Kennwort fehlt (wird nur einmal zugestellt) — bitte neu auslösen");
+                    return type == "LOCALUSER_CREATE"
+                        ? LocalUserTools.Create(pars, password, ct)
+                        : LocalUserTools.SetPassword(Str(pars, "sid"), password, Bool(pars, "mustChange"), ct);
+                }
+                case "LOCALUSER_ENABLE":
+                    if (!(pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("enabled", out var len) && len.ValueKind is JsonValueKind.True or JsonValueKind.False))
+                        return new Outcome(false, 2, "enabled fehlt");
+                    return LocalUserTools.Enable(Str(pars, "sid"), Bool(pars, "enabled"), ct);
+                case "LOCALUSER_GROUP":
+                    if (!(pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("member", out var lm) && lm.ValueKind is JsonValueKind.True or JsonValueKind.False))
+                        return new Outcome(false, 2, "member fehlt");
+                    return LocalUserTools.Group(Str(pars, "sid"), Str(pars, "group"), Bool(pars, "member"), ct);
                 case "TERMINAL_OPEN":
                     return TerminalTools.Open(new ApiClient(serverUrl), Config.LoadCredential(), pars);
                 case "REMOTE_INSTALL":
