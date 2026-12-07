@@ -285,15 +285,20 @@ function register(app, {
   app.get("/api/remote/gate", (req, res) => {
     res.set("Cache-Control", "no-store");
     const user = req.header("X-Authentik-Username") || "";
-    if (user && hasPermission(req, "rmm.remote.desktop")) return res.status(204).end();
+    // Kundenkreis: die MeshCentral-Oberfläche zeigt die Geräte ALLER Kunden — für beschränkte Konten zu
+    // (Fernsteuerung je Gerät bleibt über /api/agents/:id/… möglich). Ohne Riegel (kein req.scope) wie bisher.
+    const restricted = Boolean(req.scope && !req.scope.all);
+    if (user && !restricted && hasPermission(req, "rmm.remote.desktop")) return res.status(204).end();
     if (user && forwardedPath(req) === "/") {
       logAudit(pool, {
         entityType: "request", entityName: "Fernsteuerung (remote)", action: "denied",
-        detail: "Recht rmm.remote.desktop fehlt", actor: currentUser(req), result: "denied",
+        detail: restricted ? "Konto mit Kundenbeschränkung" : "Recht rmm.remote.desktop fehlt", actor: currentUser(req), result: "denied",
       }).catch((e) => console.error("audit:", e.message));
     }
     res.status(user ? 403 : 401).type("text/plain; charset=utf-8")
-      .send(user ? "Für die Fernsteuerung fehlt dir das Recht „Fernsteuerung (Remote Desktop)“." : "Nicht angemeldet.");
+      .send(!user ? "Nicht angemeldet." : restricted
+        ? "Die Fernsteuerungsoberfläche zeigt alle Kunden und ist für Konten mit Kundenbeschränkung gesperrt."
+        : "Für die Fernsteuerung fehlt dir das Recht „Fernsteuerung (Remote Desktop)“.");
   });
 
   const agentFor = async (req, res) => {

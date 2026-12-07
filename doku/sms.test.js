@@ -170,9 +170,10 @@ test("Tagesdeckel: Zähler heute (Berliner Tag in SQL), Grund im Protokoll", asy
 });
 
 // --- Testversand-Route mit gefälschtem Express und Pool -------------------------------------------
+const withScope = (h) => (req, ...rest) => h(Object.assign(req, { scope: req.scope || require("@emha/stack-core/stack-scope").SYSTEM }), ...rest); // Kundenkreis: unbeschränkt (ohne Riegel)
 function fakeApp() {
   const handlers = {};
-  const reg = (m) => (p, fn) => { handlers[`${m} ${p}`] = fn; };
+  const reg = (m) => (p, fn) => { handlers[`${m} ${p}`] = withScope(fn); };
   return { handlers, get: reg("GET"), post: reg("POST"), put: reg("PUT"), delete: reg("DELETE") };
 }
 function fakeRes() {

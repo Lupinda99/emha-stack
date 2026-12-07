@@ -8,9 +8,10 @@ process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "d".repeat(
 const oncallRoutes = require("./rmm/oncall-routes");
 const notificationRoutes = require("./rmm/notification-routes");
 
+const withScope = (h) => (req, ...rest) => h(Object.assign(req, { scope: req.scope || require("@emha/stack-core/stack-scope").SYSTEM }), ...rest); // Kundenkreis: unbeschränkt (ohne Riegel)
 function fakeApp() {
   const handlers = {};
-  return { handlers, app: new Proxy({}, { get: (_t, m) => (path, h) => { handlers[`${String(m).toUpperCase()} ${path}`] = h; } }) };
+  return { handlers, app: new Proxy({}, { get: (_t, m) => (path, h) => { handlers[`${String(m).toUpperCase()} ${path}`] = withScope(h); } }) };
 }
 function res() {
   const r = { code: 200, body: null };

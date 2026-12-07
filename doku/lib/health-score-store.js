@@ -447,8 +447,9 @@ async function overview(db, { now = Date.now(), limit = 10, scope } = {}) {
 }
 
 // Attention (Console-Fan-out): „Kunde unter 60: <n> Geräte kritisch", Schlüssel mit Tag.
-async function attentionItems(db, { now = Date.now(), link, customer, scope } = {}) {
-  needScope(scope, "attentionItems");
+// Nur Dienstpfad (/api/internal/*, Console-Fan-out — spätere Welle): rechnet ausdrücklich mit SYSTEM.
+async function attentionItems(db, { now = Date.now(), link, customer } = {}) {
+  const scope = SYSTEM;
   const today = hs.berlinDay(now);
   const { rows } = await db.query(
     `SELECT DISTINCT ON (h.customer_id) h.customer_id, to_char(h.day, 'YYYY-MM-DD') AS day, h.score,

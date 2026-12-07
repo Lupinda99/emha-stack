@@ -18,14 +18,17 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       customerId: intId(req.query.customerId), status: req.query.status === "all" ? "all" : "waiting",
       limit: req.query.status === "all" ? 50 : 100, scope: scopeOf(req),
     });
-    for (const h of items) h.can_cancel = h.status === "waiting" && hasPermission(req, rmmHold.cancelPermission(h, h.command_type));
+    // Kundenkreis: Anträge ohne Kunden (global) sehen Beschränkte, abbrechen nur Unbeschränkte.
+    const all = scopeOf(req).all;
+    for (const h of items) h.can_cancel = h.status === "waiting" && (all || h.customer_id != null) && hasPermission(req, rmmHold.cancelPermission(h, h.command_type));
     res.json({ items, holdMinutes: rmmHold.holdMinutes() });
   });
 
   app.post("/api/rmm/holds/:id/cancel", async (req, res) => {
     const id = intId(req.params.id);
     const hold = id ? (await pool.query(
-      `SELECT h.*, c.type AS command_type FROM rmm_holds h LEFT JOIN rmm_commands c ON c.id = h.command_id WHERE h.id = $1`, [id])).rows[0] : null;
+      `SELECT h.*, c.type AS command_type FROM rmm_holds h LEFT JOIN rmm_commands c ON c.id = h.command_id
+        WHERE h.id = $1 AND ${scopeOf(req).sql("h.customer_id")}`, [id])).rows[0] : null;
     if (!hold) return res.status(404).json({ error: "Antrag nicht gefunden." });
     if (!requirePermission(req, res, rmmHold.cancelPermission(hold, hold.command_type))) return;
     const out = await rmmHold.cancelHold(pool, id, { user: currentUser(req), reason: req.body?.reason, logAudit });

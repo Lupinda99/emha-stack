@@ -555,8 +555,9 @@ async function summaryTile(db, customerId, { url } = {}) {
 }
 
 // Attention (Console-Fan-out): „n Geräte mit verbotener Software“ (warning), Schlüssel mit Tag.
-async function attentionItems(db, { now = Date.now(), link, customer, scope } = {}) {
-  needScope(scope, "attentionItems");
+// Nur Dienstpfad (/api/internal/*, Console-Fan-out — spätere Welle): rechnet ausdrücklich mit SYSTEM.
+async function attentionItems(db, { now = Date.now(), link, customer } = {}) {
+  const scope = SYSTEM;
   const { rows } = await db.query(
     `SELECT a.customer_id, count(DISTINCT c.agent_id)::int AS n
        FROM rmm_compliance c

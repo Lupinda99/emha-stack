@@ -27,6 +27,7 @@ const deviceMatch = require("../device-match");
 const { kindOf } = require("../public/device-page-ui.js");
 const { isoWeek } = require("./deadline-digest");
 const { alive } = require("./alive-customer");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 
 // --- Reiner Teil ---------------------------------------------------------------------------------
 
@@ -218,14 +219,16 @@ async function loadCoverageRows(db, { customerIds = null, scope } = {}) {
   return rows;
 }
 
-async function coverageForCustomer(db, customerId, scope) {
-  return coverageOf(await loadCoverageRows(db, { customerIds: [customerId], scope }));
+// Nur Dienstpfad (/api/internal/*, Console-Fan-out — spätere Welle): rechnet ausdrücklich mit SYSTEM.
+async function coverageForCustomer(db, customerId) {
+  return coverageOf(await loadCoverageRows(db, { customerIds: [customerId], scope: SYSTEM }));
 }
 
 // Verwaiste Geräte je Kunde (lokale id → Anzahl), für die Attention-Liste.
-async function orphanCountsByCustomer(db, scope) {
+// Nur Dienstpfad (/api/internal/*, Console-Fan-out — spätere Welle): rechnet ausdrücklich mit SYSTEM.
+async function orphanCountsByCustomer(db) {
   const by = new Map();
-  for (const r of await loadCoverageRows(db, { scope })) {
+  for (const r of await loadCoverageRows(db, { scope: SYSTEM })) {
     if (r.has_agent || r.rmm_exempt || !isAgentCapable(r.geraetetyp, r.os)) continue;
     by.set(r.customer_id, (by.get(r.customer_id) || 0) + 1);
   }

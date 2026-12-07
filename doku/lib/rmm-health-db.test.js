@@ -118,6 +118,7 @@ if (!enabled) {
   test("tab-counts: Länge der Listen dahinter (Kunden mit Agent, Geräte ohne gelöschte Kunden, offene Alarme)", async () => {
     const express = require("express");
     const app = express();
+    app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
     require("./rmm-health-routes").register(app, { pool: db.pool, requirePermission: () => true });
     const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
     try {

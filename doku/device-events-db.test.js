@@ -160,7 +160,7 @@ if (!enabled) {
 
   test("Aktivitäten: Art device je Bereich, Kundenbindung, frühere Agenten des Geräts, gelöschtes Gerät bleibt beim Agenten", async () => {
     const load = async (scope, kind = "device") => data.loadActivity(db.pool, scope, { customerId: scope.customerId, kind, days: null, before: null, limit: 50 });
-    const resolved = async (customerId, device) => (await data.resolveScope(db.pool, { customerId, device })).scope;
+    const resolved = async (customerId, device) => (await data.resolveScope(db.pool, { customerId, device }, require("@emha/stack-core/stack-scope").SYSTEM)).scope;
     const dev = await load(await resolved(ids.A, { kind: "g", id: ids.gA }));
     assert.equal(dev.rows.length, 4);
     assert.ok(dev.rows.every((r) => r.kind === "device" && r.sub && r.device === String(ids.gA)));
@@ -214,7 +214,7 @@ if (!enabled) {
     const bundles = (await q(`SELECT agent_id, count(*)::int AS n FROM rmm_device_events WHERE customer_id = $1 AND detail->>'demo' = 'bundle' GROUP BY agent_id, date_trunc('minute', at)`, [cid])).rows;
     assert.equal(bundles.length, 1, "Bündelgruppe nur an Arbeitsplätzen (kein Server)");
     assert.ok(bundles[0].n >= 12, "mehr als 10 Programme in derselben Minute");
-    const resolved = (await data.resolveScope(db.pool, { customerId: cid, device: { kind: "g", id: g } })).scope;
+    const resolved = (await data.resolveScope(db.pool, { customerId: cid, device: { kind: "g", id: g } }, require("@emha/stack-core/stack-scope").SYSTEM)).scope;
     const feed = await data.loadActivity(db.pool, resolved, { customerId: cid, kind: "device", days: 90, before: null, limit: 50 });
     assert.ok(feed.rows.length >= 10 && feed.rows.every((r) => r.title && r.sub));
   });
