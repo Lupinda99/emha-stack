@@ -56,7 +56,9 @@ const WRITE_DERIVED = ["doku.delete", "doku.export", "doku.m365"];
 // über die Neustart-Bremse hinaus. Bewusst in keiner rmm-*-Gruppe: nur Admins oder eine Rolle.
 // rmm.notaus.loesen (Review M2): einen Notaus wieder aufheben — auslösen darf jeder mit
 // rmm.flags.edit, lösen standardmäßig nur ein Admin.
-const ROLE_ONLY = ["rmm.mass.unlimited", "rmm.notaus.loesen"];
+// rmm.localusers.manage (Agent 2.9, Abgleich Nr. 32): lokale Konten auf Geräten anlegen/sperren/Kennwort
+// setzen — Vorgabe nur Admins, deshalb ebenfalls in keiner rmm-*-Gruppe.
+const ROLE_ONLY = ["rmm.mass.unlimited", "rmm.notaus.loesen", "rmm.localusers.manage"];
 const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets", "doku.secrets-edit", ...WRITE_DERIVED, ...ROLE_ONLY]);
 
 // Alles außer reinem Ansehen zählt als Schreibrecht und fällt mit doku-readonly weg.

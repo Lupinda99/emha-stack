@@ -45,7 +45,7 @@ async function requestCancel(db, { cmd, agent, user, logAudit }) {
   // abbrechen wie einen wartenden (die Oberfläche tut das, wenn das Signieren abgebrochen wird).
   if (cmd.status === "queued" || cmd.status === "awaiting_signature") {
     const { rows } = await db.query(
-      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), signature_payload = NULL
+      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), signature_payload = NULL, secret_params = ''
         WHERE id = $1 AND status IN ('queued', 'awaiting_signature') RETURNING id`,
       [cmd.id]);
     if (rows.length > 0) {

@@ -868,14 +868,14 @@ async function uploadTrustlist(db, { signed, user, logAudit = null, now = new Da
 
 async function expireOne(db, id) {
   await db.query(
-    `UPDATE rmm_commands SET status = 'expired', finished_at = now(), signature_payload = NULL,
+    `UPDATE rmm_commands SET status = 'expired', finished_at = now(), signature_payload = NULL, secret_params = '',
             output = 'Nicht signiert — nach ${SIGN_WINDOW_MINUTES} Minuten verworfen.'
       WHERE id = $1 AND status = 'awaiting_signature'`, [id]);
 }
 
 async function expireAwaiting(db, { logAudit = null } = {}) {
   const { rows } = await db.query(
-    `UPDATE rmm_commands c SET status = 'expired', finished_at = now(), signature_payload = NULL,
+    `UPDATE rmm_commands c SET status = 'expired', finished_at = now(), signature_payload = NULL, secret_params = '',
             output = 'Nicht signiert — nach ${SIGN_WINDOW_MINUTES} Minuten verworfen.'
       FROM rmm_agents a
      WHERE a.id = c.agent_id AND c.status = 'awaiting_signature' AND c.created_at < now() - interval '${SIGN_WINDOW_MINUTES} minutes'

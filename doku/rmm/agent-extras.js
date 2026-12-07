@@ -53,7 +53,9 @@ async function snmpFor(pool, agent) {
 }
 
 async function watchExtras(pool, agent) {
-  return { probes: await probesFor(pool, agent.customer_id), snmp: await snmpFor(pool, agent) };
+  // Proben, die der Agent noch nicht kennt (minAgent), gar nicht erst schicken (Agent 2.9, Abgleich Nr. 15/17).
+  const probes = (await probesFor(pool, agent.customer_id)).filter((p) => checks.probeKnownBy(agent.agent_version, p.type));
+  return { probes, snmp: await snmpFor(pool, agent) };
 }
 
 // --- Messwerte: Eingangstür ------------------------------------------------------------------

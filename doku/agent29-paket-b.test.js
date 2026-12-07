@@ -93,7 +93,16 @@ test("PROCESS_START: nur eine .exe mit Laufwerkspfad", () => {
 });
 
 test("REG_SEARCH / REG_EXPORT: Parameter", () => {
-  ok("REG_SEARCH", { hive: "HKLM", pattern: "Mozilla" });
+  ok("REG_SEARCH", { hive: "HKLM", path: "SOFTWARE\\Mozilla", pattern: "Mozilla" });
+  // Review Nr. 10 (Rest, Auftrag w4 agent-b2): in HKLM/HKU erst ab zwei Ebenen.
+  for (const path of [undefined, "SOFTWARE", "SOFTWARE\\", " \\SOFTWARE"]) bad("REG_SEARCH", { hive: "HKLM", ...(path === undefined ? {} : { path }), pattern: "x" });
+  bad("REG_SEARCH", { hive: "HKU", path: "S-1-5-18", pattern: "x" });
+  ok("REG_SEARCH", { hive: "HKCU", pattern: "x" });
+  ok("REG_SEARCH", { hive: "HKCR", path: "CLSID", pattern: "x" });
+  bad("REG_EXPORT", { transferId: "00000000-0000-4000-8000-000000000000", hive: "HKU", path: "S-1-5-18" });
+  assert.match(cs.registryDepthError("HKLM", "SOFTWARE"), /zwei Ebenen/);
+  assert.equal(cs.registryDepthError("HKLM", "SOFTWARE\\Firma"), null);
+  assert.equal(cs.registryDepthError("HKCC", ""), null);
   ok("REG_SEARCH", { hive: "HKU", path: "S-1-5-18\\Software", pattern: "x", in: ["keys", "data"], max: 500, timeoutSeconds: 120 });
   bad("REG_SEARCH", { hive: "HKLM" });
   bad("REG_SEARCH", { hive: "HKLM", pattern: "x", in: ["files"] });
@@ -233,7 +242,7 @@ test("Review Nr. 1: Sperrliste Registry — SAM, SECURITY, LSA-Geheimnisse, Agen
   ok("REG_EXPORT", { transferId: T, hive: "HKLM", path: "SOFTWARE\\Mozilla" });
   bad("REG_SEARCH", { hive: "HKLM", path: "SECURITY", pattern: "x" });
   bad("REG_SEARCH", { hive: "HKU", pattern: "x" });                               // alle Benutzer-Hives
-  ok("REG_SEARCH", { hive: "HKLM", pattern: "x" });                               // Agent überspringt gesperrte Teile
+  ok("REG_SEARCH", { hive: "HKLM", path: "SYSTEM\\CurrentControlSet", pattern: "x" }); // Agent überspringt gesperrte Teile
   bad("REG_LIST", { hive: "HKLM", path: "SAM\\SAM" });
   ok("REG_LIST", { hive: "HKLM", path: "SYSTEM" });
   ok("REG_LIST", { hive: "HKU", path: "S-1-5-21-1-2-3-1001\\Software" });       // Ansehen bleibt (Bestand)
@@ -254,4 +263,11 @@ test("Review Nr. 3/4: Aufgabenpfade — relative Bestandteile, Agent-Ordner, Sch
   bad("TASK_ENABLE", { path: "\\Microsoft\\Windows\\UpdateOrchestrator\\Schedule Scan", enabled: false });
   ok("TASK_ENABLE", { path: "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater", enabled: false });
   bad("TASK_DELETE", { path: "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater" });
+});
+
+test("Review Nr. 13: Liste der Aufgaben zeigt „Programm inzwischen beschreibbar“", () => {
+  const ui = fs.readFileSync(path.join(__dirname, "public", "rmm-tasks-ui.js"), "utf8");
+  assert.match(ui, /t\.writable \? `<div class="text-xs">\$\{rmmStatusBadge\("warn", "Programm inzwischen beschreibbar"\)\} <span class="muted">\$\{escapeHtml\(t\.writable\)\}/);
+  const access = fs.readFileSync(path.join(__dirname, "public", "rmm-access-ui.js"), "utf8");
+  assert.match(access, /const regDeep = !\["HKLM", "HKU"\]\.includes\(hive\) \|\| parts\.filter\(\(x\) => x\.trim\(\)\)\.length >= 2;/);
 });

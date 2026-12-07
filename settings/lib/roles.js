@@ -72,8 +72,9 @@ const TEMPLATES = [
     description: "Wie Techniker, dazu alle RMM-Werkzeuge (Konsole, Skripte, Updates, Fernsteuerung).",
     // Ohne rmm.mass.unlimited (Tiefen-Audit A8, P1-2: Massen-Neustarts über 100 Geräte, auf
     // Servern/DCs und über die Neustart-Bremse hinaus) und rmm.notaus.loesen (Notaus aufheben) —
-    // beides vergibt ein Admin ausdrücklich.
-    permissions: [...STD, ...ALL_KEYS.filter((k) => k.startsWith("rmm.") && !["rmm.mass.unlimited", "rmm.notaus.loesen"].includes(k)), ...TECH_EXTRA],
+    // beides vergibt ein Admin ausdrücklich. Ebenso rmm.localusers.manage (lokale Konten auf Geräten, Agent 2.9):
+    // Vorgabe nur Admins.
+    permissions: [...STD, ...ALL_KEYS.filter((k) => k.startsWith("rmm.") && !["rmm.mass.unlimited", "rmm.notaus.loesen", "rmm.localusers.manage"].includes(k)), ...TECH_EXTRA],
   },
   {
     name: "Werkstatt",

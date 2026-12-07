@@ -1215,7 +1215,10 @@ app.use(scopes.errorHandler());
 // so it's exactly the kind of internal/library detail (stack traces, SQL fragments, parser
 // internals) that shouldn't leak into an API response.
 app.use((err, req, res, next) => {
-  console.error("Unhandled route error:", err);
+  // Ein unlesbarer JSON-Rumpf trägt den Rohtext in err.body — der kann Kennwörter enthalten (lokale
+  // Benutzer, Abgleich Nr. 32). Ins Protokoll nur Art, Methode und Pfad.
+  if (err && err.type === "entity.parse.failed") console.error("Unlesbarer Anfrage-Rumpf:", req.method, req.path);
+  else console.error("Unhandled route error:", err);
   if (res.headersSent) return next(err);
   // Audit 2026-09-23: Upload-Grenzen von multer (Datei > 5 MB, unerwartetes Dateifeld) tragen kein
   // err.status und endeten deshalb als "interner Fehler" samt Verlaufseintrag — es ist aber eine

@@ -218,7 +218,9 @@ const AGENT_ALWAYS = ["RUN_POWERSHELL", "RUN_CMD", "RUN_SCRIPT", "TERMINAL_OPEN"
   "FILE_PUSH", "FILE_MKDIR", "FILE_RENAME", "FILE_COPY", "FILE_MOVE", "FILE_DELETE",
   "REG_SET_VALUE", "REG_DELETE_VALUE", "REG_CREATE_KEY", "REG_DELETE_KEY", "REMOTE_INSTALL",
   // Agent 2.9 (Paket B): Programm starten, Aufgabe mit Befehl hinterlegen.
-  "PROCESS_START", "TASK_CREATE", "TASK_RUN", "TASK_ENABLE", "TASK_DELETE"];
+  "PROCESS_START", "TASK_CREATE", "TASK_RUN", "TASK_ENABLE", "TASK_DELETE",
+  // Abgleich Nr. 32: lokale Konten ändern.
+  "LOCALUSER_CREATE", "LOCALUSER_PASSWORD", "LOCALUSER_ENABLE", "LOCALUSER_GROUP"];
 const AGENT_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
 
 test("Signaturpflicht je Typ: genau die Liste des Agenten 2.8 (immer bzw. nur auf Servern)", () => {

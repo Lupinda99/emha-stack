@@ -1189,13 +1189,34 @@ etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale 
 - **Werkzeuge › Registry:** **Suchen …** findet Text in Schlüsseln, Wertnamen und Daten ab dem geöffneten Schlüssel;
   **Exportieren (.reg)** lädt den geöffneten Schlüssel als .reg-Datei herunter (höchstens 4 MB). Nicht durchsucht
   und nicht exportiert werden die Kontendatenbank (SAM), die LSA-Geheimnisse (SECURITY), die Schlüssel des Agenten
-  und die Benutzerprofile unter HKU.
+  und die Benutzerprofile unter HKU. In HKLM und HKU gehen Suche und Export erst ab zwei Ebenen
+  (z. B. `HKLM\SOFTWARE\Hersteller`) — eine Suche über ganz HKLM\SOFTWARE dauerte Minuten.
 - **Werkzeuge › Geplante Aufgaben:** Liste mit Status, Auslöser, letztem und nächstem Lauf; **Ausführen**,
   **Aus-/Einschalten**, **Löschen …** — jeweils mit einer Unterschrift. Aufgaben von Windows nur schalten, die für
   Virenschutz, Updates und Sicherung nur ausführen und einschalten, die des Agenten gar nicht.
   **Aufgabe anlegen …** legt eine Aufgabe im Ordner des Agenten in der Aufgabenplanung an (Unterordner „Aufgaben“;
   täglich, wöchentlich, einmal, bei Anmeldung, beim Systemstart) — mit dem Recht „Skripte ausführen“ und einer
-  Unterschrift. Wird der Agent deinstalliert, verschwinden diese Aufgaben mit.
+  Unterschrift. Wird der Agent deinstalliert, verschwinden diese Aufgaben mit. Kann das Programm einer
+  SYSTEM-Aufgabe inzwischen jemand außer Administratoren ändern (etwa nach einem Update mit schlampigen
+  Ordnerrechten), steht bei der Aufgabe **„Programm inzwischen beschreibbar“** — dann die Rechte am Ordner
+  richten oder die Aufgabe ausschalten.
+- **Werkzeuge › Lokale Benutzer** (Recht „Lokale Benutzer verwalten“, ab Werk nur Admins): lokale Konten des
+  Geräts mit Status, Gruppen, letzter Anmeldung und Kennwortablauf; **Benutzer anlegen …**, **Kennwort setzen …**,
+  **Sperren/Entsperren**, **Gruppen …** — jeweils mit einer Unterschrift. Das Kennwort geht nur an das Gerät und
+  wird danach nirgends gespeichert; wer es weitergeben muss, kopiert es vorher (Kopieren-Knopf am Feld). Nicht
+  geändert werden das eingebaute Administratorkonto (dafür gibt es LAPS), Gast, DefaultAccount,
+  WDAGUtilityAccount und Konten, unter denen ein Dienst läuft; das letzte aktive lokale Administratorkonto lässt
+  sich weder sperren noch aus „Administratoren“ nehmen. Domänenkonten erscheinen nicht. Löschen gibt es hier nicht.
+- **Werkzeuge › Zertifikate** (Recht „Dienste ansehen“): Zertifikate der Computer-Speicher (Eigene, Webhosting,
+  Zwischen- und Stammzertifizierungsstellen) mit Ablauf, Aussteller, Zweck und Daumenabdruck; nur lesend — ob ein
+  privater Schlüssel da ist, steht dabei, der Schlüssel selbst verlässt das Gerät nie. Zum Überwachen gibt es
+  den Check **„Zertifikat im Gerätespeicher läuft in weniger als … Tagen ab“** (Speicher, Tage, optional ein Teil
+  des Namens): geprüft wird je Name nur das neueste Zertifikat, ein erneuertes lässt also keinen Alarm für den
+  liegengebliebenen Vorgänger aus. Mit Namensfilter und ohne passendes Zertifikat schlägt der Check an.
+- **Werkzeuge › DNS & Traceroute** (Recht „Netzwerk scannen“): fragt einen Namen über die DNS-Server des Geräts
+  oder einen angegebenen ab (A, AAAA, CNAME, MX, NS, PTR, SRV, TXT) und verfolgt den Weg zu einem Ziel (bis 30
+  Sprünge). Dazu der Check **„DNS-Name vom Gerät aus nicht auflösbar“** (Name, Typ, optional erwarteter Wert) —
+  etwa, ob ein PC seinen Domänencontroller noch findet (`_ldap._tcp.dc._msdcs.<domäne>`, Typ SRV).
 
 Ältere Agenten zeigen diese Knöpfe ausgegraut mit „ab Agent 2.9“.
 
@@ -1433,7 +1454,7 @@ Betreibers signiert werden kann.
 **Was eine Unterschrift braucht**: PowerShell und CMD, Skripte aus der Bibliothek (die Unterschrift hängt an der
 **Version**, nicht am einzelnen Lauf), das Live-Terminal (nur das Öffnen), Dateien aufs Gerät schreiben,
 umbenennen, kopieren, verschieben oder löschen, Registry ändern, „Fernsteuerung einrichten“, ab Agent 2.9 Programme
-starten und geplante Aufgaben anlegen, ausführen, schalten oder löschen, und auf **Servern**
+starten, geplante Aufgaben anlegen, ausführen, schalten oder löschen und lokale Benutzer ändern, und auf **Servern**
 Neustart, Herunterfahren und Neustart mit Rückfrage. Ansehen, Inventar, Messwerte, Dienste neu starten,
 Software aus dem Katalog und Windows-Updates brauchen keine.
 

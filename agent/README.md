@@ -594,3 +594,66 @@ Aufgabenpfade, XML je Auslöser, Liste aus echter `Get-ScheduledTask`-Ausgabe). 
    .reg lässt sich auf einem anderen PC importieren; Export > 4 MB → klare Ablehnung.
 4. **Aufgaben:** Liste deutsch/englisch identisch; anlegen täglich 03:00 als SYSTEM → in der Aufgabenplanung unter
    `\EMHA\Aufgaben\`, „Ausführen“ startet sie, Aus/Ein, Löschen; `\EMHA\Collector Inventar` hat keine Knöpfe.
+5. **Lokale Benutzer** (Abschnitt unten): siehe „Pflicht-Test (2.9, lokale Benutzer)“.
+
+## Agent 2.9.0 — Lokale Benutzer (gebaut, Rollout nach Code-Signing)
+
+RMM-Abgleich Nr. 32. Befehle **`LOCALUSER_LIST`** (Werkzeug-Richtlinie, keine Signatur), **`LOCALUSER_CREATE`**,
+**`LOCALUSER_PASSWORD`**, **`LOCALUSER_ENABLE`**, **`LOCALUSER_GROUP`** (Skript-Richtlinie, immer signaturpflichtig,
+`SignaturePolicy.Always`). Nur über `POST /api/agents/:id/localusers` (doku `rmm/localusers-routes.js`), Recht
+`rmm.localusers.manage` (Vorgabe nur Admins), Kundenkreis „nur Unbeschränkte“. Kein Löschen.
+
+- **Kennwort:** nie in `params`, sondern als Geheimnis (`secret_params`, AES-GCM) mit Zufallssalz; die Signatur
+  bindet es über `secrets_sha256`. doku stellt es genau einmal zu und leert `secret_params` beim Abruf
+  (`DISCARD_SECRETS_SQL`), beim Ablauf und beim Abbrechen. Fehlt es beim Agenten → `failed` „Kennwort fehlt“.
+  Der Agent übergibt es per `NetUserAdd`/`NetUserSetInfo(1003)` als Speicherblock (danach überschrieben), nie
+  über eine Befehlszeile; kein Log und kein Ergebnis nennt es.
+- **Regeln** (`Core/LocalUserRules.cs`, gleich mit doku `command-state.js`): Konten per SID; eingebaute Konten
+  nach RID (500, 501, 503, 504) und lokale Dienst-Anmeldekonten (`Win32_Service.StartName` `.\x`/`RECHNER\x`)
+  sind geschützt; das letzte aktive lokale Konto in `S-1-5-32-544` lässt sich weder sperren noch aus der Gruppe
+  nehmen (Domänenkonten zählen nicht). Jede Änderung prüft auf einem frisch gelesenen Zustand.
+- **Lesen:** `Get-LocalUser`/`Get-LocalGroup` (64-Bit-PowerShell, Modul LocalAccounts), Mitglieder per
+  `NetLocalGroupGetMembers`. „Bei nächster Anmeldung ändern“ per ADSI `PasswordExpired = 1`.
+
+**Tests:** `LocalUserRulesTests` (xUnit), doku `agent29-localusers.test.js`, settings `roles-localusers.test.js`.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, lokale Benutzer)
+
+1. Liste deutsch und englisch: Administrator/Gast/DefaultAccount/WDAGUtilityAccount „geschützt“, Gruppen und
+   letzte Anmeldung stimmen; ein Dienst unter `.\svc` → Konto geschützt.
+2. Anlegen mit Gruppe „Administratoren“ und „bei Anmeldung ändern“ → Anmeldung verlangt neues Kennwort;
+   zu kurzes Kennwort nach Richtlinie → klare Meldung, kein halbes Konto.
+3. Kennwort setzen, sperren/entsperren, Gruppe hinzu/weg; letzter aktiver Admin sperren → abgelehnt.
+4. Kennwort taucht nicht auf: Agent-Log, Ereignisanzeige (4688-Befehlszeilen), doku-Verlauf, `rmm_commands`
+   (`secret_params` nach Zustellung leer).
+5. In `enforce` ohne Signatur → keine Änderung; alter Agent (2.8) → Werkzeug zeigt „Ab Agent 2.9“.
+
+## Agent 2.9.0 — Zertifikate, DNS, Traceroute (gebaut, Rollout nach Code-Signing)
+
+RMM-Abgleich Nr. 15 und 17. Alles nur lesend, keine Signatur.
+
+- **`CERT_LIST`** {store} (Recht `rmm.service.read`): Speicher `LocalMachine\My|Root|CA|WebHosting`
+  (`Core/CertRules.cs` = doku `CERT_STORES`), geöffnet `ReadOnly | OpenExistingOnly`; gemeldet wird nur
+  `HasPrivateKey`, der Schlüssel wird nie geöffnet oder exportiert. `CurrentUser\My` fehlt bewusst (als SYSTEM
+  sähe der Agent seinen eigenen Speicher). Probe **`local_cert_expiry`** {store, days, subjectContains?}: je
+  Betreff das neueste Zertifikat, davon das am frühesten ablaufende.
+- **`NET_NSLOOKUP`** {name, type?, server?} und **`NET_TRACEROUTE`** {host, maxHops ≤ 30} (Recht
+  `rmm.network.scan`): DNS als eigenes UDP-Paket (`Core/DnsWire.cs`, 3 s je Server, höchstens drei Server des
+  Geräts), Traceroute als Ping mit steigender TTL (1,5 s je Sprung) — kein `nslookup.exe`/`tracert.exe`, keine
+  Befehlszeile. Probe **`dns_resolve`** {name, recordType?, expect?}.
+- Proben mit `minAgent` (checks.js) bekommt nur ein Agent, der sie kennt (`agent-extras.js watchExtras`).
+
+**Tests:** `CertRulesTests`, `DnsWireTests` (xUnit); doku `agent29-certs-net.test.js`; Parität
+`scripts/test/agent29-certs-net-parity.test.js`.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, Zertifikate/DNS)
+
+1. Zertifikate: alle vier Speicher; „WebHosting“ auf einem PC ohne IIS → klare Meldung; Spalte „Schlüssel“
+   stimmt (Zertifikat mit Schlüssel im Speicher „Eigene“); kein Ereignis „Zugriff auf privaten Schlüssel“.
+2. Check „Zertifikat im Gerätespeicher“ mit 400 Tagen → schlägt an; erneuertes Zertifikat lässt den alten
+   liegen → kein Alarm für den alten.
+3. DNS: A/MX/TXT/SRV/PTR gegen den DC und gegen `1.1.1.1`; NXDOMAIN → „Name existiert nicht“; gesperrter
+   UDP-53-Ausgang → „keine Antwort in 3 s“. Lange TXT-Antwort (> 512 Byte) → „gekürzt“ (kein TCP-Rückfall).
+4. Traceroute zu `8.8.8.8` und zu einem internen Server; Firewall blockiert ICMP → Sprünge „keine Antwort“,
+   nach 30 Sprüngen Ende (höchstens ~1 Minute).
+5. Agent 2.8 im selben Kunden: bekommt die neuen Proben nicht (Agent-Log ohne „Unbekannte Probe“).

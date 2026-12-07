@@ -58,7 +58,7 @@ function renderTasksTool(panel, agent) {
         <input type="search" class="tool-search" aria-label="Aufgaben durchsuchen" placeholder="Name, Programm, Konto" value="${escapeHtml(state.filter)}">
         <label class="check"><input type="checkbox" data-ms ${state.includeMicrosoft ? "checked" : ""}> Aufgaben von Windows zeigen</label>
         <span class="spacer"></span>
-        <span class="text-sm muted">${list.length} von ${state.items.length}${failing ? ` · ${failing} mit Fehler` : ""} · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
+        <span class="text-sm muted">${list.length} von ${state.items.length}${failing ? ` · ${failing} mit Fehler` : ""}${state.items.some((t) => t.writable) ? ` · ${state.items.filter((t) => t.writable).length} mit beschreibbarem Programm` : ""} · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
         ${mayCreate ? `<button type="button" class="btn btn-ghost btn-sm" data-create>Aufgabe anlegen …</button>` : ""}
         <button type="button" class="btn btn-ghost btn-sm" data-reload>${RMM_ICON_REFRESH} Aktualisieren</button>
       </div>
@@ -83,6 +83,7 @@ function renderTasksTool(panel, agent) {
             return `<tr>
               <th scope="row" data-label="Aufgabe"><span>${escapeHtml(t.name)}</span>
                 <div class="text-xs muted mono break-all">${escapeHtml(t.folder)}</div>
+                ${t.writable ? `<div class="text-xs">${rmmStatusBadge("warn", "Programm inzwischen beschreibbar")} <span class="muted">${escapeHtml(t.writable)} — läuft als SYSTEM</span></div>` : ""}
                 ${t.action ? `<details class="fold"><summary class="text-xs muted">Aktion</summary><div class="text-xs mono break-all">${escapeHtml(t.action)}</div></details>` : ""}</th>
               <td data-label="Status">${cardCellHtml(rmmStatusBadge(kind, text))}</td>
               <td data-label="Auslöser" class="text-sm">${escapeHtml(t.trigger || "–")}</td>

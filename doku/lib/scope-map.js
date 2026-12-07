@@ -253,6 +253,9 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     K("/api/rmm/recovery/reenroll", bodyAgents("agentIds"), { method: "POST" }),
     K("/api/rmm/maintenance", maintenanceTargets, { method: "POST" }),
 
+    // --- Agent 2.9, lokale Benutzer (Abgleich Nr. 32): vor REF_PATH, sonst griffe dort „kunde“ ---------
+    U("POST", "/api/agents/:id/localusers", "lokale Konten anlegen/sperren/Kennwort setzen: vorerst nur Unbeschränkte (Auftrag w4: im Zweifel streng)"),
+
     // --- Kunde über Pfad und ID (gemeinsame Tabelle mit dem Papierkorb-Riegel) ----------------------
     { path: REF_PATH, class: "kunde", customer: byPath, note: "Pfad → Kunde (lib/trashed-customer-guard.js refFor)" },
 

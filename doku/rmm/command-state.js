@@ -71,6 +71,14 @@ function registryAccess(hive, path) {
   return LSA_SECRET_KEYS.includes(s[4]) ? "blocked" : "allowed";
 }
 const REGISTRY_BLOCKED_TEXT = "Dieser Schlüssel ist gesperrt (Kontendatenbank, LSA-Geheimnisse, Agent, Benutzer-Hives unter HKU).";
+// Review Paket B Nr. 10 (Rest): Suche und Export in HKLM/HKU erst ab zwei Ebenen (HKLM\SOFTWARE\Hersteller) —
+// sonst hält eine Suche über ganz HKLM\SOFTWARE die interaktive Spur minutenlang fest. Gilt nur hier im Server
+// (ältere Agenten sind davon nicht betroffen); der Agent begrenzt zusätzlich Warteschlange und Exportgröße.
+const REGISTRY_DEPTH_TEXT = "In HKLM und HKU bitte mindestens zwei Ebenen tief suchen oder exportieren (z. B. HKLM\\SOFTWARE\\Hersteller).";
+function registryDepthError(hive, path) {
+  if (hive !== "HKLM" && hive !== "HKU") return null;
+  return String(path || "").split("\\").map((x) => x.trim()).filter(Boolean).length >= 2 ? null : REGISTRY_DEPTH_TEXT;
+}
 
 // Aufgabenpfade (Review Nr. 4/3, wie Core/ToolRules.TaskPathError/IsAgentTask/TaskChangeAllowed):
 // keine leeren, „."/„.."-Bestandteile und keine mit Punkt oder Leerzeichen am Rand; die Aufgaben des
@@ -89,8 +97,55 @@ function taskChangeError(path, action) {
   return null;
 }
 
+// Lokale Benutzer (Agent 2.9, Abgleich Nr. 32). Benutzer und Gruppen werden über ihre SID angesprochen
+// (sprachunabhängig — „Administratoren“/„Administrators“ —, eindeutig, ohne Sonderzeichen); nur der Name
+// eines NEUEN Kontos ist Text. Dieselben Regeln prüft der Agent (Core/LocalUserRules.cs, Testfälle gleich
+// halten in agent29-localusers.test.js und LocalUserRulesTests.cs). Ob eine SID wirklich ein LOKALES Konto
+// ist und ob das letzte aktive Administratorkonto betroffen wäre, weiß nur das Gerät.
+// Zertifikatsspeicher, die der Agent lesen darf (CERT_LIST, Probe local_cert_expiry; gleich mit CertTools.cs).
+// CurrentUser\My der angemeldeten Sitzung fehlt bewusst: der Agent läuft als SYSTEM und sähe dort seinen eigenen.
+const CERT_STORES = ["LocalMachine\\My", "LocalMachine\\Root", "LocalMachine\\CA", "LocalMachine\\WebHosting"];
+
+// DNS-Abfrage/Traceroute (Abgleich Nr. 17; gleich mit agent Core/DnsWire.cs, Tools/ProbeTools.cs HostRe).
+const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SRV", "TXT"];
+const DNS_NAME_RE = /^(?=.{1,253}$)[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,62})(?:\.[A-Za-z0-9_][A-Za-z0-9_-]{0,62})*\.?$/;
+const DNS_SERVER_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+const NET_HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+// PTR darf auch eine IP-Adresse nachschlagen (IPv4 oder IPv6), alle anderen Typen nur Namen.
+function nslookupError(p) {
+  const ip = DNS_SERVER_RE.test(p.name) || (/^[0-9A-Fa-f:.]{2,45}$/.test(p.name) && p.name.includes(":"));
+  if (!DNS_NAME_RE.test(p.name) && !((p.type || "A") === "PTR" && ip)) return "Ungültiger Name.";
+  return null;
+}
+
+const LOCAL_USER_SID_RE = /^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10}$/;
+const LOCAL_GROUP_SID_RE = /^S-1-5-(?:32-\d{3}|21-\d{1,10}-\d{1,10}-\d{1,10}-\d{1,10})$/;
+// Windows erlaubt bis 20 Zeichen ohne " / \ [ ] : ; | = , + * ? < > @; wir nehmen die engere Form ohne
+// Leerzeichen und ohne Punkt am Ende.
+const LOCAL_USER_NAME_RE = /^[A-Za-z0-9ÄÖÜäöüß](?:[A-Za-z0-9ÄÖÜäöüß._-]{0,18}[A-Za-z0-9ÄÖÜäöüß_-])?$/;
+// Eingebaute Konten nach RID (letzter Teil der SID): nie ändern, egal wie sie umbenannt wurden.
+const PROTECTED_LOCAL_RIDS = { 500: "eingebautes Administratorkonto", 501: "Gastkonto", 503: "DefaultAccount", 504: "WDAGUtilityAccount" };
+const ADMINS_GROUP_SID = "S-1-5-32-544";
+function localUserProtection(sid) {
+  const m = /-(\d+)$/.exec(String(sid || ""));
+  const what = m ? PROTECTED_LOCAL_RIDS[Number(m[1])] : null;
+  return what ? `Das ${what} wird hier nicht geändert.` : null;
+}
+// Kennwort eines lokalen Kontos: nur die Form. Die Kennwortrichtlinie des Geräts prüft Windows selbst. Die
+// Meldung nennt den Wert nie.
+const LOCAL_PASSWORD_MIN = 8;
+const LOCAL_PASSWORD_MAX = 127;
+function localPasswordError(pw) {
+  if (typeof pw !== "string" || pw.length < LOCAL_PASSWORD_MIN || pw.length > LOCAL_PASSWORD_MAX || /[\u0000-\u001f\u007f]/.test(pw)) {
+    return `Kennwort: ${LOCAL_PASSWORD_MIN} bis ${LOCAL_PASSWORD_MAX} Zeichen, keine Steuerzeichen.`;
+  }
+  return null;
+}
+const LOCAL_USER_SID_SPEC = { kind: "text", max: 80, re: LOCAL_USER_SID_RE };
+const protectedSidCheck = (p) => localUserProtection(p.sid);
+
 const COMMAND_TYPES = {
-  RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
+  RUN_INVENTORY:  { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RESTART_SERVICE: { label: "Dienst neu starten",  expiresMinutes: 30,      params: { service: "string" }, permission: "rmm.command.service", lane: "interactive", flag: "service_restart_command" },
   REBOOT:          { label: "Neustart",            expiresMinutes: 10,      params: {},                    permission: "rmm.command.reboot", lane: "job", flag: "reboot_command" },
@@ -200,6 +255,32 @@ const COMMAND_TYPES = {
     },
   },
 
+  // Lokale Benutzer (Agent 2.9, Abgleich Nr. 32). Eigenes Recht rmm.localusers.manage (Vorgabe: nur
+  // Admins), alle nur über die eigene Route POST /api/agents/:id/localusers (localusers-routes.js) —
+  // dort und nur dort kommt das Kennwort als Geheimnis dazu (secretsOnce: verschlüsselt in secret_params,
+  // nach der Zustellung verworfen, nie in params, Audit, Ausgabe oder Fehlermeldung). Ändern heißt ein
+  // Konto mit Rechten ausstatten → Skript-Richtlinie und Signaturpflicht wie PROCESS_START. Löschen gibt es
+  // bewusst nicht (Auftrag nennt es nicht; Sperren reicht und ist umkehrbar).
+  LOCALUSER_LIST:     { label: "Lokale Benutzer anzeigen", expiresMinutes: 5, permission: "rmm.localusers.manage", lane: "interactive", capability: "toolsEnabled",
+                        audit: "read", result: true, dedicatedRoute: true, minAgent: "2.9.0", params: {} },
+  LOCALUSER_CREATE:   { label: "Lokalen Benutzer anlegen", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0", secretsOnce: ["password"],
+                        params: {
+                          name: { kind: "text", max: 20, re: LOCAL_USER_NAME_RE },
+                          fullName: { kind: "text", max: 100, re: /^[^"\\]*$/, optional: true },
+                          groups: { kind: "list", maxItems: 10, item: { kind: "text", max: 80, re: LOCAL_GROUP_SID_RE }, optional: true },
+                          mustChange: { kind: "bool", optional: true },
+                        } },
+  LOCALUSER_PASSWORD: { label: "Kennwort eines lokalen Benutzers setzen", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0", secretsOnce: ["password"],
+                        params: { sid: LOCAL_USER_SID_SPEC, mustChange: { kind: "bool", optional: true } }, check: protectedSidCheck },
+  LOCALUSER_ENABLE:   { label: "Lokalen Benutzer sperren/entsperren", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0",
+                        params: { sid: LOCAL_USER_SID_SPEC, enabled: { kind: "bool" } }, check: protectedSidCheck },
+  LOCALUSER_GROUP:    { label: "Gruppenmitgliedschaft ändern", expiresMinutes: 15, permission: "rmm.localusers.manage", lane: "interactive", capability: "scriptsEnabled",
+                        dedicatedRoute: true, minAgent: "2.9.0",
+                        params: { sid: LOCAL_USER_SID_SPEC, group: { kind: "text", max: 80, re: LOCAL_GROUP_SID_RE }, member: { kind: "bool" } }, check: protectedSidCheck },
+
   // Windows Update (Kap. 90–94). Suchen ist harmlos und läuft mit patchMode "scan"; Installieren von
   // Hand ebenso (ein Techniker entscheidet ausdrücklich), automatisch nur mit approve/auto
   // (patch-engine.js). runLimitSeconds: darf über das Startfenster hinaus fertig werden (Migration 024).
@@ -264,10 +345,12 @@ const COMMAND_TYPES = {
                                 in: { kind: "list", maxItems: 3, item: { kind: "enum", values: ["keys", "values", "data"] }, optional: true },
                                 max: { kind: "int", min: 1, max: 500, optional: true }, timeoutSeconds: { kind: "int", min: 5, max: 120, optional: true } },
                       // Gesperrte Teilbäume überspringt der Agent; HKU ohne Pfad hieße „alle Benutzer-Hives".
-                      check: (p) => (registryAccess(p.hive, p.path) === "blocked" || (p.hive === "HKU" && !String(p.path || "").trim()) ? REGISTRY_BLOCKED_TEXT : null) },
+                      check: (p) => (registryAccess(p.hive, p.path) === "blocked" || (p.hive === "HKU" && !String(p.path || "").trim())
+                        ? REGISTRY_BLOCKED_TEXT : registryDepthError(p.hive, p.path)) },
   REG_EXPORT:       { label: "Registry exportieren", expiresMinutes: 30, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", dedicatedRoute: true,
                       minAgent: "2.9.0", params: { transferId: UUID_SPEC, hive: REG_HIVE_SPEC, path: REG_PATH_SPEC },
-                      check: (p) => (registryAccess(p.hive, p.path) !== "allowed" ? `${REGISTRY_BLOCKED_TEXT} Ein Schlüssel, der einen gesperrten enthält, wird nicht exportiert.` : null) },
+                      check: (p) => (registryAccess(p.hive, p.path) !== "allowed"
+                        ? `${REGISTRY_BLOCKED_TEXT} Ein Schlüssel, der einen gesperrten enthält, wird nicht exportiert.` : registryDepthError(p.hive, p.path)) },
 
   // Live-Terminal (Kap. 86, Interactive Mode). Der Befehl startet nur die Sitzung; Ein- und Ausgabe
   // laufen über den Terminal-Kanal (lib/terminal-hub.js). Recht je Shell prüft terminal-routes.js.
@@ -297,6 +380,22 @@ const COMMAND_TYPES = {
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: { ...WINGET_ID_SPEC, re: /^(?:--all|[A-Za-z0-9][A-Za-z0-9.+_-]{1,120})$/ } } },
   WINGET_UNINSTALL:  { label: "Software entfernen", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC } },
+
+  // Agent 2.9 (Abgleich Nr. 15): Zertifikate eines Speichers ansehen — nur lesend. Der Agent liefert Betreff,
+  // Aussteller, Laufzeit, Daumenabdruck, Zweck und OB ein privater Schlüssel da ist; den Schlüssel selbst
+  // fasst er nie an (kein Export, kein Öffnen). Speicher wie die Probe local_cert_expiry (checks.js).
+  CERT_LIST: { label: "Zertifikate anzeigen", expiresMinutes: 5, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled",
+               audit: "read", result: true, minAgent: "2.9.0", params: { store: { kind: "enum", values: CERT_STORES } } },
+
+  // Agent 2.9 (Abgleich Nr. 17): Namensauflösung und Weg zum Ziel vom Gerät aus — wie die Netzwerk-Proben
+  // Recht rmm.network.scan. Der Agent ruft weder nslookup.exe noch tracert.exe auf (keine Befehlszeile).
+  NET_NSLOOKUP:   { label: "DNS abfragen", expiresMinutes: 5, permission: "rmm.network.scan", lane: "interactive", capability: "toolsEnabled",
+                    result: true, minAgent: "2.9.0", check: nslookupError,
+                    params: { name: { kind: "text", max: 253 }, type: { kind: "enum", values: DNS_TYPES, optional: true },
+                              server: { kind: "text", max: 15, re: DNS_SERVER_RE, optional: true } } },
+  NET_TRACEROUTE: { label: "Traceroute", expiresMinutes: 5, permission: "rmm.network.scan", lane: "interactive", capability: "toolsEnabled",
+                    result: true, minAgent: "2.9.0",
+                    params: { host: { kind: "text", max: 253, re: NET_HOST_RE }, maxHops: { kind: "int", min: 1, max: 30, optional: true } } },
 
   // Netzwerk-Knoten (Kap. 106–108): ein Agent am Standort weckt ein anderes Gerät bzw. sucht das
   // lokale Netz ab. WAKE_ON_LAN legt network-routes.js an (Ziel ist ein ANDERES Gerät).
@@ -378,6 +477,10 @@ const SIGNED_ALWAYS = [
   // Review Paket B Nr. 3: bestehende Aufgaben ausführen, schalten, löschen — sonst baut ein manipulierter
   // Kanal ohne Signatur Schutz ab (Backup-/Virenschutz-Aufgaben) oder startet vorhandene SYSTEM-Aufgaben.
   "TASK_RUN", "TASK_ENABLE", "TASK_DELETE",
+  // Abgleich Nr. 32: lokale Konten anlegen, Kennwort setzen, sperren/entsperren, Gruppen ändern — ein
+  // manipulierter Kanal könnte sonst ein Administratorkonto mit bekanntem Kennwort anlegen. Die Signatur
+  // bindet auch das Kennwort (secrets_sha256 über {password, salt}).
+  "LOCALUSER_CREATE", "LOCALUSER_PASSWORD", "LOCALUSER_ENABLE", "LOCALUSER_GROUP",
 ];
 // Neustart, Herunterfahren und die Neustart-Rückfrage (startet ohne angemeldeten Benutzer sofort neu).
 const SIGNED_ON_SERVERS = ["REBOOT", "SHUTDOWN", "REBOOT_PROMPT"];
@@ -534,6 +637,15 @@ function paramsMinAgent(type, params) {
   const p = params && typeof params === "object" ? params : {};
   if (["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"].includes(type) && p.runAs === "user") return "2.9.0";
   return null;
+}
+
+// Typen, deren Geheimnisse (Kennwort eines lokalen Kontos) nur EINMAL zugestellt werden: agent-api.js
+// leert secret_params gleich nach der Zustellung. Geht die Antwort verloren, scheitert die zweite
+// Zustellung auf dem Gerät („Kennwort fehlt“, Signatur passt nicht) — lieber das als ein Kennwort, das
+// bis zum Ergebnis in der Datenbank liegt.
+function secretsDiscardedOnDelivery(type) {
+  const def = commandDef(type);
+  return Boolean(def && Array.isArray(def.secretsOnce) && def.secretsOnce.length);
 }
 
 // Läuft der Befehl in der Sitzung des angemeldeten Benutzers? (Audit, Geheimnis-Sperre)
@@ -693,5 +805,7 @@ module.exports = {
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
   KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
-  paramsMinAgent, runsAsUser, runContextText, registryAccess, taskChangeError,
+  paramsMinAgent, runsAsUser, runContextText, registryAccess, registryDepthError, taskChangeError,
+  localUserProtection, localPasswordError, LOCAL_USER_NAME_RE, LOCAL_USER_SID_RE, LOCAL_GROUP_SID_RE, ADMINS_GROUP_SID,
+  LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery, CERT_STORES, DNS_TYPES, DNS_NAME_RE, DNS_SERVER_RE,
 };
