@@ -6,6 +6,27 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-12-08 – kundenkreis
+
+Zwei Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`). Neuer, optionaler Env-Schlüssel
+`SCOPE_ENFORCE` (`off`/`log`/`on`, Vorgabe `off`): ohne ihn ändert sich am Verhalten nichts.
+
+- **Rechte je Kunde („Kundenkreis“)**: Mitarbeiter lassen sich in settings auf einzelne Kunden beschränken. settings liefert
+  den Kreis mit den Rechten aus, `packages/stack-core/stack-scope.js` setzt ihn je App durch (Riegel mit Einordnung jeder
+  `/api`-Route in `lib/scope-map.js`, gefilterte Listen in doku, tickets, customers und status; Apps ohne Kundenfilter sperren
+  beschränkte Konten). Ausgeliefert mit `off`; Einschalten in der Reihenfolge aus `docs/betrieb/kundenkreis.md`.
+  Dienstpfade, öffentliche API, Assistent und Benachrichtigungen folgen (Welle 2), vorher nicht auf `on` stellen.
+- **RMM – neue Befehle (Server-Teil, wirksam ab Agent 2.9)**: Ausführen als angemeldeter Benutzer, Programm starten,
+  Registry durchsuchen/exportieren, geplante Aufgaben. Für ältere Agenten lehnt der Server sie ab. Der Agent 2.9 ist
+  gebaut, aber nicht ausgeliefert (Windows-Prüfung und Signatur stehen aus).
+- **Betrieb – Browser-Netz** `scripts/e2e/` (`docs/betrieb/browser-netz.md`): 16 Abläufe mit Playwright gegen die laufende
+  Installation; `promote.sh` startet sie als letzten Schritt, wenn sie eingerichtet ist, und meldet nur.
+- **Oberfläche**: leere Pflichtfelder melden sich überall in der Fehlerzeile des Formulars statt in der Sprechblase des
+  Browsers (`shared/dialog.js`); Rückfragen mit „(optional)“ lassen sich leer bestätigen.
+- **doku**: ein Eintrag ohne Bezeichnung wird abgelehnt. **status**: ein neuer Heartbeat gilt erst nach Intervall plus
+  Kulanz als gestört; die Beispiele zur Heartbeat-Adresse zeigen das Token nicht mehr. **tickets**: neuer Vertrag mit
+  Ablauf vor Beginn wird abgelehnt. **share**: Titel ist im Formular Pflicht. **profile**: Benachrichtigungen auf dem Handy lesbar.
+
 ## 2026-12-04 – tiefe-notfall
 
 Eine Migration (doku `202612041200_rmm_bereitschaft`). Kein neuer Env-Schlüssel; der Dienst doku bekommt das
