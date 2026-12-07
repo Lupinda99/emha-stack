@@ -71,6 +71,14 @@ function registryAccess(hive, path) {
   return LSA_SECRET_KEYS.includes(s[4]) ? "blocked" : "allowed";
 }
 const REGISTRY_BLOCKED_TEXT = "Dieser Schlüssel ist gesperrt (Kontendatenbank, LSA-Geheimnisse, Agent, Benutzer-Hives unter HKU).";
+// Review Paket B Nr. 10 (Rest): Suche und Export in HKLM/HKU erst ab zwei Ebenen (HKLM\SOFTWARE\Hersteller) —
+// sonst hält eine Suche über ganz HKLM\SOFTWARE die interaktive Spur minutenlang fest. Gilt nur hier im Server
+// (ältere Agenten sind davon nicht betroffen); der Agent begrenzt zusätzlich Warteschlange und Exportgröße.
+const REGISTRY_DEPTH_TEXT = "In HKLM und HKU bitte mindestens zwei Ebenen tief suchen oder exportieren (z. B. HKLM\\SOFTWARE\\Hersteller).";
+function registryDepthError(hive, path) {
+  if (hive !== "HKLM" && hive !== "HKU") return null;
+  return String(path || "").split("\\").map((x) => x.trim()).filter(Boolean).length >= 2 ? null : REGISTRY_DEPTH_TEXT;
+}
 
 // Aufgabenpfade (Review Nr. 4/3, wie Core/ToolRules.TaskPathError/IsAgentTask/TaskChangeAllowed):
 // keine leeren, „."/„.."-Bestandteile und keine mit Punkt oder Leerzeichen am Rand; die Aufgaben des
@@ -337,10 +345,12 @@ const COMMAND_TYPES = {
                                 in: { kind: "list", maxItems: 3, item: { kind: "enum", values: ["keys", "values", "data"] }, optional: true },
                                 max: { kind: "int", min: 1, max: 500, optional: true }, timeoutSeconds: { kind: "int", min: 5, max: 120, optional: true } },
                       // Gesperrte Teilbäume überspringt der Agent; HKU ohne Pfad hieße „alle Benutzer-Hives".
-                      check: (p) => (registryAccess(p.hive, p.path) === "blocked" || (p.hive === "HKU" && !String(p.path || "").trim()) ? REGISTRY_BLOCKED_TEXT : null) },
+                      check: (p) => (registryAccess(p.hive, p.path) === "blocked" || (p.hive === "HKU" && !String(p.path || "").trim())
+                        ? REGISTRY_BLOCKED_TEXT : registryDepthError(p.hive, p.path)) },
   REG_EXPORT:       { label: "Registry exportieren", expiresMinutes: 30, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", dedicatedRoute: true,
                       minAgent: "2.9.0", params: { transferId: UUID_SPEC, hive: REG_HIVE_SPEC, path: REG_PATH_SPEC },
-                      check: (p) => (registryAccess(p.hive, p.path) !== "allowed" ? `${REGISTRY_BLOCKED_TEXT} Ein Schlüssel, der einen gesperrten enthält, wird nicht exportiert.` : null) },
+                      check: (p) => (registryAccess(p.hive, p.path) !== "allowed"
+                        ? `${REGISTRY_BLOCKED_TEXT} Ein Schlüssel, der einen gesperrten enthält, wird nicht exportiert.` : registryDepthError(p.hive, p.path)) },
 
   // Live-Terminal (Kap. 86, Interactive Mode). Der Befehl startet nur die Sitzung; Ein- und Ausgabe
   // laufen über den Terminal-Kanal (lib/terminal-hub.js). Recht je Shell prüft terminal-routes.js.
@@ -795,7 +805,7 @@ module.exports = {
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
   KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
   SIGNED_ALWAYS, SIGNED_ON_SERVERS, SIGNED_MIN_AGENT, signatureRequired, signatureKind,
-  paramsMinAgent, runsAsUser, runContextText, registryAccess, taskChangeError,
+  paramsMinAgent, runsAsUser, runContextText, registryAccess, registryDepthError, taskChangeError,
   localUserProtection, localPasswordError, LOCAL_USER_NAME_RE, LOCAL_USER_SID_RE, LOCAL_GROUP_SID_RE, ADMINS_GROUP_SID,
   LOCAL_PASSWORD_MIN, LOCAL_PASSWORD_MAX, secretsDiscardedOnDelivery, CERT_STORES, DNS_TYPES, DNS_NAME_RE, DNS_SERVER_RE,
 };

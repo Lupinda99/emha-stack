@@ -1189,13 +1189,17 @@ etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale 
 - **Werkzeuge › Registry:** **Suchen …** findet Text in Schlüsseln, Wertnamen und Daten ab dem geöffneten Schlüssel;
   **Exportieren (.reg)** lädt den geöffneten Schlüssel als .reg-Datei herunter (höchstens 4 MB). Nicht durchsucht
   und nicht exportiert werden die Kontendatenbank (SAM), die LSA-Geheimnisse (SECURITY), die Schlüssel des Agenten
-  und die Benutzerprofile unter HKU.
+  und die Benutzerprofile unter HKU. In HKLM und HKU gehen Suche und Export erst ab zwei Ebenen
+  (z. B. `HKLM\SOFTWARE\Hersteller`) — eine Suche über ganz HKLM\SOFTWARE dauerte Minuten.
 - **Werkzeuge › Geplante Aufgaben:** Liste mit Status, Auslöser, letztem und nächstem Lauf; **Ausführen**,
   **Aus-/Einschalten**, **Löschen …** — jeweils mit einer Unterschrift. Aufgaben von Windows nur schalten, die für
   Virenschutz, Updates und Sicherung nur ausführen und einschalten, die des Agenten gar nicht.
   **Aufgabe anlegen …** legt eine Aufgabe im Ordner des Agenten in der Aufgabenplanung an (Unterordner „Aufgaben“;
   täglich, wöchentlich, einmal, bei Anmeldung, beim Systemstart) — mit dem Recht „Skripte ausführen“ und einer
-  Unterschrift. Wird der Agent deinstalliert, verschwinden diese Aufgaben mit.
+  Unterschrift. Wird der Agent deinstalliert, verschwinden diese Aufgaben mit. Kann das Programm einer
+  SYSTEM-Aufgabe inzwischen jemand außer Administratoren ändern (etwa nach einem Update mit schlampigen
+  Ordnerrechten), steht bei der Aufgabe **„Programm inzwischen beschreibbar“** — dann die Rechte am Ordner
+  richten oder die Aufgabe ausschalten.
 - **Werkzeuge › Lokale Benutzer** (Recht „Lokale Benutzer verwalten“, ab Werk nur Admins): lokale Konten des
   Geräts mit Status, Gruppen, letzter Anmeldung und Kennwortablauf; **Benutzer anlegen …**, **Kennwort setzen …**,
   **Sperren/Entsperren**, **Gruppen …** — jeweils mit einer Unterschrift. Das Kennwort geht nur an das Gerät und

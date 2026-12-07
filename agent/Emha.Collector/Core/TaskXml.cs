@@ -134,6 +134,38 @@ internal static class TaskXml
         return result.OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    // Review Paket B Nr. 13: Programme der Aufgaben, die als SYSTEM laufen (Pfad der Aufgabe → absolute .exe,
+    // Umgebungsvariablen aufgelöst über expand). TaskTools.List prüft für diese, ob inzwischen jemand außer
+    // Administratoren sie ändern kann. Höchstens max Einträge.
+    public static Dictionary<string, string> SystemExecutables(JsonElement list, Func<string, string> expand, int max = 200)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (list.ValueKind != JsonValueKind.Array) return map;
+        foreach (var t in list.EnumerateArray())
+        {
+            if (map.Count >= max) break;
+            if (t.ValueKind != JsonValueKind.Object) continue;
+            var name = Str(t, "name");
+            if (name.Length == 0) continue;
+            if (AccountName(Str(t, "user")) != "SYSTEM") continue;
+            var folder = Str(t, "path");
+            if (folder.Length == 0) folder = "\\";
+            var full = (folder.EndsWith('\\') ? folder : folder + "\\") + name;
+            if (!t.TryGetProperty("actions", out var actions) || actions.ValueKind != JsonValueKind.Array) continue;
+            foreach (var a in actions.EnumerateArray())
+            {
+                var exe = expand(Str(a, "execute").Trim().Trim('"'));
+                if (exe.Length > 3 && char.IsLetter(exe[0]) && exe[1] == ':' && exe[2] == '\\'
+                    && exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && exe.IndexOfAny(new[] { '"', '*', '?', '<', '>', '|' }) < 0)
+                {
+                    map[full] = exe;
+                    break;
+                }
+            }
+        }
+        return map;
+    }
+
     // Get-ScheduledTask liefert die Zahl ODER den Namen des Zustands, je nachdem, wie ConvertTo-Json
     // die Aufzählung schreibt — beides abfangen (StateEnum: 0 Unknown, 1 Disabled, 2 Queued, 3 Ready, 4 Running).
     private static string StateText(string s) => s switch

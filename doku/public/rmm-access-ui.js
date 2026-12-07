@@ -279,6 +279,8 @@ function renderRegistryTool(panel, agent) {
 
   function draw(r) {
     const parts = r.path ? r.path.split("\\") : [];
+    // Suche/Export in HKLM und HKU erst ab zwei Ebenen (Server: command-state.js registryDepthError).
+    const regDeep = !["HKLM", "HKU"].includes(hive) || parts.filter((x) => x.trim()).length >= 2;
     panel.innerHTML = `
       <div class="toolbar">
         <label class="sr-only" for="reg-hive">Zweig</label>
@@ -286,9 +288,10 @@ function renderRegistryTool(panel, agent) {
         <input type="text" id="reg-path" class="mono rmm-reg-path" aria-label="Pfad" value="${escapeHtml(r.path)}">
         <button type="button" class="btn btn-ghost btn-sm" data-goto>Öffnen</button>
         ${mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-newkey>Neuer Schlüssel …</button><button type="button" class="btn btn-ghost btn-sm" data-newval>Neuer Wert …</button>` : ""}
-        ${v29 ? `<button type="button" class="btn btn-ghost btn-sm" data-search>Suchen …</button>
-          ${r.path ? `<button type="button" class="btn btn-ghost btn-sm" data-export>Exportieren (.reg)</button>` : ""}`
-          : `<button type="button" class="btn btn-ghost btn-sm" disabled title="Ab Agent 2.9">Suchen und Exportieren (ab Agent 2.9)</button>`}
+        ${v29 && !regDeep ? `<button type="button" class="btn btn-ghost btn-sm" disabled title="In HKLM und HKU erst zwei Ebenen tief öffnen">Suchen und Exportieren (ab zwei Ebenen)</button>` : ""}
+        ${v29 && regDeep ? `<button type="button" class="btn btn-ghost btn-sm" data-search>Suchen …</button>
+          ${r.path ? `<button type="button" class="btn btn-ghost btn-sm" data-export>Exportieren (.reg)</button>` : ""}` : ""}
+        ${v29 ? "" : `<button type="button" class="btn btn-ghost btn-sm" disabled title="Ab Agent 2.9">Suchen und Exportieren (ab Agent 2.9)</button>`}
       </div>
       <p class="text-sm muted">HKCU ist die Registry des Agenten (SYSTEM). Die Einstellungen angemeldeter Benutzer stehen unter HKU\\&lt;SID&gt;.</p>
       <p class="text-sm m-0" id="reg-status" role="status"></p>

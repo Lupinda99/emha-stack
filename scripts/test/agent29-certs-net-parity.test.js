@@ -43,3 +43,10 @@ test("DNS: Typen und Eingaberegeln gleich (DnsWire.cs = command-state.js), ohne 
   assert.match(runner, /\["NET_TRACEROUTE"\] = new\("interactive", "toolsEnabled"/);
   assert.match(agentSrc("Tools", "ProbeTools.cs"), /"dns_resolve" => await NetTools\.DnsProbeAsync\(S\("name"\), S\("recordType"\)\)/);
 });
+
+test("Review Paket B Nr. 13: TASK_LIST prüft Programme der SYSTEM-Aufgaben erneut", () => {
+  const tools = agentSrc("Tools", "TaskTools.cs");
+  assert.match(tools, /TaskXml\.SystemExecutables\(json\.Value, Environment\.ExpandEnvironmentVariables\)/);
+  assert.match(tools, /ProcessTools\.WritableByNonAdmins\(exe\)/);
+  assert.match(tools, /writable = writable\.TryGetValue\(t\.Path, out var w\) \? w : null/);
+});

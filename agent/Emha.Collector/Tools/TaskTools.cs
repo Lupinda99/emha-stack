@@ -33,11 +33,23 @@ internal static class TaskTools
         var json = PowerShellRunner.Run(script, TimeSpan.FromSeconds(100), out var error, ct);
         if (json is null) return new(false, 1, $"Aufgaben nicht lesbar: {error}");
         var tasks = Core.TaskXml.Parse(json.Value);
+        // Review Paket B Nr. 13: TASK_CREATE prüft die Rechte am Programm nur beim Anlegen. Hier für jede
+        // SYSTEM-Aufgabe erneut — wird das Programm (oder ein Ordner darüber) später für Nicht-Admins
+        // beschreibbar, steht das als Hinweis in der Liste. Nur lesen, nichts ändern.
+        var writable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (taskPath, exe) in Core.TaskXml.SystemExecutables(json.Value, Environment.ExpandEnvironmentVariables))
+        {
+            if (ct.IsCancellationRequested) break;
+            if (!File.Exists(exe)) continue;
+            var why = ProcessTools.WritableByNonAdmins(exe);
+            if (why.Length > 0) writable[taskPath] = why.Replace(" — nicht gestartet", "");
+        }
         var list = tasks.Take(1500).Select(t => new
         {
             path = t.Path, folder = t.Folder, name = t.Name, state = t.State, runAs = t.RunAs, highest = t.Highest,
             trigger = t.Trigger, action = t.Action, lastRun = t.LastRun, nextRun = t.NextRun, lastResult = t.LastResult,
             resultText = t.ResultText, author = t.Author, @protected = t.Protected,
+            writable = writable.TryGetValue(t.Path, out var w) ? w : null,
         }).ToList();
         return new(true, 0, $"{list.Count} Aufgaben{(includeMicrosoft ? "" : " (ohne \\Microsoft\\)")}", new { tasks = list, includeMicrosoft });
     }
