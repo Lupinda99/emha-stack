@@ -60,7 +60,7 @@ function heartbeatMonitor(name) {
       `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
        VALUES ('heartbeat', ?, NULL, NULL, ?, 300, 1, 1, 0, 0, ?, ?)`
     )
-    .run(name, JSON.stringify({ heartbeatToken: `t-${name}`, heartbeatIntervalSec: 60, heartbeatGraceSec: 30 }), now, now).lastInsertRowid;
+    .run(name, JSON.stringify({ heartbeatToken: `t-${name}`, heartbeatIntervalSec: 60, heartbeatGraceSec: 30 }), now - 30 * 86400000, now).lastInsertRowid;
   db.prepare("INSERT INTO monitor_state (monitor_id, state) VALUES (?, 'up')").run(id);
   return id;
 }

@@ -48,7 +48,7 @@ function insertMonitor(name, { ticketMode = "always", dependsOnId = null, kind =
       `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, ticket_mode, created_at, updated_at)
        VALUES (?, ?, ?, NULL, ?, 300, 1, 1, 0, 0, ?, ?, ?, ?)`
     )
-    .run(kind, name, customerId, config, dependsOnId, ticketMode, now, now).lastInsertRowid;
+    .run(kind, name, customerId, config, dependsOnId, ticketMode, now - 30 * 86400000, now).lastInsertRowid;
   db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(id);
   return id;
 }

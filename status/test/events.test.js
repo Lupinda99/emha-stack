@@ -76,7 +76,7 @@ test("Ein Zustandswechsel schreibt Zustand, Vorfall und Ereignis gemeinsam", asy
       `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
        VALUES ('heartbeat', 'Backup ohne Signal', NULL, NULL, ?, 300, 1, 1, 0, 0, ?, ?)`
     )
-    .run(JSON.stringify({ heartbeatToken: "t", heartbeatIntervalSec: 60, heartbeatGraceSec: 30 }), now, now);
+    .run(JSON.stringify({ heartbeatToken: "t", heartbeatIntervalSec: 60, heartbeatGraceSec: 30 }), now - 30 * 86400000, now); // vor Wochen angelegt: ohne Signal gestört
   const id = info.lastInsertRowid;
   db.prepare("INSERT INTO monitor_state (monitor_id, state) VALUES (?, 'up')").run(id);
 

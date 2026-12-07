@@ -64,7 +64,7 @@ function insertMonitor({ mode, customerId = null }) {
       `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, ticket_mode, created_at, updated_at)
        VALUES ('heartbeat', ?, ?, NULL, ?, 300, 1, 1, 0, 0, ?, ?, ?)`
     )
-    .run(`HB ${seq}`, customerId, JSON.stringify({ heartbeatIntervalSec: 3600, heartbeatGraceSec: 60 }), mode, now, now).lastInsertRowid;
+    .run(`HB ${seq}`, customerId, JSON.stringify({ heartbeatIntervalSec: 3600, heartbeatGraceSec: 60 }), mode, now - 30 * 86400000, now) /* vor Wochen angelegt: ohne Signal gestört */.lastInsertRowid;
   db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(id);
   return id;
 }

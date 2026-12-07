@@ -31,7 +31,7 @@ function insertMonitor(name, { dependsOnId = null, kind = "heartbeat", retries =
       `INSERT INTO monitors (kind, name, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, created_at, updated_at)
        VALUES (?, ?, NULL, ?, 300, ?, 1, 0, 0, ?, ?, ?)`
     )
-    .run(kind, name, config, retries, dependsOnId, now, now).lastInsertRowid;
+    .run(kind, name, config, retries, dependsOnId, now - 30 * 86400000, now).lastInsertRowid;
   // Wie die echte POST-Route (server.js): ohne diese Zeile bliebe jedes spätere UPDATE in
   // evaluateMonitor ein stiller No-op, weil monitor_state.monitor_id keine passende Zeile hätte.
   db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(id);
