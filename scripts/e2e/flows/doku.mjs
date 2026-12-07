@@ -16,7 +16,8 @@ export const flows = [
       await page.locator("#kunden-search").fill(customer.name);
       await page.locator("a.row-link", { hasText: customer.name }).first().click();
       await page.getByRole("heading", { level: 1, name: customer.name }).waitFor();
-      await page.getByRole("link", { name: /^Geräte/ }).waitFor();
+      // Der Reiter im Kundenrahmen, nicht der gleichnamige Eintrag der Seitenleiste.
+      await page.locator(".customer-tabs").getByRole("link", { name: /^Geräte/ }).waitFor();
       await page.getByRole("link", { name: "IT-Doku" }).waitFor();
     },
   },

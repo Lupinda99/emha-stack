@@ -591,10 +591,24 @@ function wireCreateForm() {
       const opts = currentQueueOptions();
       // Durchklick 2026-12-08: ein leeres Formular legte still eine namenlose Freigabe an.
       if (!opts.title) {
-        resultEl.innerHTML = `<p class="field-error" role="alert">„Titel“ fehlt.</p>`;
+        // Meldung direkt am Feld: am Formularende lag sie auf dem Handy außerhalb der Sicht.
         const titleInput = document.getElementById("opt-title");
-        titleInput?.focus();
-        titleInput?.addEventListener("input", () => { resultEl.innerHTML = ""; }, { once: true });
+        if (!titleInput) {
+          resultEl.innerHTML = `<p class="field-error" role="alert">„Titel“ fehlt.</p>`;
+          return;
+        }
+        let line = titleInput.parentElement.querySelector("[data-title-missing]");
+        if (!line) {
+          line = document.createElement("p");
+          line.className = "field-error";
+          line.setAttribute("role", "alert");
+          line.dataset.titleMissing = "";
+          line.textContent = "„Titel“ fehlt.";
+          titleInput.insertAdjacentElement("afterend", line);
+        }
+        titleInput.setAttribute("aria-invalid", "true");
+        titleInput.focus();
+        titleInput.addEventListener("input", () => { line.remove(); titleInput.removeAttribute("aria-invalid"); }, { once: true });
         return;
       }
       const created = await apiFetch("/api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts) });

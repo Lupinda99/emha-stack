@@ -45,7 +45,7 @@
   }
 
   window.renderLive = async function () {
-    g.view.innerHTML = `${g.pageHead("Live", { active: "live", actions: `<label class="check"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label>` })}<div class="card"><p class="muted">Aktualisiert alle 5 Sekunden.</p><div id="live-body"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Live", { active: "live", actions: `<label class="check"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label>` })}<div class="card"><p class="muted" id="live-note">Aktualisiert alle 5 Sekunden.</p><div id="live-body"><p class="muted">Lade …</p></div></div>`;
     document.getElementById("live-bots").addEventListener("change", (e) => {
       g._bots = e.target.checked;
       tick();
@@ -62,6 +62,7 @@
       } catch (err) {
         failed = true;
         if (timer) clearInterval(timer);
+        document.getElementById("live-note")?.remove();
         const body = document.getElementById("live-body");
         if (body) body.innerHTML = `<div class="callout callout-warn" role="note">! ${esc(err.message)}</div>`;
       }

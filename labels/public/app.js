@@ -1455,7 +1455,26 @@ templateLogoFile.addEventListener("change", () => {
   templateLogoNote.classList.remove("hidden");
 });
 
+templateNameInput.addEventListener("input", () => {
+  templateNameInput.removeAttribute("aria-invalid");
+  templateNameInput.parentElement.querySelector("[data-name-missing]")?.remove();
+});
+
 templateSaveBtn.addEventListener("click", async () => {
+  if (!templateNameInput.value.trim()) {
+    // Meldung direkt am Feld; der Server lehnt einen leeren Namen ebenfalls ab.
+    if (!templateNameInput.parentElement.querySelector("[data-name-missing]")) {
+      const line = document.createElement("p");
+      line.className = "field-error";
+      line.setAttribute("role", "alert");
+      line.dataset.nameMissing = "";
+      line.textContent = "„Vorlagenname“ fehlt.";
+      templateNameInput.insertAdjacentElement("afterend", line);
+    }
+    templateNameInput.setAttribute("aria-invalid", "true");
+    templateNameInput.focus();
+    return;
+  }
   const fd = new FormData();
   fd.append("name", templateNameInput.value || "");
   fd.append("type", labelType);
