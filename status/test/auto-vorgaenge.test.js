@@ -208,7 +208,7 @@ test("Monitor-Editor: Auswahl Kundenvorgabe/immer/nie, bei Kundenvorgabe „(der
   assert.match(on, /<option value="always">immer<\/option>/);
   assert.match(on, /<option value="never">nie<\/option>/);
   assert.match(options("inherit", false), /Kundenvorgabe \(derzeit aus\)/);
-  assert.match(options("always", null), /Kundenvorgabe \(ohne Kunde: kein Ticket\)/);
+  assert.match(options("always", null), /Kundenvorgabe \(ohne Kunde: aus\)/);
   assert.match(options("always", null), /<option value="always" selected>/);
   assert.match(options("never", undefined), /<option value="inherit">Kundenvorgabe<\/option>/, "Zustand noch unbekannt: ohne Zusatz");
   const src = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
