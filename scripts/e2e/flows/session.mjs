@@ -27,8 +27,17 @@ export const flows = [
       await page.getByRole("link", { name: "Abmelden" }).click();
       await page.getByText("erfolgreich abgemeldet").waitFor();
       // Danach führt jeder Aufruf wieder zur Anmeldung.
-      await page.goto(`https://${t.cfg.domain}/`, { waitUntil: "domcontentloaded" });
-      await page.waitForURL((u) => u.hostname.startsWith("auth."), { timeout: 15000 });
+      // Authentik meldet das Sitzungsende über eine Hintergrundaufgabe an den Outpost; unter Last (direkt nach
+      // einem promote) dauert das einige Sekunden. Deshalb mehrfach aufrufen statt einmal: rot erst, wenn die
+      // alte Sitzung nach einer Minute noch trägt.
+      const deadline = Date.now() + 60000;
+      let onLogin = false;
+      while (!onLogin && Date.now() < deadline) {
+        await page.goto(`https://${t.cfg.domain}/`, { waitUntil: "domcontentloaded" });
+        onLogin = new URL(page.url()).hostname.startsWith("auth.");
+        if (!onLogin) await page.waitForTimeout(3000);
+      }
+      assert(onLogin, "Nach dem Abmelden trägt die alte Sitzung noch nach 60 s");
     },
   },
   {
