@@ -5,7 +5,7 @@ const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("../lib/alive-customer");
-const { scopeOf, requireRows, requireCustomerOrGlobal, requireUnrestricted } = require("../lib/rmm-scope");
+const { scopeOf, requireRows, allows } = require("../lib/rmm-scope");
 const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const fleet = require("../lib/rmm-fleet");
 const rmmHealth = require("../lib/rmm-health");
@@ -500,8 +500,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.post("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const c = checkBody(req);
-    // Kundenkreis: Check für einen fremden Kunden → 404; für alle Kunden (NULL) nur Unbeschränkte.
-    requireCustomerOrGlobal(scopeOf(req), c.customer_id);
+    // Kundenkreis: Check für einen fremden Kunden → wie ein unbekannter Kunde; für alle Kunden (NULL)
+    // nur Unbeschränkte (für sie bleibt alles wie bisher).
+    if (!allows(scopeOf(req), c.customer_id)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
     const sc = globalCheckError(req, c.customer_id) || (await checkScriptCheck(req, c)) || probePermError(req, c.type);
@@ -530,8 +531,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!cur) return res.status(404).json({ error: "Check nicht gefunden." });
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
     // Kundenkreis: der Riegel prüft den bisherigen Kunden; ein Umzug zu einem fremden Kunden oder
-    // auf „alle Kunden" ist für Beschränkte ebenfalls zu.
-    requireCustomerOrGlobal(scopeOf(req), c.customer_id);
+    // auf „alle Kunden" ist für Beschränkte ebenfalls zu (Antwort wie bei einem unbekannten Kunden).
+    if (!allows(scopeOf(req), c.customer_id)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
     // Ein globaler Check (bisher oder künftig) bleibt nur ohne das Massenrecht änderbar, wenn er
@@ -642,8 +643,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const dev = (await pool.query(
       `SELECT gd.id, gd.name, gd.customer_id FROM general_devices gd JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL WHERE gd.id = $1`,
       [intId(req.params.deviceId)])).rows[0];
-    if (!dev) return res.status(404).json({ error: "Gerät nicht gefunden." });
-    scopeOf(req).require(dev.customer_id);
+    if (!dev || !allows(scopeOf(req), dev.customer_id)) return res.status(404).json({ error: "Gerät nicht gefunden." });
     if (check.customer_id && check.customer_id !== dev.customer_id) return res.status(400).json({ error: "Das Gerät gehört nicht zum Kunden dieses Checks." });
     const v = checks.validateOverride(check, req.body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -689,7 +689,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden." });
     const customerId = req.body?.customer_id ? intId(req.body.customer_id) : null;
     if (req.body?.customer_id && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
-    requireCustomerOrGlobal(scopeOf(req), customerId);
+    if (!allows(scopeOf(req), customerId)) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const tplGlobal = globalCheckError(req, customerId);
     if (tplGlobal) return res.status(tplGlobal.status).json({ error: tplGlobal.error });
     if (customerId && !(await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rowCount) {
@@ -1332,7 +1332,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const err = name ? deviceGroups.validateRules(req.body?.rules) : "Name fehlt.";
     if (err) return res.status(400).json({ error: err });
     // Kundenkreis: Gruppe eines fremden Kunden → 404; Gruppe für alle Kunden nur Unbeschränkte.
-    requireCustomerOrGlobal(scopeOf(req), intId(req.body?.customer_id));
+    if (!allows(scopeOf(req), intId(req.body?.customer_id))) return res.status(404).json({ error: "Kunde nicht gefunden." });
     const { rows } = await pool.query(
       `INSERT INTO rmm_device_groups (customer_id, name, rules, created_by) VALUES ($1,$2,$3,$4) RETURNING *`,
       [intId(req.body?.customer_id), name, JSON.stringify(req.body.rules), currentUser(req)]

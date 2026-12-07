@@ -199,25 +199,33 @@ function orphanAttention(countsByCustomer, { now = new Date(), link, customer })
 const CONTACT_SQL = (x) => `COALESCE(CASE WHEN ${x}.service_mode THEN ${x}.last_heartbeat_at ELSE ${x}.last_seen_at END, ${x}.last_seen_at)`;
 const LIST_MAX = 1000;
 
-// Geräte mit dem, was die Abdeckung braucht. customerIds: null = alle lebenden Kunden.
-async function loadCoverageRows(db, { customerIds = null } = {}) {
+// Kundenkreis (Rechte je Kunde): jede Abfrage hier nimmt `scope` als Pflichtargument — req.scope einer
+// Anfrage oder SYSTEM für Dienstpfade/Läufe ohne Benutzer. Ohne Kundenkreis wird geworfen.
+function needScope(scope, fn) {
+  if (!scope || typeof scope.sql !== "function") throw new TypeError(`${fn}: Kundenkreis fehlt (scope)`);
+  return scope;
+}
+
+// Geräte mit dem, was die Abdeckung braucht. customerIds: null = alle lebenden (sichtbaren) Kunden.
+async function loadCoverageRows(db, { customerIds = null, scope } = {}) {
+  needScope(scope, "loadCoverageRows");
   const { rows } = await db.query(
     `SELECT gd.customer_id, gd.geraetetyp, gd.os, gd.rmm_exempt,
             EXISTS (SELECT 1 FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status IN ('active', 'quarantined')) AS has_agent
        FROM general_devices gd
-      WHERE ${alive("gd.customer_id")} AND ($1::int[] IS NULL OR gd.customer_id = ANY($1::int[]))`,
+      WHERE ${alive("gd.customer_id", scope)} AND ($1::int[] IS NULL OR gd.customer_id = ANY($1::int[]))`,
     [customerIds]);
   return rows;
 }
 
-async function coverageForCustomer(db, customerId) {
-  return coverageOf(await loadCoverageRows(db, { customerIds: [customerId] }));
+async function coverageForCustomer(db, customerId, scope) {
+  return coverageOf(await loadCoverageRows(db, { customerIds: [customerId], scope }));
 }
 
 // Verwaiste Geräte je Kunde (lokale id → Anzahl), für die Attention-Liste.
-async function orphanCountsByCustomer(db) {
+async function orphanCountsByCustomer(db, scope) {
   const by = new Map();
-  for (const r of await loadCoverageRows(db)) {
+  for (const r of await loadCoverageRows(db, { scope })) {
     if (r.has_agent || r.rmm_exempt || !isAgentCapable(r.geraetetyp, r.os)) continue;
     by.set(r.customer_id, (by.get(r.customer_id) || 0) + 1);
   }
@@ -225,7 +233,8 @@ async function orphanCountsByCustomer(db) {
 }
 
 // Doku-Geräte samt aktivem Agenten (falls einer daran hängt).
-async function loadDevices(db, { customerIds = null } = {}) {
+async function loadDevices(db, { customerIds = null, scope } = {}) {
+  needScope(scope, "loadDevices");
   const { rows } = await db.query(
     `SELECT gd.id, gd.customer_id, c.name AS customer_name, gd.name, gd.geraetetyp, gd.os, gd.serial,
             gd.ip_adresse, gd.mac_adresse, gd.location_id, COALESCE(l.name, '') AS location_name,
@@ -237,7 +246,7 @@ async function loadDevices(db, { customerIds = null } = {}) {
        LEFT JOIN LATERAL (SELECT a.id, a.hostname, a.status FROM rmm_agents a
                            WHERE a.general_device_id = gd.id AND a.status IN ('active', 'quarantined')
                            ORDER BY (a.status = 'active') DESC, a.id DESC LIMIT 1) ag ON true
-      WHERE ($1::int[] IS NULL OR gd.customer_id = ANY($1::int[]))
+      WHERE ($1::int[] IS NULL OR gd.customer_id = ANY($1::int[])) AND ${scope.sql("gd.customer_id")}
       ORDER BY lower(c.name), lower(gd.name), gd.id`,
     [customerIds]);
   return rows;
@@ -247,7 +256,8 @@ const AGENT_COLS = `a.id, a.customer_id, c.name AS customer_name, a.hostname, a.
                     a.mac_address, a.device_type, a.role, a.detected_role, a.agent_version, a.location_id,
                     COALESCE(l.name, '') AS location_name, a.enrolled_at, ${CONTACT_SQL("a")} AS last_contact`;
 
-async function loadUnlinkedAgents(db, { customerId = null } = {}) {
+async function loadUnlinkedAgents(db, { customerId = null, scope } = {}) {
+  needScope(scope, "loadUnlinkedAgents");
   const { rows } = await db.query(
     `SELECT ${AGENT_COLS}
        FROM rmm_agents a
@@ -255,13 +265,14 @@ async function loadUnlinkedAgents(db, { customerId = null } = {}) {
        LEFT JOIN locations l ON l.id = a.location_id
       WHERE a.general_device_id IS NULL AND a.link_conflict_device_id IS NULL
         AND a.status = 'active' AND a.retired_at IS NULL
-        AND ($1::int IS NULL OR a.customer_id = $1)
+        AND ($1::int IS NULL OR a.customer_id = $1) AND ${scope.sql("a.customer_id")}
       ORDER BY lower(c.name), lower(a.hostname), a.id LIMIT ${LIST_MAX}`,
     [customerId]);
   return rows;
 }
 
-async function loadConflicts(db, { customerId = null } = {}) {
+async function loadConflicts(db, { customerId = null, scope } = {}) {
+  needScope(scope, "loadConflicts");
   const { rows } = await db.query(
     `SELECT ${AGENT_COLS}, a.link_conflict_device_id AS conflict_device_id, a.link_conflict_at,
             gd.name AS device_name, gd.geraetetyp AS device_type_doc, gd.os AS device_os, gd.serial AS device_serial,
@@ -282,7 +293,7 @@ async function loadConflicts(db, { customerId = null } = {}) {
                            ORDER BY (x.status = 'active') DESC, x.id DESC LIMIT 1) o ON true
       WHERE a.general_device_id IS NULL AND a.link_conflict_device_id IS NOT NULL
         AND a.status IN ('active', 'quarantined') AND a.retired_at IS NULL
-        AND ($1::int IS NULL OR a.customer_id = $1)
+        AND ($1::int IS NULL OR a.customer_id = $1) AND ${scope.sql("a.customer_id")} AND ${scope.sql("gd.customer_id")}
       ORDER BY a.link_conflict_at DESC NULLS LAST, a.id LIMIT ${LIST_MAX}`,
     [customerId]);
   return rows;
@@ -293,10 +304,11 @@ const iso = (v) => (v ? new Date(v).toISOString() : null);
 
 // Alles für die Ansicht RMM › Abgleich in einem Aufruf. maySeeIdentity: Seriennummern der Agenten
 // nur mit rmm.agent.link (Befund 5, wie die Agentenliste) — die Vorschlagswörter bleiben.
-async function loadReconcile(db, { customerId = null, maySeeIdentity = false } = {}) {
-  const [agents, conflicts] = await Promise.all([loadUnlinkedAgents(db, { customerId }), loadConflicts(db, { customerId })]);
+async function loadReconcile(db, { customerId = null, maySeeIdentity = false, scope } = {}) {
+  needScope(scope, "loadReconcile");
+  const [agents, conflicts] = await Promise.all([loadUnlinkedAgents(db, { customerId, scope }), loadConflicts(db, { customerId, scope })]);
   const customerIds = customerId ? [customerId] : null;
-  const devices = await loadDevices(db, { customerIds });
+  const devices = await loadDevices(db, { customerIds, scope });
   const takenBy = new Map();
   for (const d of devices) if (d.agent_id) takenBy.set(d.id, { id: d.agent_id, hostname: d.agent_hostname, status: d.agent_status });
   const byCustomer = new Map();

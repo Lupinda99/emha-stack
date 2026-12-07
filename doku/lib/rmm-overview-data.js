@@ -25,9 +25,17 @@ function makeParams() {
   return { list, add(value) { list.push(value); return `$${list.length}`; } };
 }
 
+// Kundenkreis (Rechte je Kunde): jeder Bereich trägt ihn als scope.kk (req.scope oder SYSTEM, gesetzt von
+// resolveScope). Unbeschränkt: keine Bedingung (der SQL-Text bleibt wie bisher); sonst die feste Liste.
+function kkConds(scope, col) {
+  if (!scope.kk || typeof scope.kk.sql !== "function") throw new TypeError("rmm-overview-data: Kundenkreis fehlt (scope.kk)");
+  const sql = scope.kk.sql(col);
+  return sql === "TRUE" ? [] : [sql];
+}
+
 // Bedingungen auf einer Abfrage mit rmm_agents (Alias a).
 function agentConds(scope, p, a = "a") {
-  const w = [];
+  const w = [...kkConds(scope, `${a}.customer_id`)];
   if (scope.customerId) w.push(`${a}.customer_id = ${p.add(scope.customerId)}::int`);
   if (scope.agentIds) w.push(`${a}.id = ANY(${p.add(scope.agentIds)}::int[])`);
   return w;
@@ -35,7 +43,7 @@ function agentConds(scope, p, a = "a") {
 
 // Bedingungen auf einer Tabelle mit eigenen Spalten customer_id / agent_id.
 function colConds(scope, p, { customer, agent }) {
-  const w = [];
+  const w = [...kkConds(scope, customer)];
   if (scope.customerId) w.push(`${customer} = ${p.add(scope.customerId)}::int`);
   if (scope.agentIds && agent) w.push(`${agent} = ANY(${p.add(scope.agentIds)}::int[])`);
   return w;
@@ -79,9 +87,14 @@ const patchInstalledCond = (sinceP) => `(p.status IN ('installed', 'reboot_requi
 //   agentIds  null = alle Agenten des Kunden bzw. aller Kunden; sonst genau diese (auch [] — ein
 //             Schrankgerät hat keinen Agenten und damit keine Agent-Daten)
 //   generalDeviceId / deviceKey / deviceName: das Gerät, wie die Oberfläche es adressiert
-async function resolveScope(pool, { customerId, device }) {
-  const scope = { customerId: customerId || null, agentIds: null, generalDeviceId: null, deviceKey: null, deviceName: "", rack: null, device: device || null };
+//   kk        Kundenkreis (PFLICHT: req.scope oder SYSTEM) — alle Abfragen des Bereichs filtern damit.
+// Ein fremder Kunde verhält sich wie ein unbekannter: ohne Gerät leere Listen, mit Gerät notFound
+// (vor jeder Abfrage).
+async function resolveScope(pool, { customerId, device }, kk) {
+  if (!kk || typeof kk.sql !== "function" || typeof kk.has !== "function") throw new TypeError("resolveScope: Kundenkreis fehlt (kk)");
+  const scope = { customerId: customerId || null, agentIds: null, generalDeviceId: null, deviceKey: null, deviceName: "", rack: null, device: device || null, kk };
   if (!device) return { scope };
+  if (customerId && !kk.has(customerId)) return { notFound: true };
   if (device.kind === "g") {
     const gd = (await pool.query(`SELECT id, name FROM general_devices WHERE id = $1 AND customer_id = $2`, [device.id, customerId])).rows[0];
     if (!gd) return { notFound: true };
@@ -392,10 +405,10 @@ async function loadDeviceSoftware(pool, scope, query) {
 
 // Kunde oder alle: je Programm (nach normalisiertem Namen) zusammengefasst.
 async function loadAggregateSoftware(pool, scope, query) {
-  const alive = (p) => [`a.status <> 'revoked'`, CUSTOMER_ALIVE("a.customer_id"), ...agentConds(scope, p)];
+  const liveConds = (p) => [`a.status <> 'revoked'`, CUSTOMER_ALIVE("a.customer_id"), ...agentConds(scope, p)];
 
   const g = makeParams();
-  const gw = alive(g);
+  const gw = liveConds(g);
   if (query.q) {
     const needle = g.add(query.q.toLowerCase());
     gw.push(`(strpos(lower(s.name), ${needle}::text) > 0 OR strpos(lower(s.publisher), ${needle}::text) > 0)`);
@@ -410,24 +423,24 @@ async function loadAggregateSoftware(pool, scope, query) {
   const vulnSql = `SELECT x.name_key, count(DISTINCT x.cve_id)::int AS n, max(x.cvss) AS max_cvss, bool_or(x.kev) AS kev
       FROM rmm_software_cves x
      WHERE EXISTS (SELECT 1 FROM rmm_device_software s JOIN rmm_agents a ON a.id = s.agent_id
-                    WHERE s.name_key = x.name_key AND s.version = x.version AND ${alive(v).join(" AND ")})
+                    WHERE s.name_key = x.name_key AND s.version = x.version AND ${liveConds(v).join(" AND ")})
      GROUP BY x.name_key`;
 
   const u = makeParams();
   const upSql = `SELECT o.name, o.package_id, o.available, count(*)::int AS n
       FROM (${UPGRADES_OPEN_SQL}) o JOIN rmm_agents a ON a.id = o.agent_id
-     WHERE ${alive(u).join(" AND ")}
+     WHERE ${liveConds(u).join(" AND ")}
      GROUP BY o.name, o.package_id, o.available`;
 
   const k = makeParams();
   const pkSql = `SELECT x.name, x.package_id, count(*)::int AS n
       FROM (${PACKAGE_IDS_SQL}) x JOIN rmm_agents a ON a.id = x.agent_id
-     WHERE ${alive(k).join(" AND ")}
+     WHERE ${liveConds(k).join(" AND ")}
      GROUP BY x.name, x.package_id`;
 
   const cv = makeParams();
   const covSql = `SELECT count(*) FILTER (WHERE a.software_scanned_at IS NOT NULL)::int AS scanned, count(*)::int AS total
-      FROM rmm_agents a WHERE ${alive(cv).join(" AND ")}`;
+      FROM rmm_agents a WHERE ${liveConds(cv).join(" AND ")}`;
 
   const [groups, vu, up, pk, cat, cov] = await Promise.all([
     pool.query(groupsSql, g.list), pool.query(vulnSql, v.list), pool.query(upSql, u.list), pool.query(pkSql, k.list),
@@ -698,7 +711,7 @@ async function swupdateRows(pool, scope, q, { since, okOnly = false }) {
 // eigener Zeitspalte, je auf ihren Index begrenzt, dann zusammen sortiert.
 async function alertRows(pool, scope, q, { since }) {
   const p = makeParams();
-  const base = [CUSTOMER_ALIVE("al.customer_id")];
+  const base = [CUSTOMER_ALIVE("al.customer_id"), ...kkConds(scope, "al.customer_id")];
   if (scope.customerId) base.push(`al.customer_id = ${p.add(scope.customerId)}::int`);
   if (scope.device) base.push(scope.generalDeviceId ? `al.general_device_id = ${p.add(scope.generalDeviceId)}::int` : "false");
   const tp = timeParams(p, since, q.before);
@@ -757,6 +770,9 @@ async function changeRows(pool, scope, q, { since }) {
     // Auf einem Gerät auch abgelehnte Versuche (früherer Verlauf der Geräteakte), sonst nur Vollzogenes.
     scope.device ? `al.result IN ('ok', 'error', 'denied')` : `al.result IN ('ok', 'error')`,
     `(al.customer_id IS NULL OR cu.deleted_at IS NULL)`,
+    // Kundenkreis: Beschränkte sehen nur Einträge sichtbarer Kunden — auch keine ohne Kunden (der
+    // Verlauf nennt darin Namen, die zu jedem Kunden gehören können).
+    ...kkConds(scope, "al.customer_id"),
   ];
   if (scope.customerId) w.push(`al.customer_id = ${p.add(scope.customerId)}::int`);
   if (scope.device) {
@@ -790,7 +806,7 @@ async function changeRows(pool, scope, q, { since }) {
 async function deviceEventRows(pool, scope, q, { since }) {
   const p = makeParams();
   const tie = `'dev:' || e.id::text`;
-  const w = [...timeConds("e.at", tie, timeParams(p, since, q.before))];
+  const w = [...timeConds("e.at", tie, timeParams(p, since, q.before)), ...kkConds(scope, "e.customer_id")];
   if (scope.customerId) w.push(`e.customer_id = ${p.add(scope.customerId)}::int`);
   if (scope.device) {
     const ors = [];

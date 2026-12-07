@@ -7,6 +7,7 @@
 "use strict";
 
 const rmmHold = require("./lib/rmm-hold");
+const { scopeOf } = require("./lib/rmm-scope");
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -15,7 +16,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.view")) return;
     const items = await rmmHold.listHolds(pool, {
       customerId: intId(req.query.customerId), status: req.query.status === "all" ? "all" : "waiting",
-      limit: req.query.status === "all" ? 50 : 100,
+      limit: req.query.status === "all" ? 50 : 100, scope: scopeOf(req),
     });
     for (const h of items) h.can_cancel = h.status === "waiting" && hasPermission(req, rmmHold.cancelPermission(h, h.command_type));
     res.json({ items, holdMinutes: rmmHold.holdMinutes() });

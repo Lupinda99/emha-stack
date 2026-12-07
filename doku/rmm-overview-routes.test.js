@@ -30,6 +30,7 @@ let server, base;
 before(async () => {
   if (!express) return;
   const app = express();
+  app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
   const requirePermission = (req, res, name) => {
     const have = String(req.get("x-perms") ?? "rmm.view,rmm.software.read").split(",");
     if (have.includes(name)) return true;
@@ -138,6 +139,7 @@ test("Rechte wie heute: Softwarebestand nur mit rmm.software.read, alles andere 
 
 test("Rechte lassen sich je Route ändern (Option rights), ohne die übrigen zu berühren", { skip: SKIP_ROUTES }, async () => {
   const app = express();
+  app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
   const requirePermission = (req, res, name) => {
     if (String(req.get("x-perms") ?? "").split(",").includes(name)) return true;
     res.status(403).json({ error: "Dafür fehlt das Recht." });

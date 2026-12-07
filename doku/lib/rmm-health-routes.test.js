@@ -54,6 +54,7 @@ const health = require("./rmm-health");
 before(async () => {
   if (!express) return;
   const app = express();
+  app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
   const requirePermission = (req, res, name) => {
     if (String(req.get("x-perms") ?? "rmm.view").split(",").includes(name)) return true;
     res.status(403).json({ error: "Dafür fehlt das Recht." });

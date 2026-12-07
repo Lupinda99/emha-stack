@@ -34,6 +34,14 @@ function requireCustomerOrGlobal(scope, customerId) {
   return scope.require(customerId);
 }
 
+// Darf der Kreis einen Kunden aus dem Rumpf benutzen? null/leer = global → nur Unbeschränkte. Der
+// Handler antwortet bei false GENAU wie bei einem unbekannten Kunden (eine 404-Form je Handler, keine
+// Auskunft über fremde Kunden). Unbeschränkt immer true; im Probebetrieb (log) true mit Meldung.
+function allows(scope, customerId) {
+  if (customerId == null || customerId === "") return Boolean(scope && scope.all);
+  return scope.has(customerId);
+}
+
 // Tabellen, deren Zeilen eine eigene customer_id tragen. Nur feste Namen (kein Nutzertext im SQL).
 const CUSTOMER_TABLES = new Set([
   "rmm_agents", "rmm_alerts", "rmm_checks", "rmm_device_groups", "rmm_maintenance", "general_devices",
@@ -55,4 +63,4 @@ async function requireRows(scope, db, table, ids) {
   return true;
 }
 
-module.exports = { scopeOf, requireUnrestricted, requireCustomerOrGlobal, requireRows, ScopeDeniedError };
+module.exports = { scopeOf, allows, requireUnrestricted, requireCustomerOrGlobal, requireRows, ScopeDeniedError };

@@ -14,6 +14,7 @@
 const rateLimit = require("../rate-limit");
 const { attachmentHeader } = require("./content-disposition");
 const grundschutzPdf = require("./grundschutz-pdf");
+const { scopeOf } = require("./rmm-scope");
 
 const ID_RE = /^\d{1,9}$/;
 const idOf = (raw) => (ID_RE.test(String(raw)) && Number(raw) >= 1 ? Number(raw) : null);
@@ -27,7 +28,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, pdf = n
   app.get("/api/rmm/grundschutz/overview", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     res.set("Cache-Control", "no-store");
-    res.json(await store.overview(pool));
+    res.json(await store.overview(pool, { scope: scopeOf(req) }));
   });
 
   app.get("/api/rmm/customers/:id/grundschutz", async (req, res) => {

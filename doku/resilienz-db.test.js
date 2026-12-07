@@ -34,6 +34,7 @@ if (!enabled) {
     alertTickets.flush = async (_db, events) => { tickets.push(...events); return 0; };
     alertTickets.retryOutbox = async () => 0;
     const app = express();
+    app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
     app.use("/api/rmm", express.json());
     agentApi.register(app, {
       pool: db.pool, express,

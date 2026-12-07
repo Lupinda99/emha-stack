@@ -13,6 +13,7 @@ let perms = new Set(["rmm.terminal.powershell"]);
 
 before(async () => {
   const app = express();
+  app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
   require("./rmm/terminal-routes").register(app, {
     pool: { query: async () => ({ rows: [], rowCount: 1 }) }, express, logAudit: async () => {},
     currentUser: (req) => String(req.get("X-Authentik-Email") || req.get("X-Authentik-Username") || ""),

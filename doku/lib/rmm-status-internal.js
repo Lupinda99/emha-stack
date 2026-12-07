@@ -20,6 +20,9 @@
 const serviceAuth = require("@emha/stack-core/service-auth");
 const policyStore = require("../rmm/policy-store");
 const { alive } = require("./alive-customer");
+// Dienstpfad ohne Benutzer (status holt den Gerätezustand aller Kunden): ausdrücklich SYSTEM — die
+// aufrufende App entscheidet, wem sie es zeigt (Spec 4.5; Dienstpfade folgen in Welle 2).
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 const alertTickets = require("./alert-tickets");
 
@@ -41,7 +44,7 @@ const DEVICES_SQL = `
     LEFT JOIN LATERAL (SELECT max(COALESCE(finished_at, delivered_at, created_at)) AS at FROM rmm_commands
                         WHERE agent_id = a.id AND type = 'SHUTDOWN' AND status NOT IN ('cancelled', 'expired', 'failed')) sd ON true
    WHERE a.status NOT IN ('revoked', 'disabled') AND a.retired_at IS NULL AND a.approval_pending_at IS NULL
-     AND ${alive("gd.customer_id")}
+     AND ${alive("gd.customer_id", SYSTEM)}
    ORDER BY gd.id`;
 
 // Fehlgeschlagen = so oft hintereinander wie die Schwelle des Checks (wie rmm-monitor.js).

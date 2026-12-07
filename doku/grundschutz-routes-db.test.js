@@ -50,6 +50,7 @@ if (!enabled) {
   before(async () => {
     db = await freshDb();
     const app = express();
+    app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
     ["get", "post", "put", "patch", "delete"].forEach((method) => {
       const original = app[method].bind(app);
       app[method] = (routePath, ...handlers) =>

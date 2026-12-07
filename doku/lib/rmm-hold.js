@@ -473,7 +473,10 @@ async function releaseDue(db, { logAudit = state.logAudit, limit = 100 } = {}) {
 }
 
 // Liste für die Oberfläche. status: 'waiting' (Vorgabe) oder 'all' (letzte 50).
-async function listHolds(db, { customerId = null, status = "waiting", limit = 100 } = {}) {
+// scope (Pflicht): Kundenkreis des Lesers (req.scope oder SYSTEM). Anträge ohne Kunden (z. B. ein
+// Check für alle Kunden) bleiben lesbar (sqlOrGlobal); abbrechen dürfen sie nur Unbeschränkte (Riegel).
+async function listHolds(db, { customerId = null, status = "waiting", limit = 100, scope } = {}) {
+  if (!scope || typeof scope.sqlOrGlobal !== "function") throw new TypeError("listHolds: Kundenkreis fehlt (scope)");
   const { rows } = await db.query(
     `SELECT h.id, h.customer_id, h.kind, h.risk_class, h.summary, h.requested_by, h.requested_at, h.hold_until,
             h.status, h.cancelled_by, h.cancelled_at, h.cancel_reason, h.released_at, h.release_note,
@@ -484,7 +487,7 @@ async function listHolds(db, { customerId = null, status = "waiting", limit = 10
        LEFT JOIN rmm_agents a ON a.id = h.agent_id
        LEFT JOIN rmm_commands cmd ON cmd.id = h.command_id
       WHERE ($1::int IS NULL OR h.customer_id = $1)
-        AND ($2 = 'all' OR h.status = 'waiting')
+        AND ($2 = 'all' OR h.status = 'waiting') AND ${scope.sqlOrGlobal("h.customer_id")}
       ORDER BY CASE WHEN h.status = 'waiting' THEN 0 ELSE 1 END, h.hold_until ${status === "all" ? "DESC" : "ASC"}
       LIMIT $3`, [customerId, status === "all" ? "all" : "waiting", Math.min(200, Math.max(1, limit))]);
   return rows.map((r) => ({ ...r, risk_label: RISK_LABELS[r.risk_class] || r.risk_class }));

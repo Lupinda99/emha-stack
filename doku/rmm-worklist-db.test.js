@@ -30,6 +30,7 @@ if (!enabled) {
     // Die Standard-Checks aus Migration 011 laufen sonst bei jedem Gerät mit.
     await db.pool.query(`UPDATE rmm_checks SET enabled = false`);
     const app = express();
+    app.use((req, _res, next) => { req.scope = req.scope || require("@emha/stack-core/stack-scope").SYSTEM; next(); }); // Kundenkreis: unbeschränkt (ohne Riegel aus server.js)
     app.use(express.json());
     ["get", "post", "put", "patch", "delete"].forEach((method) => {
       const original = app[method].bind(app);

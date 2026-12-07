@@ -24,6 +24,8 @@ const policyStore = require("./rmm/policy-store");
 const policies = require("./rmm/policies");
 const scripts = require("./rmm/scripts");
 const { alive } = require("./lib/alive-customer");
+const { scopeOf } = require("./lib/rmm-scope");
+const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const commandGuard = require("./lib/command-guard");
 const library = require("./rmm/script-library");
 const { createDutiesClient } = require("./lib/emergency-duties");
@@ -52,11 +54,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     open: (inc.status || "open") === "open",
   });
 
-  async function deviceWithAgent(deviceId) {
+  // sc: Kundenkreis (req.scope oder SYSTEM) — ein fremdes Gerät ist „nicht gefunden".
+  async function deviceWithAgent(deviceId, sc) {
     const d = deviceId ? (await pool.query(
       `SELECT gd.id, gd.name, gd.customer_id, c.name AS customer_name, c.central_id
          FROM general_devices gd JOIN customers c ON c.id = gd.customer_id
-        WHERE gd.id = $1 AND ${alive("gd.customer_id")}`, [deviceId])).rows[0] : null;
+        WHERE gd.id = $1 AND ${alive("gd.customer_id", sc)}`, [deviceId])).rows[0] : null;
     if (!d) return null;
     const agent = (await pool.query(
       `SELECT * FROM rmm_agents WHERE general_device_id = $1 AND status IN ('active', 'quarantined')
@@ -104,10 +107,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     return role === "isolate" ? "failed" : "isolated";
   }
 
-  async function loadIncident(id) {
+  async function loadIncident(id, sc) {
     const inc = id ? (await pool.query(
       `SELECT i.*, c.name AS customer_name, c.central_id FROM rmm_incidents i JOIN customers c ON c.id = i.customer_id
-        WHERE i.id = $1 AND ${alive("i.customer_id")}`, [id])).rows[0] || null : null;
+        WHERE i.id = $1 AND ${alive("i.customer_id", sc)}`, [id])).rows[0] || null : null;
     if (inc) inc.isolation = await effectiveIsolation(inc);
     return inc;
   }
@@ -206,7 +209,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.get("/api/devices/:id/incident", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const x = await deviceWithAgent(intId(req.params.id));
+    const x = await deviceWithAgent(intId(req.params.id), scopeOf(req));
     if (!x) return res.status(404).json({ error: "Gerät nicht gefunden." });
     const open = (await pool.query(
       `SELECT id, kind, summary, isolation, isolated_at, automation_paused, opened_at, opened_by, ticket_label, ticket_url
@@ -249,14 +252,14 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       `SELECT i.id, i.customer_id, c.name AS customer_name, i.general_device_id, i.device_name, i.kind, i.status, i.summary,
               i.isolation, i.isolated_at, i.automation_paused, i.opened_at, i.opened_by, i.closed_at, i.closed_by, i.ticket_label, i.ticket_url
          FROM rmm_incidents i JOIN customers c ON c.id = i.customer_id AND c.deleted_at IS NULL
-        WHERE ($1::int IS NULL OR i.customer_id = $1) AND ($2::text IS NULL OR i.status = $2)
+        WHERE ($1::int IS NULL OR i.customer_id = $1) AND ($2::text IS NULL OR i.status = $2) AND ${scopeOf(req).sql("i.customer_id")}
         ORDER BY (i.status = 'open') DESC, i.opened_at DESC LIMIT 200`, [customerId, status]);
     res.json({ items: rows.map((r) => ({ ...r, kindLabel: incidents.KINDS[r.kind], isolationLabel: incidents.ISOLATION_LABELS[r.isolation] })) });
   });
 
   app.get("/api/rmm/incidents/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const inc = await loadIncident(intId(req.params.id));
+    const inc = await loadIncident(intId(req.params.id), scopeOf(req));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     // Zeitraum: 24 Stunden vor dem Öffnen bis zum Abschluss (bzw. jetzt).
     const from = new Date(new Date(inc.opened_at).getTime() - 24 * 3600000);
@@ -297,7 +300,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     // Beweise können Benutzernamen, Befehlszeilen und Pfade enthalten: lesen darf nur, wer Vorfälle
     // führt (rmm.incident).
     if (!requirePermission(req, res, PERM)) return;
-    const inc = await loadIncident(intId(req.params.id));
+    const inc = await loadIncident(intId(req.params.id), scopeOf(req));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     const e = (await pool.query(
       `SELECT id, role, title, status, at, finished_at, data FROM rmm_incident_events WHERE id = $1 AND incident_id = $2`,
@@ -310,7 +313,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.post("/api/rmm/incidents", async (req, res) => {
     if (!requirePermission(req, res, PERM)) return;
-    const x = await deviceWithAgent(intId(req.body?.deviceId));
+    const x = await deviceWithAgent(intId(req.body?.deviceId), scopeOf(req));
     if (!x) return res.status(404).json({ error: "Gerät nicht gefunden." });
     const v = incidents.validateOpen(req.body, x.device.name);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -370,13 +373,14 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   async function openIncidentFor(req, res) {
     if (!requirePermission(req, res, PERM)) return null;
-    const inc = await loadIncident(intId(req.params.id));
+    const inc = await loadIncident(intId(req.params.id), scopeOf(req));
     if (!inc) { res.status(404).json({ error: "Vorfall nicht gefunden." }); return null; }
     if (inc.status !== "open") { res.status(409).json({ error: "Der Vorfall ist abgeschlossen." }); return null; }
     return inc;
   }
   async function agentOf(inc) {
-    if (inc.general_device_id) return (await deviceWithAgent(inc.general_device_id))?.agent || null;
+    // Der Vorfall ist schon geprüft (Riegel + loadIncident); sein Gerät gehört zu demselben Kunden.
+    if (inc.general_device_id) return (await deviceWithAgent(inc.general_device_id, SYSTEM))?.agent || null;
     // Vorfall eines Agenten ohne Doku-Gerät (Köderdatei, Paket H4): der Agent selbst — sonst ließe sich
     // seine Isolierung nicht vom Server aufheben.
     if (!inc.agent_id) return null;
@@ -475,7 +479,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.get("/api/rmm/incidents/:id/duties", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
-    const inc = await loadIncident(intId(req.params.id));
+    const inc = await loadIncident(intId(req.params.id), scopeOf(req));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     try {
       const may = hasPermission(req, PERM);
@@ -488,7 +492,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.put("/api/rmm/incidents/:id/duties", async (req, res) => {
     if (!requirePermission(req, res, PERM)) return;
-    const inc = await loadIncident(intId(req.params.id));
+    const inc = await loadIncident(intId(req.params.id), scopeOf(req));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     const b = req.body || {};
     const body = {};
@@ -511,7 +515,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
 
   app.post("/api/rmm/incidents/:id/duties/notifications", async (req, res) => {
     if (!requirePermission(req, res, PERM)) return;
-    const inc = await loadIncident(intId(req.params.id));
+    const inc = await loadIncident(intId(req.params.id), scopeOf(req));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     const b = req.body || {};
     const body = {};
