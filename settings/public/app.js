@@ -267,7 +267,9 @@
         if (steps) {
           restoring = true;
           history.go(steps);
-        } else history.replaceState(history.state, "", activeRoute.canonical);
+        } else {
+          history.replaceState(history.state, "", activeRoute.canonical);
+        }
         return;
       }
       if (location.hash !== asked) {

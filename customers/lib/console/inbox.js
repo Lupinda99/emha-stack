@@ -90,7 +90,7 @@ function push(db, value, { now = Date.now() } = {}) {
     `INSERT OR IGNORE INTO inbox_items (username, app, event, label, title, body, url, dedupe_key, created_at, customer_id, scoped)
      VALUES (@username, @app, @event, @label, @title, @body, @url, @dedupe, @now, @customerId, @scoped)`
   );
-  const row = { ...value, customerId: value.customerId == null ? null : value.customerId, scoped: value.scoped ? 1 : 0 };
+  const row = { ...value, customerId: value.customerId ?? null, scoped: value.scoped ? 1 : 0 };
   const inserted = db.transaction(() => {
     let n = 0;
     for (const username of value.users) n += stmt.run({ ...row, username, now }).changes;
