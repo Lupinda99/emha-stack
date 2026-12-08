@@ -816,11 +816,17 @@ remote.{$DOMAIN} {
 	# devicefile.ashx (Review kke-fern2, Befund 2): öffentlich nur die WebSocket-Verbindung des Agenten
 	# (meshdevicefile.js Z. 289: `*/devicefile.ashx?id=…&rauth=…`; webserver.js Z. 7632 app.ws). Der
 	# Download im Browser (GET devicefile.ashx?c=<Relay-Cookie>, Z. 7633 handleDeviceFile: ohne IP-Bindung,
-	# ohne Ablauf und ohne Freigabe-Prüfung) läuft über SSO und die Schranke unten. Ein GET mit
-	# Upgrade-Kopf landet in Node beim WebSocket-Weg, nie bei handleDeviceFile.
+	# ohne Ablauf und ohne Freigabe-Prüfung) läuft über SSO und die Schranke unten.
+	# Review kke-fern3, Befund 1: nur `Upgrade: websocket` reicht nicht — ohne das Token Upgrade in
+	# `Connection` erkennt reverse_proxy kein Upgrade (reverseproxy.go upgradeType), streicht den Upgrade-
+	# Kopf als Hop-Kopf und schickt einen normalen GET, den handleDeviceFile beantwortet. Deshalb alle drei:
+	# Connection mit Token Upgrade, Upgrade websocket, und `rauth`, das nur der Agent sendet. Dann reicht Caddy
+	# das Upgrade durch und Node gibt die Anfrage dem WebSocket-Weg (ungültiger Handshake → 400), nie handleDeviceFile.
 	@remote_agent_files {
 		path /devicefile.ashx
-		header_regexp Upgrade (?i)^websocket$
+		header_regexp devconn Connection (?i)(^|,)\s*upgrade\s*(,|$)
+		header_regexp devup Upgrade (?i)^websocket$
+		query rauth=*
 	}
 	handle @remote_agent_files {
 		import strip_client_identity

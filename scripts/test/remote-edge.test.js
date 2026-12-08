@@ -47,7 +47,7 @@ test("remote: öffentlich nur die Agent-Pfade von MeshCentral", () => {
   assert.deepEqual(m[1].trim().split(/\s+/).sort(),
     ["/agent.ashx", "/agentdownload.ashx", "/agenttransfer.ashx", "/meshrelay.ashx"]);
   assert.match(remote, /@remote_agent_download \{\n\t\tpath \/meshagents\n\t\tquery id=\*\n\t\}/);
-  assert.match(remote, /@remote_agent_files \{\n\t\tpath \/devicefile\.ashx\n\t\theader_regexp Upgrade \(\?i\)\^websocket\$\n\t\}/);
+  assert.ok(agentFilesMatcher(), "@remote_agent_files");
   // Drei öffentliche Zweige plus der geschützte Rest.
   assert.equal((remote.match(/\n\thandle /g) || []).length, 4);
   for (const pub of ["handle @remote_agent {", "handle @remote_agent_download {", "handle @remote_agent_files {"]) {
@@ -55,6 +55,65 @@ test("remote: öffentlich nur die Agent-Pfade von MeshCentral", () => {
     assert.doesNotMatch(body, /forward_auth/, pub);
     assert.match(body, /import strip_client_identity/, pub);
   }
+});
+
+// Review kke-fern3, Befund 1: der öffentliche Zweig für devicefile.ashx darf nur einen echten WebSocket-
+// Aufbau des Agenten treffen. Caddy reicht ein Upgrade nur durch, wenn `Connection` das Token `Upgrade`
+// trägt (reverseproxy.go upgradeType); sonst streicht es den Upgrade-Kopf und MeshCentral beantwortet einen
+// normalen GET (webserver.js Z. 7633 handleDeviceFile). Der Agent sendet immer `rauth`
+// (meshdevicefile.js Z. 289: `*/devicefile.ashx?id=…&rauth=…`). Der Matcher wird hier nachgebaut: alle
+// Zeilen des Blocks müssen zutreffen (Caddy verknüpft sie mit UND).
+function agentFilesMatcher() {
+  const m = remote.match(/\n\t@remote_agent_files \{\n((?:\t\t[^\n]*\n)+)\t\}/);
+  assert.ok(m, "@remote_agent_files fehlt");
+  const lines = m[1].trim().split("\n").map((l) => l.trim());
+  const checks = lines.map((l) => {
+    let x;
+    if ((x = l.match(/^path (\S+)$/))) return (r) => r.path.toLowerCase() === x[1];
+    if ((x = l.match(/^header_regexp \S+ (\S+) (\S+)$/))) {
+      const src = x[2];
+      assert.ok(src.startsWith("(?i)"), l);
+      const re = new RegExp(src.slice(4), "i");
+      // Caddy prüft jeden Wert des Kopfes einzeln (Header-Map), fehlt der Kopf → kein Treffer.
+      return (r) => (r.headers[x[1]] || []).some((v) => re.test(v));
+    }
+    if ((x = l.match(/^query (\w+)=\*$/))) return (r) => new URLSearchParams(r.query).has(x[1]);
+    throw new Error(`unbekannte Matcher-Zeile: ${l}`);
+  });
+  assert.ok(lines.some((l) => /^header_regexp \S+ Connection /.test(l)), "Connection wird geprüft");
+  assert.ok(lines.some((l) => /^header_regexp \S+ Upgrade /.test(l)), "Upgrade wird geprüft");
+  assert.ok(lines.includes("query rauth=*"), "rauth wird verlangt");
+  return (r) => checks.every((c) => c(r));
+}
+
+test("remote: devicefile.ashx öffentlich nur beim WebSocket-Aufbau des Agenten, sonst SSO", () => {
+  const match = agentFilesMatcher();
+  const agentQ = "id=abc123&rauth=Xy@$z";
+  const req = (headers, query = agentQ, p = "/devicefile.ashx") => ({ path: p, query, headers });
+  // Der Agent (MeshAgent, HTTP/1.1): Connection: Upgrade, Upgrade: websocket, id und rauth.
+  assert.ok(match(req({ Connection: ["Upgrade"], Upgrade: ["websocket"] })));
+  assert.ok(match(req({ Connection: ["keep-alive, Upgrade"], Upgrade: ["WebSocket"] })), "Schreibweise beliebig, Token in Liste");
+  assert.ok(match(req({ Connection: ["upgrade"], Upgrade: ["websocket"] })));
+  // Alles andere → nicht öffentlich (landet hinter SSO und Schranke).
+  for (const [name, r] of [
+    ["nur Upgrade-Kopf (Review 3)", req({ Upgrade: ["websocket"] }, `c=GEHEIM&f=C:/x&${agentQ}`)],
+    ["nur Connection", req({ Connection: ["Upgrade"] })],
+    ["Connection ohne Upgrade-Token", req({ Connection: ["keep-alive"], Upgrade: ["websocket"] })],
+    ["Connection mit ähnlichem Token", req({ Connection: ["upgrades"], Upgrade: ["websocket"] })],
+    ["Connection mit Token als Teilwort", req({ Connection: ["x-upgrade"], Upgrade: ["websocket"] })],
+    ["anderes Upgrade", req({ Connection: ["Upgrade"], Upgrade: ["h2c"] })],
+    ["Upgrade falsch geschrieben", req({ Connection: ["Upgrade"], Upgrade: ["websockets"] })],
+    ["Download mit c, ohne rauth", req({ Connection: ["Upgrade"], Upgrade: ["websocket"] }, "c=GEHEIM&f=C:/x")],
+    ["normaler GET", req({}, "c=GEHEIM&f=C:/x")],
+    ["anderer Pfad", req({ Connection: ["Upgrade"], Upgrade: ["websocket"] }, agentQ, "/devicefile.ashx/x")],
+  ]) {
+    assert.ok(!match(r), name);
+  }
+  // Die übrigen öffentlichen Pfade hängen an keinem Kopf: kein Kopf entscheidet dort über SSO.
+  const others = remote.match(/@remote_agent path [^\n]+/)[0];
+  assert.doesNotMatch(others, /header/);
+  const dl = remote.match(/@remote_agent_download \{[^}]*\}/)[0];
+  assert.doesNotMatch(dl, /header/);
 });
 
 // Review kke-fern2, Befund 1: mit dem Relay-Cookie einer Freigabe öffnete `meshrelay.ashx?auth=…&tcpport=…`
