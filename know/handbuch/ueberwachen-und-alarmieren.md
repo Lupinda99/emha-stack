@@ -232,11 +232,19 @@ bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigung
 - **Keine beschränkten Konten im Plan**: Bereitschaft gilt für alle Kunden. Trägst du ein Konto ein, das auf
   bestimmte Kunden beschränkt ist (Einstellungen → Benutzer → Kundenkreis), lehnt das Speichern ab und der Editor
   nennt die Person („! beschränktes Konto … gehört nicht in einen Plan“). Ersetze sie durch ein Konto ohne
-  Beschränkung. Wird ein Konto erst später beschränkt, bleibt der Eintrag stehen und ist mit
+  Beschränkung. Erkannt wird ein Konto nur über den **Anmeldenamen** oder genau die **Firmenmail** aus den
+  Einstellungen; wer nur mit privater Mail, Spitznamen oder Rufnummer eingetragen ist, wird nicht erkannt. Trag
+  deshalb im Plan immer den Anmeldenamen oder die Firmenmail ein. Gleicht nur der Anzeigename einem beschränkten
+  Konto, zeigt der Plan **„? Zuordnung unsicher“**: der Eintrag wird weder abgelehnt noch übersprungen, mit
+  Anmeldename oder Firmenmail wird die Zuordnung eindeutig. Wird ein Konto erst später beschränkt, bleibt der Eintrag stehen und ist mit
   „! beschränkt, wird nicht alarmiert“ markiert (Plan und Vorschau); bei einem Alarm überspringt die Eskalation
   ihn, vermerkt im Protokoll der Stufe „übersprungen (beschränktes Konto)“ und geht auf den Rückfall-Empfänger
   bzw. „niemand erreicht“. Die Verwaltung bekommt dazu je Plan und Konto höchstens einmal am Tag eine Meldung
   („Bereitschaftsplan enthält ein beschränktes Konto“). Das gilt erst, wenn der Kundenkreis durchgesetzt wird.
+  Sind die Einstellungen nicht erreichbar und der Kundenkreis deshalb nicht prüfbar, wartet die Eskalation
+  höchstens **fünf Minuten** nach der Fälligkeit einer Stufe. Danach bekommt der Rückfall-Empfänger die Meldung
+  (ohne Rückfall gilt die Stufe als unbesetzt und die nächste folgt); das Protokoll vermerkt „Kundenkreis nicht
+  prüfbar“. Ein Alarm bleibt also nie stumm.
 
 **Eskalationsstufen** an einer Alarmregel (Regel bearbeiten → „Eskalationsstufen“, höchstens fünf):
 
@@ -395,8 +403,11 @@ Geräte ohne Agent (Drucker, USV, Switches, Firewalls, NAS, Access Points) fragt
 (v2c, nur Lese-Community). Eingerichtet wird das auf der Geräteseite im Abschnitt **SNMP-Überwachung**
 (**Einrichten** bzw. **Bearbeiten**, Recht „Checks und Gruppen bearbeiten“): Adresse, Profil (Allgemein, Drucker, USV oder Switch),
 Community, der abfragende Agent und „Überwachung aktiv“. Die Community ist maskiert und wird verschlüsselt gespeichert.
-Als Adresse gelten nur **private Adressen** im Netz des Kunden (10.x, 172.16–31.x, 192.168.x) oder ein Gerätename;
-eine öffentliche Adresse lehnt doku ab, und der Agent fragt öffentliche Ziele auch nicht ab.
+Als Adresse gelten nur **private IPv4-Adressen** im Netz des Kunden (10.x, 172.16–31.x, 192.168.x) oder ein
+Gerätename. doku lehnt öffentliche Adressen, Link-Local-Adressen (169.254.x), IPv6-Adressen und Adressen mit der
+Endung .0 oder .255 (Netz- bzw. Broadcast-Adresse) ab; der Agent fragt solche Ziele auch nach der Namensauflösung nicht
+ab. Die gespeicherte **Community** geht nur an die bisherige Adresse über den bisherigen Agenten: Änderst du die
+Adresse oder den abfragenden Agenten, musst du die Community neu eingeben.
 
 **Eigene Werte (OID-Profile, Agent ab Version 2.9).** Neben den eingebauten Profilen legst du eigene Abfragen an:
 **RMM-Einstellungen → Regeln → Checks**, darunter die Karte **SNMP-Profile** mit **Profil anlegen**.
@@ -405,18 +416,21 @@ eine öffentliche Adresse lehnt doku ab, und der Agent fragt öffentliche Ziele 
   **Bezeichnung** fest, die **Wertart** (Messwert, Zähler, Text, Ja/Nein), eine Einheit und optional die Grenzen
   **Alarm über** und **Alarm unter**. Eine OID mit **Tabelle (Walk)** liest bis zu 32 Zeilen und fasst sie
   zusammen (Summe, Größter, Kleinster, Anzahl Zeilen). **Zähler** werden als Rate je Sekunde verglichen, der erste
-  Wert dient nur als Ausgangspunkt. OIDs gibst du numerisch ein; sie beginnen mit `1.3.6.1.`.
+  Wert dient nur als Ausgangspunkt; springt ein Zähler zurück (Neustart oder Zurücksetzen des Geräts), wird dieser
+  Messpunkt verworfen, statt eine unsinnige Rate zu melden. OIDs gibst du numerisch ein; sie beginnen mit `1.3.6.1.`.
 - Mitgeliefert sind **FortiGate**, **Synology** und **UniFi-AP** (Kennzeichen „Mitgeliefert“). Sie sind
   schreibgeschützt; für eigene Grenzen wählst du im Zeilenmenü **Kopie anlegen**. Ein Profil, das ein Gerät benutzt,
   lässt sich nicht löschen, bis dort ein anderes (oder keins) gewählt ist.
 - Zuordnen: am Gerät unter **SNMP-Überwachung → Bearbeiten** im Feld **Eigene OIDs (OID-Profil, ab Agent 2.9)**.
-  Der abfragende Agent muss mindestens Version 2.9 haben und fragt höchstens **zehn** Geräte mit OID-Profil ab. Ein
-  Gerät hat ein SNMP-Ziel und damit höchstens ein OID-Profil.
+  Der abfragende Agent muss mindestens Version 2.9 haben und fragt höchstens **zehn** Geräte mit OID-Profil ab (und
+  höchstens acht SNMP-Geräte gleichzeitig). Ein Gerät hat ein SNMP-Ziel und damit höchstens ein OID-Profil. Der
+  Hinweis im Gerätedialog führt mit einem Link zu **RMM-Einstellungen › Regeln › Checks**, Karte „SNMP-Profile“.
 - Auf der Geräteseite steht je Wert Bezeichnung, Messwert und ein Wort: **in Ordnung**, **über n** / **unter n** oder
   **unbekannt** (mit Grund, etwa bei einer falschen OID).
 - **Alarm** gibt der Check **SNMP-Wert aus dem OID-Profil außerhalb der Grenze (ab Agent 2.9)** (RMM-Einstellungen →
   Regeln → Checks → Check anlegen). Lässt du die Bezeichnung leer, prüft er alle Werte des Profils, mit einer
-  Bezeichnung nur diesen einen. Die Spalte „Trifft“ zählt nur Geräte mit OID-Profil.
+  Bezeichnung nur diesen einen. Liegt kein einziger Messwert vor (nur Fehler oder leer), steht der Check auf
+  **unbekannt**, nicht auf „in Ordnung“. Die Spalte „Trifft“ zählt nur Geräte mit OID-Profil.
 - Profile gelten für alle Kunden und enthalten keine Zugangsdaten. Ansehen darf jeder mit „RMM ansehen“, anlegen,
   ändern und löschen nur, wer „Checks und Gruppen bearbeiten“ hat und **nicht** auf Kunden beschränkt ist.
 

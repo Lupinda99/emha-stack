@@ -152,33 +152,50 @@ Kreis gehören; der Kreis wird bei jedem Abruf bestimmt (über den Zwischenspeic
 
 | Lage | Antwort des Feeds |
 |---|---|
-| Konto gelöscht, deaktiviert oder durch ein anderes ersetzt | 404 |
-| Konto nicht prüfbar, Rechteauskunft fehlt oder ist ungültig (`scopeFallback`) | 200 mit leerem Kalender (nie voll) |
+| Konto gelöscht oder deaktiviert | 404 |
+| Der Benutzername wurde neu vergeben (Kennung des Links weicht von der heutigen ab, „ersetzt“) | 404 wie bei einem unbekannten Link; der tote Link wird aus `ical_feeds` entfernt |
+| Konto nicht prüfbar, Rechteauskunft fehlt oder ist ungültig (`scopeFallback`), Kennung des Kontos nicht prüfbar | 200 mit leerem Kalender (nie voll) |
+| Altlink ohne Kennung (vor Migration `202612081300_ical_feed_owner_uid` angelegt) | 200 mit **einem** Hinweis-Termin „Kalender-Abo bitte neu erzeugen“, sonst leer — für jedes Konto, auch unbeschränkte |
 | Kreis wird kleiner oder das Konto nachträglich beschränkt | der nächste Abruf folgt dem neuen Kreis |
 
 Bei `log` bleibt der Feed ungefiltert und das Log meldet `stack-scope[tickets]: würde verweigern …`; bei `off` ändert
-sich nichts (auch ein deaktiviertes Konto behält seinen Feed). Der Link ist nicht an die Authentik-Uid gebunden
-(`ical_feeds` hat keine Uid-Spalte): vergibt Authentik einen Benutzernamen neu, erbt das neue Konto den alten
-Link, aber nur mit dem Kreis des neuen Kontos. Termine, die das Konto nur angelegt hat (zugewiesen an jemand
-anderen), standen nie im Feed.
+sich nichts (auch ein deaktiviertes Konto behält seinen Feed, Altlinks liefern wie bisher).
+
+**Bindung an die Authentik-Kennung** (Migration `202612081300_ical_feed_owner_uid`, `ical_feeds.owner_uid`, nullable):
+Anlegen und Erneuern speichern die Kennung aus `X-Authentik-Uid`. Bekommt eine neue Person einen alten Benutzernamen,
+ist der alte Link ungültig (404), und `GET /api/ical/feed` zeigt der neuen Person ihn nicht als „vorhanden“.
+**Beim Einschalten von `on` müssen alle bestehenden Abonnenten den Link einmal neu erzeugen** (auch Unbeschränkte)
+und den Kalender neu abonnieren: Altlinks ohne Kennung liefern bei `on` nur den Hinweis-Termin; gebunden wird
+ausschließlich durch „Neuen Link erzeugen“ des Besitzers in dessen Sitzung (ein Binden beim ersten Abruf würde den Fall
+nicht lösen, in dem der Name schon vor dem ersten Abruf neu vergeben wurde). Der Dialog warnt dann mit „!“. Vor dem
+Einschalten die Abonnenten kurz ankündigen. Bei `off` und `log` ändert sich nichts außer einer Meldung
+(`würde verweigern (konto-replaced)` bzw. `link-ohne-kennung`). Termine, die das Konto nur angelegt hat (zugewiesen an
+jemand anderen), standen nie im Feed.
 
 ## Bereitschaftspläne (doku)
 
 Bereitschaft gilt für alle Kunden, deshalb nimmt ein Plan keine Konten mit beschränktem Kundenkreis auf
 (`doku/lib/oncall-scope.js`, nur bei `on`):
 
-- **Speichern** lehnt ab (400, nennt die Personen), bevor etwas geschrieben wird. Ein Eintrag gehört zu einem
-  Konto, wenn Mail oder Name zu Anmeldename, Mail oder Anzeigename im settings-Verzeichnis passen; eine Rufnummer
-  allein lässt sich keinem Konto zuordnen. Bei mehreren Treffern gilt das strengste Ergebnis. Ist settings nicht
-  erreichbar, werden neue Personen abgelehnt (503; Bestandspersonen bleiben änderbar).
+- **Speichern** lehnt ab (400, nennt die Personen), bevor etwas geschrieben wird. Ein Eintrag gilt nur bei
+  **eindeutiger Zuordnung** als beschränkt: Anmeldename oder exakt gleiche Mail, und genau ein Konto im
+  settings-Verzeichnis passt. Gleicht nur der Anzeigename (frei wählbar) oder eine Mail, die mehrere Konten tragen,
+  einem beschränkten Konto, wird der Eintrag weder abgelehnt noch übersprungen; der Plan zeigt „? Zuordnung
+  unsicher“ (Plan-Warnung `uncertain`, Zeilenhinweis im Editor). **Bekannte Grenze:** Einträge nur mit privater
+  Mail, Spitznamen oder Rufnummer lassen sich keinem Konto zuordnen und werden nicht erkannt; im Plan gehört der
+  Anmeldename oder die Firmenmail hinein. Ist settings nicht erreichbar, werden neue Personen mit Name oder Mail
+  abgelehnt (503; Bestandspersonen bleiben änderbar; reine Rufnummern sind nie „nicht prüfbar“).
 - **Randfall: ein Konto wird erst nach dem Speichern beschränkt.** Der Eintrag bleibt im Plan, die Eskalation
   überspringt ihn (die Stufe gilt als unbesetzt, der Rückfall-Empfänger greift wie sonst; das Protokoll der Stufe
   trägt den Zusatz „übersprungen (beschränktes Konto)“), Editor und Planansicht markieren ihn mit „! beschränkt,
   wird nicht alarmiert“. Der stündliche Takt und die Eskalation melden das mit dem Ereignis
   `doku.oncall_restricted` an die Gruppen `admins` und `tool-doku` (settings nimmt nur Unbeschränkte), je Plan und
   Konto höchstens einmal am Berliner Tag (Tabelle `rmm_oncall_restricted_notices`, Migration
-  `202612081203_oncall_restricted_notices`). Ist der Kreis wegen eines settings-Ausfalls nicht ermittelbar, wird die
-  Stufe zurückgestellt und im nächsten Takt neu geprüft.
+  `202612081203_oncall_restricted_notices`). **Ist der Kundenkreis wegen eines settings-Ausfalls nicht ermittelbar**,
+  stellt die Eskalation die Stufe höchstens 5 Minuten nach ihrer Fälligkeit zurück (`HOLD_MAX_MS`, nicht ab dem Start von
+  doku; der nächste Takt prüft neu). Danach bekommt nur der Rückfall-Empfänger die Meldung (ohne Rückfall gilt die
+  Stufe als unbesetzt und die nächste folgt), ohne dessen Kreis zu prüfen; Protokoll und Audit vermerken „Kundenkreis
+  nicht prüfbar“. Ein Alarm bleibt so nie stumm.
 - Bei `off` und `log` wird nichts abgelehnt, markiert oder übersprungen.
 
 ## Ausscheiden: Regeln übergeben, verwaiste Regeln (doku)
@@ -186,17 +203,28 @@ Bereitschaft gilt für alle Kunden, deshalb nimmt ein Plan keine Konten mit besc
 Alarm- und Automatik-Regeln laufen im Namen ihres Verantwortlichen (siehe „Verhalten bei Ausfällen“). Beim
 Ausscheiden eines Kontos (`#/verwaltung/ausscheiden`, nur Administratoren):
 
-- `GET /api/offboarding/person` liefert zusätzlich `responsible` (Regeln in Verantwortung) und `completed`.
-  Eine Regel zählt, wenn ihre Uid, sonst der Verantwortliche, bei Altregeln der Anleger auf das Konto zeigt.
+- `GET /api/offboarding/person` liefert zusätzlich `responsible` (Regeln in Verantwortung), `responsible_check`
+  (`ok`, `unknown-account` oder `unavailable`) und `completed`. Eine Regel zählt, wenn ihre Uid **oder** ihr
+  gespeicherter Name bzw. ihre Mail (auch bei gesetzter Uid), bei Altregeln der Anleger auf das Konto zeigt. Verantwortlicher
+  bei einer Übergabe ist der Anmeldename, nicht die Mail. „zuletzt abgeschlossen“ wird über den Vermerk
+  `[konto:<anmeldename>]` im Protokolltext gefunden, nicht über den Anzeigenamen; ältere Abschlüsse ohne Vermerk
+  (noch nie live) erscheinen nicht.
 - `POST /api/offboarding/responsible` übergibt (`transfer`) oder löscht (`delete`), einzeln oder alle. Das Ziel
   muss aktiv und eindeutig im Verzeichnis stehen (sonst 400; settings aus: 503). Ist das Ziel beschränkt, geht eine
   Regel für einen Kunden nur, wenn der Kunde im Kreis des Ziels liegt, eine Regel für alle Kunden nur an
   Unbeschränkte; trifft das auf eine ausgewählte Regel nicht zu, wird nichts geschrieben (400 mit Liste). Löschen
-  bricht eine wartende Bedenkzeit der Automatik ab. Je Regel steht `responsible-transferred` bzw.
-  `responsible-deleted` im Änderungsverlauf.
-- `POST /api/offboarding/complete` antwortet 409 mit der Liste, solange eine Regel offen ist; sonst steht
-  `offboarding-complete` im Verlauf. Das ist die einzige Stelle, an der „erst übergeben“ erzwungen wird.
-  Deaktivieren in settings bleibt davon unabhängig möglich.
+  bricht eine wartende Bedenkzeit der Automatik ab. Eine **eingeschaltete Automatik-Regel wird bei der Übergabe
+  ausgeschaltet** (Antwort `disabled`); die Aktionsrechte des Übernehmenden prüft der bestehende Weg beim Einschalten
+  durch ihn. Alarmregeln bleiben an. Übergabe und Löschen laufen in einer Transaktion unter einer Sperre je Person
+  (`pg_advisory_xact_lock`); hat sich eine Regel zwischenzeitlich geändert (anderer Kunde oder Verantwortlicher),
+  antwortet 409 und nichts wird geschrieben. Je Regel steht `responsible-transferred` bzw. `responsible-deleted` im
+  Änderungsverlauf.
+- `POST /api/offboarding/complete` antwortet 409 mit der Liste, solange eine Regel offen ist, und **503 „nicht
+  prüfbar“**, wenn die Person nicht (mehr) im Verzeichnis steht oder settings nicht erreichbar ist (kein Protokolleintrag);
+  sonst steht `offboarding-complete` im Verlauf (Prüfung und Eintrag unter derselben Sperre). Das ist die einzige
+  Stelle, an der „erst übergeben“ erzwungen wird. **Reihenfolge:** erst übergeben und abschließen, dann das Konto
+  in settings deaktivieren (ein deaktiviertes Konto steht noch im Verzeichnis) und erst zuletzt löschen. Die Oberfläche
+  zeigt „nicht prüfbar“ statt „keine Regel mehr“; der Hinweis in Einstellungen → Benutzer nennt die Reihenfolge.
 - **Verwaiste Regeln** (Verantwortlicher gibt es nicht mehr oder ist nicht eindeutig) laufen bei `on` nicht mehr
   und stehen in den Listen mit „! verwaist, läuft nicht“. Firmenregeln ohne Verantwortlichen sind nie verwaist.
   `POST /api/rmm/notification-rules/:id/adopt` und `POST /api/rmm/automation/rules/:id/adopt` („Übernehmen“) machen

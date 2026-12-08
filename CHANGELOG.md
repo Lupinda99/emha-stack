@@ -8,23 +8,34 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## 2026-12-08 – Kundenkreis: Entscheidungen des Betreibers, Kleinkram, SNMP-Profile
 
-Zwei Migrationen, beide nur additiv (doku `202612081203_oncall_restricted_notices`: Tabelle für die Tagesmeldung zu
+Drei Migrationen, alle nur additiv (doku `202612081203_oncall_restricted_notices`: Tabelle für die Tagesmeldung zu
 beschränkten Konten in Bereitschaftsplänen; `202612081230_rmm_snmp_profiles`: Tabelle `rmm_snmp_profiles`, Spalte
-`oid_profile_id` am SNMP-Ziel, drei mitgelieferte Profile). Neuer, optionaler Env-Schlüssel `SCOPE_REMOTE` (nur doku,
+`oid_profile_id` am SNMP-Ziel, drei mitgelieferte Profile; tickets `202612081300_ical_feed_owner_uid`: Spalte
+`owner_uid` am Kalender-Link). Neuer, optionaler Env-Schlüssel `SCOPE_REMOTE` (nur doku,
 `off`/`on`, Vorgabe `off`): ohne ihn bleibt die Fernsteuerung für beschränkte Konten gesperrt wie bisher. Neues Ereignis
 `doku.oncall_restricted` im Katalog von settings.
 
 - **Kalender-Abo für beschränkte Konten (tickets)**: Auch Konten mit Kundenkreis dürfen ihren eigenen Abo-Link anlegen,
   erneuern und widerrufen (`/api/ical/feed` ist jetzt „persönlich“). Der Feed enthält nur ihnen zugewiesene Termine bei
   Kunden im Kreis; der Kreis wird bei jedem Abruf neu bestimmt. Ein gelöschtes oder deaktiviertes Konto bekommt 404,
-  bei nicht prüfbarem Konto bleibt der Kalender leer (nur bei `SCOPE_ENFORCE=on`). Der Dialog „Kalender abonnieren (Outlook)“ nennt die Einschränkung.
+  bei nicht prüfbarem Konto bleibt der Kalender leer (nur bei `SCOPE_ENFORCE=on`). Der Link ist an die Authentik-Kennung
+  des Kontos gebunden: wird ein Benutzername neu vergeben, ist der alte Link ungültig. Links aus der Zeit davor zeigen bei
+  `on` nur einen Hinweis-Termin; **beim Einschalten müssen alle Abonnenten einmal „Neuen Link erzeugen“ und den Kalender
+  neu abonnieren.** Der Dialog „Kalender abonnieren (Outlook)“ nennt die Einschränkung.
 - **Bereitschaft (doku)**: Ein Bereitschaftsplan nimmt keine Konten mit beschränktem Kundenkreis auf; das Speichern wird
-  abgelehnt, der Editor markiert die Personen mit Zeichen und Wort. Wurde ein Konto erst später beschränkt, überspringt die
+  abgelehnt, der Editor markiert die Personen mit Zeichen und Wort. Erkannt wird ein Konto nur eindeutig (Anmeldename oder
+  exakt gleiche Mail); bei nur gleichem Anzeigenamen steht „? Zuordnung unsicher“, ohne Ablehnung. Einträge nur mit privater
+  Mail oder Rufnummer werden nicht erkannt (bekannte Grenze). Wurde ein Konto erst später beschränkt, überspringt die
   Eskalation es (Vermerk im Protokoll) und die Verwaltung bekommt je Plan und Konto höchstens einmal am Tag eine Meldung.
+  Ist der Kundenkreis nicht prüfbar, stellt die Eskalation eine Stufe höchstens fünf Minuten zurück und geht dann an den
+  Rückfall-Empfänger bzw. die nächste Stufe.
 - **Ausscheiden und Regeln (doku)**: Das Offboarding zeigt die Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist
   („5. Regeln in seiner Verantwortung“), und lässt sie übergeben oder löschen; neu ist der Schritt „8. Ausscheiden
-  abschließen“, der erst nach der letzten Regel freigegeben wird. Übergaben an beschränkte Konten gehen nur für Regeln, die
-  ganz in deren Kreis liegen.
+  abschließen“, der erst nach der letzten Regel freigegeben wird und bei nicht (mehr) auffindbarem Konto oder nicht
+  erreichbaren Einstellungen „nicht prüfbar“ meldet (Reihenfolge: erst übergeben und abschließen, dann Konto deaktivieren
+  und löschen). Regeln werden auch über den gespeicherten Namen gefunden. Übergaben an beschränkte Konten gehen nur für
+  Regeln, die ganz in deren Kreis liegen; eine eingeschaltete Automatik wird bei der Übergabe ausgeschaltet; gleichzeitige
+  Änderungen antworten mit 409.
 - **Verwaiste Regeln (doku)**: Regeln, deren Verantwortlicher nicht mehr existiert, stehen mit „! verwaist, läuft nicht“ in
   den Listen der Alarm- und Automatik-Regeln. Konten ohne Kundenbeschränkung können sie mit „Übernehmen“ wieder in Betrieb
   nehmen.
@@ -34,8 +45,10 @@ beschränkten Konten in Bereitschaftsplänen; `202612081230_rmm_snmp_profiles`: 
   Verlauf und in den Notizen für Beschränkte „ein anderer Kunde“ statt Name und Nummer.
 - **SNMP-Profile (doku, Agent 2.9)**: Eigene SNMP-Abfragen mit bis zu 24 OIDs je Profil (Messwert, Zähler, Text, Ja/Nein;
   Tabellen mit Zusammenfassung; Grenzen), mitgeliefert sind FortiGate, Synology und UniFi-AP. Zuordnung am Gerät unter
-  „SNMP-Überwachung“, Alarm über den neuen Check „SNMP-Wert aus dem OID-Profil außerhalb der Grenze“. SNMP-Ziele müssen
-  jetzt private Adressen oder Gerätenamen sein. Der Agent 2.9 mit dieser Fähigkeit ist gebaut, aber nicht ausgeliefert
+  „SNMP-Überwachung“, Alarm über den neuen Check „SNMP-Wert aus dem OID-Profil außerhalb der Grenze“ (ohne Messwert:
+  „unbekannt“). SNMP-Ziele müssen jetzt private IPv4-Adressen oder Gerätenamen sein (nicht 169.254.x, nicht .0/.255, kein
+  IPv6); bei neuer Adresse oder anderem abfragenden Agenten ist die Community neu einzugeben; ein Zähler-Rücksprung nach
+  Neustart des Geräts wird verworfen. Der Agent 2.9 mit dieser Fähigkeit ist gebaut, aber nicht ausgeliefert
   (Windows-Prüfung und Signatur stehen aus).
 - **Kleinkram**: Der Kundenchip in der Kopfleiste wächst zwischen 881 und 1599 px mit dem freien Platz (bei 1366 px steht ein
   üblicher Firmenname voll da). Der Tab-Titel in go nennt Ansicht und Eintrag. Einzahl und Mehrzahl stimmen jetzt in share und
