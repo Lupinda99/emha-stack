@@ -160,19 +160,20 @@ function register(app, {
     return rows.map(({ recurrence, ...m }) => ({ ...m, series: recurrence ? maintenanceSeries.describeRecurrence(recurrence) : "" }));
   }
 
-  // Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist — wie die Kreisprüfung im Takt
-  // (lib/owner-scope.js allowsRule): mit gespeicherter Uid zählt NUR die Uid, sonst der Name des Verantwortlichen,
-  // bei Altregeln ohne Verantwortlichen created_by.
-  const MINE = (t) => `CASE WHEN COALESCE(${t}.responsible_uid, '') <> '' THEN ${t}.responsible_uid = $1
-               ELSE lower(COALESCE(NULLIF(${t}.responsible_by, ''), ${t}.created_by)) = ANY($2::text[]) END`;
-  async function responsibleRules(p) {
+  // Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist: Uid (falls bekannt) ODER der gespeicherte
+  // Name/die Mail des Verantwortlichen, bei Altregeln ohne Verantwortlichen created_by. Die Suche über den Namen
+  // hängt nicht davon ab, dass die Person noch im Verzeichnis steht (Review Nr. 2: beim Ausscheiden ist das Konto
+  // oft schon gelöscht, dann ist die Uid unbekannt). u/k: Platzhalter für Uid und Namensliste.
+  const MINE = (t, u = "$1", k = "$2") => `((COALESCE(${t}.responsible_uid, '') <> '' AND ${t}.responsible_uid = ${u})
+               OR lower(COALESCE(NULLIF(${t}.responsible_by, ''), ${t}.created_by)) = ANY(${k}::text[]))`;
+  async function responsibleRules(p, db = pool) {
     const args = [p.uid || "", p.keys];
     const [alerts, autos] = await Promise.all([
-      pool.query(
+      db.query(
         `SELECT r.id, r.name, r.enabled, r.customer_id, COALESCE(c.name, 'alle Kunden') AS customer
            FROM rmm_notification_rules r LEFT JOIN customers c ON c.id = r.customer_id
           WHERE ${MINE("r")} ORDER BY lower(r.name), r.id`, args),
-      pool.query(
+      db.query(
         `SELECT r.id, r.name, r.enabled, r.customer_id, r.hold_id, COALESCE(c.name, 'alle Kunden') AS customer
            FROM rmm_automation_rules r LEFT JOIN customers c ON c.id = r.customer_id
           WHERE ${MINE("r")} ORDER BY lower(r.name), r.id`, args),
@@ -292,19 +293,44 @@ function register(app, {
       p.username ? fetchExternal("tickets", p.username) : null,
       p.username ? fetchExternal("runbooks", p.username) : null,
       responsibleRules(p),
+      // Gesucht wird über die Kennung im Vermerk, nie über den Anzeigenamen (zwei gleichnamige Personen).
       pool.query(
-        `SELECT created_at, actor FROM audit_log WHERE entity_type = 'offboarding' AND action = 'offboarding-complete' AND entity_name = $1
-          ORDER BY created_at DESC LIMIT 1`, [p.label]),
+        `SELECT created_at, actor FROM audit_log WHERE entity_type = 'offboarding' AND action = 'offboarding-complete'
+            AND position($1 in lower(detail)) > 0 ORDER BY created_at DESC LIMIT 1`, [completionMarker(p)]),
     ]);
     const { keys, ...person } = p;
     const done = completedRow.rows[0];
     res.json({
       person, remote, jobs, rules, maintenance, overrides, alerts, secrets,
       responsible: responsible.map(publicRuleRow),
+      // „nicht prüfbar“, solange das Konto nicht im Verzeichnis steht (Einstellungen aus oder Konto schon gelöscht).
+      responsible_check: p.known ? "ok" : p.directoryAvailable ? "unknown-account" : "unavailable",
       completed: done ? { at: done.created_at, by: done.actor } : null,
       external: { tickets: tickets || { available: false }, runbooks: runbooks || { available: false } },
     });
   });
+
+  // Kennung im Abschlussvermerk (Anmeldename, sonst Mail), klein geschrieben — damit „zuletzt abgeschlossen“ nicht
+  // über den Anzeigenamen sucht.
+  const completionMarker = (p) => `[konto:${String(p.username || p.email).toLowerCase()}]`;
+
+  // Eine Transaktion mit Sperre je Person: Übergabe, Löschen und Abschluss laufen nacheinander (Review Nr. 5).
+  async function withPersonLock(p, fn) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`offboarding:${p.username || p.email}`.toLowerCase()]);
+      const out = await fn(client);
+      await client.query("COMMIT");
+      return out;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  class Changed extends Error {}
 
   async function audit(req, p, action, detail) {
     await logAudit(pool, { entityType: "offboarding", entityName: p.label, action, detail, actor: currentUser(req) });
@@ -466,46 +492,105 @@ function register(app, {
           outside: outside.map(({ kind, id, name }) => ({ kind, id, name })),
         });
       }
-      const who = target.account.email || target.account.username;
-      if (ids("alert").length) {
-        await pool.query(`UPDATE rmm_notification_rules SET responsible_by = $2, responsible_uid = $3, updated_at = now() WHERE id = ANY($1::int[])`, [ids("alert"), who, target.account.uid || null]);
+      // Verantwortlicher = eindeutiger Anmeldename (nicht die Mail: eine doppelte Mail wäre im Takt mehrdeutig).
+      const who = target.account.username;
+      const newUid = target.account.uid || null;
+      const rmmHold = require("./lib/rmm-hold");
+      // Eine eingeschaltete Automatik wird mit der Übergabe ausgeschaltet: das Ziel verantwortet ihre Aktionen erst,
+      // wenn er sie selbst einschaltet (dort wird sein Recht je Aktion geprüft) — Review Nr. 6.
+      const wasOn = byKind("automation").filter((x) => x.enabled);
+      for (const r of byKind("automation").filter((x) => x.hold_id)) {
+        await rmmHold.cancelHold(pool, r.hold_id, { user: actor, reason: "Regel übergeben (Offboarding)", logAudit });
       }
-      if (ids("automation").length) {
-        await pool.query(`UPDATE rmm_automation_rules SET responsible_by = $2, responsible_uid = $3, updated_by = $4, updated_at = now() WHERE id = ANY($1::int[])`, [ids("automation"), who, target.account.uid || null, actor]);
+      try {
+        await withPersonLock(p, async (db) => {
+          // Verantwortung und Kunde werden beim Schreiben erneut geprüft: hat sich eine Regel inzwischen geändert
+          // (anderer Kunde, neuer Verantwortlicher), bricht alles ab (Review Nr. 5).
+          const guard = `FROM unnest($1::int[], $4::int[]) AS t(id, cid) WHERE r.id = t.id AND r.customer_id IS NOT DISTINCT FROM t.cid AND ${MINE("r", "$5", "$6")}`;
+          const cust = (kind) => byKind(kind).map((r) => r.customer_id ?? null);
+          if (ids("alert").length) {
+            const w = await db.query(
+              `UPDATE rmm_notification_rules r SET responsible_by = $2, responsible_uid = $3, updated_at = now() ${guard}`,
+              [ids("alert"), who, newUid, cust("alert"), p.uid || "", p.keys]);
+            if (w.rowCount !== ids("alert").length) throw new Changed();
+          }
+          if (ids("automation").length) {
+            const w = await db.query(
+              `UPDATE rmm_automation_rules r SET responsible_by = $2, responsible_uid = $3, enabled = false, hold_id = NULL, updated_by = $7, updated_at = now() ${guard}`,
+              [ids("automation"), who, newUid, cust("automation"), p.uid || "", p.keys, actor]);
+            if (w.rowCount !== ids("automation").length) throw new Changed();
+          }
+        });
+      } catch (err) {
+        if (err instanceof Changed) return res.status(409).json({ error: "Mindestens eine Regel hat sich inzwischen geändert (anderer Kunde oder Verantwortlicher). Nichts wurde übergeben — bitte die Liste neu laden." });
+        throw err;
       }
-      for (const r of picked) await logRule(r, "responsible-transferred", `Offboarding ${p.label}: Verantwortung für ${r.kindLabel} an ${who} übergeben`);
-      await audit(req, p, "offboarding-responsible", `${picked.length} Regel(n) an ${who} übergeben`);
-      return res.json({ transferred: picked.length, deleted: 0 });
+      for (const r of picked) {
+        const off = r.kind === "automation" && wasOn.includes(r) ? " — eingeschaltete Automatik ausgeschaltet, der Übernehmende schaltet sie nach Prüfung ein" : "";
+        await logRule(r, "responsible-transferred", `Offboarding ${p.label}: Verantwortung für ${r.kindLabel} an ${who} übergeben${off}`);
+      }
+      await audit(req, p, "offboarding-responsible", `${picked.length} Regel(n) an ${who} übergeben${wasOn.length ? `, ${wasOn.length} Automatik ausgeschaltet` : ""}`);
+      return res.json({ transferred: picked.length, deleted: 0, disabled: wasOn.length });
     }
 
     // Löschen: wie die Löschwege der Regeln (Automatik: eine wartende Bedenkzeit wird zuvor abgebrochen).
-    if (ids("automation").length) {
-      const rmmHold = require("./lib/rmm-hold");
-      for (const r of byKind("automation").filter((x) => x.hold_id)) {
-        await rmmHold.cancelHold(pool, r.hold_id, { user: actor, reason: "Regel gelöscht (Offboarding)", logAudit });
-      }
-      await pool.query(`DELETE FROM rmm_automation_rules WHERE id = ANY($1::int[])`, [ids("automation")]);
+    const rmmHold = require("./lib/rmm-hold");
+    for (const r of byKind("automation").filter((x) => x.hold_id)) {
+      await rmmHold.cancelHold(pool, r.hold_id, { user: actor, reason: "Regel gelöscht (Offboarding)", logAudit });
     }
-    if (ids("alert").length) await pool.query(`DELETE FROM rmm_notification_rules WHERE id = ANY($1::int[])`, [ids("alert")]);
+    try {
+      await withPersonLock(p, async (db) => {
+        const guard = `USING unnest($1::int[], $2::int[]) AS t(id, cid) WHERE r.id = t.id AND r.customer_id IS NOT DISTINCT FROM t.cid AND ${MINE("r", "$3", "$4")}`;
+        const cust = (kind) => byKind(kind).map((r) => r.customer_id ?? null);
+        if (ids("automation").length) {
+          const w = await db.query(`DELETE FROM rmm_automation_rules r ${guard}`, [ids("automation"), cust("automation"), p.uid || "", p.keys]);
+          if (w.rowCount !== ids("automation").length) throw new Changed();
+        }
+        if (ids("alert").length) {
+          const w = await db.query(`DELETE FROM rmm_notification_rules r ${guard}`, [ids("alert"), cust("alert"), p.uid || "", p.keys]);
+          if (w.rowCount !== ids("alert").length) throw new Changed();
+        }
+      });
+    } catch (err) {
+      if (err instanceof Changed) return res.status(409).json({ error: "Mindestens eine Regel hat sich inzwischen geändert (anderer Kunde oder Verantwortlicher). Nichts wurde gelöscht — bitte die Liste neu laden." });
+      throw err;
+    }
     for (const r of picked) await logRule(r, "responsible-deleted", `Offboarding ${p.label}: ${r.kindLabel} gelöscht (Verantwortlicher scheidet aus)`);
     await audit(req, p, "offboarding-responsible", `${picked.length} Regel(n) gelöscht`);
-    res.json({ transferred: 0, deleted: picked.length });
+    res.json({ transferred: 0, deleted: picked.length, disabled: 0 });
   });
 
   // Abschluss des Offboardings: erst, wenn keine Regel mehr in Verantwortung des Kontos liegt. Der Server prüft das
-  // selbst (die Oberfläche blendet den Knopf nur aus); der Abschluss steht im Protokoll.
+  // selbst (die Oberfläche blendet den Knopf nur aus), unter derselben Sperre wie Übergabe und Löschen; der Abschluss
+  // steht im Protokoll. Ist die Person nicht eindeutig zu einem Konto aufzulösen (Einstellungen nicht erreichbar oder
+  // Konto nicht im Verzeichnis), gilt „nicht prüfbar“ — nie „keine Regel mehr“ (Review Nr. 2).
   app.post("/api/offboarding/complete", async (req, res) => {
     if (!adminOnly(req, res)) return;
     const p = await personOr400(req, res, req.body || {});
     if (!p) return;
-    const open = await responsibleRules(p);
-    if (open.length) {
-      return res.status(409).json({
-        error: `Noch ${open.length} Regel(n) in Verantwortung von ${p.label}: erst übergeben oder löschen — sonst laufen sie nach dem Ausscheiden nicht mehr.`,
-        open: open.map(publicRuleRow),
+    if (!p.known) {
+      return res.status(503).json({
+        error: p.directoryAvailable
+          ? `„${p.label}“ ist nicht im Verzeichnis: die Regeln sind nicht prüfbar. Das Ausscheiden bitte abschließen, solange das Konto noch besteht (erst abschließen, dann deaktivieren).`
+          : "Die Regeln sind nicht prüfbar (Einstellungen nicht erreichbar). Bitte später noch einmal versuchen.",
       });
     }
-    await audit(req, p, "offboarding-complete", "Offboarding abgeschlossen: keine Regel mehr in Verantwortung dieses Kontos");
+    // Prüfen und Protokollieren unter derselben Sperre: eine gleichzeitige Übergabe/Löschung kann nicht dazwischen kommen.
+    const outcome = await withPersonLock(p, async (db) => {
+      const open = await responsibleRules(p, db);
+      if (open.length) return { open };
+      await logAudit(db, {
+        entityType: "offboarding", entityName: p.label, action: "offboarding-complete", actor: currentUser(req),
+        detail: `Offboarding abgeschlossen: keine Regel mehr in Verantwortung dieses Kontos ${completionMarker(p)}`,
+      });
+      return { open: [] };
+    });
+    if (outcome.open.length) {
+      return res.status(409).json({
+        error: `Noch ${outcome.open.length} Regel(n) in Verantwortung von ${p.label}: erst übergeben oder löschen — sonst laufen sie nach dem Ausscheiden nicht mehr.`,
+        open: outcome.open.map(publicRuleRow),
+      });
+    }
     res.json({ ok: true });
   });
 
