@@ -132,7 +132,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     G("GET", "/api/branding/*"),
     G("GET", "/api/agent/info", "Installationsdateien ohne Kundenbezug"),
     G("GET", "/api/agent/download/:kind"),
-    G("GET", "/api/remote/gate", "Schranke vor MeshCentral: Recht rmm.remote.desktop; Beschränkte nur bei SCOPE_REMOTE=on nach Nachprüfung bei MeshCentral (lib/remote-scope.js)"),
+    G("GET", "/api/remote/gate", "Schranke vor MeshCentral: Recht rmm.remote.desktop; Beschränkte nur bei SCOPE_REMOTE=on und nur zur eigenen Gerätefreigabe (lib/remote-scope.js)"),
     G("GET", "/api/asset-types"),
     U("*", "/api/asset-types/*", "globaler Katalog"),
     G("GET", "/api/document-templates"),

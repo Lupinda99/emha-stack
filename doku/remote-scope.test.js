@@ -1,9 +1,9 @@
-// Fernsteuerung für Konten mit Kundenbeschränkung (Auftrag kke-fern, Spec
-// emha-plans/2026-12-08-spec-fernsteuerung-kundenkreis.md). Schalter SCOPE_REMOTE=off|on (Vorgabe off):
-//   off — Schranke und Sitzung für Beschränkte zu, byte-gleich wie vor dem Umbau;
-//   on  — Beschränkte kommen durch, wenn doku UND MeshCentral bestätigen, dass der MeshCentral-Benutzer
-//         nur Geräte-Rechte auf Kunden im Kreis hat (keine Gruppen-, keine Verwaltungsrechte).
-// MeshCentral ist hier eine Attrappe, die wie meshuser.js 1.3.1 antwortet (`users` ohne responseid).
+// Fernsteuerung für Konten mit Kundenbeschränkung (Auftrag kke-fern, zweite Runde: Weg S, Spec
+// emha-plans/2026-12-08-spec-fernsteuerung-kundenkreis.md „Nachtrag zweite Runde“). Schalter SCOPE_REMOTE=off|on:
+//   off — Schranke und Sitzung für Beschränkte zu, byte-gleich wie vor dem Umbau; gültige Freigaben werden entzogen;
+//   on  — Beschränkte bekommen KEINE MeshCentral-Sitzung, sondern eine Gerätefreigabe des Freigabe-Benutzers
+//         `user//s-…`; die Schranke öffnet nur deren Seite (/sharing?c=…) und deren Dateien.
+// MeshCentral ist hier eine Attrappe, die wie meshuser.js 1.3.1 antwortet.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -22,6 +22,7 @@ const mc = require("./lib/mesh-control");
 const meshUsersLib = require("./lib/mesh-users");
 
 const TECH_MESH = "user//t-0123456789ab";
+const SHARE_MESH = "user//s-0123456789ab";
 const TECH = { "X-Authentik-Username": "tech", "X-Authentik-Email": "tech@example.test", "X-Authentik-Uid": "0123456789abcdef0123456789abcdef" };
 const NODE_HEX = "a1b2c3d4e5f60718";
 const NODE = mc.meshNodeId(NODE_HEX);
@@ -29,12 +30,14 @@ const FOREIGN_NODE = mc.meshNodeId("ffeeddccbbaa9988");
 const AGENT = { id: 7, customer_id: 3, hostname: "PC-07", mesh_node_id: NODE_HEX, mesh_group: "consent", general_device_id: 11, status: "active" };
 const FOREIGN = { ...AGENT, id: 8, customer_id: 9, hostname: "PC-08", mesh_node_id: "ffeeddccbbaa9988" };
 const OPEN_POLICY = { remoteConsent: "user-consent", scriptsEnabled: true, terminalEnabled: true, filesAccess: "full" };
+const SHARE_C = "Ab12@$cdEFghIJklMNopQRstUVwx";
+const SHARE_HASH = meshUsersLib.shareHash(SHARE_C);
 
 const restricted = (ids = [3]) => new Scope({ all: false, localIds: new Set(ids), mode: "on", user: "tech" });
 const logMode = () => new Scope({ all: true, mode: "log", user: "tech", strict: restricted() });
 // settings nicht erreichbar: die Rechteauskunft liefert „beschränkt, leer" (scopeFallback).
 const fallback = () => new Scope({ all: false, localIds: new Set(), mode: "on", user: "tech" });
-const TECH_RIGHTS = mc.TECH_SITE_RIGHTS;
+const SHARE_RIGHTS = mc.SHARE_SITE_RIGHTS;
 
 function withRemote(t, value) {
   const old = process.env.SCOPE_REMOTE;
@@ -42,7 +45,7 @@ function withRemote(t, value) {
   t.after(() => { if (old === undefined) delete process.env.SCOPE_REMOTE; else process.env.SCOPE_REMOTE = old; });
 }
 
-// ---- Schalter -----------------------------------------------------------------------------------
+// ---- Schalter und Kennungen ---------------------------------------------------------------------
 
 test("SCOPE_REMOTE: nur „on“ schaltet ein, alles andere (auch leer, unbekannt) ist off", (t) => {
   for (const [v, want] of [[undefined, false], ["", false], ["off", false], ["log", false], ["yes", false], ["1", false], ["on", true], [" ON ", true]]) {
@@ -51,66 +54,160 @@ test("SCOPE_REMOTE: nur „on“ schaltet ein, alles andere (auch leer, unbekann
   }
 });
 
-// ---- Steuerkanal: Benutzerzustand bei MeshCentral ------------------------------------------------
+test("Freigabe-Benutzer: eigene Kennung je Person, gesperrt, GUESTSHARING nur für ihn, nie ein Login-Token", () => {
+  assert.equal(mc.shareUserFor(TECH["X-Authentik-Uid"]), SHARE_MESH);
+  assert.equal(mc.shareUserFor(""), null);
+  assert.ok(mc.isShareUser(SHARE_MESH));
+  assert.ok(!mc.isShareUser(TECH_MESH));
+  assert.ok(!mc.isShareUser("user//emha"));
+  assert.equal(mc.SHARE_SITE_RIGHTS, mc.TECH_SITE_RIGHTS | 32, "Sperrbits + gesperrt, sonst nichts");
+  assert.equal(mc.rightsForUser(SHARE_MESH, ["desktop"]), mc.rightsFor(["desktop"]) | mc.MESHRIGHT.GUESTSHARING);
+  assert.equal(mc.rightsForUser(TECH_MESH, ["desktop"]), mc.rightsFor(["desktop"]), "Techniker unverändert");
+  assert.equal(mc.rightsForUser(SHARE_MESH, []), 0, "entziehen bleibt 0");
+  assert.throws(() => remote.loginToken(SHARE_MESH), /nur Technikerkonten/);
+});
 
-// Attrappe wie meshuser.js 1.3.1: `users` antwortet bei Erfolg OHNE responseid (serverCommandUsers),
-// bei fehlendem Recht MIT responseid und result "Access denied".
-function fakeWs(users, { denied = false } = {}) {
+// ---- Steuerkanal: Attrappe wie meshuser.js 1.3.1 ---------------------------------------------------
+
+// `users` antwortet bei Erfolg OHNE responseid; createDeviceShareLink schickt den Befehl mit result/url/publicid
+// zurück; removeDeviceShare schickt zuerst {removed}, dann {result:"OK"} mit derselben responseid.
+function fakeWs({ users = [], denied = false, share = null, removeReply = null } = {}) {
   const sent = [];
+  const urls = [];
   class FakeWs {
-    constructor() { this.listeners = {}; setImmediate(() => this.emit("open", {})); }
+    constructor(url) { urls.push(url); this.listeners = {}; setImmediate(() => this.emit("open", {})); }
     addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
     emit(ev, arg) { for (const fn of this.listeners[ev] || []) fn(arg); }
+    reply(obj) { setImmediate(() => this.emit("message", { data: JSON.stringify(obj) })); }
     send(text) {
       const cmd = JSON.parse(text);
       sent.push(cmd);
-      if (cmd.action !== "users") return;
-      // Dazwischen ein Ereignis an das Dienstkonto (Abo '*'): darf nicht als Antwort gelten.
-      setImmediate(() => this.emit("message", { data: JSON.stringify({ action: "event", event: { action: "users" } }) }));
-      const reply = denied ? { action: "users", responseid: cmd.responseid, result: "Access denied" } : { action: "users", users, tag: cmd.tag };
-      setImmediate(() => this.emit("message", { data: JSON.stringify(reply) }));
+      if (cmd.action === "users") {
+        this.reply({ action: "event", event: { action: "users" } });
+        this.reply(denied ? { action: "users", responseid: cmd.responseid, result: "Access denied" } : { action: "users", users, tag: cmd.tag });
+      } else if (cmd.action === "createDeviceShareLink") {
+        this.reply(share || { ...cmd, result: "OK", url: `https://remote.example.test:443/sharing?c=${SHARE_C}`, publicid: "PUB1" });
+      } else if (cmd.action === "removeDeviceShare") {
+        for (const r of removeReply || [{ action: "removeDeviceShare", removed: { publicid: cmd.publicid } }, { action: "removeDeviceShare", result: "OK" }]) {
+          this.reply({ ...r, responseid: cmd.responseid });
+        }
+      }
     }
     close() { setImmediate(() => this.emit("close", {})); }
   }
-  return { FakeWs, sent };
+  return { FakeWs, sent, urls };
+}
+
+function decodeCookie(key, value) {
+  const buf = Buffer.from(String(value).replace(/@/g, "+").replace(/\$/g, "/"), "base64");
+  const d = crypto.createDecipheriv("aes-256-gcm", key.subarray(0, 32), buf.subarray(0, 12));
+  d.setAuthTag(buf.subarray(12, 28));
+  return JSON.parse(Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8"));
 }
 
 test("Steuerkanal userState: liest siteadmin und Links aus `users` (Antwort ohne responseid)", async () => {
-  const { FakeWs, sent } = fakeWs([
+  const { FakeWs, sent } = fakeWs({ users: [
     { _id: "user//emha", siteadmin: 0xFFFFFFFF },
-    { _id: TECH_MESH, siteadmin: TECH_RIGHTS, links: { [NODE]: { rights: 8 } } },
-  ]);
+    { _id: SHARE_MESH, siteadmin: SHARE_RIGHTS, links: { [NODE]: { rights: 8 } } },
+  ] });
   const client = mc.createClient({ url: "ws://remote/control.ashx", key: crypto.randomBytes(80), WebSocketImpl: FakeWs });
-  const state = await client.withSession((c) => c.userState(TECH_MESH));
-  assert.deepEqual(state, { exists: true, siteadmin: TECH_RIGHTS, links: [NODE] });
+  const state = await client.withSession((c) => c.userState(SHARE_MESH));
+  assert.deepEqual(state, { exists: true, siteadmin: SHARE_RIGHTS, links: [NODE] });
   assert.equal(sent[0].action, "users");
-  const none = await client.withSession((c) => c.userState("user//t-ffffffffffff"));
+  const none = await client.withSession((c) => c.userState("user//s-ffffffffffff"));
   assert.deepEqual(none, { exists: false, siteadmin: 0, links: [] });
 });
 
 test("Steuerkanal userState: „Access denied“ wirft (nie still „kein Benutzer“)", async () => {
-  const { FakeWs } = fakeWs([], { denied: true });
+  const { FakeWs } = fakeWs({ denied: true });
   const client = mc.createClient({ url: "ws://remote/control.ashx", key: crypto.randomBytes(80), WebSocketImpl: FakeWs, timeoutMs: 500 });
-  await assert.rejects(client.withSession((c) => c.userState(TECH_MESH)), /Benutzerliste/);
+  await assert.rejects(client.withSession((c) => c.userState(SHARE_MESH)), /Benutzerliste/);
 });
 
-// ---- Regel: was MeshCentral über den Benutzer sagen darf ------------------------------------------
+test("Steuerkanal als Freigabe-Benutzer: Cookie nennt nur user//s-…, jeder andere Name wird abgelehnt", async () => {
+  const key = crypto.randomBytes(80);
+  const { FakeWs, urls } = fakeWs();
+  const client = mc.createClient({ url: "ws://remote/control.ashx", key, WebSocketImpl: FakeWs });
+  await client.withSession(async () => {}, { as: SHARE_MESH });
+  await client.withSession(async () => {});
+  const who = urls.map((u) => decodeCookie(key, new URL(u).searchParams.get("auth")).userid);
+  assert.deepEqual(who, [SHARE_MESH, "user//emha"]);
+  for (const bad of [TECH_MESH, "user//emha", "user//s-x", ""]) {
+    await assert.rejects(client.withSession(async () => {}, { as: bad }), /nur Freigabe-Benutzer/, bad);
+  }
+  assert.equal(urls.length, 2, "abgelehnte Namen öffnen keinen Kanal");
+});
 
-test("meshStateRefusal: nur Sperrbits, nur Geräte-Links, jedes Gerät im Kreis", () => {
+test("Steuerkanal ensureUser: Freigabe-Benutzer mit SHARE_SITE_RIGHTS, Techniker wie bisher", async () => {
+  const { FakeWs, sent } = fakeWs();
+  class Replying extends FakeWs {
+    send(text) { super.send(text); const cmd = JSON.parse(text); if (cmd.action === "adduser") this.reply({ action: "adduser", responseid: cmd.responseid, result: "ok" }); }
+  }
+  const client = mc.createClient({ url: "ws://remote/control.ashx", key: crypto.randomBytes(80), WebSocketImpl: Replying });
+  await client.withSession(async (c) => { await c.ensureUser(SHARE_MESH, "Tech"); await c.ensureUser(TECH_MESH, "Tech"); });
+  assert.deepEqual(sent.filter((s) => s.action === "adduser").map((s) => [s.username, s.siteadmin]),
+    [["s-0123456789ab", mc.SHARE_SITE_RIGHTS], ["t-0123456789ab", mc.TECH_SITE_RIGHTS]]);
+});
+
+test("Steuerkanal createShare: genau ein Knoten, Modus als p, Zeitraum in Sekunden, liefert nur `c` und publicid", async () => {
+  const { FakeWs, sent } = fakeWs();
+  const client = mc.createClient({ url: "ws://remote/control.ashx", key: crypto.randomBytes(80), WebSocketImpl: FakeWs });
+  const start = Date.UTC(2026, 11, 8, 10, 0, 0);
+  const r = await client.withSession((c) => c.createShare({ nodeId: NODE_HEX, mode: "terminal", guestName: "Tech Niker", start, end: start + 7200000 }), { as: SHARE_MESH });
+  assert.deepEqual(r, { publicId: "PUB1", cookie: SHARE_C });
+  const cmd = sent.find((s) => s.action === "createDeviceShareLink");
+  assert.equal(cmd.nodeid, NODE);
+  assert.equal(cmd.p, 1);
+  assert.equal(cmd.consent, 0, "Rückfrage bestimmt die Gerätegruppe");
+  assert.equal(cmd.start, start / 1000);
+  assert.equal(cmd.end, start / 1000 + 7200);
+  assert.equal(cmd.expire, undefined, "nie unbefristet");
+  await assert.rejects(client.withSession((c) => c.createShare({ nodeId: NODE_HEX, mode: "x", start, end: start + 1 }), { as: SHARE_MESH }), /Modus/);
+});
+
+test("Steuerkanal createShare: Ablehnung oder Antwort ohne brauchbares `c` wirft", async () => {
+  for (const share of [
+    { action: "deviceShares", result: "Access denied" },
+    { action: "createDeviceShareLink", result: "OK", url: "https://x/sharing", publicid: "P" },
+    { action: "createDeviceShareLink", result: "OK", url: `https://x/sharing?c=${SHARE_C}` },
+  ]) {
+    const { FakeWs } = fakeWs();
+    class Custom extends FakeWs {
+      send(text) { const cmd = JSON.parse(text); this.reply({ ...share, responseid: cmd.responseid }); }
+    }
+    const client = mc.createClient({ url: "ws://remote/control.ashx", key: crypto.randomBytes(80), WebSocketImpl: Custom, timeoutMs: 300 });
+    await assert.rejects(client.withSession((c) => c.createShare({ nodeId: NODE_HEX, mode: "desktop", start: 0, end: 1000 }), { as: SHARE_MESH }), /Gerätefreigabe/);
+  }
+});
+
+test("Steuerkanal removeShare: gelöscht, gab es nicht mehr, Fehler", async () => {
+  const run = async (removeReply) => {
+    const { FakeWs } = fakeWs({ removeReply });
+    const client = mc.createClient({ url: "ws://remote/control.ashx", key: crypto.randomBytes(80), WebSocketImpl: FakeWs, timeoutMs: 300 });
+    return client.withSession((c) => c.removeShare(NODE_HEX, "PUB1"), { as: SHARE_MESH });
+  };
+  assert.equal(await run(null), "removed");
+  assert.equal(await run([{ action: "removeDeviceShare", removed: null }, { action: "removeDeviceShare", result: "Invalid device share identifier." }]), "missing");
+  await assert.rejects(run([{ action: "deviceShares", result: "Access denied" }]), /nicht löschen/);
+});
+
+// ---- Regel: was MeshCentral über den Freigabe-Benutzer sagen darf ---------------------------------
+
+test("meshStateRefusal: nur Sperrbits (mit „gesperrt“), nur Geräte-Links, jedes Gerät im Kreis", () => {
   const nodes = new Map([[NODE, [3]], [FOREIGN_NODE, [9]]]);
   const sc = restricted();
   const ok = (state) => remoteScope.meshStateRefusal(state, nodes, sc);
   assert.equal(ok({ exists: false, siteadmin: 0, links: [] }), null, "noch kein Benutzer");
-  assert.equal(ok({ exists: true, siteadmin: TECH_RIGHTS, links: [NODE] }), null);
+  assert.equal(ok({ exists: true, siteadmin: SHARE_RIGHTS, links: [NODE] }), null);
   assert.equal(ok({ exists: true, siteadmin: 0, links: [] }), null);
   assert.match(ok({ exists: true, siteadmin: 0xFFFFFFFF, links: [] }), /Verwaltungsrechte/);
-  assert.match(ok({ exists: true, siteadmin: TECH_RIGHTS | 2, links: [] }), /Verwaltungsrechte/, "Benutzer verwalten");
+  assert.match(ok({ exists: true, siteadmin: SHARE_RIGHTS | 2, links: [] }), /Verwaltungsrechte/, "Benutzer verwalten");
   assert.match(ok({ exists: true, siteadmin: 2048, links: [] }), /Verwaltungsrechte/, "alle Ereignisse");
   assert.match(ok({ exists: true, siteadmin: "x", links: [] }), /Verwaltungsrechte/);
-  assert.match(ok({ exists: true, siteadmin: TECH_RIGHTS, links: ["mesh//abc"] }), /Gerätegruppe/);
-  assert.match(ok({ exists: true, siteadmin: TECH_RIGHTS, links: ["ugrp//abc"] }), /Gerätegruppe/);
-  assert.match(ok({ exists: true, siteadmin: TECH_RIGHTS, links: [NODE, FOREIGN_NODE] }), /außerhalb/);
-  assert.match(ok({ exists: true, siteadmin: TECH_RIGHTS, links: ["node//unbekannt"] }), /außerhalb/, "Gerät, das doku nicht kennt");
+  assert.match(ok({ exists: true, siteadmin: SHARE_RIGHTS, links: ["mesh//abc"] }), /Gerätegruppe/);
+  assert.match(ok({ exists: true, siteadmin: SHARE_RIGHTS, links: ["ugrp//abc"] }), /Gerätegruppe/);
+  assert.match(ok({ exists: true, siteadmin: SHARE_RIGHTS, links: [NODE, FOREIGN_NODE] }), /außerhalb/);
+  assert.match(ok({ exists: true, siteadmin: SHARE_RIGHTS, links: ["node//unbekannt"] }), /außerhalb/, "Gerät, das doku nicht kennt");
   assert.match(remoteScope.meshStateRefusal({ exists: true, siteadmin: 0, links: [NODE] }, new Map([[NODE, [3, 9]]]), sc), /außerhalb/,
     "zwei Agenten mit demselben Knoten: alle müssen im Kreis liegen");
   assert.match(remoteScope.meshStateRefusal({ exists: true, siteadmin: 0, links: [NODE] }, nodes, fallback()), /außerhalb/, "scopeFallback");
@@ -118,7 +215,8 @@ test("meshStateRefusal: nur Sperrbits, nur Geräte-Links, jedes Gerät im Kreis"
 
 // ---- Routen mit Attrappen -------------------------------------------------------------------------
 
-function harness({ agent = AGENT, grants = [], meshState = null, meshError = null, agents = [AGENT, FOREIGN], perms = ["rmm.remote.desktop"] } = {}) {
+// grants: Zeilen für grantsRefusal ({agent_id, customers, wanted}); shares: {hash, customers} gültiger Freigaben.
+function harness({ agent = AGENT, grants = [], shares = [], meshState = null, meshError = null, agents = [AGENT, FOREIGN], perms = ["rmm.remote.desktop"] } = {}) {
   const routes = {};
   const app = { get: (p, h) => { routes[`GET ${p}`] = h; }, post: (p, h) => { routes[`POST ${p}`] = h; } };
   const queries = [];
@@ -128,7 +226,8 @@ function harness({ agent = AGENT, grants = [], meshState = null, meshError = nul
   const pool = {
     query: async (sql, params) => {
       queries.push({ sql, params });
-      if (/FROM rmm_remote_grants g\s+JOIN rmm_agents/.test(sql)) return { rows: grants };
+      if (/share_cookie_sha256 = \$2/.test(sql)) return { rows: shares.filter((s) => s.hash === params[1]).map((s) => ({ agent_id: 7, node_id: NODE_HEX, customers: s.customers })) };
+      if (/FROM rmm_remote_grants g\s+WHERE g.mesh_user = \$1 AND/.test(sql)) return { rows: grants };
       if (/SELECT mesh_node_id, customer_id FROM rmm_agents/.test(sql)) return { rows: agents.map((a) => ({ mesh_node_id: a.mesh_node_id, customer_id: a.customer_id })) };
       if (/FROM rmm_agents WHERE id/.test(sql)) return { rows: agent && Number(params[0]) === agent.id ? [agent] : [] };
       if (/INSERT INTO rmm_remote_sessions/.test(sql)) return { rows: [{ id: 55 }] };
@@ -142,7 +241,7 @@ function harness({ agent = AGENT, grants = [], meshState = null, meshError = nul
         async userState(u) {
           meshCalls.push(u);
           if (meshError) throw meshError;
-          return meshState || { exists: true, siteadmin: TECH_RIGHTS, links: [NODE] };
+          return meshState || { exists: true, siteadmin: SHARE_RIGHTS, links: [NODE] };
         },
       });
     },
@@ -153,9 +252,10 @@ function harness({ agent = AGENT, grants = [], meshState = null, meshError = nul
     async revokeGrants() { return { revoked: 0, requested: 0, errors: [], reset: 0 }; },
     async openGrant(_pool, m, args) {
       opened.push(args);
+      const meshUser = args.share ? SHARE_MESH : TECH_MESH;
       // Wie die echte openGrant: verify nach ensureUser und nach dem Setzen, im selben Steuerkanal.
-      if (args.verify) await m.withSession(async (c) => { await args.verify(c, TECH_MESH); await args.verify(c, TECH_MESH); });
-      return { meshUser: TECH_MESH, grantId: 1, expiresAt: new Date(Date.now() + 7200000) };
+      if (args.verify) await m.withSession(async (c) => { await args.verify(c, meshUser); await args.verify(c, meshUser); });
+      return { meshUser, grantId: 1, expiresAt: new Date(Date.now() + 7200000), ...(args.share ? { shareCookie: SHARE_C } : {}) };
     },
   };
   const hasPermission = (_req, name) => perms.includes(name);
@@ -189,18 +289,21 @@ function call(handler, { headers = {}, params = {}, body = {}, scope } = {}) {
 
 const gate = (h, scope, path = "/") => call(h.routes["GET /api/remote/gate"], { headers: { ...TECH, "X-Forwarded-Uri": path }, scope });
 const session = (h, scope, id = "7", mode = "desktop") => call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id }, body: { mode }, scope });
-const LIVE_GRANT = { agent_id: 7, customer_id: 3, wanted: true };
+const LIVE_GRANT = { agent_id: 7, customers: [3], wanted: true };
+const SHARE = { hash: SHARE_HASH, customers: [3] };
+const SHARING = `/sharing?c=${SHARE_C}`;
 
 test("off (Vorgabe): Beschränkte an Schranke und Sitzung abgelehnt, Text wie bisher, kein MeshCentral-Aufruf", async (t) => {
   for (const value of [undefined, "off", "quatsch"]) {
     withRemote(t, value);
     remoteScope.clearCache();
     t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
-    const h = harness({ grants: [LIVE_GRANT] });
+    const h = harness({ grants: [LIVE_GRANT], shares: [SHARE] });
     const g = await gate(h, restricted());
     assert.equal(g.statusCode, 403);
     assert.equal(g.body, "Die Fernsteuerungsoberfläche zeigt alle Kunden und ist für Konten mit Kundenbeschränkung gesperrt.");
     assert.equal(h.audits[0].detail, "Konto mit Kundenbeschränkung");
+    assert.equal((await gate(h, restricted(), SHARING)).statusCode, 403, "auch eine alte Freigabe bleibt bei off zu");
     const s = await session(h, restricted());
     assert.equal(s.statusCode, 403);
     assert.deepEqual(s.body, { error: "Die Fernsteuerung läuft über eine Oberfläche, die für Konten mit Kundenbeschränkung gesperrt ist." });
@@ -223,25 +326,123 @@ test("off: Übersicht zeigt Beschränkten je Modus den Grund (Knopf aus), Unbesc
   for (const mode of remote.MODES) assert.equal(on.body.blocked[mode], null);
 });
 
-test("on, beschränkt, Gerät im Kreis: Sitzung mit Nachprüfung vor und nach dem Recht, Schranke danach offen", async (t) => {
+test("on, beschränkt, Gerät im Kreis: Gerätefreigabe statt Login-Token, Nachprüfung vor und nach dem Recht", async (t) => {
   withRemote(t, "on");
   remoteScope.clearCache();
   t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
-  const h = harness({ grants: [LIVE_GRANT] });
+  const h = harness({ grants: [LIVE_GRANT], shares: [SHARE] });
   const s = await session(h, restricted());
   assert.equal(s.statusCode, 200, JSON.stringify(s.body));
-  assert.ok(s.body.url);
+  assert.equal(s.body.url, `https://remote.example.test/sharing?c=${encodeURIComponent(SHARE_C)}`);
+  assert.doesNotMatch(s.body.url, /login=|gotonode=/, "keine MeshCentral-Sitzung");
+  assert.equal(s.body.meshUser, SHARE_MESH);
   assert.equal(h.opened.length, 1);
+  assert.equal(h.opened[0].share, true);
   assert.equal(typeof h.opened[0].verify, "function", "beschränkt: openGrant mit Nachprüfung");
-  assert.equal(h.meshCalls.length, 2, "vor und nach dem Setzen, ohne Zwischenspeicher");
-  const g = await gate(h, restricted());
-  assert.equal(g.statusCode, 204);
-  const again = await gate(h, restricted(), "/scripts/x.js");
-  assert.equal(again.statusCode, 204);
-  assert.equal(h.meshCalls.length, 3, "Schranke fragt MeshCentral höchstens einmal je Zwischenspeicher-Frist");
+  assert.deepEqual(h.meshCalls, [SHARE_MESH, SHARE_MESH], "vor und nach dem Setzen, ohne Zwischenspeicher, für den Freigabe-Benutzer");
+  assert.ok(h.queries.some((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql) && q.params[5] === SHARE_MESH), "Sitzung nennt den Freigabe-Benutzer");
+  assert.ok(h.audits.some((a) => /Gerätefreigabe/.test(a.detail)));
 });
 
-test("on, beschränkt, Gerät außerhalb: 404 wie der Riegel, kein Recht, kein Token, kein MeshCentral", async (t) => {
+test("on, beschränkt: Schranke öffnet nur die eigene Freigabe und deren Dateien, nie Oberfläche oder Steuerkanal", async (t) => {
+  withRemote(t, "on");
+  remoteScope.clearCache();
+  const h = harness({ grants: [LIVE_GRANT], shares: [SHARE] });
+  assert.equal((await gate(h, restricted(), SHARING)).statusCode, 204);
+  assert.equal(h.meshCalls.length, 1, "die Seite fragt MeshCentral");
+  for (const p of ["/scripts/agent-desktop-0.0.2.js", "/styles/style.css", "/images/trash.png", "/favicon-303x303.png"]) {
+    assert.equal((await gate(h, restricted(), p)).statusCode, 204, p);
+  }
+  assert.equal(h.meshCalls.length, 1, "Dateien ohne Rückfrage bei MeshCentral");
+  for (const p of ["/", "/?login=x&gotonode=y", "/control.ashx", "/webrelay.ashx", "/login", "/sharing", `/sharing?c=${SHARE_C}x`,
+    "/scripts/../control.ashx", "/meshagents", "/player"]) {
+    const g = await gate(h, restricted(), p);
+    assert.equal(g.statusCode, 403, p);
+  }
+  assert.equal(h.meshCalls.length, 1);
+  const root = await gate(h, restricted(), "/");
+  assert.match(root.body, /nur die Freigabe eines Geräts/);
+});
+
+test("on, beschränkt: fremde Freigabe (Hash eines anderen Kontos) öffnet nicht — die Abfrage nennt den eigenen Freigabe-Benutzer", async (t) => {
+  withRemote(t, "on");
+  remoteScope.clearCache();
+  const h = harness({ grants: [LIVE_GRANT], shares: [SHARE] });
+  await gate(h, restricted(), SHARING);
+  const q = h.queries.find((x) => /share_cookie_sha256 = \$2/.test(x.sql));
+  assert.deepEqual(q.params, [SHARE_MESH, SHARE_HASH]);
+  assert.match(q.sql, /revoked_at IS NULL AND g\.expires_at > now\(\)/, "nur gültige Rechte");
+});
+
+test("on, beschränkt: Schranke zu ohne Recht, mit fremdem Recht, Knoten geteilt, Gruppen-/Verwaltungsrechte, MeshCentral weg", async (t) => {
+  withRemote(t, "on");
+  const cases = [
+    { name: "kein Recht", opts: { grants: [], shares: [SHARE] }, want: /Starte die Sitzung/ },
+    { name: "nur entzogen-unbestätigt", opts: { grants: [{ ...LIVE_GRANT, wanted: false }], shares: [SHARE] }, want: /Starte die Sitzung/ },
+    { name: "Recht auf fremdem Gerät", opts: { grants: [LIVE_GRANT, { agent_id: 8, customers: [9], wanted: true }], shares: [SHARE] }, want: /außerhalb/ },
+    { name: "Knoten auch bei Kunde B (Befund 2)", opts: { grants: [{ ...LIVE_GRANT, customers: [3, 9] }], shares: [SHARE] }, want: /außerhalb/ },
+    { name: "Freigabe-Knoten auch bei Kunde B", opts: { grants: [LIVE_GRANT], shares: [{ ...SHARE, customers: [3, 9] }] }, want: /außerhalb/ },
+    { name: "keine passende Freigabe", opts: { grants: [LIVE_GRANT], shares: [] }, want: /Starte die Sitzung/ },
+    { name: "Gruppenrecht", opts: { grants: [LIVE_GRANT], shares: [SHARE], meshState: { exists: true, siteadmin: SHARE_RIGHTS, links: [NODE, "mesh//x"] } }, want: /Gerätegruppe/ },
+    { name: "Site-Admin", opts: { grants: [LIVE_GRANT], shares: [SHARE], meshState: { exists: true, siteadmin: 0xFFFFFFFF, links: [NODE] } }, want: /Verwaltungsrechte/ },
+    { name: "fremder Link in MeshCentral", opts: { grants: [LIVE_GRANT], shares: [SHARE], meshState: { exists: true, siteadmin: 0, links: [NODE, FOREIGN_NODE] } }, want: /außerhalb/ },
+    { name: "MeshCentral nicht erreichbar", opts: { grants: [LIVE_GRANT], shares: [SHARE], meshError: new Error("MeshCentral ist nicht erreichbar.") }, want: /nicht erreichbar/ },
+  ];
+  for (const c of cases) {
+    remoteScope.clearCache();
+    const h = harness(c.opts);
+    const g = await gate(h, restricted(), SHARING);
+    assert.equal(g.statusCode, 403, c.name);
+    assert.match(g.body, c.want, c.name);
+    assert.equal(h.audits.length, 1, `${c.name}: Seitenaufruf protokolliert`);
+    assert.equal(h.audits[0].result, "denied");
+  }
+});
+
+test("on, beschränkt: ohne gültige Freigabe auch keine Dateien", async (t) => {
+  withRemote(t, "on");
+  remoteScope.clearCache();
+  const h = harness({ grants: [], shares: [] });
+  assert.equal((await gate(h, restricted(), "/scripts/x.js")).statusCode, 403);
+  assert.equal(h.audits.length, 0, "Dateien werden nicht einzeln protokolliert");
+});
+
+test("on, beschränkt: parallele Seitenaufrufe teilen eine Abfrage bei MeshCentral (Befund 6), Fehler nicht gespeichert", async (t) => {
+  withRemote(t, "on");
+  remoteScope.clearCache();
+  let calls = 0;
+  let release;
+  const wait = new Promise((r) => { release = r; });
+  const mesh = { async withSession(fn) { return fn({ async userState() { calls++; await wait; return { exists: true, siteadmin: SHARE_RIGHTS, links: [NODE] }; } }); } };
+  const pool = { query: async (sql, params) => {
+    if (/share_cookie_sha256 = \$2/.test(sql)) return { rows: [{ customers: [3] }] };
+    if (/FROM rmm_remote_grants g\s+WHERE g.mesh_user = \$1 AND/.test(sql)) return { rows: [LIVE_GRANT] };
+    if (/SELECT mesh_node_id, customer_id/.test(sql)) return { rows: [{ mesh_node_id: NODE_HEX, customer_id: 3 }] };
+    return { rows: [] };
+  } };
+  const all = Promise.all([1, 2, 3, 4].map(() => remoteScope.shareGateRefusal({ pool, mesh, scope: restricted(), shareUser: SHARE_MESH, uri: SHARING })));
+  setImmediate(release);
+  assert.deepEqual(await all, [null, null, null, null]);
+  assert.equal(calls, 1);
+  remoteScope.clearCache();
+  const bad = { async withSession() { throw new Error("weg"); } };
+  assert.match(await remoteScope.shareGateRefusal({ pool, mesh: bad, scope: restricted(), shareUser: SHARE_MESH, uri: SHARING }), /nicht erreichbar/);
+  assert.equal(await remoteScope.shareGateRefusal({ pool, mesh, scope: restricted(), shareUser: SHARE_MESH, uri: SHARING }), null, "nach dem Ausfall sofort wieder offen");
+  assert.ok(remoteScope.CACHE_MS <= 30000);
+});
+
+test("on, beschränkt: settings weg (scopeFallback, Kreis leer) → Schranke zu, Sitzung 404", async (t) => {
+  withRemote(t, "on");
+  remoteScope.clearCache();
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
+  const h = harness({ grants: [LIVE_GRANT], shares: [SHARE] });
+  assert.equal((await gate(h, fallback(), SHARING)).statusCode, 403);
+  const s = await session(h, fallback());
+  assert.equal(s.statusCode, 404);
+  assert.equal(h.opened.length, 0);
+});
+
+test("on, beschränkt, Gerät außerhalb: 404 wie der Riegel, kein Recht, keine Freigabe, kein MeshCentral", async (t) => {
   withRemote(t, "on");
   remoteScope.clearCache();
   t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
@@ -268,54 +469,11 @@ test("Riegel: Sitzung, Übersicht, Einrichten je Gerät sind Klasse „kunde“ 
   assert.equal(guard.classify("GET", "/api/remote/gate").cls, "global");
 });
 
-test("on, beschränkt: Schranke zu ohne gültiges Recht, mit fremdem Recht, bei Gruppenrechten, Verwaltungsrechten, MeshCentral weg", async (t) => {
-  withRemote(t, "on");
-  const cases = [
-    { name: "kein Recht", opts: { grants: [] }, want: /Starte die Sitzung/ },
-    { name: "nur entzogen-unbestätigt", opts: { grants: [{ ...LIVE_GRANT, wanted: false }] }, want: /Starte die Sitzung/ },
-    { name: "Recht auf fremdem Gerät", opts: { grants: [LIVE_GRANT, { agent_id: 8, customer_id: 9, wanted: true }] }, want: /außerhalb/ },
-    { name: "Gruppenrecht", opts: { grants: [LIVE_GRANT], meshState: { exists: true, siteadmin: TECH_RIGHTS, links: [NODE, "mesh//x"] } }, want: /Gerätegruppe/ },
-    { name: "Site-Admin", opts: { grants: [LIVE_GRANT], meshState: { exists: true, siteadmin: 0xFFFFFFFF, links: [NODE] } }, want: /Verwaltungsrechte/ },
-    { name: "fremder Link in MeshCentral", opts: { grants: [LIVE_GRANT], meshState: { exists: true, siteadmin: 0, links: [NODE, FOREIGN_NODE] } }, want: /außerhalb/ },
-    { name: "MeshCentral nicht erreichbar", opts: { grants: [LIVE_GRANT], meshError: new Error("MeshCentral ist nicht erreichbar.") }, want: /nicht erreichbar/ },
-  ];
-  for (const c of cases) {
-    remoteScope.clearCache();
-    const h = harness(c.opts);
-    const g = await gate(h, restricted());
-    assert.equal(g.statusCode, 403, c.name);
-    assert.match(g.body, c.want, c.name);
-    assert.equal(h.audits.length, 1, `${c.name}: Seitenaufruf protokolliert`);
-    assert.equal(h.audits[0].result, "denied");
-  }
-});
-
-test("on, beschränkt: Ablehnung wird nicht zwischengespeichert, Erfolg nur kurz", async (t) => {
-  withRemote(t, "on");
-  remoteScope.clearCache();
-  const bad = harness({ grants: [LIVE_GRANT], meshError: new Error("weg") });
-  assert.equal((await gate(bad, restricted())).statusCode, 403);
-  const good = harness({ grants: [LIVE_GRANT] });
-  assert.equal((await gate(good, restricted())).statusCode, 204, "nach dem Ausfall sofort wieder offen");
-  assert.ok(remoteScope.CACHE_MS <= 30000);
-});
-
-test("on, beschränkt: settings weg (scopeFallback, Kreis leer) → Schranke zu, Sitzung 404", async (t) => {
-  withRemote(t, "on");
-  remoteScope.clearCache();
-  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
-  const h = harness({ grants: [LIVE_GRANT] });
-  assert.equal((await gate(h, fallback())).statusCode, 403);
-  const s = await session(h, fallback());
-  assert.equal(s.statusCode, 404);
-  assert.equal(h.opened.length, 0);
-});
-
 test("on, beschränkt: ohne Recht Fernsteuerung bleibt die Schranke zu (Text: fehlendes Recht)", async (t) => {
   withRemote(t, "on");
   remoteScope.clearCache();
-  const h = harness({ grants: [LIVE_GRANT], perms: ["rmm.view"] });
-  const g = await gate(h, restricted());
+  const h = harness({ grants: [LIVE_GRANT], shares: [SHARE], perms: ["rmm.view"] });
+  const g = await gate(h, restricted(), SHARING);
   assert.equal(g.statusCode, 403);
   assert.match(g.body, /fehlt dir das Recht/);
   assert.equal(h.meshCalls.length, 0);
@@ -325,8 +483,7 @@ test("on, beschränkt: Nachprüfung scheitert → Sitzung abgelehnt mit Grund, F
   withRemote(t, "on");
   remoteScope.clearCache();
   t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
-  const h = harness({ meshState: { exists: true, siteadmin: TECH_RIGHTS, links: [NODE, "ugrp//g"] } });
-  // Echte Fehlerbehandlung von openGrant: verify wirft → Recht zurück, Fehler weiter.
+  const h = harness({ meshState: { exists: true, siteadmin: SHARE_RIGHTS, links: [NODE, "ugrp//g"] } });
   const s = await session(h, restricted());
   assert.equal(s.statusCode, 403);
   assert.match(s.body.error, /Gerätegruppe/);
@@ -334,23 +491,27 @@ test("on, beschränkt: Nachprüfung scheitert → Sitzung abgelehnt mit Grund, F
   assert.ok(h.audits.some((a) => a.result === "error" && /Gerätegruppe/.test(a.detail)));
 });
 
-test("on, unbeschränkt, Superuser, Probebetrieb (log), Kreis aus: Verhalten unverändert, keine Nachprüfung", async (t) => {
+test("on, unbeschränkt, Superuser, Probebetrieb (log), Kreis aus: Verhalten unverändert, Login-Token wie bisher", async (t) => {
   withRemote(t, "on");
   t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
   for (const [name, scope] of [["unbeschränkt", SYSTEM], ["log", logMode()], ["ohne Riegel", undefined]]) {
     remoteScope.clearCache();
     const h = harness({ grants: [] });
     assert.equal((await gate(h, scope)).statusCode, 204, name);
+    assert.equal((await gate(h, scope, "/control.ashx")).statusCode, 204, name);
     const s = await session(h, scope);
     assert.equal(s.statusCode, 200, name);
     assert.equal(h.opened[0].verify, undefined, `${name}: openGrant ohne Nachprüfung`);
+    assert.equal(h.opened[0].share, undefined, `${name}: keine Freigabe`);
+    assert.match(s.body.url, /\?login=.*&gotonode=/, name);
+    assert.equal(s.body.meshUser, TECH_MESH);
     assert.equal(h.meshCalls.length, 0, name);
   }
 });
 
-// ---- openGrant: verify im selben Steuerkanal, Fehlschlag nimmt das Recht zurück ---------------------
+// ---- openGrant mit Freigabe ------------------------------------------------------------------------
 
-function grantDb() {
+function grantDb({ failUpdate = false } = {}) {
   const log = [];
   return {
     log,
@@ -359,71 +520,213 @@ function grantDb() {
       if (/INSERT INTO rmm_mesh_users/.test(sql)) return { rows: [{ mesh_user: params[0] }] };
       if (/INSERT INTO rmm_remote_grants/.test(sql)) return { rows: [{ id: 41, expires_at: new Date(Date.now() + 3600000) }] };
       if (/SELECT g.id, g.mode/.test(sql)) return { rows: [{ id: 41, mode: "desktop", wanted: !log.some((q) => /revoke_reason = 'fehler'/.test(q.sql)) }] };
+      if (failUpdate && /SET share_public_id/.test(sql)) throw new Error("db weg");
       return { rows: [] };
     },
   };
 }
 
-test("openGrant: verify läuft nach ensureUser und nach dem Setzen; wirft es, wird das Recht zurückgenommen", async () => {
-  const steps = [];
-  const mesh = {
-    async withSession(fn) {
+function stepMesh(steps, { failCreate = false } = {}) {
+  return {
+    async withSession(fn, opts = {}) {
+      const as = opts.as || "emha";
       return fn({
-        async ensureUser() { steps.push("ensureUser"); return "exists"; },
-        async setDeviceRights(u, n, r) { steps.push(`rights:${r ? "set" : "0"}`); },
+        async ensureUser(u) { steps.push(`ensureUser:${u}@${as}`); return "exists"; },
+        async setDeviceRights(u, n, r) { steps.push(`rights:${r ? r.toString(16) : "0"}@${as}`); },
         async nodeGroups() { return new Map([[NODE, "mesh//c"]]); },
         endDesktop() {},
+        async createShare(a) { steps.push(`share:${a.mode}@${as}`); if (failCreate) throw new Error("Gerätefreigabe abgelehnt"); return { publicId: "PUB1", cookie: SHARE_C }; },
+        async removeShare(n, p) { steps.push(`remove:${p}@${as}`); return "removed"; },
       });
     },
   };
-  const ok = await meshUsersLib.openGrant(grantDb(), mesh, {
-    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t",
+}
+
+test("openGrant share: Freigabe-Benutzer, Recht mit GUESTSHARING, Nachprüfung, dann Freigabe in seinem Kanal; gespeichert nur Hash", async () => {
+  const steps = [];
+  const db = grantDb();
+  const r = await meshUsersLib.openGrant(db, stepMesh(steps), {
+    identity: { uid: TECH["X-Authentik-Uid"], name: "Tech" }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t", share: true,
     verify: async () => { steps.push("verify"); },
   });
-  assert.equal(ok.meshUser, TECH_MESH);
-  assert.deepEqual(steps, ["ensureUser", "verify", "rights:set", "verify"]);
-
-  steps.length = 0;
-  let n = 0;
-  const db = grantDb();
-  await assert.rejects(meshUsersLib.openGrant(db, mesh, {
-    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t",
-    verify: async () => { steps.push("verify"); if (++n === 2) throw new meshUsersLib.GrantError("Gerätegruppe", 403); },
-  }), /Gerätegruppe/);
-  assert.ok(db.log.some((q) => /revoke_reason = 'fehler'/.test(q.sql)), "Recht als Wunsch entzogen");
-  assert.equal(steps.at(-1), "rights:0", "MeshCentral zurückgesetzt");
-
-  steps.length = 0;
-  await assert.rejects(meshUsersLib.openGrant(grantDb(), mesh, {
-    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t",
-    verify: async () => { throw new meshUsersLib.GrantError("Verwaltungsrechte", 403); },
-  }), /Verwaltungsrechte/);
-  assert.ok(!steps.includes("rights:set"), "vor dem Setzen abgelehnt: nie ein Recht gesetzt");
+  const rights = mc.rightsForUser(SHARE_MESH, ["desktop"]).toString(16);
+  assert.deepEqual(steps, [`ensureUser:${SHARE_MESH}@emha`, "verify", `rights:${rights}@emha`, "verify", `share:desktop@${SHARE_MESH}`]);
+  assert.equal(r.meshUser, SHARE_MESH);
+  assert.equal(r.shareCookie, SHARE_C);
+  const upd = db.log.find((q) => /SET share_public_id/.test(q.sql));
+  assert.deepEqual(upd.params, [41, "PUB1", SHARE_HASH]);
+  assert.ok(!db.log.some((q) => (q.params || []).includes(SHARE_C)), "das `c` selbst steht nie in der Datenbank");
 });
 
-// ---- Aufräumlauf: Kreis enger → bei on zusätzlich trennen ---------------------------------------------
+test("openGrant share: Freigabe scheitert → Recht zurück; Speichern scheitert → Freigabe gelöscht, dann Recht zurück", async () => {
+  let steps = [];
+  let db = grantDb();
+  await assert.rejects(meshUsersLib.openGrant(db, stepMesh(steps, { failCreate: true }), {
+    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t", share: true,
+  }), /abgelehnt/);
+  assert.ok(db.log.some((q) => /revoke_reason = 'fehler'/.test(q.sql)));
+  assert.equal(steps.at(-1), "rights:0@emha");
+  assert.ok(!steps.some((s) => s.startsWith("remove:")));
+
+  steps = [];
+  db = grantDb({ failUpdate: true });
+  await assert.rejects(meshUsersLib.openGrant(db, stepMesh(steps), {
+    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t", share: true,
+  }), /db weg/);
+  const iRemove = steps.indexOf(`remove:PUB1@${SHARE_MESH}`);
+  assert.ok(iRemove > 0, "angelegte Freigabe gelöscht");
+  assert.ok(iRemove < steps.lastIndexOf("rights:0@emha"), "vor dem Zurücksetzen des Links (removeDeviceShare braucht das Recht)");
+});
+
+test("openGrant ohne share: wie bisher Technikerbenutzer, kein Freigabe-Schritt; verify wirft → Recht zurück", async () => {
+  const steps = [];
+  const ok = await meshUsersLib.openGrant(grantDb(), stepMesh(steps), {
+    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t",
+  });
+  assert.equal(ok.meshUser, TECH_MESH);
+  assert.equal(ok.shareCookie, undefined);
+  assert.deepEqual(steps, [`ensureUser:${TECH_MESH}@emha`, `rights:${mc.rightsFor(["desktop"]).toString(16)}@emha`]);
+  const db = grantDb();
+  await assert.rejects(meshUsersLib.openGrant(db, stepMesh([]), {
+    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t", share: true,
+    verify: async () => { throw new meshUsersLib.GrantError("Verwaltungsrechte", 403); },
+  }), /Verwaltungsrechte/);
+  assert.ok(db.log.some((q) => /revoke_reason = 'fehler'/.test(q.sql)));
+});
+
+// ---- Entzug: Freigabe zuerst löschen (trennt sofort), Fehlschlag → Agent trennt ----------------------
+
+function revokeDb(rows, extra = {}) {
+  const log = [];
+  return {
+    log,
+    async query(sql, params) {
+      log.push({ sql, params });
+      if (/UPDATE rmm_remote_grants SET revoked_at/.test(sql)) return { rows };
+      if (/count\(\*\)::int AS n FROM rmm_remote_grants WHERE id/.test(sql)) return { rows: [{ n: rows.length }] };
+      for (const [re, res] of Object.entries(extra)) if (new RegExp(re).test(sql)) return typeof res === "function" ? res(sql, params) : res;
+      return { rows: [] };
+    },
+  };
+}
+const SHARE_ROW = { id: 41, session_id: null, mesh_user: SHARE_MESH, node_id: NODE_HEX, agent_id: 7, share_public_id: "PUB1" };
+
+test("revokeGrants: Freigabe im Kanal des Freigabe-Benutzers löschen, bevor der Link fällt", async () => {
+  const steps = [];
+  const r = await meshUsersLib.revokeGrants(revokeDb([SHARE_ROW]), stepMesh(steps), { filter: { grantIds: [41] }, reason: "entzogen" });
+  assert.deepEqual(steps, [`remove:PUB1@${SHARE_MESH}`, "rights:0@emha"]);
+  assert.deepEqual(r.errors, []);
+});
+
+test("revokeGrants: Freigabe lässt sich nicht löschen → Agent trennt (auch ohne endSessions), beim Ablauf nicht", async () => {
+  for (const [filter, wantReset] of [[{ grantIds: [41] }, true], [{ expired: true }, false]]) {
+    const resets = [];
+    meshUsersLib.onSessionReset(async (_db, ids) => { resets.push(ids); return ids.length; });
+    const mesh = { async withSession(fn) { return fn({
+      async removeShare() { throw new Error("Access denied"); }, async setDeviceRights() {}, async nodeGroups() { return new Map([[NODE, "m"]]); }, endDesktop() {},
+    }); } };
+    const r = await meshUsersLib.revokeGrants(revokeDb([SHARE_ROW]), mesh, { filter, reason: "x" });
+    assert.ok(r.errors.some((e) => /Access denied/.test(e)));
+    assert.deepEqual(resets, wantReset ? [[7]] : [], JSON.stringify(filter));
+    meshUsersLib.onSessionReset(null);
+  }
+});
+
+// ---- Aufräumlauf: Kreis enger, Knoten geteilt, offene Sitzungen ----------------------------------------
+
+function scopeDb({ grants = [], sessions = [] } = {}) {
+  return revokeDb([SHARE_ROW], {
+    "FROM rmm_remote_grants g\\s+JOIN rmm_mesh_users": { rows: grants },
+    "FROM rmm_remote_sessions s\\s+JOIN rmm_agents": { rows: sessions },
+  });
+}
+const okMesh = { async withSession(fn) { return fn({ async nodeGroups() { return new Map([[NODE, "m"], [FOREIGN_NODE, "m"]]); }, async setDeviceRights() {}, endDesktop() {}, async removeShare() { return "removed"; } }); } };
+
+test("revokeOutsideScope: Knoten, der auch Kunde B gehört, ist außerhalb (Befund 2); Abfrage rechnet alle Agenten des Knotens", async (t) => {
+  withRemote(t, "on");
+  const db = scopeDb({ grants: [{ id: 41, mesh_user: SHARE_MESH, customers: [3, 9], username: "tech", authentik_uid: "u" }] });
+  const r = await meshUsersLib.revokeOutsideScope(db, okMesh, async () => restricted());
+  assert.equal(r.requested, 1);
+  const q = db.log.find((x) => /JOIN rmm_mesh_users u ON u.mesh_user = g.mesh_user/.test(x.sql));
+  assert.match(q.sql, /o\.mesh_node_id = g\.node_id/);
+  const inside = scopeDb({ grants: [{ id: 41, mesh_user: SHARE_MESH, customers: [3], username: "tech", authentik_uid: "u" }] });
+  assert.equal((await meshUsersLib.revokeOutsideScope(inside, okMesh, async () => restricted())).requested, 0);
+  const unr = scopeDb({ grants: [{ id: 41, mesh_user: TECH_MESH, customers: [3, 9, null], username: "tech", authentik_uid: "u" }] });
+  assert.equal((await meshUsersLib.revokeOutsideScope(unr, okMesh, async () => SYSTEM)).requested, 0, "Unbeschränkte unverändert");
+});
 
 test("revokeOutsideScope: bei on trennt der Entzug wegen Kreis offene Sitzungen, bei off wie bisher nicht", async (t) => {
   for (const [value, wantReset] of [["on", true], ["off", false]]) {
     withRemote(t, value);
     const resets = [];
     meshUsersLib.onSessionReset(async (_db, ids) => { resets.push(ids); return ids.length; });
-    const db = {
-      async query(sql) {
-        if (/FROM rmm_remote_grants g\s+JOIN rmm_agents a ON a.id = g.agent_id\s+JOIN rmm_mesh_users/.test(sql)) {
-          return { rows: [{ id: 41, mesh_user: TECH_MESH, customer_id: 9, username: "tech", authentik_uid: "u" }] };
-        }
-        if (/UPDATE rmm_remote_grants SET revoked_at/.test(sql)) return { rows: [{ id: 41, session_id: null, mesh_user: TECH_MESH, node_id: NODE_HEX, agent_id: 8 }] };
-        if (/count\(\*\)::int AS n/.test(sql)) return { rows: [{ n: 1 }] };
-        return { rows: [] };
-      },
-    };
-    const mesh = { async withSession(fn) { return fn({ async nodeGroups() { return new Map([[NODE, "m"], [FOREIGN_NODE, "m"]]); }, async setDeviceRights() {}, endDesktop() {} }); } };
-    const r = await meshUsersLib.revokeOutsideScope(db, mesh, async () => restricted());
+    const db = scopeDb({ grants: [{ id: 41, mesh_user: TECH_MESH, customers: [9], username: "tech", authentik_uid: "u" }] });
+    const r = await meshUsersLib.revokeOutsideScope(db, okMesh, async () => restricted());
     assert.equal(r.requested, 1, value);
     assert.equal(resets.length > 0, wantReset, `SCOPE_REMOTE=${value}`);
+    assert.equal(db.log.some((q) => /FROM rmm_remote_sessions s/.test(q.sql)), wantReset, "Sitzungen nur bei on");
     meshUsersLib.onSessionReset(null);
   }
+});
+
+test("revokeOutsideScope (Befund 3): Sitzung überdauert ihr Recht → bei on trotzdem getrennt, je Sitzung nur einmal", async (t) => {
+  withRemote(t, "on");
+  const resets = [];
+  meshUsersLib.onSessionReset(async (_db, ids, ctx) => { resets.push({ ids, reason: ctx.reason }); return ids.length; });
+  const db = scopeDb({ sessions: [
+    { id: 90, agent_id: 8, mesh_user: TECH_MESH, customers: [9], username: "tech", authentik_uid: "u" },
+    { id: 91, agent_id: 7, mesh_user: TECH_MESH, customers: [3], username: "tech", authentik_uid: "u" },
+  ] });
+  const r = await meshUsersLib.revokeOutsideScope(db, okMesh, async () => restricted());
+  assert.equal(r.requested, 0, "kein gültiges Recht mehr");
+  assert.equal(r.reset, 1);
+  assert.deepEqual(resets, [{ ids: [8], reason: "kundenkreis" }]);
+  const mark = db.log.find((q) => /SET scope_reset_at = now\(\)/.test(q.sql));
+  assert.deepEqual(mark.params, [[90]]);
+  const sel = db.log.find((q) => /FROM rmm_remote_sessions s/.test(q.sql));
+  assert.match(sel.sql, /scope_reset_at IS NULL/, "schon getrennte Sitzungen nie wieder");
+  meshUsersLib.onSessionReset(null);
+});
+
+// ---- Minütlicher Freigabe-Lauf (Befunde 4 und 8) --------------------------------------------------------
+
+test("watchShares: ohne Freigabe nur eine Zählabfrage; off → alle Freigaben entziehen und trennen; on → nur Freigaben prüfen", async (t) => {
+  const counting = (n, extra = {}) => revokeDb([SHARE_ROW], { "count\\(\\*\\)::int AS n FROM rmm_remote_grants\\s+WHERE mesh_user LIKE": { rows: [{ n }] }, ...extra });
+  withRemote(t, "on");
+  let db = counting(0);
+  assert.equal((await meshUsersLib.watchShares(db, okMesh, async () => restricted())).requested, 0);
+  assert.equal(db.log.length, 1);
+
+  withRemote(t, "off");
+  const resets = [];
+  meshUsersLib.onSessionReset(async (_db, ids) => { resets.push(ids); return ids.length; });
+  db = counting(1);
+  const off = await meshUsersLib.watchShares(db, okMesh, null);
+  assert.equal(off.requested, 1);
+  const upd = db.log.find((q) => /UPDATE rmm_remote_grants SET revoked_at/.test(q.sql));
+  assert.match(upd.sql, /mesh_user LIKE 'user\/\/s-%'/, "nur Freigabe-Benutzer");
+  assert.equal(upd.params.at(-1), "schalter-aus");
+  assert.deepEqual(resets, [[7]], "Notbremse trennt");
+
+  withRemote(t, "on");
+  db = counting(1, { "FROM rmm_remote_grants g\\s+JOIN rmm_mesh_users": { rows: [{ id: 41, mesh_user: SHARE_MESH, customers: [9], username: "tech", authentik_uid: "u" }] } });
+  const on = await meshUsersLib.watchShares(db, okMesh, async () => restricted());
+  assert.equal(on.requested, 1);
+  const sel = db.log.find((q) => /JOIN rmm_mesh_users u ON u.mesh_user = g.mesh_user/.test(q.sql));
+  assert.match(sel.sql, /g\.mesh_user LIKE 'user\/\/s-%'/);
+  meshUsersLib.onSessionReset(null);
+});
+
+test("kick: Kundenzusammenführung stößt den Freigabe-Lauf sofort an", async () => {
+  let ran = 0;
+  remoteScope.onKick(async () => { ran++; });
+  remoteScope.kick();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ran, 1);
+  remoteScope.onKick(null);
+  remoteScope.kick();
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "routes", "customers.js"), "utf8");
+  assert.match(src, /COMMIT"\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*require\("\.\.\/lib\/remote-scope"\)\.kick\(\);/, "nach dem COMMIT der Zusammenführung");
 });
 
 // ---- Schnellaktionen am Gerät: Knopf nur, wo der Server ihn erlaubt ------------------------------------

@@ -34,7 +34,8 @@
 // gültigen Recht einfach neu.
 "use strict";
 
-const { rightsFor, meshUserFor, meshNodeId } = require("./mesh-control");
+const crypto = require("crypto");
+const { rightsForUser, meshUserFor, shareUserFor, isShareUser, meshNodeId } = require("./mesh-control");
 
 const GRANT_MINUTES = Math.min(Math.max(Number(process.env.REMOTE_GRANT_MINUTES) || 120, 10), 720);
 const IDLE_DAYS = 30;
@@ -107,7 +108,7 @@ async function syncPair(db, c, meshUser, nodeId, { endSessions = false } = {}) {
       WHERE g.mesh_user = $1 AND g.node_id = $2 AND ${LIVE_SQL}`, [meshUser, nodeId]);
   const modes = [...new Set(rows.filter((r) => r.wanted).map((r) => r.mode))];
   if (endSessions && !modes.includes("desktop")) c.endDesktop(meshUser, nodeId);
-  await c.setDeviceRights(meshUser, nodeId, rightsFor(modes));
+  await c.setDeviceRights(meshUser, nodeId, rightsForUser(meshUser, modes));
   if (rows.length) {
     await db.query(
       `UPDATE rmm_remote_grants SET mesh_synced = true, mesh_retry_at = NULL, mesh_missing_since = NULL, mesh_error = ''
@@ -238,8 +239,12 @@ async function syncPending(db, mesh, opts = {}) {
 // (bzw. vom Aufräumlauf nachgezogen) und der Fehler weitergereicht — nie Rückfall aufs Dienstkonto.
 // verify (optional, Kundenkreis): async (c, meshUser) — läuft im selben Steuerkanal nach ensureUser
 // (vor jedem Recht) und nach dem Setzen; wirft es, gilt wie oben: Recht sofort zurück, Fehler weiter.
-async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor, verify = null }) {
-  const meshUser = meshUserFor(identity && identity.uid);
+// share (Kundenkreis, Auftrag kke-fern2): statt des Technikerbenutzers der Freigabe-Benutzer `user//s-…`,
+// und nach dem Recht legt doku in dessen Steuerkanal eine Gerätefreigabe für genau diesen Knoten und Modus
+// bis zum Ende des Rechts an. Rückgabe dann zusätzlich shareCookie (das `c` der Freigabeseite); gespeichert
+// werden nur publicid und SHA-256 des `c` (die Schranke vergleicht den Hash).
+async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor, verify = null, share = false }) {
+  const meshUser = (share ? shareUserFor : meshUserFor)(identity && identity.uid);
   if (!meshUser) throw new GrantError("Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung.", 403);
   if (!agent || !agent.mesh_node_id) throw new GrantError("Auf diesem Gerät ist die Fernsteuerung noch nicht eingerichtet.", 409);
   await rememberUser(db, meshUser, identity);
@@ -248,6 +253,7 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor, ve
      VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(mins => $7)) RETURNING id, expires_at`,
     [sessionId || null, agent.id, meshUser, agent.mesh_node_id, mode, actor || "", GRANT_MINUTES]
   )).rows[0];
+  let created = null;
   try {
     await mesh.withSession(async (c) => {
       await c.ensureUser(meshUser, identity.name || identity.username || identity.email);
@@ -255,15 +261,64 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor, ve
       await syncPair(db, c, meshUser, agent.mesh_node_id);
       if (verify) await verify(c, meshUser);
     });
+    if (share) {
+      await mesh.withSession(async (c) => {
+        created = await c.createShare({
+          nodeId: agent.mesh_node_id, mode, guestName: identity.name || identity.username || identity.email,
+          start: Date.now(), end: new Date(grant.expires_at).getTime(),
+        });
+      }, { as: meshUser });
+      await db.query(`UPDATE rmm_remote_grants SET share_public_id = $2, share_cookie_sha256 = $3 WHERE id = $1`,
+        [grant.id, created.publicId, shareHash(created.cookie)]);
+    }
   } catch (err) {
     console.error(`Fernsteuerung: Recht für ${meshUser} auf ${agent.mesh_node_id} nicht gesetzt —`, err.message);
+    // Eine schon angelegte Freigabe zuerst löschen (solange der Link noch gilt), dann das Recht.
+    if (created) {
+      await mesh.withSession((c) => c.removeShare(agent.mesh_node_id, created.publicId), { as: meshUser }).catch(() => {});
+    }
     await db.query(
       `UPDATE rmm_remote_grants SET revoked_at = now(), revoke_reason = 'fehler', mesh_synced = false WHERE id = $1`, [grant.id]
     ).catch(() => {});
     await syncPending(db, mesh, { pairs: [{ meshUser, nodeId: agent.mesh_node_id }] }).catch(() => {});
     throw err;
   }
-  return { meshUser, grantId: grant.id, expiresAt: grant.expires_at };
+  return { meshUser, grantId: grant.id, expiresAt: grant.expires_at, ...(created ? { shareCookie: created.cookie } : {}) };
+}
+
+function shareHash(cookie) {
+  return crypto.createHash("sha256").update(String(cookie), "utf8").digest("hex");
+}
+
+// Gerätefreigaben entzogener Rechte löschen — VOR dem Zurücksetzen des Links, denn removeDeviceShare
+// verlangt das Recht am Knoten. MeshCentral schließt dabei die offenen Verbindungen der Freigabe sofort.
+// Liefert { errors, failedAgents } — Agenten, deren Freigabe sich nicht löschen ließ (dort trennt REMOTE_RESET).
+async function removeShares(db, mesh, rows) {
+  const out = { errors: [], failedAgents: [] };
+  const byUser = new Map();
+  for (const r of rows) {
+    if (!r.share_public_id || !isShareUser(r.mesh_user)) continue;
+    if (!byUser.has(r.mesh_user)) byUser.set(r.mesh_user, []);
+    byUser.get(r.mesh_user).push(r);
+  }
+  for (const [meshUser, list] of byUser) {
+    try {
+      await mesh.withSession(async (c) => {
+        for (const r of list) {
+          try {
+            await c.removeShare(r.node_id, r.share_public_id);
+          } catch (err) {
+            out.errors.push(`Freigabe auf ${await pairLabel(db, meshUser, r.node_id)}: ${reasonOf(err)}`);
+            if (r.agent_id) out.failedAgents.push(Number(r.agent_id));
+          }
+        }
+      }, { as: meshUser });
+    } catch (err) {
+      out.errors.push(`Freigaben von ${meshUser}: ${reasonOf(err)}`);
+      for (const r of list) if (r.agent_id) out.failedAgents.push(Number(r.agent_id));
+    }
+  }
+  return out;
 }
 
 // Rechte zurücknehmen. `filter`: { meshUser } | { nodeId } | { grantIds } | { expired: true } |
@@ -278,6 +333,7 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
   else if (filter && filter.nodeId) { where = "node_id = $1"; params = [filter.nodeId]; }
   else if (filter && Array.isArray(filter.grantIds)) { where = "id = ANY($1::bigint[])"; params = [filter.grantIds]; }
   else if (filter && filter.expired) { where = "expires_at <= now()"; params = []; }
+  else if (filter && filter.shareUsers) { where = "mesh_user LIKE 'user//s-%'"; params = []; }
   else if (filter && Array.isArray(filter.agentIds)) {
     where = "agent_id = ANY($1::int[]) AND mode = ANY($2::text[])";
     params = [filter.agentIds, Array.isArray(filter.modes) && filter.modes.length ? filter.modes : ["desktop", "terminal", "files"]];
@@ -286,9 +342,11 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
   const { rows } = await db.query(
     `UPDATE rmm_remote_grants SET revoked_at = now(), revoked_by = $${params.length + 1}, revoke_reason = $${params.length + 2}, mesh_synced = false
       WHERE revoked_at IS NULL AND ${where}
-      RETURNING id, session_id, mesh_user, node_id, agent_id`,
+      RETURNING id, session_id, mesh_user, node_id, agent_id, share_public_id`,
     [...params, actor, reason]
   );
+  // Gerätefreigaben (Kundenkreis) zuerst: ihr Löschen trennt deren offene Verbindungen sofort.
+  const shares = await removeShares(db, mesh, rows);
   const pairs = new Map();
   for (const r of rows) pairs.set(`${r.mesh_user}\n${r.node_id}`, { meshUser: r.mesh_user, nodeId: r.node_id });
   // Auch früher Unbestätigtes desselben Filters gleich mit nachziehen.
@@ -297,15 +355,20 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
       `SELECT DISTINCT mesh_user, node_id FROM rmm_remote_grants WHERE NOT mesh_synced AND ${where}`, params)).rows;
     for (const r of more) pairs.set(`${r.mesh_user}\n${r.node_id}`, { meshUser: r.mesh_user, nodeId: r.node_id });
   }
-  const errors = pairs.size ? await syncPending(db, mesh, { pairs: [...pairs.values()], endSessions }) : [];
+  const errors = shares.errors.concat(pairs.size ? await syncPending(db, mesh, { pairs: [...pairs.values()], endSessions }) : []);
   await closeSessionsWithoutGrants(db, rows.map((r) => r.session_id).filter(Boolean));
   const confirmed = rows.length ? (await db.query(
     `SELECT count(*)::int AS n FROM rmm_remote_grants WHERE id = ANY($1::bigint[]) AND mesh_synced`, [rows.map((r) => r.id)])).rows[0].n : 0;
   // Unabhängig davon, ob MeshCentral den Entzug bestätigt hat: das Trennen läuft über den Agenten.
+  // Ließ sich eine Freigabe nicht löschen, trennt der Agent auch ohne endSessions (ihr Relay liefe sonst
+  // bis zum Ende der Freigabe weiter). Beim Ablauf nicht: dort hat MeshCentral das Relay schon beendet
+  // (cookie.expire = Ende der Freigabe, meshrelay.js setExpireTimer).
+  const forced = filter.expired ? [] : shares.failedAgents;
   let reset = 0;
-  if (endSessions && sessionReset) {
+  if ((endSessions || forced.length) && sessionReset) {
     try {
-      const ids = await agentsToReset(db, filter, rows);
+      const ids = endSessions ? await agentsToReset(db, filter, rows) : [];
+      for (const id of forced) if (!ids.includes(id)) ids.push(id);
       if (ids.length) reset = (await sessionReset(db, ids, { actor, reason })) || 0;
     } catch (err) {
       errors.push(`Sitzungen trennen: ${err.message}`);
@@ -421,19 +484,44 @@ async function usersFor(db, { uid, username, email }) {
 // trennen — wie beim Ablauf; neu verbinden geht nicht mehr). scopeFor(username, uid) → Scope; wirft
 // es (settings nicht erreichbar bei SCOPE_ENFORCE=on), bleibt der Benutzer diesen Lauf unangetastet.
 // Im Probebetrieb meldet scope.has, was on entziehen würde, und entzieht nichts.
-async function revokeOutsideScope(db, mesh, scopeFor) {
+// Zweite Runde (Review kke-fern, Befund 2): ein Knoten liegt im Kreis nur, wenn ALLE Agenten mit diesem
+// Knoten (und der Agent des Rechts) bei Kunden im Kreis sind — wie die Schranke rechnet. Befund 3: bei
+// SCOPE_REMOTE=on werden außerdem Sitzungen der letzten RECENT_SESSION_HOURS auf Geräten außerhalb getrennt,
+// auch wenn ihr Recht schon abgelaufen ist (eine Sitzung überdauert den Ablauf); je Sitzung nur einmal
+// (scope_reset_at). onlyShare: nur Freigabe-Benutzer (minütlicher Lauf, watchShares).
+const NODE_CUSTOMERS_SQL = (agentCol, nodeCol) =>
+  `ARRAY(SELECT o.customer_id FROM rmm_agents o WHERE o.id = ${agentCol} OR (${nodeCol} <> '' AND o.mesh_node_id = ${nodeCol}))`;
+
+function outsideScope(sc, customers) {
+  const list = Array.isArray(customers) ? customers : [];
+  if (!list.length) return !sc.has(null); // Gerät ohne Agent in doku: nur Unbeschränkte
+  return list.some((c) => !sc.has(c));
+}
+
+async function revokeOutsideScope(db, mesh, scopeFor, { onlyShare = false } = {}) {
+  const only = onlyShare ? "AND g.mesh_user LIKE 'user//s-%'" : "";
   const { rows } = await db.query(
-    `SELECT g.id, g.mesh_user, a.customer_id, u.username, u.authentik_uid
+    `SELECT g.id, g.mesh_user, ${NODE_CUSTOMERS_SQL("g.agent_id", "g.node_id")} AS customers, u.username, u.authentik_uid
        FROM rmm_remote_grants g
-       JOIN rmm_agents a ON a.id = g.agent_id
        JOIN rmm_mesh_users u ON u.mesh_user = g.mesh_user
-      WHERE g.revoked_at IS NULL AND g.expires_at > now()`);
+      WHERE g.revoked_at IS NULL AND g.expires_at > now() ${only}`);
+  const endSessions = require("./remote-scope").enabled();
+  const sessions = endSessions ? (await db.query(
+    `SELECT s.id, s.agent_id, s.mesh_user, ${NODE_CUSTOMERS_SQL("s.agent_id", "a.mesh_node_id")} AS customers, u.username, u.authentik_uid
+       FROM rmm_remote_sessions s
+       JOIN rmm_agents a ON a.id = s.agent_id
+       JOIN rmm_mesh_users u ON u.mesh_user = s.mesh_user
+      WHERE s.opened_at > now() - make_interval(hours => $1) AND s.scope_reset_at IS NULL
+        ${onlyShare ? "AND s.mesh_user LIKE 'user//s-%'" : ""}`, [RECENT_SESSION_HOURS])).rows : [];
   const byUser = new Map();
-  for (const r of rows) {
-    if (!byUser.has(r.mesh_user)) byUser.set(r.mesh_user, { username: r.username, uid: r.authentik_uid, grants: [] });
-    byUser.get(r.mesh_user).grants.push(r);
-  }
+  const entry = (r) => {
+    if (!byUser.has(r.mesh_user)) byUser.set(r.mesh_user, { username: r.username, uid: r.authentik_uid, grants: [], sessions: [] });
+    return byUser.get(r.mesh_user);
+  };
+  for (const r of rows) entry(r).grants.push(r);
+  for (const s of sessions) entry(s).sessions.push(s);
   const grantIds = [];
+  const resetSessions = [];
   const errors = [];
   for (const [meshUser, u] of byUser) {
     if (!u.username) continue; // ohne Namen kein Kreis zu rechnen (Konto aus der Zeit vor der Namensspalte)
@@ -445,14 +533,43 @@ async function revokeOutsideScope(db, mesh, scopeFor) {
       continue;
     }
     if (!sc) continue; // Kundenkreis aus (off): nichts zu entziehen
-    for (const g of u.grants) if (!sc.has(g.customer_id)) grantIds.push(g.id);
+    for (const g of u.grants) if (outsideScope(sc, g.customers)) grantIds.push(g.id);
+    for (const s of u.sessions) if (outsideScope(sc, s.customers)) resetSessions.push(s);
   }
-  if (!grantIds.length) return { requested: 0, errors };
+  let requested = 0;
   // SCOPE_REMOTE=on (Auftrag kke-fern): Beschränkte steuern fern — wer aus dem Kreis fällt, wird dann
-  // auch getrennt (REMOTE_RESET), nicht nur am Neuverbinden gehindert. Bei off wie bisher.
-  const endSessions = require("./remote-scope").enabled();
-  const r = await revokeGrants(db, mesh, { filter: { grantIds }, reason: "kundenkreis", actor: "Aufräumlauf", endSessions });
-  return { requested: r.requested, errors: errors.concat(r.errors || []) };
+  // auch getrennt (Freigabe gelöscht, REMOTE_RESET), nicht nur am Neuverbinden gehindert. Bei off wie bisher.
+  if (grantIds.length) {
+    const r = await revokeGrants(db, mesh, { filter: { grantIds }, reason: "kundenkreis", actor: "Aufräumlauf", endSessions });
+    requested = r.requested;
+    errors.push(...(r.errors || []));
+  }
+  if (resetSessions.length && sessionReset) {
+    try {
+      await sessionReset(db, [...new Set(resetSessions.map((s) => Number(s.agent_id)))], { actor: "Aufräumlauf", reason: "kundenkreis" });
+      await db.query(`UPDATE rmm_remote_sessions SET scope_reset_at = now() WHERE id = ANY($1::bigint[])`, [resetSessions.map((s) => s.id)]);
+    } catch (err) {
+      errors.push(`Sitzungen außerhalb des Kundenkreises trennen: ${reasonOf(err)}`);
+    }
+  }
+  return { requested, reset: resetSessions.length, errors };
+}
+
+// Minütlicher Lauf für Gerätefreigaben (Review kke-fern, Befunde 4 und 8): bei SCOPE_REMOTE ≠ on alle
+// gültigen Freigaben entziehen und trennen (Notbremse); bei on Freigaben auf Geräten außerhalb des heutigen
+// Kreises (Kreis aus settings ≤ 60 s alt, Gerät nach Umbuchung) sofort statt erst im Fünf-Minuten-Lauf.
+// Ohne gültige Freigabe nur eine Zählabfrage.
+async function watchShares(db, mesh, scopeFor) {
+  const live = (await db.query(
+    `SELECT count(*)::int AS n FROM rmm_remote_grants
+      WHERE mesh_user LIKE 'user//s-%' AND revoked_at IS NULL AND expires_at > now()`)).rows[0].n;
+  if (!live) return { requested: 0, reset: 0, errors: [] };
+  if (!require("./remote-scope").enabled()) {
+    const r = await revokeGrants(db, mesh, { filter: { shareUsers: true }, reason: "schalter-aus", actor: "Aufräumlauf", endSessions: true });
+    return { requested: r.requested, reset: r.reset, errors: r.errors };
+  }
+  if (!scopeFor) return { requested: 0, reset: 0, errors: [] };
+  return revokeOutsideScope(db, mesh, scopeFor, { onlyShare: true });
 }
 
 // Aufräumlauf. `directory`: null (settings nicht erreichbar → nur Ablauf, Nachziehen, Leerlauf)
@@ -531,7 +648,7 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null, scopeFor
 }
 
 module.exports = {
-  identityOf, openGrant, revokeGrants, revokeOutsideScope, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  identityOf, openGrant, revokeGrants, revokeOutsideScope, watchShares, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
   syncPendingDetailed, onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
   MISSING_RETRY_HOURS, MISSING_CLOSE_DAYS,
 };

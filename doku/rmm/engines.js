@@ -204,6 +204,33 @@ module.exports = function register(app, deps) {
     }
   }
   setInterval(runMeshCleanup, 5 * 60 * 1000).unref();
+  // Gerätefreigaben für Konten mit Kundenbeschränkung (Auftrag kke-fern2, Review-Befunde 4 und 8): jede
+  // Minute — SCOPE_REMOTE nicht „on“: alle entziehen und trennen; sonst Freigaben auf Geräten außerhalb des
+  // heutigen Kreises. Ohne gültige Freigabe nur eine Zählabfrage. Sofort auch nach einer Kundenzusammen-
+  // führung (lib/remote-scope.js kick). Läufe nacheinander, nie zwei gleichzeitig.
+  let shareWatchRunning = null;
+  function runShareWatch() {
+    if (shareWatchRunning) return shareWatchRunning;
+    shareWatchRunning = (async () => {
+      if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
+      try {
+        let scopeFor = null;
+        if (require("../lib/remote-scope").enabled() && deps.scopes) {
+          const directory = await require("../lib/settings-users").fetchUsers();
+          const ownerSession = ownerScopes().session({ directory });
+          scopeFor = (username, uid) => ownerSession.scopeOf(username, { uid });
+        }
+        const r = await meshUsers.watchShares(pool, meshClient, scopeFor);
+        if (r.requested || r.reset) console.log(`Fernsteuerung (Freigaben): ${r.requested} entzogen, ${r.reset || 0} Sitzungen getrennt`);
+        if (r.errors.length) console.error(`Fernsteuerung (Freigaben): ${r.errors.length} Fehler — ${r.errors.slice(0, 3).join("; ")}`);
+      } catch (err) {
+        console.error("Fernsteuerung (Freigaben):", err.message);
+      }
+    })().finally(() => { shareWatchRunning = null; });
+    return shareWatchRunning;
+  }
+  setInterval(runShareWatch, 60 * 1000).unref();
+  require("../lib/remote-scope").onKick(runShareWatch);
   // Offboarding-Automatik (S1-Audit S6/N14): stündlich Jobs mit Zeitplan ausschalten, deren Besitzer
   // in Authentik deaktiviert ist (lib/job-owner-guard.js). Ohne Verzeichnis (settings nicht
   // erreichbar) passiert nichts.

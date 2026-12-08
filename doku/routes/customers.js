@@ -409,6 +409,9 @@ module.exports = function register(app, deps) {
       // keine Datensätze mehr trägt.
       await client.query(`UPDATE customers SET active = false, merge_seen_at = now() WHERE id = $1`, [sourceId]);
       await client.query("COMMIT");
+      // Geräte haben jetzt einen anderen Kunden: Gerätefreigaben für Konten mit Kundenbeschränkung sofort
+      // neu bewerten, nicht erst im minütlichen Lauf (Fernsteuerung, Review kke-fern Befund 4).
+      require("../lib/remote-scope").kick();
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       client.release();

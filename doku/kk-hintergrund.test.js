@@ -115,7 +115,8 @@ test("Aufräumlauf: Fernsteuerungs-Rechte eines Superusers bleiben, Beschränkte
   ];
   const revoked = [];
   const db = { query: async (sql, p) => {
-    if (/FROM rmm_remote_grants g\s+JOIN rmm_agents a/.test(sql)) return { rows: live };
+    // Kunden aller Agenten des Knotens (Review kke-fern, Befund 2): hier je Recht genau einer.
+    if (/FROM rmm_remote_grants g\s+JOIN rmm_mesh_users u/.test(sql)) return { rows: live.map((r) => ({ ...r, customers: [r.customer_id] })) };
     if (/UPDATE rmm_remote_grants SET revoked_at = now\(\), revoked_by/.test(sql)) { revoked.push(...p[0]); return { rows: [] }; }
     return { rows: [{ n: 0 }], rowCount: 0 };
   } };
