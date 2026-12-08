@@ -266,7 +266,8 @@ Abschluss vorher ebenfalls ab. Steht die Person nicht mehr im Verzeichnis oder s
 erreichbar, steht dort „nicht prüfbar“ und der Abschluss ist gesperrt, statt „keine Regel mehr“ zu behaupten. Der
 Abschluss steht im Änderungsverlauf. Gelöscht oder deaktiviert wird dadurch nichts. **Reihenfolge:** erst die Regeln
 übergeben und das Ausscheiden abschließen, dann das Konto am Benutzer deaktivieren und zuletzt, wenn überhaupt,
-löschen.
+löschen. Die Einstellungen können ein Konto nur deaktivieren; endgültig löschen lässt es sich allein im Admin-Panel
+der Anmeldung (Authentik, im Kontomenü).
 
 **Verwaiste Regeln** erkennst du in den Listen der Alarmregeln (RMM → Benachrichtigungen) und der Automatik
 an „! verwaist, läuft nicht“. Das gilt für Regeln, deren Verantwortlicher nicht mehr existiert (oder nicht

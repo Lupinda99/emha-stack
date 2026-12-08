@@ -8,7 +8,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## 2026-12-08 – Kundenkreis: Entscheidungen des Betreibers, Kleinkram, SNMP-Profile
 
-Sieben Migrationen, alle abwärtskompatibel (doku `202612081400_freigabe_loeschen`, `202612081410_techniker_kundenkreis`
+Acht Migrationen, alle abwärtskompatibel (customers `202612081500_changes_origin`: Spalte `origin_customer_id` am
+Änderungsprotokoll; doku `202612081400_freigabe_loeschen`, `202612081410_techniker_kundenkreis`
 und `202612081420_techniker_trennen`: Merker für das Löschen von Freigaben und Technikerbenutzern; doku
 `202612081251_fernsteuerung_freigabe`: Spalten für die Gerätefreigabe an
 `rmm_remote_grants`, `scope_reset_at` an `rmm_remote_sessions`, der eindeutige Index auf `rmm_mesh_users` gilt jetzt je
@@ -20,6 +21,12 @@ beschränkten Konten in Bereitschaftsplänen; `202612081230_rmm_snmp_profiles`: 
 `doku.oncall_restricted` im Katalog von settings. **Beim Ausrollen den Container `remote` neu erstellen** (Login-Token sind in
 MeshCentral jetzt abgeschaltet).
 
+- **Nach dem Durchklick (customers, dashboard, Kopfleiste, settings)**: Die Vorgeschichte eines zusammengeführten
+  Kunden außerhalb des Kundenkreises (frühere Namen) ist für beschränkte Konten nicht mehr lesbar, auch nicht im
+  Gesamtprotokoll. Das Dashboard ruft Ticket- und Fristenzahlen je Seitenaufruf nur noch einmal ab (vorher zweimal bei
+  aktivem Kunden, nach 15 Aufrufen je Minute kam 429). Der Kundenchip nennt den vollen Namen im Tooltip und gibt in
+  der Kopfleiste zuerst selbst Breite ab, bevor die Bereiche in eine zweite Zeile rücken. Der Hinweis am Benutzer
+  verspricht kein Löschen mehr: Konten lassen sich in den Einstellungen nur deaktivieren.
 - **Fernsteuerung für beschränkte Konten (doku, ausgeschaltet)**: Mit `SCOPE_REMOTE=on` bekämen Konten mit Kundenkreis
   für Geräte ihrer Kunden eine Gerätefreigabe (ein Gerät, ein Modus, bis zum Ende des Rechts) statt einer Sitzung in
   MeshCentral; die Oberfläche von MeshCentral bleibt für sie zu. **Der Schalter bleibt `off`,** bis die Probe

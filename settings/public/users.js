@@ -574,7 +574,7 @@
                     ${user.active ? (isSelf ? "" : '<button type="button" class="btn btn-danger su-toggle">Deaktivieren</button>') : '<button type="button" class="btn btn-secondary su-toggle">Aktivieren</button>'}
                   </div>
                   <p class="hint">${isSelf ? "Das eigene Konto lässt sich hier nicht deaktivieren." : user.active ? "Deaktivieren sperrt die Anmeldung sofort und beendet laufende Sitzungen. Gelöscht wird niemand." : "Das Konto ist gesperrt. Aktivieren erlaubt die Anmeldung wieder."}</p>
-                  ${isSelf ? "" : `<p class="hint">Scheidet jemand aus: Fernwartungs-Zugänge entziehen, Jobs, Zuständigkeiten übergeben, aufgedeckte Kennwörter zum Wechseln markieren. Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist, müssen übergeben oder gelöscht werden, sonst laufen sie nach dem Ausscheiden nicht mehr (verwaist). Erst das Ausscheiden dort abschließen, dann das Konto deaktivieren oder löschen — <a class="su-offboard" href="#" target="_blank" rel="noopener">Ausscheiden vorbereiten (öffnet doku)</a>.</p>`}
+                  ${isSelf ? "" : `<p class="hint">Scheidet jemand aus: Fernwartungs-Zugänge entziehen, Jobs, Zuständigkeiten übergeben, aufgedeckte Kennwörter zum Wechseln markieren. Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist, müssen übergeben oder gelöscht werden, sonst laufen sie nach dem Ausscheiden nicht mehr (verwaist). Erst das Ausscheiden dort abschließen, dann das Konto hier deaktivieren. Endgültig löschen lässt sich ein Konto nur im Admin-Panel (Authentik) — <a class="su-offboard" href="#" target="_blank" rel="noopener">Ausscheiden vorbereiten (öffnet doku)</a>.</p>`}
                 </div>`
                 }`
           }

@@ -245,9 +245,15 @@ Ausscheiden eines Kontos (`#/verwaltung/ausscheiden`, nur Administratoren):
   Nummer der Quelle durch „ein anderer Kunde“: im Protokoll („Ein anderer Kunde hierher zusammengeführt“), in der
   Vorgeschichte der Quelle und im Notizkopf („Aus einem zusammengeführten Kunden:“); die Abweichungen der Abrechnung
   der Quelle entfallen, die Protokollsuche findet die Quelle nicht über ihren Namen. Gespeichert bleibt alles
-  unverändert; Quellen im Kreis, Unbeschränkte, Superuser, `off` und `log` sehen den Klartext. Die übrige
-  Vorgeschichte der Quelle (Feldänderungen ohne Name und Nummer) und ihre Notizinhalte bleiben sichtbar, weil sie
-  nach der Zusammenführung zum Ziel gehören.
+  unverändert; Quellen im Kreis, Unbeschränkte, Superuser, `off` und `log` sehen den Klartext.
+  **Vorgeschichte der Quelle (seit 2026-12-08, Migration `202612081500_changes_origin`):** beim Zusammenführen merkt
+  sich jeder mitgewanderte Protokolleintrag, in wessen Akte er entstand (`changes.origin_customer_id`, bei einer Kette
+  die erste Herkunft). Einträge aus der Akte einer Quelle außerhalb des Kreises entfallen für beschränkte Konten ganz,
+  in der Akte, im Protokoll der Akte und im Gesamtprotokoll (`GET /api/changes`). Grund: ersetzt wurde nur der letzte
+  Name der Quelle, frühere Namen standen weiter in „Kunde angelegt: …“ und in den Umbenennungen. Quellen zählen über
+  die ganze Kette (H in I, I ins Ziel). Zusammenführungen vor dieser Migration tragen keine Herkunft; für sie bleibt
+  es beim Ersetzen des letzten Namens. Die Notizinhalte der Quelle bleiben sichtbar, weil sie nach der
+  Zusammenführung zum Ziel gehören.
 
 ## Notbremse je App: `SCOPE_ENFORCE_STATUS`
 
