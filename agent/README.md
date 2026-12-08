@@ -665,3 +665,35 @@ RMM-Abgleich Nr. 15 und 17. Alles nur lesend, keine Signatur.
 4. Traceroute zu `8.8.8.8` und zu einem internen Server; Firewall blockiert ICMP → Sprünge „keine Antwort“,
    nach 30 Sprüngen Ende (höchstens ~1 Minute).
 5. Agent 2.8 im selben Kunden: bekommt die neuen Proben nicht (Agent-Log ohne „Unbekannte Probe“).
+
+## Agent 2.9.0 — Eigene SNMP-OIDs (gebaut, Rollout nach Code-Signing)
+
+RMM-Abgleich Nr. 16, Spec `emha-plans/2026-12-08-spec-agent-snmp.md`. Server bestimmt Ziele und OIDs
+(Heartbeat `watch.snmp[].oids` = `[{oid, walk}]`, nur an Agenten ab 2.9.0), der Agent fragt nur ab und
+schickt Rohwerte (`snmp[].oidValues` = `[{q, oid, type, v}]`); Grenzen, Walk-Zusammenfassung und Zähler-Raten
+rechnet doku (`rmm/snmp-oids.js`, Check `snmp_oid_threshold`).
+
+- `Core/SnmpWire.cs`: BER aus `Tools/SnmpClient.cs` herausgelöst (plattformneutral geprüft), Counter64 über
+  `long.MaxValue` → kein Wert, nie eine Ausnahme bei kaputten Paketen, höchstens 64 Werte je Paket.
+- `Core/SnmpRules.cs`: OID-Regel (gleich mit doku `oidValid`), **Ziel nur private Adressen** (10/8, 172.16/12,
+  192.168/16, 169.254/16, fc00::/7, fe80::/10; nach Namensauflösung) — gilt ab 2.9 für alle SNMP-Ziele; Texte ohne
+  Steuerzeichen, ≤ 200 Zeichen.
+- `Core/SnmpOidPoller.cs`: GET in Paketen zu 8 (bei SNMP-Fehler einzeln nach), Walk ≤ 32 Zeilen je OID, ≤ 24 OIDs
+  und ≤ 256 Werte je Ziel, 20 s je Ziel; Fehler/Zeitlimit als Eintrag `type: "error"` der OID.
+- `SnmpClient` nimmt nur Antworten vom Ziel selbst an (Absenderadresse).
+
+**Tests:** `SnmpRulesTests` (xUnit); doku `agent29-snmp.test.js`.
+
+### Pflicht-Test auf dem Test-PC vor dem Rollout (2.9, SNMP-OIDs)
+
+1. Gerät mit SNMP v2c im LAN (FortiGate, Synology oder UniFi-AP; ersatzweise Windows-SNMP-Dienst auf einem
+   zweiten PC): in doku Profil zuordnen, Poller = Test-PC (2.9). Nach ≤ 10 min stehen am Gerät die Werte mit
+   „in Ordnung“; beim Zähler (UniFi Empfang/Senden) erst ab der zweiten Messung.
+2. Eigenes Profil mit falscher OID (`1.3.6.1.4.1.99999.1.0`) → Wert „unbekannt“, Gerät bleibt „antwortet“.
+3. Grenze absichtlich niedrig (CPU über 1) + Check „SNMP-Wert aus dem OID-Profil“ → Alarm nach Schwelle, Text
+   nennt Wert und Grenze; Grenze zurück → Alarm löst sich.
+4. Ziel mit öffentlicher Adresse lässt doku nicht speichern; Name, der auf eine öffentliche Adresse auflöst →
+   am Gerät „Ziel ist keine private Adresse“.
+5. Agent 2.8 als Poller: Profilzuordnung wird abgelehnt („ab Version 2.9“); die eingebauten Profile laufen weiter.
+6. Agent-Log: keine Community, keine Ausnahme bei nicht erreichbarem Ziel; Laufzeit des Messwertpakets mit
+   24 Walk-OIDs ≤ 90 s.

@@ -692,6 +692,8 @@ const FEATURES = [
   { key: "serverTime", label: "Ablaufzeiten nach Serverzeit",    minAgent: "2.7.0" },
   { key: "reenroll",   label: "Registrierung nachholen",         minAgent: "2.7.0" },
   { key: "remoteReset", label: "Offene Fernsteuerung trennen",    minAgent: "2.7.4" },
+  // Agent 2.9, Abgleich Nr. 16: eigene OIDs aus einem OID-Profil (rmm/snmp-oids.js MIN_AGENT, gleiche Grenze).
+  { key: "snmpOids",   label: "Eigene SNMP-OIDs (OID-Profile)",  minAgent: "2.9.0" },
 ];
 function agentFeatures(version) {
   const v = String(version || "");

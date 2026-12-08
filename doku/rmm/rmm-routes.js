@@ -303,12 +303,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const excluded = new Set((await pool.query(`SELECT check_id, general_device_id FROM rmm_check_overrides WHERE mode = 'exclude'`)).rows
       .map((o) => `${o.check_id}:${o.general_device_id}`));
     const snmp = (await pool.query(
-      `SELECT t.customer_id, count(DISTINCT t.general_device_id)::int AS n FROM rmm_snmp_targets t
+      `SELECT t.customer_id, count(DISTINCT t.general_device_id)::int AS n,
+              count(DISTINCT t.general_device_id) FILTER (WHERE t.oid_profile_id IS NOT NULL)::int AS n_oid FROM rmm_snmp_targets t
          JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL WHERE t.enabled AND ${sc.sql("t.customer_id")} GROUP BY t.customer_id`)).rows;
     const out = new Map();
     for (const c of items) {
       if (checks.SNMP_TYPES.includes(c.type)) {
-        out.set(c.id, snmp.filter((s) => c.customer_id === null || s.customer_id === c.customer_id).reduce((n, s) => n + s.n, 0));
+        // snmp_oid_threshold trifft nur Ziele mit OID-Profil (Agent 2.9, Nr. 16).
+        const key = c.type === "snmp_oid_threshold" ? "n_oid" : "n";
+        out.set(c.id, snmp.filter((s) => c.customer_id === null || s.customer_id === c.customer_id).reduce((n, s) => n + s[key], 0));
         continue;
       }
       out.set(c.id, snapshots.filter((d) => checks.checkApplies(c, d, { groupMatch }) && !excluded.has(`${c.id}:${d.id}`)).length);

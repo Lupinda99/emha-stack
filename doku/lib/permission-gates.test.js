@@ -30,6 +30,7 @@ const EXEMPT_DELETE = {
   "/api/rmm/software-catalog/:id": "RMM-Recht an der Route",
   "/api/reboot-requests/:id": "RMM-Recht an der Route",
   "/api/devices/:id/snmp": "RMM-Recht an der Route",
+  "/api/rmm/snmp-profiles/:id": "RMM-Recht an der Route (rmm.checks.edit), globaler Katalog statt Doku-Daten; benutzte Profile lehnt die Route ab",
   "/api/starter/drafts/:id": "eigener Entwurf des Kunden-Starters (nur der Ersteller), noch keine Doku-Daten",
   "/api/me/favorites/:kind/:ref":"eigener Stern des Benutzers (user-nav-routes.js), keine Doku-Daten; auch Lesende dürfen ihn entfernen",
 };

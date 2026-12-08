@@ -152,6 +152,8 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     G("GET", "/api/rmm/script-library"),
     G("GET", "/api/rmm/script-library/:id"),
     U("*", "/api/rmm/script-library/*", "Übernahme in den globalen Skriptkatalog"),
+    G("GET", "/api/rmm/snmp-profiles", "OID-Profile: globaler Katalog ohne Kundendaten (Agent 2.9, Nr. 16)"),
+    U("*", "/api/rmm/snmp-profiles/*", "OID-Profile ändern: globaler Katalog"),
     G("GET", "/api/rmm/signing-keys"),
     U("GET", "/api/rmm/signing-keys/trustlist.json", "Vertrauensliste aller Kunden; Handler verlangt ohnehin Unbeschränkte (Review W1 Nr. 10)"),
     U("*", "/api/rmm/signing-keys/*", "Signaturschlüssel"),

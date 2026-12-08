@@ -234,6 +234,18 @@ RMM_TOOLS.push(
 
 const SNMP_PROFILES = { generic: "Allgemein (Name, Laufzeit)", printer: "Drucker (Verbrauchsmaterial)", ups: "USV (Batterie, Netz)", switch: "Switch (Ports)" };
 
+// Eigene OIDs (Agent 2.9, Abgleich Nr. 16): Zustand je Wert mit Wort, nie nur Farbe.
+function oidStateBadge(o) {
+  if (o.state === "warn") return rmmStatusBadge("danger", o.warnAbove !== undefined && o.value > o.warnAbove ? `über ${o.warnAbove}` : `unter ${o.warnBelow}`);
+  if (o.state === "ok") return rmmStatusBadge("ok", "in Ordnung");
+  return rmmStatusBadge("info", o.error ? `unbekannt: ${o.error}` : "unbekannt");
+}
+function oidValuesHtml(d) {
+  if (d.oidsMissing) return `<p class="m-0">${rmmStatusBadge("info", "eigene OIDs nicht gemeldet (ab Agent 2.9)")}</p>`;
+  if (!Array.isArray(d.oids) || !d.oids.length) return "";
+  return `<ul class="run-list">${d.oids.map((o) => `<li>${escapeHtml(o.label)}: ${o.value == null ? "–" : escapeHtml(`${o.value}${o.unit ? ` ${o.unit}` : ""}`)} ${oidStateBadge(o)}</li>`).join("")}</ul>`;
+}
+
 async function mountDeviceSnmp(el, device) {
   if (!el) return;
   let s;
@@ -249,12 +261,13 @@ async function mountDeviceSnmp(el, device) {
       <div class="toolbar"><h3 class="m-0">SNMP-Überwachung</h3> ${status}<span class="spacer"></span>
         ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-snmp-edit>${t ? "Bearbeiten" : "Einrichten"}</button>` : ""}</div>
       ${!t ? `<p class="m-0 muted">Drucker, USV und Switches lassen sich über einen Agenten am Standort per SNMP überwachen (Toner, Batterie, Ports). Alarme dazu unter RMM → Checks (Typen „SNMP …“, „Drucker …“, „USV …“).</p>` : `
-      <p class="m-0 muted">${escapeHtml(t.host)} · ${escapeHtml(SNMP_PROFILES[t.profile] || t.profile)} · abgefragt von ${escapeHtml(t.poller_hostname || "–")}${t.collected_at ? ` · Stand ${escapeHtml(window.stackFormat.dateTime(t.collected_at))}` : ""}${t.enabled ? "" : " · pausiert"}</p>
+      <p class="m-0 muted">${escapeHtml(t.host)} · ${escapeHtml(SNMP_PROFILES[t.profile] || t.profile)} · abgefragt von ${escapeHtml(t.poller_hostname || "–")}${t.collected_at ? ` · Stand ${escapeHtml(window.stackFormat.dateTime(t.collected_at))}` : ""}${t.oid_profile_name ? ` · OID-Profil ${escapeHtml(t.oid_profile_name)}` : ""}${t.enabled ? "" : " · pausiert"}</p>
       ${d.sysName || d.sysDescr ? `<p class="m-0">${escapeHtml(d.sysName || "")}${d.uptimeSec != null ? ` · läuft seit ${escapeHtml(fmtUptime(d.uptimeSec))}` : ""}<br><span class="text-xs muted">${escapeHtml(d.sysDescr || "")}</span></p>` : ""}
       ${Array.isArray(d.supplies) && d.supplies.length ? `<ul class="run-list">${d.supplies.map((x) => `<li>${escapeHtml(x.name)}: ${x.percent == null ? "–" : `${rmmStatusBadge(x.percent < 10 ? "danger" : x.percent < 25 ? "warn" : "ok", `${x.percent} %`)}`}</li>`).join("")}</ul>` : ""}
       ${d.ups ? `<p class="m-0">${d.ups.onBattery ? rmmStatusBadge("danger", "auf Batterie") : rmmStatusBadge("ok", "Netzbetrieb")} ${d.ups.chargePercent != null ? `Ladung ${escapeHtml(String(d.ups.chargePercent))} %` : ""}${d.ups.minutesLeft != null ? ` · Restlaufzeit ${escapeHtml(String(d.ups.minutesLeft))} min` : ""}${d.ups.batteryLow ? ` ${rmmStatusBadge("warn", "Batterie schwach")}` : ""}</p>` : ""}
       ${Array.isArray(d.interfaces) && d.interfaces.length ? `<details><summary>${d.interfaces.filter((i) => i.operUp).length} von ${d.interfaces.length} Ports verbunden</summary>
-        <ul class="run-list">${d.interfaces.map((i) => `<li>${escapeHtml(i.name)}: ${i.operUp ? rmmStatusBadge("ok", "verbunden") : i.adminUp ? rmmStatusBadge("warn", "keine Verbindung") : rmmStatusBadge("info", "abgeschaltet")}</li>`).join("")}</ul></details>` : ""}`}
+        <ul class="run-list">${d.interfaces.map((i) => `<li>${escapeHtml(i.name)}: ${i.operUp ? rmmStatusBadge("ok", "verbunden") : i.adminUp ? rmmStatusBadge("warn", "keine Verbindung") : rmmStatusBadge("info", "abgeschaltet")}</li>`).join("")}</ul></details>` : ""}
+      ${oidValuesHtml(d)}`}
     </div>`;
   el.querySelector("[data-snmp-edit]")?.addEventListener("click", async () => {
     const saved = await rmmDialog(`
@@ -267,7 +280,10 @@ async function mountDeviceSnmp(el, device) {
             <button type="button" class="btn-icon pw-reveal-btn" data-target="snmp-community" title="Anzeigen">${EYE_ICON}</button>
             <button type="button" class="btn-icon pw-copy-btn" data-target="snmp-community" title="Kopieren">${COPY_ICON}</button></div></div>
         <div class="field"><label for="snmp-poller">Abgefragt von (Agent am Standort, ab Version 2.6)</label><select id="snmp-poller">
-          ${s.pollers.map((p) => `<option value="${p.id}" ${t && t.poller_agent_id === p.id ? "selected" : ""}>${escapeHtml(p.hostname)}${p.location_id === device.location_id ? "" : " (anderer Standort)"}</option>`).join("")}</select></div>
+          ${s.pollers.map((p) => `<option value="${p.id}" ${t && t.poller_agent_id === p.id ? "selected" : ""}>${escapeHtml(p.hostname)}${p.agent_version ? ` · ${escapeHtml(p.agent_version)}` : ""}${p.location_id === device.location_id ? "" : " (anderer Standort)"}</option>`).join("")}</select></div>
+        <div class="field"><label for="snmp-oid-profile">Eigene OIDs (OID-Profil, ab Agent 2.9)</label><select id="snmp-oid-profile">
+          <option value="">keine</option>${(s.oidProfiles || []).map((p) => `<option value="${p.id}" ${t && t.oid_profile_id === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select>
+          <p class="m-0 hint">Profile und Grenzen pflegst du unter RMM-Einstellungen › Checks › SNMP-Profile; Alarm über den Check „SNMP-Wert aus dem OID-Profil …“.</p></div>
         <label class="check"><input type="checkbox" id="snmp-enabled" ${!t || t.enabled ? "checked" : ""}> Überwachung aktiv</label>
         <p class="m-0 hint">SNMP v2c schickt die Community unverschlüsselt im LAN — nur eine Lese-Community verwenden.</p>
         <p class="form-error field-error" role="alert" hidden></p>
@@ -280,6 +296,7 @@ async function mountDeviceSnmp(el, device) {
           host: form.querySelector("#snmp-host").value.trim(), profile: form.querySelector("#snmp-profile").value,
           community: form.querySelector("#snmp-community").value, pollerAgentId: Number(form.querySelector("#snmp-poller").value),
           enabled: form.querySelector("#snmp-enabled").checked,
+          oidProfileId: form.querySelector("#snmp-oid-profile").value || null,
         }) });
         return true;
       } catch (err) {
