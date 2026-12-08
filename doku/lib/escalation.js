@@ -188,13 +188,21 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   const stage = due.stage;
   const no = Number(stage.stage_no);
   // Beschränkte Konten im Plan (A3): Kundenkreis vor dem Beanspruchen klären. Nicht ermittelbar (settings aus) →
-  // Stufe zurückstellen, der nächste Takt prüft neu (wie die Kreisprüfung der Regel, lib/owner-scope.js).
-  let scoped = null;
+  // Stufe höchstens HOLD_MAX_MS nach ihrer Fälligkeit zurückstellen (der nächste Takt prüft neu). Danach nie
+  // Stille: nur der Rückfall-Empfänger bekommt die Stufe (sonst „unbesetzt“, die nächste Stufe folgt), mit Vermerk.
+  let scoped = null, degraded = false;
+  const now = deps.now || new Date();
   if (stage.target === "oncall" && deps.owners && plans.get(stage.plan_id)) {
     scoped = await oncallScope.excludeFor(deps.owners, plans.get(stage.plan_id));
     if (scoped.unknown) {
-      console.warn(`Eskalation: Stufe ${no} der Regel ${rule.id} für Alarm ${alert.id} zurückgestellt — Kundenkreis der Bereitschaft nicht ermittelbar (settings nicht erreichbar).`);
-      return "held";
+      const waited = due.dueAt != null ? now.getTime() - due.dueAt : Infinity;
+      if (waited < oncallScope.HOLD_MAX_MS) {
+        console.warn(`Eskalation: Stufe ${no} der Regel ${rule.id} für Alarm ${alert.id} zurückgestellt — Kundenkreis der Bereitschaft nicht ermittelbar (settings nicht erreichbar).`);
+        return "held";
+      }
+      degraded = true;
+      console.warn(`Eskalation: Stufe ${no} der Regel ${rule.id} für Alarm ${alert.id} — Kundenkreis weiter nicht ermittelbar, Rückfall-Empfänger statt Plan.`);
+      scoped = await oncallScope.excludeFor(deps.owners, plans.get(stage.plan_id), { degraded: true });
     }
   }
   const c = await claim(db, rule, alert, no, "stage", due.retry ? due.fireId : null);
@@ -205,10 +213,16 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   let recipients, label, skippedText = "";
   if (stage.target === "oncall") {
     const plan = plans.get(stage.plan_id);
-    const who = plan ? oncall.recipientsFor(plan, stage.channel, deps.now || new Date(), { exclude: scoped && scoped.exclude }) : { nobody: true };
-    const skipped = (who.skipped || []).map((x) => x.name || x.email || x.phone).filter(Boolean);
-    skippedText = skipped.length ? ` — ${oncallScope.SUFFIX}: ${skipped.join(", ")}` : "";
-    if (skipped.length && scoped) {
+    const who = plan ? oncall.recipientsFor(plan, stage.channel, now, { exclude: scoped && scoped.exclude }) : { nobody: true };
+    const skippedRestricted = [], skippedUnknown = [];
+    for (const x of who.skipped || []) {
+      const n = x.name || x.email || x.phone;
+      if (!n) continue;
+      (scoped && scoped.keys.has(oncall.personKey(x)) ? skippedRestricted : skippedUnknown).push(n);
+    }
+    skippedText = (skippedRestricted.length ? ` — ${oncallScope.SUFFIX}: ${skippedRestricted.join(", ")}` : "")
+      + (degraded ? ` — ${oncallScope.UNKNOWN_SUFFIX} (Einstellungen nicht erreichbar), nur Rückfall-Empfänger${skippedUnknown.length ? `; nicht alarmiert: ${skippedUnknown.join(", ")}` : ""}` : "");
+    if (skippedRestricted.length && scoped) {
       await oncallScope.noticeRestricted(db, plan, scoped.entries, { stackMail: deps.stackMail, now: deps.now || new Date(), baseUrl: deps.baseUrl })
         .catch((err) => console.error("Bereitschaft (beschränkte Konten):", err.message));
     }

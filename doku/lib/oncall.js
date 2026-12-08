@@ -337,12 +337,12 @@ function nextDueStage(stages, alert, fires, now = new Date()) {
     const dueAt = prev + (stage.stage_no === 1 ? 0 : Number(stage.delay_minutes)) * MIN;
     const f = byNo.get(stage.stage_no);
     if (f) {
-      if (f.status === "failed" && Number(f.attempts) < MAX_STAGE_ATTEMPTS) return now.getTime() >= dueAt ? { stage, retry: true, fireId: f.id } : null;
+      if (f.status === "failed" && Number(f.attempts) < MAX_STAGE_ATTEMPTS) return now.getTime() >= dueAt ? { stage, retry: true, fireId: f.id, dueAt } : null;
       const at = f.updated_at ? new Date(f.updated_at).getTime() : NaN;
       prev = Number.isFinite(at) ? Math.max(at, dueAt) : dueAt;
       continue;
     }
-    return now.getTime() >= dueAt ? { stage, retry: false } : null;
+    return now.getTime() >= dueAt ? { stage, retry: false, dueAt } : null;
   }
   return null;
 }

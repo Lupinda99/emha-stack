@@ -69,39 +69,63 @@ function store() {
   ];
   return { notif, auto };
 }
-function setupOff({ session = () => sessionOf(), directory = DIR, admin = true } = {}) {
+function setupOff({ session = () => sessionOf(), directory = DIR, admin = true, beforeWrite = null } = {}) {
   const st = store();
   const audits = [];
   const writes = [];
-  const mine = (rows, uid, keys) => rows.filter((r) => (r.responsible_uid ? r.responsible_uid === uid : keys.includes(String(r.responsible_by || r.created_by || "").toLowerCase())));
-  const pool = {
-    query: async (sql, p = []) => {
-      if (/FROM rmm_notification_rules r LEFT JOIN customers c[\s\S]*responsible_uid/.test(sql)) return { rows: mine(st.notif, p[0], p[1]) };
-      if (/FROM rmm_automation_rules r LEFT JOIN customers c[\s\S]*responsible_uid/.test(sql)) return { rows: mine(st.auto, p[0], p[1]) };
-      if (/UPDATE rmm_notification_rules SET responsible_by/.test(sql)) {
-        writes.push(["notif-transfer", p]);
-        for (const r of st.notif.filter((x) => p[0].includes(x.id))) { r.responsible_by = p[1]; r.responsible_uid = p[2]; }
-        return { rows: [], rowCount: st.notif.filter((x) => p[0].includes(x.id)).length };
-      }
-      if (/UPDATE rmm_automation_rules SET responsible_by/.test(sql)) {
-        writes.push(["auto-transfer", p]);
-        for (const r of st.auto.filter((x) => p[0].includes(x.id))) { r.responsible_by = p[1]; r.responsible_uid = p[2]; }
-        return { rows: [], rowCount: st.auto.filter((x) => p[0].includes(x.id)).length };
-      }
-      if (/DELETE FROM rmm_notification_rules/.test(sql)) { writes.push(["notif-delete", p]); st.notif = st.notif.filter((x) => !p[0].includes(x.id)); return { rows: [], rowCount: 1 }; }
-      if (/DELETE FROM rmm_automation_rules/.test(sql)) { writes.push(["auto-delete", p]); st.auto = st.auto.filter((x) => !p[0].includes(x.id)); return { rows: [], rowCount: 1 }; }
-      if (/action = 'offboarding-complete'/.test(sql)) return { rows: audits.filter((a) => a.action === "offboarding-complete").map((a) => ({ created_at: new Date(), actor: a.actor })).slice(-1) };
-      if (/count\(\*\)/.test(sql)) return { rows: [{ n: 0 }] };
-      return { rows: [] };
-    },
+  const locks = [];
+  let snapshot = null;
+  // Wie MINE im SQL: Uid ODER gespeicherter Name (responsible_by, sonst created_by).
+  const isMine = (r, uid, keys) => (r.responsible_uid && r.responsible_uid === uid) || keys.includes(String(r.responsible_by || r.created_by || "").toLowerCase());
+  const mine = (rows, uid, keys) => rows.filter((r) => isMine(r, uid, keys));
+  // Schreiben nur, wenn Id, Kunde und Verantwortung noch stimmen (der Wächter im SQL).
+  const guarded = (rows, ids, cids, uid, keys) => rows.filter((r) => ids.some((id, i) => id === r.id && (cids[i] ?? null) === (r.customer_id ?? null)) && isMine(r, uid, keys));
+  const query = async (sql, p = []) => {
+    if (/^BEGIN/.test(sql)) { snapshot = JSON.parse(JSON.stringify(st)); if (beforeWrite) beforeWrite(st); return { rows: [] }; }
+    if (/^ROLLBACK/.test(sql)) { Object.assign(st, snapshot); writes.push(["rollback"]); return { rows: [] }; }
+    if (/^COMMIT/.test(sql)) return { rows: [] };
+    if (/pg_advisory_xact_lock/.test(sql)) { locks.push(p[0]); return { rows: [] }; }
+    if (/FROM rmm_notification_rules r LEFT JOIN customers c[\s\S]*responsible_uid/.test(sql)) return { rows: mine(st.notif, p[0], p[1]) };
+    if (/FROM rmm_automation_rules r LEFT JOIN customers c[\s\S]*responsible_uid/.test(sql)) return { rows: mine(st.auto, p[0], p[1]) };
+    if (/UPDATE rmm_notification_rules r SET responsible_by/.test(sql)) {
+      const hit = guarded(st.notif, p[0], p[3], p[4], p[5]);
+      writes.push(["notif-transfer", p, hit.length]);
+      for (const r of hit) { r.responsible_by = p[1]; r.responsible_uid = p[2]; }
+      return { rows: [], rowCount: hit.length };
+    }
+    if (/UPDATE rmm_automation_rules r SET responsible_by/.test(sql)) {
+      const hit = guarded(st.auto, p[0], p[3], p[4], p[5]);
+      writes.push(["auto-transfer", p, hit.length]);
+      for (const r of hit) { r.responsible_by = p[1]; r.responsible_uid = p[2]; r.enabled = false; r.hold_id = null; }
+      return { rows: [], rowCount: hit.length };
+    }
+    if (/DELETE FROM rmm_notification_rules r USING/.test(sql)) {
+      const hit = guarded(st.notif, p[0], p[1], p[2], p[3]);
+      writes.push(["notif-delete", p, hit.length]);
+      st.notif = st.notif.filter((x) => !hit.includes(x));
+      return { rows: [], rowCount: hit.length };
+    }
+    if (/DELETE FROM rmm_automation_rules r USING/.test(sql)) {
+      const hit = guarded(st.auto, p[0], p[1], p[2], p[3]);
+      writes.push(["auto-delete", p, hit.length]);
+      st.auto = st.auto.filter((x) => !hit.includes(x));
+      return { rows: [], rowCount: hit.length };
+    }
+    if (/action = 'offboarding-complete'/.test(sql)) {
+      const done = audits.filter((a) => a.action === "offboarding-complete" && a.detail.toLowerCase().includes(p[0]));
+      return { rows: done.slice(-1).map((a) => ({ created_at: new Date(), actor: a.actor })) };
+    }
+    if (/count[(][*][)]/.test(sql)) return { rows: [{ n: 0 }] };
+    return { rows: [] };
   };
+  const pool = { query, connect: async () => ({ query, release() {} }) };
   const { app, handlers } = fakeApp();
   offboarding.register(app, {
     pool, isAdminReq: () => admin, logAudit: async (_db, a) => { audits.push(a); }, currentUser: () => "chef@firma.test",
     mesh: {}, meshUsers: { usersFor: async () => [], LIVE_SQL: "TRUE" }, fetchUsers: async () => directory, fetchExternal: async () => null,
     ownerSession: session,
   });
-  return { h: handlers, st, audits, writes };
+  return { h: handlers, st, audits, writes, locks };
 }
 const ALICE = { user: "alice", email: "alice@firma.test" };
 
@@ -142,13 +166,15 @@ test("Übergabe an ein unbeschränktes Konto: alle auf einmal; danach ist Abschl
   const r = res();
   await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "transfer", all: true, to: ALLE } }, r);
   assert.equal(r.code, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body, { transferred: 5, deleted: 0 });
-  assert.ok(st.notif.filter((x) => [1, 2, 3].includes(x.id)).every((x) => x.responsible_uid === "u-alle" && x.responsible_by === "alex@firma.test"));
+  assert.deepEqual(r.body, { transferred: 5, deleted: 0, disabled: 1 }, "die eingeschaltete Automatik wird ausgeschaltet");
+  assert.ok(st.notif.filter((x) => [1, 2, 3].includes(x.id)).every((x) => x.responsible_uid === "u-alle" && x.responsible_by === ALLE), "Verantwortlicher = Anmeldename, nicht die Mail");
+  assert.ok(st.auto.every((x) => x.enabled === false), "Automatik nach der Übergabe aus (Recht des Ziels wird erst beim Einschalten geprüft)");
   assert.ok(st.auto.every((x) => x.responsible_uid === "u-alle"), "Altregel bekommt jetzt einen Verantwortlichen");
   assert.deepEqual(writes.map((w) => w[0]).sort(), ["auto-transfer", "notif-transfer"]);
   const logged = audits.filter((a) => a.action === "responsible-transferred");
   assert.equal(logged.length, 5);
-  assert.match(logged[0].detail, /alex@firma\.test/);
+  assert.match(logged[0].detail, new RegExp(ALLE));
+  assert.ok(logged.some((a) => /ausgeschaltet/.test(a.detail)), "Protokoll nennt das Ausschalten");
   assert.ok(logged.some((a) => a.entityType === "rmm_automation_rules") && logged.some((a) => a.entityType === "rmm_notification_rules"));
   const done = res();
   await h["POST /api/offboarding/complete"]({ body: ALICE }, done);
@@ -160,7 +186,7 @@ test("Übergabe einzeln: nur die gewählten Regeln; unbekannte Auswahl wird abge
   const one = res();
   await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "transfer", items: [{ kind: "alert", id: 1 }, { kind: "automation", id: 11 }], to: "alex@firma.test" } }, one);
   assert.equal(one.code, 200);
-  assert.deepEqual(one.body, { transferred: 2, deleted: 0 });
+  assert.deepEqual(one.body, { transferred: 2, deleted: 0, disabled: 1 });
   assert.equal(st.notif.find((x) => x.id === 2).responsible_uid, "u-alice", "Rest bleibt offen");
   const foreign = res();
   await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "transfer", items: [{ kind: "alert", id: 5 }], to: ALLE } }, foreign);
@@ -230,7 +256,7 @@ test("Löschen: einzeln oder alle, beide Regelarten, im Protokoll; danach Abschl
   const some = res();
   await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "delete", items: [{ kind: "alert", id: 3 }, { kind: "automation", id: 12 }] } }, some);
   assert.equal(some.code, 200);
-  assert.deepEqual(some.body, { transferred: 0, deleted: 2 });
+  assert.deepEqual(some.body, { transferred: 0, deleted: 2, disabled: 0 });
   assert.ok(!st.notif.some((x) => x.id === 3) && !st.auto.some((x) => x.id === 12));
   assert.deepEqual(writes.map((w) => w[0]).sort(), ["auto-delete", "notif-delete"]);
   assert.equal(audits.filter((a) => a.action === "responsible-deleted").length, 2);
@@ -254,6 +280,101 @@ test("Offboarding-Wege nur für Admins (403, nichts geschrieben); ungültige Akt
   const bad = res();
   await ok.h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "weg" } }, bad);
   assert.equal(bad.code, 400);
+});
+
+// --- Nachbesserung nach dem Review ------------------------------------------------------------------------
+
+test("Review Nr. 2: Person nicht im Verzeichnis: Regeln über den gespeicherten Namen gefunden, Abschließen abgelehnt (nicht prüfbar), kein Protokolleintrag", async () => {
+  // Konto schon gelöscht: Uid unbekannt, die Regeln tragen aber noch den Namen (responsible_uid gesetzt!).
+  const gone = DIR.filter((d) => d.username !== "alice");
+  const { h, audits } = setupOff({ directory: gone });
+  const list = res();
+  await h["GET /api/offboarding/person"]({ query: ALICE }, list);
+  assert.deepEqual(list.body.responsible.map((x) => x.id).sort(), [1, 11, 12, 2, 3], "Regeln über responsible_by gefunden, trotz gesetzter Uid");
+  assert.equal(list.body.responsible_check, "unknown-account");
+  const blocked = res();
+  await h["POST /api/offboarding/complete"]({ body: ALICE }, blocked);
+  assert.equal(blocked.code, 503);
+  assert.match(blocked.body.error, /nicht prüfbar|nicht im Verzeichnis/);
+  assert.equal(audits.filter((a) => a.action === "offboarding-complete").length, 0, "kein \"keine Regel mehr\"");
+  // Selbst wenn keine Regel gefunden würde: Abschließen bleibt gesperrt, solange die Person nicht aufgelöst ist.
+  const { h: h2, st, audits: a2 } = setupOff({ directory: gone });
+  st.notif = []; st.auto = [];
+  const still = res();
+  await h2["POST /api/offboarding/complete"]({ body: ALICE }, still);
+  assert.equal(still.code, 503);
+  assert.equal(a2.length, 0);
+});
+
+test("Review Nr. 2: settings nicht erreichbar: Abschließen 503 \"nicht prüfbar\", Übersicht meldet unavailable", async () => {
+  const { h, audits, st } = setupOff({ directory: null });
+  st.notif = []; st.auto = [];
+  const list = res();
+  await h["GET /api/offboarding/person"]({ query: { ...ALICE } }, list);
+  assert.equal(list.body.responsible_check, "unavailable");
+  const r = res();
+  await h["POST /api/offboarding/complete"]({ body: ALICE }, r);
+  assert.equal(r.code, 503);
+  assert.match(r.body.error, /nicht prüfbar/);
+  assert.equal(audits.filter((a) => a.action === "offboarding-complete").length, 0);
+});
+
+test("Review Nr. 5: hat sich eine Regel zwischen Liste und Schreiben geändert (anderer Kunde), wird nichts übergeben oder gelöscht (409, zurückgerollt)", async () => {
+  for (const action of ["transfer", "delete"]) {
+    const { h, st, writes, audits } = setupOff({ beforeWrite: (s) => { s.notif.find((x) => x.id === 1).customer_id = 2; } });
+    const r = res();
+    await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action, all: true, to: ALLE } }, r);
+    assert.equal(r.code, 409, action);
+    assert.match(r.body.error, /inzwischen geändert/);
+    assert.ok(writes.some((w) => w[0] === "rollback"), "zurückgerollt");
+    assert.equal(st.notif.length, 5, "nichts gelöscht");
+    assert.ok(st.notif.filter((x) => [1, 2, 3].includes(x.id)).every((x) => x.responsible_uid === "u-alice"), "nichts übergeben");
+    assert.equal(audits.filter((a) => /^responsible-/.test(a.action)).length, 0, "kein Protokoll für Ungeschehenes");
+  }
+  // Übernimmt ein anderer die Regel dazwischen, gilt dasselbe.
+  const { h, st } = setupOff({ beforeWrite: (s) => { const x = s.notif.find((n) => n.id === 2); x.responsible_uid = "u-alle"; x.responsible_by = "alex@firma.test"; } });
+  const r = res();
+  await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "delete", items: [{ kind: "alert", id: 2 }] } }, r);
+  assert.equal(r.code, 409);
+  assert.ok(st.notif.some((x) => x.id === 2), "fremd gewordene Regel bleibt");
+});
+
+test("Review Nr. 5: Übergabe, Löschen und Abschluss laufen unter einer Sperre je Person", async () => {
+  const { h, locks } = setupOff();
+  await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "transfer", all: true, to: ALLE } }, res());
+  await h["POST /api/offboarding/complete"]({ body: ALICE }, res());
+  assert.equal(locks.length, 2);
+  assert.ok(locks.every((k) => k === "offboarding:alice"));
+});
+
+test("Review Nr. 6: Übergabe schaltet eingeschaltete Automatik aus, Alarmregeln bleiben; Verantwortlicher ist der Anmeldename", async () => {
+  const { h, st } = setupOff();
+  const r = res();
+  await h["POST /api/offboarding/responsible"]({ body: { ...ALICE, action: "transfer", items: [{ kind: "automation", id: 11 }, { kind: "alert", id: 1 }], to: "alex@firma.test" } }, r);
+  assert.equal(r.code, 200);
+  assert.equal(r.body.disabled, 1);
+  assert.equal(st.auto.find((x) => x.id === 11).enabled, false);
+  assert.equal(st.auto.find((x) => x.id === 11).responsible_by, ALLE, "Name statt Mail");
+  assert.equal(st.notif.find((x) => x.id === 1).enabled, true);
+});
+
+test("Review Nr. 7: \"zuletzt abgeschlossen\" sucht über die Kennung, nicht über den Anzeigenamen", async () => {
+  const { h, st } = setupOff();
+  st.notif = []; st.auto = [];
+  const done = res();
+  await h["POST /api/offboarding/complete"]({ body: ALICE }, done);
+  assert.equal(done.code, 200);
+  const again = res();
+  await h["GET /api/offboarding/person"]({ query: ALICE }, again);
+  assert.ok(again.body.completed, "Abschluss der Person gefunden");
+  // Eine zweite Person mit gleichem Anzeigenamen sieht den Abschluss nicht.
+  const twin = DIR.concat([{ uid: "u-alice2", username: "alice2", name: "Alice Ausscheid", email: "alice2@firma.test", active: true, superuser: false }]);
+  const sameNamePool = setupOff({ directory: twin });
+  sameNamePool.st.notif = []; sameNamePool.st.auto = [];
+  await sameNamePool.h["POST /api/offboarding/complete"]({ body: ALICE }, res());
+  const other = res();
+  await sameNamePool.h["GET /api/offboarding/person"]({ query: { user: "alice2", email: "alice2@firma.test" } }, other);
+  assert.equal(other.body.completed, null, "gleicher Anzeigename, andere Kennung");
 });
 
 // --- Regellisten: verwaist markieren, übernehmen ----------------------------------------------------------

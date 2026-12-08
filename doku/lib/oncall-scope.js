@@ -8,15 +8,25 @@
 //   excludeFor     dasselbe als exclude-Funktion für lib/oncall.js (zur Laufzeit nicht verfügbar).
 //   noticeRestricted / scanPlans  Meldung an Unbeschränkte, je Plan und Konto höchstens einmal je Berliner Tag.
 //
-// Ein Eintrag gehört zu einem Konto, wenn Mail oder Name zu Anmeldename, Mail oder Anzeigename im
-// settings-Verzeichnis passen (lib/owner-scope.js restrictionOf). Eine Rufnummer allein lässt sich keinem
-// Konto zuordnen. Schalter off und log: nichts wird abgelehnt, markiert oder übersprungen.
+// Ein Eintrag gehört zu einem Konto, wenn Anmeldename oder exakt gleiche Mail zu genau EINEM Konto im
+// settings-Verzeichnis passen (lib/owner-scope.js restrictionOf). Ein Treffer nur über den Anzeigenamen (frei
+// wählbar) oder über eine Mail mehrerer Konten gilt nie als beschränkt, er erscheint als Hinweis „Zuordnung
+// unsicher“. Bekannte Grenze: Wer nur mit privater Mail, Spitznamen oder Rufnummer im Plan steht, wird nicht
+// erkannt — dafür muss die Kennung im Plan stehen. Schalter off und log: nichts wird abgelehnt, markiert oder
+// übersprungen.
+//
+// Kundenkreis nicht ermittelbar (settings aus): Alarme dürfen nie still bleiben. Die Eskalation stellt eine Stufe
+// höchstens HOLD_MAX_MS nach ihrer Fälligkeit zurück, danach geht sie an den Rückfall-Empfänger (sonst gilt
+// „unbesetzt“, die nächste Stufe folgt) — mit Vermerk im Protokoll (lib/escalation.js).
 "use strict";
 const oncall = require("./oncall");
 
 const NOTICE_GROUPS = ["admins", "tool-doku"];
 const EVENT = "doku.oncall_restricted";
 const SUFFIX = "übersprungen (beschränktes Konto)";
+
+const HOLD_MAX_MS = 5 * 60 * 1000; // Obergrenze für das Zurückstellen einer Stufe, wenn der Kundenkreis fehlt
+const UNKNOWN_SUFFIX = "Kundenkreis nicht prüfbar";
 
 const label = (c) => c.name || c.email || c.phone || "?";
 
@@ -38,25 +48,38 @@ function contactsOfValue(v) {
   return out.map((c) => ({ ...c, key: oncall.personKey(c) }));
 }
 
-// → { unknown, entries: [{ key, name, accounts }], keys: Set }. unknown: Kundenkreis nicht ermittelbar (settings).
+// → { unknown, unknownKeys: Set, entries: [{ key, name, accounts }], keys: Set, uncertainKeys: Set, uncertain: [...] }.
+// unknown: Kundenkreis mindestens eines Eintrags nicht ermittelbar (settings); uncertain: nur über den Anzeigenamen
+// (oder eine mehrfach vergebene Mail) einem beschränkten Konto ähnlich — nie ein Grund zum Überspringen.
 async function restrictionsOf(session, plan) {
-  const out = { unknown: false, entries: [], keys: new Set() };
+  const out = { unknown: false, unknownKeys: new Set(), entries: [], keys: new Set(), uncertainKeys: new Set(), uncertain: [] };
   if (!session) return out;
   for (const c of contactsOfPlan(plan)) {
     const r = await session.restrictionOf(c);
-    if (r.state === "unknown") { out.unknown = true; continue; }
+    if (r.state === "unknown") { out.unknown = true; out.unknownKeys.add(c.key); continue; }
     if (r.state === "restricted" && !out.keys.has(c.key)) {
       out.keys.add(c.key);
       out.entries.push({ key: c.key, name: label(c), accounts: r.accounts });
+    }
+    if ((r.uncertain || []).length && r.state !== "restricted" && !out.uncertainKeys.has(c.key)) {
+      out.uncertainKeys.add(c.key);
+      out.uncertain.push({ key: c.key, name: label(c), accounts: r.uncertain });
     }
   }
   return out;
 }
 
-// → { unknown, exclude(person) | null, entries }
-async function excludeFor(session, plan) {
+// → { unknown, unknownKeys, entries, uncertain, exclude(person) | null }. exclude trifft nur eindeutig beschränkte
+// Einträge; fallbackKey: der Rückfall-Empfänger, den ein fehlender Kundenkreis nie ausschließt.
+async function excludeFor(session, plan, { degraded = false } = {}) {
   const r = await restrictionsOf(session, plan);
-  return { unknown: r.unknown, entries: r.entries, exclude: r.keys.size ? (p) => r.keys.has(oncall.personKey(p)) : null };
+  const fb = plan && (plan.fallback_email || plan.fallback_phone) ? oncall.personKey({ name: plan.fallback_name, email: plan.fallback_email, phone: plan.fallback_phone }) : null;
+  const drop = (k) => r.keys.has(k) || (degraded && r.unknownKeys.has(k) && k !== fb);
+  const any = r.keys.size || (degraded && r.unknownKeys.size);
+  return {
+    unknown: r.unknown, unknownKeys: r.unknownKeys, entries: r.entries, uncertain: r.uncertain, keys: r.keys,
+    exclude: any ? (p) => drop(oncall.personKey(p)) : null,
+  };
 }
 
 // Ablehnender Prüfschritt vor dem Speichern. loadExisting() liefert die Personenschlüssel des bisherigen Plans
@@ -162,4 +185,4 @@ async function scanPlans(db, { owners, stackMail, now = new Date(), baseUrl = ""
   return out;
 }
 
-module.exports = { checkSave, restrictionsOf, excludeFor, noticeRestricted, scanPlans, contactsOfPlan, contactsOfValue, berlinDay, SUFFIX, EVENT };
+module.exports = { checkSave, restrictionsOf, excludeFor, noticeRestricted, scanPlans, contactsOfPlan, contactsOfValue, berlinDay, SUFFIX, UNKNOWN_SUFFIX, HOLD_MAX_MS, EVENT };

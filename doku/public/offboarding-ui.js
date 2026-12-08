@@ -104,7 +104,8 @@ async function renderOffboarding(query) {
     </section>
     <section class="mt-4 card" data-fold="ob-resp">
       <h2>5. Regeln in seiner Verantwortung</h2>
-      ${d.responsible.length ? `<p class="muted">Für diese Alarm- und Automatik-Regeln ist er verantwortlich. Fällt sein Konto weg, läuft die Regel nicht mehr (verwaist). Übergib sie an ein Konto oder lösche sie — erst dann lässt sich das Ausscheiden abschließen. Ein Konto mit beschränktem Kundenkreis kann nur Regeln übernehmen, die ganz in seinem Kreis liegen.</p>` : obEmpty("Keine Alarm- oder Automatik-Regeln in seiner Verantwortung.")}
+      ${d.responsible.length ? `<p class="muted">Für diese Alarm- und Automatik-Regeln ist er verantwortlich. Fällt sein Konto weg, läuft die Regel nicht mehr (verwaist). Übergib sie an ein Konto oder lösche sie — erst dann lässt sich das Ausscheiden abschließen. Ein Konto mit beschränktem Kundenkreis kann nur Regeln übernehmen, die ganz in seinem Kreis liegen. Eine eingeschaltete Automatik wird bei der Übergabe ausgeschaltet; der Übernehmende schaltet sie nach Prüfung selbst wieder ein.</p>` : obEmpty(d.responsible_check === "ok" ? "Keine Alarm- oder Automatik-Regeln in seiner Verantwortung." : "Nicht prüfbar: ohne Konto im Verzeichnis sind nur Regeln unter seinem gespeicherten Namen sichtbar.")}
+      ${d.responsible_check !== "ok" ? `<p>${obBadge("warn", "nicht prüfbar")} <span class="muted">${d.responsible_check === "unavailable" ? "Einstellungen nicht erreichbar." : "Konto steht nicht (mehr) im Verzeichnis."} Abschließen ist erst möglich, wenn das Konto im Verzeichnis steht.</span></p>` : ""}
       ${obTable("resp", "Regeln in Verantwortung", ["Regel", "Art", "Gilt für", "Zustand"], d.responsible.map((r) => ({
         id: `${r.kind}:${r.id}`, cells: [escapeHtml(r.name), escapeHtml(r.kindLabel), escapeHtml(r.customer), r.enabled ? obBadge("warn", "aktiv") : obBadge("info", "aus")],
       })))}
@@ -141,9 +142,9 @@ async function renderOffboarding(query) {
     </section>
     <section class="mt-4 card" data-fold="ob-done">
       <h2>8. Ausscheiden abschließen</h2>
-      <p>${d.responsible.length ? obBadge("warn", `noch ${d.responsible.length} Regel(n) offen`) : obBadge("ok", "keine Regel mehr in seiner Verantwortung")}${d.completed ? ` ${obBadge("info", `zuletzt abgeschlossen ${obDate(d.completed.at)} · ${d.completed.by}`)}` : ""}</p>
-      <p class="muted m-0">${d.responsible.length ? "Abschließen geht erst, wenn jede Regel aus Abschnitt 5 übergeben oder gelöscht ist." : "Der Abschluss steht im Änderungsverlauf."}</p>
-      <div class="mt-3 cluster"><button type="button" class="btn btn-primary" id="ob-complete"${d.responsible.length ? " disabled" : ""}>Ausscheiden abschließen</button></div>
+      <p>${d.responsible_check !== "ok" ? obBadge("warn", "nicht prüfbar") : d.responsible.length ? obBadge("warn", `noch ${d.responsible.length} Regel(n) offen`) : obBadge("ok", "keine Regel mehr in seiner Verantwortung")}${d.completed ? ` ${obBadge("info", `zuletzt abgeschlossen ${obDate(d.completed.at)} · ${d.completed.by}`)}` : ""}</p>
+      <p class="muted m-0">${d.responsible_check !== "ok" ? "Die Regeln lassen sich ohne Konto im Verzeichnis nicht sicher prüfen — Abschließen ist gesperrt." : d.responsible.length ? "Abschließen geht erst, wenn jede Regel aus Abschnitt 5 übergeben oder gelöscht ist." : "Der Abschluss steht im Änderungsverlauf."}</p>
+      <div class="mt-3 cluster"><button type="button" class="btn btn-primary" id="ob-complete"${d.responsible.length || d.responsible_check !== "ok" ? " disabled" : ""}>Ausscheiden abschließen</button></div>
     </section>`;
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
   view.querySelectorAll("[data-ob-all]").forEach((all) => all.addEventListener("change", () => {
@@ -179,7 +180,10 @@ async function renderOffboarding(query) {
     }
     const to = await stackDialog.prompt(`Wer übernimmt ${which === "all" ? "alle Regeln" : `${picked.length} Regel(n)`}? (Anmeldename oder Mail)`, { title: "Regeln übergeben", value: "", confirmLabel: "Übergeben" });
     if (!to) return;
-    return run(async () => `${(await api("/api/offboarding/responsible", { method: "POST", body: body({ action, ...scope, to }) })).transferred} Regel(n) übergeben.`);
+    return run(async () => {
+      const r = await api("/api/offboarding/responsible", { method: "POST", body: body({ action, ...scope, to }) });
+      return `${r.transferred} Regel(n) übergeben${r.disabled ? `, davon ${r.disabled} Automatik ausgeschaltet (der Übernehmende schaltet sie nach Prüfung ein)` : ""}.`;
+    });
   }));
   document.getElementById("ob-complete")?.addEventListener("click", () => run(async () => {
     await api("/api/offboarding/complete", { method: "POST", body: body({}) });

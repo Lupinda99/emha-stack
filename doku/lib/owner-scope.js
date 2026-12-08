@@ -157,25 +157,37 @@ function createOwnerScopes({
 
     // Gehört ein Eintrag eines Bereitschaftsplans (Name, Mail) zu einem Konto mit beschränktem Kundenkreis?
     // Bereitschaft gilt für alle Kunden, ein beschränktes Konto gehört nicht in einen Plan (Auftrag A3).
-    // → { state: 'ok' | 'restricted' | 'unknown', accounts: [Anmeldenamen] }
-    //   off, log: immer ok (log meldet nur); on ohne Verzeichnis oder bei Fehler der Rechteauskunft: unknown
-    //   mehrere Konten treffen (gleiche Mail): beschränkt, sobald EINES beschränkt ist (strenger)
+    // → { state: 'ok' | 'restricted' | 'unknown', accounts: [Anmeldenamen], uncertain: [Anmeldenamen] }
+    //   Nur EINDEUTIG zugeordnet zählt (Anmeldename oder exakt gleiche Mail, genau ein Konto): ein Treffer allein über
+    //   den Anzeigenamen oder über eine Mail, die mehrere Konten tragen, schaltet niemanden ab (Review Nr. 4: der
+    //   Anzeigename ist frei wählbar, sonst ließe sich ein Diensthabender durch Namensgleichheit stilllegen). Solche
+    //   Treffer auf beschränkte Konten stehen in uncertain (Hinweis „Zuordnung unsicher“).
+    //   off, log: immer ok (log meldet nur); on ohne Verzeichnis oder bei Fehler der Rechteauskunft: unknown —
+    //   nur für Einträge mit Name oder Mail (eine reine Rufnummer lässt sich nie zuordnen, also nie unknown)
     async function restrictionOf(contact) {
-      if (!scopes || mode() === "off") return { state: "ok", accounts: [] };
+      const ok = (uncertain = []) => ({ state: "ok", accounts: [], uncertain });
+      if (!scopes || mode() === "off") return ok();
+      const c = contact || {};
+      if (!String(c.name || "").trim() && !String(c.email || "").trim()) return ok();
       const dir = await loadDir();
-      if (!Array.isArray(dir)) return mode() === "on" ? { state: "unknown", accounts: [] } : { state: "ok", accounts: [] };
-      const restricted = [];
-      for (const hit of matchAccounts(dir, contact)) {
-        let sc;
-        try {
-          sc = await scopeOfEntry(hit, hit.username, undefined);
-        } catch {
-          return mode() === "on" ? { state: "unknown", accounts: [] } : { state: "ok", accounts: [] };
+      if (!Array.isArray(dir)) return mode() === "on" ? { state: "unknown", accounts: [], uncertain: [] } : ok();
+      const m = matchContact(dir, c);
+      const isRestricted = async (hit) => {
+        const sc = await scopeOfEntry(hit, hit.username, undefined);
+        return Boolean(sc && sc.all === false);
+      };
+      const uncertain = [];
+      try {
+        for (const hit of [...m.ambiguous, ...m.weak]) if (await isRestricted(hit)) uncertain.push(hit.username);
+        if (m.account) {
+          if (await isRestricted(m.account)) return { state: "restricted", accounts: [m.account.username], uncertain };
+          const sc = await scopeOfEntry(m.account, m.account.username, undefined);
+          if (sc && sc.strict && !sc.strict.all) log.warn(`Kundenkreis (log, on würde ablehnen): Bereitschaftseintrag gehört zum beschränkten Konto ${m.account.username}.`);
         }
-        if (sc && sc.all === false) restricted.push(hit.username);
-        else if (sc && sc.strict && !sc.strict.all) log.warn(`Kundenkreis (log, on würde ablehnen): Bereitschaftseintrag gehört zum beschränkten Konto ${hit.username}.`);
+      } catch {
+        return mode() === "on" ? { state: "unknown", accounts: [], uncertain: [] } : ok();
       }
-      return restricted.length ? { state: "restricted", accounts: restricted } : { state: "ok", accounts: [] };
+      return ok(uncertain);
     }
 
     // Alle beschränkten Konten des Verzeichnisses (für den Plan-Editor): nur Name, Anmeldename, Mail.
@@ -228,11 +240,25 @@ function createOwnerScopes({
   return { session };
 }
 
-// Verzeichnis-Einträge, die zu Kontaktangaben passen: Mail oder Name = Anmeldename, Mail oder Anzeigename.
-function matchAccounts(dir, { name, email } = {}) {
-  const tokens = [...new Set([email, name].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean))];
-  if (!tokens.length) return [];
-  return dir.filter((d) => d && [d.username, d.email, d.name].some((f) => f && tokens.includes(String(f).trim().toLowerCase())));
+// Verzeichnis-Einträge zu den Kontaktangaben eines Plan-Eintrags (Name, Mail). Eindeutig ist nur die Kennung:
+// Anmeldename (als Name oder Mail-Feld) oder exakt gleiche Mailadresse — und nur, wenn genau EIN Konto passt.
+//   account    das eindeutig zugeordnete Konto, sonst null
+//   ambiguous  mehrere Konten passen über Kennung/Mail (keines davon gilt)
+//   weak       Konten, die nur über den Anzeigenamen passen (frei wählbar, nie ausreichend)
+function matchContact(dir, { name, email } = {}) {
+  const lc = (v) => String(v || "").trim().toLowerCase();
+  const tokens = [...new Set([email, name].map(lc).filter(Boolean))];
+  const none = { account: null, ambiguous: [], weak: [] };
+  if (!tokens.length) return none;
+  const strong = dir.filter((d) => d && ((d.username && tokens.includes(lc(d.username))) || (d.email && tokens.includes(lc(d.email)))));
+  const weak = dir.filter((d) => d && d.name && tokens.includes(lc(d.name)) && !strong.includes(d));
+  if (strong.length === 1) return { account: strong[0], ambiguous: [], weak };
+  return { account: null, ambiguous: strong, weak };
+}
+// Alte Form (alle passenden Konten), nur für Aufrufer, die ausdrücklich alle Treffer brauchen.
+function matchAccounts(dir, contact) {
+  const m = matchContact(dir, contact);
+  return [...(m.account ? [m.account] : []), ...m.ambiguous, ...m.weak];
 }
 
 // Eine Instanz je scopes-Objekt (Verzeichnis-Cache für alle Aufrufer gemeinsam).
@@ -243,4 +269,4 @@ function shared(scopes) {
   return sharedInstances.get(scopes);
 }
 
-module.exports = { createOwnerScopes, shared, matchAccounts, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };
+module.exports = { createOwnerScopes, shared, matchAccounts, matchContact, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };
