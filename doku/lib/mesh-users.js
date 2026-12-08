@@ -262,6 +262,17 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor, ve
       if (verify) await verify(c, meshUser);
     });
     if (share) {
+      // Befund 5 (dritte Runde): eine frühere Freigabe derselben Person auf diesem Gerät, deren Löschen
+      // MeshCentral nicht bestätigt hat, zuerst löschen — mit dem neuen Link würden ihre (bis zu 60 min alten)
+      // Relay-Cookies sonst wieder gelten.
+      const stale = (await db.query(
+        `SELECT id, mesh_user, node_id, agent_id, share_public_id FROM rmm_remote_grants
+          WHERE share_public_id IS NOT NULL AND share_removed_at IS NULL AND revoked_at IS NOT NULL AND mesh_user = $1 AND node_id = $2`,
+        [meshUser, agent.mesh_node_id])).rows;
+      if (stale.length) {
+        const r = await removeShares(db, mesh, stale);
+        if (r.failedIds.length) throw new GrantError("Eine frühere Gerätefreigabe auf diesem Gerät ließ sich noch nicht löschen — bitte in einer Minute erneut versuchen.", 409);
+      }
       await mesh.withSession(async (c) => {
         created = await c.createShare({
           nodeId: agent.mesh_node_id, mode, guestName: identity.name || identity.username || identity.email,
@@ -292,33 +303,98 @@ function shareHash(cookie) {
 
 // Gerätefreigaben entzogener Rechte löschen — VOR dem Zurücksetzen des Links, denn removeDeviceShare
 // verlangt das Recht am Knoten. MeshCentral schließt dabei die offenen Verbindungen der Freigabe sofort.
-// Liefert { errors, failedAgents } — Agenten, deren Freigabe sich nicht löschen ließ (dort trennt REMOTE_RESET).
+// Dritte Runde (Review kke-fern2, Befund 5): scheitert es im Kanal des Freigabe-Benutzers, versucht es das
+// Dienstkonto (meshuser.js removeDeviceShare Z. 4595: mit vollen Rechten an der Gerätegruppe ohne weitere
+// Prüfung). Bestätigt → share_removed_at; sonst share_remove_failures + 1, und retryShareRemovals versucht es
+// jede Minute wieder. Liefert { errors, failedAgents, removedIds, failedIds } — failedAgents: Agenten, deren
+// Freigabe sich nicht löschen ließ (dort trennt REMOTE_RESET).
+const SHARE_REMOVE_ALERT = 5;
+
 async function removeShares(db, mesh, rows) {
-  const out = { errors: [], failedAgents: [] };
+  const out = { errors: [], failedAgents: [], removedIds: [], failedIds: [] };
   const byUser = new Map();
   for (const r of rows) {
     if (!r.share_public_id || !isShareUser(r.mesh_user)) continue;
     if (!byUser.has(r.mesh_user)) byUser.set(r.mesh_user, []);
     byUser.get(r.mesh_user).push(r);
   }
+  const left = [];
+  const firstError = new Map();
   for (const [meshUser, list] of byUser) {
     try {
       await mesh.withSession(async (c) => {
         for (const r of list) {
           try {
             await c.removeShare(r.node_id, r.share_public_id);
+            out.removedIds.push(r.id);
           } catch (err) {
-            out.errors.push(`Freigabe auf ${await pairLabel(db, meshUser, r.node_id)}: ${reasonOf(err)}`);
-            if (r.agent_id) out.failedAgents.push(Number(r.agent_id));
+            left.push(r);
+            firstError.set(r, err);
           }
         }
       }, { as: meshUser });
     } catch (err) {
-      out.errors.push(`Freigaben von ${meshUser}: ${reasonOf(err)}`);
-      for (const r of list) if (r.agent_id) out.failedAgents.push(Number(r.agent_id));
+      for (const r of list) if (!out.removedIds.includes(r.id) && !left.includes(r)) { left.push(r); firstError.set(r, err); }
     }
   }
+  if (left.length) {
+    // Zweiter Weg: Dienstkonto. Scheitert schon der Kanal, gelten alle übrigen als gescheitert.
+    const failed = new Map();
+    try {
+      await mesh.withSession(async (c) => {
+        for (const r of left) {
+          try {
+            await c.removeShare(r.node_id, r.share_public_id);
+            out.removedIds.push(r.id);
+          } catch (err) {
+            failed.set(r, err);
+          }
+        }
+      });
+    } catch (err) {
+      for (const r of left) if (!out.removedIds.includes(r.id)) failed.set(r, err);
+    }
+    for (const [r, err] of failed) {
+      out.errors.push(`Freigabe auf ${await pairLabel(db, r.mesh_user, r.node_id)}: ${reasonOf(firstError.get(r) || err)}`);
+      if (r.agent_id) out.failedAgents.push(Number(r.agent_id));
+      if (r.id != null) out.failedIds.push(r.id);
+    }
+  }
+  const ids = (list) => list.filter((id) => id != null);
+  if (ids(out.removedIds).length) {
+    await db.query(`UPDATE rmm_remote_grants SET share_removed_at = now() WHERE id = ANY($1::bigint[])`, [ids(out.removedIds)]);
+  }
+  if (out.failedIds.length) {
+    await db.query(`UPDATE rmm_remote_grants SET share_remove_failures = share_remove_failures + 1 WHERE id = ANY($1::bigint[])`, [out.failedIds]);
+  }
   return out;
+}
+
+// Minütlich (watchShares): Freigaben entzogener Rechte, deren Löschen MeshCentral noch nicht bestätigt hat.
+// Nach dem Ende der Freigabe nicht mehr (MeshCentral beendet ihre Relays dann selbst, meshrelay.js
+// setExpireTimer; ein neues Relay lehnt cookie.expire ab). Beim SHARE_REMOVE_ALERT-ten Fehlversuch ein Eintrag
+// im Verlauf; der Befund „nicht abgleichbar“ (central-customers.js) zeigt das Gerät, bis es gelingt.
+async function retryShareRemovals(db, mesh, { logAudit = null } = {}) {
+  const { rows } = await db.query(
+    `SELECT g.id, g.mesh_user, g.node_id, g.agent_id, g.share_public_id, g.share_remove_failures
+       FROM rmm_remote_grants g
+      WHERE g.share_public_id IS NOT NULL AND g.share_removed_at IS NULL AND g.revoked_at IS NOT NULL
+        AND g.expires_at > now()
+      ORDER BY g.id LIMIT 50`);
+  if (!rows.length) return { removed: 0, failed: 0, errors: [] };
+  const r = await removeShares(db, mesh, rows);
+  for (const row of rows) {
+    if (!r.failedIds.includes(row.id) || Number(row.share_remove_failures || 0) + 1 !== SHARE_REMOVE_ALERT) continue;
+    const label = await pairLabel(db, row.mesh_user, row.node_id);
+    console.error(`Fernsteuerung: Gerätefreigabe auf ${label} ließ sich ${SHARE_REMOVE_ALERT}-mal nicht löschen — nächster Versuch in einer Minute`);
+    if (logAudit) {
+      await logAudit(db, {
+        entityType: "rmm_remote_grants", entityName: label, action: "mesh-share-stuck", actor: "Aufräumlauf",
+        detail: `Gerätefreigabe (Fernsteuerung im Kundenkreis) ließ sich ${SHARE_REMOVE_ALERT}-mal nicht löschen; der Link ist entzogen, doku versucht es jede Minute weiter. Bleibt es dabei: Freigabe in MeshCentral am Gerät von Hand löschen.`,
+      }).catch(() => {});
+    }
+  }
+  return { removed: r.removedIds.length, failed: r.failedIds.length, errors: r.errors };
 }
 
 // Rechte zurücknehmen. `filter`: { meshUser } | { nodeId } | { grantIds } | { expired: true } |
@@ -559,17 +635,93 @@ async function revokeOutsideScope(db, mesh, scopeFor, { onlyShare = false } = {}
 // gültigen Freigaben entziehen und trennen (Notbremse); bei on Freigaben auf Geräten außerhalb des heutigen
 // Kreises (Kreis aus settings ≤ 60 s alt, Gerät nach Umbuchung) sofort statt erst im Fünf-Minuten-Lauf.
 // Ohne gültige Freigabe nur eine Zählabfrage.
-async function watchShares(db, mesh, scopeFor) {
+// Dritte Runde: zusätzlich
+//   - Befund 5: unbestätigt gelöschte Freigaben erneut löschen (retryShareRemovals);
+//   - Befund 6: scopeError (settings nicht erreichbar) länger als UNCHECKABLE_MS seit scopeOkAt (letzter
+//     geprüfter Kreis) → alle Freigaben (= Freigaben beschränkter Konten, nur sie haben s-Benutzer)
+//     entziehen und trennen, Verlauf „Kundenkreis nicht prüfbar“. Die Schranke ist dann ohnehin zu.
+//   - Befund 4: dropRestrictedTechUsers (nur bei SCOPE_ENFORCE=on, unabhängig von SCOPE_REMOTE).
+const UNCHECKABLE_MS = 5 * 60 * 1000;
+
+async function watchShares(db, mesh, scopeFor, { scopeError = null, scopeOkAt = null, logAudit = null, now = Date.now() } = {}) {
+  const out = { requested: 0, reset: 0, errors: [], removed: 0, dropped: [] };
+  const retry = await retryShareRemovals(db, mesh, { logAudit });
+  out.removed = retry.removed;
+  out.errors.push(...retry.errors);
   const live = (await db.query(
     `SELECT count(*)::int AS n FROM rmm_remote_grants
       WHERE mesh_user LIKE 'user//s-%' AND revoked_at IS NULL AND expires_at > now()`)).rows[0].n;
-  if (!live) return { requested: 0, reset: 0, errors: [] };
-  if (!require("./remote-scope").enabled()) {
-    const r = await revokeGrants(db, mesh, { filter: { shareUsers: true }, reason: "schalter-aus", actor: "Aufräumlauf", endSessions: true });
-    return { requested: r.requested, reset: r.reset, errors: r.errors };
+  if (live) {
+    let r = null;
+    if (!require("./remote-scope").enabled()) {
+      r = await revokeGrants(db, mesh, { filter: { shareUsers: true }, reason: "schalter-aus", actor: "Aufräumlauf", endSessions: true });
+    } else if (scopeError) {
+      const since = scopeOkAt == null ? 0 : now - scopeOkAt;
+      if (since > UNCHECKABLE_MS) {
+        r = await revokeGrants(db, mesh, { filter: { shareUsers: true }, reason: "kreis-unpruefbar", actor: "Aufräumlauf", endSessions: true });
+        if (r.requested && logAudit) {
+          await logAudit(db, {
+            entityType: "rmm_remote_grants", entityName: "Fernsteuerung (Gerätefreigaben)", action: "mesh-share-uncheckable", actor: "Aufräumlauf",
+            detail: `Kundenkreis nicht prüfbar (settings seit über ${Math.round(UNCHECKABLE_MS / 60000)} Minuten nicht erreichbar): ${r.requested} Gerätefreigabe(n) von Konten mit Kundenbeschränkung entzogen und getrennt`,
+          }).catch(() => {});
+        }
+      } else {
+        out.errors.push(`Kundenkreis nicht prüfbar (${reasonOf(scopeError)}) — Freigaben bleiben höchstens ${Math.round(UNCHECKABLE_MS / 60000)} Minuten, die Schranke ist zu`);
+      }
+    } else if (scopeFor) {
+      r = await revokeOutsideScope(db, mesh, scopeFor, { onlyShare: true });
+    }
+    if (r) {
+      out.requested = r.requested;
+      out.reset = r.reset || 0;
+      out.errors.push(...(r.errors || []));
+    }
   }
-  if (!scopeFor) return { requested: 0, reset: 0, errors: [] };
-  return revokeOutsideScope(db, mesh, scopeFor, { onlyShare: true });
+  if (scopeFor && !scopeError) {
+    const d = await dropRestrictedTechUsers(db, mesh, scopeFor, { logAudit });
+    out.dropped = d.deleted;
+    out.errors.push(...d.errors);
+  }
+  return out;
+}
+
+// Befund 4 (dritte Runde): bei SCOPE_ENFORCE=on hat ein beschränktes Konto keinen Technikerbenutzer
+// `user//t-…`. Wurde es erst nach dem Öffnen der MeshCentral-Oberfläche beschränkt, prüft MeshCentral den
+// offenen Steuerkanal nie neu (webserver.js Z. 7599–7631 nur beim Aufbau); schließen kann ihn nur das Löschen
+// des Benutzers (meshuser.js deleteuser → DispatchEvent close, Z. 1389). deleteMeshUser entzieht vorher seine
+// Rechte und trennt offene Sitzungen (REMOTE_RESET). Der Benutzer entsteht neu (openGrant/ensureUser), sobald
+// das Konto wieder unbeschränkt eine Sitzung startet. Kreis nicht ermittelbar → diesmal nicht (Fehler).
+async function dropRestrictedTechUsers(db, mesh, scopeFor, { logAudit = null } = {}) {
+  const out = { deleted: [], errors: [] };
+  if (require("@emha/stack-core/stack-scope").scopeEnforce() !== "on" || !scopeFor) return out;
+  const { rows } = await db.query(
+    `SELECT mesh_user, username, authentik_uid, display_name FROM rmm_mesh_users
+      WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'`);
+  for (const u of rows) {
+    if (!u.username) continue; // ohne Namen kein Kreis (wie revokeOutsideScope)
+    let sc;
+    try {
+      sc = await scopeFor(u.username, u.authentik_uid || undefined);
+    } catch (err) {
+      out.errors.push(`Kundenkreis für ${u.mesh_user} nicht ermittelt: ${reasonOf(err)}`);
+      continue;
+    }
+    if (!sc || require("./rmm-scope").unrestricted(sc, "fernsteuerung-techniker")) continue; // unbeschränkt, Superuser
+    const r = await deleteMeshUser(db, mesh, { meshUser: u.mesh_user, reason: "kundenkreis-beschraenkt", actor: "Aufräumlauf" });
+    out.errors.push(...(r.errors || []));
+    if (!r.deleted) {
+      out.errors.push(`Technikerbenutzer ${u.mesh_user} (Kundenbeschränkung) nicht gelöscht: ${reasonOf(r.error)}`);
+      continue;
+    }
+    out.deleted.push(u.mesh_user);
+    if (logAudit) {
+      await logAudit(db, {
+        entityType: "rmm_mesh_users", entityName: u.display_name || u.username || u.mesh_user, action: "mesh-user-deleted", actor: "Aufräumlauf",
+        detail: `MeshCentral-Benutzer ${u.mesh_user} gelöscht (Konto mit Kundenbeschränkung; offene MeshCentral-Oberfläche und Sitzungen getrennt)`,
+      }).catch(() => {});
+    }
+  }
+  return out;
 }
 
 // Aufräumlauf. `directory`: null (settings nicht erreichbar → nur Ablauf, Nachziehen, Leerlauf)
@@ -648,7 +800,8 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null, scopeFor
 }
 
 module.exports = {
-  identityOf, openGrant, revokeGrants, revokeOutsideScope, watchShares, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  identityOf, openGrant, revokeGrants, revokeOutsideScope, watchShares, retryShareRemovals, dropRestrictedTechUsers,
+  SHARE_REMOVE_ALERT, UNCHECKABLE_MS, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
   syncPendingDetailed, onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
   MISSING_RETRY_HOURS, MISSING_CLOSE_DAYS,
 };

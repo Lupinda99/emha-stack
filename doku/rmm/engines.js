@@ -208,20 +208,35 @@ module.exports = function register(app, deps) {
   // Minute — SCOPE_REMOTE nicht „on“: alle entziehen und trennen; sonst Freigaben auf Geräten außerhalb des
   // heutigen Kreises. Ohne gültige Freigabe nur eine Zählabfrage. Sofort auch nach einer Kundenzusammen-
   // führung (lib/remote-scope.js kick). Läufe nacheinander, nie zwei gleichzeitig.
+  // Dritte Runde (Review kke-fern2): bei SCOPE_ENFORCE=on rechnet der Lauf den Kreis auch mit SCOPE_REMOTE=off
+  // (Technikerbenutzer beschränkter Konten löschen, Befund 4); ist settings nicht erreichbar, merkt er sich
+  // den letzten geprüften Kreis (scopeOkAt) — nach 5 Minuten ohne entzieht watchShares alle Freigaben (Befund 6).
   let shareWatchRunning = null;
+  let scopeOkAt = Date.now();
   function runShareWatch() {
     if (shareWatchRunning) return shareWatchRunning;
     shareWatchRunning = (async () => {
       if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
       try {
         let scopeFor = null;
-        if (require("../lib/remote-scope").enabled() && deps.scopes) {
-          const directory = await require("../lib/settings-users").fetchUsers();
-          const ownerSession = ownerScopes().session({ directory });
-          scopeFor = (username, uid) => ownerSession.scopeOf(username, { uid });
+        let scopeError = null;
+        const enforceOn = require("@emha/stack-core/stack-scope").scopeEnforce() === "on";
+        if ((require("../lib/remote-scope").enabled() || enforceOn) && deps.scopes) {
+          try {
+            const directory = await require("../lib/settings-users").fetchUsers();
+            const ownerSession = ownerScopes().session({ directory });
+            scopeFor = (username, uid) => ownerSession.scopeOf(username, { uid });
+            scopeOkAt = Date.now();
+          } catch (err) {
+            scopeError = err;
+          }
+        } else {
+          scopeOkAt = Date.now();
         }
-        const r = await meshUsers.watchShares(pool, meshClient, scopeFor);
+        const r = await meshUsers.watchShares(pool, meshClient, scopeFor, { scopeError, scopeOkAt, logAudit });
         if (r.requested || r.reset) console.log(`Fernsteuerung (Freigaben): ${r.requested} entzogen, ${r.reset || 0} Sitzungen getrennt`);
+        if (r.removed) console.log(`Fernsteuerung (Freigaben): ${r.removed} früher gescheiterte Löschung(en) nachgeholt`);
+        if (r.dropped && r.dropped.length) console.log(`Fernsteuerung: ${r.dropped.length} Technikerbenutzer von Konten mit Kundenbeschränkung gelöscht`);
         if (r.errors.length) console.error(`Fernsteuerung (Freigaben): ${r.errors.length} Fehler — ${r.errors.slice(0, 3).join("; ")}`);
       } catch (err) {
         console.error("Fernsteuerung (Freigaben):", err.message);

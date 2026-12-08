@@ -473,7 +473,9 @@ test("buildAttention (Welle J): die Abfrage nimmt entzogene Agenten ohne Geräte
   assert.match(sql, /\(count\(\*\) FILTER \(WHERE x\.unlinked\)\)::int AS n_unlinked/);
   assert.match(sql, /jsonb_build_object\('name', x\.name, 'unlinked', x\.unlinked\)/);
   // Die Bindung an den Kunden und die Auswahl der betroffenen Rechte bleiben, wie sie waren.
-  assert.match(sql, /WHERE NOT g\.mesh_synced AND g\.mesh_missing_since IS NOT NULL/);
+  // Dritte Runde kke-fern (Befund 5): dazu Gerätefreigaben, die sich 5-mal nicht löschen ließen.
+  assert.match(sql, /WHERE \(NOT g\.mesh_synced AND g\.mesh_missing_since IS NOT NULL/);
+  assert.match(sql, /OR \(g\.share_public_id IS NOT NULL AND g\.share_removed_at IS NULL AND g\.share_remove_failures >= 5 AND g\.expires_at > now\(\)\)\)/);
   assert.match(sql, /JOIN customers c ON c\.id = a\.customer_id AND c\.deleted_at IS NULL/);
   assert.match(sql, /GROUP BY a\.customer_id/);
 });

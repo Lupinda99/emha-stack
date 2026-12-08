@@ -216,7 +216,7 @@ test("meshStateRefusal: nur Sperrbits (mit „gesperrt“), nur Geräte-Links, j
 // ---- Routen mit Attrappen -------------------------------------------------------------------------
 
 // grants: Zeilen für grantsRefusal ({agent_id, customers, wanted}); shares: {hash, customers} gültiger Freigaben.
-function harness({ agent = AGENT, grants = [], shares = [], meshState = null, meshError = null, agents = [AGENT, FOREIGN], perms = ["rmm.remote.desktop"] } = {}) {
+function harness({ agent = AGENT, grants = [], shares = [], filesShares = [], meshState = null, meshError = null, agents = [AGENT, FOREIGN], perms = ["rmm.remote.desktop"] } = {}) {
   const routes = {};
   const app = { get: (p, h) => { routes[`GET ${p}`] = h; }, post: (p, h) => { routes[`POST ${p}`] = h; } };
   const queries = [];
@@ -226,6 +226,7 @@ function harness({ agent = AGENT, grants = [], shares = [], meshState = null, me
   const pool = {
     query: async (sql, params) => {
       queries.push({ sql, params });
+      if (/g\.mode = 'files'/.test(sql)) return { rows: filesShares.map((s) => ({ agent_id: 7, node_id: NODE_HEX, customers: s.customers })) };
       if (/share_cookie_sha256 = \$2/.test(sql)) return { rows: shares.filter((s) => s.hash === params[1]).map((s) => ({ agent_id: 7, node_id: NODE_HEX, customers: s.customers })) };
       if (/FROM rmm_remote_grants g\s+WHERE g.mesh_user = \$1 AND/.test(sql)) return { rows: grants };
       if (/SELECT mesh_node_id, customer_id FROM rmm_agents/.test(sql)) return { rows: agents.map((a) => ({ mesh_node_id: a.mesh_node_id, customer_id: a.customer_id })) };
@@ -405,6 +406,43 @@ test("on, beschränkt: ohne gültige Freigabe auch keine Dateien", async (t) => 
   const h = harness({ grants: [], shares: [] });
   assert.equal((await gate(h, restricted(), "/scripts/x.js")).statusCode, 403);
   assert.equal(h.audits.length, 0, "Dateien werden nicht einzeln protokolliert");
+});
+
+// Review kke-fern2, Befund 2: der Download der Freigabeseite (devicefile.ashx?c=<Relay-Cookie>) liegt jetzt
+// hinter SSO und Schranke. Durch nur mit eigener, gültiger Freigabe im Modus Dateien, Gerät im Kreis, und
+// sauberem Zustand in MeshCentral; das Relay-Cookie selbst kennt doku nicht (verschlüsselt).
+test("on, beschränkt: devicefile.ashx nur mit eigener gültiger Dateien-Freigabe im Kreis", async (t) => {
+  withRemote(t, "on");
+  const DL = "/devicefile.ashx?c=Ab12@$cd&f=C:/Users/x.txt";
+  remoteScope.clearCache();
+  let h = harness({ grants: [{ ...LIVE_GRANT }], filesShares: [{ customers: [3] }] });
+  assert.equal((await gate(h, restricted(), DL)).statusCode, 204);
+  assert.equal(h.meshCalls.length, 1, "Zustand bei MeshCentral geprüft");
+  const q = h.queries.find((x) => /g\.mode = 'files'/.test(x.sql));
+  assert.deepEqual(q.params, [SHARE_MESH]);
+  assert.match(q.sql, /share_public_id IS NOT NULL/);
+  assert.match(q.sql, /revoked_at IS NULL AND g\.expires_at > now\(\)/);
+  for (const [name, opts, want] of [
+    ["nur Bildschirm-Freigabe", { grants: [LIVE_GRANT], filesShares: [] }, /Starte die Sitzung/],
+    ["Knoten auch bei Kunde B", { grants: [LIVE_GRANT], filesShares: [{ customers: [3, 9] }] }, /außerhalb/],
+    ["kein gültiges Recht", { grants: [], filesShares: [{ customers: [3] }] }, /Starte die Sitzung/],
+    ["fremder Link", { grants: [LIVE_GRANT], filesShares: [{ customers: [3] }], meshState: { exists: true, siteadmin: 0, links: [NODE, FOREIGN_NODE] } }, /außerhalb/],
+  ]) {
+    remoteScope.clearCache();
+    h = harness(opts);
+    const g = await gate(h, restricted(), DL);
+    assert.equal(g.statusCode, 403, name);
+    assert.match(g.body, want, name);
+  }
+  for (const p of ["/devicefile.ashx/x", "/devicefile.ashx;x?c=1"]) {
+    remoteScope.clearCache();
+    h = harness({ grants: [LIVE_GRANT], filesShares: [{ customers: [3] }] });
+    assert.equal((await gate(h, restricted(), p)).statusCode, 403, p);
+  }
+  // Unbeschränkte wie bisher (Recht genügt), auch für den Download der Oberfläche.
+  h = harness();
+  assert.equal((await gate(h, SYSTEM, DL)).statusCode, 204);
+  assert.equal(h.queries.length, 0);
 });
 
 test("on, beschränkt: parallele Seitenaufrufe teilen eine Abfrage bei MeshCentral (Befund 6), Fehler nicht gespeichert", async (t) => {
@@ -695,7 +733,9 @@ test("watchShares: ohne Freigabe nur eine Zählabfrage; off → alle Freigaben e
   withRemote(t, "on");
   let db = counting(0);
   assert.equal((await meshUsersLib.watchShares(db, okMesh, async () => restricted())).requested, 0);
-  assert.equal(db.log.length, 1);
+  // Dritte Runde: dazu die Abfrage nach unbestätigt gelöschten Freigaben (Befund 5); nichts wird geändert.
+  assert.equal(db.log.length, 2);
+  assert.ok(!db.log.some((q) => /^\s*UPDATE/.test(q.sql)));
 
   withRemote(t, "off");
   const resets = [];
@@ -715,6 +755,205 @@ test("watchShares: ohne Freigabe nur eine Zählabfrage; off → alle Freigaben e
   const sel = db.log.find((q) => /JOIN rmm_mesh_users u ON u.mesh_user = g.mesh_user/.test(q.sql));
   assert.match(sel.sql, /g\.mesh_user LIKE 'user\/\/s-%'/);
   meshUsersLib.onSessionReset(null);
+});
+
+// ---- Dritte Runde (Review kke-fern2, Befunde 4, 5, 6) ----------------------------------------------------
+
+function withEnforce(t, value) {
+  const prev = process.env.SCOPE_ENFORCE;
+  if (value == null) delete process.env.SCOPE_ENFORCE; else process.env.SCOPE_ENFORCE = value;
+  t.after(() => { if (prev == null) delete process.env.SCOPE_ENFORCE; else process.env.SCOPE_ENFORCE = prev; });
+}
+
+// Steuerkanal, der je Kanal (Dienstkonto „emha“ bzw. Freigabe-Benutzer) Schritte mitschreibt.
+function chanMesh(steps, { removeFails = () => false, deleteFails = false } = {}) {
+  return {
+    async withSession(fn, opts = {}) {
+      const as = opts.as || "emha";
+      return fn({
+        async removeShare(n, p) { steps.push(`remove:${p}@${as}`); if (removeFails(as, p)) throw new Error("Zeitüberschreitung"); return "removed"; },
+        async setDeviceRights(u, n, r) { steps.push(`rights:${u}:${r ? "x" : "0"}@${as}`); },
+        async nodeGroups() { return new Map([[NODE, "m"], [FOREIGN_NODE, "m"]]); },
+        async deleteUser(u) { steps.push(`deleteUser:${u}@${as}`); if (deleteFails) throw new Error("MeshCentral antwortet nicht"); return "deleted"; },
+        endDesktop() {},
+      });
+    },
+  };
+}
+
+test("Befund 5: Freigabe lässt sich als Freigabe-Benutzer nicht löschen → Dienstkonto versucht es; Erfolg wird vermerkt", async () => {
+  const steps = [];
+  const db = revokeDb([SHARE_ROW]);
+  const r = await meshUsersLib.revokeGrants(db, chanMesh(steps, { removeFails: (as) => as !== "emha" }), { filter: { grantIds: [41] }, reason: "x" });
+  assert.deepEqual(steps.slice(0, 2), [`remove:PUB1@${SHARE_MESH}`, "remove:PUB1@emha"]);
+  assert.deepEqual(r.errors, [], "gelöscht ist gelöscht");
+  const ok = db.log.find((q) => /SET share_removed_at = now\(\)/.test(q.sql));
+  assert.deepEqual(ok.params, [[41]]);
+  assert.ok(!db.log.some((q) => /share_remove_failures = share_remove_failures \+ 1/.test(q.sql)));
+});
+
+test("Befund 5: beide Wege scheitern → Fehlversuch gezählt, Agent trennt; Minutenlauf wiederholt, bis es gelingt", async () => {
+  const steps = [];
+  const resets = [];
+  meshUsersLib.onSessionReset(async (_db, ids) => { resets.push(ids); return ids.length; });
+  const db = revokeDb([SHARE_ROW]);
+  const r = await meshUsersLib.revokeGrants(db, chanMesh(steps, { removeFails: () => true }), { filter: { grantIds: [41] }, reason: "x" });
+  assert.ok(r.errors.some((e) => /Zeitüberschreitung/.test(e)));
+  const fail = db.log.find((q) => /share_remove_failures = share_remove_failures \+ 1/.test(q.sql));
+  assert.deepEqual(fail.params, [[41]]);
+  assert.deepEqual(resets, [[7]]);
+  meshUsersLib.onSessionReset(null);
+
+  // Minutenlauf: offene Löschung wird wiederholt; gelingt sie, ist sie vermerkt.
+  const pending = { ...SHARE_ROW, share_remove_failures: 1 };
+  const audits = [];
+  const steps2 = [];
+  const db2 = revokeDb([], { "share_removed_at IS NULL AND g\\.revoked_at IS NOT NULL": { rows: [pending] } });
+  const out = await meshUsersLib.retryShareRemovals(db2, chanMesh(steps2, { removeFails: (as) => as !== "emha" }), { logAudit: async (_d, e) => audits.push(e) });
+  assert.equal(out.removed, 1);
+  assert.ok(steps2.includes("remove:PUB1@emha"));
+  assert.deepEqual(db2.log.find((q) => /SET share_removed_at = now\(\)/.test(q.sql)).params, [[41]]);
+  const sel = db2.log.find((q) => /share_removed_at IS NULL AND g\.revoked_at IS NOT NULL/.test(q.sql));
+  assert.match(sel.sql, /g\.expires_at > now\(\)/, "nach dem Ende der Freigabe nutzlos, kein weiterer Versuch");
+  assert.equal(audits.length, 0);
+});
+
+test("Befund 5: nach 5 Fehlversuchen einmal Eintrag im Verlauf (und Befund „nicht abgleichbar“), weiter versuchen", async () => {
+  for (const [before, wantAudit] of [[3, 0], [4, 1], [5, 0]]) {
+    const audits = [];
+    const db = revokeDb([], { "share_removed_at IS NULL AND g\\.revoked_at IS NOT NULL": { rows: [{ ...SHARE_ROW, share_remove_failures: before }] } });
+    const out = await meshUsersLib.retryShareRemovals(db, chanMesh([], { removeFails: () => true }), { logAudit: async (_d, e) => audits.push(e) });
+    assert.equal(out.removed, 0);
+    assert.equal(audits.length, wantAudit, `vorher ${before}`);
+    if (wantAudit) {
+      assert.equal(audits[0].action, "mesh-share-stuck");
+      assert.match(audits[0].detail, /Gerätefreigabe/);
+      assert.doesNotMatch(JSON.stringify(audits[0]), /PUB1/, "keine Kennung der Freigabe im Verlauf");
+    }
+  }
+  assert.equal(meshUsersLib.SHARE_REMOVE_ALERT, 5);
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const attention = fs.readFileSync(path.join(__dirname, "central-customers.js"), "utf8");
+  assert.match(attention, /share_remove_failures >= 5/);
+  const list = fs.readFileSync(path.join(__dirname, "lib", "device-search-queries.js"), "utf8");
+  assert.match(list, /share_remove_failures >= 5/);
+});
+
+test("Befund 5: neue Freigabe auf demselben Gerät löscht zuerst eine alte, unbestätigt gelöschte (Link gilt wieder)", async () => {
+  const steps = [];
+  const base = grantDb();
+  const db = {
+    log: base.log,
+    async query(sql, params) {
+      if (/share_removed_at IS NULL AND revoked_at IS NOT NULL AND mesh_user = \$1 AND node_id = \$2/.test(sql)) {
+        base.log.push({ sql, params });
+        return { rows: [{ id: 30, mesh_user: SHARE_MESH, node_id: NODE_HEX, agent_id: 7, share_public_id: "OLD" }] };
+      }
+      return base.query(sql, params);
+    },
+  };
+  await meshUsersLib.openGrant(db, stepMesh(steps), {
+    identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t", share: true,
+  });
+  const iOld = steps.indexOf(`remove:OLD@${SHARE_MESH}`);
+  assert.ok(iOld > 0 && iOld < steps.indexOf(`share:desktop@${SHARE_MESH}`), steps.join(" "));
+  assert.deepEqual(db.log.find((q) => /SET share_removed_at = now\(\)/.test(q.sql)).params, [[30]]);
+});
+
+function techDb(users) {
+  return revokeDb([], { "FROM rmm_mesh_users\\s+WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'": { rows: users } });
+}
+
+test("Befund 4: bei SCOPE_ENFORCE=on verliert ein beschränktes Konto seinen Technikerbenutzer (trennt die Oberfläche)", async (t) => {
+  withEnforce(t, "on");
+  withRemote(t, "off");
+  const users = [
+    { mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1", display_name: "Eng" },
+    { mesh_user: "user//t-aaaaaaaaaaaa", username: "frei", authentik_uid: "u2" },
+    { mesh_user: "user//t-bbbbbbbbbbbb", username: "probe", authentik_uid: "u3" },
+    { mesh_user: "user//t-cccccccccccc", username: "unklar", authentik_uid: "u4" },
+    { mesh_user: "user//t-dddddddddddd", username: "", authentik_uid: "u5" },
+  ];
+  const scopes = { eng: restricted(), frei: SYSTEM, probe: logMode() };
+  const scopeFor = async (name) => { if (name === "unklar") throw new Error("settings weg"); return scopes[name]; };
+  const steps = [];
+  const audits = [];
+  const db = techDb(users);
+  const r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), scopeFor, { logAudit: async (_d, e) => audits.push(e) });
+  assert.deepEqual(r.deleted, [TECH_MESH]);
+  assert.ok(r.errors.some((e) => /settings weg/.test(e)), "nicht ermittelbar → diesmal nichts, Fehler gemeldet");
+  assert.deepEqual(steps.filter((s) => s.startsWith("deleteUser")), [`deleteUser:${TECH_MESH}@emha`]);
+  const rev = db.log.find((q) => /UPDATE rmm_remote_grants SET revoked_at/.test(q.sql));
+  assert.deepEqual(rev.params, [TECH_MESH, "Aufräumlauf", "kundenkreis-beschraenkt"]);
+  const del = db.log.find((q) => /UPDATE rmm_mesh_users SET deleted_at/.test(q.sql));
+  assert.equal(del.params[2], "kundenkreis-beschraenkt");
+  assert.equal(audits.length, 1);
+  assert.match(audits[0].detail, /Kundenbeschränkung/);
+  const sel = db.log.find((q) => /FROM rmm_mesh_users/.test(q.sql));
+  assert.match(sel.sql, /mesh_user LIKE 'user\/\/t-%'/, "nur Technikerbenutzer; Freigabe-Benutzer regelt watchShares");
+});
+
+test("Befund 4: bei SCOPE_ENFORCE=log/off nichts — keine Abfrage, kein Löschen", async (t) => {
+  for (const v of ["log", "off", null]) {
+    withEnforce(t, v);
+    const db = techDb([{ mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1" }]);
+    const steps = [];
+    const r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), async () => restricted());
+    assert.deepEqual(r.deleted, [], String(v));
+    assert.equal(db.log.length, 0, String(v));
+  }
+});
+
+test("Befund 4: der Minutenlauf räumt Technikerbenutzer bei on auch mit SCOPE_REMOTE=off ab", async (t) => {
+  withEnforce(t, "on");
+  withRemote(t, "off");
+  const steps = [];
+  const db = revokeDb([], {
+    "count\\(\\*\\)::int AS n FROM rmm_remote_grants\\s+WHERE mesh_user LIKE": { rows: [{ n: 0 }] },
+    "FROM rmm_mesh_users\\s+WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'": { rows: [{ mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1" }] },
+  });
+  const r = await meshUsersLib.watchShares(db, chanMesh(steps), async () => restricted());
+  assert.deepEqual(r.dropped, [TECH_MESH]);
+  assert.ok(steps.includes(`deleteUser:${TECH_MESH}@emha`));
+});
+
+test("Befund 6: Kreis länger als 5 Minuten nicht prüfbar → Freigaben beschränkter Konten entzogen und getrennt, Verlauf", async (t) => {
+  withRemote(t, "on");
+  const live = () => revokeDb([SHARE_ROW], { "count\\(\\*\\)::int AS n FROM rmm_remote_grants\\s+WHERE mesh_user LIKE": { rows: [{ n: 1 }] } });
+  const now = Date.now();
+  // Kurz nicht erreichbar: nichts entziehen (die Schranke ist ohnehin zu), Fehler melden.
+  let db = live();
+  let audits = [];
+  let r = await meshUsersLib.watchShares(db, okMesh, null, { scopeError: new Error("settings weg"), scopeOkAt: now - 4 * 60000, now, logAudit: async (_d, e) => audits.push(e) });
+  assert.equal(r.requested, 0);
+  assert.ok(!db.log.some((q) => /SET revoked_at/.test(q.sql)));
+  assert.ok(r.errors.some((e) => /nicht prüfbar/.test(e)));
+  assert.equal(audits.length, 0);
+  // Länger: alle Freigaben (nur s-Benutzer) entziehen, trennen, Eintrag „Kundenkreis nicht prüfbar“.
+  const resets = [];
+  meshUsersLib.onSessionReset(async (_db, ids) => { resets.push(ids); return ids.length; });
+  db = live();
+  audits = [];
+  r = await meshUsersLib.watchShares(db, okMesh, null, { scopeError: new Error("settings weg"), scopeOkAt: now - 6 * 60000, now, logAudit: async (_d, e) => audits.push(e) });
+  assert.equal(r.requested, 1);
+  const upd = db.log.find((q) => /UPDATE rmm_remote_grants SET revoked_at/.test(q.sql));
+  assert.match(upd.sql, /mesh_user LIKE 'user\/\/s-%'/);
+  assert.equal(upd.params.at(-1), "kreis-unpruefbar");
+  assert.deepEqual(resets, [[7]]);
+  assert.equal(audits.length, 1);
+  assert.match(audits[0].detail, /Kundenkreis nicht prüfbar/);
+  meshUsersLib.onSessionReset(null);
+  assert.equal(meshUsersLib.UNCHECKABLE_MS, 5 * 60000);
+});
+
+test("Befund 6: der Minutenlauf in engines.js merkt sich den letzten geprüften Kreis und reicht den Fehler weiter", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "rmm", "engines.js"), "utf8");
+  const run = src.slice(src.indexOf("function runShareWatch"), src.indexOf("setInterval(runShareWatch"));
+  assert.match(run, /scopeOkAt = Date\.now\(\)/);
+  assert.match(run, /catch \(err\) \{\s*scopeError = err;/);
+  assert.match(run, /watchShares\(pool, meshClient, scopeFor, \{ scopeError, scopeOkAt, logAudit \}\)/);
+  assert.match(run, /scopeEnforce\(\) === "on"/, "Kreis auch bei SCOPE_REMOTE=off rechnen, wenn SCOPE_ENFORCE=on (Befund 4)");
 });
 
 test("kick: Kundenzusammenführung stößt den Freigabe-Lauf sofort an", async () => {
