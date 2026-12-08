@@ -237,6 +237,22 @@ test("Suche und Attention haben eine Mengenbegrenzung je Nutzer", async () => {
   assert.equal(andere.status, 200);
 });
 
+// Durchklick 2026-12-08 Nr. 26: jeder Dashboard-Start fragt /attention UND /deadlines. Teilten sich beide ein
+// Kontingent von 30 je Minute, blieben nur 15 Starts je Minute — jetzt hat jede Route ihr eigenes.
+test("attention und deadlines zählen getrennt (je 30 je Minute und Nutzer)", async () => {
+  const solo = { ...CONSOLE, "X-Authentik-Username": "w.dashboardstart" };
+  for (let i = 0; i < 30; i++) {
+    const r = await call("GET", "/api/console/attention", { headers: solo });
+    assert.equal(r.status, 200, `attention ${i + 1}`);
+  }
+  assert.equal((await call("GET", "/api/console/attention", { headers: solo })).status, 429, "attention: 31. Anfrage gebremst");
+  for (let i = 0; i < 30; i++) {
+    const r = await call("GET", "/api/console/deadlines", { headers: solo });
+    assert.equal(r.status, 200, `deadlines ${i + 1} (eigenes Kontingent)`);
+  }
+  assert.equal((await call("GET", "/api/console/deadlines", { headers: solo })).status, 429, "deadlines: 31. Anfrage gebremst");
+});
+
 // --- search ------------------------------------------------------------------------------------
 test("search liefert Gruppen in fester Reihenfolge, eigene Kunden zuerst", async () => {
   const r = await call("GET", "/api/console/search?q=Muster", { headers: CONSOLE });
