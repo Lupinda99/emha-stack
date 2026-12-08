@@ -42,10 +42,10 @@ module.exports = function scopeMap(db) {
     { method: "POST", path: "/api/console/recent", class: "persoenlich", note: "Antwort gefiltert (scopePrefs)" },
     { method: "GET", path: "/api/console/timeline", class: "liste", note: "Ereignisse per scope.sql; ohne Kunde unsichtbar" },
     { method: "GET", path: "/api/console/today", class: "liste", note: "über attention(); gefiltert" },
-    { method: "GET", path: "/api/console/bell", class: "liste", note: "Zähler über today() gefiltert; Posteingang trägt keinen Kunden (spätere Welle: Benachrichtigungen)" },
+    { method: "GET", path: "/api/console/bell", class: "liste", note: "Zähler über today() gefiltert; Posteingang-Zähler per scope.sqlOrGlobal (nur Zeilen mit scoped = 1)" },
     { method: "POST", path: "/api/console/attention/state", class: "persoenlich", note: "nur eigener Zustand" },
-    { method: "GET", path: "/api/console/inbox", class: "persoenlich", note: "Meldungen tragen keinen Kunden (spätere Welle: Benachrichtigungen)" },
-    { method: "POST", path: "/api/console/inbox/read", class: "persoenlich", note: "nur eigene Zeilen" },
+    { method: "GET", path: "/api/console/inbox", class: "liste", note: "eigene Meldungen; Liste, Seiten und Zähler per scope.sqlOrGlobal(customer_id), Zeilen ohne scoped = 1 für Beschränkte unsichtbar" },
+    { method: "POST", path: "/api/console/inbox/read", class: "persoenlich", note: "markiert nur eigene Zeilen; zurückgegebene Zahl unread per scope.sqlOrGlobal gefiltert" },
     { method: "GET", path: "/api/console/modules", class: "global", note: "Modulliste nach Gruppen" },
 
     // --- Eigenes Profil und Metadaten --------------------------------------------------------------

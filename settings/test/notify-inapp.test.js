@@ -69,6 +69,25 @@ test("notify: In-App-Empfänger ohne Auslöser und Inaktive, auch ohne Adresse u
   assert.equal(p.text, "Neue Antwort vom Kunden.", "nur die erste nicht leere Zeile");
   assert.equal(p.url, "https://tickets.example.test/#/t/7");
   assert.equal(p.dedupeKey, "k7");
+  assert.ok(Object.prototype.hasOwnProperty.call(p, "customerId"), "Schlüssel customerId ist immer da (Kundenkreis der Glocke)");
+  assert.equal(p.customerId, null, "Meldung ohne Kunden: ausdrücklich null");
+});
+
+test("Posteingang trägt den Kunden der Meldung (customerId, zentrale Kennung) für den Kundenkreis beim Lesen", async () => {
+  pushed.length = 0;
+  const central = "0b8f6c1e-2d3a-4c5b-8e9f-0a1b2c3d4e5f";
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ customerId: central, recipients: { users: ["ben"] } }) });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  await app.settleInbox();
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0].customerId, central);
+
+  pushed.length = 0;
+  await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ noCustomer: true, recipients: { users: ["ben"] } }) });
+  await app.settleInbox();
+  assert.equal(pushed.length, 1);
+  assert.ok(Object.prototype.hasOwnProperty.call(pushed[0], "customerId"));
+  assert.equal(pushed[0].customerId, null);
 });
 
 test("eigene Wahl „In der App: aus“ nimmt nur diesen Kanal weg; Vorgabe aus → niemand", async () => {

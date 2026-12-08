@@ -125,6 +125,14 @@ before(async () => {
 
   stub.set(ACC.nurA.username, { mode: "beschraenkt", customers: [A.id], locations: {} });
 
+  // Glocke (Befund O5): Meldung zu B und eine alte Zeile ohne Kundenangabe (scoped 0) für die Beschränkten.
+  const inbox = require("../lib/console/inbox");
+  const users = [ACC.nurA.username, ACC.leer.username];
+  const msg = (title, extra) => ({ app: "tickets", event: "tickets.assigned", label: null, title, body: null, url: null, users, dedupe: null, ...extra });
+  inbox.push(getDb(), msg("Meldung Alpha", { customerId: A.id, scoped: true }));
+  inbox.push(getDb(), msg(`Meldung ${markB}`, { customerId: B.id, scoped: true }));
+  inbox.push(getDb(), msg(`Alte Meldung ${OHNE}`, {}));
+
   // Außerhalb von /api (GET /healthz, GET * = Oberflächen-Rückfall) greift der Riegel nicht; eigener Test unten.
   // Einhängung ohne Route: die Dienst-Anmeldung vor /api/internal/portal reicht nur weiter (Klasse intern in der scope-map).
   const all = kit.listRoutes(app, { allowMiddleware: [/^\/api\/internal\/portal$/] });
@@ -224,6 +232,7 @@ const LISTS = [
   "/api/export.csv", "/api/contacts/export.csv", "/api/changes", `/api/changes?customerId=${"__B__"}`, "/api/groups", "/api/tags",
   "/api/console/attention", "/api/console/attention?includeMine=1", "/api/console/today", "/api/console/bell", "/api/console/timeline", "/api/console/deadlines",
   "/api/console/deadlines?count=1", "/api/console/search?q=Ticket", "/api/console/search?q=Beta", "/api/console/nav", "/api/console/prefs",
+  "/api/console/inbox",
 ];
 const concrete = (url) => url.replace("__B__", () => B.id);
 
@@ -257,6 +266,11 @@ test("Klasse liste: nirgends eine Markierung von B, auch nicht in Zählern, Expo
   assert.ok(csv.includes("Alpha GmbH") && !csv.includes("Beta"));
   const kcsv = (await http("GET", "/api/contacts/export.csv", "nurA")).body.toString();
   assert.ok(kcsv.includes("Petra Alpha") && !kcsv.includes("Kontakt"));
+  const glocke = (await http("GET", "/api/console/inbox", "nurA")).json;
+  assert.deepEqual([glocke.items.map((i) => i.title), glocke.unread], [["Meldung Alpha"], 1]);
+  const glockeLeer = (await http("GET", "/api/console/inbox", "leer")).json;
+  assert.deepEqual([glockeLeer.items.length, glockeLeer.unread], [0, 0]);
+  assert.equal((await http("GET", "/api/console/inbox", "alle")).status, 200);
 });
 
 test("Klasse liste: jede eingeordnete liste-Route ist hier ausdrücklich geprüft", () => {
