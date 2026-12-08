@@ -251,7 +251,7 @@ module.exports = function register(app, deps) {
     const scanOncall = () => require("../lib/oncall-scope").scanPlans(pool, {
       owners: deps.scopes ? ownerScopes().session() : null,
       stackMail: require("@emha/stack-core/stack-mail"),
-      baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(//+$/, ""),
+      baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
     }).then((r) => { if (r.sent) console.log(`Bereitschaft: ${r.sent} Meldung(en) zu beschränkten Konten in Plänen`); })
       .catch((err) => console.error("Bereitschaft (Prüfung beschränkter Konten):", err.message));
     setTimeout(scanOncall, 2 * 60 * 1000).unref();
