@@ -6,6 +6,43 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## 2026-12-08 – Kundenkreis: Entscheidungen des Betreibers, Kleinkram, SNMP-Profile
+
+Zwei Migrationen, beide nur additiv (doku `202612081203_oncall_restricted_notices`: Tabelle für die Tagesmeldung zu
+beschränkten Konten in Bereitschaftsplänen; `202612081230_rmm_snmp_profiles`: Tabelle `rmm_snmp_profiles`, Spalte
+`oid_profile_id` am SNMP-Ziel, drei mitgelieferte Profile). Neuer, optionaler Env-Schlüssel `SCOPE_REMOTE` (nur doku,
+`off`/`on`, Vorgabe `off`): ohne ihn bleibt die Fernsteuerung für beschränkte Konten gesperrt wie bisher. Neues Ereignis
+`doku.oncall_restricted` im Katalog von settings.
+
+- **Kalender-Abo für beschränkte Konten (tickets)**: Auch Konten mit Kundenkreis dürfen ihren eigenen Abo-Link anlegen,
+  erneuern und widerrufen (`/api/ical/feed` ist jetzt „persönlich“). Der Feed enthält nur ihnen zugewiesene Termine bei
+  Kunden im Kreis; der Kreis wird bei jedem Abruf neu bestimmt. Ein gelöschtes oder deaktiviertes Konto bekommt 404,
+  bei nicht prüfbarem Konto bleibt der Kalender leer (nur bei `SCOPE_ENFORCE=on`). Der Dialog „Kalender abonnieren (Outlook)“ nennt die Einschränkung.
+- **Bereitschaft (doku)**: Ein Bereitschaftsplan nimmt keine Konten mit beschränktem Kundenkreis auf; das Speichern wird
+  abgelehnt, der Editor markiert die Personen mit Zeichen und Wort. Wurde ein Konto erst später beschränkt, überspringt die
+  Eskalation es (Vermerk im Protokoll) und die Verwaltung bekommt je Plan und Konto höchstens einmal am Tag eine Meldung.
+- **Ausscheiden und Regeln (doku)**: Das Offboarding zeigt die Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist
+  („5. Regeln in seiner Verantwortung“), und lässt sie übergeben oder löschen; neu ist der Schritt „8. Ausscheiden
+  abschließen“, der erst nach der letzten Regel freigegeben wird. Übergaben an beschränkte Konten gehen nur für Regeln, die
+  ganz in deren Kreis liegen.
+- **Verwaiste Regeln (doku)**: Regeln, deren Verantwortlicher nicht mehr existiert, stehen mit „! verwaist, läuft nicht“ in
+  den Listen der Alarm- und Automatik-Regeln. Konten ohne Kundenbeschränkung können sie mit „Übernehmen“ wieder in Betrieb
+  nehmen.
+- **Namens-Orakel (doku)**: Konten mit Kundenkreis sehen beim Umbenennen oder Anlegen eines Kunden nur noch „Der Name ist nicht
+  verfügbar.“; Namensänderungen und Anlagen sind für sie auf zehn je Stunde begrenzt (429).
+- **Zusammenführen (customers)**: Wurde ein Kunde außerhalb des Kreises in einen Kunden im Kreis zusammengeführt, steht im
+  Verlauf und in den Notizen für Beschränkte „ein anderer Kunde“ statt Name und Nummer.
+- **SNMP-Profile (doku, Agent 2.9)**: Eigene SNMP-Abfragen mit bis zu 24 OIDs je Profil (Messwert, Zähler, Text, Ja/Nein;
+  Tabellen mit Zusammenfassung; Grenzen), mitgeliefert sind FortiGate, Synology und UniFi-AP. Zuordnung am Gerät unter
+  „SNMP-Überwachung“, Alarm über den neuen Check „SNMP-Wert aus dem OID-Profil außerhalb der Grenze“. SNMP-Ziele müssen
+  jetzt private Adressen oder Gerätenamen sein. Der Agent 2.9 mit dieser Fähigkeit ist gebaut, aber nicht ausgeliefert
+  (Windows-Prüfung und Signatur stehen aus).
+- **Kleinkram**: Der Kundenchip in der Kopfleiste wächst zwischen 881 und 1599 px mit dem freien Platz (bei 1366 px steht ein
+  üblicher Firmenname voll da). Der Tab-Titel in go nennt Ansicht und Eintrag. Einzahl und Mehrzahl stimmen jetzt in share und
+  customers („1 Tag“, „3 Tagen“, „1 Datei“; Helfer `@emha/stack-core/plural`). Sperrseiten der RMM-Ansichten nennen das fehlende Recht
+  im Klartext („RMM ansehen“), nicht den technischen Schlüssel. Die Dashboard-Karten „Probleme“ und „Fristen“ in customers haben je ein
+  eigenes Kontingent von 30 Abfragen pro Minute (vorher teilten sie sich eines und lösten bei häufigem Neuladen 429 aus).
+
 ## 2026-12-08 – kundenkreis
 
 Fünf Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`; doku

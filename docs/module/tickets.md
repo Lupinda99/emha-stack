@@ -463,6 +463,16 @@ Benachrichtigung); neu sind `lib/dispatch.js`, `lib/ical.js`, `public/dispatch.j
   (`request>uri`-Filter in `caddy/Caddyfile`, dritte Alternative). Nur lesend, eine Richtung;
   Termine aus Outlook kommen **nicht** zurück (Grenze; ein Zwei-Wege-Abgleich bräuchte die
   M365-Registrierung und Graph-Rechte).
+- **Kundenkreis und Abo** (2026-12-08): `/api/ical/feed` steht in `lib/scope-map.js` auf „persönlich“ — auch Konten mit
+  Kundenkreis legen ihren eigenen Link an, erneuern und widerrufen ihn (kein Parameter nennt ein anderes Konto). Der
+  öffentliche Feed filtert die Termine nach dem Kreis des Besitzers (`activeCustomerSql` in `ICAL.eventsFor`, nur dem
+  Besitzer zugewiesene Termine) und bestimmt den Kreis bei jedem Abruf neu (60-s-Zwischenspeicher von stack-perms).
+  Bei `SCOPE_ENFORCE=on` prüft `lib/dispatch.js` zusätzlich den Besitzer über `apiOwnerActive.check`: Konto gelöscht,
+  deaktiviert oder ersetzt → 404, nicht prüfbar → 200 mit leerem Kalender, `scopeFallback` → leer; bei `log` nur die Meldung
+  `stack-scope[tickets]: würde verweigern …`, bei `off` unverändert. `GET /api/ical/feed` liefert `scopeRestricted`
+  (nur bei `on` und beschränktem Kreis), der Dialog „Kalender abonnieren (Outlook)“ zeigt dann einen Absatz.
+  Grenzen: der Link ist nicht an die Authentik-Uid gebunden (`ical_feeds` ohne Uid-Spalte); ein selbst angelegter,
+  aber anderen zugewiesener Termin steht nicht im Feed (war nie so). Test `test/kke-ical-scope.test.js`.
 - **Demo** (`seed-demo.js`, `DEMO_DISPO_APPOINTMENTS`): sieben Termine von a.schmidt/b.keller in der
   **aktuellen** Woche (`weekday` 0–4, unabhängig vom Tag des Laufs), Mittwoch bei b.keller mit
   absichtlicher Überschneidung; die Tickets der Zahnarztpraxis und der Kanzlei bleiben in der Liste

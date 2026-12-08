@@ -171,15 +171,30 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
   Meldungen ohne Kunden. Wird der Kundenkreis kleiner, verschwinden auch ältere Meldungen zu den
   Kunden, die herausfallen. Meldungen aus der Zeit vor dieser Regel sind für beschränkte Konten
   ausgeblendet. Im Kundenstamm fehlt ihnen außerdem der **Abgleich**, weil er alle Kunden vergleicht.
-- **Fernsteuerung** steht beschränkten Konten nicht zur Verfügung.
+- **Fernsteuerung** steht beschränkten Konten weiterhin nicht zur Verfügung.
 - **API-Schlüssel, Webhooks, Kalender-Abo und der Assistent** sehen genau das, was ihr Besitzer
   sieht. Wird der Kundenkreis kleiner, werden es auch sie.
+- **Kalender-Abo (Outlook)**: Auch ein beschränktes Konto darf seinen eigenen Link anlegen, erneuern
+  und widerrufen (Service Desk → Disposition → **Kalender abonnieren (Outlook)**). Das Abo enthält
+  nur seine eigenen Termine bei Kunden aus dem Kundenkreis; der Dialog sagt das mit einem Hinweis. Der
+  Kundenkreis wird bei jedem Abruf neu geprüft. Wird das Konto deaktiviert oder gelöscht, hört der
+  Link auf zu funktionieren; kann die Verwaltung das Konto gerade nicht prüfen, ist der Kalender leer.
+- **Bereitschaft**: Ein Bereitschaftsplan gilt für alle Kunden. Ein Konto mit beschränktem Kundenkreis
+  lässt sich deshalb nicht in einen Plan eintragen; das Speichern wird abgelehnt und nennt die Person.
+  Wird ein Konto erst später beschränkt, bleibt es im Plan sichtbar, wird aber bei einem Alarm
+  übersprungen. Wer Pläne pflegen darf, bekommt dazu einmal am Tag eine Meldung. Ersetze den Eintrag durch
+  ein Konto ohne Beschränkung.
+- **Kunden umbenennen oder anlegen**: Gibt es den Namen schon, steht für ein beschränktes Konto nur
+  „Der Name ist nicht verfügbar.“, nicht, ob oder wo es ihn gibt. Umbenennungen und neue Kunden sind je
+  Konto auf zehn pro Stunde begrenzt.
+- **Zusammengeführte Kunden**: Wurde ein Kunde außerhalb deines Kundenkreises in einen Kunden deines Kreises
+  zusammengeführt, steht im Verlauf und in den Notizen „ein anderer Kunde“ statt Name und Nummer.
 - **Eigene Jobs, Alarm- und Automatik-Regeln** wirken nur noch für Kunden, die ihr Verantwortlicher
   heute im Kundenkreis hat. Fällt ein Kunde heraus, überspringt der Lauf ihn und vermerkt das.
   Verantwortlich ist bei einem Job der Besitzer, bei einer Regel, wer sie zuletzt angelegt, geändert
   oder ein- bzw. ausgeschaltet hat. Die Regelliste nennt ihn („verantwortlich: …“), wenn es nicht
-  der Anleger ist. Gibt es sein Konto nicht mehr, wird die Regel übersprungen, bis jemand sie neu
-  speichert. Regeln aus der Zeit davor, deren Anleger es nicht mehr gibt, laufen als Firmenregeln weiter.
+  der Anleger ist. Gibt es sein Konto nicht mehr, ist die Regel „verwaist, läuft nicht“, bis ein Konto ohne Beschränkung sie
+  mit „Übernehmen“ übernimmt (oder sie beim Ausscheiden übergeben wurde). Regeln aus der Zeit davor, deren Anleger es nicht mehr gibt, laufen als Firmenregeln weiter.
 - **Sammelmeldungen**, die mehrere Kunden nennen können (Fristen-Übersicht, Monatsbericht,
   Zusammenfassungen), gehen nur an Konten mit „Alle Kunden“.
 
@@ -213,6 +228,13 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
    - **Alarmregeln**: ihre Mailadresse durch eine andere ersetzen oder die Regel abschalten. Regeln,
      die sie selbst angelegt hat (ntfy-Thema, Webhook), sind als „Empfänger prüfen“ markiert — die
      können auf ein privates Handy zeigen.
+   - **Regeln in seiner Verantwortung** (Abschnitt „5. Regeln in seiner Verantwortung“): Alarm- und
+     Automatik-Regeln laufen im Namen dessen, der sie zuletzt angelegt, geändert oder geschaltet hat.
+     Fällt sein Konto weg, ist die Regel verwaist und läuft nicht mehr. Wähle die Regeln aus und
+     **übergib** sie einem anderen Konto („Übergeben …“, Anmeldename oder Mail) oder **lösche** sie.
+     Ein Konto mit beschränktem Kundenkreis übernimmt nur Regeln, die ganz in seinem Kreis liegen;
+     Regeln für alle Kunden übernehmen nur Konten ohne Beschränkung. Ist eine Regel nicht übergebbar,
+     passiert nichts und die Meldung nennt die Regeln.
    - **Alarme, Tickets, Runbook-Durchläufe** umhängen. Tickets und Durchläufe öffnen gefiltert in
      ihrer App; dort alle auswählen und per Sammelaktion neu zuweisen.
    - **Kennwörter, die sie kannte**: alles, was sie in den letzten 90 Tagen aufgedeckt oder kopiert
@@ -221,6 +243,18 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
      Kennwort neu (wenn die Richtlinie LAPS erlaubt). BitLocker-Schlüssel erzeugst du am Gerät neu.
 3. Kennwörter, die nicht über die Dokumentation laufen (etwa privat notierte Provider-Zugänge),
    trotzdem wechseln.
+
+Ganz unten steht **„8. Ausscheiden abschließen“**. Der Knopf **Ausscheiden abschließen** bleibt gesperrt
+(„noch n Regel(n) offen“), bis keine Regel mehr in der Verantwortung des Kontos liegt; der Server lehnt den
+Abschluss vorher ebenfalls ab. Der Abschluss steht im Änderungsverlauf. Gelöscht oder deaktiviert wird dadurch
+nichts: Das Konto deaktivierst du weiterhin am Benutzer.
+
+**Verwaiste Regeln** erkennst du in den Listen der Alarmregeln (RMM → Benachrichtigungen) und der Automatik
+an „! verwaist, läuft nicht“. Das gilt für Regeln, deren Verantwortlicher nicht mehr existiert (oder nicht
+eindeutig zu finden ist). Konten ohne Kundenbeschränkung können sie mit **Übernehmen** wieder in Betrieb nehmen: du
+wirst Verantwortlicher, die Regel läuft wieder und gilt für den Kundenkreis deines Kontos. Beschränkte Konten sehen
+den Knopf nicht. Firmenregeln ohne Verantwortlichen sind nie verwaist. (Das wirkt, sobald der Kundenkreis
+durchgesetzt wird; im Probebetrieb läuft alles weiter.)
 
 Jeder Schritt steht im Änderungsverlauf der Dokumentation. Die Seite erreichst du auch direkt:
 Einstellungen → **Benutzer** → die Person öffnen → **Ausscheiden vorbereiten**. Die Seite selbst gehört zur Dokumentation (Adresse `#/ausscheiden`), weil sie deren Fernsteuerung, Jobs und Regeln ändert; auch Strg+K findet sie.

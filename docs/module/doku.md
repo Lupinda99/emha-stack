@@ -2007,6 +2007,9 @@ Wartungsfenster und Ausnahmen als Liste. Tickets und Runbook-Durchläufe/-Zeitpl
 `CUSTOMERS_INTERNAL_SECRET`) mit Link auf die gefilterte Liste (`#/tickets?assignee=`,
 `#/runs?assignee=`), wo die vorhandene Sammelaktion umhängt.
 
+Regeln in Verantwortung (2026-12-08, Kundenkreis): siehe „Kundenkreis: Bereitschaft, Regeln, SNMP-Profile“ unten
+(Routen `POST /api/offboarding/responsible` und `/complete`, Abschnitte 5 und 8 der Seite).
+
 Kennwörter der letzten 90 Tage: aus dem Verlauf (`secret-revealed`/`secret-copied`). Seit Migration
 045 schreibt der Einzelabruf `audit_log.record_table/record_id`; ältere Einträge erscheinen als
 „ohne Datensatzbezug“. „Rotieren empfohlen“ (`secret_rotation_flags`) zeigt eine Plakette am
@@ -2021,6 +2024,84 @@ Massenaktion (`POST /api/customers/:id/decommission/uninstall`, nur mit eingetip
 `REMOTE_UNINSTALL` für Geräte mit Fernsteuerung und die Deinstallation des Agenten über denselben Weg
 wie am einzelnen Gerät (`agent-lifecycle.js requestUninstall`, Befehl `UNINSTALL_AGENT {hostname}`,
 ab Agent 2.7.0, Recht `rmm.agent.uninstall`); ältere Agenten nennt die Antwort je Gerät mit Grund.
+
+## Kundenkreis: Bereitschaft, Regeln, SNMP-Profile (Runde „Kundenkreis-Entscheidungen“, 2026-12-08)
+
+Betrieb und Schalter: `docs/betrieb/kundenkreis.md`. Alles Folgende wirkt nur bei `SCOPE_ENFORCE=on`; bei `off` und `log`
+ändert sich nichts (bei `log` nur Meldungen).
+
+### Bereitschaftspläne ohne beschränkte Konten (`lib/oncall-scope.js`, Migration `202612081203_oncall_restricted_notices`)
+
+- `checkSave` ist der ablehnende Schritt vor dem Schreiben in `POST/PUT /api/rmm/oncall-plans`: beschränktes Konto
+  → 400 `restricted-account` mit Liste, Kreis nicht ermittelbar → 503 `scope-unavailable` (nur für neue Personen).
+  Zuordnung Eintrag → Konto über Mail/Name gegen Anmeldename/Mail/Anzeigename (`lib/owner-scope.js restrictionOf`),
+  mehrdeutig = beschränkt; Rufnummern allein nicht zuordenbar. `GET /api/rmm/oncall-plans/restricted-accounts`
+  (nur Unbeschränkte) speist den Hinweis beim Tippen im Editor.
+- Laufzeit: `escalation.fireStage` fragt vor dem Beanspruchen den Kreis (`excludeFor`); ein beschränktes Konto zählt
+  als nicht verfügbar (`oncall.recipientsFor(..., {exclude})`), das Protokoll der Stufe trägt „übersprungen
+  (beschränktes Konto)“, die Stufe wird bei unbekanntem Kreis zurückgestellt (`held`, nächster Takt).
+- Meldung: `noticeRestricted` sendet `doku.oncall_restricted` (Katalog `settings/lib/events.js`, ohne `customerId`,
+  Gruppen `admins` und `tool-doku`, settings nimmt nur Unbeschränkte) je Plan und Konto höchstens einmal am Berliner Tag
+  (Tabelle `rmm_oncall_restricted_notices`, PK Plan + Konto, `notified_on`); `scanPlans` läuft stündlich (erste Prüfung
+  2 min nach dem Start, `rmm/engines.js`) und von der Eskalation aus.
+- Oberfläche (`public/rmm-oncall-ui.js`): „! beschränkt, wird nicht alarmiert“ mit Zeichen und Wort, Warnung
+  „beschränktes Konto im Plan“, Hinweis unter der Zeile beim Tippen.
+
+### Offboarding: Regeln übergeben, verwaiste Regeln (`offboarding-routes.js`, `lib/rule-orphans.js`)
+
+- `GET /api/offboarding/person` liefert zusätzlich `responsible` (Alarm- und Automatik-Regeln; mit Uid zählt nur die
+  Uid, sonst `responsible_by`, bei Altregeln `created_by`) und `completed` (letzter `offboarding-complete` aus `audit_log`
+  mit `entity_name = label`).
+- `POST /api/offboarding/responsible` `{action: transfer|delete, all | items[{kind,id}], to}`: Ziel aus dem Verzeichnis
+  (unbekannt, inaktiv, selbst oder mehrdeutig 400, settings aus 503). Beschränktes Ziel: Regel mit Kunde nur im Kreis,
+  Regel für alle Kunden nur an Unbeschränkte; ein Verstoß lehnt alles ab (400 mit `outside`). `delete` bricht eine
+  wartende Bedenkzeit der Automatik ab. Audit je Regel `responsible-transferred`/`responsible-deleted`, zusammen
+  `offboarding-responsible`.
+- `POST /api/offboarding/complete`: 409 mit `open`, solange eine Regel offen ist; sonst Audit `offboarding-complete`.
+  Nur Admins. Seite: „5. Regeln in seiner Verantwortung“ (Auswahl, Übergeben …, Löschen), „8. Ausscheiden abschließen“.
+- Listen (`GET /api/rmm/notification-rules`, `GET /api/rmm/automation/rules`): je Regel `orphan` (`gone` oder
+  `ambiguous`, nur bei `on` und erreichbarem Verzeichnis; Firmenregeln ohne Verantwortlichen nie) und `can_adopt`
+  (nur Unbeschränkte). `POST /api/rmm/notification-rules/:id/adopt` und `POST /api/rmm/automation/rules/:id/adopt`:
+  409 wenn nicht verwaist, 503 wenn nicht prüfbar, Beschränkte abgelehnt (`regel-uebernehmen` in der scope-map);
+  bei Automatik verlangen eine Regel für alle Kunden und eine eingeschaltete Regel dieselben Rechte wie beim Anlegen
+  bzw. Einschalten. Audit `responsible-adopted` bzw. `automation-rule-adopted`. Hinweistext in settings (Benutzerpanel)
+  nennt die Regelpflicht; ein Zähler „noch n Regeln“ dort ist bewusst nicht gebaut (bräuchte einen neuen internen
+  Pfad samt Allowlist).
+- Tests: `kke-bereitschaft.test.js`, `kke-regeln.test.js`.
+
+### Namens-Orakel beim Umbenennen und Anlegen (`routes/customers.js`)
+
+Konten mit Kundenkreis bekommen bei einem Namenskonflikt aus dem Kundenstamm nur 409 „Der Name ist nicht verfügbar.“
+(ohne `existing`); Umbenennungen und Anlagen sind je Konto auf 10 je Stunde begrenzt (429, `rate-limit.limitedWindow`,
+Schlüssel `kundenname:<Konto>`, im Arbeitsspeicher, nach dem Rechtecheck; Notizänderungen zählen nicht; fehlt
+`req.scope`, gilt das Konto als beschränkt). Unbeschränkte und Superuser unverändert. Test `customer-name-oracle.test.js`.
+
+### SNMP: eigene OIDs und Profile (Agent ab 2.9, Migration `202612081230_rmm_snmp_profiles`)
+
+- **Datenmodell.** `rmm_snmp_profiles` (global, keine Kundendaten und keine Geheimnisse: `name` eindeutig ohne
+  Beachtung der Schreibweise, `kind` firewall|nas|ap|custom, `oids` jsonb, `builtin_key` für mitgelieferte Profile)
+  und `rmm_snmp_targets.oid_profile_id` (NULL = keins; ein Ziel je Gerät, also ein OID-Profil je Gerät). Mitgeliefert,
+  schreibgeschützt und von `agent29-snmp.test.js` gegen `rmm/snmp-oids.js BUILTIN_PROFILES` geprüft: FortiGate (CPU,
+  Arbeitsspeicher, Sitzungen), Synology (Systemstatus, Temperatur, RAID), UniFi-AP (Clients, Datenrate). Die OIDs stammen
+  aus den Hersteller-MIBs und sind nicht an echten Geräten geprüft.
+- **Routen** (`rmm/snmp-routes.js`): `GET /api/rmm/snmp-profiles` (`rmm.view`, scope-map global), `POST/PUT/DELETE`
+  (`rmm.checks.edit`, scope-map „nur unbeschränkt“; mitgelieferte nicht änderbar, 400; benutztes Profil löschen 409),
+  Zuordnung über das vorhandene `PUT /api/devices/:id/snmp` mit dem neuen Feld `oidProfileId` (fehlt es, bleibt die
+  Zuordnung; `null` entfernt sie).
+- **Grenzen** (`snmp-oids.js LIMITS`, gleiche Regeln im Agenten `Core/SnmpRules.cs`): OIDs numerisch ab `1.3.6.1`,
+  höchstens 24 je Profil, Walk höchstens 32 Zeilen, höchstens 256 Werte je Ziel, 400 Werte je Paket, 20 s je Ziel,
+  höchstens 10 Ziele mit OID-Profil je Poller (Paketgröße 256 KB). Der Server nimmt nur Werte zu OIDs des zugeordneten
+  Profils an; Zählerstände (`counters`) gehen nicht an die Oberfläche.
+- **Nur private Adressen.** `PUT /api/devices/:id/snmp` lehnt öffentliche IP-Literale ab (10/8, 172.16/12, 192.168/16,
+  169.254/16, fc00::/7, fe80::/10 oder ein Gerätename; Loopback und 100.64/10 gelten nicht als privat). Das gilt für **alle**
+  SNMP-Ziele, auch die alten eingebauten Profile; der Agent fragt öffentliche Ziele (auch nach Namensauflösung) nicht ab.
+  Ein Poller unter 2.9 mit OID-Profil wird abgelehnt (`command-state.js`, Fähigkeit `snmpOids`).
+- **Check** `snmp_oid_threshold` (Parameter `label` grenzt auf einen Wert ein, leer = alle; „Trifft“ zählt nur Ziele mit
+  Profil). Zähler werden als Rate je Sekunde verglichen (Abstand 30 s bis 1 h). Oberfläche: Karte „SNMP-Profile“ in
+  `public/rmm-snmp-profiles-ui.js`, Feld „Eigene OIDs“ in `rmm-device-ui.js`.
+- **Agent 2.9: gebaut, kein Release.** Die Version bleibt 2.9.0; Windows-Prüfung und Signatur stehen aus
+  (`agent/README.md`, Abschnitt „Eigene SNMP-OIDs“, enthält den Pflicht-Test). Nicht gebaut: SNMPv3, mehrere Ziele je Gerät.
+- Tests: `agent29-snmp.test.js`, `lib/permission-gates.test.js` (Ausnahme DELETE); Agent `SnmpRulesTests.cs`.
 
 ## Umgebungsvariablen
 
@@ -2045,6 +2126,7 @@ ab Agent 2.7.0, Recht `rmm.agent.uninstall`); ältere Agenten nennt die Antwort 
 | `REMOTE_CONTROL_URL` | Steuerkanal zu MeshCentral, Vorgabe `ws://remote:4430/control.ashx` — optional |
 | `REMOTE_WEBRTC` | (Container remote) `0` schaltet WebRTC aus, Vorgabe an: der Bildschirm läuft dann, wenn möglich, direkt Browser–Agent, der Browser fragt dafür STUN bei Cloudflare/Google — kein Geheimnis, optional |
 | `RUNBOOKS_URL` | Basisadresse von runbooks für die Offboarding-Liste, Vorgabe `http://runbooks:3000` |
+| `SCOPE_REMOTE` | `off`/`on`, Vorgabe und leer `off`: Fernsteuerung für Konten mit Kundenkreis (`lib/remote-scope.js`). `off` = gesperrt wie bisher. **Nicht auf `on` stellen**, solange das Review `reports/2026-12-08-kke-review-fern.md` einen offenen Befund hat <!-- A1: wird ersetzt --> |
 | `PORT` | Standard 3000 |
 
 ## Datenhaltung und Backup
