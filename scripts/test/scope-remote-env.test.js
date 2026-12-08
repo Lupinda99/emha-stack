@@ -47,3 +47,12 @@ test(".env.example und beide Manifeste nennen den Schalter", () => {
     assert.match(fs.readFileSync(path.join(root, f), "utf8"), /"SCOPE_REMOTE": "/, f);
   }
 });
+
+// Review kke-fern, Befund 7: MeshCentral ohne Login-Token (createLoginToken). doku meldet über
+// ?login=-Cookies an, die diese Einstellung nicht berührt. Steht im Domänenblock, den emha-init.sh baut.
+test("MeshCentral-Konfiguration: Login-Token abgeschaltet (passwordRequirements.loginTokens false)", () => {
+  const init = fs.readFileSync(path.join(root, "remote", "emha-init.sh"), "utf8").replace(/\r\n/g, "\n");
+  const domains = init.slice(init.indexOf("domains: {"));
+  assert.ok(domains.length > 10, "Domänenblock gefunden");
+  assert.match(domains, /^\s+passwordRequirements: \{ loginTokens: false \},$/m);
+});

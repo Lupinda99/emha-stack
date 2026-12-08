@@ -32,7 +32,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 const commandQueue = require("./rmm/command-queue");
 const commandState = require("./rmm/command-state");
 const agentLifecycle = require("./rmm/agent-lifecycle");
-const { meshUserFor } = require("./lib/mesh-control");
+const { meshUserFor, shareUserFor } = require("./lib/mesh-control");
 // Paket P13 on-offboarding: Export-Schritt ↔ Export-Paket der Kundenakte, Ereignis customer.offboarded.
 const decommissionExport = require("./lib/decommission-export");
 const maintenanceSeries = require("./lib/maintenance-series");
@@ -205,8 +205,8 @@ function register(app, {
   async function remoteState(p) {
     const users = await meshUsers.usersFor(pool, { uid: p.uid, username: p.username, email: p.email });
     const names = users.map((u) => u.mesh_user);
-    const derived = meshUserFor(p.uid);
-    if (derived && !names.includes(derived)) names.push(derived);
+    // Technikerbenutzer und Freigabe-Benutzer (Kundenkreis) derselben Person.
+    for (const derived of [meshUserFor(p.uid), shareUserFor(p.uid)]) if (derived && !names.includes(derived)) names.push(derived);
     const grants = names.length ? (await pool.query(
       `SELECT g.id, g.mode, g.granted_at, g.expires_at, g.mesh_user, a.hostname, c.name AS customer,
               (g.revoked_at IS NOT NULL) AS revoke_pending

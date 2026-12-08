@@ -172,6 +172,7 @@ const RESET_REASONS = {
   entzogen: "Rechte von Hand entzogen", richtlinie: "Richtlinie geändert", notaus: "Notaus", gesperrt: "Agent gesperrt",
   vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", kundenkreis: "Kundenkreis geändert", profil: "Registrierungsprofil widerrufen",
   "authentik-deaktiviert": "Konto deaktiviert", "authentik-geloescht": "Konto gelöscht", offboarding: "Offboarding",
+  "schalter-aus": "Fernsteuerung für Konten mit Kundenbeschränkung abgeschaltet",
 };
 
 async function resetSessions(pool, agentIds, { actor = "", reason = "", logAudit = null } = {}) {
@@ -295,20 +296,21 @@ function register(app, {
     res.set("Cache-Control", "no-store");
     const user = req.header("X-Authentik-Username") || "";
     // Kundenkreis: hinter dieser Schranke spricht der Browser direkt mit MeshCentral. Für beschränkte
-    // Konten bei SCOPE_REMOTE=off zu (auch die Sitzung je Gerät, deren Adresse durch diese Schranke
-    // läuft). Bei on durch, wenn doku UND MeshCentral bestätigen, dass der MeshCentral-Benutzer nur
-    // Geräte-Rechte auf Kunden im Kreis hat (lib/remote-scope.js gateRefusal; im Zweifel zu).
-    // Ohne Riegel (kein req.scope) wie bisher.
+    // Konten bei SCOPE_REMOTE=off zu. Bei on nur die Gerätefreigabe, die doku für genau dieses Konto
+    // angelegt hat, und die Dateien ihrer Seite — nie die Oberfläche oder der Steuerkanal
+    // (lib/remote-scope.js shareGateRefusal; im Zweifel zu). Ohne Riegel (kein req.scope) wie bisher.
     const restricted = remoteScope.restricted(req, "fernsteuerung-gate");
     const open = restricted && remoteScope.enabled();
     const may = Boolean(user) && hasPermission(req, "rmm.remote.desktop");
     let why = null;
     if (may && !restricted) return res.status(204).end();
     if (may && open) {
-      why = await remoteScope.gateRefusal({ pool, mesh, scope: req.scope, meshUser: meshControl.meshUserFor(req.header("X-Authentik-Uid")) });
+      why = await remoteScope.shareGateRefusal({
+        pool, mesh, scope: req.scope, shareUser: meshControl.shareUserFor(req.header("X-Authentik-Uid")), uri: req.header("X-Forwarded-Uri"),
+      });
       if (!why) return res.status(204).end();
     }
-    if (user && forwardedPath(req) === "/") {
+    if (user && (forwardedPath(req) === "/" || (restricted && forwardedPath(req) === "/sharing"))) {
       logAudit(pool, {
         entityType: "request", entityName: "Fernsteuerung (remote)", action: "denied",
         detail: why ? `Konto mit Kundenbeschränkung: ${why}` : restricted && !open ? "Konto mit Kundenbeschränkung" : "Recht rmm.remote.desktop fehlt",
@@ -420,8 +422,9 @@ function register(app, {
     // Review W1 Nr. 9 (geklärt im Caddyfile, remote.{$DOMAIN}): die Sitzungsadresse (?login=…&gotonode=…)
     // läuft durch dieselbe Schranke /api/remote/gate wie die ganze Oberfläche. Bei SCOPE_REMOTE=off für
     // Konten mit Kundenbeschränkung zu — dann gar kein Recht und kein Login-Token. Bei on (Auftrag
-    // kke-fern): Gerät im Kreis (der Riegel prüft den Pfad schon; hier dieselbe 404 noch einmal) und
-    // openGrant prüft bei MeshCentral vor und nach dem Setzen nach (lib/remote-scope.js verifier).
+    // kke-fern, zweite Runde Weg S): Gerät im Kreis (der Riegel prüft den Pfad schon; hier dieselbe 404
+    // noch einmal), dann KEIN Login-Token, sondern eine Gerätefreigabe des Freigabe-Benutzers `user//s-…`
+    // (openGrant share, mit Nachprüfung bei MeshCentral vor und nach dem Setzen des Links).
     const restricted = Boolean(req.scope && !unrestricted(req.scope, "fernsteuerung-sitzung"));
     if (restricted && !remoteScope.enabled()) {
       return res.status(403).json({ error: "Die Fernsteuerung läuft über eine Oberfläche, die für Konten mit Kundenbeschränkung gesperrt ist." });
@@ -444,7 +447,7 @@ function register(app, {
       return res.status(refused.status).json({ error: refused.error });
     }
     const identity = meshUsers.identityOf(req, headerUtf8);
-    const meshUser = meshControl.meshUserFor(identity.uid);
+    const meshUser = (restricted ? meshControl.shareUserFor : meshControl.meshUserFor)(identity.uid);
     if (!meshUser) return res.status(403).json({ error: "Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung." });
     const actor = currentUser(req);
     // Gerät in die Gruppe, die die Richtlinie verlangt — in beide Richtungen und immer bei
@@ -478,7 +481,7 @@ function register(app, {
     let grant;
     try {
       grant = await meshUsers.openGrant(pool, mesh, {
-        identity, agent, mode, sessionId, actor, ...(restricted ? { verify: remoteScope.verifier(pool, req.scope) } : {}),
+        identity, agent, mode, sessionId, actor, ...(restricted ? { verify: remoteScope.verifier(pool, req.scope), share: true } : {}),
       });
       // Die Schranke soll den neuen Stand bei MeshCentral sehen, nicht den zwischengespeicherten.
       if (restricted) remoteScope.clearCache(grant.meshUser);
@@ -494,9 +497,15 @@ function register(app, {
     await logAudit(pool, {
       customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-session",
       agentId: agent.id, deviceId: agent.general_device_id || undefined,
-      detail: `Fernsteuerung (${mode}), Einwilligung: ${consent}, MeshCentral-Benutzer ${grant.meshUser}, Recht bis ${new Date(grant.expiresAt).toISOString()}`,
+      detail: `Fernsteuerung (${mode}), Einwilligung: ${consent}, MeshCentral-Benutzer ${grant.meshUser}${restricted ? " (Gerätefreigabe)" : ""}, Recht bis ${new Date(grant.expiresAt).toISOString()}`,
       actor,
     });
+    // Kundenkreis: die Freigabeseite statt der Oberfläche. Sie gilt bis zum Ende des Rechts (dann trennt
+    // MeshCentral selbst) und öffnet sich nur hinter SSO und der Schranke für genau dieses Konto.
+    if (restricted) {
+      const url = `https://${HOST}/sharing?c=${encodeURIComponent(grant.shareCookie)}`;
+      return res.json({ url, expiresInMinutes: meshUsers.GRANT_MINUTES, meshUser: grant.meshUser, grantMinutes: meshUsers.GRANT_MINUTES, share: true });
+    }
     // hide=31: Kopf-, Tab- und Seitenleisten von MeshCentral aus — der Techniker sieht nur das Gerät.
     // Das Token gilt TOKEN_MINUTES und nur einmal; Caddy schreibt ?login= nicht ins Zugriffsprotokoll.
     const url = `https://${HOST}/?login=${encodeURIComponent(loginToken(grant.meshUser))}&gotonode=${encodeURIComponent(agent.mesh_node_id)}&viewmode=${viewmode}&hide=31`;

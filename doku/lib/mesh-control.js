@@ -29,6 +29,7 @@ const MESHRIGHT = {
   NOAMT: 0x800,
   LIMITEVENTS: 0x2000,
   NODESKTOP: 0x10000,
+  GUESTSHARING: 0x80000,
   NOREGISTRY: 0x400000,
   NOSOFTWARE: 0x800000,
 };
@@ -36,8 +37,14 @@ const MESHRIGHT = {
 // Befehle an Gruppen (128), Kontoeinstellungen gesperrt (1024), keine neuen Geräte (4096).
 // Kein Bit 2 (Benutzer verwalten), kein 0xFFFFFFFF — also kein Site-Admin.
 const TECH_SITE_RIGHTS = 64 | 128 | 1024 | 4096;
+// Freigabe-Benutzer (Kundenkreis, Auftrag kke-fern2): dieselben Sperrbits und zusätzlich 32 „gesperrt“
+// — keine Oberfläche, keine Anmeldung mit Kennwort (webserver.js handleRootRequestEx, checkUserPassword).
+// Die Cookie-Anmeldung des Steuerkanals (doku) und die Relay-Cookies der Freigabe prüfen das Bit nicht.
+const SHARE_SITE_RIGHTS = TECH_SITE_RIGHTS | 32;
 
 const MODES = ["desktop", "terminal", "files"];
+// Protokoll einer Gerätefreigabe (meshuser.js createDeviceShareLink: 1 Konsole, 2 Bildschirm, 4 Dateien).
+const SHARE_PROTOCOL = { terminal: 1, desktop: 2, files: 4 };
 
 // Vereinigung der erlaubten Modi → Rechte-Bitmaske für adddeviceuser. Leere Menge → 0 (entziehen).
 function rightsFor(modes) {
@@ -57,6 +64,26 @@ function meshUserFor(uid) {
   const clean = String(uid || "").toLowerCase().replace(/[^0-9a-f]/g, "");
   if (clean.length < 12) return null;
   return `user//t-${clean.slice(0, 12)}`;
+}
+
+// Freigabe-Benutzer je Authentik-Nutzer (Kundenkreis, Auftrag kke-fern2): `user//s-<dieselben 12 Zeichen>`.
+// Konten mit Kundenbeschränkung bekommen keine MeshCentral-Sitzung, sondern eine Gerätefreigabe; deren
+// Relay-Cookie trägt den Ersteller als Identität — deshalb nie das Dienstkonto, sondern dieser Benutzer
+// mit Links nur auf die freigegebenen Geräte. Er bekommt nie ein Login-Token (remote-routes.js loginToken).
+function shareUserFor(uid) {
+  const t = meshUserFor(uid);
+  return t ? t.replace("user//t-", "user//s-") : null;
+}
+
+function isShareUser(meshUser) {
+  return /^user\/\/s-[0-9a-f]{12}$/.test(String(meshUser || ""));
+}
+
+// Rechte eines Benutzers auf einem Knoten: Freigabe-Benutzer brauchen zusätzlich GUESTSHARING, sonst
+// lehnt MeshCentral createDeviceShareLink ab (meshuser.js 4693–4699). Leere Menge bleibt 0.
+function rightsForUser(meshUser, modes) {
+  const r = rightsFor(modes);
+  return r && isShareUser(meshUser) ? r | MESHRIGHT.GUESTSHARING : r;
 }
 
 function shortName(meshUser) {
@@ -112,9 +139,12 @@ function createClient({
     return Boolean(url && key && WebSocketImpl);
   }
 
-  async function withSession(fn) {
+  // as: Steuerkanal nicht als Dienstkonto, sondern als Freigabe-Benutzer (nur `user//s-…`) — für
+  // createShare/removeShare, die MeshCentral dem Ersteller zuordnet. Jeder andere Name wirft.
+  async function withSession(fn, { as = null } = {}) {
     if (!configured()) throw new MeshError("Der Steuerkanal zu MeshCentral ist nicht eingerichtet (REMOTE_LOGIN_KEY).", "not-configured");
-    const ws = new WebSocketImpl(`${url}${url.includes("?") ? "&" : "?"}auth=${authCookie(key)}`);
+    if (as != null && !isShareUser(as)) throw new MeshError("Steuerkanal: nur Freigabe-Benutzer (user//s-…) neben dem Dienstkonto.", "as");
+    const ws = new WebSocketImpl(`${url}${url.includes("?") ? "&" : "?"}auth=${authCookie(key, as ? shortName(as) : "emha")}`);
     const pending = new Map();
     let seq = 0;
     let closed = false;
@@ -181,7 +211,8 @@ function createClient({
       // (randomPassword) — es verlässt den Server nie und wird nirgends gespeichert.
       async ensureUser(meshUser, realname) {
         const r = await request({
-          action: "adduser", username: shortName(meshUser), randomPassword: true, siteadmin: TECH_SITE_RIGHTS,
+          action: "adduser", username: shortName(meshUser), randomPassword: true,
+          siteadmin: isShareUser(meshUser) ? SHARE_SITE_RIGHTS : TECH_SITE_RIGHTS,
           realname: String(realname || "").slice(0, 200) || undefined,
         });
         if (r.result === "ok" || r.result === "User already exists") return r.result === "ok" ? "created" : "exists";
@@ -229,6 +260,35 @@ function createClient({
       endDesktop(meshUser, nodeId) {
         send({ action: "endDesktopMultiplex", nodeid: meshNodeId(nodeId), xuserid: meshUser });
       },
+      // Gerätefreigabe anlegen (meshuser.js case 'createDeviceShareLink', nur im Steuerkanal eines
+      // Freigabe-Benutzers): genau ein Knoten, ein Modus, Beginn/Ende in Sekunden; die Rückfrage am Gerät
+      // bestimmt die Gerätegruppe (meshrelay.js verodert cf mit mesh.consent). Antwort bei Erfolg: der
+      // Befehl selbst mit result "OK", url (…/sharing?c=<Einladung>) und publicid. Geliefert wird nur das
+      // `c` — die Adresse baut doku selbst (der Host in MeshCentrals Antwort trägt den internen Port).
+      async createShare({ nodeId, mode, guestName, start, end }) {
+        const p = SHARE_PROTOCOL[mode];
+        if (!p) throw new MeshError("Gerätefreigabe: unbekannter Modus.", "share");
+        const r = await request({
+          action: "createDeviceShareLink", nodeid: meshNodeId(nodeId), guestname: String(guestName || "Techniker").slice(0, 128),
+          p, consent: 0, start: Math.floor(start / 1000), end: Math.floor(end / 1000),
+        });
+        let c = "";
+        try { c = new URL(String(r.url || ""), "https://x.invalid").searchParams.get("c") || ""; } catch { c = ""; }
+        if (r.result !== "OK" || !/^[A-Za-z0-9@$_-]{20,4000}$/.test(c) || typeof r.publicid !== "string" || !r.publicid) {
+          throw new MeshError(`MeshCentral: Gerätefreigabe ließ sich nicht anlegen (${r.result || "ohne Adresse"}).`, "share");
+        }
+        return { publicId: r.publicid, cookie: c };
+      },
+      // Gerätefreigabe löschen (case 'removeDeviceShare'): MeshCentral schließt dabei jede offene Verbindung
+      // dieser Freigabe sofort (Ereignis removedDeviceShare, meshrelay.js 177–181). Die erste Antwort trägt
+      // `removed` (null = gab es nicht mehr) — beides ist Erfolg; ein `result` außer "OK" ist ein Fehler.
+      async removeShare(nodeId, publicId) {
+        const r = await request({ action: "removeDeviceShare", nodeid: meshNodeId(nodeId), publicid: String(publicId) });
+        if ("removed" in r) return r.removed ? "removed" : "missing";
+        if (r.result === "OK") return "removed";
+        if (r.result === "Invalid device share identifier.") return "missing";
+        throw new MeshError(`MeshCentral: Gerätefreigabe ließ sich nicht löschen (${r.result || "keine Antwort"}).`, "share");
+      },
       // Benutzer löschen: MeshCentral entfernt alle Geräte-Verknüpfungen und trennt seine
       // Web-Sitzungen. „Gibt es nicht" ist kein Fehler.
       async deleteUser(meshUser) {
@@ -248,4 +308,7 @@ function createClient({
   return { configured, withSession };
 }
 
-module.exports = { createClient, rightsFor, meshUserFor, shortName, meshNodeId, authCookie, MeshError, MESHRIGHT, TECH_SITE_RIGHTS, MODES };
+module.exports = {
+  createClient, rightsFor, rightsForUser, meshUserFor, shareUserFor, isShareUser, shortName, meshNodeId, authCookie, MeshError, MESHRIGHT,
+  TECH_SITE_RIGHTS, SHARE_SITE_RIGHTS, SHARE_PROTOCOL, MODES,
+};
