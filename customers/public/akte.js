@@ -192,7 +192,7 @@ function billingCardHtml(c) {
     ["DATEV-Debitorenkonto", b.datevAccount ? `<span class="mono">${escapeHtml(b.datevAccount)}</span>` : EMPTY],
     ["USt-ID", b.vatId ? `<span class="mono">${escapeHtml(b.vatId)}</span>` : EMPTY],
     ["Steuerfall", escapeHtml(VAT_TREATMENT_TEXT[b.vatTreatment || "inland"] || b.vatTreatment)],
-    ["Zahlungsziel", b.paymentTermsDays != null ? `${b.paymentTermsDays === 1 ? "1 Tag" : b.paymentTermsDays + " Tage"}` : '<span class="muted">Standard der Exportvorlage</span>'],
+    ["Zahlungsziel", b.paymentTermsDays != null ? (b.paymentTermsDays === 1 ? "1 Tag" : `${b.paymentTermsDays} Tage`) :'<span class="muted">Standard der Exportvorlage</span>'],
     ["Rechnungsanschrift", address],
     ["Rechnungs-E-Mail", b.billingEmail ? `<a href="mailto:${escapeHtml(b.billingEmail)}">${escapeHtml(b.billingEmail)}</a>` : EMPTY],
     ["lexoffice-Kontakt", b.lexofficeId ? `<span class="mono">${escapeHtml(b.lexofficeId)}</span>` : EMPTY],
