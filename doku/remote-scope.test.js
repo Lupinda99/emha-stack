@@ -438,3 +438,21 @@ test("Schnellaktion Fernsteuerung: off → Beschränkten mit Grund nicht angebot
   withRemote(t, "on");
   assert.equal(remote.scopeRefusal(req(restricted())), null);
 });
+
+test("Schnellaktionen am Gerät: Symbol Fernsteuerung für Beschränkte bei off gesperrt mit Grund, bei on frei", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
+  const routes = {};
+  require("./lib/quick-actions").register({ get: (p, h) => { routes[p] = h; } }, {
+    pool: { query: async (sql) => ({ rows: /FROM rmm_agents/.test(sql) ? [AGENT] : [] }) },
+    requirePermission: () => true, hasPermission: () => true,
+    commandQueue: { refusal: async () => null }, policyStore, policies: require("./rmm/policies"), remoteRoutes: remote,
+  });
+  const item = async (scope) => (await call(routes["/api/agents/:id/quick-actions"], { params: { id: "7" }, scope })).body.items.find((i) => i.key === "remote");
+  withRemote(t, "off");
+  const off = await item(restricted());
+  assert.equal(off.ok, false);
+  assert.match(off.reason, /Kundenbeschränkung/);
+  assert.equal((await item(SYSTEM)).ok, true, "unbeschränkt unverändert");
+  withRemote(t, "on");
+  assert.equal((await item(restricted())).ok, true);
+});
