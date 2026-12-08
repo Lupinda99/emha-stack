@@ -223,7 +223,7 @@ function moreMenuHtml(extraGroups = []) {
       { href: exportHref(), download: true, id: "more-export", text: "Kundenliste als CSV", hint: filterActive() ? "mit aktuellem Filter" : "alle aktiven Kunden", hintId: "more-export-hint" },
     ] },
     { label: "Verwaltung", items: [
-      { href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" },
+      ...(mayReconcile() ? [{ href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" }] : []),
       // Nur Administratoren: der Reiter „Werkzeuge" in settings ist ihnen vorbehalten.
       ...(me.isAdmin && settingsHref() ? [{ href: settingsHref(), text: "Einstellungen", hint: "zentral: Nummernkreis, Papierkorb-Frist, Tags" }] : []),
       { href: "#/papierkorb", text: "Papierkorb", current: page === "papierkorb" },
@@ -1757,7 +1757,18 @@ function appUrl(slug) {
   }
 }
 
+// Der Abgleich nennt Kundenpaare und Abgleichfehler aller Apps: Konten mit beschränktem Kundenkreis
+// bekommen ihn nicht (der Server antwortet ihnen 404). /api/me sagt es vorab, damit weder der Eintrag
+// unter „Mehr“ noch der Zähler ins Leere greift.
+function mayReconcile() {
+  return !(me.abilities && me.abilities.abgleich === false);
+}
+
 async function renderReconcile() {
+  if (!mayReconcile()) {
+    view.innerHTML = `<div class="empty-state"><h2>Abgleich nicht verfügbar</h2><p>Der Abgleich vergleicht alle Kunden miteinander. Dein Konto ist auf einzelne Kunden beschränkt und sieht ihn deshalb nicht.</p><a class="btn btn-ghost" href="#/kunden">Zur Kundenliste</a></div>`;
+    return;
+  }
   const data = await api("/api/reconcile");
   updateReconcileCount(data.open);
 
@@ -1870,6 +1881,7 @@ function updateReconcileCount(open) {
 }
 
 async function loadReconcileCount() {
+  if (!mayReconcile()) return;
   try {
     updateReconcileCount((await api("/api/reconcile")).open);
   } catch { /* Zähler ist Beiwerk */ }

@@ -125,3 +125,16 @@ test("Console und Kundenakte schicken X-Console-Uid des Aufrufers an die Module 
   await http("GET", "/api/console/search?q=ohneuid", "alle"); // neue Suche: nicht aus dem Zwischenspeicher
   assert.ok(moduleCalls.length > 0 && moduleCalls.every((c) => c.uid === null));
 });
+
+// Durchklick Phase O (12-08), Befund O6: die Kundenliste holte für beschränkte Konten den Zähler des
+// Abgleichs und bekam 404; der Eintrag unter „Mehr“ führte ins Leere. /api/me sagt es jetzt vorab.
+test("/api/me: abilities.abgleich nur für Konten, die den Abgleich auch abrufen dürfen", async () => {
+  for (const [mode, account, expected] of [["on", "nurA", false], ["on", "alle", true], ["on", "root", true], ["log", "nurA", true], ["off", "nurA", true]]) {
+    process.env.SCOPE_ENFORCE = mode;
+    const me = await http("GET", "/api/me", account);
+    assert.equal(me.status, 200, `${mode}/${account}`);
+    assert.equal(me.json.abilities.abgleich, expected, `${mode}/${account}`);
+    const rec = await http("GET", "/api/reconcile", account);
+    assert.equal(rec.status === 200, expected, `${mode}/${account}: Fähigkeit und Route stimmen überein (${rec.status})`);
+  }
+});

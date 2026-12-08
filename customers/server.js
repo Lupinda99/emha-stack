@@ -1002,7 +1002,12 @@ function createApp(options = {}) {
     res.json({
       username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], brandName: BRAND_NAME,
       // Rechte, die (noch) nicht im Katalog stehen — die Oberfläche blendet danach aus.
-      abilities: { abrechnung: canKey(req, "customers.abrechnung"), kontakteExport: canKey(req, "customers.export"), auskunft: canKey(req, "customers.auskunft") },
+      abilities: {
+        abrechnung: canKey(req, "customers.abrechnung"), kontakteExport: canKey(req, "customers.export"), auskunft: canKey(req, "customers.auskunft"),
+        // Der Abgleich zeigt Kundenpaare und Abgleichfehler aller Apps (Kundenkreis: nur-unbeschraenkt).
+        // Die Oberfläche blendet Eintrag und Zähler für beschränkte Konten aus, statt eine 404 zu holen.
+        abgleich: !req.scope || req.scope.all === true,
+      },
     });
   });
 
