@@ -83,7 +83,14 @@ internal static class SnmpPoller
     public static List<SnmpResult> PollAll(List<Watch.SnmpTarget> targets)
     {
         var results = new System.Collections.Concurrent.ConcurrentBag<SnmpResult>();
-        var tasks = targets.Select(t => Task.Run(async () => results.Add(await PollAsync(t)))).ToArray();
+        // Höchstens SnmpRules.Parallel Ziele gleichzeitig (Last im LAN, Review Nr. 5).
+        var gate = new SemaphoreSlim(SnmpRules.Parallel);   // nicht entsorgen: nach Ablauf der 90 s laufen Aufgaben noch
+        var tasks = targets.Select(t => Task.Run(async () =>
+        {
+            await gate.WaitAsync();
+            try { results.Add(await PollAsync(t)); }
+            finally { gate.Release(); }
+        })).ToArray();
         Task.WaitAll(tasks, TimeSpan.FromSeconds(90));
         // Eigene OIDs: zusammen höchstens SnmpRules.MaxValuesPerPacket Werte (Größe des Messwertpakets).
         var list = results.OrderBy(r => r.Id).ToList();

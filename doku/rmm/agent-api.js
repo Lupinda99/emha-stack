@@ -990,7 +990,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       if (devEval.events.length) await deviceEvents.record(pool, agent, devEval.events);
       // SNMP-Ergebnisse gehören zu den abgefragten Geräten, nicht zum Poller — auch ein Poller ohne
       // verknüpftes Gerät darf sie liefern.
-      await agentExtras.ingestSnmp(pool, agent, m.snmp).catch((err) => console.error("SNMP übernehmen:", err.message));
+      await agentExtras.ingestSnmp(pool, agent, m.snmp, correctedAt).catch((err) => console.error("SNMP übernehmen:", err.message));
 
       // Ohne verknüpftes Gerät gibt es nichts, woran die Messwerte hängen könnten.
       //

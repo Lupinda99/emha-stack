@@ -467,6 +467,8 @@ function snmpVerdict(check, status, now) {
   if (check.type === "snmp_unreachable") return { ...r, sampleAt: stale ? null : at };
   if (stale) return { failed: false, unknown: true, value: "unbekannt: kein aktuelles Ergebnis", sampleAt: null };
   if (!status.ok) return { failed: false, unknown: true, value: "unbekannt: Gerät antwortet nicht", sampleAt: null };
+  // Ein Check kann selbst „unbekannt“ urteilen (snmp_oid_threshold ohne Messwert): zählt nicht als Messung.
+  if (r.unknown) return { ...r, sampleAt: null };
   return { ...r, sampleAt: at };
 }
 

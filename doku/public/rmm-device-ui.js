@@ -275,7 +275,7 @@ async function mountDeviceSnmp(el, device) {
       <form id="snmp-form" class="stack">
         <div class="field"><label for="snmp-host">Adresse</label><input id="snmp-host" class="mono" required maxlength="253" value="${escapeHtml(t ? t.host : s.defaultHost)}"></div>
         <div class="field"><label for="snmp-profile">Profil</label><select id="snmp-profile">${Object.entries(SNMP_PROFILES).map(([k, l]) => `<option value="${k}" ${(t ? t.profile : "generic") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-        <div class="field"><label for="snmp-community">Community (SNMP v2c)${t ? " — leer lassen zum Behalten" : ""}</label>
+        <div class="field"><label for="snmp-community">Community (SNMP v2c)${t ? " — leer lassen zum Behalten; neue Adresse oder anderer Agent: Community neu eingeben" : ""}</label>
           <div class="input-with-actions"><input id="snmp-community" type="password" class="mono" autocomplete="off" maxlength="64">
             <button type="button" class="btn-icon pw-reveal-btn" data-target="snmp-community" title="Anzeigen">${EYE_ICON}</button>
             <button type="button" class="btn-icon pw-copy-btn" data-target="snmp-community" title="Kopieren">${COPY_ICON}</button></div></div>
