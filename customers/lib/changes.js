@@ -51,7 +51,7 @@ function parseDiff(json) {
 }
 
 function changeOut(row) {
-  return {
+  const out = {
     id: row.id,
     customerId: row.customer_id,
     customerName: row.customer_name,
@@ -63,6 +63,10 @@ function changeOut(row) {
     contactId: row.contact_id || null,
     diff: parseDiff(row.detail_json),
   };
+  // Herkunft nach einer Zusammenführung (lib/merge.js): nur für die Sichtprüfung im Server. Nicht aufzählbar, damit
+  // sie weder in der Antwort (JSON.stringify) noch in Kopien (Object.assign) landet.
+  Object.defineProperty(out, "originCustomerId", { value: row.origin_customer_id || null });
+  return out;
 }
 
 // Protokoll einer Kundenakte mit Filtern. `kind` "system" deckt auch alte Einträge ohne Bereich ab.
@@ -80,7 +84,7 @@ function listChanges(db, customerId, { kind = null, contactId = null, q = null, 
     params.push(like, like, like);
   }
   const n = Math.min(500, Math.max(1, Number(limit) || 200));
-  return db.prepare(`SELECT id, customer_id, ts, actor, app, summary, kind, contact_id, detail_json FROM changes WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ${n}`)
+  return db.prepare(`SELECT id, customer_id, ts, actor, app, summary, kind, contact_id, detail_json, origin_customer_id FROM changes WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ${n}`)
     .all(...params).map(changeOut);
 }
 

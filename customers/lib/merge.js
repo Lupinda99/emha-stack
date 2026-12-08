@@ -197,7 +197,9 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
       moveContact.run(target.id, isPrimary, JSON.stringify(mainRoles), now, nextVersion(db), c.id);
     }
     // 5. Änderungsprotokoll der Quelle gehört jetzt zur Akte des Ziels.
-    db.prepare("UPDATE changes SET customer_id = ? WHERE customer_id = ?").run(target.id, source.id);
+    // Jeder Eintrag merkt sich, in wessen Akte er entstand (bei einer Kette die erste): daran erkennt
+    // hideForeignSources() die Vorgeschichte einer Quelle außerhalb des Kundenkreises.
+    db.prepare("UPDATE changes SET origin_customer_id = COALESCE(origin_customer_id, customer_id), customer_id = ? WHERE customer_id = ?").run(target.id, source.id);
     // 6. Quelle wird Tombstone: merged_into + deleted_at, damit sie aus jeder Liste verschwindet.
     db.prepare("UPDATE customers SET merged_into = ?, deleted_at = ?, status = 'inaktiv', updated_at = ?, version = ? WHERE id = ?")
       .run(target.id, now, now, nextVersion(db), source.id);
@@ -229,8 +231,19 @@ function customerLabel(c) {
 // gefiltert ist. Für Konten mit Kundenkreis werden beide Stellen neutral: der Eintrag nennt „Ein anderer
 // Kunde“, und die Abweichungen der Abrechnung der Quelle („Quelle …“) entfallen. Unbeschränkte und der
 // Probebetrieb (scope.has = wahr) bekommen alles wie bisher. Bearbeitet nur die Antwort, nie die Daten.
-function hideForeignSources(db, scope, customerId, { changes = null, notes = null, q = null } = {}) {
-  const foreign = db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(customerId).filter((c) => !scope.has(c.id));
+//
+// Durchklick 2026-12-08, F1: das Ersetzen trifft nur den LETZTEN Namen der Quelle; frühere Namen standen weiter in
+// ihrer mitgewanderten Vorgeschichte. Einträge, die in der Akte einer Quelle außerhalb des Kreises entstanden sind
+// (originCustomerId, Migration 202612081500_changes_origin), entfallen deshalb ganz. Quellen zählen über die ganze
+// Kette (H → I → Ziel): der Eintrag „H hierher zusammengeführt“ aus der Akte von I nennt H ebenfalls.
+const SOURCES_SQL = `WITH RECURSIVE src(id, name, number) AS (
+    SELECT id, name, number FROM customers WHERE merged_into = ?
+    UNION
+    SELECT c.id, c.name, c.number FROM customers c JOIN src s ON c.merged_into = s.id)
+  SELECT id, name, number FROM src`;
+function hideForeignSources(db, scope, customerId, { changes: all = null, notes = null, q = null } = {}) {
+  const changes = Array.isArray(all) ? all.filter((c) => !c.originCustomerId || scope.has(c.originCustomerId)) : all;
+  const foreign = db.prepare(SOURCES_SQL).all(customerId).filter((c) => !scope.has(c.id));
   if (!foreign.length) return { changes, notes };
   const NEUTRAL = "ein anderer Kunde";
   // Name und Nummer der Quelle überall im Text ersetzen (ganze Wörter): im Zusammenführungs-Eintrag, aber auch

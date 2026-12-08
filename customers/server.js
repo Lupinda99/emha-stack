@@ -2085,11 +2085,21 @@ function createApp(options = {}) {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
     // Kundenkreis: Einträge ohne Kunde (Kataloge, Importe) und fremder Kunden sind für Beschränkte unsichtbar; ein
     // fremder customerId liefert leer, genau wie eine unbekannte.
-    const visible = req.scope.sql("ch.customer_id");
+    // Vorgeschichte einer zusammengeführten Quelle außerhalb des Kreises (origin_customer_id) ebenso; den Eintrag
+    // „… hierher zusammengeführt“ macht hideForeignSources() je Kunde neutral (lib/merge.js, Durchklick 2026-12-08 F1).
+    const visible = `${req.scope.sql("ch.customer_id")} AND ${req.scope.sqlOrGlobal("ch.origin_customer_id")}`;
     const rows = req.query.customerId
       ? db.prepare(`SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id WHERE ch.customer_id = ? AND ${visible} ORDER BY ch.id DESC LIMIT ?`).all(req.query.customerId, limit)
       : db.prepare(`SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id WHERE ${visible} ORDER BY ch.id DESC LIMIT ?`).all(limit);
-    res.json({ changes: rows.map((r) => ({ id: r.id, customerId: r.customer_id, customerName: r.customer_name, ts: r.ts, actor: r.actor, app: r.app, summary: r.summary })) });
+    const out = rows.map((r) => ({ id: r.id, customerId: r.customer_id, customerName: r.customer_name, ts: r.ts, actor: r.actor, app: r.app, summary: r.summary }));
+    const shownBy = new Map(); // je Kunde einmal: Kennung des Eintrags → Fassung für dieses Konto
+    for (const c of out) {
+      if (!c.customerId || shownBy.has(c.customerId)) continue;
+      const mine = out.filter((x) => x.customerId === c.customerId);
+      const shown = hideForeignSources(db, req.scope, c.customerId, { changes: mine }).changes;
+      shownBy.set(c.customerId, new Map(shown.map((x) => [x.id, x])));
+    }
+    res.json({ changes: out.map((c) => (c.customerId ? shownBy.get(c.customerId).get(c.id) || c : c)) });
   });
 
   // --- Cockpit und Zusammenführen -------------------------------------------------------------------
