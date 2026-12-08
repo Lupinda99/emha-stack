@@ -10,7 +10,9 @@ const net = require("net");
 const PROFILE_KINDS = ["firewall", "nas", "ap", "custom"];
 const KINDS = ["gauge", "counter", "string", "bool"];
 const AGGS = ["sum", "max", "min", "count"];
-const LIMITS = Object.freeze({ maxOids: 24, walkRows: 32, maxValues: 256 });
+// maxOidTargets: Ziele mit eigenen OIDs je Poller — das Messwertpaket ist auf 256 KB begrenzt (agent-api.js), der
+// Agent schickt zusammen höchstens 400 Werte (Core/SnmpRules.cs MaxValuesPerPacket).
+const LIMITS = Object.freeze({ maxOids: 24, walkRows: 32, maxValues: 256, maxOidTargets: 10 });
 const MIN_AGENT = "2.9.0";
 // Zähler: Abstand zur vorigen Messung, in dem eine Rate sinnvoll ist (Messwerte alle 5 min).
 const RATE_MIN_S = 30;

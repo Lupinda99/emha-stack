@@ -286,6 +286,14 @@ public sealed class SnmpRulesTests
     }
 
     [Fact]
+    public void Packet_total_is_capped_in_target_order()
+    {
+        Assert.Equal(new[] { 256, 144, 0, 0 }, SnmpRules.CapTotal(new[] { 256, 256, 10, 0 }));
+        Assert.Equal(new[] { 3, 4 }, SnmpRules.CapTotal(new[] { 3, 4 }));
+        Assert.Equal(400, SnmpRules.CapTotal(Enumerable.Repeat(256, 100).ToList()).Sum());
+    }
+
+    [Fact]
     public async Task Invalid_requests_are_never_sent()
     {
         var a = new FakeAgent();

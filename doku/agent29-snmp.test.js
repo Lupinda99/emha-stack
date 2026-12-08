@@ -280,10 +280,12 @@ test("Routen: benutztes Profil lässt sich nicht löschen; unbekannte ID 404", a
 test("Routen: Zuordnung am Gerät prüft Profil, Poller-Version und private Adresse; Community nie im Audit", async () => {
   const app = fakeApp();
   let pollerVersion = "2.8.0";
+  let busy = 10;
   const { d, queries, audits } = deps(async (sql) => {
     if (/FROM general_devices WHERE id/.test(sql)) return [{ id: 5, customer_id: 2, name: "FW" }];
     if (/FROM rmm_agents WHERE id/.test(sql)) return [{ id: 9, agent_version: pollerVersion }];
     if (/FROM rmm_snmp_profiles WHERE id/.test(sql)) return [{ id: 4 }];
+    if (/oid_profile_id IS NOT NULL AND general_device_id <> \$2/.test(sql)) return [{ n: busy }];
     if (/FROM rmm_snmp_targets WHERE general_device_id/.test(sql)) return [];
     return [];
   });
@@ -302,6 +304,11 @@ test("Routen: Zuordnung am Gerät prüft Profil, Poller-Version und private Adre
   await app.routes["PUT /api/devices/:id/snmp"]({ params: { id: "5" }, body: { ...body, oidProfileId: "x" } }, res);
   assert.equal(res.code, 400);
   assert.ok(!queries.some((q) => /INSERT INTO rmm_snmp_targets/.test(q.sql)));
+  res = fakeRes();
+  await app.routes["PUT /api/devices/:id/snmp"]({ params: { id: "5" }, body }, res);
+  assert.equal(res.code, 400, "Poller hat schon 10 Ziele mit OID-Profil");
+  assert.match(res.body.error, /höchstens 10/);
+  busy = 9;
   res = fakeRes();
   await app.routes["PUT /api/devices/:id/snmp"]({ params: { id: "5" }, body }, res);
   assert.equal(res.code, 200);

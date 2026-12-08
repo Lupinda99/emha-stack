@@ -17,6 +17,9 @@ internal static class SnmpRules
     public const int MaxValues = 256;       // Werte je Ziel insgesamt
     public const int GetBatch = 8;          // OIDs je GET-Paket
     public const int MaxText = 200;         // Zeichen je Textwert
+    // Über alle Ziele eines Messwertpakets: doku nimmt höchstens 256 KB (agent-api.js MAX_METRICS_BYTES); 400 Werte
+    // sind auch mit langen Texten unter ~120 KB.
+    public const int MaxValuesPerPacket = 400;
     public static readonly TimeSpan OidBudget = TimeSpan.FromSeconds(20);
 
     public sealed record OidRequest(string Oid, bool Walk);
@@ -103,6 +106,19 @@ internal static class SnmpRules
     }
 
     public static OidValue Error(string requested, string text) => new(requested, requested, "error", CleanText(text).Length > 60 ? CleanText(text)[..60] : CleanText(text));
+
+    // Neue Längen je Ziel (in der gegebenen Reihenfolge), damit zusammen höchstens max Werte mitgehen.
+    public static int[] CapTotal(IReadOnlyList<int> counts, int max = MaxValuesPerPacket)
+    {
+        var left = max;
+        var outp = new int[counts.Count];
+        for (var i = 0; i < counts.Count; i++)
+        {
+            outp[i] = Math.Max(0, Math.Min(counts[i], left));
+            left -= outp[i];
+        }
+        return outp;
+    }
 
     public sealed record OidValue(string Q, string Oid, string Type, object? V);
 }

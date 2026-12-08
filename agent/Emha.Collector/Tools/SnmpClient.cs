@@ -85,7 +85,12 @@ internal static class SnmpPoller
         var results = new System.Collections.Concurrent.ConcurrentBag<SnmpResult>();
         var tasks = targets.Select(t => Task.Run(async () => results.Add(await PollAsync(t)))).ToArray();
         Task.WaitAll(tasks, TimeSpan.FromSeconds(90));
-        return results.ToList();
+        // Eigene OIDs: zusammen höchstens SnmpRules.MaxValuesPerPacket Werte (Größe des Messwertpakets).
+        var list = results.OrderBy(r => r.Id).ToList();
+        var caps = SnmpRules.CapTotal(list.Select(r => r.OidValues?.Count ?? 0).ToList());
+        for (var i = 0; i < list.Count; i++)
+            if (list[i].OidValues is { } v && v.Count > caps[i]) list[i].OidValues = v.Take(caps[i]).ToList();
+        return list;
     }
 
     private static async Task<SnmpResult> PollAsync(Watch.SnmpTarget t)

@@ -46,10 +46,13 @@ async function snmpFor(pool, agent) {
        FROM rmm_snmp_targets t LEFT JOIN rmm_snmp_profiles p ON p.id = t.oid_profile_id
       WHERE t.enabled AND t.poller_agent_id = $1 ORDER BY t.id LIMIT 100`, [agent.id]);
   const withOids = snmpOids.agentSupportsOids(agent.agent_version);
+  let sentOids = 0;
   const out = [];
   for (const r of rows) {
     try {
-      const oids = withOids ? snmpOids.watchOids(r.oid_profile_oids) : [];
+      // Höchstens LIMITS.maxOidTargets Ziele mit eigenen OIDs je Poller (Größe des Messwertpakets).
+      const oids = withOids && sentOids < snmpOids.LIMITS.maxOidTargets ? snmpOids.watchOids(r.oid_profile_oids) : [];
+      if (oids.length) sentOids++;
       out.push({ id: r.id, host: r.host, community: decryptField(r.community_enc, snmpAad(r.customer_id)), profile: r.profile, ...(oids.length ? { oids } : {}) });
     } catch {
       // nicht entschlüsselbar (falscher Schlüssel) → dieses Ziel auslassen, nicht den Heartbeat

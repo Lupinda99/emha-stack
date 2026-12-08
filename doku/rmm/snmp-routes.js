@@ -138,6 +138,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
       if (!snmpOids.agentSupportsOids(poller.agent_version)) return res.status(400).json({ error: `Eigene OIDs fragt erst ein Agent ab Version ${snmpOids.MIN_AGENT.replace(/\.0$/, "")} ab – anderen Agenten wählen oder ohne OID-Profil speichern.` });
       oidProfile = (await pool.query(`SELECT id, name FROM rmm_snmp_profiles WHERE id = $1`, [oidProfileId])).rows[0];
       if (!oidProfile) return res.status(400).json({ error: "OID-Profil gibt es nicht." });
+      const busy = ((await pool.query(`SELECT count(*)::int AS n FROM rmm_snmp_targets WHERE poller_agent_id = $1 AND oid_profile_id IS NOT NULL AND general_device_id <> $2`,
+        [poller.id, deviceId])).rows[0] || {}).n || 0;
+      if (busy >= snmpOids.LIMITS.maxOidTargets) return res.status(400).json({ error: `Dieser Agent fragt schon ${busy} Geräte mit OID-Profil ab (höchstens ${snmpOids.LIMITS.maxOidTargets}) – anderen Agenten wählen.` });
     }
     const existing = (await pool.query(`SELECT id FROM rmm_snmp_targets WHERE general_device_id = $1`, [deviceId])).rows[0];
     if (!existing && !community) return res.status(400).json({ error: "Community fehlt (bei Druckern und Switches oft „public“)." });
