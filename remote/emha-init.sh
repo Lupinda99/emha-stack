@@ -134,6 +134,10 @@ jq -n \
         nightMode: 0,
         themePack: "emha",
         newAccounts: false,
+        # Keine Login-Token in MeshCentral (Review kke-fern, Befund 7): ein Techniker könnte sonst eigene
+        # Token ohne Ablauf anlegen. doku meldet über ?login=-Cookies an (remote-routes.js loginToken), die
+        # diese Einstellung nicht berührt (meshuser.js createLoginToken/loginTokens, 1.3.1).
+        passwordRequirements: { loginTokens: false },
         minify: true,
         certUrl: ("https://" + $host + ":443/"),
         localSessionRecording: true,
