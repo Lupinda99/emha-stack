@@ -962,10 +962,19 @@ test("Befund 2 (Review 3): Löschen scheitert → genau ein Trennen, Wiederholun
   const opts = dropOpts({ streak: new Map([[TECH_MESH, 1]]) });
   const sessions = { "SELECT DISTINCT agent_id FROM rmm_remote_sessions": { rows: [{ agent_id: 7 }, { agent_id: 8 }] } };
   // Erster Versuch: Rechte weg, Geräte einmal getrennt, Löschen scheitert, Fehlversuch 1.
-  let db = techDb([base], sessions);
+  // Vierte Runde: je Gerät ein eigener Auftrag (rmm_mesh_user_resets), damit jeder einzeln bestätigt wird.
+  // Der Auftrag steht nach dem INSERT offen (einmal; danach gilt er als angefordert).
+  let inserted = false;
+  const pending = {
+    "INSERT INTO rmm_mesh_user_resets": () => { inserted = true; return { rows: [] }; },
+    "FROM rmm_mesh_user_resets r": () => { if (!inserted) return { rows: [] }; inserted = false; return { rows: [{ mesh_user: TECH_MESH, agent_id: 7, attempts: 0 }, { mesh_user: TECH_MESH, agent_id: 8, attempts: 0 }] }; },
+  };
+  let db = techDb([base], { ...sessions, ...pending });
   let r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh([], { deleteFails: true }), async () => restricted(), opts);
   assert.deepEqual(r.deleted, []);
-  assert.deepEqual(resets, [{ ids: [7, 8], reason: "kundenkreis-beschraenkt" }]);
+  assert.deepEqual(resets, [{ ids: [7], reason: "kundenkreis-beschraenkt" }, { ids: [8], reason: "kundenkreis-beschraenkt" }]);
+  const ins = db.log.find((q) => /INSERT INTO rmm_mesh_user_resets/.test(q.sql));
+  assert.deepEqual(ins.params, [TECH_MESH, [7, 8]]);
   assert.ok(db.log.some((q) => /SET scope_drop_at = now\(\)/.test(q.sql)));
   assert.ok(db.log.some((q) => /scope_drop_failures = scope_drop_failures \+ 1/.test(q.sql)));
   // Folgeversuche (Marke gesetzt): nur deleteUser, kein Trennen, keine Sitzungsabfrage.
@@ -977,7 +986,7 @@ test("Befund 2 (Review 3): Löschen scheitert → genau ein Trennen, Wiederholun
     assert.deepEqual(steps.filter((s) => s.startsWith("deleteUser")), [`deleteUser:${TECH_MESH}@emha`], `Versuch ${failures + 1}`);
     assert.ok(!db.log.some((q) => /FROM rmm_remote_sessions/.test(q.sql)), "keine Geräte zum Trennen gesucht");
   }
-  assert.equal(resets.length, 1, "fremde Sitzungen nie mehrfach getrennt");
+  assert.equal(resets.length, 2, "fremde Sitzungen nie mehrfach getrennt (je Gerät einmal)");
   assert.equal(audits.length, 1, "Verlauf genau beim 5. Fehlversuch");
   assert.equal(audits[0].action, "mesh-user-stuck");
   assert.match(audits[0].detail, /nicht abgleichbar/);
@@ -991,7 +1000,7 @@ test("Befund 2 (Review 3): Löschen scheitert → genau ein Trennen, Wiederholun
   await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps, { deleteFails: true }), async () => restricted(), { ...opts, logAudit: async (_d, e) => audits.push(e) });
   assert.deepEqual(steps, [`deleteUser:${TECH_MESH}@emha`]);
   assert.equal(audits.length, 1, "keine weitere Meldung");
-  assert.equal(resets.length, 1);
+  assert.equal(resets.length, 2);
   meshUsersLib.onSessionReset(null);
   // Und die Sperre in resetSessions kennt den Anlass (eine Stunde, auch erfolgreiche Befehle).
   const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "rmm", "remote-routes.js"), "utf8");
@@ -1000,6 +1009,104 @@ test("Befund 2 (Review 3): Löschen scheitert → genau ein Trennen, Wiederholun
   const g = grantDb();
   await meshUsersLib.openGrant(g, stepMesh([]), { identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t" });
   assert.match(g.log.find((q) => /INSERT INTO rmm_mesh_users/.test(q.sql)).sql, /scope_drop_at = NULL, scope_drop_failures = 0/);
+});
+
+// Nachprüfung Review 3, Befund 5: das EINE Trennen kann scheitern (alter Agent, Befehl abgelehnt, Abbruch).
+// Je (Benutzer, Gerät) ein Auftrag in rmm_mesh_user_resets: angefordert erst, wenn ein REMOTE_RESET-Befehl
+// existiert; bestätigt, wenn er „success“/„warning“ meldet. Sonst höchstens 3 Befehle, frühestens stündlich,
+// dann Verlauf „Sitzung nicht trennbar“ und Ruhe.
+function resetWorld() {
+  const state = { resets: new Map(), commands: [], clock: Date.UTC(2026, 11, 8, 12, 0, 0) };
+  const key = (u, a) => `${u}|${a}`;
+  const db = {
+    async query(sql, params = []) {
+      if (/FROM rmm_mesh_user_resets r/.test(sql)) {
+        const rows = [...state.resets.values()].filter((r) => !r.confirmed_at && !r.gave_up_at && (!params[0] || r.mesh_user === params[0]))
+          .map((r) => ({ ...r, status: (state.commands.find((c) => c.id === r.command_id) || {}).status || null, hostname: `PC-${r.agent_id}`, customer_id: 3 }));
+        return { rows };
+      }
+      if (/INSERT INTO rmm_mesh_user_resets/.test(sql)) {
+        for (const a of params[1]) if (!state.resets.has(key(params[0], a))) state.resets.set(key(params[0], a), { mesh_user: params[0], agent_id: a, attempts: 0, last_at: null, command_id: null });
+        return { rows: [] };
+      }
+      if (/SET confirmed_at/.test(sql)) { state.resets.get(key(params[0], params[1])).confirmed_at = new Date(state.clock); return { rows: [] }; }
+      if (/SET gave_up_at/.test(sql)) { state.resets.get(key(params[0], params[1])).gave_up_at = new Date(state.clock); return { rows: [] }; }
+      if (/SET attempts = attempts \+ 1/.test(sql)) {
+        const r = state.resets.get(key(params[0], params[1]));
+        r.attempts++; r.last_at = params[2]; r.command_id = params[3];
+        return { rows: [] };
+      }
+      if (/SELECT id FROM rmm_commands/.test(sql)) {
+        const c = state.commands.filter((x) => x.agent_id === params[0] && x.created_at > params[1].getTime()).at(-1);
+        return { rows: c ? [{ id: c.id }] : [] };
+      }
+      return { rows: [] };
+    },
+  };
+  return { state, db };
+}
+
+test("Befund 5 (Nachprüfung): Trennen erst bestätigt bei Erfolg des Befehls; dauerhaft scheiternd über 48 h → höchstens 3 Befehle je Gerät", async (t) => {
+  withEnforce(t, "on");
+  for (const mode of ["failed", "refused"]) {
+    const { state, db } = resetWorld();
+    const calls = [];
+    // „failed“: Befehl entsteht, der Agent meldet Fehler. „refused“: zu alter Agent, kein Befehl.
+    meshUsersLib.onSessionReset(async (_db, ids) => {
+      calls.push(ids[0]);
+      if (mode === "refused") return 0;
+      state.commands.push({ id: state.commands.length + 1, agent_id: ids[0], status: "failed", created_at: state.clock });
+      return 1;
+    });
+    await db.query("INSERT INTO rmm_mesh_user_resets", [TECH_MESH, [7, 8]]);
+    const audits = [];
+    for (let min = 0; min <= 48 * 60; min++) {
+      await meshUsersLib.retryTechResets(db, { now: state.clock, logAudit: async (_d, e) => audits.push(e) });
+      state.clock += 60000;
+    }
+    for (const a of [7, 8]) assert.ok(calls.filter((x) => x === a).length <= 3, `${mode}: Gerät ${a} höchstens 3-mal getrennt`);
+    assert.equal(calls.length, 6, mode);
+    assert.equal(state.commands.length, mode === "failed" ? 6 : 0);
+    assert.equal(audits.length, 2, `${mode}: je Gerät einmal „Sitzung nicht trennbar“`);
+    assert.equal(audits[0].action, "mesh-reset-stuck");
+    assert.match(audits[0].detail, /Sitzung nicht trennbar/);
+    assert.match(audits[0].detail, /PC-7/);
+    assert.match(audits[0].detail, /nicht abgleichbar/);
+    // Abstand: zweiter Versuch frühestens nach einer Stunde.
+    meshUsersLib.onSessionReset(null);
+  }
+});
+
+test("Befund 5 (Nachprüfung): Erfolg bestätigt (keine Wiederholung); laufender Befehl wartet; Abbruch vor dem Befehl zählt nicht", async (t) => {
+  withEnforce(t, "on");
+  const { state, db } = resetWorld();
+  let fail = true;
+  const calls = [];
+  meshUsersLib.onSessionReset(async (_db, ids) => {
+    calls.push(ids[0]);
+    if (fail) throw new Error("Datenbank weg"); // Abbruch zwischen Marke und Befehl
+    state.commands.push({ id: state.commands.length + 1, agent_id: ids[0], status: "queued", created_at: state.clock });
+    return 1;
+  });
+  await db.query("INSERT INTO rmm_mesh_user_resets", [TECH_MESH, [7]]);
+  const r1 = await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.ok(r1.errors.some((e) => /Datenbank weg/.test(e)));
+  assert.equal(state.resets.get(`${TECH_MESH}|7`).attempts, 0, "nicht als angefordert gezählt");
+  fail = false;
+  state.clock += 60000;
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.equal(state.resets.get(`${TECH_MESH}|7`).attempts, 1, "im nächsten Lauf nachgeholt");
+  // Befehl läuft noch: warten, auch nach über einer Stunde kein zweiter.
+  state.clock += 2 * 3600000;
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.equal(calls.length, 2);
+  state.commands[0].status = "success";
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.ok(state.resets.get(`${TECH_MESH}|7`).confirmed_at, "bestätigt");
+  state.clock += 5 * 3600000;
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.equal(calls.length, 2, "nach Bestätigung nie wieder");
+  meshUsersLib.onSessionReset(null);
 });
 
 // Review kke-fern3, Befund 4: Oberfläche (Gruppe admins) und Hintergrund (Superuser laut Verzeichnis)

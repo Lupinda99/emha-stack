@@ -722,6 +722,9 @@ async function dropRestrictedTechUsers(db, mesh, scopeFor, {
 } = {}) {
   const out = { deleted: [], errors: [] };
   if (require("@emha/stack-core/stack-scope").scopeEnforce() !== "on" || !scopeFor) return out;
+  // Offene Trenn-Aufträge früherer Läufe (auch schon gelöschter Benutzer) — unabhängig von settings.
+  const pend = await retryTechResets(db, { logAudit, now });
+  out.errors.push(...pend.errors);
   const perms = require("@emha/stack-core/stack-perms");
   const h = (health || perms.scopeHealth)();
   if (!h || h.state !== "ok") {
@@ -771,14 +774,93 @@ async function dropRestrictedTechUsers(db, mesh, scopeFor, {
   return out;
 }
 
+// Trenn-Aufträge (rmm_mesh_user_resets, Nachprüfung Review 3, Befund 5). Je (Benutzer, Gerät):
+//   Befehl meldet success/warning                → bestätigt, nie wieder;
+//   Befehl wartet/läuft (queued, delivered, …)   → warten;
+//   kein Befehl, fehlgeschlagen/abgelaufen/abgelehnt → neuer Versuch, frühestens RESET_RETRY_MS nach dem letzten,
+//                                                    höchstens RESET_MAX Befehle; danach Verlauf „Sitzung nicht
+//                                                    trennbar“ (Gerät), Logzeile „nicht abgleichbar“, Ruhe.
+// Als angefordert zählt ein Versuch erst, wenn der Befehl angelegt ist; wirft das Anlegen (Abbruch), zählt er nicht.
+// resetSessions (remote-routes.js) legt für denselben Anlass binnen einer Stunde keinen zweiten Befehl an.
+const RESET_MAX = 3;
+const RESET_RETRY_MS = 60 * 60 * 1000;
+const RESET_DONE = ["success", "warning"];
+const RESET_WAIT = ["awaiting_signature", "held", "queued", "delivered", "running"];
+
+async function retryTechResets(db, { meshUser = null, logAudit = null, now = Date.now() } = {}) {
+  const out = { sent: 0, confirmed: 0, gaveUp: 0, errors: [] };
+  const { rows } = await db.query(
+    `SELECT r.mesh_user, r.agent_id, r.attempts, r.last_at, r.command_id, c.status, a.hostname, a.customer_id, a.general_device_id
+       FROM rmm_mesh_user_resets r
+       LEFT JOIN rmm_commands c ON c.id = r.command_id
+       LEFT JOIN rmm_agents a ON a.id = r.agent_id
+      WHERE r.confirmed_at IS NULL AND r.gave_up_at IS NULL AND ($1::text IS NULL OR r.mesh_user = $1)`,
+    [meshUser]);
+  for (const r of rows) {
+    if (r.command_id && RESET_DONE.includes(r.status)) {
+      await db.query(`UPDATE rmm_mesh_user_resets SET confirmed_at = now() WHERE mesh_user = $1 AND agent_id = $2`, [r.mesh_user, r.agent_id]);
+      out.confirmed++;
+      continue;
+    }
+    if (r.command_id && RESET_WAIT.includes(r.status)) continue;
+    const attempts = Number(r.attempts) || 0;
+    if (attempts >= RESET_MAX) {
+      await db.query(`UPDATE rmm_mesh_user_resets SET gave_up_at = now() WHERE mesh_user = $1 AND agent_id = $2`, [r.mesh_user, r.agent_id]);
+      out.gaveUp++;
+      const device = r.hostname || `Agent ${r.agent_id}`;
+      console.error(`Fernsteuerung: Sitzung von ${r.mesh_user} auf ${device} nach ${RESET_MAX} Versuchen nicht trennbar — nicht abgleichbar`);
+      if (logAudit) {
+        await logAudit(db, {
+          customerId: r.customer_id || undefined, entityType: "rmm_remote_sessions", entityName: device, action: "mesh-reset-stuck",
+          agentId: r.agent_id, deviceId: r.general_device_id || undefined, result: "error", actor: "Aufräumlauf",
+          detail: `Sitzung nicht trennbar: ${device} (Konto mit Kundenbeschränkung, ${r.mesh_user}) — ${RESET_MAX} Trenn-Befehle ohne Erfolg, nicht abgleichbar. Fernsteuerung am Gerät von Hand beenden oder den Mesh-Agenten neu starten.`,
+        }).catch(() => {});
+      }
+      continue;
+    }
+    if (attempts > 0 && r.last_at && now - new Date(r.last_at).getTime() < RESET_RETRY_MS) continue;
+    if (!sessionReset) continue;
+    try {
+      await sessionReset(db, [Number(r.agent_id)], { actor: "Aufräumlauf", reason: "kundenkreis-beschraenkt" });
+    } catch (err) {
+      out.errors.push(`Trennen auf Agent ${r.agent_id} nicht angefordert: ${reasonOf(err)}`);
+      continue; // Abbruch: zählt nicht, der nächste Lauf versucht es
+    }
+    const cmd = (await db.query(
+      `SELECT id FROM rmm_commands WHERE agent_id = $1 AND type = 'REMOTE_RESET' AND created_at > $2 ORDER BY created_at DESC LIMIT 1`,
+      [Number(r.agent_id), new Date(now - RESET_RETRY_MS)])).rows[0];
+    await db.query(
+      `UPDATE rmm_mesh_user_resets SET attempts = attempts + 1, last_at = $3, command_id = $4 WHERE mesh_user = $1 AND agent_id = $2`,
+      [r.mesh_user, r.agent_id, new Date(now), cmd ? cmd.id : null]);
+    out.sent++;
+  }
+  return out;
+}
+
 async function dropTechUser(db, mesh, u, { first, failures, logAudit }) {
   const out = { deleted: false, errors: [] };
   const reason = "kundenkreis-beschraenkt";
-  // Marke zuerst: ein Abbruch mitten im ersten Versuch darf nie zu einem zweiten Trennen führen.
+  // Beim ersten Versuch je Gerät einen Trenn-Auftrag anlegen (Nachprüfung Review 3, Befund 5): VOR der Marke,
+  // damit ein Abbruch dazwischen im nächsten Lauf neu beginnt. Getrennt wird nur über retryTechResets — je
+  // Gerät höchstens 3 Befehle, frühestens stündlich, bis der Agent Erfolg meldet.
+  if (first) {
+    const agents = await agentsToReset(db, { meshUser: u.mesh_user }, []);
+    await db.query(`DELETE FROM rmm_mesh_user_resets WHERE mesh_user = $1`, [u.mesh_user]);
+    if (agents.length) {
+      await db.query(
+        `INSERT INTO rmm_mesh_user_resets (mesh_user, agent_id) SELECT $1, unnest($2::int[]) ON CONFLICT DO NOTHING`,
+        [u.mesh_user, agents]);
+    }
+  }
+  // Marke: Rechte sind entzogen und Trenn-Aufträge angelegt — Wiederholungen löschen nur noch den Benutzer.
   await db.query(`UPDATE rmm_mesh_users SET scope_drop_at = now() WHERE mesh_user = $1`, [u.mesh_user]);
-  // Rechte entziehen; Geräte trennen nur beim ersten Versuch (Review kke-fern3, Befund 2).
-  const revoked = await revokeGrants(db, mesh, { filter: { meshUser: u.mesh_user }, reason, actor: "Aufräumlauf", endSessions: first });
+  // Rechte entziehen, ohne selbst zu trennen (Review kke-fern3, Befund 2).
+  const revoked = await revokeGrants(db, mesh, { filter: { meshUser: u.mesh_user }, reason, actor: "Aufräumlauf", endSessions: false });
   out.errors.push(...(revoked.errors || []));
+  if (first) {
+    const r = await retryTechResets(db, { meshUser: u.mesh_user, logAudit });
+    out.errors.push(...r.errors);
+  }
   let error = "";
   try {
     await mesh.withSession(async (c) => { await c.deleteUser(u.mesh_user); });
@@ -891,7 +973,7 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null, scopeFor
 
 module.exports = {
   identityOf, openGrant, revokeGrants, revokeOutsideScope, watchShares, retryShareRemovals, dropRestrictedTechUsers,
-  SHARE_REMOVE_ALERT, UNCHECKABLE_MS, DROP_STREAK, DROP_ALERT, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  SHARE_REMOVE_ALERT, UNCHECKABLE_MS, DROP_STREAK, DROP_ALERT, retryTechResets, RESET_MAX, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
   syncPendingDetailed, onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
   MISSING_RETRY_HOURS, MISSING_CLOSE_DAYS,
 };
