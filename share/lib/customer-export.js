@@ -4,6 +4,7 @@
 // nur, was eine Übergabeliste braucht. share hat keine Kundentabelle: gefiltert wird über
 // customerCentralId der Freigabe; kennt share den Kunden gar nicht, ist das Ergebnis found=false.
 "use strict";
+const { plural } = require("@emha/stack-core/plural");
 
 const iso = (ts) => (ts ? new Date(Number(ts)).toISOString() : null);
 
@@ -39,7 +40,7 @@ function buildShareExport(entries, centralId, envelope, { now = Date.now() } = {
     ["ticket", "Ticket"], ["passwortgeschuetzt", "Passwortgeschützt"], ["downloads", "Downloads"], [(r) => r.dateien.length, "Dateien"],
   ]);
   const inactive = mine.length - active.length;
-  if (inactive) envelope.note(`${inactive} weitere Freigabe(n) abgelaufen oder deaktiviert — nicht aufgeführt.`);
+  if (inactive) envelope.note(`${plural(inactive, "weitere Freigabe ist", "weitere Freigaben sind")} abgelaufen oder deaktiviert — nicht aufgeführt.`);
   envelope.note("Nur die Liste der aktiven Freigaben; Dateiinhalte und Links sind nicht im Paket. Vor der Übergabe in share deaktivieren.");
 }
 

@@ -12,6 +12,7 @@
 // branding/ — nur reine Dateinamen. Idempotent: ein zweiter Lauf findet nichts und schreibt nicht.
 "use strict";
 const path = require("path");
+const { plural } = require("@emha/stack-core/plural");
 const fsDefault = require("fs");
 
 function safeName(name) {
@@ -57,8 +58,8 @@ async function purgeCustomerShares({ store, purged, fs = fsDefault, log = consol
   }
   total.shares = removed.length;
   total.customers = perCustomer.size;
-  for (const [id, n] of perCustomer) log.log(`share: ${n} Freigabe(n) des endgültig gelöschten Kunden ${id} entfernt`);
-  log.log(`share: Kunden-Purge: ${total.shares} Freigaben, ${total.files} Dateien gelöscht`);
+  for (const [id, n] of perCustomer) log.log(`share: ${plural(n, "Freigabe", "Freigaben")} des endgültig gelöschten Kunden ${id} entfernt`);
+  log.log(`share: Kunden-Purge: ${plural(total.shares, "Freigabe", "Freigaben")}, ${plural(total.files, "Datei", "Dateien")} gelöscht`);
   return total;
 }
 

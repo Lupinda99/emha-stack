@@ -7,6 +7,7 @@
 // optional `brandName` (falls back to BRAND_NAME, then DOMAIN, then "localhost") so a caller —
 // server.js in production, or a test with a throwaway value — can pin exactly what shows up in
 // the page title, footer and upload-request copy without an env var round-trip.
+const { plural } = require("@emha/stack-core/plural");
 const DOMAIN = process.env.DOMAIN || "localhost";
 const DEFAULT_BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
@@ -31,7 +32,7 @@ function formatRelativeExpiry(expiresAt, now = Date.now()) {
   const hours = Math.round(ms / 3600e3);
   if (hours < 1) return "läuft in < 1 Std. ab";
   if (hours < 24) return `läuft in ${hours} Std. ab`;
-  return `läuft in ${Math.round(hours / 24)} Tag(en) ab`;
+  return `läuft in ${plural(Math.round(hours / 24), "Tag", "Tagen")} ab`;
 }
 
 const ICONS = {
@@ -154,7 +155,7 @@ function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
       <div class="center">
         ${entry.brandingLogoUrl ? `<img class="logo-img" src="${escapeHtml(entry.brandingLogoUrl)}" alt="">` : `<div class="icon-big">${ICONS.file}</div>`}
         <h1>${escapeHtml(entry.title)}</h1>
-        <p class="sub">${multi ? `${files.length} Dateien · ${formatSize(totalSize)}` : formatSize(totalSize)} · ${formatRelativeExpiry(entry.expiresAt)}</p>
+        <p class="sub">${multi ? `${plural(files.length, "Datei", "Dateien")} · ${formatSize(totalSize)}` : formatSize(totalSize)} · ${formatRelativeExpiry(entry.expiresAt)}</p>
         ${entry.senderName ? `<p class="sub">Gesendet von ${escapeHtml(entry.senderName)}</p>` : ""}
       </div>
       ${entry.message ? `<div class="msg">${escapeHtml(entry.message)}</div>` : ""}
@@ -200,7 +201,7 @@ function requestPage({ entry, error, senderName, message, done, brandName = DEFA
           <input type="text" id="req-note" name="note" value="${escapeHtml(message || "")}">
           ${entry.passwordHash ? `<label class="label" for="req-password">Passwort</label><input type="password" id="req-password" name="password" required>` : ""}
           <label for="req-file-input" id="req-drop-zone" class="drop-zone">
-            <span>Datei(en) hierher ziehen oder <span class="text-link" style="color:var(--accent);text-decoration:underline;">zum Hochladen auswählen</span></span>
+            <span>Dateien hierher ziehen oder <span class="text-link" style="color:var(--accent);text-decoration:underline;">zum Hochladen auswählen</span></span>
             <input type="file" id="req-file-input" name="file" class="sr-only" multiple>
           </label>
           <div id="req-queue"></div>

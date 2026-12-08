@@ -14,7 +14,7 @@ const escapeHtml = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;")
 const code = `${cut("const ROUTE_AREA_NAMES", "// Kein Zugriff auf die App selbst")}
   return { routeAreaName, accessOrMissingHtml };`;
 const fns = new Function("escapeHtml", "routeNoticeHtml", "window", `${code}`);
-const build = (hash) => fns(escapeHtml, (status, title, intro) => JSON.stringify({ status, title, intro }), { location: { hash } });
+const build = (hash) => fns(escapeHtml, (status, title, intro, next, action, permission) => JSON.stringify({ status, title, intro, permission }), { location: { hash } });
 
 test("Ansicht aus der Adresse: RMM-Seiten, Kundenreiter, sonst allgemein", () => {
   const n = (hash) => build(hash).routeAreaName(hash);
@@ -34,7 +34,8 @@ test("403: Titel „Kein Zugriff auf …“, Text nennt das fehlende Recht (mit 
   const page = (hash, err) => JSON.parse(build(hash).accessOrMissingHtml(err));
   const p = page("#/rmm/alarme", { status: 403, data: { permission: "rmm.view", permissionLabel: "RMM ansehen" } });
   assert.deepEqual([p.status, p.title], [403, "Kein Zugriff auf die Alarme"]);
-  assert.equal(p.intro, "Dafür fehlt dir das Recht „RMM ansehen“ (rmm.view).");
+  assert.equal(p.intro, "Dafür fehlt dir das Recht „RMM ansehen“.");
+  assert.equal(p.permission, "rmm.view", "Schlüssel bleibt maschinenlesbar (data-permission)");
   // Ohne Angabe der Antwort (älterer Server, andere 403): allgemeiner Satz, Titel trotzdem mit Ansicht.
   const q = page("#/kunden/33/rmm", { status: 403, data: {} });
   assert.equal(q.title, "Kein Zugriff auf die RMM-Einstellungen des Kunden");

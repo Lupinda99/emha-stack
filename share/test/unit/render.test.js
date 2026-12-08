@@ -16,7 +16,7 @@ test("formatRelativeExpiry reports expired vs. hours vs. days", () => {
   const now = 1_000_000_000_000;
   assert.equal(render.formatRelativeExpiry(now - 1, now), "abgelaufen");
   assert.equal(render.formatRelativeExpiry(now + 3 * 3600e3, now), "läuft in 3 Std. ab");
-  assert.equal(render.formatRelativeExpiry(now + 3 * 24 * 3600e3, now), "läuft in 3 Tag(en) ab");
+  assert.equal(render.formatRelativeExpiry(now + 3 * 24 * 3600e3, now), "läuft in 3 Tagen ab");
 });
 
 test("invalidPage renders a self-contained page with the given reason", () => {

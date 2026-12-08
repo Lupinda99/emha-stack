@@ -422,6 +422,7 @@
       return;
     }
     const head = type === "link" ? esc(item.title || item.short_code) : esc(item.name);
+    g.setDocTitle(type === "link" ? item.title || item.short_code : item.name);
     const rangeId = "range-slot";
     document.getElementById("detail").innerHTML = `
       <h2>${head}</h2>

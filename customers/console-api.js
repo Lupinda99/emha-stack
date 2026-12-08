@@ -139,6 +139,8 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
 
   const searchLimiter = createRateLimiter({ limit: SEARCH_LIMIT_PER_MIN });
   const attentionLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
+  // Eigenes Kontingent: jeder Dashboard-Start fragt /attention und /deadlines (Durchklick 2026-12-08 Nr. 26).
+  const deadlinesLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   const myTicketsLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   const assistantLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   // Ohne Benutzernamen (theoretisch: Caddy hat ihn nicht gesetzt) zählt die Anfrage auf einen
@@ -282,7 +284,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
   // Dashboard (Kachel „Fristen ≤ 30 Tage" über ALLE Kunden — ohne `customer`). `count=1` reicht nur Zahlen
   // weiter (kein Zeilenmaterial an eine Kachel). Nur Module, die der Nutzer sehen darf; ein Ausfall steht in
   // `degraded`, nie als stille Null.
-  router.get("/deadlines", limitBy(attentionLimiter), safe(async (req, res) => {
+  router.get("/deadlines", limitBy(deadlinesLimiter), safe(async (req, res) => {
     const c = ctx(req);
     const parsed = parseFristenDays(req.query.days);
     if (parsed.error) return res.status(400).json({ error: parsed.error });

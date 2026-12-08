@@ -323,7 +323,7 @@ let rmmSoftwareTab = "katalog";
 async function renderRmmSoftware() {
   const view = document.getElementById("view");
   // Ohne das Recht Software ansehen sofort die Sperrseite: sonst lädt die Ansicht den Katalog und läuft in ein 403.
-  if (!can("rmm.software.read")) { await rmmRenderDenied("Softwarekatalog", null, "Software ansehen"); return; }
+  if (!can("rmm.software.read")) { await rmmRenderDenied("Softwarekatalog", null, "Software ansehen", "rmm.software.read"); return; }
   if (rmmSoftwareTab === "katalog") {
     await renderRmmSoftwareCatalog();
   } else {

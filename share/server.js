@@ -18,6 +18,7 @@ require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem ander
 require("@emha/stack-core/customers-caller").install({ app: "share" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { plural } = require("@emha/stack-core/plural");
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
@@ -352,7 +353,7 @@ function announceUpload(entry, { senderName, count, filename }) {
   const subject = count === 1 ? `Neue Datei bei „${entry.title}“` : `Neue Dateien bei „${entry.title}“`;
   const text = count === 1 && filename
     ? `${senderName || "Jemand"} hat eine Datei zu deiner Anfrage „${entry.title}“ hochgeladen: ${filename}`
-    : `${senderName || "Jemand"} hat ${count} Datei(en) zu deiner Anfrage „${entry.title}“ hochgeladen.`;
+    : `${senderName || "Jemand"} hat ${plural(count, "Datei", "Dateien")} zu deiner Anfrage „${entry.title}“ hochgeladen.`;
   const bucket = Math.floor(Date.now() / ACTIVITY_BUCKET_MS);
   const url = `${PUBLIC_BASE_URL}/?share=${encodeURIComponent(entry.id)}`;
   if (entry.notifyOnUpload) {
@@ -542,7 +543,7 @@ setInterval(expireStaleUploads, 5 * 60e3).unref();
 // alles weg. Danach stündlich, was keiner Sitzung gehört und älter als ein Tag ist (auch
 // abgebrochene Multipart-Uploads von /u/:token/simple).
 const tmpSwept = transfer.sweepTmpDir(TMP_DIR, new Set());
-if (tmpSwept) console.log(`share: ${tmpSwept} verwaiste Teildatei(en) aus tmp/ entfernt.`);
+if (tmpSwept) console.log(`share: ${plural(tmpSwept, "verwaiste Teildatei", "verwaiste Teildateien")} aus tmp/ entfernt.`);
 setInterval(() => {
   const active = new Set([...pendingUploads.values()].map((u) => u.tmpPath));
   transfer.sweepTmpDir(TMP_DIR, active, { minAgeMs: CHUNK_SESSION_MAX_AGE_MS });
@@ -1678,7 +1679,7 @@ setInterval(() => {
       }
       if (keep.length === items.length) return store.UNCHANGED;
       items.splice(0, items.length, ...keep);
-      console.log(`share: Aufraeumjob — ${purgedTrash} aus dem Papierkorb, ${purgedStale} lange abgelaufene Freigabe(n) entfernt.`);
+      console.log(`share: Aufraeumjob — ${purgedTrash} aus dem Papierkorb, ${plural(purgedStale, "lange abgelaufene Freigabe", "lange abgelaufene Freigaben")} entfernt.`);
     })
     .catch((err) => console.error("share: Aufraeumjob fehlgeschlagen", err));
 }, 10 * 60 * 1000);

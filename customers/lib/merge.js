@@ -10,7 +10,9 @@
 // genau das, bevor jemand den Knopf drückt.
 "use strict";
 const { nextVersion, logChange } = require("./db");
+const { plural } = require("@emha/stack-core/plural");
 const { LIMITS } = require("./validate");
+const { replaceWord } = require("./changes");
 
 // Stammdatenfelder, die aus der Quelle übernommen werden, WENN das Ziel dort leer ist.
 const ADOPTABLE = [
@@ -172,7 +174,7 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 3. Notizen anhängen, mit Herkunftszeile — sonst weiß später niemand, woher der Absatz kommt.
     if (plan.notesAppended) {
       const current = db.prepare("SELECT notes FROM customers WHERE id = ?").get(target.id).notes || "";
-      const header = `Aus zusammengeführtem Kunden „${source.name}“${source.number ? ` (${source.number})` : ""}:`;
+      const header = `Aus zusammengeführtem Kunden ${customerLabel(source)}:`;
       const combined = `${current ? current.trimEnd() + "\n\n" : ""}${header}\n${source.notes}`.slice(0, LIMITS.notes);
       db.prepare("UPDATE customers SET notes = ? WHERE id = ?").run(combined, target.id);
     }
@@ -208,11 +210,65 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 
-    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}${plan.billingConflicts.length ? `; abweichend, Ziel behält: ${plan.billingConflicts.map((c) => `${c.label} ${c.kept} (Quelle ${c.dropped})`).join(", ")}` : ""}` });
+    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde ${customerLabel(source)} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plural(plan.tagsAdded.length, "Tag", "Tags")}, ${plural(plan.customFieldsAdopted.length, "Zusatzfeld", "Zusatzfelder")}${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}${plan.billingConflicts.length ? `; abweichend, Ziel behält: ${plan.billingConflicts.map((c) => `${c.label} ${c.kept} (Quelle ${c.dropped})`).join(", ")}` : ""}` });
     return db.prepare("SELECT * FROM customers WHERE id = ?").get(target.id);
   })();
 
   return { value: { target: result, plan } };
 }
 
-module.exports = { mergeCustomers, mergePreview, ADOPTABLE, BILLING_ADOPTABLE, parseTags, parseCustomJson };
+
+// „„Name“ (Nummer)“ — so steht die Quelle einer Zusammenführung im Protokoll des Ziels und im Kopf der
+// angehängten Notizen. Genau diese Form sucht hideForeignSources() wieder heraus.
+function customerLabel(c) {
+  return `„${c.name}“${c.number ? ` (${c.number})` : ""}`;
+}
+
+// Review rest L4: Name und Nummer eines zusammengeführten Kunden außerhalb des Kreises stehen sonst im
+// Protokoll („Kunde … hierher zusammengeführt“) und im Notizkopf des Ziels — auch wenn mergedFrom
+// gefiltert ist. Für Konten mit Kundenkreis werden beide Stellen neutral: der Eintrag nennt „Ein anderer
+// Kunde“, und die Abweichungen der Abrechnung der Quelle („Quelle …“) entfallen. Unbeschränkte und der
+// Probebetrieb (scope.has = wahr) bekommen alles wie bisher. Bearbeitet nur die Antwort, nie die Daten.
+function hideForeignSources(db, scope, customerId, { changes = null, notes = null, q = null } = {}) {
+  const foreign = db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(customerId).filter((c) => !scope.has(c.id));
+  if (!foreign.length) return { changes, notes };
+  const NEUTRAL = "ein anderer Kunde";
+  // Name und Nummer der Quelle überall im Text ersetzen (ganze Wörter): im Zusammenführungs-Eintrag, aber auch
+  // in der Vorgeschichte der Quelle, die bei der Zusammenführung ins Protokoll des Ziels wandert
+  // („Kunde angelegt: …“, Umbenennungen).
+  const scrub = (text) => {
+    if (typeof text !== "string") return text;
+    let out = text;
+    for (const f of foreign) {
+      out = out.split(customerLabel(f)).join(`„${NEUTRAL}“`);
+      if (f.name) out = replaceWord(out, f.name, NEUTRAL);
+      if (f.number) out = replaceWord(out, f.number, "Nr. entfernt");
+    }
+    return out;
+  };
+  const outChanges = Array.isArray(changes) ? changes.map((c) => {
+    let summary = c.summary;
+    for (const f of foreign) {
+      const head = `Kunde ${customerLabel(f)} hierher zusammengeführt`;
+      if (typeof summary !== "string" || !summary.startsWith(head)) continue;
+      const rest = summary.slice(head.length);
+      const cut = rest.indexOf("; abweichend, Ziel behält:");
+      summary = `Ein anderer Kunde hierher zusammengeführt${cut >= 0 ? rest.slice(0, cut) : rest}`;
+      break;
+    }
+    summary = scrub(summary);
+    const diff = Array.isArray(c.diff) ? c.diff.map((d) => (d && (typeof d.from === "string" || typeof d.to === "string") ? Object.assign({}, d, { from: scrub(d.from), to: scrub(d.to) }) : d)) : c.diff;
+    const same = summary === c.summary && JSON.stringify(diff) === JSON.stringify(c.diff);
+    return same ? c : Object.assign({}, c, { summary, diff });
+  }).filter((c, i) => {
+    // Die Suche (listChanges q) lief auf dem Originaltext: ein Treffer allein im verborgenen Namen darf den
+    // Eintrag nicht in die Liste holen — das wäre die Namensprobe durch die Hintertür.
+    if (!q || c === changes[i]) return true;
+    return `${c.summary} ${c.actor || ""} ${JSON.stringify(c.diff || [])}`.toLowerCase().includes(String(q).slice(0, 100).toLowerCase());
+  }) : changes;
+  let outNotes = notes;
+  if (typeof notes === "string") for (const f of foreign) outNotes = outNotes.split(`Aus zusammengeführtem Kunden ${customerLabel(f)}:`).join("Aus einem zusammengeführten Kunden:");
+  return { changes: outChanges, notes: outNotes };
+}
+
+module.exports = { mergeCustomers, mergePreview, hideForeignSources, ADOPTABLE, BILLING_ADOPTABLE, parseTags, parseCustomJson };

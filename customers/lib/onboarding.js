@@ -27,6 +27,7 @@
 // window.stack.url(app) die Adresse (Bauregel: kein Hostname im Code).
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { plural } = require("@emha/stack-core/plural");
 
 const STEPS = [
   { key: "stammdaten", label: "Stammdaten vollständig", required: true, mode: "check", skippable: false, hint: "Name, Straße, PLZ, Ort und E-Mail oder Telefon im Stammsatz." },
@@ -169,7 +170,7 @@ function interpretSummary(key, r, appLabel) {
     }
     case "wissen": {
       const n = countOf(items, "KB-Einträge");
-      return n > 0 ? { state: "done", detail: `${n} Einträge in know` } : { keep: true, detail: "Noch kein Eintrag in know" };
+      return n > 0 ? { state: "done", detail: `${plural(n, "Eintrag", "Einträge")} in know` } : { keep: true, detail: "Noch kein Eintrag in know" };
     }
     case "notfall": {
       const n = countOf(items, "Notfallhandbuch");

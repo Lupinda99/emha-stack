@@ -517,8 +517,8 @@ if (typeof window !== "undefined" && window.stackRowMenu) {
   });
 }
 
-function ovNoAccessHtml(title, right) {
-  return rmmNoAccessHtml(title, { right, head: false });
+function ovNoAccessHtml(title, right, key) {
+  return rmmNoAccessHtml(title, { right, key, head: false });
 }
 
 function ovErrorHtml(err) {
@@ -639,7 +639,7 @@ function ovFootHtml(shown, total, more, noun, pageSize) {
 
 async function ovMountPatching(host, scope, query) {
   const O = window.dokuOverview;
-  if (!can("rmm.view")) { host.innerHTML = ovNoAccessHtml("Patching", "RMM ansehen (rmm.view)"); return; }
+  if (!can("rmm.view")) { host.innerHTML = ovNoAccessHtml("Patching", "RMM ansehen", "rmm.view"); return; }
   const st = O.parsePatchState(query);
   const S = { rows: [], total: 0, counts: {}, categories: [], seq: 0 };
   host.innerHTML = loadingHtml("Lädt Updates …");
@@ -751,7 +751,7 @@ let ovCustomerSlug = "";
 
 async function ovMountSoftware(host, scope, query) {
   const O = window.dokuOverview;
-  if (!can("rmm.software.read")) { host.innerHTML = ovNoAccessHtml("Software", "Software ansehen (rmm.software.read)"); return; }
+  if (!can("rmm.software.read")) { host.innerHTML = ovNoAccessHtml("Software", "Software ansehen", "rmm.software.read"); return; }
   const st = O.parseSoftwareState(query);
   const S = { rows: [], total: 0, counts: null, coverage: null, program: null, seq: 0 };
   const base = O.baseHash("software", scope);
@@ -864,7 +864,7 @@ async function ovMountSoftware(host, scope, query) {
 // der Kartenzeile (Gerät: „Alle Änderungen des Kunden“).
 async function ovMountActivity(host, scope, query, opts = {}) {
   const O = window.dokuOverview;
-  if (!can("rmm.view")) { host.innerHTML = ovNoAccessHtml("Aktivitäten", "RMM ansehen (rmm.view)"); return; }
+  if (!can("rmm.view")) { host.innerHTML = ovNoAccessHtml("Aktivitäten", "RMM ansehen", "rmm.view"); return; }
   // Auf einem Gerät gibt es keine Zeitgrenze als Vorgabe (der frühere Verlauf hatte keine): die letzten Einträge, „Mehr laden“ darüber hinaus.
   const defaultDays = scope.level === "device" ? null : 7;
   const st = O.parseActivityState(query, defaultDays);

@@ -52,6 +52,7 @@
       document.getElementById("d").innerHTML = `<p class="muted">Nicht gefunden.</p>`;
       return;
     }
+    g.setDocTitle(data.item.name);
     let sections = "";
     for (const [type, group] of Object.entries(data.carriers)) {
       if (!group.items.length) continue;

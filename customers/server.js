@@ -12,6 +12,7 @@
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
 const serviceAuth = require("@emha/stack-core/service-auth");
 serviceAuth.configure({ app: "customers" });
+const { plural } = require("@emha/stack-core/plural");
 const express = require("express");
 const PERMISSIONS = require("./lib/permissions");
 const path = require("path");
@@ -25,7 +26,8 @@ const { cockpit, withoutGatedItems } = require("./lib/cockpit");
 // Dieselbe Regel wie im Browser (public/kpi.js, UMD): RMM-Zeilen der Doku-Kachel nur mit rmm.view.
 const { withoutRmmItems } = require("./public/kpi");
 const { deadlines: fristenDeadlines, parseDays: parseFristenDays } = require("./lib/console/deadlines");
-const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./lib/merge");
+const merge = require("./lib/merge");
+const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = merge;
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const purgeQueue = require("./lib/portal-purge-queue");
@@ -1260,11 +1262,14 @@ function createApp(options = {}) {
     // beschränktes Konto weder ihre Kennung noch Name/Nummer (log: nur gemeldet, unverändert).
     const customer = customerOut(row);
     if (row.merged_into && !req.scope.has(row.merged_into)) customer.mergedInto = null;
+    // Review rest L4: auch Protokoll und Notizkopf nennen eine fremde Quelle nicht (lib/merge.js).
+    const shown = merge.hideForeignSources(db, req.scope, row.id, { changes: CHANGES.listChanges(db, row.id), notes: customer.notes });
+    customer.notes = shown.notes;
     res.json({
       logo: logos.info(db, row.id),
       customer,
       contacts: q.contactsOf.all(row.id).map(contactOut),
-      changes: CHANGES.listChanges(db, row.id),
+      changes: shown.changes,
       mergedFrom: req.scope.filterRows(db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(row.id), "id"),
     });
   });
@@ -1408,7 +1413,7 @@ function createApp(options = {}) {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     res.json({
-      changes: CHANGES.listChanges(db, row.id, { kind: req.query.kind || null, contactId: req.query.contactId || null, q: req.query.q || null, limit: req.query.limit }),
+      changes: merge.hideForeignSources(db, req.scope, row.id, { q: req.query.q || null, changes: CHANGES.listChanges(db, row.id, { kind: req.query.kind || null, contactId: req.query.contactId || null, q: req.query.q || null, limit: req.query.limit }) }).changes,
       kinds: CHANGES.KIND_LABELS,
     });
   });
@@ -1630,7 +1635,7 @@ function createApp(options = {}) {
         ORDER BY c.name COLLATE NOCASE, k.is_primary DESC, k.name COLLATE NOCASE`
     ).all(...(customerId ? [customerId] : []));
     const list = rows.map((r) => ({ ...contactOut(r), customerName: r.customer_name, customerNumber: r.customer_number }));
-    logChange(db, customerId, { actor: ctx.actor, app: "customers", kind: "kontakt", summary: `Ansprechpartner exportiert (CSV, ${list.length} Einträge)` });
+    logChange(db, customerId, { actor: ctx.actor, app: "customers", kind: "kontakt", summary: `Ansprechpartner exportiert (CSV, ${plural(list.length, "Eintrag", "Einträge")})` });
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="ansprechpartner.csv"`);
     res.send(CONTACTS_CSV.contactsToCsv(list));
@@ -1808,7 +1813,7 @@ function createApp(options = {}) {
       const missing = result.apps.filter((a) => a.status === "fehler").map((a) => a.app);
       logChange(db, row.id, {
         actor: ctx.actor, app: "customers", kind: "system", ts: Date.now(),
-        summary: `Export-Paket erstellt (${result.manifest.dateien.length} Dateien, ${Math.ceil(result.bytes / 1024)} KB${missing.length ? `; fehlt: ${missing.join(", ")}` : ""}), gültig 24 h`,
+        summary: `Export-Paket erstellt (${plural(result.manifest.dateien.length, "Datei", "Dateien")}, ${Math.ceil(result.bytes / 1024)} KB${missing.length ? `; fehlt: ${missing.join(", ")}` : ""}), gültig 24 h`,
       });
       const out = db.prepare("SELECT * FROM export_packages WHERE file = ?").get(result.file);
       res.status(201).json({ package: EXPORT_PKG.packageOut(out) });
@@ -2054,7 +2059,7 @@ function createApp(options = {}) {
     }
     if (days && days.value !== trashDays(db)) {
       setTrashDays(db, days.value);
-      logChange(db, null, { actor: ctx.actor, app: origin, summary: `Papierkorb-Frist auf ${days.value} Tage gesetzt` });
+      logChange(db, null, { actor: ctx.actor, app: origin, summary: `Papierkorb-Frist auf ${plural(days.value, "Tag", "Tage")} gesetzt` });
     }
     res.json(settingsOut());
   }
@@ -2255,7 +2260,7 @@ function createApp(options = {}) {
       report.messages.push({ line: row._line, level: "ok", name: v.value.name, text: `Angelegt als ${result.customer.number}` });
     }
     if (!dryRun && report.created > 0) {
-      logChange(db, null, { actor: ctx.actor, app: "customers", summary: `CSV-Import: ${report.created} Kunde(n) angelegt, ${report.skipped} übersprungen` });
+      logChange(db, null, { actor: ctx.actor, app: "customers", summary: `CSV-Import: ${plural(report.created, "Kunde", "Kunden")} angelegt, ${report.skipped} übersprungen` });
     }
     res.json(report);
   });

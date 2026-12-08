@@ -11,12 +11,24 @@ const centralCustomers = require("../central-customers");
 const trash = require("../trash");
 const { createCentralPermission } = require("../lib/central-permission");
 const { scopeOf, unrestricted } = require("../lib/rmm-scope");
+const rateLimit = require("../rate-limit");
 
-// 409 bei Namenskonflikt (Kundenstamm): `existing` nennt den vorhandenen Kunden — für Konten mit
-// Kundenbeschränkung nicht (er kann außerhalb ihres Kreises liegen; wie in status gebaut).
+// 409 bei Namenskonflikt (Kundenstamm): `existing` nennt den vorhandenen Kunden und der Text sagt „existiert
+// bereits“ — für Konten mit Kundenbeschränkung beides nicht (Review doku Nr. 4): der Kunde kann außerhalb
+// ihres Kreises liegen, und „existiert bereits“ wäre die Auskunft über einen geratenen Namen. Sie bekommen
+// eine neutrale Absage; dazu zählt namenLimit() ihre Namensänderungen und Anlagen je Stunde.
+const NAME_UNAVAILABLE = "Der Name ist nicht verfügbar.";
+const NAME_CHANGES_PER_HOUR = 10;
 function conflictBody(req, err) {
-  return unrestricted(scopeOf(req), "namenskonflikt") ? { error: err.message, existing: err.existing } : { error: err.message };
+  return unrestricted(scopeOf(req), "namenskonflikt") ? { error: err.message, existing: err.existing } : { error: NAME_UNAVAILABLE };
 }
+// true = über der Grenze (nur Beschränkte; Unbeschränkte zählen nicht). Erst NACH der Rechteprüfung aufrufen.
+function namenLimit(req, currentUser) {
+  // Fehlt req.scope (Riegel nicht eingehängt), gilt das Konto als beschränkt: im Zweifel bremsen.
+  return !(req.scope && unrestricted(req.scope, "namenskonflikt"))
+    && rateLimit.limitedWindow(`kundenname:${currentUser(req)}`, NAME_CHANGES_PER_HOUR, 3600000);
+}
+const NAME_LIMIT_BODY = { error: "Zu viele Namensänderungen in kurzer Zeit. Versuch es später erneut oder melde dich bei der Verwaltung." };
 
 module.exports = function register(app, deps) {
   const { SERVICE_READY, CUSTOMERS_URL, CustomersUnavailableError, UPLOAD_DIR, currentUser,
@@ -63,6 +75,7 @@ module.exports = function register(app, deps) {
       });
     }
     if (!(await centralPermission(req, "customers.anlegen"))) return denyCentral(res, "customers.anlegen");
+    if (namenLimit(req, currentUser)) return res.status(429).json(NAME_LIMIT_BODY);
     let local;
     try {
       // Anlegen geht IMMER zuerst zentral; erst wenn das gelingt, entsteht die lokale Zeile.
@@ -470,6 +483,7 @@ module.exports = function register(app, deps) {
     if (before.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const renamed = before.rows[0].name !== name;
     if (SERVICE_READY && renamed && !(await centralPermission(req, "customers.bearbeiten"))) return denyCentral(res, "customers.bearbeiten");
+    if (SERVICE_READY && renamed && namenLimit(req, currentUser)) return res.status(429).json(NAME_LIMIT_BODY);
     if (SERVICE_READY) {
       try {
         // Nur bei einer echten Namensänderung geht ein Aufruf zum Kundenstamm raus (gleiches Muster

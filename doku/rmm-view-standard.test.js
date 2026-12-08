@@ -112,7 +112,17 @@ test("Oberfläche: ohne rmm.view zeigt jede RMM-Ansicht „Kein Zugriff“ mit d
   vm.createContext(ctx);
   vm.runInContext(`${src.slice(start, end)}; this.out = rmmNoAccessHtml("Lagebild");`, ctx);
   assert.match(ctx.out, /<h2>Kein Zugriff<\/h2>/);
-  assert.match(ctx.out, /„RMM ansehen \(rmm\.view\)“/);
+  assert.match(ctx.out, /„RMM ansehen“/);
+  assert.doesNotMatch(ctx.out, /\(rmm\.view\)/, "Klartext statt Rechteschlüssel im Text (Durchklick 2026-12-07, Befund J)");
+  assert.match(ctx.out, /class="empty-state" data-permission="rmm\.view"/, "Schlüssel bleibt maschinenlesbar");
   assert.match(ctx.out, /class="view-header"/);
   assert.match(ctx.out, /class="empty-state"/);
+});
+
+test("Oberfläche: kein Sperrseiten-Aufruf trägt einen Rechteschlüssel in Klammern im Text", () => {
+  for (const f of ["rmm-fleet-ui.js", "rmm-overview-ui.js", "rmm-device-ui.js", "rmm-dashboard-ui.js", "rmm-signing-ui.js", "app-starter.js"]) {
+    const src = fs.readFileSync(path.join(__dirname, "public", f), "utf8");
+    const hits = src.split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l) && /(NoAccessHtml|rmmRenderDenied|RIGHT =|noRightHtml|Dafür fehlt dir das Recht|brauchen das Recht)/.test(l) && /\((rmm|doku|customers|tickets|settings|status|go)\.[a-z_.]+\)/.test(l));
+    assert.deepEqual(hits, [], f);
+  }
 });

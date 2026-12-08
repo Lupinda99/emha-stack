@@ -72,7 +72,18 @@
     mailings: "Mailings mit Empfängerlisten anlegen und die Aufrufe je Empfänger verfolgen.",
     live: "Aktuelle Aufrufe deiner Links und Mailings in Echtzeit.",
   };
+  // Tab-Titel: „<Ansicht> · <App> · <Marke>“. links.js setzt nur „<App> · <Marke>“ und kennt die
+  // Unterseiten nicht; ohne diese Zeile stand auf jedem Detail „Kampagnen · emha.app“. Gleicher
+  // Name wie die App (Übersicht „Kampagnen“): der Grundtitel bleibt. Leerer Name ändert nichts.
+  function setDocTitle(label) {
+    if (!label) return;
+    const stack = window.stack;
+    const app = stack && typeof stack.appName === "function" ? stack.appName("go") : "";
+    const base = app ? `${app} · ${stack.name}` : document.title;
+    document.title = label === app ? base : `${label} · ${base}`;
+  }
   function pageHead(title, { actions = "", active = "", crumb = "" } = {}) {
+    setDocTitle(title);
     const current = (nav) => (nav === active ? ' aria-current="page"' : "");
     // Auf den Hauptreitern steht der App-Name als Überschrift, der Reiter darunter zeigt den Bereich;
     // Detail- und Mehr-Seiten (ohne aktiven Reiter) behalten ihren eigenen Titel.
@@ -100,7 +111,7 @@
 
   window.go = {
     view: document.getElementById("view"),
-    api, announce, escapeHtml, formatDate, copyToClipboard, fmtNum, badge, pageHead,
+    api, announce, escapeHtml, formatDate, copyToClipboard, fmtNum, badge, pageHead, setDocTitle,
     _range: "30d", _from: null, _to: null, _bots: false,
     _timers: [],
     clearTimers() {
