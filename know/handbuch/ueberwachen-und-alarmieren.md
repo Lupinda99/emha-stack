@@ -229,6 +229,14 @@ bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigung
 - **Wer was sieht**: Namen, Zeiten und die Vorschau sieht jeder mit Zugang zum RMM. Die Adressen und Rufnummern der
   Bereitschaft sieht nur, wer Pläne pflegen darf: das Recht „Benachrichtigungen bearbeiten“ und ein Kundenkreis
   ohne Beschränkung.
+- **Keine beschränkten Konten im Plan**: Bereitschaft gilt für alle Kunden. Trägst du ein Konto ein, das auf
+  bestimmte Kunden beschränkt ist (Einstellungen → Benutzer → Kundenkreis), lehnt das Speichern ab und der Editor
+  nennt die Person („! beschränktes Konto … gehört nicht in einen Plan“). Ersetze sie durch ein Konto ohne
+  Beschränkung. Wird ein Konto erst später beschränkt, bleibt der Eintrag stehen und ist mit
+  „! beschränkt, wird nicht alarmiert“ markiert (Plan und Vorschau); bei einem Alarm überspringt die Eskalation
+  ihn, vermerkt im Protokoll der Stufe „übersprungen (beschränktes Konto)“ und geht auf den Rückfall-Empfänger
+  bzw. „niemand erreicht“. Die Verwaltung bekommt dazu je Plan und Konto höchstens einmal am Tag eine Meldung
+  („Bereitschaftsplan enthält ein beschränktes Konto“). Das gilt erst, wenn der Kundenkreis durchgesetzt wird.
 
 **Eskalationsstufen** an einer Alarmregel (Regel bearbeiten → „Eskalationsstufen“, höchstens fünf):
 
@@ -380,6 +388,40 @@ Abschnitten untereinander; dort lässt sich jeder Check auch **duplizieren** ode
   sind 400 GB und kein Notfall. Die Server-Vorlage nutzt seit September 2026 `*` mit 10 % und
   50 GB (bzw. 5 % und 20 GB); wer sie vorher angewendet hat, stellt das Laufwerk in den beiden
   Plattenchecks von C: auf `*` um.
+
+## SNMP: Drucker, USV, Switches und eigene Werte
+
+Geräte ohne Agent (Drucker, USV, Switches, Firewalls, NAS, Access Points) fragt ein **Agent am Standort** per SNMP ab
+(v2c, nur Lese-Community). Eingerichtet wird das auf der Geräteseite im Abschnitt **SNMP-Überwachung**
+(**Einrichten** bzw. **Bearbeiten**, Recht „Checks und Gruppen bearbeiten“): Adresse, Profil (Allgemein, Drucker, USV oder Switch),
+Community, der abfragende Agent und „Überwachung aktiv“. Die Community ist maskiert und wird verschlüsselt gespeichert.
+Als Adresse gelten nur **private Adressen** im Netz des Kunden (10.x, 172.16–31.x, 192.168.x) oder ein Gerätename;
+eine öffentliche Adresse lehnt doku ab, und der Agent fragt öffentliche Ziele auch nicht ab.
+
+**Eigene Werte (OID-Profile, Agent ab Version 2.9).** Neben den eingebauten Profilen legst du eigene Abfragen an:
+**RMM-Einstellungen → Regeln → Checks**, darunter die Karte **SNMP-Profile** mit **Profil anlegen**.
+
+- Ein Profil hat Name, Art (Firewall, NAS, Access Point, Eigenes) und bis zu **24 OIDs**. Je OID legst du eine
+  **Bezeichnung** fest, die **Wertart** (Messwert, Zähler, Text, Ja/Nein), eine Einheit und optional die Grenzen
+  **Alarm über** und **Alarm unter**. Eine OID mit **Tabelle (Walk)** liest bis zu 32 Zeilen und fasst sie
+  zusammen (Summe, Größter, Kleinster, Anzahl Zeilen). **Zähler** werden als Rate je Sekunde verglichen, der erste
+  Wert dient nur als Ausgangspunkt. OIDs gibst du numerisch ein; sie beginnen mit `1.3.6.1.`.
+- Mitgeliefert sind **FortiGate**, **Synology** und **UniFi-AP** (Kennzeichen „Mitgeliefert“). Sie sind
+  schreibgeschützt; für eigene Grenzen wählst du im Zeilenmenü **Kopie anlegen**. Ein Profil, das ein Gerät benutzt,
+  lässt sich nicht löschen, bis dort ein anderes (oder keins) gewählt ist.
+- Zuordnen: am Gerät unter **SNMP-Überwachung → Bearbeiten** im Feld **Eigene OIDs (OID-Profil, ab Agent 2.9)**.
+  Der abfragende Agent muss mindestens Version 2.9 haben und fragt höchstens **zehn** Geräte mit OID-Profil ab. Ein
+  Gerät hat ein SNMP-Ziel und damit höchstens ein OID-Profil.
+- Auf der Geräteseite steht je Wert Bezeichnung, Messwert und ein Wort: **in Ordnung**, **über n** / **unter n** oder
+  **unbekannt** (mit Grund, etwa bei einer falschen OID).
+- **Alarm** gibt der Check **SNMP-Wert aus dem OID-Profil außerhalb der Grenze (ab Agent 2.9)** (RMM-Einstellungen →
+  Regeln → Checks → Check anlegen). Lässt du die Bezeichnung leer, prüft er alle Werte des Profils, mit einer
+  Bezeichnung nur diesen einen. Die Spalte „Trifft“ zählt nur Geräte mit OID-Profil.
+- Profile gelten für alle Kunden und enthalten keine Zugangsdaten. Ansehen darf jeder mit „RMM ansehen“, anlegen,
+  ändern und löschen nur, wer „Checks und Gruppen bearbeiten“ hat und **nicht** auf Kunden beschränkt ist.
+
+> [!hinweis] Der Agent 2.9 mit dieser Fähigkeit ist gebaut, aber noch nicht ausgeliefert. Bis dahin zeigt die
+> Geräteseite für Profile „eigene OIDs nicht gemeldet (ab Agent 2.9)“.
 
 ## RMM-Alarme abarbeiten
 
@@ -551,6 +593,17 @@ Befehle stehen am Gerät unter **Aktivitäten** mit der Herkunft „Automatik: N
 - *Platte unter 10 % → Temp aufräumen + Ticket* — braucht das Bibliotheksskript
   „Datenträgerbereinigung (Temp, Windows-Update-Cache)“ (unter Skripte und Bibliothek übernehmen).
 - *Software XY installiert → Ticket + Teams* — Programmname anpassen und die Teams-Adresse eintragen.
+
+**Verantwortlich und verwaist.** Automatik-Regeln und Alarmregeln (RMM → Benachrichtigungen) laufen im Namen
+dessen, der sie zuletzt angelegt, geändert oder ein- bzw. ausgeschaltet hat; die Liste nennt ihn („verantwortlich:
+…“), wenn es nicht der Anleger ist. Bei durchgesetztem Kundenkreis wirkt eine Regel nur für Kunden, die dieser
+Verantwortliche im Kundenkreis hat. Gibt es sein Konto nicht mehr (oder ist es nicht eindeutig zu finden), steht an
+der Regel **„! verwaist, läuft nicht“** und sie läuft nicht mehr. Ein Konto ohne Kundenbeschränkung klickt
+**Übernehmen**, bestätigt „Regel übernehmen“ und ist danach Verantwortlicher; die Regel läuft wieder und gilt für den
+Kundenkreis dieses Kontos. Bei einer Automatik-Regel für alle Kunden und beim Einschalten gelten dieselben Rechte wie
+beim Anlegen. Beschränkte Konten sehen den Knopf nicht. Firmenregeln ohne Verantwortlichen sind nie verwaist. Beim
+Ausscheiden eines Kollegen übergibst du seine Regeln vorher (siehe „Jemand verlässt die Firma“ unter
+[Benutzer und Rechte](kapitel:benutzer-und-rechte)).
 
 ## Leistungsverlauf
 

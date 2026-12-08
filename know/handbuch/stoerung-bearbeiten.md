@@ -322,6 +322,10 @@ holt darüber seine Termine.
 > Outlook, Änderungen in Outlook kommen nicht zurück. Outlook aktualisiert abonnierte Kalender
 > selbst, meist nach einigen Stunden — eine Verschiebung ist dort nicht sofort zu sehen.
 
+> [!hinweis] Bist du auf bestimmte Kunden beschränkt (Einstellungen → Benutzer → Kundenkreis), zeigt dein
+> Kalender-Abo nur deine Termine bei diesen Kunden; der Dialog nennt das in einem Absatz. Der Kundenkreis wird bei
+> jedem Abruf neu geprüft. Wird dein Konto deaktiviert oder gelöscht, funktioniert der Link nicht mehr.
+
 > [!warnung] Wer den Link kennt, sieht deine Termine (nur Ticketnummer, Titel, Kunde, Ort und
 > Ticketlink; nie die Notiz des Termins). Behandle ihn wie ein Passwort. Ist er in falsche Hände
 > geraten, **Neuen Link erzeugen** — der alte funktioniert sofort nicht mehr — oder **Widerrufen**.

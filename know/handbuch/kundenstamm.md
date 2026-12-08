@@ -249,6 +249,9 @@ hängen ihre Daten auf das Ziel um. Die Vorschau zeigt vorher, was passiert. Ans
 Portalzugang verlieren ihn dabei (die Vorschau nennt sie). Der Abrechnungsstamm der Quelle füllt
 nur leere Felder des Ziels. Rückgängig machen geht nicht.
 
+Konten mit beschränktem Kundenkreis sehen im Verlauf und in den Notizen eines Kunden, in den ein Kunde außerhalb
+ihres Kreises zusammengeführt wurde, „ein anderer Kunde“ statt Name und Nummer der Quelle.
+
 # Einstellungen
 
 Nummernkreis (Vorgabe `K-`), Papierkorb-Frist, Tag-Vorschläge mit Farbe und Zusatzfelder pflegt ein

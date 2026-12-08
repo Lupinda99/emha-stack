@@ -1,6 +1,6 @@
 # Kundenkreis („Rechte je Kunde") — Betrieb
 
-Stand 2026-12-07. Ein Konto kann auf ausgewählte Kunden beschränkt werden (Einstellungen → Benutzer
+Stand 2026-12-08. Ein Konto kann auf ausgewählte Kunden beschränkt werden (Einstellungen → Benutzer
 bzw. Rollen → „Kundenkreis"). Gepflegt wird er in settings; jede App bekommt ihn mit der
 Rechte-Auskunft (`@emha/stack-core/stack-perms`) und setzt ihn mit `@emha/stack-core/stack-scope`
 durch. Superuser sehen immer alle Kunden.
@@ -141,3 +141,97 @@ Damit die App nicht aussieht wie kaputt, greifen drei Teile ineinander:
 Eine Seite, die trotz Sperre lesbar bleibt, schaltet die Sperrseite mit `<html data-scope-lock="off">` ab
 (bisher nur `know/public/handbuch.html`). Bei `off` und `log` gibt es weder Kopf noch Sperrseite. Den
 Vertrag prüft `scripts/test/scope-lock-page.test.js`.
+
+## Kalender-Abo (tickets)
+
+Konten mit Kundenkreis dürfen ihren eigenen Abo-Link für Outlook anlegen, erneuern und widerrufen
+(`/api/ical/feed` ist in `tickets/lib/scope-map.js` „persönlich“: kein Parameter nennt ein anderes Konto).
+Der Feed (`/api/public/ical/…`) enthält nur Termine, die dem Besitzer zugewiesen sind und zu Kunden in seinem
+Kreis gehören; der Kreis wird bei jedem Abruf bestimmt (über den Zwischenspeicher der App, also höchstens
+60 s alt). Bei `SCOPE_ENFORCE=on` gilt zusätzlich:
+
+| Lage | Antwort des Feeds |
+|---|---|
+| Konto gelöscht, deaktiviert oder durch ein anderes ersetzt | 404 |
+| Konto nicht prüfbar, Rechteauskunft fehlt oder ist ungültig (`scopeFallback`) | 200 mit leerem Kalender (nie voll) |
+| Kreis wird kleiner oder das Konto nachträglich beschränkt | der nächste Abruf folgt dem neuen Kreis |
+
+Bei `log` bleibt der Feed ungefiltert und das Log meldet `stack-scope[tickets]: würde verweigern …`; bei `off` ändert
+sich nichts (auch ein deaktiviertes Konto behält seinen Feed). Der Link ist nicht an die Authentik-Uid gebunden
+(`ical_feeds` hat keine Uid-Spalte): vergibt Authentik einen Benutzernamen neu, erbt das neue Konto den alten
+Link, aber nur mit dem Kreis des neuen Kontos. Termine, die das Konto nur angelegt hat (zugewiesen an jemand
+anderen), standen nie im Feed.
+
+## Bereitschaftspläne (doku)
+
+Bereitschaft gilt für alle Kunden, deshalb nimmt ein Plan keine Konten mit beschränktem Kundenkreis auf
+(`doku/lib/oncall-scope.js`, nur bei `on`):
+
+- **Speichern** lehnt ab (400, nennt die Personen), bevor etwas geschrieben wird. Ein Eintrag gehört zu einem
+  Konto, wenn Mail oder Name zu Anmeldename, Mail oder Anzeigename im settings-Verzeichnis passen; eine Rufnummer
+  allein lässt sich keinem Konto zuordnen. Bei mehreren Treffern gilt das strengste Ergebnis. Ist settings nicht
+  erreichbar, werden neue Personen abgelehnt (503; Bestandspersonen bleiben änderbar).
+- **Randfall: ein Konto wird erst nach dem Speichern beschränkt.** Der Eintrag bleibt im Plan, die Eskalation
+  überspringt ihn (die Stufe gilt als unbesetzt, der Rückfall-Empfänger greift wie sonst; das Protokoll der Stufe
+  trägt den Zusatz „übersprungen (beschränktes Konto)“), Editor und Planansicht markieren ihn mit „! beschränkt,
+  wird nicht alarmiert“. Der stündliche Takt und die Eskalation melden das mit dem Ereignis
+  `doku.oncall_restricted` an die Gruppen `admins` und `tool-doku` (settings nimmt nur Unbeschränkte), je Plan und
+  Konto höchstens einmal am Berliner Tag (Tabelle `rmm_oncall_restricted_notices`, Migration
+  `202612081203_oncall_restricted_notices`). Ist der Kreis wegen eines settings-Ausfalls nicht ermittelbar, wird die
+  Stufe zurückgestellt und im nächsten Takt neu geprüft.
+- Bei `off` und `log` wird nichts abgelehnt, markiert oder übersprungen.
+
+## Ausscheiden: Regeln übergeben, verwaiste Regeln (doku)
+
+Alarm- und Automatik-Regeln laufen im Namen ihres Verantwortlichen (siehe „Verhalten bei Ausfällen“). Beim
+Ausscheiden eines Kontos (`#/verwaltung/ausscheiden`, nur Administratoren):
+
+- `GET /api/offboarding/person` liefert zusätzlich `responsible` (Regeln in Verantwortung) und `completed`.
+  Eine Regel zählt, wenn ihre Uid, sonst der Verantwortliche, bei Altregeln der Anleger auf das Konto zeigt.
+- `POST /api/offboarding/responsible` übergibt (`transfer`) oder löscht (`delete`), einzeln oder alle. Das Ziel
+  muss aktiv und eindeutig im Verzeichnis stehen (sonst 400; settings aus: 503). Ist das Ziel beschränkt, geht eine
+  Regel für einen Kunden nur, wenn der Kunde im Kreis des Ziels liegt, eine Regel für alle Kunden nur an
+  Unbeschränkte; trifft das auf eine ausgewählte Regel nicht zu, wird nichts geschrieben (400 mit Liste). Löschen
+  bricht eine wartende Bedenkzeit der Automatik ab. Je Regel steht `responsible-transferred` bzw.
+  `responsible-deleted` im Änderungsverlauf.
+- `POST /api/offboarding/complete` antwortet 409 mit der Liste, solange eine Regel offen ist; sonst steht
+  `offboarding-complete` im Verlauf. Das ist die einzige Stelle, an der „erst übergeben“ erzwungen wird.
+  Deaktivieren in settings bleibt davon unabhängig möglich.
+- **Verwaiste Regeln** (Verantwortlicher gibt es nicht mehr oder ist nicht eindeutig) laufen bei `on` nicht mehr
+  und stehen in den Listen mit „! verwaist, läuft nicht“. Firmenregeln ohne Verantwortlichen sind nie verwaist.
+  `POST /api/rmm/notification-rules/:id/adopt` und `POST /api/rmm/automation/rules/:id/adopt` („Übernehmen“) machen
+  den Aufrufer zum Verantwortlichen: nur Unbeschränkte (`can_adopt`), 409 wenn die Regel nicht verwaist ist,
+  503 wenn das Verzeichnis nicht prüfbar ist; bei Automatik-Regeln gelten dieselben Rechte wie beim Anlegen
+  bzw. Einschalten. Verlauf: `responsible-adopted` bzw. `automation-rule-adopted`.
+
+## Namens-Orakel und Zusammenführen
+
+- **Kunden umbenennen oder anlegen (doku).** Ein Treffer „der Name gehört schon einem Kunden“ verriet Beschränkten
+  Kunden außerhalb ihres Kreises. Konten mit Kundenkreis bekommen deshalb bei einem Namenskonflikt nur
+  „Der Name ist nicht verfügbar.“ (409, ohne `existing`). Dazu sind Umbenennungen und Anlagen je Konto auf **10 je
+  Stunde** begrenzt (429; Notizänderungen zählen nicht; Zähler im Arbeitsspeicher des Prozesses, ein Neustart setzt ihn
+  zurück). Unbeschränkte und Superuser sind unverändert. Ganz geschlossen ist die Auskunft nicht (Erfolg gegen
+  „nicht verfügbar“); das ginge nur, wenn Beschränkte weder umbenennen noch anlegen dürften, eine Rechtsfrage.
+- **Verlauf nach dem Zusammenführen (customers).** Wurde ein Kunde außerhalb des Kreises eines Kontos in einen Kunden
+  in seinem Kreis zusammengeführt, ersetzt `hideForeignSources` (`customers/lib/merge.js`) in der Antwort Name und
+  Nummer der Quelle durch „ein anderer Kunde“: im Protokoll („Ein anderer Kunde hierher zusammengeführt“), in der
+  Vorgeschichte der Quelle und im Notizkopf („Aus einem zusammengeführten Kunden:“); die Abweichungen der Abrechnung
+  der Quelle entfallen, die Protokollsuche findet die Quelle nicht über ihren Namen. Gespeichert bleibt alles
+  unverändert; Quellen im Kreis, Unbeschränkte, Superuser, `off` und `log` sehen den Klartext. Die übrige
+  Vorgeschichte der Quelle (Feldänderungen ohne Name und Nummer) und ihre Notizinhalte bleiben sichtbar, weil sie
+  nach der Zusammenführung zum Ziel gehören.
+
+## Notbremse je App: `SCOPE_ENFORCE_STATUS`
+
+status schickt die Kundenkennung (`customerId`) einer Meldung nur mit, wenn sein eigener Schalter nicht `off` ist.
+Steht nur status auf `off` und settings auf `on`, kommen Monitor-Meldungen ohne Kundenkennung an und erreichen
+beschränkte Mitglieder von `tool-status` auch für ihre eigenen Kunden nicht. `SCOPE_ENFORCE_STATUS` deshalb nur
+zusammen mit dem globalen Schalter ziehen (und besser auf `log` als auf `off`).
+
+## Fernsteuerung für beschränkte Konten (`SCOPE_REMOTE`)
+<!-- A1: wird ersetzt -->
+
+Nur doku liest den Schalter `SCOPE_REMOTE` (`off`/`on`, Vorgabe und leer: `off`; in `.env` und `docker-compose.yml`).
+Bei `off` bleibt die Fernsteuerung für Konten mit Kundenkreis gesperrt wie bisher (403). **Nicht auf `on` stellen:**
+das Review des Pakets hat einen offenen Befund (`reports/2026-12-08-kke-review-fern.md`), eine zweite Baurunde läuft.
+Dieser Abschnitt wird danach ersetzt.
