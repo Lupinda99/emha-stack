@@ -48,7 +48,16 @@ const UIDS = { [ACC.leer.username]: "uid-leer-0000000000", [ACC.nurA.username]: 
 // Besitzerprüfung (settings/user-security): Zustand je Konto steuerbar.
 const ownerState = {};
 const ownerActive = async (u) => !!u && (ownerState[u] || "active") === "active";
-ownerActive.check = async (u) => ({ state: u ? ownerState[u] || "active" : "inactive", uid: UIDS[u] || null });
+// Heutige uid je Konto (Test kann den Namen „neu vergeben“, indem er die uid tauscht; null = settings liefert keine).
+const uidNow = {};
+const currentUid = (u) => (Object.prototype.hasOwnProperty.call(uidNow, u) ? uidNow[u] : UIDS[u] || null);
+ownerActive.check = async (u, expectedUid) => {
+  if (!u) return { state: "inactive", uid: null };
+  const state = ownerState[u] || "active";
+  const cur = currentUid(u);
+  if (state === "active" && expectedUid && cur && expectedUid !== cur) return { state: "replaced", uid: cur };
+  return { state, uid: cur };
+};
 
 let app;
 let server;
@@ -56,7 +65,8 @@ let base;
 let stub;
 const ids = { A: {}, B: {} };
 const own = { A: null, B: null }; // Termin-IDs
-const userHdr = (account) => ({ "X-Internal-Auth": "test", "X-Authentik-Name": "Test", ...kit.headersFor(account) });
+// Wie Authentik: Name, Gruppen und die uid des Kontos (die uid des Anfragenden, nicht die „heutige" im Besitzer-Check).
+const userHdr = (account) => ({ "X-Internal-Auth": "test", "X-Authentik-Name": "Test", ...kit.headersFor(account), ...(UIDS[ACC[account].username] ? { "X-Authentik-Uid": UIDS[ACC[account].username] } : {}) });
 async function call(method, url, account, body) {
   const res = await fetch(base + url, {
     method,
@@ -92,7 +102,7 @@ function appt(k, username, offsetH = 1) {
 const clearAppts = () => getDb().prepare("DELETE FROM ticket_appointments").run();
 const clearFeeds = () => getDb().prepare("DELETE FROM ical_feeds").run();
 const resetScopes = () => {
-  for (const a of ["leer", "nurA", "unbeschraenkt"]) delete ownerState[ACC[a].username];
+  for (const a of ["leer", "nurA", "unbeschraenkt"]) { delete ownerState[ACC[a].username]; delete uidNow[ACC[a].username]; }
   const t = kit.accountScopes(CENTRAL_A);
   for (const a of ["leer", "nurA", "unbeschraenkt"]) stub.set(ACC[a].username, t[ACC[a].username]);
 };
@@ -281,15 +291,17 @@ test("Gelöschtes, deaktiviertes oder ersetztes Konto: 404, nie ein Kalender", a
   appt("A", ACC.unbeschraenkt.username, 1);
   const kNur = keyOf(await call("POST", "/api/ical/feed", "nurA"));
   const kAlle = keyOf(await call("POST", "/api/ical/feed", "unbeschraenkt"));
-  for (const state of ["inactive", "replaced"]) {
-    ownerState[ACC.nurA.username] = state;
-    ownerState[ACC.unbeschraenkt.username] = state;
-    assert.equal((await feed(kNur)).status, 404, `beschränkt, ${state}`);
-    assert.equal((await feed(kAlle)).status, 404, `unbeschränkt, ${state}`);
-  }
-  delete ownerState[ACC.nurA.username];
-  delete ownerState[ACC.unbeschraenkt.username];
-  assert.equal((await feed(kNur)).status, 200, "Konto wieder aktiv: Feed wieder da");
+  const both = (state) => { ownerState[ACC.nurA.username] = state; ownerState[ACC.unbeschraenkt.username] = state; };
+  both("inactive");
+  assert.equal((await feed(kNur)).status, 404, "beschränkt, inactive");
+  assert.equal((await feed(kAlle)).status, 404, "unbeschränkt, inactive");
+  both(undefined);
+  assert.equal((await feed(kNur)).status, 200, "Konto wieder aktiv: Feed wieder da (deaktiviert ist nicht endgültig)");
+  both("replaced");
+  assert.equal((await feed(kNur)).status, 404, "beschränkt, replaced");
+  assert.equal((await feed(kAlle)).status, 404, "unbeschränkt, replaced");
+  both(undefined);
+  assert.equal((await feed(kNur)).status, 404, "ersetzt: der Link ist endgültig entfernt");
 });
 
 test("Konto unbekannt (settings kann das Konto gerade nicht prüfen): leerer Kalender, nie mehr", async () => {
@@ -418,4 +430,148 @@ test("Dialog „Kalender abonnieren“: Hinweis nur für Beschränkte, Knopf fü
   assert.ok(/id="disp-feed"/.test(src), "Knopf vorhanden");
   const before = src.slice(0, src.indexOf('id="disp-feed"'));
   assert.ok(!/scopeRestricted|restricted/.test(before.slice(-400)), "Knopf selbst ist nicht an den Kreis gebunden");
+});
+
+// --- 7. Bindung an die Authentik-uid (Review Nr. 1) ---------------------------------------------------
+const legacyLink = (account) => ICAL.createFeed(getDb(), ACC[account].username, Date.now()); // wie vor der Migration: ohne uid
+
+test("Link trägt die uid des Besitzers; Besitzer unverändert: Feed geht weiter", async () => {
+  setMode("on");
+  resetScopes();
+  clearAppts();
+  clearFeeds();
+  appt("A", ACC.nurA.username, 1);
+  const made = await call("POST", "/api/ical/feed", "nurA");
+  const row = getDb().prepare("SELECT owner_uid FROM ical_feeds WHERE username = ?").get(ACC.nurA.username);
+  assert.equal(row.owner_uid, UIDS[ACC.nurA.username], "uid beim Anlegen gespeichert");
+  for (let i = 0; i < 3; i++) assert.ok((await feed(keyOf(made))).text.includes(MARK_A), "Besitzer unverändert");
+  const st = await call("GET", "/api/ical/feed", "nurA");
+  assert.equal(st.data.exists, true);
+  assert.equal(st.data.bound, true);
+  const again = await call("POST", "/api/ical/feed", "nurA");
+  assert.equal(getDb().prepare("SELECT owner_uid FROM ical_feeds WHERE username = ?").get(ACC.nurA.username).owner_uid, UIDS[ACC.nurA.username], "Erneuern behält die Bindung");
+  assert.ok((await feed(keyOf(again))).text.includes(MARK_A));
+});
+
+test("Name neu vergeben: die alte Person bekommt 404, die neue sieht keinen fremden Link", async () => {
+  setMode("on");
+  resetScopes();
+  clearAppts();
+  clearFeeds();
+  appt("A", ACC.nurA.username, 1);
+  appt("B", ACC.unbeschraenkt.username, 1);
+  const kNur = keyOf(await call("POST", "/api/ical/feed", "nurA"));
+  const kAlle = keyOf(await call("POST", "/api/ical/feed", "unbeschraenkt"));
+  uidNow[ACC.nurA.username] = "uid-neue-person-0000"; // neue Person trägt jetzt den Namen
+  uidNow[ACC.unbeschraenkt.username] = "uid-neue-person-1111";
+  const neueNur = { ...userHdr("nurA"), "X-Authentik-Uid": "uid-neue-person-0000" };
+  const st = await fetch(base + "/api/ical/feed", { headers: neueNur }).then((r) => r.json());
+  assert.equal(st.exists, false, "die neue Person sieht „Abo aktiv“ nicht");
+  for (const k of [kNur, kAlle]) {
+    const r = await feed(k);
+    assert.equal(r.status, 404);
+    assert.ok(!r.text.includes(MARK_A) && !r.text.includes(MARK_B));
+  }
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM ical_feeds").get().n, 0, "toter Link wird entfernt");
+  // Die neue Person legt ihren eigenen Link an: gebunden an ihre uid, funktioniert.
+  const made = await fetch(base + "/api/ical/feed", { method: "POST", headers: neueNur }).then((r) => r.json());
+  assert.equal(getDb().prepare("SELECT owner_uid FROM ical_feeds").get().owner_uid, "uid-neue-person-0000");
+  assert.ok((await feed(made.url.split("/").pop().replace(/\.ics$/, ""))).text.includes(MARK_A));
+});
+
+test("Name neu vergeben, Schalter: log meldet nur und liefert wie bisher, off wie bisher", async () => {
+  resetScopes();
+  clearAppts();
+  clearFeeds();
+  appt("A", ACC.nurA.username, 1);
+  const warn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => { warnings.push(a.join(" ")); };
+  try {
+    setMode("on");
+    const key = keyOf(await call("POST", "/api/ical/feed", "nurA"));
+    uidNow[ACC.nurA.username] = "uid-neue-person-0000";
+    setMode("off");
+    assert.equal((await feed(key)).status, 200, "off: wie bisher");
+    setMode("log");
+    warnings.length = 0;
+    const r = await feed(key);
+    assert.equal(r.status, 200, "log: nichts verweigert");
+    assert.ok(r.text.includes(MARK_A));
+    assert.ok(warnings.some((w) => /würde verweigern \(konto-replaced\)/.test(w)), warnings.join(" | "));
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM ical_feeds").get().n, 1, "log/off löschen nichts");
+    setMode("on");
+    assert.equal((await feed(key)).status, 404, "on: durchgesetzt");
+  } finally {
+    console.warn = warn;
+    delete uidNow[ACC.nurA.username];
+    setMode("on");
+  }
+});
+
+test("Altlink ohne uid: bei on kein Termin mit Kunde, nur ein Hinweis; Erneuern durch den Besitzer bindet", async () => {
+  setMode("on");
+  resetScopes();
+  clearAppts();
+  clearFeeds();
+  appt("A", ACC.nurA.username, 1);
+  appt("A", ACC.unbeschraenkt.username, 1);
+  appt("B", ACC.unbeschraenkt.username, 2);
+  for (const account of ["nurA", "unbeschraenkt"]) {
+    const key = legacyLink(account);
+    const r = await feed(key);
+    assert.equal(r.status, 200);
+    assert.ok(!r.text.includes(MARK_A) && !r.text.includes(MARK_B), `${account}: kein Kunde`);
+    assert.equal((r.text.match(/BEGIN:VEVENT/g) || []).length, 1, "ein Hinweis-Termin");
+    assert.ok(r.text.includes("Kalender-Abo bitte neu erzeugen"));
+    const st = await call("GET", "/api/ical/feed", account);
+    assert.equal(st.data.exists, true);
+    assert.equal(st.data.bound, false, "Dialog kann den Altlink erkennen");
+    // Nur Erneuern bindet: der Besitzer legt (mit seiner Sitzung) einen neuen Link an.
+    const made = await call("POST", "/api/ical/feed", account);
+    assert.equal((await feed(key)).status, 404, "Altlink ungültig");
+    const fresh = await feed(keyOf(made));
+    assert.ok(fresh.text.includes(MARK_A), `${account}: neuer Link liefert`);
+    assert.ok(!fresh.text.includes("bitte neu erzeugen"));
+  }
+});
+
+test("Altlink ohne uid und Schalter: off wie bisher, log nur melden", async () => {
+  resetScopes();
+  clearAppts();
+  clearFeeds();
+  appt("A", ACC.unbeschraenkt.username, 1);
+  const key = legacyLink("unbeschraenkt");
+  const warn = console.warn;
+  const warnings = [];
+  console.warn = (...a) => { warnings.push(a.join(" ")); };
+  try {
+    setMode("off");
+    assert.ok((await feed(key)).text.includes(MARK_A), "off: wie bisher");
+    setMode("log");
+    warnings.length = 0;
+    const r = await feed(key);
+    assert.ok(r.text.includes(MARK_A), "log: liefert");
+    assert.ok(warnings.some((w) => /würde verweigern \(link-ohne-kennung\)/.test(w)), warnings.join(" | "));
+    setMode("on");
+    assert.ok(!(await feed(key)).text.includes(MARK_A), "on: keine Termine mit Kunde");
+  } finally {
+    console.warn = warn;
+    setMode("on");
+  }
+});
+
+test("Link mit uid, settings liefert aber keine uid für das Konto: nicht verifizierbar, leer", async () => {
+  setMode("on");
+  resetScopes();
+  clearAppts();
+  clearFeeds();
+  appt("A", ACC.nurA.username, 1);
+  const key = keyOf(await call("POST", "/api/ical/feed", "nurA"));
+  uidNow[ACC.nurA.username] = null;
+  const r = await feed(key);
+  assert.equal(r.status, 200);
+  assert.ok(!r.text.includes(MARK_A), "nie auf Verdacht ausliefern");
+  delete uidNow[ACC.nurA.username];
+  assert.ok((await feed(key)).text.includes(MARK_A));
 });

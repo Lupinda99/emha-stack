@@ -846,7 +846,7 @@ async function openFeedDialog() {
         <div class="actions"><button type="button" class="btn btn-secondary" id="feed-rotate">Neuen Link erzeugen</button><button type="button" class="btn btn-danger" id="feed-revoke">Widerrufen</button></div>`;
       wireMaskedFields(stateEl);
     } else if (status.exists) {
-      stateEl.innerHTML = `<p>Es gibt einen Link (<span class="mono">${escapeHtml(status.hint)}</span>), erzeugt am ${escapeHtml(when(status.createdAt))}; zuletzt abgerufen: ${escapeHtml(when(status.lastUsedAt))}. Aus Sicherheitsgründen ist er nicht mehr lesbar — erzeuge einen neuen, wenn du ihn erneut brauchst.</p>
+      stateEl.innerHTML = `${status.bound === false ? `<p class="callout callout-warn">! Dieser Link ist älter als die Bindung an dein Konto und liefert nur noch einen Hinweis-Termin. Erzeuge einen neuen Link und richte den Kalender damit neu ein.</p>` : ""}<p>Es gibt einen Link (<span class="mono">${escapeHtml(status.hint)}</span>), erzeugt am ${escapeHtml(when(status.createdAt))}; zuletzt abgerufen: ${escapeHtml(when(status.lastUsedAt))}. Aus Sicherheitsgründen ist er nicht mehr lesbar — erzeuge einen neuen, wenn du ihn erneut brauchst.</p>
         <div class="actions"><button type="button" class="btn btn-secondary" id="feed-rotate">Neuen Link erzeugen</button><button type="button" class="btn btn-danger" id="feed-revoke">Widerrufen</button></div>`;
     } else {
       stateEl.innerHTML = `<p class="muted">Noch kein Link erzeugt.</p><div class="actions"><button type="button" class="btn btn-primary" id="feed-rotate">Link erzeugen</button></div>`;
