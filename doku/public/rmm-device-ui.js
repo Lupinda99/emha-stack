@@ -283,7 +283,7 @@ async function mountDeviceSnmp(el, device) {
           ${s.pollers.map((p) => `<option value="${p.id}" ${t && t.poller_agent_id === p.id ? "selected" : ""}>${escapeHtml(p.hostname)}${p.agent_version ? ` · ${escapeHtml(p.agent_version)}` : ""}${p.location_id === device.location_id ? "" : " (anderer Standort)"}</option>`).join("")}</select></div>
         <div class="field"><label for="snmp-oid-profile">Eigene OIDs (OID-Profil, ab Agent 2.9)</label><select id="snmp-oid-profile">
           <option value="">keine</option>${(s.oidProfiles || []).map((p) => `<option value="${p.id}" ${t && t.oid_profile_id === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select>
-          <p class="m-0 hint">Profile und Grenzen pflegst du unter RMM-Einstellungen › Checks › SNMP-Profile; Alarm über den Check „SNMP-Wert aus dem OID-Profil …“.</p></div>
+          <p class="m-0 hint">Profile und Grenzen pflegst du unter <a href="#/rmm/checks">RMM-Einstellungen › Regeln › Checks</a> in der Karte „SNMP-Profile“; Alarm über den Check „SNMP-Wert aus dem OID-Profil …“.</p></div>
         <label class="check"><input type="checkbox" id="snmp-enabled" ${!t || t.enabled ? "checked" : ""}> Überwachung aktiv</label>
         <p class="m-0 hint">SNMP v2c schickt die Community unverschlüsselt im LAN — nur eine Lese-Community verwenden.</p>
         <p class="form-error field-error" role="alert" hidden></p>
