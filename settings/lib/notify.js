@@ -243,7 +243,10 @@ function inboxPayload(n, usernames) {
   if (!Array.isArray(usernames) || usernames.length === 0) return null;
   const ev = getEvent(n.event);
   const firstLine = String(n.text || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || "";
-  const body = { app: n.app, event: n.event, label: ev ? ev.label : n.event, title: n.subject, text: firstLine.slice(0, 300), users: usernames };
+  // customerId (zentrale Kennung) steht IMMER im Rumpf, ohne Kunden ausdrücklich null: der Kundenstamm
+  // filtert damit beim Lesen nach Kundenkreis; fehlt der Schlüssel, gilt die Zeile als „alt" (unsichtbar
+  // für beschränkte Konten).
+  const body = { app: n.app, event: n.event, label: ev ? ev.label : n.event, title: n.subject, text: firstLine.slice(0, 300), users: usernames, customerId: n.customerId || null };
   if (n.url) body.url = n.url;
   if (n.dedupeKey) body.dedupeKey = n.dedupeKey;
   return body;
