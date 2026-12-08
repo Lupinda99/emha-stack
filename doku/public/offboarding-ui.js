@@ -102,8 +102,16 @@ async function renderOffboarding(query) {
       })))}
       ${d.rules.length ? `<div class="mt-3 cluster"><button type="button" class="btn btn-secondary" data-ob-act="rules:replace">Seine Adresse ersetzen …</button><button type="button" class="btn btn-secondary" data-ob-act="rules:disable">Ausgewählte abschalten</button></div>` : ""}
     </section>
+    <section class="mt-4 card" data-fold="ob-resp">
+      <h2>5. Regeln in seiner Verantwortung</h2>
+      ${d.responsible.length ? `<p class="muted">Für diese Alarm- und Automatik-Regeln ist er verantwortlich. Fällt sein Konto weg, läuft die Regel nicht mehr (verwaist). Übergib sie an ein Konto oder lösche sie — erst dann lässt sich das Ausscheiden abschließen. Ein Konto mit beschränktem Kundenkreis kann nur Regeln übernehmen, die ganz in seinem Kreis liegen.</p>` : obEmpty("Keine Alarm- oder Automatik-Regeln in seiner Verantwortung.")}
+      ${obTable("resp", "Regeln in Verantwortung", ["Regel", "Art", "Gilt für", "Zustand"], d.responsible.map((r) => ({
+        id: `${r.kind}:${r.id}`, cells: [escapeHtml(r.name), escapeHtml(r.kindLabel), escapeHtml(r.customer), r.enabled ? obBadge("warn", "aktiv") : obBadge("info", "aus")],
+      })))}
+      ${d.responsible.length ? `<div class="mt-3 cluster"><button type="button" class="btn btn-primary" data-ob-resp="transfer:all">Alle übergeben …</button><button type="button" class="btn btn-secondary" data-ob-resp="transfer:picked">Ausgewählte übergeben …</button><button type="button" class="btn btn-danger" data-ob-resp="delete:picked">Ausgewählte löschen</button></div>` : ""}
+    </section>
     <section class="mt-4 card" data-fold="ob-alerts">
-      <h2>5. Zuständigkeiten</h2>
+      <h2>6. Zuständigkeiten</h2>
       <h3>Alarme</h3>
       ${d.alerts.length ? obTable("alerts", "Zugewiesene Alarme", ["Alarm", "Kunde", "Gerät", "Zustand"], d.alerts.map((a) => ({
         id: a.id, cells: [escapeHtml(a.title), escapeHtml(a.customer), escapeHtml(a.device_name || "—"), escapeHtml(a.status === "open" ? "offen" : "bestätigt")],
@@ -117,7 +125,7 @@ async function renderOffboarding(query) {
       </ul><p class="muted">Laufen von selbst aus bzw. bleiben fachlich gültig — prüfen, nicht übergeben. <a href="#/rmm/wartung">Wartungsfenster</a> · <a href="#/rmm/checks">Checks</a></p>` : obEmpty("Keine laufenden Wartungsfenster oder Ausnahmen von ihm.")}
     </section>
     <section class="mt-4 card" data-fold="ob-secrets">
-      <h2>6. Kennwörter, die er kannte</h2>
+      <h2>7. Kennwörter, die er kannte</h2>
       <p class="muted">In den letzten ${s.days} Tagen aufgedeckt oder kopiert (Änderungsverlauf). Markierte zeigen in der Doku „Rotieren empfohlen“, bis ein neuer Wert gespeichert ist.</p>
       ${s.records.length ? obTable("secrets", "Aufgedeckte Kennwörter", ["Datensatz", "Kunde", "wie oft", "zuletzt", "Zustand"], s.records.map((r) => ({
         id: `${r.table}:${r.recordId}`, cells: [`${escapeHtml(r.label)} „${escapeHtml(r.name)}“`, escapeHtml(r.customer || "—"), String(r.count), escapeHtml(obDate(r.lastAt)), r.flagged ? obBadge("warn", "rotieren empfohlen") : obBadge("info", "nicht markiert")],
@@ -130,6 +138,12 @@ async function renderOffboarding(query) {
       ${s.unmatchedCount ? `<details class="mt-3 fold"><summary>${s.unmatchedCount} ältere Abrufe ohne Datensatzbezug</summary>
         <ul>${s.unmatched.map((u) => `<li>${escapeHtml(u.entity)} <span class="muted">· ${escapeHtml(u.customer || "—")} · ${u.count}× · ${escapeHtml(obDate(u.lastAt))}</span></li>`).join("")}</ul>
         <p class="muted">Vor dem Offboarding-Paket protokolliert: bitte von Hand prüfen und wechseln.</p></details>` : ""}
+    </section>
+    <section class="mt-4 card" data-fold="ob-done">
+      <h2>8. Ausscheiden abschließen</h2>
+      <p>${d.responsible.length ? obBadge("warn", `noch ${d.responsible.length} Regel(n) offen`) : obBadge("ok", "keine Regel mehr in seiner Verantwortung")}${d.completed ? ` ${obBadge("info", `zuletzt abgeschlossen ${obDate(d.completed.at)} · ${d.completed.by}`)}` : ""}</p>
+      <p class="muted m-0">${d.responsible.length ? "Abschließen geht erst, wenn jede Regel aus Abschnitt 5 übergeben oder gelöscht ist." : "Der Abschluss steht im Änderungsverlauf."}</p>
+      <div class="mt-3 cluster"><button type="button" class="btn btn-primary" id="ob-complete"${d.responsible.length ? " disabled" : ""}>Ausscheiden abschließen</button></div>
     </section>`;
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
   view.querySelectorAll("[data-ob-all]").forEach((all) => all.addEventListener("change", () => {
@@ -154,6 +168,23 @@ async function renderOffboarding(query) {
       return `${r.results.filter((x) => x.deleted).length} Konto gelöscht, ${r.closedSessions} Sitzungen geschlossen.`;
     });
   });
+  view.querySelectorAll("[data-ob-resp]").forEach((btn) => btn.addEventListener("click", async () => {
+    const [action, which] = btn.dataset.obResp.split(":");
+    const picked = obPicked("resp").map((k) => { const [kind, id] = k.split(":"); return { kind, id: Number(id) }; });
+    if (which === "picked" && !picked.length) return stackDialog.warn("Bitte zuerst Regeln auswählen.");
+    const scope = which === "all" ? { all: true } : { items: picked };
+    if (action === "delete") {
+      if (!(await stackDialog.confirm(`${picked.length} Regel(n) endgültig löschen? Der Verlauf der Regeln geht mit; das Prüfprotokoll bleibt.`, { title: "Regeln löschen", confirmLabel: "Löschen", danger: true }))) return;
+      return run(async () => `${(await api("/api/offboarding/responsible", { method: "POST", body: body({ action, ...scope }) })).deleted} Regel(n) gelöscht.`);
+    }
+    const to = await stackDialog.prompt(`Wer übernimmt ${which === "all" ? "alle Regeln" : `${picked.length} Regel(n)`}? (Anmeldename oder Mail)`, { title: "Regeln übergeben", value: "", confirmLabel: "Übergeben" });
+    if (!to) return;
+    return run(async () => `${(await api("/api/offboarding/responsible", { method: "POST", body: body({ action, ...scope, to }) })).transferred} Regel(n) übergeben.`);
+  }));
+  document.getElementById("ob-complete")?.addEventListener("click", () => run(async () => {
+    await api("/api/offboarding/complete", { method: "POST", body: body({}) });
+    return `Ausscheiden von ${who} abgeschlossen.`;
+  }));
   view.querySelectorAll("[data-ob-act]").forEach((btn) => btn.addEventListener("click", async () => {
     const [what, action] = btn.dataset.obAct.split(":");
     const ids = obPicked(what);

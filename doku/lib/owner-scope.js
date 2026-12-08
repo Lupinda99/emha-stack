@@ -197,17 +197,23 @@ function createOwnerScopes({
     }
 
     // Verwaiste Regel: Verantwortlicher gesetzt, Konto nicht (mehr) im Verzeichnis. Nur bei on (dort überspringt
-    // der Takt die Regel wirklich); ohne Verzeichnis keine Aussage. → null | 'gone' | 'ambiguous'
-    async function orphanOf(rule) {
-      if (!scopes || mode() !== "on" || !rule) return null;
+    // der Takt die Regel wirklich). → 'none' (kein Verantwortlicher, Firmenregel, oder Konto vorhanden, oder nicht on)
+    // | 'unknown' (on, aber kein Verzeichnis: keine Aussage) | 'gone' | 'ambiguous'
+    async function orphanState(rule) {
+      if (!scopes || mode() !== "on" || !rule) return "none";
       const name = String(rule.responsible_by || "").trim();
       const uid = String(rule.responsible_uid || "").trim();
-      if (!name && !uid) return null;
+      if (!name && !uid) return "none";
       const dir = await loadDir();
-      if (!Array.isArray(dir)) return null;
+      if (!Array.isArray(dir)) return "unknown";
       const found = lookup(dir, name, uid || null, { strictUid: Boolean(uid) });
-      if (found.hit) return null;
+      if (found.hit) return "none";
       return found.ambiguous ? "ambiguous" : "gone";
+    }
+    // Für Listen: nur eine sichere Aussage ('gone' | 'ambiguous'), sonst null.
+    async function orphanOf(rule) {
+      const st = await orphanState(rule);
+      return st === "gone" || st === "ambiguous" ? st : null;
     }
 
     // Ein Konto aus dem Verzeichnis (Übergabeziel): Name/Mail/Uid → Eintrag, null = unbekannt, undefined = kein Verzeichnis.
@@ -217,7 +223,7 @@ function createOwnerScopes({
       return hit ? { ...hit } : { ambiguous };
     }
 
-    return { mode: () => mode(), scopeOf, known, allowsRule, restrictionOf, restrictedAccounts, orphanOf, account };
+    return { mode: () => mode(), scopeOf, known, allowsRule, restrictionOf, restrictedAccounts, orphanState, orphanOf, account };
   }
   return { session };
 }

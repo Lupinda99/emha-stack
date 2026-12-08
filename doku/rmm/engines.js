@@ -97,7 +97,7 @@ module.exports = function register(app, deps) {
   require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
   // Automatik „Ereignis → Bedingung → Aktionen“ (Paket P5, Migration 075): Routen, Engine an den
   // Ereignissen von doku (lib/doku-events.js, in-process), Minutentakt unten.
-  require("./automation-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  require("./automation-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, ownerSession: () => (deps.scopes ? ownerScopes().session() : null) });
   const automationEngine = require("../lib/automation-engine");
   automationEngine.configure({
     pool, logAudit, groupMembers: rmmMonitor.groupMembers,
@@ -238,7 +238,7 @@ module.exports = function register(app, deps) {
   // RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
   require("./rmm-admin-routes").register(app, { pool, requirePermission });
   require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
-  require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser, ownerSession: () => (deps.scopes ? ownerScopes().session() : null) });
   // Bereitschaftspläne für die Eskalationsstufen der Alarmregeln (RMM-Abgleich Nr. 24).
   // Kundenkreis (A3): beschränkte Konten gehören nicht in einen Plan — Sitzung je Anfrage aus owner-scope.
   require("./oncall-routes").register(app, {

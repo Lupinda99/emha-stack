@@ -67,8 +67,9 @@ async function renderRmmNotifications() {
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
           <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
           <td data-label="Ruhezeit">${escapeHtml(quiet(r))}</td>
-          <td data-label="Status">${r.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")}${r.sms_cap_reached ? `<div class="text-xs">${rmmStatusBadge("warn", "Tagesdeckel erreicht")} <span class="muted">${r.sms_today} von ${data.smsDailyCap} heute</span></div>` : ""}</td>
+          <td data-label="Status">${r.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")}${r.orphan ? `<div class="text-xs">${rmmStatusBadge("warn", r.orphan === "ambiguous" ? "Verantwortlicher nicht eindeutig, läuft nicht" : "verwaist, läuft nicht")}<div class="muted">${escapeHtml(r.responsible_by || "")}: Konto nicht mehr vorhanden — übernehmen oder löschen.</div></div>` : ""}${r.sms_cap_reached ? `<div class="text-xs">${rmmStatusBadge("warn", "Tagesdeckel erreicht")} <span class="muted">${r.sms_today} von ${data.smsDailyCap} heute</span></div>` : ""}</td>
           ${mayEdit ? `<td data-label="Aktionen"><div class="cluster">
+            ${data.can_adopt && r.orphan ? `<button type="button" class="btn btn-secondary btn-sm" data-adopt="${r.id}">Übernehmen</button>` : ""}
             <button type="button" class="btn btn-ghost btn-sm" data-test="${r.id}">Test senden</button>
             <button type="button" class="btn btn-ghost btn-sm" data-edit="${r.id}">Bearbeiten</button>
             <button type="button" class="btn btn-ghost btn-sm" data-del="${r.id}">Löschen</button></div></td>` : ""}
@@ -99,6 +100,12 @@ async function renderRmmNotifications() {
     const r = data.items.find((x) => x.id === Number(b.dataset.del));
     if (!await stackDialog.confirm(`Regel „${r.name}" löschen?`)) return;
     try { await api(`/api/rmm/notification-rules/${r.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
+    renderRmmNotifications();
+  }));
+  view.querySelectorAll("[data-adopt]").forEach((b) => b.addEventListener("click", async () => {
+    const r = data.items.find((x) => x.id === Number(b.dataset.adopt));
+    if (!await stackDialog.confirm(`Regel „${r.name}“ übernehmen? Du wirst ihr Verantwortlicher; sie läuft dann wieder und gilt für den Kundenkreis deines Kontos.`, { title: "Regel übernehmen", confirmLabel: "Übernehmen" })) return;
+    try { await api(`/api/rmm/notification-rules/${r.id}/adopt`, { method: "POST", body: "{}" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmNotifications();
   }));
   view.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {

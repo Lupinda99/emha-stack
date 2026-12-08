@@ -63,7 +63,7 @@ test("jede Abfrage auf audit_log ist eingeordnet (Befund F1: kein Feed vergessen
     "rmm/rmm-routes.js": 1, // Alarm-Verlauf: requirePermission rmm.view
     "rack-routes.js": 1, // Schrankgerät: nur entity_type 'device'
     "lib/scan-routes.js": 1, // Schrankgerät auf der Scan-Seite: nur entity_type 'device'
-    "offboarding-routes.js": 1, // angesehene Kennwörter eines ausscheidenden Kontos (Offboarding-Recht)
+    "offboarding-routes.js": 2, // angesehene Kennwörter eines ausscheidenden Kontos + letzter Abschluss des Offboardings (beides nur Admins)
     "lib/audit-source.js": 1, // zentrales Protokoll an settings (interne Route)
     "lib/demo-customers.js": 1, // Marke der Demo-Kunden, liefert nichts aus
   };

@@ -114,6 +114,8 @@ module.exports = function register(app, deps) {
     secretKinds: secretRouteInfo.kinds,
     fetchUsers: () => require("../lib/settings-users").fetchUsers(),
     fetchExternal: require("../offboarding-routes").externalFetcher(),
+    // Kreis des Übergabeziels (A4): Regeln gehen nur an ein beschränktes Konto, wenn sie ganz in dessen Kreis liegen.
+    ownerSession: () => (deps.scopes ? require("../lib/owner-scope").shared(deps.scopes).session() : null),
   });
 
   // Papierkorb-Routen (Migration 021, Spezifikation Runde 3 §4.2): einmal registriert, nachdem alle
