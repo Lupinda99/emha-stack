@@ -213,6 +213,25 @@ function verifier(pool, scope) {
   };
 }
 
+// Entscheidung der Schranke je Konto merken (Review kke-fern3, Befund 4): die Oberfläche ordnet über die
+// Gruppe admins ein, der Hintergrund über das Superuser-Merkmal des Verzeichnisses. dropRestrictedTechUsers
+// (lib/mesh-users.js) folgt der Schranke. Nur bei SCOPE_ENFORCE=on (nur dann wird gelöscht); geschrieben wird
+// nur bei einem Wechsel oder nach VERDICT_REFRESH_MS, nie je Anfrage. Fehler beim Schreiben: still.
+const VERDICT_REFRESH_MS = 5 * 60 * 1000;
+const verdicts = new Map();
+function noteGateVerdict(pool, meshUser, verdict) {
+  if (!meshUser || require("@emha/stack-core/stack-scope").scopeEnforce() !== "on") return;
+  const last = verdicts.get(meshUser);
+  if (last && last.verdict === verdict && Date.now() - last.at < VERDICT_REFRESH_MS) return;
+  verdicts.set(meshUser, { verdict, at: Date.now() });
+  Promise.resolve()
+    .then(() => pool.query(`UPDATE rmm_mesh_users SET gate_verdict = $2, gate_verdict_at = now() WHERE mesh_user = $1`, [meshUser, verdict]))
+    .catch(() => verdicts.delete(meshUser));
+}
+function clearVerdicts() {
+  verdicts.clear();
+}
+
 // Sofortiger Lauf nach Änderungen, die Geräte zwischen Kunden verschieben (Kundenzusammenführung):
 // rmm/engines.js hängt hier den minütlichen Freigabe-Lauf ein (Review kke-fern, Befund 4).
 let kickHandler = null;
@@ -226,5 +245,5 @@ function kick() {
 
 module.exports = {
   enabled, restricted, meshStateRefusal, nodeCustomers, grantsRefusal, shareGateRefusal, verifier, clearCache, isStatic,
-  onKick, kick, CACHE_MS, LOCKED_TEXT, WHY,
+  onKick, kick, noteGateVerdict, clearVerdicts, CACHE_MS, LOCKED_TEXT, WHY,
 };

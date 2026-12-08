@@ -861,11 +861,16 @@ test("Befund 5: neue Freigabe auf demselben Gerät löscht zuerst eine alte, unb
   assert.deepEqual(db.log.find((q) => /SET share_removed_at = now\(\)/.test(q.sql)).params, [[30]]);
 });
 
-function techDb(users) {
-  return revokeDb([], { "FROM rmm_mesh_users\\s+WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'": { rows: users } });
+function techDb(users, extra = {}) {
+  return revokeDb([], { "FROM rmm_mesh_users\\s+WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'": { rows: users }, ...extra });
 }
 
-test("Befund 4: bei SCOPE_ENFORCE=on verliert ein beschränktes Konto seinen Technikerbenutzer (trennt die Oberfläche)", async (t) => {
+// Antwort von settings (stack-perms permissionsFor), frisch und vollständig: ausdrücklich beschränkt.
+const FRESH_RESTRICTED = { source: "rollen", roles: [], permissions: new Set(), scope: { mode: "beschraenkt", customers: ["c-1"], locations: {} } };
+const healthOk = () => ({ state: "ok" });
+const dropOpts = (extra = {}) => ({ answerFor: async () => FRESH_RESTRICTED, health: healthOk, streak: new Map(), ...extra });
+
+test("Befund 4: bei SCOPE_ENFORCE=on verliert ein beschränktes Konto seinen Technikerbenutzer — erst im zweiten Lauf in Folge", async (t) => {
   withEnforce(t, "on");
   withRemote(t, "off");
   const users = [
@@ -877,15 +882,26 @@ test("Befund 4: bei SCOPE_ENFORCE=on verliert ein beschränktes Konto seinen Tec
   ];
   const scopes = { eng: restricted(), frei: SYSTEM, probe: logMode() };
   const scopeFor = async (name) => { if (name === "unklar") throw new Error("settings weg"); return scopes[name]; };
-  const steps = [];
+  const opts = dropOpts();
+  // Erster Lauf (auch der erste nach dem Start von doku): nichts löschen, nichts trennen.
+  let steps = [];
+  let db = techDb(users);
+  let r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), scopeFor, opts);
+  assert.deepEqual(r.deleted, []);
+  assert.deepEqual(steps, []);
+  assert.ok(!db.log.some((q) => /^\s*UPDATE/.test(q.sql)));
+  // Zweiter Lauf in Folge mit derselben Auskunft: löschen.
+  steps = [];
   const audits = [];
-  const db = techDb(users);
-  const r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), scopeFor, { logAudit: async (_d, e) => audits.push(e) });
+  db = techDb(users);
+  r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), scopeFor, { ...opts, logAudit: async (_d, e) => audits.push(e) });
   assert.deepEqual(r.deleted, [TECH_MESH]);
   assert.ok(r.errors.some((e) => /settings weg/.test(e)), "nicht ermittelbar → diesmal nichts, Fehler gemeldet");
   assert.deepEqual(steps.filter((s) => s.startsWith("deleteUser")), [`deleteUser:${TECH_MESH}@emha`]);
   const rev = db.log.find((q) => /UPDATE rmm_remote_grants SET revoked_at/.test(q.sql));
   assert.deepEqual(rev.params, [TECH_MESH, "Aufräumlauf", "kundenkreis-beschraenkt"]);
+  const mark = db.log.find((q) => /SET scope_drop_at = now\(\)/.test(q.sql));
+  assert.ok(db.log.indexOf(mark) < db.log.findIndex((q) => /UPDATE rmm_mesh_users SET deleted_at/.test(q.sql)), "Marke vor dem Löschen: Trennen nie doppelt");
   const del = db.log.find((q) => /UPDATE rmm_mesh_users SET deleted_at/.test(q.sql));
   assert.equal(del.params[2], "kundenkreis-beschraenkt");
   assert.equal(audits.length, 1);
@@ -894,12 +910,154 @@ test("Befund 4: bei SCOPE_ENFORCE=on verliert ein beschränktes Konto seinen Tec
   assert.match(sel.sql, /mesh_user LIKE 'user\/\/t-%'/, "nur Technikerbenutzer; Freigabe-Benutzer regelt watchShares");
 });
 
+// Review kke-fern3, Befund 3: Benutzerliste kommt, die Rechte-Auskunft nicht (Rückfall „beschränkt, leer“),
+// veralteter Zwischenspeicher, gestörte Auskunft → nie löschen, nie trennen; die Folge beginnt neu.
+test("Befund 3 (Review 3): nur eine vollständige, frische Auskunft „beschränkt“ zählt — Rückfall, Zwischenspeicher, Störung nie", async (t) => {
+  withEnforce(t, "on");
+  const users = [{ mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1" }];
+  const locked = { source: "gesperrt", roles: [], permissions: new Set(), scope: { mode: "beschraenkt", customers: [], locations: {} }, scopeFallback: "gesperrt", reason: "nicht-erreichbar" };
+  const cases = [
+    ["Rückfall gesperrt (Liste ohne Rechte)", { answerFor: async () => locked }],
+    ["Kreis fehlt", { answerFor: async () => ({ ...FRESH_RESTRICTED, scopeFallback: "fehlt" }) }],
+    ["Zwischenspeicher nach Fehler", { answerFor: async () => ({ ...FRESH_RESTRICTED, cachedAt: Date.now() - 120000 }) }],
+    ["Auskunft gestört", { health: () => ({ state: "gestoert" }) }],
+    ["kein Dienstschlüssel", { answerFor: async () => ({ ...FRESH_RESTRICTED, source: "standard", scopeFallback: "kein-secret" }) }],
+  ];
+  for (const [name, extra] of cases) {
+    const opts = dropOpts(extra);
+    for (let i = 0; i < 3; i++) {
+      const steps = [];
+      const db = techDb(users);
+      const r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), async () => restricted([]), opts);
+      assert.deepEqual(r.deleted, [], name);
+      assert.deepEqual(steps, [], `${name}: kein MeshCentral-Aufruf`);
+      assert.ok(!db.log.some((q) => /^\s*UPDATE/.test(q.sql)), `${name}: nichts geschrieben`);
+    }
+  }
+  // Ein Lauf mit Störung dazwischen setzt die Folge zurück.
+  const streak = new Map();
+  let answer = FRESH_RESTRICTED;
+  const opts = dropOpts({ streak, answerFor: async () => answer });
+  const steps = [];
+  await meshUsersLib.dropRestrictedTechUsers(techDb(users), chanMesh(steps), async () => restricted(), opts);
+  answer = locked;
+  await meshUsersLib.dropRestrictedTechUsers(techDb(users), chanMesh(steps), async () => restricted(), opts);
+  answer = FRESH_RESTRICTED;
+  await meshUsersLib.dropRestrictedTechUsers(techDb(users), chanMesh(steps), async () => restricted(), opts);
+  assert.deepEqual(steps, [], "Folge unterbrochen → noch nicht");
+  // Echte Bibliothek: ohne Dienstschlüssel liefert stack-perms den Rückfall — die Vorgabe löscht nichts.
+  const r = await meshUsersLib.dropRestrictedTechUsers(techDb(users), chanMesh(steps), async () => restricted(), { streak: new Map([[TECH_MESH, 5]]) });
+  assert.deepEqual(r.deleted, []);
+  assert.deepEqual(steps, []);
+});
+
+// Review kke-fern3, Befund 2: bestätigt MeshCentral deleteuser nicht, darf der Minutenlauf nicht jede Minute
+// REMOTE_RESET schicken. Einmal trennen (Marke scope_drop_at), danach nur das Löschen wiederholen, nach 5
+// Fehlversuchen Verlauf („nicht abgleichbar“), dann Ruhe (stündlich still weiter).
+test("Befund 2 (Review 3): Löschen scheitert → genau ein Trennen, Wiederholung ohne Trennen, nach 5 Fehlversuchen Verlauf und Ruhe", async (t) => {
+  withEnforce(t, "on");
+  const resets = [];
+  meshUsersLib.onSessionReset(async (_db, ids, ctx) => { resets.push({ ids, reason: ctx.reason }); return ids.length; });
+  const base = { mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1" };
+  const opts = dropOpts({ streak: new Map([[TECH_MESH, 1]]) });
+  const sessions = { "SELECT DISTINCT agent_id FROM rmm_remote_sessions": { rows: [{ agent_id: 7 }, { agent_id: 8 }] } };
+  // Erster Versuch: Rechte weg, Geräte einmal getrennt, Löschen scheitert, Fehlversuch 1.
+  let db = techDb([base], sessions);
+  let r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh([], { deleteFails: true }), async () => restricted(), opts);
+  assert.deepEqual(r.deleted, []);
+  assert.deepEqual(resets, [{ ids: [7, 8], reason: "kundenkreis-beschraenkt" }]);
+  assert.ok(db.log.some((q) => /SET scope_drop_at = now\(\)/.test(q.sql)));
+  assert.ok(db.log.some((q) => /scope_drop_failures = scope_drop_failures \+ 1/.test(q.sql)));
+  // Folgeversuche (Marke gesetzt): nur deleteUser, kein Trennen, keine Sitzungsabfrage.
+  const audits = [];
+  for (let failures = 1; failures <= 4; failures++) {
+    const steps = [];
+    db = techDb([{ ...base, scope_drop_at: new Date(Date.now() - 60000), scope_drop_failures: failures }], sessions);
+    r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps, { deleteFails: true }), async () => restricted(), { ...opts, logAudit: async (_d, e) => audits.push(e) });
+    assert.deepEqual(steps.filter((s) => s.startsWith("deleteUser")), [`deleteUser:${TECH_MESH}@emha`], `Versuch ${failures + 1}`);
+    assert.ok(!db.log.some((q) => /FROM rmm_remote_sessions/.test(q.sql)), "keine Geräte zum Trennen gesucht");
+  }
+  assert.equal(resets.length, 1, "fremde Sitzungen nie mehrfach getrennt");
+  assert.equal(audits.length, 1, "Verlauf genau beim 5. Fehlversuch");
+  assert.equal(audits[0].action, "mesh-user-stuck");
+  assert.match(audits[0].detail, /nicht abgleichbar/);
+  // Ruhe: nach 5 Fehlversuchen kein Versuch binnen einer Stunde, danach still einmal je Stunde.
+  let steps = [];
+  db = techDb([{ ...base, scope_drop_at: new Date(Date.now() - 10 * 60000), scope_drop_failures: 5 }]);
+  await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps, { deleteFails: true }), async () => restricted(), { ...opts, logAudit: async (_d, e) => audits.push(e) });
+  assert.deepEqual(steps, []);
+  steps = [];
+  db = techDb([{ ...base, scope_drop_at: new Date(Date.now() - 61 * 60000), scope_drop_failures: 7 }]);
+  await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps, { deleteFails: true }), async () => restricted(), { ...opts, logAudit: async (_d, e) => audits.push(e) });
+  assert.deepEqual(steps, [`deleteUser:${TECH_MESH}@emha`]);
+  assert.equal(audits.length, 1, "keine weitere Meldung");
+  assert.equal(resets.length, 1);
+  meshUsersLib.onSessionReset(null);
+  // Und die Sperre in resetSessions kennt den Anlass (eine Stunde, auch erfolgreiche Befehle).
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "rmm", "remote-routes.js"), "utf8");
+  assert.match(src, /reason === "kundenkreis-beschraenkt"/);
+  // Wieder unbeschränkt benutzt → Marke und Zähler zurück (rememberUser).
+  const g = grantDb();
+  await meshUsersLib.openGrant(g, stepMesh([]), { identity: { uid: TECH["X-Authentik-Uid"] }, agent: AGENT, mode: "desktop", sessionId: 5, actor: "t" });
+  assert.match(g.log.find((q) => /INSERT INTO rmm_mesh_users/.test(q.sql)).sql, /scope_drop_at = NULL, scope_drop_failures = 0/);
+});
+
+// Review kke-fern3, Befund 4: Oberfläche (Gruppe admins) und Hintergrund (Superuser laut Verzeichnis)
+// können ein Konto verschieden einordnen. Die Entscheidung der Schranke gewinnt: hat sie dem Konto in den
+// letzten 10 Minuten eine unbeschränkte Sitzung erlaubt, wird nie gelöscht; hat sie es zuletzt (≤ 24 h) als
+// beschränkt behandelt, gilt es auch im Hintergrund als beschränkt, selbst als Superuser.
+test("Befund 4 (Review 3): die Entscheidung der Schranke gewinnt in beide Richtungen", async (t) => {
+  withEnforce(t, "on");
+  const recent = new Date(Date.now() - 2 * 60000);
+  const old = new Date(Date.now() - 30 * 60000);
+  const cases = [
+    ["Schranke erlaubte eben unbeschränkt", { gate_verdict: "unbeschraenkt", gate_verdict_at: recent }, restricted(), false],
+    ["unbeschränkt, aber lange her", { gate_verdict: "unbeschraenkt", gate_verdict_at: old }, restricted(), true],
+    ["Superuser, Schranke sagte beschränkt", { gate_verdict: "beschraenkt", gate_verdict_at: recent }, SYSTEM, true],
+    ["Superuser, Schranke sagte vor 2 Tagen beschränkt", { gate_verdict: "beschraenkt", gate_verdict_at: new Date(Date.now() - 48 * 3600000) }, SYSTEM, false],
+    ["Superuser ohne Schranken-Entscheidung", {}, SYSTEM, false],
+  ];
+  for (const [name, row, sc, wantDelete] of cases) {
+    const steps = [];
+    const r = await meshUsersLib.dropRestrictedTechUsers(techDb([{ mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1", ...row }]), chanMesh(steps),
+      async () => sc, dropOpts({ streak: new Map([[TECH_MESH, 1]]) }));
+    assert.equal(r.deleted.length === 1, wantDelete, name);
+  }
+});
+
+test("Befund 4 (Review 3): die Schranke merkt sich ihre Entscheidung je Konto (nur bei SCOPE_ENFORCE=on, gedrosselt)", async (t) => {
+  withEnforce(t, "on");
+  withRemote(t, "on");
+  remoteScope.clearCache();
+  remoteScope.clearVerdicts();
+  let h = harness();
+  assert.equal((await gate(h, SYSTEM, "/")).statusCode, 204);
+  await new Promise((r) => setImmediate(r));
+  const w = h.queries.filter((q) => /SET gate_verdict = \$2/.test(q.sql));
+  assert.equal(w.length, 1);
+  assert.deepEqual(w[0].params, [TECH_MESH, "unbeschraenkt"]);
+  await gate(h, SYSTEM, "/scripts/x.js");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.queries.filter((q) => /SET gate_verdict = \$2/.test(q.sql)).length, 1, "gleiche Entscheidung: nicht jede Anfrage schreiben");
+  await gate(h, restricted(), "/");
+  await new Promise((r) => setImmediate(r));
+  const w2 = h.queries.filter((q) => /SET gate_verdict = \$2/.test(q.sql));
+  assert.equal(w2.length, 2);
+  assert.deepEqual(w2[1].params, [TECH_MESH, "beschraenkt"]);
+  withEnforce(t, "log");
+  remoteScope.clearVerdicts();
+  h = harness();
+  await gate(h, SYSTEM, "/");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(h.queries.length, 0, "bei log/off nichts");
+});
+
 test("Befund 4: bei SCOPE_ENFORCE=log/off nichts — keine Abfrage, kein Löschen", async (t) => {
   for (const v of ["log", "off", null]) {
     withEnforce(t, v);
     const db = techDb([{ mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1" }]);
     const steps = [];
-    const r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), async () => restricted());
+    const r = await meshUsersLib.dropRestrictedTechUsers(db, chanMesh(steps), async () => restricted(), dropOpts({ streak: new Map([[TECH_MESH, 1]]) }));
     assert.deepEqual(r.deleted, [], String(v));
     assert.equal(db.log.length, 0, String(v));
   }
@@ -909,11 +1067,13 @@ test("Befund 4: der Minutenlauf räumt Technikerbenutzer bei on auch mit SCOPE_R
   withEnforce(t, "on");
   withRemote(t, "off");
   const steps = [];
-  const db = revokeDb([], {
+  const mk = () => revokeDb([], {
     "count\\(\\*\\)::int AS n FROM rmm_remote_grants\\s+WHERE mesh_user LIKE": { rows: [{ n: 0 }] },
     "FROM rmm_mesh_users\\s+WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'": { rows: [{ mesh_user: TECH_MESH, username: "eng", authentik_uid: "u1" }] },
   });
-  const r = await meshUsersLib.watchShares(db, chanMesh(steps), async () => restricted());
+  const drop = dropOpts();
+  assert.deepEqual((await meshUsersLib.watchShares(mk(), chanMesh(steps), async () => restricted(), { drop })).dropped, []);
+  const r = await meshUsersLib.watchShares(mk(), chanMesh(steps), async () => restricted(), { drop });
   assert.deepEqual(r.dropped, [TECH_MESH]);
   assert.ok(steps.includes(`deleteUser:${TECH_MESH}@emha`));
 });

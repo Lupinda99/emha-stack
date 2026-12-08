@@ -91,7 +91,8 @@ async function rememberUser(db, meshUser, identity) {
      VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (mesh_user) DO UPDATE SET
        username = EXCLUDED.username, email = EXCLUDED.email, display_name = EXCLUDED.display_name,
-       last_used_at = now(), deleted_at = NULL, deleted_by = '', deleted_reason = ''
+       last_used_at = now(), deleted_at = NULL, deleted_by = '', deleted_reason = '',
+       scope_drop_at = NULL, scope_drop_failures = 0
      WHERE rmm_mesh_users.authentik_uid = EXCLUDED.authentik_uid
      RETURNING mesh_user`,
     [meshUser, identity.uid, identity.username || "", identity.email || "", identity.name || ""]
@@ -643,7 +644,7 @@ async function revokeOutsideScope(db, mesh, scopeFor, { onlyShare = false } = {}
 //   - Befund 4: dropRestrictedTechUsers (nur bei SCOPE_ENFORCE=on, unabhängig von SCOPE_REMOTE).
 const UNCHECKABLE_MS = 5 * 60 * 1000;
 
-async function watchShares(db, mesh, scopeFor, { scopeError = null, scopeOkAt = null, logAudit = null, now = Date.now() } = {}) {
+async function watchShares(db, mesh, scopeFor, { scopeError = null, scopeOkAt = null, logAudit = null, now = Date.now(), drop = {} } = {}) {
   const out = { requested: 0, reset: 0, errors: [], removed: 0, dropped: [] };
   const retry = await retryShareRemovals(db, mesh, { logAudit });
   out.removed = retry.removed;
@@ -678,7 +679,7 @@ async function watchShares(db, mesh, scopeFor, { scopeError = null, scopeOkAt = 
     }
   }
   if (scopeFor && !scopeError) {
-    const d = await dropRestrictedTechUsers(db, mesh, scopeFor, { logAudit });
+    const d = await dropRestrictedTechUsers(db, mesh, scopeFor, { ...drop, logAudit });
     out.dropped = d.deleted;
     out.errors.push(...d.errors);
   }
@@ -688,38 +689,127 @@ async function watchShares(db, mesh, scopeFor, { scopeError = null, scopeOkAt = 
 // Befund 4 (dritte Runde): bei SCOPE_ENFORCE=on hat ein beschränktes Konto keinen Technikerbenutzer
 // `user//t-…`. Wurde es erst nach dem Öffnen der MeshCentral-Oberfläche beschränkt, prüft MeshCentral den
 // offenen Steuerkanal nie neu (webserver.js Z. 7599–7631 nur beim Aufbau); schließen kann ihn nur das Löschen
-// des Benutzers (meshuser.js deleteuser → DispatchEvent close, Z. 1389). deleteMeshUser entzieht vorher seine
-// Rechte und trennt offene Sitzungen (REMOTE_RESET). Der Benutzer entsteht neu (openGrant/ensureUser), sobald
-// das Konto wieder unbeschränkt eine Sitzung startet. Kreis nicht ermittelbar → diesmal nicht (Fehler).
-async function dropRestrictedTechUsers(db, mesh, scopeFor, { logAudit = null } = {}) {
+// des Benutzers (meshuser.js deleteuser → DispatchEvent close, Z. 1389). Der Benutzer entsteht neu
+// (openGrant/ensureUser), sobald das Konto wieder unbeschränkt eine Sitzung startet.
+//
+// Vierte Runde (Review kke-fern3):
+//   - Befund 3: gelöscht wird nur, wenn settings das Konto in einer VOLLSTÄNDIGEN, FRISCHEN Auskunft
+//     ausdrücklich als beschränkt meldet (stack-perms: source ≠ gesperrt, kein scopeFallback, keine Antwort aus
+//     dem Zwischenspeicher nach einem Fehler, scopeHealth ok) — und das in DROP_STREAK Läufen hintereinander
+//     (die Folge liegt im Speicher: der erste Lauf nach dem Start von doku löscht nie). Rückfall „beschränkt,
+//     leer“, Teilantwort, Störung: nichts löschen, nichts trennen, Folge von vorn (die Schranke ist dann zu).
+//   - Befund 2: Rechte entziehen und Geräte trennen nur beim ERSTEN Versuch (Marke scope_drop_at, vor dem
+//     Löschen gesetzt). Scheitert deleteuser, wiederholt der Lauf nur das Löschen; beim DROP_ALERT-ten
+//     Fehlversuch Verlauf „nicht abgleichbar“, danach still einmal je Stunde.
+//   - Befund 4: die Entscheidung der Schranke gewinnt (gate_verdict, remote-scope.js noteGateVerdict): hat sie
+//     dem Konto in den letzten GATE_WINS_MS eine unbeschränkte Sitzung erlaubt, wird nie gelöscht; hat sie es
+//     zuletzt (≤ GATE_RESTRICTED_MS) als beschränkt behandelt, gilt es auch hier als beschränkt, selbst wenn
+//     das Verzeichnis es als Superuser führt (Superuser ohne Gruppe admins).
+const DROP_STREAK = 2;
+const DROP_ALERT = 5;
+const DROP_QUIET_MS = 60 * 60 * 1000;
+const GATE_WINS_MS = 10 * 60 * 1000;
+const GATE_RESTRICTED_MS = 24 * 60 * 60 * 1000;
+const dropStreak = new Map();
+
+function freshRestricted(answer) {
+  return Boolean(answer && answer.source !== "gesperrt" && !answer.scopeFallback && !answer.cachedAt
+    && answer.scope && answer.scope.mode === "beschraenkt");
+}
+
+async function dropRestrictedTechUsers(db, mesh, scopeFor, {
+  logAudit = null, answerFor = null, health = null, streak = dropStreak, now = Date.now(),
+} = {}) {
   const out = { deleted: [], errors: [] };
   if (require("@emha/stack-core/stack-scope").scopeEnforce() !== "on" || !scopeFor) return out;
+  const perms = require("@emha/stack-core/stack-perms");
+  const h = (health || perms.scopeHealth)();
+  if (!h || h.state !== "ok") {
+    streak.clear();
+    return out;
+  }
+  const ask = answerFor || perms.permissionsFor;
   const { rows } = await db.query(
-    `SELECT mesh_user, username, authentik_uid, display_name FROM rmm_mesh_users
+    `SELECT mesh_user, username, authentik_uid, display_name, scope_drop_at, scope_drop_failures, gate_verdict, gate_verdict_at
+       FROM rmm_mesh_users
       WHERE deleted_at IS NULL AND mesh_user LIKE 'user//t-%'`);
+  const age = (t) => (t ? now - new Date(t).getTime() : Infinity);
   for (const u of rows) {
     if (!u.username) continue; // ohne Namen kein Kreis (wie revokeOutsideScope)
+    if (u.gate_verdict === "unbeschraenkt" && age(u.gate_verdict_at) < GATE_WINS_MS) { streak.delete(u.mesh_user); continue; }
     let sc;
     try {
       sc = await scopeFor(u.username, u.authentik_uid || undefined);
     } catch (err) {
+      streak.delete(u.mesh_user);
       out.errors.push(`Kundenkreis für ${u.mesh_user} nicht ermittelt: ${reasonOf(err)}`);
       continue;
     }
-    if (!sc || require("./rmm-scope").unrestricted(sc, "fernsteuerung-techniker")) continue; // unbeschränkt, Superuser
-    const r = await deleteMeshUser(db, mesh, { meshUser: u.mesh_user, reason: "kundenkreis-beschraenkt", actor: "Aufräumlauf" });
-    out.errors.push(...(r.errors || []));
-    if (!r.deleted) {
-      out.errors.push(`Technikerbenutzer ${u.mesh_user} (Kundenbeschränkung) nicht gelöscht: ${reasonOf(r.error)}`);
-      continue;
+    if (!sc) { streak.delete(u.mesh_user); continue; }
+    const gateRestricted = u.gate_verdict === "beschraenkt" && age(u.gate_verdict_at) < GATE_RESTRICTED_MS;
+    if (!gateRestricted && require("./rmm-scope").unrestricted(sc, "fernsteuerung-techniker")) { streak.delete(u.mesh_user); continue; }
+    let answer = null;
+    try {
+      answer = await ask(u.username, u.authentik_uid || undefined);
+    } catch {
+      answer = null;
     }
-    out.deleted.push(u.mesh_user);
-    if (logAudit) {
-      await logAudit(db, {
-        entityType: "rmm_mesh_users", entityName: u.display_name || u.username || u.mesh_user, action: "mesh-user-deleted", actor: "Aufräumlauf",
-        detail: `MeshCentral-Benutzer ${u.mesh_user} gelöscht (Konto mit Kundenbeschränkung; offene MeshCentral-Oberfläche und Sitzungen getrennt)`,
-      }).catch(() => {});
+    if (!freshRestricted(answer)) { streak.delete(u.mesh_user); continue; }
+    const n = (streak.get(u.mesh_user) || 0) + 1;
+    streak.set(u.mesh_user, n);
+    if (n < DROP_STREAK) continue;
+    const failures = Number(u.scope_drop_failures) || 0;
+    const first = !u.scope_drop_at;
+    if (!first && failures >= DROP_ALERT && age(u.scope_drop_at) < DROP_QUIET_MS) continue; // Ruhe
+    const r = await dropTechUser(db, mesh, u, { first, failures, logAudit });
+    out.errors.push(...r.errors);
+    if (r.deleted) {
+      out.deleted.push(u.mesh_user);
+      streak.delete(u.mesh_user);
     }
+  }
+  return out;
+}
+
+async function dropTechUser(db, mesh, u, { first, failures, logAudit }) {
+  const out = { deleted: false, errors: [] };
+  const reason = "kundenkreis-beschraenkt";
+  // Marke zuerst: ein Abbruch mitten im ersten Versuch darf nie zu einem zweiten Trennen führen.
+  await db.query(`UPDATE rmm_mesh_users SET scope_drop_at = now() WHERE mesh_user = $1`, [u.mesh_user]);
+  // Rechte entziehen; Geräte trennen nur beim ersten Versuch (Review kke-fern3, Befund 2).
+  const revoked = await revokeGrants(db, mesh, { filter: { meshUser: u.mesh_user }, reason, actor: "Aufräumlauf", endSessions: first });
+  out.errors.push(...(revoked.errors || []));
+  let error = "";
+  try {
+    await mesh.withSession(async (c) => { await c.deleteUser(u.mesh_user); });
+  } catch (err) {
+    error = reasonOf(err);
+  }
+  if (error) {
+    await db.query(`UPDATE rmm_mesh_users SET scope_drop_failures = scope_drop_failures + 1 WHERE mesh_user = $1`, [u.mesh_user]);
+    if (failures + 1 <= DROP_ALERT) out.errors.push(`Technikerbenutzer ${u.mesh_user} (Kundenbeschränkung) nicht gelöscht: ${error}`);
+    if (failures + 1 === DROP_ALERT) {
+      console.error(`Fernsteuerung: Technikerbenutzer ${u.mesh_user} (Kundenbeschränkung) ließ sich ${DROP_ALERT}-mal nicht löschen — nicht abgleichbar, weiter stündlich`);
+      if (logAudit) {
+        await logAudit(db, {
+          entityType: "rmm_mesh_users", entityName: u.display_name || u.username || u.mesh_user, action: "mesh-user-stuck", actor: "Aufräumlauf",
+          detail: `MeshCentral-Benutzer ${u.mesh_user} (Konto mit Kundenbeschränkung) nicht abgleichbar: ließ sich ${DROP_ALERT}-mal nicht löschen. Rechte sind entzogen, die Geräte einmal getrennt; doku versucht es stündlich weiter. Bleibt es dabei: Benutzer in MeshCentral von Hand löschen.`,
+        }).catch(() => {});
+      }
+    }
+    return out;
+  }
+  await db.query(`UPDATE rmm_remote_grants SET mesh_synced = true WHERE mesh_user = $1 AND revoked_at IS NOT NULL`, [u.mesh_user]);
+  await db.query(
+    `UPDATE rmm_mesh_users SET deleted_at = now(), deleted_by = $2, deleted_reason = $3 WHERE mesh_user = $1`,
+    [u.mesh_user, "Aufräumlauf", reason]);
+  await db.query(`UPDATE rmm_remote_sessions SET closed_at = now() WHERE mesh_user = $1 AND closed_at IS NULL`, [u.mesh_user]);
+  out.deleted = true;
+  if (logAudit) {
+    await logAudit(db, {
+      entityType: "rmm_mesh_users", entityName: u.display_name || u.username || u.mesh_user, action: "mesh-user-deleted", actor: "Aufräumlauf",
+      detail: `MeshCentral-Benutzer ${u.mesh_user} gelöscht (Konto mit Kundenbeschränkung; offene MeshCentral-Oberfläche${first ? " und Sitzungen" : ""} getrennt)`,
+    }).catch(() => {});
   }
   return out;
 }
@@ -801,7 +891,7 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null, scopeFor
 
 module.exports = {
   identityOf, openGrant, revokeGrants, revokeOutsideScope, watchShares, retryShareRemovals, dropRestrictedTechUsers,
-  SHARE_REMOVE_ALERT, UNCHECKABLE_MS, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  SHARE_REMOVE_ALERT, UNCHECKABLE_MS, DROP_STREAK, DROP_ALERT, shareHash, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
   syncPendingDetailed, onSessionReset, agentsToReset, GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL, RECENT_SESSION_HOURS,
   MISSING_RETRY_HOURS, MISSING_CLOSE_DAYS,
 };
