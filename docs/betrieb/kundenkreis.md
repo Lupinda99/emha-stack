@@ -257,9 +257,41 @@ beschränkte Mitglieder von `tool-status` auch für ihre eigenen Kunden nicht. `
 zusammen mit dem globalen Schalter ziehen (und besser auf `log` als auf `off`).
 
 ## Fernsteuerung für beschränkte Konten (`SCOPE_REMOTE`)
-<!-- A1: wird ersetzt -->
 
 Nur doku liest den Schalter `SCOPE_REMOTE` (`off`/`on`, Vorgabe und leer: `off`; in `.env` und `docker-compose.yml`).
-Bei `off` bleibt die Fernsteuerung für Konten mit Kundenkreis gesperrt wie bisher (403). **Nicht auf `on` stellen:**
-das Review des Pakets hat einen offenen Befund (`reports/2026-12-08-kke-review-fern.md`), eine zweite Baurunde läuft.
-Dieser Abschnitt wird danach ersetzt.
+
+**Stand 2026-12-08: der Schalter bleibt `off`.** Bei `off` ist die Fernsteuerung für Konten mit Kundenkreis gesperrt wie
+bisher: der Knopf am Gerät ist grau und nennt den Grund, die Adresse der Fernsteuerung antwortet mit 403. Für
+unbeschränkte Konten ändert der Schalter nichts.
+
+### Was `on` bewirkt
+
+Ein beschränktes Konto bekommt keine Sitzung in MeshCentral, sondern eine **Gerätefreigabe**: genau ein Gerät, genau ein
+Modus (Bildschirm, Konsole oder Dateien), gültig bis zum Ende des Rechts (`REMOTE_GRANT_MINUTES`, Vorgabe 120 Minuten).
+Danach startet die Person die Fernsteuerung am Gerät neu.
+
+- doku legt je Person einen gesperrten Freigabe-Benutzer `s-…` in MeshCentral an, neben dem Technikerbenutzer `t-…`. Er
+  bekommt Links nur auf Geräte im Kundenkreis und wird wie `t-…` beim Ausscheiden und nach 30 Tagen ohne Nutzung gelöscht.
+- Die Schranke (`GET /api/remote/gate`) lässt für beschränkte Konten nur die Freigabeseite mit der eigenen, gültigen
+  Freigabe und die Dateien dieser Seite durch. Die Oberfläche von MeshCentral und die Anmeldung dort bleiben zu (403).
+- Ein Gerät außerhalb des Kundenkreises antwortet wie ein unbekanntes (404).
+- Entzug: nach einer Kundenzusammenführung sofort; nach einer Änderung des Kundenkreises in settings oder wenn ein Gerät
+  den Kunden wechselt binnen etwa zwei Minuten; mit dem Ablauf des Rechts trennt MeshCentral selbst. Wird `SCOPE_REMOTE`
+  wieder `off`, enden alle Freigaben binnen einer Minute.
+- Sitzungen beschränkter Konten enden hart mit dem Recht; bei unbeschränkten bleibt es wie bisher.
+
+### Bevor der Schalter auf `on` darf
+
+1. Die Befunde des zweiten Reviews sind behoben und nachgeprüft. Offen waren am 2026-12-08: die Freigabe erlaubte mehr
+   als den erteilten Modus (Weiterleitung über das freigegebene Gerät), die Freigabe-Kennung stand im Zugriffsprotokoll,
+   und die Bindung an die Adresse des Aufrufers ließ sich umgehen. Der CHANGELOG nennt, wann das erledigt ist.
+2. Die Probe mit einem echten Windows-Gerät auf dem Dev-Server ist bestanden: nur der erteilte Modus geht; die Oberfläche
+   von MeshCentral antwortet mit 403; nach Verengen des Kundenkreises, nach Umbuchen des Geräts und nach `off` ist die
+   Verbindung in der genannten Frist getrennt; ein zweites Konto kann die Freigabe nicht öffnen.
+
+### Betrieb
+
+- Login-Token sind in MeshCentral abgeschaltet (`passwordRequirements.loginTokens` in `remote/emha-init.sh`). Die Anmeldung
+  aus doku heraus ist davon nicht berührt. Nach einer Änderung an dieser Datei den Container `remote` neu erstellen.
+- Rückfall: vor dem Zurückrollen auf einen Stand vor dem 2026-12-08 zuerst `SCOPE_REMOTE=off` setzen und eine Minute
+  warten, damit doku alle Freigaben löscht. Der ältere Stand kennt sie nicht und räumt sie nicht ab.

@@ -1992,6 +1992,24 @@ nicht die neue Sitzung trifft.
 Geprüft gegen ein Wegwerf-MeshCentral 1.2.5 und 1.3.1 (2026-11-13): `doku/lib/mesh-control.live.test.js` (nur mit
 `MESH_LIVE_URL`/`MESH_LIVE_KEY`), dazu `lib/mesh-control.test.js` und `mesh-users-db.test.js`.
 
+### Gerätefreigabe für Konten mit Kundenkreis (`lib/remote-scope.js`, Migration `202612081251_fernsteuerung_freigabe`)
+
+Nur wirksam bei `SCOPE_ENFORCE=on` und `SCOPE_REMOTE=on` (Vorgabe `off`, Bedingungen fürs Einschalten in
+`docs/betrieb/kundenkreis.md`). Ein beschränktes Konto bekommt beim Sitzungsstart keinen Link am `t-`-Benutzer, sondern
+eine Gerätefreigabe von MeshCentral: doku legt den gesperrten Freigabe-Benutzer `user//s-<erste 12 Zeichen der
+Authentik-UID>` an (Site-Rechte wie beim `t-`-Benutzer, dazu gesperrt), gibt ihm einen Link nur auf diesen Knoten, prüft
+beides bei MeshCentral nach und erzeugt in seinem Steuerkanal die Freigabe (Knoten, Modus, Ende = Ende des Rechts). Die
+Antwort ist die Adresse der Freigabeseite statt eines Login-Tokens. Gespeichert werden in `rmm_remote_grants` die
+öffentliche Kennung der Freigabe (zum Löschen) und der SHA-256 der Freigabe-Kennung; die Kennung selbst nicht.
+
+Die Schranke (`GET /api/remote/gate`) lässt für beschränkte Konten nur die Freigabeseite mit passendem Hash, eigenem
+Konto, gültigem Recht und Gerät im Kreis durch, dazu die statischen Dateien dieser Seite; alles andere 403. Der Kunde
+eines Knotens sind alle `rmm_agents` mit diesem Knoten; fällt settings aus, ist der Kreis leer. Ein minütlicher Lauf
+(`watchShares`) löscht Freigaben außerhalb des Kreises und bei `SCOPE_REMOTE` ungleich `on` alle; das Löschen trennt offene
+Verbindungen. Mit dem Ablauf des Rechts beendet MeshCentral die Freigabe selbst. Nach einer Kundenzusammenführung läuft er sofort. `rmm_remote_sessions.scope_reset_at`
+merkt, dass eine Sitzung wegen des Kundenkreises getrennt wurde (je Sitzung einmal). In `rmm_mesh_users` hat eine Person
+jetzt bis zu zwei Zeilen (`t-` und `s-`); eindeutig ist die UID je Kontoart.
+
 ## Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8)
 
 Nur für Admins, `doku/offboarding-routes.js` + `public/offboarding-ui.js`.
@@ -2152,7 +2170,7 @@ Schlüssel `kundenname:<Konto>`, im Arbeitsspeicher, nach dem Rechtecheck; Notiz
 | `REMOTE_CONTROL_URL` | Steuerkanal zu MeshCentral, Vorgabe `ws://remote:4430/control.ashx` — optional |
 | `REMOTE_WEBRTC` | (Container remote) `0` schaltet WebRTC aus, Vorgabe an: der Bildschirm läuft dann, wenn möglich, direkt Browser–Agent, der Browser fragt dafür STUN bei Cloudflare/Google — kein Geheimnis, optional |
 | `RUNBOOKS_URL` | Basisadresse von runbooks für die Offboarding-Liste, Vorgabe `http://runbooks:3000` |
-| `SCOPE_REMOTE` | `off`/`on`, Vorgabe und leer `off`: Fernsteuerung für Konten mit Kundenkreis (`lib/remote-scope.js`). `off` = gesperrt wie bisher. **Nicht auf `on` stellen**, solange das Review `reports/2026-12-08-kke-review-fern.md` einen offenen Befund hat <!-- A1: wird ersetzt --> |
+| `SCOPE_REMOTE` | `off`/`on`, Vorgabe und leer `off`: Fernsteuerung für Konten mit Kundenkreis (`lib/remote-scope.js`). `off` = gesperrt wie bisher. `on` = Gerätefreigabe für genau ein Gerät und einen Modus statt einer Sitzung in MeshCentral. **Bleibt `off`**, bis die Bedingungen in `docs/betrieb/kundenkreis.md` (Abschnitt Fernsteuerung) erfüllt sind |
 | `PORT` | Standard 3000 |
 
 ## Datenhaltung und Backup

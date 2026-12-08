@@ -171,7 +171,10 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
   Meldungen ohne Kunden. Wird der Kundenkreis kleiner, verschwinden auch ältere Meldungen zu den
   Kunden, die herausfallen. Meldungen aus der Zeit vor dieser Regel sind für beschränkte Konten
   ausgeblendet. Im Kundenstamm fehlt ihnen außerdem der **Abgleich**, weil er alle Kunden vergleicht.
-- **Fernsteuerung** steht beschränkten Konten weiterhin nicht zur Verfügung.
+- **Fernsteuerung** steht beschränkten Konten nicht zur Verfügung: der Knopf am Gerät ist grau und nennt
+  den Grund. Der Betreiber kann sie für Geräte aus dem eigenen Kundenkreis freischalten. Dann öffnet der
+  Knopf eine Freigabe genau dieses Geräts; sie endet nach der angezeigten Zeit, danach startest du sie
+  am Gerät neu. Die Oberfläche der Fernsteuerung selbst bleibt für beschränkte Konten gesperrt.
 - **API-Schlüssel, Webhooks, Kalender-Abo und der Assistent** sehen genau das, was ihr Besitzer
   sieht. Wird der Kundenkreis kleiner, werden es auch sie.
 - **Kalender-Abo (Outlook)**: Auch ein beschränktes Konto darf seinen eigenen Link anlegen, erneuern

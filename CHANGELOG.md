@@ -8,12 +8,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## 2026-12-08 – Kundenkreis: Entscheidungen des Betreibers, Kleinkram, SNMP-Profile
 
-Drei Migrationen, alle nur additiv (doku `202612081203_oncall_restricted_notices`: Tabelle für die Tagesmeldung zu
+Vier Migrationen, alle abwärtskompatibel (doku `202612081251_fernsteuerung_freigabe`: Spalten für die Gerätefreigabe an
+`rmm_remote_grants`, `scope_reset_at` an `rmm_remote_sessions`, der eindeutige Index auf `rmm_mesh_users` gilt jetzt je
+Kontoart; doku `202612081203_oncall_restricted_notices`: Tabelle für die Tagesmeldung zu
 beschränkten Konten in Bereitschaftsplänen; `202612081230_rmm_snmp_profiles`: Tabelle `rmm_snmp_profiles`, Spalte
 `oid_profile_id` am SNMP-Ziel, drei mitgelieferte Profile; tickets `202612081300_ical_feed_owner_uid`: Spalte
 `owner_uid` am Kalender-Link). Neuer, optionaler Env-Schlüssel `SCOPE_REMOTE` (nur doku,
 `off`/`on`, Vorgabe `off`): ohne ihn bleibt die Fernsteuerung für beschränkte Konten gesperrt wie bisher. Neues Ereignis
-`doku.oncall_restricted` im Katalog von settings.
+`doku.oncall_restricted` im Katalog von settings. **Beim Ausrollen den Container `remote` neu erstellen** (Login-Token sind in
+MeshCentral jetzt abgeschaltet).
+
+- **Fernsteuerung für beschränkte Konten (doku, ausgeschaltet)**: Mit `SCOPE_REMOTE=on` bekämen Konten mit Kundenkreis
+  für Geräte ihrer Kunden eine Gerätefreigabe (ein Gerät, ein Modus, bis zum Ende des Rechts) statt einer Sitzung in
+  MeshCentral; die Oberfläche von MeshCentral bleibt für sie zu. **Der Schalter bleibt `off`:** das zweite Review hat
+  offene Befunde, und die Probe mit einem echten Gerät steht aus (`docs/betrieb/kundenkreis.md`, Abschnitt Fernsteuerung).
+  Bei `off` ist alles wie bisher. Für alle gilt: Login-Token in MeshCentral sind abgeschaltet.
 
 - **Kalender-Abo für beschränkte Konten (tickets)**: Auch Konten mit Kundenkreis dürfen ihren eigenen Abo-Link anlegen,
   erneuern und widerrufen (`/api/ical/feed` ist jetzt „persönlich“). Der Feed enthält nur ihnen zugewiesene Termine bei
