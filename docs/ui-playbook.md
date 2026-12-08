@@ -249,7 +249,7 @@ sprang beim App-Wechsel):
 | Breite | Kopfleiste |
 |---|---|
 | ab 1600 px | eine Zeile, 64 px; Bereiche als Wort, „Suche" mit Tastenkürzel |
-| 1280–1599 px | eine Zeile, 64 px; Suche nur als Zeichen, Kundenchip höchstens 9rem (Name mit „…") |
+| 1280–1599 px | eine Zeile, 64 px; Suche nur als Zeichen, Kundenchip 9rem bei 1280 px, ab dort 1,5 px je Pixel Mehrbreite bis höchstens 22rem (Name mit „…") |
 | 641–1279 px | zwei Zeilen, immer: die Bereiche stehen in der zweiten Zeile |
 | bis 640 px | eine Zeile mit Menü (Hamburger), siehe unten |
 

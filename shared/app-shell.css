@@ -588,9 +588,14 @@
   .shell-search { padding: 0 12px; min-width: 44px; justify-content: center; }
 }
 /* Der Chip ist das einzige Stück der Leiste, dessen Breite von Daten abhängt (Kundenname).
-   9rem ist die Obergrenze, mit der die einzeilige Leiste bei 1280px noch aufgeht. */
+   9rem ist die Obergrenze, mit der die einzeilige Leiste bei 1280px noch aufgeht (und darunter,
+   wo die Bereiche in der zweiten Zeile stehen). Jeder Pixel Breite über 1280px ist freier Platz:
+   der Chip bekommt davon das Eineinhalbfache (die Reserve bei 1280px deckt den Rest), höchstens
+   die 22rem der Grundregel. Bei 1366px sind das rund 17rem — „Schreinerei Huber GmbH · K-1042"
+   steht voll da; gemessen in doku, tickets, customers, status, lookup und emergency (Leiste
+   bleibt 64px hoch). Mit dem Skalierungsfaktor 1 blieben bei 1366px nur 230px. */
 @media (min-width: 881px) and (max-width: 1599px) {
-  .shell-customer-btn { max-width: 9rem; }
+  .shell-customer-btn { max-width: clamp(9rem, 9rem + (100vw - 1280px) * 1.5, 22rem); }
 }
 @media (max-width: 880px) {
   .shell-customer-btn { max-width: 12rem; }
