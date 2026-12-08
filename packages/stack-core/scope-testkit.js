@@ -385,7 +385,8 @@ function runMiddleware(mw, { method = "GET", path = "/", headers = {}, props = {
       },
     };
     try {
-      mw(req, res, (err) => resolve({ next: true, err, req }));
+      // headers: was die Middleware vor next() an der Antwort gesetzt hat (z. B. X-Scope-Locked).
+      mw(req, res, (err) => resolve({ next: true, err, req, headers: out.headers }));
     } catch (err) {
       resolve({ next: true, err, req });
     }

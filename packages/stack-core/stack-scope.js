@@ -26,6 +26,7 @@
 "use strict";
 
 const perms = require("./stack-perms");
+const { headerUtf8 } = require("./http");
 
 // Klassen der scope-map (4.2). PASS = vom Riegel nicht berührt, eigener Prüfweg.
 const CLASSES = ["kunde", "liste", "global", "nur-unbeschraenkt", "persoenlich", "intern", "agent", "oeffentlich"];
@@ -37,6 +38,9 @@ const LOCK_MESSAGE = "Diese App ist für Konten mit Kundenkreis noch nicht freig
 const COLUMN_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const TEXT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const READ_METHODS = new Set(["GET", "HEAD"]);
+// Sperrriegel (scopeLock): Antwortkopf für gesperrte Konten und der eine Pfad, dessen 403 das Konto nennt.
+const LOCK_HEADER = "X-Scope-Locked";
+const ME_PATH = /^\/api\/me$/i;
 const RULE = Symbol.for("stack-scope.rule"); // vom Riegel gefundene Regel an der Anfrage (für notFound je Regel)
 
 // `notFound` (optional): die 404 genau dieser Stelle (req, res) — errorHandler nimmt sie vor der
@@ -549,7 +553,9 @@ function createScope(opts = {}) {
 
 // --- Sperrriegel für Apps ohne eigene Filter (4.5) ----------------------------------------------
 // Beschränkte Konten bekommen auf /api/* 403 mit Hinweis; /api/internal/* und `skip` bleiben frei.
-// Braucht keine Datenbank: entscheidend ist nur, OB ein Kundenkreis besteht.
+// Braucht keine Datenbank: entscheidend ist nur, OB ein Kundenkreis besteht. Jede Antwort an ein
+// gesperrtes Konto trägt bei `on` den Kopf X-Scope-Locked; die gemeinsame Oberfläche macht daraus die
+// Sperrseite (shared/app-shell.js). Seiten ohne Sperrseite setzen <html data-scope-lock="off">.
 function scopeLock(opts = {}) {
   const {
     app,
@@ -576,7 +582,11 @@ function scopeLock(opts = {}) {
     if (m === "off") return true;
     const path = rawPath((req.baseUrl || "") + (req.path || ""));
     if (!/^\/api\//i.test(path) || skip.test(path)) return true;
-    if (readable && READ_METHODS.has(String(req.method || "GET").toUpperCase()) && readable.test(path)) return true;
+    const reading = READ_METHODS.has(String(req.method || "GET").toUpperCase());
+    const open = Boolean(readable && reading && readable.test(path));
+    // Lesbares bleibt im Probebetrieb ohne Abruf der Rechte frei. Bei `on` wird der Kreis trotzdem
+    // bestimmt, damit auch diese Antwort das Kennzeichen für die Oberfläche trägt (siehe unten).
+    if (open && m !== "on") return true;
     if (isAdmin(req)) return true;
     const user = String(username(req) || "");
     let restricted;
@@ -584,13 +594,22 @@ function scopeLock(opts = {}) {
       const answer = permissions ? await permissions(req) : req.permAnswer || await permissionsFor(user, uid(req));
       restricted = !(answer && answer.source === "admin") && perms.effectiveScope(answer).mode !== "alle";
     } catch (err) {
-      if (m !== "on") return true;
+      if (m !== "on" || open) return true;
       restricted = true;
     }
     if (!restricted) return true;
+    // Kennzeichen für die Oberfläche: shared/account-menu.js liest es an seiner Abfrage von /api/me,
+    // shared/app-shell.js zeigt dann statt der App die Sperrseite. Ohne es sähe die App aus wie kaputt
+    // (Maske da, jede Abfrage 403). Nur bei `on` — der Probebetrieb ändert nichts Sichtbares.
+    if (m === "on") res.setHeader(LOCK_HEADER, "1");
+    if (open) return true;
     report(req, { app, user, method: req.method, path, reason: "app-gesperrt", enforced: m === "on" });
     if (m !== "on") return true;
-    res.status(403).json({ error: message, scopeLocked: true });
+    const body = { error: message, scopeLocked: true };
+    // Das Kontomenü fragt /api/me ab: Name und Adresse des Kontos selbst stehen deshalb im 403, damit
+    // es auf der Sperrseite nicht „Unbekannt“ zeigt. Der Handler der App läuft dafür nicht.
+    if (reading && ME_PATH.test(path)) Object.assign(body, { name: headerUtf8(req, "X-Authentik-Name"), email: headerUtf8(req, "X-Authentik-Email") });
+    res.status(403).json(body);
     return false;
   }
   return (req, res, next) => { check(req, res).then((ok) => ok && next(), next); };

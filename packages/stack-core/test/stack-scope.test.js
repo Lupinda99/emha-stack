@@ -746,3 +746,56 @@ test("scopeLock: readable öffnet einzelne Pfade nur für GET/HEAD", async () =>
   }
   assert.throws(() => lock({ readable: "/api/handbuch" }), TypeError, "readable muss ein RegExp sein");
 });
+
+// Durchklick Phase O (12-08): ohne Hinweis sah eine gesperrte App aus wie kaputt (Maske da, Knöpfe ohne
+// Wirkung, Kontomenü „Unbekannt“). Der Riegel kennzeichnet deshalb jede Antwort an ein gesperrtes Konto
+// mit X-Scope-Locked (shared/account-menu.js liest es, shared/app-shell.js zeigt die Sperrseite), und die
+// 403-Antwort auf GET /api/me nennt Namen und Adresse des Kontos selbst.
+test("scopeLock: gesperrte Konten bekommen X-Scope-Locked; GET /api/me nennt im 403 Name und Adresse", async () => {
+  const saved = process.env.SCOPE_ENFORCE;
+  const { mw, reports } = lock({ readable: /^\/api\/handbuch$/i });
+  const who = { "X-Authentik-Name": "Tina Technik", "X-Authentik-Email": "tina@firma.test" };
+  const run = (acc, path, method = "GET") => kit.runMiddleware(mw, { method, path, headers: kit.headersFor(acc, who) });
+  try {
+    process.env.SCOPE_ENFORCE = "on";
+    const denied = await run("nurA", "/api/entries");
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers["x-scope-locked"], "1");
+    assert.deepEqual(denied.json, { error: scopeMod.LOCK_MESSAGE, scopeLocked: true }, "andere Pfade nennen nichts über das Konto");
+
+    for (const method of ["GET", "HEAD"]) {
+      const me = await run("nurA", "/api/me", method);
+      assert.equal(me.status, 403, method);
+      assert.equal(me.headers["x-scope-locked"], "1");
+      assert.deepEqual(me.json, { error: scopeMod.LOCK_MESSAGE, scopeLocked: true, name: "Tina Technik", email: "tina@firma.test" });
+    }
+    assert.deepEqual((await run("nurA", "/api/me", "DELETE")).json, { error: scopeMod.LOCK_MESSAGE, scopeLocked: true }, "nur Lesen");
+    assert.deepEqual((await run("nurA", "/api/me/x")).json, { error: scopeMod.LOCK_MESSAGE, scopeLocked: true }, "nur genau /api/me");
+
+    const open = await run("nurA", "/api/handbuch");
+    assert.equal(open.next, true, "Lesbares bleibt offen");
+    assert.equal(open.headers["x-scope-locked"], "1", "auch dort steht das Kennzeichen");
+    assert.equal(reports.some((r) => r.path === "/api/handbuch"), false, "Lesbares wird nicht gemeldet");
+
+    for (const [name, out] of [
+      ["unbeschränkt", await run("unbeschraenkt", "/api/me")],
+      ["unbeschränkt, lesbarer Pfad", await run("unbeschraenkt", "/api/handbuch")],
+      ["admin", await kit.runMiddleware(mw, { path: "/api/me", headers: { "x-authentik-username": "scope-admin", "x-authentik-groups": "admins" } })],
+      ["Seite", await run("nurA", "/index.html")],
+      ["intern", await run("nurA", "/api/internal/x")],
+    ]) {
+      assert.equal(out.next, true, name);
+      assert.equal(out.headers["x-scope-locked"], undefined, `${name}: kein Kennzeichen`);
+    }
+
+    process.env.SCOPE_ENFORCE = "log";
+    for (const p of ["/api/me", "/api/entries", "/api/handbuch"]) {
+      const out = await run("nurA", p);
+      assert.equal(out.next, true, `log sperrt nie: ${p}`);
+      assert.equal(out.headers["x-scope-locked"], undefined, `log kennzeichnet nie: ${p}`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.SCOPE_ENFORCE;
+    else process.env.SCOPE_ENFORCE = saved;
+  }
+});

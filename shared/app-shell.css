@@ -675,3 +675,9 @@
   .shell-bell-foot .muted { display: none; }
   .shell-bell-actions .btn-sm { min-height: 40px; }
 }
+
+/* Kundenkreis-Sperre (app-shell.js, showScopeLock): die App ist für das Konto gesperrt, an der Stelle
+   ihres <main> steht die Sperrseite #scope-lock. Das <main> der App trägt `hidden`; diese Regel hält
+   es auch dann zu, wenn ein Skript der App das Attribut wieder entfernt (wie die [hidden]-Regel in
+   tokens.css). */
+html[data-scope-lock="on"] main:not(#scope-lock) { display: none !important; }

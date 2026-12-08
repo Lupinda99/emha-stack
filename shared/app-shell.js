@@ -553,6 +553,70 @@
     }
   }
 
+  // --- Kundenkreis-Sperre ----------------------------------------------------
+  // Apps ohne Kundenfilter sind für Konten mit beschränktem Kundenkreis gesperrt: der Server
+  // (stack-core, scopeLock) beantwortet jede /api-Abfrage mit 403 und kennzeichnet seine Antworten
+  // mit dem Kopf „X-Scope-Locked". account-menu.js liest das Kennzeichen an seiner Abfrage von
+  // /api/me, setzt data-scope-locked am <html> und meldet „stack:scope-locked". Hier wird daraus die
+  // Sperrseite: statt einer Maske, deren Knöpfe nichts tun, steht ein Hinweis mit Weg zurück;
+  // Kopfzeile, Navigation und Kontomenü bleiben. Das <main> der App wird nur versteckt, nicht
+  // entfernt — ihre Skripte laufen weiter und fänden sonst ihre Knoten nicht mehr. Eine Seite, die
+  // trotz Sperre lesbar bleibt (das Handbuch in know), schaltet das mit <html data-scope-lock="off"> ab.
+  function scopeLockText(appName) {
+    const name = appName || "Diese App";
+    return {
+      title: appName || "Gesperrt",
+      intro: "Für dein Konto nicht freigegeben.",
+      heading: "Gesperrt, weil dein Konto auf einzelne Kunden beschränkt ist",
+      text: name + " trennt die Inhalte noch nicht nach Kunden und bleibt deshalb für Konten mit beschränktem Kundenkreis geschlossen. Brauchst du die App, melde dich bei der Verwaltung.",
+    };
+  }
+
+  function showScopeLock() {
+    const root = document.documentElement;
+    if (root.getAttribute("data-scope-lock") === "off") return false;
+    if (document.getElementById("scope-lock")) return true;
+    const appMain = document.querySelector("main");
+    if (!appMain || !appMain.parentNode) return false;
+    const slug = root.getAttribute("data-app") || "";
+    const t = scopeLockText(slug ? appLabel(slug) : "");
+    const links = (window.stack && window.stack.links) || {};
+    const lock = el(
+      '<main id="scope-lock" class="page-narrow" tabindex="-1">' +
+        '<div class="view-header"><div class="view-title"><h1></h1><p></p></div></div>' +
+        '<div class="empty-state"><h2></h2><p></p><div class="cluster"></div></div>' +
+        "</main>"
+    );
+    lock.querySelector("h1").textContent = t.title;
+    lock.querySelector(".view-title p").textContent = t.intro;
+    lock.querySelector("h2").textContent = t.heading;
+    lock.querySelector(".empty-state p").textContent = t.text;
+    const actions = lock.querySelector(".cluster");
+    [["dashboard", "Zur Übersicht", "btn btn-primary"], ["help", "Handbuch öffnen", "btn btn-secondary"]].forEach(function (entry) {
+      const href = safeUrl(links[entry[0]]);
+      if (!href) return;
+      const a = document.createElement("a");
+      a.className = entry[2];
+      a.textContent = entry[1];
+      a.setAttribute("href", href);
+      actions.appendChild(a);
+    });
+    if (!actions.firstChild) actions.remove();
+    // hidden und inert: weder sichtbar noch per Tastatur erreichbar. data-scope-lock="on" trägt die
+    // Regel in app-shell.css, die das <main> der App auch dann zuhält, wenn ihr Skript `hidden` wegnimmt.
+    appMain.hidden = true;
+    appMain.setAttribute("inert", "");
+    root.setAttribute("data-scope-lock", "on");
+    appMain.parentNode.insertBefore(lock, appMain);
+    document.querySelectorAll("a.skip-link").forEach(function (a) { a.setAttribute("href", "#scope-lock"); });
+    return true;
+  }
+
+  function watchScopeLock() {
+    if (document.documentElement.hasAttribute("data-scope-locked")) showScopeLock();
+    document.addEventListener("stack:scope-locked", showScopeLock);
+  }
+
   function toast(message, variant) {
     if (!toastRegion) ensureToastRegion();
     const t = document.createElement("div");
@@ -1956,6 +2020,7 @@
   function init() {
     ensureSkipLinkAndLandmarks();
     ensureToastRegion();
+    watchScopeLock();
 
     // Sofort-Render aus dem Sitzungsspeicher: die Kopfzeile soll nicht erst
     // leer sein und dann nachspringen. Der Cache liegt per Herkunft, ist keine

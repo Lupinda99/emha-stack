@@ -274,7 +274,8 @@ function restoreComposerState() {
 async function loadCategories() {
   const res = await fetch("/api/categories");
   const data = await res.json();
-  categories = data.categories;
+  // Eine Fehlerantwort (z. B. 403 der Kundenkreis-Sperre) trägt keine Liste.
+  categories = Array.isArray(data.categories) ? data.categories : [];
   for (const el of [pCategory, filterCategory]) {
     for (const c of categories) {
       const opt = document.createElement("option");

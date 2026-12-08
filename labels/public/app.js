@@ -674,7 +674,9 @@ let formats = [];
 
 async function loadFormats() {
   try {
-    formats = await (await fetch("/api/formats")).json();
+    // Eine Fehlerantwort (z. B. 403 der Kundenkreis-Sperre) ist ein Objekt, keine Liste.
+    const data = await (await fetch("/api/formats")).json();
+    formats = Array.isArray(data) ? data : [];
   } catch {
     formats = [];
   }

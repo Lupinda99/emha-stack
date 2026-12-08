@@ -87,7 +87,16 @@
       });
     } else {
       fetch("/api/me")
-        .then((r) => r.json())
+        .then((r) => {
+          // Kundenkreis: Diese App ist für das Konto gesperrt (stack-core, scopeLock kennzeichnet seine
+          // Antworten). Die Sperrseite baut app-shell.js; hier wird nur gemeldet, weil /api/me ohnehin
+          // abgefragt wird. Der 403 nennt Name und Adresse, das Menü zeigt sie wie sonst.
+          if (r.headers && r.headers.get("X-Scope-Locked")) {
+            document.documentElement.setAttribute("data-scope-locked", "");
+            document.dispatchEvent(new CustomEvent("stack:scope-locked"));
+          }
+          return r.json();
+        })
         .then(render)
         .catch(() => {});
     }
