@@ -18,7 +18,7 @@ function formatSize(bytes) {
   return `${val.toFixed(val < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
 }
 
-// Einzahl/Mehrzahl ohne „Datei(en)“-Klammer.
+// Einzahl/Mehrzahl mit richtigem Wort statt Klammerform.
 function plural(n, one, many) {
   return n + " " + (n === 1 ? one : many);
 }
@@ -199,7 +199,7 @@ function tabsHtml() {
 
 function createTabsHtml() {
   const tabs = [
-    { key: "send", label: "Datei(en) senden" },
+    { key: "send", label: "Dateien senden" },
     { key: "request", label: "Datei-Anfrage erstellen" },
   ];
   return `
@@ -284,7 +284,7 @@ function renderCreatePanel() {
         isSend
           ? `<div id="send-files-panel" class="is-disabled">
               <label for="file-input" id="drop-zone" class="drop-zone">
-                <span>Datei(en) hierher ziehen oder <span class="text-link">zum Hochladen auswählen</span></span>
+                <span>Dateien hierher ziehen oder <span class="text-link">zum Hochladen auswählen</span></span>
                 <input type="file" id="file-input" class="sr-only" multiple disabled aria-label="Datei hierher ziehen oder zum Hochladen auswählen">
               </label>
               <p class="hint" id="send-files-hint">Wird aktiv, sobald die Freigabe unten erstellt ist.</p>
@@ -422,7 +422,7 @@ function renderShareDetail(s) {
         s.kind === "send" && s.canManage !== false && s.status !== "trash"
           ? `<div id="add-files-${s.id}" class="add-files-panel">
               <label for="add-file-input-${s.id}" class="drop-zone drop-zone-sm">
-                <span>Weitere Datei(en) hinzufügen</span>
+                <span>Weitere Dateien hinzufügen</span>
                 <input type="file" id="add-file-input-${s.id}" class="sr-only" multiple>
               </label>
               <div id="add-queue-${s.id}"></div>
@@ -580,7 +580,7 @@ function guardDisabledDropZone() {
     if (!locked()) return;
     ev.preventDefault();
     const hint = document.getElementById("send-files-hint");
-    if (hint) hint.textContent = "Erst Freigabe erstellen — danach die Datei(en) hierher ziehen.";
+    if (hint) hint.textContent = "Erst Freigabe erstellen — danach die Dateien hierher ziehen.";
     if (window.stackDialog) window.stackDialog.warn("Erst Freigabe erstellen, dann Dateien hochladen.");
   });
 }

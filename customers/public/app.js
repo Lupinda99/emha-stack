@@ -585,7 +585,7 @@ async function loadCustomerList() {
     `<td class="small nowrap" data-card="hide">${fmtDay(c.updatedAt)}</td>`,
   ].join("");
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <caption class="sr-only">Kundenliste, Seite ${data.page} von ${data.pages}, ${rows.length} Einträge — Zeile öffnet die Kundenakte</caption>
+    <caption class="sr-only">Kundenliste, Seite ${data.page} von ${data.pages}, ${rows.length === 1 ? "1 Eintrag" : rows.length + " Einträge"} — Zeile öffnet die Kundenakte</caption>
     <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="sel-all">Alle Kunden dieser Seite auswählen</label><input type="checkbox" id="sel-all" ${allOnPage ? "checked" : ""}></th>` : ""}${head}<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" data-row-menu="customer">
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="sel-${escapeHtml(c.id)}">${escapeHtml(c.name)} auswählen</label><input type="checkbox" class="row-select" id="sel-${escapeHtml(c.id)}" data-id="${escapeHtml(c.id)}" ${selectedIds.has(c.id) ? "checked" : ""}></td>` : ""}
@@ -1844,7 +1844,7 @@ function renderFindingRow(f) {
   const target = f.app && f.app !== "customers" ? appUrl(f.app) : null;
   const detailText = f.detail && f.detail.reason ? f.detail.reason
     : f.detail && f.detail.lastError ? f.detail.lastError
-    : f.detail && f.detail.unadopted ? `${f.detail.unadopted} Zeile(n) ohne central_id`
+    : f.detail && f.detail.unadopted ? `${f.detail.unadopted === 1 ? "1 Zeile" : f.detail.unadopted + " Zeilen"} ohne central_id`
     : "";
   return `<li class="list-row finding-row">
     <div class="finding-main">
@@ -1970,7 +1970,7 @@ async function renderTrash() {
     : `
     <p class="muted">${trashOpen} ${trashOpen === 1 ? "Kunde" : "Kunden"} im Papierkorb${trashPurged ? ` (dazu ${trashPurged} endgültig gelöscht, nur noch als Nachweis in der Liste)` : ""}. Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
     <div class="table-wrap"><table class="data-table">
-      <caption class="sr-only">Papierkorb, ${data.customers.length} Kunden mit Frist zum endgültigen Löschen</caption>
+      <caption class="sr-only">Papierkorb, ${data.customers.length === 1 ? "1 Kunde" : data.customers.length + " Kunden"} mit Frist zum endgültigen Löschen</caption>
       <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${data.customers.map((c) => `<tr class="${c.purgedAt ? "is-purged" : ""}">
         <td class="mono">${escapeHtml(c.number || "—")}</td>

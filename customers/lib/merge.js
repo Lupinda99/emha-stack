@@ -10,6 +10,7 @@
 // genau das, bevor jemand den Knopf drückt.
 "use strict";
 const { nextVersion, logChange } = require("./db");
+const { plural } = require("@emha/stack-core/plural");
 const { LIMITS } = require("./validate");
 
 // Stammdatenfelder, die aus der Quelle übernommen werden, WENN das Ziel dort leer ist.
@@ -208,7 +209,7 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 
-    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}${plan.billingConflicts.length ? `; abweichend, Ziel behält: ${plan.billingConflicts.map((c) => `${c.label} ${c.kept} (Quelle ${c.dropped})`).join(", ")}` : ""}` });
+    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plural(plan.tagsAdded.length, "Tag", "Tags")}, ${plural(plan.customFieldsAdopted.length, "Zusatzfeld", "Zusatzfelder")}${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}${plan.billingConflicts.length ? `; abweichend, Ziel behält: ${plan.billingConflicts.map((c) => `${c.label} ${c.kept} (Quelle ${c.dropped})`).join(", ")}` : ""}` });
     return db.prepare("SELECT * FROM customers WHERE id = ?").get(target.id);
   })();
 

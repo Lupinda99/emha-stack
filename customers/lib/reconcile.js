@@ -12,6 +12,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { plural } = require("@emha/stack-core/plural");
 const { upsertFinding } = require("./db");
 
 const KINDS = ["dubletten-verdacht", "kontakt-dublette", "debitor-konflikt", "sync-fehler", "merge-nicht-nachgezogen", "unadoptiert", "waise"];
@@ -184,7 +185,7 @@ function recordSyncStatus(db, body, { app, now = Date.now() } = {}) {
   if (unadopted > 0) {
     upsertFinding(db, {
       kind: "unadoptiert", app: slug, subjectId: "unadopted",
-      subjectLabel: `${slug}: ${unadopted} Kunde(n) ohne Zuordnung`,
+      subjectLabel: `${slug}: ${plural(unadopted, "Kunde", "Kunden")} ohne Zuordnung`,
       detail: { unadopted, lastPullAt, version }, now,
     });
   } else {
@@ -266,9 +267,9 @@ function scheduleReconcile(db, { intervalMs = HOUR_MS, log = console } = {}) {
   function run() {
     try {
       const r = findSimilarNames(db);
-      if (r.found) log.log(`customers: Abgleich — ${r.found} Befund(e) mit ähnlichen Namen`);
+      if (r.found) log.log(`customers: Abgleich — ${plural(r.found, "Befund", "Befunde")} mit ähnlichen Namen`);
       const k = findContactDuplicates(db);
-      if (k.found) log.log(`customers: Abgleich — ${k.found} Befund(e) mit doppelten Ansprechpartnern`);
+      if (k.found) log.log(`customers: Abgleich — ${plural(k.found, "Befund", "Befunde")} mit doppelten Ansprechpartnern`);
     } catch (err) {
       log.error("customers: Abgleich fehlgeschlagen:", err && err.message);
     }

@@ -15,6 +15,7 @@
 //     Quelle würde daran nichts ändern, aber das Ziel verlöre seine Herkunftsangabe.
 "use strict";
 const { nextVersion, logChange, getMeta, setMeta } = require("./db");
+const { plural } = require("@emha/stack-core/plural");
 const purgeQueue = require("./portal-purge-queue");
 const ticketScrub = require("./ticket-scrub-queue");
 const auditRedact = require("./audit-redact-queue");
@@ -202,7 +203,7 @@ function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null, p
   function run() {
     try {
       const result = purgeExpired(db);
-      if (result.purged) log.log(`customers: ${result.purged} Kunde(n) endgültig gelöscht (Papierkorb-Frist abgelaufen)`);
+      if (result.purged) log.log(`customers: ${plural(result.purged, "Kunde", "Kunden")} endgültig gelöscht (Papierkorb-Frist abgelaufen)`);
       if (result.contactsAnonymized) log.log(`customers: ${result.contactsAnonymized} Ansprechpartner anonymisiert (Papierkorb-Frist abgelaufen)`);
     } catch (err) {
       log.error("customers: purgeExpired fehlgeschlagen:", err);

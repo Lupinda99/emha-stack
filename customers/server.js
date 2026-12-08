@@ -12,6 +12,7 @@
 // Dienst-Tokens (Paket service-auth 2026-10-01): eigene Identität für lib/service-auth.js.
 const serviceAuth = require("@emha/stack-core/service-auth");
 serviceAuth.configure({ app: "customers" });
+const { plural } = require("@emha/stack-core/plural");
 const express = require("express");
 const PERMISSIONS = require("./lib/permissions");
 const path = require("path");
@@ -1630,7 +1631,7 @@ function createApp(options = {}) {
         ORDER BY c.name COLLATE NOCASE, k.is_primary DESC, k.name COLLATE NOCASE`
     ).all(...(customerId ? [customerId] : []));
     const list = rows.map((r) => ({ ...contactOut(r), customerName: r.customer_name, customerNumber: r.customer_number }));
-    logChange(db, customerId, { actor: ctx.actor, app: "customers", kind: "kontakt", summary: `Ansprechpartner exportiert (CSV, ${list.length} Einträge)` });
+    logChange(db, customerId, { actor: ctx.actor, app: "customers", kind: "kontakt", summary: `Ansprechpartner exportiert (CSV, ${plural(list.length, "Eintrag", "Einträge")})` });
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="ansprechpartner.csv"`);
     res.send(CONTACTS_CSV.contactsToCsv(list));
@@ -1808,7 +1809,7 @@ function createApp(options = {}) {
       const missing = result.apps.filter((a) => a.status === "fehler").map((a) => a.app);
       logChange(db, row.id, {
         actor: ctx.actor, app: "customers", kind: "system", ts: Date.now(),
-        summary: `Export-Paket erstellt (${result.manifest.dateien.length} Dateien, ${Math.ceil(result.bytes / 1024)} KB${missing.length ? `; fehlt: ${missing.join(", ")}` : ""}), gültig 24 h`,
+        summary: `Export-Paket erstellt (${plural(result.manifest.dateien.length, "Datei", "Dateien")}, ${Math.ceil(result.bytes / 1024)} KB${missing.length ? `; fehlt: ${missing.join(", ")}` : ""}), gültig 24 h`,
       });
       const out = db.prepare("SELECT * FROM export_packages WHERE file = ?").get(result.file);
       res.status(201).json({ package: EXPORT_PKG.packageOut(out) });
@@ -2054,7 +2055,7 @@ function createApp(options = {}) {
     }
     if (days && days.value !== trashDays(db)) {
       setTrashDays(db, days.value);
-      logChange(db, null, { actor: ctx.actor, app: origin, summary: `Papierkorb-Frist auf ${days.value} Tage gesetzt` });
+      logChange(db, null, { actor: ctx.actor, app: origin, summary: `Papierkorb-Frist auf ${plural(days.value, "Tag", "Tage")} gesetzt` });
     }
     res.json(settingsOut());
   }
@@ -2255,7 +2256,7 @@ function createApp(options = {}) {
       report.messages.push({ line: row._line, level: "ok", name: v.value.name, text: `Angelegt als ${result.customer.number}` });
     }
     if (!dryRun && report.created > 0) {
-      logChange(db, null, { actor: ctx.actor, app: "customers", summary: `CSV-Import: ${report.created} Kunde(n) angelegt, ${report.skipped} übersprungen` });
+      logChange(db, null, { actor: ctx.actor, app: "customers", summary: `CSV-Import: ${plural(report.created, "Kunde", "Kunden")} angelegt, ${report.skipped} übersprungen` });
     }
     res.json(report);
   });

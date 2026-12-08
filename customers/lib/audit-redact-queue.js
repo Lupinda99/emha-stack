@@ -11,6 +11,7 @@
 "use strict";
 
 const { serviceFetch, signServiceToken } = require("@emha/stack-core/service-auth");
+const { plural } = require("@emha/stack-core/plural");
 const { getMeta, setMeta } = require("./db");
 
 const KEY = "audit_redact_pending";
@@ -54,7 +55,7 @@ async function retry(db, { fetchImpl = null, log = console, timeoutMs = 5000 } =
   // Ohne eigenen Dienstschlüssel lehnt settings ab (kein Übergangs-Geheimnis auf diesem Pfad) — dann
   // gar nicht erst anfragen; die Einträge bleiben, bis SERVICE_KEY_CUSTOMERS gesetzt ist.
   if (ids.length && !signServiceToken({ iss: "customers", aud: "settings" })) {
-    if (log && log.warn) log.warn(`customers: ${ids.length} Schwärzung(en) im zentralen Protokoll offen — kein Dienstschlüssel (SERVICE_KEY_CUSTOMERS)`);
+    if (log && log.warn) log.warn(`customers: ${plural(ids.length, "Schwärzung", "Schwärzungen")} im zentralen Protokoll offen — kein Dienstschlüssel (SERVICE_KEY_CUSTOMERS)`);
     return { sent: 0, failed: ids.length, lastError: "kein-dienstschluessel" };
   }
   for (const id of ids) {
@@ -80,7 +81,7 @@ async function retry(db, { fetchImpl = null, log = console, timeoutMs = 5000 } =
       try { unqueue(db, id); } catch { /* nächster Lauf */ }
     }
   }
-  if (failed && log && log.warn) log.warn(`customers: ${failed} Schwärzung(en) im zentralen Protokoll noch offen (settings: ${lastError}) — nächster Versuch beim täglichen Aufräumen`);
+  if (failed && log && log.warn) log.warn(`customers: ${plural(failed, "Schwärzung", "Schwärzungen")} im zentralen Protokoll noch offen (settings: ${lastError}) — nächster Versuch beim täglichen Aufräumen`);
   return { sent, failed, lastError };
 }
 
