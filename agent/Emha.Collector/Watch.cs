@@ -7,13 +7,14 @@ namespace Emha.Collector;
 //   probes              Checks, die der Agent selbst ausführt: Ereignisanzeige, Ping, Port, HTTP,
 //                       Zertifikat (seit 2.6). Jede Probe hat einen Schlüssel, unter dem das Ergebnis
 //                       zurückgeht; urteilen tut der Server.
-//   snmp                SNMP-Ziele, die dieser Agent als Standort-Poller abfragt (seit 2.6)
+//   snmp                SNMP-Ziele, die dieser Agent als Standort-Poller abfragt (seit 2.6); seit 2.9 je
+//                       Ziel optional "oids" (eigene OIDs eines OID-Profils, Core/SnmpRules.ReadOids)
 // Nur im Speicher: nach einem Neustart kommt die Liste mit dem ersten Heartbeat wieder, und bis
 // dahin fehlt in einem Messwertpaket eben die Beobachtung.
 internal static class Watch
 {
     internal sealed record Probe(string Key, string Type, JsonElement Params);
-    internal sealed record SnmpTarget(int Id, string Host, string Community, string Profile);
+    internal sealed record SnmpTarget(int Id, string Host, string Community, string Profile, List<Core.SnmpRules.OidRequest> Oids);
 
     private static readonly object Gate = new();
     private static List<string> _services = new();
@@ -91,11 +92,12 @@ internal static class Watch
         {
             if (e.ValueKind != JsonValueKind.Object) continue;
             var id = e.TryGetProperty("id", out var i) && i.TryGetInt32(out var n) ? n : 0;
-            var host = e.TryGetProperty("host", out var h) ? h.GetString() ?? "" : "";
-            var community = e.TryGetProperty("community", out var c) ? c.GetString() ?? "" : "";
-            var profile = e.TryGetProperty("profile", out var pr) ? pr.GetString() ?? "generic" : "generic";
+            // Typen prüfen statt GetString() blind (warf bei Zahl/Objekt und ließ den ganzen Heartbeat-Teil fallen).
+            var host = e.TryGetProperty("host", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() ?? "" : "";
+            var community = e.TryGetProperty("community", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() ?? "" : "";
+            var profile = e.TryGetProperty("profile", out var pr) && pr.ValueKind == JsonValueKind.String ? pr.GetString() ?? "generic" : "generic";
             if (id <= 0 || host.Length is 0 or > 253 || community.Length is 0 or > 64) continue;
-            list.Add(new SnmpTarget(id, host, community, profile));
+            list.Add(new SnmpTarget(id, host, community, profile, Core.SnmpRules.ReadOids(e)));
             if (list.Count >= 100) break;
         }
         return list;

@@ -3,55 +3,54 @@ using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json.Serialization;
+using Emha.Collector.Core;
 
 namespace Emha.Collector.Tools;
 
-// SNMPv2c: GET und GETNEXT (für kleine Tabellen), eigene BER-Kodierung ohne Fremdpaket (seit 2.6).
-// Antworten kommen von Geräten im LAN und werden deshalb misstrauisch gelesen: jede Länge wird gegen
-// den Rest des Pakets geprüft, Rekursion und Tabellenlänge sind begrenzt (Review 2026-09-23).
+// SNMPv2c: GET und GETNEXT (für kleine Tabellen) über UDP. Kodierung und das misstrauische Lesen der Antworten
+// stehen seit 2.9 in Core/SnmpWire.cs (plattformneutral getestet); hier nur Senden, Wiederholen, Zuordnen.
 [SupportedOSPlatform("windows")]
-internal sealed class SnmpClient : IDisposable
+internal sealed class SnmpClient : IDisposable, ISnmpQuery
 {
-    private readonly UdpClient _udp = new();
+    private readonly UdpClient _udp;
     private readonly IPEndPoint _target;
     private readonly byte[] _community;
     private int _requestId = Random.Shared.Next(1, int.MaxValue / 2);
 
     public SnmpClient(IPAddress ip, string community)
     {
+        _udp = new UdpClient(ip.AddressFamily);
         _target = new IPEndPoint(ip, 161);
         _community = Encoding.ASCII.GetBytes(community);
     }
 
     public void Dispose() => _udp.Dispose();
 
-    public sealed record VarBind(string Oid, object? Value);
+    public async Task<List<SnmpWire.VarBind>> GetAsync(params string[] oids) => await RequestAsync(SnmpWire.GetRequest, oids);
 
-    public async Task<List<VarBind>> GetAsync(params string[] oids) => await RequestAsync(0xA0, oids);
+    public async Task<List<SnmpWire.VarBind>> GetNextAsync(string oid) => await RequestAsync(SnmpWire.GetNextRequest, oid);
 
     // Eine Spalte einer Tabelle ablaufen: GETNEXT, solange die Antwort unter baseOid liegt.
-    public async Task<List<VarBind>> WalkAsync(string baseOid, int max = 128)
+    public async Task<List<SnmpWire.VarBind>> WalkAsync(string baseOid, int max = 128)
     {
-        var rows = new List<VarBind>();
+        var rows = new List<SnmpWire.VarBind>();
         var current = baseOid;
         for (var i = 0; i < max; i++)
         {
-            var r = await RequestAsync(0xA1, current);
+            var r = await RequestAsync(SnmpWire.GetNextRequest, current);
             if (r.Count == 0) break;
             var vb = r[0];
-            if (!vb.Oid.StartsWith(baseOid + ".", StringComparison.Ordinal) || vb.Value is null) break;
+            if (!vb.Oid.StartsWith(baseOid + ".", StringComparison.Ordinal) || vb.Value is null || vb.Oid == current) break;
             rows.Add(vb);
             current = vb.Oid;
         }
         return rows;
     }
 
-    private async Task<List<VarBind>> RequestAsync(byte pduType, params string[] oids)
+    private async Task<List<SnmpWire.VarBind>> RequestAsync(byte pduType, params string[] oids)
     {
         var id = Interlocked.Increment(ref _requestId);
-        var binds = oids.SelectMany(o => Tlv(0x30, Tlv(0x06, EncodeOid(o)).Concat(new byte[] { 0x05, 0x00 }).ToArray())).ToArray();
-        var pdu = Tlv(pduType, Tlv(0x02, EncodeInt(id)).Concat(Tlv(0x02, new byte[] { 0 })).Concat(Tlv(0x02, new byte[] { 0 })).Concat(Tlv(0x30, binds)).ToArray());
-        var msg = Tlv(0x30, Tlv(0x02, new byte[] { 1 }).Concat(Tlv(0x04, _community)).Concat(pdu).ToArray());
+        var msg = SnmpWire.BuildRequest(pduType, id, _community, oids);
         // UDP geht verloren: bis zu drei Mal senden, jeweils 1,5 s auf die passende Antwort warten.
         Task<UdpReceiveResult>? pending = null;
         for (var send = 0; send < 3; send++)
@@ -63,9 +62,10 @@ internal sealed class SnmpClient : IDisposable
                 pending ??= _udp.ReceiveAsync();
                 var left = deadline - DateTime.UtcNow;
                 if (left <= TimeSpan.Zero || await Task.WhenAny(pending, Task.Delay(left)) != pending) break;
-                var data = pending.Result.Buffer;
+                var result = pending.Result;
                 pending = null;
-                var parsed = Parse(data, out var respId, out var error);
+                if (!result.RemoteEndPoint.Address.Equals(_target.Address)) continue;   // fremder Absender
+                var parsed = SnmpWire.Parse(result.Buffer, out var respId, out var error);
                 if (respId != id) continue;   // verspätete Antwort auf eine frühere Anfrage
                 if (error != 0) throw new InvalidOperationException($"SNMP-Fehler {error}");
                 return parsed;
@@ -73,144 +73,10 @@ internal sealed class SnmpClient : IDisposable
         }
         throw new TimeoutException("Keine SNMP-Antwort");
     }
-
-    // --- Kodierung --------------------------------------------------------------------------------
-
-    private static byte[] Tlv(byte tag, byte[] v)
-    {
-        byte[] len = v.Length < 128 ? new[] { (byte)v.Length }
-            : v.Length < 256 ? new byte[] { 0x81, (byte)v.Length }
-            : new byte[] { 0x82, (byte)(v.Length >> 8), (byte)v.Length };
-        return new[] { tag }.Concat(len).Concat(v).ToArray();
-    }
-
-    private static byte[] EncodeInt(int v)
-    {
-        var b = BitConverter.GetBytes(v);
-        if (BitConverter.IsLittleEndian) Array.Reverse(b);
-        var skip = 0;
-        while (skip < 3 && b[skip] == 0 && (b[skip + 1] & 0x80) == 0) skip++;
-        return b[skip..];
-    }
-
-    private static byte[] EncodeOid(string oid)
-    {
-        var parts = oid.Trim('.').Split('.').Select(uint.Parse).ToArray();
-        if (parts.Length < 2) throw new ArgumentException("OID zu kurz");
-        var outBytes = new List<byte> { (byte)(parts[0] * 40 + parts[1]) };
-        foreach (var p in parts.Skip(2))
-        {
-            var stack = new Stack<byte>();
-            var v = p;
-            stack.Push((byte)(v & 0x7F));
-            while ((v >>= 7) > 0) stack.Push((byte)(0x80 | (v & 0x7F)));
-            outBytes.AddRange(stack);
-        }
-        return outBytes.ToArray();
-    }
-
-    // --- Dekodierung ------------------------------------------------------------------------------
-
-    private static List<VarBind> Parse(byte[] data, out int requestId, out int errorStatus)
-    {
-        requestId = -1; errorStatus = 0;
-        var result = new List<VarBind>();
-        var pos = 0;
-        if (!ReadTlv(data, ref pos, data.Length, out var tag, out var start, out var len) || tag != 0x30) return result;
-        var end = start + len;
-        pos = start;
-        // Version, Community
-        if (!ReadTlv(data, ref pos, end, out _, out var s1, out var l1)) return result; pos = s1 + l1;
-        if (!ReadTlv(data, ref pos, end, out _, out var s2, out var l2)) return result; pos = s2 + l2;
-        // PDU
-        if (!ReadTlv(data, ref pos, end, out var pduTag, out var ps, out var pl) || (pduTag & 0xE0) != 0xA0) return result;
-        var pend = ps + pl;
-        pos = ps;
-        if (!ReadTlv(data, ref pos, pend, out _, out var rs, out var rl)) return result;
-        requestId = (int)ReadInt(data, rs, rl); pos = rs + rl;
-        if (!ReadTlv(data, ref pos, pend, out _, out var es, out var el)) return result;
-        errorStatus = (int)ReadInt(data, es, el); pos = es + el;
-        if (!ReadTlv(data, ref pos, pend, out _, out var eis, out var eil)) return result; pos = eis + eil;
-        if (!ReadTlv(data, ref pos, pend, out var listTag, out var ls, out var ll) || listTag != 0x30) return result;
-        var lend = ls + ll;
-        pos = ls;
-        while (pos < lend && result.Count < 64)
-        {
-            if (!ReadTlv(data, ref pos, lend, out var vbTag, out var vs, out var vl) || vbTag != 0x30) break;
-            var vpos = vs;
-            var vend = vs + vl;
-            pos = vend;
-            if (!ReadTlv(data, ref vpos, vend, out var oidTag, out var os, out var ol) || oidTag != 0x06) continue;
-            var oid = DecodeOid(data, os, ol);
-            vpos = os + ol;
-            if (!ReadTlv(data, ref vpos, vend, out var valTag, out var valS, out var valL)) continue;
-            result.Add(new VarBind(oid, DecodeValue(data, valTag, valS, valL)));
-        }
-        return result;
-    }
-
-    // Liest Tag und Länge; start/len beschreiben den Inhalt. Höchstens 2 Längenbytes, nie über end.
-    private static bool ReadTlv(byte[] d, ref int pos, int end, out byte tag, out int start, out int len)
-    {
-        tag = 0; start = 0; len = 0;
-        if (pos + 2 > end || end > d.Length) return false;
-        tag = d[pos++];
-        int l = d[pos++];
-        if ((l & 0x80) != 0)
-        {
-            var n = l & 0x7F;
-            if (n is < 1 or > 2 || pos + n > end) return false;
-            l = 0;
-            for (var i = 0; i < n; i++) l = (l << 8) | d[pos++];
-        }
-        if (l < 0 || l > end - pos) return false;
-        start = pos; len = l;
-        pos += l;
-        return true;
-    }
-
-    private static long ReadInt(byte[] d, int s, int l)
-    {
-        if (l is < 1 or > 8) return 0;
-        long v = (d[s] & 0x80) != 0 ? -1 : 0;
-        for (var i = 0; i < l; i++) v = (v << 8) | d[s + i];
-        return v;
-    }
-
-    private static ulong ReadUnsigned(byte[] d, int s, int l)
-    {
-        if (l is < 1 or > 9) return 0;
-        ulong v = 0;
-        for (var i = 0; i < l; i++) v = (v << 8) | d[s + i];
-        return v;
-    }
-
-    private static string DecodeOid(byte[] d, int s, int l)
-    {
-        if (l < 1) return "";
-        var sb = new StringBuilder();
-        sb.Append(d[s] / 40).Append('.').Append(d[s] % 40);
-        ulong v = 0;
-        for (var i = 1; i < l && i < 128; i++)
-        {
-            v = (v << 7) | (uint)(d[s + i] & 0x7F);
-            if ((d[s + i] & 0x80) == 0) { sb.Append('.').Append(v); v = 0; }
-        }
-        return sb.ToString();
-    }
-
-    private static object? DecodeValue(byte[] d, byte tag, int s, int l) => tag switch
-    {
-        0x02 => ReadInt(d, s, l),                                      // INTEGER
-        0x04 => Encoding.UTF8.GetString(d, s, Math.Min(l, 1024)).Replace("\0", "").Trim(), // OCTET STRING
-        0x06 => DecodeOid(d, s, l),
-        0x40 => l == 4 ? $"{d[s]}.{d[s + 1]}.{d[s + 2]}.{d[s + 3]}" : null, // IpAddress
-        0x41 or 0x42 or 0x43 or 0x46 => (long)ReadUnsigned(d, s, l),   // Counter32, Gauge32, TimeTicks, Counter64
-        _ => null,                                                      // NULL, noSuchObject (0x80) …
-    };
 }
 
-// Abfrage der eingerichteten SNMP-Ziele je nach Profil (generic, printer, ups, switch).
+// Abfrage der eingerichteten SNMP-Ziele je nach Profil (generic, printer, ups, switch), dazu seit 2.9 die
+// eigenen OIDs eines OID-Profils (Core/SnmpOidPoller.cs). Ziel nur private Adressen (Core/SnmpRules.cs IsPrivate).
 [SupportedOSPlatform("windows")]
 internal static class SnmpPoller
 {
@@ -230,8 +96,10 @@ internal static class SnmpPoller
             if (!IPAddress.TryParse(t.Host, out var ip))
             {
                 var addrs = await Dns.GetHostAddressesAsync(t.Host);
-                ip = addrs.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? throw new InvalidOperationException("Name nicht auflösbar");
+                ip = SnmpRules.PickPrivate(addrs) ?? throw new InvalidOperationException(addrs.Length == 0 ? "Name nicht auflösbar" : "Name löst nicht auf eine private Adresse auf");
             }
+            // Agent 2.9 (Abgleich Nr. 16): nur Geräte im eigenen, privaten Netz — keine Abfrage beliebiger Hosts.
+            if (!SnmpRules.IsPrivate(ip)) throw new InvalidOperationException("Ziel ist keine private Adresse");
             using var c = new SnmpClient(ip, t.Community);
             var sys = await c.GetAsync("1.3.6.1.2.1.1.5.0", "1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.1.0");
             r.SysName = sys.FirstOrDefault(v => v.Oid == "1.3.6.1.2.1.1.5.0")?.Value as string ?? "";
@@ -250,6 +118,10 @@ internal static class SnmpPoller
                 }
             }
             catch (Exception ex) { r.ProfileError = Short(ex.Message); }
+            // Eigene OIDs: wirft nicht, Fehler stehen je OID in der Liste.
+            if (t.Oids.Count > 0)
+                r.OidValues = (await SnmpOidPoller.CollectAsync(c, t.Oids, SnmpRules.OidBudget))
+                    .Select(v => new SnmpOidValue { Q = v.Q, Oid = v.Oid, Type = v.Type, V = v.V }).ToList();
         }
         catch (Exception ex)
         {
@@ -339,6 +211,16 @@ public sealed class SnmpResult
     [JsonPropertyName("supplies")] public List<SnmpSupply>? Supplies { get; set; }
     [JsonPropertyName("ups")] public SnmpUps? Ups { get; set; }
     [JsonPropertyName("interfaces")] public List<SnmpInterface>? Interfaces { get; set; }
+    // Agent 2.9: Rohwerte der eigenen OIDs; geurteilt wird auf dem Server (doku rmm/snmp-oids.js).
+    [JsonPropertyName("oidValues")] public List<SnmpOidValue>? OidValues { get; set; }
+}
+
+public sealed class SnmpOidValue
+{
+    [JsonPropertyName("q")] public string Q { get; set; } = "";
+    [JsonPropertyName("oid")] public string Oid { get; set; } = "";
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("v")] public object? V { get; set; }
 }
 
 public sealed class SnmpSupply

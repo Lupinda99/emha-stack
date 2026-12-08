@@ -86,6 +86,11 @@ test("Heartbeat: OID-Liste je Ziel, nur für Agenten ab 2.9", () => {
   assert.equal(so.agentSupportsOids("2.10.1"), true);
   assert.equal(so.agentSupportsOids("2.8.9"), false);
   assert.equal(so.agentSupportsOids(""), false);
+  // Fähigkeit in der Agentenliste: dieselbe Versionsgrenze.
+  const cs = require("./rmm/command-state");
+  assert.equal(cs.agentFeatures("2.9.0").snmpOids, true);
+  assert.equal(cs.agentFeatures("2.8.9").snmpOids, false);
+  assert.equal(cs.FEATURES ? cs.FEATURES.find((f) => f.key === "snmpOids").minAgent : so.MIN_AGENT, so.MIN_AGENT);
   // Kaputte gespeicherte Einträge gehen nicht an den Agenten.
   assert.deepEqual(so.watchOids([{ oid: "1.3.6.1.4.1.1.1.0" }, { oid: "evil" }, null]), [{ oid: "1.3.6.1.4.1.1.1.0", walk: false }]);
 });
