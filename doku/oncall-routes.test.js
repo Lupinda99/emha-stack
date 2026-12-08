@@ -136,7 +136,7 @@ test("Planliste und Vorschau: jetzt im Dienst, Warnung bei Lücken ohne Rückfal
   await h["GET /api/rmm/oncall-plans"]({}, r);
   const item = r.body.items[0];
   assert.deepEqual(item.on_duty_now.names, ["Anna"]);
-  assert.deepEqual(item.shifts[0], { name: "Anna", email: "anna@firma.test", phone: "", weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" });
+  assert.deepEqual(item.shifts[0], { restricted: false, name: "Anna", email: "anna@firma.test", phone: "", weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" });
   assert.equal(item.warnings[0].kind, "gap", "abends niemand und kein Rückfall");
   assert.equal(item.warnings[0].from, "2026-12-07T16:00:00.000Z");
   const p2 = res();
@@ -184,7 +184,7 @@ test("Planliste: Kontaktdaten nur für Unbeschränkte mit rmm.notifications.edit
     const item = body.items[0];
     assert.equal(body.can_edit, false, name);
     assert.ok(!/firma\.test|\+4917/.test(JSON.stringify(body)), `${name}: keine Adresse, keine Rufnummer in der Antwort`);
-    assert.deepEqual(item.shifts[0], { name: "Anna", email: null, phone: null, weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" }, name);
+    assert.deepEqual(item.shifts[0], { restricted: false, name: "Anna", email: null, phone: null, weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" }, name);
     assert.equal(item.overrides[0].name, "Carla", name);
     assert.equal(item.overrides[0].phone, null, name);
     assert.equal(item.fallback_name, "Zentrale", name);

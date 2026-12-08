@@ -52,6 +52,9 @@ const EVENTS = [
   // Posteingang an, damit jemand in den 10 Minuten abbrechen kann.
   // notifyActor: auch der Auslöser bekommt die Meldung. Im Ein-Personen-Betrieb ist er der einzige
   // Admin, und bei einer gestohlenen Sitzung ist genau diese Meldung das Signal zum Abbrechen.
+  // Kundenkreis-Entscheidungen A3: ein Konto im Bereitschaftsplan hat inzwischen einen beschränkten Kundenkreis
+  // (lib/oncall-scope.js in doku). Ohne Kundenkennung gesendet: settings nimmt nur Unbeschränkte.
+  { event: "doku.oncall_restricted", app: "doku", label: "Bereitschaftsplan enthält ein beschränktes Konto (wird nicht alarmiert)", audience: "Administratoren und doku-Team (nur ohne Kundenbeschränkung)", mail: true, inapp: true },
   { event: "doku.rmm_hold", app: "doku", label: "RMM-Aktion in der Bedenkzeit (abbrechbar)", audience: "Administratoren und doku-Team", mail: true, inapp: true, notifyActor: true },
   // Ereignis-Rückgrat (2026-10-01, Wächter scripts/test/notify-catalog.test.js): zwei Ereignisse,
   // die doku und go schon schickten, fehlten hier — settings wies sie mit 400 ab. Vorgabe wie

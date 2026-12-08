@@ -155,9 +155,86 @@ function createOwnerScopes({
       return !sc || sc.has(customerId) ? { ok: true } : { ok: false, reason: RULE_OUT_OF_SCOPE };
     }
 
-    return { scopeOf, known, allowsRule };
+    // Gehört ein Eintrag eines Bereitschaftsplans (Name, Mail) zu einem Konto mit beschränktem Kundenkreis?
+    // Bereitschaft gilt für alle Kunden, ein beschränktes Konto gehört nicht in einen Plan (Auftrag A3).
+    // → { state: 'ok' | 'restricted' | 'unknown', accounts: [Anmeldenamen] }
+    //   off, log: immer ok (log meldet nur); on ohne Verzeichnis oder bei Fehler der Rechteauskunft: unknown
+    //   mehrere Konten treffen (gleiche Mail): beschränkt, sobald EINES beschränkt ist (strenger)
+    async function restrictionOf(contact) {
+      if (!scopes || mode() === "off") return { state: "ok", accounts: [] };
+      const dir = await loadDir();
+      if (!Array.isArray(dir)) return mode() === "on" ? { state: "unknown", accounts: [] } : { state: "ok", accounts: [] };
+      const restricted = [];
+      for (const hit of matchAccounts(dir, contact)) {
+        let sc;
+        try {
+          sc = await scopeOfEntry(hit, hit.username, undefined);
+        } catch {
+          return mode() === "on" ? { state: "unknown", accounts: [] } : { state: "ok", accounts: [] };
+        }
+        if (sc && sc.all === false) restricted.push(hit.username);
+        else if (sc && sc.strict && !sc.strict.all) log.warn(`Kundenkreis (log, on würde ablehnen): Bereitschaftseintrag gehört zum beschränkten Konto ${hit.username}.`);
+      }
+      return restricted.length ? { state: "restricted", accounts: restricted } : { state: "ok", accounts: [] };
+    }
+
+    // Alle beschränkten Konten des Verzeichnisses (für den Plan-Editor): nur Name, Anmeldename, Mail.
+    // null = nicht ermittelbar (on ohne Verzeichnis).
+    async function restrictedAccounts() {
+      if (!scopes || mode() === "off") return [];
+      const dir = await loadDir();
+      if (!Array.isArray(dir)) return mode() === "on" ? null : [];
+      const out = [];
+      for (const hit of dir) {
+        try {
+          const sc = await scopeOfEntry(hit, hit.username, undefined);
+          if (sc && sc.all === false) out.push({ username: hit.username, name: hit.name || "", email: hit.email || "" });
+        } catch {
+          return mode() === "on" ? null : [];
+        }
+      }
+      return out;
+    }
+
+    // Verwaiste Regel: Verantwortlicher gesetzt, Konto nicht (mehr) im Verzeichnis. Nur bei on (dort überspringt
+    // der Takt die Regel wirklich); ohne Verzeichnis keine Aussage. → null | 'gone' | 'ambiguous'
+    async function orphanOf(rule) {
+      if (!scopes || mode() !== "on" || !rule) return null;
+      const name = String(rule.responsible_by || "").trim();
+      const uid = String(rule.responsible_uid || "").trim();
+      if (!name && !uid) return null;
+      const dir = await loadDir();
+      if (!Array.isArray(dir)) return null;
+      const found = lookup(dir, name, uid || null, { strictUid: Boolean(uid) });
+      if (found.hit) return null;
+      return found.ambiguous ? "ambiguous" : "gone";
+    }
+
+    // Ein Konto aus dem Verzeichnis (Übergabeziel): Name/Mail/Uid → Eintrag, null = unbekannt, undefined = kein Verzeichnis.
+    async function account(name, uid) {
+      const { dir, hit, ambiguous } = await entry(name, uid);
+      if (!dir) return undefined;
+      return hit ? { ...hit } : { ambiguous };
+    }
+
+    return { mode: () => mode(), scopeOf, known, allowsRule, restrictionOf, restrictedAccounts, orphanOf, account };
   }
   return { session };
 }
 
-module.exports = { createOwnerScopes, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };
+// Verzeichnis-Einträge, die zu Kontaktangaben passen: Mail oder Name = Anmeldename, Mail oder Anzeigename.
+function matchAccounts(dir, { name, email } = {}) {
+  const tokens = [...new Set([email, name].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean))];
+  if (!tokens.length) return [];
+  return dir.filter((d) => d && [d.username, d.email, d.name].some((f) => f && tokens.includes(String(f).trim().toLowerCase())));
+}
+
+// Eine Instanz je scopes-Objekt (Verzeichnis-Cache für alle Aufrufer gemeinsam).
+const sharedInstances = new WeakMap();
+function shared(scopes) {
+  if (!scopes) return null;
+  if (!sharedInstances.has(scopes)) sharedInstances.set(scopes, createOwnerScopes({ scopes }));
+  return sharedInstances.get(scopes);
+}
+
+module.exports = { createOwnerScopes, shared, matchAccounts, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };

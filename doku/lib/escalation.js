@@ -21,6 +21,7 @@
 // zugestellt wurde, einmal die Entwarnung (wenn die Regel „Melden, wenn behoben“ hat).
 "use strict";
 const oncall = require("./oncall");
+const oncallScope = require("./oncall-scope");
 const sms = require("./sms");
 
 const STAGE_LOG_KINDS = new Set(["stage", "stage-resolved"]);
@@ -77,7 +78,9 @@ async function loadPlans(db, planIds, now = new Date()) {
 // rules: aktive Regeln; alerts: wie in alert-notifier.run (offen, bestätigt, kürzlich behoben; ohne Demo).
 // deps: { notifier (attempt, logDelivery, messageFor, ruleMatches, mutedByMaintenance), stackMail, env, baseUrl,
 //         now, holdFor(alert) → Grund|null, haltState(db, scope) → { all, scripts }, logAudit,
-//         allowPair(rule, alert) → bool (optional: Anleger hat den Kunden heute im Kreis, lib/owner-scope.js) }
+//         allowPair(rule, alert) → bool (optional: Anleger hat den Kunden heute im Kreis, lib/owner-scope.js),
+//         owners (optional: Sitzung aus lib/owner-scope.js — beschränkte Konten im Bereitschaftsplan zählen als
+//         nicht verfügbar, lib/oncall-scope.js) }
 async function runChain(db, rules, alerts, deps) {
   const { notifier, now = new Date() } = deps;
   if (!rules.length || !alerts.length) return { sent: 0, failed: 0, held: 0 };
@@ -144,7 +147,7 @@ async function runChain(db, rules, alerts, deps) {
       const why = notifier.mutedByMaintenance(alert) ? "Wartungsfenster" : (deps.holdFor && deps.holdFor(alert)) || await halted(alert);
       if (why) { held++; continue; }
       const r = await fireStage(db, rule, alert, due, plans, deps);
-      if (r === "sent") sent++; else if (r === "failed") failed++;
+      if (r === "sent") sent++; else if (r === "failed") failed++; else if (r === "held") held++;
     }
   }
   return { sent, failed, held };
@@ -184,18 +187,34 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   const { notifier } = deps;
   const stage = due.stage;
   const no = Number(stage.stage_no);
+  // Beschränkte Konten im Plan (A3): Kundenkreis vor dem Beanspruchen klären. Nicht ermittelbar (settings aus) →
+  // Stufe zurückstellen, der nächste Takt prüft neu (wie die Kreisprüfung der Regel, lib/owner-scope.js).
+  let scoped = null;
+  if (stage.target === "oncall" && deps.owners && plans.get(stage.plan_id)) {
+    scoped = await oncallScope.excludeFor(deps.owners, plans.get(stage.plan_id));
+    if (scoped.unknown) {
+      console.warn(`Eskalation: Stufe ${no} der Regel ${rule.id} für Alarm ${alert.id} zurückgestellt — Kundenkreis der Bereitschaft nicht ermittelbar (settings nicht erreichbar).`);
+      return "held";
+    }
+  }
   const c = await claim(db, rule, alert, no, "stage", due.retry ? due.fireId : null);
   if (!c) return null;
   const ref = `${alert.title} (Alarm #${alert.id})`;
   const chan = CHANNEL_LABEL[stage.channel] || stage.channel;
 
-  let recipients, label;
+  let recipients, label, skippedText = "";
   if (stage.target === "oncall") {
     const plan = plans.get(stage.plan_id);
-    const who = plan ? oncall.recipientsFor(plan, stage.channel, deps.now || new Date()) : { nobody: true };
+    const who = plan ? oncall.recipientsFor(plan, stage.channel, deps.now || new Date(), { exclude: scoped && scoped.exclude }) : { nobody: true };
+    const skipped = (who.skipped || []).map((x) => x.name || x.email || x.phone).filter(Boolean);
+    skippedText = skipped.length ? ` — ${oncallScope.SUFFIX}: ${skipped.join(", ")}` : "";
+    if (skipped.length && scoped) {
+      await oncallScope.noticeRestricted(db, plan, scoped.entries, { stackMail: deps.stackMail, now: deps.now || new Date(), baseUrl: deps.baseUrl })
+        .catch((err) => console.error("Bereitschaft (beschränkte Konten):", err.message));
+    }
     if (who.nobody) {
       const planName = plan ? plan.name : `#${stage.plan_id}`;
-      const detail = `Plan „${planName}“: niemand im Dienst mit ${stage.channel === "sms" ? "Rufnummer" : "E-Mail-Adresse"} und kein passender Rückfall-Empfänger`;
+      const detail = `Plan „${planName}“: niemand im Dienst mit ${stage.channel === "sms" ? "Rufnummer" : "E-Mail-Adresse"} und kein passender Rückfall-Empfänger${skippedText}`;
       await finishFire(db, c.id, { status: "unstaffed", channel: stage.channel, recipients: "", label: planName, detail });
       if (plan) {
         await db.query(`UPDATE rmm_oncall_plans SET last_unstaffed_at = now(), last_unstaffed_detail = $2 WHERE id = $1`,
@@ -206,7 +225,7 @@ async function fireStage(db, rule, alert, due, plans, deps) {
       return "unstaffed";
     }
     recipients = who.recipients.join(", ");
-    label = `${plan.name}: ${who.label}${who.fallback ? " (Rückfall-Empfänger)" : ""}`;
+    label = `${plan.name}: ${who.label}${who.fallback ? " (Rückfall-Empfänger)" : ""}${skippedText}`;
   } else {
     recipients = stage.recipients;
     label = fixedLabel(stage);
@@ -224,7 +243,7 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   // wieder an alle und brächte den schon Erreichten dieselbe SMS doppelt.
   if (!r.ok && r.partial) r.ok = true;
   const status = r.ok ? "sent" : r.skipped ? "skipped" : "failed";
-  await finishFire(db, c.id, { status, channel: stage.channel, recipients, label, detail: r.detail });
+  await finishFire(db, c.id, { status, channel: stage.channel, recipients, label, detail: `${r.detail}${skippedText}` });
   await notifier.logDelivery(db, rule.id, alert.id, "stage", { ok: r.ok, skipped: r.skipped, channel: stage.channel, detail: `Stufe ${no} → ${label}: ${r.detail}`.slice(0, 300) });
   const word = r.ok ? "zugestellt" : r.skipped ? `übersprungen (${r.detail})` : `fehlgeschlagen (${r.detail}), Versuch ${c.attempts} von ${oncall.MAX_STAGE_ATTEMPTS}`;
   await audit(db, deps, alert, `${ref} — Stufe ${no} der Regel „${rule.name}“ an ${label} per ${chan}: ${word}`, r.ok || r.skipped ? "ok" : "error");

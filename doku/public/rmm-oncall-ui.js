@@ -21,10 +21,18 @@ function oncallSpan(from, to) {
   return sameDay ? `${ONCALL_DT.format(a)}–${ONCALL_TIME.format(b)}` : `${ONCALL_DT.format(a)} – ${ONCALL_DT.format(b)}`;
 }
 
+// Kundenkreis (A3): Bereitschaft gilt für alle Kunden, ein beschränktes Konto gehört nicht in einen Plan. Ein Eintrag,
+// der erst später beschränkt wurde, bleibt sichtbar, wird aber nicht alarmiert — mit Zeichen und Wort markiert.
+const ONCALL_RESTRICTED_WORD = "beschränkt, wird nicht alarmiert";
+function oncallRestrictedTag() {
+  return `<span class="text-xs">! ${ONCALL_RESTRICTED_WORD}</span>`;
+}
+
 // Besetzung als Text mit Zeichen (nie nur Farbe).
 function oncallDutyHtml(d) {
   if (!d || d.nobody) return rmmStatusBadge("warn", "niemand im Dienst");
-  const who = escapeHtml(d.names.join(", "));
+  const flagged = new Set(d.restricted_names || []);
+  const who = d.names.map((n) => (flagged.has(n) ? `${escapeHtml(n)} ${oncallRestrictedTag()}` : escapeHtml(n))).join(", ");
   return d.fallback ? `${who} <span class="text-xs muted">(Rückfall-Empfänger)</span>` : who;
 }
 
@@ -32,6 +40,7 @@ function oncallWarningsHtml(p) {
   const out = [];
   for (const w of p.warnings || []) {
     if (w.kind === "gap") out.push(`${rmmStatusBadge("warn", "Lücke ohne Rückfall")} <span class="text-xs muted">ab ${escapeHtml(oncallWhen(w.from))}${w.count > 1 ? `, ${w.count} Lücken in 7 Tagen` : ""}</span>`);
+    if (w.kind === "restricted") out.push(`${rmmStatusBadge("warn", "beschränktes Konto im Plan")} <span class="text-xs muted">${escapeHtml(w.names.join(", "))}: ${ONCALL_RESTRICTED_WORD} — Eintrag ersetzen</span>`);
     if (w.kind === "unstaffed") out.push(`${rmmStatusBadge("danger", "zuletzt niemand erreicht")} <span class="text-xs muted">${escapeHtml(oncallWhen(w.at))}${w.detail ? ` · ${escapeHtml(w.detail)}` : ""}</span>`);
   }
   return out.length ? out.map((x) => `<div>${x}</div>`).join("") : rmmStatusBadge("ok", "lückenlos");
@@ -104,10 +113,42 @@ async function showOncallPreview(plan) {
 
 // --- Plan-Dialog ------------------------------------------------------------------------------
 
+// Hinweis unter dem Namen einer Zeile (data-restricted-hint); leer, solange der Eintrag in Ordnung ist.
+function oncallRowHint(account) {
+  const text = typeof account === "string" ? `! beschränktes Konto „${account}“ — gehört nicht in einen Plan (Bereitschaft gilt für alle Kunden)`
+    : account ? `! ${ONCALL_RESTRICTED_WORD} — Eintrag ersetzen` : "";
+  return `<div class="text-xs field-error" data-restricted-hint role="status"${text ? "" : " hidden"}>${escapeHtml(text)}</div>`;
+}
+
+// Konten, die nicht in einen Plan gehören (nur Unbeschränkte dürfen die Liste abrufen, der Server lehnt sie beim
+// Speichern ohnehin ab). Ohne Antwort: kein Hinweis beim Tippen, nur die Ablehnung des Servers.
+async function oncallRestrictedAccounts() {
+  try { return await api("/api/rmm/oncall-plans/restricted-accounts"); } catch { return { check: "unavailable", accounts: [] }; }
+}
+
+// Zeilen gegen die Liste prüfen: Mail oder Name = Anmeldename, Mail oder Anzeigename eines beschränkten Kontos.
+function wireOncallRestricted(form, data) {
+  const hit = (row) => {
+    const tokens = ["name", "email"].map((f) => (row.querySelector(`[data-f="${f}"]`) || {}).value || "").map((v) => v.trim().toLowerCase()).filter(Boolean);
+    return (data.accounts || []).find((a) => [a.username, a.email, a.name].some((x) => x && tokens.includes(String(x).trim().toLowerCase())));
+  };
+  const sync = () => form.querySelectorAll("[data-shift],[data-override]").forEach((row) => {
+    const el = row.querySelector("[data-restricted-hint]");
+    if (!el) return;
+    const a = hit(row);
+    if (a) { el.textContent = `! beschränktes Konto „${a.username}“ — gehört nicht in einen Plan (Bereitschaft gilt für alle Kunden)`; el.hidden = false; }
+    else if (!el.dataset.fromServer) el.hidden = true;
+  });
+  form.querySelectorAll("[data-restricted-hint]:not([hidden])").forEach((el) => { el.dataset.fromServer = "1"; });
+  form.addEventListener("input", sync);
+  form.addEventListener("click", () => setTimeout(sync, 0));
+  sync();
+}
+
 function oncallShiftRow(s = {}) {
   const days = s.weekdays || [1, 2, 3, 4, 5];
   return `<tr data-shift>
-    <td data-label="Person"><input aria-label="Person" data-f="name" maxlength="120" value="${escapeHtml(s.name || "")}" placeholder="Name"></td>
+    <td data-label="Person"><input aria-label="Person" data-f="name" maxlength="120" value="${escapeHtml(s.name || "")}" placeholder="Name">${oncallRowHint(s.restricted)}</td>
     <td data-label="E-Mail"><input aria-label="E-Mail" type="email" data-f="email" maxlength="254" value="${escapeHtml(s.email || "")}"></td>
     <td data-label="Rufnummer"><input aria-label="Rufnummer" data-f="phone" maxlength="30" value="${escapeHtml(s.phone || "")}" placeholder="+49…"></td>
     <td data-label="Tage"><div class="cluster" role="group" aria-label="Wochentage">${ONCALL_WEEKDAYS.map(([d, l]) =>
@@ -120,7 +161,7 @@ function oncallShiftRow(s = {}) {
 
 function oncallOverrideRow(o = {}) {
   return `<tr data-override>
-    <td data-label="Vertretung"><input aria-label="Vertretung" data-f="name" maxlength="120" value="${escapeHtml(o.name || "")}" placeholder="Name"></td>
+    <td data-label="Vertretung"><input aria-label="Vertretung" data-f="name" maxlength="120" value="${escapeHtml(o.name || "")}" placeholder="Name">${oncallRowHint(o.restricted)}</td>
     <td data-label="E-Mail"><input aria-label="E-Mail der Vertretung" type="email" data-f="email" maxlength="254" value="${escapeHtml(o.email || "")}"></td>
     <td data-label="Rufnummer"><input aria-label="Rufnummer der Vertretung" data-f="phone" maxlength="30" value="${escapeHtml(o.phone || "")}" placeholder="+49…"></td>
     <td data-label="Vertritt"><input aria-label="Vertritt (leer = alle)" data-f="replacesName" maxlength="120" value="${escapeHtml(o.replaces_name || "")}" placeholder="alle"></td>
@@ -131,6 +172,7 @@ function oncallOverrideRow(o = {}) {
 }
 
 async function editOncallPlan(plan) {
+  const restrictedData = await oncallRestrictedAccounts();
   const p = plan || { name: "", shifts: [{ weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" }], overrides: [] };
   return rmmDialog(`
     <h2>${plan ? "Bereitschaftsplan bearbeiten" : "Bereitschaftsplan anlegen"}</h2>
@@ -141,6 +183,8 @@ async function editOncallPlan(plan) {
         <div class="field"><label for="oc-fb-name">Rückfall: Name</label><input id="oc-fb-name" maxlength="120" value="${escapeHtml(p.fallback_name || "")}" placeholder="z. B. Zentrale"></div>
         <div class="field"><label for="oc-fb-email">Rückfall: E-Mail</label><input id="oc-fb-email" type="email" maxlength="254" value="${escapeHtml(p.fallback_email || "")}"></div>
         <div class="field"><label for="oc-fb-phone">Rückfall: Rufnummer</label><input id="oc-fb-phone" maxlength="30" value="${escapeHtml(p.fallback_phone || "")}" placeholder="+491701234567"></div>
+        ${restrictedData.check === "unavailable" ? `<p class="hint m-0">! Der Kundenkreis der Personen ist gerade nicht prüfbar (Einstellungen nicht erreichbar): neue Personen werden erst gespeichert, wenn die Prüfung wieder möglich ist.</p>` : ""}
+        <p class="hint m-0">Bereitschaft gilt für alle Kunden: Konten mit beschränktem Kundenkreis gehören nicht in einen Plan und werden beim Speichern abgelehnt.</p>
         <p class="hint m-0">Der Rückfall-Empfänger bekommt die Stufe, wenn zu dem Zeitpunkt niemand Dienst hat. Ohne ihn bleibt die Stufe unzugestellt und der Plan zeigt eine Warnung.</p>
       </fieldset>
       <fieldset class="field-group">
@@ -188,6 +232,7 @@ async function editOncallPlan(plan) {
       return undefined;
     }
   }, (form) => {
+    wireOncallRestricted(form, restrictedData);
     form.querySelector("[data-shift-add]").addEventListener("click", () => form.querySelector("[data-shift-rows]").insertAdjacentHTML("beforeend", oncallShiftRow()));
     form.querySelector("[data-override-add]").addEventListener("click", () => form.querySelector("[data-override-rows]").insertAdjacentHTML("beforeend", oncallOverrideRow()));
     form.addEventListener("click", (e) => {

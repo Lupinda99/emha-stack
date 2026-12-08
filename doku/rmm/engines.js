@@ -30,8 +30,8 @@ module.exports = function register(app, deps) {
     purgeDeletedCustomers, requirePermission, revokeRemoteForAgents, revokeRemoteForLock } = deps;
   // Kundenkreis von Konten, die im Hintergrund handeln (Job-Besitzer, Regel-Anleger, Mesh-Konten).
   // deps.scopes entsteht in server.js erst später → beim ersten Aufruf anlegen.
-  let ownerScopesInst = null;
-  const ownerScopes = () => ownerScopesInst || (ownerScopesInst = require("../lib/owner-scope").createOwnerScopes({ scopes: deps.scopes }));
+  // Eine Instanz für alle (geteiltes Verzeichnis, owner-scope.shared).
+  const ownerScopes = () => require("../lib/owner-scope").shared(deps.scopes);
 
   // --- Grundschutz (Paket G2, lib/compliance-store.js) -------------------------------------------
   // Abgleich der Soll-Vorgaben: täglich ab 05:45 Berlin (nach dem Gesundheitsscore, der die Abweichungen
@@ -240,7 +240,23 @@ module.exports = function register(app, deps) {
   require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
   require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Bereitschaftspläne für die Eskalationsstufen der Alarmregeln (RMM-Abgleich Nr. 24).
-  require("./oncall-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  // Kundenkreis (A3): beschränkte Konten gehören nicht in einen Plan — Sitzung je Anfrage aus owner-scope.
+  require("./oncall-routes").register(app, {
+    pool, requirePermission, hasPermission, logAudit, currentUser,
+    ownerSession: () => (deps.scopes ? ownerScopes().session() : null),
+  });
+  // Tagesprüfung: ein Eintrag, der erst nach dem Speichern beschränkt wurde, wird gemeldet, bevor ein Alarm ihn
+  // trifft (je Plan und Konto höchstens einmal am Tag, lib/oncall-scope.js). Erste Prüfung nach dem Start verzögert.
+  {
+    const scanOncall = () => require("../lib/oncall-scope").scanPlans(pool, {
+      owners: deps.scopes ? ownerScopes().session() : null,
+      stackMail: require("@emha/stack-core/stack-mail"),
+      baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(//+$/, ""),
+    }).then((r) => { if (r.sent) console.log(`Bereitschaft: ${r.sent} Meldung(en) zu beschränkten Konten in Plänen`); })
+      .catch((err) => console.error("Bereitschaft (Prüfung beschränkter Konten):", err.message));
+    setTimeout(scanOncall, 2 * 60 * 1000).unref();
+    setInterval(scanOncall, 60 * 60 * 1000).unref();
+  }
   // Ziele alter Alarmregeln (Teams/ntfy/Webhook) einmalig nach Einstellungen › Kanäle übernehmen (idempotent);
   // verzögert, damit Migrationen und settings schon laufen.
   setTimeout(() => require("../lib/central-channels").startLegacyImport(pool, require("./notification-routes").openSecret), 20 * 1000).unref();
