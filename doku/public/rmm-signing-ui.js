@@ -185,9 +185,9 @@
         <h1>Signierschlüssel</h1>
         <p>Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.</p></div>
     </div>
-    <div class="empty-state" id="sig-no-right">
+    <div class="empty-state" id="sig-no-right" data-permission="rmm.script.run">
       <h2>Kein Zugriff</h2>
-      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“ (rmm.script.run). Frag bei Bedarf einen Administrator.</p>
+      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“. Frag bei Bedarf einen Administrator.</p>
       <a class="btn btn-primary" href="#/rmm/konfiguration">Zu den RMM-Einstellungen</a>
     </div>`;
   }

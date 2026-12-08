@@ -150,7 +150,9 @@ test("Seite Signierschlüssel ohne das Recht Skripte ausführen: Leerzustand mit
   assert.match(html, /<h1>Signierschlüssel<\/h1>/);
   assert.match(html, /<div class="empty-state"/);
   assert.match(html, /<h2>Kein Zugriff<\/h2>/);
-  assert.match(html, /Signierschlüssel brauchen das Recht „Skripte ausführen“ \(rmm\.script\.run\)/);
+  assert.match(html, /Signierschlüssel brauchen das Recht „Skripte ausführen“\./);
+  assert.doesNotMatch(html, /\(rmm\.script\.run\)/, "kein Rechteschlüssel im Text");
+  assert.match(html, /id="sig-no-right" data-permission="rmm\.script\.run"/, "Schlüssel bleibt maschinenlesbar");
   assert.match(html, /href="#\/rmm\/konfiguration">Zu den RMM-Einstellungen<\/a>/);
   assert.doesNotMatch(html, /sig-add|Schlüssel anlegen|<table|sig-trustlist/);
 });

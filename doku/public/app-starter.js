@@ -944,9 +944,10 @@
   }
 
   function lockedPageHtml(caps) {
-    const missing = !caps.write ? "„Dokumentation bearbeiten“ (doku.write)" : "„Kunden anlegen“ im Kundenstamm (customers.anlegen)";
+    const missing = !caps.write ? "„Dokumentation bearbeiten“" : "„Kunden anlegen“ im Kundenstamm";
+    const missingKey = !caps.write ? "doku.write" : "customers.anlegen";
     const alt = caps.anlegen ? " Die Stammdaten allein kannst du im Kundenstamm anlegen." : "";
-    return `<div class="starter-page">${headerHtml(false, !!caps.anlegen)}<div class="callout callout-warn" role="note"><strong>Der Starter ist für dich gesperrt.</strong>
+    return `<div class="starter-page">${headerHtml(false, !!caps.anlegen)}<div class="callout callout-warn" role="note" data-permission="${missingKey}"><strong>Der Starter ist für dich gesperrt.</strong>
       Dafür fehlt dir das Recht ${missing}. Frag einen Administrator.${alt}</div>
       <div class="actions"><a class="btn btn-ghost" href="#/kunden">Zur Kundenliste</a></div></div>`;
   }

@@ -186,13 +186,14 @@ function withRmmTabs(active, rendering) {
 // Eine Form für jede RMM-Ansicht ohne rmm.view (Abnahme Welle 2, H6): Seitenkopf mit dem Titel der Ansicht und der Leerzustand
 // „Kein Zugriff" — wie Patching, Software und Aktivitäten (ovNoAccessHtml). Die Route (app.js) zeigt sie, bevor die Ansicht
 // irgendetwas lädt: keine Anfrage (kein 403 in der Konsole), kein Reiter- oder Navigationsgerüst.
-const RMM_VIEW_RIGHT = "RMM ansehen (rmm.view)";
-function rmmNoAccessHtml(title, { right = RMM_VIEW_RIGHT, head = true } = {}) {
+const RMM_VIEW_RIGHT = "RMM ansehen";
+const RMM_VIEW_KEY = "rmm.view";
+function rmmNoAccessHtml(title, { right = RMM_VIEW_RIGHT, key = right === RMM_VIEW_RIGHT ? RMM_VIEW_KEY : "", head = true } = {}) {
   const header = head ? `<div class="view-header"><div><h1>${escapeHtml(title)}</h1></div></div>` : "";
-  return `${header}<div class="empty-state"><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
+  return `${header}<div class="empty-state"${key ? ` data-permission="${escapeHtml(key)}"` : ""}><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
 }
 // Zeichnet die Sperrseite. Mit customerId im Kundenrahmen (withCustomerTabs setzt den Kundenkopf und die Reiter darüber).
-async function rmmRenderDenied(title, customerId = null, right = RMM_VIEW_RIGHT) {
+async function rmmRenderDenied(title, customerId = null, right = RMM_VIEW_RIGHT, key = undefined) {
   if (customerId) {
     let name = "";
     try { name = (await api(`/api/customers/${encodeURIComponent(customerId)}`)).customer.name; } catch { /* der Kopf heißt dann nur nach der Ansicht */ }
@@ -201,7 +202,7 @@ async function rmmRenderDenied(title, customerId = null, right = RMM_VIEW_RIGHT)
     setHeaderPath(["RMM", "#/rmm"], title);
     setShellCustomer(null);
   }
-  view.innerHTML = rmmNoAccessHtml(title, { right });
+  view.innerHTML = rmmNoAccessHtml(title, { right, key });
 }
 
 // --- Karten der Gerätegesundheit -------------------------------------------------------------------

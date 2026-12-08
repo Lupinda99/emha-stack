@@ -48,10 +48,10 @@ function loadingTextHtml(label) {
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
 // 403/404 einer Route: Seitenkopf (.view-header mit H1) wie jede Ansicht, darunter der Weg zurück
 // (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel).
-function routeNoticeHtml(status, title, intro, next, action) {
+function routeNoticeHtml(status, title, intro, next, action, permission = "") {
   return `
     <div class="view-header"><div><h1>${title}</h1><p>${intro}</p></div></div>
-    <div class="empty-state" id="route-error-state" data-status="${status}">
+    <div class="empty-state" id="route-error-state" data-status="${status}"${permission ? ` data-permission="${permission}"` : ""}>
       <h2>Wie geht es weiter?</h2>
       <p>${next}</p>
       ${action}
@@ -85,8 +85,9 @@ function accessOrMissingHtml(err) {
     // Nennt die Antwort das fehlende Recht (requirePermission in server.js), steht es mit Klartext da.
     const key = err.data && typeof err.data.permission === "string" ? err.data.permission : "";
     const label = err.data && typeof err.data.permissionLabel === "string" ? err.data.permissionLabel : "";
-    const right = key ? `Dafür fehlt dir das Recht „${escapeHtml(label && label !== key ? label : key)}“${label && label !== key ? ` (${escapeHtml(key)})` : ""}.` : "Für diese Ansicht fehlt dir das Recht.";
-    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back);
+    // Im Text steht nur der Klartext; der Schlüssel bleibt als data-permission am Leerzustand (maschinenlesbar).
+    const right = key ? `Dafür fehlt dir das Recht „${escapeHtml(label && label !== key ? label : key)}“.` : "Für diese Ansicht fehlt dir das Recht.";
+    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back, escapeHtml(key));
   }
   const why = escapeHtml(err.message && err.message !== `Fehler (404)` ? err.message : "Das gibt es hier nicht (mehr).");
   return routeNoticeHtml(404, "Nicht gefunden", why, "Die Adresse ist veraltet oder der Eintrag wurde entfernt. Über die Kundenliste findest du weiter.", back);
