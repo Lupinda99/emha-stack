@@ -286,7 +286,8 @@
     function showReturn() {
       const parts = String(rest || "").split("/").filter(Boolean).map(decodeURIComponent);
       if (!parts.length) return;
-      history.replaceState(null, "", "#/m365");
+      // history.state bleibt: app.js führt darin die Nummer des Verlaufseintrags (settingsPos).
+      history.replaceState(history.state, "", "#/m365");
       const t = parts[1] ? tenantOf(parts[1]) : null;
       if (parts[0] === "verbunden") window.stackDialog.notice("✓ Microsoft 365 verbunden" + (t && t.customerName ? ": " + t.customerName : "") + ".");
       else if (parts[0] === "pruefen") window.stackDialog.warn("Zustimmung erhalten, aber die Prüfung ist noch nicht durchgegangen. In ein paar Minuten „Verbindung prüfen“.");

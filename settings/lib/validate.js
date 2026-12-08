@@ -441,7 +441,9 @@ function validateNotify(input, getEvent) {
     severity: CHAT_SEVERITIES[String(src.severity == null ? "" : src.severity).trim().toLowerCase()] || null,
   };
   const customerId = line(src.customerId, 80);
-  if (/^[A-Za-z0-9_-]{1,80}$/.test(customerId)) value.customerId = customerId;
+  // Erstes Zeichen Buchstabe oder Ziffer: dieselbe Form, die der Kundenkreis (stack-scope) und der
+  // Posteingang im Kundenstamm annehmen — sonst lehnte der die Meldung für die Glocke ab.
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(customerId)) value.customerId = customerId;
   // Kundenkreis (Spec 4.5): die App versichert ausdrücklich, dass Betreff und Text keinen Kunden nennen
   // (z. B. „Wartung des Stacks heute Abend"). Nur dann gehen Meldungen ohne Kundenkennung auch an
   // Gruppenmitglieder mit beschränktem Kundenkreis. Nur `true` zählt; mit Kunde (Kennung oder Name) nie.

@@ -216,22 +216,71 @@
   let activeRoute = null;
   let leaveGuard = null;
   let leaveConfirmed = false;
+  // Lehnt der Nutzer die Rückfrage ab, wird die Navigation ZURÜCKGENOMMEN (history.go) und nicht der
+  // angesteuerte Verlaufseintrag überschrieben: sonst stünde der Verlauf einen Schritt zu weit hinten,
+  // und ein zweites Zurück verließe die Einstellungen ohne Rückfrage. Dafür trägt jeder Eintrag dieser
+  // Seite in history.state eine laufende Nummer (settingsPos); ein Eintrag ohne Nummer ist neu (Link).
+  let histPos = 0;
+  let restoring = false;
+  let guardBusy = false;
+  function entryPos() {
+    const s = history.state;
+    return s && typeof s.settingsPos === "number" ? s.settingsPos : null;
+  }
+  function stampEntry() {
+    const pos = entryPos();
+    if (pos !== null) {
+      histPos = pos;
+      return;
+    }
+    histPos += 1;
+    history.replaceState(Object.assign({}, history.state || {}, { settingsPos: histPos }), "", location.href);
+  }
+  // Schritte, die vom angesteuerten Eintrag zurück zum bisherigen führen.
+  function stepsToUndo(from, to) {
+    return to === null ? -1 : from - to;
+  }
   async function route() {
     const { section, rest } = currentRoute();
     // Alte Adresse → neue, ohne den Verlauf zu füllen.
     const canonical = "#/" + section.id + (rest.length ? "/" + rest.join("/") : "");
+    if (restoring) {
+      // Rückweg einer abgelehnten Navigation: der Bereich steht noch, nichts neu zeichnen.
+      restoring = false;
+      if (activeRoute && canonical === activeRoute.canonical) return;
+    }
     if (activeRoute && leaveGuard && section.id !== activeRoute.id) {
+      // Eine Rückfrage steht schon offen (noch ein Zurück währenddessen): ihr Ergebnis entscheidet.
+      if (guardBusy) return;
       const confirmed = leaveConfirmed;
       leaveConfirmed = false;
-      if (!(await leaveGuard(confirmed))) {
-        history.replaceState(null, "", activeRoute.canonical);
+      const asked = location.hash;
+      let leave;
+      guardBusy = true;
+      try {
+        leave = await leaveGuard(confirmed);
+      } finally {
+        guardBusy = false;
+      }
+      if (!leave) {
+        const steps = stepsToUndo(histPos, entryPos());
+        if (steps) {
+          restoring = true;
+          history.go(steps);
+        } else history.replaceState(history.state, "", activeRoute.canonical);
         return;
+      }
+      if (location.hash !== asked) {
+        // Während der Rückfrage ging es weiter: die jetzt gültige Adresse zeichnen.
+        leaveGuard = null;
+        return route();
       }
     }
     leaveConfirmed = false;
     leaveGuard = null;
     activeRoute = { id: section.id, canonical };
-    if (location.hash && location.hash !== canonical) history.replaceState(null, "", canonical);
+    stampEntry();
+    if (location.hash && location.hash !== canonical) history.replaceState(history.state, "", canonical);
     renderNav(section);
     titleEl.textContent = section.title;
     introEl.textContent = section.intro;

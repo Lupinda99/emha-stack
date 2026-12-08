@@ -119,3 +119,98 @@ test("Rollen-Editor: App-Blöcke eingeklappt mit Zähler, Suche klappt auf", () 
   assert.match(r, /f\.open = q \? true : state\.openApps\.has/);
   assert.doesNotMatch(r, /<fieldset class="roles-app"/);
 });
+
+// Durchklick Phase O (12-08), Befund O7: Zurück bei offenem Benutzer-Panel → Rückfrage → „Abbrechen“.
+// Vorher überschrieb die Seite den ANGESTEUERTEN Verlaufseintrag mit der alten Adresse (replaceState);
+// der Verlauf stand danach einen Schritt zu weit hinten, und ein zweites Zurück verließ die
+// Einstellungen ohne Rückfrage. Jetzt wird die abgelehnte Navigation zurückgenommen (history.go).
+function routeHarness() {
+  const cut = (name) => {
+    const at = appJs.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, `${name} nicht gefunden`);
+    const start = appJs.lastIndexOf("\n", at) + 1;
+    let i = appJs.indexOf("{", at), depth = 0;
+    for (; i < appJs.length; i++) {
+      if (appJs[i] === "{") depth++;
+      else if (appJs[i] === "}" && --depth === 0) break;
+    }
+    return appJs.slice(start, i + 1);
+  };
+  // Verlauf wie im Browser: Einträge mit Adresse und state; go() meldet danach hashchange.
+  const entries = [{ hash: "#/vorher", state: null }];
+  let at = 0;
+  const rendered = [];
+  let onHashChange = null;
+  const location = { get hash() { return entries[at].hash; }, get href() { return "https://x.test/" + entries[at].hash; } };
+  const history = {
+    get state() { return entries[at].state; },
+    replaceState(state, _t, url) { entries[at] = { hash: url === undefined || url === "" ? entries[at].hash : "#" + String(url).split("#")[1], state }; },
+    go(n) { at += n; return onHashChange(); },
+  };
+  const ctx = vm.createContext({
+    location, history, console,
+    currentRoute: () => { const [id, ...rest] = location.hash.replace(/^#\//, "").split("/"); return { section: { id, title: id, intro: "" }, rest }; },
+    renderNav() {}, titleEl: {}, introEl: {}, actionsEl: {}, view: {}, escapeHtml: String,
+    RENDERERS: new Proxy({}, { get: (_t, id) => async () => { rendered.push(id); } }),
+  });
+  vm.runInContext(
+    `let activeRoute = null; let leaveGuard = null; let leaveConfirmed = false; let histPos = 0; let restoring = false; let guardBusy = false;
+${cut("entryPos")}\n${cut("stampEntry")}\n${cut("stepsToUndo")}\n${cut("route")}
+this.api = { route, setGuard(fn) { leaveGuard = fn; }, get pos() { return histPos; } };`, ctx);
+  onHashChange = () => ctx.api.route();
+  const push = (hash) => { entries.splice(at + 1, entries.length, { hash, state: null }); at += 1; return ctx.api.route(); };
+  return { api: ctx.api, entries, rendered, push, back: () => history.go(-1), here: () => entries[at].hash, index: () => at };
+}
+
+test("Rückfrage abgelehnt nach Zurück: der Verlauf steht wieder auf dem Benutzer-Eintrag, ein zweites Zurück fragt erneut", async () => {
+  const h = routeHarness();
+  await h.push("#/konto");
+  await h.push("#/benutzer");
+  assert.equal(h.index(), 2);
+  let asked = 0;
+  h.api.setGuard(async () => { asked += 1; return false; }); // Panel offen, Nutzer wählt „Abbrechen“
+  h.rendered.length = 0;
+
+  await h.back();
+  assert.equal(asked, 1);
+  assert.equal(h.here(), "#/benutzer", "Adresse stimmt wieder");
+  assert.equal(h.index(), 2, "und zwar auf dem Eintrag von vorher, nicht auf einem überschriebenen davor");
+  assert.deepEqual(h.entries.map((e) => e.hash), ["#/vorher", "#/konto", "#/benutzer"], "kein Eintrag überschrieben");
+  assert.deepEqual(h.rendered, [], "der Bereich wird nicht neu gezeichnet (das Panel bliebe sonst nicht offen)");
+
+  await h.back();
+  assert.equal(asked, 2, "zweites Zurück: neue Rückfrage");
+  assert.equal(h.index(), 2);
+});
+
+test("Rückfrage abgelehnt nach Klick auf einen Link: zurück auf den alten Eintrag; bestätigt: der neue Bereich wird gezeichnet", async () => {
+  const h = routeHarness();
+  await h.push("#/benutzer");
+  let answer = false;
+  h.api.setGuard(async () => answer);
+  h.rendered.length = 0;
+  await h.push("#/rollen");
+  assert.equal(h.here(), "#/benutzer");
+  assert.equal(h.index(), 1);
+  assert.deepEqual(h.rendered, []);
+
+  answer = true;
+  await h.push("#/rollen");
+  assert.equal(h.here(), "#/rollen");
+  assert.deepEqual(h.rendered, ["rollen"]);
+  await h.back();
+  assert.deepEqual(h.rendered, ["rollen", "benutzer"], "ohne offenes Panel läuft Zurück wie immer");
+});
+
+test("Verlauf: Einträge behalten ihre Nummer und fremden Zustand (Scroll-Merker), M365 überschreibt ihn nicht", async () => {
+  const h = routeHarness();
+  await h.push("#/konto");
+  h.entries[h.index()].state = { ...h.entries[h.index()].state, stackScroll: 120 };
+  await h.push("#/benutzer");
+  assert.deepEqual(h.entries.slice(1).map((e) => e.state.settingsPos), [1, 2]);
+  await h.back();
+  assert.equal(h.api.pos, 1, "nach Zurück gilt die Nummer des Eintrags");
+  assert.equal(h.entries[1].state.stackScroll, 120);
+  assert.doesNotMatch(appJs, /history\.replaceState\(null,/);
+  assert.doesNotMatch(read("m365.js"), /history\.replaceState\(null,/);
+});

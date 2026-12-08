@@ -342,6 +342,14 @@ test("notify: Kunden-/Schwere-Angaben werden geprüft — ungültige Werte entfa
   assert.equal(bad.errors, undefined, "kaputte Zusatzangaben kippen keine Benachrichtigung");
   assert.equal(bad.value.customerId, null);
   assert.equal(bad.value.severity, null);
+  // Die Kennung geht an den Posteingang im Kundenstamm weiter (Glocke hält den Kundenkreis ein): der nimmt
+  // nur die Form des Kundenkreises an (erstes Zeichen Buchstabe/Ziffer). Was er ablehnte, entfällt hier.
+  const scopeForm = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+  for (const id of ["_intern", "-x", "c-100", "0b1e7c2a-6f0d-4c57-9d6e-1f2a3b4c5d6e", "a".repeat(80)]) {
+    const v = V.validateNotify({ app: "tickets", event: "tickets.assigned", subject: "x", text: "y", recipients: { users: ["u"] }, customerId: id }, getEvent).value;
+    if (v.customerId !== null) assert.match(v.customerId, scopeForm, id);
+    assert.equal(v.customerId, /^[_-]/.test(id) ? null : id, id);
+  }
 });
 
 // --- Abschaltung: Protokoll, Glocke und Mail an die Administratoren ------------------------------------------------
