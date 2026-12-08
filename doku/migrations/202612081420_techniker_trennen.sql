@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS rmm_mesh_user_resets (
   agent_id     INTEGER NOT NULL,
   attempts     INTEGER NOT NULL DEFAULT 0,
   last_at      TIMESTAMPTZ,
-  command_id   BIGINT,
+  command_id   UUID,
   confirmed_at TIMESTAMPTZ,
   gave_up_at   TIMESTAMPTZ,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
