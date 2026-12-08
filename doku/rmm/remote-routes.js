@@ -41,6 +41,7 @@ const commandGuard = require("../lib/command-guard");
 const meshControl = require("../lib/mesh-control");
 const meshUsersLib = require("../lib/mesh-users");
 const { unrestricted } = require("../lib/rmm-scope");
+const remoteScope = require("../lib/remote-scope");
 
 const MODES = ["desktop", "terminal", "files"];
 const MODE_LABELS = { desktop: "Bildschirm", terminal: "Konsole", files: "Dateien" };
@@ -169,7 +170,7 @@ async function endUnattendedSessions(pool, mesh, meshUsers, agent, actor) {
 // Auch bei Notaus und in der Quarantäne (command-state.js emergency, lib/command-guard.js).
 const RESET_REASONS = {
   entzogen: "Rechte von Hand entzogen", richtlinie: "Richtlinie geändert", notaus: "Notaus", gesperrt: "Agent gesperrt",
-  vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", profil: "Registrierungsprofil widerrufen",
+  vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", kundenkreis: "Kundenkreis geändert", profil: "Registrierungsprofil widerrufen",
   "authentik-deaktiviert": "Konto deaktiviert", "authentik-geloescht": "Konto gelöscht", offboarding: "Offboarding",
 };
 
@@ -269,6 +270,13 @@ async function autoInstall(pool, agent, { logAudit = null, serviceMode = false }
   });
 }
 
+// Warum ein Konto mit Kundenbeschränkung hier gar nicht fernsteuern darf (SCOPE_REMOTE nicht „on“),
+// sonst null. Für Übersicht und Schnellaktionen: der Knopf erscheint nur, wo der Server ihn erlaubt.
+function scopeRefusal(req) {
+  if (!remoteScope.restricted(req, "fernsteuerung-knopf") || remoteScope.enabled()) return null;
+  return remoteScope.LOCKED_TEXT;
+}
+
 // Pfad der Anfrage an MeshCentral, die Caddy gerade prüfen lässt (forward_auth setzt
 // X-Forwarded-Uri) — ohne Query, denn dort stünde das Login-Token.
 function forwardedPath(req) {
@@ -283,24 +291,36 @@ function register(app, {
   // 204 = durchlassen, sonst antwortet Caddy dem Browser mit genau dieser Antwort. Kein
   // requirePermission: die Oberfläche lädt Dutzende Dateien, ein Verlaufseintrag je Datei wäre
   // Lärm. Protokolliert wird die Ablehnung nur für den Seitenaufruf selbst ("/").
-  app.get("/api/remote/gate", (req, res) => {
+  app.get("/api/remote/gate", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const user = req.header("X-Authentik-Username") || "";
-    // Kundenkreis: die MeshCentral-Oberfläche zeigt die Geräte ALLER Kunden — für beschränkte Konten zu
-    // (auch die Sitzung je Gerät, deren Adresse durch diese Schranke läuft; deshalb lehnt
-    // POST /api/agents/:id/remote/session Beschränkte gleich ab). Ohne Riegel (kein req.scope) wie bisher.
-    const restricted = Boolean(req.scope && !unrestricted(req.scope, "fernsteuerung-gate"));
-    if (user && !restricted && hasPermission(req, "rmm.remote.desktop")) return res.status(204).end();
+    // Kundenkreis: hinter dieser Schranke spricht der Browser direkt mit MeshCentral. Für beschränkte
+    // Konten bei SCOPE_REMOTE=off zu (auch die Sitzung je Gerät, deren Adresse durch diese Schranke
+    // läuft). Bei on durch, wenn doku UND MeshCentral bestätigen, dass der MeshCentral-Benutzer nur
+    // Geräte-Rechte auf Kunden im Kreis hat (lib/remote-scope.js gateRefusal; im Zweifel zu).
+    // Ohne Riegel (kein req.scope) wie bisher.
+    const restricted = remoteScope.restricted(req, "fernsteuerung-gate");
+    const open = restricted && remoteScope.enabled();
+    const may = Boolean(user) && hasPermission(req, "rmm.remote.desktop");
+    let why = null;
+    if (may && !restricted) return res.status(204).end();
+    if (may && open) {
+      why = await remoteScope.gateRefusal({ pool, mesh, scope: req.scope, meshUser: meshControl.meshUserFor(req.header("X-Authentik-Uid")) });
+      if (!why) return res.status(204).end();
+    }
     if (user && forwardedPath(req) === "/") {
       logAudit(pool, {
         entityType: "request", entityName: "Fernsteuerung (remote)", action: "denied",
-        detail: restricted ? "Konto mit Kundenbeschränkung" : "Recht rmm.remote.desktop fehlt", actor: currentUser(req), result: "denied",
+        detail: why ? `Konto mit Kundenbeschränkung: ${why}` : restricted && !open ? "Konto mit Kundenbeschränkung" : "Recht rmm.remote.desktop fehlt",
+        actor: currentUser(req), result: "denied",
       }).catch((e) => console.error("audit:", e.message));
     }
     res.status(user ? 403 : 401).type("text/plain; charset=utf-8")
-      .send(!user ? "Nicht angemeldet." : restricted
-        ? "Die Fernsteuerungsoberfläche zeigt alle Kunden und ist für Konten mit Kundenbeschränkung gesperrt."
-        : "Für die Fernsteuerung fehlt dir das Recht „Fernsteuerung (Remote Desktop)“.");
+      .send(!user ? "Nicht angemeldet." : why
+        ? `Die Fernsteuerung ist für dein Konto gerade nicht offen: ${why}.`
+        : restricted && !open
+          ? "Die Fernsteuerungsoberfläche zeigt alle Kunden und ist für Konten mit Kundenbeschränkung gesperrt."
+          : "Für die Fernsteuerung fehlt dir das Recht „Fernsteuerung (Remote Desktop)“.");
   });
 
   const agentFor = async (req, res) => {
@@ -331,7 +351,9 @@ function register(app, {
         ORDER BY created_at DESC LIMIT 1`, [agent.id])).rows[0] || null;
     // Je Modus der Grund, warum er für DIESEN Nutzer gerade nicht geht (Knopf aus, Hinweis dazu).
     const lock = await lockContext(agent);
+    const scopeWhy = scopeRefusal(req);
     const blocked = Object.fromEntries(MODES.map((mode) => {
+      if (scopeWhy) return [mode, scopeWhy];
       const r = sessionRefusal({ agent, mode, halt: lock.halt, values: eff.values, incidentOpen: lock.incidentOpen, may: (p) => hasPermission(req, p) });
       return [mode, r ? r.error : null];
     }));
@@ -396,13 +418,15 @@ function register(app, {
     const agent = await agentFor(req, res);
     if (!agent) return;
     // Review W1 Nr. 9 (geklärt im Caddyfile, remote.{$DOMAIN}): die Sitzungsadresse (?login=…&gotonode=…)
-    // läuft durch dieselbe Schranke /api/remote/gate wie die ganze Oberfläche — für Konten mit
-    // Kundenbeschränkung zu. Strengere Variante: gar kein Recht und kein Login-Token anlegen, statt ein
-    // Recht zu vergeben, das nur hinter der gesperrten Schranke nutzbar wäre. Öffnen für Beschränkte
-    // (Schranke für Konten mit eigenem MeshCentral-Benutzer) entscheidet der Betreiber.
-    if (req.scope && !unrestricted(req.scope, "fernsteuerung-sitzung")) {
+    // läuft durch dieselbe Schranke /api/remote/gate wie die ganze Oberfläche. Bei SCOPE_REMOTE=off für
+    // Konten mit Kundenbeschränkung zu — dann gar kein Recht und kein Login-Token. Bei on (Auftrag
+    // kke-fern): Gerät im Kreis (der Riegel prüft den Pfad schon; hier dieselbe 404 noch einmal) und
+    // openGrant prüft bei MeshCentral vor und nach dem Setzen nach (lib/remote-scope.js verifier).
+    const restricted = Boolean(req.scope && !unrestricted(req.scope, "fernsteuerung-sitzung"));
+    if (restricted && !remoteScope.enabled()) {
       return res.status(403).json({ error: "Die Fernsteuerung läuft über eine Oberfläche, die für Konten mit Kundenbeschränkung gesperrt ist." });
     }
+    if (restricted && !req.scope.has(agent.customer_id)) return res.status(404).json({ error: "Nicht gefunden" });
     if (!agent.mesh_node_id) return res.status(409).json({ error: "Auf diesem Gerät ist die Fernsteuerung noch nicht eingerichtet." });
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const consent = eff.values.remoteConsent;
@@ -453,7 +477,11 @@ function register(app, {
     res.set("Cache-Control", "no-store");
     let grant;
     try {
-      grant = await meshUsers.openGrant(pool, mesh, { identity, agent, mode, sessionId, actor });
+      grant = await meshUsers.openGrant(pool, mesh, {
+        identity, agent, mode, sessionId, actor, ...(restricted ? { verify: remoteScope.verifier(pool, req.scope) } : {}),
+      });
+      // Die Schranke soll den neuen Stand bei MeshCentral sehen, nicht den zwischengespeicherten.
+      if (restricted) remoteScope.clearCache(grant.meshUser);
     } catch (err) {
       if (sessionId) await pool.query(`UPDATE rmm_remote_sessions SET closed_at = now() WHERE id = $1`, [sessionId]).catch(() => {});
       await logAudit(pool, {
@@ -592,4 +620,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, syncGroups, resetSessions, waitForReset, TOKEN_MINUTES, MODES };
+module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, scopeRefusal, disallowedModes, revokeByPolicy, syncGroups, resetSessions, waitForReset, TOKEN_MINUTES, MODES };

@@ -64,10 +64,11 @@ function register(app, { pool, requirePermission, hasPermission, commandQueue, p
       ? (await pool.query(`SELECT 1 FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' LIMIT 1`, [agent.general_device_id])).rows.length > 0
       : false;
     const may = (p) => hasPermission(req, p);
-    let remoteWhy = null;
-    if (eff.values.remoteConsent === "disabled") {
+    // Kundenkreis (Auftrag kke-fern): Beschränkte nur bei SCOPE_REMOTE=on.
+    let remoteWhy = typeof remoteRoutes.scopeRefusal === "function" ? remoteRoutes.scopeRefusal(req) : null;
+    if (!remoteWhy && eff.values.remoteConsent === "disabled") {
       remoteWhy = `Die Richtlinie sperrt die Fernsteuerung (gesetzt durch: ${eff.sources.remoteConsent?.label || policies.DEFAULT_LABEL}).`;
-    } else {
+    } else if (!remoteWhy) {
       const r = remoteRoutes.sessionRefusal({ agent, mode: "desktop", halt, values: eff.values, incidentOpen, may });
       remoteWhy = r ? r.error : null;
     }

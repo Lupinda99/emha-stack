@@ -519,6 +519,9 @@ services:
       # Kundenkreis (docs/betrieb/kundenkreis.md): off | log | on. Gilt für alle Apps über SCOPE_ENFORCE,
       # SCOPE_ENFORCE_DOKU übersteuert es nur hier (Notbremse je App).
       SCOPE_ENFORCE: ${SCOPE_ENFORCE_DOKU:-${SCOPE_ENFORCE:-off}}
+      # Fernsteuerung für Konten mit Kundenbeschränkung (doku/lib/remote-scope.js): off | on. off = gesperrt
+      # wie bisher; on erst nach der Probe mit einem echten Gerät (MeshCentral zeigt nur das eine Gerät).
+      SCOPE_REMOTE: ${SCOPE_REMOTE:-off}
       # Dienst-zu-Dienst-Tokens (lib/service-auth.js, docs/betrieb/service-auth.md): eigener privater
       # Schlüssel nur hier, öffentliche aller Apps; es zählen nur Tokens. Ohne Schlüssel: Anbindung aus.
       SERVICE_KEY_DOKU: ${SERVICE_KEY_DOKU:-}

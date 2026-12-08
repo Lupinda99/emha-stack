@@ -236,7 +236,9 @@ async function syncPending(db, mesh, opts = {}) {
 // Modi setzen. Rückgabe: mesh_user. Scheitert MeshCentral (auch Zeitüberschreitung — dann weiß
 // niemand, ob das Recht dort ankam), wird das Recht sofort entzogen, MeshCentral zurückgesetzt
 // (bzw. vom Aufräumlauf nachgezogen) und der Fehler weitergereicht — nie Rückfall aufs Dienstkonto.
-async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor }) {
+// verify (optional, Kundenkreis): async (c, meshUser) — läuft im selben Steuerkanal nach ensureUser
+// (vor jedem Recht) und nach dem Setzen; wirft es, gilt wie oben: Recht sofort zurück, Fehler weiter.
+async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor, verify = null }) {
   const meshUser = meshUserFor(identity && identity.uid);
   if (!meshUser) throw new GrantError("Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung.", 403);
   if (!agent || !agent.mesh_node_id) throw new GrantError("Auf diesem Gerät ist die Fernsteuerung noch nicht eingerichtet.", 409);
@@ -249,7 +251,9 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor }) 
   try {
     await mesh.withSession(async (c) => {
       await c.ensureUser(meshUser, identity.name || identity.username || identity.email);
+      if (verify) await verify(c, meshUser);
       await syncPair(db, c, meshUser, agent.mesh_node_id);
+      if (verify) await verify(c, meshUser);
     });
   } catch (err) {
     console.error(`Fernsteuerung: Recht für ${meshUser} auf ${agent.mesh_node_id} nicht gesetzt —`, err.message);
@@ -444,7 +448,10 @@ async function revokeOutsideScope(db, mesh, scopeFor) {
     for (const g of u.grants) if (!sc.has(g.customer_id)) grantIds.push(g.id);
   }
   if (!grantIds.length) return { requested: 0, errors };
-  const r = await revokeGrants(db, mesh, { filter: { grantIds }, reason: "kundenkreis", actor: "Aufräumlauf" });
+  // SCOPE_REMOTE=on (Auftrag kke-fern): Beschränkte steuern fern — wer aus dem Kreis fällt, wird dann
+  // auch getrennt (REMOTE_RESET), nicht nur am Neuverbinden gehindert. Bei off wie bisher.
+  const endSessions = require("./remote-scope").enabled();
+  const r = await revokeGrants(db, mesh, { filter: { grantIds }, reason: "kundenkreis", actor: "Aufräumlauf", endSessions });
   return { requested: r.requested, errors: errors.concat(r.errors || []) };
 }
 
