@@ -799,3 +799,65 @@ test("scopeLock: gesperrte Konten bekommen X-Scope-Locked; GET /api/me nennt im 
     else process.env.SCOPE_ENFORCE = saved;
   }
 });
+
+// Review vor Ausrollen 3, Befund 2: scheitert die Rechteauskunft bei `on`, bleibt die App zu (wie bisher),
+// aber die Sperrseite darf dann nicht behaupten, das Konto sei auf Kunden beschränkt — das träfe auch
+// unbeschränkte Konten. Eigener Wert am Kopf, eigener Text im 403.
+test("scopeLock: Rechteauskunft scheitert → on bleibt zu mit X-Scope-Locked: unknown, log und off bleiben offen", async () => {
+  const saved = process.env.SCOPE_ENFORCE;
+  const { mw, reports } = lock({ readable: /^\/api\/handbuch$/i, permissionsFor: async () => { throw new Error("settings weg"); } });
+  // Authentik schickt UTF-8, Node liest Kopfzeilen als Latin-1: so kommt ein Umlaut wirklich an.
+  const asHeader = (text) => Buffer.from(text, "utf8").toString("latin1");
+  const run = (path, method = "GET") => kit.runMiddleware(mw, { method, path, headers: kit.headersFor("unbeschraenkt", { "X-Authentik-Name": asHeader("Uwe Unbeschränkt") }) });
+  try {
+    process.env.SCOPE_ENFORCE = "on";
+    const denied = await run("/api/entries");
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers["x-scope-locked"], "unknown");
+    assert.deepEqual(denied.json, { error: scopeMod.LOCK_UNKNOWN_MESSAGE, scopeLocked: true, scopeUnknown: true });
+    assert.notEqual(scopeMod.LOCK_UNKNOWN_MESSAGE, scopeMod.LOCK_MESSAGE);
+    assert.equal(reports.at(-1).reason, "app-gesperrt");
+    const me = await run("/api/me");
+    assert.equal(me.status, 403);
+    assert.equal(me.json.name, "Uwe Unbeschränkt", "das Kontomenü bekommt auch dann den Namen (UTF-8 dekodiert)");
+    const open = await run("/api/handbuch");
+    assert.equal(open.next, true, "Lesbares bleibt offen wie bisher");
+    assert.equal(open.headers["x-scope-locked"], "unknown", "die Seite erfährt trotzdem, warum der Rest nicht lädt");
+    const admin = await kit.runMiddleware(mw, { path: "/api/entries", headers: { "x-authentik-username": "scope-admin", "x-authentik-groups": "admins" } });
+    assert.equal(admin.next, true, "Admins brauchen keine Auskunft");
+    assert.equal(admin.headers["x-scope-locked"], undefined);
+
+    // Dasselbe, wenn die Auskunft nicht wirft, sondern den sicheren Ersatz liefert (settings seit mehr
+    // als einer Stunde weg: „beschränkt, leer" mit scopeFallback) oder gar keinen gültigen Kreis nennt.
+    const perms = require("../stack-perms");
+    for (const [name, answer] of [
+      ["veraltet", { source: "rollen", roles: [], permissions: new Set(), scope: perms.SCOPE_EMPTY, scopeFallback: "veraltet" }],
+      ["gesperrt", { source: "gesperrt", roles: [], permissions: new Set(), scope: perms.SCOPE_EMPTY, scopeFallback: "gesperrt" }],
+      ["ohne Kreis", { source: "rollen", roles: [], permissions: new Set() }],
+      ["kaputter Kreis", { source: "rollen", roles: [], permissions: new Set(), scope: { mode: "quatsch" } }],
+    ]) {
+      const fallback = lock({ permissionsFor: async () => answer });
+      const out = await kit.runMiddleware(fallback.mw, { path: "/api/entries", headers: kit.headersFor("unbeschraenkt") });
+      assert.equal(out.status, 403, name);
+      assert.equal(out.headers["x-scope-locked"], "unknown", name);
+      assert.equal(out.json.scopeUnknown, true, name);
+    }
+    // Ein wirklich zugewiesener leerer Kreis ist KEIN Ersatz: das Konto ist beschränkt.
+    const real = lock();
+    const leer = await kit.runMiddleware(real.mw, { path: "/api/entries", headers: kit.headersFor("leer") });
+    assert.equal(leer.headers["x-scope-locked"], "1");
+    assert.deepEqual(leer.json, { error: scopeMod.LOCK_MESSAGE, scopeLocked: true });
+
+    for (const mode of ["log", "off"]) {
+      process.env.SCOPE_ENFORCE = mode;
+      for (const p of ["/api/entries", "/api/me", "/api/handbuch"]) {
+        const out = await run(p);
+        assert.equal(out.next, true, `${mode}: ${p}`);
+        assert.equal(out.headers["x-scope-locked"], undefined, `${mode}: ${p}`);
+      }
+    }
+  } finally {
+    if (saved === undefined) delete process.env.SCOPE_ENFORCE;
+    else process.env.SCOPE_ENFORCE = saved;
+  }
+});

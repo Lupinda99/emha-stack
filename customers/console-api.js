@@ -409,9 +409,10 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     if (!needUser(c, res)) return;
     const v = inbox.validateRead(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    // markRead trifft jede eigene Zeile (auch unsichtbare); die zurückgegebene Zahl ist gefiltert.
-    const changed = inbox.markRead(db, c.username, v.value);
-    res.json({ changed, unread: inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups), scope: scopeOf(req) }) });
+    // Kundenkreis: markiert und gezählt werden nur Zeilen, die das Konto sieht.
+    const scope = scopeOf(req);
+    const changed = inbox.markRead(db, c.username, v.value, { scope });
+    res.json({ changed, unread: inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups), scope }) });
   });
 
   // Modulliste für Debug-Zwecke der Shell: welche Module sieht dieser Nutzer überhaupt.

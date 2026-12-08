@@ -112,7 +112,8 @@ schickt bei Alarmen eines Kunden-Monitors die zentrale Kennung mit.
 Posteingang im Kundenstamm weiter (Spalten `customer_id` und `scoped` in `inbox_items`). Beim Lesen sehen
 beschränkte Konten bei `on` nur Meldungen ohne Kunden oder zu Kunden im Kreis. Das gilt auch, wenn der
 Kreis erst später kleiner wird. Meldungen aus der Zeit vor diesem Vertrag (`scoped = 0`) sind für sie
-unsichtbar und verfallen nach 90 Tagen. Bei `log` wird nicht gefiltert, sondern
+unsichtbar und verfallen nach 90 Tagen. „Als gelesen markieren“ trifft nur sichtbare Meldungen; unsichtbare
+bleiben ungelesen und erscheinen nach einer Erweiterung des Kreises als neu. Bei `log` wird nicht gefiltert, sondern
 `stack-scope[customers]: würde verweigern (log-sql) GET /api/console/inbox …` gemeldet. customers und
 settings gehören in dasselbe Ausrollen: ein neuer Kundenstamm mit altem settings blendet beschränkten
 Konten bei `on` alle neuen Meldungen aus.
@@ -123,14 +124,19 @@ emergency, go, know, labels, lookup, runbooks, share und speak haben keinen Kund
 Konten antwortet dort bei `on` jede `/api`-Abfrage mit 403 (`scopeLock` in `packages/stack-core/stack-scope.js`).
 Damit die App nicht aussieht wie kaputt, greifen drei Teile ineinander:
 
-1. Der Riegel setzt an jede Antwort an ein gesperrtes Konto den Kopf `X-Scope-Locked: 1` (auch an lesbar
-   gebliebene Pfade wie das Handbuch). Die 403-Antwort auf `GET /api/me` nennt zusätzlich Name und Adresse
-   des Kontos selbst, damit das Kontomenü nicht „Unbekannt“ zeigt.
+1. Der Riegel setzt an jede Antwort an ein gesperrtes Konto den Kopf `X-Scope-Locked` (auch an lesbar
+   gebliebene Pfade wie das Handbuch): `1` = das Konto ist auf Kunden beschränkt, `unknown` = die Rechte
+   waren gerade nicht prüfbar (Auskunft gescheitert, veraltet oder ohne gültigen Kreis; dann ist die App für
+   alle außer Administratoren zu, und der 403 trägt `scopeUnknown: true` mit eigenem Text). Die 403-Antwort
+   auf `GET /api/me` nennt zusätzlich Name und Adresse des Kontos selbst, damit das Kontomenü nicht
+   „Unbekannt“ zeigt.
 2. `shared/account-menu.js` liest den Kopf an seiner Abfrage von `/api/me`, setzt `data-scope-locked` am
-   `<html>` und meldet `stack:scope-locked`.
+   `<html>` (leer bzw. `unknown`) und meldet `stack:scope-locked`. Die Abfrage läuft mit
+   `cache: "no-store"`: know beantwortet `/api/me` mit 200 und ETag, und aus dem HTTP-Cache käme nach einem
+   304 der alte Kopf zurück, sodass ein entsperrtes Konto weiter die Sperrseite sähe.
 3. `shared/app-shell.js` versteckt das `<main>` der App und zeigt an seiner Stelle die Sperrseite
-   (`#scope-lock`: Überschrift mit dem Namen der App, Erklärung, „Zur Übersicht“, „Handbuch öffnen“).
-   Kopfzeile, Navigation und Kontomenü bleiben.
+   (`#scope-lock`: Überschrift mit dem Namen der App, Erklärung, „Zur Übersicht“, „Handbuch öffnen“; bei
+   `unknown` ein eigener Text mit „Erneut versuchen“). Kopfzeile, Navigation und Kontomenü bleiben.
 
 Eine Seite, die trotz Sperre lesbar bleibt, schaltet die Sperrseite mit `<html data-scope-lock="off">` ab
 (bisher nur `know/public/handbuch.html`). Bei `off` und `log` gibt es weder Kopf noch Sperrseite. Den

@@ -35,6 +35,7 @@ const NO_USER_CLASSES = new Set(["intern", "agent", "oeffentlich"]); // kein Ben
 // beschränkte Konten dürfen sie lesen (GET/HEAD), aber nicht ändern (4.2, sqlOrGlobal-Gegenstück).
 const GLOBAL = Symbol.for("stack-scope.global");
 const LOCK_MESSAGE = "Diese App ist für Konten mit Kundenkreis noch nicht freigegeben. Bitte bei der Verwaltung melden.";
+const LOCK_UNKNOWN_MESSAGE = "Deine Rechte konnten gerade nicht geprüft werden. Bitte in ein paar Minuten erneut versuchen.";
 const COLUMN_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 const TEXT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const READ_METHODS = new Set(["GET", "HEAD"]);
@@ -590,22 +591,28 @@ function scopeLock(opts = {}) {
     if (isAdmin(req)) return true;
     const user = String(username(req) || "");
     let restricted;
+    // unknown: „beschränkt, leer" gilt nur als Ersatz (Auskunft gescheitert, veraltet oder ohne gültigen
+    // Kreis). Das Konto ist dann nicht wirklich auf Kunden beschränkt; die App bleibt trotzdem zu.
+    let unknown = false;
     try {
       const answer = permissions ? await permissions(req) : req.permAnswer || await permissionsFor(user, uid(req));
       restricted = !(answer && answer.source === "admin") && perms.effectiveScope(answer).mode !== "alle";
+      unknown = restricted && Boolean(!answer || answer.scopeFallback || answer.scope === undefined || !perms.normalizeScope(answer.scope));
     } catch (err) {
-      if (m !== "on" || open) return true;
+      if (m !== "on") return true;
       restricted = true;
+      unknown = true;
     }
     if (!restricted) return true;
     // Kennzeichen für die Oberfläche: shared/account-menu.js liest es an seiner Abfrage von /api/me,
     // shared/app-shell.js zeigt dann statt der App die Sperrseite. Ohne es sähe die App aus wie kaputt
     // (Maske da, jede Abfrage 403). Nur bei `on` — der Probebetrieb ändert nichts Sichtbares.
-    if (m === "on") res.setHeader(LOCK_HEADER, "1");
+    // „1" = Konto beschränkt, „unknown" = Rechte gerade nicht prüfbar (eigener Text auf der Sperrseite).
+    if (m === "on") res.setHeader(LOCK_HEADER, unknown ? "unknown" : "1");
     if (open) return true;
     report(req, { app, user, method: req.method, path, reason: "app-gesperrt", enforced: m === "on" });
     if (m !== "on") return true;
-    const body = { error: message, scopeLocked: true };
+    const body = unknown ? { error: LOCK_UNKNOWN_MESSAGE, scopeLocked: true, scopeUnknown: true } : { error: message, scopeLocked: true };
     // Das Kontomenü fragt /api/me ab: Name und Adresse des Kontos selbst stehen deshalb im 403, damit
     // es auf der Sperrseite nicht „Unbekannt“ zeigt. Der Handler der App läuft dafür nicht.
     if (reading && ME_PATH.test(path)) Object.assign(body, { name: headerUtf8(req, "X-Authentik-Name"), email: headerUtf8(req, "X-Authentik-Email") });
@@ -627,5 +634,6 @@ module.exports = {
   GLOBAL,
   CLASSES,
   LOCK_MESSAGE,
+  LOCK_UNKNOWN_MESSAGE,
   scopeEnforce: perms.scopeEnforce,
 };

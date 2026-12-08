@@ -147,17 +147,25 @@ test("log: nie gefiltert, aber „würde verweigern“ gemeldet; off: alles", as
   assert.deepEqual(titles(off), ALL4);
 });
 
-test("on: /inbox/read darf alle eigenen Zeilen treffen, die zurückgegebene Zahl ist gefiltert", async () => {
+// Review vor Ausrollen 3, Befund 3: `changed` verriet einem beschränkten Konto, ob es eine für es
+// unsichtbare Meldung mit dieser ID gibt (und mit all:true ihre Anzahl), und markierte sie als gelesen.
+test("on: /inbox/read trifft nur sichtbare Zeilen, unsichtbare bleiben ungelesen und ungezählt", async () => {
   process.env.SCOPE_ENFORCE = "on";
   const db = getDb();
+  const unreadHidden = () => db.prepare("SELECT COUNT(*) AS n FROM inbox_items WHERE username = ? AND read_at IS NULL AND (title = 'Meldung B' OR scoped = 0)").get(ACC.nurA.username).n;
+  const hiddenBefore = unreadHidden();
+  assert.equal(hiddenBefore, 2, "Meldung zu B und die alte Zeile ohne Vertrag");
   const idB = db.prepare("SELECT id FROM inbox_items WHERE username = ? AND title = 'Meldung B'").get(ACC.nurA.username).id;
   const one = await http("POST", "/api/console/inbox/read", "nurA", { body: { ids: [idB] } });
   assert.equal(one.status, 200);
-  assert.equal(one.data.changed, 1, "markRead trifft weiter jede eigene Zeile");
+  assert.equal(one.data.changed, 0, "eine unsichtbare Zeile antwortet wie eine unbekannte ID");
+  const unknown = await http("POST", "/api/console/inbox/read", "nurA", { body: { ids: [999998] } });
+  assert.deepEqual(one.data, unknown.data, "fremd und unbekannt nicht unterscheidbar");
   assert.equal(one.data.unread, 2, "B war nie gezählt");
   const all = await http("POST", "/api/console/inbox/read", "nurA", { body: { all: true } });
-  assert.equal(all.data.changed, 3, "A, ohne Kunden und die alte Zeile");
+  assert.equal(all.data.changed, 2, "nur A und die Meldung ohne Kunden");
   assert.equal(all.data.unread, 0);
+  assert.equal(unreadHidden(), hiddenBefore, "unsichtbare Zeilen bleiben ungelesen (erscheinen nach Erweiterung des Kreises als neu)");
   // Ein neuer Eintrag zu B zählt für das beschränkte Konto nicht.
   await pushRaw(msg("Meldung B2", { customerId: C.B.id }));
   const after = await http("POST", "/api/console/inbox/read", "nurA", { body: { ids: [999999] } });

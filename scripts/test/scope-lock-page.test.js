@@ -33,12 +33,23 @@ test("Vertrag: derselbe Kopfname, dasselbe Merkmal und dasselbe Ereignis in alle
   const header = /const LOCK_HEADER = "([^"]+)";/.exec(CORE);
   assert.ok(header, "LOCK_HEADER in stack-scope.js");
   assert.ok(MENU.includes(`.get("${header[1]}")`), "account-menu.js liest genau diesen Kopf");
-  assert.ok(MENU.includes('setAttribute("data-scope-locked", "")'), "account-menu.js setzt das Merkmal");
+  assert.ok(MENU.includes('setAttribute("data-scope-locked", lock === "1" ? "" : "unknown")'), "account-menu.js setzt das Merkmal (leer = beschränkt, unknown = Rechte nicht prüfbar)");
+  assert.ok(CORE.includes('res.setHeader(LOCK_HEADER, unknown ? "unknown" : "1")'), "stack-scope.js kennt genau diese zwei Werte");
+  assert.ok(SHELL.includes('getAttribute("data-scope-locked") === "unknown"'), "app-shell.js wählt danach den Text");
   assert.ok(SHELL.includes('hasAttribute("data-scope-locked")'), "app-shell.js liest das Merkmal (Antwort kam vor dem Start der Shell)");
   const event = /new CustomEvent\("(stack:[a-z-]+)"\)/.exec(MENU);
   assert.ok(event, "account-menu.js meldet ein Ereignis");
   assert.ok(SHELL.includes(`addEventListener("${event[1]}", showScopeLock)`), "app-shell.js hört auf dasselbe Ereignis");
   assert.match(SHELL, /function init\(\) \{[\s\S]{0,200}watchScopeLock\(\);[\s\S]*?if \(!buildShell\(\)\) return;/, "vor dem frühen Ausstieg von init() eingehängt");
+});
+
+// Review vor Ausrollen 3, Befund 1 (im Browser nachgestellt): know beantwortet /api/me einem gesperrten
+// Konto mit 200 + ETag + Kopf. Wird das Konto entsperrt, schickt der Server auf die Nachfrage ein 304
+// ohne den Kopf, der Browser-Cache behält den alten, und die Sperrseite bliebe stehen. Das Kontomenü
+// fragt deshalb am Cache vorbei.
+test("Kontomenü fragt /api/me am HTTP-Cache vorbei (ein 304 brächte den alten Sperrkopf zurück)", () => {
+  const calls = [...MENU.matchAll(/fetch\("\/api\/me"([^)]*)\)/g)].map((m) => m[1]);
+  assert.deepEqual(calls, [', { cache: "no-store" }']);
 });
 
 test("gesperrte Apps: es sind die acht ohne Kundenfilter, und jede Startseite kann die Sperrseite zeigen", () => {
@@ -75,13 +86,13 @@ function extract(name) {
   return SHELL.slice(at, i + 1);
 }
 
-function fakePage({ optOut = false, links = { dashboard: "https://stack.example.test/", help: "https://know.stack.example.test/handbuch" } } = {}) {
+function fakePage({ optOut = false, unknown = false, links = { dashboard: "https://stack.example.test/", help: "https://know.stack.example.test/handbuch" } } = {}) {
   const attrs = (init = {}) => {
     const a = { ...init };
     return { a, getAttribute: (k) => (k in a ? a[k] : null), setAttribute: (k, v) => { a[k] = String(v); }, hasAttribute: (k) => k in a };
   };
   const state = { inserted: [], parts: {}, anchors: [] };
-  const root = attrs({ "data-app": "runbooks", ...(optOut ? { "data-scope-lock": "off" } : {}) });
+  const root = attrs({ "data-app": "runbooks", ...(optOut ? { "data-scope-lock": "off" } : {}), ...(unknown ? { "data-scope-locked": "unknown" } : {}) });
   const appMain = { ...attrs(), hidden: false };
   appMain.parentNode = { insertBefore: (node, ref) => state.inserted.push({ node, before: ref }) };
   const skip = attrs({ href: "#main" });
@@ -99,6 +110,7 @@ function fakePage({ optOut = false, links = { dashboard: "https://stack.example.
   };
   const ctx = vm.createContext({
     document,
+    location: { href: "https://runbooks.stack.example.test/#/liste" },
     window: { stack: { links } },
     el: () => ({ id: "scope-lock", querySelector: part }),
     appLabel: (slug) => ({ runbooks: "Runbooks" })[slug] || slug,
@@ -128,6 +140,23 @@ test("Sperrseite: steht vor dem <main> der App, nennt die App, bietet Übersicht
   assert.equal(p.state.inserted.length, 1, "nie doppelt");
 });
 
+test("Sperrseite bei nicht prüfbaren Rechten: eigener Text ohne Behauptung über den Kundenkreis, „Erneut versuchen“", () => {
+  const p = fakePage({ unknown: true });
+  assert.equal(p.show(), true);
+  assert.equal(p.state.parts.h1.textContent, "Runbooks");
+  const words = [p.state.parts[".view-header p"], p.state.parts.h2, p.state.parts[".empty-state p"]].map((n) => n.textContent).join(" ");
+  assert.match(words, /Rechte konnten gerade nicht geprüft werden/);
+  assert.doesNotMatch(words, /beschränkt|Kundenkreis|einzelne Kunden/, "träfe auch unbeschränkte Konten");
+  assert.deepEqual(p.state.anchors.map((a) => [a.textContent, a.a.href, a.className]), [
+    ["Erneut versuchen", "https://runbooks.stack.example.test/#/liste", "btn btn-primary"],
+    ["Zur Übersicht", "https://stack.example.test/", "btn btn-secondary"],
+  ]);
+  // Der Normalfall nennt den Grund weiter ausdrücklich.
+  const normal = fakePage();
+  normal.show();
+  assert.match(normal.state.parts.h2.textContent, /einzelne Kunden beschränkt/);
+});
+
 test("Sperrseite: bleibt aus, wenn die Seite sie abschaltet; ohne Ziele keine leere Knopfzeile", () => {
   const off = fakePage({ optOut: true });
   assert.equal(off.show(), false);
@@ -139,6 +168,24 @@ test("Sperrseite: bleibt aus, wenn die Seite sie abschaltet; ohne Ziele keine le
   assert.equal(bare.show(), true);
   assert.equal(bare.state.anchors.length, 0);
   assert.equal(bare.state.parts[".cluster"].removed, true);
+});
+
+// Der DOM-Ersatz oben liefert zu jedem Selektor einen Knoten. Im Browser gäbe ein Selektor ohne Treffer
+// null und damit einen Skriptfehler genau auf der Seite, die Fehler erklären soll: Markup und Selektoren
+// von showScopeLock müssen deshalb zusammenpassen, und das Markup folgt dem Katalog (shared/design.html).
+test("Sperrseite: jeder Selektor trifft das eigene Markup; Kopf und Leerzustand wie im Katalog", () => {
+  const fn = extract("showScopeLock");
+  const html = [...fn.matchAll(/'(<[^']*>)'/g)].map((m) => m[1]).join("") + "</main>";
+  assert.match(html, /^<main id="scope-lock" class="page-narrow" tabindex="-1"><div class="view-header"><div><h1><\/h1><p><\/p><\/div><\/div><div class="empty-state"><h2><\/h2><p><\/p><div class="cluster"><\/div><\/div><\/main>/);
+  const selectors = [...fn.matchAll(/lock\.querySelector\("([^"]+)"\)/g)].map((m) => m[1]);
+  assert.deepEqual(selectors, ["h1", ".view-header p", "h2", ".empty-state p", ".cluster"]);
+  for (const sel of selectors) {
+    const [first, second] = sel.split(" ");
+    const scope = second ? html.slice(html.indexOf(`class="${first.slice(1)}"`)) : html;
+    const target = second || first;
+    assert.ok(second ? html.includes(`class="${first.slice(1)}"`) : true, `${sel}: Rahmen fehlt`);
+    assert.ok(target.startsWith(".") ? scope.includes(`class="${target.slice(1)}"`) : scope.includes(`<${target}>`), `${sel}: kein Treffer im Markup`);
+  }
 });
 
 test("Stil: die Regel hält das <main> der App zu, die Sperrseite selbst nicht", () => {

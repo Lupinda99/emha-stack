@@ -86,13 +86,18 @@
         isAdmin: (userData.dataset.groups || "").split("|").includes("admins"),
       });
     } else {
-      fetch("/api/me")
+      // cache "no-store": die Antwort trägt das Kennzeichen der Kundenkreis-Sperre im Kopf. Aus dem
+      // HTTP-Cache käme nach einem 304 der ALTE Kopf zurück (der Server schickt im 304 keinen mehr), und
+      // ein inzwischen entsperrtes Konto sähe weiter die Sperrseite.
+      fetch("/api/me", { cache: "no-store" })
         .then((r) => {
           // Kundenkreis: Diese App ist für das Konto gesperrt (stack-core, scopeLock kennzeichnet seine
-          // Antworten). Die Sperrseite baut app-shell.js; hier wird nur gemeldet, weil /api/me ohnehin
-          // abgefragt wird. Der 403 nennt Name und Adresse, das Menü zeigt sie wie sonst.
-          if (r.headers && r.headers.get("X-Scope-Locked")) {
-            document.documentElement.setAttribute("data-scope-locked", "");
+          // Antworten: "1" = Konto auf Kunden beschränkt, sonst = Rechte gerade nicht prüfbar). Die
+          // Sperrseite baut app-shell.js; hier wird nur gemeldet, weil /api/me ohnehin abgefragt wird.
+          // Der 403 nennt Name und Adresse, das Menü zeigt sie wie sonst.
+          const lock = r.headers && r.headers.get("X-Scope-Locked");
+          if (lock) {
+            document.documentElement.setAttribute("data-scope-locked", lock === "1" ? "" : "unknown");
             document.dispatchEvent(new CustomEvent("stack:scope-locked"));
           }
           return r.json();

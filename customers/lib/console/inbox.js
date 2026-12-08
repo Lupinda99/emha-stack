@@ -18,8 +18,8 @@
 // die Zeile mit `scoped = 1` gespeichert; fehlt er (alte settings-Version), bleibt `scoped = 0`.
 // Beim Lesen sehen beschränkte Konten (req.scope, Modus „on") nur `scoped = 1` UND (ohne Kunden ODER
 // Kunde im Kreis); alte Zeilen sind für sie unsichtbar, niemand weiß, zu welchem Kunden sie gehören.
-// Bei „log" filtert scope.sqlOrGlobal nicht, meldet aber „würde verweigern (log-sql)". markRead
-// trifft weiter jede eigene Zeile; nur die gezählten/gelisteten Zeilen sind gefiltert.
+// Bei „log" filtert scope.sqlOrGlobal nicht, meldet aber „würde verweigern (log-sql)". Auch markRead
+// trifft nur sichtbare Zeilen: `changed` verrät nichts über unsichtbare.
 //
 // AUFBEWAHRUNG: 90 Tage, im täglichen Lauf von schedulePurge. Die Tabelle ist Anzeige, kein Protokoll.
 //
@@ -154,11 +154,15 @@ function validateRead(body) {
 }
 
 // Nur eigene Zeilen: der Anmeldename steht in jeder WHERE-Klausel.
-function markRead(db, username, change, { now = Date.now() } = {}) {
+// Trifft nur Zeilen, die das Konto auch sieht (scopeFilter): sonst verriete `changed` einem beschränkten
+// Konto, ob es eine unsichtbare Meldung mit dieser ID gibt. Unsichtbare bleiben ungelesen und
+// erscheinen nach einer Erweiterung des Kreises als neu.
+function markRead(db, username, change, { now = Date.now(), scope = null } = {}) {
   if (!username) return 0;
-  if (change.all) return db.prepare("UPDATE inbox_items SET read_at = ? WHERE username = ? AND read_at IS NULL").run(now, username).changes;
+  const visible = scopeFilter(scope);
+  if (change.all) return db.prepare(`UPDATE inbox_items SET read_at = ? WHERE username = ? AND read_at IS NULL AND ${visible}`).run(now, username).changes;
   const marks = change.ids.map(() => "?").join(",");
-  return db.prepare(`UPDATE inbox_items SET read_at = ? WHERE username = ? AND read_at IS NULL AND id IN (${marks})`).run(now, username, ...change.ids).changes;
+  return db.prepare(`UPDATE inbox_items SET read_at = ? WHERE username = ? AND read_at IS NULL AND ${visible} AND id IN (${marks})`).run(now, username, ...change.ids).changes;
 }
 
 function purgeInbox(db, { now = Date.now(), days = RETENTION_DAYS } = {}) {

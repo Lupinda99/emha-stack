@@ -2294,6 +2294,8 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .empty-state p { margin: 0 auto; font-size: var(--fs-sm); max-width: 46ch; }
 .empty-state p + .btn,
 .empty-state p + .cluster { margin-top: var(--space-4); }
+/* Mehrere Knöpfe im Leerzustand: mittig wie der Text, auch wenn sie auf dem Handy umbrechen. */
+.empty-state .cluster { justify-content: center; }
 
 /* Kurze Rückmeldung nach einer Aktion, direkt an der Stelle, an der sie
    ausgelöst wurde. Sie verschwindet von selbst und hält nichts auf. */

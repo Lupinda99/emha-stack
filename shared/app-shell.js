@@ -562,13 +562,26 @@
   // Kopfzeile, Navigation und Kontomenü bleiben. Das <main> der App wird nur versteckt, nicht
   // entfernt — ihre Skripte laufen weiter und fänden sonst ihre Knoten nicht mehr. Eine Seite, die
   // trotz Sperre lesbar bleibt (das Handbuch in know), schaltet das mit <html data-scope-lock="off"> ab.
-  function scopeLockText(appName) {
+  // unknown: der Server konnte die Rechte gerade nicht prüfen (settings nicht erreichbar). Die App bleibt
+  // dann für alle außer Administratoren zu, auch für unbeschränkte Konten — der Text darf also nicht
+  // behaupten, das Konto sei beschränkt.
+  function scopeLockText(appName, unknown) {
     const name = appName || "Diese App";
+    if (unknown) {
+      return {
+        title: appName || "Nicht verfügbar",
+        intro: "Gerade nicht verfügbar.",
+        heading: "Deine Rechte konnten gerade nicht geprüft werden",
+        text: name + " öffnet wieder, sobald die Rechteverwaltung antwortet. Versuch es in ein paar Minuten erneut. Bleibt es dabei, melde dich bei der Verwaltung.",
+        actions: [["reload", "Erneut versuchen", "btn btn-primary"], ["dashboard", "Zur Übersicht", "btn btn-secondary"]],
+      };
+    }
     return {
       title: appName || "Gesperrt",
       intro: "Für dein Konto nicht freigegeben.",
       heading: "Gesperrt, weil dein Konto auf einzelne Kunden beschränkt ist",
       text: name + " trennt die Inhalte noch nicht nach Kunden und bleibt deshalb für Konten mit beschränktem Kundenkreis geschlossen. Brauchst du die App, melde dich bei der Verwaltung.",
+      actions: [["dashboard", "Zur Übersicht", "btn btn-primary"], ["help", "Handbuch öffnen", "btn btn-secondary"]],
     };
   }
 
@@ -579,20 +592,21 @@
     const appMain = document.querySelector("main");
     if (!appMain || !appMain.parentNode) return false;
     const slug = root.getAttribute("data-app") || "";
-    const t = scopeLockText(slug ? appLabel(slug) : "");
-    const links = (window.stack && window.stack.links) || {};
+    const t = scopeLockText(slug ? appLabel(slug) : "", root.getAttribute("data-scope-locked") === "unknown");
+    // „reload" ist diese Seite selbst: ein Link statt eines Knopfs, damit er ohne Skript funktioniert.
+    const links = Object.assign({}, (window.stack && window.stack.links) || {}, { reload: location.href });
     const lock = el(
       '<main id="scope-lock" class="page-narrow" tabindex="-1">' +
-        '<div class="view-header"><div class="view-title"><h1></h1><p></p></div></div>' +
+        '<div class="view-header"><div><h1></h1><p></p></div></div>' +
         '<div class="empty-state"><h2></h2><p></p><div class="cluster"></div></div>' +
         "</main>"
     );
     lock.querySelector("h1").textContent = t.title;
-    lock.querySelector(".view-title p").textContent = t.intro;
+    lock.querySelector(".view-header p").textContent = t.intro;
     lock.querySelector("h2").textContent = t.heading;
     lock.querySelector(".empty-state p").textContent = t.text;
     const actions = lock.querySelector(".cluster");
-    [["dashboard", "Zur Übersicht", "btn btn-primary"], ["help", "Handbuch öffnen", "btn btn-secondary"]].forEach(function (entry) {
+    t.actions.forEach(function (entry) {
       const href = safeUrl(links[entry[0]]);
       if (!href) return;
       const a = document.createElement("a");

@@ -45,7 +45,7 @@ module.exports = function scopeMap(db) {
     { method: "GET", path: "/api/console/bell", class: "liste", note: "Zähler über today() gefiltert; Posteingang-Zähler per scope.sqlOrGlobal (nur Zeilen mit scoped = 1)" },
     { method: "POST", path: "/api/console/attention/state", class: "persoenlich", note: "nur eigener Zustand" },
     { method: "GET", path: "/api/console/inbox", class: "liste", note: "eigene Meldungen; Liste, Seiten und Zähler per scope.sqlOrGlobal(customer_id), Zeilen ohne scoped = 1 für Beschränkte unsichtbar" },
-    { method: "POST", path: "/api/console/inbox/read", class: "persoenlich", note: "markiert nur eigene Zeilen; zurückgegebene Zahl unread per scope.sqlOrGlobal gefiltert" },
+    { method: "POST", path: "/api/console/inbox/read", class: "persoenlich", note: "markiert nur eigene, sichtbare Zeilen (scope.sqlOrGlobal); changed und unread verraten nichts über unsichtbare" },
     { method: "GET", path: "/api/console/modules", class: "global", note: "Modulliste nach Gruppen" },
 
     // --- Eigenes Profil und Metadaten --------------------------------------------------------------
