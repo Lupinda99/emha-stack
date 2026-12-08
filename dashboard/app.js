@@ -35,6 +35,7 @@
   let category = "all", favorites = [], navAvailable = false, saving = false;
   let username = "", allowedModules = null; // null = noch unbekannt, alles anbieten
   let activeCustomer = window.stackShell?.customer || null;
+  let attentionStarted = false; // der erste Abruf der Problemübersicht ist gelaufen (siehe firstAttention am Ende)
   const initialCustomerId = new URLSearchParams(location.search).get("customer");
   if (!activeCustomer && initialCustomerId) activeCustomer = { id: initialCustomerId };
   const queue = { items: [], mine: [], degraded: [], restricted: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", area: "all", loaded: false };
@@ -477,6 +478,7 @@
   }
 
   async function loadAttention() {
+    attentionStarted = true;
     loadMyTickets();
     loadDeadlines();
     const id = ++requestNumber;
@@ -650,5 +652,12 @@
   renderWorklist();
   routeFromHash();
   loadNav();
-  loadAttention();
+  // Erstladen erst nach dem Start der Kopfleiste: sie liest den aktiven Kunden bei DOMContentLoaded aus dem
+  // Sitzungsspeicher und meldet ihn per stack:customer (der Empfänger oben lädt dann selbst). Sofort zu laden
+  // hieß bei aktivem Kunden zweimal laden, erst ohne und dann mit Kunde: zwei Abrufe von my-tickets und
+  // deadlines je Seitenaufruf, bei 30 je Minute war nach 15 Aufrufen Schluss (Durchklick 2026-12-08, F2).
+  // app-shell.js steht im Dokument vor diesem Skript, sein Empfänger für DOMContentLoaded läuft also zuerst.
+  const firstAttention = () => { if (!attentionStarted) loadAttention(); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", firstAttention);
+  else firstAttention();
 })();

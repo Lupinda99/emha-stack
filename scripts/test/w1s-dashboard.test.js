@@ -43,3 +43,18 @@ test("Alles ruhig: eine Zeile statt Nullkacheln, nur wenn jede Quelle erreichbar
   assert.match(fn, /"✓ Alles ruhig: "/, "Zeichen und Wort");
   assert.match(fn, /myTickets\.loaded && myTickets\.available && !myTickets\.assigned && !myTickets\.groups/);
 });
+
+// Durchklick 2026-12-08, F2: die Kopfleiste liest den aktiven Kunden erst bei DOMContentLoaded aus dem
+// Sitzungsspeicher. Das Dashboard lud vorher schon einmal ohne Kunden und nach der Meldung ein zweites Mal mit
+// Kunden: je Seitenaufruf zwei Abrufe von my-tickets und deadlines, bei 30 je Minute nach 15 Aufrufen 429.
+test("Erstladen wartet auf den Start der Kopfleiste: ein Abruf je Seitenaufruf, auch mit aktivem Kunden", () => {
+  assert.doesNotMatch(js, /loadNav\(\);\r?\n  loadAttention\(\);\r?\n\}\)\(\);/, "kein sofortiger Abruf am Skriptende");
+  assert.match(js, /const firstAttention = \(\) => \{ if \(!attentionStarted\) loadAttention\(\); \};/);
+  assert.match(js, /document\.addEventListener\("DOMContentLoaded", firstAttention\)/);
+  const first = /async function loadAttention\(\) \{\r?\n([^\n]*)\n/.exec(js);
+  assert.ok(first && /attentionStarted = true;/.test(first[1]), "loadAttention merkt sich den Start als Erstes");
+  // Reihenfolge im Dokument: app-shell.js meldet sich zuerst für DOMContentLoaded an, danach das Dashboard.
+  const shellAt = html.indexOf('src="/shared/app-shell.js"');
+  const appAt = html.indexOf('src="/app.js');
+  assert.ok(shellAt > 0 && appAt > shellAt, "app-shell.js steht vor app.js");
+});
