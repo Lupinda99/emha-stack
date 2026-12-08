@@ -21,7 +21,7 @@ const CA = "aaaaaaaa-0000-4000-8000-00000000000a";
 const LOCAL = { [CA]: 1 };
 let mode = "on";
 const LEER = { mode: "beschraenkt", customers: [], locations: {} };
-const stub = kit.permissionsStub(CA, { extra: { chefin: { mode: "alle", customers: [], locations: {} }, "weg-leer": LEER } });
+const stub = kit.permissionsStub(CA, { extra: { chefin: { mode: "alle", customers: [], locations: {} }, "weg-leer": LEER, angreifer: LEER } });
 const scopes = createScope({
   app: "doku", isAdmin: () => false, username: () => "",
   localCustomers: async (cs) => cs.filter((c) => LOCAL[c]).map((c) => ({ id: LOCAL[c], central_id: c })),
@@ -36,25 +36,55 @@ const DIR = [
   // Zwei Konten mit derselben Mail, eines beschränkt: strenger, also beschränkt.
   { uid: "u-d1", username: "dup-frei", name: "", email: "dup@firma.test", active: true, superuser: false },
   { uid: "u-d2", username: "weg-leer", name: "", email: "Dup@firma.test", active: true, superuser: false },
+  // Beschränktes Konto, das seinen Anzeigenamen auf den einer anderen Person gesetzt hat (Review Nr. 4).
+  { uid: "u-ang", username: "angreifer", name: "Anna Anders", email: "ang@firma.test", active: true, superuser: false },
 ];
 const quiet = { warn() {}, error() {}, log() {} };
 const ownerSession = (dir = DIR) => createOwnerScopes({ scopes, fetchUsers: async () => dir, mode: () => mode, log: quiet }).session();
 
 // --- Konto erkennen -----------------------------------------------------------------------------------
-test("restrictionOf: Mail, Anmeldename oder Anzeigename treffen ein beschränktes Konto; Unbeschränkte und Fremde nicht", async () => {
+test("restrictionOf: Anmeldename oder exakt gleiche Mail treffen ein beschränktes Konto; Unbeschränkte und Fremde nicht", async () => {
   mode = "on";
   const s = ownerSession();
-  assert.deepEqual(await s.restrictionOf({ name: "Egal", email: "tech@firma.test" }), { state: "restricted", accounts: [TECH] });
-  assert.deepEqual(await s.restrictionOf({ name: "Egal", email: "TECH@FIRMA.TEST " }), { state: "restricted", accounts: [TECH] }, "Groß/klein, Leerraum");
-  assert.deepEqual(await s.restrictionOf({ name: TECH, email: "" }), { state: "restricted", accounts: [TECH] }, "Anmeldename als Name");
-  assert.deepEqual(await s.restrictionOf({ name: "Tina Technik", phone: "+49170" }), { state: "restricted", accounts: [TECH] }, "Anzeigename");
+  assert.deepEqual(await s.restrictionOf({ name: "Egal", email: "tech@firma.test" }), { state: "restricted", accounts: [TECH], uncertain: [] });
+  assert.deepEqual(await s.restrictionOf({ name: "Egal", email: "TECH@FIRMA.TEST " }), { state: "restricted", accounts: [TECH], uncertain: [] }, "Groß/klein, Leerraum");
+  assert.deepEqual(await s.restrictionOf({ name: TECH, email: "" }), { state: "restricted", accounts: [TECH], uncertain: [] }, "Anmeldename als Name");
   assert.equal((await s.restrictionOf({ name: "Alex", email: "alex@firma.test" })).state, "ok", "unbeschränkt");
   assert.equal((await s.restrictionOf({ name: "Chefin", email: "chefin@firma.test" })).state, "ok", "Superuser");
   assert.equal((await s.restrictionOf({ name: "Fremder", email: "extern@partner.test" })).state, "ok", "kein Konto");
   assert.equal((await s.restrictionOf({ name: "", email: "", phone: "+4917" })).state, "ok", "nur Rufnummer: kein Konto erkennbar");
+});
+
+test("Zuordnung nur eindeutig (Review Nr. 4): Anzeigename oder mehrfach vergebene Mail schalten niemanden ab, erscheinen als \"unsicher\"", async () => {
+  mode = "on";
+  const s = ownerSession();
+  // Nur der Anzeigename gleicht dem beschränkten Konto.
+  assert.deepEqual(await s.restrictionOf({ name: "Tina Technik", phone: "+49170" }), { state: "ok", accounts: [], uncertain: [TECH] });
+  // Der Angriff: ein beschränktes Konto nimmt den Anzeigenamen des Diensthabenden an — der Eintrag bleibt in Ordnung.
+  assert.deepEqual(await s.restrictionOf({ name: "Anna Anders", email: "anna@firma.test" }), { state: "ok", accounts: [], uncertain: ["angreifer"] });
+  // Zwei Konten tragen dieselbe Mail, eines ist beschränkt: nicht eindeutig, also nicht beschränkt, aber sichtbar unsicher.
   const dup = await s.restrictionOf({ name: "x", email: "dup@firma.test" });
-  assert.equal(dup.state, "restricted", "gleiche Mail bei zwei Konten, eines beschränkt: strenger");
-  assert.deepEqual(dup.accounts, ["weg-leer"]);
+  assert.equal(dup.state, "ok");
+  assert.deepEqual(dup.uncertain, ["weg-leer"]);
+  // Eindeutig über die Kennung bleibt eindeutig, auch wenn der Anzeigename eines anderen Kontos ebenso heißt.
+  assert.equal((await s.restrictionOf({ name: "Tina Technik", email: "tech@firma.test" })).state, "restricted");
+});
+
+test("Plan speichern/Ansicht: ein Treffer nur über den Anzeigenamen blockiert nichts, die Ansicht zeigt \"Zuordnung unsicher\"", async () => {
+  mode = "on";
+  const { h, p } = setup();
+  const r = res();
+  await h["POST /api/rmm/oncall-plans"]({ body: BODY({ shifts: [{ name: "Anna Anders", email: "anna@firma.test", weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" }] }) }, r);
+  assert.equal(r.code, 201, JSON.stringify(r.body));
+  assert.ok(writes(p.calls).length > 0, "gespeichert");
+  const plain = setup({ handler: (sql) => (/FROM rmm_oncall_shifts/.test(sql) ? { rows: [{ plan_id: 3, person_name: "Anna Anders", email: "anna@firma.test", phone: "", weekdays: [1, 2, 3, 4, 5, 6, 7], start_minute: 0, end_minute: 0 }] } : PLAN_ROWS(sql)) });
+  const list = res();
+  await plain.h["GET /api/rmm/oncall-plans"]({}, list);
+  const plan = list.body.items[0];
+  assert.equal(plan.shifts[0].restricted, false);
+  assert.equal(plan.shifts[0].uncertain, true);
+  assert.ok(plan.warnings.some((w) => w.kind === "uncertain"));
+  assert.ok(!plan.warnings.some((w) => w.kind === "restricted"));
 });
 
 test("restrictionOf: settings ohne Verzeichnis ⇒ unknown (on), log und off nie; off ruft das Verzeichnis nicht ab", async () => {
@@ -74,7 +104,7 @@ test("restrictionOf: settings ohne Verzeichnis ⇒ unknown (on), log und off nie
 test("restrictedAccounts: alle beschränkten Konten des Verzeichnisses (für den Editor)", async () => {
   mode = "on";
   const list = await ownerSession().restrictedAccounts();
-  assert.deepEqual(list.map((a) => a.username).sort(), [TECH, "weg-leer"].sort());
+  assert.deepEqual(list.map((a) => a.username).sort(), [TECH, "weg-leer", "angreifer"].sort());
   assert.ok(list.every((a) => Object.keys(a).sort().join() === "email,name,username"), "nur Name, Anmeldename, Mail");
   mode = "off";
   assert.deepEqual(await ownerSession().restrictedAccounts(), []);
@@ -227,7 +257,7 @@ test("restricted-accounts: nennt die beschränkten Konten; ohne Sitzung/off leer
   const r = res();
   await h["GET /api/rmm/oncall-plans/restricted-accounts"]({}, r);
   assert.equal(r.code, 200);
-  assert.deepEqual(r.body.accounts.map((a) => a.username).sort(), [TECH, "weg-leer"].sort());
+  assert.deepEqual(r.body.accounts.map((a) => a.username).sort(), [TECH, "weg-leer", "angreifer"].sort());
   assert.equal(r.body.check, "ok");
   const noDir = setup({ session: () => createOwnerScopes({ scopes, fetchUsers: async () => null, mode: () => mode, log: quiet }).session() });
   const r2 = res();
@@ -419,6 +449,61 @@ test("Eskalation: settings ohne Verzeichnis ⇒ Stufe wird zurückgestellt (nich
   const x2 = chainDeps(ownerSession());
   await escalation.runChain(db, [ruleRow], [alertRow], x2.d);
   assert.deepEqual(x2.mails.map((m) => m.to), [["anna@firma.test"]]);
+});
+
+// Review Nr. 3: Stille darf es nie geben. Ohne Kundenkreis wird eine Stufe nur kurz zurückgestellt (HOLD_MAX_MS ab
+// Fälligkeit), danach geht sie an den Rückfall-Empfänger, sonst gilt „unbesetzt“ (die nächste Stufe folgt).
+const noDirSession = () => createOwnerScopes({ scopes, fetchUsers: async () => null, mode: () => mode, log: quiet }).session();
+const LATE = () => new Date(T0 + oncallScope.HOLD_MAX_MS + 60000);
+
+test("Eskalation ohne Kundenkreis: innerhalb der Frist zurückgestellt, danach Rückfall-Empfänger mit Vermerk (nie Stille)", async () => {
+  mode = "on";
+  const plan = { ...PLAN, fallback_name: "Zentrale", fallback_email: "zentrale@firma.test" };
+  const db = fakeDb({ stages: STAGE2, plan, shifts: [SH("Anna", "anna@firma.test")] });
+  const early = chainDeps(noDirSession(), { now: new Date(T0 + oncallScope.HOLD_MAX_MS - 1000) });
+  assert.equal((await escalation.runChain(db, [ruleRow], [alertRow], early.d)).held, 1, "kurz nach Fälligkeit: noch zurückgestellt");
+  assert.equal(db.fires.length, 0);
+  const late = chainDeps(noDirSession(), { now: LATE() });
+  const r = await escalation.runChain(db, [ruleRow], [alertRow], late.d);
+  assert.equal(r.held, 0);
+  assert.deepEqual(late.mails.map((m) => m.to), [["zentrale@firma.test"]], "nur der Rückfall-Empfänger, nicht der Plan");
+  assert.match(db.fires[0].detail, /Kundenkreis nicht prüfbar/);
+  assert.match(db.fires[0].target_label, /Rückfall-Empfänger/);
+  assert.match(late.audits[0].detail, /Kundenkreis nicht prüfbar/);
+});
+
+test("Eskalation ohne Kundenkreis und ohne Rückfall: nach der Frist \"unbesetzt\" mit Vermerk, nächste Stufe läuft weiter", async () => {
+  mode = "on";
+  const stages = [...STAGE2, { rule_id: 1, stage_no: 2, delay_minutes: 15, channel: "email", target: "fixed", recipients: "chef@firma.test", plan_id: null }];
+  const db = fakeDb({ stages, plan: PLAN, shifts: [SH("Anna", "anna@firma.test")] });
+  const x = chainDeps(noDirSession(), { now: LATE() });
+  await escalation.runChain(db, [ruleRow], [alertRow], x.d);
+  assert.equal(x.mails.length, 0);
+  assert.equal(db.fires[0].status, "unstaffed");
+  assert.match(db.fires[0].detail, /Kundenkreis nicht prüfbar/);
+  assert.equal(x.audits[0].result, "error");
+  const later = chainDeps(noDirSession(), { now: new Date(LATE().getTime() + 16 * 60000) });
+  await escalation.runChain(db, [ruleRow], [alertRow], later.d);
+  assert.deepEqual(later.mails.map((m) => m.to), [["chef@firma.test"]]);
+});
+
+test("Eskalation: Einträge nur mit Rufnummer sind nie \"nicht prüfbar\" — auch ohne settings werden sie sofort alarmiert", async () => {
+  mode = "on";
+  const db = fakeDb({ stages: [{ ...STAGE2[0], channel: "sms" }], plan: PLAN, shifts: [{ ...SH("", ""), phone: "+491701234567" }] });
+  const x = chainDeps(noDirSession());
+  const r = await escalation.runChain(db, [ruleRow], [alertRow], x.d);
+  assert.equal(r.held, 0, "nicht zurückgestellt");
+  assert.equal(db.fires.length, 1);
+});
+
+test("Eskalation ohne Kundenkreis: der Wechsel wird je Stufe nach ihrer Fälligkeit gerechnet, nicht ab dem Start von doku", async () => {
+  mode = "on";
+  const db = fakeDb({ stages: STAGE2, plan: { ...PLAN, fallback_name: "Zentrale", fallback_email: "zentrale@firma.test" }, shifts: [SH("Anna", "anna@firma.test")] });
+  // Alarm seit einer Stunde offen, doku startet jetzt ohne settings: die Frist ist längst um, kein weiteres Zurückstellen.
+  const old = { ...alertRow, opened_at: new Date(T0 - 3600000).toISOString() };
+  const x = chainDeps(noDirSession(), { now: new Date(T0) });
+  await escalation.runChain(db, [ruleRow], [old], x.d);
+  assert.deepEqual(x.mails.map((m) => m.to), [["zentrale@firma.test"]]);
 });
 
 test("Eskalation: off wie bisher (beide bekommen die Stufe, keine Meldung, kein Verzeichnisabruf); ohne Sitzung auch", async () => {

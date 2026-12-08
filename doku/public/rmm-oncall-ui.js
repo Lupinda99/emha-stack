@@ -41,6 +41,7 @@ function oncallWarningsHtml(p) {
   for (const w of p.warnings || []) {
     if (w.kind === "gap") out.push(`${rmmStatusBadge("warn", "Lücke ohne Rückfall")} <span class="text-xs muted">ab ${escapeHtml(oncallWhen(w.from))}${w.count > 1 ? `, ${w.count} Lücken in 7 Tagen` : ""}</span>`);
     if (w.kind === "restricted") out.push(`${rmmStatusBadge("warn", "beschränktes Konto im Plan")} <span class="text-xs muted">${escapeHtml(w.names.join(", "))}: ${ONCALL_RESTRICTED_WORD} — Eintrag ersetzen</span>`);
+    if (w.kind === "uncertain") out.push(`${rmmStatusBadge("info", "? Zuordnung unsicher")} <span class="text-xs muted">${escapeHtml(w.names.join(", "))}: nur der Anzeigename gleicht einem beschränkten Konto — wird nicht übersprungen, Kennung (Anmeldename oder Mail) eintragen</span>`);
     if (w.kind === "unstaffed") out.push(`${rmmStatusBadge("danger", "zuletzt niemand erreicht")} <span class="text-xs muted">${escapeHtml(oncallWhen(w.at))}${w.detail ? ` · ${escapeHtml(w.detail)}` : ""}</span>`);
   }
   return out.length ? out.map((x) => `<div>${x}</div>`).join("") : rmmStatusBadge("ok", "lückenlos");
@@ -114,7 +115,8 @@ async function showOncallPreview(plan) {
 // --- Plan-Dialog ------------------------------------------------------------------------------
 
 // Hinweis unter dem Namen einer Zeile (data-restricted-hint); leer, solange der Eintrag in Ordnung ist.
-function oncallRowHint(account) {
+function oncallRowHint(account, uncertain = false) {
+  if (!account && uncertain) return `<div class="text-xs muted" data-restricted-hint data-uncertain role="status">? Zuordnung unsicher: nur der Anzeigename gleicht einem beschränkten Konto — wird nicht übersprungen. Kennung (Anmeldename oder Mail) eintragen.</div>`;
   const text = typeof account === "string" ? `! beschränktes Konto „${account}“ — gehört nicht in einen Plan (Bereitschaft gilt für alle Kunden)`
     : account ? `! ${ONCALL_RESTRICTED_WORD} — Eintrag ersetzen` : "";
   return `<div class="text-xs field-error" data-restricted-hint role="status"${text ? "" : " hidden"}>${escapeHtml(text)}</div>`;
@@ -126,17 +128,25 @@ async function oncallRestrictedAccounts() {
   try { return await api("/api/rmm/oncall-plans/restricted-accounts"); } catch { return { check: "unavailable", accounts: [] }; }
 }
 
-// Zeilen gegen die Liste prüfen: Mail oder Name = Anmeldename, Mail oder Anzeigename eines beschränkten Kontos.
+// Zeilen gegen die Liste prüfen: nur Anmeldename oder exakt gleiche Mail eines beschränkten Kontos gilt (wie der
+// Server); der bloße Anzeigename ist nur ein Hinweis „Zuordnung unsicher“. Der Server entscheidet beim Speichern.
 function wireOncallRestricted(form, data) {
+  const tokensOf = (row) => ["name", "email"].map((f) => (row.querySelector(`[data-f="${f}"]`) || {}).value || "").map((v) => v.trim().toLowerCase()).filter(Boolean);
   const hit = (row) => {
-    const tokens = ["name", "email"].map((f) => (row.querySelector(`[data-f="${f}"]`) || {}).value || "").map((v) => v.trim().toLowerCase()).filter(Boolean);
-    return (data.accounts || []).find((a) => [a.username, a.email, a.name].some((x) => x && tokens.includes(String(x).trim().toLowerCase())));
+    const tokens = tokensOf(row);
+    return (data.accounts || []).find((a) => [a.username, a.email].some((x) => x && tokens.includes(String(x).trim().toLowerCase())));
+  };
+  const weak = (row) => {
+    const tokens = tokensOf(row);
+    return (data.accounts || []).find((a) => a.name && tokens.includes(String(a.name).trim().toLowerCase()));
   };
   const sync = () => form.querySelectorAll("[data-shift],[data-override]").forEach((row) => {
     const el = row.querySelector("[data-restricted-hint]");
     if (!el) return;
     const a = hit(row);
-    if (a) { el.textContent = `! beschränktes Konto „${a.username}“ — gehört nicht in einen Plan (Bereitschaft gilt für alle Kunden)`; el.hidden = false; }
+    const w = a ? null : weak(row);
+    if (a) { el.textContent = `! beschränktes Konto „${a.username}“ — gehört nicht in einen Plan (Bereitschaft gilt für alle Kunden)`; el.classList.add("field-error"); el.hidden = false; }
+    else if (w) { el.textContent = "? Zuordnung unsicher: nur der Anzeigename gleicht einem beschränkten Konto — wird nicht übersprungen. Kennung (Anmeldename oder Mail) eintragen."; el.classList.remove("field-error"); el.hidden = false; }
     else if (!el.dataset.fromServer) el.hidden = true;
   });
   form.querySelectorAll("[data-restricted-hint]:not([hidden])").forEach((el) => { el.dataset.fromServer = "1"; });
@@ -148,7 +158,7 @@ function wireOncallRestricted(form, data) {
 function oncallShiftRow(s = {}) {
   const days = s.weekdays || [1, 2, 3, 4, 5];
   return `<tr data-shift>
-    <td data-label="Person"><input aria-label="Person" data-f="name" maxlength="120" value="${escapeHtml(s.name || "")}" placeholder="Name">${oncallRowHint(s.restricted)}</td>
+    <td data-label="Person"><input aria-label="Person" data-f="name" maxlength="120" value="${escapeHtml(s.name || "")}" placeholder="Name">${oncallRowHint(s.restricted, s.uncertain)}</td>
     <td data-label="E-Mail"><input aria-label="E-Mail" type="email" data-f="email" maxlength="254" value="${escapeHtml(s.email || "")}"></td>
     <td data-label="Rufnummer"><input aria-label="Rufnummer" data-f="phone" maxlength="30" value="${escapeHtml(s.phone || "")}" placeholder="+49…"></td>
     <td data-label="Tage"><div class="cluster" role="group" aria-label="Wochentage">${ONCALL_WEEKDAYS.map(([d, l]) =>
@@ -161,7 +171,7 @@ function oncallShiftRow(s = {}) {
 
 function oncallOverrideRow(o = {}) {
   return `<tr data-override>
-    <td data-label="Vertretung"><input aria-label="Vertretung" data-f="name" maxlength="120" value="${escapeHtml(o.name || "")}" placeholder="Name">${oncallRowHint(o.restricted)}</td>
+    <td data-label="Vertretung"><input aria-label="Vertretung" data-f="name" maxlength="120" value="${escapeHtml(o.name || "")}" placeholder="Name">${oncallRowHint(o.restricted, o.uncertain)}</td>
     <td data-label="E-Mail"><input aria-label="E-Mail der Vertretung" type="email" data-f="email" maxlength="254" value="${escapeHtml(o.email || "")}"></td>
     <td data-label="Rufnummer"><input aria-label="Rufnummer der Vertretung" data-f="phone" maxlength="30" value="${escapeHtml(o.phone || "")}" placeholder="+49…"></td>
     <td data-label="Vertritt"><input aria-label="Vertritt (leer = alle)" data-f="replacesName" maxlength="120" value="${escapeHtml(o.replaces_name || "")}" placeholder="alle"></td>

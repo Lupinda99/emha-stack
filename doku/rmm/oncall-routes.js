@@ -30,9 +30,10 @@ function intId(v) {
 
 // Warnungen am Plan: in den nächsten 7 Tagen Zeiten ohne Dienst und ohne Rückfall, oder zuletzt
 // war bei einer fälligen Stufe niemand erreichbar.
-function planWarnings(plan, segments, now, restricted = []) {
+function planWarnings(plan, segments, now, restricted = [], uncertain = []) {
   const out = [];
   if (restricted.length) out.push({ kind: "restricted", names: restricted.map((e) => e.name) });
+  if (uncertain.length) out.push({ kind: "uncertain", names: uncertain.map((e) => e.name) });
   const gaps = segments.filter((s) => s.nobody);
   if (gaps.length) out.push({ kind: "gap", from: gaps[0].from, to: gaps[0].to, count: gaps.length });
   if (plan.last_unstaffed_at && now.getTime() - new Date(plan.last_unstaffed_at).getTime() < RECENT_UNSTAFFED_MS) {
@@ -44,29 +45,31 @@ function planWarnings(plan, segments, now, restricted = []) {
 // contacts: Adressen und Rufnummern der Bereitschaft sind privat und gehen nur an Konten, die den Plan
 // pflegen dürfen (Review 2026-12-04, B-N3). Ohne contacts bleiben Namen und Zeiten; ob ein Rückfall
 // hinterlegt ist, sagt has_fallback.
-function publicPlan(p, { usedBy = [], now = new Date(), segments = null, contacts = false, restricted = { keys: new Set(), entries: [] } } = {}) {
+function publicPlan(p, { usedBy = [], now = new Date(), segments = null, contacts = false, restricted = { keys: new Set(), entries: [], uncertainKeys: new Set(), uncertain: [] } } = {}) {
   const seg = segments || oncall.preview(p, now, PREVIEW_DAYS);
   const duty = oncall.onDutyAt(p, now);
   const contact = (v) => (contacts ? v : null);
   const flag = (x) => restricted.keys.has(oncall.personKey(x));
+  const unsure = (x) => Boolean(restricted.uncertainKeys && restricted.uncertainKeys.has(oncall.personKey(x)));
   const restrictedNames = duty.people.filter(flag).map((x) => x.name);
   return {
     id: p.id, name: p.name, fallback_name: p.fallback_name, fallback_email: contact(p.fallback_email), fallback_phone: contact(p.fallback_phone),
     has_fallback: Boolean(p.fallback_email || p.fallback_phone),
     fallback_restricted: Boolean((p.fallback_email || p.fallback_phone) && flag({ name: p.fallback_name, email: p.fallback_email, phone: p.fallback_phone })),
+    fallback_uncertain: Boolean((p.fallback_email || p.fallback_phone) && unsure({ name: p.fallback_name, email: p.fallback_email, phone: p.fallback_phone })),
     shifts: p.shifts.map((s) => ({
-      restricted: flag(s),
+      restricted: flag(s), uncertain: unsure(s),
       name: s.person_name, email: contact(s.email), phone: contact(s.phone), weekdays: (s.weekdays || []).map(Number),
       start: oncall.formatTime(s.start_minute), end: oncall.formatTime(s.end_minute),
     })),
     overrides: p.overrides.map((o) => ({
-      restricted: flag(o),
+      restricted: flag(o), uncertain: unsure(o),
       name: o.person_name, email: contact(o.email), phone: contact(o.phone), replaces_name: o.replaces_name, note: o.note,
       starts_at: new Date(o.starts_at).toISOString(), ends_at: new Date(o.ends_at).toISOString(),
       from: oncall.dateToBerlinLocal(o.starts_at), to: oncall.dateToBerlinLocal(o.ends_at),
     })),
     on_duty_now: { names: duty.people.map((x) => x.name), fallback: duty.fallback, nobody: duty.nobody, restricted_names: restrictedNames },
-    warnings: planWarnings(p, seg, now, restricted.entries),
+    warnings: planWarnings(p, seg, now, restricted.entries, restricted.uncertain),
     used_by: usedBy,
     created_by: p.created_by, updated_at: p.updated_at,
   };
@@ -77,7 +80,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   const session = () => { try { return ownerSession() || null; } catch { return null; } };
   const enforcing = (sess) => Boolean(sess) && sess.mode() === "on";
   // Prüfstand der Kundenkreis-Prüfung für die Oberfläche: ok | unavailable (settings aus) | off.
-  const restrictedOf = async (sess, plan) => (sess ? oncallScope.restrictionsOf(sess, plan) : { unknown: false, entries: [], keys: new Set() });
+  const restrictedOf = async (sess, plan) => (sess ? oncallScope.restrictionsOf(sess, plan) : { unknown: false, entries: [], keys: new Set(), uncertainKeys: new Set(), uncertain: [] });
   // Wer Pläne pflegen darf: das Recht und ein unbeschränkter Kundenkreis (wie save und DELETE unten).
   // Nur diese Konten bekommen die Kontaktdaten und in der Oberfläche die Knöpfe zum Ändern.
   const mayManage = (req) => typeof hasPermission === "function" && hasPermission(req, "rmm.notifications.edit")
@@ -139,7 +142,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const mark = (list) => list.filter((n) => names.has(n));
     res.json({
       now: now.toISOString(), on_duty_now: { names: duty.people.map((x) => x.name), fallback: duty.fallback, nobody: duty.nobody, restricted_names: mark(duty.people.map((x) => x.name)) },
-      segments: segments.map((s) => ({ ...s, restricted_names: mark(s.names) })), warnings: planWarnings(plan, segments, now, restricted.entries),
+      segments: segments.map((s) => ({ ...s, restricted_names: mark(s.names) })), warnings: planWarnings(plan, segments, now, restricted.entries, restricted.uncertain),
     });
   });
 
