@@ -94,5 +94,6 @@ test("Nr. 3, 5, 9: Prüfungen am Quelltext", () => {
   // Nachtrag Hauptsitzung: 409 bei Namenskonflikt ohne `existing` für Beschränkte.
   const cust = src("routes/customers.js");
   assert.ok(!cust.includes("existing: err.existing });"), "keine 409 mit existing an allen vorbei");
-  assert.ok(cust.includes('unrestricted(scopeOf(req), "namenskonflikt") ? { error: err.message, existing: err.existing } : { error: err.message }'));
+  assert.ok(cust.includes('unrestricted(scopeOf(req), "namenskonflikt") ? { error: err.message, existing: err.existing } : { error: NAME_UNAVAILABLE }'));
+  // Review doku Nr. 4 (kke-klein): neutrale Absage statt „existiert bereits“, Verhalten in customer-name-oracle.test.js.
 });
