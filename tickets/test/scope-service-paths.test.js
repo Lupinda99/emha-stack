@@ -39,7 +39,7 @@ const CENTRAL_UNKNOWN = "cccccccc-0000-4000-8000-00000000000c";
 const MARK_A = kit.marker("A");
 const MARK_B = kit.marker("B");
 const ACC = kit.ACCOUNTS;
-const UIDS = { [ACC.leer.username]: "uid-leer", [ACC.nurA.username]: "uid-nur-a", [ACC.unbeschraenkt.username]: "uid-alle" };
+const UIDS = { [ACC.leer.username]: "uid-leer-0000000000", [ACC.nurA.username]: "uid-nur-a-00000000", [ACC.unbeschraenkt.username]: "uid-alle-00000000" };
 
 // Besitzerprüfung der API-Schlüssel und Webhooks (sonst fragt sie settings/user-security).
 const ownerActive = async (u) => !!u;
@@ -141,7 +141,7 @@ test("Console-Suche: Kreis des genannten Aufrufers; ohne Aufrufer alles; Uid rei
   assert.equal(nurA.status, 200);
   assert.ok(has(nurA, MARK_A), nurA.text);
   assert.ok(!has(nurA, MARK_B), "nurA sieht B nicht");
-  assert.ok(stub.requests.some((r) => r.user === ACC.nurA.username && r.uid === "uid-nur-a"), "X-Console-Uid geht an settings");
+  assert.ok(stub.requests.some((r) => r.user === ACC.nurA.username && r.uid === UIDS[ACC.nurA.username]), "X-Console-Uid geht an settings");
   const leer = await internal(q, "customers", "leer");
   assert.ok(!has(leer, MARK_A) && !has(leer, MARK_B));
   const alle = await internal(q, "customers", "unbeschraenkt");
@@ -240,7 +240,7 @@ test("API-Schlüssel: fremdes Ticket/fremder Kunde wie unbekannt, Anlegen nur im
   require("@emha/stack-core/stack-perms").clearCache();
   const eigen = await api("POST", "/tickets", "nurA", { customerId: ids.A.customer, title: `Über API ${MARK_A}` });
   assert.equal(eigen.status, 201, eigen.text);
-  assert.ok(stub.requests.some((r) => r.user === ACC.nurA.username && r.uid === "uid-nur-a"), "Kreis des Besitzers mit dessen Uid");
+  assert.ok(stub.requests.some((r) => r.user === ACC.nurA.username && r.uid === UIDS[ACC.nurA.username]), "Kreis des Besitzers mit dessen Uid");
   assert.ok(!stub.requests.some((r) => r.user === ACC.nurA.username && r.uid === null), "nie ohne Uid");
 });
 
@@ -397,7 +397,7 @@ test("Kalender-Feed: nur Einsätze bei Kunden im Kreis des Feed-Besitzers", asyn
     for (const k of ["A", "B"]) {
       db.prepare("INSERT INTO ticket_appointments (ticket_id, username, starts_at, ends_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(ids[k].ticket, u, now + 3600000, now + 7200000, now, now);
     }
-    const key = ICAL.createFeed(db, u, now);
+    const key = ICAL.createFeed(db, u, now, UIDS[u]); // wie das Anlegen im Dialog: mit der uid des Besitzers (Altlinks ohne uid: kke-ical-scope.test.js)
     const r = await fetch(`${base}/api/public/ical/${key}.ics`, { headers: { "X-Internal-Auth": "test" } });
     return { status: r.status, text: await r.text() };
   };

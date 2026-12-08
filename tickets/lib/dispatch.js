@@ -19,6 +19,7 @@
 const BC = require("@emha/stack-core/business-calendar");
 const APPT = require("./appointments");
 const ICAL = require("./ical");
+const ICAL_KEYS = require("./api-keys");
 const VIS = require("./visibility");
 const PERMISSIONS = require("./permissions");
 const CORE = require("../public/dispatch-core");
@@ -246,6 +247,8 @@ function registerDispatchRoutes(app, deps) {
     const url = `${base}/api/public/ical/${key}.ics`;
     return { url, webcal: url.replace(/^https?:/i, "webcal:") };
   }
+  // Authentik-uid des angemeldeten Kontos (Kopfzeile von Caddy/Outpost), sonst null.
+  const ownerUidOf = (req) => ICAL_KEYS.normUid(PERMISSIONS.PERMS.uidOf(req));
   function ownUsername(req, res) {
     const u = authUser(req);
     if (!u.username) { res.status(400).json({ error: "Kein Benutzer erkannt" }); return null; }
@@ -257,12 +260,14 @@ function registerDispatchRoutes(app, deps) {
     // `scopeRestricted`: der Feed enthält nur Termine aus dem Kundenkreis dieses Kontos (nur wenn der
     // Kreis wirklich durchgesetzt wird; bei off/log ist der Feed ungefiltert) — für den Hinweis im Dialog.
     const scopeRestricted = !!(req.scope && req.scope.mode === "on" && req.scope.restricted);
-    res.json({ ...ICAL.feedStatus(db, username), host: base.replace(/^https?:\/\//i, ""), scopeRestricted });
+    // Link zu einer anderen uid (Name neu vergeben): für dieses Konto nicht vorhanden (nur wenn der Kreis gilt).
+    const uid = typeof scopeMode === "function" && scopeMode() !== "off" ? ownerUidOf(req) : null;
+    res.json({ ...ICAL.feedStatus(db, username, uid), host: base.replace(/^https?:\/\//i, ""), scopeRestricted });
   });
   app.post("/api/ical/feed", (req, res) => {
     const username = ownUsername(req, res);
     if (!username) return undefined;
-    const key = ICAL.createFeed(db, username, Date.now());
+    const key = ICAL.createFeed(db, username, Date.now(), ownerUidOf(req));
     res.set("Cache-Control", "no-store");
     res.status(201).json({ ...linksFor(key), hint: ICAL.keyHint(key) });
   });
@@ -300,8 +305,9 @@ function registerDispatchRoutes(app, deps) {
       else cur.count += 1;
       return notFound();
     }
-    const username = ICAL.usernameForKey(db, key);
-    if (!username) return notFound();
+    const owner = ICAL.ownerForKey(db, key);
+    if (!owner) return notFound();
+    const username = owner.username;
     // Ausgeschiedene oder gesperrte Techniker behalten keinen Feed: nur mit Ticketrechten ausliefern,
     // bei nicht erreichbarer Rechteverwaltung fail-closed.
     let allowed = false;
@@ -320,22 +326,33 @@ function registerDispatchRoutes(app, deps) {
     // (404). Nicht prüfbar: leerer Kalender, nie mehr als nötig. Nur bei durchgesetztem Kreis (on);
     // bei log wird gemeldet, was on täte, bei off bleibt alles wie vor dem Kundenkreis.
     const mode = typeof scopeMode === "function" ? scopeMode() : "off";
+    // Bindung an die Authentik-uid: hat der Link eine uid, muss das Konto, das den Namen heute trägt,
+    // dieselbe haben (sonst „replaced": der Name wurde neu vergeben → der Link ist tot und wird entfernt).
+    // Altlinks ohne uid und nicht verifizierbare Konten liefern nie einen Termin mit Kunde.
     let emptyFeed = false;
+    let hint = false;
     if (mode !== "off" && typeof feedOwner === "function") {
       let state = "unknown";
-      try { state = (await feedOwner(username)).state; } catch { state = "unknown"; }
-      if (state !== "active") {
-        const reason = state === "inactive" || state === "replaced" ? `konto-${state}` : "konto-unbekannt";
+      let current = null;
+      try { const o = await feedOwner(username, owner.ownerUid); state = o.state; current = o.uid || null; } catch { state = "unknown"; }
+      let reason = null;
+      if (state === "inactive" || state === "replaced") reason = `konto-${state}`;
+      else if (state !== "active") reason = "konto-unbekannt";
+      else if (!owner.ownerUid) reason = "link-ohne-kennung";
+      else if (!current) reason = "kennung-nicht-pruefbar";
+      if (reason) {
         if (mode !== "on") console.warn(`stack-scope[tickets]: würde verweigern (${reason}) GET /api/public/ical user=${username}`);
-        else if (reason !== "konto-unbekannt") return notFound();
-        else emptyFeed = true;
+        else if (reason === "konto-inactive" || reason === "konto-replaced") {
+          if (reason === "konto-replaced") ICAL.revokeFeed(db, username);
+          return notFound();
+        } else { emptyFeed = true; hint = reason === "link-ohne-kennung"; }
       }
     }
     ICAL.touchFeed(db, username, now);
     const names = userDisplayNames();
     const body = ICAL.buildCalendar({
       name: `${brandName ? `${brandName} ` : ""}Einsätze ${names.get(username) || username}`.trim(),
-      events: emptyFeed ? [] : ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }),
+      events: emptyFeed ? (hint ? [ICAL.renewNotice(now)] : []) : ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }),
       now,
       uidDomain: base.replace(/^https?:\/\//i, "") || "tickets",
     });

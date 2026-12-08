@@ -15,6 +15,7 @@
 
 const crypto = require("crypto");
 const { activeCustomerSql } = require("./visibility");
+const { normUid } = require("./api-keys");
 
 const KEY_PREFIX = "ics_";
 const KEY_RE = /^ics_[A-Za-z0-9_-]{43}$/;
@@ -40,17 +41,25 @@ function keyFromParam(param) {
   return KEY_RE.test(s) ? s : null;
 }
 
-function feedStatus(db, username) {
-  const r = db.prepare("SELECT key_hint, created_at, last_used_at FROM ical_feeds WHERE username = ?").get(username);
-  return r ? { exists: true, hint: r.key_hint, createdAt: r.created_at, lastUsedAt: r.last_used_at || null } : { exists: false };
+// `uid` (optional): Authentik-uid des Fragenden. Gehört der Link zu einer ANDEREN uid (der Name wurde
+// neu vergeben), gilt er für den Fragenden als nicht vorhanden. `bound`: der Link trägt eine uid
+// (Altlinks ohne uid müssen vom Besitzer erneuert werden).
+function feedStatus(db, username, uid) {
+  const r = db.prepare("SELECT key_hint, created_at, last_used_at, owner_uid FROM ical_feeds WHERE username = ?").get(username);
+  if (!r) return { exists: false };
+  const want = normUid(uid);
+  if (want && r.owner_uid && r.owner_uid !== want) return { exists: false };
+  return { exists: true, hint: r.key_hint, createdAt: r.created_at, lastUsedAt: r.last_used_at || null, bound: !!r.owner_uid };
 }
-// Erzeugt (oder ersetzt) den Schlüssel; der Klartext geht nur an den Aufrufer zurück.
-function createFeed(db, username, now = Date.now()) {
+// Erzeugt (oder ersetzt) den Schlüssel; der Klartext geht nur an den Aufrufer zurück. `ownerUid`: Authentik-uid
+// des Besitzers (X-Authentik-Uid) — der Link gilt nur für dieses Konto, nicht für eine spätere Person mit
+// demselben Benutzernamen. Ohne gültige uid bleibt der Link ungebunden (gilt bei durchgesetztem Kreis nicht).
+function createFeed(db, username, now = Date.now(), ownerUid = null) {
   const key = newKey();
   db.prepare(
-    `INSERT INTO ical_feeds (username, key_hash, key_hint, created_at, last_used_at) VALUES (?, ?, ?, ?, NULL)
-     ON CONFLICT(username) DO UPDATE SET key_hash = excluded.key_hash, key_hint = excluded.key_hint, created_at = excluded.created_at, last_used_at = NULL`
-  ).run(username, hashKey(key), keyHint(key), now);
+    `INSERT INTO ical_feeds (username, key_hash, key_hint, created_at, last_used_at, owner_uid) VALUES (?, ?, ?, ?, NULL, ?)
+     ON CONFLICT(username) DO UPDATE SET key_hash = excluded.key_hash, key_hint = excluded.key_hint, created_at = excluded.created_at, last_used_at = NULL, owner_uid = excluded.owner_uid`
+  ).run(username, hashKey(key), keyHint(key), now, normUid(ownerUid));
   return key;
 }
 function revokeFeed(db, username) {
@@ -61,6 +70,12 @@ function usernameForKey(db, key) {
   if (!key) return null;
   const r = db.prepare("SELECT username FROM ical_feeds WHERE key_hash = ?").get(hashKey(key));
   return r ? r.username : null;
+}
+// Person und gebundene uid zum Schlüssel oder null.
+function ownerForKey(db, key) {
+  if (!key) return null;
+  const r = db.prepare("SELECT username, owner_uid FROM ical_feeds WHERE key_hash = ?").get(hashKey(key));
+  return r ? { username: r.username, ownerUid: r.owner_uid || null } : null;
 }
 function touchFeed(db, username, now) {
   db.prepare("UPDATE ical_feeds SET last_used_at = ? WHERE username = ? AND (last_used_at IS NULL OR last_used_at < ?)").run(now, username, now - 60 * 1000);
@@ -201,9 +216,22 @@ function eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }) {
   }));
 }
 
+// Ein einziger Hinweis-Termin für Altlinks ohne Kontobindung (kein Kunde, kein Ticket).
+function renewNotice(now) {
+  const start = Math.floor(now / 3600000) * 3600000;
+  return {
+    id: "erneuern", startsAt: start, endsAt: start + 3600000, updatedAt: start,
+    summary: "Kalender-Abo bitte neu erzeugen",
+    location: "",
+    description: "Dieser Link ist älter als die Bindung an dein Konto und liefert deshalb keine Termine. Öffne in der Disposition \"Kalender abonnieren\" und erzeuge einen neuen Link.",
+    url: "",
+  };
+}
+
 module.exports = {
+  renewNotice,
   KEY_PREFIX, KEY_RE, TZ,
   newKey, hashKey, keyHint, keyFromParam,
-  feedStatus, createFeed, revokeFeed, usernameForKey, touchFeed,
+  feedStatus, createFeed, revokeFeed, usernameForKey, ownerForKey, touchFeed,
   escapeText, foldLine, localStamp, utcStamp, buildCalendar, eventsFor,
 };
