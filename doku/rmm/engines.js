@@ -240,7 +240,7 @@ module.exports = function register(app, deps) {
   require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
   require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
   // Bereitschaftspläne für die Eskalationsstufen der Alarmregeln (RMM-Abgleich Nr. 24).
-  require("./oncall-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+  require("./oncall-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
   // Ziele alter Alarmregeln (Teams/ntfy/Webhook) einmalig nach Einstellungen › Kanäle übernehmen (idempotent);
   // verzögert, damit Migrationen und settings schon laufen.
   setTimeout(() => require("../lib/central-channels").startLegacyImport(pool, require("./notification-routes").openSecret), 20 * 1000).unref();

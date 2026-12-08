@@ -60,7 +60,7 @@ function oncallSectionHtml(plans, mayEdit) {
         <tbody>${plans.map((p) => `<tr>
           <th scope="row" data-label="Plan">${escapeHtml(p.name)}<div class="text-xs fw-normal muted">${p.shifts.length} Schicht(en)${p.overrides.length ? `, ${p.overrides.length} Ausnahme(n)` : ""}</div></th>
           <td data-label="Jetzt im Dienst">${oncallDutyHtml(p.on_duty_now)}</td>
-          <td data-label="Rückfall">${p.fallback_email || p.fallback_phone ? escapeHtml(p.fallback_name || p.fallback_email || p.fallback_phone) : '<span class="muted">keiner</span>'}</td>
+          <td data-label="Rückfall">${p.has_fallback ? escapeHtml(p.fallback_name || p.fallback_email || p.fallback_phone || "hinterlegt") : '<span class="muted">keiner</span>'}</td>
           <td data-label="Verwendet in">${p.used_by.length ? escapeHtml(p.used_by.map((r) => r.name).join(", ")) : '<span class="muted">–</span>'}</td>
           <td data-label="Status">${oncallWarningsHtml(p)}</td>
           <td data-label="Aktionen"><div class="cluster">

@@ -123,9 +123,14 @@ async function runChain(db, rules, alerts, deps) {
       const fires = firesFor.get(`${rule.id}:${alert.id}`) || [];
       if (alert.status === "resolved") {
         if (!rule.notify_resolved) continue;
-        const done = new Set(fires.filter((f) => f.kind === "resolved").map((f) => Number(f.stage_no)));
-        for (const f of fires.filter((x) => x.kind === "stage" && x.status === "sent" && x.recipients && !done.has(Number(x.stage_no)))) {
-          const r = await sendResolved(db, rule, alert, f, deps);
+        // Je zugestellter Stufe genau eine Entwarnung. Scheitert der Versand, wird er wie eine Stufe bis zu
+        // MAX_STAGE_ATTEMPTS-mal wiederholt (Review 2026-12-04, B-N1) — sonst bliebe die Bereitschaft nach
+        // einer kurzen Störung des Versands ohne Entwarnung. Zugestellt oder übersprungen ist endgültig.
+        const resolved = new Map(fires.filter((f) => f.kind === "resolved").map((f) => [Number(f.stage_no), f]));
+        for (const f of fires.filter((x) => x.kind === "stage" && x.status === "sent" && x.recipients)) {
+          const prev = resolved.get(Number(f.stage_no));
+          if (prev && !(prev.status === "failed" && Number(prev.attempts) < oncall.MAX_STAGE_ATTEMPTS)) continue;
+          const r = await sendResolved(db, rule, alert, f, deps, prev ? prev.id : null);
           if (r === "sent") sent++; else if (r === "failed") failed++;
         }
         continue;
@@ -226,16 +231,20 @@ async function fireStage(db, rule, alert, due, plans, deps) {
   return status;
 }
 
-async function sendResolved(db, rule, alert, fire, deps) {
+// retryId: Zeile einer gescheiterten Entwarnung, die noch einmal versucht wird (claim zählt den Versuch).
+async function sendResolved(db, rule, alert, fire, deps, retryId = null) {
   const { notifier } = deps;
-  const c = await claim(db, rule, alert, Number(fire.stage_no), "resolved", null);
+  const c = await claim(db, rule, alert, Number(fire.stage_no), "resolved", retryId);
   if (!c) return null;
   const msg = notifier.messageFor("resolved", alert, deps.baseUrl);
-  msg.dedupe = `rmm-${alert.id}-${rule.id}-stage-${fire.stage_no}-resolved`;
+  // Ein neuer Versuch bekommt einen eigenen Schlüssel, sonst gälte er dem Versand als Dublette des gescheiterten.
+  msg.dedupe = `rmm-${alert.id}-${rule.id}-stage-${fire.stage_no}-resolved${c.attempts > 1 ? `-${c.attempts}` : ""}`;
   msg.alert = alertRef(alert);
   msg.customerCentral = alert.customer_central_id || null; // Kundenkreis (P7), nicht im Webhook-Inhalt
   const pseudo = { id: rule.id, name: rule.name, channel: fire.channel, recipients: fire.recipients, customer_id: rule.customer_id };
   const r = await notifier.attempt(db, pseudo, () => ({}), msg, { stackMail: deps.stackMail, env: deps.env, fetchImpl: deps.fetchImpl });
+  // Teilerfolg gilt wie bei der Stufe als zugestellt: ein neuer Versuch ginge wieder an alle.
+  if (!r.ok && r.partial) r.ok = true;
   const status = r.ok ? "sent" : r.skipped ? "skipped" : "failed";
   await finishFire(db, c.id, { status, channel: fire.channel, recipients: fire.recipients, label: "", detail: r.detail });
   await notifier.logDelivery(db, rule.id, alert.id, "stage-resolved", { ok: r.ok, skipped: r.skipped, channel: fire.channel, detail: `Entwarnung an Stufe ${fire.stage_no}: ${r.detail}`.slice(0, 300) });

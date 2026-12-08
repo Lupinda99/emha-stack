@@ -29,13 +29,15 @@ function notifyChannelHint(channel) {
 async function renderRmmNotifications() {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Lädt Benachrichtigungen …");
-  const [data, log, customers, oncallPlans] = await Promise.all([
+  const [data, log, customers, oncallData] = await Promise.all([
     api("/api/rmm/notification-rules"),
     api("/api/rmm/notification-log").catch(() => ({ items: [] })),
     api("/api/customers").then((r) => r.customers).catch(() => []),
-    // Bereitschaftspläne (rmm-oncall-ui.js) für die Eskalationsstufen.
-    api("/api/rmm/oncall-plans").then((r) => r.items).catch(() => []),
+    // Bereitschaftspläne (rmm-oncall-ui.js) für die Eskalationsstufen. can_edit: dieses Konto darf Pläne
+    // pflegen (Recht und unbeschränkter Kundenkreis) — nur dann liefert der Server auch die Kontaktdaten.
+    api("/api/rmm/oncall-plans").catch(() => ({ items: [], can_edit: false })),
   ]);
+  const oncallPlans = oncallData.items || [];
   setHeaderPath("Benachrichtigungen");
   const mayEdit = can("rmm.notifications.edit");
   const quiet = (r) => (r.quiet_start == null ? "keine" : `${r.quiet_start}–${r.quiet_end} Uhr${r.quiet_except_critical ? ", Kritisches trotzdem" : ""}`);
@@ -73,7 +75,7 @@ async function renderRmmNotifications() {
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`}
-    ${oncallSectionHtml(oncallPlans, mayEdit)}
+    ${oncallSectionHtml(oncallPlans, mayEdit && oncallData.can_edit === true)}
     <section class="mt-4 card">
       <h2 class="mt-0">Versandprotokoll</h2>
       ${log.items.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">

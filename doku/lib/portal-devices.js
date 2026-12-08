@@ -50,7 +50,7 @@ const DEVICES_SQL = `
          gd.anschaffungsdatum, gd.warranty_until
     FROM general_devices gd
     JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL AND c.active IS NOT FALSE
-    LEFT JOIN locations l ON l.id = gd.location_id
+    LEFT JOIN locations l ON l.id = gd.location_id AND l.customer_id = gd.customer_id
    WHERE c.central_id = $1 AND ($2::int IS NULL OR gd.id = $2::int)
    ORDER BY lower(gd.name), gd.id
    LIMIT ${MAX_DEVICES}`;

@@ -226,6 +226,9 @@ bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigung
 - **Vorschau** zeigt, wer jetzt Dienst hat und wer in den nächsten sieben Tagen. Zeiten ohne Dienst und ohne
   Rückfall stehen am Plan als **„Lücke ohne Rückfall“**. Ein Plan, den eine Regel nutzt, lässt sich erst löschen,
   wenn die Stufe nicht mehr auf ihn zeigt.
+- **Wer was sieht**: Namen, Zeiten und die Vorschau sieht jeder mit Zugang zum RMM. Die Adressen und Rufnummern der
+  Bereitschaft sieht nur, wer Pläne pflegen darf: das Recht „Benachrichtigungen bearbeiten“ und ein Kundenkreis
+  ohne Beschränkung.
 
 **Eskalationsstufen** an einer Alarmregel (Regel bearbeiten → „Eskalationsstufen“, höchstens fünf):
 
@@ -236,7 +239,8 @@ bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigung
   Ein typischer Aufbau: Regel an den Teams-Kanal des Teams, Stufe 1 per SMS an die Bereitschaft, Stufe 2 nach
   30 Minuten an die Leitung.
 - **Bestätigen** oder **Auflösen** beendet die Kette. Nach dem Auflösen bekommt jede Stufe, die zugestellt wurde,
-  eine Entwarnung, wenn die Regel „Melden, wenn behoben“ hat.
+  eine Entwarnung, wenn die Regel „Melden, wenn behoben“ hat. Scheitert der Versand der Entwarnung, wird er wie
+  bei einer Stufe bis zu dreimal versucht.
 - **Angehalten** wird die Kette im Wartungsfenster (wie die normale Meldung), bei einem gezogenen **Notaus**, solange
   der **Agent-Eingang gestört** ist und für die Einzelalarme eines Standorts, der gerade **komplett offline** ist (der
   Sammelalarm des Standorts eskaliert). Danach geht es mit der nächsten fälligen Stufe weiter, eine Stufe pro Minute.

@@ -2,7 +2,8 @@
 // Alarmregeln (lib/oncall.js, lib/escalation.js). Rechte wie die Alarmregeln: lesen mit rmm.view,
 // ändern mit rmm.notifications.edit.
 //
-//   GET    /api/rmm/oncall-plans              Pläne mit Schichten, Ausnahmen, „jetzt im Dienst“, Warnungen
+//   GET    /api/rmm/oncall-plans              Pläne mit Schichten, Ausnahmen, „jetzt im Dienst“, Warnungen;
+//                                             Adressen und Rufnummern nur für Konten, die Pläne pflegen dürfen
 //   GET    /api/rmm/oncall-plans/:id/preview  Besetzung jetzt und in den nächsten 7 Tagen
 //   POST   /api/rmm/oncall-plans              anlegen
 //   PUT    /api/rmm/oncall-plans/:id          ändern (Schichten und Ausnahmen werden ersetzt)
@@ -10,7 +11,7 @@
 "use strict";
 const oncall = require("../lib/oncall");
 const { loadPlans } = require("../lib/escalation");
-const { scopeOf, requireUnrestricted } = require("../lib/rmm-scope");
+const { scopeOf, unrestricted, requireUnrestricted } = require("../lib/rmm-scope");
 
 const PREVIEW_DAYS = 7;
 const RECENT_UNSTAFFED_MS = 7 * 24 * 3600 * 1000;
@@ -32,17 +33,22 @@ function planWarnings(plan, segments, now) {
   return out;
 }
 
-function publicPlan(p, { usedBy = [], now = new Date(), segments = null } = {}) {
+// contacts: Adressen und Rufnummern der Bereitschaft sind privat und gehen nur an Konten, die den Plan
+// pflegen dürfen (Review 2026-12-04, B-N3). Ohne contacts bleiben Namen und Zeiten; ob ein Rückfall
+// hinterlegt ist, sagt has_fallback.
+function publicPlan(p, { usedBy = [], now = new Date(), segments = null, contacts = false } = {}) {
   const seg = segments || oncall.preview(p, now, PREVIEW_DAYS);
   const duty = oncall.onDutyAt(p, now);
+  const contact = (v) => (contacts ? v : null);
   return {
-    id: p.id, name: p.name, fallback_name: p.fallback_name, fallback_email: p.fallback_email, fallback_phone: p.fallback_phone,
+    id: p.id, name: p.name, fallback_name: p.fallback_name, fallback_email: contact(p.fallback_email), fallback_phone: contact(p.fallback_phone),
+    has_fallback: Boolean(p.fallback_email || p.fallback_phone),
     shifts: p.shifts.map((s) => ({
-      name: s.person_name, email: s.email, phone: s.phone, weekdays: (s.weekdays || []).map(Number),
+      name: s.person_name, email: contact(s.email), phone: contact(s.phone), weekdays: (s.weekdays || []).map(Number),
       start: oncall.formatTime(s.start_minute), end: oncall.formatTime(s.end_minute),
     })),
     overrides: p.overrides.map((o) => ({
-      name: o.person_name, email: o.email, phone: o.phone, replaces_name: o.replaces_name, note: o.note,
+      name: o.person_name, email: contact(o.email), phone: contact(o.phone), replaces_name: o.replaces_name, note: o.note,
       starts_at: new Date(o.starts_at).toISOString(), ends_at: new Date(o.ends_at).toISOString(),
       from: oncall.dateToBerlinLocal(o.starts_at), to: oncall.dateToBerlinLocal(o.ends_at),
     })),
@@ -53,7 +59,12 @@ function publicPlan(p, { usedBy = [], now = new Date(), segments = null } = {}) 
   };
 }
 
-function register(app, { pool, requirePermission, logAudit, currentUser, clock = () => new Date() }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, clock = () => new Date() }) {
+  // Wer Pläne pflegen darf: das Recht und ein unbeschränkter Kundenkreis (wie save und DELETE unten).
+  // Nur diese Konten bekommen die Kontaktdaten und in der Oberfläche die Knöpfe zum Ändern.
+  const mayManage = (req) => typeof hasPermission === "function" && hasPermission(req, "rmm.notifications.edit")
+    && unrestricted(scopeOf(req), "bereitschaft-pflegen");
+
   // sc: Kundenkreis — „verwendet von" nennt nur Regeln sichtbarer Kunden und globale Regeln. Beim
   // Löschen (nur Unbeschränkte) zählen alle, damit kein Plan unter einer fremden Regel verschwindet.
   async function usage(ids, sc) {
@@ -75,7 +86,11 @@ function register(app, { pool, requirePermission, logAudit, currentUser, clock =
     const ids = (await pool.query(`SELECT id FROM rmm_oncall_plans ORDER BY lower(name)`)).rows.map((r) => r.id);
     const plans = await loadPlans(pool, ids, now);
     const used = await usage(ids, scopeOf(req));
-    res.json({ items: ids.filter((id) => plans.has(id)).map((id) => publicPlan(plans.get(id), { usedBy: used.get(id) || [], now })) });
+    const contacts = mayManage(req);
+    res.json({
+      can_edit: contacts,
+      items: ids.filter((id) => plans.has(id)).map((id) => publicPlan(plans.get(id), { usedBy: used.get(id) || [], now, contacts })),
+    });
   });
 
   app.get("/api/rmm/oncall-plans/:id/preview", async (req, res) => {

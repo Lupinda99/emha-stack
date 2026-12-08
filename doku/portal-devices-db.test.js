@@ -104,4 +104,17 @@ if (!enabled) {
     assert.equal(drucker.purchaseDate, null);
     assert.equal(drucker.warrantyState, "expired");
   });
+
+  // Review 2026-12-04, A-N1. Steht zuletzt, weil der Test die Standorte der Geräte ändert.
+  test("Standort: genannt wird nur ein Standort desselben Kunden; zeigt das Gerät auf einen fremden, gilt der Freitext", async () => {
+    const locA = (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Zentrale A') RETURNING id`, [fx.a])).rows[0].id;
+    const locB = (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Lager von B') RETURNING id`, [fx.b])).rows[0].id;
+    await q(`UPDATE general_devices SET location_id = $2 WHERE id = $1`, [fx.a1, locA]);
+    // Fehler in den Daten: Gerät von A zeigt auf einen Standort von B.
+    await q(`UPDATE general_devices SET location_id = $2, standort = 'Empfang' WHERE id = $1`, [fx.a2, locB]);
+    const list = await devicesFor(db.pool, A);
+    assert.equal(list.find((d) => d.name === "A-PC-1").location, "Zentrale A");
+    assert.equal(list.find((d) => d.name === "A-Drucker").location, "Empfang");
+    assert.ok(!JSON.stringify(list).includes("Lager von B"), "der Standortname eines anderen Kunden geht nie hinaus");
+  });
 }

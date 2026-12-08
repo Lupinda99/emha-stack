@@ -34,7 +34,10 @@ function setupPlans(perms, handler = () => null) {
   const { app, handlers } = fakeApp();
   const audits = [];
   const p = pool(handler);
-  oncallRoutes.register(app, { pool: p, requirePermission: rights(perms), logAudit: async (_db, a) => { audits.push(a); }, currentUser: () => "tester", clock: () => NOW });
+  oncallRoutes.register(app, {
+    pool: p, requirePermission: rights(perms), hasPermission: (_req, perm) => perms.includes(perm),
+    logAudit: async (_db, a) => { audits.push(a); }, currentUser: () => "tester", clock: () => NOW,
+  });
   return { h: handlers, p, audits };
 }
 
@@ -128,7 +131,7 @@ test("Planliste und Vorschau: jetzt im Dienst, Warnung bei Lücken ohne Rückfal
     if (/FROM rmm_oncall_shifts/.test(sql)) return { rows: [shift] };
     return null;
   };
-  const { h } = setupPlans(["rmm.view"], handler);
+  const { h } = setupPlans(["rmm.view", "rmm.notifications.edit"], handler);
   const r = res();
   await h["GET /api/rmm/oncall-plans"]({}, r);
   const item = r.body.items[0];
@@ -143,6 +146,51 @@ test("Planliste und Vorschau: jetzt im Dienst, Warnung bei Lücken ohne Rückfal
   const p404 = res();
   await h["GET /api/rmm/oncall-plans/:id/preview"]({ params: { id: "x" } }, p404);
   assert.equal(p404.code, 404);
+});
+
+// Review 2026-12-04, B-N3: private Rufnummern und Adressen der Bereitschaft gehen nur an Konten, die den
+// Plan auch pflegen dürfen (rmm.notifications.edit und unbeschränkt). Alle anderen sehen Namen und Zeiten.
+test("Planliste: Kontaktdaten nur für Unbeschränkte mit rmm.notifications.edit, sonst Namen und Zeiten", async () => {
+  const plan = { id: 3, name: "Technik", fallback_name: "Zentrale", fallback_email: "zentrale@firma.test", fallback_phone: "+491700000009", last_unstaffed_at: null, last_unstaffed_detail: "" };
+  const shift = { plan_id: 3, person_name: "Anna", email: "anna@firma.test", phone: "+491700000001", weekdays: [1, 2, 3, 4, 5], start_minute: 480, end_minute: 1020 };
+  const override = { plan_id: 3, person_name: "Carla", email: "", phone: "+491700000003", replaces_name: "Anna", note: "", starts_at: "2026-12-24T07:00:00Z", ends_at: "2026-12-27T07:00:00Z" };
+  const handler = (sql) => {
+    if (/SELECT id FROM rmm_oncall_plans ORDER/.test(sql)) return { rows: [{ id: 3 }] };
+    if (/FROM rmm_oncall_plans WHERE id = ANY/.test(sql)) return { rows: [plan] };
+    if (/FROM rmm_oncall_shifts/.test(sql)) return { rows: [shift] };
+    if (/FROM rmm_oncall_overrides/.test(sql)) return { rows: [override] };
+    return null;
+  };
+  const list = async (perms, req = {}) => {
+    const { h } = setupPlans(perms, handler);
+    const r = res();
+    await h["GET /api/rmm/oncall-plans"](req, r);
+    assert.equal(r.code, 200);
+    return r.body;
+  };
+  const restricted = { all: false, sql: () => "FALSE", sqlOrGlobal: () => "FALSE", require() { throw new Error("nicht erwartet"); } };
+
+  const full = await list(["rmm.view", "rmm.notifications.edit"]);
+  assert.equal(full.can_edit, true);
+  assert.equal(full.items[0].fallback_email, "zentrale@firma.test");
+  assert.equal(full.items[0].shifts[0].phone, "+491700000001");
+  assert.equal(full.items[0].overrides[0].phone, "+491700000003");
+  assert.equal(full.items[0].has_fallback, true);
+
+  for (const [name, body] of [
+    ["nur lesen", await list(["rmm.view"])],
+    ["beschränkt trotz Schreibrecht", await list(["rmm.view", "rmm.notifications.edit"], { scope: restricted })],
+  ]) {
+    const item = body.items[0];
+    assert.equal(body.can_edit, false, name);
+    assert.ok(!/firma\.test|\+4917/.test(JSON.stringify(body)), `${name}: keine Adresse, keine Rufnummer in der Antwort`);
+    assert.deepEqual(item.shifts[0], { name: "Anna", email: null, phone: null, weekdays: [1, 2, 3, 4, 5], start: "08:00", end: "17:00" }, name);
+    assert.equal(item.overrides[0].name, "Carla", name);
+    assert.equal(item.overrides[0].phone, null, name);
+    assert.equal(item.fallback_name, "Zentrale", name);
+    assert.equal(item.has_fallback, true, `${name}: dass ein Rückfall hinterlegt ist, bleibt sichtbar`);
+    assert.deepEqual(item.on_duty_now.names, ["Anna"], name);
+  }
 });
 
 // --- Stufen an der Alarmregel (notification-routes.js) -------------------------------------------

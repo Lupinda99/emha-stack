@@ -260,6 +260,51 @@ test("SMS-Stufe mit Teilerfolg: gilt als zugestellt, kein zweiter Versand an die
   assert.equal(sentTo.filter((n) => n.endsWith("1")).length, 1, "die erreichte Nummer bekommt die SMS genau einmal");
 });
 
+test("Entwarnung: fehlgeschlagene Zustellung wird wiederholt, höchstens drei Versuche, nach Erfolg nie wieder (B-N1)", async () => {
+  const one = [STAGES[0]];
+  const failing = (now, onTry = () => {}) => deps(now, { stackMail: { sendMail: async () => { onTry(); return { ok: false, reason: "Server weg" }; } } });
+  const resolvedFire = (db) => db.fires.find((f) => f.kind === "resolved");
+
+  const db = fakeDb({ stages: one });
+  await run(db, [rule()], [alert()], deps(at(0)));
+  await run(db, [rule()], [alert({ status: "resolved" })], failing(at(5)));
+  assert.equal(resolvedFire(db).status, "failed");
+  assert.equal(resolvedFire(db).attempts, 1);
+  let x = deps(at(6));
+  await run(db, [rule()], [alert({ status: "resolved" })], x);
+  assert.deepEqual(x.mails.map((m) => m.to), [["team@firma.test"]], "zweiter Versuch stellt zu");
+  assert.equal(resolvedFire(db).status, "sent");
+  assert.equal(resolvedFire(db).attempts, 2);
+  x = deps(at(7));
+  await run(db, [rule()], [alert({ status: "resolved" })], x);
+  assert.equal(x.mails.length, 0, "nach Erfolg nie wieder");
+
+  const db2 = fakeDb({ stages: one });
+  await run(db2, [rule()], [alert()], deps(at(0)));
+  let tries = 0;
+  for (const m of [5, 6, 7, 8, 9]) await run(db2, [rule()], [alert({ status: "resolved" })], failing(at(m), () => { tries++; }));
+  assert.equal(tries, 3, "dauerhaft gestört: nach drei Versuchen ist Schluss");
+  assert.equal(resolvedFire(db2).attempts, 3);
+  assert.equal(db2.fires.filter((f) => f.kind === "resolved").length, 1, "eine Zeile je Stufe, kein zweiter Eintrag");
+});
+
+test("Entwarnung per SMS mit Teilerfolg: gilt als zugestellt, kein zweiter Versand an die schon Erreichten (B-N1)", async () => {
+  const smsStage = [{ rule_id: 1, stage_no: 1, delay_minutes: 0, channel: "sms", target: "fixed", recipients: "+491700000001, +491700000002", plan_id: null }];
+  const db = fakeDb({ stages: smsStage });
+  const env = { SMS_GATEWAY_URL: "https://sms.example.test/send" };
+  const sentTo = [];
+  const fetchImpl = (failSecond) => async (_u, init) => {
+    const to = JSON.parse(init.body).to;
+    sentTo.push(to);
+    return failSecond && to.endsWith("2") ? { ok: false, status: 500, text: async () => "kaputt" } : { ok: true, status: 200, text: async () => "" };
+  };
+  await run(db, [rule()], [alert()], deps(at(0), { env, fetchImpl: fetchImpl(false) }));
+  sentTo.length = 0;
+  for (const m of [5, 6, 7]) await run(db, [rule()], [alert({ status: "resolved" })], deps(at(m), { env, fetchImpl: fetchImpl(true) }));
+  assert.equal(db.fires.find((f) => f.kind === "resolved").status, "sent");
+  assert.equal(sentTo.filter((n) => n.endsWith("1")).length, 1, "die erreichte Nummer bekommt die Entwarnung genau einmal");
+});
+
 test("wieder geöffneter Alarm (gleiche ID, opened_at neu): die Kette beginnt von vorn (M3)", async () => {
   const db = fakeDb({ stages: STAGES, plans: [PLAN], shifts: SHIFTS });
   db.fires.push({ id: 900, alert_id: 7, rule_id: 1, stage_no: 1, kind: "stage", status: "sent", attempts: 1, channel: "email", recipients: "team@firma.test", created_at: at(-600).toISOString(), updated_at: at(-600).toISOString() });

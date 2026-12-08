@@ -49,6 +49,10 @@ Vier Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis
 - **doku**: ein Eintrag ohne Bezeichnung wird abgelehnt. **status**: ein neuer Heartbeat gilt erst nach Intervall plus
   Kulanz als gestört; die Beispiele zur Heartbeat-Adresse zeigen das Token nicht mehr. **tickets**: neuer Vertrag mit
   Ablauf vor Beginn wird abgelehnt. **share**: Titel ist im Formular Pflicht. **profile**: Benachrichtigungen auf dem Handy lesbar.
+- **Bereitschaft (Restbefunde vom 12-04)**: Adressen und Rufnummern der Bereitschaft gehen nur noch an Konten, die Pläne
+  pflegen dürfen (Recht „Benachrichtigungen bearbeiten“ und unbeschränkter Kundenkreis); alle anderen sehen Namen, Zeiten
+  und Vorschau. Eine gescheiterte Entwarnung an eine Eskalationsstufe wird bis zu dreimal versucht. Die Gerätesicht im
+  Portal nennt als Standort nur einen Standort desselben Kunden.
 
 ## 2026-12-04 – tiefe-notfall
 
