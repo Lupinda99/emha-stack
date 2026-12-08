@@ -12,6 +12,7 @@
 //               case 'endDesktopMultiplex' (trennt Desktop-Betrachter eines Benutzers auf einem Knoten)
 //               case 'changeDeviceMesh' (verschiebt Knoten in eine andere Gerätegruppe)
 //               case 'nodes' (alle sichtbaren Knoten, nach Gerätegruppe)
+//               serverCommandUsers (users: Benutzer mit links und siteadmin; 1.3.1, Kundenkreis)
 //
 // Nie werfen ohne verständliche Meldung; nie den Schlüssel oder Cookie ausgeben.
 "use strict";
@@ -131,9 +132,15 @@ function createClient({
         failAll(new MeshError(`MeshCentral hat die Anmeldung des Dienstkontos abgelehnt (${closeReason}).`, "auth"));
         return;
       }
-      const p = msg && msg.responseid ? pending.get(msg.responseid) : null;
+      let key = msg && msg.responseid;
+      let p = key ? pending.get(key) : null;
+      // Manche Antworten tragen bei Erfolg keine responseid (meshuser.js serverCommandUsers 1.3.1):
+      // dann die älteste offene Anfrage, die ausdrücklich auf genau diese Aktion wartet.
+      if (!p && msg && !msg.responseid && typeof msg.action === "string") {
+        for (const [k, v] of pending) if (v.action === msg.action) { key = k; p = v; break; }
+      }
       if (!p) return;
-      pending.delete(msg.responseid);
+      pending.delete(key);
       clearTimeout(p.timer);
       p.resolve(msg);
     });
@@ -159,13 +166,13 @@ function createClient({
       if (closed) throw new MeshError("MeshCentral hat den Steuerkanal beendet.", "closed");
       ws.send(JSON.stringify(cmd));
     };
-    const request = (cmd) => new Promise((resolve, reject) => {
+    const request = (cmd, { byAction = false } = {}) => new Promise((resolve, reject) => {
       const responseid = `doku-${++seq}`;
       const timer = setTimeout(() => {
         pending.delete(responseid);
         reject(new MeshError(`MeshCentral antwortet nicht auf „${cmd.action}“.`, "timeout"));
       }, timeoutMs);
-      pending.set(responseid, { resolve, reject, timer });
+      pending.set(responseid, { resolve, reject, timer, action: byAction ? cmd.action : null });
       try { send({ ...cmd, responseid }); } catch (err) { clearTimeout(timer); pending.delete(responseid); reject(err); }
     });
 
@@ -203,6 +210,19 @@ function createClient({
           for (const n of Array.isArray(list) ? list : []) if (n && n._id) out.set(n._id, meshId);
         }
         return out;
+      },
+      // Zustand eines Benutzers, wie MeshCentral ihn kennt (Kundenkreis, Auftrag kke-fern): Site-Rechte
+      // und die Schlüssel seiner Verknüpfungen (node/…, mesh/…, ugrp/…). Quelle `users` (meshuser.js
+      // serverCommandUsers, verlangt beim Aufrufer Bit 2 — das Dienstkonto ist Site-Admin; Antwort bei
+      // Erfolg ohne responseid, Einträge aus CloneSafeUser mit links und siteadmin). Gibt es den Benutzer
+      // nicht: exists false. Eine unlesbare Antwort wirft — nie still „kein Benutzer“.
+      async userState(meshUser) {
+        const r = await request({ action: "users" }, { byAction: true });
+        if (!Array.isArray(r.users)) throw new MeshError(`MeshCentral: Benutzerliste nicht lesbar (${r.result || "leer"}).`, "users");
+        const u = r.users.find((x) => x && x._id === meshUser);
+        if (!u) return { exists: false, siteadmin: 0, links: [] };
+        const links = u.links && typeof u.links === "object" ? Object.keys(u.links) : [];
+        return { exists: true, siteadmin: u.siteadmin == null ? 0 : u.siteadmin, links };
       },
       // Offene Desktop-Betrachter dieses Benutzers auf dem Knoten trennen. MeshCentral antwortet
       // nur im Fehlerfall — deshalb ohne Warten; der nächste request() folgt in derselben Reihenfolge.
