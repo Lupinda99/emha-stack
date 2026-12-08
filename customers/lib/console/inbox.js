@@ -13,6 +13,14 @@
 // INHALT: Betreff, eine Zeile Text und ein Link — dieselben Angaben, die die Mail ohnehin trägt.
 // Alles wird als Text gerendert, nie als HTML; Links nur http(s).
 //
+// KUNDENKREIS (Befund O5, 2026-12-08): settings gibt `customerId` mit (zentrale Kennung = lokale ID
+// im Kundenstamm, oder ausdrücklich null = Meldung ohne Kunden). Steht der Schlüssel im Rumpf, wird
+// die Zeile mit `scoped = 1` gespeichert; fehlt er (alte settings-Version), bleibt `scoped = 0`.
+// Beim Lesen sehen beschränkte Konten (req.scope, Modus „on") nur `scoped = 1` UND (ohne Kunden ODER
+// Kunde im Kreis); alte Zeilen sind für sie unsichtbar, niemand weiß, zu welchem Kunden sie gehören.
+// Bei „log" filtert scope.sqlOrGlobal nicht, meldet aber „würde verweigern (log-sql)". markRead
+// trifft weiter jede eigene Zeile; nur die gezählten/gelisteten Zeilen sind gefiltert.
+//
 // AUFBEWAHRUNG: 90 Tage, im täglichen Lauf von schedulePurge. Die Tabelle ist Anzeige, kein Protokoll.
 //
 // VERTRAG dedupeKey: je (app, event) muss ein dedupeKey über die ganze Aufbewahrung (90 Tage)
@@ -31,10 +39,23 @@ const MAX_USERS = 500;
 const RETENTION_DAYS = 90;
 const EVENT_RE = /^[a-z][a-z0-9_.-]{1,79}$/;
 const USER_RE = /^[^\s|]{1,150}$/;
+// Form der zentralen Kundenkennung wie im Kundenkreis (stack-scope, idType "text"): eine Kennung
+// in anderer Form könnte nie im Kreis liegen.
+const CUSTOMER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+// Kunde der Meldung: { has } = Schlüssel vorhanden (neuer Vertrag), { error } = ungültig.
+function customerOf(b) {
+  if (!Object.prototype.hasOwnProperty.call(b, "customerId")) return { has: false, value: null };
+  if (b.customerId === null) return { has: true, value: null };
+  if (typeof b.customerId === "string" && CUSTOMER_ID_RE.test(b.customerId)) return { has: true, value: b.customerId };
+  return { error: "customerId muss null oder eine Kundenkennung sein" };
+}
 
 function validatePush(body) {
   const b = body && typeof body === "object" && !Array.isArray(body) ? body : null;
   if (!b) return { error: "Objekt erwartet" };
+  const customer = customerOf(b);
+  if (customer.error) return { error: customer.error };
   const app = typeof b.app === "string" ? b.app.trim() : "";
   if (!bySlug(app)) return { error: "Unbekannte App" };
   const event = typeof b.event === "string" ? b.event.trim() : "";
@@ -57,6 +78,8 @@ function validatePush(body) {
       url: httpUrl(b.url),
       users,
       dedupe: dedupeKey ? crypto.createHash("sha256").update(`${app}|${event}|${dedupeKey}`).digest("hex") : null,
+      customerId: customer.value,
+      scoped: customer.has,
     },
   };
 }
@@ -64,12 +87,13 @@ function validatePush(body) {
 // Doppelte Zustellung (settings wiederholt, dieselbe dedupeKey) ist ein No-Op je Empfänger.
 function push(db, value, { now = Date.now() } = {}) {
   const stmt = db.prepare(
-    `INSERT OR IGNORE INTO inbox_items (username, app, event, label, title, body, url, dedupe_key, created_at)
-     VALUES (@username, @app, @event, @label, @title, @body, @url, @dedupe, @now)`
+    `INSERT OR IGNORE INTO inbox_items (username, app, event, label, title, body, url, dedupe_key, created_at, customer_id, scoped)
+     VALUES (@username, @app, @event, @label, @title, @body, @url, @dedupe, @now, @customerId, @scoped)`
   );
+  const row = { ...value, customerId: value.customerId == null ? null : value.customerId, scoped: value.scoped ? 1 : 0 };
   const inserted = db.transaction(() => {
     let n = 0;
-    for (const username of value.users) n += stmt.run({ ...value, username, now }).changes;
+    for (const username of value.users) n += stmt.run({ ...row, username, now }).changes;
     return n;
   })();
   return { inserted, ignored: value.users.length - inserted };
@@ -94,21 +118,30 @@ function rowOut(r) {
   };
 }
 
-function list(db, username, { apps, before = null, limit = PAGE_SIZE } = {}) {
+// Kundenkreis beim Lesen (parameterloser Baustein). Ohne scope (interne Aufrufer, Tests): kein Filter.
+// Durchgesetzt beschränkt: nur Zeilen nach neuem Vertrag, ohne Kunden oder Kunde im Kreis. Sonst
+// (unbeschränkt, off, log) liefert sqlOrGlobal TRUE — bei log mit Meldung „würde verweigern".
+function scopeFilter(scope) {
+  if (!scope) return "1";
+  const circle = scope.sqlOrGlobal("customer_id");
+  return scope.all ? circle : `scoped = 1 AND ${circle}`;
+}
+
+function list(db, username, { apps, scope = null, before = null, limit = PAGE_SIZE } = {}) {
   if (!username) return { items: [], hasMore: false };
   const f = appFilter(apps);
   const n = Math.min(Math.max(1, Number(limit) || PAGE_SIZE), 100);
   const beforeId = Number(before);
   const cursor = Number.isInteger(beforeId) && beforeId > 0 ? " AND id < ?" : "";
   const params = [username, ...f.params, ...(cursor ? [beforeId] : []), n + 1];
-  const rows = db.prepare(`SELECT * FROM inbox_items WHERE username = ? AND ${f.sql}${cursor} ORDER BY id DESC LIMIT ?`).all(...params);
+  const rows = db.prepare(`SELECT * FROM inbox_items WHERE username = ? AND ${f.sql} AND ${scopeFilter(scope)}${cursor} ORDER BY id DESC LIMIT ?`).all(...params);
   return { items: rows.slice(0, n).map(rowOut), hasMore: rows.length > n };
 }
 
-function unreadCount(db, username, { apps } = {}) {
+function unreadCount(db, username, { apps, scope = null } = {}) {
   if (!username) return 0;
   const f = appFilter(apps);
-  return db.prepare(`SELECT COUNT(*) AS n FROM inbox_items WHERE username = ? AND read_at IS NULL AND ${f.sql}`).get(username, ...f.params).n;
+  return db.prepare(`SELECT COUNT(*) AS n FROM inbox_items WHERE username = ? AND read_at IS NULL AND ${f.sql} AND ${scopeFilter(scope)}`).get(username, ...f.params).n;
 }
 
 function validateRead(body) {

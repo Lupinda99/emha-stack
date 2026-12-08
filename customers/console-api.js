@@ -377,7 +377,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
   // Kritisch+Warnung — die Glocke zeigt im roten Punkt nur diese, Hinweise bleiben außen vor.
   router.get("/bell", limitBy(bellLimiter), safe(async (req, res) => {
     const c = ctx(req);
-    const unread = inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) });
+    const unread = inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups), scope: scopeOf(req) });
     let due = null;
     try {
       const t = await today(db, { ...fanoutOpts(c, req), perms: await permsOf(c, req), username: c.username });
@@ -398,9 +398,10 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
 
   router.get("/inbox", limitBy(panelLimiter), (req, res) => {
     const c = ctx(req);
-    const apps = allowedSlugs(c.groups);
-    const page = inbox.list(db, c.username, { apps, before: req.query.before, limit: req.query.limit });
-    res.json({ ...page, unread: inbox.unreadCount(db, c.username, { apps }) });
+    // Kundenkreis: Liste und Zähler nur mit Meldungen, deren Kunde im Kreis liegt (lib/console/inbox.js, Kopf).
+    const opts = { apps: allowedSlugs(c.groups), scope: scopeOf(req) };
+    const page = inbox.list(db, c.username, { ...opts, before: req.query.before, limit: req.query.limit });
+    res.json({ ...page, unread: inbox.unreadCount(db, c.username, opts) });
   });
 
   router.post("/inbox/read", limitBy(bellWriteLimiter), (req, res) => {
@@ -408,8 +409,9 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     if (!needUser(c, res)) return;
     const v = inbox.validateRead(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    // markRead trifft jede eigene Zeile (auch unsichtbare); die zurückgegebene Zahl ist gefiltert.
     const changed = inbox.markRead(db, c.username, v.value);
-    res.json({ changed, unread: inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) }) });
+    res.json({ changed, unread: inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups), scope: scopeOf(req) }) });
   });
 
   // Modulliste für Debug-Zwecke der Shell: welche Module sieht dieser Nutzer überhaupt.
