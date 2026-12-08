@@ -826,9 +826,13 @@ async function retryTechResets(db, { meshUser = null, logAudit = null, now = Dat
       out.errors.push(`Trennen auf Agent ${r.agent_id} nicht angefordert: ${reasonOf(err)}`);
       continue; // Abbruch: zählt nicht, der nächste Lauf versucht es
     }
+    // Nur ein Befehl, der nicht älter ist als der Auftrag selbst: ein früheres Trennen desselben Geräts (anderes
+    // Konto, gleiche Stunde) hat eine danach begonnene Sitzung nicht beendet und darf sie nicht „bestätigen“.
     const cmd = (await db.query(
-      `SELECT id FROM rmm_commands WHERE agent_id = $1 AND type = 'REMOTE_RESET' AND created_at > $2 ORDER BY created_at DESC LIMIT 1`,
-      [Number(r.agent_id), new Date(now - RESET_RETRY_MS)])).rows[0];
+      `SELECT id FROM rmm_commands WHERE agent_id = $1 AND type = 'REMOTE_RESET' AND created_at > $2
+          AND created_at >= (SELECT created_at FROM rmm_mesh_user_resets WHERE mesh_user = $3 AND agent_id = $1)
+        ORDER BY created_at DESC LIMIT 1`,
+      [Number(r.agent_id), new Date(now - RESET_RETRY_MS), r.mesh_user])).rows[0];
     await db.query(
       `UPDATE rmm_mesh_user_resets SET attempts = attempts + 1, last_at = $3, command_id = $4 WHERE mesh_user = $1 AND agent_id = $2`,
       [r.mesh_user, r.agent_id, new Date(now), cmd ? cmd.id : null]);

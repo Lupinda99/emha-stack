@@ -1026,7 +1026,7 @@ function resetWorld() {
         return { rows };
       }
       if (/INSERT INTO rmm_mesh_user_resets/.test(sql)) {
-        for (const a of params[1]) if (!state.resets.has(key(params[0], a))) state.resets.set(key(params[0], a), { mesh_user: params[0], agent_id: a, attempts: 0, last_at: null, command_id: null });
+        for (const a of params[1]) if (!state.resets.has(key(params[0], a))) state.resets.set(key(params[0], a), { mesh_user: params[0], agent_id: a, attempts: 0, last_at: null, command_id: null, created_at: new Date(state.clock) });
         return { rows: [] };
       }
       if (/SET confirmed_at/.test(sql)) { state.resets.get(key(params[0], params[1])).confirmed_at = new Date(state.clock); return { rows: [] }; }
@@ -1037,7 +1037,9 @@ function resetWorld() {
         return { rows: [] };
       }
       if (/SELECT id FROM rmm_commands/.test(sql)) {
-        const c = state.commands.filter((x) => x.agent_id === params[0] && x.created_at > params[1].getTime()).at(-1);
+        // Dritter Parameter (Benutzer): nur Befehle, die nicht älter sind als der Auftrag selbst.
+        const since = params[2] ? state.resets.get(key(params[2], params[0])).created_at.getTime() : 0;
+        const c = state.commands.filter((x) => x.agent_id === params[0] && x.created_at > params[1].getTime() && x.created_at >= since).at(-1);
         return { rows: c ? [{ id: c.id }] : [] };
       }
       return { rows: [] };
@@ -1106,6 +1108,37 @@ test("Befund 5 (Nachprüfung): Erfolg bestätigt (keine Wiederholung); laufender
   state.clock += 5 * 3600000;
   await meshUsersLib.retryTechResets(db, { now: state.clock });
   assert.equal(calls.length, 2, "nach Bestätigung nie wieder");
+  meshUsersLib.onSessionReset(null);
+});
+
+test("Befund 5 (Nachprüfung): ein älterer Befehl desselben Geräts bestätigt einen neuen Auftrag nicht", async (t) => {
+  withEnforce(t, "on");
+  const { state, db } = resetWorld();
+  // 50 Minuten vorher wurde das Gerät aus demselben Anlass für ein anderes Konto getrennt (Erfolg). Die Sitzung
+  // dieses Kontos begann danach; die Sperre gegen Wiederholung legt binnen einer Stunde keinen zweiten Befehl an.
+  state.commands.push({ id: 1, agent_id: 7, status: "success", created_at: state.clock - 50 * 60000 });
+  const calls = [];
+  meshUsersLib.onSessionReset(async (_db, ids) => {
+    calls.push(ids[0]);
+    if (state.clock - state.commands.at(-1).created_at < 3600000) return 0;
+    state.commands.push({ id: state.commands.length + 1, agent_id: ids[0], status: "success", created_at: state.clock });
+    return 1;
+  });
+  await db.query("INSERT INTO rmm_mesh_user_resets", [TECH_MESH, [7]]);
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  state.clock += 60000;
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  const row = state.resets.get(`${TECH_MESH}|7`);
+  assert.equal(row.confirmed_at, undefined, "der alte Befehl zählt nicht als Bestätigung");
+  assert.equal(row.command_id, null);
+  // Nach Ablauf der Stunde entsteht ein eigener Befehl; erst dessen Erfolg bestätigt.
+  state.clock += 61 * 60000;
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.equal(state.commands.length, 2, "eigener Befehl nach der Sperrfrist");
+  state.clock += 60000;
+  await meshUsersLib.retryTechResets(db, { now: state.clock });
+  assert.ok(row.confirmed_at, "bestätigt durch den eigenen Befehl");
+  assert.equal(row.command_id, 2);
   meshUsersLib.onSessionReset(null);
 });
 
