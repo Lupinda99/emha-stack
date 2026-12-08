@@ -101,7 +101,7 @@ module.exports = function scopeMap(db) {
 
     // --- Disposition, Kalender ---------------------------------------------------------------------
     { path: "/api/dispatch/*", class: "liste" },
-    { path: "/api/ical/feed", class: "nur-unbeschraenkt", note: "Link verwalten bleibt Unbeschränkten vorbehalten (Betreiber entscheidet); der öffentliche Feed filtert seit P7 nach dem Kreis des Besitzers, auch für vor einer Beschränkung angelegte Links" },
+    { path: "/api/ical/feed", class: "persoenlich", note: "eigener Abo-Link des Kontos (Anlegen, Stand, Erneuern, Widerrufen) — kein Parameter nennt ein anderes Konto; auch Beschränkte (Entscheidung 2026-12-08). Der öffentliche Feed (/api/public/ical/*, Token) filtert bei jedem Abruf nach dem frischen Kreis des Besitzers" },
 
     // --- Angebote ----------------------------------------------------------------------------------
     { method: "GET,POST", path: "/api/quotes", class: "liste", note: "POST: req.scope.require(customerId)" },
