@@ -2010,6 +2010,18 @@ Verbindungen. Mit dem Ablauf des Rechts beendet MeshCentral die Freigabe selbst.
 merkt, dass eine Sitzung wegen des Kundenkreises getrennt wurde (je Sitzung einmal). In `rmm_mesh_users` hat eine Person
 jetzt bis zu zwei Zeilen (`t-` und `s-`); eindeutig ist die UID je Kontoart.
 
+Nachträge vom selben Tag (Migrationen `202612081400_freigabe_loeschen`, `202612081410_techniker_kundenkreis`,
+`202612081420_techniker_trennen`, alle nur Zusätze): Ein gescheitertes Löschen einer Freigabe wird gemerkt und jede Minute
+wiederholt (erst als Freigabe-Benutzer, dann als Dienstkonto), beim fünften Fehlversuch mit Eintrag im Verlauf. Ist der
+Kundenkreis länger als fünf Minuten nicht prüfbar, werden die Freigaben beschränkter Konten gelöscht. Bei
+`SCOPE_ENFORCE=on` löscht `dropRestrictedTechUsers` (`lib/mesh-users.js`) den `t-`-Benutzer eines beschränkten Kontos,
+aber nur nach zwei vollständigen, frischen Auskünften von settings in Folge; die Schranke merkt sich ihre letzte
+Entscheidung je Konto, und ein Konto, dem sie in den letzten zehn Minuten unbeschränkt erlaubt hat, wird nie gelöscht.
+Das Trennen der Geräte läuft über `rmm_mesh_user_resets`: je Benutzer und Gerät ein Auftrag, bestätigt erst durch einen
+eigenen `REMOTE_RESET`-Befehl mit Erfolg, sonst höchstens drei Befehle im Abstand von einer Stunde. Die Regeln am Host
+der Fernsteuerung (Tunnel-Parameter, `devicefile.ashx`, Client-Köpfe, geschwärztes Protokoll) stehen in
+`caddy/Caddyfile` und werden von `scripts/test/remote-edge.test.js` geprüft.
+
 ## Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8)
 
 Nur für Admins, `doku/offboarding-routes.js` + `public/offboarding-ui.js`.

@@ -282,16 +282,49 @@ Danach startet die Person die Fernsteuerung am Gerät neu.
 
 ### Bevor der Schalter auf `on` darf
 
-1. Die Befunde des zweiten Reviews sind behoben und nachgeprüft. Offen waren am 2026-12-08: die Freigabe erlaubte mehr
-   als den erteilten Modus (Weiterleitung über das freigegebene Gerät), die Freigabe-Kennung stand im Zugriffsprotokoll,
-   und die Bindung an die Adresse des Aufrufers ließ sich umgehen. Der CHANGELOG nennt, wann das erledigt ist.
-2. Die Probe mit einem echten Windows-Gerät auf dem Dev-Server ist bestanden: nur der erteilte Modus geht; die Oberfläche
-   von MeshCentral antwortet mit 403; nach Verengen des Kundenkreises, nach Umbuchen des Geräts und nach `off` ist die
-   Verbindung in der genannten Frist getrennt; ein zweites Konto kann die Freigabe nicht öffnen.
+Die Befunde der drei Reviews vom 2026-12-08 sind behoben und nachgeprüft. Es fehlt die **Probe mit einem echten
+Windows-Gerät** auf dem Dev-Server. Sie muss zeigen:
 
-### Betrieb
+1. Nur der erteilte Modus geht (Bildschirm, Konsole oder Dateien); ein zweites Konto kann die Freigabe nicht öffnen.
+2. Die Oberfläche von MeshCentral und die Anmeldung dort antworten einem beschränkten Konto mit 403.
+3. Eine Abfrage an `meshrelay.ashx` mit Tunnel-Parametern (`tcpport`, `udpport`) bekommt 403.
+4. Der Datei-Abruf `devicefile.ashx` ohne Anmeldung endet an der Anmeldeseite.
+5. Nach Verengen des Kundenkreises, nach Umbuchen des Geräts und nach `off` ist die Verbindung in der genannten Frist
+   getrennt.
+6. Im Zugriffsprotokoll des Hosts der Fernsteuerung steht keine Freigabe-Kennung im Klartext.
 
-- Login-Token sind in MeshCentral abgeschaltet (`passwordRequirements.loginTokens` in `remote/emha-init.sh`). Die Anmeldung
-  aus doku heraus ist davon nicht berührt. Nach einer Änderung an dieser Datei den Container `remote` neu erstellen.
+### Was seit dem 2026-12-08 für alle Konten gilt (auch bei `SCOPE_REMOTE=off`)
+
+- **Tunnel gesperrt:** Abfragen an `meshrelay.ashx` mit `tcpport` oder `udpport` in der Adresse beantwortet Caddy mit
+  403. MeshCentral Router mit Portweiterleitung in der Adresse funktioniert deshalb nicht mehr.
+- **Datei-Abruf hinter der Anmeldung:** `devicefile.ashx` ist ohne Anmeldung nur noch für den WebSocket-Aufbau des Agenten
+  erreichbar. Der Download im Browser braucht die SSO-Anmeldung und das Recht zur Fernsteuerung.
+- **Adresse des Aufrufers:** Caddy entfernt am Host der Fernsteuerung jeden vom Client gesendeten Kopf, aus dem MeshCentral
+  die Adresse lesen würde. Das Zugriffsprotokoll dieses Hosts schwärzt Kennungen in der Adresse.
+- **Login-Token** sind in MeshCentral abgeschaltet (`passwordRequirements.loginTokens` in `remote/emha-init.sh`). Die
+  Anmeldung aus doku heraus ist davon nicht berührt. Nach einer Änderung an dieser Datei den Container `remote` neu
+  erstellen.
+
+### Technikerbenutzer beschränkter Konten (`SCOPE_ENFORCE=on`, unabhängig von `SCOPE_REMOTE`)
+
+Wird ein Konto auf Kunden beschränkt, löscht doku seinen MeshCentral-Technikerbenutzer `t-…` und trennt dabei **einmal**
+die Geräte, auf denen dieses Konto in den letzten 48 Stunden gearbeitet hat. Das trifft dort auch Sitzungen anderer
+Techniker. Frist: etwa drei Minuten. Der Benutzer entsteht neu, sobald das Konto wieder unbeschränkt eine Sitzung startet.
+
+- Gelöscht wird nur, wenn settings das Konto zweimal hintereinander vollständig und frisch als beschränkt meldet. Bei
+  einer Störung von settings, bei einer Teilantwort und im ersten Lauf nach dem Start von doku wird nichts gelöscht.
+- Scheitert das Löschen in MeshCentral, steht nach fünf Versuchen „nicht abgleichbar“ im Verlauf; dann den Benutzer in
+  MeshCentral von Hand löschen.
+- Meldet ein Gerät das Trennen nicht als ausgeführt, wiederholt doku es höchstens dreimal im Abstand von einer Stunde.
+  Danach steht „Sitzung nicht trennbar“ mit dem Gerät im Verlauf; die Fernsteuerung dort von Hand beenden.
+- Superuser sollten in der Gruppe `admins` sein. Sonst ordnet doku sie im Hintergrund nach der letzten Entscheidung der
+  Schranke ein; hat ein solches Konto die Oberfläche von MeshCentral schon offen, wird es nicht neu geprüft.
+
+### Störung und Rückfall
+
+- Ist der Kundenkreis länger als fünf Minuten nicht prüfbar (settings nicht erreichbar), löscht doku die Freigaben
+  beschränkter Konten und trennt sie. Im Verlauf steht „Kundenkreis nicht prüfbar“.
+- Scheitert das Löschen einer Freigabe, wiederholt doku es jede Minute; beim fünften Fehlversuch steht „nicht
+  abgleichbar“ im Verlauf.
 - Rückfall: vor dem Zurückrollen auf einen Stand vor dem 2026-12-08 zuerst `SCOPE_REMOTE=off` setzen und eine Minute
   warten, damit doku alle Freigaben löscht. Der ältere Stand kennt sie nicht und räumt sie nicht ab.

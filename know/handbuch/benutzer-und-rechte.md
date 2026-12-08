@@ -175,6 +175,9 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
   den Grund. Der Betreiber kann sie für Geräte aus dem eigenen Kundenkreis freischalten. Dann öffnet der
   Knopf eine Freigabe genau dieses Geräts; sie endet nach der angezeigten Zeit, danach startest du sie
   am Gerät neu. Die Oberfläche der Fernsteuerung selbst bleibt für beschränkte Konten gesperrt.
+  Wird ein Konto auf Kunden beschränkt, während es die Fernsteuerung offen hat, trennt die Dokumentation
+  diese binnen etwa drei Minuten. Auf den betroffenen Geräten endet dabei einmal jede laufende
+  Fernsteuerung, auch die anderer Techniker.
 - **API-Schlüssel, Webhooks, Kalender-Abo und der Assistent** sehen genau das, was ihr Besitzer
   sieht. Wird der Kundenkreis kleiner, werden es auch sie.
 - **Kalender-Abo (Outlook)**: Auch ein beschränktes Konto darf seinen eigenen Link anlegen, erneuern
