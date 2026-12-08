@@ -372,6 +372,8 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date(), log
       const chain = await escalation.runChain(client, rules, alerts, {
         notifier: module.exports, stackMail, baseUrl, now, logAudit, holdFor, haltState, env,
         allowPair: owners ? async (rule, alert) => (await ownerCheck(rule, alert)).ok : null,
+        // Beschränkte Konten im Bereitschaftsplan zählen als nicht verfügbar (lib/oncall-scope.js).
+        owners: owners,
       });
       return { sent: sent + chain.sent, failed: failed + chain.failed, stages: chain.sent };
     } finally {

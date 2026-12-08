@@ -9,7 +9,8 @@ const stackMail = require("@emha/stack-core/stack-mail");
 const sms = require("../lib/sms");
 const central = require("../lib/central-channels");
 const oncall = require("../lib/oncall");
-const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted, requireUnrestricted } = require("../lib/rmm-scope");
+const ruleOrphans = require("../lib/rule-orphans");
 const { responsibleOf } = require("../lib/owner-scope");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 
@@ -133,7 +134,8 @@ function publicRule(r, channels = []) {
   };
 }
 
-function register(app, { pool, requirePermission, logAudit, currentUser, env = process.env, smsFetch }) {
+function register(app, { pool, requirePermission, logAudit, currentUser, env = process.env, smsFetch, ownerSession = () => null }) {
+  const session = () => { try { return ownerSession() || null; } catch { return null; } };
   // Kundenkreis: Regel eines fremden Kunden ist „nicht gefunden"; Regeln für alle Kunden bleiben lesbar,
   // ändern/testen nur Unbeschränkte (writable).
   const load = async (id, sc) => (await pool.query(`SELECT * FROM rmm_notification_rules WHERE id = $1 AND ${sc.sqlOrGlobal("customer_id")}`, [Number(id)])).rows[0] || null;
@@ -166,13 +168,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
       `SELECT s.*, p.name AS plan_name FROM rmm_notification_stages s LEFT JOIN rmm_oncall_plans p ON p.id = s.plan_id
         WHERE s.rule_id = ANY($1::int[]) ORDER BY s.rule_id, s.stage_no`, [rows.map((r) => r.id)])).rows : [];
     const planNames = new Map(stageRows.filter((x) => x.plan_id).map((x) => [x.plan_id, x.plan_name]));
+    // Verwaist (A4): Verantwortlicher gesetzt, Konto nicht mehr im Verzeichnis — die Regel läuft dann nicht.
+    const orphans = await ruleOrphans.orphansOf(rows, session());
     const items = rows.map((r) => {
       const pub = publicRule(r, channels);
+      pub.orphan = orphans.get(r.id);
       pub.stages = stageRows.filter((x) => x.rule_id === r.id).map((x) => publicStage(x, planNames));
       if (r.channel === "sms") { pub.sms_today = today.get(r.id) || 0; pub.sms_cap_reached = pub.sms_today >= cap; }
       return pub;
     });
-    res.json({ items, channels: channels.map((c) => ({ id: c.id, name: c.name, kind: c.kind, kindLabel: c.kindLabel, hint: c.hint, active: c.active })), channelsError, mailConfigured: mail.ok && mail.configured, smsConfigured: sms.gatewayConfig(env).configured, smsDailyCap: cap });
+    res.json({ can_adopt: unrestricted(scopeOf(req), "regel-uebernehmen"), items, channels: channels.map((c) => ({ id: c.id, name: c.name, kind: c.kind, kindLabel: c.kindLabel, hint: c.hint, active: c.active })), channelsError, mailConfigured: mail.ok && mail.configured, smsConfigured: sms.gatewayConfig(env).configured, smsDailyCap: cap });
   });
 
   // Review W1 Nr. 2: Zeilen ohne Alarm (Automatik-SMS „Automatik „<Regel>“, Lauf #…“, interne Meldungen)
@@ -282,6 +287,24 @@ function register(app, { pool, requirePermission, logAudit, currentUser, env = p
     if (!writable(scopeOf(req), existing)) return res.status(403).json({ error: GLOBAL_LOCKED });
     await pool.query(`DELETE FROM rmm_notification_rules WHERE id = $1`, [existing.id]);
     await logAudit(pool, { customerId: existing.customer_id || undefined, entityType: "rmm_notification_rules", entityName: existing.name, action: "delete", actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+
+  // Verwaiste Regel übernehmen (A4): der Übernehmende wird Verantwortlicher. Nur Unbeschränkte (die Regel kann einen
+  // beliebigen Kunden betreffen) und nur, solange sie wirklich verwaist ist.
+  app.post("/api/rmm/notification-rules/:id/adopt", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.notifications.edit")) return;
+    const existing = await load(req.params.id, scopeOf(req));
+    if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
+    requireUnrestricted(scopeOf(req), "regel-uebernehmen");
+    const gate = await ruleOrphans.adoptGate(session(), existing);
+    if (gate) return res.status(gate.status).json({ error: gate.error });
+    const resp = responsibleOf(req, currentUser);
+    await pool.query(`UPDATE rmm_notification_rules SET responsible_by = $2, responsible_uid = $3, updated_at = now() WHERE id = $1`, [existing.id, resp.name, resp.uid]);
+    await logAudit(pool, {
+      customerId: existing.customer_id || undefined, entityType: "rmm_notification_rules", entityName: existing.name, action: "responsible-adopted",
+      detail: `Verwaiste Regel übernommen (vorher verantwortlich: ${existing.responsible_by || "?"})`, actor: currentUser(req),
+    });
     res.json({ ok: true });
   });
 

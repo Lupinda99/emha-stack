@@ -5,13 +5,20 @@
 //   GET    /api/rmm/oncall-plans              Pläne mit Schichten, Ausnahmen, „jetzt im Dienst“, Warnungen;
 //                                             Adressen und Rufnummern nur für Konten, die Pläne pflegen dürfen
 //   GET    /api/rmm/oncall-plans/:id/preview  Besetzung jetzt und in den nächsten 7 Tagen
+//   GET    /api/rmm/oncall-plans/restricted-accounts  beschränkte Konten (Editor, nur Unbeschränkte)
 //   POST   /api/rmm/oncall-plans              anlegen
 //   PUT    /api/rmm/oncall-plans/:id          ändern (Schichten und Ausnahmen werden ersetzt)
+//
+// Kundenkreis (Auftrag A3): Bereitschaft gilt für alle Kunden, ein beschränktes Konto gehört nicht in einen
+// Plan. Anlegen/Ändern lehnt es ab (lib/oncall-scope.js checkSave); Ansicht und Vorschau markieren Einträge, die
+// erst später beschränkt wurden („beschränkt, wird nicht alarmiert“). Ohne ownerSession oder bei
+// SCOPE_ENFORCE=off/log: alles wie bisher.
 //   DELETE /api/rmm/oncall-plans/:id          löschen — nicht, solange eine Regel-Stufe ihn nutzt
 "use strict";
 const oncall = require("../lib/oncall");
 const { loadPlans } = require("../lib/escalation");
 const { scopeOf, unrestricted, requireUnrestricted } = require("../lib/rmm-scope");
+const oncallScope = require("../lib/oncall-scope");
 
 const PREVIEW_DAYS = 7;
 const RECENT_UNSTAFFED_MS = 7 * 24 * 3600 * 1000;
@@ -23,8 +30,9 @@ function intId(v) {
 
 // Warnungen am Plan: in den nächsten 7 Tagen Zeiten ohne Dienst und ohne Rückfall, oder zuletzt
 // war bei einer fälligen Stufe niemand erreichbar.
-function planWarnings(plan, segments, now) {
+function planWarnings(plan, segments, now, restricted = []) {
   const out = [];
+  if (restricted.length) out.push({ kind: "restricted", names: restricted.map((e) => e.name) });
   const gaps = segments.filter((s) => s.nobody);
   if (gaps.length) out.push({ kind: "gap", from: gaps[0].from, to: gaps[0].to, count: gaps.length });
   if (plan.last_unstaffed_at && now.getTime() - new Date(plan.last_unstaffed_at).getTime() < RECENT_UNSTAFFED_MS) {
@@ -36,30 +44,40 @@ function planWarnings(plan, segments, now) {
 // contacts: Adressen und Rufnummern der Bereitschaft sind privat und gehen nur an Konten, die den Plan
 // pflegen dürfen (Review 2026-12-04, B-N3). Ohne contacts bleiben Namen und Zeiten; ob ein Rückfall
 // hinterlegt ist, sagt has_fallback.
-function publicPlan(p, { usedBy = [], now = new Date(), segments = null, contacts = false } = {}) {
+function publicPlan(p, { usedBy = [], now = new Date(), segments = null, contacts = false, restricted = { keys: new Set(), entries: [] } } = {}) {
   const seg = segments || oncall.preview(p, now, PREVIEW_DAYS);
   const duty = oncall.onDutyAt(p, now);
   const contact = (v) => (contacts ? v : null);
+  const flag = (x) => restricted.keys.has(oncall.personKey(x));
+  const restrictedNames = duty.people.filter(flag).map((x) => x.name);
   return {
     id: p.id, name: p.name, fallback_name: p.fallback_name, fallback_email: contact(p.fallback_email), fallback_phone: contact(p.fallback_phone),
     has_fallback: Boolean(p.fallback_email || p.fallback_phone),
+    fallback_restricted: Boolean((p.fallback_email || p.fallback_phone) && flag({ name: p.fallback_name, email: p.fallback_email, phone: p.fallback_phone })),
     shifts: p.shifts.map((s) => ({
+      restricted: flag(s),
       name: s.person_name, email: contact(s.email), phone: contact(s.phone), weekdays: (s.weekdays || []).map(Number),
       start: oncall.formatTime(s.start_minute), end: oncall.formatTime(s.end_minute),
     })),
     overrides: p.overrides.map((o) => ({
+      restricted: flag(o),
       name: o.person_name, email: contact(o.email), phone: contact(o.phone), replaces_name: o.replaces_name, note: o.note,
       starts_at: new Date(o.starts_at).toISOString(), ends_at: new Date(o.ends_at).toISOString(),
       from: oncall.dateToBerlinLocal(o.starts_at), to: oncall.dateToBerlinLocal(o.ends_at),
     })),
-    on_duty_now: { names: duty.people.map((x) => x.name), fallback: duty.fallback, nobody: duty.nobody },
-    warnings: planWarnings(p, seg, now),
+    on_duty_now: { names: duty.people.map((x) => x.name), fallback: duty.fallback, nobody: duty.nobody, restricted_names: restrictedNames },
+    warnings: planWarnings(p, seg, now, restricted.entries),
     used_by: usedBy,
     created_by: p.created_by, updated_at: p.updated_at,
   };
 }
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, clock = () => new Date() }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, clock = () => new Date(), ownerSession = () => null }) {
+  // Sitzung aus lib/owner-scope.js (null: Kundenkreis nicht verdrahtet) — je Anfrage eine, Kreise je Konto einmal gerechnet.
+  const session = () => { try { return ownerSession() || null; } catch { return null; } };
+  const enforcing = (sess) => Boolean(sess) && sess.mode() === "on";
+  // Prüfstand der Kundenkreis-Prüfung für die Oberfläche: ok | unavailable (settings aus) | off.
+  const restrictedOf = async (sess, plan) => (sess ? oncallScope.restrictionsOf(sess, plan) : { unknown: false, entries: [], keys: new Set() });
   // Wer Pläne pflegen darf: das Recht und ein unbeschränkter Kundenkreis (wie save und DELETE unten).
   // Nur diese Konten bekommen die Kontaktdaten und in der Oberfläche die Knöpfe zum Ändern.
   const mayManage = (req) => typeof hasPermission === "function" && hasPermission(req, "rmm.notifications.edit")
@@ -87,10 +105,24 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const plans = await loadPlans(pool, ids, now);
     const used = await usage(ids, scopeOf(req));
     const contacts = mayManage(req);
-    res.json({
-      can_edit: contacts,
-      items: ids.filter((id) => plans.has(id)).map((id) => publicPlan(plans.get(id), { usedBy: used.get(id) || [], now, contacts })),
-    });
+    const sess = session();
+    const items = [];
+    let unknown = false;
+    for (const id of ids.filter((x) => plans.has(x))) {
+      const restricted = await restrictedOf(sess, plans.get(id));
+      if (restricted.unknown) unknown = true;
+      items.push(publicPlan(plans.get(id), { usedBy: used.get(id) || [], now, contacts, restricted }));
+    }
+    res.json({ can_edit: contacts, scope_check: !enforcing(sess) ? "off" : unknown ? "unavailable" : "ok", items });
+  });
+
+  // Für den Editor: welche Konten gehören nicht in einen Plan. Nur Unbeschränkte (scope-map: nur-unbeschraenkt).
+  app.get("/api/rmm/oncall-plans/restricted-accounts", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    requireUnrestricted(scopeOf(req));
+    const sess = session();
+    const list = sess ? await sess.restrictedAccounts() : [];
+    res.json({ check: !enforcing(sess) ? "off" : list === null ? "unavailable" : "ok", accounts: list || [] });
   });
 
   app.get("/api/rmm/oncall-plans/:id/preview", async (req, res) => {
@@ -101,7 +133,14 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!plan) return res.status(404).json({ error: "Plan nicht gefunden." });
     const segments = oncall.preview(plan, now, PREVIEW_DAYS);
     const duty = oncall.onDutyAt(plan, now);
-    res.json({ now: now.toISOString(), on_duty_now: { names: duty.people.map((x) => x.name), fallback: duty.fallback, nobody: duty.nobody }, segments, warnings: planWarnings(plan, segments, now) });
+    // Beschränkte Einträge (A3): Namen in Vorschau und Besetzung jetzt mit Wort markieren.
+    const restricted = await restrictedOf(session(), plan);
+    const names = new Set(oncallScope.contactsOfPlan(plan).filter((c) => restricted.keys.has(c.key)).map((c) => c.name));
+    const mark = (list) => list.filter((n) => names.has(n));
+    res.json({
+      now: now.toISOString(), on_duty_now: { names: duty.people.map((x) => x.name), fallback: duty.fallback, nobody: duty.nobody, restricted_names: mark(duty.people.map((x) => x.name)) },
+      segments: segments.map((s) => ({ ...s, restricted_names: mark(s.names) })), warnings: planWarnings(plan, segments, now, restricted.entries),
+    });
   });
 
   async function save(req, res, existing) {
@@ -110,6 +149,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const c = oncall.cleanPlan(req.body, { now: clock() });
     if (c.error) return res.status(400).json({ error: c.error });
     const v = c.value;
+    // Ablehnender Prüfschritt (A3): beschränkte Konten gehören nicht in einen Plan. Vor jedem Schreiben.
+    const refused = await oncallScope.checkSave(session(), v, async () => {
+      const old = existing ? (await loadPlans(pool, [existing.id], clock())).get(existing.id) : null;
+      return new Set(old ? oncallScope.contactsOfPlan(old).map((x) => x.key) : []);
+    });
+    if (refused) return res.status(refused.status).json({ error: refused.error, code: refused.code, accounts: refused.accounts });
     const client = await pool.connect();
     let id;
     try {

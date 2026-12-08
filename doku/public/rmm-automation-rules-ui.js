@@ -56,7 +56,7 @@ async function renderRmmAutomation(id) {
   view.innerHTML = loadingHtml("Lädt Automatik …");
   if (id) return renderAutomationRule(view, Number(id));
   const [data, base] = await Promise.all([api("/api/rmm/automation/rules"), amLoadMeta()]);
-  amState = { ...base, items: data.items };
+  amState = { ...base, items: data.items, canAdopt: data.can_adopt === true };
   const mayEdit = can("rmm.automation.edit");
   const items = data.items;
   view.innerHTML = `
@@ -81,11 +81,12 @@ async function renderRmmAutomation(id) {
             <div class="text-xs muted">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}${r.responsible_by && r.responsible_by !== r.created_by ? ` · verantwortlich: ${escapeHtml(r.responsible_by)}` : ""}</div></td>
           <td data-label="Auslöser">${escapeHtml(r.triggerLabel)}${r.conditions.length ? `<div class="text-xs muted">${r.conditions.length} ${r.conditions.length === 1 ? "Bedingung" : "Bedingungen"}</div>` : ""}</td>
           <td data-label="Aktionen" class="text-sm">${escapeHtml(r.actionsText)}</td>
-          <td data-label="Stand">${amStandBadge(r)}</td>
+          <td data-label="Stand">${amStandBadge(r)}${r.orphan ? `<div class="text-xs">${rmmStatusBadge("warn", r.orphan === "ambiguous" ? "Verantwortlicher nicht eindeutig, läuft nicht" : "verwaist, läuft nicht")}<div class="muted">${escapeHtml(r.responsible_by || "")}: Konto nicht mehr vorhanden — übernehmen oder löschen.</div></div>` : ""}</td>
           <td data-label="Letzter Lauf">${r.last_id ? `${amBadge(r.last_status)}<div class="text-xs muted">${escapeHtml(fmtTime(r.last_started_at))}</div>` : '<span class="muted">–</span>'}</td>
           <td data-label="Läufe 24 h" class="num">${r.runs_24h}${r.skipped_24h ? `<div class="text-xs muted">${r.skipped_24h} übersprungen</div>` : ""}</td>
           <td data-label="Fehler 24 h" class="num">${r.failed_24h ? rmmStatusBadge("danger", String(r.failed_24h)) : "0"}</td>
           <td class="row-menu-cell">${mayEdit ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}<div data-row-actions hidden>
+            ${amState.canAdopt && r.orphan ? `<button type="button" class="btn btn-ghost btn-sm" data-am-adopt="${r.id}">Übernehmen</button>` : ""}
             <button type="button" class="btn btn-ghost btn-sm" data-am-edit="${r.id}">Bearbeiten</button>
             <button type="button" class="btn btn-ghost btn-sm" data-am-toggle="${r.id}" data-enabled="${r.enabled ? 0 : 1}">${r.enabled ? "Ausschalten" : "Einschalten"}</button>
             <button type="button" class="btn btn-danger btn-sm" data-am-del="${r.id}">Löschen</button></div>` : ""}</td>
@@ -100,9 +101,9 @@ async function renderRmmAutomation(id) {
 }
 
 async function amTableClick(e) {
-  const t = e.target.closest("[data-am-edit],[data-am-toggle],[data-am-del]");
+  const t = e.target.closest("[data-am-edit],[data-am-toggle],[data-am-del],[data-am-adopt]");
   if (!t || !amState) return;
-  const id = Number(t.dataset.amEdit || t.dataset.amToggle || t.dataset.amDel);
+  const id = Number(t.dataset.amEdit || t.dataset.amToggle || t.dataset.amDel || t.dataset.amAdopt);
   const r = amState.items.find((x) => x.id === id);
   if (!r) return;
   if (t.dataset.amEdit) {
@@ -110,6 +111,10 @@ async function amTableClick(e) {
     if (await amOpenDialog(full)) renderRmmAutomation();
   } else if (t.dataset.amToggle) {
     try { amHeld(await api(`/api/rmm/automation/rules/${id}/enabled`, { method: "POST", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) })); renderRmmAutomation(); }
+    catch (err) { stackDialog.error(err.message); }
+  } else if (t.dataset.amAdopt) {
+    if (!(await stackDialog.confirm(`Regel „${r.name}“ übernehmen? Du wirst ihr Verantwortlicher; sie läuft dann wieder und gilt für den Kundenkreis deines Kontos.`, { title: "Regel übernehmen", confirmLabel: "Übernehmen" }))) return;
+    try { await api(`/api/rmm/automation/rules/${id}/adopt`, { method: "POST", body: "{}" }); renderRmmAutomation(); }
     catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.amDel) {
     if (!(await stackDialog.confirm(`Regel „${r.name}“ löschen? Ihr Verlauf wird mit gelöscht; das Prüfprotokoll bleibt.`, { title: "Regel löschen", confirmLabel: "Löschen", danger: true }))) return;

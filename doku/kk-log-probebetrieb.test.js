@@ -93,6 +93,7 @@ test("statisch: kein scope.all als Entscheidung außerhalb der erlaubten Stellen
   const ALLOWED = new Map([
     ["lib/rmm-scope.js", "die Funktion selbst"],
     ["lib/rmm-health.js", "scopeHealth meldet im log-Modus über filterRows"],
+    ["lib/owner-scope.js", "restrictionOf/restrictedAccounts (A3): Beschränktheit eines fremden Kontos, nicht der Anfrage; log meldet über strict und sperrt nie"],
     ["rmm/software-routes.js", "sc.all && sc.strict === sc: Abkürzung nur ohne Probebetrieb"],
   ]);
   const root = __dirname;

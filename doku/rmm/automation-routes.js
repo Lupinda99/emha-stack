@@ -29,7 +29,8 @@ const engine = require("../lib/automation-engine");
 const ssrf = require("../lib/ssrf");
 const rmmHold = require("../lib/rmm-hold");
 const commandGuard = require("../lib/command-guard");
-const { scopeOf, allows, unrestricted } = require("../lib/rmm-scope");
+const { scopeOf, allows, unrestricted, requireUnrestricted } = require("../lib/rmm-scope");
+const ruleOrphans = require("../lib/rule-orphans");
 const { responsibleOf } = require("../lib/owner-scope");
 
 // Kundenkreis: Regeln für alle Kunden lesen Beschränkte mit, ändern nur Unbeschränkte (die Regel ist
@@ -43,7 +44,8 @@ function stable(v) {
   return JSON.stringify(v === undefined ? null : v);
 }
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, ownerSession = () => null }) {
+  const session = () => { try { return ownerSession() || null; } catch { return null; } };
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const newKey = () => nodeCrypto.randomBytes(6).toString("hex");
   const versionLookup = async (id) => (id ? (await pool.query(
@@ -275,7 +277,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         WHERE (r.customer_id IS NULL OR c.deleted_at IS NULL)
           AND ($1::int IS NULL OR r.customer_id IS NULL OR r.customer_id = $1) AND ${scopeOf(req).sqlOrGlobal("r.customer_id")}
         ORDER BY lower(r.name), r.id`, [customerId]);
-    res.json({ items: rows.map(publicRule), flagHint: await flagHint() });
+    // Verwaist (A4): Verantwortlicher gesetzt, Konto nicht mehr im Verzeichnis — die Regel läuft dann nicht.
+    const orphans = await ruleOrphans.orphansOf(rows, session());
+    res.json({
+      can_adopt: unrestricted(scopeOf(req), "regel-uebernehmen"),
+      items: rows.map((r) => ({ ...publicRule(r), orphan: orphans.get(r.id) })), flagHint: await flagHint(),
+    });
   });
 
   // sc: Kundenkreis — Regel eines fremden Kunden ist „nicht gefunden", globale Regeln bleiben lesbar.
@@ -412,6 +419,30 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       req.body.enabled ? `eingeschaltet${held ? " · in der Bedenkzeit" : ""}` : "ausgeschaltet");
     if (held) return res.status(202).json({ ok: true, enabled: row.enabled, ...rmmHold.heldResponse(held.hold) });
     res.json({ ok: true, enabled: row.enabled });
+  });
+
+  // Verwaiste Regel übernehmen (A4): der Übernehmende wird Verantwortlicher. Nur Unbeschränkte, nur solange die Regel
+  // verwaist ist; eine eingeschaltete Regel verlangt dieselben Rechte wie das Einschalten (er verantwortet ihre Aktionen).
+  app.post("/api/rmm/automation/rules/:id/adopt", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.automation.edit")) return;
+    const existing = await loadRule(intId(req.params.id), scopeOf(req));
+    if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
+    requireUnrestricted(scopeOf(req), "regel-uebernehmen");
+    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden übernimmt nur, wer das Recht rmm.mass.unlimited hat." });
+    const gate = await ruleOrphans.adoptGate(session(), existing);
+    if (gate) return res.status(gate.status).json({ error: gate.error });
+    if (existing.enabled) {
+      const foreign = await missingRef(req, existing.actions);
+      if (foreign) return res.status(404).json({ error: foreign });
+      const missing = await missingActionPerm(req, existing.actions);
+      if (missing) return res.status(403).json({ error: missing });
+    }
+    const resp = responsibleOf(req, currentUser);
+    await pool.query(
+      `UPDATE rmm_automation_rules SET responsible_by = $2, responsible_uid = $3, updated_by = $4, updated_at = now() WHERE id = $1`,
+      [existing.id, resp.name, resp.uid, currentUser(req)]);
+    await auditRule(req, "automation-rule-adopted", existing, `Verwaiste Regel übernommen (vorher verantwortlich: ${existing.responsible_by || "?"})`);
+    res.json({ ok: true });
   });
 
   app.delete("/api/rmm/automation/rules/:id", async (req, res) => {

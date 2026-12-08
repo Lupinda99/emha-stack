@@ -18,6 +18,12 @@
 //     UNINSTALL_AGENT {hostname}, ab Agent 2.7.0; ältere Agenten: die Antwort sagt je Gerät, warum
 //     nicht). Nur mit Eingabe des Kundennamens; der Rechnername je Gerät ist damit bestätigt.
 //
+// Regeln in Verantwortung (Kundenkreis-Entscheidungen A4): Alarm- und Automatik-Regeln tragen einen Verantwortlichen
+// (responsible_by/responsible_uid, bei Altregeln gilt created_by). Fällt das Konto weg, überspringt der Hintergrund
+// die Regel. Deshalb zeigt das Offboarding diese Regeln, „Abschließen“ geht erst, wenn jede übergeben oder gelöscht
+// ist (der Server prüft das selbst), und eine Übergabe an ein beschränktes Konto geht nur, wenn die Regel ganz in
+// dessen Kreis liegt. Übergabe und Löschen stehen im Protokoll.
+//
 // Alles hier nur für Admins (Gruppe admins): es greift in fremde Zuständigkeiten ein.
 "use strict";
 
@@ -30,6 +36,7 @@ const { meshUserFor } = require("./lib/mesh-control");
 // Paket P13 on-offboarding: Export-Schritt ↔ Export-Paket der Kundenakte, Ereignis customer.offboarded.
 const decommissionExport = require("./lib/decommission-export");
 const maintenanceSeries = require("./lib/maintenance-series");
+const { unrestricted } = require("./lib/rmm-scope");
 
 const SECRET_DAYS = 90;
 const MAX_IDS = 500;
@@ -59,6 +66,8 @@ function register(app, {
   secretKinds = new Map(), fetchUsers = async () => null, fetchExternal = async () => null,
   exportPackage = (centralId) => decommissionExport.latestExportPackage(centralId),
   emitEvent = (event) => decommissionExport.sendEvent(event),
+  // Sitzung aus lib/owner-scope.js (Kreis des Übergabeziels); null = Kundenkreis nicht verdrahtet.
+  ownerSession = () => null,
 }) {
   function adminOnly(req, res) {
     if (isAdminReq(req)) return true;
@@ -150,6 +159,30 @@ function register(app, {
         ORDER BY m.ends_at, m.id`, [p.keys])).rows;
     return rows.map(({ recurrence, ...m }) => ({ ...m, series: recurrence ? maintenanceSeries.describeRecurrence(recurrence) : "" }));
   }
+
+  // Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist — wie die Kreisprüfung im Takt
+  // (lib/owner-scope.js allowsRule): mit gespeicherter Uid zählt NUR die Uid, sonst der Name des Verantwortlichen,
+  // bei Altregeln ohne Verantwortlichen created_by.
+  const MINE = (t) => `CASE WHEN COALESCE(${t}.responsible_uid, '') <> '' THEN ${t}.responsible_uid = $1
+               ELSE lower(COALESCE(NULLIF(${t}.responsible_by, ''), ${t}.created_by)) = ANY($2::text[]) END`;
+  async function responsibleRules(p) {
+    const args = [p.uid || "", p.keys];
+    const [alerts, autos] = await Promise.all([
+      pool.query(
+        `SELECT r.id, r.name, r.enabled, r.customer_id, COALESCE(c.name, 'alle Kunden') AS customer
+           FROM rmm_notification_rules r LEFT JOIN customers c ON c.id = r.customer_id
+          WHERE ${MINE("r")} ORDER BY lower(r.name), r.id`, args),
+      pool.query(
+        `SELECT r.id, r.name, r.enabled, r.customer_id, r.hold_id, COALESCE(c.name, 'alle Kunden') AS customer
+           FROM rmm_automation_rules r LEFT JOIN customers c ON c.id = r.customer_id
+          WHERE ${MINE("r")} ORDER BY lower(r.name), r.id`, args),
+    ]);
+    return [
+      ...alerts.rows.map((r) => ({ kind: "alert", kindLabel: "Alarmregel", id: r.id, name: r.name, enabled: r.enabled, customer_id: r.customer_id, customer: r.customer })),
+      ...autos.rows.map((r) => ({ kind: "automation", kindLabel: "Automatik", id: r.id, name: r.name, enabled: r.enabled, customer_id: r.customer_id, customer: r.customer, hold_id: r.hold_id || null })),
+    ];
+  }
+  const publicRuleRow = ({ hold_id, ...r }) => r; // eslint-disable-line no-unused-vars
 
   async function checkOverrides(p) {
     return (await pool.query(
@@ -253,15 +286,22 @@ function register(app, {
     res.set("Cache-Control", "no-store");
     const p = await personOr400(req, res, req.query);
     if (!p) return;
-    const [remote, jobs, rules, maintenance, overrides, alerts, secrets, tickets, runbooks] = await Promise.all([
+    const [remote, jobs, rules, maintenance, overrides, alerts, secrets, tickets, runbooks, responsible, completedRow] = await Promise.all([
       remoteState(p), scheduledJobs(p), notificationRules(p), activeMaintenance(p), checkOverrides(p), assignedAlerts(p),
       revealedSecrets(p),
       p.username ? fetchExternal("tickets", p.username) : null,
       p.username ? fetchExternal("runbooks", p.username) : null,
+      responsibleRules(p),
+      pool.query(
+        `SELECT created_at, actor FROM audit_log WHERE entity_type = 'offboarding' AND action = 'offboarding-complete' AND entity_name = $1
+          ORDER BY created_at DESC LIMIT 1`, [p.label]),
     ]);
     const { keys, ...person } = p;
+    const done = completedRow.rows[0];
     res.json({
       person, remote, jobs, rules, maintenance, overrides, alerts, secrets,
+      responsible: responsible.map(publicRuleRow),
+      completed: done ? { at: done.created_at, by: done.actor } : null,
       external: { tickets: tickets || { available: false }, runbooks: runbooks || { available: false } },
     });
   });
@@ -354,6 +394,119 @@ function register(app, {
     const updated = (await pool.query(`UPDATE rmm_alerts SET assignee = $2 WHERE id = ANY($1)`, [ids, to])).rowCount;
     await audit(req, p, "offboarding-alerts", `${updated} Alarm(e) ${to ? `an ${to} übergeben` : "ohne Zuständigen"}`);
     res.json({ updated });
+  });
+
+  // --- Regeln in Verantwortung: übergeben, löschen, abschließen (A4) ---------------------------------------
+
+  // Übergabeziel aus dem Verzeichnis: { account } | { status, error }.
+  async function resolveTarget(to, p) {
+    const raw = cleanName(to, 200);
+    if (!raw) return { status: 400, error: "An wen übergeben? (Anmeldename oder Mail)" };
+    const sess = ownerSession();
+    let acc;
+    if (sess) acc = await sess.account(raw);
+    else {
+      const dir = await fetchUsers();
+      acc = dir ? dir.find((u) => [u.username, u.email].some((v) => String(v || "").toLowerCase() === raw.toLowerCase())) || {} : undefined;
+    }
+    if (acc === undefined) return { status: 503, error: "Das Übergabeziel ist nicht prüfbar (Einstellungen nicht erreichbar). Bitte später noch einmal versuchen." };
+    if (acc.ambiguous) return { status: 400, error: `„${raw}“ ist nicht eindeutig (mehrere Konten mit dieser Mail) — bitte den Anmeldenamen nehmen.` };
+    if (!acc.username) return { status: 400, error: `Konto „${raw}“ nicht gefunden.` };
+    if ((acc.uid && acc.uid === p.uid) || acc.username.toLowerCase() === String(p.username || "").toLowerCase()) {
+      return { status: 400, error: "Die Regeln können nicht an das ausscheidende Konto selbst übergeben werden." };
+    }
+    if (acc.active === false) return { status: 400, error: `Konto „${acc.username}“ ist deaktiviert.` };
+    return { account: acc, session: sess };
+  }
+
+  // Regeln, die nicht ganz im Kreis des Ziels liegen: Regel für alle Kunden (nur Unbeschränkte) oder Kunde außerhalb.
+  async function outsideCircle(target, rules) {
+    if (!target.session) return [];
+    const sc = await target.session.scopeOf(target.account.username, { uid: target.account.uid || undefined });
+    if (!sc) return []; // off: kein Kundenkreis
+    return rules.filter((r) => (r.customer_id == null ? !unrestricted(sc, "uebergabe-regel") : !sc.has(r.customer_id)));
+  }
+
+  app.post("/api/offboarding/responsible", async (req, res) => {
+    if (!adminOnly(req, res)) return;
+    const b = req.body || {};
+    const p = await personOr400(req, res, b);
+    if (!p) return;
+    if (!["transfer", "delete"].includes(b.action)) return res.status(400).json({ error: "Aktion: transfer oder delete." });
+    const open = await responsibleRules(p);
+    let picked;
+    if (b.all === true) picked = open;
+    else {
+      const items = Array.isArray(b.items) ? b.items.slice(0, MAX_IDS) : [];
+      picked = items.map((i) => open.find((r) => i && r.kind === i.kind && r.id === Number(i.id)));
+      if (picked.includes(undefined)) return res.status(400).json({ error: "Die Auswahl enthält Regeln, für die dieses Konto nicht verantwortlich ist." });
+    }
+    picked = [...new Set(picked)];
+    if (!picked.length) return res.status(400).json({ error: "Keine passenden Regeln ausgewählt." });
+    const actor = currentUser(req);
+    const byKind = (kind) => picked.filter((r) => r.kind === kind);
+    const ids = (kind) => byKind(kind).map((r) => r.id);
+    const logRule = (r, action, detail) => logAudit(pool, {
+      customerId: r.customer_id || undefined, entityType: r.kind === "alert" ? "rmm_notification_rules" : "rmm_automation_rules", entityName: r.name,
+      action, detail, actor,
+    });
+
+    if (b.action === "transfer") {
+      const target = await resolveTarget(b.to, p);
+      if (!target.account) return res.status(target.status).json({ error: target.error });
+      let outside;
+      try {
+        outside = await outsideCircle(target, picked);
+      } catch {
+        return res.status(503).json({ error: "Der Kundenkreis des Übergabeziels ist nicht prüfbar (Einstellungen nicht erreichbar). Bitte später noch einmal versuchen." });
+      }
+      if (outside.length) {
+        return res.status(400).json({
+          error: `Übergabe an „${target.account.username}“ nicht möglich: ${outside.length} Regel(n) liegen nicht ganz im Kreis dieses Kontos (${outside.slice(0, 5).map((r) => `„${r.name}“`).join(", ")}${outside.length > 5 ? " …" : ""}). Wähle ein Konto ohne Kundenbeschränkung oder lösche die Regel.`,
+          outside: outside.map(({ kind, id, name }) => ({ kind, id, name })),
+        });
+      }
+      const who = target.account.email || target.account.username;
+      if (ids("alert").length) {
+        await pool.query(`UPDATE rmm_notification_rules SET responsible_by = $2, responsible_uid = $3, updated_at = now() WHERE id = ANY($1::int[])`, [ids("alert"), who, target.account.uid || null]);
+      }
+      if (ids("automation").length) {
+        await pool.query(`UPDATE rmm_automation_rules SET responsible_by = $2, responsible_uid = $3, updated_by = $4, updated_at = now() WHERE id = ANY($1::int[])`, [ids("automation"), who, target.account.uid || null, actor]);
+      }
+      for (const r of picked) await logRule(r, "responsible-transferred", `Offboarding ${p.label}: Verantwortung für ${r.kindLabel} an ${who} übergeben`);
+      await audit(req, p, "offboarding-responsible", `${picked.length} Regel(n) an ${who} übergeben`);
+      return res.json({ transferred: picked.length, deleted: 0 });
+    }
+
+    // Löschen: wie die Löschwege der Regeln (Automatik: eine wartende Bedenkzeit wird zuvor abgebrochen).
+    if (ids("automation").length) {
+      const rmmHold = require("./lib/rmm-hold");
+      for (const r of byKind("automation").filter((x) => x.hold_id)) {
+        await rmmHold.cancelHold(pool, r.hold_id, { user: actor, reason: "Regel gelöscht (Offboarding)", logAudit });
+      }
+      await pool.query(`DELETE FROM rmm_automation_rules WHERE id = ANY($1::int[])`, [ids("automation")]);
+    }
+    if (ids("alert").length) await pool.query(`DELETE FROM rmm_notification_rules WHERE id = ANY($1::int[])`, [ids("alert")]);
+    for (const r of picked) await logRule(r, "responsible-deleted", `Offboarding ${p.label}: ${r.kindLabel} gelöscht (Verantwortlicher scheidet aus)`);
+    await audit(req, p, "offboarding-responsible", `${picked.length} Regel(n) gelöscht`);
+    res.json({ transferred: 0, deleted: picked.length });
+  });
+
+  // Abschluss des Offboardings: erst, wenn keine Regel mehr in Verantwortung des Kontos liegt. Der Server prüft das
+  // selbst (die Oberfläche blendet den Knopf nur aus); der Abschluss steht im Protokoll.
+  app.post("/api/offboarding/complete", async (req, res) => {
+    if (!adminOnly(req, res)) return;
+    const p = await personOr400(req, res, req.body || {});
+    if (!p) return;
+    const open = await responsibleRules(p);
+    if (open.length) {
+      return res.status(409).json({
+        error: `Noch ${open.length} Regel(n) in Verantwortung von ${p.label}: erst übergeben oder löschen — sonst laufen sie nach dem Ausscheiden nicht mehr.`,
+        open: open.map(publicRuleRow),
+      });
+    }
+    await audit(req, p, "offboarding-complete", "Offboarding abgeschlossen: keine Regel mehr in Verantwortung dieses Kontos");
+    res.json({ ok: true });
   });
 
   app.post("/api/offboarding/flag-secrets", async (req, res) => {

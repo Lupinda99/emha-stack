@@ -92,6 +92,8 @@ function shiftActive(s, weekday, minutes) {
 }
 
 const norm = (s) => String(s || "").trim().toLowerCase();
+// Schlüssel einer Person im Plan (wie die Entdopplung unten): Name, Mail, Rufnummer.
+const personKey = (p) => `${norm(p.person_name || p.name)}|${norm(p.email)}|${(p && p.phone) || ""}`;
 const personOf = (x, source) => ({ name: x.person_name || x.name || "", email: x.email || "", phone: x.phone || "", source });
 
 function fallbackOf(plan) {
@@ -102,7 +104,11 @@ function fallbackOf(plan) {
 // plan: { shifts: [...], overrides: [...], fallback_* }. Rückgabe:
 //   { people: [{ name, email, phone, source: 'shift'|'override'|'fallback' }], fallback: bool, nobody: bool }
 // nobody = niemand im Dienst UND kein Rückfall-Empfänger.
-function onDutyAt(plan, at, parts = null) {
+//
+// exclude(person) → true: die Person zählt als nicht verfügbar (beschränktes Konto, Auftrag A3). Sie fällt aus
+// der Besetzung, bleibt aber in `skipped` (Protokoll, Meldung); bleibt niemand, gilt der Rückfall-Empfänger
+// (sofern er selbst nicht ausgeschlossen ist), sonst „niemand“ — derselbe Weg wie bei leerer Schicht.
+function onDutyAt(plan, at, parts = null, { exclude = null } = {}) {
   const t = new Date(at);
   const { weekday, minutes } = parts || berlinParts(t);
   let people = (plan.shifts || []).filter((s) => shiftActive(s, weekday, minutes)).map((s) => personOf(s, "shift"));
@@ -123,33 +129,42 @@ function onDutyAt(plan, at, parts = null) {
   }
   const seen = new Set();
   people = people.filter((p) => {
-    const k = `${norm(p.name)}|${norm(p.email)}|${p.phone}`;
+    const k = personKey(p);
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
-  if (people.length) return { people, fallback: false, nobody: false };
+  const skipped = [];
+  if (exclude) {
+    const kept = [];
+    for (const p of people) (exclude(p) ? skipped : kept).push(p);
+    people = kept;
+  }
+  if (people.length) return { people, fallback: false, nobody: false, skipped };
   const fb = fallbackOf(plan);
-  return fb ? { people: [fb], fallback: true, nobody: false } : { people: [], fallback: false, nobody: true };
+  if (fb && exclude && exclude(fb)) { skipped.push(fb); return { people: [], fallback: false, nobody: true, skipped }; }
+  return fb ? { people: [fb], fallback: true, nobody: false, skipped } : { people: [], fallback: false, nobody: true, skipped };
 }
 
 // Empfänger einer Stufe „wer gerade Dienst hat“ für einen Kanal. Wer im Dienst keine Adresse bzw.
 // Nummer für den Kanal hat, fällt weg; bleibt niemand, gilt der Rückfall-Empfänger (sofern er eine
-// passende Angabe hat). Rückgabe: { recipients: [..], label, fallback, nobody }.
-function recipientsFor(plan, channel, at) {
+// passende Angabe hat). Rückgabe: { recipients: [..], label, fallback, nobody, skipped: [Person…] }
+// (skipped: wegen exclude übersprungene Personen, siehe onDutyAt).
+function recipientsFor(plan, channel, at, { exclude = null } = {}) {
   const key = channel === "sms" ? "phone" : "email";
-  const duty = onDutyAt(plan, at);
+  const duty = onDutyAt(plan, at, null, { exclude });
+  const skipped = duty.skipped || [];
   let people = duty.people.filter((p) => p[key]);
   let fallback = duty.fallback;
   if (!people.length && !duty.fallback) {
     const fb = fallbackOf(plan);
-    if (fb && fb[key]) { people = [fb]; fallback = true; }
+    if (fb && fb[key] && !(exclude && exclude(fb))) { people = [fb]; fallback = true; }
   }
-  if (!people.length) return { recipients: [], label: "", fallback: false, nobody: true };
+  if (!people.length) return { recipients: [], label: "", fallback: false, nobody: true, skipped };
   return {
     recipients: [...new Set(people.map((p) => p[key]))],
     label: people.map((p) => p.name || (key === "phone" ? sms.maskPhone(p.phone) : p.email)).join(", "),
-    fallback, nobody: false,
+    fallback, nobody: false, skipped,
   };
 }
 
@@ -335,6 +350,6 @@ function nextDueStage(stages, alert, fires, now = new Date()) {
 module.exports = {
   TZ, MAX_STAGES, MAX_STAGE_ATTEMPTS, STAGE_CHANNELS, WEEKDAY_LABEL,
   berlinParts, parseTime, formatTime, berlinLocalToDate, dateToBerlinLocal,
-  shiftActive, onDutyAt, recipientsFor, preview, fallbackOf,
+  shiftActive, personKey, onDutyAt, recipientsFor, preview, fallbackOf,
   cleanPlan, cleanStages, stageTimes, nextDueStage,
 };
