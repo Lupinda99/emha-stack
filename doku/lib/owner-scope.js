@@ -255,11 +255,6 @@ function matchContact(dir, { name, email } = {}) {
   if (strong.length === 1) return { account: strong[0], ambiguous: [], weak };
   return { account: null, ambiguous: strong, weak };
 }
-// Alte Form (alle passenden Konten), nur für Aufrufer, die ausdrücklich alle Treffer brauchen.
-function matchAccounts(dir, contact) {
-  const m = matchContact(dir, contact);
-  return [...(m.account ? [m.account] : []), ...m.ambiguous, ...m.weak];
-}
 
 // Eine Instanz je scopes-Objekt (Verzeichnis-Cache für alle Aufrufer gemeinsam).
 const sharedInstances = new WeakMap();
@@ -269,4 +264,4 @@ function shared(scopes) {
   return sharedInstances.get(scopes);
 }
 
-module.exports = { createOwnerScopes, shared, matchAccounts, matchContact, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };
+module.exports = { createOwnerScopes, shared, matchContact, responsibleOf, lookup, ADMIN_GROUPS, RULE_OUT_OF_SCOPE, RULE_OWNER_GONE, RULE_OWNER_AMBIGUOUS, RULE_SCOPE_UNKNOWN, DIRECTORY_TTL_MS };

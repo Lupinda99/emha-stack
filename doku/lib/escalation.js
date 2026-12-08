@@ -223,7 +223,7 @@ async function fireStage(db, rule, alert, due, plans, deps) {
     skippedText = (skippedRestricted.length ? ` — ${oncallScope.SUFFIX}: ${skippedRestricted.join(", ")}` : "")
       + (degraded ? ` — ${oncallScope.UNKNOWN_SUFFIX} (Einstellungen nicht erreichbar), nur Rückfall-Empfänger${skippedUnknown.length ? `; nicht alarmiert: ${skippedUnknown.join(", ")}` : ""}` : "");
     if (skippedRestricted.length && scoped) {
-      await oncallScope.noticeRestricted(db, plan, scoped.entries, { stackMail: deps.stackMail, now: deps.now || new Date(), baseUrl: deps.baseUrl })
+      await oncallScope.noticeRestricted(db, plan, scoped.entries, { stackMail: deps.stackMail, now, baseUrl: deps.baseUrl })
         .catch((err) => console.error("Bereitschaft (beschränkte Konten):", err.message));
     }
     if (who.nobody) {

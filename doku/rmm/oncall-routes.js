@@ -52,11 +52,13 @@ function publicPlan(p, { usedBy = [], now = new Date(), segments = null, contact
   const flag = (x) => restricted.keys.has(oncall.personKey(x));
   const unsure = (x) => Boolean(restricted.uncertainKeys && restricted.uncertainKeys.has(oncall.personKey(x)));
   const restrictedNames = duty.people.filter(flag).map((x) => x.name);
+  const hasFallback = Boolean(p.fallback_email || p.fallback_phone);
+  const fallbackPerson = { name: p.fallback_name, email: p.fallback_email, phone: p.fallback_phone };
   return {
     id: p.id, name: p.name, fallback_name: p.fallback_name, fallback_email: contact(p.fallback_email), fallback_phone: contact(p.fallback_phone),
-    has_fallback: Boolean(p.fallback_email || p.fallback_phone),
-    fallback_restricted: Boolean((p.fallback_email || p.fallback_phone) && flag({ name: p.fallback_name, email: p.fallback_email, phone: p.fallback_phone })),
-    fallback_uncertain: Boolean((p.fallback_email || p.fallback_phone) && unsure({ name: p.fallback_name, email: p.fallback_email, phone: p.fallback_phone })),
+    has_fallback: hasFallback,
+    fallback_restricted: hasFallback && flag(fallbackPerson),
+    fallback_uncertain: hasFallback && unsure(fallbackPerson),
     shifts: p.shifts.map((s) => ({
       restricted: flag(s), uncertain: unsure(s),
       name: s.person_name, email: contact(s.email), phone: contact(s.phone), weekdays: (s.weekdays || []).map(Number),

@@ -37,6 +37,7 @@ const { meshUserFor } = require("./lib/mesh-control");
 const decommissionExport = require("./lib/decommission-export");
 const maintenanceSeries = require("./lib/maintenance-series");
 const { unrestricted } = require("./lib/rmm-scope");
+const rmmHold = require("./lib/rmm-hold");
 
 const SECRET_DAYS = 90;
 const MAX_IDS = 500;
@@ -472,6 +473,7 @@ function register(app, {
     const actor = currentUser(req);
     const byKind = (kind) => picked.filter((r) => r.kind === kind);
     const ids = (kind) => byKind(kind).map((r) => r.id);
+    const cust = (kind) => byKind(kind).map((r) => r.customer_id ?? null);
     const logRule = (r, action, detail) => logAudit(pool, {
       customerId: r.customer_id || undefined, entityType: r.kind === "alert" ? "rmm_notification_rules" : "rmm_automation_rules", entityName: r.name,
       action, detail, actor,
@@ -495,7 +497,6 @@ function register(app, {
       // Verantwortlicher = eindeutiger Anmeldename (nicht die Mail: eine doppelte Mail wäre im Takt mehrdeutig).
       const who = target.account.username;
       const newUid = target.account.uid || null;
-      const rmmHold = require("./lib/rmm-hold");
       // Eine eingeschaltete Automatik wird mit der Übergabe ausgeschaltet: das Ziel verantwortet ihre Aktionen erst,
       // wenn er sie selbst einschaltet (dort wird sein Recht je Aktion geprüft) — Review Nr. 6.
       const wasOn = byKind("automation").filter((x) => x.enabled);
@@ -507,7 +508,6 @@ function register(app, {
           // Verantwortung und Kunde werden beim Schreiben erneut geprüft: hat sich eine Regel inzwischen geändert
           // (anderer Kunde, neuer Verantwortlicher), bricht alles ab (Review Nr. 5).
           const guard = `FROM unnest($1::int[], $4::int[]) AS t(id, cid) WHERE r.id = t.id AND r.customer_id IS NOT DISTINCT FROM t.cid AND ${MINE("r", "$5", "$6")}`;
-          const cust = (kind) => byKind(kind).map((r) => r.customer_id ?? null);
           if (ids("alert").length) {
             const w = await db.query(
               `UPDATE rmm_notification_rules r SET responsible_by = $2, responsible_uid = $3, updated_at = now() ${guard}`,
@@ -534,14 +534,12 @@ function register(app, {
     }
 
     // Löschen: wie die Löschwege der Regeln (Automatik: eine wartende Bedenkzeit wird zuvor abgebrochen).
-    const rmmHold = require("./lib/rmm-hold");
     for (const r of byKind("automation").filter((x) => x.hold_id)) {
       await rmmHold.cancelHold(pool, r.hold_id, { user: actor, reason: "Regel gelöscht (Offboarding)", logAudit });
     }
     try {
       await withPersonLock(p, async (db) => {
         const guard = `USING unnest($1::int[], $2::int[]) AS t(id, cid) WHERE r.id = t.id AND r.customer_id IS NOT DISTINCT FROM t.cid AND ${MINE("r", "$3", "$4")}`;
-        const cust = (kind) => byKind(kind).map((r) => r.customer_id ?? null);
         if (ids("automation").length) {
           const w = await db.query(`DELETE FROM rmm_automation_rules r ${guard}`, [ids("automation"), cust("automation"), p.uid || "", p.keys]);
           if (w.rowCount !== ids("automation").length) throw new Changed();
