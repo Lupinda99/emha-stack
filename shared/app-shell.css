@@ -397,7 +397,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 22rem;
+  /* --shell-chip-fit setzt fitNav (app-shell.js) an der Kopfleiste, wenn der Reihe der Bereiche Platz fehlt. */
+  max-width: min(var(--shell-chip-fit, 22rem), 22rem);
   min-height: 44px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-default);
@@ -595,7 +596,7 @@
    steht voll da; gemessen in doku, tickets, customers, status, lookup und emergency (Leiste
    bleibt 64px hoch). Mit dem Skalierungsfaktor 1 blieben bei 1366px nur 230px. */
 @media (min-width: 881px) and (max-width: 1599px) {
-  .shell-customer-btn { max-width: clamp(9rem, 9rem + (100vw - 1280px) * 1.5, 22rem); }
+  .shell-customer-btn { max-width: min(var(--shell-chip-fit, 22rem), clamp(9rem, 9rem + (100vw - 1280px) * 1.5, 22rem)); }
 }
 @media (max-width: 880px) {
   .shell-customer-btn { max-width: 12rem; }

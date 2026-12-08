@@ -923,6 +923,8 @@
     // nichts zeigt.
     b.querySelector(".shell-customer-number").textContent = customer.number || "";
     b.setAttribute("aria-label", "Aktiver Kunde: " + customer.name + (customer.number ? ", " + customer.number : "") + " — Menü öffnen");
+    // Ein langer Name wird mit „…“ gekürzt (max-width): der Tooltip nennt ihn ganz.
+    b.setAttribute("title", customer.name + (customer.number ? " · " + customer.number : ""));
     chipWrap.appendChild(b);
     chipBtn = b;
 
@@ -1023,6 +1025,7 @@
   // statt 56 — die Zeile hinge wieder dahinter. Geschrieben wird eine EIGENE
   // Variable und nicht --header-h, weil jene die Höhe der Leiste selbst setzt;
   // sie hier zu überschreiben wäre eine Rückkopplung.
+  const CHIP_MIN_REM = 9; // schmaler wird der Kundenchip in der Kopfleiste nie (Platzplan in app-shell.css)
   let lastHeaderH = -1;
   function measureHeader(header) {
     if (!header) return;
@@ -1054,10 +1057,25 @@
     // den Überlauf, je nach App an der einen oder der anderen Stelle (der überstehende Teil
     // liegt UNTER dem, was rechts folgt, statt über den Rand der Leiste hinaus).
     header.classList.remove("nav-below");
+    header.style.removeProperty("--shell-chip-fit");
     const row = navEl.querySelector(".shell-links");
-    const tight =
-      (row && row.scrollWidth > row.clientWidth + 1) || navEl.scrollWidth > navEl.clientWidth + 1;
-    if (tight) header.classList.add("nav-below");
+    const overflow = () => Math.max(row ? row.scrollWidth - row.clientWidth : 0, navEl.scrollWidth - navEl.clientWidth);
+    let over = overflow();
+    // Erst der Kundenchip, dann die Reihe (Durchklick 2026-12-08, F3): der Chip ist das einzige Stück, dessen Breite
+    // von Daten abhängt. Fehlen der Reihe ein paar Pixel, bekommt er genau so viel weniger (app-shell.css liest
+    // --shell-chip-fit) und kürzt den Namen mit „…“; der volle Name steht im title. Erst wenn er dafür unter die
+    // Untergrenze des Platzplans müsste, wandert die Reihe in die zweite Zeile, und der Chip bekommt seine Breite zurück.
+    const chip = over > 1 ? header.querySelector(".shell-customer-btn") : null;
+    if (chip) {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const fit = Math.floor(chip.getBoundingClientRect().width - over - 1);
+      if (fit >= CHIP_MIN_REM * rem) {
+        header.style.setProperty("--shell-chip-fit", fit + "px");
+        over = overflow();
+        if (over > 1) header.style.removeProperty("--shell-chip-fit");
+      }
+    }
+    if (over > 1) header.classList.add("nav-below");
     measureHeader(header);
   }
   // Zweimal messen: einmal sofort, einmal nachdem die Schriften geladen sind —
