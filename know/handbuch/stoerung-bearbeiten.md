@@ -324,7 +324,10 @@ holt darüber seine Termine.
 
 > [!hinweis] Bist du auf bestimmte Kunden beschränkt (Einstellungen → Benutzer → Kundenkreis), zeigt dein
 > Kalender-Abo nur deine Termine bei diesen Kunden; der Dialog nennt das in einem Absatz. Der Kundenkreis wird bei
-> jedem Abruf neu geprüft. Wird dein Konto deaktiviert oder gelöscht, funktioniert der Link nicht mehr.
+> jedem Abruf neu geprüft. Der Link gehört zu deinem Konto (nicht nur zum Benutzernamen): bekommt später eine neue
+> Person denselben Benutzernamen, ist er ungültig, ebenso wenn dein Konto deaktiviert oder gelöscht wird.
+> Zeigt dein Kalender (bei durchgesetztem Kundenkreis) nur den Termin „Kalender-Abo bitte neu erzeugen“, stammt der Link aus der Zeit vor dieser
+> Bindung: **Neuen Link erzeugen** und den Kalender neu abonnieren (der alte Link wird dabei ungültig).
 
 > [!warnung] Wer den Link kennt, sieht deine Termine (nur Ticketnummer, Titel, Kunde, Ort und
 > Ticketlink; nie die Notiz des Termins). Behandle ihn wie ein Passwort. Ist er in falsche Hände

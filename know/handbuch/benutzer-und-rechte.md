@@ -177,10 +177,17 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
 - **Kalender-Abo (Outlook)**: Auch ein beschränktes Konto darf seinen eigenen Link anlegen, erneuern
   und widerrufen (Service Desk → Disposition → **Kalender abonnieren (Outlook)**). Das Abo enthält
   nur seine eigenen Termine bei Kunden aus dem Kundenkreis; der Dialog sagt das mit einem Hinweis. Der
-  Kundenkreis wird bei jedem Abruf neu geprüft. Wird das Konto deaktiviert oder gelöscht, hört der
-  Link auf zu funktionieren; kann die Verwaltung das Konto gerade nicht prüfen, ist der Kalender leer.
+  Kundenkreis wird bei jedem Abruf neu geprüft. Der Link gehört zu deinem Konto, nicht nur zum Benutzernamen:
+  bekommt später eine neue Person denselben Benutzernamen, ist der alte Link ungültig. Wird das Konto
+  deaktiviert oder gelöscht, hört der Link auf zu funktionieren; kann die Verwaltung das Konto gerade nicht
+  prüfen, ist der Kalender leer. Ein Link, der vor dieser Änderung angelegt wurde, zeigt bei durchgesetztem
+  Kundenkreis nur einen Hinweis-Termin „Kalender-Abo bitte neu erzeugen“: einmal **Neuen Link erzeugen** und den
+  Kalender neu abonnieren.
 - **Bereitschaft**: Ein Bereitschaftsplan gilt für alle Kunden. Ein Konto mit beschränktem Kundenkreis
   lässt sich deshalb nicht in einen Plan eintragen; das Speichern wird abgelehnt und nennt die Person.
+  Erkannt wird ein Konto über seinen Anmeldenamen oder genau seine Firmenmail, wie sie in den Einstellungen
+  hinterlegt ist. Wer nur mit privater Mailadresse, Spitznamen oder Rufnummer im Plan steht, lässt sich keinem
+  Konto zuordnen und wird nicht ausgeschlossen: Trag im Plan immer den Anmeldenamen oder die Firmenmail ein.
   Wird ein Konto erst später beschränkt, bleibt es im Plan sichtbar, wird aber bei einem Alarm
   übersprungen. Wer Pläne pflegen darf, bekommt dazu einmal am Tag eine Meldung. Ersetze den Eintrag durch
   ein Konto ohne Beschränkung.
@@ -232,6 +239,9 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
      Automatik-Regeln laufen im Namen dessen, der sie zuletzt angelegt, geändert oder geschaltet hat.
      Fällt sein Konto weg, ist die Regel verwaist und läuft nicht mehr. Wähle die Regeln aus und
      **übergib** sie einem anderen Konto („Übergeben …“, Anmeldename oder Mail) oder **lösche** sie.
+     Eine eingeschaltete **Automatik** wird bei der Übergabe ausgeschaltet; wer sie übernimmt, schaltet sie nach
+     Prüfung selbst ein (dabei wird sein Recht je Aktion geprüft). Alarmregeln bleiben an. Hat sich eine Regel
+     zwischendurch geändert, meldet die Seite das und übergibt nichts: Liste neu laden.
      Ein Konto mit beschränktem Kundenkreis übernimmt nur Regeln, die ganz in seinem Kreis liegen;
      Regeln für alle Kunden übernehmen nur Konten ohne Beschränkung. Ist eine Regel nicht übergebbar,
      passiert nichts und die Meldung nennt die Regeln.
@@ -246,8 +256,11 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
 
 Ganz unten steht **„8. Ausscheiden abschließen“**. Der Knopf **Ausscheiden abschließen** bleibt gesperrt
 („noch n Regel(n) offen“), bis keine Regel mehr in der Verantwortung des Kontos liegt; der Server lehnt den
-Abschluss vorher ebenfalls ab. Der Abschluss steht im Änderungsverlauf. Gelöscht oder deaktiviert wird dadurch
-nichts: Das Konto deaktivierst du weiterhin am Benutzer.
+Abschluss vorher ebenfalls ab. Steht die Person nicht mehr im Verzeichnis oder sind die Einstellungen nicht
+erreichbar, steht dort „nicht prüfbar“ und der Abschluss ist gesperrt, statt „keine Regel mehr“ zu behaupten. Der
+Abschluss steht im Änderungsverlauf. Gelöscht oder deaktiviert wird dadurch nichts. **Reihenfolge:** erst die Regeln
+übergeben und das Ausscheiden abschließen, dann das Konto am Benutzer deaktivieren und zuletzt, wenn überhaupt,
+löschen.
 
 **Verwaiste Regeln** erkennst du in den Listen der Alarmregeln (RMM → Benachrichtigungen) und der Automatik
 an „! verwaist, läuft nicht“. Das gilt für Regeln, deren Verantwortlicher nicht mehr existiert (oder nicht

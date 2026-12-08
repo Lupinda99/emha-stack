@@ -471,8 +471,17 @@ Benachrichtigung); neu sind `lib/dispatch.js`, `lib/ical.js`, `public/dispatch.j
   deaktiviert oder ersetzt → 404, nicht prüfbar → 200 mit leerem Kalender, `scopeFallback` → leer; bei `log` nur die Meldung
   `stack-scope[tickets]: würde verweigern …`, bei `off` unverändert. `GET /api/ical/feed` liefert `scopeRestricted`
   (nur bei `on` und beschränktem Kreis), der Dialog „Kalender abonnieren (Outlook)“ zeigt dann einen Absatz.
-  Grenzen: der Link ist nicht an die Authentik-Uid gebunden (`ical_feeds` ohne Uid-Spalte); ein selbst angelegter,
-  aber anderen zugewiesener Termin steht nicht im Feed (war nie so). Test `test/kke-ical-scope.test.js`.
+  **Bindung an die Authentik-Kennung** (Migration `202612081300_ical_feed_owner_uid`, `ical_feeds.owner_uid` TEXT,
+  nullable): `createFeed` speichert die normierte `X-Authentik-Uid` beim Anlegen und Erneuern, `ownerForKey` liefert
+  Person und Kennung zum Schlüssel. Bei `on` ruft `feedOwner(username, uid)` den Besitzer-Check mit der erwarteten
+  Kennung; weicht die heutige ab („replaced“), antwortet der Feed 404 und `revokeFeed` entfernt den toten Link;
+  `feedStatus(db, username, uid)` zeigt einen an eine andere Kennung gebundenen Link sofort als „nicht vorhanden“.
+  **Altlinks ohne Kennung** liefern bei `on` für jedes Konto nur `ICAL.renewNotice` („Kalender-Abo bitte neu erzeugen“,
+  ohne Kunde und Ticket); `GET /api/ical/feed` meldet `bound: false`, der Dialog warnt. Gebunden wird nur durch
+  Erneuern des Besitzers in dessen Sitzung (kein Binden beim ersten Abruf). Kennung des Kontos nicht prüfbar → leerer
+  Kalender. Bei `log` nur Meldungen (`konto-replaced`, `link-ohne-kennung`), bei `off` unverändert. Folge beim
+  Einschalten: alle Abonnenten müssen einmal neu erzeugen und neu abonnieren. Ein selbst angelegter, aber anderen
+  zugewiesener Termin steht nicht im Feed (war nie so). Test `test/kke-ical-scope.test.js` (22 Tests).
 - **Demo** (`seed-demo.js`, `DEMO_DISPO_APPOINTMENTS`): sieben Termine von a.schmidt/b.keller in der
   **aktuellen** Woche (`weekday` 0–4, unabhängig vom Tag des Laufs), Mittwoch bei b.keller mit
   absichtlicher Überschneidung; die Tickets der Zahnarztpraxis und der Kanzlei bleiben in der Liste

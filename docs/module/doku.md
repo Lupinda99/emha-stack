@@ -2033,13 +2033,19 @@ Betrieb und Schalter: `docs/betrieb/kundenkreis.md`. Alles Folgende wirkt nur be
 ### Bereitschaftspläne ohne beschränkte Konten (`lib/oncall-scope.js`, Migration `202612081203_oncall_restricted_notices`)
 
 - `checkSave` ist der ablehnende Schritt vor dem Schreiben in `POST/PUT /api/rmm/oncall-plans`: beschränktes Konto
-  → 400 `restricted-account` mit Liste, Kreis nicht ermittelbar → 503 `scope-unavailable` (nur für neue Personen).
-  Zuordnung Eintrag → Konto über Mail/Name gegen Anmeldename/Mail/Anzeigename (`lib/owner-scope.js restrictionOf`),
-  mehrdeutig = beschränkt; Rufnummern allein nicht zuordenbar. `GET /api/rmm/oncall-plans/restricted-accounts`
-  (nur Unbeschränkte) speist den Hinweis beim Tippen im Editor.
+  → 400 `restricted-account` mit Liste, Kreis nicht ermittelbar → 503 `scope-unavailable` (nur für neue Personen mit
+  Name oder Mail). Zuordnung Eintrag → Konto (`lib/owner-scope.js restrictionOf`, `matchContact`): **nur eindeutig**
+  über Anmeldename oder exakt gleiche Mail, genau ein Konto. Ein Treffer nur über den Anzeigenamen oder über eine
+  Mail mehrerer Konten gilt nie als beschränkt, sondern steht in `uncertain` (Plan-Warnung `uncertain`, „? Zuordnung
+  unsicher“, Zeilenhinweis im Editor; `uncertain: false` in den Antworten sonst). Bekannte Grenze: Einträge nur mit
+  privater Mail, Spitznamen oder Rufnummer werden nicht erkannt (Lösung wäre eine Kennung im Plan, Umbau von
+  Datenmodell und Editor). `GET /api/rmm/oncall-plans/restricted-accounts` (nur Unbeschränkte) speist den Hinweis
+  beim Tippen im Editor.
 - Laufzeit: `escalation.fireStage` fragt vor dem Beanspruchen den Kreis (`excludeFor`); ein beschränktes Konto zählt
   als nicht verfügbar (`oncall.recipientsFor(..., {exclude})`), das Protokoll der Stufe trägt „übersprungen
-  (beschränktes Konto)“, die Stufe wird bei unbekanntem Kreis zurückgestellt (`held`, nächster Takt).
+  (beschränktes Konto)“. Ist der Kreis nicht ermittelbar, wird die Stufe höchstens `HOLD_MAX_MS` (5 min) ab ihrer
+  Fälligkeit zurückgestellt (`held`); danach `degraded`: nur der Rückfall-Empfänger bekommt sie (sein Kreis wird nicht
+  geprüft), sonst „unbesetzt“ und die nächste Stufe, mit dem Vermerk „Kundenkreis nicht prüfbar“ in Protokoll und Audit.
 - Meldung: `noticeRestricted` sendet `doku.oncall_restricted` (Katalog `settings/lib/events.js`, ohne `customerId`,
   Gruppen `admins` und `tool-doku`, settings nimmt nur Unbeschränkte) je Plan und Konto höchstens einmal am Berliner Tag
   (Tabelle `rmm_oncall_restricted_notices`, PK Plan + Konto, `notified_on`); `scanPlans` läuft stündlich (erste Prüfung
@@ -2049,16 +2055,24 @@ Betrieb und Schalter: `docs/betrieb/kundenkreis.md`. Alles Folgende wirkt nur be
 
 ### Offboarding: Regeln übergeben, verwaiste Regeln (`offboarding-routes.js`, `lib/rule-orphans.js`)
 
-- `GET /api/offboarding/person` liefert zusätzlich `responsible` (Alarm- und Automatik-Regeln; mit Uid zählt nur die
-  Uid, sonst `responsible_by`, bei Altregeln `created_by`) und `completed` (letzter `offboarding-complete` aus `audit_log`
-  mit `entity_name = label`).
+- `GET /api/offboarding/person` liefert zusätzlich `responsible` (Alarm- und Automatik-Regeln; gefunden über Uid **oder**
+  gespeicherten Namen/Mail `responsible_by`, bei Altregeln `created_by`), `responsible_check` (`ok`, `unknown-account`
+  wenn die Person nicht im Verzeichnis steht, `unavailable` wenn settings fehlt) und `completed` (letzter
+  `offboarding-complete` aus `audit_log`, gefunden über den Vermerk `[konto:<anmeldename>]` im Detailtext; ältere
+  Abschlüsse ohne Vermerk erscheinen nicht).
 - `POST /api/offboarding/responsible` `{action: transfer|delete, all | items[{kind,id}], to}`: Ziel aus dem Verzeichnis
   (unbekannt, inaktiv, selbst oder mehrdeutig 400, settings aus 503). Beschränktes Ziel: Regel mit Kunde nur im Kreis,
   Regel für alle Kunden nur an Unbeschränkte; ein Verstoß lehnt alles ab (400 mit `outside`). `delete` bricht eine
-  wartende Bedenkzeit der Automatik ab. Audit je Regel `responsible-transferred`/`responsible-deleted`, zusammen
-  `offboarding-responsible`.
-- `POST /api/offboarding/complete`: 409 mit `open`, solange eine Regel offen ist; sonst Audit `offboarding-complete`.
-  Nur Admins. Seite: „5. Regeln in seiner Verantwortung“ (Auswahl, Übergeben …, Löschen), „8. Ausscheiden abschließen“.
+  wartende Bedenkzeit der Automatik ab. Bei `transfer` wird eine **eingeschaltete Automatik-Regel ausgeschaltet**
+  (Antwort `disabled`; das Recht je Aktion prüft der bestehende Weg beim Einschalten durch den Übernehmenden),
+  Alarmregeln bleiben an; Verantwortlicher wird der Anmeldename. Alles läuft in einer Transaktion unter
+  `pg_advisory_xact_lock(hashtext('offboarding:<anmeldename|mail>'))`; UPDATE/DELETE prüfen Regel-Id, Kunde und
+  Verantwortung erneut (`unnest`-Wächter), bei weniger Treffern 409 und Rollback. Audit je Regel
+  `responsible-transferred`/`responsible-deleted`, zusammen `offboarding-responsible`.
+- `POST /api/offboarding/complete`: 409 mit `open`, solange eine Regel offen ist; 503 „nicht prüfbar“ ohne Eintrag,
+  wenn die Person nicht im Verzeichnis steht oder settings fehlt (Reihenfolge: erst abschließen, dann Konto deaktivieren
+  und zuletzt löschen); sonst Audit `offboarding-complete` mit Vermerk `[konto:…]`, geprüft und geschrieben unter derselben
+  Sperre. Nur Admins. Seite: „5. Regeln in seiner Verantwortung“ (Auswahl, Übergeben …, Löschen), „8. Ausscheiden abschließen“.
 - Listen (`GET /api/rmm/notification-rules`, `GET /api/rmm/automation/rules`): je Regel `orphan` (`gone` oder
   `ambiguous`, nur bei `on` und erreichbarem Verzeichnis; Firmenregeln ohne Verantwortlichen nie) und `can_adopt`
   (nur Unbeschränkte). `POST /api/rmm/notification-rules/:id/adopt` und `POST /api/rmm/automation/rules/:id/adopt`:
@@ -2067,7 +2081,7 @@ Betrieb und Schalter: `docs/betrieb/kundenkreis.md`. Alles Folgende wirkt nur be
   bzw. Einschalten. Audit `responsible-adopted` bzw. `automation-rule-adopted`. Hinweistext in settings (Benutzerpanel)
   nennt die Regelpflicht; ein Zähler „noch n Regeln“ dort ist bewusst nicht gebaut (bräuchte einen neuen internen
   Pfad samt Allowlist).
-- Tests: `kke-bereitschaft.test.js`, `kke-regeln.test.js`.
+- Tests: `kke-bereitschaft.test.js` (24), `kke-regeln.test.js` (19).
 
 ### Namens-Orakel beim Umbenennen und Anlegen (`routes/customers.js`)
 
@@ -2090,14 +2104,26 @@ Schlüssel `kundenname:<Konto>`, im Arbeitsspeicher, nach dem Rechtecheck; Notiz
   Zuordnung; `null` entfernt sie).
 - **Grenzen** (`snmp-oids.js LIMITS`, gleiche Regeln im Agenten `Core/SnmpRules.cs`): OIDs numerisch ab `1.3.6.1`,
   höchstens 24 je Profil, Walk höchstens 32 Zeilen, höchstens 256 Werte je Ziel, 400 Werte je Paket, 20 s je Ziel,
-  höchstens 10 Ziele mit OID-Profil je Poller (Paketgröße 256 KB). Der Server nimmt nur Werte zu OIDs des zugeordneten
+  höchstens 10 Ziele mit OID-Profil je Poller (Paketgröße 256 KB; der Agent hält die 10 selbst ein, `MaxOidTargets`,
+  und fragt höchstens 8 SNMP-Ziele gleichzeitig ab, `Parallel`). Der Server nimmt nur Werte zu OIDs des zugeordneten
   Profils an; Zählerstände (`counters`) gehen nicht an die Oberfläche.
-- **Nur private Adressen.** `PUT /api/devices/:id/snmp` lehnt öffentliche IP-Literale ab (10/8, 172.16/12, 192.168/16,
-  169.254/16, fc00::/7, fe80::/10 oder ein Gerätename; Loopback und 100.64/10 gelten nicht als privat). Das gilt für **alle**
-  SNMP-Ziele, auch die alten eingebauten Profile; der Agent fragt öffentliche Ziele (auch nach Namensauflösung) nicht ab.
+- **Nur private IPv4-Adressen.** `PUT /api/devices/:id/snmp` prüft über `snmpOids.hostProblem` (Fehlertext oder null):
+  erlaubt sind IPv4 aus 10/8, 172.16/12, 192.168/16 oder ein Gerätename. Abgelehnt werden öffentliche Adressen,
+  Link-Local 169.254/16 (169.254.169.254 ist der Metadatendienst virtueller Maschinen), Endungen `.0` und `.255`,
+  **IPv6** (der Agent fragt nur IPv4), Loopback und 100.64/10. Das gilt für **alle** SNMP-Ziele, auch die alten
+  eingebauten Profile; der Agent (`Core/SnmpRules.cs IsPrivate`, gleiche Regel) fragt solche Ziele auch nach der
+  Namensauflösung nicht ab (IPv4-gemappte IPv6-Adressen werden zu IPv4 umgesetzt).
+- **Community.** Die gespeicherte Community geht nur an das bisherige Ziel über den bisherigen Agenten: bei geänderter
+  Adresse oder anderem abfragenden Agenten ohne neu eingegebene Community antwortet `PUT` mit 400 (sonst ließe sie sich
+  an eine eigene Maschine im Kundennetz umleiten). Port 161 und v2c sind fest.
   Ein Poller unter 2.9 mit OID-Profil wird abgelehnt (`command-state.js`, Fähigkeit `snmpOids`).
 - **Check** `snmp_oid_threshold` (Parameter `label` grenzt auf einen Wert ein, leer = alle; „Trifft“ zählt nur Ziele mit
-  Profil). Zähler werden als Rate je Sekunde verglichen (Abstand 30 s bis 1 h). Oberfläche: Karte „SNMP-Profile“ in
+  Profil). Ohne einen einzigen Messwert urteilt er selbst „unbekannt“ (`unknown`, zählt nicht als Messung). Zähler werden als
+  Rate je Sekunde verglichen (Abstand 30 s bis 1 h) auf Basis der korrigierten Sammelzeit des Pakets
+  (`countersAt`); ein nachgereichtes, älteres Paket rechnet keine Rate. Ein Rücksprung gilt nur als
+  Counter32-Überlauf, wenn der alte Stand im obersten und der neue im untersten Viertel lag und das Gerät nicht
+  seit dem vorigen Messpunkt neu gestartet ist (`sysUpTime`); sonst wird der Messpunkt verworfen. Walk-Dubletten werden
+  ignoriert, der Agent verlangt streng aufsteigende OIDs (`CompareOid`). Oberfläche: Karte „SNMP-Profile“ in
   `public/rmm-snmp-profiles-ui.js`, Feld „Eigene OIDs“ in `rmm-device-ui.js`.
 - **Agent 2.9: gebaut, kein Release.** Die Version bleibt 2.9.0; Windows-Prüfung und Signatur stehen aus
   (`agent/README.md`, Abschnitt „Eigene SNMP-OIDs“, enthält den Pflicht-Test). Nicht gebaut: SNMPv3, mehrere Ziele je Gerät.
