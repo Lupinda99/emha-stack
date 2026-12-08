@@ -162,21 +162,31 @@ async function shareGateRefusal({ pool, mesh, scope, shareUser, uri }) {
     return WHY.onlyShare;
   }
   const page = path === "/sharing";
-  if (!page && !isStatic(path)) return WHY.onlyShare;
+  // Download der Freigabeseite (Review kke-fern2, Befund 2): devicefile.ashx?c=<Relay-Cookie>. Das Cookie
+  // ist verschlüsselt und doku unbekannt; durch nur mit eigener gültiger Freigabe im Modus Dateien.
+  const download = path === "/devicefile.ashx";
+  if (!page && !download && !isStatic(path)) return WHY.onlyShare;
   try {
     const why = await grantsRefusal(pool, shareUser, scope);
     if (why) return why;
-    if (!page) return null; // statische Datei: gültige Freigabe im Kreis genügt
+    if (!page && !download) return null; // statische Datei: gültige Freigabe im Kreis genügt
     if (!c) return WHY.noShare;
-    const { rows } = await pool.query(
+    const { rows } = download ? await pool.query(
+      `SELECT g.agent_id, g.node_id,
+              ARRAY(SELECT o.customer_id FROM rmm_agents o WHERE o.id = g.agent_id OR (g.node_id <> '' AND o.mesh_node_id = g.node_id)) AS customers
+         FROM rmm_remote_grants g
+        WHERE g.mesh_user = $1 AND g.mode = 'files' AND g.share_public_id IS NOT NULL AND g.revoked_at IS NULL AND g.expires_at > now()`,
+      [shareUser]) : await pool.query(
       `SELECT g.agent_id, g.node_id,
               ARRAY(SELECT o.customer_id FROM rmm_agents o WHERE o.id = g.agent_id OR (g.node_id <> '' AND o.mesh_node_id = g.node_id)) AS customers
          FROM rmm_remote_grants g
         WHERE g.mesh_user = $1 AND g.share_cookie_sha256 = $2 AND g.revoked_at IS NULL AND g.expires_at > now()`,
       [shareUser, shareHash(c)]);
     if (!rows.length) return WHY.noShare;
-    const customers = rows[0].customers || [];
-    if (!customers.length || customers.some((x) => x == null || !scope.has(x))) return WHY.outside;
+    for (const r of rows) {
+      const customers = r.customers || [];
+      if (!customers.length || customers.some((x) => x == null || !scope.has(x))) return WHY.outside;
+    }
   } catch (err) {
     return `die Rechte ließen sich nicht prüfen (${reasonOf(err)})`;
   }
@@ -203,6 +213,25 @@ function verifier(pool, scope) {
   };
 }
 
+// Entscheidung der Schranke je Konto merken (Review kke-fern3, Befund 4): die Oberfläche ordnet über die
+// Gruppe admins ein, der Hintergrund über das Superuser-Merkmal des Verzeichnisses. dropRestrictedTechUsers
+// (lib/mesh-users.js) folgt der Schranke. Nur bei SCOPE_ENFORCE=on (nur dann wird gelöscht); geschrieben wird
+// nur bei einem Wechsel oder nach VERDICT_REFRESH_MS, nie je Anfrage. Fehler beim Schreiben: still.
+const VERDICT_REFRESH_MS = 5 * 60 * 1000;
+const verdicts = new Map();
+function noteGateVerdict(pool, meshUser, verdict) {
+  if (!meshUser || require("@emha/stack-core/stack-scope").scopeEnforce() !== "on") return;
+  const last = verdicts.get(meshUser);
+  if (last && last.verdict === verdict && Date.now() - last.at < VERDICT_REFRESH_MS) return;
+  verdicts.set(meshUser, { verdict, at: Date.now() });
+  Promise.resolve()
+    .then(() => pool.query(`UPDATE rmm_mesh_users SET gate_verdict = $2, gate_verdict_at = now() WHERE mesh_user = $1`, [meshUser, verdict]))
+    .catch(() => verdicts.delete(meshUser));
+}
+function clearVerdicts() {
+  verdicts.clear();
+}
+
 // Sofortiger Lauf nach Änderungen, die Geräte zwischen Kunden verschieben (Kundenzusammenführung):
 // rmm/engines.js hängt hier den minütlichen Freigabe-Lauf ein (Review kke-fern, Befund 4).
 let kickHandler = null;
@@ -216,5 +245,5 @@ function kick() {
 
 module.exports = {
   enabled, restricted, meshStateRefusal, nodeCustomers, grantsRefusal, shareGateRefusal, verifier, clearCache, isStatic,
-  onKick, kick, CACHE_MS, LOCKED_TEXT, WHY,
+  onKick, kick, noteGateVerdict, clearVerdicts, CACHE_MS, LOCKED_TEXT, WHY,
 };

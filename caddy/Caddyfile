@@ -35,6 +35,17 @@
 	request_header -X-Origin-App
 }
 
+# Nur Host remote (Review kke-fern2, Befund 3): MeshCentral läuft mit trustedProxy und liest die
+# Client-Adresse aus CF-Connecting-IP, sonst X-Forwarded-For, sonst X-Real-IP (webserver.js 1.3.1
+# Z. 7360–7365). Daran hängt die IP-Bindung seiner Relay-Cookies (checkCookieIp). Vom Client gesendet
+# zählt keiner davon; X-Forwarded-For setzt reverse_proxy danach selbst aus der echten Adresse.
+(strip_client_ip) {
+	request_header -CF-Connecting-IP
+	request_header -X-Real-IP
+	request_header -X-Forwarded-For
+	request_header -True-Client-IP
+}
+
 (security_headers) {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -144,6 +155,31 @@
 				# die Zieladresse samt ?login= URL-kodiert).
 				# Dritte Alternative: der Kalender-Abo-Link der Disposition (tickets /api/public/ical/ics_<Schlüssel>.ics) trägt den Schlüssel im Pfad.
 				request>uri regexp "^(/(?:d|u|s|share|f|t|h|p)/[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+|([?&](?:_gk|login|auth|rauth|rd|number)=)[^&#]*|^(/api/public/ical/ics_[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+" "${1}${2}${3}***"
+			}
+		}
+	}
+}
+
+# Zugriffsprotokoll des Hosts remote (Review kke-fern2, Befund 2), gleiche Datei wie accesslog: dort tragen
+# zusätzlich `c` (Einladung /sharing?c=, Relay-Cookie der Freigabeseite an devicefile.ashx?c=), `ws`
+# (noVNC: Relay-Adresse samt auth, URL-kodiert) und `key` ein Zugangsmittel. Eigenes Snippet, damit die
+# Protokolle der übrigen Hosts unverändert bleiben (dort heißt ein `c` etwas anderes).
+(accesslog_remote) {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20MiB
+			roll_keep 10
+			roll_keep_for 720h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>X-Internal-Auth delete
+				request>headers>Referer regexp "([?&](?:c|ws|key|login|auth|rauth|rd)=)[^&#]*" "${1}***"
+				resp_headers>Location regexp "([?&](?:c|ws|key|login|auth|rauth|rd)=)[^&#]*" "${1}***"
+				request>uri regexp "([?&](?:c|ws|key|login|auth|rauth|rd)=)[^&#]*" "${1}***"
 			}
 		}
 	}
@@ -736,13 +772,32 @@ https:// {
 remote.{$DOMAIN} {
 	import security_headers_hsts_replace
 	import hardening
-	import accesslog
+	import accesslog_remote
 
-	@remote_agent path /agent.ashx /meshrelay.ashx /devicefile.ashx /agenttransfer.ashx /agentdownload.ashx
+	# Öffentlich (ohne SSO) nur, was Agenten und die Relays der Fernsteuerung brauchen.
+	@remote_agent path /agent.ashx /meshrelay.ashx /agenttransfer.ashx /agentdownload.ashx
+	# Review kke-fern2, Befund 1: mit einem Relay-Cookie (auch dem einer Gerätefreigabe, die nur den
+	# Bildschirm erlaubt) öffnet `meshrelay.ashx?auth=…&tcpport=…&tcpaddr=…` (oder udpport) in MeshCentral
+	# 1.3.1 einen TCP-/UDP-Tunnel über das Gerät ins Kundennetz: meshrelay.js CreateMeshRelayEx prüft
+	# diesen Zweig (Z. 945) vor dem Gast-Zweig mit seiner Modusprüfung (Z. 1020–1051) und verlangt nur
+	# REMOTECONTROL oder RELAY (0x00200008, dieselbe Maske wie der Gast-Zweig). Agent und Weboberfläche
+	# schicken diese Parameter nie in der Adresse von meshrelay.ashx (Agent: p/id/rauth/nodeid, Browser:
+	# browser/p/nodeid/id/auth/slowrelay; Portweiterleitung der Oberfläche steckt tcpport ins Cookie, Zweig
+	# Z. 894). Express (qs) liest auch `tcpport[]`, `tcp%70ort` und Schlüssel ohne Wert — deshalb wird jeder
+	# Schlüssel abgewiesen, der tcp/udp oder ein %-Zeichen enthält. Kosten: MeshCentral Router mit
+	# Tunnel-Parametern in der Adresse geht hier nicht (Login-Token sind ohnehin aus).
+	@remote_tunnel {
+		path /meshrelay.ashx
+		expression `{http.request.uri.query}.matches("(?i)(^|&)[^=&]*(tcp|udp|%)")`
+	}
 	handle @remote_agent {
-		import strip_client_identity
-		reverse_proxy remote:4430 {
-			import upstream_retry
+		route {
+			import strip_client_identity
+			import strip_client_ip
+			respond @remote_tunnel 403
+			reverse_proxy remote:4430 {
+				import upstream_retry
+			}
 		}
 	}
 
@@ -752,6 +807,30 @@ remote.{$DOMAIN} {
 	}
 	handle @remote_agent_download {
 		import strip_client_identity
+		import strip_client_ip
+		reverse_proxy remote:4430 {
+			import upstream_retry
+		}
+	}
+
+	# devicefile.ashx (Review kke-fern2, Befund 2): öffentlich nur die WebSocket-Verbindung des Agenten
+	# (meshdevicefile.js Z. 289: `*/devicefile.ashx?id=…&rauth=…`; webserver.js Z. 7632 app.ws). Der
+	# Download im Browser (GET devicefile.ashx?c=<Relay-Cookie>, Z. 7633 handleDeviceFile: ohne IP-Bindung,
+	# ohne Ablauf und ohne Freigabe-Prüfung) läuft über SSO und die Schranke unten.
+	# Review kke-fern3, Befund 1: nur `Upgrade: websocket` reicht nicht — ohne das Token Upgrade in
+	# `Connection` erkennt reverse_proxy kein Upgrade (reverseproxy.go upgradeType), streicht den Upgrade-
+	# Kopf als Hop-Kopf und schickt einen normalen GET, den handleDeviceFile beantwortet. Deshalb alle drei:
+	# Connection mit Token Upgrade, Upgrade websocket, und `rauth`, das nur der Agent sendet. Dann reicht Caddy
+	# das Upgrade durch und Node gibt die Anfrage dem WebSocket-Weg (ungültiger Handshake → 400), nie handleDeviceFile.
+	@remote_agent_files {
+		path /devicefile.ashx
+		header_regexp devconn Connection (?i)(^|,)\s*upgrade\s*(,|$)
+		header_regexp devup Upgrade (?i)^websocket$
+		query rauth=*
+	}
+	handle @remote_agent_files {
+		import strip_client_identity
+		import strip_client_ip
 		reverse_proxy remote:4430 {
 			import upstream_retry
 		}
@@ -760,6 +839,7 @@ remote.{$DOMAIN} {
 	handle {
 		route {
 			import strip_client_identity
+			import strip_client_ip
 			reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
 
 			forward_auth authentik-server:9000 {

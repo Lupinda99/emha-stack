@@ -43,7 +43,8 @@ async function devicesOverview(pool, customerId, { q = "", limit = 100, offset =
             -- Fernsteuerungs-Recht, das MeshCentral nicht bestätigen kann (Filter ?filter=fernsteuerung der Attention):
             -- RMM-Angabe, deshalb nur mit rmm.view (sonst immer false).
             (${rmmP}::boolean AND EXISTS (SELECT 1 FROM rmm_remote_grants g JOIN rmm_agents ra ON ra.id = g.agent_id
-              WHERE ra.general_device_id = gd.id AND NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL)) AS mesh_unsynced,
+              WHERE ra.general_device_id = gd.id AND ((NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL)
+                OR (g.share_public_id IS NOT NULL AND g.share_removed_at IS NULL AND g.share_remove_failures >= 5 AND g.expires_at > now())))) AS mesh_unsynced,
             -- Abschluss-Fixrunde 3 (Review M6): Tags für den Tag-Filter von Kunde › Geräte gleich mit,
             -- statt die ganze Geräteliste ein zweites Mal zu laden.
             COALESCE((SELECT array_agg(t.name ORDER BY lower(t.name)) FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id

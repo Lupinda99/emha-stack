@@ -173,6 +173,8 @@ const RESET_REASONS = {
   vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", kundenkreis: "Kundenkreis geändert", profil: "Registrierungsprofil widerrufen",
   "authentik-deaktiviert": "Konto deaktiviert", "authentik-geloescht": "Konto gelöscht", offboarding: "Offboarding",
   "schalter-aus": "Fernsteuerung für Konten mit Kundenbeschränkung abgeschaltet",
+  "kundenkreis-beschraenkt": "Konto mit Kundenbeschränkung: Technikerbenutzer entfernt",
+  "kreis-unpruefbar": "Kundenkreis nicht prüfbar",
 };
 
 async function resetSessions(pool, agentIds, { actor = "", reason = "", logAudit = null } = {}) {
@@ -184,7 +186,9 @@ async function resetSessions(pool, agentIds, { actor = "", reason = "", logAudit
   // Der Aufräumlauf versucht das Löschen eines deaktivierten Kontos alle fünf Minuten erneut, solange
   // MeshCentral es nicht bestätigt — dann nicht jedes Mal wieder trennen (Review 2026-10-01). Die
   // Person kommt per SSO ohnehin nicht mehr hinein.
-  const cleanupRetry = actor === "Aufräumlauf" && String(reason).startsWith("authentik-");
+  // Ebenso beim Löschen des Technikerbenutzers eines beschränkten Kontos (Review kke-fern3, Befund 2; dort
+  // trennt ohnehin nur der erste Versuch).
+  const cleanupRetry = actor === "Aufräumlauf" && (String(reason).startsWith("authentik-") || reason === "kundenkreis-beschraenkt");
   const reuse = cleanupRetry ? "('queued', 'delivered', 'running', 'success')" : "('queued', 'delivered', 'running')";
   for (const agent of rows) {
     let r;
@@ -303,6 +307,9 @@ function register(app, {
     const open = restricted && remoteScope.enabled();
     const may = Boolean(user) && hasPermission(req, "rmm.remote.desktop");
     let why = null;
+    // Review kke-fern3, Befund 4: Entscheidung je Konto merken (der Hintergrund folgt ihr, lib/remote-scope.js).
+    if (may && !restricted) remoteScope.noteGateVerdict(pool, meshControl.meshUserFor(req.header("X-Authentik-Uid")), "unbeschraenkt");
+    else if (restricted) remoteScope.noteGateVerdict(pool, meshControl.meshUserFor(req.header("X-Authentik-Uid")), "beschraenkt");
     if (may && !restricted) return res.status(204).end();
     if (may && open) {
       why = await remoteScope.shareGateRefusal({

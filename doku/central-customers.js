@@ -893,7 +893,9 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
                  FROM rmm_remote_grants g JOIN rmm_agents a ON a.id = g.agent_id
                  LEFT JOIN general_devices gd ON gd.id = a.general_device_id
                  JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
-                WHERE NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
+                WHERE (NOT g.mesh_synced AND g.mesh_missing_since IS NOT NULL
+                       -- Gerätefreigabe, die sich 5-mal nicht löschen ließ (lib/mesh-users.js retryShareRemovals)
+                       OR (g.share_public_id IS NOT NULL AND g.share_removed_at IS NULL AND g.share_remove_failures >= 5 AND g.expires_at > now()))
                   AND NOT (gd.id IS NULL AND (a.status IN ('revoked', 'disabled') OR a.retired_at IS NOT NULL))
                 GROUP BY a.customer_id, COALESCE('g' || gd.id::text, 'a' || a.id::text)) x
         GROUP BY x.customer_id`
