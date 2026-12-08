@@ -71,12 +71,22 @@ test("Mitgelieferte Profile: gültig, FortiGate/Synology/UniFi, gleich mit der M
 });
 
 test("Ziel-Adresse: IP-Literale nur privat, Namen löst erst der Agent auf", () => {
-  for (const h of ["10.0.0.1", "172.16.5.4", "172.31.255.255", "192.168.178.1", "169.254.1.1", "fd00::1", "fe80::1", "drucker-og", "nas.firma.local"]) {
+  for (const h of ["10.0.0.1", "172.16.5.4", "172.31.255.254", "192.168.178.1", "10.1.255.1", "drucker-og", "nas.firma.local"]) {
     assert.equal(so.hostAllowed(h), true, h);
   }
-  for (const h of ["8.8.8.8", "172.32.0.1", "1.1.1.1", "127.0.0.1", "0.0.0.0", "100.64.0.1", "2001:db8::1", "::1", "224.0.0.1", "255.255.255.255"]) {
+  // Review 12-08 Nr. 4: Link-Local (169.254/16, auch 169.254.169.254) und Netz-/Broadcast-Endungen .0/.255 nicht.
+  for (const h of ["8.8.8.8", "172.32.0.1", "1.1.1.1", "127.0.0.1", "0.0.0.0", "100.64.0.1", "224.0.0.1", "255.255.255.255",
+    "169.254.1.1", "169.254.169.254", "192.168.1.255", "192.168.1.0", "10.0.0.255", "172.31.255.255"]) {
     assert.equal(so.hostAllowed(h), false, h);
   }
+  // Review Nr. 7: IPv6 noch nicht unterstützt — klare Meldung statt „Adresse ungültig“.
+  for (const h of ["fd00::1", "fe80::1", "2001:db8::1", "::1"]) {
+    assert.equal(so.hostAllowed(h), false, h);
+    assert.match(so.hostProblem(h), /IPv6/, h);
+  }
+  assert.match(so.hostProblem("8.8.8.8"), /private/);
+  assert.match(so.hostProblem("192.168.1.255"), /Broadcast|Netzadresse/);
+  assert.equal(so.hostProblem("nas.firma.local"), null);
 });
 
 test("Heartbeat: OID-Liste je Ziel, nur für Agenten ab 2.9", () => {
@@ -150,6 +160,48 @@ test("Eingang: Zähler als Rate je Sekunde, Überlauf und Neustart", () => {
     const x = so.ingestOids(PROFILE.oids, values, { counters, at }, new Date(T0));
     assert.equal(x.oids.find((o) => o.label === "Empfang").value, null, String(at));
   }
+});
+
+test("Review Nr. 1: Counter32-Rücksprung nach Neustart ist kein Überlauf (kein Fehlalarm)", () => {
+  const prevAt = new Date(T0 - 300000);
+  const empfang = (r) => r.oids.find((o) => o.label === "Empfang");
+  const one = (v, prev, opts) => so.ingestOids(PROFILE.oids, [{ q: "1.3.6.1.4.1.9.3", oid: "1.3.6.1.4.1.9.3.1", type: "counter32", v }],
+    { counters: { "1.3.6.1.4.1.9.3.1": prev }, at: prevAt }, new Date(T0), opts);
+  // Mitten im Zählbereich zurück auf fast 0: Neustart → Messpunkt verworfen, nicht 14 Mio/s.
+  for (const r of [one(5, 1e9), one(100, 2e9), one(1e9, 3e9)]) assert.deepEqual([empfang(r).value, empfang(r).state], [null, "unknown"]);
+  // Echter Überlauf (knapp unter 2^32 → knapp über 0), Gerät läuft länger als der Abstand: Rate.
+  assert.equal(empfang(one(299704, 4294967000, { uptimeSec: 86400 })).value, 1000);
+  // Gleiches Bild, aber Gerät läuft erst seit 100 s → Neustart, verwerfen.
+  assert.equal(empfang(one(299704, 4294967000, { uptimeSec: 100 })).value, null);
+});
+
+test("Review Nr. 3/6: Walk-Dubletten zählen einmal; älteres Paket (Postausgang) ändert die Zählerbasis nicht", () => {
+  const dup = [1, 2, 1, 2].map((i) => ({ q: "1.3.6.1.4.1.9.2", oid: `1.3.6.1.4.1.9.2.${i}`, type: "integer", v: 5 }));
+  assert.equal(so.ingestOids(PROFILE.oids, dup, null, new Date(T0)).oids.find((o) => o.label === "Clients").value, 10);
+  const prev = { counters: { "1.3.6.1.4.1.9.3.1": 1000 }, at: new Date(T0) };
+  const older = so.ingestOids(PROFILE.oids, [{ q: "1.3.6.1.4.1.9.3", oid: "1.3.6.1.4.1.9.3.1", type: "counter32", v: 900 }], prev, new Date(T0 - 600000));
+  assert.equal(older.oids.find((o) => o.label === "Empfang").value, null);
+  assert.deepEqual(older.counters, prev.counters, "Basis bleibt");
+  assert.equal(older.countersAt, prev.at.toISOString());
+  const fresh = so.ingestOids(PROFILE.oids, [{ q: "1.3.6.1.4.1.9.3", oid: "1.3.6.1.4.1.9.3.1", type: "counter32", v: 301000 }], prev, new Date(T0 + 300000));
+  assert.equal(fresh.oids.find((o) => o.label === "Empfang").value, 1000);
+  assert.equal(fresh.countersAt, new Date(T0 + 300000).toISOString());
+  // agent-extras: Sammelzeit des Pakets (korrigiert, höchstens jetzt) statt Empfangszeit.
+  const src = fs.readFileSync(path.join(__dirname, "rmm", "agent-extras.js"), "utf8");
+  assert.match(src, /async function ingestSnmp\(pool, agent, list, collectedAt\)/);
+  assert.match(src, /countersAt/);
+  assert.match(fs.readFileSync(path.join(__dirname, "rmm", "agent-api.js"), "utf8"), /agentExtras\.ingestSnmp\(pool, agent, m\.snmp, correctedAt\)/);
+});
+
+test("Review Nr. 8: nichts gemessen → Check unbekannt statt grün", () => {
+  const now = new Date(T0);
+  const base = { type: "snmp_oid_threshold", params: {} };
+  const data = so.ingestOids(PROFILE.oids, [{ q: "1.3.6.1.4.1.9.1.0", oid: "1.3.6.1.4.1.9.1.0", type: "error", v: "Keine SNMP-Antwort" }], null, now);
+  const r = checks.evaluateSnmp(base, { ok: true, collected_at: now.toISOString(), data: { oids: data.oids } }, now);
+  assert.deepEqual([r.failed, r.unknown, r.value], [false, true, "unbekannt: keine Werte"]);
+  const v = checks.snmpVerdict(base, { ok: true, collected_at: new Date(T0 - 60000).toISOString(), data: { oids: data.oids } }, now);
+  assert.equal(v.unknown, true);
+  assert.equal(v.sampleAt, null, "unbekannt zählt nicht als Messung");
 });
 
 test("Eingang: unvertrauenswürdige Antworten (Typen, Längen, Mengen)", () => {
@@ -349,8 +401,7 @@ test("Routen: ohne Feld oidProfileId bleibt die Zuordnung; alter Poller darf ein
   const { d, queries } = deps(async (sql) => {
     if (/FROM general_devices WHERE id/.test(sql)) return [{ id: 5, customer_id: 2, name: "FW" }];
     if (/FROM rmm_agents WHERE id/.test(sql)) return [{ id: 9, agent_version: "2.8.0" }];
-    if (/SELECT id FROM rmm_snmp_targets WHERE general_device_id/.test(sql)) return [{ id: 11 }];
-    if (/oid_profile_id IS NOT NULL/.test(sql)) return hasProfile ? [{ "?column?": 1 }] : [];
+    if (/FROM rmm_snmp_targets WHERE general_device_id/.test(sql)) return [{ id: 11, host: "192.168.1.1", poller_agent_id: 9, oid_profile_id: hasProfile ? 4 : null }];
     return [];
   });
   snmpRoutes.register(app, d);
@@ -368,6 +419,33 @@ test("Routen: ohne Feld oidProfileId bleibt die Zuordnung; alter Poller darf ein
   await app.routes["PUT /api/devices/:id/snmp"]({ params: { id: "5" }, body: { ...body, oidProfileId: null } }, res);
   assert.equal(res.code, 200);
   assert.match(queries.filter((q) => /^UPDATE rmm_snmp_targets/.test(q.sql)).pop().sql, /oid_profile_id = \$6/, "null entfernt das Profil");
+});
+
+test("Review Nr. 2: neue Adresse oder anderer Poller nur mit neu eingegebener Community", async () => {
+  const app = fakeApp();
+  const { d, queries } = deps(async (sql, params) => {
+    if (/FROM general_devices WHERE id/.test(sql)) return [{ id: 5, customer_id: 2, name: "FW" }];
+    if (/FROM rmm_agents WHERE id/.test(sql)) return [{ id: params[0], agent_version: "2.9.0" }];
+    if (/FROM rmm_snmp_targets WHERE general_device_id/.test(sql)) return [{ id: 11, host: "192.168.1.1", poller_agent_id: 9, oid_profile_id: null }];
+    return [];
+  });
+  snmpRoutes.register(app, d);
+  const put = async (body) => { const res = fakeRes(); await app.routes["PUT /api/devices/:id/snmp"]({ params: { id: "5" }, body }, res); return res; };
+  const base = { host: "192.168.1.1", profile: "generic", pollerAgentId: 9 };
+  let res = await put({ ...base, host: "192.168.1.66" });
+  assert.equal(res.code, 400);
+  assert.match(res.body.error, /Community neu eingeben/);
+  assert.ok(!queries.some((q) => /^UPDATE rmm_snmp_targets/.test(q.sql)), "nichts gespeichert");
+  // Groß/klein bei Namen ist dieselbe Adresse.
+  res = await put({ ...base });
+  assert.equal(res.code, 200);
+  res = await put({ ...base, pollerAgentId: 12 });
+  assert.equal(res.code, 400, "anderer Poller");
+  assert.match(res.body.error, /Community neu eingeben/);
+  res = await put({ ...base, host: "192.168.1.66", community: "neu-123" });
+  assert.equal(res.code, 200, "mit neuer Community erlaubt");
+  const ui = fs.readFileSync(path.join(__dirname, "public", "rmm-device-ui.js"), "utf8");
+  assert.match(ui, /neue Adresse oder anderer Agent: Community neu eingeben/);
 });
 
 test("Oberfläche: Profile bei den Checks, Zuordnung und Werte am Gerät, Zustand mit Wort", () => {

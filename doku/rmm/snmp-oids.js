@@ -125,23 +125,28 @@ const BUILTIN_PROFILES = [
 // --- Ziel-Adresse ------------------------------------------------------------------------------------
 
 const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+// Private IPv4-Netze (RFC 1918). Link-Local 169.254/16 nicht (Review 12-08 Nr. 4: 169.254.169.254 ist der
+// Metadatendienst virtueller Maschinen), Endungen .0/.255 nicht (Netz-/Broadcast-Adresse in /24-Netzen).
 function privateIpv4(ip) {
   const [a, b] = ip.split(".").map(Number);
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
-function privateIpv6(ip) {
-  const first = parseInt((ip.split(":")[0] || "0"), 16);
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
-}
-// IP-Literale nur aus privaten Netzen (keine Abfrage beliebiger Hosts im Internet); Namen löst der Agent auf
-// und prüft dann dieselbe Regel (Core/SnmpRules.cs IsPrivate).
-function hostAllowed(host) {
+// Fehlertext zur Ziel-Adresse oder null. IP-Literale nur aus privaten Netzen (keine Abfrage beliebiger Hosts im
+// Internet); IPv6 noch nicht (Review Nr. 7, der Agent fragt nur IPv4 ab); Namen löst der Agent auf und prüft dann
+// dieselbe Regel (Core/SnmpRules.cs IsPrivate).
+function hostProblem(host) {
   const h = String(host || "");
   const v = net.isIP(h);
-  if (v === 4) return privateIpv4(h);
-  if (v === 6) return privateIpv6(h.toLowerCase());
-  return HOST.test(h) && !/^[0-9.]+$/.test(h);
+  if (v === 6 || (v === 0 && h.includes(":"))) return "IPv6-Adressen gehen für SNMP noch nicht – IPv4-Adresse oder Gerätenamen eintragen.";
+  if (v === 4) {
+    if (!privateIpv4(h)) return "Nur private Adressen im Netz des Kunden (10.x, 172.16–31.x, 192.168.x) oder ein Gerätename.";
+    if (/\.(0|255)$/.test(h)) return "Netzadresse oder Broadcast (.0/.255) geht nicht – die Adresse des Geräts eintragen.";
+    return null;
+  }
+  if (!HOST.test(h) || /^[0-9.]+$/.test(h)) return "Adresse ungültig.";
+  return null;
 }
+const hostAllowed = (host) => hostProblem(host) === null;
 
 // --- Heartbeat --------------------------------------------------------------------------------------
 
@@ -156,24 +161,43 @@ const NUM_TYPES = ["integer", "counter32", "counter64", "gauge", "timeticks"];
 const TEXT_TYPES = ["string", "oid", "ip"];
 const round = (n) => Math.round(n * 100) / 100;
 
+// Counter32-Überlauf nur, wenn der vorige Stand im obersten Viertel und der neue im untersten lag und das Gerät
+// nicht seit dem vorigen Messpunkt neu gestartet ist (Review 12-08 Nr. 1). Sonst ist der Rücksprung ein Neustart
+// oder eine Zurücksetzung: Messpunkt verwerfen statt Milliarden je Sekunde zu melden.
+const C32 = 4294967296;
+function counterDelta(cur, prev, type, dt, uptimeSec) {
+  if (typeof prev !== "number") return NaN;
+  if (cur >= prev) return cur - prev;
+  const wrap = type === "counter32" && prev > C32 * 0.75 && prev < C32 && cur < C32 * 0.25
+    && !(typeof uptimeSec === "number" && uptimeSec < dt);
+  return wrap ? cur + C32 - prev : NaN;
+}
+
 // Rohwerte des Agenten (oidValues) gegen das zugeordnete Profil lesen. prev = {counters, at} der vorigen
-// Messung (für Raten). Ergebnis {oids, counters} oder null (kein Array).
-function ingestOids(profileOids, values, prev, now = new Date()) {
+// Messung (für Raten), now = Sammelzeit dieses Pakets, opts.uptimeSec = Laufzeit des Geräts (sysUpTime).
+// Ein Paket, das älter ist als die Zählerbasis (nachgereicht aus dem Postausgang, Review Nr. 6), rechnet keine
+// Rate und lässt die Basis stehen. Ergebnis {oids, counters, countersAt} oder null (kein Array).
+function ingestOids(profileOids, values, prev, now = new Date(), opts = {}) {
   if (!Array.isArray(values)) return null;
   const defs = (Array.isArray(profileOids) ? profileOids : []).filter((d) => d && oidValid(d.oid)).slice(0, LIMITS.maxOids);
-  const byQ = new Map(defs.map((d) => [d.oid, { rows: [], error: "" }]));
+  const byQ = new Map(defs.map((d) => [d.oid, { rows: [], seen: new Set(), error: "" }]));
   for (const r of values.slice(0, LIMITS.maxValues)) {
     if (!r || typeof r !== "object") continue;
     const slot = byQ.get(r.q);
     if (!slot) continue;                                     // nicht im Profil: verworfen
     if (r.type === "error") { slot.error = clean(typeof r.v === "string" ? r.v : "Fehler", 60); continue; }
     if (typeof r.oid !== "string" || !oidValid(r.oid) || (r.oid !== r.q && !r.oid.startsWith(`${r.q}.`))) continue;
+    if (slot.seen.has(r.oid)) continue;                      // Walk-Dublette (Gerät läuft im Kreis, Review Nr. 3)
+    slot.seen.add(r.oid);
     if (NUM_TYPES.includes(r.type) && typeof r.v === "number" && Number.isFinite(r.v)) slot.rows.push({ oid: r.oid, type: r.type, n: r.v });
     else if (TEXT_TYPES.includes(r.type) && typeof r.v === "string") slot.rows.push({ oid: r.oid, type: r.type, s: clean(r.v, 200) });
     else if (r.type === "none") slot.rows.push({ oid: r.oid, type: "none" });
   }
   const prevCounters = prev && prev.counters && typeof prev.counters === "object" ? prev.counters : {};
-  const dt = prev && prev.at ? (now - new Date(prev.at)) / 1000 : NaN;
+  const prevAt = prev && prev.at ? new Date(prev.at) : null;
+  const dt = prevAt ? (now - prevAt) / 1000 : NaN;
+  const older = !!prevAt && !(dt > 0);
+  const uptimeSec = typeof opts.uptimeSec === "number" ? opts.uptimeSec : null;
   const counters = {};
   const out = [];
   for (const d of defs) {
@@ -194,9 +218,7 @@ function ingestOids(profileOids, values, prev, now = new Date()) {
         if (d.kind === "bool") nums.push(r.n === 1 ? 1 : 0);
         else if (d.kind === "counter") {
           if (Object.keys(counters).length < LIMITS.maxValues) counters[r.oid] = r.n;
-          const p = prevCounters[r.oid];
-          let delta = typeof p === "number" ? r.n - p : NaN;
-          if (delta < 0 && r.type === "counter32" && p <= 4294967296) delta += 4294967296;
+          const delta = counterDelta(r.n, prevCounters[r.oid], r.type, dt, uptimeSec);
           if (!(delta >= 0) || !(dt >= RATE_MIN_S && dt <= RATE_MAX_S)) { missing = true; continue; }
           nums.push(delta / dt);
         } else nums.push(r.n);
@@ -217,7 +239,8 @@ function ingestOids(profileOids, values, prev, now = new Date()) {
       ...(error ? { error } : {}),
     });
   }
-  return { oids: out, counters };
+  if (older) return { oids: out, counters: prevCounters, countersAt: prevAt.toISOString() };
+  return { oids: out, counters, countersAt: now.toISOString() };
 }
 
 // --- Urteil für den Check snmp_oid_threshold ---------------------------------------------------------
@@ -235,10 +258,12 @@ function evaluate(check, data) {
     return { failed: true, value: bad.map((o) => `${fmt(o)} (${o.warnAbove !== undefined && o.value > o.warnAbove ? `über ${o.warnAbove}` : `unter ${o.warnBelow}`})`).join("; ").slice(0, 300) };
   }
   const known = list.filter((o) => o.state === "ok").length;
-  return { failed: false, value: known ? `${known} ${known === 1 ? "Wert" : "Werte"} in Ordnung` : "keine Werte" };
+  // Nichts gemessen (nur Fehler/leer): unbekannt statt grün (Review Nr. 8).
+  if (!known) return { failed: false, unknown: true, value: "unbekannt: keine Werte" };
+  return { failed: false, value: `${known} ${known === 1 ? "Wert" : "Werte"} in Ordnung` };
 }
 
 module.exports = {
   PROFILE_KINDS, KINDS, AGGS, LIMITS, MIN_AGENT, BUILTIN_PROFILES,
-  oidValid, validateProfile, hostAllowed, watchOids, agentSupportsOids, ingestOids, evaluate,
+  oidValid, validateProfile, hostAllowed, hostProblem, watchOids, agentSupportsOids, ingestOids, evaluate,
 };

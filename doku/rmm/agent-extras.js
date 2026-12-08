@@ -107,15 +107,19 @@ function normalizeVms(list) {
 }
 
 // SNMP-Ergebnisse: nur für Ziele, deren Poller wirklich dieser Agent ist.
-async function ingestSnmp(pool, agent, list) {
+// collectedAt: korrigierte Sammelzeit des Pakets (agent-api.js, lib/clock-skew.js) — Grundlage der Zähler-Raten,
+// gedeckelt auf jetzt; ohne Angabe die Empfangszeit (Review 12-08 Nr. 6).
+async function ingestSnmp(pool, agent, list, collectedAt) {
   if (!Array.isArray(list) || !list.length) return;
   const ids = list.map((r) => Number(r?.id)).filter(Number.isInteger).slice(0, 100);
   if (!ids.length) return;
   // Mit OID-Profil und vorigem Stand (Zählerstände für die Rate, rmm/snmp-oids.js).
   const own = new Map((await pool.query(
-    `SELECT t.id, p.oids AS oid_profile_oids, s.collected_at AS prev_at, s.data -> 'counters' AS prev_counters
+    `SELECT t.id, p.oids AS oid_profile_oids, COALESCE((s.data ->> 'countersAt')::timestamptz, s.collected_at) AS prev_at, s.data -> 'counters' AS prev_counters
        FROM rmm_snmp_targets t LEFT JOIN rmm_snmp_profiles p ON p.id = t.oid_profile_id LEFT JOIN rmm_snmp_status s ON s.target_id = t.id
       WHERE t.poller_agent_id = $1 AND t.id = ANY($2::int[])`, [agent.id, ids])).rows.map((r) => [r.id, r]));
+  const at = collectedAt ? Date.parse(collectedAt) : NaN;
+  const sampleAt = new Date(Number.isFinite(at) ? Math.min(at, Date.now()) : Date.now());
   for (const r of list) {
     const id = Number(r?.id);
     const target = own.get(id);
@@ -123,8 +127,9 @@ async function ingestSnmp(pool, agent, list) {
     // Eigene OIDs: nur Werte zu OIDs des zugeordneten Profils; ein Agent < 2.9 schickt keine (oidsMissing).
     let oidPart = {};
     if (Array.isArray(target.oid_profile_oids) && r.ok === true) {
-      const got = snmpOids.ingestOids(target.oid_profile_oids, r.oidValues, { counters: target.prev_counters, at: target.prev_at }, new Date());
-      oidPart = got ? { oids: got.oids, counters: got.counters } : { oidsMissing: true };
+      const got = snmpOids.ingestOids(target.oid_profile_oids, r.oidValues, { counters: target.prev_counters, at: target.prev_at }, sampleAt,
+        { uptimeSec: num(r.uptimeSec) });
+      oidPart = got ? { oids: got.oids, counters: got.counters, countersAt: got.countersAt } : { oidsMissing: true };
     }
     const data = {
       sysName: str(r.sysName, 200), sysDescr: str(r.sysDescr, 200), uptimeSec: num(r.uptimeSec),

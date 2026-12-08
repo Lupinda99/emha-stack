@@ -61,7 +61,7 @@ internal static class SnmpOidPoller
                 catch (Exception ex) { values.Add(SnmpRules.Error(r.Oid, ex.Message)); break; }
                 if (next.Count == 0) break;
                 var vb = next[0];
-                if (vb.Value is null || vb.Oid == current || !SnmpRules.Under(vb.Oid, r.Oid) || !SnmpRules.OidValid(vb.Oid)) break;
+                if (vb.Value is null || !SnmpRules.Under(vb.Oid, r.Oid) || !SnmpRules.OidValid(vb.Oid) || SnmpRules.CompareOid(vb.Oid, current) <= 0) break;
                 values.Add(SnmpRules.ToValue(r.Oid, vb));
                 current = vb.Oid;
             }

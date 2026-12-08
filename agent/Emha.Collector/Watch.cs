@@ -87,6 +87,7 @@ internal static class Watch
     private static List<SnmpTarget> ReadSnmp(JsonElement obj)
     {
         var list = new List<SnmpTarget>();
+        var oidTargets = 0;
         if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty("snmp", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
         foreach (var e in arr.EnumerateArray())
         {
@@ -97,7 +98,7 @@ internal static class Watch
             var community = e.TryGetProperty("community", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() ?? "" : "";
             var profile = e.TryGetProperty("profile", out var pr) && pr.ValueKind == JsonValueKind.String ? pr.GetString() ?? "generic" : "generic";
             if (id <= 0 || host.Length is 0 or > 253 || community.Length is 0 or > 64) continue;
-            list.Add(new SnmpTarget(id, host, community, profile, Core.SnmpRules.ReadOids(e)));
+            list.Add(new SnmpTarget(id, host, community, profile, Core.SnmpRules.ReadOids(e, ref oidTargets)));
             if (list.Count >= 100) break;
         }
         return list;

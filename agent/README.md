@@ -675,8 +675,8 @@ rechnet doku (`rmm/snmp-oids.js`, Check `snmp_oid_threshold`).
 
 - `Core/SnmpWire.cs`: BER aus `Tools/SnmpClient.cs` herausgelöst (plattformneutral geprüft), Counter64 über
   `long.MaxValue` → kein Wert, nie eine Ausnahme bei kaputten Paketen, höchstens 64 Werte je Paket.
-- `Core/SnmpRules.cs`: OID-Regel (gleich mit doku `oidValid`), **Ziel nur private Adressen** (10/8, 172.16/12,
-  192.168/16, 169.254/16, fc00::/7, fe80::/10; nach Namensauflösung) — gilt ab 2.9 für alle SNMP-Ziele; Texte ohne
+- `Core/SnmpRules.cs`: OID-Regel (gleich mit doku `oidValid`), **Ziel nur private IPv4-Adressen** (10/8, 172.16/12,
+  192.168/16; nicht 169.254/16, nicht .0/.255, kein IPv6; nach Namensauflösung) — gilt ab 2.9 für alle SNMP-Ziele; Texte ohne
   Steuerzeichen, ≤ 200 Zeichen.
 - `Core/SnmpOidPoller.cs`: GET in Paketen zu 8 (bei SNMP-Fehler einzeln nach), Walk ≤ 32 Zeilen je OID, ≤ 24 OIDs
   und ≤ 256 Werte je Ziel, 20 s je Ziel; Fehler/Zeitlimit als Eintrag `type: "error"` der OID.

@@ -13,6 +13,8 @@ namespace Emha.Collector.Core;
 internal static class SnmpRules
 {
     public const int MaxOids = 24;          // OIDs je Ziel
+    public const int MaxOidTargets = 10;    // Ziele mit eigenen OIDs je Agent (gleich mit doku LIMITS.maxOidTargets)
+    public const int Parallel = 8;          // gleichzeitig abgefragte SNMP-Ziele
     public const int MaxWalkRows = 32;      // Zeilen je Walk
     public const int MaxValues = 256;       // Werte je Ziel insgesamt
     public const int GetBatch = 8;          // OIDs je GET-Paket
@@ -38,24 +40,35 @@ internal static class SnmpRules
     public static bool Under(string instance, string requested) =>
         instance == requested || instance.StartsWith(requested + ".", StringComparison.Ordinal);
 
-    // Ziel nur aus privaten Netzen: IPv4 10/8, 172.16/12, 192.168/16, 169.254/16; IPv6 fc00::/7, fe80::/10.
-    // Kein Loopback, kein Internet (Spec: keine Abfrage beliebiger Hosts).
+    // Ziel nur aus privaten IPv4-Netzen (RFC 1918): 10/8, 172.16/12, 192.168/16 — gleich mit doku snmp-oids.js
+    // hostProblem. Kein Loopback, kein Internet (Spec), kein Link-Local 169.254/16 (169.254.169.254 = Metadatendienst
+    // virtueller Maschinen), keine Endung .0/.255 (Netz-/Broadcast-Adresse in /24-Netzen), kein IPv6 (noch nicht
+    // unterstützt; Review 12-08 Nr. 4 und 7).
     public static bool IsPrivate(IPAddress ip)
     {
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
         var b = ip.GetAddressBytes();
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-            return (b[0] & 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] & 0xC0) == 0x80);
-        return false;
+        if (b[3] is 0 or 255) return false;
+        return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
     }
 
-    // Erste private Adresse einer Namensauflösung (IPv4 zuerst), sonst null.
-    public static IPAddress? PickPrivate(IEnumerable<IPAddress> addresses)
+    // Erste private Adresse einer Namensauflösung, sonst null.
+    public static IPAddress? PickPrivate(IEnumerable<IPAddress> addresses) =>
+        addresses.Select(a => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a).FirstOrDefault(IsPrivate);
+
+    // OIDs numerisch vergleichen (Walk muss streng aufsteigen, Review Nr. 3); "1.3.6.1.10" > "1.3.6.1.9".
+    public static int CompareOid(string a, string b)
     {
-        var list = addresses.Where(IsPrivate).ToList();
-        return list.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? list.FirstOrDefault();
+        var x = a.Split('.');
+        var y = b.Split('.');
+        for (var i = 0; i < Math.Min(x.Length, y.Length); i++)
+        {
+            ulong.TryParse(x[i], out var u);
+            ulong.TryParse(y[i], out var v);
+            if (u != v) return u.CompareTo(v);
+        }
+        return x.Length.CompareTo(y.Length);
     }
 
     // Text aus einer Antwort: ohne Steuerzeichen, höchstens 200 Zeichen.
@@ -73,7 +86,18 @@ internal static class SnmpRules
         return sb.ToString();
     }
 
-    // "oids" eines SNMP-Ziels aus dem Heartbeat: nur gültige, ohne Doppel, höchstens 24.
+    // "oids" eines SNMP-Ziels aus dem Heartbeat: nur gültige, ohne Doppel, höchstens 24. oidTargets zählt die Ziele
+    // mit OIDs über einen Heartbeat; ab MaxOidTargets bekommt ein Ziel keine mehr — die Grenze des Servers hält der
+    // Agent selbst ein (Review Nr. 5).
+    public static List<OidRequest> ReadOids(JsonElement target, ref int oidTargets)
+    {
+        var list = ReadOids(target);
+        if (list.Count == 0) return list;
+        if (oidTargets >= MaxOidTargets) return new List<OidRequest>();
+        oidTargets++;
+        return list;
+    }
+
     public static List<OidRequest> ReadOids(JsonElement target)
     {
         var list = new List<OidRequest>();

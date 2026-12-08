@@ -42,12 +42,18 @@ public sealed class SnmpRulesTests
     [Theory]
     [InlineData("10.0.0.1", true)]
     [InlineData("172.16.5.4", true)]
-    [InlineData("172.31.255.255", true)]
+    [InlineData("172.31.255.254", true)]
     [InlineData("192.168.178.1", true)]
-    [InlineData("169.254.1.1", true)]
-    [InlineData("fd00::1", true)]
-    [InlineData("fe80::1", true)]
+    [InlineData("10.1.255.1", true)]
     [InlineData("::ffff:192.168.1.1", true)]
+    // Review 12-08 Nr. 4/7: Link-Local (Metadatendienst), Netz-/Broadcast-Endung, IPv6 (noch nicht unterstützt).
+    [InlineData("169.254.1.1", false)]
+    [InlineData("169.254.169.254", false)]
+    [InlineData("192.168.1.255", false)]
+    [InlineData("192.168.1.0", false)]
+    [InlineData("172.31.255.255", false)]
+    [InlineData("fd00::1", false)]
+    [InlineData("fe80::1", false)]
     [InlineData("8.8.8.8", false)]
     [InlineData("172.32.0.1", false)]
     [InlineData("127.0.0.1", false)]
@@ -65,6 +71,7 @@ public sealed class SnmpRulesTests
         var pick = SnmpRules.PickPrivate(new[] { IPAddress.Parse("8.8.8.8"), IPAddress.Parse("fd00::5"), IPAddress.Parse("192.168.1.9") });
         Assert.Equal(IPAddress.Parse("192.168.1.9"), pick);
         Assert.Null(SnmpRules.PickPrivate(new[] { IPAddress.Parse("8.8.8.8") }));
+        Assert.Null(SnmpRules.PickPrivate(new[] { IPAddress.Parse("fd00::5") }));   // nur IPv4
     }
 
     [Fact]
@@ -184,6 +191,7 @@ public sealed class SnmpRulesTests
         public int Calls;
         public Func<string[], Exception?>? FailGet;
         public bool LoopWalk;
+        public bool PingPong;
 
         public Task<List<SnmpWire.VarBind>> GetAsync(params string[] oids)
         {
@@ -197,6 +205,13 @@ public sealed class SnmpRulesTests
         {
             Calls++;
             if (LoopWalk) return Task.FromResult(new List<SnmpWire.VarBind> { new(oid, 1L, 0x02) });
+            // Kaputtes Gerät: A → B → A → B … (Review Nr. 3).
+            if (PingPong)
+            {
+                const string b = "1.3.6.1.4.1.9.2";
+                var n = oid == b + ".1" ? b + ".2" : b + ".1";
+                return Task.FromResult(new List<SnmpWire.VarBind> { new(n, 1L, 0x02) });
+            }
             var next = Mib.Keys.FirstOrDefault(k => CompareOid(k, oid) > 0);
             return Task.FromResult(next is null ? new List<SnmpWire.VarBind> { new(oid, null, 0x82) } : new List<SnmpWire.VarBind> { Mib[next] });
         }
@@ -244,6 +259,23 @@ public sealed class SnmpRulesTests
         var l = await SnmpOidPoller.CollectAsync(loop, new[] { Walk("1.3.6.1.4.1.9.2") }, TimeSpan.FromSeconds(20));
         Assert.Empty(l);   // Gerät antwortet immer mit derselben OID: kein Fortschritt, Schluss
         Assert.Equal(1, loop.Calls);
+        // A → B → A: nur streng aufsteigend, die Rückkehr zu A beendet den Walk.
+        var pp = new FakeAgent { PingPong = true };
+        var r = await SnmpOidPoller.CollectAsync(pp, new[] { Walk("1.3.6.1.4.1.9.2") }, TimeSpan.FromSeconds(20));
+        Assert.Equal(new[] { "1.3.6.1.4.1.9.2.1", "1.3.6.1.4.1.9.2.2" }, r.Select(x => x.Oid).ToArray());
+        Assert.True(SnmpRules.CompareOid("1.3.6.1.10", "1.3.6.1.9") > 0, "numerisch, nicht als Text");
+        Assert.True(SnmpRules.CompareOid("1.3.6.1.9.1", "1.3.6.1.9") > 0);
+    }
+
+    [Fact]
+    public void Agent_enforces_the_limit_of_targets_with_oids()
+    {
+        var n = 0;
+        var got = Enumerable.Range(1, 15).Select(_ => SnmpRules.ReadOids(Target("{\"id\":1,\"oids\":[{\"oid\":\"1.3.6.1.4.1.9.1.0\"}]}"), ref n)).ToList();
+        Assert.Equal(SnmpRules.MaxOidTargets, got.Count(g => g.Count > 0));
+        Assert.All(got.Skip(SnmpRules.MaxOidTargets), g => Assert.Empty(g));
+        Assert.Equal(SnmpRules.MaxOidTargets, n);
+        Assert.Equal(10, SnmpRules.MaxOidTargets);   // gleich mit doku snmp-oids.js LIMITS.maxOidTargets
     }
 
     [Fact]

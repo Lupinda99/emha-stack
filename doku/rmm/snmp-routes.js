@@ -11,7 +11,6 @@ const { snmpAad } = require("./agent-extras");
 const snmpOids = require("./snmp-oids");
 
 const PROFILES = ["generic", "printer", "ups", "switch"];
-const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 const intId = (v) => {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
   return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null;
@@ -124,8 +123,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const pollerId = Number(b.pollerAgentId);
     const community = String(b.community || "");
     // Prüfen, bevor irgendetwas gespeichert wird (ablehnender Schritt).
-    if (!HOST.test(host)) return res.status(400).json({ error: "Adresse ungültig." });
-    if (!snmpOids.hostAllowed(host)) return res.status(400).json({ error: "Nur private Adressen im Netz des Kunden (10.x, 172.16–31.x, 192.168.x, fd…/fe80…) oder ein Gerätename." });
+    const hostError = snmpOids.hostProblem(host);
+    if (hostError) return res.status(400).json({ error: hostError });
     if (!PROFILES.includes(profile)) return res.status(400).json({ error: "Unbekanntes Profil." });
     if (community && !/^[\x21-\x7e]{1,64}$/.test(community)) return res.status(400).json({ error: "Community: 1 bis 64 druckbare Zeichen." });
     const noOidProfile = b.oidProfileId === undefined || b.oidProfileId === null || b.oidProfileId === "";
@@ -142,13 +141,19 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
         [poller.id, deviceId])).rows[0] || {}).n || 0;
       if (busy >= snmpOids.LIMITS.maxOidTargets) return res.status(400).json({ error: `Dieser Agent fragt schon ${busy} Geräte mit OID-Profil ab (höchstens ${snmpOids.LIMITS.maxOidTargets}) – anderen Agenten wählen.` });
     }
-    const existing = (await pool.query(`SELECT id FROM rmm_snmp_targets WHERE general_device_id = $1`, [deviceId])).rows[0];
+    const existing = (await pool.query(`SELECT id, host, poller_agent_id, oid_profile_id FROM rmm_snmp_targets WHERE general_device_id = $1`, [deviceId])).rows[0];
     if (!existing && !community) return res.status(400).json({ error: "Community fehlt (bei Druckern und Switches oft „public“)." });
+    // Review 12-08 Nr. 2: die gespeicherte Community geht nur an das bisherige Ziel über den bisherigen Agenten. Wer die
+    // Adresse oder den abfragenden Agenten ändert, gibt sie neu ein — sonst ließe sie sich an eine eigene Maschine im
+    // Kundennetz umleiten und dort mitschneiden. Port und SNMP-Version sind fest (161, v2c), es gibt keine weiteren Felder.
+    if (existing && !community
+      && (String(existing.host).toLowerCase() !== host.toLowerCase() || Number(existing.poller_agent_id) !== poller.id)) {
+      return res.status(400).json({ error: "Neue Adresse oder anderer abfragender Agent: bitte die Community neu eingeben." });
+    }
     if (existing) {
       // Ohne Feld oidProfileId (ältere Aufrufer) bleibt die Zuordnung, wie sie ist; mit null/"" wird sie entfernt.
       // Bleibt sie, muss der Poller sie trotzdem können (sonst ließe sich ein Profil auf einen alten Agenten umhängen).
-      if (b.oidProfileId === undefined && !snmpOids.agentSupportsOids(poller.agent_version)
-        && (await pool.query(`SELECT 1 FROM rmm_snmp_targets WHERE id = $1 AND oid_profile_id IS NOT NULL`, [existing.id])).rows.length) {
+      if (b.oidProfileId === undefined && !snmpOids.agentSupportsOids(poller.agent_version) && existing.oid_profile_id) {
         return res.status(400).json({ error: `Dieses Ziel hat ein OID-Profil – das fragt erst ein Agent ab Version ${snmpOids.MIN_AGENT.replace(/\.0$/, "")} ab.` });
       }
       const sets = ["host = $2", "profile = $3", "poller_agent_id = $4", "enabled = $5"];
