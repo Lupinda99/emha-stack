@@ -112,7 +112,10 @@ async function renderRmmChecks() {
         </tr>`).join("")}</tbody></table></div>`
         : `<div class="empty-state"><h2>Noch keine Checks</h2><p>Ohne Check meldet das RMM keine Alarme. Am einfachsten: eine Vorlage anwenden.</p>
           ${editable ? `<button type="button" class="btn btn-primary" data-ck-empty-tpl>Vorlage anwenden …</button>` : ""}</div>`}
-    </section>`;
+    </section>
+    <section class="card stack" id="ck-snmp-profiles"></section>`;
+  // Eigene SNMP-OIDs (Agent 2.9, Nr. 16) bei den SNMP-Checks: rmm-snmp-profiles-ui.js.
+  mountSnmpProfiles(document.getElementById("ck-snmp-profiles"));
   if (!editable) return;
   document.getElementById("ck-table")?.addEventListener("click", ckTableClick);
   document.getElementById("ck-new").addEventListener("click", () => ckOpenDialog(null));

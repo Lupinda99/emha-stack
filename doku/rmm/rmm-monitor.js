@@ -562,7 +562,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       const snmpChecks = checkRows.rows.filter((c) => checks.SNMP_TYPES.includes(c.type));
       if (snmpChecks.length) {
         const allTargets = (await client.query(
-          `SELECT t.id, t.customer_id, t.general_device_id, t.profile, gd.name AS device_name, gd.location_id, s.ok, s.error, s.collected_at, s.data
+          `SELECT t.id, t.customer_id, t.general_device_id, t.profile, t.oid_profile_id, gd.name AS device_name, gd.location_id, s.ok, s.error, s.collected_at, s.data
              FROM rmm_snmp_targets t JOIN general_devices gd ON gd.id = t.general_device_id
              JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
              LEFT JOIN rmm_snmp_status s ON s.target_id = t.id WHERE t.enabled`)).rows;
@@ -573,6 +573,8 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
           const byDevice = new Map();
           for (const t of targets) {
             if (check.customer_id !== null && check.customer_id !== t.customer_id) continue;
+            // Eigene OIDs (Agent 2.9, Nr. 16): nur Ziele mit OID-Profil, sonst stünde je Drucker ein „kein OID-Profil“.
+            if (check.type === "snmp_oid_threshold" && !t.oid_profile_id) continue;
             const v = checks.snmpVerdict(check, t.collected_at ? { ok: t.ok, error: t.error, collected_at: t.collected_at, data: t.data } : null, now);
             // P0-2: „kein Ergebnis seit 20 min" heißt nur „der Poller ist still". Ist er es, weil
             // WIR nicht zuhören oder weil sein Standort offline ist, kein Alarm je Drucker/USV/Switch.

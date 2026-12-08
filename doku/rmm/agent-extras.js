@@ -11,6 +11,7 @@ const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 const featureFlags = require("../feature-flags");
 const alertTickets = require("../lib/alert-tickets");
 const canaryStore = require("../lib/canary-store");
+const snmpOids = require("./snmp-oids");
 
 const secretAad = (customerId) => fieldAad("rmm_device_secrets", "secret_enc", customerId);
 const snmpAad = (customerId) => fieldAad("rmm_snmp_targets", "community_enc", customerId);
@@ -37,14 +38,19 @@ async function probesFor(pool, customerId) {
 }
 
 // SNMP-Ziele dieses Agenten als Poller, mit entschlüsselter Community (geht nur an genau ihn, per TLS).
+// Agent 2.9 (Abgleich Nr. 16): dazu die OIDs des zugeordneten OID-Profils — nur an Agenten, die sie kennen;
+// der Server bestimmt Ziele und OIDs, der Agent fragt nur ab.
 async function snmpFor(pool, agent) {
   const { rows } = await pool.query(
-    `SELECT t.id, t.host, t.community_enc, t.profile, t.customer_id FROM rmm_snmp_targets t
+    `SELECT t.id, t.host, t.community_enc, t.profile, t.customer_id, p.oids AS oid_profile_oids
+       FROM rmm_snmp_targets t LEFT JOIN rmm_snmp_profiles p ON p.id = t.oid_profile_id
       WHERE t.enabled AND t.poller_agent_id = $1 ORDER BY t.id LIMIT 100`, [agent.id]);
+  const withOids = snmpOids.agentSupportsOids(agent.agent_version);
   const out = [];
   for (const r of rows) {
     try {
-      out.push({ id: r.id, host: r.host, community: decryptField(r.community_enc, snmpAad(r.customer_id)), profile: r.profile });
+      const oids = withOids ? snmpOids.watchOids(r.oid_profile_oids) : [];
+      out.push({ id: r.id, host: r.host, community: decryptField(r.community_enc, snmpAad(r.customer_id)), profile: r.profile, ...(oids.length ? { oids } : {}) });
     } catch {
       // nicht entschlüsselbar (falscher Schlüssel) → dieses Ziel auslassen, nicht den Heartbeat
     }
@@ -102,16 +108,28 @@ async function ingestSnmp(pool, agent, list) {
   if (!Array.isArray(list) || !list.length) return;
   const ids = list.map((r) => Number(r?.id)).filter(Number.isInteger).slice(0, 100);
   if (!ids.length) return;
-  const own = new Set((await pool.query(`SELECT id FROM rmm_snmp_targets WHERE poller_agent_id = $1 AND id = ANY($2::int[])`, [agent.id, ids])).rows.map((r) => r.id));
+  // Mit OID-Profil und vorigem Stand (Zählerstände für die Rate, rmm/snmp-oids.js).
+  const own = new Map((await pool.query(
+    `SELECT t.id, p.oids AS oid_profile_oids, s.collected_at AS prev_at, s.data -> 'counters' AS prev_counters
+       FROM rmm_snmp_targets t LEFT JOIN rmm_snmp_profiles p ON p.id = t.oid_profile_id LEFT JOIN rmm_snmp_status s ON s.target_id = t.id
+      WHERE t.poller_agent_id = $1 AND t.id = ANY($2::int[])`, [agent.id, ids])).rows.map((r) => [r.id, r]));
   for (const r of list) {
     const id = Number(r?.id);
-    if (!own.has(id)) continue;
+    const target = own.get(id);
+    if (!target) continue;
+    // Eigene OIDs: nur Werte zu OIDs des zugeordneten Profils; ein Agent < 2.9 schickt keine (oidsMissing).
+    let oidPart = {};
+    if (Array.isArray(target.oid_profile_oids) && r.ok === true) {
+      const got = snmpOids.ingestOids(target.oid_profile_oids, r.oidValues, { counters: target.prev_counters, at: target.prev_at }, new Date());
+      oidPart = got ? { oids: got.oids, counters: got.counters } : { oidsMissing: true };
+    }
     const data = {
       sysName: str(r.sysName, 200), sysDescr: str(r.sysDescr, 200), uptimeSec: num(r.uptimeSec),
       ...(r.profileError ? { profileError: str(r.profileError, 200) } : {}),
       supplies: Array.isArray(r.supplies) ? r.supplies.slice(0, 32).map((s) => ({ name: str(s?.name, 120), percent: num(s?.percent) })) : undefined,
       ups: r.ups && typeof r.ups === "object" ? { onBattery: r.ups.onBattery === true, batteryLow: r.ups.batteryLow === true, chargePercent: num(r.ups.chargePercent), minutesLeft: num(r.ups.minutesLeft) } : undefined,
       interfaces: Array.isArray(r.interfaces) ? r.interfaces.slice(0, 128).map((i) => ({ name: str(i?.name, 120), adminUp: i?.adminUp === true, operUp: i?.operUp === true })) : undefined,
+      ...oidPart,
     };
     await pool.query(
       `INSERT INTO rmm_snmp_status (target_id, collected_at, ok, error, data) VALUES ($1, now(), $2, $3, $4)

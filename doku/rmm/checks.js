@@ -3,6 +3,7 @@
 // (Zähler, Alert), entscheidet der Auswertungsjob in rmm-monitor.js anhand von stepCheck().
 const crypto = require("crypto");
 const clockSkew = require("../lib/clock-skew");
+const snmpOids = require("./snmp-oids");
 
 // Parameterarten: "string"/"number" Pflicht, "string?"/"number?" optional. example: Vorbelegung
 // in der Oberfläche.
@@ -61,6 +62,9 @@ const CHECK_TYPES = {
   ups_on_battery:        { label: "USV läuft auf Batterie", snmp: true, params: {}, example: {} },
   ups_charge_low:        { label: "USV: Ladung unter …%", snmp: true, params: { lessThan: "number" }, example: { lessThan: 50 } },
   snmp_interface_down:   { label: "Switch-Port ist aus (Verwaltung an, Verbindung aus)", snmp: true, params: { interface: "string" }, example: { interface: "GigabitEthernet1/0/1" } },
+  // Agent 2.9 (Abgleich Nr. 16): Werte aus dem OID-Profil des Ziels (rmm/snmp-oids.js); die Grenzen stehen im Profil,
+  // label grenzt auf einen Wert ein (leer = alle).
+  snmp_oid_threshold:    { label: "SNMP-Wert aus dem OID-Profil außerhalb der Grenze (ab Agent 2.9)", snmp: true, params: { label: "string?" }, example: { label: "" } },
 };
 const SNMP_TYPES = Object.keys(CHECK_TYPES).filter((t) => CHECK_TYPES[t].snmp);
 
@@ -93,6 +97,8 @@ function evaluateSnmp(check, status, now = new Date()) {
       if (!i) return { failed: false, value: "Port nicht gefunden" };
       return { failed: i.adminUp && !i.operUp, value: i.operUp ? "verbunden" : i.adminUp ? "keine Verbindung" : "abgeschaltet" };
     }
+    case "snmp_oid_threshold":
+      return snmpOids.evaluate(check, d);
     default:
       return { failed: false, value: "" };
   }
@@ -580,6 +586,7 @@ function validateCheck(check) {
     if (!(Number.isInteger(Number(p.minCount)) && p.minCount >= 1 && p.minCount <= 1000)) return "Anzahl: 1 bis 1000.";
   }
   if (check.type === "hyperv_vm" && !/^[^\u0000-\u001f]{1,100}$/.test(p.vm)) return "VM-Name fehlt.";
+  if (check.type === "snmp_oid_threshold" && p.label && (String(p.label).length > 60 || /[\u0000-\u001f]/.test(p.label))) return "Bezeichnung: bis 60 Zeichen.";
   if (check.type === "snmp_interface_down" && !/^[^\u0000-\u001f]{1,120}$/.test(p.interface)) return "Portname fehlt.";
   if (["printer_supply_low", "ups_charge_low", "battery_health_below"].includes(check.type) && !(Number(p.lessThan) >= 1 && Number(p.lessThan) <= 100)) return "Prozent: 1 bis 100.";
   if (check.type === "service_running" && !/^[A-Za-z0-9_.\-]{1,80}$/.test(p.service)) return "Ungültiger Dienstname.";
@@ -630,6 +637,7 @@ const PARAM_FIELDS = {
   days:           { label: "Warnen ab … Tagen", min: 1, max: 365, step: 1 },
   vm:             { label: "VM-Name", placeholder: "*", hint: "„*“ = alle VMs mit automatischem Start" },
   interface:      { label: "Portname", placeholder: "GigabitEthernet1/0/1" },
+  label:          { label: "Wert (Bezeichnung im OID-Profil)", placeholder: "CPU", hint: "Leer = alle Werte des Profils; die Grenzen stehen im SNMP-Profil" },
   maxSkewMinutes: { label: "Höchstens … Minuten Abweichung", min: 1, max: 1440, step: 1, hint: "Gegen die Serverzeit beim Empfang der Messwerte" },
   store:          { label: "Zertifikatsspeicher", kind: "select", options: [["LocalMachine\\My", "Computer › Eigene Zertifikate"],
                     ["LocalMachine\\WebHosting", "Computer › Webhosting"], ["LocalMachine\\CA", "Computer › Zwischenzertifizierungsstellen"],
