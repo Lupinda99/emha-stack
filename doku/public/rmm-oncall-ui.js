@@ -132,19 +132,14 @@ async function oncallRestrictedAccounts() {
 // Server); der bloße Anzeigename ist nur ein Hinweis „Zuordnung unsicher“. Der Server entscheidet beim Speichern.
 function wireOncallRestricted(form, data) {
   const tokensOf = (row) => ["name", "email"].map((f) => (row.querySelector(`[data-f="${f}"]`) || {}).value || "").map((v) => v.trim().toLowerCase()).filter(Boolean);
-  const hit = (row) => {
-    const tokens = tokensOf(row);
-    return (data.accounts || []).find((a) => [a.username, a.email].some((x) => x && tokens.includes(String(x).trim().toLowerCase())));
-  };
-  const weak = (row) => {
-    const tokens = tokensOf(row);
-    return (data.accounts || []).find((a) => a.name && tokens.includes(String(a.name).trim().toLowerCase()));
-  };
+  const hit = (tokens) => (data.accounts || []).find((a) => [a.username, a.email].some((x) => x && tokens.includes(String(x).trim().toLowerCase())));
+  const weak = (tokens) => (data.accounts || []).find((a) => a.name && tokens.includes(String(a.name).trim().toLowerCase()));
   const sync = () => form.querySelectorAll("[data-shift],[data-override]").forEach((row) => {
     const el = row.querySelector("[data-restricted-hint]");
     if (!el) return;
-    const a = hit(row);
-    const w = a ? null : weak(row);
+    const tokens = tokensOf(row);
+    const a = hit(tokens);
+    const w = a ? null : weak(tokens);
     if (a) { el.textContent = `! beschränktes Konto „${a.username}“ — gehört nicht in einen Plan (Bereitschaft gilt für alle Kunden)`; el.classList.add("field-error"); el.hidden = false; }
     else if (w) { el.textContent = "? Zuordnung unsicher: nur der Anzeigename gleicht einem beschränkten Konto — wird nicht übersprungen. Kennung (Anmeldename oder Mail) eintragen."; el.classList.remove("field-error"); el.hidden = false; }
     else if (!el.dataset.fromServer) el.hidden = true;

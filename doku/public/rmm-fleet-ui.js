@@ -193,7 +193,7 @@ function rmmNoAccessHtml(title, { right = RMM_VIEW_RIGHT, key = right === RMM_VI
   return `${header}<div class="empty-state"${key ? ` data-permission="${escapeHtml(key)}"` : ""}><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
 }
 // Zeichnet die Sperrseite. Mit customerId im Kundenrahmen (withCustomerTabs setzt den Kundenkopf und die Reiter darüber).
-async function rmmRenderDenied(title, customerId = null, right = RMM_VIEW_RIGHT, key = undefined) {
+async function rmmRenderDenied(title, customerId = null, right = RMM_VIEW_RIGHT, key) {
   if (customerId) {
     let name = "";
     try { name = (await api(`/api/customers/${encodeURIComponent(customerId)}`)).customer.name; } catch { /* der Kopf heißt dann nur nach der Ansicht */ }
