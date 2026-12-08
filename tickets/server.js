@@ -6076,6 +6076,12 @@ function createApp(options = {}) {
     permsFor: PERMISSIONS.PERMS.permissionsFor, isLocked: PERMISSIONS.PERMS.isLocked,
     baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME,
     feedScope: (username) => recipientScope.scopeOf(username),
+    feedOwner: async (username) => {
+      if (typeof apiOwnerActive.check === "function") return apiOwnerActive.check(username);
+      const active = await apiOwnerActive(username);
+      return { state: active === null ? "unknown" : active ? "active" : "inactive" };
+    },
+    scopeMode: () => scopes.mode(),
   });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });

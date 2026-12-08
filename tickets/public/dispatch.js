@@ -831,6 +831,7 @@ async function openFeedDialog() {
     <h2>Kalender abonnieren (Outlook)</h2>
     <div class="stack" id="feed-body">
       <p>Ein privater Link zeigt deine Termine in Outlook, Apple Kalender, Google Kalender oder Thunderbird an. Wer den Link kennt, sieht deine Termine — behandle ihn wie ein Passwort.</p>
+      ${st.scopeRestricted ? `<p class="hint">Dein Konto ist auf bestimmte Kunden beschränkt: Das Abo enthält nur deine Termine bei diesen Kunden. Termine zu anderen Kunden erscheinen dort nicht, auch wenn sie dir zugewiesen sind.</p>` : ""}
       <div id="feed-state"></div>
       ${dispFeedHelpHtml()}
       <p class="field-error form-error" hidden></p>

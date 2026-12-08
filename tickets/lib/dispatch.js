@@ -154,7 +154,7 @@ async function technicians(db, { from, to, me, permsFor, isLocked, names }) {
 }
 
 function registerDispatchRoutes(app, deps) {
-  const { db, authUser, userDisplayNames, ticketLabel, ticketUrl, slaCalendar, absences, permsFor, isLocked, baseUrl, brandName, feedScope } = deps;
+  const { db, authUser, userDisplayNames, ticketLabel, ticketUrl, slaCalendar, absences, permsFor, isLocked, baseUrl, brandName, feedScope, feedOwner, scopeMode } = deps;
   const base = String(baseUrl || "").replace(/\/+$/, "");
 
   function rangeOf(f) {
@@ -254,7 +254,10 @@ function registerDispatchRoutes(app, deps) {
   app.get("/api/ical/feed", (req, res) => {
     const username = ownUsername(req, res);
     if (!username) return undefined;
-    res.json({ ...ICAL.feedStatus(db, username), host: base.replace(/^https?:\/\//i, "") });
+    // `scopeRestricted`: der Feed enthält nur Termine aus dem Kundenkreis dieses Kontos (nur wenn der
+    // Kreis wirklich durchgesetzt wird; bei off/log ist der Feed ungefiltert) — für den Hinweis im Dialog.
+    const scopeRestricted = !!(req.scope && req.scope.mode === "on" && req.scope.restricted);
+    res.json({ ...ICAL.feedStatus(db, username), host: base.replace(/^https?:\/\//i, ""), scopeRestricted });
   });
   app.post("/api/ical/feed", (req, res) => {
     const username = ownUsername(req, res);
@@ -313,11 +316,26 @@ function registerDispatchRoutes(app, deps) {
     if (typeof feedScope === "function") {
       try { scope = await feedScope(username); } catch { return notFound(); }
     }
+    // Konto noch da und dasselbe? Gelöschte, deaktivierte oder ersetzte Konten behalten keinen Feed
+    // (404). Nicht prüfbar: leerer Kalender, nie mehr als nötig. Nur bei durchgesetztem Kreis (on);
+    // bei log wird gemeldet, was on täte, bei off bleibt alles wie vor dem Kundenkreis.
+    const mode = typeof scopeMode === "function" ? scopeMode() : "off";
+    let emptyFeed = false;
+    if (mode !== "off" && typeof feedOwner === "function") {
+      let state = "unknown";
+      try { state = (await feedOwner(username)).state; } catch { state = "unknown"; }
+      if (state !== "active") {
+        const reason = state === "inactive" || state === "replaced" ? `konto-${state}` : "konto-unbekannt";
+        if (mode !== "on") console.warn(`stack-scope[tickets]: würde verweigern (${reason}) GET /api/public/ical user=${username}`);
+        else if (reason !== "konto-unbekannt") return notFound();
+        else emptyFeed = true;
+      }
+    }
     ICAL.touchFeed(db, username, now);
     const names = userDisplayNames();
     const body = ICAL.buildCalendar({
       name: `${brandName ? `${brandName} ` : ""}Einsätze ${names.get(username) || username}`.trim(),
-      events: ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }),
+      events: emptyFeed ? [] : ICAL.eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }),
       now,
       uidDomain: base.replace(/^https?:\/\//i, "") || "tickets",
     });
