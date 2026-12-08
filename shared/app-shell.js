@@ -1059,23 +1059,42 @@
     header.classList.remove("nav-below");
     header.style.removeProperty("--shell-chip-fit");
     const row = navEl.querySelector(".shell-links");
-    const overflow = () => Math.max(row ? row.scrollWidth - row.clientWidth : 0, navEl.scrollWidth - navEl.clientWidth);
-    let over = overflow();
+    const brand = header.querySelector(".brand");
+    const navOver = () =>
+      Math.max(row ? row.scrollWidth - row.clientWidth : 0, navEl.scrollWidth - navEl.clientWidth) > 1;
+    // Die Marke gibt als Erste nach (flex-shrink 10) und wird dann abgeschnitten („Dokumentatio“): auch das ist zu eng.
+    const brandCut = () => !!brand && brand.scrollWidth - brand.clientWidth > 1;
     // Erst der Kundenchip, dann die Reihe (Durchklick 2026-12-08, F3): der Chip ist das einzige Stück, dessen Breite
-    // von Daten abhängt. Fehlen der Reihe ein paar Pixel, bekommt er genau so viel weniger (app-shell.css liest
-    // --shell-chip-fit) und kürzt den Namen mit „…“; der volle Name steht im title. Erst wenn er dafür unter die
-    // Untergrenze des Platzplans müsste, wandert die Reihe in die zweite Zeile, und der Chip bekommt seine Breite zurück.
-    const chip = over > 1 ? header.querySelector(".shell-customer-btn") : null;
-    if (chip) {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      const fit = Math.floor(chip.getBoundingClientRect().width - over - 1);
-      if (fit >= CHIP_MIN_REM * rem) {
-        header.style.setProperty("--shell-chip-fit", fit + "px");
-        over = overflow();
-        if (over > 1) header.style.removeProperty("--shell-chip-fit");
-      }
+    // von Daten abhängt. Ist es zu eng, bekommt er weniger Breite (app-shell.css liest --shell-chip-fit) und kürzt
+    // den Namen mit „…“; der volle Name steht im title. Die Breite wird gemessen gesucht, nicht gerechnet: ein Pixel
+    // weniger Chip bringt der Reihe kein ganzes Pixel, weil sich Marke und Reihe den frei werdenden Platz teilen
+    // (Vorschau 2026-12-08: 10px weniger Chip, 3px mehr Reihe). Reicht auch die Untergrenze des Platzplans nicht,
+    // wandert die Reihe in die zweite Zeile, und der Chip bekommt seine Breite zurück.
+    if (navOver() || brandCut()) {
+      const chip = header.querySelector(".shell-customer-btn");
+      const min = Math.ceil(CHIP_MIN_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16));
+      const full = chip ? Math.floor(chip.getBoundingClientRect().width) : 0;
+      const setFit = (px) => header.style.setProperty("--shell-chip-fit", px + "px");
+      // Größte Chipbreite zwischen Untergrenze und heutiger Breite, mit der `tight` nicht mehr gilt. false = keine.
+      const fitChip = (tight) => {
+        setFit(min);
+        if (tight()) return false;
+        let lo = min; // passt
+        let hi = full; // passt nicht
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          setFit(mid);
+          if (tight()) hi = mid;
+          else lo = mid;
+        }
+        setFit(lo);
+        return true;
+      };
+      // Am liebsten passen Reihe und Marke, sonst wenigstens die Reihe.
+      const fitted = full > min && (fitChip(() => navOver() || brandCut()) || fitChip(navOver));
+      if (!fitted) header.style.removeProperty("--shell-chip-fit");
     }
-    if (over > 1) header.classList.add("nav-below");
+    if (navOver()) header.classList.add("nav-below");
     measureHeader(header);
   }
   // Zweimal messen: einmal sofort, einmal nachdem die Schriften geladen sind —
@@ -1097,6 +1116,30 @@
     const startObserving = () => {
       const header = document.querySelector("header.app-header");
       if (header) ro.observe(header);
+      // Auch die Stücke der Leiste beobachten: kommen Kontoname, Glocke oder ein App-Knopf nach dem ersten Messen,
+      // ändert die Leiste selbst ihre Größe nicht, die Reihe der Bereiche wird aber gequetscht (Vorschau 2026-12-08:
+      // 2 bis 5px Überlauf nach dem Laden, den niemand mehr nachmaß). Neu gemessen wird im nächsten Bild und nicht
+      // im Beobachter selbst, sonst meldet der Browser „ResizeObserver loop“. fitNav kommt bei gleicher Lage zum
+      // selben Ergebnis, die Kette endet also nach einem Durchgang.
+      if (header) {
+        let raf = 0;
+        const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; fitNav(); }); };
+        const parts = new ResizeObserver(later);
+        // Die Shell-Zeile (.shell-bar) entsteht erst in buildShell(), nach diesem Aufruf: jedes neue Kind der Leiste
+        // und der Shell-Zeile kommt über den MutationObserver dazu (ein Stück zweimal anzumelden ist folgenlos).
+        const added = typeof MutationObserver === "function" ? new MutationObserver(() => watch()) : null;
+        let watchedBar = null;
+        const watch = () => {
+          const bar = header.querySelector(".shell-bar");
+          Array.from(header.children).concat(bar ? Array.from(bar.children) : []).forEach((n) => parts.observe(n));
+          if (added && bar && bar !== watchedBar) {
+            watchedBar = bar;
+            added.observe(bar, { childList: true });
+          }
+        };
+        if (added) added.observe(header, { childList: true });
+        watch();
+      }
       // Die Marke ändert sich je Ansicht (doku schreibt den Pfad „… / Kunde / Geräte" hinein),
       // ohne dass die Kopfleiste ihre Größe ändert — dann meldet der ResizeObserver nichts.
       const brand = header && header.querySelector(".brand");

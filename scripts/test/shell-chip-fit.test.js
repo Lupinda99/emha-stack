@@ -20,13 +20,25 @@ test("aktiver Kunde: der Chip trägt den vollen Namen (und die Nummer) als title
 test("fitNav kürzt zuerst den Chip und verlegt die Reihe erst, wenn das nicht reicht", () => {
   const fn = /function fitNav\(\) \{[\s\S]*?\n  \}\n/.exec(js)[0];
   const reset = fn.indexOf('header.style.removeProperty("--shell-chip-fit")');
-  const set = fn.indexOf('header.style.setProperty("--shell-chip-fit"');
+  const fit = fn.indexOf("fitChip(() => navOver() || brandCut()) || fitChip(navOver)");
   const below = fn.lastIndexOf('header.classList.add("nav-below")');
   assert.ok(reset > 0, "jede Messung beginnt ohne die Vorgabe der letzten");
-  assert.ok(set > reset, "der Chip bekommt die Breite, mit der die Reihe passt");
-  assert.ok(below > set, "die zweite Zeile ist der letzte Ausweg");
-  assert.match(fn, /CHIP_MIN_REM \* rem/, "nie schmaler als die Untergrenze des Platzplans");
+  assert.ok(fit > reset, "erst passen Reihe und Marke, sonst wenigstens die Reihe");
+  assert.ok(below > fit, "die zweite Zeile ist der letzte Ausweg");
+  // Vorschau 2026-12-08: gerechnet (Chipbreite minus Überlauf) reichte nicht, 10px weniger Chip brachten der Reihe
+  // nur etwa 3px. Deshalb wird die Breite gemessen gesucht (Halbierung zwischen Untergrenze und heutiger Breite).
+  assert.match(fn, /while \(hi - lo > 1\)/);
+  assert.doesNotMatch(fn, /getBoundingClientRect\(\)\.width - over/);
+  assert.match(fn, /CHIP_MIN_REM \* \(/, "nie schmaler als die Untergrenze des Platzplans");
   assert.match(js, /const CHIP_MIN_REM = 9;/);
+});
+
+test("die Stücke der Kopfleiste werden beobachtet: wächst eines nachträglich, wird neu gemessen", () => {
+  // Kontoname, Glocke oder ein App-Knopf kommen nach dem ersten Messen. Die Leiste selbst ändert ihre Größe dabei
+  // nicht, der bisherige Beobachter meldete nichts, und die Reihe blieb 2 bis 5px zu eng.
+  assert.ok(js.includes("const parts = new ResizeObserver(later);"));
+  assert.ok(js.includes("const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; fitNav(); }); };"),
+    "neu messen im nächsten Bild, nicht im Beobachter (sonst „ResizeObserver loop“)");
 });
 
 test("app-shell.css: die Vorgabe aus fitNav begrenzt den Chip in der Kopfleiste", () => {
