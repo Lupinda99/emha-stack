@@ -107,3 +107,31 @@ aber niemand herausgefiltert):
 
 Im Protokoll der Antwort stehen Herausgefilterte unter `skipped` mit `reason: "kundenkreis"`. status
 schickt bei Alarmen eines Kunden-Monitors die zentrale Kennung mit.
+
+**Glocke (Posteingang):** settings reicht die `customerId` der Meldung (sonst ausdrücklich `null`) an den
+Posteingang im Kundenstamm weiter (Spalten `customer_id` und `scoped` in `inbox_items`). Beim Lesen sehen
+beschränkte Konten bei `on` nur Meldungen ohne Kunden oder zu Kunden im Kreis. Das gilt auch, wenn der
+Kreis erst später kleiner wird. Meldungen aus der Zeit vor diesem Vertrag (`scoped = 0`) sind für sie
+unsichtbar und verfallen nach 90 Tagen. Bei `log` wird nicht gefiltert, sondern
+`stack-scope[customers]: würde verweigern (log-sql) GET /api/console/inbox …` gemeldet. customers und
+settings gehören in dasselbe Ausrollen: ein neuer Kundenstamm mit altem settings blendet beschränkten
+Konten bei `on` alle neuen Meldungen aus.
+
+## Sperrseite der Apps ohne Kundenfilter
+
+emergency, go, know, labels, lookup, runbooks, share und speak haben keinen Kundenfilter. Für beschränkte
+Konten antwortet dort bei `on` jede `/api`-Abfrage mit 403 (`scopeLock` in `packages/stack-core/stack-scope.js`).
+Damit die App nicht aussieht wie kaputt, greifen drei Teile ineinander:
+
+1. Der Riegel setzt an jede Antwort an ein gesperrtes Konto den Kopf `X-Scope-Locked: 1` (auch an lesbar
+   gebliebene Pfade wie das Handbuch). Die 403-Antwort auf `GET /api/me` nennt zusätzlich Name und Adresse
+   des Kontos selbst, damit das Kontomenü nicht „Unbekannt“ zeigt.
+2. `shared/account-menu.js` liest den Kopf an seiner Abfrage von `/api/me`, setzt `data-scope-locked` am
+   `<html>` und meldet `stack:scope-locked`.
+3. `shared/app-shell.js` versteckt das `<main>` der App und zeigt an seiner Stelle die Sperrseite
+   (`#scope-lock`: Überschrift mit dem Namen der App, Erklärung, „Zur Übersicht“, „Handbuch öffnen“).
+   Kopfzeile, Navigation und Kontomenü bleiben.
+
+Eine Seite, die trotz Sperre lesbar bleibt, schaltet die Sperrseite mit `<html data-scope-lock="off">` ab
+(bisher nur `know/public/handbuch.html`). Bei `off` und `log` gibt es weder Kopf noch Sperrseite. Den
+Vertrag prüft `scripts/test/scope-lock-page.test.js`.

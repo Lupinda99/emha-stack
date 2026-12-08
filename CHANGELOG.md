@@ -8,9 +8,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## 2026-12-08 – kundenkreis
 
-Vier Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`; doku
+Fünf Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis_uid`; doku
 `202612071900_rmm_commands_secret_clear`: geheime Befehlsparameter werden bei jedem Endzustand sofort geleert;
-`202612072200_regel_verantwortlicher`: Verantwortlicher je Alarm- und Automatik-Regel, zwei leere Spalten). Neuer, optionaler Env-Schlüssel
+`202612072200_regel_verantwortlicher`: Verantwortlicher je Alarm- und Automatik-Regel, zwei leere Spalten;
+customers `202612081000_inbox_customer`: Kunde je Meldung im Posteingang, zwei Spalten). Neuer, optionaler Env-Schlüssel
 `SCOPE_ENFORCE` (`off`/`log`/`on`, Vorgabe `off`): ohne ihn ändert sich am Verhalten nichts. Er gilt für alle Apps;
 `SCOPE_ENFORCE_<APP>` übersteuert ihn für eine einzelne App (Notbremse).
 
@@ -53,6 +54,17 @@ Vier Migrationen (settings `202612071200_kundenkreis`, `202612071400_kundenkreis
   pflegen dürfen (Recht „Benachrichtigungen bearbeiten“ und unbeschränkter Kundenkreis); alle anderen sehen Namen, Zeiten
   und Vorschau. Eine gescheiterte Entwarnung an eine Eskalationsstufe wird bis zu dreimal versucht. Die Gerätesicht im
   Portal nennt als Standort nur einen Standort desselben Kunden.
+- **Kundenkreis – Sperrseite**: Apps ohne Kundenfilter (Wissen, Abläufe, Notfall, Kurzlinks, Ansagen, Dateien teilen,
+  Prüfungen, Etiketten) zeigen beschränkten Konten statt einer Maske ohne Funktion eine Sperrseite mit Grund,
+  „Zur Übersicht“ und „Handbuch öffnen“; das Kontomenü nennt weiter den Namen. Der Sperrriegel kennzeichnet seine
+  Antworten dafür mit `X-Scope-Locked` (`docs/betrieb/kundenkreis.md`, Abschnitt „Sperrseite“).
+- **Kundenkreis – Glocke**: Der Posteingang hält den Kundenkreis ein. settings gibt jeder Meldung den Kunden mit; ein
+  beschränktes Konto sieht nur Meldungen zu Kunden in seinem Kreis und solche ohne Kunden. Meldungen von vor dieser
+  Version sind für beschränkte Konten ausgeblendet (sie verfallen nach 90 Tagen). Migration customers
+  `202612081000_inbox_customer` (zwei Spalten an `inbox_items`).
+- **Kundenstamm**: beschränkte Konten sehen den Abgleich nicht mehr im Menü „Mehr“ (er vergleicht alle Kunden und war
+  für sie ohnehin gesperrt). **settings**: lehnt man bei offenem Benutzer-Panel die Rückfrage nach „Zurück“ ab, steht
+  der Verlauf wieder richtig; ein zweites „Zurück“ fragt erneut, statt die Einstellungen ohne Rückfrage zu verlassen.
 
 ## 2026-12-04 – tiefe-notfall
 

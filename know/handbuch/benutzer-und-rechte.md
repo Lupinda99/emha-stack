@@ -164,8 +164,13 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
 - **Tickets ohne Kunden** sieht ein beschränktes Konto nicht. Was im Fernwartungsbereich für alle
   Kunden gilt (globale Jobs, Skripte, Regeln), kann es lesen, aber weder ändern noch auslösen.
 - **Werkzeuge ohne Kundenfilter** (Wissen, Abläufe, Notfall, Kurzlinks, Ansagen, Dateien teilen,
-  Prüfungen, Etiketten) sind für beschränkte Konten gesperrt und zeigen einen Hinweis. Wer sie
-  braucht, bekommt „Alle Kunden“. Dieses Handbuch bleibt für sie lesbar.
+  Prüfungen, Etiketten) sind für beschränkte Konten gesperrt. Statt der App steht dort eine
+  Sperrseite mit dem Grund und dem Weg zurück zur Übersicht. Wer sie braucht, bekommt „Alle Kunden“.
+  Dieses Handbuch bleibt für sie lesbar.
+- **Die Glocke** zeigt einem beschränkten Konto nur Meldungen zu Kunden aus seinem Kundenkreis und
+  Meldungen ohne Kunden. Wird der Kundenkreis kleiner, verschwinden auch ältere Meldungen zu den
+  Kunden, die herausfallen. Meldungen aus der Zeit vor dieser Regel sind für beschränkte Konten
+  ausgeblendet. Im Kundenstamm fehlt ihnen außerdem der **Abgleich**, weil er alle Kunden vergleicht.
 - **Fernsteuerung** steht beschränkten Konten nicht zur Verfügung.
 - **API-Schlüssel, Webhooks, Kalender-Abo und der Assistent** sehen genau das, was ihr Besitzer
   sieht. Wird der Kundenkreis kleiner, werden es auch sie.
