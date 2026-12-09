@@ -14,7 +14,7 @@
     5. Prüfen: die gebaute EXE selbst urteilt über die MSI (--verify-package), genau wie später
        der Selbstupdater auf dem Kundenrechner
 
-  Signiert wird mit dem Zertifikat aus „Eigene Zertifikate" des angemeldeten Benutzers, dessen
+  Signiert wird mit dem Zertifikat aus dem Speicher Eigene Zertifikate des angemeldeten Benutzers, dessen
   SHA-256 in Emha.Collector/UpdateKeys.cs angeheftet ist (PinnedSignerSha256). Ein selbst
   ausgestelltes Zertifikat legt man einmalig so an und trägt die ausgegebene Prüfsumme dort ein:
 
@@ -68,7 +68,7 @@ function Get-CertSha256($c) { [Convert]::ToHexString([Security.Cryptography.SHA2
 $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
   Where-Object { $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and ($pins -contains (Get-CertSha256 $_)) } |
   Sort-Object NotAfter -Descending | Select-Object -First 1
-if (-not $cert) { throw "Kein angeheftetes Code-Signing-Zertifikat mit privatem Schlüssel in „Eigene Zertifikate“ gefunden." }
+if (-not $cert) { throw "Kein angeheftetes Code-Signing-Zertifikat mit privatem Schlüssel im Speicher Eigene Zertifikate gefunden." }
 Write-Host "Zertifikat: $($cert.Subject)  (gültig bis $($cert.NotAfter.ToString('yyyy-MM-dd')))"
 
 # --- Stand: genau HEAD, nichts Unversioniertes ---
@@ -78,7 +78,7 @@ Write-Host "Stand: $head"
 
 function Sign-Here([string] $file) {
   $r = Set-AuthenticodeSignature -FilePath $file -Certificate $cert -HashAlgorithm SHA256 -TimestampServer $TimestampServer
-  # Ein selbst ausgestelltes Zertifikat meldet hier „UnknownError“ (kein vertrauenswürdiger
+  # Ein selbst ausgestelltes Zertifikat meldet hier UnknownError (kein vertrauenswürdiger
   # Aussteller) — das ist erwartet. Entscheidend sind Unterzeichner und Zeitstempel.
   if (-not $r.SignerCertificate -or $r.SignerCertificate.Thumbprint -ne $cert.Thumbprint -or $r.Status -in "HashMismatch", "NotSigned") {
     throw "Signieren von $file fehlgeschlagen: $($r.Status) — $($r.StatusMessage)"
