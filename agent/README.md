@@ -194,8 +194,9 @@ Zertifikate"), nie auf dem Server. Gebaut und signiert wird von dort mit
     pwsh agent/release/build-signed.ps1 -Server <ssh-ziel-des-build-rechners>
 
 Das Skript baut in zwei Stufen (`BUILD_STAGE=exe`, dann `msi`), signiert dazwischen die EXE und am
-Ende die MSI und lässt zum Schluss die gebaute EXE selbst urteilen:
-`EmhaCollector.exe --verify-package <Datei>` prüft ein Paket genau wie der Selbstupdater. Wie man
+Ende die MSI und prüft beide Signaturen. Auf einem Testrechner urteilt der Agent selbst:
+`EmhaCollector.exe --verify-package <Datei>` prüft ein Paket genau wie der Selbstupdater. Der
+Build-Rechner bleibt eine Vertrauensstelle — signiert wird, was er liefert. Wie man
 ein eigenes Zertifikat anlegt (Whitelabel) und sichert, steht im Kopf des Skripts.
 
 

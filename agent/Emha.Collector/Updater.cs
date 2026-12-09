@@ -245,6 +245,7 @@ internal static class Updater
     {
         var fileInfo = new WINTRUST_FILE_INFO { cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(), pcwszFilePath = file };
         var fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
+        var marshalled = false;
         var data = new WINTRUST_DATA
         {
             cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
@@ -258,6 +259,7 @@ internal static class Updater
         try
         {
             Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
+            marshalled = true;
             var result = unchecked((uint)WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, ref data));
             var (sha256, subject) = VerifiedSigner(data.hWVTStateData);
             return Core.AuthenticodeRules.Judge(result, sha256, subject, UpdateKeys.PinnedSignerSha256, UpdateKeys.ExpectedPublishers);
@@ -270,6 +272,8 @@ internal static class Updater
         {
             data.dwStateAction = 2;      // WTD_STATEACTION_CLOSE
             try { WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, ref data); } catch { }
+            // Gibt die Kopie des Dateinamens frei, die StructureToPtr angelegt hat.
+            if (marshalled) Marshal.DestroyStructure<WINTRUST_FILE_INFO>(fileInfoPtr);
             Marshal.FreeHGlobal(fileInfoPtr);
         }
     }

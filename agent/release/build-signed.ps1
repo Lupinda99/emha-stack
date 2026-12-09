@@ -11,8 +11,10 @@
     2. EXE holen, hier signieren, zurücklegen
     3. MSI mit der signierten EXE bauen                     (BUILD_STAGE=msi)
     4. MSI holen, hier signieren
-    5. Prüfen: die gebaute EXE selbst urteilt über die MSI (--verify-package), genau wie später
-       der Selbstupdater auf dem Kundenrechner
+    5. Prüfen: beide Dateien unverändert und vom angehefteten Zertifikat signiert
+
+  Der Build-Rechner bleibt dabei eine Vertrauensstelle: signiert wird, was er liefert. Die gebaute
+  EXE wird auf diesem Arbeitsplatz deshalb nie gestartet.
 
   Signiert wird mit dem Zertifikat aus dem Speicher Eigene Zertifikate des angemeldeten Benutzers, dessen
   SHA-256 in Emha.Collector/UpdateKeys.cs angeheftet ist (PinnedSignerSha256). Ein selbst
@@ -112,11 +114,17 @@ try {
   Invoke-Native "Holen der MSI" { & scp @sshArgs -q "${Server}:$remote/agent/dist/EmhaCollector.msi" "${Server}:$remote/agent/dist/VERSION" $dist }
   Sign-Here $msi
 
-  Write-Host "`n=== 5/5  Prüfung wie im Selbstupdater ==="
+  Write-Host "`n=== 5/5  Prüfung ==="
+  # Bewusst OHNE die gebaute EXE zu starten: sie kommt vom Build-Rechner, und auf diesem
+  # Arbeitsplatz liegen die Schlüssel. Geprüft wird, was der Selbstupdater auch prüft — unverändert
+  # und vom angehefteten Zertifikat signiert. Das Urteil des Agenten selbst gibt auf einem
+  # Testrechner: EmhaCollector.exe --verify-package <Datei>.
   foreach ($f in $exe, $msi) {
-    $verdict = & $exe --verify-package $f
-    if ($LASTEXITCODE -ne 0) { throw "$(Split-Path $f -Leaf) würde vom Agenten abgelehnt: $verdict" }
-    Write-Host "  $(Split-Path $f -Leaf): $verdict"
+    $sig = Get-AuthenticodeSignature -FilePath $f
+    if ($sig.Status -notin "Valid", "UnknownError" -or -not $sig.SignerCertificate -or ($pins -notcontains (Get-CertSha256 $sig.SignerCertificate))) {
+      throw "$(Split-Path $f -Leaf) würde vom Agenten abgelehnt: $($sig.Status) — $($sig.StatusMessage)"
+    }
+    Write-Host "  $(Split-Path $f -Leaf): unverändert, signiert vom angehefteten Zertifikat"
   }
 }
 finally {

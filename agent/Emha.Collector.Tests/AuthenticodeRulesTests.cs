@@ -44,6 +44,8 @@ public sealed class AuthenticodeRulesTests
     public void With_a_pin_a_trusted_signature_of_someone_else_is_not_enough()
     {
         Assert.NotEqual("", AuthenticodeRules.Judge(AuthenticodeRules.Trusted, Other, "CN=Fremder Hersteller", Pins, None));
+        // Vertrauenswürdig, aber das Zertifikat ließ sich nicht ermitteln: mit Anheftung abgelehnt.
+        Assert.NotEqual("", AuthenticodeRules.Judge(AuthenticodeRules.Trusted, "", "", Pins, None));
     }
 
     [Fact]
