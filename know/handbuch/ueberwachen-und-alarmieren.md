@@ -1702,7 +1702,6 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   Prozesse, die der Befehl gestartet hat, und meldet ihn als „abgebrochen“. Was bis dahin
   geändert wurde, bleibt geändert. Auch bei Notaus kommt der Abbruch an. Ältere Agenten können
   nur wartende Befehle abbrechen — die Agentenliste zeigt unter der Version, was ein Agent kann.
-  (Agent 2.7 ist gebaut und wird verteilt, sobald das Code-Signing-Zertifikat da ist.)
 - **Agent deinstallieren** (ab Agent 2.7, Recht „Agenten per Befehl deinstallieren“): Auf der
   Geräteseite unter Einstellungen › Agent › **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
   entfernt Dienst, Aufgaben, Registry-Einträge, Zugangsdaten und Programmdateien und meldet sich

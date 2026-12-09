@@ -49,6 +49,15 @@ internal static class Program
         // geplanten Aufgabe. Ebenso vor allem anderen und ohne Konsole.
         if (args.Length > 0 && args[0] == "--uninstall-run") return await SelfUninstall.RunAsync(args[1..]);
 
+        // Prüft ein Paket genau so, wie der Updater es vor einer Installation prüft — zum Nachsehen
+        // nach dem Signieren (agent/release/build-signed.ps1). Rückgabe 0 = würde angenommen.
+        if (args.Length == 2 && args[0] == "--verify-package")
+        {
+            var verdict = Updater.VerifyAuthenticode(Path.GetFullPath(args[1]));
+            Console.WriteLine(verdict.Length == 0 ? "in Ordnung" : verdict);
+            return verdict.Length == 0 ? 0 : 1;
+        }
+
         var options = Options.Parse(args);
 
         // Als Dienst gestartet: sofort beim Dienstmanager melden, bevor irgendetwas die Konsole
@@ -418,6 +427,9 @@ internal static class Program
               --status         Zeigen, was eingerichtet ist.
               --tray           Symbol in der Taskleiste anzeigen, das den Verbindungszustand
                                meldet. Startet automatisch bei der Anmeldung.
+              --verify-package <Datei>
+                               Signatur eines Installationspakets pruefen, wie es der
+                               Selbstupdater vor der Installation tut.
               --remove-tasks   Geplante Aufgaben wieder entfernen.
               --uninstall      Alles entfernen: Aufgaben, Credential, Warteschlange, Protokoll
                                und Registrierungseintraege. Ruft der Installer beim

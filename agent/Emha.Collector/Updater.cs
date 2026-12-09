@@ -17,7 +17,8 @@ namespace Emha.Collector;
 //   3. Manifest passt: Produkt, neuere Version, Kanal der Richtlinie, nicht abgelaufen
 //   4. MSI laden, Größe und SHA-256 gegen das Manifest
 //   5. Authenticode-Signatur der MSI gültig (WinVerifyTrust) — PFLICHT, ohne sie keine Installation
-//      (Nutzerentscheidung 2026-09-23); optional zusätzlich der erwartete Herausgeber
+//      (Nutzerentscheidung 2026-09-23): unverändert und vom angehefteten Zertifikat oder vom
+//      erwarteten Herausgeber signiert (UpdateKeys.cs, Core/AuthenticodeRules.cs)
 //   6. Rückfallpaket sichern (die MSI der laufenden Version)
 //   7. Der Updater — eine Kopie dieser EXE außerhalb des Programmordners — installiert, prüft die
 //      Gesundheit (Dienst läuft, neue Version meldet sich) und rollt sonst zurück (Kap. 98)
@@ -236,50 +237,58 @@ internal static class Updater
         }
     }
 
-    // Leer = in Ordnung, sonst der Grund.
+    // Leer = in Ordnung, sonst der Grund. Das Urteil fällt Core/AuthenticodeRules.cs; hier wird nur
+    // Windows befragt. Das Zertifikat stammt aus dem Prüfzustand von WinVerifyTrust selbst — es ist
+    // also genau das, gegen das Windows die Signatur geprüft hat, und nicht eines, das eine zweite
+    // Lesart der Datei womöglich anders auswählt.
     internal static string VerifyAuthenticode(string file)
     {
         var fileInfo = new WINTRUST_FILE_INFO { cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(), pcwszFilePath = file };
         var fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
+        var data = new WINTRUST_DATA
+        {
+            cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
+            dwUIChoice = 2,              // WTD_UI_NONE
+            fdwRevocationChecks = 0,     // WTD_REVOKE_NONE (Sperrlisten sind vom Dienst aus oft nicht erreichbar)
+            dwUnionChoice = 1,           // WTD_CHOICE_FILE
+            pFile = fileInfoPtr,
+            dwStateAction = 1,           // WTD_STATEACTION_VERIFY — Prüfzustand behalten, unten freigeben
+            dwProvFlags = 0x00000080,    // WTD_CACHE_ONLY_URL_RETRIEVAL
+        };
         try
         {
             Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
-            var data = new WINTRUST_DATA
-            {
-                cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
-                dwUIChoice = 2,              // WTD_UI_NONE
-                fdwRevocationChecks = 0,     // WTD_REVOKE_NONE (Sperrlisten sind vom Dienst aus oft nicht erreichbar)
-                dwUnionChoice = 1,           // WTD_CHOICE_FILE
-                pFile = fileInfoPtr,
-                dwStateAction = 0,
-                dwProvFlags = 0x00000080,    // WTD_CACHE_ONLY_URL_RETRIEVAL
-            };
-            var result = WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, ref data);
-            if (result != 0)
-            {
-                return unchecked((uint)result) switch
-                {
-                    0x800B0100 => "Paket ist nicht signiert (Authenticode) — Installation erst mit Code-Signing-Zertifikat",
-                    0x800B0109 => "Signatur stammt von keiner vertrauenswürdigen Stelle",
-                    0x80096010 => "Signatur ungültig — Paket verändert",
-                    0x800B0003 => "Paket ist kein prüfbares Windows-Installationspaket",
-                    _ => $"Authenticode-Prüfung fehlgeschlagen (0x{unchecked((uint)result):X8})",
-                };
-            }
-            if (UpdateKeys.ExpectedPublishers.Length > 0)
-            {
-#pragma warning disable SYSLIB0057
-                var subject = X509Certificate.CreateFromSignedFile(file).Subject;
-#pragma warning restore SYSLIB0057
-                if (!UpdateKeys.ExpectedPublishers.Any(p => subject.Contains(p, StringComparison.OrdinalIgnoreCase)))
-                    return $"Signiert von „{subject}“, erwartet wird EMHA";
-            }
-            return "";
+            var result = unchecked((uint)WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, ref data));
+            var (sha256, subject) = VerifiedSigner(data.hWVTStateData);
+            return Core.AuthenticodeRules.Judge(result, sha256, subject, UpdateKeys.PinnedSignerSha256, UpdateKeys.ExpectedPublishers);
+        }
+        catch (Exception e)
+        {
+            return $"Authenticode-Prüfung fehlgeschlagen ({e.GetType().Name})";
         }
         finally
         {
+            data.dwStateAction = 2;      // WTD_STATEACTION_CLOSE
+            try { WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, ref data); } catch { }
             Marshal.FreeHGlobal(fileInfoPtr);
         }
+    }
+
+    // Das Zertifikat des ersten Unterzeichners aus dem Prüfzustand. Leer, wenn es keines gibt.
+    private static (string Sha256, string Subject) VerifiedSigner(IntPtr state)
+    {
+        if (state == IntPtr.Zero) return ("", "");
+        var prov = WTHelperProvDataFromStateData(state);
+        if (prov == IntPtr.Zero) return ("", "");
+        var signer = WTHelperGetProvSignerFromChain(prov, 0, false, 0);
+        if (signer == IntPtr.Zero) return ("", "");
+        var provCert = WTHelperGetProvCertFromChain(signer, 0);
+        if (provCert == IntPtr.Zero) return ("", "");
+        // CRYPT_PROVIDER_CERT: cbStruct (DWORD, auf Zeigerbreite aufgefüllt), dann pCert.
+        var context = Marshal.ReadIntPtr(provCert, IntPtr.Size);
+        if (context == IntPtr.Zero) return ("", "");
+        using var cert = new X509Certificate2(context);   // eigene Kopie des Kontexts
+        return (Convert.ToHexString(SHA256.HashData(cert.RawData)).ToLowerInvariant(), cert.Subject);
     }
 
     private static async Task Report(ApiClient api, string credential, string version, string status, string detail)
@@ -333,4 +342,13 @@ internal static class Updater
 
     [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = CharSet.Unicode)]
     private static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperProvDataFromStateData(IntPtr hStateData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr pProvData, uint idxSigner, [MarshalAs(UnmanagedType.Bool)] bool fCounterSigner, uint idxCounterSigner);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvCertFromChain(IntPtr pSgnr, uint idxCert);
 }

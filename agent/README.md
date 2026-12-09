@@ -172,9 +172,31 @@ und erzeugt eine reguläre MSI. Der Preis: WiX-v3-Dialekt und ein paar fehlende 
 
 ## Signatur
 
-Die EXE ist **nicht signiert**. Für den Pilot auf Testrechnern reicht das (SmartScreen-Warnung
-bestätigen). Für den Rollout auf Kundenrechnern ist ein Code-Signing-Zertifikat nötig, sonst
-kämpft man gegen SmartScreen und Virenscanner.
+Seit 2.9 sind EXE und MSI **mit einem selbst ausgestellten Zertifikat signiert** (Pilotbetrieb,
+Nutzerentscheidung 2026-12-09). Was das bringt und was nicht:
+
+- **Selbstupdate läuft.** Der Agent nimmt ein Paket an, wenn es unverändert ist und genau das
+  Zertifikat trägt, dessen SHA-256 in `UpdateKeys.PinnedSignerSha256` angeheftet ist — gleich, ob
+  Windows dem Aussteller vertraut (`Core/AuthenticodeRules.cs`, geprüft wird gegen das Zertifikat
+  aus dem Prüfzustand von `WinVerifyTrust`). Auf den Kundenrechnern wird dafür **kein**
+  Stammzertifikat installiert. Fremde Pakete — auch ordentlich signierte anderer Hersteller —
+  werden abgelehnt.
+- **Die Warnung bei der Erstinstallation bleibt.** Windows zeigt „Unbekannter Herausgeber", und
+  SmartScreen sowie Virenscanner behandeln das Paket wie ein unsigniertes. Das ändert erst ein
+  gekauftes Zertifikat; dessen Antragsteller kommt dann nach `UpdateKeys.ExpectedPublishers`, und
+  die Version, die ihn zum ersten Mal kennt, wird noch mit dem alten Zertifikat signiert.
+- **Ältere Agenten (bis 2.8) kennen das Zertifikat nicht** und aktualisieren sich nicht selbst:
+  einmal von Hand die neue MSI darüber installieren.
+
+Der private Schlüssel liegt nur auf dem Arbeitsplatz des Betreibers (Zertifikatsspeicher „Eigene
+Zertifikate"), nie auf dem Server. Gebaut und signiert wird von dort mit
+
+    pwsh agent/release/build-signed.ps1 -Server <ssh-ziel-des-build-rechners>
+
+Das Skript baut in zwei Stufen (`BUILD_STAGE=exe`, dann `msi`), signiert dazwischen die EXE und am
+Ende die MSI und lässt zum Schluss die gebaute EXE selbst urteilen:
+`EmhaCollector.exe --verify-package <Datei>` prüft ein Paket genau wie der Selbstupdater. Wie man
+ein eigenes Zertifikat anlegt (Whitelabel) und sichert, steht im Kopf des Skripts.
 
 
 ## Agent 2.0 — Dienstmodus (seit 2026-09-16)

@@ -8,6 +8,9 @@
 #
 # Aufruf:  ./build.sh                  (Marke EMHA)
 #          AGENT_BRAND="IT Muster" ./build.sh   (Whitelabel: sichtbarer Name in EXE und MSI)
+#          BUILD_STAGE=exe ./build.sh   nur Tests und EXE — danach kann die EXE auf einem anderen
+#          BUILD_STAGE=msi ./build.sh   Rechner signiert werden, bevor sie ins MSI wandert
+#                                       (agent/release/build-signed.ps1 macht genau das)
 # Ergebnis: agent/dist/EmhaCollector.exe
 #           agent/dist/EmhaCollector.msi
 set -euo pipefail
@@ -35,8 +38,37 @@ print(str(uuid.uuid5(ns, 'EmhaCollector $VERSION')).upper())
 BRAND="${AGENT_BRAND:-EMHA}"
 [[ "$BRAND" =~ ^[A-Za-z0-9][A-Za-z0-9\ .\&-]{0,39}$ ]] || { echo "AGENT_BRAND ungültig: '$BRAND'" >&2; exit 1; }
 
-echo "Version: $VERSION   Product-Id: $PRODUCT_ID   Marke: $BRAND"
+STAGE="${BUILD_STAGE:-all}"
+case "$STAGE" in all|exe|msi) ;; *) echo "BUILD_STAGE ungültig: '$STAGE' (all, exe oder msi)" >&2; exit 1 ;; esac
+
+echo "Version: $VERSION   Product-Id: $PRODUCT_ID   Marke: $BRAND   Stufe: $STAGE"
 echo
+
+
+# Signieren, falls ein Zertifikat hinterlegt ist. Ohne Zertifikat wird uebersprungen — der Build
+# soll auf einem Rechner ohne Schluessel weiterhin durchlaufen.
+#
+# EMHA_CERT      Pfad zu einer PFX-Datei
+# EMHA_CERT_PASS Kennwort dazu
+#
+# WICHTIG: das funktioniert nur mit einem Zertifikat, das als Datei vorliegt. Seit der
+# CA/Browser-Forum-Anforderung von 2023 liegen neue Code-Signing-Schluessel auf einem
+# Hardware-Token oder in einem Cloud-HSM — dann muss hier stattdessen signtool auf einem Windows
+# mit angestecktem Token laufen, oder der Cloud-Signierdienst des Ausstellers. Der Aufruf bleibt
+# derselbe, nur der Signierer wechselt.
+#
+# Liegt der Schluessel auf dem Arbeitsplatz des Betreibers (der Normalfall, auch beim selbst
+# ausgestellten Zertifikat): EMHA_CERT leer lassen und agent/release/build-signed.ps1 von dort
+# starten — es baut hier in zwei Stufen und signiert dazwischen auf dem Arbeitsplatz.
+sign_if_possible() {
+  [ -n "${EMHA_CERT:-}" ] || { echo "  (nicht signiert — kein EMHA_CERT gesetzt)"; return 0; }
+  [ -f "$EMHA_CERT" ] || { echo "  (nicht signiert — $EMHA_CERT nicht gefunden)"; return 0; }
+  docker run --rm -v "$(pwd):/src" -v "$EMHA_CERT:/cert.pfx:ro" -w /src emha-wixl     osslsigncode sign -pkcs12 /cert.pfx -pass "${EMHA_CERT_PASS:-}"       -n "$BRAND Collector" -i "https://emha.app"       -ts http://timestamp.digicert.com       -in "$1" -out "$1.signed" >/dev/null
+  mv "$1.signed" "$1"
+  echo "  signiert: $1"
+}
+
+if [ "$STAGE" != "msi" ]; then
 
 # Programmsymbol nur erzeugen, wenn es fehlt. Es aendert sich praktisch nie, und der Lauf braucht
 # einen eigenen Container samt Paketinstallation — das gehoert nicht in jeden Build.
@@ -79,26 +111,16 @@ docker run --rm --memory=2500m --memory-swap=2500m --cpus=2 \
 find "$OUT" -type f ! -name 'EmhaCollector.exe' ! -name 'EmhaCollector.msi' -delete
 find "$OUT" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
-# Signieren, falls ein Zertifikat hinterlegt ist. Ohne Zertifikat wird uebersprungen — der Build
-# soll auf einem Rechner ohne Schluessel weiterhin durchlaufen.
-#
-# EMHA_CERT      Pfad zu einer PFX-Datei
-# EMHA_CERT_PASS Kennwort dazu
-#
-# WICHTIG: das funktioniert nur mit einem Zertifikat, das als Datei vorliegt. Seit der
-# CA/Browser-Forum-Anforderung von 2023 liegen neue Code-Signing-Schluessel auf einem
-# Hardware-Token oder in einem Cloud-HSM — dann muss hier stattdessen signtool auf einem Windows
-# mit angestecktem Token laufen, oder der Cloud-Signierdienst des Ausstellers. Der Aufruf bleibt
-# derselbe, nur der Signierer wechselt.
-sign_if_possible() {
-  [ -n "${EMHA_CERT:-}" ] || { echo "  (nicht signiert — kein EMHA_CERT gesetzt)"; return 0; }
-  [ -f "$EMHA_CERT" ] || { echo "  (nicht signiert — $EMHA_CERT nicht gefunden)"; return 0; }
-  docker run --rm -v "$(pwd):/src" -v "$EMHA_CERT:/cert.pfx:ro" -w /src emha-wixl     osslsigncode sign -pkcs12 /cert.pfx -pass "${EMHA_CERT_PASS:-}"       -n "$BRAND Collector" -i "https://emha.app"       -ts http://timestamp.digicert.com       -in "$1" -out "$1.signed" >/dev/null
-  mv "$1.signed" "$1"
-  echo "  signiert: $1"
-}
-
 sign_if_possible dist/EmhaCollector.exe
+
+fi   # STAGE != msi
+
+if [ "$STAGE" = "exe" ]; then
+  echo
+  echo "EXE gebaut: $OUT/EmhaCollector.exe — signieren, zurücklegen, dann BUILD_STAGE=msi."
+  exit 0
+fi
+[ -f dist/EmhaCollector.exe ] || { echo "dist/EmhaCollector.exe fehlt — zuerst BUILD_STAGE=exe" >&2; exit 1; }
 
 echo
 echo "=== 2/2  EmhaCollector.msi ==="
