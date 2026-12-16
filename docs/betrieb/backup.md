@@ -106,6 +106,16 @@ Ablauf und Regeln stehen im Kopf von `scripts/backup-offsite.sh`, kurz:
   `backup.sh` schreibt zusätzlich eine WARNUNG ins Protokoll, wenn die letzte bestätigte Abholung
   (`/opt/backups/.offsite/last-confirmed`) älter als 3 Tage ist.
 
+Zweite Kopie per Upload (seit 2026-12-16): `scripts/backup-offsite-push.sh` lädt denselben
+verschlüsselten Stand nach jedem Nachtbackup in einen Objektspeicher außerhalb (anfangs ein Bucket
+bei Oracle Cloud, Region Frankfurt, Gratis-Kontingent). Die Upload-Adresse steht in
+`/opt/backups/.offsite/push-url` (Rechte 600) und darf nur schreiben — der VPS kann die Kopien
+weder lesen noch löschen; der Bucket ist versioniert, alte Stände räumt eine Lebenszyklus-Regel
+im Bucket ab. Ohne die Datei passiert nichts. Letzter gelungener Upload:
+`/opt/backups/.offsite/last-pushed`; ein Fehlschlag steht als WARNUNG in `/var/log/stack-backup.log`.
+Die Upload-Adresse läuft ab (Datum in der Bucket-Verwaltung) und muss dann erneuert werden.
+Wiederherstellen: Datei `<name>.tar.gpg` in der Bucket-Verwaltung herunterladen, weiter wie unten.
+
 Windows-Abholer: `%USERPROFILE%\emha-backups\pull-backup.ps1`, geplante Aufgabe
 „emha Offsite-Backup" (täglich und bei Anmeldung, holt nach, wenn der PC aus war), 30 Tage
 Aufbewahrung, Protokoll `pull.log` daneben.

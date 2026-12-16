@@ -128,3 +128,11 @@ if [ -f "$BACKUP_ROOT/.offsite/recipient.asc" ]; then
     echo "$(date -Iseconds) WARNUNG: letzte Off-Site-Kopie älter als $OFFSITE_MAX_DAYS Tage: $(cat "$MARKER")"
   fi
 fi
+
+# Zweite Off-Site-Kopie in einen Objektspeicher außerhalb (scripts/backup-offsite-push.sh), nur wenn
+# dort eine Upload-Adresse hinterlegt ist. Ein Fehlschlag lässt das Backup nicht scheitern — der
+# Stand liegt ja hier und beim Abholer; die WARNUNG ist die Spur im Protokoll.
+if [ -s "$BACKUP_ROOT/.offsite/push-url" ]; then
+  "$STACK_DIR/scripts/backup-offsite-push.sh" "$TIMESTAMP" \
+    || echo "$(date -Iseconds) WARNUNG: Off-Site-Upload fehlgeschlagen"
+fi
