@@ -176,8 +176,9 @@ Protokoll der Kundenakte („Kundenportal: …“). E-Mail-Adresse und Zugangsum
 - **Auskunft**: „Portal-Aktivität (CSV)“ am Ansprechpartner listet, was im Portal wann geschah.
 - **Löschen**: Wird ein Ansprechpartner endgültig gelöscht, verfallen seine Sitzungen sofort und
   sein Protokoll wird anonymisiert.
-- Den Link zu unserer Datenschutzerklärung im Portal-Fuß setzt du unter
-  [Einstellungen](kapitel:einstellungen) → Unternehmen.
+- Der Portal-Fuß nennt uns als Absender: Firmenname, Telefon und die Links zu Impressum und
+  Datenschutzerklärung. Alle vier pflegst du unter [Einstellungen](kapitel:einstellungen) →
+  Unternehmen; mehr aus den Firmendaten (Adresse, E-Mail, USt-ID) sieht das Portal nicht.
 
 # Meldeformular und Statuslink bleiben
 
