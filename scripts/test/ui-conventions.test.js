@@ -551,3 +551,55 @@ const TABS_IN_CARD_ALLOWLIST = {};
 test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
 });
+
+// Design-Audit SY-02 (2026-12-16): `var(--x)` ohne Ersatzwert, für das es nirgends eine Definition gibt, ergibt den
+// Anfangswert — die aufgeklappte Auswahl, die Vorschlagsliste und die Auswahl mit Suche hatten so mit `var(--radius)` eckige
+// Ecken. Jede Variable ohne Ersatzwert braucht eine Definition in shared/ (tokens.css, app-shell.css …) oder in der eigenen App
+// (CSS `--x:`, `style="--x: …"`, `style.setProperty("--x", …)`). Variablen mit Ersatzwert (`var(--x, …)`) sind bewusst offene
+// Stellschrauben (--col-min, --stick-top …) und zählen nicht.
+const CSS_VAR_FILES = all.filter((p) => /\.(css|js|html|mjs)$/.test(p) && !/\.min\.|\.test\.js$/.test(p) && !rel(p).startsWith("scripts/"));
+function cssVarDefinitions(files) {
+  const byApp = new Map();
+  for (const f of files) {
+    const app = rel(f).split("/")[0];
+    if (!byApp.has(app)) byApp.set(app, new Set());
+    const s = fs.readFileSync(f, "utf8");
+    for (const m of s.matchAll(/(?<![\w-])(--[a-zA-Z][\w-]*)\s*:/g)) byApp.get(app).add(m[1]);
+    for (const m of s.matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) byApp.get(app).add(m[1]);
+  }
+  return byApp;
+}
+function undefinedCssVars(source, defined) {
+  const out = [];
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  for (const m of code.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
+    if (!defined.has(m[1])) out.push({ name: m[1], line: code.slice(0, m.index).split("\n").length });
+  }
+  return out;
+}
+// Bekannte, benannte Stellen außerhalb des Pakets shared (doku/labels/emergency/portal), die nach dem Zusammenführen der
+// Design-Welle 1 abgebaut werden: "<datei>": ["--x", …]. Nur abbauen, nie ergänzen. Stand 2026-12-16: keine.
+const UNDEFINED_CSS_VAR_KNOWN = {};
+
+test("undefinedCssVars: meldet var(--x) ohne Ersatzwert und ohne Definition, nicht var(--x, …) und nicht in Kommentaren", () => {
+  const defined = new Set(["--radius-lg"]);
+  assert.deepEqual(undefinedCssVars(".a { border-radius: var(--radius); }", defined).map((h) => h.name), ["--radius"]);
+  assert.deepEqual(undefinedCssVars(".a { border-radius: var(--radius-lg); }", defined), []);
+  assert.deepEqual(undefinedCssVars(".a { gap: var(--col-min, 12rem); }", defined), []);
+  assert.deepEqual(undefinedCssVars("/* var(--radius) */ .a {}", defined), []);
+});
+
+test("jede var(--x) ohne Ersatzwert hat eine Definition in shared/ oder in der eigenen App (SY-02)", () => {
+  const byApp = cssVarDefinitions(CSS_VAR_FILES);
+  const shared = byApp.get("shared") || new Set();
+  const hits = [];
+  for (const f of CSS_VAR_FILES) {
+    const app = rel(f).split("/")[0];
+    const defined = new Set([...shared, ...(byApp.get(app) || [])]);
+    const known = new Set(UNDEFINED_CSS_VAR_KNOWN[rel(f)] || []);
+    for (const h of undefinedCssVars(fs.readFileSync(f, "utf8"), defined)) {
+      if (!known.has(h.name)) hits.push(`${rel(f)}:${h.line}: var(${h.name})`);
+    }
+  }
+  assert.deepEqual(hits, [], "Token aus shared/tokens.css nehmen (z. B. --radius-lg statt --radius) oder einen Ersatzwert angeben");
+});

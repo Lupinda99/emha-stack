@@ -25,7 +25,7 @@
 .su-hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .su-mods { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .su-table tbody tr { cursor: pointer; }
-.su-table tbody tr:hover { background: var(--hover, color-mix(in srgb, var(--accent) 6%, transparent)); }
+.su-table tbody tr:hover { background: var(--accent-wash); }
 .su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .su-modules + .hint { margin-top: var(--space-2); }
 .su-section .field-error:empty { display: none; }
