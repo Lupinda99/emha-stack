@@ -1488,11 +1488,10 @@
   // stand nur als Listeneintrag da. note = Zusatz (Keine Treffer …, Suche nicht erreichbar …).
   function announceResults(note) {
     if (!paletteStatus) return;
-    const n = options.length;
-    const count = n === 1 ? "1 Treffer" : n + " Treffer";
-    paletteStatus.textContent = n === 0 ? note || "Keine Treffer." : note ? count + ". " + note : count;
+    const count = options.length + " Treffer";
+    if (!options.length) paletteStatus.textContent = note || "Keine Treffer.";
+    else paletteStatus.textContent = note ? count + ". " + note : count;
   }
-
   function renderNote(text) {
     const n = document.createElement("div");
     n.className = "shell-palette-note";

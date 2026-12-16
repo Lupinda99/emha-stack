@@ -45,7 +45,10 @@
     const overdue = d ? Math.max(0, Number(d.overdue) || 0) : 0;
     const due = d ? overdue + Math.max(0, Number(d.today) || 0) : 0;
     const n = due > 0 ? due : unread;
-    return { text: n === 0 ? "" : n > 99 ? "99+" : String(n), due: due > 0, overdue: overdue > 0, dot: due > 0 && unread > 0 };
+    let text = String(n);
+    if (n === 0) text = "";
+    else if (n > 99) text = "99+";
+    return { text, due: due > 0, overdue: overdue > 0, dot: due > 0 && unread > 0 };
   }
   if (typeof module !== "undefined" && module.exports) {
     module.exports = { badgeState };

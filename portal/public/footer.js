@@ -17,17 +17,13 @@
 
   const text = (v) => (typeof v === "string" ? v.trim() : "");
 
-  function show(node, visible) {
-    if (node) node.hidden = !visible;
-    return visible;
-  }
-
   function render(data) {
     const d = data && typeof data === "object" ? data : {};
     const brand = window.portalBrand && window.portalBrand.name;
     const name = text(d.name) || text(brand);
     if (senderName) senderName.textContent = name;
-    let any = show(sender, !!name);
+    if (sender) sender.hidden = !name;
+    let any = !!name;
 
     const phoneText = text(d.phone);
     // tel:-Ziel nur aus Ziffern und fuehrendem Plus; angezeigt wird die Schreibweise der Firmendaten.
@@ -35,19 +31,22 @@
     if (phone && phoneText && /[0-9]/.test(dial)) {
       phone.href = `tel:${dial}`;
       phone.textContent = phoneText;
-      any = show(phone, true) || any;
+      phone.hidden = false;
+      any = true;
     }
 
     const imprintUrl = text(d.imprintUrl);
     if (imprint && /^https?:\/\//i.test(imprintUrl)) {
       imprint.href = imprintUrl;
-      any = show(imprint, true) || any;
+      imprint.hidden = false;
+      any = true;
     }
 
     const privacyUrl = text(d.privacyUrl);
     if (/^https?:\/\//i.test(privacyUrl)) {
       privacy.href = privacyUrl;
-      any = show(privacy, true) || any;
+      privacy.hidden = false;
+      any = true;
     }
 
     footer.hidden = !any;

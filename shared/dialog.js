@@ -206,8 +206,7 @@
   }
 
   function confirmDialog(message, options) {
-    const markup = confirmMarkup(message, options);
-    const danger = markup.danger;
+    const { danger, html } = confirmMarkup(message, options);
     return new Promise((resolve) => {
       let overlay = null;
       // Liegt schon ein Dialog der App offen, bekommt er nach der Rückfrage seine Fokusfalle
@@ -223,7 +222,7 @@
         }
         resolve(value);
       };
-      overlay = openModal(markup.html, () => finish(false));
+      overlay = openModal(html, () => finish(false));
       overlay.querySelector('[data-act="no"]').addEventListener("click", () => finish(false));
       overlay.querySelector('[data-act="yes"]').addEventListener("click", () => finish(true));
       // Bei zerstörerischen Aktionen liegt der Fokus auf „Abbrechen", damit ein versehentliches
@@ -359,20 +358,23 @@
     const text = spec.sign + String(message == null ? "" : message);
     const key = spec.cls + "\u0000" + text;
     const region = toastRegion();
+    // Toasts stehen vor den beiden unsichtbaren Ansage-Regionen.
+    const placeAtEnd = (el) => region.insertBefore(el, region.querySelector(".toast-live-status"));
+    const others = liveToasts(region);
 
     // Gleiche Meldung steht schon: nur hochzählen, ans Ende rücken, Zeit neu starten, erneut ansagen.
-    const same = liveToasts(region).find((el) => toastState.get(el).key === key);
+    const same = others.find((el) => toastState.get(el).key === key);
     if (same) {
       const st = toastState.get(same);
       st.count += 1;
-      same.querySelector(".toast-text").textContent = toastLabel(text, st.count);
-      region.insertBefore(same, region.querySelector(".toast-live-status"));
+      const label = toastLabel(text, st.count);
+      same.querySelector(".toast-text").textContent = label;
+      placeAtEnd(same);
       st.restart();
-      announce(region, spec.live, toastLabel(text, st.count));
+      announce(region, spec.live, label);
       return same;
     }
 
-    const others = liveToasts(region);
     const evict = toastEvictIndex(others.map((el) => ({ persist: toastState.get(el).persist })));
     if (evict >= 0) toastState.get(others[evict]).remove();
 
@@ -388,7 +390,7 @@
     close.title = "Meldung schließen";
     close.innerHTML = CLOSE_ICON;
     t.append(body, close);
-    region.insertBefore(t, region.querySelector(".toast-live-status"));
+    placeAtEnd(t);
     announce(region, spec.live, text);
 
     let timer = null;
