@@ -49,3 +49,16 @@ test("AX-10: scroll-padding aus den Höhen der klebenden Leisten abgeleitet (Kop
   const mobile = css.slice(css.indexOf("7c  HANDY"));
   assert.match(mobile, /html:has\(\.shell-customer-bar\) \{\s*scroll-padding-top: calc\(var\(--shell-header-h, var\(--header-h\)\) \+ 44px \+ 2 \* var\(--space-2\) \+ 1px \+ var\(--space-2\)\);/);
 });
+
+// --- SY-01 / DK-10: Segment als Link ---------------------------------------------------------------------------------------
+test("SY-01: Segment als Link — nicht unterstrichen, gewähltes über aria-current wie .is-active, Leiste nicht vollbreit", () => {
+  const css = read("shared", "tokens.css");
+  const list = css.match(/\n([^\n{]*\.tab-btn[^\n{]*)\{ text-decoration: none; \}/);
+  assert.ok(list && /\.seg-btn/.test(list[1]), ".seg-btn steht in der Liste ohne Unterstreichung");
+  assert.match(css, /\n\.segmented \{[^}]*align-self: flex-start;/);
+  assert.match(css, /\.seg-btn\.is-active, a\.seg-btn\[aria-current="page"\] \{ background: var\(--accent-solid\);/);
+  assert.match(css, /:root\[data-theme="dark"\] a\.seg-btn\[aria-current="page"\] \{ color: var\(--accent-contrast\); \}/);
+  const catalog = read("shared", "design.html");
+  assert.match(catalog, /id="segment-link"/);
+  assert.match(catalog, /<a class="seg-btn" href="[^"]*" aria-current="page">/);
+});

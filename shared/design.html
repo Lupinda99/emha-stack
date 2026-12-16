@@ -753,6 +753,23 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
 &lt;/form&gt;</code></pre>
     </div>
 
+    <h3 id="segment-link">Segment als Link</h3>
+    <p>Hat jede Wahl eine eigene Adresse (RMM › Alarme: Offen · Vorfälle · Erledigt), sind die Segmente Links:
+       <code>&lt;a class="seg-btn" href="…"&gt;</code>, das gewählte mit <code>aria-current="page"</code>. Sie sehen aus wie
+       Knopf-Segmente — nicht unterstrichen, das gewählte gefüllt und fett — und die Leiste bleibt so breit wie ihr
+       Inhalt, auch direkt in einer Flex-Spalte.</p>
+    <div class="demo block" style="display:flex; flex-direction:column">
+      <div class="segmented" role="group" aria-label="Alarme (Beispiel)">
+        <a class="seg-btn" href="#segment-link" aria-current="page">Offen</a>
+        <a class="seg-btn" href="#segment-link">Vorfälle</a>
+        <a class="seg-btn" href="#segment-link">Erledigt</a>
+      </div>
+    </div>
+<pre>&lt;div class="segmented" role="group" aria-label="Alarme"&gt;
+  &lt;a class="seg-btn" href="#/rmm/alarme" aria-current="page"&gt;Offen&lt;/a&gt;
+  &lt;a class="seg-btn" href="#/rmm/alarme?ansicht=vorfaelle"&gt;Vorfälle&lt;/a&gt; …
+&lt;/div&gt;</pre>
+
     <h3>Dichte</h3>
     <p>Jede Person wählt im Kontomenü <strong>„Kompakte Tabellen"</strong>. Das setzt
        <code>html[data-density="compact"]</code> (Cookie <code>stack_density</code> auf der
