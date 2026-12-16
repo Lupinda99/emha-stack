@@ -301,7 +301,8 @@ function createApp(options = {}) {
   // aeltere settings-Staende kennen den Pfad noch nicht: deren Gate lehnt ihn mangels Eintrag in
   // lib/internal-callers.js mit 403 ab (404 nur der Vollstaendigkeit halber) -- dann gilt der alte,
   // noch engere Pfad /privacy-url und die uebrigen Felder bleiben leer. Jedes Feld ist einzeln
-  // validiert. Zu lange Werte werden verworfen, nie abgeschnitten (sonst falscher Link/Nummer).
+  // validiert. Zu lange Nummern und Adressen werden verworfen, nie abgeschnitten (sonst falscher
+  // Link/Nummer); nur der Name wird gekuerzt, er ist reine Anzeige.
   const PUBLIC_MAX = 300;
   const EMPTY_PUBLIC = { name: null, phone: null, imprintUrl: null, privacyUrl: null };
   function httpUrl(v) {
