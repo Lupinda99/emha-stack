@@ -2372,6 +2372,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   text-decoration: none;
 }
 .app-header .brand .sep { color: var(--muted); font-weight: var(--fw-normal); }
+/* Wortmarke „emha.app" (Dashboard, Anmeldung): Wortbild und Endung stehen ohne Abstand. Der gap oben trennt
+   die Segmente „emha / App" — zwischen Wortbild und Endung zerfiel die Marke damit in „emha  .app"
+   (Design-Audit ID-06/RA-09). Vorher korrigierte nur dashboard.css. */
+.app-header .brand:has(> [data-brand="wordmark-suffix"]) { gap: 0; }
 /* Die Klickfläche war die reine Zeilenhöhe (rund 23px). padding-block vergrößert
    sie auf 44, das negative margin-block nimmt den Platz wieder zurück — die
    Leiste bleibt 64px hoch, das Ziel ist trotzdem groß genug. */

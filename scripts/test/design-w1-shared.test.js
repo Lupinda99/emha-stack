@@ -62,3 +62,14 @@ test("SY-01: Segment als Link — nicht unterstrichen, gewähltes über aria-cur
   assert.match(catalog, /id="segment-link"/);
   assert.match(catalog, /<a class="seg-btn" href="[^"]*" aria-current="page">/);
 });
+
+// --- ID-06 / RA-09: Wortmarke ohne Lücke, zentral -----------------------------------------------------------------------------
+test("ID-06: Wortmarke „emha.app“ ohne Lücke zentral in tokens.css; keine Sonderregel mehr im Dashboard", () => {
+  const css = read("shared", "tokens.css");
+  assert.match(css, /\.app-header \.brand:has\(> \[data-brand="wordmark-suffix"\]\) \{ gap: 0; \}/);
+  assert.doesNotMatch(read("dashboard", "dashboard.css"), /\.brand\s*\{[^}]*gap/);
+  // Beide Stellen mit Wortmarke + Endung tragen das Attribut, an dem die Regel hängt.
+  for (const file of [["authbrand", "index.html"], ["dashboard", "index.html"]]) {
+    assert.match(read(...file), /class="brand"[^>]*>[^\n]*data-brand="wordmark-suffix"/, file.join("/"));
+  }
+});
