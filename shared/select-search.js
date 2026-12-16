@@ -22,6 +22,7 @@
   let pop = null;
   let search = null;
   let list = null;
+  let status = null;
   let select = null;
   let items = [];
   let active = -1;
@@ -54,7 +55,12 @@
     list.className = "select-pop-list";
     list.id = "select-pop-list";
     list.setAttribute("role", "listbox");
-    pop.append(search, list);
+    // Trefferzahl beim Tippen für Vorlesehilfen (Design-Audit AX-09); „Keine Treffer“ stand sonst nur in der Liste.
+    status = document.createElement("div");
+    status.className = "sr-only";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    pop.append(search, list, status);
     list.addEventListener("mousedown", (ev) => ev.preventDefault()); // Fokus bleibt im Suchfeld
     list.addEventListener("click", (ev) => {
       const opt = ev.target.closest("[data-i]");
@@ -115,6 +121,8 @@
     // Markiert ist der aktuelle Wert, beim Tippen der erste Treffer — Enter nimmt ihn.
     const current = items.findIndex((o) => o.value === select.value);
     highlight(words.length || current < 0 ? items.findIndex((o) => !o.disabled) : current);
+    const said = !words.length ? "" : !items.length ? "Keine Treffer" : items.length === 1 ? "1 Treffer" : items.length + " Treffer";
+    if (status.textContent !== said) status.textContent = said;
     place();
   }
 

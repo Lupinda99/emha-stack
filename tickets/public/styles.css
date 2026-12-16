@@ -595,7 +595,9 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
 .plan-month-cell.is-today { border-color: var(--accent); background: var(--accent-wash); }
 .plan-month-cell-head { font-size: var(--fs-xs); font-weight: 600; display: flex; gap: var(--space-1); align-items: baseline; }
 .plan-month-event { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); text-decoration: none; color: var(--text); background: var(--accent-wash); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 2px var(--space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-month-event:hover, .plan-month-event:focus-visible { background: var(--accent); color: var(--accent-contrast); outline: none; }
+/* Auf --accent gehört --on-accent (im Dunklen die Seitenfarbe, 6,7:1); --accent-contrast ist nur für --accent-solid und
+   ergab im Dunklen 2,96:1. Der Fokusrahmen bleibt (Design-Audit AX-03). */
+.plan-month-event:hover, .plan-month-event:focus-visible { background: var(--accent); color: var(--on-accent); }
 .plan-month-event.is-wartung { border-style: dashed; }
 @media (max-width: 640px) {
   .plan-scroll { display: none; }

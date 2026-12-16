@@ -136,6 +136,7 @@
         <div class="swatch"><div class="fill" style="background:var(--text)"></div><div class="name">--text</div></div>
         <div class="swatch"><div class="fill" style="background:var(--muted)"></div><div class="name">--muted</div></div>
         <div class="swatch"><div class="fill" style="background:var(--border)"></div><div class="name">--border</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--control-border)"></div><div class="name">--control-border</div></div>
         <div class="swatch"><div class="fill" style="background:var(--accent)"></div><div class="name">--accent</div></div>
         <div class="swatch"><div class="fill" style="background:var(--accent-solid)"></div><div class="name">--accent-solid</div></div>
         <div class="swatch"><div class="fill" style="background:var(--accent-wash)"></div><div class="name">--accent-wash</div></div>
@@ -343,6 +344,7 @@
         <div class="field"><label for="d4">Suche</label><input id="d4" type="search" placeholder="Suchfeld"></div>
       </div>
       <div class="field"><label for="d5">Textbereich</label><textarea id="d5" placeholder="Mehrzeilig"></textarea></div>
+      <div class="field"><label for="d11">Gesperrtes Feld</label><input id="d11" type="text" value="lässt sich nicht ändern" disabled></div>
       <div class="field"><label for="d7">Eingabe mit Vorschlägen</label>
         <input id="d7" list="d7-list" placeholder="Freitext oder Vorschlag"><datalist id="d7-list"><option value="Handwerk"><option value="Handel"><option value="Arztpraxis"></datalist>
         <span class="hint"><code>&lt;input list&gt;</code> + <code>&lt;datalist&gt;</code>. Die Liste zeichnet shared/combobox.js — nie eine eigene bauen.</span>
@@ -395,6 +397,15 @@
   &lt;span class="hint"&gt;…&lt;/span&gt;
   &lt;span class="field-error"&gt;…&lt;/span&gt;   &lt;!-- + aria-invalid am Feld --&gt;
 &lt;/div&gt;</pre>
+    <div class="callout">
+      <strong>Feldrand:</strong> jedes Eingabefeld (Text, Suche, Auswahl, Textbereich, Tag-Eingabe) trägt
+      <code>--control-border</code> — mindestens 3:1 gegen Feldfläche und Karte, hell wie dunkel, damit ein leeres
+      Pflichtfeld als Feld erkennbar ist. Unter dem Zeiger wird der Rand <code>--muted</code>, im Fokus kommt der
+      Rahmen in Akzentfarbe, bei Fehler <code>--danger</code>, gesperrt ist das Feld blass. Karten- und Tabellenlinien
+      bleiben die Haarlinie <code>--border</code>; eine App setzt an Feldern keinen eigenen Rand.
+      <strong>Platzhalter</strong> (<code>--placeholder</code>) sind nur Beispiele, nie Information: was man wissen
+      muss, steht als <code>.hint</code> unter dem Feld, verbunden über <code>aria-describedby</code>.
+    </div>
     <h3>Langes Formular im breiten Dialog</h3>
     <p>Mehr als etwa acht Felder (Kunde anlegen/bearbeiten): Dialog <code>.dialog-card.is-form</code>
        (bis 1040&nbsp;px) und darin <code>.field-groups</code> — die thematischen Gruppen stehen
@@ -741,6 +752,23 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
   &lt;div class="list-toolbar-actions"&gt; Weitere Filter · Zurücksetzen · ⋯ &lt;/div&gt;
 &lt;/form&gt;</code></pre>
     </div>
+
+    <h3 id="segment-link">Segment als Link</h3>
+    <p>Hat jede Wahl eine eigene Adresse (RMM › Alarme: Offen · Vorfälle · Erledigt), sind die Segmente Links:
+       <code>&lt;a class="seg-btn" href="…"&gt;</code>, das gewählte mit <code>aria-current="page"</code>. Sie sehen aus wie
+       Knopf-Segmente — nicht unterstrichen, das gewählte gefüllt und fett — und die Leiste bleibt so breit wie ihr
+       Inhalt, auch direkt in einer Flex-Spalte.</p>
+    <div class="demo block" style="display:flex; flex-direction:column">
+      <div class="segmented" role="group" aria-label="Alarme (Beispiel)">
+        <a class="seg-btn" href="#segment-link" aria-current="page">Offen</a>
+        <a class="seg-btn" href="#segment-link">Vorfälle</a>
+        <a class="seg-btn" href="#segment-link">Erledigt</a>
+      </div>
+    </div>
+<pre>&lt;div class="segmented" role="group" aria-label="Alarme"&gt;
+  &lt;a class="seg-btn" href="#/rmm/alarme" aria-current="page"&gt;Offen&lt;/a&gt;
+  &lt;a class="seg-btn" href="#/rmm/alarme?ansicht=vorfaelle"&gt;Vorfälle&lt;/a&gt; …
+&lt;/div&gt;</pre>
 
     <h3>Dichte</h3>
     <p>Jede Person wählt im Kontomenü <strong>„Kompakte Tabellen"</strong>. Das setzt
@@ -1216,12 +1244,16 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        <em>am</em> Auslöser bleibt <code>.flash</code> richtig.</p>
     <div class="demo block">
       <div class="toast-region" style="position: static; max-width: none;">
-        <div class="toast">Kunde gewechselt: Musterbau GmbH</div>
-        <div class="toast toast-warn">Favorit konnte nicht gespeichert werden.</div>
-        <div class="toast toast-danger">Speichern fehlgeschlagen — Verbindung unterbrochen.</div>
+        <div class="toast toast-ok"><span class="toast-text">✓ Kunde gewechselt: Musterbau GmbH</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-warn"><span class="toast-text">! Favorit konnte nicht gespeichert werden.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-danger"><span class="toast-text">✕ Speichern fehlgeschlagen — Verbindung unterbrochen.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
       </div>
-      <pre><code>&lt;div id="toast-region" class="toast-region" role="status" aria-live="polite"&gt;&lt;/div&gt;
-window.stackShell.toast("Gespeichert", "ok|warn|danger")</code></pre>
+      <pre><code>stackDialog.toast("Gespeichert", "ok|info|warn|danger")   // die eine Toast-Funktion
+stackDialog.error(err.message)                           // bleibt bis zum Schließen, role="alert"
+window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialog.toast weiter</code></pre>
+      <p class="hint">Jeder Toast trägt ein Zeichen (✓ ! ✕) und einen Schließen-Knopf mit Namen. Fehler bleiben stehen,
+        bis man sie schließt; Erfolg, Hinweis und Warnung verschwinden nach 6 s und halten unter dem Zeiger oder mit dem
+        Fokus an. Angesagt wird über zwei unsichtbare Regionen in <code>#toast-region</code> (höflich bzw. <code>role="alert"</code>).</p>
     </div>
 
     <h3>Teilausfall</h3>
@@ -1418,6 +1450,16 @@ window.stackDialog.release();                          // beim Schließen, gibt 
       </table>
     </div>
 
+    <h3>Ort im Kontomenü</h3>
+    <p>Profil und Einstellungen haben keinen Bereich in der Leiste. Dort trägt der Konto-Knopf
+       <code>aria-current="page"</code> und bekommt einen Balken darunter — kein Ring, damit er
+       nicht mit dem Tastaturfokus verwechselt wird. Mit Tab auf den zweiten Knopf: Fokusring und
+       Balken stehen nebeneinander.</p>
+    <div class="demo">
+      <button type="button" class="icon-btn account-btn" aria-label="Konto (ohne Ort)">MH</button>
+      <button type="button" class="icon-btn account-btn" aria-label="Konto, aktuelle Seite" aria-current="page">MH</button>
+    </div>
+
     <h3>Kundenchip</h3>
     <p>Drei Zustände, und jeder sagt etwas anderes.</p>
     <div class="demo">
@@ -1517,6 +1559,19 @@ gap-1…4 · list-plain · fieldset-plain</code></pre>
       <code>24.09.2026</code>, mit Zeit <code>24.09.2026, 20:37</code> — Sekunden nur in
       Protokollen und Monitoring-Logs. Zahlen und Prozent nach de-DE (<code>99,9&nbsp;%</code>).
       Umgesetzt über <code>shared/format.js</code>, nie von Hand zusammengesetzt.
+    </div>
+
+    <h3 id="tel-link">Telefonnummer als Link</h3>
+    <p>Jede Telefonnummer, die man anrufen soll (Kontakte, Hotlines, Meldestellen), ist ein <code>tel:</code>-Link mit
+       der bereinigten Nummer im <code>href</code> (nur Ziffern und führendes +) und der lesbaren Schreibweise als Text.</p>
+    <div class="demo">
+      <span>Hotline <a class="tel-link" href="tel:+49123456789">0123 456 789</a></span>
+      <span>Notdienst <a class="tel-link" href="tel:+491234567890">+49 123 4567 890</a></span>
+    </div>
+<pre>&lt;a class="tel-link" href="tel:+49123456789"&gt;0123 456 789&lt;/a&gt;</pre>
+    <div class="callout">
+      <code>.tel-link</code>: bricht nicht um, tabellarische Ziffern, Akzentfarbe und Unterstreichung — auch in
+      Tabellen, in denen Links sonst neutral stehen. Fokusrahmen wie überall.
     </div>
   </section>
 

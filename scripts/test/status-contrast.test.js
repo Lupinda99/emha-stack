@@ -281,3 +281,127 @@ test("Zähler der Seitenleiste: inaktive Einträge behalten --muted (nur der akt
     for (const base of ["card", "bg"]) assert.ok(ratio(rgb(token(block, "muted")), s[base]) >= AA);
   }
 });
+
+// ===========================================================================================================================
+// Design-Audit 2026-12-16, AX-01: Feldrand (WCAG 1.4.11, Nicht-Text-Kontrast 3:1). Der Rand jedes Eingabefelds war --border
+// (Haarlinie): 1,28:1 hell, 1,50:1 dunkel gegen die Feldfläche. Jetzt --control-border (dasselbe Token wie der Rand der
+// Ankreuzfelder, kein zweiter Fast-Dubletten-Ton). Das Feld liegt auf einer Karte oder direkt auf der Seite; seine Fläche ist --bg.
+// Gerechnet wird der Rand gegen beide Flächen, auf denen er steht: innen die Feldfläche (--bg), außen die Karte (--card).
+// ===========================================================================================================================
+const NON_TEXT = 3;
+const ruleWith = (selectorStart) => {
+  const at = css.indexOf(selectorStart);
+  assert.ok(at >= 0, `Regel ${selectorStart.trim()} nicht gefunden`);
+  return css.slice(at, css.indexOf("}", at));
+};
+
+test("AX-01: der Feldrand (--control-border) hat gegen Feldfläche (--bg) und Karte (--card) mindestens 3:1, hell und dunkel", () => {
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const edge = rgb(token(block, "control-border"));
+    for (const base of ["bg", "card"]) {
+      const r = ratio(edge, s[base]);
+      assert.ok(r >= NON_TEXT, `${theme}: --control-border ${token(block, "control-border")} gegen --${base}: ${r.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("AX-01: der alte Feldrand (--border) fiel durch — die Rechnung zeigt den Befund (unter 3:1 gegen Feldfläche und Karte)", () => {
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    for (const base of ["bg", "card"]) {
+      const r = ratio(rgb(token(block, "border")), s[base]);
+      assert.ok(r < NON_TEXT, `${theme}: --border gegen --${base}: ${r.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("AX-01: alle Feldarten tragen --control-border (Textfelder, Textbereich, Auswahl, Tag-Eingabe); Hover ist ein anderer Ton", () => {
+  // Grundregel der Textfelder und des Textbereichs
+  assert.match(ruleWith("input:where(\n    [type=\"text\"]"), /border:\s*1px solid var\(--control-border\)/);
+  // <select>
+  assert.match(ruleWith("\nselect {"), /border:\s*1px solid var\(--control-border\)/);
+  // Tag-Eingabe (sieht aus wie ein Textfeld)
+  assert.match(ruleWith("\n.taginput {"), /border:\s*1px solid var\(--control-border\)/);
+  // Hover unterscheidet sich vom Ruhezustand (sonst verschwände der Zeigerhinweis der Auswahl)
+  assert.match(css, /select:where\(:hover:not\(:disabled\)\)\s*\{\s*border-color:\s*var\(--muted\)/);
+  assert.match(css, /textarea:where\(:hover:not\(:disabled\)\)\s*\{\s*border-color:\s*var\(--muted\)/);
+  assert.match(css, /\.taginput:hover\s*\{\s*border-color:\s*var\(--muted\)/);
+  // Fehler bleibt rot
+  assert.match(css, /\.field select\[aria-invalid="true"\]\s*\{\s*border-color:\s*var\(--danger\)/);
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const hover = rgb(token(block, "muted"));
+    const rest = rgb(token(block, "control-border"));
+    assert.ok(ratio(hover, rest) >= 1.3, `${theme}: Hover-Rand (--muted) hebt sich vom Ruhe-Rand ab: ${ratio(hover, rest).toFixed(2)}:1`);
+    assert.ok(ratio(hover, s.bg) >= NON_TEXT, `${theme}: Hover-Rand gegen Feldfläche`);
+  }
+});
+
+// ===========================================================================================================================
+// Design-Audit 2026-12-16, AX-02: Platzhalter. Im Dunklen war der Platzhalter --muted und lag nur 1,67:1 vom eingegebenen Text
+// entfernt — ein leeres Feld sah aus wie ausgefüllt. Jetzt eigenes Token --placeholder (hell = --muted, dunkel eigener Ton).
+// Er bleibt lesbar (4,5:1 auf der Feldfläche --bg) und hebt sich vom Text deutlich ab (mindestens 2,5:1).
+// ===========================================================================================================================
+const placeholderOf = (block) => {
+  if (/--placeholder:\s*var\(--muted\)/.test(block)) return rgb(token(block, "muted"));
+  return rgb(token(block, "placeholder"));
+};
+
+test("AX-02: Platzhalter auf der Feldfläche lesbar (≥ 4,5:1) und klar vom eingegebenen Text getrennt (≥ 2,5:1), hell und dunkel", () => {
+  assert.match(css, /::placeholder\s*\{\s*color:\s*var\(--placeholder\)/);
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const ph = placeholderOf(block);
+    const text = rgb(token(block, "text"));
+    assert.ok(ratio(ph, s.bg) >= AA, `${theme}: Platzhalter auf --bg: ${ratio(ph, s.bg).toFixed(2)}:1`);
+    assert.ok(ratio(ph, text) >= 2.5, `${theme}: Platzhalter gegen --text: ${ratio(ph, text).toFixed(2)}:1`);
+  }
+  // Der Befund: --muted lag im Dunklen unter dieser Grenze.
+  assert.ok(ratio(rgb(token(dark, "muted")), rgb(token(dark, "text"))) < 2.5);
+});
+
+// ===========================================================================================================================
+// Design-Audit 2026-12-16, AX-03 (mit RA-04): drei Stellen lagen im Dunklen unter 4,5:1, weil --accent-contrast und --on-accent
+// vertauscht waren (--accent-contrast gehört auf --accent-solid, --on-accent auf --accent).
+//   Glockenzähler   --bg auf --accent-solid 3,4:1   → jetzt neutral (--card auf --muted) bzw. rot (--card auf --danger)
+//   go „proxied“    --bg auf --accent-solid 3,4:1   → --accent-contrast
+//   tickets Monat   --accent-contrast auf --accent 2,96:1 (dazu outline:none) → --on-accent, Fokusrahmen bleibt
+// ===========================================================================================================================
+const shellCss = read("shared", "app-shell.css");
+const ticketsCss = read("tickets", "public", "styles.css");
+// Wert von --on-accent: der Block, der es setzt, sagt „#fff“ oder „var(--bg)“; --bg kommt aus dem Farbblock des Themas.
+const onAccentOf = (varsBlock, colorBlock) => (/--on-accent:\s*var\(--bg\)/.test(varsBlock) ? rgb(token(colorBlock, "bg")) : rgb("#ffffff"));
+const darkVars = blockOf(':root[data-theme="dark"]', "--on-accent:");
+
+test("AX-03: Glockenzähler — Schrift --card auf neutralem Grau (--muted) und auf Rot (--danger) mindestens 4,5:1, hell und dunkel", () => {
+  assert.match(shellCss, /\n\.shell-bell-count\s*\{[^}]*background:\s*var\(--muted\);[^}]*color:\s*var\(--card\)/);
+  assert.match(shellCss, /\.shell-bell-count\.is-due\s*\{\s*background:\s*var\(--danger\)/);
+  for (const [theme, { block }] of Object.entries(THEMES)) {
+    const card = rgb(token(block, "card"));
+    for (const fill of ["muted", "danger"]) {
+      const r = ratio(card, rgb(token(block, fill)));
+      assert.ok(r >= AA, `${theme}: --card auf --${fill}: ${r.toFixed(2)}:1`);
+    }
+  }
+  // Der Befund: --bg auf --accent-solid im Dunklen.
+  assert.ok(ratio(rgb(token(dark, "bg")), rgb(token(dark, "accent-solid"))) < AA);
+});
+
+test("AX-03: go „proxied“ — im Dunklen --accent-contrast (weiß) auf --accent-solid mindestens 4,5:1", () => {
+  assert.match(goCss, /:root\[data-theme="dark"\] \.badge-proxied\s*\{\s*color:\s*var\(--accent-contrast\)/);
+  assert.match(goCss, /\.badge-proxied\s*\{\s*--state:\s*var\(--accent-solid\)/);
+  const r = ratio(rgb("#ffffff"), rgb(token(dark, "accent-solid")));
+  assert.ok(r >= AA, `weiß auf --accent-solid (dunkel): ${r.toFixed(2)}:1`);
+  assert.match(css, /--accent-contrast:\s*#fff;/);
+});
+
+test("AX-03: tickets Termin im Monatsplan — Hover/Fokus --on-accent auf --accent mindestens 4,5:1, Fokusrahmen nicht abgeschaltet", () => {
+  const rule = ticketsCss.match(/\.plan-month-event:hover, \.plan-month-event:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(rule, "Regel für Hover/Fokus des Termins fehlt");
+  assert.match(rule[1], /background:\s*var\(--accent\)/);
+  assert.match(rule[1], /color:\s*var\(--on-accent\)/);
+  assert.doesNotMatch(rule[1], /outline:\s*(none|0)/);
+  const lightVars = blockOf(":root", "--on-accent:");
+  for (const [theme, vars, colors] of [["hell", lightVars, light], ["dunkel", darkVars, dark]]) {
+    const accent = rgb(token(colors, "accent"));
+    const r = ratio(onAccentOf(vars, colors), accent);
+    assert.ok(r >= AA, `${theme}: --on-accent auf --accent: ${r.toFixed(2)}:1`);
+  }
+});

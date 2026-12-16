@@ -96,7 +96,7 @@
 .tag-chip {
   display: inline-block;
   font-size: var(--fs-xs);
-  background: var(--accent-soft, var(--bg));
+  background: var(--accent-wash);
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 0.1rem 0.55rem;

@@ -121,6 +121,7 @@ function subjectControlHtml(prefix, labelText = "Betrifft") {
     <select id="${prefix}-subject" class="subject-select" disabled><option value="">— lädt … —</option></select>
     <label class="sr-only" for="${prefix}-subject-text">${labelText} (Freitext)</label>
     <input id="${prefix}-subject-text" class="subject-text hidden" maxlength="200" placeholder="z. B. Empfangs-PC oder Frau Muster">
+    <p class="hint hidden" id="${prefix}-subject-state"></p>
   </div>`;
 }
 
@@ -141,7 +142,14 @@ async function wireSubjectControl(scope, prefix, url, current) {
     select.classList.add("hidden");
     select.disabled = true;
     text.classList.remove("hidden");
-    text.placeholder = data.available ? "In der IT-Dokumentation ist nichts hinterlegt — Freitext" : "Freitext (IT-Dokumentation nicht erreichbar)";
+    // Der Zustand steht als Hinweis unter dem Feld, nicht im Platzhalter (Design-Audit AX-02):
+    // ein Platzhalter verschwindet beim Tippen und sieht im Dunklen fast wie ein Wert aus.
+    const state = scope.querySelector(`#${prefix}-subject-state`);
+    if (state) {
+      state.textContent = data.available ? "In der IT-Dokumentation ist nichts hinterlegt — bitte als Freitext eintragen." : "IT-Dokumentation nicht erreichbar — bitte als Freitext eintragen.";
+      state.classList.remove("hidden");
+      text.setAttribute("aria-describedby", state.id);
+    }
     if (current && current.name) text.value = current.name;
     return;
   }
@@ -234,7 +242,7 @@ function activityExtraFieldsHtml(prefix, e = {}) {
     <div class="field-row">
       ${field(`<label for="${prefix}-author">Mitarbeiter</label>`, `<select id="${prefix}-author">${authorOptionsHtml(e.author || me.username)}</select>`)}
     </div>
-    ${field(`<label for="${prefix}-note">Interne Notiz</label>`, `<textarea id="${prefix}-note" rows="2" maxlength="2000" placeholder="Erscheint nie im Leistungsnachweis">${escapeHtml(e.internalNote || "")}</textarea>`)}`;
+    ${field(`<label for="${prefix}-note">Interne Notiz</label>`, `<textarea id="${prefix}-note" rows="2" maxlength="2000" aria-describedby="${prefix}-note-hint">${escapeHtml(e.internalNote || "")}</textarea>`, `<p class="hint" id="${prefix}-note-hint">Erscheint nie im Leistungsnachweis.</p>`)}`;
 }
 
 // Verdrahtet Schnellwahl, Von–Bis → Dauer und das Mitwachsen der Beschreibung.
@@ -373,7 +381,8 @@ function quickActivityFormHtml(t, prefill = {}) {
   return `<form id="act-form" class="act-form no-print" aria-label="Tätigkeit erfassen" novalidate>
     <div class="field act-desc-field">
       <label for="act-desc">Beschreibung <span aria-hidden="true">*</span></label>
-      <textarea id="act-desc" rows="2" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis."></textarea>
+      <textarea id="act-desc" rows="2" maxlength="2000" placeholder="Was wurde getan?" aria-describedby="act-desc-hint"></textarea>
+      <p class="hint" id="act-desc-hint">Steht so im Leistungsnachweis.</p>
     </div>
     <div class="act-row">
       ${field(`<label for="act-type">Abrechnungsart</label>`, `<select id="act-type">${activityOptionsHtml(type)}</select>`)}
@@ -470,7 +479,7 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
         ${subcategoryFieldHtml("actd", e.location || lastSubcategoryChoice || "remote")}
       </div>
       ${durationFieldHtml("actd", e.minutes ? fmtHm(e.minutes) : "")}
-      ${field(`<label for="actd-desc">Beschreibung <span aria-hidden="true">*</span></label>`, `<textarea id="actd-desc" rows="3" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis.">${escapeHtml(e.description || "")}</textarea>`)}
+      ${field(`<label for="actd-desc">Beschreibung <span aria-hidden="true">*</span></label>`, `<textarea id="actd-desc" rows="3" maxlength="2000" placeholder="Was wurde getan?" aria-describedby="actd-desc-hint">${escapeHtml(e.description || "")}</textarea>`, `<p class="hint" id="actd-desc-hint">Steht so im Leistungsnachweis.</p>`)}
       ${subjectControlHtml("actd")}
       ${activityExtraFieldsHtml("actd", e)}
       <p class="field-error form-error" hidden></p>

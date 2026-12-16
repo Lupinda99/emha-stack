@@ -75,6 +75,59 @@ test("Dialog-Hintergrund schließt nur, wenn auch mousedown dort war (Markieren 
   assert.deepEqual(hits, [], "mousedown auf dem Hintergrund merken und im click-Zuhörer prüfen (Vorlage tickets/public/app.js openDialog)");
 });
 
+// Design-Audit TX-01 (2026-12-16): eine Rückfrage, deren Bestätigen-Knopf „Abbrechen …" heißt, braucht ein eigenes
+// cancelLabel („Weiterlaufen lassen"), sonst stehen zwei gleich klingende Knöpfe nebeneinander (dialog.js nennt den Abbruch
+// dann zwar „Zurück", aber die Frage bleibt mehrdeutig). Ebenso dürfen beide Beschriftungen nie gleich sein.
+// Gesucht wird das Optionsobjekt um „confirmLabel:" innerhalb eines stackDialog.confirm(…)-Aufrufs (auch über mehrere Zeilen).
+function confirmLabelProblems(source) {
+  const out = [];
+  const re = /stackDialog\.confirm\(/g;
+  let m;
+  while ((m = re.exec(source))) {
+    const next = source.indexOf("stackDialog.", m.index + 1);
+    const call = source.slice(m.index, Math.min(next < 0 ? source.length : next, m.index + 1200));
+    const at = call.search(/confirmLabel\s*:/);
+    if (at < 0) continue;
+    const open = call.lastIndexOf("{", at);
+    const close = call.indexOf("}", at);
+    const opts = call.slice(open, close < 0 ? call.length : close + 1);
+    const label = (opts.match(/confirmLabel\s*:\s*(["'`])([^"'`]*)\1/) || [])[2];
+    const cancel = (opts.match(/cancelLabel\s*:\s*(["'`])([^"'`]*)\1/) || [])[2];
+    if (label === undefined) continue;
+    const line = source.slice(0, m.index).split("\n").length;
+    if (/^\s*abbrech/i.test(label) && !/cancelLabel\s*:/.test(opts)) out.push({ line, why: `confirmLabel „${label}“ ohne cancelLabel` });
+    else if (cancel !== undefined && cancel.trim().toLowerCase() === label.trim().toLowerCase()) out.push({ line, why: `confirmLabel und cancelLabel beide „${label}“` });
+  }
+  return out;
+}
+// Bekannte Stellen außerhalb des Pakets shared, die im Paket der Apps bereinigt werden (Design-Welle 1), als genaue
+// Anzahl je Datei: ein neuer Fund in derselben Datei fällt auf, und ist die Stelle bereinigt, schlägt die Prüfung an,
+// bis der Eintrag gelöscht ist — nie einen neuen hinzufügen.
+const CONFIRM_LABEL_KNOWN = { "doku/public/rmm.js": 1 };
+
+test("confirmLabelProblems: erkennt „Abbrechen“ ohne cancelLabel und gleiche Beschriftungen, auch mehrzeilig", () => {
+  assert.equal(confirmLabelProblems(`await stackDialog.confirm("x?",\n  { title: "T", confirmLabel: "Abbrechen" })`).length, 1);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { confirmLabel: "Abbrechen", cancelLabel: "Weiterlaufen lassen" })`).length, 0);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { confirmLabel: "Befehl abbrechen" })`).length, 0);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { confirmLabel: "Löschen", cancelLabel: "löschen" })`).length, 1);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { title: "Lauf abbrechen" })`).length, 0);
+});
+
+test("Rückfragen: kein Bestätigen-Knopf „Abbrechen …“ ohne eigenes cancelLabel, nie zwei gleiche Beschriftungen (TX-01)", () => {
+  const hits = [];
+  const counts = {};
+  for (const f of browserJs) {
+    const problems = confirmLabelProblems(fs.readFileSync(f, "utf8"));
+    if (problems.length) counts[rel(f)] = problems.length;
+    if (rel(f) in CONFIRM_LABEL_KNOWN) continue;
+    for (const p of problems) hits.push(`${rel(f)}:${p.line}: ${p.why}`);
+  }
+  assert.deepEqual(hits, [], "cancelLabel setzen, das sagt, was beim Abbruch passiert (z. B. „Weiterlaufen lassen“), oder confirmLabel eindeutig machen („Befehl abbrechen“)");
+  // Die Ausnahmen gelten nur für genau die bekannte Anzahl: mehr ist ein neuer Fund, weniger eine überflüssige Ausnahme.
+  const known = Object.fromEntries(Object.keys(CONFIRM_LABEL_KNOWN).map((f) => [f, counts[f] || 0]));
+  assert.deepEqual(known, CONFIRM_LABEL_KNOWN, "Anzahl in CONFIRM_LABEL_KNOWN weicht ab: neue Stelle bereinigen bzw. bereinigte Ausnahme löschen");
+});
+
 test("jede App-Seite lädt shared/dialog.js vor shared/app-shell.js", () => {
   const bad = [];
   for (const f of appPages) {
@@ -504,4 +557,86 @@ test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Date
 const TABS_IN_CARD_ALLOWLIST = {};
 test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
+});
+
+// Design-Audit AX-02 (2026-12-16, Review R5): ein Platzhalter trägt nie Information. „leer = keine“ im Platzhalter ist weg,
+// sobald man tippt, und sieht im Dunklen wie ein Wert aus. Die Bedeutung eines leeren Felds gehört in einen
+// <span class="hint" id="…-hint"> mit aria-describedby am Feld; im Platzhalter bleibt höchstens ein Beispiel.
+// Zähler je Datei: die bekannten Stellen werden in den Paketen der Apps bereinigt, dann die Zahl senken.
+function countPlaceholderMeaning(src) {
+  return (src.match(/placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*=/gi) || []).length;
+}
+const PLACEHOLDER_MEANING_ALLOWLIST = {
+  "doku/public/rmm-automation-rules-ui.js": 2,
+  "doku/public/rmm-incident-ui.js": 1,
+  "doku/public/starter-fields.js": 1,
+  "emergency/public/app.js": 1,
+  "runbooks/public/app.js": 1,
+  "tickets/public/app.js": 2,
+  "tickets/public/articles.js": 1,
+  "tickets/public/mailboxes.js": 1,
+  "tickets/public/materials.js": 1,
+  "tickets/public/unit-pricing.js": 1,
+};
+test("countPlaceholderMeaning: erkennt „leer = …“ im Platzhalter, nicht im Hinweis oder aria-label", () => {
+  assert.equal(countPlaceholderMeaning(`<input placeholder="leer = keine">`), 1);
+  assert.equal(countPlaceholderMeaning(`{ placeholder: "leer = dynamisch" }`), 1);
+  assert.equal(countPlaceholderMeaning(`<input placeholder="z. B. Buchhaltung (leer = alle)">`), 1);
+  assert.equal(countPlaceholderMeaning(`<input aria-label="Vertritt (leer = alle)" placeholder="alle">`), 0);
+  assert.equal(countPlaceholderMeaning(`<input placeholder="z. B. 120"><span class="hint">Leer lassen: keine Pauschale.</span>`), 0);
+});
+test("Platzhalter tragen keine Bedeutung („leer = …“) — Zähler je Datei (AX-02)", (t) => {
+  checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countPlaceholderMeaning), PLACEHOLDER_MEANING_ALLOWLIST, "Bedeutung als <span class=\"hint\" id=\"…-hint\"> mit aria-describedby, im Platzhalter höchstens ein Beispiel");
+});
+
+// Design-Audit SY-02 (2026-12-16): `var(--x)` ohne Ersatzwert, für das es nirgends eine Definition gibt, ergibt den
+// Anfangswert — die aufgeklappte Auswahl, die Vorschlagsliste und die Auswahl mit Suche hatten so mit `var(--radius)` eckige
+// Ecken. Jede Variable ohne Ersatzwert braucht eine Definition in shared/ (tokens.css, app-shell.css …) oder in der eigenen App
+// (CSS `--x:`, `style="--x: …"`, `style.setProperty("--x", …)`). Variablen mit Ersatzwert (`var(--x, …)`) sind bewusst offene
+// Stellschrauben (--col-min, --stick-top …) und zählen nicht.
+const CSS_VAR_FILES = all.filter((p) => /\.(css|js|html|mjs)$/.test(p) && !/\.min\.|\.test\.js$/.test(p) && !rel(p).startsWith("scripts/"));
+function cssVarDefinitions(files) {
+  const byApp = new Map();
+  for (const f of files) {
+    const app = rel(f).split("/")[0];
+    if (!byApp.has(app)) byApp.set(app, new Set());
+    const s = fs.readFileSync(f, "utf8");
+    for (const m of s.matchAll(/(?<![\w-])(--[a-zA-Z][\w-]*)\s*:/g)) byApp.get(app).add(m[1]);
+    for (const m of s.matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) byApp.get(app).add(m[1]);
+  }
+  return byApp;
+}
+function undefinedCssVars(source, defined) {
+  const out = [];
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  for (const m of code.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
+    if (!defined.has(m[1])) out.push({ name: m[1], line: code.slice(0, m.index).split("\n").length });
+  }
+  return out;
+}
+// Bekannte, benannte Stellen außerhalb des Pakets shared (doku/labels/emergency/portal), die nach dem Zusammenführen der
+// Design-Welle 1 abgebaut werden: "<datei>": ["--x", …]. Nur abbauen, nie ergänzen. Stand 2026-12-16: keine.
+const UNDEFINED_CSS_VAR_KNOWN = {};
+
+test("undefinedCssVars: meldet var(--x) ohne Ersatzwert und ohne Definition, nicht var(--x, …) und nicht in Kommentaren", () => {
+  const defined = new Set(["--radius-lg"]);
+  assert.deepEqual(undefinedCssVars(".a { border-radius: var(--radius); }", defined).map((h) => h.name), ["--radius"]);
+  assert.deepEqual(undefinedCssVars(".a { border-radius: var(--radius-lg); }", defined), []);
+  assert.deepEqual(undefinedCssVars(".a { gap: var(--col-min, 12rem); }", defined), []);
+  assert.deepEqual(undefinedCssVars("/* var(--radius) */ .a {}", defined), []);
+});
+
+test("jede var(--x) ohne Ersatzwert hat eine Definition in shared/ oder in der eigenen App (SY-02)", () => {
+  const byApp = cssVarDefinitions(CSS_VAR_FILES);
+  const shared = byApp.get("shared") || new Set();
+  const hits = [];
+  for (const f of CSS_VAR_FILES) {
+    const app = rel(f).split("/")[0];
+    const defined = new Set([...shared, ...(byApp.get(app) || [])]);
+    const known = new Set(UNDEFINED_CSS_VAR_KNOWN[rel(f)] || []);
+    for (const h of undefinedCssVars(fs.readFileSync(f, "utf8"), defined)) {
+      if (!known.has(h.name)) hits.push(`${rel(f)}:${h.line}: var(${h.name})`);
+    }
+  }
+  assert.deepEqual(hits, [], "Token aus shared/tokens.css nehmen (z. B. --radius-lg statt --radius) oder einen Ersatzwert angeben");
 });

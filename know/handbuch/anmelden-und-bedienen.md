@@ -185,10 +185,12 @@ Solange du in einem Feld schreibst oder ein Dialog offen ist, tun die Einzeltast
 
 # Glocke: Heute und Posteingang
 
-Neben der Suche sitzt in jeder App eine **Glocke**. Die Zahl daran zählt, was dich gerade angeht:
-ungelesene Meldungen plus alles Überfällige oder heute Fällige mit der Schwere *Kritisch* oder
-*Warnung* — bloße Hinweise stehen zwar in „Heute“, treiben die Zahl aber nicht hoch. Ist etwas
-überfällig, steht ein Ausrufezeichen vor der Zahl. Ein Klick (oder <kbd>Alt</kbd> +
+Neben der Suche sitzt in jeder App eine **Glocke**. Die Zahl daran zeigt, was dich gerade angeht:
+Gibt es Überfälliges oder heute Fälliges mit der Schwere *Kritisch* oder *Warnung*, zählt sie genau
+das und ist **rot**; ist davon etwas überfällig, steht ein Ausrufezeichen vor der Zahl. Bloße
+Hinweise stehen zwar in „Heute“, treiben die Zahl aber nicht hoch. Gibt es nichts Fälliges, zählt
+die Zahl in **Grau** deine ungelesenen Meldungen. Liegen neben Fälligem auch ungelesene Meldungen
+im Posteingang, zeigt das ein grauer Punkt an der Glocke. Ein Klick (oder <kbd>Alt</kbd> +
 <kbd>Umschalt</kbd> + <kbd>N</kbd> aus jeder App) öffnet ein Fenster mit zwei Reitern:
 
 - **Heute**: alles, was fällig ist oder in den nächsten 48 Stunden fällig wird, quer über alle

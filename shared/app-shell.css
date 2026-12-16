@@ -150,6 +150,23 @@
   background: var(--accent-wash-strong);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
+/* Profil und Einstellungen liegen im Kontomenü: dort markiert ein Balken unter dem Konto-Knopf den Ort
+   (Form, nicht nur Farbe; Design-Audit RA-02). Bewusst kein Ring: ein Ring sähe aus wie der
+   Tastaturfokus (tokens.css, outline 2 px in Akzentfarbe) — der Knopf wirkte dauernd fokussiert, und
+   der echte Fokus fiele nicht mehr auf (WCAG 2.4.7). Der Balken sitzt im Abstand unter dem Knopf,
+   der Fokusring (Versatz 2 px) bleibt davon frei. */
+.account-btn[aria-current="page"] { position: relative; }
+.account-btn[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: -8px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
 
 /* --- Werkzeug-Menü ---------------------------------------------------------
    Neun sekundäre Werkzeuge. Als Reiter wären sie neun Ablenkungen; als Menü
@@ -255,8 +272,15 @@
 /* --- Glocke: „Heute" und Posteingang (shared/bell.js, 2026-09-26) ------------
    Der Knopf ist ein gewöhnlicher .icon-btn. Die Zahl ist Beiwerk fürs Auge —
    den Inhalt trägt aria-label („3 ungelesen, 1 überfällig …"), die Zahl selbst
-   ist aria-hidden. Überfälliges färbt die Zahl rot UND setzt einen Punkt davor:
-   nie nur Farbe. */
+   ist aria-hidden.
+   Seit 2026-12-16 (Design-Audit RA-04, AX-03): Rot nur für Fälliges. Gibt es
+   Fälliges (überfällig oder heute fällig, Kritisch/Warnung), zählt die Zahl genau
+   das und ist rot (.is-due), bei Überfälligem mit „!" davor — nie nur Farbe.
+   Sonst zählt sie das Ungelesene in neutralem Grau. Ungelesenes neben einer roten
+   Zahl zeigt ein neutraler Punkt (.shell-bell-dot) statt einer gemischten Summe.
+   Schrift ist --card auf beiden Flächen: hell 5,9:1 (Grau) und 6,4:1 (Rot),
+   dunkel 8,2:1 und 7,8:1 (status-contrast.test.js). Vorher stand im Dunklen
+   --bg auf --accent-solid: 3,4:1. */
 .shell-bell-slot { display: contents; }
 .shell-bell { position: relative; }
 .shell-bell-count {
@@ -266,8 +290,8 @@
   min-width: 18px;
   padding: 0 4px;
   border-radius: var(--radius-pill);
-  background: var(--accent-solid);
-  color: var(--accent-contrast);
+  background: var(--muted);
+  color: var(--card);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
   line-height: 18px;
@@ -275,9 +299,19 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.shell-bell.has-overdue .shell-bell-count { background: var(--danger); }
-.shell-bell.has-overdue .shell-bell-count::before { content: "! "; }
-:root[data-theme="dark"] .shell-bell-count { color: var(--bg); }
+.shell-bell-count.is-due { background: var(--danger); }
+.shell-bell.has-overdue .shell-bell-count.is-due::before { content: "! "; }
+.shell-bell-dot {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 2px var(--card);
+  pointer-events: none;
+}
 
 .shell-bell-backdrop { position: fixed; inset: 0; z-index: 150; background: transparent; }
 .shell-bell-panel {

@@ -173,13 +173,23 @@ Browser-Automatisierung), sehen fremd aus und lassen sich nicht gestalten. Statt
 ```js
 if (!(await stackDialog.confirm(`Gerät „${name}" löschen?`))) return;       // true/false
 const name = await stackDialog.prompt("Name des Ordners:", { title: "Neuer Ordner", value: "", confirmLabel: "Anlegen" });  // string oder null
-stackDialog.error(err.message);     // Toast „✕ …", 10 s
-stackDialog.warn("Keine Updates ausgewählt.");   // „! …"
+stackDialog.error(err.message);     // Toast „✕ …", bleibt bis zum Schließen (role="alert")
+stackDialog.warn("Keine Updates ausgewählt.");   // „! …", 6 s, hält unter Zeiger/Fokus an
 stackDialog.notice("3 Datensätze übernommen.");
+stackDialog.toast("Gespeichert.", "ok");          // ok|info|warn|danger — stackShell.toast leitet hierher
 ```
 
 - `confirm` leitet Knopfwort und Gefahr aus dem Text ab („… löschen?" → roter Knopf „Löschen",
-  Fokus auf „Abbrechen"); ausdrücklich über `{ title, confirmLabel, cancelLabel, danger }`.
+  Fokus auf „Abbrechen"); ausdrücklich über `{ title, confirmLabel, cancelLabel, danger }`. Der Fragetext ist
+  über `aria-describedby` mit dem Dialog verbunden — Vorlesehilfen hören die Frage, nicht nur den Titel.
+- Bestätigen und Abbruch heißen nie gleich (seit 2026-12-16, Design-Audit TX-01): wer etwas *abbricht*
+  (Befehl, Lauf), schreibt `confirmLabel: "Befehl abbrechen", cancelLabel: "Weiterlaufen lassen"`. Beginnt
+  `confirmLabel` mit „Abbrechen" ohne `cancelLabel`, nennt dialog.js den Abbruch „Zurück" und die CI meldet die
+  Stelle.
+- **Eine** Toast-Funktion (AX-08): `stackDialog.toast/notice/warn/error`, `stackShell.toast` leitet weiter. Jeder
+  Toast hat einen Schließen-Knopf; Fehler bleiben stehen, bis man sie schließt, und werden sofort angesagt; die
+  übrigen verschwinden nach 6 s und halten unter dem Zeiger oder mit dem Fokus an. Keine eigene Toast-Fassung in
+  einer App.
 - Die Frage nennt das Objekt und die Folge („… in den Papierkorb legen? Lässt sich 30 Tage
   wiederherstellen."), nicht nur „Sind Sie sicher?".
 - Aufrufende Funktion muss `async` sein. Liegt schon ein App-Dialog offen, bekommt er danach
@@ -202,6 +212,11 @@ stackDialog.notice("3 Datensätze übernommen.");
   Abschalten nur begründet: `<form data-form-layout="off">`. Keine app-eigene Formular- oder
   Dialogbreite (`max-width` an Formularen, `style.maxWidth`, `.edit-panel` o. Ä.), kein eigenes
   Overlay — `.overlay > .dialog-card`.
+- **Feldrand und Platzhalter (seit 2026-12-16, Design-Audit AX-01/AX-02):** jedes Feld trägt den Rand
+  `--control-border` (3:1 gegen Feldfläche und Karte), Karten- und Tabellenlinien bleiben `--border`; Apps setzen an
+  Feldern keinen eigenen Rand. Ein **Platzhalter trägt nie Information** — er ist ein Beispiel („z. B. 0:30"), mehr
+  nicht. Was man wissen muss („nichts hinterlegt", „erscheint im Leistungsnachweis"), steht als `.hint` unter dem
+  Feld und ist über `aria-describedby` mit ihm verbunden.
 - Der Fokusrahmen liegt direkt am Feld; Hinweise halten Abstand. Keine app-eigenen `margin`-Regeln,
   die das wieder zusammenziehen.
 - Passwort-/Zugangsfelder: maskiert, Auge zum Aufdecken, Kopieren-Knopf.
@@ -228,6 +243,9 @@ kennt, darf `window.stackScroll.settled()` rufen.
   — sie dürfen sich nie berühren.
 - Kennzahlen/Werte in Listen: Bezeichnung links, Zahl rechtsbündig mit `tabular-nums`, oben
   ausgerichtet. Keine rohen Schlüssel (`minutesUsed: 165`) in der Oberfläche — immer übersetzen.
+- Telefonnummern, die man anrufen soll, sind `<a class="tel-link" href="tel:+49…">` mit bereinigter Nummer im
+  `href` (seit 2026-12-16, Design-Audit WB-02): bricht nicht um, tabellarische Ziffern, als Link erkennbar. Keine
+  app-eigene Regel dafür.
 
 ## 6. Einstellungen gehören zentral
 
@@ -238,7 +256,8 @@ Datenquelle wie das Verzeichnis „Apps" und die Suche in der Befehlspalette (St
 einer App = dort eintragen**, sonst ist sie weder im Verzeichnis noch per Suche zu finden. Persönliches
 (Name, Passwort, Benachrichtigungen) gehört ins Profil, nicht in settings. Erreichbar über das Kontomenü
 („Einstellungen"); Profil und Einstellungen sind keine Werkzeuge und stehen weder im Werkzeugmenü noch als
-App-Kachel im Dashboard.
+App-Kachel im Dashboard. In beiden markiert die Kopfleiste den Konto-Knopf als aktuellen Ort (`aria-current`, Ring),
+nicht „Werkzeuge" (seit 2026-12-16, Design-Audit RA-02).
 
 ## 7. Kopfleiste
 
@@ -266,7 +285,11 @@ abgeschnitten zu werden — nur die letzte Ebene bleibt sichtbar und anklickbar.
 
 Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell selbst neben die Suche,
 sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,
-Inhalt im aria-label) und bei Überfälligem ein „!" davor, nie nur Rot.
+Inhalt im aria-label): **Rot nur für Fälliges** (überfällig oder heute fällig, Kritisch/Warnung), bei
+Überfälligem mit „!" davor, nie nur Rot; ohne Fälliges zählt sie das Ungelesene in neutralem Grau, und
+Ungelesenes neben einer roten Zahl zeigt ein grauer Punkt — nie eine gemischte rote Summe (seit 2026-12-16,
+Design-Audit RA-04). Schrift auf gefüllten Flächen: `--accent-contrast` nur auf `--accent-solid`,
+`--on-accent` nur auf `--accent` (AX-03).
 
 **Befehlspalette und Tastenkürzel** (seit Design-Runde 3, 2026-09-28, alles in `shared/app-shell.js`):
 - Leerzustand: „Zuletzt geöffnet" (Kunden aus den Console-prefs), „Aktionen", „Module" (rechts die
@@ -423,7 +446,8 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
 lehnt ab: `alert/confirm/prompt` in Browser-Code, App-Seiten ohne `shared/dialog.js` vor
 `app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS,
 App-Seiten ohne `shared/row-menu.js`, klickbare Tabellenzeilen per `tabindex`/Klick-Zuhörer statt
-`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b).
+`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b), Rückfragen mit
+Bestätigen-Knopf „Abbrechen …" ohne `cancelLabel` oder mit zwei gleichen Beschriftungen (3b).
 Seit Re-Audit R4 (Paket `shell-ux`, D4) zusätzlich je einzelner Ansicht statt nur „irgendwo in der
 App": `<h1>` als erstes Element direkt in einer `.card` (gehört ins `.view-header` darüber, siehe
 Abschnitt 1) und zentrale Bausteine (`.badge`/`.icon-btn`/`.data-table`/`.chip`/`.view-header`/

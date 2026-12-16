@@ -7,9 +7,6 @@
    Die eigene 72-px-Kopfleiste und die Seitenleiste sind entfallen — die Shell ist dieselbe wie
    in jeder App (fitNav-Stufen, Kunde wählen, Glocke, Suche). */
 
-/* Marke „emha.app": Wortbild und Endung (".app") ohne Abstand — in den Apps steht dort „/ App". */
-.app-header a.brand { gap: 0; }
-
 body:has(.problems-dialog[open]) { overflow: hidden; }
 
 /* --- Arbeitsliste -------------------------------------------------------------------------------- */

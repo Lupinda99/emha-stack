@@ -545,10 +545,12 @@
     }
   }
 
+  // Die Ablage der Meldungen. Sie ist selbst keine Live-Region: angesagt wird über die beiden
+  // Regionen, die shared/dialog.js beim Laden darin anlegt (höflich und role="alert").
   function ensureToastRegion() {
     toastRegion = document.getElementById("toast-region");
     if (!toastRegion) {
-      toastRegion = el('<div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>');
+      toastRegion = el('<div id="toast-region" class="toast-region"></div>');
       document.body.appendChild(toastRegion);
     }
   }
@@ -631,13 +633,12 @@
     document.addEventListener("stack:scope-locked", showScopeLock);
   }
 
+  // Eine Toast-Funktion für den ganzen Stack (Design-Audit AX-08): stackShell.toast leitet an
+  // shared/dialog.js weiter — dort stehen Zeichen, Schließen-Knopf, Ansage und Zeitverhalten
+  // (Fehler bleiben bis zum Schließen). variant: "ok" (Vorgabe) | "info" | "warn" | "danger".
   function toast(message, variant) {
     if (!toastRegion) ensureToastRegion();
-    const t = document.createElement("div");
-    t.className = "toast" + (variant === "warn" ? " toast-warn" : variant === "danger" ? " toast-danger" : "");
-    t.textContent = String(message == null ? "" : message);
-    toastRegion.appendChild(t);
-    setTimeout(() => t.remove(), 5000);
+    if (window.stackDialog && typeof window.stackDialog.toast === "function") window.stackDialog.toast(message, variant);
   }
 
   function buildNavLink(mod) {
@@ -745,12 +746,20 @@
     return TOOLBOX.filter((m) => moduleAllowed(m.slug) && (all || ACCOUNT_APPS.indexOf(m.slug) < 0)).concat(extraServerModules());
   }
   // Wer in einer Werkzeug-App ist (nicht in einem Hauptbereich), sieht „Werkzeuge“ als aktiv markiert.
+  // Profil und Einstellungen sind keine Werkzeuge, sie liegen im Kontomenü (Playbook 6): dort steht
+  // der aktuelle Ort am Konto-Knopf, nicht an „Werkzeuge“ (Design-Audit RA-02).
   function markToolboxActive() {
     if (!toolboxBtn) return;
     const inCore = CORE.some((m) => m.slug === appSlug);
-    const inTools = !inCore && !!appSlug && appSlug !== "dashboard";
+    const inAccount = ACCOUNT_APPS.indexOf(appSlug) >= 0;
+    const inTools = !inCore && !inAccount && !!appSlug && appSlug !== "dashboard";
     if (inTools) toolboxBtn.setAttribute("aria-current", "page");
     else toolboxBtn.removeAttribute("aria-current");
+    const accountBtn = document.getElementById("account-btn");
+    if (accountBtn) {
+      if (inAccount) accountBtn.setAttribute("aria-current", "page");
+      else accountBtn.removeAttribute("aria-current");
+    }
   }
 
   function renderToolbox() {
@@ -1234,6 +1243,7 @@
   let paletteInput = null;
   let paletteList = null;
   let paletteScope = null;
+  let paletteStatus = null; // sr-only role=status: „N Treffer“ (Design-Audit AX-09)
   let paletteMode = "all"; // all | customer
   let options = []; // [{ id, label, sub, url, kind, customer }]
   let cursor = -1;
@@ -1253,6 +1263,7 @@
       "</div>" +
       '<div class="shell-palette-scope hidden"></div>' +
       '<div class="shell-palette-list" id="shell-palette-list" role="listbox" aria-label="Ergebnisse"></div>' +
+      '<div class="sr-only" id="shell-palette-status" role="status" aria-live="polite"></div>' +
       '<div class="shell-palette-foot"><span>Pfeiltasten: bewegen</span><span>Eingabetaste: öffnen</span><span>Esc: schließen</span></div>' +
       "</div></div>"
     );
@@ -1261,6 +1272,7 @@
     paletteInput = paletteOverlay.querySelector(".shell-palette-input");
     paletteList = paletteOverlay.querySelector(".shell-palette-list");
     paletteScope = paletteOverlay.querySelector(".shell-palette-scope");
+    paletteStatus = paletteOverlay.querySelector("#shell-palette-status");
 
     paletteOverlay.querySelector(".shell-palette-close").addEventListener("click", closePalette);
     paletteOverlay.addEventListener("mousedown", (ev) => {
@@ -1450,6 +1462,7 @@
       }
       renderGroups(groups, []);
       if (!groups.length) renderNote("Kundennamen oder -nummer eingeben.");
+      if (paletteStatus) paletteStatus.textContent = "";
       return;
     }
 
@@ -1468,6 +1481,16 @@
     groups.push({ key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions("") });
     groups.push({ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions("") });
     renderGroups(groups, []);
+    if (paletteStatus) paletteStatus.textContent = "";
+  }
+
+  // Trefferzahl für Vorlesehilfen (AX-09): die Liste selbst wird nicht angesagt, „Keine Treffer“
+  // stand nur als Listeneintrag da. note = Zusatz (Keine Treffer …, Suche nicht erreichbar …).
+  function announceResults(note) {
+    if (!paletteStatus) return;
+    const n = options.length;
+    const count = n === 1 ? "1 Treffer" : n + " Treffer";
+    paletteStatus.textContent = n === 0 ? note || "Keine Treffer." : note ? count + ". " + note : count;
   }
 
   function renderNote(text) {
@@ -1604,6 +1627,7 @@
       if (paletteMode === "customer") {
         renderGroups([], []);
         renderNote("Kundensuche auf dieser Seite nicht verfügbar.");
+        announceResults("Kundensuche auf dieser Seite nicht verfügbar.");
         return;
       }
       renderGroups([
@@ -1612,6 +1636,7 @@
         { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
       ], []);
       renderNote("Suche auf dieser Seite nicht verfügbar.");
+      announceResults("Suche auf dieser Seite nicht verfügbar.");
       return;
     }
     searchTimer = setTimeout(() => runSearch(q, false), 250);
@@ -1666,6 +1691,7 @@
       });
       renderGroups(ordered, Array.isArray(data.degraded) ? data.degraded : []);
       if (!options.length) renderNote("Keine Treffer für „" + q + "“.");
+      announceResults(options.length ? "" : "Keine Treffer für „" + q + "“.");
     } catch (err) {
       if (seq !== searchSeq) return;
       renderGroups([
@@ -1674,6 +1700,7 @@
         { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
       ], []);
       renderNote("Suche nicht erreichbar — nur Apps, Aktionen und Einstellungen werden angezeigt.");
+      announceResults("Suche nicht erreichbar — nur Apps, Aktionen und Einstellungen werden angezeigt.");
     }
   }
 

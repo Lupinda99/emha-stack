@@ -54,7 +54,12 @@
   /* Native Bedienelemente (Ankreuzfelder, Datumsauswahl, Bildlaufleisten) folgen
      dem Thema. Ohne diese Angabe malte Chrome sie im Dunklen weiß. */
   color-scheme: light;
-  /* Ankreuzfeld/Auswahlknopf unausgewählt: graue Fläche, Rand 3:1 gegen Karte. */
+  /* Ankreuzfeld/Auswahlknopf unausgewählt: graue Fläche, Rand 3:1 gegen Karte.
+     --control-border ist seit 2026-12-16 auch der Rand JEDES Eingabefelds (input, select,
+     textarea, Tag-Eingabe; Design-Audit AX-01, WCAG 1.4.11): mit --border (Haarlinie) hob sich
+     ein leeres Feld 1,28:1 hell bzw. 1,50:1 dunkel ab. Gerechnet in status-contrast.test.js:
+     hell 3,35:1 gegen die Feldfläche (--bg) und 3,59:1 gegen die Karte, dunkel 4,50:1 und 3,98:1.
+     Karten- und Tabellenlinien bleiben --border. */
   --control-bg: #e9edf1;
   --control-border: #7b8794;
   /* --- Flächen -------------------------------------------------------------
@@ -67,6 +72,10 @@
 
   --text: #171b20;
   --muted: #586573;             /* Nebentext, Beschriftungen, Einheiten */
+  /* Platzhalter im Feld. Hell genügt --muted (2,90:1 Abstand zu --text), im Dunklen lag --muted nur 1,67:1 vom
+     eingegebenen Text entfernt und sah wie ein Wert aus (Design-Audit AX-02). Ein Platzhalter trägt nie Information
+     (UI-Playbook 4) — Zustände stehen als .hint unter dem Feld. */
+  --placeholder: var(--muted);
 
   /* --- Akzent --------------------------------------------------------------
      Kabelblau. --accent färbt Text und Linien, --accent-solid füllt Flächen
@@ -234,6 +243,7 @@
 
   --text: #eef0ea;
   --muted: #afbdca;
+  --placeholder: #8a97a4;       /* 5,9:1 auf --bg (Feldfläche), 2,6:1 Abstand zu --text */
 
   --accent: #68a5d9;            /* 6,7:1 auf dunklem --bg, 5,9:1 auf --card, 4,8:1 auf --surface-2, 4,6:1 auf --card unter --accent-wash-strong
                                    (2026-10-02: #5b9bd5 hatte 4,2:1 auf --surface-2 — „wartet“ in der Befehlsliste —, dann #64a1d7 mit 4,41:1 unter
@@ -431,6 +441,20 @@ hr {
    Unterstreichung bleibt die Browservorgabe: sie ist das einzige Merkmal, an
    dem ein Link auch ohne Farbwahrnehmung als Link erkennbar ist. */
 a { color: var(--accent-solid); text-underline-offset: 2px; }
+/* Telefonnummer als Link (<a class="tel-link" href="tel:+49123…">0123 …</a>, Design-Audit WB-02): am Handy
+   anrufbar, am Rechner übernimmt der Telefon-Client. Die Nummer bricht nie mitten durch, die Ziffern
+   stehen tabellarisch, und sie bleibt auch in Tabellen und Kontaktlisten, die Links sonst neutral
+   färben, als Link erkennbar: Akzentfarbe UND Unterstreichung. Fokusrahmen wie jedes Element
+   (:focus-visible oben). Das Markup (bereinigte Nummer im href) baut die App. */
+.tel-link {
+  color: var(--accent-solid);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="dark"] .tel-link { color: var(--accent); }
+.tel-link:hover { text-decoration-thickness: 2px; }
 
 /* :where() und nicht `:root[data-theme="dark"] a`. Das ist derselbe Fehler wie
    seinerzeit bei a:visited, nur eine Ebene höher: ein Vorfahrenselektor mit
@@ -609,6 +633,16 @@ main.page-full { --page-max: var(--w-full); }
 .save-bar-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
 .save-bar .btn { min-height: 44px; }
 
+/* Fokus nie unter klebenden Leisten (WCAG 2.4.11, Design-Audit AX-10, 2026-12-16). Der Browser
+   hält beim Scrollen zum fokussierten Feld diesen Abstand zum Rand ein. Abgeleitet statt geschätzt:
+     oben   die Kopfleiste — --shell-header-h misst app-shell.js an der echten Leiste (64 px einzeilig,
+            zweizeilig zwischen 641 und 1279 px), --header-h ist der Rückfall — plus --space-2 Luft;
+            unter 640 px kommt die Kundenzeile dazu (Abschnitt 7c);
+     unten  nur bei sichtbarer Speichern-Leiste: Knopfhöhe 44 px + Polster 2 × --space-3 + Ränder
+            (1 px + 2 px) + --space-2 Luft. */
+html { scroll-padding-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-2)); }
+html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(--space-3) + 3px + var(--space-2)); }
+
 /* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe. */
 .filter-bar {
   padding: var(--space-3);
@@ -750,7 +784,7 @@ textarea {
   padding-block: 0.55rem;
   padding-inline: 0.7rem;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   /* --bg und nicht --card: das Feld liegt damit sowohl auf einer Karte als auch
      auf der Seite erkennbar vertieft, statt mit einem der beiden zu verschmelzen. */
   background-color: var(--bg);
@@ -759,9 +793,18 @@ textarea {
 
 textarea { min-height: 6rem; resize: vertical; }
 
+/* Zeiger über dem Feld: der Rand wird kräftiger (--muted), damit sich Hover vom Ruhezustand
+   (--control-border), vom Fokus (Rahmen in Akzentfarbe) und vom Fehler (--danger) abhebt. */
+input:where(
+    [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
+    [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
+    [type="month"], [type="week"], :not([type])
+  ):where(:hover:not(:disabled)),
+textarea:where(:hover:not(:disabled)) { border-color: var(--muted); }
+
 /* opacity:1 ist nötig, weil Firefox den Platzhalter sonst zusätzlich abdunkelt
    und er dann doppelt blass ist. */
-::placeholder { color: var(--muted); opacity: 1; }
+::placeholder { color: var(--placeholder); opacity: 1; }
 
 input:disabled, textarea:disabled, select:disabled {
   opacity: 0.55;
@@ -904,7 +947,7 @@ select {
   padding: 0.55rem 2.3rem 0.55rem 0.7rem;
   padding-right: 2.3rem !important;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background-color: var(--bg);
   color: var(--text);
   background-repeat: no-repeat !important;
@@ -928,7 +971,7 @@ select:where(:not([multiple]):not([size])) { text-overflow: ellipsis; }
    Liste; der geschlossene Knopf sieht dort wie oben aus.
    Nur einzeilige Auswahl: `multiple`/`size` bleiben Listenfelder. */
 select:where(:not(:disabled)) { cursor: pointer; }
-select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
+select:where(:hover:not(:disabled)) { border-color: var(--muted); }
 @supports (appearance: base-select) {
   select:where(:not([multiple]):not([size])),
   select:where(:not([multiple]):not([size]))::picker(select) {
@@ -959,7 +1002,7 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 
   ::picker(select) {
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     background-color: var(--card);
     color: var(--text);
     box-shadow: var(--shadow-lg);
@@ -1266,11 +1309,12 @@ legend.sr-only {
   width: 100%;
   min-height: 2.6rem;
   padding: 0.3rem 0.4rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background-color: var(--bg);
   cursor: text;
 }
+.taginput:hover { border-color: var(--muted); }
 .taginput:focus-within { border-color: var(--accent-solid); outline: 2px solid var(--accent-solid); outline-offset: 0; }
 .taginput-chips { display: contents; list-style: none; }
 .taginput-chip {
@@ -1369,7 +1413,7 @@ legend.sr-only {
    unterstrichener Link in einer Pille saß.
 
    Jede neue Komponente, die auch als <a> vorkommen kann, gehört in diese Liste. */
-.btn, .icon-btn, .btn-icon, .chip, .badge, .tab-btn { text-decoration: none; }
+.btn, .icon-btn, .btn-icon, .chip, .badge, .tab-btn, .seg-btn { text-decoration: none; }
 
 .btn-primary { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); }
 .btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
@@ -2188,7 +2232,7 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--card);
   color: var(--text);
   box-shadow: var(--shadow-lg);
@@ -2216,7 +2260,7 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   margin: 0;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--card);
   color: var(--text);
   box-shadow: var(--shadow-lg);
@@ -2342,6 +2386,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   text-decoration: none;
 }
 .app-header .brand .sep { color: var(--muted); font-weight: var(--fw-normal); }
+/* Wortmarke „emha.app" (Dashboard, Anmeldung): Wortbild und Endung stehen ohne Abstand. Der gap oben trennt
+   die Segmente „emha / App" — zwischen Wortbild und Endung zerfiel die Marke damit in „emha  .app"
+   (Design-Audit ID-06/RA-09). Vorher korrigierte nur dashboard.css. */
+.app-header .brand:has(> [data-brand="wordmark-suffix"]) { gap: 0; }
 /* Die Klickfläche war die reine Zeilenhöhe (rund 23px). padding-block vergrößert
    sie auf 44, das negative margin-block nimmt den Platz wieder zurück — die
    Leiste bleibt 64px hoch, das Ziel ist trotzdem groß genug. */
@@ -2446,8 +2494,16 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    steht, an der man hinsieht (Speichern im Hintergrund, Kundenwechsel). Für
    Rückmeldung AM Auslöser bleibt .flash richtig — ein Toast für etwas, das
    direkt unter dem Zeiger steht, ist eine Wanderung des Blicks ohne Grund.
-   Die Region ist EINMAL auf der Seite, role="status"/aria-live="polite", und
-   app-shell.js legt sie an, falls sie fehlt. */
+   Die Ablage #toast-region ist EINMAL auf der Seite; shared/dialog.js legt sie
+   (falls app-shell.js es nicht schon getan hat) samt den beiden unsichtbaren
+   Ansage-Regionen (höflich und role="alert") beim Laden an. Seit 2026-12-16
+   (Design-Audit AX-08) gibt es genau eine Toast-Funktion (stackDialog.toast/
+   notice/warn/error, stackShell.toast leitet weiter): jeder Toast hat einen
+   Schließen-Knopf, Fehler bleiben bis zum Schließen stehen und werden über die
+   role="alert"-Region angesagt, die übrigen halten unter dem Zeiger und mit dem
+   Fokus an. Gleiche Meldungen werden zusammengefasst („(2×)“), höchstens drei
+   stehen gleichzeitig. Bei sichtbarer Speichern-Leiste rückt die Ablage über
+   deren Knöpfe, damit ein Speicherfehler „Speichern“ nicht verdeckt. */
 .toast-region {
   position: fixed;
   bottom: var(--space-5);
@@ -2459,8 +2515,16 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   max-width: min(360px, calc(100vw - 2 * var(--space-5)));
   pointer-events: none;
 }
+/* Über der Speichern-Leiste: Knopfhöhe 44 px + Polster 2 × --space-3 + Ränder (1 + 2 px), dann
+   der übliche Abstand (gleiche Rechnung wie scroll-padding-bottom bei .save-bar). */
+html:has(.save-bar:not([hidden])) .toast-region {
+  bottom: calc(44px + 2 * var(--space-3) + 3px + var(--space-5));
+}
 .toast {
   pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   background: var(--surface-raised);
   border: 1px solid var(--border-default);
   border-left: 3px solid var(--status-ok);
@@ -2473,6 +2537,25 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .toast-warn { border-left-color: var(--status-warn); }
 .toast-danger { border-left-color: var(--status-danger); }
 .toast-info { border-left-color: var(--accent); }
+.toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* Schließen: rahmenlos wie die übrigen Kleinknöpfe; die Klickfläche reicht über den Rand des
+   Toasts hinaus nach oben/unten (24 px Ziel, WCAG 2.5.8). */
+.toast-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px calc(-1 * var(--space-2)) -2px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.toast-close:hover { background: var(--accent-wash); color: var(--text); }
 /* Mehrzeilige Meldungen (\n) aus stackDialog.notice/error bleiben mehrzeilig. */
 .toast, .stack-modal-text { white-space: pre-line; }
 /* Gefahr-Knopf als Hauptaktion eines Bestätigungsdialogs (stackDialog.confirm). */
@@ -2489,6 +2572,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
     right: var(--space-3);
     bottom: calc(1.5rem + 52px + var(--space-3));
     max-width: none;
+  }
+  /* Auf dem Handy bricht die Speichern-Leiste in zwei Zeilen um (Text, dann Knöpfe). */
+  html:has(.save-bar:not([hidden])) .toast-region {
+    bottom: calc(2 * 44px + var(--space-2) + 2 * var(--space-3) + 3px + var(--space-3));
   }
 }
 
@@ -2570,9 +2657,16 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    Segment ist gefüllt UND fett, aria-pressed sagt es der Vorlesehilfe; das Zeichen vor dem Wort
    (✓ Gelöst, ! Neu …) kommt aus dem Markup. Zuerst in tickets gebaut, seit Design-Runde 2 zentral.
      <div class="segmented" role="group" aria-label="Status">
-       <button type="button" class="seg-btn is-active" aria-pressed="true">Aktiv <span class="chip-count">6</span></button> … */
+       <button type="button" class="seg-btn is-active" aria-pressed="true">Aktiv <span class="chip-count">6</span></button> …
+   Segment als Link (jede Wahl hat eine eigene Adresse, z. B. doku RMM › Alarme): <a class="seg-btn"
+   href="…">, das gewählte mit aria-current="page" — es sieht aus wie .is-active, ist nicht unterstrichen
+   und die Leiste bleibt so breit wie ihr Inhalt, auch in einer Flex-Spalte (Design-Audit SY-01/DK-10). */
 .segmented {
   display: inline-flex;
+  /* fit-content statt align-self: in einer Flex-Spalte (doku main) würde die Leiste sonst über die
+     ganze Breite gezogen; in einer Flex-Zeile (Werkzeugleiste) bleibt die Ausrichtung unberührt. */
+  width: fit-content;
+  max-width: 100%;
   flex-wrap: wrap;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -2597,8 +2691,9 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .seg-btn:last-child { border-right: 0; }
 .seg-btn:hover { background: var(--accent-wash); }
 .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.seg-btn.is-active { background: var(--accent-solid); color: #fff; font-weight: var(--fw-semibold); }
-:root[data-theme="dark"] .seg-btn.is-active { color: var(--accent-contrast); }
+.seg-btn.is-active, a.seg-btn[aria-current="page"] { background: var(--accent-solid); color: #fff; font-weight: var(--fw-semibold); }
+:root[data-theme="dark"] .seg-btn.is-active,
+:root[data-theme="dark"] a.seg-btn[aria-current="page"] { color: var(--accent-contrast); }
 .seg-btn .chip-count { font-weight: var(--fw-normal); }
 
 /* --- Kennzahlen (Design-Runde 2, 2026-09-28) --------------------------------------------------
@@ -3051,6 +3146,17 @@ button.row-link {
   :root { --check-size: 20px; }
   .check { min-height: 44px; }
   .switch-line { min-height: 44px; }
+
+  /* Fokus nie unter klebenden Leisten (AX-10, Grundregel bei der Speichern-Leiste): unter der Kopfleiste klebt
+     hier die Kundenzeile der Shell (.shell-customer-bar, app-shell.css): Chip 44 px + Polster
+     2 × --space-2 + 1 px Rand. Die Speichern-Leiste bricht auf dem Handy in zwei Zeilen um
+     (Text, dann die Knöpfe): eine Zeile mehr. */
+  html:has(.shell-customer-bar) {
+    scroll-padding-top: calc(var(--shell-header-h, var(--header-h)) + 44px + 2 * var(--space-2) + 1px + var(--space-2));
+  }
+  html:has(.save-bar:not([hidden])) {
+    scroll-padding-bottom: calc(2 * 44px + var(--space-2) + 2 * var(--space-3) + 3px + var(--space-2));
+  }
 
   /* Knöpfe mit langer Beschriftung in Werkzeug- und Aktionsleisten brechen um,
      statt die Seite waagerecht scrollen zu lassen (doku „Windows Update",
