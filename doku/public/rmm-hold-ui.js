@@ -36,7 +36,7 @@ function wireHoldCancel(container, reload) {
   container.querySelectorAll(".hold-cancel-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm(`„${btn.dataset.summary}“ abbrechen?\n\nDie Aktion wird nicht ausgeführt. Der Abbruch steht mit deinem Namen im Verlauf.`,
-        { title: "Bedenkzeit", confirmLabel: "Aktion abbrechen" })) return;
+        { title: "Bedenkzeit", confirmLabel: "Aktion abbrechen", cancelLabel: "Wartend lassen" })) return;
       btn.disabled = true;
       try {
         await api(`/api/rmm/holds/${btn.dataset.id}/cancel`, { method: "POST", body: JSON.stringify({}) });

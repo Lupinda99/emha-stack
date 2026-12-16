@@ -593,8 +593,8 @@ async function renderWlanSection(container, locationId) {
             ${meState.canViewSecrets ? `<button type="button" class="btn btn-ghost btn-sm wlan-qr-btn" data-id="${w.id}" data-ssid="${escapeHtml(w.ssid)}" title="QR-Code zum Verbinden">QR-Code</button>` : ""}
             ${
               meState.canWrite
-                ? `<button type="button" class="btn-icon wlan-edit-btn" data-id="${w.id}" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
-                   <button type="button" class="btn-icon is-danger wlan-delete-btn" data-id="${w.id}" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+                ? `<button type="button" class="btn-icon wlan-edit-btn" data-id="${w.id}" title="Bearbeiten" aria-label="WLAN ${escapeHtml(w.ssid)} bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
+                   <button type="button" class="btn-icon is-danger wlan-delete-btn" data-id="${w.id}" title="Löschen" aria-label="WLAN ${escapeHtml(w.ssid)} löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
                 : ""
             }
           </div>

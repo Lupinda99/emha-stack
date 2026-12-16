@@ -559,7 +559,7 @@ async function endMaintenance(id) {
 
 // Serie beenden: keine neuen Termine, die geplanten verschwinden, ein laufender Termin bleibt bis zu seinem Ende.
 async function endMaintenanceSeries(id) {
-  if (!(await stackDialog.confirm("Wartungsserie beenden? Es entstehen keine neuen Termine, die schon geplanten verschwinden. Ein gerade laufender Termin läuft noch bis zu seinem Ende.", { title: "Serie beenden", confirmLabel: "Beenden" }))) return false;
+  if (!(await stackDialog.confirm("Wartungsserie beenden? Es entstehen keine neuen Termine, die schon geplanten verschwinden. Ein gerade laufender Termin läuft noch bis zu seinem Ende.", { title: "Serie beenden", confirmLabel: "Beenden", danger: true }))) return false;
   try { await api(`/api/rmm/maintenance/${id}/end`, { method: "POST" }); stackDialog.notice("Serie beendet."); return true; }
   catch (err) { stackDialog.error(err.message); return false; }
 }

@@ -13,6 +13,30 @@ function escapeHtml(str) {
   d.textContent = str ?? "";
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+
+// Telefonnummern sind überall anrufbar (am Handy ein Tipp). telHref() macht aus der frei getippten
+// Nummer das tel:-Ziel: nur Ziffern und ein führendes „+“; „(0)“ nach der Landesvorwahl fällt weg
+// („+49 (0) 731 …“ wählt sonst eine falsche Nummer). Buchstaben („0800 CYBER“) oder weniger als drei
+// Ziffern ergeben kein sicheres Ziel — dann bleibt es beim reinen Text (Leerstring). Die Anzeige
+// bleibt, wie sie getippt wurde. Die Optik der Klasse tel-link liefert shared/tokens.css.
+function telHref(raw) {
+  const text = String(raw ?? "").trim();
+  if (/[A-Za-zÄÖÜäöüß]/.test(text)) return "";
+  // Zwei Nummern in einem Feld („0731 1234, 0171 2345“ oder „0731 1234 / 0171 2345“) ergäben
+  // aneinandergehängte Ziffern und damit eine falsche Nummer: dann bleibt es reiner Text.
+  if (/[,;\n]|\s\/|\/\s/.test(text)) return "";
+  // „(0)“ entfällt nur direkt nach einer Landesvorwahl („+49 (0) 731 …“), sonst ginge die Null verloren.
+  const cleaned = /^\+\d+/.test(text) ? text.replace(/^(\+\d+\s*)\(\s*0\s*\)/, "$1") : text;
+  const digits = cleaned.replace(/\D/g, "");
+  // Mehr als 15 Ziffern (E.164-Grenze) sind keine einzelne Nummer.
+  if (digits.length < 3 || digits.length > 15) return "";
+  return `tel:${/^\s*\+/.test(cleaned) ? "+" : ""}${digits}`;
+}
+function telLinkHtml(raw) {
+  const text = String(raw ?? "");
+  const href = telHref(text);
+  return href ? `<a class="tel-link" href="${href}">${escapeHtml(text)}</a>` : escapeHtml(text);
+}
 function fmtDateTime(ts) {
   return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "—";
 }
@@ -546,7 +570,7 @@ function renderContacts(panel, customer) {
                   <td class="num">${i + 1}</td>
                   <td>${escapeHtml(c.role)}</td>
                   <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}${dokuSourceLinkHtml(c)}</td>
-                  <td class="mono phone-cell">${escapeHtml(c.phone || "—")}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="text-xs muted">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
+                  <td class="mono phone-cell">${telLinkHtml(c.phone || "—")}${c.phone_alt ? `<br>${telLinkHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="text-xs muted">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
                   <td>${orderButtons("Kontakt", i, contacts.length)}</td>
@@ -1049,7 +1073,7 @@ function alarmLevelCardHtml(l) {
       <p class="mt-2 mb-0 mx-0 text-sm"><strong>Wer ruft aus:</strong> ${escapeHtml(l.decidedBy || "—")}</p>`}
     <p class="mt-3 mb-1 mx-0 section-label">Alarmierungskette</p>
     ${l.chain.length
-      ? `<ol class="plain-list">${l.chain.map((c, i) => `<li><span class="num">${i + 1}.</span> <strong>${escapeHtml(c.name)}</strong> <span class="muted">${escapeHtml(c.role)}</span> · <span class="mono">${escapeHtml(c.phone)}</span>${c.reachMinutes != null ? ` · erreichbar binnen ${c.reachMinutes} min` : ""}${c.availability ? ` · ${escapeHtml(c.availability)}` : ""}${c.note ? ` · ${escapeHtml(c.note)}` : ""}</li>`).join("")}</ol>`
+      ? `<ol class="plain-list">${l.chain.map((c, i) => `<li><span class="num">${i + 1}.</span> <strong>${escapeHtml(c.name)}</strong> <span class="muted">${escapeHtml(c.role)}</span> · <span class="mono">${telLinkHtml(c.phone)}</span>${c.reachMinutes != null ? ` · erreichbar binnen ${c.reachMinutes} min` : ""}${c.availability ? ` · ${escapeHtml(c.availability)}` : ""}${c.note ? ` · ${escapeHtml(c.note)}` : ""}</li>`).join("")}</ol>`
       : `<p class="m-0"><span class="status-warn">! keine Kette</span> <span class="muted">— wer wird angerufen?</span></p>`}
   </section>`;
 }
@@ -1861,7 +1885,7 @@ async function renderCard(id, format) {
                   <span class="call-nr num">${i + 1}.</span>
                   <span class="call-body">
                     <span class="call-head"><span class="call-role">${escapeHtml(k.role)}${k.is_primary ? " · Hauptkontakt" : ""}</span> <span class="call-name">${escapeHtml(k.name)}</span></span>
-                    <span class="call-line"><span class="call-phone">${escapeHtml(k.phone)}</span>${k.phone_alt ? ` <span class="call-alt">alt. ${escapeHtml(k.phone_alt)}</span>` : ""}${k.availability ? ` <span class="call-avail">${escapeHtml(k.availability)}</span>` : ""}</span>
+                    <span class="call-line"><span class="call-phone">${telLinkHtml(k.phone)}</span>${k.phone_alt ? ` <span class="call-alt">alt. ${telLinkHtml(k.phone_alt)}</span>` : ""}${k.availability ? ` <span class="call-avail">${escapeHtml(k.availability)}</span>` : ""}</span>
                   </span>
                 </li>`
               )
@@ -1890,7 +1914,7 @@ function printAlarmSection(hb) {
       ${l.decidedBy ? `<p><strong>Wer ruft aus:</strong> ${escapeHtml(l.decidedBy)}</p>` : ""}
       ${l.actions ? `<p class="section-label">Was dann passiert</p>${listHtml(l.actions, "ol")}` : ""}
       ${l.chain.length ? `<p class="section-label">Alarmierungskette</p><table class="data-table"><caption class="sr-only">Alarmierungskette ${escapeHtml(l.label)}</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle / Name</th><th scope="col">Telefon</th><th scope="col">Erreichbar</th></tr></thead><tbody>${l.chain
-        .map((c, j) => `<tr><td class="num">${j + 1}</td><td>${escapeHtml(c.role)}: ${escapeHtml(c.name)}</td><td class="mono">${escapeHtml(c.phone)}${c.phoneAlt ? `<br>${escapeHtml(c.phoneAlt)}` : ""}</td><td>${escapeHtml([c.reachMinutes != null ? `binnen ${c.reachMinutes} min` : "", c.availability, c.note].filter(Boolean).join(" · ") || "—")}</td></tr>`)
+        .map((c, j) => `<tr><td class="num">${j + 1}</td><td>${escapeHtml(c.role)}: ${escapeHtml(c.name)}</td><td class="mono">${telLinkHtml(c.phone)}${c.phoneAlt ? `<br>${telLinkHtml(c.phoneAlt)}` : ""}</td><td>${escapeHtml([c.reachMinutes != null ? `binnen ${c.reachMinutes} min` : "", c.availability, c.note].filter(Boolean).join(" · ") || "—")}</td></tr>`)
         .join("")}</tbody></table>` : ""}
     </div>`).join("")}
   </section>`;
@@ -1904,7 +1928,7 @@ function printDutiesSection(hb) {
     <dl class="facts">
       <div><dt>NIS2-Einstufung</dt><dd>${escapeHtml(p.nis2Label || "noch nicht eingestuft")}${p.kritis ? " · KRITIS" : ""}</dd></div>
       <div><dt>Datenschutz-Aufsicht</dt><dd class="${p.dpaName ? "" : "is-empty"}">${escapeHtml(p.dpaName ? `${p.dpaName}${p.dpaUrl ? ` (${p.dpaUrl})` : ""}` : "nicht hinterlegt")}</dd></div>
-      <div><dt>Cyberversicherung</dt><dd class="${p.insurer ? "" : "is-empty"}">${escapeHtml(p.insurer ? [p.insurer, p.insurancePolicy && `Police ${p.insurancePolicy}`, p.insuranceHotline && `Hotline ${p.insuranceHotline}`, p.insuranceDeadlineHours != null && `Meldefrist ${fmtHours(p.insuranceDeadlineHours)}`].filter(Boolean).join(", ") : "keine hinterlegt")}</dd></div>
+      <div><dt>Cyberversicherung</dt><dd class="${p.insurer ? "" : "is-empty"}">${p.insurer ? [escapeHtml(p.insurer), p.insurancePolicy && escapeHtml(`Police ${p.insurancePolicy}`), p.insuranceHotline && `Hotline ${telLinkHtml(p.insuranceHotline)}`, p.insuranceDeadlineHours != null && escapeHtml(`Meldefrist ${fmtHours(p.insuranceDeadlineHours)}`)].filter(Boolean).join(", ") : "keine hinterlegt"}</dd></div>
     </dl>
     <p><strong>Die Fristen laufen ab Kenntnis des Vorfalls — Uhrzeit sofort notieren.</strong></p>
     <table class="data-table"><caption class="sr-only">Meldepflichten</caption><thead><tr><th scope="col">Meldung</th><th scope="col">An / Weg</th><th scope="col">Frist</th><th scope="col">Wann</th></tr></thead><tbody>${(hb.dutyMatrix || [])
@@ -1985,7 +2009,7 @@ async function renderHandbook(id) {
             ? `<p class="muted">Keine Kontakte hinterlegt.</p>`
             : `<table class="data-table"><caption class="sr-only">Notfallkontakte</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th></tr></thead><tbody>${hb.contacts
                 .map(
-                  (k, i) => `<tr><td class="num">${i + 1}</td><td>${escapeHtml(k.role)}${k.is_primary ? "<br><small>Hauptkontakt</small>" : ""}</td><td>${escapeHtml(k.name)}</td><td class="mono">${escapeHtml(k.phone)}${k.phone_alt ? `<br>${escapeHtml(k.phone_alt)}` : ""}</td><td>${escapeHtml(k.email || "—")}</td><td>${escapeHtml(k.availability || "—")}</td></tr>`
+                  (k, i) => `<tr><td class="num">${i + 1}</td><td>${escapeHtml(k.role)}${k.is_primary ? "<br><small>Hauptkontakt</small>" : ""}</td><td>${escapeHtml(k.name)}</td><td class="mono">${telLinkHtml(k.phone)}${k.phone_alt ? `<br>${telLinkHtml(k.phone_alt)}` : ""}</td><td>${escapeHtml(k.email || "—")}</td><td>${escapeHtml(k.availability || "—")}</td></tr>`
                 )
                 .join("")}</tbody></table>`
         }

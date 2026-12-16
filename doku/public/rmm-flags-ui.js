@@ -126,7 +126,7 @@ async function renderFeatureFlags() {
           (scriptsOnly
             ? `Werkzeuge am Gerät bleiben nutzbar. Skripte bleiben in der Warteschlange; Jobs, Checks, Automatik und Patchverwaltung legen keine neuen Befehle an.`
             : `Die Agenten melden weiter; wartende Befehle bleiben in der Warteschlange stehen, bis der Schalter wieder an ist. „Prozesse anzeigen“ und „Prozess beenden“ gehen weiter durch.`);
-        if (!await stackDialog.confirm(frage)) {
+        if (!await stackDialog.confirm(frage, { title: "Notaus", confirmLabel: "Anhalten", danger: true })) {
           cb.checked = true;
           return;
         }

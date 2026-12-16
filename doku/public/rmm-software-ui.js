@@ -250,8 +250,8 @@ function renderNetworkTool(panel, agent) {
           <div class="field"><label for="scan-cidr">Netz</label><input id="scan-cidr" class="mono" placeholder="eigenes Netz" pattern="(\\d{1,3}\\.){3}\\d{1,3}/(2[2-9]|30)" title="z. B. 192.168.1.0/24 (/22 bis /30)"></div>
           <div class="field"><label for="scan-community">SNMP-Community (optional)</label>
             <div class="input-with-actions"><input id="scan-community" type="password" class="mono" autocomplete="off" maxlength="64">
-              <button type="button" class="btn-icon pw-reveal-btn" data-target="scan-community" title="Anzeigen">${EYE_ICON}</button>
-              <button type="button" class="btn-icon pw-copy-btn" data-target="scan-community" title="Kopieren">${COPY_ICON}</button></div></div>
+              <button type="button" class="btn-icon pw-reveal-btn" data-target="scan-community" title="Anzeigen" aria-label="Community anzeigen" aria-pressed="false">${EYE_ICON}</button>
+              <button type="button" class="btn-icon pw-copy-btn" data-target="scan-community" title="Kopieren" aria-label="Community kopieren">${COPY_ICON}</button></div></div>
           <button type="submit" class="btn btn-primary btn-sm" ${running || state.busy ? "disabled" : ""}>Suchen</button>
         </form>` : ""}
         ${running || state.busy ? `<p class="m-0 muted" role="status">Suche läuft … (bei einem /24 etwa eine Minute)</p>` : ""}
@@ -368,7 +368,7 @@ async function renderRmmSoftwareCatalog() {
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => edit(data.items.find((k) => k.id === Number(b.dataset.edit)))));
   view.querySelectorAll("[data-archive]").forEach((b) => b.addEventListener("click", async () => {
     const k = data.items.find((x) => x.id === Number(b.dataset.archive));
-    if (!await stackDialog.confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`)) return;
+    if (!await stackDialog.confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`, { title: "Aus dem Katalog nehmen", confirmLabel: "Aus Katalog nehmen", danger: true })) return;
     try { await api(`/api/rmm/software-catalog/${k.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmSoftware();
   }));

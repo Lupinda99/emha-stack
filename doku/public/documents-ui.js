@@ -920,7 +920,7 @@ function drawDocumentEditor(container, doc, links, versionCount) {
 
   document.getElementById("doc-save-btn").addEventListener("click", save);
   document.getElementById("doc-cancel-btn").addEventListener("click", async () => {
-    if (textarea.value !== doc.body_md && !await stackDialog.confirm("Änderungen verwerfen? Der Entwurf bleibt in dieser Sitzung erhalten.")) return;
+    if (textarea.value !== doc.body_md && !await stackDialog.confirm("Änderungen verwerfen? Der Entwurf bleibt in dieser Sitzung erhalten.", { title: "Änderungen verwerfen", confirmLabel: "Verwerfen", cancelLabel: "Weiter bearbeiten" })) return;
     docPageMode = "ansicht";
     reloadDocumentPage(doc.id, doc.customer_id);
   });

@@ -972,9 +972,9 @@ function uploadRowHtml(customerId, upload) {
 // Inventar in der Hinweisleiste über Kunde › Geräte. `root` = der Block, der gerade gezeichnet wurde
 // (nie doppelt verdrahten).
 function wireAgentsView(customerId, reload, root = view) {
-  const decideReenroll = (btn, decision, question) => {
+  const decideReenroll = (btn, decision, question, confirmLabel) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(question(btn.dataset.name))) return;
+      if (!await stackDialog.confirm(question(btn.dataset.name), { title: "Neuanmeldung", confirmLabel })) return;
       btn.disabled = true;
       try {
         await api(`/api/agent-reenrollments/${btn.dataset.id}/decide`, {
@@ -990,11 +990,11 @@ function wireAgentsView(customerId, reload, root = view) {
   };
   root.querySelectorAll(".reenroll-approve-btn").forEach((btn) =>
     decideReenroll(btn, "approve", (n) =>
-      `Neuanmeldung von „${n}“ freigeben?\n\nDer bisherige Zugang dieses Agenten wird damit ungültig; der neu angemeldete Rechner übernimmt ihn.`)
+      `Neuanmeldung von „${n}“ freigeben?\n\nDer bisherige Zugang dieses Agenten wird damit ungültig; der neu angemeldete Rechner übernimmt ihn.`, "Freigeben")
   );
   root.querySelectorAll(".reenroll-reject-btn").forEach((btn) =>
     decideReenroll(btn, "reject", (n) =>
-      `Neuanmeldung von „${n}“ ablehnen?\n\nDer bisherige Agent behält seinen Zugang. Der anfragende Rechner bekommt keinen.`)
+      `Neuanmeldung von „${n}“ ablehnen?\n\nDer bisherige Agent behält seinen Zugang. Der anfragende Rechner bekommt keinen.`, "Ablehnen")
   );
 
   root.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
@@ -1082,7 +1082,7 @@ function wireAgentsView(customerId, reload, root = view) {
           // Laufend (Agent 2.7): der Agent beendet den Prozessbaum — das ist nicht umkehrbar.
           if (c.dataset.running === "1" && !await stackDialog.confirm(
             "Den laufenden Befehl abbrechen?\n\nDer Agent beendet alle Prozesse, die der Befehl gestartet hat. Was bis dahin geändert wurde, bleibt geändert.",
-            { title: "Befehl abbrechen", confirmLabel: "Abbrechen" })) return;
+            { title: "Befehl abbrechen", confirmLabel: "Befehl abbrechen", cancelLabel: "Weiterlaufen lassen", danger: true })) return;
           c.disabled = true;
           try {
             const r = await api(`/api/commands/${c.dataset.id}/cancel`, { method: "POST" });

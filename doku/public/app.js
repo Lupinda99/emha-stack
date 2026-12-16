@@ -298,6 +298,8 @@ const EYE_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
 const COPY_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+const CLOSE_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
 const CHECK_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 // Same key glyph as pass.emha.app's own dashboard tile — reusing it here (instead of a generic
@@ -347,7 +349,7 @@ function sensitiveWrapHtml(fieldName, hasValue, revealUrl) {
   }
   return `<span class="sensitive-wrap" data-field="${escapeHtml(fieldName)}"${revealUrl ? ` data-reveal-url="${escapeHtml(revealUrl)}"` : ""}>
     <span class="sensitive-value" data-revealed="false">••••••••</span>
-    <button type="button" class="btn-icon reveal-btn" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
+    <button type="button" class="btn-icon reveal-btn" title="Anzeigen" aria-label="Passwort anzeigen" aria-pressed="false">${EYE_ICON}</button>
     <button type="button" class="btn-icon copy-btn" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
   </span>`;
 }
@@ -369,6 +371,15 @@ async function copyLazyValue(loadValue) {
     return;
   }
   await navigator.clipboard.writeText(await loadValue());
+}
+
+// Aufdecken-Knopf (Auge): der Zustand wird an EINER Stelle gesetzt. Der Name (aria-label, z. B.
+// „Passwort anzeigen“) bleibt gleich, aria-pressed sagt, ob der Wert gerade offen steht; Tooltip und
+// .active zeigen es dem Auge. Der Ausgangszustand steht im Markup (aria-pressed="false").
+function setRevealState(btn, shown) {
+  btn.setAttribute("aria-pressed", String(!!shown));
+  btn.title = shown ? "Verbergen" : "Anzeigen";
+  btn.classList.toggle("active", !!shown);
 }
 
 function flashCopied(btn) {
@@ -421,9 +432,7 @@ function wireSensitiveDisplays(scopeEl, resolveValue) {
         }
       }
       valueEl.dataset.revealed = String(!revealed);
-      revealBtn.title = revealed ? "Anzeigen" : "Verbergen";
-      revealBtn.setAttribute("aria-label", revealed ? "Passwort anzeigen" : "Passwort verbergen");
-      revealBtn.classList.toggle("active", !revealed);
+      setRevealState(revealBtn, !revealed);
     });
     copyBtn.addEventListener("click", async () => {
       try {
@@ -496,7 +505,7 @@ function passwordInputHtml(id, name, value, opts = {}) {
     <input id="${id}" name="${name}" type="password" class="mono" autocomplete="new-password" value=""
            data-reveal-url="${escapeHtml(opts.revealUrl)}" data-pristine="true" data-had-value="true"
            placeholder="•••••••• (unverändert)" aria-describedby="${id}-hint">
-    <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
+    <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Passwort anzeigen" aria-pressed="false">${EYE_ICON}</button>
     <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
     <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen" aria-label="Neues Passwort erzeugen">${KEY_ICON}</button>
   </div>
@@ -518,9 +527,9 @@ function passwordInputHtml(id, name, value, opts = {}) {
     <input id="${id}" name="${name}" type="password" class="mono" autocomplete="new-password" value="${escapeHtml(
     value || ""
   )}">
-    <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen">${EYE_ICON}</button>
-    <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren">${COPY_ICON}</button>
-    <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen">${KEY_ICON}</button>
+    <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Passwort anzeigen" aria-pressed="false">${EYE_ICON}</button>
+    <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
+    <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen" aria-label="Neues Passwort erzeugen">${KEY_ICON}</button>
   </div>`;
 }
 
@@ -592,9 +601,7 @@ function wirePasswordInputs(scopeEl) {
         }
       }
       input.type = showing ? "password" : "text";
-      btn.title = showing ? "Anzeigen" : "Verbergen";
-      btn.setAttribute("aria-label", showing ? "Passwort anzeigen" : "Passwort verbergen");
-      btn.classList.toggle("active", !showing);
+      setRevealState(btn, !showing);
     });
   });
   scopeEl.querySelectorAll(".pw-copy-btn").forEach((btn) => {
@@ -624,10 +631,7 @@ function wirePasswordInputs(scopeEl) {
       // plainly is actually useful, unlike an existing stored password.
       input.type = "text";
       const revealBtn = scopeEl.querySelector(`.pw-reveal-btn[data-target="${btn.dataset.target}"]`);
-      if (revealBtn) {
-        revealBtn.title = "Verbergen";
-        revealBtn.classList.add("active");
-      }
+      if (revealBtn) setRevealState(revealBtn, true);
       input.focus();
     });
   });

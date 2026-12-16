@@ -184,6 +184,10 @@
   .handbook .cover { min-height: 80vh; }
   .data-table th, .data-table td { border-color: #000; }
   a[href]::after { content: none; }
+  /* Telefonnummern sind am Bildschirm anrufbar (.tel-link, shared/tokens.css); auf Papier bleibt
+     die Karte wie sie war: Textfarbe, ohne Unterstreichung und ohne Symbol. */
+  .print-sheet .tel-link { color: inherit; text-decoration: none; }
+  .print-sheet .tel-link::before, .print-sheet .tel-link::after { content: none; }
 }
 
 /* ============================================================================

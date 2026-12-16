@@ -130,7 +130,7 @@ function renderLocalUsersTool(panel, agent) {
       const text = action === "disable"
         ? `„${user.name}“ sperren? Das Konto kann sich danach nicht mehr anmelden; angemeldete Sitzungen laufen weiter.`
         : `„${user.name}“ entsperren? Das Konto kann sich danach wieder anmelden.`;
-      if (!await stackDialog.confirm(text, { title: "Lokaler Benutzer", confirmLabel: action === "disable" ? "Sperren" : "Entsperren" })) return;
+      if (!await stackDialog.confirm(text, { title: "Lokaler Benutzer", confirmLabel: action === "disable" ? "Sperren" : "Entsperren", danger: action === "disable" })) return;
       return send({ action: "enable", sid: user.sid, enabled: action === "enable" }, action === "disable" ? "Gesperrt." : "Entsperrt.");
     }
     if (action === "password") {

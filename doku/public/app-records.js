@@ -199,7 +199,7 @@ async function renderDeviceRelations(containerEl, device, customerId) {
                 <span class="relation-origin muted">${r.direction === "out" ? "" : "(von dort verknüpft)"}</span>
                 ${
                   meState.canWrite
-                    ? `<button type="button" class="btn-icon is-danger relation-delete-btn" data-id="${r.id}" title="Verknüpfung entfernen">×</button>`
+                    ? `<button type="button" class="btn-icon is-danger relation-delete-btn" data-id="${r.id}" title="Verknüpfung entfernen" aria-label="Verknüpfung mit ${escapeHtml(r.device_name)} entfernen">${CLOSE_ICON}</button>`
                     : ""
                 }
               </li>`
