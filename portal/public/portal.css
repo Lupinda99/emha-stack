@@ -3,13 +3,24 @@
    Dinge, die es sonst nirgends im Stack gibt (Kundenlogo neben dem eigenen, schmalere Seite). */
 :root {
   --page-max: 760px;
+  /* Breite der Anmelde-Karte; die Anmeldeseiten sind genau so breit (main.page-login). */
+  --w-login: 420px;
 }
+/* Anmeldeseiten (index, anmelden, 404): Überschrift, Karte, Hilfelink und Fuss stehen in EINER
+   zentrierten Spalte in Kartenbreite statt unter einer 760-px-Linie (Audit TK-02/ID-01). */
+main.page-login { --page-max: calc(var(--w-login) + 2 * var(--space-4)); }
 
 .brand {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-3);
+  min-width: 0;
 }
+/* Kopf: Logo oder Name des IT-Betriebs, dann „Kundenportal“, bei angemeldeten Seiten der Kunde
+   (header.js, common.js). Der Name steht ohne Logo immer da. */
+.brand-product, .brand-customer .customer-name { font-weight: var(--fw-normal); color: var(--muted); }
+.brand-customer { display: flex; align-items: center; gap: var(--space-3); }
 .brand-logo {
   height: 28px;
   max-width: 120px;
@@ -28,24 +39,27 @@
 /* Kein style="" in der Auszeichnung -- die CSP dieser App hat bewusst kein unsafe-inline in
    style-src (Spec §6.1), ein Inline-Attribut würde die Browser-Konsole nur stillschweigend
    verwerfen. */
-.card-narrow { max-width: 420px; }
 /* Der Code-Knopf auf der Anmeldeseite trägt einen langen Satz: umbrechen statt die Seite zu weiten. */
-#code-toggle { white-space: normal; text-align: left; height: auto; max-width: 100%; }
+#code-toggle { white-space: normal; text-align: left; height: auto; max-width: 100%; margin-inline-start: -0.7rem; }
 /* Abstand zwischen „Anmeldelink anfordern" und „Code eingeben" (Live-Befund Welle B: klebte direkt darunter). */
 #code-toggle-line { margin-top: var(--space-4); }
 .card-narrow { min-width: 0; }
 .field-narrow { max-width: 220px; }
 .pre-wrap { white-space: pre-wrap; }
 
-/* Datenschutz-Link im Fuss (Bugfix 2026-09-24): footer.js blendet ihn nur ein, wenn die
-   Unternehmensdaten eine URL hinterlegt haben -- sonst bleibt kein leerer Fuss stehen. */
+/* Fuss (Bugfix 2026-09-24, Audit TK-02): footer.js blendet Absender und Datenschutz-Link nur ein, wenn die
+   Angabe wirklich da ist (Name aus BRAND_NAME, URL aus den Unternehmensdaten) -- sonst bleibt kein leerer Fuss stehen. */
 .app-footer {
   margin-top: var(--space-6);
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
   text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-4);
 }
-.app-footer a { color: var(--muted); font-size: var(--fs-sm); }
+.app-footer span, .app-footer a { color: var(--muted); font-size: var(--fs-sm); }
 .app-footer a:hover { color: var(--accent); }
 
 
@@ -76,3 +90,9 @@ main > section + section { margin-top: var(--space-6); }
 #send-done, #send-closed, #sent-wrap { margin-top: var(--space-4); }
 /* Zahlen mit Einheit („178,1 KB“, „99,98 %“) nicht umbrechen. */
 .cell-nowrap { white-space: nowrap; }
+
+/* Handy (≤ 640 px): der Kopf bricht um; die Schrägstriche würden dann am Zeilenende hängen. */
+@media (max-width: 640px) {
+  .brand { column-gap: var(--space-2); }
+  .brand .sep { display: none; }
+}

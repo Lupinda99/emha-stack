@@ -2,12 +2,6 @@
 // gleich (Spec §2.1) -- diese Seite unterscheidet nie "kennen wir" von "kennen wir nicht".
 "use strict";
 (function () {
-  const logo = document.getElementById("portal-it-logo");
-  if (logo) {
-    logo.addEventListener("load", () => { logo.hidden = false; });
-    logo.addEventListener("error", () => { logo.hidden = true; });
-  }
-
   const form = document.getElementById("login-form");
   const emailInput = document.getElementById("email");
   const emailError = document.getElementById("email-error");

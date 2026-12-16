@@ -15,12 +15,17 @@
 <body>
 <a class="skip-link" href="#main">Zum Hauptinhalt</a>
 <header class="app-header">
-  <span class="brand"><img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden></span>
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <span class="brand-name" id="portal-brand-name" data-brand="name" hidden></span>
+    <span class="sep" aria-hidden="true">/</span>
+    <span class="brand-product">Kundenportal</span>
+  </span>
   <nav aria-label="Darstellung">
     <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
   </nav>
 </header>
-<main id="main">
+<main id="main" class="page-login">
   <div class="view-header">
     <h1>Kundenportal</h1>
     <p>Melden Sie sich mit Ihrer hinterlegten E-Mail-Adresse an. Sie bekommen einen Anmeldelink per E-Mail — ein Passwort brauchen Sie nicht.</p>
@@ -47,9 +52,11 @@
     </form>
   </div>
   <footer class="app-footer" id="app-footer" hidden>
-    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+    <span id="app-footer-sender" hidden>Kundenportal von <span data-brand="name"></span></span>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer" hidden>Datenschutz</a>
   </footer>
 </main>
+<script src="/header.js"></script>
 <script src="/login.js"></script>
 <script src="/footer.js"></script>
 </body>

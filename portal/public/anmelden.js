@@ -4,12 +4,6 @@
 // aus. Vorher zeigt POST /api/session/preview Name und Firma, ohne den Token zu verbrauchen.
 "use strict";
 (function () {
-  const logo = document.getElementById("portal-it-logo");
-  if (logo) {
-    logo.addEventListener("load", () => { logo.hidden = false; });
-    logo.addEventListener("error", () => { logo.hidden = true; });
-  }
-
   const loading = document.getElementById("state-loading");
   const previewState = document.getElementById("state-preview");
   const errorState = document.getElementById("state-error");
