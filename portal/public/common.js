@@ -61,6 +61,8 @@ window.portalCommon = (function () {
     const customerEl = document.getElementById("portal-customer-name");
     if (nameEl) nameEl.textContent = me.name || "";
     if (customerEl) customerEl.textContent = me.customerName || "";
+    const customerWrap = document.getElementById("portal-customer");
+    if (customerWrap) customerWrap.hidden = !me.customerName;
     const logo = document.getElementById("portal-customer-logo");
     if (logo) {
       logo.src = "/logo/kunde";

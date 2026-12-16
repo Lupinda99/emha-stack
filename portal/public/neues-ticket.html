@@ -17,8 +17,14 @@
 <header class="app-header">
   <span class="brand">
     <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
-    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
-    <span id="portal-customer-name" class="customer-name"></span>
+    <span class="brand-name" id="portal-brand-name" data-brand="name" hidden></span>
+    <span class="sep" aria-hidden="true">/</span>
+    <span class="brand-product">Kundenportal</span>
+    <span class="brand-customer" id="portal-customer" hidden>
+      <span class="sep" aria-hidden="true">/</span>
+      <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+      <span id="portal-customer-name" class="customer-name"></span>
+    </span>
   </span>
   <nav aria-label="Kontoaktionen">
     <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
@@ -74,9 +80,13 @@
     </div>
   </form>
   <footer class="app-footer" id="app-footer" hidden>
-    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+    <span id="app-footer-sender" hidden>Kundenportal von <span id="app-footer-name"></span></span>
+    <a id="app-footer-phone" href="#" hidden></a>
+    <a id="app-footer-imprint" href="#" target="_blank" rel="noopener noreferrer" hidden>Impressum</a>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer" hidden>Datenschutz</a>
   </footer>
 </main>
+<script src="/header.js"></script>
 <script src="/common.js"></script>
 <script src="/neues-ticket.js?v=__BUILD__"></script>
 <script src="/footer.js"></script>

@@ -6,4 +6,21 @@
 	templates
 	root * /srv
 	file_server
+
+	# Unbekannte Adresse: statt einer leeren weißen Seite die Fehlerseite im vollen Rahmen (Audit RA-01).
+	# Der Status bleibt 404 (file_server { status 404 }). Die Fehlerroute ist eine eigene Kette ohne die
+	# Direktiven oben: root, templates (dieselben Platzhalter wie index.html) und der Cache-Control-Kopf
+	# stehen deshalb hier noch einmal, reihenfolgeabhängig in route { }. Andere Fehler (5xx) behalten die
+	# Standardantwort.
+	handle_errors 404 {
+		route {
+			root * /srv
+			rewrite * /404.html
+			header Cache-Control "no-cache"
+			templates
+			file_server {
+				status 404
+			}
+		}
+	}
 }

@@ -921,11 +921,11 @@ test("kein innerHTML in portal/public (Ticketinhalte nur als Text)", () => {
 
 // --- Bugfix 2026-09-24: Datenschutz-Link im Fuss ------------------------------------------------
 
-test("GET /api/public-config: ohne hinterlegte URL {privacyUrl:null}, ohne Anmeldung erreichbar", async () => {
+test("GET /api/public-config: ohne hinterlegte Angaben alles null, ohne Anmeldung erreichbar", async () => {
   state.privacyUrl = "";
   const r = await call("GET", "/api/public-config");
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { privacyUrl: null });
+  assert.deepEqual(r.data, { name: null, phone: null, imprintUrl: null, privacyUrl: null });
 });
 
 test("GET /api/public-config: liefert die von settings hinterlegte URL", async () => {
@@ -934,9 +934,39 @@ test("GET /api/public-config: liefert die von settings hinterlegte URL", async (
   try {
     const r = await call("GET", "/api/public-config");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.data, { privacyUrl: "https://www.muster.de/datenschutz" });
+    // Aelterer settings-Stand ohne portal-public: nur der Datenschutz-Link.
+    assert.deepEqual(r.data, { name: null, phone: null, imprintUrl: null, privacyUrl: "https://www.muster.de/datenschutz" });
   } finally {
     state.privacyUrl = "";
+  }
+});
+
+test("GET /api/public-config: Firmenname, Telefon, Impressum und Datenschutz aus portal-public", async () => {
+  state.portalPublic = {
+    name: "Muster IT GmbH", phone: "+49 731 123456", imprintUrl: "https://www.muster.de/impressum", privacyUrl: "https://www.muster.de/datenschutz",
+  };
+  app.clearPublicConfigCache();
+  try {
+    const r = await call("GET", "/api/public-config");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data, state.portalPublic);
+  } finally {
+    state.portalPublic = null;
+    app.clearPublicConfigCache();
+  }
+});
+
+test("GET /api/public-config: ungueltige Angaben aus settings werden einzeln verworfen (kein javascript:-Link, kein Markup im Telefon)", async () => {
+  state.portalPublic = {
+    name: "  Muster\nIT  ", phone: "<b>0731</b>", imprintUrl: "javascript:alert(1)", privacyUrl: "https://www.muster.de/datenschutz", extra: "geheim",
+  };
+  app.clearPublicConfigCache();
+  try {
+    const r = await call("GET", "/api/public-config");
+    assert.deepEqual(r.data, { name: "Muster IT", phone: null, imprintUrl: null, privacyUrl: "https://www.muster.de/datenschutz" });
+  } finally {
+    state.portalPublic = null;
+    app.clearPublicConfigCache();
   }
 });
 
@@ -978,9 +1008,9 @@ test("alle fuenf Seiten laden footer.js und tragen das Fuss-Geruest (#app-footer
 test("GET /api/public-config: 60 s zwischengespeichert -- eine Änderung in settings stößt keinen neuen Abruf an", async () => {
   app.clearPublicConfigCache();
   state.privacyUrl = "https://www.muster.de/alt";
-  assert.deepEqual((await call("GET", "/api/public-config")).data, { privacyUrl: "https://www.muster.de/alt" });
+  assert.deepEqual((await call("GET", "/api/public-config")).data, { name: null, phone: null, imprintUrl: null, privacyUrl: "https://www.muster.de/alt" });
   state.privacyUrl = "https://www.muster.de/neu";
-  assert.deepEqual((await call("GET", "/api/public-config")).data, { privacyUrl: "https://www.muster.de/alt" }, "aus dem Zwischenspeicher");
+  assert.deepEqual((await call("GET", "/api/public-config")).data, { name: null, phone: null, imprintUrl: null, privacyUrl: "https://www.muster.de/alt" }, "aus dem Zwischenspeicher");
   state.privacyUrl = "";
   app.clearPublicConfigCache();
 });
