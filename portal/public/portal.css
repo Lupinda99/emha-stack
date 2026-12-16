@@ -14,7 +14,6 @@ main.page-login { --page-max: calc(var(--w-login) + 2 * var(--space-4)); }
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-3);
   min-width: 0;
 }
 /* Kopf: Logo oder Name des IT-Betriebs, dann „Kundenportal“, bei angemeldeten Seiten der Kunde
@@ -39,7 +38,10 @@ main.page-login { --page-max: calc(var(--w-login) + 2 * var(--space-4)); }
 /* Kein style="" in der Auszeichnung -- die CSP dieser App hat bewusst kein unsafe-inline in
    style-src (Spec §6.1), ein Inline-Attribut würde die Browser-Konsole nur stillschweigend
    verwerfen. */
-/* Der Code-Knopf auf der Anmeldeseite trägt einen langen Satz: umbrechen statt die Seite zu weiten. */
+/* Der Code-Knopf auf der Anmeldeseite trägt einen langen Satz: umbrechen statt die Seite zu weiten.
+   margin-inline-start: -0.7rem gleicht das seitliche Polster von .btn-sm aus (shared/tokens.css,
+   „.btn-sm { padding: 0.35rem 0.7rem }“), damit der Hilfelink bündig mit der Karte steht; ändert sich
+   dieses Polster dort, hier mitziehen. */
 #code-toggle { white-space: normal; text-align: left; height: auto; max-width: 100%; margin-inline-start: -0.7rem; }
 /* Abstand zwischen „Anmeldelink anfordern" und „Code eingeben" (Live-Befund Welle B: klebte direkt darunter). */
 #code-toggle-line { margin-top: var(--space-4); }
@@ -93,6 +95,5 @@ main > section + section { margin-top: var(--space-6); }
 
 /* Handy (≤ 640 px): der Kopf bricht um; die Schrägstriche würden dann am Zeilenende hängen. */
 @media (max-width: 640px) {
-  .brand { column-gap: var(--space-2); }
   .brand .sep { display: none; }
 }

@@ -296,20 +296,47 @@ function createApp(options = {}) {
   // speicher -- die Antwort ist ein einzelnes, winziges JSON-Feld, settings bleibt die einzige
   // Quelle der Wahrheit; bei jeder Stoerung bleibt der Link einfach weg, nie ein Absturz.
   const SETTINGS_URL = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
-  async function fetchPrivacyUrl() {
-    if (!serviceAuth.canCall("settings")) return null;
+  // Review-Befund R1 (Audit TK-02): der Fuss zeigt Firmenname, Telefon, Impressum und Datenschutz aus den
+  // Firmendaten. settings liefert dafuer NUR diese vier Felder (/api/internal/company/portal-public);
+  // aeltere settings-Staende kennen den Pfad noch nicht (404) -- dann gilt der alte, noch engere
+  // Pfad /privacy-url und die uebrigen Felder bleiben leer. Jedes Feld ist einzeln validiert.
+  const EMPTY_PUBLIC = { name: null, phone: null, imprintUrl: null, privacyUrl: null };
+  function httpUrl(v) {
+    const url = typeof v === "string" ? v.trim().slice(0, 300) : "";
+    return /^https?:\/\//i.test(url) ? url : null;
+  }
+  function plainText(v, max, re) {
+    const s = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
+    return s && (!re || re.test(s)) ? s : null;
+  }
+  async function settingsGet(pathname) {
     try {
-      const res = await serviceAuth.serviceFetch("settings", `${SETTINGS_URL}/api/internal/company/privacy-url`, {
+      const res = await serviceAuth.serviceFetch("settings", `${SETTINGS_URL}${pathname}`, {
         headers: {},
         signal: AbortSignal.timeout(3000),
       });
-      if (!res.ok) return null;
-      const data = await res.json().catch(() => null);
-      const url = data && typeof data.url === "string" ? data.url.trim() : "";
-      return /^https?:\/\//i.test(url) ? url : null;
+      if (!res.ok) return { status: res.status, data: null };
+      return { status: res.status, data: await res.json().catch(() => null) };
     } catch {
-      return null; // settings nicht erreichbar -- der Link bleibt einfach weg.
+      return { status: 0, data: null }; // settings nicht erreichbar -- die Angaben bleiben einfach weg.
     }
+  }
+  async function fetchPublicCompany() {
+    if (!serviceAuth.canCall("settings")) return { ...EMPTY_PUBLIC };
+    const full = await settingsGet("/api/internal/company/portal-public");
+    if (full.data && typeof full.data === "object") {
+      const d = full.data;
+      return {
+        name: plainText(d.name, 120),
+        // Nur Ziffern und uebliche Trennzeichen: das Feld wird als tel:-Link ausgegeben.
+        phone: plainText(d.phone, 40, /^\+?[0-9][0-9 ()\/.\-]*$/),
+        imprintUrl: httpUrl(d.imprintUrl),
+        privacyUrl: httpUrl(d.privacyUrl),
+      };
+    }
+    if (full.status !== 404) return { ...EMPTY_PUBLIC };
+    const legacy = await settingsGet("/api/internal/company/privacy-url");
+    return { ...EMPTY_PUBLIC, privacyUrl: httpUrl(legacy.data && legacy.data.url) };
   }
   // Tiefe-Audit A4 (portal, Befund 7): ohne Sitzung erreichbar -- deshalb 60 s zwischengespeichert
   // und je IP gebremst, damit sich settings darüber nicht unauthentifiziert anstoßen lässt.
@@ -321,7 +348,7 @@ function createApp(options = {}) {
     const now = Date.now();
     if (publicConfigCache && now - publicConfigCache.at < PUBLIC_CONFIG_TTL_MS) return res.json(publicConfigCache.value);
     if (!RL.allow(db, `public-config:${bucketIp(req.ip)}`, PUBLIC_CONFIG_LIMITS, now)) return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
-    const value = { privacyUrl: await fetchPrivacyUrl() };
+    const value = await fetchPublicCompany();
     publicConfigCache = { at: now, value };
     res.json(value);
   });
@@ -1063,7 +1090,7 @@ function createApp(options = {}) {
   //
   // Fehlt das Logo, gibt es 204 statt 404 (UX-Tiefe-Runde 2026-09-26): kein Fehler, nur nichts zum
   // Zeigen -- 404 erzeugte bei jedem Laden unnötiges Konsolen-Rauschen. Das <img> bleibt `hidden`,
-  // bis `load` feuert (siehe anmelden.js/login.js bzw. common.js).
+  // bis `load` feuert (siehe header.js bzw. common.js).
   // ================================================================================================
 
   app.get("/logo/it", async (req, res) => {

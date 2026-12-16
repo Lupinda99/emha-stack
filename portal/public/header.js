@@ -29,6 +29,9 @@
   function showName() {
     if (logo) logo.hidden = true;
     nameEl.hidden = !name;
+    // Ohne Namen auch den Trenner danach ausblenden, sonst steht „/ Kundenportal“ im Kopf.
+    const sep = nameEl.nextElementSibling;
+    if (sep && sep.classList && sep.classList.contains("sep")) sep.hidden = !name;
   }
   if (!logo) {
     showName();

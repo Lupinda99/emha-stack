@@ -41,12 +41,20 @@ test("Anmeldeseiten stehen in der Kartenspalte (main.page-login), die übrigen n
   assert.doesNotMatch(css, /\.card-narrow \{ max-width/, "die Karte ist nicht mehr schmaler als die Spalte");
 });
 
-test("Fuss-Gerüst: Absender und Datenschutz-Link beide ausgeblendet, bis es sie wirklich gibt", () => {
+test("Fuss-Gerüst: Absender, Telefon, Impressum und Datenschutz alle ausgeblendet, bis es sie wirklich gibt", () => {
   for (const f of pages) {
     const html = read(f);
     assert.match(html, /<footer class="app-footer" id="app-footer" hidden>/, f);
-    assert.match(html, /<span id="app-footer-sender" hidden>Kundenportal von <span data-brand="name"><\/span><\/span>/, f);
+    assert.match(html, /<span id="app-footer-sender" hidden>Kundenportal von <span id="app-footer-name"><\/span><\/span>/, f);
+    assert.match(html, /<a id="app-footer-phone" href="#" hidden><\/a>/, f);
+    assert.match(html, /<a id="app-footer-imprint" href="#"[^>]* hidden>Impressum<\/a>/, f);
     assert.match(html, /<a id="app-footer-privacy" href="#"[^>]* hidden>Datenschutz<\/a>/, f);
+  }
+});
+
+test("Anmeldeseiten: beide haben die Überschrift „Anmelden“, „Kundenportal“ steht nur im Kopf und im Fuss", () => {
+  for (const f of ["index.html", "anmelden.html"]) {
+    assert.match(read(f), /<h1>Anmelden<\/h1>/, f);
   }
 });
 
@@ -63,13 +71,21 @@ function setup({ brand, hostname = "portal.muster.de", logo = "pending", withNam
   const footer = el({ hidden: true });
   const sender = el({ hidden: true });
   const link = el({ hidden: true, href: "#" });
-  const byId = { "portal-brand-name": nameEl, "portal-it-logo": logoEl, "app-footer": footer, "app-footer-sender": sender, "app-footer-privacy": link };
+  const senderName = el();
+  const phone = el({ hidden: true, href: "#" });
+  const imprint = el({ hidden: true, href: "#" });
+  const sep = el({ hidden: false, classList: { contains: (c) => c === "sep" } });
+  if (nameEl) nameEl.nextElementSibling = sep;
+  const byId = {
+    "portal-brand-name": nameEl, "portal-it-logo": logoEl, "app-footer": footer, "app-footer-sender": sender,
+    "app-footer-name": senderName, "app-footer-phone": phone, "app-footer-imprint": imprint, "app-footer-privacy": link,
+  };
   const document = {
     getElementById: (id) => byId[id] || null,
     querySelectorAll: () => [nameEl, ...brandNodes].filter(Boolean),
   };
   const window = { stackBrand: brand };
-  return { ctx: { window, document, location: { hostname }, fetch: null, console }, nameEl, logoEl, footer, sender, link };
+  return { ctx: { window, document, location: { hostname }, fetch: null, console }, nameEl, logoEl, footer, sender, link, senderName, phone, imprint, sep };
 }
 const run = (file, ctx) => vm.runInNewContext(read(file), ctx);
 
@@ -115,6 +131,8 @@ test("header.js: Name aus BRAND_NAME, sonst DOMAIN, sonst Basisdomain des Hostna
   run("header.js", d.ctx);
   assert.equal(d.ctx.window.portalBrand.name, "");
   assert.equal(d.nameEl.hidden, true, "ohne Namen bleibt der Kopf bei „Kundenportal“, kein leerer Name");
+  assert.equal(d.sep.hidden, true, "und kein einzelner Schrägstrich davor");
+  assert.equal(a.sep.hidden, false, "mit Namen bleibt der Trenner");
 });
 
 function footerCtx(name, config) {
@@ -131,8 +149,11 @@ test("footer.js: Absender nur mit Namen, Datenschutz-Link nur mit URL; ohne beid
   await settle();
   assert.equal(both.footer.hidden, false);
   assert.equal(both.sender.hidden, false);
+  assert.equal(both.senderName.textContent, "Muster IT");
   assert.equal(both.link.hidden, false);
   assert.equal(both.link.href, "https://www.muster.de/datenschutz");
+  assert.equal(both.phone.hidden, true, "ohne Telefon kein Telefon-Link");
+  assert.equal(both.imprint.hidden, true, "ohne Impressum-URL kein Link ins Leere");
 
   const nameOnly = footerCtx("Muster IT", { privacyUrl: null });
   run("footer.js", nameOnly.ctx);
@@ -150,9 +171,47 @@ test("footer.js: Absender nur mit Namen, Datenschutz-Link nur mit URL; ohne beid
   run("footer.js", nothing.ctx);
   await settle();
   assert.equal(nothing.footer.hidden, true);
+
+  const down = footerCtx("Muster IT", null);
+  down.ctx.fetch = () => Promise.reject(new Error("offline"));
+  run("footer.js", down.ctx);
+  await settle();
+  assert.equal(down.sender.hidden, false, "bei Stoerung bleibt der Absender aus der Umgebung");
+  assert.equal(down.link.hidden, true);
+});
+
+test("footer.js: Firmendaten gehen vor BRAND_NAME; Telefon als tel:-Link, Impressum und Datenschutz als Links", async () => {
+  const s = footerCtx("Umgebungsname", {
+    name: "Muster IT GmbH", phone: "+49 (731) 12 34-56", imprintUrl: "https://www.muster.de/impressum", privacyUrl: "https://www.muster.de/datenschutz",
+  });
+  run("footer.js", s.ctx);
+  await settle();
+  assert.equal(s.senderName.textContent, "Muster IT GmbH");
+  assert.equal(s.phone.hidden, false);
+  assert.equal(s.phone.href, "tel:+49731123456");
+  assert.equal(s.phone.textContent, "+49 (731) 12 34-56");
+  assert.equal(s.imprint.hidden, false);
+  assert.equal(s.imprint.href, "https://www.muster.de/impressum");
+  assert.equal(s.link.hidden, false);
+  assert.equal(s.footer.hidden, false);
+});
+
+test("footer.js: nur Telefon -- der Fuss erscheint, Impressum bleibt weg; fremde Schemata werden nicht verlinkt", async () => {
+  const phoneOnly = footerCtx("", { phone: "0731 123456", imprintUrl: "javascript:alert(1)", privacyUrl: "ftp://x" });
+  run("footer.js", phoneOnly.ctx);
+  await settle();
+  assert.equal(phoneOnly.footer.hidden, false);
+  assert.equal(phoneOnly.phone.href, "tel:0731123456");
+  assert.equal(phoneOnly.imprint.hidden, true);
+  assert.equal(phoneOnly.link.hidden, true);
+  assert.equal(phoneOnly.sender.hidden, true);
 });
 
 test("footer.js: Seite ohne Fuss-Gerüst wirft nicht", () => {
   const ctx = { window: {}, document: { getElementById: () => null }, fetch: () => assert.fail("kein Abruf ohne Fuss") };
   vm.runInNewContext(read("footer.js"), ctx);
+});
+
+test("common.js: die Kundenhülle im Kopf erscheint nur mit Kundennamen (kein einzelner Schrägstrich)", () => {
+  assert.match(read("common.js"), /customerWrap\.hidden = !me\.customerName;/);
 });

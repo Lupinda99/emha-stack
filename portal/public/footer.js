@@ -1,32 +1,60 @@
-// Fuss des Portals: Absender (Name des IT-Betriebs aus header.js/BRAND_NAME) und Datenschutz-Link.
-// Der Link kommt aus der im Reiter "Unternehmen" hinterlegten URL, die das Portal selbst
-// ueber /api/public-config liefert (das seinerseits settings ueber einen engen, per Dienst-Token
-// gesicherten Pfad fragt) -- keine Anmeldung noetig, erscheint also auch vor der Anmeldung.
-// Jeder Teil erscheint nur, wenn es ihn wirklich gibt: ohne Name und ohne URL (oder bei jeder
-// Stoerung) bleibt der Fuss leer, nie ein toter Link und nie ein Platzhalter.
+// Fuss des Portals (Audit TK-02): Absender, Telefon, Impressum und Datenschutz -- die Angaben des IT-Betriebs
+// aus den Firmendaten (Reiter "Unternehmen" in settings), die das Portal selbst ueber /api/public-config
+// liefert (das seinerseits settings ueber einen engen, per Dienst-Token gesicherten Pfad fragt) --
+// keine Anmeldung noetig, erscheint also auch vor der Anmeldung. Absender ist bevorzugt der Firmenname
+// aus den Firmendaten, nur ersatzweise der Name aus header.js (BRAND_NAME der Umgebung).
+// Jeder Teil erscheint nur, wenn es ihn wirklich gibt: ohne Angabe (oder bei jeder Stoerung) bleibt er
+// weg, nie ein toter Link und nie ein Platzhalter.
 "use strict";
 (function () {
   const footer = document.getElementById("app-footer");
   const sender = document.getElementById("app-footer-sender");
-  const link = document.getElementById("app-footer-privacy");
-  if (!footer || !link) return;
+  const senderName = document.getElementById("app-footer-name");
+  const phone = document.getElementById("app-footer-phone");
+  const imprint = document.getElementById("app-footer-imprint");
+  const privacy = document.getElementById("app-footer-privacy");
+  if (!footer || !privacy) return;
 
-  const name = window.portalBrand && window.portalBrand.name;
-  if (sender && name) {
-    sender.hidden = false;
-    footer.hidden = false;
+  const text = (v) => (typeof v === "string" ? v.trim() : "");
+
+  function show(node, visible) {
+    if (node) node.hidden = !visible;
+    return visible;
+  }
+
+  function render(data) {
+    const d = data && typeof data === "object" ? data : {};
+    const brand = window.portalBrand && window.portalBrand.name;
+    const name = text(d.name) || text(brand);
+    if (senderName) senderName.textContent = name;
+    let any = show(sender, !!name);
+
+    const phoneText = text(d.phone);
+    // tel:-Ziel nur aus Ziffern und fuehrendem Plus; angezeigt wird die Schreibweise der Firmendaten.
+    const dial = phoneText.replace(/[^0-9+]/g, "").replace(/(?!^)\+/g, "");
+    if (phone && phoneText && /[0-9]/.test(dial)) {
+      phone.href = `tel:${dial}`;
+      phone.textContent = phoneText;
+      any = show(phone, true) || any;
+    }
+
+    const imprintUrl = text(d.imprintUrl);
+    if (imprint && /^https?:\/\//i.test(imprintUrl)) {
+      imprint.href = imprintUrl;
+      any = show(imprint, true) || any;
+    }
+
+    const privacyUrl = text(d.privacyUrl);
+    if (/^https?:\/\//i.test(privacyUrl)) {
+      privacy.href = privacyUrl;
+      any = show(privacy, true) || any;
+    }
+
+    footer.hidden = !any;
   }
 
   fetch("/api/public-config", { headers: { Accept: "application/json" } })
     .then((res) => (res.ok ? res.json() : null))
-    .then((data) => {
-      const url = data && typeof data.privacyUrl === "string" ? data.privacyUrl : "";
-      if (!url) return;
-      link.href = url;
-      link.hidden = false;
-      footer.hidden = false;
-    })
-    .catch(() => {
-      // settings/Portal nicht erreichbar -- der Datenschutz-Link bleibt einfach weg.
-    });
+    .catch(() => null) // settings/Portal nicht erreichbar -- nur der Absender aus der Umgebung bleibt.
+    .then(render);
 })();

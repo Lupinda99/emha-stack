@@ -227,6 +227,18 @@ async function startSettings(state) {
     }
     // Bugfix 2026-09-24: Datenschutz-Link im Fuss (/api/public-config im Portal fragt das hier
     // ab). state.privacyUrl steuert je Test, was "settings" gerade hinterlegt hat.
+    // Review-Befund R1: Firmenname, Telefon, Impressum, Datenschutz fuer den Fuss. Ohne
+    // state.portalPublic verhaelt sich der Fake wie ein aelterer settings-Stand (404 -> Rueckfall
+    // auf privacy-url).
+    if (req.method === "GET" && url.pathname === "/api/internal/company/portal-public") {
+      if (!state.portalPublic) {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "unbekannt" }));
+        return;
+      }
+      res.end(JSON.stringify(state.portalPublic));
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/api/internal/company/privacy-url") {
       res.end(JSON.stringify({ url: state.privacyUrl || null }));
       return;
