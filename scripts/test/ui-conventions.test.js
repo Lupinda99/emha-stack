@@ -103,7 +103,7 @@ function confirmLabelProblems(source) {
 // Bekannte Stellen außerhalb des Pakets shared, die im Paket der Apps bereinigt werden (Design-Welle 1), als genaue
 // Anzahl je Datei: ein neuer Fund in derselben Datei fällt auf, und ist die Stelle bereinigt, schlägt die Prüfung an,
 // bis der Eintrag gelöscht ist — nie einen neuen hinzufügen.
-const CONFIRM_LABEL_KNOWN = { "doku/public/rmm.js": 1 };
+const CONFIRM_LABEL_KNOWN = {};
 
 test("confirmLabelProblems: erkennt „Abbrechen“ ohne cancelLabel und gleiche Beschriftungen, auch mehrzeilig", () => {
   assert.equal(confirmLabelProblems(`await stackDialog.confirm("x?",\n  { title: "T", confirmLabel: "Abbrechen" })`).length, 1);

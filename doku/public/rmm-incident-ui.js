@@ -353,7 +353,7 @@ function renderIncidentDuties(container, incidentId, data) {
       <dt>Einstufung</dt>
       <dd>NIS2: ${escapeHtml(p.nis2Label || "noch nicht eingestuft")}${p.kritis ? " · KRITIS" : ""}
         ${p.dpaName ? `<br>Datenschutz-Aufsicht: ${p.dpaUrl ? `<a href="${escapeHtml(p.dpaUrl)}" target="_blank" rel="noopener">${escapeHtml(p.dpaName)}</a>` : escapeHtml(p.dpaName)}` : ""}
-        ${p.insurer ? `<br>Cyberversicherung: ${escapeHtml(p.insurer)}${p.insurancePolicy ? `, Police ${escapeHtml(p.insurancePolicy)}` : ""}${p.insuranceHotline ? `, Hotline <a href="tel:${escapeHtml(p.insuranceHotline.replace(/[^\d+]/g, ""))}">${escapeHtml(p.insuranceHotline)}</a>` : ""}` : ""}
+        ${p.insurer ? `<br>Cyberversicherung: ${escapeHtml(p.insurer)}${p.insurancePolicy ? `, Police ${escapeHtml(p.insurancePolicy)}` : ""}${p.insuranceHotline ? `, Hotline <a class="tel-link" href="tel:${escapeHtml(p.insuranceHotline.replace(/[^\d+]/g, ""))}">${escapeHtml(p.insuranceHotline)}</a>` : ""}` : ""}
         ${data.handbookUrl ? `<br><a href="${escapeHtml(data.handbookUrl)}" target="_blank" rel="noopener">Einstufung und Meldepflichten im Notfallhandbuch</a>` : ""}</dd>
     </dl>
     <div class="mt-3 mb-3 mx-0 items-end cluster">

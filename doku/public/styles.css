@@ -1583,7 +1583,7 @@ a.tab-btn { display: inline-flex; align-items: center; }
    (vorher doku/public/redesign.css, dreifach kopiert mit customers/tickets).
    ============================================================================ */
 .kunden-search-wrap { max-width: 760px; }
-.kunden-search-input { min-height: 56px; padding-left: 50px; border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
+.kunden-search-input { min-height: 56px; padding-left: 50px; box-shadow: var(--shadow-sm); }
 .rack-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); }
 .rack-card { min-height: 130px; padding: 20px; border-color: var(--border); border-radius: var(--radius-md); box-shadow: none; }
 .rack-card .name { font-size: var(--fs-md); }
