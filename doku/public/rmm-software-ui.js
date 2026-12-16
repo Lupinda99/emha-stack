@@ -368,7 +368,7 @@ async function renderRmmSoftwareCatalog() {
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => edit(data.items.find((k) => k.id === Number(b.dataset.edit)))));
   view.querySelectorAll("[data-archive]").forEach((b) => b.addEventListener("click", async () => {
     const k = data.items.find((x) => x.id === Number(b.dataset.archive));
-    if (!await stackDialog.confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`)) return;
+    if (!await stackDialog.confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`, { title: "Aus dem Katalog nehmen", confirmLabel: "Aus Katalog nehmen", danger: true })) return;
     try { await api(`/api/rmm/software-catalog/${k.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmSoftware();
   }));
