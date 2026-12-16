@@ -2,12 +2,13 @@
 //   AX-04  Fragetext über aria-describedby mit dem Dialog verbunden
 //   TX-01  kein zweites „Abbrechen“, wenn der Bestätigen-Knopf selbst „Abbrechen …“ heißt
 //   AX-08  eine Toast-Funktion: Fehler bleiben bis zum Schließen (role="alert"), Zeichen statt nur Farbe
+//   R1     gleiche Meldungen zusammengefasst, höchstens drei, Ablage über der Speichern-Leiste
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { labelFor, cancelLabelFor, confirmMarkup, toastSpec, esc } = require("./dialog.js");
+const { labelFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc } = require("./dialog.js");
 
 const src = fs.readFileSync(path.join(__dirname, "dialog.js"), "utf8");
 const shell = fs.readFileSync(path.join(__dirname, "app-shell.js"), "utf8");
@@ -70,4 +71,28 @@ test("AX-08: Schließen-Knopf mit Namen, Pause bei Zeiger und Fokus, stackShell.
   assert.match(fn, /window\.stackDialog\.toast\(message, variant\)/);
   assert.doesNotMatch(fn, /setTimeout/, "keine zweite Fassung mit eigener Zeit in der Shell");
   assert.doesNotMatch(shell, /toast-region" class="toast-region" role="status"/, "die Ablage ist keine Live-Region mehr");
+});
+
+test("R1: gleiche Meldung wird hochgezählt statt neu gestapelt", () => {
+  assert.equal(toastLabel("✕ Nicht gespeichert", 1), "✕ Nicht gespeichert");
+  assert.equal(toastLabel("✕ Nicht gespeichert", 3), "✕ Nicht gespeichert (3×)");
+  // Wiederholung sucht den vorhandenen Toast über Variante + Text und zählt hoch.
+  assert.match(src, /toastState\.get\(el\)\.key === key/);
+  assert.match(src, /st\.count \+= 1/);
+});
+
+test("R1: höchstens drei Toasts; zuerst weicht der älteste vergängliche, sonst der älteste Fehler", () => {
+  assert.equal(TOAST_MAX, 3);
+  const err = { persist: true }, ok = { persist: false };
+  assert.equal(toastEvictIndex([]), -1);
+  assert.equal(toastEvictIndex([err, err]), -1, "unter der Grenze weicht niemand");
+  assert.equal(toastEvictIndex([err, ok, ok]), 1, "der älteste vergängliche zuerst");
+  assert.equal(toastEvictIndex([err, err, err]), 0, "nur Fehler: der älteste Fehler");
+  assert.equal(toastEvictIndex([ok, err, err, err], 3), 0);
+});
+
+test("R1: die Ablage rückt bei sichtbarer Speichern-Leiste nach oben, auch unter 640 px", () => {
+  const css = fs.readFileSync(path.join(__dirname, "tokens.css"), "utf8");
+  const rules = css.match(/html:has\(\.save-bar:not\(\[hidden\]\)\) \.toast-region \{[^}]*bottom:[^}]*\}/g) || [];
+  assert.equal(rules.length, 2, "eine Regel für breite Schirme, eine im Block unter 640 px");
 });

@@ -334,10 +334,48 @@
     target.textContent = "";
     setTimeout(() => { target.textContent = text; }, 100);
   }
+  // Höchstens so viele Toasts stehen gleichzeitig. Ohne Grenze stapelten sich bei wiederholtem
+  // Fehlschlag (Autosave, Suche bei jeder Eingabe) dauerhafte Fehler-Toasts über den Rand.
+  const TOAST_MAX = 3;
+  // Text eines zusammengefassten Toasts: dieselbe Meldung zum n-ten Mal trägt „(n×)“.
+  function toastLabel(text, count) {
+    return count > 1 ? `${text} (${count}×)` : text;
+  }
+  // Welcher Toast weicht, wenn ein neuer kommt und schon `max` stehen? `list` ist die Reihenfolge
+  // auf dem Schirm (ältester zuerst), je Eintrag { persist }. Zuerst der älteste, der ohnehin von
+  // selbst verginge; stehen nur Fehler da, der älteste Fehler. -1: niemand muss weichen.
+  function toastEvictIndex(list, max = TOAST_MAX) {
+    if (list.length < max) return -1;
+    const transient = list.findIndex((x) => !x.persist);
+    return transient >= 0 ? transient : 0;
+  }
+  // Zustand je sichtbarem Toast (Schlüssel, Zähler, Neustart der Zeit, Entfernen).
+  const toastState = new WeakMap();
+  function liveToasts(region) {
+    return [...region.querySelectorAll(":scope > .toast")].filter((el) => toastState.has(el));
+  }
   function show(message, variant) {
     const spec = toastSpec(variant);
     const text = spec.sign + String(message == null ? "" : message);
+    const key = spec.cls + "\u0000" + text;
     const region = toastRegion();
+
+    // Gleiche Meldung steht schon: nur hochzählen, ans Ende rücken, Zeit neu starten, erneut ansagen.
+    const same = liveToasts(region).find((el) => toastState.get(el).key === key);
+    if (same) {
+      const st = toastState.get(same);
+      st.count += 1;
+      same.querySelector(".toast-text").textContent = toastLabel(text, st.count);
+      region.insertBefore(same, region.querySelector(".toast-live-status"));
+      st.restart();
+      announce(region, spec.live, toastLabel(text, st.count));
+      return same;
+    }
+
+    const others = liveToasts(region);
+    const evict = toastEvictIndex(others.map((el) => ({ persist: toastState.get(el).persist })));
+    if (evict >= 0) toastState.get(others[evict]).remove();
+
     const t = document.createElement("div");
     t.className = "toast " + spec.cls;
     const body = document.createElement("span");
@@ -356,7 +394,7 @@
     let timer = null;
     let left = spec.ms;
     let startedAt = 0;
-    const remove = () => { clearTimeout(timer); t.remove(); };
+    const remove = () => { clearTimeout(timer); toastState.delete(t); t.remove(); };
     const run = () => {
       if (spec.persist || left <= 0) return;
       startedAt = Date.now();
@@ -377,13 +415,21 @@
     t.addEventListener("focusin", pause);
     t.addEventListener("mouseleave", resume);
     t.addEventListener("focusout", () => setTimeout(resume, 0));
+    // Neustart bei einer Wiederholung: volle Zeit, außer Zeiger oder Fokus halten sie gerade an.
+    const restart = () => {
+      clearTimeout(timer);
+      timer = null;
+      left = spec.ms;
+      resume();
+    };
+    toastState.set(t, { key, count: 1, persist: spec.persist, remove, restart });
     run();
     return t;
   }
 
   // In Node (Test shared/dialog.test.js) nur die reinen Helfer, ohne DOM.
   if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
-    module.exports = { labelFor, cancelLabelFor, confirmMarkup, toastSpec, esc };
+    module.exports = { labelFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc };
     return;
   }
   // Die Ansage-Regionen stehen schon vor der ersten Meldung im Dokument — eine Live-Region, die erst

@@ -1450,6 +1450,16 @@ window.stackDialog.release();                          // beim Schließen, gibt 
       </table>
     </div>
 
+    <h3>Ort im Kontomenü</h3>
+    <p>Profil und Einstellungen haben keinen Bereich in der Leiste. Dort trägt der Konto-Knopf
+       <code>aria-current="page"</code> und bekommt einen Balken darunter — kein Ring, damit er
+       nicht mit dem Tastaturfokus verwechselt wird. Mit Tab auf den zweiten Knopf: Fokusring und
+       Balken stehen nebeneinander.</p>
+    <div class="demo">
+      <button type="button" class="icon-btn account-btn" aria-label="Konto (ohne Ort)">MH</button>
+      <button type="button" class="icon-btn account-btn" aria-label="Konto, aktuelle Seite" aria-current="page">MH</button>
+    </div>
+
     <h3>Kundenchip</h3>
     <p>Drei Zustände, und jeder sagt etwas anderes.</p>
     <div class="demo">

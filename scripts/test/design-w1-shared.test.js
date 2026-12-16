@@ -82,7 +82,11 @@ test("RA-02: in profile/settings trägt der Konto-Knopf aria-current, „Werkzeu
   assert.match(fn, /const inTools = !inCore && !inAccount && /);
   assert.match(fn, /accountBtn\.setAttribute\("aria-current", "page"\)/);
   assert.match(src, /const ACCOUNT_APPS = \["profile", "settings"\];/);
-  assert.match(read("shared", "app-shell.css"), /\.account-btn\[aria-current="page"\] \{ box-shadow:/);
+  // Review R2: Balken unter dem Knopf statt Ring — ein Ring sähe aus wie der Fokusring (WCAG 2.4.7).
+  const shellCss = read("shared", "app-shell.css");
+  assert.match(shellCss, /\.account-btn\[aria-current="page"\]::after \{[^}]*height: 3px;[^}]*background: var\(--accent\);/);
+  assert.doesNotMatch(shellCss, /\.account-btn\[aria-current="page"\] \{[^}]*(box-shadow|outline):/, "kein Ring, der wie der Fokus aussieht");
+  assert.match(read("shared", "design.html"), /class="icon-btn account-btn"[^>]*aria-current="page"/, "im Katalog gezeigt");
 });
 
 // --- WB-02: zentrale Klasse für Telefonlinks ---------------------------------------------------------------------------------

@@ -546,7 +546,7 @@
   }
 
   // Die Ablage der Meldungen. Sie ist selbst keine Live-Region: angesagt wird über die beiden
-  // Regionen, die shared/dialog.js beim ersten Toast darin anlegt (höflich und role="alert").
+  // Regionen, die shared/dialog.js beim Laden darin anlegt (höflich und role="alert").
   function ensureToastRegion() {
     toastRegion = document.getElementById("toast-region");
     if (!toastRegion) {

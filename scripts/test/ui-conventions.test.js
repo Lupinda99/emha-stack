@@ -100,9 +100,10 @@ function confirmLabelProblems(source) {
   }
   return out;
 }
-// Bekannte Stellen außerhalb des Pakets shared, die im Paket der Apps bereinigt werden (Design-Welle 1). Nach dem
-// Zusammenführen kommen sie hier nicht mehr vor; dann den Eintrag löschen — nie einen neuen hinzufügen.
-const CONFIRM_LABEL_KNOWN = new Set(["doku/public/rmm.js"]);
+// Bekannte Stellen außerhalb des Pakets shared, die im Paket der Apps bereinigt werden (Design-Welle 1), als genaue
+// Anzahl je Datei: ein neuer Fund in derselben Datei fällt auf, und ist die Stelle bereinigt, schlägt die Prüfung an,
+// bis der Eintrag gelöscht ist — nie einen neuen hinzufügen.
+const CONFIRM_LABEL_KNOWN = { "doku/public/rmm.js": 1 };
 
 test("confirmLabelProblems: erkennt „Abbrechen“ ohne cancelLabel und gleiche Beschriftungen, auch mehrzeilig", () => {
   assert.equal(confirmLabelProblems(`await stackDialog.confirm("x?",\n  { title: "T", confirmLabel: "Abbrechen" })`).length, 1);
@@ -114,11 +115,17 @@ test("confirmLabelProblems: erkennt „Abbrechen“ ohne cancelLabel und gleiche
 
 test("Rückfragen: kein Bestätigen-Knopf „Abbrechen …“ ohne eigenes cancelLabel, nie zwei gleiche Beschriftungen (TX-01)", () => {
   const hits = [];
+  const counts = {};
   for (const f of browserJs) {
-    if (CONFIRM_LABEL_KNOWN.has(rel(f))) continue;
-    for (const p of confirmLabelProblems(fs.readFileSync(f, "utf8"))) hits.push(`${rel(f)}:${p.line}: ${p.why}`);
+    const problems = confirmLabelProblems(fs.readFileSync(f, "utf8"));
+    if (problems.length) counts[rel(f)] = problems.length;
+    if (rel(f) in CONFIRM_LABEL_KNOWN) continue;
+    for (const p of problems) hits.push(`${rel(f)}:${p.line}: ${p.why}`);
   }
   assert.deepEqual(hits, [], "cancelLabel setzen, das sagt, was beim Abbruch passiert (z. B. „Weiterlaufen lassen“), oder confirmLabel eindeutig machen („Befehl abbrechen“)");
+  // Die Ausnahmen gelten nur für genau die bekannte Anzahl: mehr ist ein neuer Fund, weniger eine überflüssige Ausnahme.
+  const known = Object.fromEntries(Object.keys(CONFIRM_LABEL_KNOWN).map((f) => [f, counts[f] || 0]));
+  assert.deepEqual(known, CONFIRM_LABEL_KNOWN, "Anzahl in CONFIRM_LABEL_KNOWN weicht ab: neue Stelle bereinigen bzw. bereinigte Ausnahme löschen");
 });
 
 test("jede App-Seite lädt shared/dialog.js vor shared/app-shell.js", () => {
@@ -550,6 +557,36 @@ test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Date
 const TABS_IN_CARD_ALLOWLIST = {};
 test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
+});
+
+// Design-Audit AX-02 (2026-12-16, Review R5): ein Platzhalter trägt nie Information. „leer = keine“ im Platzhalter ist weg,
+// sobald man tippt, und sieht im Dunklen wie ein Wert aus. Die Bedeutung eines leeren Felds gehört in einen
+// <span class="hint" id="…-hint"> mit aria-describedby am Feld; im Platzhalter bleibt höchstens ein Beispiel.
+// Zähler je Datei: die bekannten Stellen werden in den Paketen der Apps bereinigt, dann die Zahl senken.
+function countPlaceholderMeaning(src) {
+  return (src.match(/placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*=/gi) || []).length;
+}
+const PLACEHOLDER_MEANING_ALLOWLIST = {
+  "doku/public/rmm-automation-rules-ui.js": 2,
+  "doku/public/rmm-incident-ui.js": 1,
+  "doku/public/starter-fields.js": 1,
+  "emergency/public/app.js": 1,
+  "runbooks/public/app.js": 1,
+  "tickets/public/app.js": 2,
+  "tickets/public/articles.js": 1,
+  "tickets/public/mailboxes.js": 1,
+  "tickets/public/materials.js": 1,
+  "tickets/public/unit-pricing.js": 1,
+};
+test("countPlaceholderMeaning: erkennt „leer = …“ im Platzhalter, nicht im Hinweis oder aria-label", () => {
+  assert.equal(countPlaceholderMeaning(`<input placeholder="leer = keine">`), 1);
+  assert.equal(countPlaceholderMeaning(`{ placeholder: "leer = dynamisch" }`), 1);
+  assert.equal(countPlaceholderMeaning(`<input placeholder="z. B. Buchhaltung (leer = alle)">`), 1);
+  assert.equal(countPlaceholderMeaning(`<input aria-label="Vertritt (leer = alle)" placeholder="alle">`), 0);
+  assert.equal(countPlaceholderMeaning(`<input placeholder="z. B. 120"><span class="hint">Leer lassen: keine Pauschale.</span>`), 0);
+});
+test("Platzhalter tragen keine Bedeutung („leer = …“) — Zähler je Datei (AX-02)", (t) => {
+  checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countPlaceholderMeaning), PLACEHOLDER_MEANING_ALLOWLIST, "Bedeutung als <span class=\"hint\" id=\"…-hint\"> mit aria-describedby, im Platzhalter höchstens ein Beispiel");
 });
 
 // Design-Audit SY-02 (2026-12-16): `var(--x)` ohne Ersatzwert, für das es nirgends eine Definition gibt, ergibt den

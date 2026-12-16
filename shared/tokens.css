@@ -2494,12 +2494,16 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    steht, an der man hinsieht (Speichern im Hintergrund, Kundenwechsel). Für
    Rückmeldung AM Auslöser bleibt .flash richtig — ein Toast für etwas, das
    direkt unter dem Zeiger steht, ist eine Wanderung des Blicks ohne Grund.
-   Die Ablage #toast-region ist EINMAL auf der Seite (app-shell.js bzw.
-   shared/dialog.js legen sie an). Seit 2026-12-16 (Design-Audit AX-08) gibt es
-   genau eine Toast-Funktion (stackDialog.toast/notice/warn/error, stackShell.toast
-   leitet weiter): jeder Toast hat einen Schließen-Knopf, Fehler bleiben bis zum
-   Schließen stehen und werden über eine role="alert"-Region angesagt, die übrigen
-   halten unter dem Zeiger und mit dem Fokus an. */
+   Die Ablage #toast-region ist EINMAL auf der Seite; shared/dialog.js legt sie
+   (falls app-shell.js es nicht schon getan hat) samt den beiden unsichtbaren
+   Ansage-Regionen (höflich und role="alert") beim Laden an. Seit 2026-12-16
+   (Design-Audit AX-08) gibt es genau eine Toast-Funktion (stackDialog.toast/
+   notice/warn/error, stackShell.toast leitet weiter): jeder Toast hat einen
+   Schließen-Knopf, Fehler bleiben bis zum Schließen stehen und werden über die
+   role="alert"-Region angesagt, die übrigen halten unter dem Zeiger und mit dem
+   Fokus an. Gleiche Meldungen werden zusammengefasst („(2×)“), höchstens drei
+   stehen gleichzeitig. Bei sichtbarer Speichern-Leiste rückt die Ablage über
+   deren Knöpfe, damit ein Speicherfehler „Speichern“ nicht verdeckt. */
 .toast-region {
   position: fixed;
   bottom: var(--space-5);
@@ -2510,6 +2514,11 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   gap: var(--space-2);
   max-width: min(360px, calc(100vw - 2 * var(--space-5)));
   pointer-events: none;
+}
+/* Über der Speichern-Leiste: Knopfhöhe 44 px + Polster 2 × --space-3 + Ränder (1 + 2 px), dann
+   der übliche Abstand (gleiche Rechnung wie scroll-padding-bottom bei .save-bar). */
+html:has(.save-bar:not([hidden])) .toast-region {
+  bottom: calc(44px + 2 * var(--space-3) + 3px + var(--space-5));
 }
 .toast {
   pointer-events: auto;
@@ -2563,6 +2572,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
     right: var(--space-3);
     bottom: calc(1.5rem + 52px + var(--space-3));
     max-width: none;
+  }
+  /* Auf dem Handy bricht die Speichern-Leiste in zwei Zeilen um (Text, dann Knöpfe). */
+  html:has(.save-bar:not([hidden])) .toast-region {
+    bottom: calc(2 * 44px + var(--space-2) + 2 * var(--space-3) + 3px + var(--space-3));
   }
 }
 
