@@ -215,7 +215,7 @@ function fieldRowHtml(type) {
       <input type="text" class="f-ssid" placeholder="WLAN-Name (SSID)">
       <div class="input-with-actions">
         <input type="password" class="f-password mono" placeholder="Passwort" autocomplete="new-password">
-        <button type="button" class="btn-icon pw-reveal-btn" title="Anzeigen">${EYE_ICON}</button>
+        <button type="button" class="btn-icon pw-reveal-btn" title="Anzeigen" aria-pressed="false">${EYE_ICON}</button>
         <button type="button" class="btn-icon pw-copy-btn" title="Kopieren">${COPY_ICON}</button>
       </div>
       <select class="f-encryption">
@@ -313,6 +313,7 @@ function wirePasswordField(row) {
     input.type = showing ? "password" : "text";
     revealBtn.title = showing ? "Anzeigen" : "Verbergen";
     revealBtn.classList.toggle("active", !showing);
+    revealBtn.setAttribute("aria-pressed", String(!showing));
   });
   copyBtn.addEventListener("click", async () => {
     try {

@@ -22,9 +22,14 @@ function escapeHtml(str) {
 function telHref(raw) {
   const text = String(raw ?? "").trim();
   if (/[A-Za-zÄÖÜäöüß]/.test(text)) return "";
-  const cleaned = text.replace(/\(\s*0\s*\)/g, "");
+  // Zwei Nummern in einem Feld („0731 1234, 0171 2345“ oder „0731 1234 / 0171 2345“) ergäben
+  // aneinandergehängte Ziffern und damit eine falsche Nummer: dann bleibt es reiner Text.
+  if (/[,;\n]|\s\/|\/\s/.test(text)) return "";
+  // „(0)“ entfällt nur direkt nach einer Landesvorwahl („+49 (0) 731 …“), sonst ginge die Null verloren.
+  const cleaned = /^\+\d+/.test(text) ? text.replace(/^(\+\d+\s*)\(\s*0\s*\)/, "$1") : text;
   const digits = cleaned.replace(/\D/g, "");
-  if (digits.length < 3) return "";
+  // Mehr als 15 Ziffern (E.164-Grenze) sind keine einzelne Nummer.
+  if (digits.length < 3 || digits.length > 15) return "";
   return `tel:${/^\s*\+/.test(cleaned) ? "+" : ""}${digits}`;
 }
 function telLinkHtml(raw) {

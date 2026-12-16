@@ -38,6 +38,23 @@ test("telHref: „(0)“ nach der Landesvorwahl entfällt, sonst wählt die Numm
   assert.equal(telHref("+49(0)731123456"), "tel:+49731123456");
 });
 
+test("telHref: zwei Nummern in einem Feld ergeben kein Ziel (sonst wählt es eine falsche Nummer)", () => {
+  const { telHref } = load();
+  for (const v of ["0731 12345, 0171 2345678", "0731 12345 / 0171 2345678", "0731 12345; 0171 2345678", "0731 12345\n0171 2345678"]) {
+    assert.equal(telHref(v), "", `„${v.replace("\n", "⏎")}“ darf kein Ziel ergeben`);
+  }
+  // Mehr als 15 Ziffern sind keine einzelne Nummer (E.164).
+  assert.equal(telHref("0731 12345 0171 2345678"), "");
+  // Ein Schrägstrich innerhalb einer Nummer bleibt erlaubt.
+  assert.equal(telHref("0731/123456"), "tel:0731123456");
+});
+
+test("telHref: „(0)“ ohne Landesvorwahl bleibt als Ziffer stehen", () => {
+  const { telHref } = load();
+  assert.equal(telHref("(0) 731 12345"), "tel:073112345");
+  assert.equal(telHref("0731 (0) 12345"), "tel:0731012345");
+});
+
 test("telHref: ein Plus mitten in der Nummer bleibt nicht stehen", () => {
   const { telHref } = load();
   assert.equal(telHref("0731 12+34"), "tel:07311234");

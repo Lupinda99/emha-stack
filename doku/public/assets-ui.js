@@ -742,7 +742,7 @@ async function mountRelations(container, opts) {
                 ${
                   canEdit
                     ? `<button type="button" class="btn-icon rel-remove-btn" data-id="${r.id}" data-source="${escapeHtml(r.source)}"
-                         aria-label="Verknüpfung zu ${escapeHtml(r.name)} entfernen" title="Verknüpfung entfernen">×</button>`
+                         aria-label="Verknüpfung zu ${escapeHtml(r.name)} entfernen" title="Verknüpfung entfernen">${CLOSE_ICON}</button>`
                     : ""
                 }
               </li>`
@@ -1104,7 +1104,7 @@ function openAssetTypeDialog(type, meta) {
           </select>
           <button type="button" class="btn-icon at-f-up" aria-label="Feld nach oben" title="Nach oben">↑</button>
           <button type="button" class="btn-icon at-f-down" aria-label="Feld nach unten" title="Nach unten">↓</button>
-          <button type="button" class="btn-icon is-danger at-f-del" aria-label="Feld entfernen" title="Entfernen">×</button>
+          <button type="button" class="btn-icon is-danger at-f-del" aria-label="Feld entfernen" title="Entfernen">${CLOSE_ICON}</button>
         </div>
         <div class="at-field-line at-field-flags">
           <label class="asset-check"><input class="at-f-req" type="checkbox"> Pflicht</label>

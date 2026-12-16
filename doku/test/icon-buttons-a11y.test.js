@@ -83,3 +83,16 @@ test("die Aufdecken-Handler setzen den Zustand nur über setRevealState", () => 
   assert.ok(!/btn\.setAttribute\("aria-label", showing/.test(src), "pw-reveal-Handler darf den Namen nicht mehr umschreiben");
   assert.ok((src.match(/setRevealState\(/g) || []).length >= 4, "Definition plus drei Aufrufer erwartet");
 });
+
+test("Entfernen-Knöpfe (.btn-icon) zeigen das gemeinsame Schließen-Icon, kein Textzeichen „×“", () => {
+  assert.match(read("app.js"), /const CLOSE_ICON =/, "CLOSE_ICON fehlt in app.js");
+  const bad = [];
+  for (const f of files) {
+    for (const { tag, line } of iconTags(read(f))) {
+      const rest = read(f).split("\n").slice(line - 1).join("\n");
+      const after = rest.slice(rest.indexOf(tag) + tag.length);
+      if (/^\s*×\s*<\/button>/.test(after)) bad.push(`${f}:${line}`);
+    }
+  }
+  assert.deepEqual(bad, [], `Icon-Knöpfe mit „×“: ${bad.join(", ")}`);
+});
