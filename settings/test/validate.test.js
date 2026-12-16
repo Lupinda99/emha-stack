@@ -29,6 +29,17 @@ test("Unternehmen: Datenschutzerklaerung-URL optional, aber wie Website geprueft
   assert.equal(ok.value.privacyUrl, "https://www.muster.de/datenschutz");
 });
 
+// Audit TK-02: Impressum-URL für den Fuß des Kundenportals, gleiche Prüfung wie Datenschutz.
+test("Unternehmen: Impressum-URL optional, nur http/https, sonst abgelehnt", () => {
+  assert.equal(V.validateCompany({ name: "X" }).value.imprintUrl, "", "leer bleibt gültig -- kein Link im Fuß");
+  for (const bad of ["nix", "javascript:alert(1)", "ftp://muster.de/impressum", "data:text/html,x"]) {
+    const r = V.validateCompany({ name: "X", imprintUrl: bad });
+    assert.ok(r.errors && r.errors.imprintUrl, `${bad} muss abgelehnt werden`);
+  }
+  assert.equal(V.validateCompany({ name: "X", imprintUrl: "www.muster.de/impressum" }).value.imprintUrl, "https://www.muster.de/impressum");
+  assert.equal(V.validateCompany({ name: "X", imprintUrl: "http://muster.de/impressum" }).value.imprintUrl, "http://muster.de/impressum");
+});
+
 test("Unternehmen: Geschäftszeiten von < bis, Format HH:MM", () => {
   const hours = V.defaultHours();
   hours.mon = { closed: false, from: "18:00", to: "08:00" };

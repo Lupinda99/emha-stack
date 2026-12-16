@@ -628,6 +628,20 @@ function createApp(options = {}) {
     res.json({ url: getCompany(db).privacyUrl || null });
   });
 
+  // Audit TK-02: Absender im Fuß des Kundenportals. Nur portal (lib/internal-callers.js), und
+  // AUSSCHLIESSLICH diese vier Felder -- Adresse, E-Mail, USt-ID, Signatur, Geschäftszeiten bleiben
+  // verschlossen. Leere Firmendaten liefern leere Werte (null), nie einen Fehler.
+  app.get("/api/internal/company/portal-public", (req, res) => {
+    const c = getCompany(db);
+    res.set("Cache-Control", "no-store");
+    res.json({
+      name: c.name || null,
+      phone: c.phone || null,
+      imprintUrl: c.imprintUrl || null,
+      privacyUrl: c.privacyUrl || null,
+    });
+  });
+
   // --- Oberfläche: alle Mitarbeiter ---------------------------------------------------------------
   app.get("/api/me", async (req, res) => {
     const u = await currentUserAsync(req);

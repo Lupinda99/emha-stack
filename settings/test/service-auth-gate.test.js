@@ -14,7 +14,7 @@ function pair() {
     pub: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
   };
 }
-const KEYS = Object.fromEntries(["settings", "doku", "customers", "profile", "status", "tickets", "speak"].map((a) => [a, pair()]));
+const KEYS = Object.fromEntries(["settings", "doku", "customers", "profile", "status", "tickets", "speak", "portal"].map((a) => [a, pair()]));
 
 H.setup("settings-service-auth-");
 process.env.SERVICE_KEY_SETTINGS = KEYS.settings.priv;
@@ -57,6 +57,11 @@ test("Token öffnet nur die Pfade seines Absenders, ganz ohne Geheimnis", async 
   assert.equal((await call("GET", "/api/internal/company", { headers: T("speak") })).status, 200);
   assert.equal((await call("GET", "/api/internal/mail/status", { headers: T("speak") })).status, 403);
   assert.equal((await call("GET", "/api/internal/company", { headers: T("customers") })).status, 403);
+  // portal liest nur seine engen Firmenpfade (Fuß: Name, Telefon, Impressum, Datenschutz), nie die ganze Firma.
+  assert.equal((await call("GET", "/api/internal/company/portal-public", { headers: T("portal") })).status, 200);
+  assert.equal((await call("GET", "/api/internal/company/privacy-url", { headers: T("portal") })).status, 200);
+  assert.equal((await call("GET", "/api/internal/company", { headers: T("portal") })).status, 403);
+  assert.equal((await call("GET", "/api/internal/company/portal-public", { headers: T("tickets") })).status, 403);
   // Ein Token öffnet nie die Oberfläche.
   assert.equal((await call("GET", "/api/me", { headers: { ...H.ADMIN, "X-Internal-Auth": "", ...T("doku") } })).status, 403);
 });

@@ -57,6 +57,7 @@ function validateCompany(input) {
     email: line(src.email, 254).toLowerCase(),
     website: line(src.website, 300),
     privacyUrl: line(src.privacyUrl, 300),
+    imprintUrl: line(src.imprintUrl, 300),
     vatId: line(src.vatId, 40).toUpperCase().replace(/\s+/g, ""),
     timezone: "Europe/Berlin",
     senderName: line(src.senderName, 120),
@@ -75,14 +76,16 @@ function validateCompany(input) {
       errors.website = "Keine gültige Adresse (z. B. https://www.beispiel.de).";
     }
   }
-  if (value.privacyUrl) {
-    const pw = /^https?:\/\//i.test(value.privacyUrl) ? value.privacyUrl : `https://${value.privacyUrl}`;
+  // Datenschutz und Impressum (Audit TK-02): beide erscheinen im Fuß des Kundenportals, nur http/https.
+  for (const [key, example] of [["privacyUrl", "datenschutz"], ["imprintUrl", "impressum"]]) {
+    if (!value[key]) continue;
+    const u = /^https?:\/\//i.test(value[key]) ? value[key] : `https://${value[key]}`;
     try {
-      const pu = new URL(pw);
-      if (!pu.hostname.includes(".")) throw new Error("x");
-      value.privacyUrl = pw;
+      const parsed = new URL(u);
+      if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname.includes(".")) throw new Error("x");
+      value[key] = u;
     } catch {
-      errors.privacyUrl = "Keine gültige Adresse (z. B. https://www.beispiel.de/datenschutz).";
+      errors[key] = `Keine gültige Adresse (z. B. https://www.beispiel.de/${example}).`;
     }
   }
   if (value.vatId && !/^[A-Z]{2}[0-9A-Z]{2,13}$/.test(value.vatId)) errors.vatId = "USt-ID beginnt mit dem Länderkürzel, z. B. DE123456789.";
