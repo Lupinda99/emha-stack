@@ -2632,7 +2632,9 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    und die Leiste bleibt so breit wie ihr Inhalt, auch in einer Flex-Spalte (Design-Audit SY-01/DK-10). */
 .segmented {
   display: inline-flex;
-  align-self: flex-start;
+  /* fit-content statt align-self: in einer Flex-Spalte (doku main) würde die Leiste sonst über die
+     ganze Breite gezogen; in einer Flex-Zeile (Werkzeugleiste) bleibt die Ausrichtung unberührt. */
+  width: fit-content;
   max-width: 100%;
   flex-wrap: wrap;
   border: 1px solid var(--border);

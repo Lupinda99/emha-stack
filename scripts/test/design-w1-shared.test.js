@@ -55,7 +55,7 @@ test("SY-01: Segment als Link — nicht unterstrichen, gewähltes über aria-cur
   const css = read("shared", "tokens.css");
   const list = css.match(/\n([^\n{]*\.tab-btn[^\n{]*)\{ text-decoration: none; \}/);
   assert.ok(list && /\.seg-btn/.test(list[1]), ".seg-btn steht in der Liste ohne Unterstreichung");
-  assert.match(css, /\n\.segmented \{[^}]*align-self: flex-start;/);
+  assert.match(css, /\n\.segmented \{[^}]*width: fit-content;/);
   assert.match(css, /\.seg-btn\.is-active, a\.seg-btn\[aria-current="page"\] \{ background: var\(--accent-solid\);/);
   assert.match(css, /:root\[data-theme="dark"\] a\.seg-btn\[aria-current="page"\] \{ color: var\(--accent-contrast\); \}/);
   const catalog = read("shared", "design.html");
