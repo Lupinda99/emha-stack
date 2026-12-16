@@ -1227,12 +1227,16 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        <em>am</em> Auslöser bleibt <code>.flash</code> richtig.</p>
     <div class="demo block">
       <div class="toast-region" style="position: static; max-width: none;">
-        <div class="toast">Kunde gewechselt: Musterbau GmbH</div>
-        <div class="toast toast-warn">Favorit konnte nicht gespeichert werden.</div>
-        <div class="toast toast-danger">Speichern fehlgeschlagen — Verbindung unterbrochen.</div>
+        <div class="toast toast-ok"><span class="toast-text">✓ Kunde gewechselt: Musterbau GmbH</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-warn"><span class="toast-text">! Favorit konnte nicht gespeichert werden.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-danger"><span class="toast-text">✕ Speichern fehlgeschlagen — Verbindung unterbrochen.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
       </div>
-      <pre><code>&lt;div id="toast-region" class="toast-region" role="status" aria-live="polite"&gt;&lt;/div&gt;
-window.stackShell.toast("Gespeichert", "ok|warn|danger")</code></pre>
+      <pre><code>stackDialog.toast("Gespeichert", "ok|info|warn|danger")   // die eine Toast-Funktion
+stackDialog.error(err.message)                           // bleibt bis zum Schließen, role="alert"
+window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialog.toast weiter</code></pre>
+      <p class="hint">Jeder Toast trägt ein Zeichen (✓ ! ✕) und einen Schließen-Knopf mit Namen. Fehler bleiben stehen,
+        bis man sie schließt; Erfolg, Hinweis und Warnung verschwinden nach 6 s und halten unter dem Zeiger oder mit dem
+        Fokus an. Angesagt wird über zwei unsichtbare Regionen in <code>#toast-region</code> (höflich bzw. <code>role="alert"</code>).</p>
     </div>
 
     <h3>Teilausfall</h3>

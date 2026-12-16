@@ -2466,8 +2466,12 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    steht, an der man hinsieht (Speichern im Hintergrund, Kundenwechsel). Für
    Rückmeldung AM Auslöser bleibt .flash richtig — ein Toast für etwas, das
    direkt unter dem Zeiger steht, ist eine Wanderung des Blicks ohne Grund.
-   Die Region ist EINMAL auf der Seite, role="status"/aria-live="polite", und
-   app-shell.js legt sie an, falls sie fehlt. */
+   Die Ablage #toast-region ist EINMAL auf der Seite (app-shell.js bzw.
+   shared/dialog.js legen sie an). Seit 2026-12-16 (Design-Audit AX-08) gibt es
+   genau eine Toast-Funktion (stackDialog.toast/notice/warn/error, stackShell.toast
+   leitet weiter): jeder Toast hat einen Schließen-Knopf, Fehler bleiben bis zum
+   Schließen stehen und werden über eine role="alert"-Region angesagt, die übrigen
+   halten unter dem Zeiger und mit dem Fokus an. */
 .toast-region {
   position: fixed;
   bottom: var(--space-5);
@@ -2481,6 +2485,9 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 }
 .toast {
   pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   background: var(--surface-raised);
   border: 1px solid var(--border-default);
   border-left: 3px solid var(--status-ok);
@@ -2493,6 +2500,25 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .toast-warn { border-left-color: var(--status-warn); }
 .toast-danger { border-left-color: var(--status-danger); }
 .toast-info { border-left-color: var(--accent); }
+.toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* Schließen: rahmenlos wie die übrigen Kleinknöpfe; die Klickfläche reicht über den Rand des
+   Toasts hinaus nach oben/unten (24 px Ziel, WCAG 2.5.8). */
+.toast-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -2px calc(-1 * var(--space-2)) -2px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.toast-close:hover { background: var(--accent-wash); color: var(--text); }
 /* Mehrzeilige Meldungen (\n) aus stackDialog.notice/error bleiben mehrzeilig. */
 .toast, .stack-modal-text { white-space: pre-line; }
 /* Gefahr-Knopf als Hauptaktion eines Bestätigungsdialogs (stackDialog.confirm). */

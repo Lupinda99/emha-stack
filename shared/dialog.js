@@ -24,7 +24,7 @@
 // Bewusst eine Ebene, kein Stapel: zwei gleichzeitig offene modale Ebenen sind in diesem Stack
 // nirgends vorgesehen und wären auch für den Bediener eine Sackgasse. Ein `trap()` auf ein zweites
 // Panel löst deshalb das erste sauber ab, statt zwei Handler nebeneinander laufen zu lassen.
-(function () {
+(function (root) {
   const FOCUSABLE =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), ' +
     'select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -147,11 +147,37 @@
     const hit = LABELS.find(([re]) => re.test(String(message)));
     return hit ? hit[1] : "Bestätigen";
   }
+  // Abbruch-Knopf der Rückfrage. Heißt der Bestätigen-Knopf selbst „Abbrechen …" (einen laufenden
+  // Befehl, eine Aktion abbrechen), stünden zwei „Abbrechen" nebeneinander — dann heißt der
+  // Abbruch „Zurück" (Design-Audit TX-01). Ein eigenes cancelLabel gewinnt immer.
+  function cancelLabelFor(confirmLabel, options) {
+    const o = options || {};
+    if (o.cancelLabel) return String(o.cancelLabel);
+    return /^\s*abbrech/i.test(String(confirmLabel || "")) ? "Zurück" : "Abbrechen";
+  }
+  // Markup der Rückfrage. Der Fragetext trägt eine id und ist über aria-describedby mit dem Dialog
+  // verbunden (Design-Audit AX-04): Vorlesehilfen hörten sonst nur „Bitte bestätigen, Dialog,
+  // Abbrechen" — ohne die Frage, um die es geht.
+  let modalSeq = 0;
+  function confirmMarkup(message, options) {
+    const o = options || {};
+    const danger = o.danger !== undefined ? !!o.danger : DANGER_RE.test(String(message));
+    const confirmLabel = o.confirmLabel || labelFor(message);
+    const id = "stack-modal-" + ++modalSeq;
+    return {
+      danger,
+      html: `<h2 id="${id}-title">${esc(o.title || "Bitte bestätigen")}</h2>
+         <p class="stack-modal-text" id="${id}-text">${esc(message)}</p>
+         <div class="actions">
+           <button type="button" class="btn btn-ghost" data-act="no">${esc(cancelLabelFor(confirmLabel, o))}</button>
+           <button type="button" class="btn ${danger ? "btn-danger-solid" : "btn-primary"}" data-act="yes">${esc(confirmLabel)}</button>
+         </div>`,
+    };
+  }
 
   function esc(text) {
-    const d = document.createElement("div");
-    d.textContent = text == null ? "" : String(text);
-    return d.innerHTML;
+    return String(text == null ? "" : text)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
   function openModal(html, onCancel) {
@@ -162,8 +188,15 @@
     const card = overlay.firstElementChild;
     const title = card.querySelector("h2");
     if (title) {
-      title.id = "stack-modal-title-" + Date.now();
+      if (!title.id) title.id = "stack-modal-title-" + ++modalSeq;
       card.setAttribute("aria-labelledby", title.id);
+    }
+    // Der Fragetext beschreibt den Dialog (AX-04). In der Eingabe ist er schon die Beschriftung
+    // des Feldes (<label>) — dort bleibt es dabei.
+    const text = card.querySelector("p.stack-modal-text");
+    if (text) {
+      if (!text.id) text.id = "stack-modal-text-" + ++modalSeq;
+      card.setAttribute("aria-describedby", text.id);
     }
     trap(card, { onClose: onCancel });
     overlay.addEventListener("mousedown", (ev) => {
@@ -173,8 +206,8 @@
   }
 
   function confirmDialog(message, options) {
-    const o = options || {};
-    const danger = o.danger !== undefined ? !!o.danger : DANGER_RE.test(String(message));
+    const markup = confirmMarkup(message, options);
+    const danger = markup.danger;
     return new Promise((resolve) => {
       let overlay = null;
       // Liegt schon ein Dialog der App offen, bekommt er nach der Rückfrage seine Fokusfalle
@@ -190,15 +223,7 @@
         }
         resolve(value);
       };
-      overlay = openModal(
-        `<h2>${esc(o.title || "Bitte bestätigen")}</h2>
-         <p class="stack-modal-text">${esc(message)}</p>
-         <div class="actions">
-           <button type="button" class="btn btn-ghost" data-act="no">${esc(o.cancelLabel || "Abbrechen")}</button>
-           <button type="button" class="btn ${danger ? "btn-danger-solid" : "btn-primary"}" data-act="yes">${esc(o.confirmLabel || labelFor(message))}</button>
-         </div>`,
-        () => finish(false)
-      );
+      overlay = openModal(markup.html, () => finish(false));
       overlay.querySelector('[data-act="no"]').addEventListener("click", () => finish(false));
       overlay.querySelector('[data-act="yes"]').addEventListener("click", () => finish(true));
       // Bei zerstörerischen Aktionen liegt der Fokus auf „Abbrechen", damit ein versehentliches
@@ -258,40 +283,120 @@
     });
   }
 
-  // Meldungen als Toast (shared/app-shell.js stellt die Region; ohne Shell eine eigene). Status nie
-  // nur über die Farbe: Fehler tragen „✕", Warnungen „!". Fehler bleiben länger stehen.
-  let ownRegion = null;
+  // --- Meldungen (Toasts) ------------------------------------------------------------------
+  // DIE eine Toast-Funktion des Stacks (Design-Audit AX-08, 2026-12-16); stackShell.toast leitet
+  // hierher weiter. Status nie nur über die Farbe: Fehler tragen „✕", Warnungen „!", Erfolg „✓".
+  //   Fehler       bleiben stehen, bis man sie schließt (WCAG 2.2.1), und werden über eine Region
+  //                mit role="alert" sofort angesagt.
+  //   Info, Erfolg, Warnung  verschwinden nach einigen Sekunden; unter dem Zeiger oder mit dem
+  //                Fokus darin hält die Zeit an.
+  // Jeder Toast hat einen Schließen-Knopf mit Namen. Die sichtbare Hülle #toast-region ist selbst
+  // keine Live-Region mehr; angesagt wird über zwei unsichtbare Regionen darin (höflich/sofort),
+  // damit der Schließen-Knopf nicht mit vorgelesen wird.
+  const TOAST_MS = 6000;
+  function toastSpec(variant) {
+    const v = String(variant || "ok").toLowerCase();
+    if (v === "danger" || v === "error") return { cls: "toast-danger", sign: "✕ ", persist: true, ms: 0, live: "alert" };
+    if (v === "warn" || v === "warning") return { cls: "toast-warn", sign: "! ", persist: false, ms: TOAST_MS, live: "status" };
+    if (v === "info") return { cls: "toast-info", sign: "", persist: false, ms: TOAST_MS, live: "status" };
+    return { cls: "toast-ok", sign: "✓ ", persist: false, ms: TOAST_MS, live: "status" };
+  }
+  const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
   function toastRegion() {
     let region = document.getElementById("toast-region");
     if (!region) {
-      region = ownRegion || document.createElement("div");
+      region = document.createElement("div");
       region.id = "toast-region";
       region.className = "toast-region";
-      region.setAttribute("role", "status");
-      region.setAttribute("aria-live", "polite");
       document.body.appendChild(region);
-      ownRegion = region;
+    }
+    // Ältere Markup-Fassung (role="status" an der Hülle, z. B. settings/index.html): die Hülle wird
+    // zur reinen Ablage, angesagt wird über die beiden Regionen unten.
+    region.removeAttribute("role");
+    region.removeAttribute("aria-live");
+    region.removeAttribute("aria-atomic");
+    if (!region.querySelector(".toast-live-status")) {
+      const polite = document.createElement("div");
+      polite.className = "sr-only toast-live-status";
+      polite.setAttribute("role", "status");
+      polite.setAttribute("aria-live", "polite");
+      const assertive = document.createElement("div");
+      assertive.className = "sr-only toast-live-alert";
+      assertive.setAttribute("role", "alert");
+      region.append(polite, assertive);
     }
     return region;
   }
+  function announce(region, live, text) {
+    const target = region.querySelector(live === "alert" ? ".toast-live-alert" : ".toast-live-status");
+    if (!target) return;
+    // Erst leeren, dann setzen: dieselbe Meldung zweimal hintereinander wird sonst nicht erneut angesagt.
+    target.textContent = "";
+    setTimeout(() => { target.textContent = text; }, 50);
+  }
   function show(message, variant) {
-    const sign = variant === "danger" ? "✕ " : variant === "warn" ? "! " : "";
+    const spec = toastSpec(variant);
+    const text = spec.sign + String(message == null ? "" : message);
+    const region = toastRegion();
     const t = document.createElement("div");
-    t.className = "toast toast-" + variant;
-    t.textContent = sign + String(message == null ? "" : message);
-    toastRegion().appendChild(t);
-    setTimeout(() => t.remove(), variant === "danger" ? 10000 : 6000);
+    t.className = "toast " + spec.cls;
+    const body = document.createElement("span");
+    body.className = "toast-text";
+    body.textContent = text;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "toast-close";
+    close.setAttribute("aria-label", "Meldung schließen");
+    close.title = "Meldung schließen";
+    close.innerHTML = CLOSE_ICON;
+    t.append(body, close);
+    region.insertBefore(t, region.querySelector(".toast-live-status"));
+    announce(region, spec.live, text);
+
+    let timer = null;
+    let left = spec.ms;
+    let startedAt = 0;
+    const remove = () => { clearTimeout(timer); t.remove(); };
+    const run = () => {
+      if (spec.persist || left <= 0) return;
+      startedAt = Date.now();
+      timer = setTimeout(remove, left);
+    };
+    const pause = () => {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = null;
+      left = Math.max(1500, left - (Date.now() - startedAt));
+    };
+    const resume = () => {
+      if (timer || t.matches(":hover") || t.contains(document.activeElement)) return;
+      run();
+    };
+    close.addEventListener("click", remove);
+    t.addEventListener("mouseenter", pause);
+    t.addEventListener("focusin", pause);
+    t.addEventListener("mouseleave", resume);
+    t.addEventListener("focusout", () => setTimeout(resume, 0));
+    run();
+    return t;
   }
 
-  window.stackDialog = Object.freeze({
+  // In Node (Test shared/dialog.test.js) nur die reinen Helfer, ohne DOM.
+  if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
+    module.exports = { labelFor, cancelLabelFor, confirmMarkup, toastSpec, esc };
+    return;
+  }
+  root.stackDialog = Object.freeze({
     trap, release, getFocusable, isOpen,
     confirm: confirmDialog,
     prompt: promptDialog,
-    notice: (m) => show(m, "info"),
-    warn: (m) => show(m, "warn"),
-    error: (m) => show(m, "danger"),
+    notice: (m) => { show(m, "info"); },
+    warn: (m) => { show(m, "warn"); },
+    error: (m) => { show(m, "danger"); },
+    // Allgemeine Fassung für stackShell.toast(message, "ok|info|warn|danger").
+    toast: (m, variant) => { show(m, variant); },
   });
-})();
+})(typeof window !== "undefined" ? window : globalThis);
 
 // ----------------------------------------------------------------------------
 // Pflichtfelder im gemeinsamen Fehlerstil (Durchklick 2026-12-07/08)
@@ -302,6 +407,7 @@
 // Formularende außerhalb des Sichtbereichs. Ausnahme: <form data-native-validation>.
 (function () {
   "use strict";
+  if (typeof document === "undefined") return;
   var pending = false;
   function labelOf(field) {
     var label = (field.labels && field.labels[0]) || (field.closest && field.closest("label"));

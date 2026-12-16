@@ -75,6 +75,52 @@ test("Dialog-Hintergrund schließt nur, wenn auch mousedown dort war (Markieren 
   assert.deepEqual(hits, [], "mousedown auf dem Hintergrund merken und im click-Zuhörer prüfen (Vorlage tickets/public/app.js openDialog)");
 });
 
+// Design-Audit TX-01 (2026-12-16): eine Rückfrage, deren Bestätigen-Knopf „Abbrechen …" heißt, braucht ein eigenes
+// cancelLabel („Weiterlaufen lassen"), sonst stehen zwei gleich klingende Knöpfe nebeneinander (dialog.js nennt den Abbruch
+// dann zwar „Zurück", aber die Frage bleibt mehrdeutig). Ebenso dürfen beide Beschriftungen nie gleich sein.
+// Gesucht wird das Optionsobjekt um „confirmLabel:" innerhalb eines stackDialog.confirm(…)-Aufrufs (auch über mehrere Zeilen).
+function confirmLabelProblems(source) {
+  const out = [];
+  const re = /stackDialog\.confirm\(/g;
+  let m;
+  while ((m = re.exec(source))) {
+    const next = source.indexOf("stackDialog.", m.index + 1);
+    const call = source.slice(m.index, Math.min(next < 0 ? source.length : next, m.index + 1200));
+    const at = call.search(/confirmLabel\s*:/);
+    if (at < 0) continue;
+    const open = call.lastIndexOf("{", at);
+    const close = call.indexOf("}", at);
+    const opts = call.slice(open, close < 0 ? call.length : close + 1);
+    const label = (opts.match(/confirmLabel\s*:\s*(["'`])([^"'`]*)\1/) || [])[2];
+    const cancel = (opts.match(/cancelLabel\s*:\s*(["'`])([^"'`]*)\1/) || [])[2];
+    if (label === undefined) continue;
+    const line = source.slice(0, m.index).split("\n").length;
+    if (/^\s*abbrech/i.test(label) && !/cancelLabel\s*:/.test(opts)) out.push({ line, why: `confirmLabel „${label}“ ohne cancelLabel` });
+    else if (cancel !== undefined && cancel.trim().toLowerCase() === label.trim().toLowerCase()) out.push({ line, why: `confirmLabel und cancelLabel beide „${label}“` });
+  }
+  return out;
+}
+// Bekannte Stellen außerhalb des Pakets shared, die im Paket der Apps bereinigt werden (Design-Welle 1). Nach dem
+// Zusammenführen kommen sie hier nicht mehr vor; dann den Eintrag löschen — nie einen neuen hinzufügen.
+const CONFIRM_LABEL_KNOWN = new Set(["doku/public/rmm.js"]);
+
+test("confirmLabelProblems: erkennt „Abbrechen“ ohne cancelLabel und gleiche Beschriftungen, auch mehrzeilig", () => {
+  assert.equal(confirmLabelProblems(`await stackDialog.confirm("x?",\n  { title: "T", confirmLabel: "Abbrechen" })`).length, 1);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { confirmLabel: "Abbrechen", cancelLabel: "Weiterlaufen lassen" })`).length, 0);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { confirmLabel: "Befehl abbrechen" })`).length, 0);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { confirmLabel: "Löschen", cancelLabel: "löschen" })`).length, 1);
+  assert.equal(confirmLabelProblems(`stackDialog.confirm("x?", { title: "Lauf abbrechen" })`).length, 0);
+});
+
+test("Rückfragen: kein Bestätigen-Knopf „Abbrechen …“ ohne eigenes cancelLabel, nie zwei gleiche Beschriftungen (TX-01)", () => {
+  const hits = [];
+  for (const f of browserJs) {
+    if (CONFIRM_LABEL_KNOWN.has(rel(f))) continue;
+    for (const p of confirmLabelProblems(fs.readFileSync(f, "utf8"))) hits.push(`${rel(f)}:${p.line}: ${p.why}`);
+  }
+  assert.deepEqual(hits, [], "cancelLabel setzen, das sagt, was beim Abbruch passiert (z. B. „Weiterlaufen lassen“), oder confirmLabel eindeutig machen („Befehl abbrechen“)");
+});
+
 test("jede App-Seite lädt shared/dialog.js vor shared/app-shell.js", () => {
   const bad = [];
   for (const f of appPages) {

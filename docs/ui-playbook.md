@@ -173,13 +173,23 @@ Browser-Automatisierung), sehen fremd aus und lassen sich nicht gestalten. Statt
 ```js
 if (!(await stackDialog.confirm(`Gerät „${name}" löschen?`))) return;       // true/false
 const name = await stackDialog.prompt("Name des Ordners:", { title: "Neuer Ordner", value: "", confirmLabel: "Anlegen" });  // string oder null
-stackDialog.error(err.message);     // Toast „✕ …", 10 s
-stackDialog.warn("Keine Updates ausgewählt.");   // „! …"
+stackDialog.error(err.message);     // Toast „✕ …", bleibt bis zum Schließen (role="alert")
+stackDialog.warn("Keine Updates ausgewählt.");   // „! …", 6 s, hält unter Zeiger/Fokus an
 stackDialog.notice("3 Datensätze übernommen.");
+stackDialog.toast("Gespeichert.", "ok");          // ok|info|warn|danger — stackShell.toast leitet hierher
 ```
 
 - `confirm` leitet Knopfwort und Gefahr aus dem Text ab („… löschen?" → roter Knopf „Löschen",
-  Fokus auf „Abbrechen"); ausdrücklich über `{ title, confirmLabel, cancelLabel, danger }`.
+  Fokus auf „Abbrechen"); ausdrücklich über `{ title, confirmLabel, cancelLabel, danger }`. Der Fragetext ist
+  über `aria-describedby` mit dem Dialog verbunden — Vorlesehilfen hören die Frage, nicht nur den Titel.
+- Bestätigen und Abbruch heißen nie gleich (seit 2026-12-16, Design-Audit TX-01): wer etwas *abbricht*
+  (Befehl, Lauf), schreibt `confirmLabel: "Befehl abbrechen", cancelLabel: "Weiterlaufen lassen"`. Beginnt
+  `confirmLabel` mit „Abbrechen" ohne `cancelLabel`, nennt dialog.js den Abbruch „Zurück" und die CI meldet die
+  Stelle.
+- **Eine** Toast-Funktion (AX-08): `stackDialog.toast/notice/warn/error`, `stackShell.toast` leitet weiter. Jeder
+  Toast hat einen Schließen-Knopf; Fehler bleiben stehen, bis man sie schließt, und werden sofort angesagt; die
+  übrigen verschwinden nach 6 s und halten unter dem Zeiger oder mit dem Fokus an. Keine eigene Toast-Fassung in
+  einer App.
 - Die Frage nennt das Objekt und die Folge („… in den Papierkorb legen? Lässt sich 30 Tage
   wiederherstellen."), nicht nur „Sind Sie sicher?".
 - Aufrufende Funktion muss `async` sein. Liegt schon ein App-Dialog offen, bekommt er danach
@@ -432,7 +442,8 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
 lehnt ab: `alert/confirm/prompt` in Browser-Code, App-Seiten ohne `shared/dialog.js` vor
 `app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS,
 App-Seiten ohne `shared/row-menu.js`, klickbare Tabellenzeilen per `tabindex`/Klick-Zuhörer statt
-`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b).
+`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b), Rückfragen mit
+Bestätigen-Knopf „Abbrechen …" ohne `cancelLabel` oder mit zwei gleichen Beschriftungen (3b).
 Seit Re-Audit R4 (Paket `shell-ux`, D4) zusätzlich je einzelner Ansicht statt nur „irgendwo in der
 App": `<h1>` als erstes Element direkt in einer `.card` (gehört ins `.view-header` darüber, siehe
 Abschnitt 1) und zentrale Bausteine (`.badge`/`.icon-btn`/`.data-table`/`.chip`/`.view-header`/

@@ -545,10 +545,12 @@
     }
   }
 
+  // Die Ablage der Meldungen. Sie ist selbst keine Live-Region: angesagt wird über die beiden
+  // Regionen, die shared/dialog.js beim ersten Toast darin anlegt (höflich und role="alert").
   function ensureToastRegion() {
     toastRegion = document.getElementById("toast-region");
     if (!toastRegion) {
-      toastRegion = el('<div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>');
+      toastRegion = el('<div id="toast-region" class="toast-region"></div>');
       document.body.appendChild(toastRegion);
     }
   }
@@ -631,13 +633,12 @@
     document.addEventListener("stack:scope-locked", showScopeLock);
   }
 
+  // Eine Toast-Funktion für den ganzen Stack (Design-Audit AX-08): stackShell.toast leitet an
+  // shared/dialog.js weiter — dort stehen Zeichen, Schließen-Knopf, Ansage und Zeitverhalten
+  // (Fehler bleiben bis zum Schließen). variant: "ok" (Vorgabe) | "info" | "warn" | "danger".
   function toast(message, variant) {
     if (!toastRegion) ensureToastRegion();
-    const t = document.createElement("div");
-    t.className = "toast" + (variant === "warn" ? " toast-warn" : variant === "danger" ? " toast-danger" : "");
-    t.textContent = String(message == null ? "" : message);
-    toastRegion.appendChild(t);
-    setTimeout(() => t.remove(), 5000);
+    if (window.stackDialog && typeof window.stackDialog.toast === "function") window.stackDialog.toast(message, variant);
   }
 
   function buildNavLink(mod) {
