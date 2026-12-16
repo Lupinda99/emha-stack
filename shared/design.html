@@ -1550,6 +1550,19 @@ gap-1…4 · list-plain · fieldset-plain</code></pre>
       Protokollen und Monitoring-Logs. Zahlen und Prozent nach de-DE (<code>99,9&nbsp;%</code>).
       Umgesetzt über <code>shared/format.js</code>, nie von Hand zusammengesetzt.
     </div>
+
+    <h3 id="tel-link">Telefonnummer als Link</h3>
+    <p>Jede Telefonnummer, die man anrufen soll (Kontakte, Hotlines, Meldestellen), ist ein <code>tel:</code>-Link mit
+       der bereinigten Nummer im <code>href</code> (nur Ziffern und führendes +) und der lesbaren Schreibweise als Text.</p>
+    <div class="demo">
+      <span>Hotline <a class="tel-link" href="tel:+49123456789">0123 456 789</a></span>
+      <span>Notdienst <a class="tel-link" href="tel:+491234567890">+49 123 4567 890</a></span>
+    </div>
+<pre>&lt;a class="tel-link" href="tel:+49123456789"&gt;0123 456 789&lt;/a&gt;</pre>
+    <div class="callout">
+      <code>.tel-link</code>: bricht nicht um, tabellarische Ziffern, Akzentfarbe und Unterstreichung — auch in
+      Tabellen, in denen Links sonst neutral stehen. Fokusrahmen wie überall.
+    </div>
   </section>
 
   <!-- ================================================================== -->

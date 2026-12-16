@@ -441,6 +441,20 @@ hr {
    Unterstreichung bleibt die Browservorgabe: sie ist das einzige Merkmal, an
    dem ein Link auch ohne Farbwahrnehmung als Link erkennbar ist. */
 a { color: var(--accent-solid); text-underline-offset: 2px; }
+/* Telefonnummer als Link (<a class="tel-link" href="tel:+49123…">0123 …</a>, Design-Audit WB-02): am Handy
+   anrufbar, am Rechner übernimmt der Telefon-Client. Die Nummer bricht nie mitten durch, die Ziffern
+   stehen tabellarisch, und sie bleibt auch in Tabellen und Kontaktlisten, die Links sonst neutral
+   färben, als Link erkennbar: Akzentfarbe UND Unterstreichung. Fokusrahmen wie jedes Element
+   (:focus-visible oben). Das Markup (bereinigte Nummer im href) baut die App. */
+.tel-link {
+  color: var(--accent-solid);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="dark"] .tel-link { color: var(--accent); }
+.tel-link:hover { text-decoration-thickness: 2px; }
 
 /* :where() und nicht `:root[data-theme="dark"] a`. Das ist derselbe Fehler wie
    seinerzeit bei a:visited, nur eine Ebene höher: ein Vorfahrenselektor mit

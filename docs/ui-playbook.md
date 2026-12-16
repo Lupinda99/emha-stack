@@ -243,6 +243,9 @@ kennt, darf `window.stackScroll.settled()` rufen.
   — sie dürfen sich nie berühren.
 - Kennzahlen/Werte in Listen: Bezeichnung links, Zahl rechtsbündig mit `tabular-nums`, oben
   ausgerichtet. Keine rohen Schlüssel (`minutesUsed: 165`) in der Oberfläche — immer übersetzen.
+- Telefonnummern, die man anrufen soll, sind `<a class="tel-link" href="tel:+49…">` mit bereinigter Nummer im
+  `href` (seit 2026-12-16, Design-Audit WB-02): bricht nicht um, tabellarische Ziffern, als Link erkennbar. Keine
+  app-eigene Regel dafür.
 
 ## 6. Einstellungen gehören zentral
 

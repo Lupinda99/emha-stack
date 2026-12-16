@@ -84,3 +84,17 @@ test("RA-02: in profile/settings trägt der Konto-Knopf aria-current, „Werkzeu
   assert.match(src, /const ACCOUNT_APPS = \["profile", "settings"\];/);
   assert.match(read("shared", "app-shell.css"), /\.account-btn\[aria-current="page"\] \{ box-shadow:/);
 });
+
+// --- WB-02: zentrale Klasse für Telefonlinks ---------------------------------------------------------------------------------
+test("WB-02: .tel-link bricht nicht um, tabellarische Ziffern, als Link erkennbar (hell und dunkel), im Katalog", () => {
+  const css = read("shared", "tokens.css");
+  const rule = css.match(/\n\.tel-link \{([^}]*)\}/);
+  assert.ok(rule, ".tel-link fehlt in tokens.css");
+  assert.match(rule[1], /white-space: nowrap;/);
+  assert.match(rule[1], /font-variant-numeric: tabular-nums;/);
+  assert.match(rule[1], /text-decoration: underline;/);
+  assert.match(rule[1], /color: var\(--accent-solid\);/);
+  assert.match(css, /:root\[data-theme="dark"\] \.tel-link \{ color: var\(--accent\); \}/);
+  assert.doesNotMatch(rule[1], /outline/, "Fokusrahmen kommt aus :focus-visible");
+  assert.match(read("shared", "design.html"), /<a class="tel-link" href="tel:\+\d+">/);
+});
