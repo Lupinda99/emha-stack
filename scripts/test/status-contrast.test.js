@@ -281,3 +281,56 @@ test("Zähler der Seitenleiste: inaktive Einträge behalten --muted (nur der akt
     for (const base of ["card", "bg"]) assert.ok(ratio(rgb(token(block, "muted")), s[base]) >= AA);
   }
 });
+
+// ===========================================================================================================================
+// Design-Audit 2026-12-16, AX-01: Feldrand (WCAG 1.4.11, Nicht-Text-Kontrast 3:1). Der Rand jedes Eingabefelds war --border
+// (Haarlinie): 1,28:1 hell, 1,50:1 dunkel gegen die Feldfläche. Jetzt --control-border (dasselbe Token wie der Rand der
+// Ankreuzfelder, kein zweiter Fast-Dubletten-Ton). Das Feld liegt auf einer Karte oder direkt auf der Seite; seine Fläche ist --bg.
+// Gerechnet wird der Rand gegen beide Flächen, auf denen er steht: innen die Feldfläche (--bg), außen die Karte (--card).
+// ===========================================================================================================================
+const NON_TEXT = 3;
+const ruleWith = (selectorStart) => {
+  const at = css.indexOf(selectorStart);
+  assert.ok(at >= 0, `Regel ${selectorStart.trim()} nicht gefunden`);
+  return css.slice(at, css.indexOf("}", at));
+};
+
+test("AX-01: der Feldrand (--control-border) hat gegen Feldfläche (--bg) und Karte (--card) mindestens 3:1, hell und dunkel", () => {
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const edge = rgb(token(block, "control-border"));
+    for (const base of ["bg", "card"]) {
+      const r = ratio(edge, s[base]);
+      assert.ok(r >= NON_TEXT, `${theme}: --control-border ${token(block, "control-border")} gegen --${base}: ${r.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("AX-01: der alte Feldrand (--border) fiel durch — die Rechnung zeigt den Befund (unter 3:1 gegen Feldfläche und Karte)", () => {
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    for (const base of ["bg", "card"]) {
+      const r = ratio(rgb(token(block, "border")), s[base]);
+      assert.ok(r < NON_TEXT, `${theme}: --border gegen --${base}: ${r.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("AX-01: alle Feldarten tragen --control-border (Textfelder, Textbereich, Auswahl, Tag-Eingabe); Hover ist ein anderer Ton", () => {
+  // Grundregel der Textfelder und des Textbereichs
+  assert.match(ruleWith("input:where(\n    [type=\"text\"]"), /border:\s*1px solid var\(--control-border\)/);
+  // <select>
+  assert.match(ruleWith("\nselect {"), /border:\s*1px solid var\(--control-border\)/);
+  // Tag-Eingabe (sieht aus wie ein Textfeld)
+  assert.match(ruleWith("\n.taginput {"), /border:\s*1px solid var\(--control-border\)/);
+  // Hover unterscheidet sich vom Ruhezustand (sonst verschwände der Zeigerhinweis der Auswahl)
+  assert.match(css, /select:where\(:hover:not\(:disabled\)\)\s*\{\s*border-color:\s*var\(--muted\)/);
+  assert.match(css, /textarea:where\(:hover:not\(:disabled\)\)\s*\{\s*border-color:\s*var\(--muted\)/);
+  assert.match(css, /\.taginput:hover\s*\{\s*border-color:\s*var\(--muted\)/);
+  // Fehler bleibt rot
+  assert.match(css, /\.field select\[aria-invalid="true"\]\s*\{\s*border-color:\s*var\(--danger\)/);
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const hover = rgb(token(block, "muted"));
+    const rest = rgb(token(block, "control-border"));
+    assert.ok(ratio(hover, rest) >= 1.3, `${theme}: Hover-Rand (--muted) hebt sich vom Ruhe-Rand ab: ${ratio(hover, rest).toFixed(2)}:1`);
+    assert.ok(ratio(hover, s.bg) >= NON_TEXT, `${theme}: Hover-Rand gegen Feldfläche`);
+  }
+});

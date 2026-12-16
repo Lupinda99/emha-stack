@@ -136,6 +136,7 @@
         <div class="swatch"><div class="fill" style="background:var(--text)"></div><div class="name">--text</div></div>
         <div class="swatch"><div class="fill" style="background:var(--muted)"></div><div class="name">--muted</div></div>
         <div class="swatch"><div class="fill" style="background:var(--border)"></div><div class="name">--border</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--control-border)"></div><div class="name">--control-border</div></div>
         <div class="swatch"><div class="fill" style="background:var(--accent)"></div><div class="name">--accent</div></div>
         <div class="swatch"><div class="fill" style="background:var(--accent-solid)"></div><div class="name">--accent-solid</div></div>
         <div class="swatch"><div class="fill" style="background:var(--accent-wash)"></div><div class="name">--accent-wash</div></div>
@@ -343,6 +344,7 @@
         <div class="field"><label for="d4">Suche</label><input id="d4" type="search" placeholder="Suchfeld"></div>
       </div>
       <div class="field"><label for="d5">Textbereich</label><textarea id="d5" placeholder="Mehrzeilig"></textarea></div>
+      <div class="field"><label for="d11">Gesperrtes Feld</label><input id="d11" type="text" value="lässt sich nicht ändern" disabled></div>
       <div class="field"><label for="d7">Eingabe mit Vorschlägen</label>
         <input id="d7" list="d7-list" placeholder="Freitext oder Vorschlag"><datalist id="d7-list"><option value="Handwerk"><option value="Handel"><option value="Arztpraxis"></datalist>
         <span class="hint"><code>&lt;input list&gt;</code> + <code>&lt;datalist&gt;</code>. Die Liste zeichnet shared/combobox.js — nie eine eigene bauen.</span>
@@ -395,6 +397,13 @@
   &lt;span class="hint"&gt;…&lt;/span&gt;
   &lt;span class="field-error"&gt;…&lt;/span&gt;   &lt;!-- + aria-invalid am Feld --&gt;
 &lt;/div&gt;</pre>
+    <div class="callout">
+      <strong>Feldrand:</strong> jedes Eingabefeld (Text, Suche, Auswahl, Textbereich, Tag-Eingabe) trägt
+      <code>--control-border</code> — mindestens 3:1 gegen Feldfläche und Karte, hell wie dunkel, damit ein leeres
+      Pflichtfeld als Feld erkennbar ist. Unter dem Zeiger wird der Rand <code>--muted</code>, im Fokus kommt der
+      Rahmen in Akzentfarbe, bei Fehler <code>--danger</code>, gesperrt ist das Feld blass. Karten- und Tabellenlinien
+      bleiben die Haarlinie <code>--border</code>; eine App setzt an Feldern keinen eigenen Rand.
+    </div>
     <h3>Langes Formular im breiten Dialog</h3>
     <p>Mehr als etwa acht Felder (Kunde anlegen/bearbeiten): Dialog <code>.dialog-card.is-form</code>
        (bis 1040&nbsp;px) und darin <code>.field-groups</code> — die thematischen Gruppen stehen

@@ -54,7 +54,12 @@
   /* Native Bedienelemente (Ankreuzfelder, Datumsauswahl, Bildlaufleisten) folgen
      dem Thema. Ohne diese Angabe malte Chrome sie im Dunklen weiß. */
   color-scheme: light;
-  /* Ankreuzfeld/Auswahlknopf unausgewählt: graue Fläche, Rand 3:1 gegen Karte. */
+  /* Ankreuzfeld/Auswahlknopf unausgewählt: graue Fläche, Rand 3:1 gegen Karte.
+     --control-border ist seit 2026-12-16 auch der Rand JEDES Eingabefelds (input, select,
+     textarea, Tag-Eingabe; Design-Audit AX-01, WCAG 1.4.11): mit --border (Haarlinie) hob sich
+     ein leeres Feld 1,28:1 hell bzw. 1,50:1 dunkel ab. Gerechnet in status-contrast.test.js:
+     hell 3,35:1 gegen die Feldfläche (--bg) und 3,59:1 gegen die Karte, dunkel 4,50:1 und 3,98:1.
+     Karten- und Tabellenlinien bleiben --border. */
   --control-bg: #e9edf1;
   --control-border: #7b8794;
   /* --- Flächen -------------------------------------------------------------
@@ -750,7 +755,7 @@ textarea {
   padding-block: 0.55rem;
   padding-inline: 0.7rem;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   /* --bg und nicht --card: das Feld liegt damit sowohl auf einer Karte als auch
      auf der Seite erkennbar vertieft, statt mit einem der beiden zu verschmelzen. */
   background-color: var(--bg);
@@ -758,6 +763,15 @@ textarea {
 }
 
 textarea { min-height: 6rem; resize: vertical; }
+
+/* Zeiger über dem Feld: der Rand wird kräftiger (--muted), damit sich Hover vom Ruhezustand
+   (--control-border), vom Fokus (Rahmen in Akzentfarbe) und vom Fehler (--danger) abhebt. */
+input:where(
+    [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
+    [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
+    [type="month"], [type="week"], :not([type])
+  ):where(:hover:not(:disabled)),
+textarea:where(:hover:not(:disabled)) { border-color: var(--muted); }
 
 /* opacity:1 ist nötig, weil Firefox den Platzhalter sonst zusätzlich abdunkelt
    und er dann doppelt blass ist. */
@@ -904,7 +918,7 @@ select {
   padding: 0.55rem 2.3rem 0.55rem 0.7rem;
   padding-right: 2.3rem !important;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background-color: var(--bg);
   color: var(--text);
   background-repeat: no-repeat !important;
@@ -928,7 +942,7 @@ select:where(:not([multiple]):not([size])) { text-overflow: ellipsis; }
    Liste; der geschlossene Knopf sieht dort wie oben aus.
    Nur einzeilige Auswahl: `multiple`/`size` bleiben Listenfelder. */
 select:where(:not(:disabled)) { cursor: pointer; }
-select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
+select:where(:hover:not(:disabled)) { border-color: var(--muted); }
 @supports (appearance: base-select) {
   select:where(:not([multiple]):not([size])),
   select:where(:not([multiple]):not([size]))::picker(select) {
@@ -1266,11 +1280,12 @@ legend.sr-only {
   width: 100%;
   min-height: 2.6rem;
   padding: 0.3rem 0.4rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background-color: var(--bg);
   cursor: text;
 }
+.taginput:hover { border-color: var(--muted); }
 .taginput:focus-within { border-color: var(--accent-solid); outline: 2px solid var(--accent-solid); outline-offset: 0; }
 .taginput-chips { display: contents; list-style: none; }
 .taginput-chip {
