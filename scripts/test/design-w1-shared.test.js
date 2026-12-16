@@ -33,3 +33,19 @@ test("AX-09: combobox.js und select-search.js sagen die Zahl der Vorschläge/Tre
   assert.match(sel, /status\.setAttribute\("role", "status"\)/);
   assert.match(sel, /"Keine Treffer" : items\.length === 1 \? "1 Treffer"/);
 });
+
+// --- AX-10: Fokus nie unter klebenden Leisten ------------------------------------------------------------------------------
+test("AX-10: scroll-padding aus den Höhen der klebenden Leisten abgeleitet (Kopfleiste, Kundenzeile am Handy, Speichern-Leiste)", () => {
+  const css = read("shared", "tokens.css");
+  const shell = read("shared", "app-shell.css");
+  assert.match(css, /\nhtml \{ scroll-padding-top: calc\(var\(--shell-header-h, var\(--header-h\)\) \+ var\(--space-2\)\); \}/);
+  assert.match(css, /\nhtml:has\(\.save-bar:not\(\[hidden\]\)\) \{ scroll-padding-bottom: calc\(44px \+ 2 \* var\(--space-3\) \+ 3px \+ var\(--space-2\)\); \}/);
+  // Die Zahlen, aus denen abgeleitet wird, stehen noch so in den Quellen.
+  assert.match(css, /\.save-bar \.btn \{ min-height: 44px; \}/);
+  assert.match(css, /\.save-bar \{[^}]*padding: var\(--space-3\) var\(--space-4\);[^}]*border: 1px solid[^}]*border-top: 2px solid/);
+  assert.match(shell, /\.shell-customer-btn \{[^}]*min-height: 44px;/);
+  assert.match(shell, /\.shell-customer-bar \{[^}]*padding: var\(--space-2\) var\(--space-3\);[^}]*border-bottom: 1px solid/);
+  // Handy-Zusatz steht im Abschnitt 7c (nur unter 640 px).
+  const mobile = css.slice(css.indexOf("7c  HANDY"));
+  assert.match(mobile, /html:has\(\.shell-customer-bar\) \{\s*scroll-padding-top: calc\(var\(--shell-header-h, var\(--header-h\)\) \+ 44px \+ 2 \* var\(--space-2\) \+ 1px \+ var\(--space-2\)\);/);
+});

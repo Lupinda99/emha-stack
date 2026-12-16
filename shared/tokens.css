@@ -619,6 +619,16 @@ main.page-full { --page-max: var(--w-full); }
 .save-bar-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
 .save-bar .btn { min-height: 44px; }
 
+/* Fokus nie unter klebenden Leisten (WCAG 2.4.11, Design-Audit AX-10, 2026-12-16). Der Browser
+   hält beim Scrollen zum fokussierten Feld diesen Abstand zum Rand ein. Abgeleitet statt geschätzt:
+     oben   die Kopfleiste — --shell-header-h misst app-shell.js an der echten Leiste (64 px einzeilig,
+            zweizeilig zwischen 641 und 1279 px), --header-h ist der Rückfall — plus --space-2 Luft;
+            unter 640 px kommt die Kundenzeile dazu (Abschnitt 7c);
+     unten  nur bei sichtbarer Speichern-Leiste: Knopfhöhe 44 px + Polster 2 × --space-3 + Ränder
+            (1 px + 2 px) + --space-2 Luft. */
+html { scroll-padding-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-2)); }
+html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(--space-3) + 3px + var(--space-2)); }
+
 /* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe. */
 .filter-bar {
   padding: var(--space-3);
@@ -3097,6 +3107,17 @@ button.row-link {
   :root { --check-size: 20px; }
   .check { min-height: 44px; }
   .switch-line { min-height: 44px; }
+
+  /* Fokus nie unter klebenden Leisten (AX-10, Grundregel bei der Speichern-Leiste): unter der Kopfleiste klebt
+     hier die Kundenzeile der Shell (.shell-customer-bar, app-shell.css): Chip 44 px + Polster
+     2 × --space-2 + 1 px Rand. Die Speichern-Leiste bricht auf dem Handy in zwei Zeilen um
+     (Text, dann die Knöpfe): eine Zeile mehr. */
+  html:has(.shell-customer-bar) {
+    scroll-padding-top: calc(var(--shell-header-h, var(--header-h)) + 44px + 2 * var(--space-2) + 1px + var(--space-2));
+  }
+  html:has(.save-bar:not([hidden])) {
+    scroll-padding-bottom: calc(2 * 44px + var(--space-2) + 2 * var(--space-3) + 3px + var(--space-2));
+  }
 
   /* Knöpfe mit langer Beschriftung in Werkzeug- und Aktionsleisten brechen um,
      statt die Seite waagerecht scrollen zu lassen (doku „Windows Update",
