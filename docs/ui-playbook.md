@@ -202,6 +202,11 @@ stackDialog.notice("3 Datensätze übernommen.");
   Abschalten nur begründet: `<form data-form-layout="off">`. Keine app-eigene Formular- oder
   Dialogbreite (`max-width` an Formularen, `style.maxWidth`, `.edit-panel` o. Ä.), kein eigenes
   Overlay — `.overlay > .dialog-card`.
+- **Feldrand und Platzhalter (seit 2026-12-16, Design-Audit AX-01/AX-02):** jedes Feld trägt den Rand
+  `--control-border` (3:1 gegen Feldfläche und Karte), Karten- und Tabellenlinien bleiben `--border`; Apps setzen an
+  Feldern keinen eigenen Rand. Ein **Platzhalter trägt nie Information** — er ist ein Beispiel („z. B. 0:30"), mehr
+  nicht. Was man wissen muss („nichts hinterlegt", „erscheint im Leistungsnachweis"), steht als `.hint` unter dem
+  Feld und ist über `aria-describedby` mit ihm verbunden.
 - Der Fokusrahmen liegt direkt am Feld; Hinweise halten Abstand. Keine app-eigenen `margin`-Regeln,
   die das wieder zusammenziehen.
 - Passwort-/Zugangsfelder: maskiert, Auge zum Aufdecken, Kopieren-Knopf.

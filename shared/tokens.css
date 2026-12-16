@@ -72,6 +72,10 @@
 
   --text: #171b20;
   --muted: #586573;             /* Nebentext, Beschriftungen, Einheiten */
+  /* Platzhalter im Feld. Hell genügt --muted (2,90:1 Abstand zu --text), im Dunklen lag --muted nur 1,67:1 vom
+     eingegebenen Text entfernt und sah wie ein Wert aus (Design-Audit AX-02). Ein Platzhalter trägt nie Information
+     (UI-Playbook 4) — Zustände stehen als .hint unter dem Feld. */
+  --placeholder: var(--muted);
 
   /* --- Akzent --------------------------------------------------------------
      Kabelblau. --accent färbt Text und Linien, --accent-solid füllt Flächen
@@ -239,6 +243,7 @@
 
   --text: #eef0ea;
   --muted: #afbdca;
+  --placeholder: #8a97a4;       /* 5,9:1 auf --bg (Feldfläche), 2,6:1 Abstand zu --text */
 
   --accent: #68a5d9;            /* 6,7:1 auf dunklem --bg, 5,9:1 auf --card, 4,8:1 auf --surface-2, 4,6:1 auf --card unter --accent-wash-strong
                                    (2026-10-02: #5b9bd5 hatte 4,2:1 auf --surface-2 — „wartet“ in der Befehlsliste —, dann #64a1d7 mit 4,41:1 unter
@@ -775,7 +780,7 @@ textarea:where(:hover:not(:disabled)) { border-color: var(--muted); }
 
 /* opacity:1 ist nötig, weil Firefox den Platzhalter sonst zusätzlich abdunkelt
    und er dann doppelt blass ist. */
-::placeholder { color: var(--muted); opacity: 1; }
+::placeholder { color: var(--placeholder); opacity: 1; }
 
 input:disabled, textarea:disabled, select:disabled {
   opacity: 0.55;

@@ -334,3 +334,25 @@ test("AX-01: alle Feldarten tragen --control-border (Textfelder, Textbereich, Au
     assert.ok(ratio(hover, s.bg) >= NON_TEXT, `${theme}: Hover-Rand gegen Feldfläche`);
   }
 });
+
+// ===========================================================================================================================
+// Design-Audit 2026-12-16, AX-02: Platzhalter. Im Dunklen war der Platzhalter --muted und lag nur 1,67:1 vom eingegebenen Text
+// entfernt — ein leeres Feld sah aus wie ausgefüllt. Jetzt eigenes Token --placeholder (hell = --muted, dunkel eigener Ton).
+// Er bleibt lesbar (4,5:1 auf der Feldfläche --bg) und hebt sich vom Text deutlich ab (mindestens 2,5:1).
+// ===========================================================================================================================
+const placeholderOf = (block) => {
+  if (/--placeholder:\s*var\(--muted\)/.test(block)) return rgb(token(block, "muted"));
+  return rgb(token(block, "placeholder"));
+};
+
+test("AX-02: Platzhalter auf der Feldfläche lesbar (≥ 4,5:1) und klar vom eingegebenen Text getrennt (≥ 2,5:1), hell und dunkel", () => {
+  assert.match(css, /::placeholder\s*\{\s*color:\s*var\(--placeholder\)/);
+  for (const [theme, { block, surfaces: s }] of Object.entries(THEMES)) {
+    const ph = placeholderOf(block);
+    const text = rgb(token(block, "text"));
+    assert.ok(ratio(ph, s.bg) >= AA, `${theme}: Platzhalter auf --bg: ${ratio(ph, s.bg).toFixed(2)}:1`);
+    assert.ok(ratio(ph, text) >= 2.5, `${theme}: Platzhalter gegen --text: ${ratio(ph, text).toFixed(2)}:1`);
+  }
+  // Der Befund: --muted lag im Dunklen unter dieser Grenze.
+  assert.ok(ratio(rgb(token(dark, "muted")), rgb(token(dark, "text"))) < 2.5);
+});
