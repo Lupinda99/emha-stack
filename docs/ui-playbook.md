@@ -253,7 +253,8 @@ Datenquelle wie das Verzeichnis „Apps" und die Suche in der Befehlspalette (St
 einer App = dort eintragen**, sonst ist sie weder im Verzeichnis noch per Suche zu finden. Persönliches
 (Name, Passwort, Benachrichtigungen) gehört ins Profil, nicht in settings. Erreichbar über das Kontomenü
 („Einstellungen"); Profil und Einstellungen sind keine Werkzeuge und stehen weder im Werkzeugmenü noch als
-App-Kachel im Dashboard.
+App-Kachel im Dashboard. In beiden markiert die Kopfleiste den Konto-Knopf als aktuellen Ort (`aria-current`, Ring),
+nicht „Werkzeuge" (seit 2026-12-16, Design-Audit RA-02).
 
 ## 7. Kopfleiste
 

@@ -150,6 +150,9 @@
   background: var(--accent-wash-strong);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
+/* Profil und Einstellungen liegen im Kontomenü: dort markiert ein Ring um den Konto-Knopf den Ort
+   (Form, nicht nur Farbe; Design-Audit RA-02). Der innere Ring in Leistenfarbe trennt ihn vom Knopf. */
+.account-btn[aria-current="page"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 
 /* --- Werkzeug-Menü ---------------------------------------------------------
    Neun sekundäre Werkzeuge. Als Reiter wären sie neun Ablenkungen; als Menü

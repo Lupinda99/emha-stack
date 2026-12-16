@@ -746,12 +746,20 @@
     return TOOLBOX.filter((m) => moduleAllowed(m.slug) && (all || ACCOUNT_APPS.indexOf(m.slug) < 0)).concat(extraServerModules());
   }
   // Wer in einer Werkzeug-App ist (nicht in einem Hauptbereich), sieht „Werkzeuge“ als aktiv markiert.
+  // Profil und Einstellungen sind keine Werkzeuge, sie liegen im Kontomenü (Playbook 6): dort steht
+  // der aktuelle Ort am Konto-Knopf, nicht an „Werkzeuge“ (Design-Audit RA-02).
   function markToolboxActive() {
     if (!toolboxBtn) return;
     const inCore = CORE.some((m) => m.slug === appSlug);
-    const inTools = !inCore && !!appSlug && appSlug !== "dashboard";
+    const inAccount = ACCOUNT_APPS.indexOf(appSlug) >= 0;
+    const inTools = !inCore && !inAccount && !!appSlug && appSlug !== "dashboard";
     if (inTools) toolboxBtn.setAttribute("aria-current", "page");
     else toolboxBtn.removeAttribute("aria-current");
+    const accountBtn = document.getElementById("account-btn");
+    if (accountBtn) {
+      if (inAccount) accountBtn.setAttribute("aria-current", "page");
+      else accountBtn.removeAttribute("aria-current");
+    }
   }
 
   function renderToolbox() {

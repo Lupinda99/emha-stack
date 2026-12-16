@@ -73,3 +73,14 @@ test("ID-06: Wortmarke „emha.app“ ohne Lücke zentral in tokens.css; keine S
     assert.match(read(...file), /class="brand"[^>]*>[^\n]*data-brand="wordmark-suffix"/, file.join("/"));
   }
 });
+
+// --- RA-02: Profil und Einstellungen markieren den Konto-Knopf, nicht „Werkzeuge“ --------------------------------------------
+test("RA-02: in profile/settings trägt der Konto-Knopf aria-current, „Werkzeuge“ nicht", () => {
+  const src = read("shared", "app-shell.js");
+  const fn = src.slice(src.indexOf("function markToolboxActive()"), src.indexOf("function renderToolbox()"));
+  assert.match(fn, /const inAccount = ACCOUNT_APPS\.indexOf\(appSlug\) >= 0;/);
+  assert.match(fn, /const inTools = !inCore && !inAccount && /);
+  assert.match(fn, /accountBtn\.setAttribute\("aria-current", "page"\)/);
+  assert.match(src, /const ACCOUNT_APPS = \["profile", "settings"\];/);
+  assert.match(read("shared", "app-shell.css"), /\.account-btn\[aria-current="page"\] \{ box-shadow:/);
+});
