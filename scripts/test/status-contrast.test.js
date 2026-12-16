@@ -356,3 +356,52 @@ test("AX-02: Platzhalter auf der Feldfläche lesbar (≥ 4,5:1) und klar vom ein
   // Der Befund: --muted lag im Dunklen unter dieser Grenze.
   assert.ok(ratio(rgb(token(dark, "muted")), rgb(token(dark, "text"))) < 2.5);
 });
+
+// ===========================================================================================================================
+// Design-Audit 2026-12-16, AX-03 (mit RA-04): drei Stellen lagen im Dunklen unter 4,5:1, weil --accent-contrast und --on-accent
+// vertauscht waren (--accent-contrast gehört auf --accent-solid, --on-accent auf --accent).
+//   Glockenzähler   --bg auf --accent-solid 3,4:1   → jetzt neutral (--card auf --muted) bzw. rot (--card auf --danger)
+//   go „proxied“    --bg auf --accent-solid 3,4:1   → --accent-contrast
+//   tickets Monat   --accent-contrast auf --accent 2,96:1 (dazu outline:none) → --on-accent, Fokusrahmen bleibt
+// ===========================================================================================================================
+const shellCss = read("shared", "app-shell.css");
+const ticketsCss = read("tickets", "public", "styles.css");
+// Wert von --on-accent: der Block, der es setzt, sagt „#fff“ oder „var(--bg)“; --bg kommt aus dem Farbblock des Themas.
+const onAccentOf = (varsBlock, colorBlock) => (/--on-accent:\s*var\(--bg\)/.test(varsBlock) ? rgb(token(colorBlock, "bg")) : rgb("#ffffff"));
+const darkVars = blockOf(':root[data-theme="dark"]', "--on-accent:");
+
+test("AX-03: Glockenzähler — Schrift --card auf neutralem Grau (--muted) und auf Rot (--danger) mindestens 4,5:1, hell und dunkel", () => {
+  assert.match(shellCss, /\n\.shell-bell-count\s*\{[^}]*background:\s*var\(--muted\);[^}]*color:\s*var\(--card\)/);
+  assert.match(shellCss, /\.shell-bell-count\.is-due\s*\{\s*background:\s*var\(--danger\)/);
+  for (const [theme, { block }] of Object.entries(THEMES)) {
+    const card = rgb(token(block, "card"));
+    for (const fill of ["muted", "danger"]) {
+      const r = ratio(card, rgb(token(block, fill)));
+      assert.ok(r >= AA, `${theme}: --card auf --${fill}: ${r.toFixed(2)}:1`);
+    }
+  }
+  // Der Befund: --bg auf --accent-solid im Dunklen.
+  assert.ok(ratio(rgb(token(dark, "bg")), rgb(token(dark, "accent-solid"))) < AA);
+});
+
+test("AX-03: go „proxied“ — im Dunklen --accent-contrast (weiß) auf --accent-solid mindestens 4,5:1", () => {
+  assert.match(goCss, /:root\[data-theme="dark"\] \.badge-proxied\s*\{\s*color:\s*var\(--accent-contrast\)/);
+  assert.match(goCss, /\.badge-proxied\s*\{\s*--state:\s*var\(--accent-solid\)/);
+  const r = ratio(rgb("#ffffff"), rgb(token(dark, "accent-solid")));
+  assert.ok(r >= AA, `weiß auf --accent-solid (dunkel): ${r.toFixed(2)}:1`);
+  assert.match(css, /--accent-contrast:\s*#fff;/);
+});
+
+test("AX-03: tickets Termin im Monatsplan — Hover/Fokus --on-accent auf --accent mindestens 4,5:1, Fokusrahmen nicht abgeschaltet", () => {
+  const rule = ticketsCss.match(/\.plan-month-event:hover, \.plan-month-event:focus-visible\s*\{([^}]*)\}/);
+  assert.ok(rule, "Regel für Hover/Fokus des Termins fehlt");
+  assert.match(rule[1], /background:\s*var\(--accent\)/);
+  assert.match(rule[1], /color:\s*var\(--on-accent\)/);
+  assert.doesNotMatch(rule[1], /outline:\s*(none|0)/);
+  const lightVars = blockOf(":root", "--on-accent:");
+  for (const [theme, vars, colors] of [["hell", lightVars, light], ["dunkel", darkVars, dark]]) {
+    const accent = rgb(token(colors, "accent"));
+    const r = ratio(onAccentOf(vars, colors), accent);
+    assert.ok(r >= AA, `${theme}: --on-accent auf --accent: ${r.toFixed(2)}:1`);
+  }
+});

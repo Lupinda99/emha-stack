@@ -262,6 +262,9 @@
   color: var(--go-badge-fg);
 }
 :root[data-theme="dark"] :is(.badge-bot, .badge-proxied, .badge-forwarded) { color: var(--bg); }
+/* „proxied“ liegt auf --accent-solid: dort trägt im Dunklen nur Weiß (--accent-contrast, 5,2:1); --bg hatte 3,4:1
+   (Design-Audit AX-03). Warn- und Gefahrfläche sind im Dunklen hell und behalten --bg. */
+:root[data-theme="dark"] .badge-proxied { color: var(--accent-contrast); }
 .badge-bot { --state: var(--warn); }
 .badge-proxied { --state: var(--accent-solid); }
 .badge-forwarded { --state: var(--danger); }
