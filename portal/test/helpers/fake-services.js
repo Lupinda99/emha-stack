@@ -228,12 +228,14 @@ async function startSettings(state) {
     // Bugfix 2026-09-24: Datenschutz-Link im Fuss (/api/public-config im Portal fragt das hier
     // ab). state.privacyUrl steuert je Test, was "settings" gerade hinterlegt hat.
     // Review-Befund R1: Firmenname, Telefon, Impressum, Datenschutz fuer den Fuss. Ohne
-    // state.portalPublic verhaelt sich der Fake wie ein aelterer settings-Stand (404 -> Rueckfall
-    // auf privacy-url).
+    // state.portalPublic verhaelt sich der Fake wie ein aelterer settings-Stand: dessen Gate kennt
+    // den Pfad nicht (kein Eintrag in lib/internal-callers.js) und antwortet 403 "Forbidden", bevor
+    // das Routing laeuft (Review S1) -> Rueckfall auf privacy-url.
     if (req.method === "GET" && url.pathname === "/api/internal/company/portal-public") {
       if (!state.portalPublic) {
-        res.statusCode = 404;
-        res.end(JSON.stringify({ error: "unbekannt" }));
+        res.statusCode = 403;
+        res.setHeader("Content-Type", "text/plain");
+        res.end("Forbidden");
         return;
       }
       res.end(JSON.stringify(state.portalPublic));

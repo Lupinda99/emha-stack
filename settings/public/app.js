@@ -429,7 +429,10 @@
       '<div class="field-row">' + textField("zip", "PLZ", c.zip, { autocomplete: "postal-code", inputmode: "numeric" }) + textField("city", "Ort", c.city, { autocomplete: "address-level2" }) + textField("country", "Land", c.country, { autocomplete: "country-name" }) + "</div>" +
       '<div class="field-row">' + textField("phone", "Telefon", c.phone, { type: "tel", autocomplete: "tel" }) + textField("email", "E-Mail", c.email, { type: "email", autocomplete: "email" }) + "</div>" +
       '<div class="field-row">' + textField("website", "Website", c.website, { placeholder: "https://www.beispiel.de" }) + textField("vatId", "USt-ID", c.vatId, { placeholder: "DE123456789" }) + "</div>" +
-      textField("privacyUrl", "Datenschutzerklärung (URL)", c.privacyUrl, { placeholder: "https://www.beispiel.de/datenschutz", hint: "Erscheint als Link im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
+      '<div class="field-row">' +
+      textField("privacyUrl", "Datenschutzerklärung (URL)", c.privacyUrl, { placeholder: "https://www.beispiel.de/datenschutz", hint: "Erscheint im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
+      textField("imprintUrl", "Impressum (URL)", c.imprintUrl, { placeholder: "https://www.beispiel.de/impressum", hint: "Erscheint im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
+      "</div>" +
       "</section>" +
       '<section class="card stack" id="logo-card"><h2>Logo</h2>' +
       '<p class="muted small">Steht in allen PDFs und Druckansichten der Apps oben links (Leistungsnachweis, Einsatzprotokoll, IT-Dokumentation, Berichte). PNG oder JPEG, höchstens 1 MB; am besten ein breites Logo mit transparentem oder weißem Hintergrund.</p>' +
@@ -484,7 +487,7 @@
         const [from, to, label] = ["from", "to", "label"].map((k) => row.querySelector('[data-f="' + k + '"]').value.trim());
         if (from || to || label) body.freeDays.push({ from, to: to || from, label });
       });
-      ["name", "street", "zip", "city", "country", "phone", "email", "website", "privacyUrl", "vatId", "senderName", "signature"].forEach((k) => { body[k] = f.get(k) || ""; });
+      ["name", "street", "zip", "city", "country", "phone", "email", "website", "privacyUrl", "imprintUrl", "vatId", "senderName", "signature"].forEach((k) => { body[k] = f.get(k) || ""; });
       DAYS.forEach(([d]) => {
         const val = (k) => form.querySelector('[name="hours.' + d + "." + k + '"]').value;
         body.hours[d] = { closed: !!form.querySelector('[name="hours.' + d + '.closed"]').checked, from: val("from"), to: val("to"), from2: val("from2"), to2: val("to2") };

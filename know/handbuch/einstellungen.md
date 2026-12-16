@@ -51,8 +51,9 @@ verlinken hierher („aus Unternehmen übernommen · ändern ↗“).
 
 - **Logo des IT-Betriebs** (PNG oder JPEG, bis 1 MB): steht links oben in allen PDFs und
   Druckansichten. Rechts steht das Logo des jeweiligen Kunden aus der Kundenakte.
-- **Datenschutzhinweis**: die Adresse unserer Datenschutzerklärung, verlinkt im Fuß des
-  Kundenportals.
+- **Datenschutzerklärung (URL)** und **Impressum (URL)**: beide erscheinen als Link im Fuß des
+  Kundenportals, zusammen mit Firmenname und Telefon. Ohne Eintrag bleibt der jeweilige Link weg.
+  Nur Adressen mit http/https; ohne Angabe wird `https://` ergänzt.
 
 # E-Mail-Konnektor
 

@@ -198,6 +198,13 @@ nie mit dem breiten `SETTINGS_INTERNAL_SECRET` (Sicherheitsreview 2026-09-24, Sp
   öffnete den ganzen Mailversand und die ganze Benachrichtigung): `GET /api/internal/company/logo`
   (nur lesend, fürs Firmenlogo in Portal-PDFs/-Druckansichten) und `POST /api/internal/portal/
   login-mail` (Anmeldemail, ausgelöst vom Portal selbst).
+- Für den Fuß des Kundenportals (Audit TK-02), nur mit Dienst-Token von **portal**:
+  `GET /api/internal/company/portal-public` liefert AUSSCHLIESSLICH `{name, phone, imprintUrl,
+  privacyUrl}` (leere Firmendaten: `null`), der ältere `GET /api/internal/company/privacy-url` nur
+  `{url}`. Der Rest der Firmendaten bleibt dem Portal verschlossen. Ausrollreihenfolge egal: ein
+  älterer settings-Stand lehnt `portal-public` im Gate mit 403 ab, das Portal fällt dann auf
+  `privacy-url` zurück. Datenschutz-/Impressum-Adressen über 300 Zeichen lehnt settings ab, das
+  Portal verwirft zu lange Werte (Telefon über 60 Zeichen) statt sie zu kürzen.
 - Mit EIGENEM Geheimnis `PORTAL_NOTIFY_SECRET` (seit dem Sicherheitsreview 2026-09-24 §12
   Befund 6 NICHT mehr `PORTAL_API_SECRET` — das kennt auch das Portal selbst für `login-mail` und
   dürfte diesen Pfad sonst ebenfalls erreichen): `POST /api/internal/portal/reply-notify`

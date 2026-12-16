@@ -29,6 +29,33 @@ test("Unternehmen: Datenschutzerklaerung-URL optional, aber wie Website geprueft
   assert.equal(ok.value.privacyUrl, "https://www.muster.de/datenschutz");
 });
 
+// Audit TK-02: Impressum-URL für den Fuß des Kundenportals, gleiche Prüfung wie Datenschutz.
+test("Unternehmen: Impressum-URL optional, nur http/https, sonst abgelehnt", () => {
+  assert.equal(V.validateCompany({ name: "X" }).value.imprintUrl, "", "leer bleibt gültig -- kein Link im Fuß");
+  for (const bad of ["nix", "javascript:alert(1)", "ftp://muster.de/impressum", "data:text/html,x"]) {
+    const r = V.validateCompany({ name: "X", imprintUrl: bad });
+    assert.ok(r.errors && r.errors.imprintUrl, `${bad} muss abgelehnt werden`);
+  }
+  assert.equal(V.validateCompany({ name: "X", imprintUrl: "www.muster.de/impressum" }).value.imprintUrl, "https://www.muster.de/impressum");
+  assert.equal(V.validateCompany({ name: "X", imprintUrl: "http://muster.de/impressum" }).value.imprintUrl, "http://muster.de/impressum");
+});
+
+// Review S3: zu lange Adressen werden abgelehnt statt still auf 300 Zeichen gekürzt.
+test("Unternehmen: Datenschutz-/Impressum-URL über 300 Zeichen abgelehnt, nicht gekürzt", () => {
+  for (const key of ["privacyUrl", "imprintUrl"]) {
+    const long = "https://www.muster.de/" + "a".repeat(300);
+    const r = V.validateCompany({ name: "X", [key]: long });
+    assert.ok(r.errors && r.errors[key], `${key}: zu lang muss abgelehnt werden`);
+    // Ohne Schema: der Rohwert passt (295 Zeichen), mit ergänztem https:// aber nicht mehr.
+    const r2 = V.validateCompany({ name: "X", [key]: "www.muster.de/" + "a".repeat(281) });
+    assert.ok(r2.errors && r2.errors[key], `${key}: nach Ergänzen von https:// zu lang`);
+    const exact = "https://www.muster.de/" + "a".repeat(300 - 22);
+    const ok = V.validateCompany({ name: "X", [key]: exact });
+    assert.ok(!ok.errors || !ok.errors[key], `${key}: genau 300 Zeichen bleiben gültig`);
+    assert.equal(ok.value[key], exact);
+  }
+});
+
 test("Unternehmen: Geschäftszeiten von < bis, Format HH:MM", () => {
   const hours = V.defaultHours();
   hours.mon = { closed: false, from: "18:00", to: "08:00" };

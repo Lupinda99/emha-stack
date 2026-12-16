@@ -20,6 +20,8 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/company\/?$/, apps: COMPANY },
   { methods: ["GET"], re: /^\/company\/logo\/?$/, apps: BRANDING },
   { methods: ["GET"], re: /^\/company\/privacy-url\/?$/, apps: ["portal"] },
+  // Audit TK-02: Firmenname, Telefon, Impressum und Datenschutz für den Fuß des Kundenportals.
+  { methods: ["GET"], re: /^\/company\/portal-public\/?$/, apps: ["portal"] },
   { methods: ["POST"], re: /^\/portal\/login-mail\/?$/, apps: ["portal"] },
   { methods: ["POST"], re: /^\/portal\/reply-notify\/?$/, apps: ["tickets"] },
   // P16 csat: Zufriedenheitsabfrage nach dem Schließen (gleiche Seite wie reply-notify).
