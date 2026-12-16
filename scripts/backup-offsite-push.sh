@@ -53,7 +53,7 @@ fi
 OUT="$WORK/push-$NAME.tar.gpg"
 GNUPGHOME="$(mktemp -d)"
 export GNUPGHOME
-trap 'rm -rf "$GNUPGHOME" "$OUT"' EXIT
+trap 'rm -rf "$GNUPGHOME" "$OUT" "$OUT.sha256"' EXIT
 tar -C "$BACKUP_ROOT" -cf - "$NAME" \
   | gpg --batch --yes --quiet --trust-model always --compress-algo none \
       --recipient-file "$RECIPIENT" --encrypt --output "$OUT"
@@ -65,8 +65,9 @@ CODE="$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 20 --max
   -T "$OUT" "${URL}${NAME}.tar.gpg" 2>/dev/null || true)"
 [ "$CODE" = "200" ] || fail "Upload von $NAME fehlgeschlagen (HTTP ${CODE:-keine Antwort})"
 # Prüfsumme daneben legen: beim Wiederherstellen lässt sich die Kopie ohne diesen Server prüfen.
-printf '%s  %s.tar.gpg\n' "$SHA" "$NAME" \
-  | curl -sS -o /dev/null --max-time 60 -T - "${URL}${NAME}.tar.gpg.sha256" 2>/dev/null || true
+# Aus einer Datei, nicht aus einer Pipe — der Speicher verlangt eine Längenangabe.
+printf '%s  %s.tar.gpg\n' "$SHA" "$NAME" > "$OUT.sha256"
+curl -sS -o /dev/null --max-time 60 -T "$OUT.sha256" "${URL}${NAME}.tar.gpg.sha256" 2>/dev/null || true
 
 echo "$(date -Iseconds) $NAME $SHA $BYTES" > "$MARKER"
 echo "OK $NAME ($BYTES Bytes)"
