@@ -77,9 +77,20 @@ function validateCompany(input) {
     }
   }
   // Datenschutz und Impressum (Audit TK-02): beide erscheinen im Fuß des Kundenportals, nur http/https.
+  // Zu lange Adressen ablehnen statt still abschneiden (Bauregel 16): eine gekürzte URL führte im
+  // Portal-Fuß auf eine falsche Seite. Geprüft wird der Rohwert und die Adresse nach dem Ergänzen
+  // von https://, damit auch das Portal (höchstens 300 Zeichen) sie unverändert ausgibt.
   for (const [key, example] of [["privacyUrl", "datenschutz"], ["imprintUrl", "impressum"]]) {
+    if (str(src[key], Infinity).length > 300) {
+      errors[key] = "Adresse zu lang (höchstens 300 Zeichen).";
+      continue;
+    }
     if (!value[key]) continue;
     const u = /^https?:\/\//i.test(value[key]) ? value[key] : `https://${value[key]}`;
+    if (u.length > 300) {
+      errors[key] = "Adresse zu lang (höchstens 300 Zeichen).";
+      continue;
+    }
     try {
       const parsed = new URL(u);
       if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname.includes(".")) throw new Error("x");

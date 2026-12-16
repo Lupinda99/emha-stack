@@ -40,6 +40,22 @@ test("Unternehmen: Impressum-URL optional, nur http/https, sonst abgelehnt", () 
   assert.equal(V.validateCompany({ name: "X", imprintUrl: "http://muster.de/impressum" }).value.imprintUrl, "http://muster.de/impressum");
 });
 
+// Review S3: zu lange Adressen werden abgelehnt statt still auf 300 Zeichen gekürzt.
+test("Unternehmen: Datenschutz-/Impressum-URL über 300 Zeichen abgelehnt, nicht gekürzt", () => {
+  for (const key of ["privacyUrl", "imprintUrl"]) {
+    const long = "https://www.muster.de/" + "a".repeat(300);
+    const r = V.validateCompany({ name: "X", [key]: long });
+    assert.ok(r.errors && r.errors[key], `${key}: zu lang muss abgelehnt werden`);
+    // Ohne Schema: der Rohwert passt (295 Zeichen), mit ergänztem https:// aber nicht mehr.
+    const r2 = V.validateCompany({ name: "X", [key]: "www.muster.de/" + "a".repeat(281) });
+    assert.ok(r2.errors && r2.errors[key], `${key}: nach Ergänzen von https:// zu lang`);
+    const exact = "https://www.muster.de/" + "a".repeat(300 - 22);
+    const ok = V.validateCompany({ name: "X", [key]: exact });
+    assert.ok(!ok.errors || !ok.errors[key], `${key}: genau 300 Zeichen bleiben gültig`);
+    assert.equal(ok.value[key], exact);
+  }
+});
+
 test("Unternehmen: Geschäftszeiten von < bis, Format HH:MM", () => {
   const hours = V.defaultHours();
   hours.mon = { closed: false, from: "18:00", to: "08:00" };

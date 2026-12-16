@@ -934,7 +934,8 @@ test("GET /api/public-config: liefert die von settings hinterlegte URL", async (
   try {
     const r = await call("GET", "/api/public-config");
     assert.equal(r.status, 200);
-    // Aelterer settings-Stand ohne portal-public: nur der Datenschutz-Link.
+    // Aelterer settings-Stand ohne portal-public (sein Gate antwortet 403, Review S1): nur der
+    // Datenschutz-Link ueber den alten Pfad.
     assert.deepEqual(r.data, { name: null, phone: null, imprintUrl: null, privacyUrl: "https://www.muster.de/datenschutz" });
   } finally {
     state.privacyUrl = "";
@@ -950,6 +951,29 @@ test("GET /api/public-config: Firmenname, Telefon, Impressum und Datenschutz aus
     const r = await call("GET", "/api/public-config");
     assert.equal(r.status, 200);
     assert.deepEqual(r.data, state.portalPublic);
+  } finally {
+    state.portalPublic = null;
+    app.clearPublicConfigCache();
+  }
+});
+
+// Review S2: portal nimmt jede Nummer an, die settings zulaesst (Vorwahl in Klammern, bis 60
+// Zeichen), und verwirft zu lange Werte statt sie zu kuerzen.
+test("GET /api/public-config: Telefon wie in settings, zu lange Werte verworfen statt gekuerzt", async () => {
+  const cases = [
+    ["(0731) 12345", "(0731) 12345"],
+    ["+49 (0) 731 / 123-45.6", "+49 (0) 731 / 123-45.6"],
+    ["0".repeat(60), "0".repeat(60)],
+    ["0".repeat(61), null],
+  ];
+  try {
+    for (const [phone, want] of cases) {
+      state.portalPublic = { name: "Muster IT", phone, imprintUrl: "https://www.muster.de/" + "a".repeat(300), privacyUrl: null };
+      app.clearPublicConfigCache();
+      const r = await call("GET", "/api/public-config");
+      assert.equal(r.data.phone, want, `Telefon ${phone}`);
+      assert.equal(r.data.imprintUrl, null, "URL ueber 300 Zeichen wird verworfen, nicht gekuerzt");
+    }
   } finally {
     state.portalPublic = null;
     app.clearPublicConfigCache();
