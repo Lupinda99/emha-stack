@@ -502,7 +502,7 @@
           <strong class="ops-assistant-title"></strong>
           <button class="ops-assistant-close" aria-label="Schließen">×</button>
         </div>
-        <div class="ops-assistant-messages"></div>
+        <div class="ops-assistant-messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Verlauf"></div>
         <div class="ops-assistant-examples"></div>
         <form class="ops-assistant-form">
           <label for="ops-assistant-input" class="sr-only">Nachricht an den Assistenten</label>
@@ -730,7 +730,8 @@
       input.value = "";
       addUserMessage(text);
       history.push({ role: "user", content: text });
-      const typing = el(`<div class="ops-assistant-typing">Denkt nach...</div>`);
+      // Steht im Verlauf (role="log"), wird also angesagt — Antworten ebenso (Design-Audit AX-09).
+      const typing = el(`<div class="ops-assistant-typing">Assistent denkt nach …</div>`);
       messagesEl.appendChild(typing);
       messagesEl.scrollTop = messagesEl.scrollHeight;
       try {

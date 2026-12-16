@@ -1235,6 +1235,7 @@
   let paletteInput = null;
   let paletteList = null;
   let paletteScope = null;
+  let paletteStatus = null; // sr-only role=status: „N Treffer“ (Design-Audit AX-09)
   let paletteMode = "all"; // all | customer
   let options = []; // [{ id, label, sub, url, kind, customer }]
   let cursor = -1;
@@ -1254,6 +1255,7 @@
       "</div>" +
       '<div class="shell-palette-scope hidden"></div>' +
       '<div class="shell-palette-list" id="shell-palette-list" role="listbox" aria-label="Ergebnisse"></div>' +
+      '<div class="sr-only" id="shell-palette-status" role="status" aria-live="polite"></div>' +
       '<div class="shell-palette-foot"><span>Pfeiltasten: bewegen</span><span>Eingabetaste: öffnen</span><span>Esc: schließen</span></div>' +
       "</div></div>"
     );
@@ -1262,6 +1264,7 @@
     paletteInput = paletteOverlay.querySelector(".shell-palette-input");
     paletteList = paletteOverlay.querySelector(".shell-palette-list");
     paletteScope = paletteOverlay.querySelector(".shell-palette-scope");
+    paletteStatus = paletteOverlay.querySelector("#shell-palette-status");
 
     paletteOverlay.querySelector(".shell-palette-close").addEventListener("click", closePalette);
     paletteOverlay.addEventListener("mousedown", (ev) => {
@@ -1451,6 +1454,7 @@
       }
       renderGroups(groups, []);
       if (!groups.length) renderNote("Kundennamen oder -nummer eingeben.");
+      if (paletteStatus) paletteStatus.textContent = "";
       return;
     }
 
@@ -1469,6 +1473,16 @@
     groups.push({ key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions("") });
     groups.push({ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions("") });
     renderGroups(groups, []);
+    if (paletteStatus) paletteStatus.textContent = "";
+  }
+
+  // Trefferzahl für Vorlesehilfen (AX-09): die Liste selbst wird nicht angesagt, „Keine Treffer“
+  // stand nur als Listeneintrag da. note = Zusatz (Keine Treffer …, Suche nicht erreichbar …).
+  function announceResults(note) {
+    if (!paletteStatus) return;
+    const n = options.length;
+    const count = n === 1 ? "1 Treffer" : n + " Treffer";
+    paletteStatus.textContent = n === 0 ? note || "Keine Treffer." : note ? count + ". " + note : count;
   }
 
   function renderNote(text) {
@@ -1605,6 +1619,7 @@
       if (paletteMode === "customer") {
         renderGroups([], []);
         renderNote("Kundensuche auf dieser Seite nicht verfügbar.");
+        announceResults("Kundensuche auf dieser Seite nicht verfügbar.");
         return;
       }
       renderGroups([
@@ -1613,6 +1628,7 @@
         { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
       ], []);
       renderNote("Suche auf dieser Seite nicht verfügbar.");
+      announceResults("Suche auf dieser Seite nicht verfügbar.");
       return;
     }
     searchTimer = setTimeout(() => runSearch(q, false), 250);
@@ -1667,6 +1683,7 @@
       });
       renderGroups(ordered, Array.isArray(data.degraded) ? data.degraded : []);
       if (!options.length) renderNote("Keine Treffer für „" + q + "“.");
+      announceResults(options.length ? "" : "Keine Treffer für „" + q + "“.");
     } catch (err) {
       if (seq !== searchSeq) return;
       renderGroups([
@@ -1675,6 +1692,7 @@
         { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
       ], []);
       renderNote("Suche nicht erreichbar — nur Apps, Aktionen und Einstellungen werden angezeigt.");
+      announceResults("Suche nicht erreichbar — nur Apps, Aktionen und Einstellungen werden angezeigt.");
     }
   }
 

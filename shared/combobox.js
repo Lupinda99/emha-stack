@@ -23,6 +23,21 @@
   let items = [];
   let active = -1;
   let seq = 0;
+  let status = null;
+
+  // Anzahl der Vorschläge für Vorlesehilfen (Design-Audit AX-09): die Liste ist ein Popover, ihr
+  // Erscheinen wird sonst nicht angesagt. Eine Region für alle Felder, sr-only.
+  function announce(text) {
+    if (!status) {
+      status = document.createElement("div");
+      status.className = "sr-only";
+      status.id = "combo-status";
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      document.body.appendChild(status);
+    }
+    if (status.textContent !== text) status.textContent = text;
+  }
 
   function listOf(el) {
     const id = el.getAttribute("data-combo-list");
@@ -69,7 +84,11 @@
     const all = listOf(input);
     items = (q ? all.filter((o) => (o.value + " " + o.label).toLowerCase().includes(q)) : all).slice(0, MAX);
     // Nur der exakt schon eingetragene Wert: dann gibt es nichts vorzuschlagen.
-    if (!items.length || (items.length === 1 && items[0].value === input.value)) return close();
+    if (!items.length || (items.length === 1 && items[0].value === input.value)) {
+      announce(q && !items.length ? "Keine Vorschläge" : "");
+      return close();
+    }
+    announce(items.length === 1 ? "1 Vorschlag" : items.length + " Vorschläge");
     ensurePop();
     pop.textContent = "";
     items.forEach((o, i) => {
