@@ -332,7 +332,7 @@
     if (!target) return;
     // Erst leeren, dann setzen: dieselbe Meldung zweimal hintereinander wird sonst nicht erneut angesagt.
     target.textContent = "";
-    setTimeout(() => { target.textContent = text; }, 50);
+    setTimeout(() => { target.textContent = text; }, 100);
   }
   function show(message, variant) {
     const spec = toastSpec(variant);
@@ -386,6 +386,11 @@
     module.exports = { labelFor, cancelLabelFor, confirmMarkup, toastSpec, esc };
     return;
   }
+  // Die Ansage-Regionen stehen schon vor der ersten Meldung im Dokument — eine Live-Region, die erst
+  // zusammen mit ihrem Inhalt entsteht, sagen manche Vorlesehilfen nicht an.
+  if (document.body) toastRegion();
+  else document.addEventListener("DOMContentLoaded", toastRegion, { once: true });
+
   root.stackDialog = Object.freeze({
     trap, release, getFocusable, isOpen,
     confirm: confirmDialog,
