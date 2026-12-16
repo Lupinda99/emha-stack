@@ -588,6 +588,9 @@
    fitNav das je Seite, und dieselbe Breite ergab je nach App eine oder zwei
    Zeilen (siehe Kopfkommentar). */
 @media (min-width: 641px) and (max-width: 1279px) {
+  /* Zweizeilige Leiste: unter dem Konto-Knopf beginnt sofort die Bereichszeile. Der Balken für
+     „Ort im Kontomenü“ sitzt deshalb an der Unterkante IM Knopf statt darunter. */
+  .account-btn[aria-current="page"]::after { bottom: 0; }
   .app-header { flex-wrap: wrap; row-gap: 0; }
   .app-header .shell-bar { display: contents; }
   .app-header .shell-tools { margin-left: auto; }

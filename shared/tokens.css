@@ -58,7 +58,8 @@
      --control-border ist seit 2026-12-16 auch der Rand JEDES Eingabefelds (input, select,
      textarea, Tag-Eingabe; Design-Audit AX-01, WCAG 1.4.11): mit --border (Haarlinie) hob sich
      ein leeres Feld 1,28:1 hell bzw. 1,50:1 dunkel ab. Gerechnet in status-contrast.test.js:
-     hell 3,35:1 gegen die Feldfläche (--bg) und 3,59:1 gegen die Karte, dunkel 4,50:1 und 3,98:1.
+     hell 3,35:1 gegen die Feldfläche (--bg) und 3,59:1 gegen die Karte, dunkel 3,86:1 und 3,42:1
+     (bewusst nicht heller: in dichten Formularen wirkte #75828f wie ein Drahtgitter).
      Karten- und Tabellenlinien bleiben --border. */
   --control-bg: #e9edf1;
   --control-border: #7b8794;
@@ -236,7 +237,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --control-bg: #2b343f;
-  --control-border: #75828f;
+  --control-border: #6b7783;
   --bg: #14191f;                /* 2026-09-22: vom Dashboard-Redesign übernommen */
   --card: #1d242d;
   --border: #36414d;

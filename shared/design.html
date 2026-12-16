@@ -1251,7 +1251,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
       <pre><code>stackDialog.toast("Gespeichert", "ok|info|warn|danger")   // die eine Toast-Funktion
 stackDialog.error(err.message)                           // bleibt bis zum Schließen, role="alert"
 window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialog.toast weiter</code></pre>
-      <p class="hint">Jeder Toast trägt ein Zeichen (✓ ! ✕) und einen Schließen-Knopf mit Namen. Fehler bleiben stehen,
+      <p class="hint">Erfolg, Warnung und Fehler tragen ein Zeichen (✓ ! ✕), ein neutraler Hinweis keins; jeder Toast hat einen Schließen-Knopf mit Namen. Fehler bleiben stehen,
         bis man sie schließt; Erfolg, Hinweis und Warnung verschwinden nach 6 s und halten unter dem Zeiger oder mit dem
         Fokus an. Angesagt wird über zwei unsichtbare Regionen in <code>#toast-region</code> (höflich bzw. <code>role="alert"</code>).</p>
     </div>
