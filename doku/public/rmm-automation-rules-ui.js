@@ -231,7 +231,7 @@ let amSeq = 0;
 function amSecretFieldHtml(id, label, name, stored) {
   return `<div class="field"><label for="${id}">${escapeHtml(label)}${stored ? " — gespeichert, leer lassen zum Behalten" : ""}</label>
     <div class="input-with-actions"><input id="${id}" type="password" class="mono" autocomplete="off" maxlength="1000" data-secret="${name}" placeholder="${stored ? "gespeichert" : name === "url" ? "https://…" : ""}">
-      <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Wert anzeigen">${EYE_ICON}</button>
+      <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Wert anzeigen" aria-pressed="false">${EYE_ICON}</button>
       <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren" aria-label="Wert kopieren">${COPY_ICON}</button></div></div>`;
 }
 

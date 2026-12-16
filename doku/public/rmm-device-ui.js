@@ -169,8 +169,8 @@ function renderKeysTool(panel, agent) {
       <td data-label="Status">${rmmStatusBadge(...(STATE[s.state] || ["info", s.state]))}</td>
       <td data-label="Seit">${escapeHtml(window.stackFormat.dateTime(s.confirmed_at || s.created_at))}</td>
       <td data-label="Wert">${mayReveal ? `<div class="input-with-actions"><input id="sec-${s.id}" type="${state.revealed[s.id] ? "text" : "password"}" class="mono" readonly value="${escapeHtml(state.revealed[s.id] || "••••••••••••")}" aria-label="Geheimnis">
-        <button type="button" class="btn-icon" data-reveal="${s.id}" title="${state.revealed[s.id] ? "Verbergen" : "Anzeigen"}">${EYE_ICON}</button>
-        <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren">${COPY_ICON}</button></div>` : '<span class="muted">nur mit Recht auf Kennwörter</span>'}</td>
+        <button type="button" class="btn-icon${state.revealed[s.id] ? " active" : ""}" data-reveal="${s.id}" title="${state.revealed[s.id] ? "Verbergen" : "Anzeigen"}" aria-label="Geheimnis anzeigen" aria-pressed="${state.revealed[s.id] ? "true" : "false"}">${EYE_ICON}</button>
+        <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren" aria-label="Geheimnis kopieren">${COPY_ICON}</button></div>` : '<span class="muted">nur mit Recht auf Kennwörter</span>'}</td>
     </tr>`;
     const table = (kind, caption, rows) => rows.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
       <caption class="sr-only">${caption}</caption>
@@ -277,8 +277,8 @@ async function mountDeviceSnmp(el, device) {
         <div class="field"><label for="snmp-profile">Profil</label><select id="snmp-profile">${Object.entries(SNMP_PROFILES).map(([k, l]) => `<option value="${k}" ${(t ? t.profile : "generic") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label for="snmp-community">Community (SNMP v2c)${t ? " — leer lassen zum Behalten; neue Adresse oder anderer Agent: Community neu eingeben" : ""}</label>
           <div class="input-with-actions"><input id="snmp-community" type="password" class="mono" autocomplete="off" maxlength="64">
-            <button type="button" class="btn-icon pw-reveal-btn" data-target="snmp-community" title="Anzeigen">${EYE_ICON}</button>
-            <button type="button" class="btn-icon pw-copy-btn" data-target="snmp-community" title="Kopieren">${COPY_ICON}</button></div></div>
+            <button type="button" class="btn-icon pw-reveal-btn" data-target="snmp-community" title="Anzeigen" aria-label="Community anzeigen" aria-pressed="false">${EYE_ICON}</button>
+            <button type="button" class="btn-icon pw-copy-btn" data-target="snmp-community" title="Kopieren" aria-label="Community kopieren">${COPY_ICON}</button></div></div>
         <div class="field"><label for="snmp-poller">Abgefragt von (Agent am Standort, ab Version 2.6)</label><select id="snmp-poller">
           ${s.pollers.map((p) => `<option value="${p.id}" ${t && t.poller_agent_id === p.id ? "selected" : ""}>${escapeHtml(p.hostname)}${p.agent_version ? ` · ${escapeHtml(p.agent_version)}` : ""}${p.location_id === device.location_id ? "" : " (anderer Standort)"}</option>`).join("")}</select></div>
         <div class="field"><label for="snmp-oid-profile">Eigene OIDs (OID-Profil, ab Agent 2.9)</label><select id="snmp-oid-profile">

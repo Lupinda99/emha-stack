@@ -143,12 +143,12 @@ async function editNotifyRule(rule, customers, channels = [], oncallPlans = []) 
       <div class="field" data-for="email"><label for="nr-recipients" data-recipients-label>Empfänger</label><input id="nr-recipients" maxlength="1000" value="${escapeHtml(r.recipients || "")}" placeholder="bereitschaft@firma.de, rmm-admin"></div>
       <div class="field" data-for="url"><label for="nr-url">Adresse${rule && r.channel !== "email" && r.target_host ? ` (gespeichert: ${escapeHtml(r.target_host)} — leer lassen zum Behalten)` : ""}</label>
         <div class="input-with-actions"><input id="nr-url" type="password" class="mono" autocomplete="off" maxlength="1000" placeholder="https://…">
-          <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-url" title="Anzeigen">${EYE_ICON}</button>
-          <button type="button" class="btn-icon pw-copy-btn" data-target="nr-url" title="Kopieren">${COPY_ICON}</button></div></div>
+          <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-url" title="Anzeigen" aria-label="Adresse anzeigen" aria-pressed="false">${EYE_ICON}</button>
+          <button type="button" class="btn-icon pw-copy-btn" data-target="nr-url" title="Kopieren" aria-label="Adresse kopieren">${COPY_ICON}</button></div></div>
       <div class="field" data-for="token"><label for="nr-token">Token (optional)${r.has_token ? " — gespeichert, leer lassen zum Behalten" : ""}</label>
         <div class="input-with-actions"><input id="nr-token" type="password" class="mono" autocomplete="off" maxlength="500">
-          <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-token" title="Anzeigen">${EYE_ICON}</button>
-          <button type="button" class="btn-icon pw-copy-btn" data-target="nr-token" title="Kopieren">${COPY_ICON}</button></div></div>
+          <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-token" title="Anzeigen" aria-label="Token anzeigen" aria-pressed="false">${EYE_ICON}</button>
+          <button type="button" class="btn-icon pw-copy-btn" data-target="nr-token" title="Kopieren" aria-label="Token kopieren">${COPY_ICON}</button></div></div>
       <p class="m-0 hint" data-hint></p>
       <div class="field"><label for="nr-customer">Gilt für</label><select id="nr-customer"><option value="">alle Kunden</option>
         ${customers.map((c) => `<option value="${c.id}" ${r.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
