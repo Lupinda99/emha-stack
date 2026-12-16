@@ -2,8 +2,11 @@
 // Glocke der App-Shell — „Heute" und „Posteingang" (Heute-Runde 2026-09-26)
 // ============================================================================
 //
-// Ein Knopf neben der Suche, auf jeder Seite mit Shell. Er zeigt eine Zahl
-// (ungelesen + überfällig + heute fällig) und öffnet ein Panel mit zwei Reitern:
+// Ein Knopf neben der Suche, auf jeder Seite mit Shell. Er zeigt eine Zahl und öffnet ein Panel
+// mit zwei Reitern. Die Zahl (Design-Audit RA-04, 2026-12-16): Fälliges (überfällig + heute fällig,
+// Kritisch/Warnung) rot, bei Überfälligem mit „!“ davor; gibt es nichts Fälliges, zählt sie das
+// Ungelesene in neutralem Grau. Ungelesenes neben Fälligem zeigt ein neutraler Punkt, nie eine rote
+// Summe. Den vollen Inhalt trägt das aria-label.
 //
 //   Heute        Was jetzt reißt oder gleich fällig wird, quer über alle Apps
 //                (GET /api/console/today, derselbe Fan-out wie die Attention
@@ -28,9 +31,27 @@
 // gesetzt, nie als HTML. Links nur http(s) (safeUrl). Die Glocke führt in einem
 // Modul nichts aus — Quittieren/Zurückstellen ändern nur den eigenen Zustand.
 // ============================================================================
-(function () {
+(function (root) {
   "use strict";
-  if (window.stackBell) return;
+
+  // Was das Abzeichen am Knopf zeigt — reine Rechnung ohne DOM (Test: shared/bell.test.js).
+  //   text    Zahl im Abzeichen ("" = ausgeblendet), höchstens "99+"
+  //   due     true: die Zahl zählt Fälliges (rot), false: Ungelesenes (neutral)
+  //   overdue true: es ist etwas überfällig („!“ vor der Zahl)
+  //   dot     true: neben der Fälligkeitszahl gibt es zusätzlich Ungelesenes (neutraler Punkt)
+  function badgeState(state) {
+    const unread = Math.max(0, Number(state && state.unread) || 0);
+    const d = (state && state.due) || null;
+    const overdue = d ? Math.max(0, Number(d.overdue) || 0) : 0;
+    const due = d ? overdue + Math.max(0, Number(d.today) || 0) : 0;
+    const n = due > 0 ? due : unread;
+    return { text: n === 0 ? "" : n > 99 ? "99+" : String(n), due: due > 0, overdue: overdue > 0, dot: due > 0 && unread > 0 };
+  }
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { badgeState };
+    return;
+  }
+  if (root.stackBell) return;
 
   const POLL_MS = 60000;
   // Höchstens eine Zählerabfrage je MIN_GAP_MS: Seitenwechsel (Neuladen in Apps ohne Router), der
@@ -68,6 +89,7 @@
 
   let button = null;
   let countEl = null;
+  let dotEl = null; // neutraler Punkt: Ungelesenes neben einer Fälligkeitszahl
   let live = null;
   let panel = null;
   let backdrop = null;
@@ -208,10 +230,6 @@
     }
     return raw;
   }
-  function totalCount() {
-    const due = bell.due ? bell.due.overdue + bell.due.today : 0;
-    return (bell.unread || 0) + due;
-  }
   function describe() {
     const parts = [];
     parts.push((bell.unread || 0) + " ungelesen");
@@ -223,10 +241,12 @@
   }
   function renderButton() {
     if (!button) return;
-    const n = totalCount();
-    countEl.textContent = n > 99 ? "99+" : String(n);
-    countEl.classList.toggle("hidden", n === 0);
-    button.classList.toggle("has-overdue", !!(bell.due && bell.due.overdue > 0));
+    const b = badgeState(bell);
+    countEl.textContent = b.text;
+    countEl.classList.toggle("hidden", !b.text);
+    countEl.classList.toggle("is-due", b.due);
+    dotEl.classList.toggle("hidden", !b.dot);
+    button.classList.toggle("has-overdue", b.overdue);
     button.setAttribute("aria-label", describe());
     button.title = describe() + " (" + SHORTCUT.label + ")";
   }
@@ -300,6 +320,9 @@
     countEl = node("span", "shell-bell-count hidden");
     countEl.setAttribute("aria-hidden", "true");
     button.appendChild(countEl);
+    dotEl = node("span", "shell-bell-dot hidden");
+    dotEl.setAttribute("aria-hidden", "true");
+    button.appendChild(dotEl);
     button.addEventListener("click", () => (isOpen() ? close() : open()));
     slot.appendChild(button);
     live = node("span", "sr-only");
@@ -904,4 +927,4 @@
   if (window.stackShell && window.stackShell.apiAvailable) start();
 
   window.stackBell = { open: () => button && open(), close: close, refresh: () => refreshCount(true) };
-})();
+})(typeof window !== "undefined" ? window : globalThis);

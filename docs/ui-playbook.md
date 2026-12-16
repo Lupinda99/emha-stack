@@ -271,7 +271,11 @@ abgeschnitten zu werden — nur die letzte Ebene bleibt sichtbar und anklickbar.
 
 Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell selbst neben die Suche,
 sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,
-Inhalt im aria-label) und bei Überfälligem ein „!" davor, nie nur Rot.
+Inhalt im aria-label): **Rot nur für Fälliges** (überfällig oder heute fällig, Kritisch/Warnung), bei
+Überfälligem mit „!" davor, nie nur Rot; ohne Fälliges zählt sie das Ungelesene in neutralem Grau, und
+Ungelesenes neben einer roten Zahl zeigt ein grauer Punkt — nie eine gemischte rote Summe (seit 2026-12-16,
+Design-Audit RA-04). Schrift auf gefüllten Flächen: `--accent-contrast` nur auf `--accent-solid`,
+`--on-accent` nur auf `--accent` (AX-03).
 
 **Befehlspalette und Tastenkürzel** (seit Design-Runde 3, 2026-09-28, alles in `shared/app-shell.js`):
 - Leerzustand: „Zuletzt geöffnet" (Kunden aus den Console-prefs), „Aktionen", „Module" (rechts die
