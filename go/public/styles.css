@@ -269,6 +269,8 @@
 .live-feed { display: flex; flex-direction: column; }
 .live-item { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); text-decoration: none; color: inherit; flex-wrap: wrap; }
 .live-item:first-child { border-top: none; }
+/* Live-Einträge sind Links (Klick öffnet den Treffer): am Handy/mit Finger 44 px hoch (W3-Nachzug, Tippziele). */
+@media (max-width: 640px), (pointer: coarse) { a.live-item { min-height: 44px; } }
 .live-time { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .live-ev { font-weight: var(--fw-semibold); }
 

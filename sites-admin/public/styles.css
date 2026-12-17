@@ -66,3 +66,11 @@
   #trash-body td, #log-body td { border: 0; padding: var(--space-1) 0; }
   .trash-actions { white-space: normal; }
 }
+
+/* Papierkorb-Knopf der Websites-Liste am Handy/mit Finger (W3-Nachzug, Tippziele): er sitzt oben rechts in der Karte
+   und damit am Rand der .table-wrap (overflow-x: auto), die die unsichtbare 44-px-Fläche aus tokens.css abschneidet.
+   Darum wird der Knopf selbst 44 px groß – wie das zentrale „⋯“ (.row-menu-btn) an derselben Stelle. Desktop mit Maus
+   unverändert. */
+@media (max-width: 640px), (pointer: coarse) {
+  .sites-list td.row-menu-cell .btn-icon { min-width: 44px; min-height: 44px; }
+}
