@@ -24,6 +24,8 @@ test("Glossar: Status-Verben, „Apps“ und Papierkorb-Wörter stehen im Playbo
     assert.ok(begriffe.includes(row), `Katalog #begriffe: ${row}`);
   }
   assert.match(begriffe, /<td>App, Apps[^<]*<\/td><td>Modul, Module, Werkzeuge/);
+  // Punkt 9 (TX-07): beide Helfer stehen im Katalog (Review W3 shared)
+  assert.ok(begriffe.includes('stack.appName("tickets")') && begriffe.includes('require("@emha/stack-core/app-names")'), "Katalog #begriffe: appName Browser + Server");
 });
 
 // --- Punkt 1: eine Titelgröße für App-Ansichten (ID-02) --------------------------------------------------------------

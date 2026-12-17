@@ -1905,6 +1905,13 @@ mw-160 mw-200 mw-220 mw-260 mw-360 mw-420 mw-9rem mw-10rem · w-35 w-55 w-full �
         </tbody>
       </table>
     </div>
+    <p>Anzeigenamen der Apps (TX-07) kommen aus <strong>einer</strong> Liste: im Browser <code>stack.appName(slug)</code>
+       (<code>shared/links.js</code>), auf dem Server <code>appName(slug)</code> aus <code>@emha/stack-core/app-names</code>
+       (Abbild derselben Liste, die CI vergleicht beide). Unbekannte Kürzel kommen unverändert zurück, <code>null</code> als
+       leerer Text. Der Zähler <code>app-kuerzel</code> zählt Kürzel nach einer Präposition in Texten für Menschen.</p>
+<pre>el.textContent = `Vertrag in ${stack.appName("tickets")} anlegen`;      // → „Vertrag in Service Desk anlegen“
+const { appName } = require("@emha/stack-core/app-names");
+res.status(404).json({ error: `Noch kein Monitor in ${appName("status")}` }); // → „… in Monitoring“</pre>
     <div class="demo">
       <span class="badge st-ok">✓ Aktiv</span>
       <span class="badge st-crit">✕ Fehler</span>
