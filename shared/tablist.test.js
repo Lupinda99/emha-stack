@@ -17,6 +17,8 @@ test("hash:true — ganze Ansicht „#/<reiter>“, übrige Parameter bleiben", 
   assert.equal(readKey("#/passphrase?x=1", cfg), "passphrase");
   assert.equal(readKey("", cfg), null);
   assert.equal(readKey("#", cfg), null);
+  assert.equal(readKey("#/%E0", cfg), null, "kaputte Prozentkodierung wirft nicht");
+  assert.equal(readKey("#/%", cfg), null);
   assert.equal(writeKey("", "zufall", cfg), "#/zufall");
   assert.equal(writeKey("#/alt?x=1", "neu", cfg), "#/neu?x=1");
 });
@@ -48,7 +50,8 @@ test("Klick schreibt die Adresse (replaceState), hashchange und Verdrahten aktiv
   const container = { id: "", isConnected: true, querySelectorAll: () => tabs };
   root.document = { getElementById: () => null };
   const activated = [];
-  wireTablist(container, (t) => activated.push(t.dataset.tab), { hash: true });
+  const sources = [];
+  wireTablist(container, (t, info) => { activated.push(t.dataset.tab); sources.push(info && info.source); }, { hash: true });
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(activated, ["zwei"], "Adresse beim Laden gewinnt");
   tabs[0].l.click();
@@ -57,9 +60,15 @@ test("Klick schreibt die Adresse (replaceState), hashchange und Verdrahten aktiv
   loc.hash = "#/zwei";
   listeners.hashchange();
   assert.deepEqual(activated, ["zwei", "eins", "zwei"], "hashchange (Link, Zurück) aktiviert den Reiter");
+  assert.deepEqual(sources, ["hash", "click", "hash"], "Herkunft: aus der Adresse kein Fokus, beim Klick schon");
+  tabs[1].getAttribute = () => "true"; tabs[0].getAttribute = () => "false";
+  tabs[0].l.keydown({ key: "Home", preventDefault() {} });
+  assert.equal(sources.at(-1), "key");
+  loc.hash = "#/%E0";
+  assert.doesNotThrow(() => listeners.hashchange(), "kaputte Adresse bricht den Hörer nicht ab");
   loc.hash = "#/gibtsnicht";
   listeners.hashchange();
-  assert.equal(activated.length, 3, "unbekannter Schlüssel: der Router der App bleibt zuständig");
+  assert.equal(activated.length, 4, "unbekannter Schlüssel: der Router der App bleibt zuständig");
   // Ohne Option: kein Hash-Hörer, keine Adresse.
   const before = history.length;
   const plain = [mkTab("a", true), mkTab("b", false)];

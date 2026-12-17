@@ -10,11 +10,14 @@
 // `[role="tablist"]` element with its `[role="tab"]` children already carrying the right
 // aria-selected state and a STABLE, deterministic `id` (e.g. `tab-${mode}`, same id scheme every
 // render):
-//   wireTablist(tablistEl, (tab) => {
+//   wireTablist(tablistEl, (tab, { source }) => {
 //     mode = tab.dataset.mode;
 //     render();                              // every caller here fully rebuilds its view's HTML
-//     document.getElementById(tab.id)?.focus(); // so re-focus the new element by that same id
+//     // so re-focus the new element by that same id — but only after a click or key, never when
+//     // the tab came from the address (source "hash": first load, Back, link; AX-07 no focus theft)
+//     if (source !== "hash") document.getElementById(tab.id)?.focus();
 //   });
+// onActivate's second argument is { source: "click" | "key" | "hash" }.
 // This module deliberately does NOT call .focus() itself: every app using this switches tabs by
 // wholesale re-rendering (`view.innerHTML = ...`), which destroys the very element a `.focus()`
 // call here would have just focused — the focus would silently fall back to <body> a moment later.
@@ -61,7 +64,11 @@
     }
     const prefix = cfg.prefix || "#/";
     if (!path.startsWith(prefix)) return null;
-    return decodeURIComponent(path.slice(prefix.length)) || null;
+    try {
+      return decodeURIComponent(path.slice(prefix.length)) || null;
+    } catch (_) {
+      return null; // kaputte Prozentkodierung („#/%“): die Adresse gehört nicht zu dieser Leiste
+    }
   }
   // Neue Adresse mit dem Schlüssel; die übrigen Teile des Hashs bleiben.
   function writeKey(hash, key, cfg) {
@@ -85,10 +92,18 @@
     const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
     const target = tabs.find((t) => keyOf(t) === key);
     if (!target || target.getAttribute("aria-selected") === "true") return;
-    entry.onActivate(target);
+    // source "hash": aus der Adresse (Laden, Zurück, Link) – die App setzt dann KEINEN Fokus (AX-07).
+    entry.onActivate(target, { source: "hash" });
   }
   function onHashChange() {
-    registry.forEach((entry) => syncFromHash(entry));
+    registry.forEach((entry) => {
+      try {
+        syncFromHash(entry);
+      } catch (err) {
+        // Eine Leiste mit Fehler darf die übrigen nicht abhängen.
+        if (root.console) root.console.error(err);
+      }
+    });
   }
 
   function wireTablist(container, onActivate, opts) {
@@ -109,8 +124,8 @@
         listening = true;
         root.addEventListener("hashchange", onHashChange);
       }
-      activate = (tab) => {
-        onActivate(tab);
+      activate = (tab, info) => {
+        onActivate(tab, info);
         const next = writeKey(root.location.hash, keyOf(tab), cfg);
         if (next !== root.location.hash) {
           if (cfg.push) root.location.hash = next;
@@ -124,7 +139,7 @@
       // Roving tabindex: only the selected tab is a normal Tab stop; arrow keys move among the
       // rest without adding every tab to the page's Tab order (the APG "tablist" pattern).
       tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
-      tab.addEventListener("click", () => activate(tab));
+      tab.addEventListener("click", () => activate(tab, { source: "click" }));
       tab.addEventListener("keydown", (ev) => {
         let target = null;
         if (ev.key === "ArrowRight" || ev.key === "ArrowDown") target = tabs[(i + 1) % tabs.length];
@@ -133,7 +148,7 @@
         else if (ev.key === "End") target = tabs[tabs.length - 1];
         if (target) {
           ev.preventDefault();
-          activate(target);
+          activate(target, { source: "key" });
         }
       });
     });
