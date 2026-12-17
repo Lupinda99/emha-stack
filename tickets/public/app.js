@@ -253,17 +253,18 @@ function quotaHtml(usage) {
   </div>`;
 }
 
-// Tag-Etikett: Farbe ist Verstärkung, der Name steht immer dabei.
+// Tag-Etikett (.tag in .tags, shared/tokens.css): die Farbe aus der Palette (tag-<farbe> setzt --state) ist
+// Verstärkung, der Name steht immer dabei. Steht nur innerhalb eines .tags-Behälters.
 function tagBadgeHtml(tag) {
-  return `<span class="badge tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}</span>`;
+  return `<span class="tag tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}</span>`;
 }
 function tagListHtml(tags) {
   if (!tags || tags.length === 0) return "";
-  return `<span class="tag-list">${tags.map(tagBadgeHtml).join("")}</span>`;
+  return `<span class="tags tag-list">${tags.map(tagBadgeHtml).join("")}</span>`;
 }
 // Im Detail zusätzlich mit Entfernen-Knopf — ein echter <button>, also auch mit der Tastatur.
 function tagChipHtml(tag) {
-  return `<span class="badge tag-${escapeHtml(tag.color || "grau")} tag-chip">${escapeHtml(tag.name)}<button type="button" class="tag-remove" data-tag="${tag.id}" aria-label="Tag ${escapeHtml(tag.name)} entfernen" title="Entfernen">${X_ICON}</button></span>`;
+  return `<span class="tag tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}<button type="button" class="tag-remove" data-tag="${tag.id}" aria-label="Tag ${escapeHtml(tag.name)} entfernen" title="Entfernen">${X_ICON}</button></span>`;
 }
 
 async function loadCustomers() {
@@ -1212,6 +1213,37 @@ function attachmentItemHtml(a, withPortalToggle) {
     <button type="button" class="btn btn-ghost btn-sm attach-portal-toggle no-print" data-id="${a.id}" data-public="${a.public ? 1 : 0}">${a.public ? "Intern machen" : "Für Kunden freigeben"}</button>` : ""}
     ${mayDelete ? `<button type="button" class="btn-icon attach-del no-print" data-id="${a.id}" title="Anhang löschen" aria-label="Anhang „${escapeHtml(a.filename)}“ löschen">${TRASH_ICON}</button>` : ""}
   </li>`;
+}
+// Drop-Zone (.drop-zone aus tokens.css) um ein verstecktes Dateifeld: Ziehen setzt .drag-over, die gewählten
+// Dateien stehen darunter als .file-queue (Name und Größe, eine Zeile je Datei).
+function wireFileDrop(input, list) {
+  const zone = input && input.closest(".drop-zone");
+  if (!zone || !list) return;
+  const paint = () => {
+    list.textContent = "";
+    for (const f of Array.from(input.files || [])) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "file-queue-name";
+      name.textContent = f.name;
+      const size = document.createElement("span");
+      size.className = "file-queue-size";
+      size.textContent = fmtBytes(f.size);
+      li.append(name, size);
+      list.appendChild(li);
+    }
+  };
+  input.addEventListener("change", paint);
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("drag-over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("drag-over"));
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    zone.classList.remove("drag-over");
+    if (e.dataTransfer && e.dataTransfer.files.length) {
+      input.files = e.dataTransfer.files;
+      paint();
+    }
+  });
 }
 function wireAttachmentDeletes(scope, onDone, onError) {
   scope.querySelectorAll(".attach-del").forEach((b) => b.addEventListener("click", async () => {
@@ -3322,7 +3354,7 @@ async function renderTicketDetail(id) {
             <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "wechseln" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
             ${projectFactHtml(t)}
             <dt id="tag-bar-label">Tags</dt><dd class="fact-tags">
-              <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
+              <span class="tags" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
               ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
             </dd>
             <dt>SLA-Rest</dt><dd>${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</dd>
@@ -3400,7 +3432,8 @@ async function renderTicketDetail(id) {
               <label class="check-line"><input type="checkbox" id="cf-internal"> Interne Notiz (zählt nicht als Reaktion, der Melder sieht sie nie)</label>
               <label class="check-line"${canReply ? "" : ' title="' + escapeHtml(replyHint) + '"'}><input type="checkbox" id="cf-send" ${canReply ? "" : "disabled"}> ${MAIL_ICON} An Melder senden${canReply ? ` (${escapeHtml(t.reporterEmail)})` : ` — ${escapeHtml(replyHint)}`}</label>
               ${!canReply && t.reporterEmail && me.isAdmin && mailSetupUrl ? `<p class="hint">Den Versand richtet die Administration unter <a href="${escapeHtml(mailSetupUrl)}">Einstellungen → E-Mail</a> ein (SMTP oder Microsoft 365).</p>` : ""}
-              <label class="file-line"><span class="sr-only">Dateien anhängen</span><input id="cf-files" type="file" multiple aria-label="Dateien anhängen (optional)"></label>
+              <label class="drop-zone drop-zone-sm"><span class="drop-zone-title">Dateien anhängen</span> (optional) — hierher ziehen oder wählen<input id="cf-files" type="file" multiple class="sr-only"></label>
+              <ul class="file-queue" id="cf-files-list" aria-live="polite"></ul>
             </div>
             <div class="toolbar">
               <span class="spacer"></span>
@@ -3433,10 +3466,10 @@ async function renderTicketDetail(id) {
         ${foldCardHtml("fold-files", "Anhänge", t.attachments.length, `
           ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a, t.customerPortalEnabled)).join("")}</ul>`}
           <div>
-            <form id="attach-form" class="toolbar no-print">
-              <label class="sr-only" for="attach-files">Dateien auswählen</label>
-              <input id="attach-files" type="file" multiple style="flex:1;">
-              <button type="submit" class="btn btn-ghost btn-sm">${CLIP_ICON} Hochladen</button>
+            <form id="attach-form" class="stack no-print">
+              <label class="drop-zone drop-zone-sm"><span class="drop-zone-title">Dateien wählen</span> oder hierher ziehen<input id="attach-files" type="file" multiple class="sr-only"></label>
+              <ul class="file-queue" id="attach-files-list" aria-live="polite"></ul>
+              <div class="toolbar"><button type="submit" class="btn btn-ghost btn-sm">${CLIP_ICON} Hochladen</button></div>
             </form>
             <p class="field-error form-error" hidden></p>
           </div>`, { open: t.attachments.length > 0 })}
@@ -3823,6 +3856,8 @@ async function renderTicketDetail(id) {
   wireTasks(view, t, { rerender: render });
 
   // --- Anhänge ---
+  wireFileDrop(document.getElementById("attach-files"), document.getElementById("attach-files-list"));
+  wireFileDrop(document.getElementById("cf-files"), document.getElementById("cf-files-list"));
   const attachForm = document.getElementById("attach-form");
   attachForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -5504,7 +5539,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags. Unten einen Namen eingeben und „Anlegen“ wählen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
         <thead><tr><th scope="col">Tag</th><th scope="col">Farbe</th><th scope="col" class="num">Tickets</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${tags.tags.map((t) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">${tagBadgeHtml(t)}</button>${t.group ? ` <span class="badge" title="Heißt wie ein Team — Teams werden als Zuständig gewählt">– Team, nicht wählbar</span>` : ""}</td>
+          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}"><span class="tags">${tagBadgeHtml(t)}</span></button>${t.group ? ` <span class="badge" title="Heißt wie ein Team — Teams werden als Zuständig gewählt">– Team, nicht wählbar</span>` : ""}</td>
           <td>${escapeHtml(TAG_COLOR_LABELS[t.color] || t.color)}</td>
           <td class="num">${t.ticketCount}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>

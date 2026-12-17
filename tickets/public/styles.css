@@ -57,11 +57,18 @@
 .tag-gruen { --state: var(--ok); }
 .tag-gelb { --state: var(--warn); }
 .tag-rot { --state: var(--danger); }
-.tag-list { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin-left: var(--space-2); vertical-align: middle; }
+/* Die Farbe der Palette färbt das neutrale .tag aus tokens.css (Rahmen, Fläche, Schrift aus --state wie bei .badge). */
+.tags > .tag[class*="tag-"] {
+  border-color: color-mix(in srgb, var(--state) 40%, transparent);
+  background: color-mix(in srgb, var(--state) 10%, transparent);
+  color: color-mix(in srgb, var(--state) 78%, var(--text));
+  font-weight: var(--fw-semibold);
+}
+:root[data-theme="dark"] .tags > .tag[class*="tag-"] { color: var(--state); }
+.tag-list { margin-left: var(--space-2); vertical-align: middle; }
 .ticket-row td.title-cell .tag-list { margin-left: 0; margin-top: 2px; max-width: 100%; }
 .tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
-.tag-chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
-.tag-chip { padding-right: 0.25rem; }
+.tags > .tag:has(> .tag-remove) { padding-right: 0.25rem; }
 .tag-add { display: inline-flex; align-items: center; gap: var(--space-2); }
 .tag-add select { min-width: 10rem; }
 .tag-remove {
@@ -312,7 +319,6 @@
 .desc-clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .desc-clamp.is-open { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .comment-options { display: grid; gap: var(--space-2); }
-.file-line input { font-size: var(--fs-sm); }
 
 /* Karten „Details" und „Hilfen" der Akte. */
 .side-card { padding: var(--space-3) var(--space-4); }
@@ -438,20 +444,6 @@
 
 /* Akte: Karten ein-/ausklappen kommt aus shared/fold.js + shared/tokens.css (.fold-head, .fold-toggle,
    .is-folded); seit dem Umbau 2026-09-30 haben alle Karten denselben Kopf (h2.card-title). */
-
-/* Datei-Auswahl im Stil der übrigen Knöpfe statt des nackten Browser-Knopfs. */
-.ticket-body input[type="file"]::file-selector-button {
-  font: inherit;
-  font-size: var(--fs-sm);
-  margin-right: var(--space-2);
-  padding: 0.35rem 0.8rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--text);
-  cursor: pointer;
-}
-.ticket-body input[type="file"] { color: var(--muted); font-size: var(--fs-sm); min-width: 0; max-width: 100%; }
 
 /* Strg+Klick: direkt bearbeitbare Felder. Bei gehaltener Strg-Taste gestrichelt umrandet. */
 .inline-field { border-radius: 4px; }
