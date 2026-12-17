@@ -61,21 +61,21 @@ function validityInfo(iso) {
 }
 function validityHtml(iso) {
   const v = validityInfo(iso);
-  if (v.state === "expired") return ` <span class="status-fail">✕ abgelaufen</span>`;
-  if (v.state === "expiring") return ` <span class="status-warn">! läuft ${v.daysLeft === 0 ? "heute" : `in ${v.daysLeft} ${v.daysLeft === 1 ? "Tag" : "Tagen"}`} ab</span>`;
+  if (v.state === "expired") return ` <span class="st-text st-crit">✕ abgelaufen</span>`;
+  if (v.state === "expiring") return ` <span class="st-text st-warn">! läuft ${v.daysLeft === 0 ? "heute" : `in ${v.daysLeft} ${v.daysLeft === 1 ? "Tag" : "Tagen"}`} ab</span>`;
   return "";
 }
 // Freigabestatus (E1) als Text mit Zeichen — nie nur Farbe.
 function releaseStatusHtml(release) {
-  if (!release || !release.released) return `<span class="status-warn">– noch nicht freigegeben</span>`;
+  if (!release || !release.released) return `<span class="st-text st-warn">– noch nicht freigegeben</span>`;
   const label = release.latest ? release.latest.versionLabel : release.versionLabel;
   // Re-Audit R3 E-R1: Alt-Freigabe aus der Umstellung — hat niemand geprüft.
   if (release.legacy || (release.latest && release.latest.legacy)) {
-    return `<span class="status-warn">! Version ${escapeHtml(label || "—")} übernommen, nicht geprüft — bitte einmal freigeben</span>`;
+    return `<span class="st-text st-warn">! Version ${escapeHtml(label || "—")} übernommen, nicht geprüft — bitte einmal freigeben</span>`;
   }
-  if (release.current) return `<span class="status-ok">✓ freigegeben (Version ${escapeHtml(label || "—")})</span>`;
+  if (release.current) return `<span class="st-text st-ok">✓ freigegeben (Version ${escapeHtml(label || "—")})</span>`;
   const n = release.changesSince;
-  return `<span class="status-warn">! geändert seit Freigabe ${escapeHtml(label || "")}${n ? ` (${n} ${n === 1 ? "Änderung" : "Änderungen"})` : ""}</span>`;
+  return `<span class="st-text st-warn">! geändert seit Freigabe ${escapeHtml(label || "")}${n ? ` (${n} ${n === 1 ? "Änderung" : "Änderungen"})` : ""}</span>`;
 }
 
 function tsToInputDate(ts) {
@@ -110,35 +110,33 @@ function listHtml(text, tag = "ol") {
 }
 
 async function api(path, opts) {
-  const res = await fetch(path, {
-    method: opts?.method || "GET",
-    headers: opts?.body ? { "content-type": "application/json" } : undefined,
-    body: opts?.body ? JSON.stringify(opts.body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.error || `Fehler (${res.status})`);
-    err.status = res.status;
-    throw err;
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts?.method || "GET",
+      headers: opts?.body ? { "content-type": "application/json" } : undefined,
+      body: opts?.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
   }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
-// --- Icons (24er viewBox, stroke currentColor, wie in status) ---------------------------------
-function icon(paths, size = 16) {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
-}
-const ICON_UP = icon('<polyline points="18 15 12 9 6 15"></polyline>');
-const ICON_DOWN = icon('<polyline points="6 9 12 15 18 9"></polyline>');
-const ICON_EDIT = icon('<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"></path>');
-const ICON_PLUS = icon('<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>');
-const ICON_TRASH = icon('<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>');
-const MORE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
-const ICON_PRINT = icon('<polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect>');
-const ICON_CHECK = icon('<polyline points="20 6 9 17 4 12"></polyline>', 18);
-const ICON_CROSS = icon('<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>', 18);
-const ICON_PHONE = icon('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"></path>', 24);
-const ICON_BOOK = icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>', 40);
+// --- Icons: gemeinsamer Satz aus shared/icons.js (stackIcon) -------------------------------------
+const ICON_UP = stackIcon("chevron-up");
+const ICON_DOWN = stackIcon("chevron-down");
+const ICON_EDIT = stackIcon("edit");
+const ICON_PLUS = stackIcon("plus");
+const ICON_TRASH = stackIcon("trash");
+const MORE_ICON = stackIcon("more");
+const ICON_PRINT = stackIcon("print");
+const ICON_CHECK = stackIcon("check", 18);
+const ICON_CROSS = stackIcon("close", 18);
+const ICON_PHONE = stackIcon("phone", 24);
+const ICON_BOOK = stackIcon("book", 40);
 
 // --- Konstanten vom Server ---------------------------------------------------------------------
 let kinds = { systemKinds: ["Server", "Dienst", "Netz", "Cloud", "Telefonie", "Sonstiges"], criticalities: ["hoch", "mittel", "niedrig"], scenarioKinds: [], scenarioKindLabels: {}, standardScenarioKinds: [], brandName: "", customersSyncEnabled: false };
@@ -151,7 +149,7 @@ async function loadKinds() {
   }
   return kinds;
 }
-const CRITICALITY_BADGE = { hoch: "badge-danger", mittel: "badge-warn", niedrig: "" };
+const CRITICALITY_BADGE = { hoch: "st-crit", mittel: "st-warn", niedrig: "" };
 function criticalityBadge(c) {
   return `<span class="badge ${CRITICALITY_BADGE[c] || ""}">${escapeHtml(c)}</span>`;
 }
@@ -165,50 +163,8 @@ function dokuSourceLinkHtml(row) {
 }
 
 // --- Dialoge -----------------------------------------------------------------------------------
-// Schließen geht immer über overlay.close(): Escape, Klick auf den Hintergrund, Abbrechen und
-// erfolgreiches Speichern laufen durch dieselbe Stelle, damit der Fokus zuverlässig zum auslösenden
-// Element zurückkehrt und ein wartendes confirmDialog() nie unaufgelöst hängen bleibt.
-function openDialog(html, { wide = false, onClose } = {}) {
-  const opener = document.activeElement;
-  const overlay = document.createElement("div");
-  overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card${wide ? " is-wide" : ""}" role="dialog" aria-modal="true">${html}</div>`;
-  overlay.close = () => {
-    if (!overlay.isConnected) return;
-    overlay.remove();
-    if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
-    if (onClose) onClose();
-  };
-  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-  let downOnBackdrop = false;
-  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.close(); });
-  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); overlay.close(); } });
-  document.body.appendChild(overlay);
-  const first = overlay.querySelector("input:not([type=hidden]), select, textarea, button");
-  if (first) first.focus();
-  return overlay;
-}
-
-// Never window.confirm()/alert() — those block the whole tab and don't match the app's look.
-// Der Fokus liegt auf „Abbrechen“: Enter aus Versehen darf nichts löschen.
-function confirmDialog(message, { confirmLabel = "Löschen" } = {}) {
-  return new Promise((resolve) => {
-    let result = false;
-    const overlay = openDialog(
-      `<h2>Bestätigen</h2>
-      <p>${escapeHtml(message)}</p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
-        <button type="button" class="btn btn-danger" id="confirm-yes">${escapeHtml(confirmLabel)}</button>
-      </div>`,
-      { onClose: () => resolve(result) }
-    );
-    overlay.querySelector("#confirm-no").addEventListener("click", () => overlay.close());
-    overlay.querySelector("#confirm-yes").addEventListener("click", () => { result = true; overlay.close(); });
-    overlay.querySelector("#confirm-no").focus();
-  });
-}
+// Alle Dialoge laufen über shared/dialog.js: stackDialog.open (Fokusfalle, Escape, Klick auf den
+// Hintergrund, Fokusrückgabe), stackDialog.confirm für Rückfragen. Schließen immer über overlay.close().
 
 function field(labelHtml, controlHtml, hint) {
   return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
@@ -219,11 +175,10 @@ function required(label) {
 
 // Formular-Dialog: Enter speichert (submit), Escape bricht ab, Fehler als Text unter dem Formular.
 function formDialog({ title, bodyHtml, wide = false, submitLabel = "Speichern", onSubmit }) {
-  const overlay = openDialog(
+  const overlay = stackDialog.open(
     `<h2>${escapeHtml(title)}</h2>
      <form id="dlg-form" class="field-group" novalidate>
        ${bodyHtml}
-       <p id="dlg-error" class="field-error" role="alert"></p>
        <div class="actions">
          <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
          <button type="submit" class="btn btn-primary">${escapeHtml(submitLabel)}</button>
@@ -234,13 +189,14 @@ function formDialog({ title, bodyHtml, wide = false, submitLabel = "Speichern", 
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#dlg-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(overlay);
     const btn = overlay.querySelector('button[type="submit"]');
     btn.classList.add("is-busy");
     try {
       await onSubmit(overlay);
       overlay.close();
     } catch (err) {
-      overlay.querySelector("#dlg-error").textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
       btn.classList.remove("is-busy");
     }
   });
@@ -269,6 +225,8 @@ function parseRoute() {
   const params = new URLSearchParams(queryPart || "");
   const uuid = params.get("customer");
   if (uuid && (pathPart === "/kunden" || pathPart === "/")) return { page: "customer-uuid", uuid };
+  // Unbekannte Adresse: Hinweis und Rückfall auf die Kundenliste (RA-01).
+  if (pathPart !== "/" && pathPart !== "/kunden") return { page: "unknown" };
   return { page: "list" };
 }
 
@@ -278,7 +236,12 @@ let routeSeq = 0;
 async function route() {
   const seq = ++routeSeq;
   const r = parseRoute();
-  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  stackDialog.closeAll();
+  if (r.page === "unknown") {
+    stackShell.unknownRoute({ home: "#/" });
+    return;
+  }
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">${stackText.LOADING}</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     await loadKinds();
     if (seq !== routeSeq) return;
@@ -322,7 +285,8 @@ let showInactive = false;
 
 async function renderList() {
   const { customers } = await api("/api/customers");
-  const hasInactive = customers.some((c) => !c.active);
+  const inactiveCount = customers.filter((c) => !c.active).length;
+  const hasInactive = inactiveCount > 0;
   const visible = showInactive ? customers : customers.filter((c) => c.active);
   // Design-Runde 2: Tabelle statt Kachelraster — ein Kunde je Zeile, die ganze Zeile öffnet ihn
   // (Playbook 7a), Rechtsklick/„⋯" geben das gemeinsame Zeilenmenü.
@@ -333,10 +297,10 @@ async function renderList() {
         <p>Pro Kunde festgehalten: wen du im Ernstfall anrufst, welche Systeme kritisch sind und wie sie wieder anlaufen – druckbar als Notfallkarte und Handbuch.</p>
       </div>
       <div class="view-header-actions">
-        ${hasInactive ? `<label class="check"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
         <button type="button" class="btn btn-primary" id="customer-new" data-shortcut="new" data-perm="customers.anlegen emergency.bearbeiten">${ICON_PLUS} Notfallhandbuch anlegen</button>
       </div>
     </div>
+    ${hasInactive ? `<div class="list-toolbar"><label class="switch-line"><input type="checkbox" role="switch" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen (${inactiveCount})</label></div>` : ""}
     ${
       visible.length === 0
         ? `<div class="empty-state">
@@ -380,7 +344,7 @@ function trashedCustomerRowHtml(c) {
     <td data-card="title">${escapeHtml(c.name)}</td>
     <td data-card="meta">${escapeHtml(c.number || "–")}</td>
     <td data-card="hide"></td>
-    <td data-card="status"><span class="status-warn">! im Papierkorb</span></td>
+    <td data-card="status"><span class="st-text st-warn">! im Papierkorb</span></td>
     <td colspan="3" data-card="${centralLink ? "meta" : "hide"}">${centralLink ? `<a href="${centralLink}">Im Kundenstamm öffnen</a>` : ""}</td>
     <td data-card="hide"></td>
   </tr>`;
@@ -406,7 +370,7 @@ function customerRowHtml(c) {
     <td data-card="meta">${escapeHtml(c.number || "–")}</td>
     <td data-card="meta">${contentCountsHtml(c.counts)}</td>
     <td data-card="meta">${releaseStatusHtml(c.release)}</td>
-    <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "status-ok" : "status-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
+    <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "st-text st-ok" : "st-text st-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
     <td data-card="meta">${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
     <td data-card="meta">${fmtDay(c.last_reviewed_at)}</td>
     ${rowMenuCellHtml(`Aktionen für ${c.name}`)}
@@ -476,7 +440,7 @@ async function renderCustomer(id) {
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
         <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
-        <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
+        <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
         <a class="btn btn-secondary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
@@ -501,7 +465,7 @@ async function renderCustomer(id) {
     const message = kinds.customersSyncEnabled
       ? `Kunde „${customer.name}“ deaktivieren? Die Notfalldaten bleiben erhalten, der Kunde erscheint als inaktiv.`
       : `Kunde „${customer.name}“ mit allen Kontakten, Systemen, Szenarien und dem Änderungsprotokoll löschen?`;
-    if (!(await confirmDialog(message, { confirmLabel: deleteLabel }))) return;
+    if (!(await stackDialog.confirm(message, { confirmLabel: deleteLabel, danger: true }))) return;
     await api(`/api/customers/${id}`, { method: "DELETE" });
     location.hash = "#/";
   });
@@ -546,8 +510,8 @@ function wireOrder(panel, customerId, kind, items) {
 // --- Kontakte ----------------------------------------------------------------------------------
 // E13: Einwilligung in „Mein Profil“ widerrufen — für Kunden geschwärzt, hier entscheiden.
 function consentRevokedHtml(c) {
-  const head = `<br><span class="status-warn">! Einwilligung widerrufen</span><br><span class="text-xs muted">für Kunden geschwärzt</span>`;
-  if (c.consent_reviewed_at) return `${head}<br><span class="text-xs status-ok">✓ geprüft</span>`;
+  const head = `<br><span class="st-text st-warn">! Einwilligung widerrufen</span><br><span class="text-xs muted">für Kunden geschwärzt</span>`;
+  if (c.consent_reviewed_at) return `${head}<br><span class="text-xs st-text st-ok">✓ geprüft</span>`;
   return `${head}<br><span class="cluster">${c.phone || c.phone_alt ? `<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="remove-number" data-id="${c.id}">Nummer entfernen</button>` : ""}<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="done" data-id="${c.id}">Erledigt</button></span>`;
 }
 function renderContacts(panel, customer) {
@@ -588,7 +552,7 @@ function renderContacts(panel, customer) {
   panel.querySelectorAll("[data-consent]").forEach((b) =>
     b.addEventListener("click", async () => {
       const c = contacts.find((x) => x.id === Number(b.dataset.id));
-      if (b.dataset.consent === "remove-number" && !(await confirmDialog(`Nummern von „${c.name}“ entfernen? Der alte Wert bleibt im Änderungsprotokoll.`, { confirmLabel: "Nummer entfernen" }))) return;
+      if (b.dataset.consent === "remove-number" && !(await stackDialog.confirm(`Nummern von „${c.name}“ entfernen? Der alte Wert bleibt im Änderungsprotokoll.`, { confirmLabel: "Nummer entfernen", danger: true }))) return;
       await api(`/api/customers/${customer.id}/contacts/${c.id}/consent/${b.dataset.consent}`, { method: "POST" });
       await renderCustomer(customer.id);
     })
@@ -597,7 +561,7 @@ function renderContacts(panel, customer) {
   panel.querySelectorAll(".delete-btn").forEach((b) =>
     b.addEventListener("click", async () => {
       const c = contacts.find((x) => x.id === Number(b.dataset.id));
-      if (!(await confirmDialog(`Kontakt „${c.name}“ löschen?`))) return;
+      if (!(await stackDialog.confirm(`Kontakt „${c.name}“ löschen?`, { confirmLabel: "Löschen", danger: true }))) return;
       await api(`/api/customers/${customer.id}/contacts/${c.id}`, { method: "DELETE" });
       await renderCustomer(customer.id);
     })
@@ -648,7 +612,7 @@ function openContactDialog(customer, contact) {
   const overlay = formDialog({
     title: contact ? "Kontakt bearbeiten" : "Kontakt anlegen",
     bodyHtml: `
-      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert; zieht die Person die Zustimmung zurück, sind sie für Kunden geschwärzt und „Heute“ bittet um Prüfung. Die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
+      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">${stackText.LOADING}</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert; zieht die Person die Zustimmung zurück, sind sie für Kunden geschwärzt und „Heute“ bittet um Prüfung. Die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
       ${field(`<label for="kf-role">${required("Rolle")}</label>`, `<input id="kf-role" list="role-list" required maxlength="80" value="${escapeHtml(contact?.role || "")}"><datalist id="role-list">${ROLE_SUGGESTIONS.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>`, "Enthält die Rolle „Bereitschaft“, zählt der Kontakt als Bereitschaft.")}
       ${field(`<label for="kf-name">${required("Name")}</label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(contact?.name || "")}">`)}
       <div class="field-row">
@@ -704,7 +668,7 @@ function renderSystems(panel, customer) {
                   <td>${escapeHtml(s.location || "—")}</td>
                   <td class="num">${fmtHours(s.rto_hours)}</td>
                   <td class="num">${fmtHours(s.rpo_hours)}</td>
-                  <td>${lines(s.recovery_steps).length > 0 ? `<span class="status-ok">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="status-warn">! fehlt</span>`}</td>
+                  <td>${lines(s.recovery_steps).length > 0 ? `<span class="st-text st-ok">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="st-text st-warn">! fehlt</span>`}</td>
                   <td>${orderButtons("System", i, systems.length)}</td>
                   <td><span class="row-actions">
                     <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} bearbeiten">${ICON_EDIT}</button>
@@ -722,7 +686,7 @@ function renderSystems(panel, customer) {
   panel.querySelectorAll(".delete-btn").forEach((b) =>
     b.addEventListener("click", async () => {
       const s = systems.find((x) => x.id === Number(b.dataset.id));
-      if (!(await confirmDialog(`System „${s.name}“ löschen?`))) return;
+      if (!(await stackDialog.confirm(`System „${s.name}“ löschen?`, { confirmLabel: "Löschen", danger: true }))) return;
       await api(`/api/customers/${customer.id}/systems/${s.id}`, { method: "DELETE" });
       await renderCustomer(customer.id);
     })
@@ -813,7 +777,7 @@ function renderScenarios(panel, customer) {
   panel.querySelectorAll(".delete-btn").forEach((b) =>
     b.addEventListener("click", async () => {
       const s = scenarios.find((x) => x.id === Number(b.dataset.id));
-      if (!(await confirmDialog(`Szenario „${s.title}“ löschen?`))) return;
+      if (!(await stackDialog.confirm(`Szenario „${s.title}“ löschen?`, { confirmLabel: "Löschen", danger: true }))) return;
       await api(`/api/customers/${customer.id}/scenarios/${s.id}`, { method: "DELETE" });
       await renderCustomer(customer.id);
     })
@@ -882,7 +846,7 @@ function localInputToIso(v) {
   return v ? new Date(v).toISOString() : "";
 }
 function findingHtml(f) {
-  return `<li><span class="${f.severity === "warn" ? "status-warn" : "muted"}">${f.severity === "warn" ? "!" : "i"}</span> ${escapeHtml(f.text)}</li>`;
+  return `<li><span class="${f.severity === "warn" ? "st-text st-warn" : "muted"}">${f.severity === "warn" ? "!" : "i"}</span> ${escapeHtml(f.text)}</li>`;
 }
 
 // --- Systeme: BIA-Hinweise und Vorschlag Wiederanlauf-Reihenfolge ----------------------------------
@@ -932,7 +896,7 @@ async function renderProcesses(panel, customer) {
       <span class="spacer"></span>
       <button type="button" class="btn btn-primary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
     </div>
-    ${warns.length ? `<div class="mt-4 callout callout-warn"><p class="mt-0 mb-2 mx-0"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p class="mt-4 mb-0 mx-0"><span class="status-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
+    ${warns.length ? `<div class="mt-4 callout callout-warn"><p class="mt-0 mb-2 mx-0"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p class="mt-4 mb-0 mx-0"><span class="st-text st-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
     ${
       processes.length === 0
         ? `<div class="mt-4 empty-state"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-secondary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
@@ -946,7 +910,7 @@ async function renderProcesses(panel, customer) {
                   <td>${criticalityBadge(p.criticality)}</td>
                   <td class="num">${fmtHours(p.mtpd_hours)}</td>
                   <td class="num">${fmtHours(p.rto_target_hours)} / ${fmtHours(p.rpo_target_hours)}</td>
-                  <td>${p.systemIds.length ? escapeHtml(p.systemIds.map((id) => sysName.get(id)).filter(Boolean).join(", ")) : `<span class="status-warn">! keine</span>`}</td>
+                  <td>${p.systemIds.length ? escapeHtml(p.systemIds.map((id) => sysName.get(id)).filter(Boolean).join(", ")) : `<span class="st-text st-warn">! keine</span>`}</td>
                   <td>${maxImpact(p) ? escapeHtml(`${maxImpact(p)} – ${bia.impactLevels[maxImpact(p)]}`) : "—"}</td>
                   <td>${orderButtons("Prozess", i, processes.length)}</td>
                   <td><span class="row-actions">
@@ -1062,7 +1026,7 @@ function renderAlarm(panel, customer) {
 function alarmLevelCardHtml(l) {
   return `<section class="card">
     <div class="card-head">
-      <h3><span class="badge ${l.level === "krise" ? "badge-danger" : l.level === "notfall" ? "badge-warn" : ""}">${escapeHtml(l.label)}</span></h3>
+      <h3><span class="badge ${l.level === "krise" ? "st-crit" : l.level === "notfall" ? "st-warn" : ""}">${escapeHtml(l.label)}</span></h3>
       <button type="button" class="btn btn-ghost btn-sm" data-alarm-edit="${escapeHtml(l.level)}" data-perm="emergency.bearbeiten">${ICON_EDIT} Bearbeiten</button>
     </div>
     ${!l.defined ? `<p class="mt-2 mb-0 mx-0 muted">Noch nicht festgelegt.</p>` : `
@@ -1074,7 +1038,7 @@ function alarmLevelCardHtml(l) {
     <p class="mt-3 mb-1 mx-0 section-label">Alarmierungskette</p>
     ${l.chain.length
       ? `<ol class="plain-list">${l.chain.map((c, i) => `<li><span class="num">${i + 1}.</span> <strong>${escapeHtml(c.name)}</strong> <span class="muted">${escapeHtml(c.role)}</span> · <span class="mono">${telLinkHtml(c.phone)}</span>${c.reachMinutes != null ? ` · erreichbar binnen ${c.reachMinutes} min` : ""}${c.availability ? ` · ${escapeHtml(c.availability)}` : ""}${c.note ? ` · ${escapeHtml(c.note)}` : ""}</li>`).join("")}</ol>`
-      : `<p class="m-0"><span class="status-warn">! keine Kette</span> <span class="muted">— wer wird angerufen?</span></p>`}
+      : `<p class="m-0"><span class="st-text st-warn">! keine Kette</span> <span class="muted">— wer wird angerufen?</span></p>`}
   </section>`;
 }
 
@@ -1123,11 +1087,11 @@ function openAlarmDialog(customer, level) {
 
 // --- Meldepflichten: Einstufung, Matrix, Vorfälle -----------------------------------------------
 const DUTY_STATE = {
-  ueberfaellig: ["status-fail", "✕", "überfällig"],
-  unverzueglich: ["status-fail", "✕", "unverzüglich"],
-  offen: ["status-warn", "!", "offen"],
+  ueberfaellig: ["st-text st-crit", "✕", "überfällig"],
+  unverzueglich: ["st-text st-crit", "✕", "unverzüglich"],
+  offen: ["st-text st-warn", "!", "offen"],
   pruefen: ["muted", "?", "prüfen"],
-  gemeldet: ["status-ok", "✓", "gemeldet"],
+  gemeldet: ["st-text st-ok", "✓", "gemeldet"],
   nicht_erforderlich: ["muted", "–", "nicht erforderlich"],
   entfaellt: ["muted", "–", "entfällt"],
   optional: ["muted", "–", "optional"],
@@ -1149,7 +1113,7 @@ async function renderDuties(panel, customer) {
     ${disclaimerHtml()}
     <div class="grid-auto" style="--col-min: 340px">
       <section class="card">
-        <div class="card-head"><h2>Einstufung</h2><span class="${s.classified ? "status-ok" : "status-warn"}">${s.classified ? "✓ eingestuft" : "! nicht eingestuft"}</span></div>
+        <div class="card-head"><h2>Einstufung</h2><span class="${s.classified ? "st-text st-ok" : "st-text st-warn"}">${s.classified ? "✓ eingestuft" : "! nicht eingestuft"}</span></div>
         <form id="profile-form" class="mt-3 field-group" novalidate>
           <div class="field-row">
             ${field(`<label for="pr-nis2">NIS2 (§ 28 BSIG)</label>`, `<select id="pr-nis2">${optionMap(kinds.nis2Classes, p.nis2_class || "")}</select>`, "Ob ein Kunde betroffen ist, hängt von Sektor und Größe ab — im Zweifel das BSI-Betroffenheitsprüfung-Werkzeug nutzen.")}
@@ -1166,7 +1130,7 @@ async function renderDuties(panel, customer) {
             ${field(`<label for="pr-deadline">Meldefrist der Police (Stunden)</label>`, `<input id="pr-deadline" type="number" min="0" step="1" value="${p.insurance_deadline_hours ?? ""}">`)}
           </div>
           ${field(`<label for="pr-notes">Hinweise</label>`, `<textarea id="pr-notes" rows="2" maxlength="2000">${escapeHtml(p.notes || "")}</textarea>`)}
-          <p id="profile-error" class="field-error" role="alert"></p>
+          <p id="profile-error" class="form-error field-error" hidden></p>
           <div class="cluster"><button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button></div>
         </form>
       </section>
@@ -1176,7 +1140,7 @@ async function renderDuties(panel, customer) {
         ${inc.incidents.length === 0 ? `<p class="m-0 muted">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
           <button type="button" class="btn btn-ghost btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
           <span class="text-xs muted">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}${i.closedAt ? ` · abgeschlossen ${fmtDateTime(i.closedAt)}${i.continueDuties ? " (Fristen laufen weiter)" : ""}` : ""}</span><br>
-          ${i.summary.overdue ? `<span class="status-fail">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="status-warn">! ${i.summary.open} offen</span>` : `<span class="status-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="text-xs muted">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
+          ${i.summary.overdue ? `<span class="st-text st-crit">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="st-text st-warn">! ${i.summary.open} offen</span>` : `<span class="st-text st-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="text-xs muted">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
         </li>`).join("")}</ul>`}
       </section>
     </div>
@@ -1196,7 +1160,7 @@ async function renderDuties(panel, customer) {
           <td>${escapeHtml(m.recipient)}${m.channel ? `<br><span class="text-xs muted">${escapeHtml(m.channel)}</span>` : ""}</td>
           <td>${escapeHtml(m.deadlineText)}</td>
           <td>${escapeHtml(m.triggerLabel)}</td>
-          <td>${m.applies ? (m.check ? `<span class="status-warn">? prüfen</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>` : `<span class="status-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>`}</td>
+          <td>${m.applies ? (m.check ? `<span class="st-text st-warn">? prüfen</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>` : `<span class="st-text st-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>`}</td>
           ${d.customMatrix ? `<td><span class="row-actions">
             <button type="button" class="btn-icon" data-duty-edit="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} bearbeiten">${ICON_EDIT}</button>
             <button type="button" class="btn-icon is-danger" data-duty-delete="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} löschen">${ICON_TRASH}</button>
@@ -1207,8 +1171,8 @@ async function renderDuties(panel, customer) {
   `;
   panel.querySelector("#profile-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const errEl = panel.querySelector("#profile-error");
-    errEl.textContent = "";
+    const form = ev.currentTarget;
+    stackDialog.clearFieldError(form);
     try {
       await api(`/api/customers/${customer.id}/profile`, {
         method: "PUT",
@@ -1227,7 +1191,7 @@ async function renderDuties(panel, customer) {
       stackDialog.notice("Einstufung gespeichert.");
       await renderCustomer(customer.id);
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(form, err.message);
     }
   });
   panel.querySelector("#duty-standard")?.addEventListener("click", async () => {
@@ -1312,7 +1276,7 @@ async function openIncidentDialog(customer, incidentId) {
     stackDialog.error(err.message);
     return;
   }
-  const overlay = openDialog(`<div id="incident-body"></div>`, { wide: true, onClose: () => { if (activeCustomerId === customer.id && activeTab === "meldepflichten") renderCustomer(customer.id); } });
+  const overlay = stackDialog.open(`<div id="incident-body"></div>`, { wide: true, label: data.incident.title || "Vorfall", onClose: () => { if (activeCustomerId === customer.id && activeTab === "meldepflichten") renderCustomer(customer.id); } });
   const body = overlay.querySelector("#incident-body");
   const render = (d) => {
     const inc = d.incident;
@@ -1339,7 +1303,7 @@ async function openIncidentDialog(customer, incidentId) {
         </tr>`).join("")}</tbody>
       </table></div>
       <h3 class="mt-4 mb-2 mx-0">Meldeprotokoll</h3>
-      ${d.log.length ? `<ul class="plain-list">${d.log.map((l) => `<li>${fmtDateTime(l.reportedAt)} · <strong>${escapeHtml(l.dutyLabel)}</strong> · <span class="${l.outcome === "gemeldet" ? "status-ok" : "muted"}">${l.outcome === "gemeldet" ? "✓" : "–"} ${escapeHtml(l.outcomeLabel)}</span> · ${escapeHtml(l.outcome === "gemeldet" ? [l.recipient, l.channel].filter(Boolean).join(", ") : l.note)}${l.reference ? ` · Az. ${escapeHtml(l.reference)}` : ""} <span class="muted">(${escapeHtml(l.reportedBy || l.createdBy)})</span></li>`).join("")}</ul>` : `<p class="muted">Noch keine Meldung protokolliert.</p>`}
+      ${d.log.length ? `<ul class="plain-list">${d.log.map((l) => `<li>${fmtDateTime(l.reportedAt)} · <strong>${escapeHtml(l.dutyLabel)}</strong> · <span class="${l.outcome === "gemeldet" ? "st-text st-ok" : "muted"}">${l.outcome === "gemeldet" ? "✓" : "–"} ${escapeHtml(l.outcomeLabel)}</span> · ${escapeHtml(l.outcome === "gemeldet" ? [l.recipient, l.channel].filter(Boolean).join(", ") : l.note)}${l.reference ? ` · Az. ${escapeHtml(l.reference)}` : ""} <span class="muted">(${escapeHtml(l.reportedBy || l.createdBy)})</span></li>`).join("")}</ul>` : `<p class="muted">Noch keine Meldung protokolliert.</p>`}
       <div class="actions"><button type="button" class="btn btn-ghost" id="ic-close">Schließen</button></div>`;
     body.querySelector("#ic-close").addEventListener("click", () => overlay.close());
     const put = async (payload) => {
@@ -1381,10 +1345,10 @@ async function openIncidentDialog(customer, incidentId) {
 
 // --- Übungen mit Nachweis -----------------------------------------------------------------------
 const EXERCISE_STATE = {
-  never: ["status-warn", "!", "noch keine Übung"],
-  due: ["status-fail", "✕", "überfällig"],
-  soon: ["status-warn", "!", "bald fällig"],
-  ok: ["status-ok", "✓", "aktuell"],
+  never: ["st-text st-warn", "!", "noch keine Übung"],
+  due: ["st-text st-crit", "✕", "überfällig"],
+  soon: ["st-text st-warn", "!", "bald fällig"],
+  ok: ["st-text st-ok", "✓", "aktuell"],
 };
 const RUN_STATUS = { offen: "offen", in_arbeit: "in Arbeit", erledigt: "erledigt", abgebrochen: "abgebrochen", nicht_gefunden: "nicht mehr vorhanden" };
 async function renderExercises(panel, customer) {
@@ -1399,7 +1363,7 @@ async function renderExercises(panel, customer) {
       <button type="button" class="btn btn-primary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
     </div>
     ${st.perScenario.length ? `<p class="mt-3 mb-0 mx-0 text-sm muted">Je Szenario: ${st.perScenario.map((s) => `${escapeHtml(s.title)} <span class="${EXERCISE_STATE[s.state][0]}">${EXERCISE_STATE[s.state][1]} ${s.nextDue ? `fällig ${fmtIsoDay(s.nextDue)}` : EXERCISE_STATE[s.state][2]}</span>`).join(" · ")}</p>` : ""}
-    ${st.openMeasures.length ? `<div class="mt-3 callout callout-warn"><strong>Offene Maßnahmen aus Übungen</strong><ul class="mt-1 mb-0 mx-0 plain-list">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "status-fail" : "status-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
+    ${st.openMeasures.length ? `<div class="mt-3 callout callout-warn"><strong>Offene Maßnahmen aus Übungen</strong><ul class="mt-1 mb-0 mx-0 plain-list">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "st-text st-crit" : "st-text st-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
     ${
       d.exercises.length === 0
         ? `<div class="mt-4 empty-state"><h2>Noch keine Übung</h2><p>Alarmierungstest (alle erreichbar?), Planspiel am Tisch (Ransomware durchspielen) oder Wiederherstellungstest (Backup zurückspielen) — mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis im Handbuch.</p><button type="button" class="btn btn-secondary" id="exercise-new-empty" data-perm="emergency.bearbeiten">Erste Übung planen</button></div>`
@@ -1410,7 +1374,7 @@ async function renderExercises(panel, customer) {
               <td>${e.performed_on ? fmtIsoDay(e.performed_on) : `<span class="muted">geplant ${fmtIsoDay(e.planned_on)}</span>`}</td>
               <td><strong>${escapeHtml(e.title)}</strong><br><span class="text-xs muted">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></td>
               <td>${escapeHtml(e.participants || "—")}</td>
-              <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "status-ok" : e.result === "maengel" ? "status-warn" : "status-fail"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
+              <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "st-text st-ok" : e.result === "maengel" ? "st-text st-warn" : "st-text st-crit"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
               <td>${e.measures ? `${escapeHtml(e.measures)}${e.measures_due ? `<br><span class="text-xs muted">bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? " · ✓ erledigt" : ""}</span>` : ""}` : "—"}</td>
               <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="text-xs muted">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : d.runbooksAvailable && !e.performed_on ? `<button type="button" class="btn btn-ghost btn-sm" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "—"}</td>
               <td><span class="row-actions">
@@ -1502,7 +1466,7 @@ async function startExerciseRun(customer, ex) {
 function checklistHtml(comp) {
   return `<ul class="checklist">${comp.items
     .map(
-      (i) => `<li class="${i.ok ? "is-ok" : "is-missing"}">${i.ok ? ICON_CHECK : ICON_CROSS}<span>${escapeHtml(i.label)}</span><span class="check-word">${i.ok ? "erfüllt" : "fehlt"}</span></li>`
+      (i) => `<li class="${i.ok ? "st-ok" : "st-crit"}">${i.ok ? ICON_CHECK : ICON_CROSS}<span>${escapeHtml(i.label)}</span><span class="check-word">${i.ok ? "erfüllt" : "fehlt"}</span></li>`
     )
     .join("")}</ul>`;
 }
@@ -1530,14 +1494,14 @@ function revisionDiffHtml(r) {
   const after = r.after || {};
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
   if (!keys.length) return "";
-  return `<details class="revision-diff"><summary>Details</summary><ul>${keys
+  return `<details class="fold is-plain revision-diff"><summary>Details</summary><div class="fold-body"><ul>${keys
     .map((k) => {
       const label = escapeHtml(REVISION_FIELD_LABELS[k] || k);
       const hasB = k in before;
       const hasA = k in after;
       return `<li>${label}: ${hasB ? `<del>${escapeHtml(revisionValue(k, before[k]))}</del>` : ""}${hasB && hasA ? " → " : ""}${hasA ? `<ins>${escapeHtml(revisionValue(k, after[k]))}</ins>` : " (entfernt)"}</li>`;
     })
-    .join("")}</ul></details>`;
+    .join("")}</ul></div></details>`;
 }
 
 function releaseCardHtml(customer, releaseData) {
@@ -1557,7 +1521,7 @@ function releaseCardHtml(customer, releaseData) {
         ? ""
         : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Freigegebene Fassungen</caption><thead><tr><th scope="col">Version</th><th scope="col">Freigegeben</th><th scope="col">Durch</th><th scope="col"><span class="sr-only">PDF</span></th></tr></thead><tbody>${list
             .map(
-              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.legacy ? `<br><span class="status-warn">! übernommen, nicht geprüft</span>` : ""}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
+              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.legacy ? `<br><span class="st-text st-warn">! übernommen, nicht geprüft</span>` : ""}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
             )
             .join("")}</tbody></table></div>`
     }
@@ -1606,7 +1570,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           </div>
           ${field(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
-          <p id="meta-error" class="field-error" role="alert"></p>
+          <p id="meta-error" class="form-error field-error" hidden></p>
           <div class="mt-3 cluster">
             <button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button>
             <span id="meta-saved" class="flash" hidden>✓ Gespeichert</span>
@@ -1616,7 +1580,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
       <div class="stack">
         ${releaseCardHtml(customer, releaseData)}
         <section class="card">
-          <div class="card-head"><h2>Vollständigkeit</h2><span><strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></span></div>
+          <div class="card-head"><h2>Vollständigkeit</h2><span><strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></span></div>
           ${checklistHtml(comp)}
         </section>
         <section class="card">
@@ -1675,8 +1639,8 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
   panel.querySelector("#mf-today").addEventListener("click", () => { panel.querySelector("#mf-reviewed").value = todayInputDate(); });
   panel.querySelector("#meta-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const errEl = panel.querySelector("#meta-error");
-    errEl.textContent = "";
+    const form = ev.currentTarget;
+    stackDialog.clearFieldError(form);
     const body = {
       valid_until: panel.querySelector("#mf-valid").value,
       last_reviewed_at: inputDateToTs(panel.querySelector("#mf-reviewed").value),
@@ -1689,7 +1653,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
       const saved = document.getElementById("meta-saved");
       if (saved) { saved.hidden = false; setTimeout(() => (saved.hidden = true), 2000); }
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(form, err.message);
     }
   });
   const dokuBtn = panel.querySelector("#doku-import-btn");
@@ -1711,7 +1675,7 @@ async function checkDokuFreshness(customerId, panel) {
     if (status.checked && status.changed) {
       banner.classList.remove("hidden");
       const n = status.openCount || 0;
-      banner.innerHTML = `<span class="status-warn">! ${n} ${n === 1 ? "Änderung" : "Änderungen"} in der Dokumentation offen</span> <span class="muted">${status.everImported ? "Noch nicht übernommen — auch bewusst abgewählte Einträge zählen, bis sie übernommen sind." : "Noch nie aus der Dokumentation übernommen."}</span>`;
+      banner.innerHTML = `<span class="st-text st-warn">! ${n} ${n === 1 ? "Änderung" : "Änderungen"} in der Dokumentation offen</span> <span class="muted">${status.everImported ? "Noch nicht übernommen — auch bewusst abgewählte Einträge zählen, bis sie übernommen sind." : "Noch nie aus der Dokumentation übernommen."}</span>`;
     }
   } catch {
     // Kein Hinweis statt Blockade (Auftrag Punkt 2).
@@ -1740,7 +1704,7 @@ function dokuImportItemHtml(it) {
   const key = `${it.table}:${it.source_key}`;
   const summary = dokuFieldSummary(it.table, it.fields);
   const before = it.existing ? dokuFieldSummary(it.table, it.existing) : null;
-  const badge = it.status === "neu" ? `<span class="badge badge-info">neu</span>` : `<span class="badge badge-warn">! geändert</span>`;
+  const badge = it.status === "neu" ? `<span class="badge badge-info">neu</span>` : `<span class="badge st-warn">! geändert</span>`;
   return `<li class="doku-import-item">
     <label class="check">
       <input type="checkbox" name="doku-import-key" value="${escapeHtml(key)}" checked>
@@ -1781,7 +1745,7 @@ async function openDokuImportDialog(customerId) {
     stackDialog.notice("Keine neuen oder geänderten Fakten in der Dokumentation gefunden.");
     return;
   }
-  const overlay = openDialog(
+  const overlay = stackDialog.open(
     `<h2>Aus ${DOKU_NAME} übernehmen</h2>
      <form id="doku-import-form">
        <p class="muted">Vorschau der Fakten aus der Dokumentation — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
@@ -1798,7 +1762,7 @@ async function openDokuImportDialog(customerId) {
          )
          .join("")}
        ${orphanedContactsHtml(orphaned)}
-       <p id="doku-import-error" class="field-error" role="alert"></p>
+       <p id="doku-import-error" class="form-error field-error" hidden></p>
        <div class="actions">
          <button type="button" class="btn btn-ghost" id="doku-import-cancel">${groups.length > 0 ? "Abbrechen" : "Schließen"}</button>
          ${groups.length > 0 ? `<button type="submit" class="btn btn-primary">Ausgewählte übernehmen</button>` : ""}
@@ -1818,11 +1782,10 @@ async function openDokuImportDialog(customerId) {
   overlay.querySelector("#doku-import-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (groups.length === 0) return;
-    const errEl = overlay.querySelector("#doku-import-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(overlay);
     const keys = [...overlay.querySelectorAll('input[name="doku-import-key"]:checked')].map((cb) => cb.value);
     if (keys.length === 0) {
-      errEl.textContent = "Bitte mindestens einen Eintrag auswählen.";
+      stackDialog.fieldError(overlay, "Bitte mindestens einen Eintrag auswählen.");
       return;
     }
     const btn = overlay.querySelector('button[type="submit"]');
@@ -1834,7 +1797,7 @@ async function openDokuImportDialog(customerId) {
       stackDialog.notice(`${result.added} neu übernommen, ${result.updated} aktualisiert.${rest}`);
       if (activeCustomerId === customerId) await renderCustomer(customerId);
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
       btn.classList.remove("is-busy");
     }
   });

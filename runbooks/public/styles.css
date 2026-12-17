@@ -64,8 +64,8 @@
 .step-check-wrap { display: flex; align-items: flex-start; padding-top: 2px; }
 /* Große Trefferfläche: das Ankreuzfeld selbst ist 24 px, die Beschriftung daneben ist mit klickbar. */
 /* Größe nur über --check-size (tokens.css nagelt width/height fest, UI-Playbook). */
-input[type="checkbox"].step-check { --check-size: 24px; margin: 0; cursor: pointer; }
-input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
+.step-check { --check-size: 24px; margin: 0; cursor: pointer; }
+.step-check:disabled { cursor: not-allowed; }
 .step-body { min-width: 0; }
 .step-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .step-title { font-weight: var(--fw-semibold); cursor: pointer; }
@@ -74,8 +74,7 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
 .step-item.is-skipped .step-title { color: var(--muted); font-style: italic; }
 .step-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
 .step-desc { margin-top: var(--space-2); font-size: var(--fs-sm); }
-.step-desc summary { cursor: pointer; color: var(--accent); font-size: var(--fs-xs); }
-.step-desc p { margin: var(--space-1) 0 0; white-space: pre-wrap; }
+.step-desc p { margin: 0; white-space: pre-wrap; }
 .step-proof { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
 .step-proof strong { color: var(--text); font-weight: var(--fw-semibold); }
 .step-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-start; margin-top: var(--space-2); }
@@ -109,12 +108,8 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
 }
 
 /* --- Versionshistorie ------------------------------------------------------------------------ */
-.version-list details { border-top: 1px solid var(--border); padding: var(--space-2) 0; }
-.version-list summary { cursor: pointer; font-weight: var(--fw-semibold); font-size: var(--fs-sm); }
-.version-list ol { margin: var(--space-2) 0 0; padding-left: 1.4rem; font-size: var(--fs-sm); }
-
-/* Dialoge mit Auswahl-Liste dürfen etwas breiter sein als das Standard-Formular. */
-.dialog-card.is-wide { max-width: 640px; }
+.version-list .fold + .fold { margin-top: var(--space-2); }
+.version-list ol { margin: 0; padding-left: 1.4rem; font-size: var(--fs-sm); }
 
 /* --- Zeitplan-Dialog: Kundenauswahl als scrollbare Ankreuzliste (viele Kunden, wenig Platz) --- */
 .pick-checks {
@@ -150,7 +145,6 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
 .audit-diff { margin: var(--space-1) 0 0; padding-left: var(--space-4); font-size: var(--fs-sm); color: var(--muted); }
 .audit-diff del { color: var(--muted); }
 .audit-diff ins { text-decoration: none; font-weight: var(--fw-semibold); color: var(--text); }
-.run-history > summary { cursor: pointer; }
 .run-history .after-completion td:first-child { border-left: 3px solid var(--warn); }
 
 /* --- Tiefe-Runde runbooks-tiefe: Liste, Formularfelder, Logik, Rückkanal ------------------------- */
