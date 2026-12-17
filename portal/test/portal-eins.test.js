@@ -328,7 +328,7 @@ for (const page of ["status", "dateien"]) {
       assert.ok(at > last, `${ref} in der richtigen Reihenfolge`);
       last = at;
     }
-    assert.match(html, /<html lang="de" data-app="portal">/);
+    assert.match(html, /<html lang="de" data-app="portal" data-formal>/);
     assert.match(html, /<div class="view-header">\s*<h1>/);
     assert.ok(html.includes('<script src="/common.js"></script>') && html.includes(`<script src="/${page}.js"></script>`) && html.includes('<script src="/footer.js"></script>'));
     assert.doesNotMatch(html, /<script>(?!<\/script>)|onclick=|style="/);
