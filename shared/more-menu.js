@@ -121,7 +121,15 @@
     }
     if (!open) return;
     if (open.list.contains(ev.target)) {
-      if (ev.target.closest('[role="menuitem"], .menu-item')) close(false);
+      if (ev.target.closest('[role="menuitem"], .menu-item')) {
+        // Der Eintrag wird gleich versteckt; ohne neues Ziel fiele der Fokus auf <body> (und ein später
+        // geöffneter Dialog gäbe ihn dorthin zurück). Hat der Eintrag den Fokus schon woandershin gesetzt
+        // (Dialog offen), bleibt er dort.
+        const { btn, list } = open;
+        const stay = list.contains(document.activeElement) || document.activeElement === document.body;
+        close(false);
+        if (stay && document.contains(btn)) btn.focus({ preventScroll: true });
+      }
       return;
     }
     close(false);

@@ -223,9 +223,23 @@
     if (typeof wanted === "string") return card.querySelector(wanted);
     return pick("[autofocus]") || pick(FIRST_FIELD) || getFocusable(card)[0] || null;
   }
+  // Kommt der Öffner aus einem Aufklappmenü (more-menu: Eintrag „Kunde anbinden", „Deaktivieren"), ist er
+  // beim Schließen versteckt und nimmt keinen Fokus an — der fiel dann auf <body>. Zurück geht es an den
+  // Knopf, der das Menü geöffnet hat.
+  function focusHome(el) {
+    const menu = el && el.closest && el.closest('[role="menu"], .more-menu-list');
+    if (!menu) return el;
+    let btn = null;
+    if (menu.id) {
+      const id = menu.id.replace(/["\\]/g, "\\$&");
+      btn = document.querySelector('[aria-controls="' + id + '"]');
+    }
+    if (!btn && menu.parentElement) btn = menu.parentElement.querySelector("[data-more-menu]");
+    return btn || el;
+  }
   function open(content, options) {
     const o = options || {};
-    const opener = o.returnFocusTo || document.activeElement;
+    const opener = focusHome(o.returnFocusTo || document.activeElement);
     const outer = active;
     const overlay = document.createElement("div");
     overlay.className = "overlay" + (o.overlayClass ? " " + o.overlayClass : "");
