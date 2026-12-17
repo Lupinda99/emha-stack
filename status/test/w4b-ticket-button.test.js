@@ -10,7 +10,7 @@ test("ticketDraftUrl liefert ohne Recht tickets.anlegen keinen Link", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
   const fn = src.slice(src.indexOf("function ticketDraftUrl"), src.indexOf("function factRowHtml"));
   assert.match(fn, /if \(!can\("tickets\.anlegen"\)\) return null;/);
-  assert.match(src, /\$\{ticketUrl \? `<a class="btn btn-ghost" href/, "der Knopf hängt an ticketUrl");
+  assert.match(src, /if \(ticketUrl\) moreItems\.push\(`<a class="menu-item" role="menuitem" href/, "der Mehr-Eintrag hängt an ticketUrl");
 });
 
 test("Die Statusseite bekommt die Rechte aller Apps (tickets.anlegen kommt in /api/me an)", () => {
