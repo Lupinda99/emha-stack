@@ -45,14 +45,14 @@ function unitPricingFieldsetHtml(c) {
     const l = lines[cls] || {};
     const unit = cls === "benutzer" ? "Benutzer" : label;
     return `<div class="field-row">
-      ${field(`<label for="co-up-${cls}-price">${escapeHtml(unit)}: Preis je Monat (€)</label>`, `<input id="co-up-${cls}-price" inputmode="decimal" value="${centsToEuroInput(l.priceCents)}" placeholder="leer = keine">`)}
+      ${field(`<label for="co-up-${cls}-price">${escapeHtml(unit)}: Preis je Monat (€)</label>`, `<input id="co-up-${cls}-price" inputmode="decimal" value="${centsToEuroInput(l.priceCents)}" aria-describedby="co-up-${cls}-price-hint">`, `<span class="hint" id="co-up-${cls}-price-hint">Leer lassen: keine Pauschale.</span>`)}
       ${field(`<label for="co-up-${cls}-min">Mindestmenge</label>`, `<input id="co-up-${cls}-min" type="number" min="0" step="1" value="${l.minQty || ""}" placeholder="0">`)}
       ${field(`<label for="co-up-${cls}-tiers">Staffel</label>`, `<input id="co-up-${cls}-tiers" value="${escapeHtml(unitTiersText(l.tiers))}" placeholder="z. B. ab 10: 45,00">`)}
       ${field(`<label for="co-up-${cls}-art">Artikel</label>`, `<input id="co-up-${cls}-art" maxlength="60" value="${escapeHtml(l.article || "")}" placeholder="wie Vertrag">`)}
     </div>`;
   }).join("");
   return `<fieldset class="field-group"><legend>Pauschalen je Gerät/Benutzer (je Monat, netto)</legend>
-    <p class="hint">Gezählt wird zum Stichtag aus doku. Vor dem Stichtag ist die Zählung vorläufig, festgeschrieben wird erst danach. Staffel: der Preis der höchsten erreichten Stufe gilt für alle Einheiten. Welche Gerätetypen als Server, Arbeitsplatz oder Netzwerkgerät zählen, stellst du unter Abrechnung → Geräteklassen ein.</p>
+    <p class="hint">Gezählt wird zum Stichtag aus ${appLabel("doku")}. Vor dem Stichtag ist die Zählung vorläufig, festgeschrieben wird erst danach. Staffel: der Preis der höchsten erreichten Stufe gilt für alle Einheiten. Welche Gerätetypen als Server, Arbeitsplatz oder Netzwerkgerät zählen, stellst du unter Abrechnung → Geräteklassen ein.</p>
     <div class="field-row">
       ${field(`<label for="co-up-day">Stichtag der Zählung</label>`, `<select id="co-up-day">${unitOptionsHtml(UNIT_COUNT_DAYS, up.countDay || "monatsletzter")}</select>`)}
       ${field(`<label for="co-up-basis">Zählbasis Geräte</label>`, `<select id="co-up-basis">${unitOptionsHtml(UNIT_BASES, up.basis || "agenten_doku")}</select>`)}
@@ -112,7 +112,7 @@ function unitCountHtml(d) {
   const head = c
     ? `<p>${c.provisional ? '<span class="badge st-warn">! vorläufig</span>' : '<span class="badge st-ok">✓ Stichtag erreicht</span>'}${c.demo ? ' <span class="badge">– Demo-Daten</span>' : ""}${c.billingRunId ? ' <span class="badge st-ok">✓ festgeschrieben</span>' : ""}${c.lateOn ? ` <span class="badge st-warn">! nachträglich am ${fmtDay(c.lateOn)}</span>` : ""}
         Monat ${escapeHtml(c.periodStart.slice(5, 7))}/${escapeHtml(c.periodStart.slice(0, 4))}, Stichtag ${fmtDay(c.countDay)}, gezählt ${escapeHtml(fmtDate(c.takenAt))}${c.takenBy ? ` von ${escapeHtml(c.takenBy)}` : ""}${c.source === "uebernommen" ? " (aus stornierter Abrechnung übernommen)" : ""}.</p>`
-    : `<p class="callout callout-warn" role="status">! Noch keine Zählung. „Jetzt zählen“ holt den Stand aus doku.</p>`;
+    : `<p class="callout callout-warn" role="status">! Noch keine Zählung. „Jetzt zählen“ holt den Stand aus ${appLabel("doku")}.</p>`;
   const lines = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Zählung je Klasse</caption>
     <thead><tr><th scope="col">Klasse</th><th scope="col" class="num">Gezählt</th><th scope="col" class="num">Berechnet</th>${withPrices ? '<th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Betrag</th>' : ""}</tr></thead>
     <tbody>${d.lines.map((l) => `<tr><td>${escapeHtml(l.label)}</td><td class="num">${l.counted == null ? "—" : l.counted}</td><td class="num">${l.qty == null ? "—" : l.qty}${l.minApplied ? ' <span class="muted text-xs">(Mindestmenge)</span>' : ""}</td>${withPrices ? `<td class="num">${l.unitPriceCents == null ? "—" : escapeHtml(fmtEuroCents(l.unitPriceCents))}</td><td class="num">${l.amountCents == null ? "—" : escapeHtml(fmtEuroCents(l.amountCents))}</td>` : ""}</tr>`).join("")}</tbody>
@@ -165,7 +165,7 @@ async function openUnitClassesDialog() {
   const overlay = openDialog(`
     <h2>Geräteklassen</h2>
     <form id="uc-classes-form" class="stack" novalidate>
-      <p class="muted">Welche Gerätetypen zählen für die Pauschalen je Gerät als Server, Netzwerkgerät oder Arbeitsplatz? Verglichen wird ein Teilwort mit Rolle, Gerätetyp und Betriebssystem aus doku, ohne Groß-/Kleinschreibung. Reihenfolge: Server, Netzwerkgerät, Arbeitsplatz. Ohne Treffer zählt ein dokumentiertes Gerät als „Sonstiges Gerät“, ein RMM-Agent als Arbeitsplatz. Gilt ab der nächsten Zählung; schon genommene Zählungen bleiben.</p>
+      <p class="muted">Welche Gerätetypen zählen für die Pauschalen je Gerät als Server, Netzwerkgerät oder Arbeitsplatz? Verglichen wird ein Teilwort mit Rolle, Gerätetyp und Betriebssystem aus ${appLabel("doku")}, ohne Groß-/Kleinschreibung. Reihenfolge: Server, Netzwerkgerät, Arbeitsplatz. Ohne Treffer zählt ein dokumentiertes Gerät als „Sonstiges Gerät“, ein RMM-Agent als Arbeitsplatz. Gilt ab der nächsten Zählung; schon genommene Zählungen bleiben.</p>
       ${rows.map(([cls, label]) => field(`<label for="uc-${cls}">${escapeHtml(label)}</label>`, `<textarea id="uc-${cls}" rows="2">${escapeHtml((d.terms[cls] || []).join(", "))}</textarea>`, `<span class="hint">Kommagetrennt.</span>`)).join("")}
       <p class="field-error form-error" hidden></p>
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="button" class="btn btn-secondary" id="uc-defaults">Vorgaben einsetzen</button><button type="submit" class="btn btn-primary">Speichern</button></div>

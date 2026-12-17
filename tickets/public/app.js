@@ -102,6 +102,7 @@ const EYE_ICON = stackIcon("eye", 14);
 const COPY_ICON = stackIcon("copy", 14);
 const CHECK_ICON = stackIcon("check", 14);
 const PLUS_ICON = stackIcon("plus", 16);
+const EDIT_ICON = stackIcon("edit", 14);
 const PRINT_ICON = stackIcon("print", 16);
 const DOWNLOAD_ICON = stackIcon("download", 16);
 const X_ICON = stackIcon("close", 12);
@@ -181,16 +182,18 @@ function statusBadge(status) {
 function priorityBadge(priority) {
   return `<span class="badge ${PRIORITY_BADGE[priority] || ""}">${PRIORITY_SIGN[priority] || ""} ${PRIORITY_LABELS[priority] || priority}</span>`;
 }
+// „ok ist leise“ (Playbook 5): ein gesunder SLA-Zustand steht als gedämpfter Text mit Zeichen, nur Abweichungen als Pille.
+const slaTag = (cls) => (cls === "st-ok" ? "st-text st-ok is-quiet" : `badge ${cls}`);
 function slaCell(t) {
   const s = t.sla;
   if (!s || !s.worst) return "—";
-  if (t.status === "geloest" || t.status === "geschlossen") return `<span class="badge ${SLA_BADGE[s.worst]}">${SLA_LABELS[s.worst]}</span>`;
+  if (t.status === "geloest" || t.status === "geschlossen") return `<span class="${slaTag(SLA_BADGE[s.worst])}">${SLA_LABELS[s.worst]}</span>`;
   const business = s.calendar === "business";
   const rest = fmtRemaining(s.remainingMs, business);
   const unit = business ? " · Restzeit in Geschäftszeit" : "";
   // SLA-Pause (Vertragsschalter): Zeichen UND Wort, der Rest steht eingefroren daneben.
-  if (s.paused) return `<span class="badge ${SLA_BADGE[s.worst]}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet${unit}">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
-  return `<span class="badge ${SLA_BADGE[s.worst]}" title="${SLA_LABELS[s.worst]}${unit}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
+  if (s.paused) return `<span class="${slaTag(SLA_BADGE[s.worst])}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet${unit}">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
+  return `<span class="${slaTag(SLA_BADGE[s.worst])}" title="${SLA_LABELS[s.worst]}${unit}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
 }
 function userLabel(username) {
   if (!username) return "—";
@@ -240,6 +243,10 @@ function tagOptionsHtml(selected, { empty = "— Tag wählen —" } = {}) {
 }
 function field(labelHtml, controlHtml, extra = "") {
   return `<div class="field">${labelHtml}${controlHtml}${extra}</div>`;
+}
+// Erklärtext einer Einstellungsseite: höchstens zwei Sätze sichtbar, der Rest hinter „Mehr dazu“ (TK-08).
+function introTextHtml(lead, more) {
+  return `<p class="muted">${lead}</p>${more ? `<details class="fold is-plain"><summary>Mehr dazu</summary><div class="fold-body"><p class="muted">${more}</p></div></details>` : ""}`;
 }
 function quotaHtml(usage) {
   if (!usage) return "—";
@@ -711,7 +718,7 @@ function setHeader(o = {}) {
             <h1>${titleHtml || escapeHtml(title)}</h1>${fav ? `<button type="button" class="fav-star" data-fav="${escapeHtml(fav)}" aria-pressed="false" title="Zu Favoriten" aria-label="Favorit"></button>` : ""}${Array.isArray(quick) && quick.length ? quickButtonsHtml(quick) : ""}
           </div>
           ${introParts ? `<p class="page-intro">${introParts}</p>` : ""}
-          ${Array.isArray(status) ? `<p class="page-status" id="hdr-status"${status.length ? "" : " hidden"}>${status.map((s) => `<span>${s}</span>`).join("")}</p>` : ""}
+          ${Array.isArray(status) ? `<p class="page-status" id="hdr-status"${status.length ? "" : " hidden"}>${status.map((s) => (s && typeof s === "object" ? `<span class="${s.cls}">${s.html}</span>` : `<span>${s}</span>`)).join("")}</p>` : ""}
           ${related ? `<div class="page-related no-print">${related}</div>` : ""}
         </div>
       </div>
@@ -764,8 +771,8 @@ function moduleStatusParts() {
   const c = window.ticketsCounts && window.ticketsCounts.get();
   if (!c || !Number.isFinite(Number(c.todayPlannedCount))) return [];
   return [
-    `<a href="#/planung?umfang=alle">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
-    `<a href="#/tickets?umfang=alle&timeDay=${encodeURIComponent(c.today || todayIso())}&timeAuthor=me">Heute erfasst <b>${fmtHm(c.todayMinutes)} h</b></a>`,
+    `<a class="hit-area" href="#/planung?umfang=alle">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
+    `<a class="hit-area" href="#/tickets?umfang=alle&timeDay=${encodeURIComponent(c.today || todayIso())}&timeAuthor=me">Heute erfasst <b>${fmtHm(c.todayMinutes)} h</b></a>`,
   ];
 }
 function refreshModuleStatus() {
@@ -961,8 +968,7 @@ async function render() {
   if (rawCustomer) {
     const localId = await resolveCustomerParam(rawCustomer);
     contextCustomerId = localId ? String(localId) : "";
-    boardFilter = { ...boardFilter, customerId: contextCustomerId };
-    if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
+    if ((tab === "tickets" && !activeTicketId) || tab === "board") ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
     else if (tab === "contracts") {
       contractFilter = { customerId: localId };
       // Einrichtung in der Kundenakte (Paket P13): `vorlage=standard` öffnet „Vertrag anlegen“
@@ -989,6 +995,9 @@ async function render() {
   // „Ansicht") nimmt navigate() denselben Query-Teil mit, darum gilt das hier für alle drei Reiter.
   const scopedTab = (tab === "tickets" || tab === "board" || tab === "planung") && !activeTicketId;
   if (scopedTab) lastListHash = location.hash || "#/tickets";
+  // Gleicher Umfang wie zuletzt (Reiter Liste ↔ Board, zurück aus der Akte): Priorität, Tag und Suche bleiben stehen —
+  // Board und Liste teilen ihre Filter (TK-03); erst ein anderer Umfang führt auf dessen Grundstand zurück.
+  const sameScope = scopedTab && (query || "") === (currentQuery || "");
   currentQuery = scopedTab ? query || "" : currentQuery;
   currentUmfang = scopedTab ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
   // Nennt die Adresse eine Ansicht, erst die Ansichten laden (saved-views.js) — so gilt ihr Filter in Liste,
@@ -1006,7 +1015,8 @@ async function render() {
     // gefährdeten Tickets, nicht nur die der zuletzt gewählten Person.
     const prefs = listPrefsOf(ticketFilter);
     for (const k of ["assignee", "teamId", "unassigned", "status"]) prefs[k] = EMPTY_FILTER[k];
-    ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...listHashFilter };
+    const kept = sameScope ? { priority: ticketFilter.priority || "", tagId: ticketFilter.tagId || "", q: ticketFilter.q || "" } : {};
+    ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...kept, ...listHashFilter };
     resolvePendingOwnView(listHashFilter);
   }
 
@@ -1620,6 +1630,8 @@ let currentQuery = "";
 // Gruppenpflege statt einer leeren Liste (Review Focus 4).
 let scopeNoTeams = false;
 // Fenstertitel: derselbe App-Name wie in Navigation und Dashboard (shared/links.js).
+// Anzeigename einer App für Texte (shared/links.js APP_NAMES): „in Dokumentation“ statt „in doku“ (TX-07).
+const appLabel = (slug) => (window.stack && typeof window.stack.appName === "function" ? window.stack.appName(slug) : slug);
 const APP_TITLE = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("tickets")) || "Service Desk";
 let filterPanelOpen = false;
 let contractsCache = [];
@@ -1927,8 +1939,7 @@ async function renderTickets() {
   if (data.tickets.length === 0) {
     const filtered = filterActive(ticketFilter);
     body.classList.remove("is-fit");
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten."}</p>${filtered || !can("tickets.anlegen") ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
-    document.getElementById("empty-new-ticket")?.addEventListener("click", () => openTicketDialog());
+    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : `Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten.${can("tickets.anlegen") ? " Das erste legst du mit „Ticket anlegen“ oben rechts an." : ""}`}</p></div>`;
     return;
   }
   const pager = data.pages > 1
@@ -2061,8 +2072,28 @@ function wireBulkBar(scope) {
 const BOARD_LIMIT = 50;
 // Zuständigkeit (Personen/Gruppen/niemand) teilt sich das Board mit der Liste (ticketFilter), damit
 // „meine Arbeitsliste" in beiden Ansichten dieselbe ist. Hier nur Kunde, Priorität, Tag, Suche.
-const EMPTY_BOARD_FILTER = { customerId: "", priority: "", tagId: "", q: "" };
-let boardFilter = { ...EMPTY_BOARD_FILTER };
+// Seit TK-03 ohne eigenen Stand: Kunde, Priorität, Tag und Suche des Boards sind die der Liste (ticketFilter) — wer von
+// der Liste zum Board wechselt, sieht dieselbe Menge, und „Zurücksetzen“ führt in beiden auf den Umfang zurück.
+const boardFilterOf = () => ({ customerId: String(ticketFilter.customerId || ""), priority: ticketFilter.priority || "", tagId: String(ticketFilter.tagId || ""), q: ticketFilter.q || "" });
+// Gelöst/Geschlossen: bei der Vorgabe „aktiv“ steht „Geschlossen“ eingeklappt (nur Zahl) — sonst überdeckt das Archiv
+// die Arbeit (Mir zugewiesen: Leiste 0, Board 25 Karten). Ein ausdrücklich gewählter Status gilt immer.
+let boardClosedOpen = false;
+const boardFoldedStatuses = (sel) => (sel && sel.statuses ? [] : boardClosedOpen ? [] : ["geschlossen"]);
+// Zahlen über dem Board mit Wort: „12 aktiv · 3 gelöst · 25 geschlossen“ (nur Gruppen mit Tickets; Spalten außerhalb der Auswahl zählen nicht).
+function boardCountParts(columns) {
+  const sum = (list) => list.reduce((n, c) => n + (c.outside ? 0 : c.total), 0);
+  const parts = [
+    { n: sum(columns.filter((c) => c.status !== "geloest" && c.status !== "geschlossen")), word: "aktiv" },
+    { n: sum(columns.filter((c) => c.status === "geloest")), word: "gelöst" },
+    { n: sum(columns.filter((c) => c.status === "geschlossen")), word: "geschlossen" },
+  ].filter((p) => p.n > 0);
+  return parts;
+}
+function boardCountHtml(columns) {
+  const parts = boardCountParts(columns);
+  if (!parts.length) return `<p class="list-count is-inline" role="status"><strong>0</strong> Tickets</p>`;
+  return `<p class="list-count is-inline" role="status">${parts.map((p, i) => (i === 0 ? `<strong>${p.n}</strong> ${p.word}` : `<span class="muted">${p.n} ${p.word}</span>`)).join(" · ")}</p>`;
+}
 // Zielspalte, die die Tastaturbedienung gerade vorschlägt: { ticketId, status } oder null.
 let boardPending = null;
 
@@ -2108,6 +2139,7 @@ async function renderBoard() {
     return;
   }
   await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags()]);
+  const boardFilter = boardFilterOf();
   const params = new URLSearchParams();
   for (const k of ["customerId", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
   for (const k of ["assignee", "teamId", "unassigned"]) if (ticketFilter[k]) params.set(k, ticketFilter[k]);
@@ -2120,10 +2152,14 @@ async function renderBoard() {
   const facetQs = new URLSearchParams(params);
   // Begrenzt die Auswahl die Spalten (Status einer Ansicht), zählen die Chips nur diese (Live-Check B2).
   if (sel.statuses) facetQs.set("status", sel.statuses.join(","));
+  // Ohne ausdrücklichen Status zählen die Zuständigkeits-Chips die aktiven Tickets — dieselbe Menge wie die Zahl der Seitenleiste
+  // (sonst steht bei „Mir zugewiesen 0“ ein Chip „Meine 28“, weil das Archiv mitzählt).
+  else facetQs.set("open", "1");
   facetQs.set("facets", "1");
   const facetsPromise = api(`/api/tickets?${facetQs}`).then((d) => d.facets).catch(() => null);
   // Eine Abfrage je Spalte: so stimmt der Zähler je Status auch dann, wenn eine Spalte länger ist
   // als eine Seite.
+  const folded = boardFoldedStatuses(sel);
   const columns = await Promise.all(
     meta.statuses.map(async (status) => {
       if (sel.statuses && !sel.statuses.includes(status)) return { status, total: 0, tickets: [], outside: true };
@@ -2131,7 +2167,7 @@ async function renderBoard() {
       qs.set("status", status);
       qs.set("sort", "priority");
       const data = await api(`/api/tickets?${qs}`);
-      return { status, total: data.total, tickets: data.tickets.slice(0, BOARD_LIMIT) };
+      return { status, total: data.total, tickets: data.tickets.slice(0, BOARD_LIMIT), folded: folded.includes(status) };
     })
   );
   const totalAll = columns.reduce((s, c) => s + c.total, 0);
@@ -2141,7 +2177,7 @@ async function renderBoard() {
   // 11.8): oben die Zuständigkeitsleiste, dann Kunde, Priorität, Suche, der Tag-Filter unter
   // „Weitere Filter", „Zurücksetzen" nur bei aktivem Filter, rechts die Zahl. Liste · Board · Planung
   // sind die Reiter unter dem Kopf.
-  const boardFiltered = Object.values(boardFilter).some(Boolean) || respKeys(ticketFilter).size > 0;
+  const boardFiltered = filterDiffersFromScope();
   view.innerHTML = `
     ${respBarHtml(facets)}
     <form class="list-toolbar is-dense no-print" id="board-filter" role="search" aria-label="Board filtern">
@@ -2158,7 +2194,7 @@ async function renderBoard() {
       <div class="list-toolbar-actions">
         ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
         ${boardFiltered ? `<button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>` : ""}
-        <p class="list-count is-inline" role="status"><strong>${totalAll}</strong> ${totalAll === 1 ? "Ticket" : "Tickets"}</p>
+        ${boardCountHtml(columns)}
       </div>
     </form>
     ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
@@ -2166,23 +2202,25 @@ async function renderBoard() {
     ${can("tickets.bearbeiten") ? `<p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>` : ""}
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
-      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder ein Ticket anlegen.</p>${can("tickets.anlegen") ? `<button type="button" class="btn btn-primary" id="board-empty-new">Ticket anlegen</button>` : ""}</div>`
+      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen${can("tickets.anlegen") ? " oder mit „Ticket anlegen“ oben rechts ein Ticket anlegen" : ""}.</p></div>`
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
-        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
-        ${c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
+        ${!c.folded && !sel.statuses && c.status === "geschlossen" && c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-hide-closed" aria-expanded="true">${STATUS_LABELS[c.status]} einklappen</button>` : ""}
+        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.folded ? `<p class="muted board-col-empty">${c.total === 0 ? "Keine Tickets." : `${c.total} ${c.total === 1 ? "Ticket" : "Tickets"} eingeklappt.`}</p>${c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-show-closed" aria-expanded="false">${STATUS_LABELS[c.status]} einblenden</button>` : ""}` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
+        ${!c.folded && c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
       </section>`).join("")}
     </div></div>`}
   `;
 
-  document.getElementById("board-empty-new")?.addEventListener("click", () => openTicketDialog());
   const apply = () => {
-    boardFilter = {
+    ticketFilter = {
+      ...ticketFilter,
       customerId: document.getElementById("b-customer").value,
       priority: document.getElementById("b-priority").value,
       tagId: document.getElementById("b-tag")?.value || "",
       q: document.getElementById("b-q").value.trim(),
+      page: 1,
     };
     renderBoard();
   };
@@ -2196,11 +2234,12 @@ async function renderBoard() {
   let qTimer;
   document.getElementById("b-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
   document.getElementById("b-reset")?.addEventListener("click", () => {
-    boardFilter = { ...EMPTY_BOARD_FILTER };
-    ticketFilter = { ...ticketFilter, ...toggleResp("all") };
+    ticketFilter = scopeBaseFilter();
     saveListPrefs(ticketFilter);
     renderBoard();
   });
+  document.getElementById("b-hide-closed")?.addEventListener("click", () => { boardClosedOpen = false; renderBoard(); });
+  document.getElementById("b-show-closed")?.addEventListener("click", () => { boardClosedOpen = true; renderBoard(); });
   document.getElementById("b-more")?.addEventListener("click", (e) => {
     const panel = document.getElementById("b-more-panel");
     const open = panel.classList.toggle("hidden") === false;
@@ -2799,6 +2838,25 @@ if (window.stackRowMenu) {
 // Hinweis der Auto-Speicherung, der eine Neuzeichnung der Ticketakte überlebt (patch() ruft
 // render(), das die Ansicht neu baut — sonst wäre die Rückmeldung sofort wieder weg).
 let pendingAutosave = null;
+// Rückmeldung am Feld (TK-04): nach dem Speichern steht „✓ gespeichert“ hinter dem geänderten Feld, bei einem Fehler
+// „✕ nicht gespeichert“ — immer Zeichen und Wort. { selector, ok } wartet auf das neu gezeichnete Feld.
+let pendingFieldMark = null;
+const PATCH_FIELD_SELECTORS = { status: "#td-status", assignee: "#td-assignee", teamId: "#td-team", priority: "#td-priority", projectId: "#td-project", contactCentralId: "#td-contact", portalMode: "#td-portal-mode" };
+function patchFieldSelector(body) {
+  const key = Object.keys(body || {}).find((k) => PATCH_FIELD_SELECTORS[k]);
+  return key ? PATCH_FIELD_SELECTORS[key] : "";
+}
+function markField(selector, ok) {
+  const el = selector && document.querySelector(selector);
+  if (!el) return;
+  document.querySelectorAll(".field-state").forEach((n) => n.remove());
+  const mark = document.createElement("span");
+  mark.className = `autosave-status field-state is-${ok ? "saved" : "error"} no-print`;
+  mark.setAttribute("role", "status");
+  mark.textContent = ok ? "✓ gespeichert" : "✕ nicht gespeichert";
+  el.insertAdjacentElement("afterend", mark);
+  if (ok) setTimeout(() => mark.remove(), 5000);
+}
 
 // Welche Verlaufseinträge zur Kundenkommunikation gehören und welche zur technischen Arbeit.
 // Alles, was der Melder sieht oder schickt, ist Kommunikation — der Rest ist Technik.
@@ -2994,7 +3052,7 @@ const INLINE_FIELDS = {
   dueAt: { label: "Fälligkeit", kind: "date" },
 };
 function inlineAttrs(field) {
-  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten" aria-describedby="inline-help"`;
+  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten (am Handy: antippen)" aria-describedby="inline-help"`;
 }
 function startInlineEdit(el) {
   const t = currentDetailTicket;
@@ -3063,7 +3121,12 @@ function startInlineEdit(el) {
     done = true;
     if (!save) {
       saver.cancel();
-      if (savedAny) { pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`; saver.dispose(); render(); } else close();
+      if (savedAny) {
+        pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`;
+        pendingFieldMark = { selector: `[data-inline="${field}"]`, ok: true };
+        saver.dispose();
+        render();
+      } else close();
       return;
     }
     if (!valid()) {
@@ -3092,6 +3155,7 @@ function startInlineEdit(el) {
     }
     if (!savedAny) { close(); return; }
     pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`;
+    pendingFieldMark = { selector: `[data-inline="${field}"]`, ok: true };
     saver.dispose();
     render();
   };
@@ -3105,7 +3169,9 @@ function startInlineEdit(el) {
 function wireInlineEditing() {
   const inAkte = () => !!(activeTicketId && currentDetailTicket);
   document.addEventListener("click", (e) => {
-    if (!(e.ctrlKey || e.metaKey) || !inAkte()) return;
+    // Ohne Strg-Taste (Handy, Tablet): Antippen genügt; ein Link im Feld (E-Mail) bleibt ein Link.
+    const touch = window.matchMedia("(pointer: coarse), (max-width: 640px)").matches;
+    if (!((e.ctrlKey || e.metaKey) || (touch && !e.target.closest("a, button"))) || !inAkte()) return;
     const el = e.target.closest("[data-inline]");
     if (!el) return;
     e.preventDefault();
@@ -3133,7 +3199,11 @@ function wireInlineEditing() {
 function nextStatusOf(t) {
   return t.status === "geloest" ? { status: "geschlossen", label: "Schließen" }
     : t.status === "geschlossen" ? { status: "offen", label: "Wieder öffnen" }
-    : { status: "geloest", label: "Abschließen" };
+    : { status: "geloest", label: "Lösen" };
+}
+// „Lösen“ benachrichtigt den Melder (Server: nur beim Wechsel auf „gelöst“); Unterzeile nur, wenn eine Mail wirklich ginge.
+function nextStatusHintHtml(t) {
+  return nextStatusOf(t).status === "geloest" && t.reporterEmail && meta.mail && meta.mail.outbound ? `<span class="menu-hint">Melder wird benachrichtigt</span>` : "";
 }
 function detailBarHtml(t, timerRunning) {
   const next = nextStatusOf(t);
@@ -3141,7 +3211,7 @@ function detailBarHtml(t, timerRunning) {
   // der Statusschritt wandern ins Menü (.is-phone, styles.css) — Live-Check 2026-10-01, B6.
   const moreItems = `
     <button type="button" class="menu-item is-phone" role="menuitem" data-bar="comment">${MAIL_ICON} Kommentar</button>
-    <button type="button" class="menu-item is-phone" role="menuitem" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
+    <button type="button" class="menu-item is-phone" role="menuitem" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}${nextStatusHintHtml(t)}</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
@@ -3149,7 +3219,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="menu-item" role="menuitem" data-bar="top">Nach oben</button>`;
   return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}">
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
-    <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
+    <button type="button" class="btn ${next.status === "geschlossen" ? "btn-secondary" : "btn-primary"} btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
@@ -3176,14 +3246,13 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning = false }) 
     ? ""
     : t.knowEntryId
     ? `<a class="menu-item" role="menuitem" href="${escapeHtml(t.knowEntryUrl || "#")}">Wissensartikel öffnen<span class="menu-hint">aus diesem Ticket</span></a>`
-    : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in know</span></button>`;
+    : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in ${appLabel("know")}</span></button>`;
   return `
     <button type="button" class="menu-item" role="menuitem" id="hdr-activity">Tätigkeit erfassen</button>
     <button type="button" class="menu-item" role="menuitem" id="hdr-timer" aria-pressed="${timerRunning}">${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
     <button type="button" class="menu-item" role="menuitem" id="hdr-comment">Kommentar schreiben</button>
     <div class="menu-sep" role="separator"></div>
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
-    <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
     <button type="button" class="menu-item" role="menuitem" id="m-plan">Termin planen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-travel">Reisezeit erfassen</button>
     <button type="button" class="menu-item" role="menuitem" id="m-material">Material hinzufügen</button>
@@ -3226,6 +3295,9 @@ function ticketStatusLineHtml(t) {
     `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Team ${escapeHtml(team)}` : ""}</span>`,
     `<span>SLA ${t.sla && t.sla.worst ? slaCell(t) : '<span class="muted">keins</span>'}</span>`,
     `<span>${t.contract ? `Vertrag ${escapeHtml(t.contract.name)}` : '<span class="muted">kein Vertrag</span>'}</span>`,
+    // Gesamtstand des Speicherns und Fehler der sofort speichernden Felder: im festen Kopf, nicht in einer scrollenden Spalte
+    // (TK-04). Der Eintrag erscheint erst mit Text (styles.css .status-live); die Rückmeldung je Feld steht am Feld selbst.
+    { cls: "status-live no-print", html: `<span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span>` },
   ];
 }
 
@@ -3305,7 +3377,12 @@ async function renderTicketDetail(id) {
     fav: `ticket:${t.id}`,
     status: ticketStatusLineHtml(t),
     related: ticketRelatedHtml(t),
-    secondary: { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"` },
+    // Gelöst: „Schließen“ ist der eine nächste Schritt und damit die Hauptaktion; sonst bleibt „Lösen“ zweitrangig
+    // (der Hauptknopf der Akte ist „Erfassen“ im Tätigkeitsformular, Knopf-Runde 2026-12-01).
+    ...(() => {
+      const btn = { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"${t.reporterEmail && meta.mail && meta.mail.outbound && next.status === "geloest" ? ' title="Der Melder wird benachrichtigt"' : ""}` };
+      return next.status === "geschlossen" ? { primary: btn } : { secondary: btn };
+    })(),
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning }),
     menuLabel: "Aktionen",
   });
@@ -3315,7 +3392,7 @@ async function renderTicketDetail(id) {
     if (!s || !s.dueAt) return "";
     // Bei Geschäftszeiten steht das Wort dabei: die Frist ist Datum + Uhrzeit, gezählt in Geschäftszeit.
     const bizNote = t.sla && t.sla.calendar === "business" ? " (Geschäftszeit)" : "";
-    return `<dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd>`;
+    return `<dt>${label}</dt><dd><span class="${slaTag(SLA_BADGE[s.state] || "")}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd>`;
   };
   const quota = t.contract && t.contract.usage && t.contract.usage.remainingMinutes != null
     ? ` <span class="muted">· ${t.contract.usage.remainingMinutes >= 0 ? `${fmtHm(t.contract.usage.remainingMinutes)} h übrig` : `${fmtHm(-t.contract.usage.remainingMinutes)} h über Kontingent`}</span>`
@@ -3333,11 +3410,10 @@ async function renderTicketDetail(id) {
   // in derselben Reihenfolge.
   view.innerHTML = `
     <div class="work-body is-fit ticket-body">
-    <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
+    <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten, am Handy antippen.</span>
     <datalist id="inline-categories">${categoryOptionsHtml()}</datalist>
     <div class="work-cols cols-121 ticket-cols">
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Eigenschaften und Details">
-        <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder Details ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
         <section class="card ticket-props-card" aria-labelledby="h-props">
           <div class="card-head"><h2 class="card-title" id="h-props">Eigenschaften</h2></div>
           <!-- Status, Zuständig, Gruppe, Priorität, Ansprechpartner, Projekt und Tags speichern sofort. -->
@@ -3352,14 +3428,12 @@ async function renderTicketDetail(id) {
                 <option value="">— kein —</option>
                 ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
               </select></dd>` : ""}
-            <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
             <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "wechseln" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
             ${projectFactHtml(t)}
             <dt id="tag-bar-label">Tags</dt><dd class="fact-tags">
               <span class="tags" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
               ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
             </dd>
-            <dt>SLA-Rest</dt><dd>${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</dd>
           </dl>
         </section>
         ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" data-fold="portal"${handyFold} aria-labelledby="h-portal">
@@ -3373,7 +3447,7 @@ async function renderTicketDetail(id) {
         <!-- „Melder & Details" und „SLA" in einer Karte (Nutzerwunsch 2026-09-23), seit dem Umbau als
              .kv-list wie die Geräteseite. -->
         <section class="card side-card" data-fold="side-details"${handyFold} aria-labelledby="h-details">
-          <div class="card-head"><h2 class="card-title" id="h-details">Details</h2></div>
+          <div class="card-head"><h2 class="card-title" id="h-details">Details</h2>${can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="m-edit" title="Titel, Melder, Kategorie, Fälligkeit und mehr bearbeiten">${EDIT_ICON} Bearbeiten</button>` : ""}</div>
           <dl class="kv-list">
             <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd>
             <dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd>
@@ -3384,6 +3458,7 @@ async function renderTicketDetail(id) {
             <dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "st-text st-crit" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd>
             ${t.resolvedAt ? `<dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd>` : ""}
             ${t.closedAt ? `<dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd>` : ""}
+            <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
             ${t.contract && t.contract.usage ? `<dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd>` : ""}
           </dl>
           <h3 class="kv-heading">SLA</h3>
@@ -3401,7 +3476,7 @@ async function renderTicketDetail(id) {
         ${aiSuggestionCardHtml(t)}
         ${knowPromptCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
-          <h2 class="card-title" id="h-desc">Beschreibung</h2>
+          <div class="card-head"><h2 class="card-title" id="h-desc">Beschreibung</h2>${can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="desc-edit" title="Beschreibung bearbeiten (Strg+Klick oder F2)">${EDIT_ICON} Bearbeiten</button>` : ""}</div>
           ${t.description
             ? `<div class="ticket-description desc-clamp inline-field" id="desc-text" ${inlineAttrs("description")}>${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
             : `<p class="muted inline-field" ${inlineAttrs("description")}>Keine Beschreibung.</p>`}
@@ -3554,9 +3629,16 @@ async function renderTicketDetail(id) {
         return true;
       }
       pendingAutosave = `Gespeichert ✓ ${autosaveTime()}`;
+      pendingFieldMark = { selector: patchFieldSelector(body), ok: true };
       render();
       return true;
     } catch (err) {
+      markField(patchFieldSelector(body), false);
+      // Das Feld zeigt wieder den gespeicherten Wert — „✕ nicht gespeichert“ neben einem geänderten Wert wäre irreführend.
+      for (const [key, value] of [["priority", t.priority], ["assignee", t.assignee || ""], ["teamId", t.teamId || ""], ["contactCentralId", t.contactCentralId || ""], ["portalMode", t.portalMode]]) {
+        const field = key in body && document.querySelector(PATCH_FIELD_SELECTORS[key]);
+        if (field && value != null) field.value = String(value);
+      }
       setAutosave("error", "Speichern fehlgeschlagen ✕");
       showStatusError(err.message);
       window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
@@ -3564,6 +3646,7 @@ async function renderTicketDetail(id) {
     }
   }
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
+  if (pendingFieldMark) { markField(pendingFieldMark.selector, pendingFieldMark.ok); pendingFieldMark = null; }
   // Rückfrage vorm Lösen/Schließen (Nutzerwunsch 2026-09-23): jeder Weg zu „geloest"/„geschlossen"
   // läuft hier durch — Status-Select, Aktionsleisten-Knopf. Bricht der Nutzer ab, ändert sich nichts.
   // Liefert false (abgebrochen, oder die Zeit wird gerade erfasst und der Abschluss danach wiederholt)
@@ -3652,7 +3735,7 @@ async function renderTicketDetail(id) {
     // springt die Ansicht zur Liste, und sie fehlte im Leistungsnachweis.
     const actForm = document.getElementById("act-form");
     const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
-    if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
+    if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem " + closeVerb + "? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: `Trotzdem ${closeVerb}` }))) return false;
     // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen. „Nein“
     // bricht nicht ab — dann wird nur dieses Ticket gelöst bzw. geschlossen.
     const openChildren = (t.children || []).filter((c) => c.status !== "geloest" && c.status !== "geschlossen");
@@ -3774,7 +3857,9 @@ async function renderTicketDetail(id) {
       showStatusError(err.message);
     }
   });
-  document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
+  document.getElementById("m-edit")?.addEventListener("click", () => openTicketDialog(t));
+  // Eingeklappte Karte erst öffnen — sonst stünde das Eingabefeld unsichtbar im verborgenen Kartenkörper.
+  document.getElementById("desc-edit")?.addEventListener("click", () => { window.stackFold.open("desc", view); const el = document.querySelector("[data-inline=description]"); if (el) startInlineEdit(el); });
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
   document.getElementById("m-protocol").addEventListener("click", () => openProtocolDialog(t, render));
@@ -4316,8 +4401,7 @@ async function renderCustomers() {
   document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; render(); });
   const body = document.getElementById("customers-body");
   if (customersCache.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.</p><button type="button" class="btn btn-secondary" id="empty-new-customer">Ersten Kunden anlegen</button></div>`;
-    document.getElementById("empty-new-customer").addEventListener("click", () => openCustomerDialog(null));
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.${can("kunden.verwalten") ? " Den ersten legst du mit „Kunde anlegen“ oben rechts an." : ""}</p></div>`;
     return;
   }
   if (rows.length === 0) {
@@ -4381,7 +4465,7 @@ function openCustomerDialog(existing) {
       </div>
       ${field(`<label for="cu-notes">Notizen</label>`, `<textarea id="cu-notes" rows="3" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       ${existing ? `<div class="field">
-        <label class="switch-line"><input type="checkbox" role="switch" id="cu-csat" aria-describedby="cu-csat-hint" ${c.csatEnabled ? "checked" : ""}> <span>Zufriedenheitsabfrage per Mail nach Abschluss</span></label>
+        <label class="switch-line"><input type="checkbox" role="switch" id="cu-csat" aria-describedby="cu-csat-hint" ${c.csatEnabled ? "checked" : ""}> <span>Zufriedenheitsabfrage per Mail nach dem Schließen</span></label>
         <p class="muted text-xs" id="cu-csat-hint">Beim Schließen eines Tickets bekommt der Ansprechpartner mit Portalzugang eine Mail mit Link zur Bewertung im Kundenportal (höchstens eine je Ticket und je Kontakt in 7 Tagen). Vorgabe: aus.</p>
       </div>` : ""}
       <p class="field-error form-error" hidden></p>
@@ -4483,8 +4567,7 @@ async function renderContracts() {
   const prefill = takeContractPrefill();
   if (prefill) openContractDialog(null, prefill);
   if (data.contracts.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p>${can("vertraege.verwalten") ? `<button type="button" class="btn btn-secondary" id="empty-new-contract">Ersten Vertrag anlegen</button>` : ""}</div>`;
-    document.getElementById("empty-new-contract")?.addEventListener("click", () => openContractDialog(null));
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.${can("vertraege.verwalten") ? " Den ersten legst du mit „Vertrag anlegen“ oben rechts an." : ""}</p></div>`;
     return;
   }
   const byCustomer = new Map();
@@ -4562,10 +4645,10 @@ async function openContractDialog(existing, prefill = null) {
       ${can("preise.sehen") ? `<fieldset class="field-group"><legend>Abrechnung (Beträge netto)</legend>
         <div class="field-row">
           ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" inputmode="decimal" value="${centsToEuroInput(c.hourlyRateCents)}" placeholder="95,00">`, `<span class="hint">Einzelabrechnung: jede Stunde. Stundenpaket: Mehrstunden, wenn kein eigener Satz.</span>`)}
-          ${field(`<label for="co-fee">Pauschale je Periode (€)</label>`, `<input id="co-fee" inputmode="decimal" value="${centsToEuroInput(c.periodFeeCents)}" placeholder="leer = keine">`)}
+          ${field(`<label for="co-fee">Pauschale je Periode (€)</label>`, `<input id="co-fee" inputmode="decimal" value="${centsToEuroInput(c.periodFeeCents)}" aria-describedby="co-fee-hint">`, `<span class="hint" id="co-fee-hint">Leer lassen: keine Pauschale.</span>`)}
         </div>
         <div class="field-row">
-          ${field(`<label for="co-overage">Mehrstundensatz (€)</label>`, `<input id="co-overage" inputmode="decimal" value="${centsToEuroInput(c.overageRateCents)}" placeholder="leer = Stundensatz">`, `<span class="hint">Nur Stundenpaket: Stunden über dem Kontingent.</span>`)}
+          ${field(`<label for="co-overage">Mehrstundensatz (€)</label>`, `<input id="co-overage" inputmode="decimal" value="${centsToEuroInput(c.overageRateCents)}" aria-describedby="co-overage-hint">`, `<span class="hint" id="co-overage-hint">Nur Stundenpaket: Stunden über dem Kontingent. Leer lassen: der Stundensatz gilt.</span>`)}
           ${field(`<label for="co-tax">Steuersatz</label>`, `<select id="co-tax">${[[1900, "19 %"], [700, "7 %"], [0, "0 % (steuerfrei/Reverse Charge)"]].map(([v, l]) => `<option value="${v}" ${(c.taxRateBp ?? 1900) === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         </div>
         ${field(`<label for="co-article">Artikel im Buchhaltungssystem</label>`, `<input id="co-article" maxlength="60" value="${escapeHtml(c.billingArticle || "")}" placeholder="optional, z. B. WARTUNG-10">`)}
@@ -4777,8 +4860,8 @@ async function loadReport({ focusInvoice = false } = {}) {
     </div>
     <ul class="kpi-grid" aria-label="Summen">
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.minutes)} h</span><span class="kpi-label">Erfasst (${r.totals.entries} Tätigkeiten)</span></div></li>
-      <li><div class="kpi st-ok"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
-      <li><div class="kpi st-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
+      <li><div class="kpi ${r.totals.billableMinutes ? "st-ok" : "is-quiet"}"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
+      <li><div class="kpi ${r.totals.billedMinutes ? "st-ok" : "is-quiet"}"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
     </ul>
     ${r.contracts.length > 0 ? `<section class="card mt-4"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
@@ -5024,7 +5107,7 @@ async function loadMonatsbericht() {
     </div>` : ""}
     <ul class="kpi-grid" aria-label="Tickets im Monat">
       <li><div class="kpi"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
-      <li><div class="kpi st-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
+      <li><div class="kpi ${t.closed ? "st-ok" : "is-quiet"}"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
     </ul>
     <section class="card mt-4">
@@ -5290,7 +5373,10 @@ function pct(value) {
   return value == null ? "—" : `${value.toLocaleString("de-DE")} %`;
 }
 // Jede Zahl bekommt ihr Wort: „3 Tickets", „66,7 % eingehalten" — nie eine nackte Ziffer.
+// Eine Kennzahl mit Wert 0 (oder ohne Wert) ist nie grün: „is-quiet“ statt der Stufe (ID-03, Playbook „ok ist leise“).
+const kpiClass = (value, cls = "") => (value == null || value === "—" || Number(value) === 0 ? "is-quiet" : cls);
 function statTile(label, value, word, cls = "") {
+  if (cls === "st-ok") cls = kpiClass(value, cls);
   return `<li><div class="kpi${cls ? ` ${cls}` : ""}"><span class="kpi-value">${value}</span><span class="kpi-label">${escapeHtml(label)}</span>${word ? `<span class="kpi-meta">${escapeHtml(word)}</span>` : ""}</div></li>`;
 }
 
@@ -5561,7 +5647,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="tpl">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
-      <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Team, Tags und eine Liste von Aufgaben. Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“; Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.</p>
+      ${introTextHtml("Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Team, Tags und eine Liste von Aufgaben. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“.", "Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.")}
       ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen. Mit „Vorlage anlegen“ oben rechts entsteht die erste.</p>` : `<div class="table-wrap"><table class="data-table is-compact"><caption class="sr-only">Vorlagen</caption>
         <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Team</th><th scope="col" class="num">Aufgaben</th><th scope="col">Tags</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${templates.templates.map((t) => `<tr data-row-menu="">
@@ -5604,7 +5690,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="aut">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
-      <p class="muted">Eine Regel prüft Bedingungen (Gruppen mit UND, untereinander ODER) und führt dann mehrere Aktionen der Reihe nach aus — Team, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Auslöser: Anlegen, Änderung, Antwort des Kunden, Zeitsteuerung. Ohne Bedingung gilt sie für jedes Ticket. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
+      ${introTextHtml("Eine Regel prüft Bedingungen und führt dann mehrere Aktionen der Reihe nach aus. Auslöser sind Anlegen, Änderung, Antwort des Kunden und Zeitsteuerung; ohne Bedingung gilt sie für jedes Ticket.", "Bedingungen stehen in Gruppen (innerhalb einer Gruppe UND, untereinander ODER). Aktionen: Team, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …“) prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.")}
       ${rmmStatusHtml(rmmStatus, hasRmmRules)}
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln. Mit „Regel anlegen“ oben rechts entsteht die erste.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zuletzt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -5839,7 +5925,7 @@ function alertSettingsHtml(a) {
         <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben (nur Tickets ohne zugeordneten Kunden)</label>
         <p class="hint">Für Kunden entscheidet der Schalter „Automatisch schließen bei Entwarnung“ in der Kundenakte (Vorgabe: an). Diese Einstellung gilt nur noch für Alarm-Tickets ohne Kunden (Unzugeordnet). „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als Erholung.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-resolve-source" ${a.resolveSourceOnClose ? "checked" : ""}> RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird</label>
-        <p class="hint">Vorgabe: an. Wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in doku mit auf; aus: der Alarm bleibt in doku offen. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
+        <p class="hint">Vorgabe: an. Wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in ${appLabel("doku")} mit auf; aus: der Alarm bleibt in ${appLabel("doku")} offen. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
         <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>
@@ -6380,15 +6466,15 @@ function autFlowProblem(state, trigger) {
 }
 
 function autProbeHtml(r) {
-  const yes = (ok) => (ok ? '<span class="st-text st-ok">✓</span>' : '<span class="st-text st-crit">✗</span>');
+  const yes = (ok) => (ok ? '<span class="st-text st-ok">✓</span>' : '<span class="st-text st-crit">✕</span>');
   const effects = { wirkt: '<span class="st-text st-ok">✓ würde ausgeführt:</span>', ohne_wirkung: '<span class="st-text st-none">– ohne Wirkung (schon so):</span>', wartet: '<span class="st-text st-warn">⏸ wartet:</span>', spaeter: '<span class="st-text st-none">… danach, falls die Bedingung noch gilt:</span>', uebersprungen: '<span class="st-text st-warn">! übersprungen:</span>' };
   const conds = r.groups.length === 0 && !r.daysCheck
     ? `<p class="muted">Keine Bedingung — die Regel gilt für jedes Ticket.</p>`
-    : `${r.groups.map((g, gi) => `<div class="stack"><strong>${g.ok ? "✓" : "✗"} Gruppe ${gi + 1}: ${g.ok ? "alle Bedingungen treffen zu" : "nicht alle Bedingungen treffen zu"}</strong><ul>${g.conditions.map((c) => `<li>${yes(c.ok)} ${escapeHtml(c.text)}</li>`).join("")}</ul></div>`).join(r.groups.length > 1 ? '<p class="hint">ODER</p>' : "")}
+    : `${r.groups.map((g, gi) => `<div class="stack"><strong>${g.ok ? "✓" : "✕"} Gruppe ${gi + 1}: ${g.ok ? "alle Bedingungen treffen zu" : "nicht alle Bedingungen treffen zu"}</strong><ul>${g.conditions.map((c) => `<li>${yes(c.ok)} ${escapeHtml(c.text)}</li>`).join("")}</ul></div>`).join(r.groups.length > 1 ? '<p class="hint">ODER</p>' : "")}
        ${r.daysCheck ? `<p>${yes(r.daysCheck.ok)} Seit ${r.daysCheck.days} Tag(en) unverändert</p>` : ""}`;
   return `
     <p><strong>${escapeHtml(r.ticket.label)}</strong> ${escapeHtml(r.ticket.title)} — Auslöser „${escapeHtml(r.triggerLabel)}“</p>
-    <p><strong>${r.matched ? '<span class="st-text st-ok">✓ Die Regel würde greifen.</span>' : '<span class="st-text st-crit">✗ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
+    <p><strong>${r.matched ? '<span class="st-text st-ok">✓ Die Regel würde greifen.</span>' : '<span class="st-text st-crit">✕ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
     ${conds}
     ${r.matched ? `<p><strong>Aktionen</strong></p><ol>${r.steps.map((s) => `<li>${effects[s.effect] || ""} ${escapeHtml(s.text)}${s.note ? ` — ${escapeHtml(s.note)}` : ""}</li>`).join("")}</ol>` : ""}
     <p class="hint">Probelauf: es wurde nichts geändert.</p>`;
@@ -6720,7 +6806,6 @@ setTimeout(() => resolveCustomerContext(), 3000);
     const localId = await resolveCustomerParam(ev.detail && ev.detail.id);
     const changedContext = String(contextCustomerId || "") !== String(localId || "");
     contextCustomerId = localId ? String(localId) : "";
-    boardFilter = { ...boardFilter, customerId: contextCustomerId };
     // Erstladen: render() wartet auf die Shell (shellCustomerPromise) und wendet danach die Adresse an — hier nur den
     // Kunden merken. Würde der Filter hier neu gebaut und die Liste gleich geladen, gingen die Adressfilter (Ansicht,
     // Heute erfasst, Nicht zugewiesen …) verloren: die Liste zeigte alle Tickets, Kopf und Leiste nannten die Ansicht.
@@ -6759,7 +6844,6 @@ setTimeout(() => resolveCustomerContext(), 3000);
       const localId = await resolveCustomerParam(shellCustomer.id);
       if (localId) {
         contextCustomerId = String(localId);
-        boardFilter = { ...boardFilter, customerId: contextCustomerId };
         // Auch die Liste (Umbau Arbeitsansichten 2026-09-30): die Zahlen der Seitenleiste zählen mit
         // diesem Kunden — ohne ihn zeigte die Liste beim ersten Laden alle Kunden (Zahl ≠ Liste).
         if (!ticketFilter.customerId) ticketFilter = { ...ticketFilter, customerId: contextCustomerId };

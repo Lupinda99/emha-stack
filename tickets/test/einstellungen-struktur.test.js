@@ -44,7 +44,7 @@ test("Kopf der Einstellungen: H1 = Bereichsname, Einleitung je Seite, Bereiche a
   assert.match(head, /setSettingsSub\(key\)/);
   assert.doesNotMatch(app, /setSettingsNav|side-nav-layout|settings-nav/);
   const html = read("index.html");
-  assert.match(html, /<nav class="tabs is-pills" id="settings-sub"/);
+  assert.match(html, /<nav class="tabs is-pills is-sub" id="settings-sub"/);
   assert.doesNotMatch(html, /side-nav/);
 });
 

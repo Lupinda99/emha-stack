@@ -307,7 +307,7 @@ function validateTicketPatch(body) {
   // Begleitwunsch zum Lösen/Schließen (W0-4): was mit noch anstehenden, geplanten Terminen geschieht.
   // Nur "absagen" ändert etwas; ohne den Wunsch bleiben zukünftige Termine unangetastet.
   if (b.appointmentsOnClose !== undefined) {
-    if (!["absagen", "belassen"].includes(b.appointmentsOnClose)) return { error: "Termine beim Abschließen: absagen oder belassen" };
+    if (!["absagen", "belassen"].includes(b.appointmentsOnClose)) return { error: "Termine beim Lösen oder Schließen: absagen oder belassen" };
     out.appointmentsOnClose = b.appointmentsOnClose;
   }
   // Problem-Ticket (Paket D2): offene Einzelfälle beim Lösen/Schließen mitnehmen — nur ausdrücklich.

@@ -179,8 +179,9 @@ Pause über das Wochenende verschiebt die Frist nur um die Stunden, die in deine
 Die Liste ist die Startseite des Service Desk. Links steht die **Seitenleiste** (alle Einträge
 stehen unter [Seitenleiste im Service Desk](kapitel:anmelden-und-bedienen#seitenleiste-im-service-desk)).
 Sie legt fest, **wessen** Tickets du siehst: *Mir zugewiesen*, *Meine Teams*, *Alle Tickets*,
-*Nicht zugewiesen* oder *SLA gerissen*. Die Zahl daneben ist genau die Zahl der Tickets in der
-Liste dahinter. „Meine Teams“ meint die Teams, in denen du Mitglied bist (Einstellungen →
+*Nicht zugewiesen* oder *SLA gerissen*. Die Zahl daneben zählt die **aktiven** Tickets (neu, offen,
+wartet auf Kunde), ein Hinweistext am Eintrag sagt es auch („Mir zugewiesen: 3 aktive Tickets“);
+gelöste und geschlossene zählen nicht mit. „Meine Teams“ meint die Teams, in denen du Mitglied bist (Einstellungen →
 Stammdaten → Teams). Teams hießen früher „Gruppen“.
 
 Der **Kopf** der Seite nennt den gewählten Umfang als Überschrift, bei einer gewählten Ansicht
@@ -213,7 +214,12 @@ Zeilenende oder Rechtsklick).
 
 Das **Board** zeigt dieselben Tickets als Spalten je Status, über die volle Breite; ab etwa 1180
 Pixel scrollt jede Spalte für sich. Oben steht die Zeile **Zuständig** (Alle, Meine, Nicht
-zugewiesen, Gruppen, Personen), darunter die Werkzeugleiste mit Kunde, Priorität und Suche. Karten
+zugewiesen, Gruppen, Personen), darunter die Werkzeugleiste mit Kunde, Priorität und Suche. Das Board
+übernimmt Umfang und Filter der Liste (ein gemeinsamer Stand: wer die Suche oder die Priorität
+wechselt, findet sie in beiden wieder). Über den Spalten steht die Zählung mit Wort, zum Beispiel
+*12 aktiv · 3 gelöst · 25 geschlossen*. **Geschlossen** steht eingeklappt (nur die Zahl) und lässt
+sich mit **Geschlossen einblenden** öffnen; wählst du ausdrücklich den Status Geschlossen, ist
+sie immer offen. Auch die eingeklappte Spalte nimmt Karten an. Karten
 lassen sich mit der Maus, der Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal
 (Status, Zuständig, Tags …) gibt es die **Mehrfachauswahl** in der Liste.
 
@@ -342,16 +348,21 @@ untereinander.
 **Der Kopf** zeigt den Pfad (Service Desk › Umfang der zuletzt geöffneten Liste › T-1035), den
 Titel mit einem schmalen Streifen für den SLA-Zustand und dahinter den **Stern** (Favorit).
 Darunter steht die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen nur
-der nächste Schritt (**Abschließen**; bei einem gelösten Ticket **Schließen**, bei einem
+der nächste Schritt (**Lösen**; bei einem gelösten Ticket **Schließen** als Hauptknopf, bei einem
 geschlossenen **Wieder öffnen**) und das Menü **Aktionen**. Dort stehen oben **Tätigkeit
 erfassen**, **Zeit messen** und **Kommentar schreiben**, darunter alles Seltenere.
 
 **Die Spalten:**
 
 - **Links** die **Eigenschaften** (Status, Zuständig, Gruppe, Priorität, Kunde, Ansprechpartner,
-  Vertrag mit Restkontingent, Gerät, Projekt, Tags, SLA-Rest; sie speichern sofort), bei Kunden
-  mit Portal die Karte **Im Kundenportal** und die **Details** (Melder, Kategorie, Quelle,
-  Zeitpunkte) samt den SLA-Fristen.
+  Gerät, Projekt, Tags; sie speichern sofort), bei Kunden mit Portal die Karte **Im Kundenportal**
+  und die **Details** (Melder, Kategorie, Quelle, Zeitpunkte, Vertrag mit Restkontingent) samt den
+  SLA-Fristen. SLA und Vertrag stehen außerdem in der Statuszeile des Kopfs, sonst nirgends.
+  Jede sofort speichernde Änderung bestätigt das Feld selbst („✓ gespeichert“, bei einem Fehler
+  „✕ nicht gespeichert“); der Gesamtstand steht in der Statuszeile des Kopfs. Titel, Beschreibung
+  und Details bearbeitest du über **Bearbeiten** an der Karte **Beschreibung** (direkt im Feld)
+  bzw. **Details** (Dialog mit allen Stammfeldern), mit Strg+Klick oder F2 auf dem Feld, am Handy
+  durch Antippen.
 - **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
   **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
 - **Rechts** bei einem Ticket mit Gerät zuerst die Karte **Gerät** (siehe [Gerät im Ticket](#geraet-im-ticket)),
@@ -376,7 +387,7 @@ Aktionsleiste mit **Tätigkeit erfassen**, **Kommentar**, dem nächsten Schritt 
 5. **Zeit erfassen**: das Formular unter **Tätigkeiten** in der Mitte, Minuten, abrechenbar ja oder
    nein, kurze Beschreibung. Oder über **Aktionen → Zeit messen** die Stoppuhr starten.
    „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst beim Absenden.
-6. **Lösen**: der Knopf **Abschließen** im Kopf. Der Melder bekommt die Lösungsmeldung, sofern
+6. **Lösen**: der Knopf **Lösen** im Kopf (Status **Gelöst**). Der Melder bekommt die Lösungsmeldung, sofern
    Mailversand eingerichtet ist.
 
 Das Menü **Aktionen** bündelt den Rest: Beobachten, Bearbeiten, Termin planen, Reisezeit, Material,
@@ -603,7 +614,7 @@ je Ticket, nur der Melder, siehe [Kundenportal einrichten](kapitel:kundenportal-
 Damit der Kunde daran erinnert wird und du die Zahlen im Blick hast, gibt es:
 
 - **Abfrage per Mail.** Unter **Kunden → Kunde bearbeiten** schaltest du je Kunde
-  **„Zufriedenheitsabfrage per Mail nach Abschluss“** ein (Vorgabe: aus). Schließt du dann ein
+  **„Zufriedenheitsabfrage per Mail nach dem Schließen“** ein (Vorgabe: aus). Schließt du dann ein
   Ticket, bekommt der Ansprechpartner des Tickets eine Mail mit Ticketnummer, Betreff und Link ins
   Portal. Bedingung: der Kunde hat das Portal, der Ansprechpartner hat Zugang und hat die Mails
   unter „Mein Profil“ nicht abgeschaltet, und das Ticket ist im Portal sichtbar. Höchstens **eine

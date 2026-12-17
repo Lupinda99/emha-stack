@@ -388,7 +388,7 @@ function quickActivityFormHtml(t, prefill = {}) {
       ${subcategoryFieldHtml("act", prefill.location || lastSubcategoryChoice || "remote")}
       ${durationFieldHtml("act", prefill.minutes ? fmtHm(prefill.minutes) : "")}
       ${subjectControlHtml("act")}
-      <div class="act-submit"><button type="submit" class="btn btn-primary">${PLUS_ICON} Erfassen</button></div>
+      <div class="act-submit"><button type="submit" class="btn ${t.status === "geloest" ? "btn-secondary" : "btn-primary"}">${PLUS_ICON} Erfassen</button></div>
     </div>
     <details class="fold act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="fold-count">Datum, Von–Bis, Mitarbeiter, interne Notiz</span></summary>
       <div class="fold-body">${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}</div>

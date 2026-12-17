@@ -20,6 +20,7 @@ require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem ander
 require("@emha/stack-core/customers-caller").install({ app: "tickets" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { appName } = require("@emha/stack-core/app-names");
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -1791,7 +1792,7 @@ function createApp(options = {}) {
     return db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ? AND done = 0").get(row.id).n;
   }
   function tasksOpenMessage(n) {
-    return `Es ${n === 1 ? "ist noch 1 Aufgabe" : `sind noch ${n} Aufgaben`} offen. Das Ticket lässt sich nur mit ausdrücklicher Bestätigung abschließen.`;
+    return `Es ${n === 1 ? "ist noch 1 Aufgabe" : `sind noch ${n} Aufgaben`} offen. Das Ticket lässt sich nur mit ausdrücklicher Bestätigung lösen oder schließen.`;
   }
 
   // Von APPT.registerAppointmentRoutes gesetzt (weiter unten); wird nur zur Laufzeit einer Anfrage gelesen.
@@ -4194,7 +4195,7 @@ function createApp(options = {}) {
       customerId: row.customer_id, from: UP.monthStartOf(today), to: today, fetchCounts: fetchUnitCounts,
       isDemo: BILLING.isDemoCustomer(db, row.customer_id), actor: authUser(req).username, force: true, onlyContractId: row.id,
     });
-    if (!r.taken && r.failed) return res.status(503).json({ error: `Zählung aus doku nicht möglich (${r.failed}). Ist der Kunde in doku angelegt und doku erreichbar?` });
+    if (!r.taken && r.failed) return res.status(503).json({ error: `Zählung aus ${appName("doku")} nicht möglich (${r.failed}). Ist der Kunde in ${appName("doku")} angelegt und ${appName("doku")} erreichbar?` });
     const overview = UP.currentOverview(db, q.contract.get(row.id), today);
     const list = overview.count ? UP.countRow(db.prepare("SELECT * FROM device_counts WHERE id = ?").get(overview.count.id), { withList: true }).list : [];
     res.json({ contractId: row.id, contractName: row.name, ...overview, list });
@@ -5091,7 +5092,7 @@ function createApp(options = {}) {
       const blocked = rows.filter((r) => r.status !== changes.status && openRequiredTasks(r) > 0);
       if (blocked.length) {
         return res.status(409).json({
-          error: `Offene Pflicht-Aufgaben bei ${blocked.map((r) => ticketLabel(r.number)).join(", ")}. Diese Tickets lassen sich nur einzeln in der Ticketakte mit Bestätigung abschließen.`,
+          error: `Offene Pflicht-Aufgaben bei ${blocked.map((r) => ticketLabel(r.number)).join(", ")}. Diese Tickets lassen sich nur einzeln in der Ticketakte mit Bestätigung lösen oder schließen.`,
           code: "tasks_open", ticketIds: blocked.map((r) => r.id),
         });
       }

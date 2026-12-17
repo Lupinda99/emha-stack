@@ -303,8 +303,14 @@
 .portal-mode-line > label { font-weight: var(--fw-semibold); }
 .fact-select { width: auto; min-width: 9rem; min-height: 36px; padding-block: 2px; font-size: var(--fs-sm); }
 .fact-tags .fact-select { min-width: 7rem; }
-.autosave-line { display: flex; flex-wrap: wrap; gap: var(--space-3); min-height: 1.4em; margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
-.autosave-line .field-error { margin: 0; }
+/* Gesamtstand des Speicherns im Kopf der Akte (TK-04): ein Eintrag der Statuszeile, der erst mit Text erscheint. */
+.page-status > .status-live:not(:has(> :not(:empty))) { display: none; }
+.status-live .field-error { margin: 0; }
+/* Nach „✕ Speichern fehlgeschlagen“ trägt die Ursache kein zweites Zeichen. */
+.status-live .autosave-status.is-error ~ .field-error { margin-left: var(--space-2); }
+.status-live .autosave-status.is-error ~ .field-error::before { content: none; }
+/* Rückmeldung am Feld („✓ gespeichert“ hinter dem geänderten Feld). */
+.field-state { margin-left: var(--space-2); font-size: var(--fs-xs); }
 
 /* Karten der Hauptspalte: Überschrift als h2 in Kartengröße (die Seite hat genau ein h1). */
 .card-title { margin: 0; font-size: var(--fs-md); }
@@ -444,7 +450,6 @@
 .ctrl-held .inline-field { outline: 1px dashed var(--accent); outline-offset: 3px; cursor: text; }
 .inline-editor { display: block; width: 100%; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 0.3rem 0.5rem; resize: vertical; }
 .inline-hint { display: block; font-size: var(--fs-xs); font-weight: var(--fw-normal); margin-top: 4px; }
-.inline-tip { font-size: var(--fs-xs); margin-right: var(--space-3); }
 
 /* Aktionsleiste unten in der Akte — immer sichtbar (2026-09-29). */
 .detail-bar {
@@ -643,8 +648,6 @@
 .ticket-props #td-assignee-hint { flex-basis: 100%; }
 .ticket-props .tag-add, .ticket-props .tag-add select { width: 100%; }
 .ticket-props .prop-open { min-height: 28px; padding: 0 var(--space-2); }
-/* flex-shrink: 0 — sonst drückt die scrollende Spalte den zweizeiligen Hinweis auf eine Zeile zusammen. */
-.ticket-col > .autosave-line { margin: 0; flex-shrink: 0; }
 .ticket-col > .portal-mode-card { margin-top: 0; }
 .portal-mode-line .muted.small { flex-basis: 100%; }
 .ticket-fold-card .timeline .when { flex-basis: 8.5rem; }
@@ -758,8 +761,7 @@
 .page-work { display: flex; flex-direction: column; }
 .page-work > #page-body { flex: 1 1 auto; min-width: 0; }
 .page-work #page-body > #view { margin-top: 0; }
-/* Einstellungen: die Pillen-Zeile unter dem Kopf-Reiter bekommt etwas Abstand zum Inhalt. */
-#settings-sub { margin: var(--space-3) 0 var(--space-4); }
+/* Einstellungen: die Unterseiten sind die leise Ebene .tabs.is-pills.is-sub (tokens.css); Abstände kommen von dort. */
 /* Die Kopf-Statuszeile ist eine Reihe von Links mit fetter Zahl (Heute geplant 4 · Heute erfasst 0:06 h). */
 .page-status > span > a { color: inherit; text-decoration: none; }
 .page-status > span > a:hover { color: var(--accent); text-decoration: underline; }

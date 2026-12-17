@@ -22,6 +22,10 @@ function knowPromptCardHtml(t) {
   </section>`;
 }
 
+// Anzeigename der App (window.stack.appName aus shared/links.js); ohne ihn das Kürzel.
+function knowName() {
+  return window.stack && typeof window.stack.appName === "function" ? window.stack.appName("know") : "know";
+}
 function knowStellen(n) {
   return `${n} ${n === 1 ? "Stelle" : "Stellen"}`;
 }
@@ -37,7 +41,7 @@ function knowEntryConfirmText(t, preview) {
   if (!count) {
     lines.push("Im Text wurden keine Passwörter oder Schlüssel gefunden.");
   } else {
-    lines.push(`${knowStellen(count)} entfernt, bevor der Text an know geht:`);
+    lines.push(`${knowStellen(count)} entfernt, bevor der Text an ${knowName()} geht:`);
     for (const r of list.slice(0, KNOW_PREVIEW_MAX)) lines.push(`– ${r.preview}`);
     if (list.length > KNOW_PREVIEW_MAX) lines.push(`… und ${list.length - KNOW_PREVIEW_MAX} weitere`);
   }

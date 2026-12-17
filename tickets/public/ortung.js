@@ -46,6 +46,8 @@ async function renderBesuche(query) {
     return;
   }
   ortVisits = data.visits;
+  // Ohne eingerichtetes Handy steht „Handy einrichten“ nur im Leerzustand (eine Stelle), danach im Kopf (Pause, Wechsel).
+  if (!me.device) setPageHeader("besuche", {});
   document.getElementById("hdr-ortung-device")?.addEventListener("click", () => openOrtDeviceDialog(me));
   const openCount = (me.counts.open || 0) + (me.counts.onsite || 0);
   const seg = `<div class="segmented" role="group" aria-label="Besuche">

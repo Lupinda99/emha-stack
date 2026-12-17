@@ -62,11 +62,10 @@ function mailboxesSectionHtml(d) {
     <p class="muted">Jedes Postfach hat eine eigene Adresse, eine Zielgruppe und Vorgaben für Kategorie und Priorität. Mails, die an diese Adresse gehen, landen mit diesen Vorgaben im Service Desk; die Antwort geht von diesem Postfach raus. Abruf alle ${d.pollSeconds} Sekunden, nur ungelesene Nachrichten, nie gelöscht. ${escapeHtml(central)}</p>
     ${d.secretsReady ? "" : '<p class="callout callout-warn">! Schlüssel fehlt: Passwörter lassen sich nicht speichern. Bitte die Administration, den Postfach-Schlüssel einzurichten (Handbuch, „Einstellungen“).</p>'}
     ${d.mailboxes.length === 0
-      ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das eingerichtete Konto bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Teams sortiert werden sollen.</p><button type="button" class="btn btn-secondary mb-new">${PLUS_ICON} Postfach anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das eingerichtete Konto bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Teams sortiert werden sollen. Mit „Postfach anlegen“ oben rechts beginnst du.</p></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Postfächer</caption>
       <thead><tr><th scope="col">Postfach</th><th scope="col">Art</th><th scope="col">Vorgaben (Team · Kategorie · Priorität)</th><th scope="col">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm mb-new">${PLUS_ICON} Postfach anlegen</button></div>`}
+      <tbody>${rows}</tbody></table></div>`}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }
@@ -135,7 +134,6 @@ function wireMailboxes(d) {
   const boxSec = view.querySelector('[data-sec="postfaecher"]');
   const ruleSec = view.querySelector('[data-sec="mailregeln"]');
   document.getElementById("hdr-new-mailbox")?.addEventListener("click", () => openMailboxDialog(null));
-  view.querySelectorAll(".mb-new").forEach((b) => b.addEventListener("click", () => openMailboxDialog(null)));
   view.querySelectorAll(".mb-edit").forEach((b) => b.addEventListener("click", () => openMailboxDialog(d.mailboxes.find((m) => String(m.id) === b.dataset.id))));
   view.querySelectorAll(".mb-check").forEach((b) => b.addEventListener("click", async () => {
     const m = d.mailboxes.find((x) => String(x.id) === b.dataset.id);
@@ -243,7 +241,7 @@ function openMailboxDialog(existing) {
           ${field('<label for="mb-team">Team</label>', `<select id="mb-team">${teamOptionsHtml(m.teamId || "")}</select>`)}
           ${field('<label for="mb-cat">Kategorie</label>', `<select id="mb-cat"><option value="">— Vorgabe (Störung) —</option>${mailboxCategories.map((c) => opt(c.name, c.name, m.defaultCategory === c.name)).join("")}</select>`)}
           ${field('<label for="mb-prio">Priorität</label>', `<select id="mb-prio"><option value="">— Vorgabe (Normal) —</option>${mailboxData.priorities.map((p) => opt(p, `${PRIORITY_SIGN[p] || ""} ${PRIORITY_LABELS[p]}`.trim(), m.defaultPriority === p)).join("")}</select>`)}
-          ${field('<label for="mb-sig">Signatur dieses Postfachs</label>', `<textarea id="mb-sig" rows="3" maxlength="1000" placeholder="Leer = Signatur aus Einstellungen › Unternehmen">${escapeHtml(m.signature || "")}</textarea>`, '<span class="hint">Steht unter jeder Mail an den Melder, wenn das Ticket über dieses Postfach kam. Platzhalter wie in der allgemeinen Signatur.</span>')}
+          ${field('<label for="mb-sig">Signatur dieses Postfachs</label>', `<textarea id="mb-sig" rows="3" maxlength="1000" aria-describedby="mb-sig-hint">${escapeHtml(m.signature || "")}</textarea>`, '<span class="hint" id="mb-sig-hint">Leer lassen: es gilt die Signatur aus Einstellungen › Unternehmen. Sie steht unter jeder Mail an den Melder, wenn das Ticket über dieses Postfach kam. Platzhalter wie in der allgemeinen Signatur.</span>')}
         </div>
       </fieldset>
       <label class="switch-line is-full"><input type="checkbox" role="switch" id="mb-active" ${m.active ? "checked" : ""}> Aktiv (wird abgerufen, nimmt Mails an)</label>
