@@ -56,7 +56,7 @@ function onboardingTableHtml(v, editable) {
       <thead><tr><th scope="col">Schritt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${v.steps.map((s) => `<tr data-row-menu="">
         <td data-label="Schritt" data-card="title"><strong>${escapeHtml(s.label)}</strong>${s.required ? ' <span class="muted small">· Pflicht</span>' : ""}<br><span class="muted small">${escapeHtml(s.hint || "")}</span></td>
-        <td data-label="Zustand"><span class="${ONB_STATE[s.state] || "st-text st-none"}">${escapeHtml(`${s.state === "open" ? "○" : s.sign} ${s.stateWord}`)}</span>${s.detail ? `<br><span class="small">${escapeHtml(s.detail)}</span>` : ""}${s.doneAt ? `<br><span class="muted small">${escapeHtml(fmtDate(s.doneAt))}${s.by ? ` · ${escapeHtml(s.by)}` : ""}</span>` : ""}</td>
+        <td data-label="Zustand"><div class="onb-state"><span class="${ONB_STATE[s.state] || "st-text st-none"} nowrap">${escapeHtml(`${s.state === "open" ? "○" : s.sign} ${s.stateWord}`)}</span>${s.detail ? `<br><span class="small">${escapeHtml(s.detail)}</span>` : ""}${s.doneAt ? `<br><span class="muted small">${escapeHtml(fmtDate(s.doneAt))}${s.by ? ` · ${escapeHtml(s.by)}` : ""}</span>` : ""}</div></td>
         <td data-label="Aktionen" class="no-print">${onboardingActionsHtml(s, editable)}</td>
       </tr>`).join("")}</tbody>
     </table></div>`;

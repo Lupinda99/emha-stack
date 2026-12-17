@@ -219,3 +219,10 @@
   .filter-panel { display: none; flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
   .filter-panel.is-open { display: flex; }
 }
+
+/* Handy: Pfad-Link („Kunden“) mit 44 px Trefferfläche. Der Pfad kürzt mit overflow: hidden, die Fläche muss deshalb im
+   Padding des Pfades selbst liegen; negative Ränder halten die Zeilenhöhe und den Abstand zum Titel unverändert. */
+@media (max-width: 640px) {
+  .view-header .crumb { padding-block: 13px; margin-block: -13px -3px; }
+  .view-header .crumb a { display: inline-block; padding-block: 13px; margin-block: -13px; }
+}
