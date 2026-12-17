@@ -988,7 +988,7 @@ async function answerAssistant(req, res, askedBy) {
       // (JSON.parse-Fehler, 500 "Assistent fehlgeschlagen" bei einer legitimen Frage).
       max_tokens: 2048,
       system:
-        "Du bist der Such-Assistent von know, der internen Wissensdatenbank für einen IT-Dienstleister/Systemhaus. " +
+        "Du bist der Such-Assistent der internen Wissensdatenbank (Wissen) für einen IT-Dienstleister/Systemhaus. " +
         "Du darfst AUSSCHLIESSLICH die unten aufgeführten Einträge als Wissensquelle nutzen — kein allgemeines Wissen, keine Vermutungen, keine erfundenen Schritte. " +
         "Wenn keiner der Einträge zur Frage passt, sag das ehrlich und klar (z.B. 'Dazu habe ich keinen passenden Eintrag gefunden.') statt zu raten. " +
         "Antworte kurz und praktisch, auf Deutsch. Nenne am Ende, aus welchem/welchen Eintrag/Einträgen (Nummer) deine Antwort stammt.\n\n" +
@@ -2108,7 +2108,7 @@ async function streamEntryPdf(res, e, attachmentNames, { customerView = false } 
     renderFormattedParagraph(doc, stepsText, { x: 56, width: contentWidth });
 
     if (attachmentNames.length > 0) {
-      pdfSectionHeading(doc, customerView ? "Anhänge (im Kundenportal)" : `Anhänge (in know.${DOMAIN})`);
+      pdfSectionHeading(doc, customerView ? "Anhänge (im Kundenportal)" : `Anhänge (abrufbar unter know.${DOMAIN})`);
       doc.x = 56;
       doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(attachmentNames.join(", "));
     }

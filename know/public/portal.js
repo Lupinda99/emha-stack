@@ -111,7 +111,7 @@
       : `<span class="badge" title="Nur du siehst diesen Bereich">${ICON_PRIVATE} Nur ich</span>`;
   }
 
-  // Auswahl „Für wen?“ — im Formular „Bereich anlegen“ und beim neuen Bereich aus „Zum Portal“.
+  // Auswahl „Für wen?“ — im Formular „Bereich anlegen“ und beim neuen Bereich aus „Zum Wissensportal“.
   function scopeFieldHtml() {
     return `<fieldset class="field"><legend>Für wen?</legend>
         <label class="check"><input type="radio" name="pf-scope" value="personal" checked> <span>Nur für mich <span class="muted small">— privat, sieht niemand sonst</span></span></label>
@@ -126,11 +126,9 @@
     addBtn.hidden = false;
     if (!list.length) {
       grid.innerHTML = `<div class="empty-state portal-empty">
-        <h2>Dein Portal ist noch leer</h2>
-        <p>Leg Bereiche an und sammle darin, was du oft brauchst: Einträge, Links, Notizen und gespeicherte Suchen. Beim Anlegen wählst du, ob ein Bereich nur für dich ist oder mit allen Kollegen geteilt wird.</p>
-        <button type="button" class="btn btn-secondary" id="portal-empty-add">${stackIcon("plus", 16)} Bereich anlegen</button>
+        <h2>Dein Wissensportal ist noch leer</h2>
+        <p>Leg Bereiche an und sammle darin, was du oft brauchst: Einträge, Links, Notizen und gespeicherte Suchen. Beim Anlegen wählst du, ob ein Bereich nur für dich ist oder mit allen Kollegen geteilt wird. „Bereich anlegen“ steht oben über der Liste.</p>
       </div>`;
-      document.getElementById("portal-empty-add").addEventListener("click", addSection);
     } else {
       grid.innerHTML = list
         .map(
@@ -326,12 +324,12 @@
     }
   }
 
-  // Aus der Eintragsansicht: „Zum Portal“ — Bereich wählen (oder neuen anlegen, privat oder geteilt).
+  // Aus der Eintragsansicht: „Zum Wissensportal“ — Bereich wählen (oder neuen anlegen, privat oder geteilt).
   async function addEntry(entry) {
     if (!state.data) await load();
     const targets = state.data.sections.filter((s) => s.editable);
     openForm({
-      title: "Zum Portal hinzufügen",
+      title: "Zum Wissensportal hinzufügen",
       fieldsHtml:
         `<p>„${esc(entry.title)}“</p>` +
         field(
@@ -354,7 +352,7 @@
           sectionId = (await api("/api/portal/sections", { method: "POST", body: { title, scope: chosenScope(form) } })).section.id;
         }
         await api(`/api/portal/sections/${sectionId}/items`, { method: "POST", body: { kind: "entry", entryId: entry.id } });
-        window.stackDialog.notice("Zum Portal hinzugefügt.");
+        window.stackDialog.notice("Zum Wissensportal hinzugefügt.");
       },
     });
   }
@@ -367,6 +365,7 @@
   const TAB_KEY = "know.tab";
   const tablist = document.getElementById("know-tabs");
   const searchSection = document.getElementById("search-section");
+  let tabsReady = false;
   function selectTab(name) {
     const portalOn = name === "portal";
     section.hidden = !portalOn;
@@ -377,6 +376,13 @@
       t.tabIndex = on ? 0 : -1;
     });
     try { localStorage.setItem(TAB_KEY, name); } catch { /* privates Fenster o. Ä. */ }
+    // Titel des Browser-Tabs folgt dem Reiter (H1 „Wissen“ nennt die Ansicht allein nicht).
+    const h1 = document.querySelector(".view-header h1");
+    if (h1) {
+      h1.setAttribute("data-view-title", portalOn ? "Wissensportal" : "Suche");
+      // Beim ersten Aufruf zieht die Kopfzeile den Titel von selbst nach (links.js setzt vorher den Grundtitel).
+      if (tabsReady && window.stackShell && window.stackShell.updateViewTitle) window.stackShell.updateViewTitle();
+    }
     if (portalOn && !state.data) load().catch((err) => { grid.innerHTML = `<p class="field-error">Portal konnte nicht geladen werden: ${esc(err.message)}</p>`; });
   }
   if (tablist) {
@@ -389,6 +395,7 @@
       selectTab("suche");
       load().then(() => { if (visibleSections().length) selectTab("portal"); }).catch(() => {});
     }
+    tabsReady = true;
     // „Eintrag erfassen“ gehört zur Suche/Liste — der Reiter wechselt mit.
     const composerBtn = document.getElementById("composer-toggle-btn");
     if (composerBtn) composerBtn.addEventListener("click", () => { if (!section.hidden) selectTab("suche"); });
