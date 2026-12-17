@@ -1986,7 +1986,10 @@ mw-160 mw-200 mw-220 mw-260 mw-360 mw-420 mw-9rem mw-10rem · w-35 w-55 w-full �
        Ziel, bis es <code>--hit-min</code> erreicht — mit Maus <strong>24 px</strong> (WCAG 2.5.8), unter 640 px oder
        mit Finger (<code>pointer: coarse</code>) <strong>44 px</strong>. Bild und Zeilenhöhe bleiben gleich.
        Zentral für <code>summary</code> (außer im Kopf einer gerahmten <code>.fold</code>, der ist groß genug),
-       <code>.card-head a</code>, Pfad-Links im Kopf (<code>.crumb a</code>; nicht <code>.page-crumbs</code>, die mit <code>overflow: hidden</code> abschneidet). Ein <code>.row-link</code> hat seine
+       <code>.card-head a</code>, Pfad-Links im Kopf (<code>.crumb a</code>, wirksam nur über 640 px – darunter kürzt <code>.crumb</code> mit
+       <code>overflow: hidden</code> und schneidet die Fläche ab; <code>.page-crumbs</code> ist aus demselben Grund
+       ausgenommen). Grenze allgemein: eine Hülle mit <code>overflow</code> (<code>.table-wrap</code>) schneidet die
+       Fläche an ihrem Rand ab – Zeichenknöpfe am Tabellenrand tragen <code>.is-touch</code>. Ein <code>.row-link</code> hat seine
        Fläche schon: die ganze Zeile; steht er einmal außerhalb einer Zeile, bekommt er <code>.hit-area</code>.</p>
     <div class="demo block">
       <p>Ein Verweis im Fließtext mit Fläche: <a class="mono hit-area" href="#trefferflaeche">https://beispiel.sites.example</a></p>

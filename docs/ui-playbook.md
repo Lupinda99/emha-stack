@@ -426,8 +426,13 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
 6. **Trefferfläche** (seit Welle 3, AX-12): kleine Ziele bekommen zentral eine unsichtbare Fläche bis
    `--hit-min` — mit Maus 24 px, unter 640 px bzw. `pointer: coarse` 44 px —, ohne dass sich Bild oder
    Zeilenhöhe ändern (`tokens.css`, „Trefferfläche ohne Layout"; Katalog `#trefferflaeche`). Zentral für
-   `summary`, `.card-head a` und `.crumb a` (nicht `.page-crumbs`: schneidet ab); ein `.row-link` hat die Zeile als Fläche (außerhalb einer Zeile
+   `summary`, `.card-head a` und `.crumb a`; ein `.row-link` hat die Zeile als Fläche (außerhalb einer Zeile
    `.hit-area`). Eigene kleine Links einer App tragen `.hit-area` (sites: Link-Spalte) — keine eigene `min-height`/Polster-Regel.
+   Grenze Pfad-Links: `.page-crumbs` (Arbeitsfläche) ist ausgenommen, und `.view-header .crumb` hat unter 640 px
+   `overflow: hidden` (Ellipse von vorn) — in beiden schneidet die Hülle jede Fläche ab. Am Handy bleiben Pfad-Links
+   deshalb so hoch wie ihre Zeile (15–19 px); lösbar nur über Zeilenhöhe/Abstand der Pfadzeile, nicht über `::after`.
+   Ebenso endet die Fläche am Rand einer `.table-wrap` (`overflow-x: auto`): Zeichenknöpfe am Tabellenrand bekommen
+   `.is-touch` oder Zeilenpolster.
 7. **Tippziele** (seit Welle 3): unter 640 px bzw. mit Finger bekommen auch Zeichenknöpfe (`.btn-icon`, `.fav-star`,
    `.fold-toggle`) und kleine Textknöpfe (`.btn-sm`, Kopf-Aktionen `.page-actions .btn`) diese Fläche bis 44 px;
    Segmentknöpfe (`.seg-btn`, auch in der dichten Leiste) werden selbst 44 px hoch, weil `.segmented` abschneidet.

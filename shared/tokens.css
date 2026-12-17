@@ -1541,7 +1541,12 @@ legend.sr-only {
    andere Positionierung (absolut im Feld, angehoben in der Zeile) gewinnt und bleibt Bezugsrahmen.
    Nicht für .row-link: sein ::after spannt die Zeile auf (Tabelle, [data-row-menu], .stripe-row, go .link-row),
    dort ist die Zeile die Fläche; ein .row-link außerhalb einer Zeile trägt .hit-area. Ausgenommen der Kopf einer gerahmten .fold: mit seinem Polster ist er
-   überall ≥ 44 px. Pfad-Links (.page-crumbs, .crumb) gehören dazu: 15–19 px hoch. Eigene kleine Links in Apps: Klasse `.hit-area` statt eigener Regel. */
+   überall ≥ 44 px. Pfad-Links im Kopf (.crumb a, 15–19 px hoch) gehören dazu – wirksam aber nur über 640 px:
+   darunter hat .view-header .crumb overflow: hidden (Ellipse) und schneidet die Fläche ab. .page-crumbs ist
+   ausgenommen (overflow: hidden für die Ellipse; das ::after kostete dort am Desktop die Subpixel-Glättung) –
+   beides nur über Zeilenhöhe/Abstand der Pfadzeile lösbar (Übergabe doku/customers). Eigene kleine Links in
+   Apps: Klasse `.hit-area` statt eigener Regel. Grenze allgemein: eine Hülle mit overflow ≠ visible (.table-wrap)
+   schneidet die Fläche am Rand ab. */
 :root { --hit-min: 24px; }
 @media (max-width: 640px), (pointer: coarse) { :root { --hit-min: 44px; } }
 :where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .crumb a, .hit-area) {
