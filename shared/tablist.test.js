@@ -77,3 +77,31 @@ test("Klick schreibt die Adresse (replaceState), hashchange und Verdrahten aktiv
   assert.equal(history.length, before);
   delete root.location; delete root.history; delete root.addEventListener; delete root.document;
 });
+
+test("Parameter-Modus: unbekannter Reiter → Hinweis und Adresse auf den offenen Reiter (Schlussreview W2)", async () => {
+  const history = [];
+  const notices = [];
+  const loc = { hash: "#/pdf?tab=gibtsnicht" };
+  const root = globalThis;
+  root.location = loc;
+  root.history = { state: null, replaceState: (s, t, url) => { history.push(url); loc.hash = url; } };
+  root.addEventListener = () => {};
+  root.stackDialog = { notice: (m) => notices.push(m) };
+  const mkTab = (key, sel, text) => ({ dataset: { op: key, hash: key }, id: `tab-${key}`, textContent: text, tabIndex: 0, getAttribute: (k) => (k === "aria-selected" ? String(sel) : null), addEventListener: () => {} });
+  const tabs = [mkTab("merge", true, " Zusammenführen "), mkTab("split", false, "Aufteilen")];
+  root.document = { getElementById: () => null };
+  const activated = [];
+  wireTablist({ id: "pdf-tabs-test", isConnected: true, querySelectorAll: () => tabs }, (t) => activated.push(t.dataset.op), { hash: { param: "tab", path: "#/pdf" } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(activated, [], "kein Reiterwechsel");
+  assert.equal(loc.hash, "#/pdf?tab=merge", "Adresse zeigt den offenen Reiter");
+  assert.equal(history.length, 1, "replaceState, kein neuer Verlaufseintrag");
+  assert.deepEqual(notices, ["Diesen Reiter gibt es nicht. Du siehst jetzt „Zusammenführen“."]);
+  // Fremde Ansicht der App (anderer Pfad): nichts anfassen.
+  loc.hash = "#/bilder?tab=gibtsnicht";
+  wireTablist({ id: "pdf-tabs-test2", isConnected: true, querySelectorAll: () => tabs }, (t) => activated.push(t.dataset.op), { hash: { param: "tab", path: "#/pdf" } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(loc.hash, "#/bilder?tab=gibtsnicht");
+  assert.equal(notices.length, 1);
+  delete root.location; delete root.history; delete root.addEventListener; delete root.document; delete root.stackDialog;
+});

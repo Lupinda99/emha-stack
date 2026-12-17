@@ -34,7 +34,8 @@
 // über denselben onActivate wie ein Klick. Je Reiterleiste gibt es genau einen Hash-Hörer, auch wenn die App die
 // Leiste bei jedem Rendern neu baut und wireTablist erneut ruft (Schlüssel: id der Leiste oder opts.name).
 // Gehört der Hash gerade einer anderen Ansicht der App (Pfad passt nicht zu { hash: { path: "#/pdf" } } bzw. kein
-// Reiter heißt so), passiert nichts: der Router der App bleibt zuständig.
+// Reiter heißt so), passiert nichts: der Router der App bleibt zuständig. Ausnahme Parameter-Modus: ein unbekannter
+// Wert im eigenen Parameter („?tab=gibtsnicht“) bekommt einen Hinweis, die Adresse zeigt dann den offenen Reiter.
 (function (root) {
   "use strict";
 
@@ -90,9 +91,26 @@
     if (!key) return;
     const tabs = Array.from(container.querySelectorAll('[role="tab"]'));
     const target = tabs.find((t) => keyOf(t) === key);
-    if (!target || target.getAttribute("aria-selected") === "true") return;
+    if (!target) {
+      if (entry.cfg.mode === "param") fixUnknown(entry.cfg, tabs);
+      return;
+    }
+    if (target.getAttribute("aria-selected") === "true") return;
     // source "hash": aus der Adresse (Laden, Zurück, Link) – die App setzt dann KEINEN Fokus (AX-07).
     entry.onActivate(target, { source: "hash" });
+  }
+  // Unbekannter Reiter im Parameter (Tippfehler, altes Lesezeichen: „#/pdf?tab=gibtsnicht“): Der Parameter
+  // gehört eindeutig dieser Leiste, also Hinweis und Adresse auf den offenen Reiter (replaceState, kein
+  // neuer Verlaufseintrag) — wie RA-01 für unbekannte Ansichten (Schlussreview W2). Im Pfad-Modus kann die
+  // Adresse einer anderen Ansicht der App gehören; dort bleibt der Router der App zuständig.
+  function fixUnknown(cfg, tabs) {
+    const active = tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0];
+    if (!active) return;
+    const next = writeKey(root.location.hash, keyOf(active), cfg);
+    if (next !== root.location.hash) root.history.replaceState(root.history.state, "", next);
+    const label = String(active.textContent || "").replace(/\s+/g, " ").trim();
+    const msg = "Diesen Reiter gibt es nicht." + (label ? " Du siehst jetzt „" + label + "“." : "");
+    if (root.stackDialog && typeof root.stackDialog.notice === "function") root.stackDialog.notice(msg);
   }
   function onHashChange() {
     registry.forEach((entry) => {
