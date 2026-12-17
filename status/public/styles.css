@@ -146,3 +146,6 @@
 .customers-manage-list { margin: 0; padding: 0; list-style: none; }
 .customers-manage-list > .list-row { flex-wrap: wrap; }
 .customers-manage-list > .list-row > :first-child { flex: 1 1 10rem; min-width: 0; }
+
+/* Prozentwerte („100,0 %“) bleiben in einer Zeile, auch wenn die Tabelle eng wird. */
+.data-table td.num { white-space: nowrap; }
