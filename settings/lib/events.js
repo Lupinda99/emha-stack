@@ -54,8 +54,8 @@ const EVENTS = [
   // Admin, und bei einer gestohlenen Sitzung ist genau diese Meldung das Signal zum Abbrechen.
   // Kundenkreis-Entscheidungen A3: ein Konto im Bereitschaftsplan hat inzwischen einen beschränkten Kundenkreis
   // (lib/oncall-scope.js in doku). Ohne Kundenkennung gesendet: settings nimmt nur Unbeschränkte.
-  { event: "doku.oncall_restricted", app: "doku", label: "Bereitschaftsplan enthält ein beschränktes Konto (wird nicht alarmiert)", audience: "Administratoren und doku-Team (nur ohne Kundenbeschränkung)", mail: true, inapp: true },
-  { event: "doku.rmm_hold", app: "doku", label: "RMM-Aktion in der Bedenkzeit (abbrechbar)", audience: "Administratoren und doku-Team", mail: true, inapp: true, notifyActor: true },
+  { event: "doku.oncall_restricted", app: "doku", label: "Bereitschaftsplan enthält ein beschränktes Konto (wird nicht alarmiert)", audience: "Administratoren und Dokumentations-Team (nur ohne Kundenbeschränkung)", mail: true, inapp: true },
+  { event: "doku.rmm_hold", app: "doku", label: "RMM-Aktion in der Bedenkzeit (abbrechbar)", audience: "Administratoren und Dokumentations-Team", mail: true, inapp: true, notifyActor: true },
   // Ereignis-Rückgrat (2026-10-01, Wächter scripts/test/notify-catalog.test.js): zwei Ereignisse,
   // die doku und go schon schickten, fehlten hier — settings wies sie mit 400 ab. Vorgabe wie
   // gefordert Mail und Glocke an; jeder kann sie in „Mein Konto" abwählen.
@@ -67,7 +67,7 @@ const EVENTS = [
   { event: "share.upload.received", app: "share", label: "Kunde hat Dateien hochgeladen", audience: "Ersteller der Datei-Anfrage", mail: false, inapp: true },
   { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan oder neuer Kunde)", audience: "Zuständige Person/Gruppe des Zeitplans bzw. der Regel, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
   { event: "runbooks.run_due", app: "runbooks", label: "Durchlauf morgen fällig oder überfällig (je Frist einmal)", audience: "Zuständige Person oder Gruppe des Durchlaufs, sonst alle mit Zugriff auf Runbooks", mail: false, inapp: false },
-  { event: "go.links_weekly", app: "go", label: "Wöchentlicher Link-Bericht (Klicks der letzten 7 Tage)", audience: "Alle mit Zugriff auf Kampagnen (tool-go)", mail: true, inapp: true },
+  { event: "go.links_weekly", app: "go", label: "Wöchentlicher Link-Bericht (Klicks der letzten 7 Tage)", audience: "Alle mit Zugriff auf Kampagnen", mail: true, inapp: true },
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
 
   // --- Paket P17 fristen (eigener Block, damit parallele Katalogänderungen nicht kollidieren) ----------

@@ -35,6 +35,8 @@
     "offboarding-responsible": "Ausscheiden: Zuständigkeiten geprüft", "responsible-transferred": "Zuständigkeit übergeben",
     run_created: "Durchlauf angelegt", run_deleted: "Durchlauf gelöscht", time_deleted: "Zeiteintrag gelöscht", appointment_deleted: "Termin gelöscht",
     "alarm.deleted": "Alarm gelöscht", "scope.user": "Kundenkreis eines Benutzers geändert", "scope.role": "Kundenkreis einer Rolle geändert",
+    "chat.channel.import": "Kanal aus einer App übernommen", "handbuch.revision": "Handbuch geändert", abgerechnet: "Abgerechnet",
+    portal: "Im Portal geändert", system: "Vom System geändert", automatik: "Durch Automatik geändert",
     "pruefung.ssl": "SSL-Prüfung", "pruefung.emailsec": "E-Mail-Sicherheitsprüfung", "pruefung.full": "Vollständige Prüfung",
   };
   const WORDS = {
@@ -211,10 +213,10 @@
         '<div class="more-menu-list menu is-left" id="central-more-list" role="menu" hidden><button type="button" class="menu-item" role="menuitem" id="central-collect">Jetzt abholen</button></div></div></div>' +
         chainFactsHtml(meta) +
         "</section>" +
-        '<details class="fold card" id="central-sources"><summary>Stand je App <span class="fold-count">' + (meta.sources || []).filter((x) => x.lastError || x.rejected).length + ' mit Hinweis</span></summary>' +
+        '<details class="fold" id="central-sources"><summary>Stand je App <span class="fold-count">' + (meta.sources || []).filter((x) => x.lastError || x.rejected).length + ' mit Hinweis</span></summary><div class="fold-body">' +
         '<p class="muted">Abgeholt wird jede Minute. „Abgelehnt“ zählt Zeilen, die die Prüfung beim Übernehmen nicht bestanden haben.</p>' +
         sourcesHtml(meta, fmt) +
-        "</details>" +
+        "</div></details>" +
         '<section class="card stack" aria-labelledby="central-list-h"><h2 id="central-list-h">Einträge</h2>' +
         filterFormHtml(meta, filters) +
         '<p class="muted small" id="central-count" role="status"></p><div id="central-list"></div>' +
@@ -235,7 +237,7 @@
       }
       if (!append) {
         list.innerHTML =
-          '<div class="table-wrap"><table class="data-table audit-table"><thead><tr><th scope="col">Wann</th><th scope="col">App</th><th scope="col">Wer</th>' +
+          '<div class="table-wrap"><table class="data-table audit-table is-compact"><thead><tr><th scope="col">Wann</th><th scope="col">App</th><th scope="col">Wer</th>' +
           '<th scope="col">Kunde</th><th scope="col">Was</th><th scope="col">Objekt</th><th scope="col">Detail</th></tr></thead><tbody id="central-body"></tbody></table></div>' +
           '<p><button type="button" class="btn btn-secondary" id="central-more" hidden>Ältere laden</button></p>';
         document.getElementById("central-more").addEventListener("click", () => load(true).catch((err) => toast(err.message, "danger")));
