@@ -23,21 +23,28 @@ Die Übersicht ist nach Dringlichkeit sortiert, nicht nach Technik:
 1. **Störungen und Warnungen**, je Befund eine Alarmkarte. Zustand immer mit Zeichen und Wort:
    `✕` kritisch, `!` Warnung, `i` Hinweis. Alarme mit gleicher Ursache stehen als eine Karte mit
    „n weitere“.
-2. **Betroffene Kunden**: wer wie viele Störungen hat.
-3. **Backup & Heartbeat**: welche Jobs sich zuletzt gemeldet haben.
-4. **Zertifikate & Domains**: was als Nächstes abläuft.
-5. **Ohne Befund**: alles, was läuft, zugeklappt.
+2. **Betroffene Kunden**: wer wie viele Störungen hat (die Karte fehlt, solange kein Kunde betroffen ist).
+3. **Backup & Heartbeat**: nur Signalgeber mit Abweichung (gestört, pausiert oder „– wartet auf erstes Signal“).
+   Die übrigen stehen als eine Zeile „✓ ok · n weitere Signalgeber melden pünktlich“. Die Karte nennt, wie viele
+   Signalgeber von Kunden und wie viele stackintern sind.
+4. **Zertifikate & Domains**: nur was einen Befund hat oder in weniger als 30 Tagen abläuft; der Rest steht als
+   eine Zeile mit dem nächsten Ablauf.
+5. **Ohne Befund**: alles, was läuft, zugeklappt: die Stack-Dienste mit Zustand und Verfügbarkeit (24 Stunden, 7 und
+   30 Tage) in einer Tabelle, der Speicher und die übrigen unauffälligen Monitore. Hat ein Stack-Dienst weniger als
+   99,9 % Verfügbarkeit oder ist die Festplatte zu 75 % voll, klappt der Bereich von selbst auf.
+
+Was in Ordnung ist, steht ruhig und grau als „✓ ok“ ohne Pille. Pille und Farbe tragen nur Abweichungen.
 
 # Einen Alarm abarbeiten
 
-Auf jeder Alarmkarte:
+Auf jeder Alarmkarte stehen **Quittieren** und **Monitor öffnen**; alles Weitere steckt im Menü **Mehr**:
 
-- **Übernehmen**: du kümmerst dich.
 - **Quittieren** (auf Wunsch befristet, mit Notiz): der Alarm wird leiser, verschwindet aber nicht.
   Erholt sich der Dienst, verfällt die Quittierung von selbst, damit der nächste Ausfall wieder
-  laut ist.
-- **Eskalieren**: an eine bestimmte Person weitergeben.
-- **Ticket anlegen**: öffnet den Service Desk mit Kunde und Titel vorbelegt.
+  laut ist. Ist der Alarm schon quittiert, steht an dieser Stelle **Quittierung aufheben**.
+- **Mehr → Übernehmen** (danach **Zuständigkeit abgeben**): du kümmerst dich.
+- **Mehr → Eskalieren**: an eine bestimmte Person weitergeben.
+- **Mehr → Ticket anlegen**: öffnet den Service Desk mit Kunde und Titel vorbelegt.
 
 Hängt ein Monitor von einem anderen ab (etwa alle Dienste hinter einer Firewall), steht bei einem
 Ausfall der Firewall nur **eine** Karte da. Die Folgeausfälle hängen als „Folge von …“ darunter und
@@ -160,7 +167,13 @@ Ein **Heartbeat** ist ein Monitor andersherum: Der Backup-Job ruft nach jedem er
 eine geheime Adresse auf. Bleibt der Aufruf länger aus als eingestellt, gibt es Alarm.
 
 **Heartbeats** → „Heartbeat anlegen“ oben rechts im Kopf. Die Adresse steht maskiert im Dialog, mit Kopieren-Knopf und
-fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des Backup-Skripts.
+fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des Backup-Skripts. Die Adresse später noch
+einmal ansehen oder den Heartbeat löschen: **⋯** am Zeilenende (Löschen steht zuletzt, rot). „Erwartet alle“ und
+„Kulanz“ stehen lesbar („3 Tage“, „1 Std. 30 Min.“).
+
+Ein Heartbeat, der noch nie etwas gemeldet hat, zeigt „– wartet auf erstes Signal“ und „noch keins“. Gestört wird er
+erst, wenn Intervall plus Kulanz seit dem Anlegen verstrichen sind. Unter der Liste stehen die **stackinternen
+Signalgeber** (etwa „Tägliches Backup“): nur lesbar, aber in der Übersicht mitgezählt.
 
 Scheitert der Lauf, kann das Skript das selbst melden: dieselbe Adresse mit `?fail=1` (optional `&msg=Grund`) macht den
 Heartbeat sofort rot („Fehlschlag gemeldet …“), ohne die Frist abzuwarten; der nächste normale Aufruf setzt ihn zurück. Das
@@ -173,12 +186,12 @@ Korrektur länger als zwei Wochen nicht eingespielt ist — dann den Betreiber a
 > [!warnung] Ohne **Regel** wird nichts verschickt. Ein Kanal allein reicht nicht.
 
 1. Einen **Kanal** in [Einstellungen › Kanäle](app:settings) anlegen: Microsoft Teams, Slack,
-   Discord, ntfy, Webhook oder E-Mail. Der Reiter **Alarme** zeigt die Kanäle nur an (mit Test) und
+   Discord, ntfy, Webhook oder E-Mail. Der Reiter **Benachrichtigung** (früher „Alarme“) zeigt die Kanäle nur an (mit Test) und
    verlinkt dorthin; früher hier angelegte Kanäle wurden einmalig übernommen.
 2. Danach eine **Regel**: welcher Monitor (oder alle) an welchen Kanal meldet, auf Wunsch mit
-   Eskalationsfrist und Wiederholung. Regeln lassen sich über „Bearbeiten“ ändern.
+   Eskalationsfrist und Wiederholung. Regeln lassen sich über **⋯** am Zeilenende („Bearbeiten“, „Löschen“) ändern.
 3. Mit einer echten Störung oder einem Test-Monitor prüfen, ob die Meldung ankommt. Jede Meldung
-   enthält einen Link direkt auf den Monitor. Das **Änderungslog** im Reiter Alarme zeigt jeden
+   enthält einen Link direkt auf den Monitor. Das **Änderungslog** im Reiter Benachrichtigung (zugeklappt, „Letzte Einträge anzeigen“) zeigt jeden
    gesendeten Alarm, jede Bedienhandlung und gelöschte Monitore.
 
 > [!hinweis] Sobald du einen Alarm **quittierst**, hören Wiederholung und Eskalation auf, bis die
@@ -274,6 +287,8 @@ bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigung
   anlegen. Die Uhrzeit wöchentlicher Fenster gibst du in deutscher Ortszeit ein, Sommer- und
   Winterzeit werden berücksichtigt; ein Fenster darf über Mitternacht gehen. Ältere Fenster mit
   dem Zusatz „UTC“ laufen noch in Weltzeit, bei Bedarf neu anlegen.
+- Beide legst du im Kopf des Reiters **Wartung & Störungen** an („Wartungsfenster anlegen“, daneben „Störung melden“);
+  „Löschen“ und „Auf Ortszeit umstellen“ stehen im **⋯**-Menü der Zeile.
 - **Störungsmeldung**: für alles, was kein Monitor sieht. Sie erscheint mit Verlauf
   (untersucht → Ursache erkannt → wird beobachtet → behoben) auf der Statusseite des Kunden.
 
@@ -282,7 +297,8 @@ bestätigt**. Beides steht in der Dokumentation unter RMM → **Benachrichtigung
 Unter **Kunden-Seiten** bekommt ein Kunde eine öffentliche Statusseite mit ausgewählten Monitoren,
 90 Tagen Verlauf, offenen Störungen und Wartungsfenstern, oben mit seinem Logo. Auswählen lassen
 sich nur Monitore dieses Kunden oder ohne Kunde. Den Link geben wir dem Kunden. Wird er
-weitergereicht, lässt er sich zurückziehen und neu erzeugen.
+weitergereicht, lässt er sich zurückziehen und neu erzeugen („Widerrufen“, „Wieder freigeben“, „Logo-Einstellungen“ und „Löschen“ stehen im
+**⋯**-Menü der Seite).
 
 **Im Kundenportal** gibt es zusätzlich den Bereich **Status**, ohne öffentlichen Link, nur für
 angemeldete Ansprechpartner. Im Monitor-Dialog schaltest du **„Im Kundenportal zeigen“** ein und

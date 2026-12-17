@@ -10,6 +10,7 @@
 "use strict";
 
 const KIT = require("@emha/stack-core/customer-export-kit");
+const { appName } = require("@emha/stack-core/app-names");
 
 const DAYS = 90;
 const DAY_MS = 24 * 3600 * 1000;
@@ -79,7 +80,7 @@ function buildStatusExport(db, centralId, envelope, { now = Date.now() } = {}) {
   ]);
   envelope.addCsv("stoerungen.csv", incidentRows, [["monitor", "Monitor"], ["beginn", "Beginn"], ["ende", "Ende"], ["ursache", "Ursache"]]);
   const page = db.prepare("SELECT 1 FROM public_pages WHERE customer_id = ? AND revoked_at IS NULL LIMIT 1").get(customer.id);
-  if (page) envelope.note("Eine öffentliche Statusseite ist aktiv; ihr Link ist nicht im Paket (vor der Übergabe in status widerrufen).");
+  if (page) envelope.note(`Eine öffentliche Statusseite ist aktiv; ihr Link ist nicht im Paket (vor der Übergabe in ${appName("status")} widerrufen).`);
   envelope.note("Monitor-Konfigurationen (Kopfzeilen, Zugangsdaten, Heartbeat-Token) sind nicht enthalten.");
   if (counter.count) envelope.note(`${counter.count} Stelle(n) mit Zugangsdaten durch „[entfernt]“ ersetzt.`);
 }

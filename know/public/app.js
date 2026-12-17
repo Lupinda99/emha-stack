@@ -1349,38 +1349,6 @@ function renderResults(entries, hasMore) {
   }
 }
 
-// --- Shared dialog focus handling (detail overlay + assistant panel): traps Tab inside the
-// dialog, closes on Escape, and returns focus to whatever opened it. ---
-function getFocusable(container) {
-  return Array.from(
-    container.querySelectorAll(
-      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
-  ).filter((el) => el.offsetParent !== null);
-}
-function makeDialogKeydownHandler(container, onEscape) {
-  return function (ev) {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      onEscape();
-      return;
-    }
-    if (ev.key !== "Tab") return;
-    const focusable = getFocusable(container);
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (ev.shiftKey && document.activeElement === first) {
-      ev.preventDefault();
-      last.focus();
-    } else if (!ev.shiftKey && document.activeElement === last) {
-      ev.preventDefault();
-      first.focus();
-    }
-  };
-}
-
-
 // "Verwendet in Tickets" (Ausbau-Runde 2026-09-24 "Rückverweise"): eigener, nachgelagerter
 // Ladeaufruf wie "Ähnliche Lösungen" -- ein Fehlschlag (tickets nicht erreichbar, Zeitlimit)
 // blendet den ganzen Abschnitt aus statt einer Fehlermeldung (Vorgabe: Seite nie blockieren).
@@ -1441,6 +1409,57 @@ function entryRelatedHtml(e) {
   return html ? `<div class="page-related">${html}</div>` : "";
 }
 
+// Adresse je Eintrag (WB-07): ?entry=<id> in der Adressleiste. Öffnen aus der Liste legt einen Verlaufseintrag an
+// (Zurück schließt den Eintrag), ein Eintrag per Adresse beim Laden nicht (Schließen nimmt ?entry= nur heraus).
+// Wechselt der offene Dialog auf einen anderen Eintrag (Verknüpfung, Ähnliche), ersetzt das den Eintrag in der
+// Adresse, statt den Verlauf zu füllen.
+let entryPushed = false;
+let closingFromPopstate = false;
+function entryLinkUrl(id) {
+  const u = new URL(location.href);
+  u.search = "";
+  u.hash = "";
+  u.searchParams.set("entry", String(id));
+  return u.toString();
+}
+function entryParamFromLocation() {
+  const v = new URLSearchParams(location.search).get("entry");
+  return v && /^\d+$/.test(v) ? Number(v) : null;
+}
+function syncEntryUrl(id, wasOpen) {
+  const current = entryParamFromLocation();
+  if (current === id) return;
+  const u = new URL(location.href);
+  u.searchParams.set("entry", String(id));
+  const next = u.pathname + u.search + u.hash;
+  if (wasOpen || current != null) history.replaceState({ entry: id }, "", next);
+  else {
+    history.pushState({ entry: id }, "", next);
+    entryPushed = true;
+  }
+}
+function unsyncEntryUrl() {
+  if (closingFromPopstate) { closingFromPopstate = false; entryPushed = false; return; }
+  if (entryPushed) {
+    entryPushed = false;
+    history.back();
+  } else if (entryParamFromLocation() != null) {
+    const u = new URL(location.href);
+    u.searchParams.delete("entry");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+  }
+}
+window.addEventListener("popstate", () => {
+  const id = entryParamFromLocation();
+  if (id != null) {
+    entryPushed = true;
+    openDetail(id);
+  } else if (detailDlg) {
+    closingFromPopstate = true;
+    detailDlg.close();
+  }
+});
+
 async function openDetail(id) {
   const wasOpen = detailDlg !== null;
   const res = await fetch(`/api/entries/${id}`);
@@ -1452,6 +1471,7 @@ async function openDetail(id) {
     showDetailOverlay(wasOpen);
     return;
   }
+  syncEntryUrl(e.id, wasOpen);
   const tInfo = getTemplateInfo(e.template);
   const isChecklist = tInfo.stepsStyle === "checklist";
   const steps = (e.solution_steps || []).map((s) => `<li>${isChecklist ? CHECKBOX_ICON : ""}${renderMarkdown(s)}</li>`).join("");
@@ -1551,13 +1571,19 @@ async function openDetail(id) {
       <ul class="file-queue" id="detail-file-queue" aria-live="polite"></ul>
     </div>` : ""}
     <div class="actions">
-      <a class="btn btn-ghost" href="/api/entries/${e.id}/pdf" target="_blank">Als PDF exportieren</a>
-      ${canWrite ? `<button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>` : ""}
-      <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
-      ${canShare ? `<button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>` : ""}
-      ${canWrite ? `<button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Nicht mehr anpinnen" : "Anpinnen"}</button>` : ""}
-      <button class="btn btn-ghost" id="detail-portal-btn">Zum Portal</button>
-      ${canDelete ? `<button class="btn btn-danger" id="detail-delete-btn">Löschen</button>` : ""}
+      ${canWrite ? `<button class="btn btn-primary" id="detail-edit-btn">Bearbeiten</button>` : ""}
+      <div class="more-menu">
+        <button type="button" class="btn btn-secondary" id="detail-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="detail-more-list" aria-label="Weitere Aktionen zu diesem Eintrag">${stackIcon("more", 16)} Mehr</button>
+        <div class="menu more-menu-list" id="detail-more-list" role="menu" aria-label="Weitere Aktionen zu diesem Eintrag" hidden>
+          <button type="button" class="menu-item" role="menuitem" id="detail-link-btn">Link kopieren<span class="menu-hint">Adresse dieses Eintrags</span></button>
+          <a class="menu-item" role="menuitem" href="/api/entries/${e.id}/pdf" target="_blank">Als PDF exportieren</a>
+          <button type="button" class="menu-item" role="menuitem" id="detail-history-btn">Verlauf</button>
+          ${canShare ? `<button type="button" class="menu-item" role="menuitem" id="detail-share-btn">Freigeben</button>` : ""}
+          ${canWrite ? `<button type="button" class="menu-item" role="menuitem" id="detail-pin-btn">${e.pinned ? "Nicht mehr anpinnen" : "Anpinnen"}</button>` : ""}
+          <button type="button" class="menu-item" role="menuitem" id="detail-portal-btn">Zum Wissensportal</button>
+          ${canDelete ? `<button type="button" class="menu-item is-danger" role="menuitem" id="detail-delete-btn">Löschen</button>` : ""}
+        </div>
+      </div>
     </div>
   `;
   // Wired here rather than with onclick= attributes: inline handlers count as inline script
@@ -1582,6 +1608,9 @@ async function openDetail(id) {
     });
   }
   document.getElementById("detail-edit-btn")?.addEventListener("click", () => editEntry(e));
+  document.getElementById("detail-link-btn").addEventListener("click", () => {
+    stackCopy(document.getElementById("detail-more-btn"), entryLinkUrl(e.id), { announce: "Link zum Eintrag kopiert" });
+  });
   document.getElementById("detail-history-btn").addEventListener("click", () => openHistory(e));
   document.getElementById("detail-share-btn")?.addEventListener("click", () => openSharePanel(e));
   document.getElementById("detail-pin-btn")?.addEventListener("click", () => togglePin(e.id, !e.pinned));
@@ -1703,7 +1732,7 @@ function showDetailOverlay(wasOpen) {
       label: "Eintrag-Details",
       className: "detail-card",
       initialFocus: detailClose,
-      onClose: () => { detailDlg = null; },
+      onClose: () => { detailDlg = null; unsyncEntryUrl(); },
     });
   }
   labelDetailDialog();
@@ -2426,13 +2455,10 @@ const assistantInput = document.getElementById("assistant-input");
 let chatHistory = [];
 
 assistantFab.addEventListener("click", () => {
-  if (assistantPanel.classList.contains("hidden")) openAssistantPanel();
-  else closeAssistantPanel();
+  if (assistantDrawer) closeAssistantPanel();
+  else openAssistantPanel();
 });
 assistantClose.addEventListener("click", closeAssistantPanel);
-
-let assistantKeydownHandler = null;
-let assistantPreviouslyFocused = null;
 
 function updateAssistantScopeNote() {
   const scope = currentCustomerScopeName();
@@ -2441,23 +2467,23 @@ function updateAssistantScopeNote() {
     : "durchsucht nur eure Einträge";
 }
 
+// Der Assistent ist ein Seitenpanel neben den Einträgen (shared stackDialog, drawer + inPlace): die Seite dahinter
+// bleibt bedienbar, Escape schließt, der Verlauf bleibt zwischen zwei Öffnungen stehen.
+let assistantDrawer = null;
 function openAssistantPanel() {
-  assistantPreviouslyFocused = document.activeElement;
-  assistantPanel.classList.remove("hidden");
-  assistantInput.focus();
   updateAssistantScopeNote();
-  assistantKeydownHandler = makeDialogKeydownHandler(assistantPanel, closeAssistantPanel);
-  assistantPanel.addEventListener("keydown", assistantKeydownHandler);
+  assistantDrawer = window.stackDialog.open(assistantPanel, {
+    drawer: true,
+    inPlace: true,
+    label: "KI-Assistent",
+    initialFocus: "#assistant-input",
+    returnFocusTo: assistantFab,
+    onClose: () => { assistantDrawer = null; },
+  });
 }
 
 function closeAssistantPanel() {
-  assistantPanel.classList.add("hidden");
-  if (assistantKeydownHandler) {
-    assistantPanel.removeEventListener("keydown", assistantKeydownHandler);
-    assistantKeydownHandler = null;
-  }
-  if (assistantPreviouslyFocused && assistantPreviouslyFocused.focus) assistantPreviouslyFocused.focus();
-  assistantPreviouslyFocused = null;
+  if (assistantDrawer) assistantDrawer.close("button");
 }
 
 function addAssistantMessage(text, role, sources, confidence) {

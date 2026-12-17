@@ -43,18 +43,36 @@ function escapeHtml(str) {
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 const PLUS_ICON = stackIcon("plus", 16);
+const MORE_ICON = stackIcon("more", 16);
+
+// Mehr-Menü (shared/more-menu.js) für Seltenes; Gefährliches steht zuletzt und rot. `items` sind fertige
+// menuItemHtml()-Zeilen; ohne Einträge gibt es auch keinen Knopf.
+function menuItemHtml(label, attrs = "", { danger = false } = {}) {
+  return `<button type="button" class="menu-item${danger ? " is-danger" : ""}" role="menuitem" ${attrs}>${escapeHtml(label)}</button>`;
+}
+function moreMenuHtml(items, id, label = "Weitere Aktionen", { btnClass = "btn btn-ghost", text = "Mehr" } = {}) {
+  const list = items.filter(Boolean);
+  if (list.length === 0) return "";
+  return `<div class="more-menu">
+    <button type="button" class="${btnClass}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${escapeHtml(id)}" aria-label="${escapeHtml(label)}">${MORE_ICON} ${escapeHtml(text)}</button>
+    <div class="menu more-menu-list" id="${escapeHtml(id)}" role="menu" aria-label="${escapeHtml(label)}" hidden>${list.join("")}</div>
+  </div>`;
+}
+
 
 // Primäraktion im Kopf je aktivem Reiter (Monitor/Heartbeat/Alarmregel anlegen) -- Bauregel: SVG-
 // Plus + "<Objekt> anlegen", rechts im .view-header, statt "+ X" in der Werkzeugleiste darunter.
-function setHeaderAction(action) {
+function setHeaderAction(action, secondary) {
   const el = document.getElementById("view-head-actions");
   if (!el) return;
   if (!action) {
     el.innerHTML = "";
     return;
   }
-  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn" data-shortcut="new">${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
+  // Ein Hauptknopf je Ansicht; ein zweiter Knopf im Kopf ist ein Sekundärknopf (Wartung & Störungen).
+  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn" data-shortcut="new">${PLUS_ICON} ${escapeHtml(action.label)}</button>${secondary ? `<button type="button" class="btn btn-secondary" id="hdr-second-btn">${escapeHtml(secondary.label)}</button>` : ""}`;
   document.getElementById("hdr-new-btn").addEventListener("click", action.onClick);
+  if (secondary) document.getElementById("hdr-second-btn").addEventListener("click", secondary.onClick);
 }
 
 function fmtDate(ts) {
@@ -119,12 +137,26 @@ const SEVERITY_BADGE = { critical: "st-crit", warning: "st-warn", info: "badge-i
 function signed(sign, word, badgeClass) {
   return `<span class="badge ${badgeClass || ""}"><span aria-hidden="true">${sign}</span> ${escapeHtml(word)}</span>`;
 }
+// „ok ist leise“ (Playbook 5/7d): ein gesunder Zustand ist gedämpfter Text ohne Pille. Pille und Farbe bleiben den
+// Abweichungen vorbehalten; das Zeichen bleibt, damit „ok“ nicht an der Farbe hängt.
+function okText(word = "ok") {
+  return `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${escapeHtml(word)}</span>`;
+}
 function stateBadge(state) {
+  if (state === "up") return okText();
   return signed(STATE_SIGN[state] || "–", STATE_LABELS[state] || state, STATE_BADGE[state]);
+}
+// Ein Heartbeat vor seinem ersten Signal gilt für den Alarmablauf als „up“ (lib/heartbeat.js: gestört erst nach
+// Intervall plus Kulanz), ist aber nicht „ok“: er hat noch nie etwas gemeldet. Die Oberfläche sagt das ehrlich.
+const AWAITING_FIRST_SIGNAL = "wartet auf das erste Signal";
+function awaitingFirstSignal(m) {
+  return m.kind === "heartbeat" && m.active !== false && m.active !== 0 && m.state.state === "up" && String(m.state.lastDetail || "").startsWith(AWAITING_FIRST_SIGNAL);
 }
 // Ein pausierter Monitor zeigt „Pausiert“ statt seines letzten Zustands (sonst bleibt ein grüner Haken ohne laufende Prüfung).
 function monitorStateBadge(m) {
-  return stateBadge(m.active === false || m.active === 0 ? "paused" : m.state.state);
+  if (m.active === false || m.active === 0) return stateBadge("paused");
+  if (awaitingFirstSignal(m)) return signed("–", "wartet auf erstes Signal", "");
+  return stateBadge(m.state.state);
 }
 function severityBadge(severity) {
   return signed(SEVERITY_SIGN[severity] || "–", SEVERITY_WORDS[severity] || severity, SEVERITY_BADGE[severity]);
@@ -307,6 +339,13 @@ function wireTableRegions(scopeEl) {
 async function render() {
   view.innerHTML = `<div class="stack"><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   setHeaderAction(null); // je Reiter neu gesetzt (renderMonitors/renderHeartbeats/renderAlerts); sonst leer.
+  // Titel je Reiter: „Heartbeats · Monitoring · Marke“ statt überall „Monitoring“ (shared/app-shell.js liest data-view-title).
+  const headTitle = document.querySelector("#view-head h1");
+  const tabLabel = document.getElementById(`tab-${activeTab}`)?.textContent.trim();
+  if (headTitle && tabLabel) {
+    headTitle.setAttribute("data-view-title", tabLabel);
+    if (window.stackShell && typeof window.stackShell.updateViewTitle === "function") window.stackShell.updateViewTitle();
+  }
   try {
     if (activeTab === "overview") await renderOverview();
     else if (activeTab === "monitors") await renderMonitors();
@@ -380,18 +419,23 @@ function alertCardHtml(alert) {
   if (alert.escalatedAt) facts.push(factRowHtml("Eskaliert", `${escapeHtml(alert.escalatedTo || "—")} <span class="muted">${escapeHtml(fmtDate(alert.escalatedAt))}</span>`));
   if (alert.ticketRef) facts.push(factRowHtml("Ticket", ticketRefHtml(alert.ticketRef, alert.ticketUrl)));
 
+  // Je Karte höchstens: Quittieren (Hauptsache), „Monitor öffnen“ und ein Mehr-Menü mit dem Seltenen.
   const ticketUrl = ticketDraftUrl(alert);
+  const mayAck = can("status.quittieren");
+  const mine = !!(alert.owner && alert.owner === me.username);
+  const moreItems = [];
+  if (mayAck) moreItems.push(menuItemHtml(mine ? "Zuständigkeit abgeben" : "Übernehmen", `data-alert-action="${mine ? "unassign" : "assign"}" data-monitor="${alert.monitorId}"`));
+  if (mayAck) moreItems.push(menuItemHtml("Eskalieren", `data-alert-action="escalate" data-monitor="${alert.monitorId}"`));
+  if (ticketUrl) moreItems.push(`<a class="menu-item" role="menuitem" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>`);
   const actions = alert.monitorId
     ? `<div class="actions">
-        ${can("status.quittieren") ? (alert.ack
-          ? `<button type="button" class="btn btn-ghost" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
-          : `<button type="button" class="btn btn-primary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
-        ${can("status.quittieren") ? `<button type="button" class="btn btn-ghost" data-alert-action="${alert.owner && alert.owner === me.username ? "unassign" : "assign"}" data-monitor="${alert.monitorId}">${alert.owner && alert.owner === me.username ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
-        ${can("status.quittieren") ? `<button type="button" class="btn btn-ghost" data-alert-action="escalate" data-monitor="${alert.monitorId}">Eskalieren</button>` : ""}
-        ${ticketUrl ? `<a class="btn btn-ghost" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>` : ""}
+        ${mayAck ? (alert.ack
+          ? `<button type="button" class="btn btn-secondary" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
+          : `<button type="button" class="btn btn-secondary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
         <button type="button" class="btn btn-ghost" data-alert-action="open" data-monitor="${alert.monitorId}">Monitor öffnen</button>
+        ${moreMenuHtml(moreItems, `alert-more-${alert.monitorId}`, `Weitere Aktionen zu „${alert.label}“`)}
       </div>`
-    : `<div class="actions"><button type="button" class="btn btn-ghost" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
+    : `<div class="actions"><button type="button" class="btn btn-secondary" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
 
   const others = alert.others && alert.others.length
     ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.label)).join(", ")}</p>`
@@ -458,6 +502,7 @@ async function renderOverview() {
   }
 
   const disk = extra.disk;
+  const diskHigh = !!disk && disk.usedPercent >= 75;
   const diskHtml = disk
     ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "st-text st-crit" : disk.usedPercent >= 75 ? "st-text st-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${fmtPct(disk.usedPercent)} belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
     : `<div><dt>Festplatte (Host)</dt><dd class="is-empty">nicht verfügbar (kein Host-Mount konfiguriert)</dd></div>`;
@@ -465,22 +510,49 @@ async function renderOverview() {
   const criticalCount = groups.filter((g) => g.severity === "critical").length;
   const warningCount = groups.filter((g) => g.severity === "warning").length;
 
+  // Signalgeber: nur was vom Normalfall abweicht (gestört, pausiert, noch ohne erstes Signal) bekommt eine Zeile.
+  // Zählung wie im Reiter „Heartbeats“: die der Kunden dort bearbeitbar, die stackinternen nur lesbar.
+  const hbOwn = heartbeats.filter((m) => !m.locked).length;
+  const hbStack = heartbeats.length - hbOwn;
+  const hbShown = heartbeats.filter((m) => !m.active || m.state.state !== "up" || awaitingFirstSignal(m));
+  const hbQuiet = heartbeats.length - hbShown.length;
+  const hbScope = hbStack ? `${hbOwn} von Kunden · ${hbStack} stackintern (im Reiter „Heartbeats“ nur lesbar)` : `${hbOwn} von Kunden`;
+
+  // Zertifikate und Domains: Zeile nur mit Befund oder unter 30 Tagen Restlaufzeit; der Rest ist eine ruhige Zeile.
+  const EXPIRY_SOON_DAYS = 30;
+  const expiryShown = expiring.filter(({ m, days }) => !m.active || m.state.state !== "up" || m.state.lastMeta?.warn || days == null || days < EXPIRY_SOON_DAYS);
+  const expiryQuiet = expiring.filter((e) => !expiryShown.includes(e));
+  const nextQuiet = expiryQuiet.find((e) => e.days != null);
+
+  // Stack-Dienste samt Verfügbarkeit in EINER dichten Tabelle; Werte unter 99,9 % fallen auf, der Rest ist ruhig.
+  const AVAIL_LOW = 99.9;
+  const availCell = (v) => (typeof v === "number" && v < AVAIL_LOW ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
+  // „Ohne Befund“ heißt wirklich ohne Befund: was oben als Abweichung steht (Signalgeber ohne erstes Signal,
+  // Zertifikat/Domain unter 30 Tagen), zählt und erscheint hier nicht noch einmal mit Häkchen.
+  const shownAbove = new Set([...hbShown.map((m) => m.id), ...expiryShown.map(({ m }) => m.id)]);
+  const quietHealthy = healthy.filter((m) => !shownAbove.has(m.id));
+  const otherHealthy = quietHealthy.filter((m) => m.kind !== "internal");
+  const availLowCount = internal.filter((m) => [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW)).length;
+  // Eingeklappt, solange nur die Verfügbarkeit knapp ist (das sagt die Zusammenfassung); offen bei gestörtem
+  // oder pausiertem Stack-Dienst und voller Platte.
+  const healthyOpen = internal.some((m) => !m.active || m.state.state !== "up") || diskHigh;
+
   view.innerHTML = `
     <section class="card" aria-labelledby="ov-alerts">
       <div class="card-head">
         <h2 id="ov-alerts">Störungen und Warnungen</h2>
-        <span class="muted">${criticalCount} Störungen · ${warningCount} Warnungen</span>
+        <span class="muted">${criticalCount} ${criticalCount === 1 ? "Störung" : "Störungen"} · ${warningCount} ${warningCount === 1 ? "Warnung" : "Warnungen"}</span>
       </div>
       ${groups.length === 0
-        ? `<div class="empty-state"><h3><span aria-hidden="true">✓</span> Keine offenen Befunde</h3><p>Alle überwachten Dienste, Zertifikate und Domains sind unauffällig.</p></div>`
+        ? `<div class="empty-state"><h3>${okText("Keine offenen Befunde")}</h3><p>Alle überwachten Dienste, Zertifikate und Domains sind unauffällig.</p></div>`
         : `<div class="alert-list">${groups.map(alertCardHtml).join("")}</div>`}
     </section>
 
-    <section class="card mt-5" aria-labelledby="ov-customers">
+    ${byCustomer.size === 0
+      ? ""
+      : `<section class="card mt-5" aria-labelledby="ov-customers">
       <h2 id="ov-customers">Betroffene Kunden</h2>
-      ${byCustomer.size === 0
-        ? `<p class="muted">Kein Kunde ist von einem offenen Befund betroffen.</p>`
-        : `<div class="table-wrap"><table class="data-table is-cards">
+      <div class="table-wrap"><table class="data-table is-cards">
             <caption class="sr-only">Kunden mit offenen Befunden</caption>
             <thead><tr><th scope="col">Kunde</th><th scope="col" class="num">Störungen</th><th scope="col" class="num">Warnungen</th><th scope="col">Betroffen</th></tr></thead>
             <tbody>${[...byCustomer.values()]
@@ -494,44 +566,53 @@ async function renderOverview() {
                 </tr>`
               )
               .join("")}</tbody>
-          </table></div>`}
-    </section>
+          </table></div>
+    </section>`}
 
     <section class="card mt-5" aria-labelledby="ov-backup">
-      <h2 id="ov-backup">Backup &amp; Heartbeat</h2>
+      <div class="card-head">
+        <h2 id="ov-backup">Backup &amp; Heartbeat</h2>
+        <span class="muted">${heartbeats.length === 1 ? "1 Signalgeber" : `${heartbeats.length} Signalgeber`}: ${escapeHtml(hbScope)}</span>
+      </div>
       ${heartbeats.length === 0
         ? `<p class="muted">Kein Heartbeat eingerichtet.</p>`
-        : `<div class="table-wrap"><table class="data-table is-cards">
-            <caption class="sr-only">Heartbeat-Monitore mit Zustand und letztem Signal</caption>
+        : `${hbShown.length === 0 ? "" : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Signalgeber mit Abweichung oder ohne erstes Signal</caption>
             <thead><tr><th scope="col">Signalgeber</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Letztes Signal</th></tr></thead>
-            <tbody>${heartbeats
+            <tbody>${hbShown
               .map(
                 (m) => `<tr>
                   <th scope="row" data-label="Signalgeber">${escapeHtml(m.name)}</th>
                   <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "stackintern")}</td>
                   <td data-label="Zustand">${monitorStateBadge(m)}</td>
-                  <td data-label="Letztes Signal">${escapeHtml(m.state.lastDetail || "noch kein Signal")}</td>
+                  <td data-label="Letztes Signal">${heartbeatSignalText(m)}</td>
                 </tr>`
               )
               .join("")}</tbody>
           </table></div>`}
+          ${hbQuiet > 0 ? `<p class="muted m-0 ${hbShown.length ? "mt-3" : ""}">${okText()} · ${hbQuiet === 1 ? "1 weiterer Signalgeber meldet" : `${hbQuiet} weitere Signalgeber melden`} pünktlich.</p>` : ""}`}
     </section>
 
     <section class="card mt-5" aria-labelledby="ov-expiry">
-      <h2 id="ov-expiry">Zertifikate &amp; Domains</h2>
+      <div class="card-head">
+        <h2 id="ov-expiry">Zertifikate &amp; Domains</h2>
+        <span class="muted">${expiring.length === 1 ? "1 Überwachung" : `${expiring.length} Überwachungen`}</span>
+      </div>
       ${expiring.length === 0
         ? `<p class="muted">Keine Zertifikats- oder Domainüberwachung eingerichtet.</p>`
-        : `<div class="table-wrap"><table class="data-table is-cards">
-            <caption class="sr-only">Zertifikate und Domains, am kürzesten laufende zuerst</caption>
+        : `${expiryShown.length === 0 ? "" : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Zertifikate und Domains mit Befund oder unter ${EXPIRY_SOON_DAYS} Tagen Restlaufzeit, am kürzesten laufende zuerst</caption>
             <thead><tr><th scope="col">Host</th><th scope="col">Art</th><th scope="col">Zustand</th><th scope="col" class="num">Restlaufzeit</th><th scope="col">Gültig bis</th></tr></thead>
-            <tbody>${expiring
+            <tbody>${expiryShown
               .map(({ m, days }) => {
                 const warn = m.state.lastMeta?.warn;
-                const badge = m.state.state !== "up"
+                const badge = m.state.state !== "up" || !m.active
                   ? monitorStateBadge(m)
                   : warn
                     ? signed("!", days != null && days <= 3 ? "Läuft sehr bald ab" : "Läuft bald ab", days != null && days <= 3 ? "st-crit" : "st-warn")
-                    : stateBadge("up");
+                    : days != null && days < EXPIRY_SOON_DAYS
+                      ? signed("!", "Läuft bald ab", "st-warn")
+                      : stateBadge("up");
                 return `<tr>
                   <th scope="row" data-label="Host">${escapeHtml(m.name.replace("Zertifikat ", ""))}</th>
                   <td data-label="Art">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
@@ -542,43 +623,29 @@ async function renderOverview() {
               })
               .join("")}</tbody>
           </table></div>`}
+          ${expiryQuiet.length > 0 ? `<p class="muted m-0 ${expiryShown.length ? "mt-3" : ""}">${okText()} · ${expiryQuiet.length === 1 ? "1 weitere Überwachung" : `${expiryQuiet.length} weitere Überwachungen`} mit mehr als ${EXPIRY_SOON_DAYS} Tagen Restlaufzeit${nextQuiet ? ` (nächster Ablauf in ${nextQuiet.days} Tagen: ${escapeHtml(nextQuiet.m.name.replace("Zertifikat ", ""))})` : ""}.</p>` : ""}`}
     </section>
 
     <section class="card mt-5" aria-labelledby="ov-healthy">
       <h2 id="ov-healthy">Ohne Befund</h2>
-      <details class="fold healthy-details">
-        <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`}</summary>
+      <p class="muted">Stack-Dienste mit Verfügbarkeit, Speicher und alle weiteren unauffälligen Monitore.</p>
+      <details class="fold healthy-details"${healthyOpen ? " open" : ""}>
+        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}${availLowCount ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${availLowCount === 1 ? "1 Stack-Dienst" : `${availLowCount} Stack-Dienste`} unter 99,9 % Verfügbarkeit</span>` : ""}${diskHigh ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> Festplatte ${escapeHtml(fmtPct(disk.usedPercent))} belegt</span>` : ""}</span></summary>
         <div class="fold-body">
+          <h3>Stack-Dienste</h3>
+          <div class="table-wrap"><table class="data-table is-compact is-cards">
+            <caption class="sr-only">Stack-Dienste mit Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage</caption>
+            <thead><tr><th scope="col">Dienst</th><th scope="col">Zustand</th><th scope="col">Letzte Prüfung</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
+            <tbody>${internal.map((m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td data-label="Zustand">${monitorStateBadge(m)}</td><td class="muted" data-label="Letzte Prüfung">${escapeHtml(m.state.lastDetail || "—")}</td><td class="num" data-label="24 h">${availCell(m.availability.h24)}</td><td class="num" data-label="7 d">${availCell(m.availability.d7)}</td><td class="num" data-label="30 d">${availCell(m.availability.d30)}</td></tr>`).join("")}</tbody>
+          </table></div>
+          <h3 class="mt-5">Speicher</h3>
+          <dl class="facts">${diskHtml}</dl>
+          ${otherHealthy.length === 0 ? "" : `<h3 class="mt-5">Weitere Monitore ohne Befund</h3>
           <ul class="healthy-list">
-            ${healthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
-          </ul>
+            ${otherHealthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
+          </ul>`}
         </div>
       </details>
-    </section>
-
-    <section class="card mt-5" aria-labelledby="ov-details">
-      <h2 id="ov-details">Details</h2>
-      <h3>Stack-Dienste</h3>
-      <ul class="status-grid" aria-busy="false">
-        ${internal
-          .map(
-            (m) => `<li class="status-tile ${m.state.state === "up" ? "status-up" : "status-down"}">
-          <span class="dot ${m.state.state === "up" ? "st-ok" : "st-crit"}" aria-hidden="true"></span>
-          <span class="status-name">${escapeHtml(m.name)}</span>
-          <span class="status-state"><span aria-hidden="true">${STATE_SIGN[m.state.state] || "–"}</span> ${escapeHtml(STATE_LABELS[m.state.state] || m.state.state)}</span>
-          <span class="status-detail">${escapeHtml(m.state.lastDetail || "")}</span>
-        </li>`
-          )
-          .join("")}
-      </ul>
-      <h3 class="mt-5">Speicher</h3>
-      <dl class="facts">${diskHtml}</dl>
-      <h3 class="mt-5">Verfügbarkeit (7 Tage)</h3>
-      <div class="table-wrap"><table class="data-table is-cards">
-        <caption class="sr-only">Verfügbarkeit der Stack-Dienste über 24 Stunden, 7 und 30 Tage</caption>
-        <thead><tr><th scope="col">Dienst</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
-        <tbody>${internal.map((m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td><td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td><td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td></tr>`).join("")}</tbody>
-      </table></div>
     </section>
   `;
   announceAlertChange(groups);
@@ -622,7 +689,7 @@ function wireAlertActions() {
       render();
     } catch (err) {
       announceError(err.message);
-      trigger.insertAdjacentHTML("afterend", `<span class="field-error">${escapeHtml(err.message)}</span>`);
+      stackDialog.error(err.message);
     }
   });
 }
@@ -999,12 +1066,13 @@ async function openCustomersDialog() {
                   <div><div class="name">${escapeHtml(customerLabel(c))} <span class="badge">im Papierkorb</span></div>${linkHtml}</div>
                 </li>`;
               }
-              return `<li class="list-row">
+              return `<li class="list-row" data-row-menu="customer">
                 <div><div class="name">${escapeHtml(customerLabel(c))}</div>${linkHtml}</div>
-                <span class="actions">
+                <span class="actions">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}</span>
+                <div data-row-actions hidden>
                   <button type="button" class="btn btn-secondary btn-sm customer-edit-btn" data-id="${c.id}">Umbenennen</button>
                   <button type="button" class="btn btn-sm btn-danger customer-delete-btn" data-id="${c.id}">Löschen</button>
-                </span>
+                </div>
               </li>`;
             })
             .join("")}</ul>`;
@@ -1174,7 +1242,7 @@ async function openMonitorDialog(monitor) {
     try {
       const body = { kind: kindSelect.value, target: overlay.querySelector("#mf-target")?.value, config: collectMonitorConfig(kindSelect.value) };
       const result = await api("/api/monitors/preview-test", { method: "POST", body });
-      resultEl.textContent = (result.up ? "✓ " : "✗ ") + (result.detail || "");
+      resultEl.textContent = (result.up ? "✓ " : "✕ ") + (result.detail || "");
       resultEl.className = result.up ? "flash" : "flash-error";
     } catch (err) {
       resultEl.textContent = "Test fehlgeschlagen: " + err.message;
@@ -1362,9 +1430,17 @@ async function openMonitorDetail(id) {
       </tbody></table></div>`
     }
     <div class="actions">
-      ${can("status.quittieren") ? `<button type="button" class="btn" id="md-ticket">Ticket verknüpfen</button>` : ""}
-      ${m.locked ? "" : `<button type="button" class="btn btn-danger" id="md-delete" data-perm="status.monitore">Löschen</button><button type="button" class="btn" id="md-toggle" data-perm="status.monitore">${m.active ? "Pausieren" : "Fortsetzen"}</button><button type="button" class="btn" id="md-edit" data-perm="status.monitore">Bearbeiten</button>`}
+      ${moreMenuHtml(
+        [
+          can("status.quittieren") ? menuItemHtml("Ticket verknüpfen", `id="md-ticket"`) : "",
+          !m.locked && can("status.monitore") ? menuItemHtml(m.active ? "Pausieren" : "Fortsetzen", `id="md-toggle" data-perm="status.monitore"`) : "",
+          !m.locked && can("status.monitore") ? menuItemHtml("Löschen", `id="md-delete" data-perm="status.monitore"`, { danger: true }) : "",
+        ],
+        "md-more",
+        "Weitere Aktionen zu diesem Monitor"
+      )}
       <button type="button" class="btn btn-ghost" id="md-close">Schließen</button>
+      ${!m.locked && can("status.monitore") ? `<button type="button" class="btn btn-primary" id="md-edit" data-perm="status.monitore">Bearbeiten</button>` : ""}
     </div>
   `);
   overlay.querySelector("#md-close").addEventListener("click", () => overlay.remove());
@@ -1393,7 +1469,7 @@ async function openMonitorDetail(id) {
       }
     });
   }
-  if (!m.locked) {
+  if (!m.locked && can("status.monitore")) {
     overlay.querySelector("#md-edit").addEventListener("click", () => { overlay.remove(); openMonitorDialog(m); });
     overlay.querySelector("#md-toggle").addEventListener("click", async () => {
       await api(`/api/monitors/${m.id}`, { method: "PUT", body: { name: m.name, customerId: m.customerId, target: m.target, config: m.config, intervalSeconds: m.intervalSeconds, retriesBeforeDown: m.retriesBeforeDown, active: !m.active } });
@@ -1444,43 +1520,87 @@ function openTicketRefDialog(m) {
 }
 
 // --- Heartbeats ------------------------------------------------------------------------------
+// Dauer in Minuten lesbar („3 Tage“ statt „4320 min“), Formatierer aus shared/dialog.js.
+function fmtDurationSec(sec) {
+  const min = Math.round((Number(sec) || 0) / 60);
+  return window.stackText && min > 0 ? window.stackText.duration(min) : `${min} Min.`;
+}
+
+// „Letztes Signal“ als Text: vor dem ersten Signal „noch keins“, sonst der Satz aus dem Zustand (letztes Signal vor 5 h, überfällig …).
+function heartbeatSignalText(m) {
+  return awaitingFirstSignal(m) ? `<span class="muted">noch keins</span>` : escapeHtml(m.state.lastDetail || "noch kein Signal");
+}
+
 async function renderHeartbeats() {
   await loadCustomers();
-  const data = await api("/api/monitors?kind=heartbeat&locked=false");
+  // Eine Abfrage für beide Gruppen: Signalgeber der Kunden (bearbeitbar) und die vom Stack selbst bedienten
+  // (gesperrt, nur lesbar). Die Übersicht zählt beide; der Reiter zeigt sie getrennt, damit die Zahlen aufgehen.
+  const data = await api("/api/monitors?kind=heartbeat");
+  const own = data.monitors.filter((m) => !m.locked);
+  const stackOwn = data.monitors.filter((m) => m.locked);
   view.innerHTML = `
     <div id="hb-body"></div>
+    <div id="hb-stack"></div>
   `;
   if (activeTab === "heartbeats") setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
   const body = document.getElementById("hb-body");
-  if (data.monitors.length === 0) {
+  if (own.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p>${can("status.monitore") ? `<button type="button" class="btn btn-secondary" id="heartbeat-new-empty">Heartbeat anlegen</button>` : ""}</div>`;
     document.getElementById("heartbeat-new-empty")?.addEventListener("click", () => openHeartbeatDialog(null));
-    return;
-  }
-  body.innerHTML = `<div class="table-wrap"><table class="data-table">
+  } else {
+    const mayEdit = can("status.monitore");
+    body.innerHTML = `<div class="table-wrap"><table class="data-table is-cards">
     <caption class="sr-only">Heartbeat-Monitore</caption>
-    <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-    <tbody>${data.monitors
+    <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Letztes Signal</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th>${mayEdit ? `<th scope="col"><span class="sr-only">Aktionen</span></th>` : ""}</tr></thead>
+    <tbody>${own
       .map(
         (m) => `<tr>
-      <td>${escapeHtml(m.name)}</td>
-      <td>${escapeHtml(customerName(m.customerId) || "—")}</td>
-      <td>${monitorStateBadge(m)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></td>
-      <td>${Math.round((m.config.heartbeatIntervalSec || 0) / 60)} min</td>
-      <td>${Math.round((m.config.heartbeatGraceSec || 0) / 60)} min</td>
-      <td>${can("status.monitore") ? `<button class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button> <button class="btn btn-sm hb-delete-btn" data-id="${m.id}">Löschen</button>` : ""}</td>
+      <th scope="row" data-label="Name">${escapeHtml(m.name)}</th>
+      <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
+      <td data-label="Zustand">${monitorStateBadge(m)}</td>
+      <td data-label="Letztes Signal">${heartbeatSignalText(m)}</td>
+      <td data-label="Erwartet alle">${escapeHtml(fmtDurationSec(m.config.heartbeatIntervalSec))}</td>
+      <td data-label="Kulanz">${escapeHtml(fmtDurationSec(m.config.heartbeatGraceSec))}</td>
+      ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${m.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button><button type="button" class="btn btn-sm btn-danger hb-delete-btn" data-id="${m.id}">Löschen</button></div></td>` : ""}
     </tr>`
       )
       .join("")}</tbody>
   </table></div>`;
-  body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
-  body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
-      await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
-      renderHeartbeats();
-    })
-  );
+    body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
+    body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
+        try {
+          await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
+        } catch (err) {
+          stackDialog.error(err.message);
+          return;
+        }
+        renderHeartbeats();
+      })
+    );
+  }
+  if (stackOwn.length > 0) {
+    document.getElementById("hb-stack").innerHTML = `<section class="card mt-5" aria-labelledby="hb-stack-h">
+      <h2 id="hb-stack-h">Stackinterne Signalgeber <span class="muted">(${stackOwn.length}, nur lesbar)</span></h2>
+      <p class="muted">Vom Stack selbst bediente Signalgeber, etwa die Läufe von Backup und Restore-Test auf dem Server. Sie zählen in der Übersicht mit, lassen sich hier aber nicht ändern.</p>
+      <div class="table-wrap"><table class="data-table is-cards">
+        <caption class="sr-only">Stackinterne Signalgeber</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Letztes Signal</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th></tr></thead>
+        <tbody>${stackOwn
+          .map(
+            (m) => `<tr>
+          <th scope="row" data-label="Name">${escapeHtml(m.name)}</th>
+          <td data-label="Zustand">${monitorStateBadge(m)}</td>
+          <td data-label="Letztes Signal">${heartbeatSignalText(m)}</td>
+          <td data-label="Erwartet alle">${escapeHtml(fmtDurationSec(m.config.heartbeatIntervalSec))}</td>
+          <td data-label="Kulanz">${escapeHtml(fmtDurationSec(m.config.heartbeatGraceSec))}</td>
+        </tr>`
+          )
+          .join("")}</tbody>
+      </table></div>
+    </section>`;
+  }
 }
 
 function openHeartbeatDialog() {
@@ -1576,14 +1696,14 @@ async function renderAlerts() {
       ${
         channels.channels.length === 0
           ? `<p class="muted">Noch kein Kanal in den Einstellungen.</p>`
-          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Kanäle aus den Einstellungen</caption><thead><tr><th scope="col">Name</th><th scope="col">Art</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Kanäle aus den Einstellungen</caption><thead><tr><th scope="col">Name</th><th scope="col">Art</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${channels.channels
           .map(
             (c) => `<tr>
-          <td>${escapeHtml(c.name)}${c.hint ? `<div class="small muted">${escapeHtml(c.hint)}</div>` : ""}</td>
-          <td>${escapeHtml(c.typeLabel || c.type)}</td>
-          <td>${c.active ? signed("✓", "aktiv", "st-ok") : signed("–", "abgeschaltet", "")}</td>
-          <td><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
+          <th scope="row" data-label="Name">${escapeHtml(c.name)}${c.hint ? `<div class="small muted">${escapeHtml(c.hint)}</div>` : ""}</th>
+          <td data-label="Art">${escapeHtml(c.typeLabel || c.type)}</td>
+          <td data-label="Zustand">${c.active ? okText("aktiv") : signed("–", "abgeschaltet", "")}</td>
+          <td data-label="Aktion"><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
         </tr>`
           )
           .join("")}
@@ -1592,15 +1712,15 @@ async function renderAlerts() {
       ${channels.legacy && channels.legacy.length ? `<p class="small muted">${channels.legacy.length} ältere Kanäle von hier werden übernommen, sobald die Einstellungen erreichbar sind; bis dahin senden sie selbst.</p>` : ""}
     </section>
     <section class="card mt-5">
-      <div class="toolbar"><h2 class="m-0">Regeln</h2></div>
+      <div class="toolbar mb-2"><h2 class="m-0">Regeln</h2></div>
       ${
         rules.rules.length === 0
           ? `<p class="muted">Noch keine Alarmregel — ohne Regel wird kein Kanal benachrichtigt.</p>`
-          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Alarmregeln</caption><thead><tr><th scope="col">Monitor</th><th scope="col">Kanal</th><th scope="col">Eskalation</th><th scope="col">Wiederholung</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Alarmregeln</caption><thead><tr><th scope="col">Monitor</th><th scope="col">Kanal</th><th scope="col">Eskalation</th><th scope="col">Wiederholung</th>${can("status.alarmregeln") ? `<th scope="col"><span class="sr-only">Aktionen</span></th>` : ""}</tr></thead><tbody>
         ${rules.rules
           .map((r) => {
             const monitor = monitors.find((m) => m.id === r.monitorId);
-            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${r.channelName ? escapeHtml(r.channelName) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${can("status.alarmregeln") ? `<button class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button> <button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
+            return `<tr><th scope="row" data-label="Monitor">${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</th><td data-label="Kanal">${r.channelName ? escapeHtml(r.channelName) : "—"}</td><td data-label="Eskalation">${r.escalateAfterMinutes ? escapeHtml(fmtDurationSec(r.escalateAfterMinutes * 60)) : "—"}</td><td data-label="Wiederholung">${r.repeatMinutes ? escapeHtml(fmtDurationSec(r.repeatMinutes * 60)) : "—"}</td>${can("status.alarmregeln") ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für die Regel zu ${monitor ? monitor.name : "allen Monitoren"}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button><button type="button" class="btn btn-sm btn-danger rule-delete-btn" data-id="${r.id}">Löschen</button></div></td>` : ""}</tr>`;
           })
           .join("")}
       </tbody></table></div>`
@@ -1609,6 +1729,9 @@ async function renderAlerts() {
     <section class="card mt-5">
       <h2>Änderungslog</h2>
       <p class="muted">Gesendete Alarme und Bedienhandlungen an Alarmen (Quittieren, Zuweisen, Eskalieren, Ticketbezug).</p>
+      <details class="fold">
+      <summary>${log.log.length === 0 ? "Noch keine Einträge" : `Letzte ${Math.min(log.log.length, 50)} Einträge anzeigen`}</summary>
+      <div class="fold-body">
       ${
         log.log.length === 0
           ? `<p class="muted">Noch keine Alarme ausgelöst und nichts bearbeitet.</p>`
@@ -1621,6 +1744,8 @@ async function renderAlerts() {
           .join("")}
       </tbody></table></div>`
       }
+      </div>
+      </details>
     </section>
   `;
   view.querySelectorAll(".ch-test-btn").forEach((btn) =>
@@ -1712,23 +1837,23 @@ async function renderMaintenance() {
   const [windows, incidents, monitorsData] = await Promise.all([api("/api/maintenance"), api("/api/incidents/manual"), api("/api/monitors?locked=false&summary=0")]);
   view.innerHTML = `
     <section class="card">
-      <div class="toolbar"><h2 class="m-0">Wartungsfenster</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-window-btn">+ Fenster</button>` : ""}</div>
+      <div class="toolbar"><h2 class="m-0">Wartungsfenster</h2></div>
       ${
         windows.windows.length === 0
           ? `<p class="muted">Keine Wartungsfenster eingerichtet.</p>`
-          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungsfenster</caption><thead><tr><th scope="col">Titel</th><th scope="col">Art</th><th scope="col">Wann</th><th scope="col">Aktiv jetzt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Wartungsfenster</caption><thead><tr><th scope="col">Titel</th><th scope="col">Art</th><th scope="col">Wann</th><th scope="col">Aktiv jetzt</th>${can("status.wartung") ? `<th scope="col"><span class="sr-only">Aktionen</span></th>` : ""}</tr></thead><tbody>
         ${windows.windows
           .map(
             (w) => `<tr>
-          <td>${escapeHtml(w.title)}</td>
-          <td>${w.kind === "once" ? "Einmalig" : "Wöchentlich"}</td>
-          <td>${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${w.durationMinutes} min) · ${escapeHtml(w.tz)}`}</td>
-          <td>${w.active ? `<span class="badge badge-info">läuft</span>` : ""}</td>
-          <td><div class="cluster">${
-            w.kind === "weekly" && w.tz === "UTC" && can("status.wartung")
-              ? `<button class="btn btn-sm win-localize-btn" data-id="${w.id}" title="Wochentag, Uhrzeit und Dauer bleiben gleich -- sie gelten ab jetzt als Ortszeit (Europe/Berlin) statt UTC.">Auf Ortszeit umstellen</button>`
+          <th scope="row" data-label="Titel">${escapeHtml(w.title)}</th>
+          <td data-label="Art">${w.kind === "once" ? "Einmalig" : "Wöchentlich"}</td>
+          <td data-label="Wann">${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${escapeHtml(fmtDurationSec(w.durationMinutes * 60))}) · ${escapeHtml(w.tz)}`}</td>
+          <td data-label="Aktiv jetzt">${w.active ? `<span class="badge badge-info">läuft</span>` : `<span class="muted">—</span>`}</td>
+          ${can("status.wartung") ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${w.title}`) : ""}<div data-row-actions hidden>${
+            w.kind === "weekly" && w.tz === "UTC"
+              ? `<button type="button" class="btn btn-sm win-localize-btn" data-id="${w.id}" title="Wochentag, Uhrzeit und Dauer bleiben gleich -- sie gelten ab jetzt als Ortszeit (Europe/Berlin) statt UTC.">Auf Ortszeit umstellen</button>`
               : ""
-          }${can("status.wartung") ? `<button class="btn btn-sm win-delete-btn" data-id="${w.id}">Löschen</button>` : ""}</div></td>
+          }<button type="button" class="btn btn-sm btn-danger win-delete-btn" data-id="${w.id}">Löschen</button></div></td>` : ""}
         </tr>`
           )
           .join("")}
@@ -1736,14 +1861,14 @@ async function renderMaintenance() {
       }
     </section>
     <section class="card mt-5">
-      <div class="toolbar"><h2 class="m-0">Störungsmeldungen</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-incident-btn">+ Störung melden</button>` : ""}</div>
+      <div class="toolbar"><h2 class="m-0">Störungsmeldungen</h2></div>
       ${
         incidents.incidents.length === 0
           ? `<p class="muted">Keine Störungsmeldungen.</p>`
           : incidents.incidents
               .map(
                 (i) => `<div class="card card-sm mb-3">
-          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "st-ok" : "st-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${can("status.wartung") && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
+          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong>${i.status === "resolved" ? okText(INCIDENT_STATUS_LABELS.resolved) : `<span class="badge st-warn">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span>`}<span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${can("status.wartung") && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
           <div class="stack-sm mt-2">${i.updates.map((u) => `<div class="muted mono text-xs">${fmtDate(u.ts)} — ${escapeHtml(INCIDENT_STATUS_LABELS[u.status] || u.status)}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
         </div>`
               )
@@ -1752,8 +1877,10 @@ async function renderMaintenance() {
     </section>
   `;
   if (can("status.wartung")) {
-    document.getElementById("add-window-btn")?.addEventListener("click", () => openWindowDialog(monitorsData.monitors));
-    document.getElementById("add-incident-btn")?.addEventListener("click", () => openIncidentDialog());
+    // Anlegen steht im Kopf: Wartungsfenster als Hauptaktion, Störungsmeldung daneben (vorher zwei Primärknöpfe in den Karten).
+    if (activeTab === "maintenance") {
+      setHeaderAction({ label: "Wartungsfenster anlegen", onClick: () => openWindowDialog(monitorsData.monitors) }, { label: "Störung melden", onClick: () => openIncidentDialog() });
+    }
     view.querySelectorAll(".win-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
         if (!(await confirmDialog("Wartungsfenster löschen? Störungen in diesem Zeitraum lösen danach wieder Alarme aus."))) return;
@@ -1905,9 +2032,9 @@ async function renderPublicPages() {
   }
   body.innerHTML = pages.pages
     .map(
-      (p) => `<div class="card card-sm mb-3">
-      <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge st-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
-        ${can("status.statusseiten") ? `<button class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
+      (p) => `<div class="card card-sm mb-3" data-row-menu="page">
+      <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : okText("aktiv")}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
+        ${can("status.statusseiten") ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${p.title}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button type="button" class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button type="button" class="btn btn-sm btn-danger page-delete-btn" data-id="${p.id}">Löschen</button></div>` : ""}
       </div>
       <div class="mt-2 mw-420">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
       <p class="muted mt-2">${p.monitors.length} Monitor(e) sichtbar · IT-Betrieb-Logo ${p.showOperatorLogo ? "an" : "aus"}</p>
