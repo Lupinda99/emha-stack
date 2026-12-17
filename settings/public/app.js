@@ -610,9 +610,9 @@
   // Antwort von tickets auf „nimmst du den zentralen Eingang an?" — nur zeigen, wenn es etwas zu
   // sagen gibt (tickets nicht eingerichtet oder nicht erreichbar).
   const TICKETS_REASONS = {
-    "nicht-eingerichtet": "tickets ist für den zentralen Eingang nicht eingerichtet (Dienst-Schlüssel fehlt) — Mails bleiben bis dahin ungelesen im Postfach.",
-    "tickets-http-404": "tickets lehnt settings ab — Dienst-Schlüssel (SERVICE_PUBKEYS) bei tickets und settings prüfen. Mails bleiben ungelesen.",
-    "tickets-nicht-erreichbar": "tickets ist gerade nicht erreichbar — Mails bleiben ungelesen und werden später übernommen.",
+    "nicht-eingerichtet": appDisplayName("tickets") + " ist für den zentralen Eingang nicht eingerichtet (Dienst-Schlüssel fehlt) — Mails bleiben bis dahin ungelesen im Postfach.",
+    "tickets-http-404": appDisplayName("tickets") + " lehnt " + appDisplayName("settings") + " ab — Dienst-Schlüssel (SERVICE_PUBKEYS) bei " + appDisplayName("tickets") + " und " + appDisplayName("settings") + " prüfen. Mails bleiben ungelesen.",
+    "tickets-nicht-erreichbar": appDisplayName("tickets") + " ist gerade nicht erreichbar — Mails bleiben ungelesen und werden später übernommen.",
   };
   function ticketsHint(t, on) {
     if (!t || t.accepting === true || !on) return "";
