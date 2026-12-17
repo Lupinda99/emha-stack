@@ -92,13 +92,71 @@
     return left;
   }
 
-  // Marke ragt links über den Knopf hinaus (rechtsbündig am Knopf): stößt sie an den linken Fensterrand
-  // oder an einen abschneidenden Behälter, rückt sie nach rechts, bis sie ganz sichtbar ist.
-  function keepInView(flag) {
-    if (!flag || typeof flag.getBoundingClientRect !== "function") return;
-    const r = flag.getBoundingClientRect();
-    const edge = visibleLeft(flag) + 4;
-    if (r.left < edge) flag.style.right = `${r.left - edge}px`;
+  // Rechter Rand, an dem die Marke noch sichtbar ist (Gegenstück zu visibleLeft).
+  function visibleRight(el) {
+    let right = root && typeof root.innerWidth === "number" ? root.innerWidth : Infinity;
+    const cs = root && typeof root.getComputedStyle === "function" ? root.getComputedStyle : null;
+    for (let p = el && el.parentElement; cs && p && p.nodeType === 1; p = p.parentElement) {
+      const ox = cs(p).overflowX;
+      if (ox && ox !== "visible") {
+        right = Math.min(right, p.getBoundingClientRect().right);
+        break;
+      }
+    }
+    return right;
+  }
+
+  // Wohin mit der Marke „✓ Kopiert“ (W3 Punkt 4)? Sie ist breiter als ein Zeichenknopf und lag bisher immer
+  // links über dem Nachbarn – meist dem Auge-Knopf. Jetzt: zuerst links (rechtsbündig am Knopf), sonst rechts
+  // (linksbündig), jeweils an den sichtbaren Rand geschoben; überdeckt sie auf beiden Seiten ein anderes
+  // Bedienelement, entfällt sie: Häkchen im Knopf, das Wort kommt über die Live-Region (stackCopy sagt immer an).
+  // Rein: btn = {left, right, top, bottom}, width = Breite der Marke, obstacles = Rechtecke anderer
+  // Bedienelemente, bounds = {left, right} (sichtbarer Bereich). Rückgabe { side: "left"|"right"|null, shift }.
+  // shift = Verschiebung in px nach rechts (+) bzw. links (−) gegenüber der bündigen Lage.
+  function chooseFlagSide(btn, width, obstacles, bounds) {
+    const edgeL = (bounds && Number.isFinite(bounds.left) ? bounds.left : -Infinity) + 4;
+    const edgeR = (bounds && Number.isFinite(bounds.right) ? bounds.right : Infinity) - 4;
+    const hits = (l, r) => (obstacles || []).some((o) => o && o.right - 0.5 > l && o.left + 0.5 < r && o.bottom - 0.5 > btn.top && o.top + 0.5 < btn.bottom);
+    // links: rechtsbündig am Knopf, am linken Rand nach rechts geschoben
+    let l = btn.right - width;
+    const shiftL = l < edgeL ? edgeL - l : 0;
+    if (!hits(l + shiftL, btn.right + shiftL)) return { side: "left", shift: shiftL };
+    // rechts: linksbündig am Knopf, am rechten Rand nach links geschoben
+    const r = btn.left + width;
+    const shiftR = r > edgeR ? edgeR - r : 0;
+    if (!hits(btn.left + shiftR, r + shiftR)) return { side: "right", shift: shiftR };
+    return { side: null, shift: 0 };
+  }
+
+  // Andere Bedienelemente in der Nähe des Knopfs (Knöpfe, Links, Felder) – ihre Rechtecke.
+  const CONTROLS = "button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [tabindex]:not([tabindex='-1'])";
+  function obstaclesAround(btn) {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return [];
+    const out = [];
+    for (const el of document.querySelectorAll(CONTROLS)) {
+      if (el === btn || (btn.contains && btn.contains(el)) || (el.contains && el.contains(btn))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) out.push(r);
+    }
+    return out;
+  }
+
+  // Marke setzen: Seite wählen und verschieben, sonst entfernen. Rückgabe wie chooseFlagSide.
+  function placeFlag(btn, flag) {
+    if (!flag || typeof flag.getBoundingClientRect !== "function" || typeof btn.getBoundingClientRect !== "function") return { side: "left", shift: 0 };
+    const b = btn.getBoundingClientRect();
+    const width = flag.getBoundingClientRect().width;
+    const pick = chooseFlagSide(b, width, obstaclesAround(btn), { left: visibleLeft(flag), right: visibleRight(flag) });
+    if (pick.side === "left") {
+      if (pick.shift) flag.style.right = `${-pick.shift}px`;
+    } else if (pick.side === "right") {
+      flag.style.right = "auto";
+      flag.style.left = `${pick.shift}px`;
+      flag.classList && flag.classList.add("is-right");
+    } else {
+      flag.remove();
+    }
+    return pick;
   }
 
   function flash(btn, opts) {
@@ -109,10 +167,11 @@
     btn.classList.add("is-copied");
     btn.setAttribute("title", TEXT.copied);
     if (iconOnly(btn)) {
-      // Reiner Zeichenknopf: die Marke legt sich über den Knopf selbst (Häkchen + Wort) statt über die
-      // Zeile darüber, damit sie keinen Nachbarwert verdeckt; am Rand des Fensters wird sie eingefangen.
+      // Reiner Zeichenknopf: Häkchen im Knopf, dazu die Marke (Häkchen + Wort) neben dem Knopf – aber nur
+      // dort, wo sie kein anderes Bedienelement überdeckt (placeFlag); am Rand des Fensters eingefangen.
       btn.innerHTML = icon("check", size) + `<span class="copy-flag" aria-hidden="true">${icon("check", 14)}${TEXT.copied}</span>`;
-      keepInView(btn.querySelector && btn.querySelector(".copy-flag"));
+      const flag = btn.querySelector && btn.querySelector(".copy-flag");
+      if (flag) placeFlag(btn, flag);
     } else {
       btn.innerHTML = icon("check", size) + `<span aria-hidden="true">${TEXT.copied}</span>`;
     }
@@ -379,7 +438,7 @@
   stackReveal.MASK = MASK;
   stackReveal.MS = REVEAL_MS;
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, keepInView, TEXT, MASK, REVEAL_MS, COPIED_MS };
+  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, chooseFlagSide, placeFlag, TEXT, MASK, REVEAL_MS, COPIED_MS };
   if (root && typeof document !== "undefined") {
     root.stackCopy = stackCopy;
     root.stackReveal = stackReveal;

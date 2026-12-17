@@ -63,30 +63,47 @@ test("stackCopy: schreibt, zeigt Häkchen + „Kopiert“, sagt an und setzt nac
   assert.equal(btn.classList.contains("is-copied"), false);
 });
 
-test("keepInView: Marke rückt vor den linken Rand eines abschneidenden Behälters, sonst vor den Fensterrand", () => {
+test("chooseFlagSide (W3 Punkt 4): links, wenn frei; sonst rechts; sonst keine Marke – nie über einem Nachbarknopf", () => {
   const { mod } = setup({ clipboard: { writeText: async () => {} } });
-  const box = (left) => () => ({ left });
-  const wrap = { nodeType: 1, getBoundingClientRect: box(100), parentElement: null, ov: "auto" };
-  const cell = { nodeType: 1, getBoundingClientRect: box(90), parentElement: wrap, ov: "visible" };
-  const btn = { nodeType: 1, parentElement: cell, ov: "visible" };
-  const mk = (left) => ({ style: {}, parentElement: btn, getBoundingClientRect: box(left) });
-  global.getComputedStyle = (el) => ({ overflowX: el.ov });
-  try {
-    const clipped = mk(80);
-    mod.keepInView(clipped);
-    assert.equal(clipped.style.right, "-24px", "80 → 104 (Behälter bei 100 + 4)");
-    const inside = mk(120);
-    mod.keepInView(inside);
-    assert.equal(inside.style.right, undefined, "ganz sichtbar: bleibt");
-    wrap.ov = "visible";
-    const atWindow = mk(-10);
-    mod.keepInView(atWindow);
-    assert.equal(atWindow.style.right, "-14px", "kein abschneidender Behälter: Fensterrand + 4");
-  } finally {
-    delete global.getComputedStyle;
-  }
+  const btn = { left: 200, right: 230, top: 10, bottom: 40 };
+  const eye = { left: 166, right: 196, top: 10, bottom: 40 };    // Auge-Knopf links daneben (4 px Abstand)
+  const next = { left: 234, right: 264, top: 10, bottom: 40 };   // weiterer Knopf rechts daneben
+  const below = { left: 120, right: 330, top: 48, bottom: 80 };  // Zeile darunter: zählt nicht
+  assert.deepEqual(mod.chooseFlagSide(btn, 72, [below], { left: 0, right: 1000 }), { side: "left", shift: 0 }, "frei: wie bisher links");
+  assert.deepEqual(mod.chooseFlagSide(btn, 72, [eye, below], { left: 0, right: 1000 }), { side: "right", shift: 0 }, "Auge links: rechts");
+  assert.deepEqual(mod.chooseFlagSide(btn, 72, [eye, next], { left: 0, right: 1000 }), { side: null, shift: 0 }, "beidseits Knöpfe: keine Marke");
+  // Rand: links abgeschnitten → nach rechts geschoben (wie das alte keepInView), sofern dann frei
+  assert.deepEqual(mod.chooseFlagSide({ left: 10, right: 40, top: 0, bottom: 30 }, 72, [], { left: 0, right: 375 }), { side: "left", shift: 36 }, "40-72 = -32 → an 4 px");
+  // rechter Rand: rechts eingeschoben
+  assert.deepEqual(mod.chooseFlagSide({ left: 330, right: 360, top: 0, bottom: 30 }, 72, [{ left: 280, right: 326, top: 0, bottom: 30 }], { left: 0, right: 375 }), { side: null, shift: 0 }, "rechts eingeschoben läge über dem Nachbarn");
+  assert.deepEqual(mod.chooseFlagSide({ left: 330, right: 360, top: 0, bottom: 30 }, 44, [{ left: 296, right: 326, top: 0, bottom: 30 }], { left: 0, right: 375 }), { side: "right", shift: -3 }, "330+44 = 374 > 371 → 3 px nach links, Nachbar endet bei 326");
 });
 
+test("placeFlag: Marke rechts setzen bzw. entfernen; Nachbarn kommen aus dem Dokument", () => {
+  const { mod } = setup({ clipboard: { writeText: async () => {} } });
+  const rect = (left, right) => () => ({ left, right, top: 10, bottom: 40, width: right - left, height: 30 });
+  const btn = { nodeType: 1, getBoundingClientRect: rect(200, 230), contains: (x) => x === flag, parentElement: null };
+  const flag = { style: {}, parentElement: btn, getBoundingClientRect: rect(158, 230), classList: { add(c) { this.c = c; } }, removed: false, remove() { this.removed = true; } };
+  const eye = { getBoundingClientRect: rect(166, 196), contains: () => false };
+  const other = { getBoundingClientRect: rect(234, 264), contains: () => false };
+  let controls = [eye];
+  global.document.querySelectorAll = () => controls;
+  global.getComputedStyle = () => ({ overflowX: "visible" });
+  global.innerWidth = 1000;
+  try {
+    assert.equal(mod.placeFlag(btn, flag).side, "right");
+    assert.equal(flag.style.right, "auto");
+    assert.equal(flag.style.left, "0px");
+    assert.equal(flag.classList.c, "is-right");
+    controls = [eye, other, btn];
+    const f2 = { ...flag, style: {}, removed: false };
+    assert.equal(mod.placeFlag(btn, f2).side, null);
+    assert.equal(f2.removed, true, "keine Marke: Häkchen im Knopf + Ansage reichen");
+  } finally {
+    delete global.getComputedStyle;
+    delete global.innerWidth;
+  }
+});
 test("stackCopy: Knopf mit Wort zeigt das Wort „Kopiert“; Wert als Funktion wird erst beim Klick geholt", async () => {
   let written = null;
   const { mod } = setup({ clipboard: { writeText: async (t) => { written = t; } } });

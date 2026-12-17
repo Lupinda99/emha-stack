@@ -22,6 +22,10 @@ const copyBtn = document.getElementById("d12-copy");
 const secret = document.getElementById("d12");
 if (window.stackReveal && revealBtn && secret) window.stackReveal(revealBtn, secret);
 if (window.stackCopy && copyBtn && secret) copyBtn.addEventListener("click", () => window.stackCopy(copyBtn, secret.value, { announce: "Passwort kopiert" }));
+// Marke „Kopiert“ neben dem Auge (W3 Punkt 4): Auge links daneben → die Marke steht rechts bzw. entfällt.
+const pwDemo = document.getElementById("demo-copy-pw");
+const pwDemoEye = document.getElementById("demo-copy-pw-reveal");
+if (window.stackReveal && pwDemo && pwDemoEye) window.stackReveal(pwDemoEye, pwDemo);
 
 // Reiter-Beispiele: Pfeiltasten über alle Reiter einer Leiste (shared/tablist.js), Auswahl wandert mit.
 if (window.wireTablist) {

@@ -1498,8 +1498,19 @@ stackDialog.closeAll();                    // beim Routenwechsel</pre>
       <button type="button" class="btn btn-secondary btn-sm" data-copy="K-1042">Kundennummer kopieren</button>
       <button type="button" class="btn-icon" data-copy-target="#demo-copy-value" aria-label="Kundennummer kopieren" title="Kopieren"><span data-icon="copy"></span></button>
     </div>
+    <p>Marke „✓ Kopiert“ am Zeichenknopf (seit Welle 3): sie steht links neben dem Knopf, wenn dort kein anderes
+       Bedienelement liegt, sonst rechts, sonst gar nicht — dann zeigen Häkchen im Knopf und Titel „Kopiert“ den Erfolg,
+       das Wort kommt über die Live-Region. Nie über einem Nachbarknopf (vorher lag sie 1,5 s über dem Auge).</p>
+    <div class="demo">
+      <div class="input-with-actions">
+        <input type="password" id="demo-copy-pw" value="Beispiel-Geheimnis" aria-label="Passwort (Beispiel)" autocomplete="off">
+        <button type="button" class="btn-icon" id="demo-copy-pw-reveal" aria-label="Passwort anzeigen (Beispiel)" aria-pressed="false" title="Anzeigen"><span data-icon="eye"></span></button>
+        <button type="button" class="btn-icon" data-copy-target="#demo-copy-pw" aria-label="Passwort kopieren (Beispiel)" title="Kopieren"><span data-icon="copy"></span></button>
+      </div>
+    </div>
 <pre>&lt;script src="/shared/copy.js"&gt;&lt;/script&gt;           nach dialog.js, nur wo kopiert/aufgedeckt wird
-stackCopy(btn, text, { announce: "Passwort kopiert" })   Häkchen + „Kopiert“ (.is-copied, bei Zeichenknöpfen .copy-flag), Ansage
+stackCopy(btn, text, { announce: "Passwort kopiert" })   Häkchen + „Kopiert“ (.is-copied, bei Zeichenknöpfen .copy-flag
+                                                          links/rechts, wo frei – sonst nur Häkchen), Ansage
 stackCopy.wire(scope)                                     [data-copy="Text"], [data-copy-target="#id"]
 const r = stackReveal(eyeBtn, input)                      aria-pressed, Auge ↔ Auge-zu, maskiert nach 30 s und beim Verlassen
 stackReveal(eyeBtn, input, { load: () => holeWert() })    Feld: Wert vor jedem Aufdecken holen (undefined = Feldinhalt bleibt)

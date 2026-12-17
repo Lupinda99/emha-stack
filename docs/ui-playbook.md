@@ -169,7 +169,7 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 | Filter mit Mehrfachauswahl (Status, Gruppen) | Chips `.chip[aria-pressed]` |
 | Tags nur anzeigen (Schlagworte an einem Eintrag) | `<span class="tags"><span class="tag">…</span></span>` — neutral, Sans, nicht anklickbar (SY-05). Kann man danach filtern, ist es ein `.chip[aria-pressed]`. Keine `.tag-chip`/`.tag-badge`; know behält seine Kabel-Optik |
 | Inaktive/Archivierte einblenden | `<label class="switch-line"><input type="checkbox" role="switch"> Inaktive anzeigen (n)</label>` als letztes Element der Filterreihe (`.list-toolbar`/`.toolbar`/`.filter-bar`) — rückt von selbst nach rechts (WB-10). Nie ein eigener Knopf „Archiv“ oder ein Reiter dafür |
-| Feld mit Knöpfen (Aufdecken, Kopieren, Erzeugen) | `<div class="input-with-actions"><input>…<button class="btn-icon" aria-label="…">` — die Knöpfe tragen den Feldrand (WZ-05); Verhalten aus `shared/copy.js` (`stackReveal`, `stackCopy`). Keine `.pw-field`/`.icon-btn-sm` |
+| Feld mit Knöpfen (Aufdecken, Kopieren, Erzeugen) | `<div class="input-with-actions"><input>…<button class="btn-icon" aria-label="…">` — die Knöpfe tragen den Feldrand (WZ-05); Verhalten aus `shared/copy.js` (`stackReveal`, `stackCopy`; die Marke „✓ Kopiert“ setzt sich dorthin, wo sie keinen Nachbarknopf verdeckt, sonst nur Häkchen + Ansage – seit Welle 3). Keine `.pw-field`/`.icon-btn-sm` |
 | Ja/Nein | Ankreuzfeld `<label class="check"><input type="checkbox"> Text</label>` (zentral gestaltet, grau/Akzent + Haken) |
 | An/Aus mit sofortiger Wirkung (Schalter) | `<label class="switch-line"><input type="checkbox" role="switch"> Text</label>` |
 
