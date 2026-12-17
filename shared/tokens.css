@@ -3338,6 +3338,12 @@ button.row-link {
      Beschriftung, links ausgerichtet; neben der Beschriftung hätte ein <pre> nur einen Rest der Breite. */
   .data-table.is-cards tbody :is(td, th)[data-label]:has(> .fold[open]) { flex-wrap: wrap; }
   .data-table.is-cards tbody :is(td, th)[data-label] > .fold[open] { flex: 1 1 100%; text-align: left; }
+  /* Knöpfe in einer Kartenzelle (Aktionsspalte, runbooks Kunden): jeder Knopf behält seine Breite, die
+     Reihe bricht zwischen ganzen Knöpfen um und steht rechts; sonst schrumpft jeder Knopf auf einen
+     Buchstaben Breite und das Wort bricht senkrecht um. */
+  .data-table.is-cards tbody :is(td, th)[data-label]:has(> .btn) { flex-wrap: wrap; justify-content: flex-end; column-gap: var(--space-2); row-gap: var(--space-1); }
+  .data-table.is-cards tbody :is(td, th)[data-label]:has(> .btn)::before { margin-right: auto; }
+  .data-table.is-cards tbody :is(td, th)[data-label] > .btn { flex: 0 0 auto; max-width: 100%; }
   /* Das Menü oben rechts darf den Wert der ersten Zeile nicht überdecken. */
   .data-table.is-cards tbody tr:has(> td.row-menu-cell) > :first-child { padding-right: 44px; }
   /* Eine Zeile aus nur einer Zelle über alle Spalten — „Keine Einträge" oder eine
