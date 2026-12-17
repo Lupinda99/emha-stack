@@ -41,6 +41,10 @@
   color: var(--muted);
 }
 .label-row-header > span { flex: 1; min-width: 170px; }
+/* WLAN: Passwortfeld samt Auge und Kopieren braucht mehr Platz als ein nacktes Feld (vorher blieben
+   ~70 px für das Passwort). Kopfzeile mit derselben Aufteilung. */
+.label-row-wifi > .input-with-actions,
+.label-row-header[data-type="wifi"] > span:nth-child(2) { flex: 1.5; min-width: 250px; }
 .label-row-header:empty { display: none; }
 
 .row-checkbox {
@@ -55,13 +59,16 @@
 /* Löschen einer Zeile ist hier die einzige Zeichenaktion und sitzt in einer
    Reihe mit den Feldern — deshalb ausnahmsweise auf volle 44px statt auf die
    kompakte Zeilengröße. */
-.label-row .btn-icon {
+/* Nur der Entfernen-Knopf (direktes Kind): Auge und Kopieren im Passwortfeld (.input-with-actions)
+   behalten Größe und Farbe der gemeinsamen Feldknöpfe — vorher wurden auch sie 44 px breit (Feld blieb
+   ~70 px) und beim Darüberfahren rot wie „Zeile entfernen". */
+.label-row > .btn-icon {
   width: 44px;
   height: 44px;
   border-color: var(--border);
   font-size: var(--fs-md);
 }
-.label-row .btn-icon:hover { color: var(--danger); border-color: var(--danger); background: none; }
+.label-row > .remove-row:hover { color: var(--danger); border-color: var(--danger); background: none; }
 
 .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-4); align-items: center; }
 

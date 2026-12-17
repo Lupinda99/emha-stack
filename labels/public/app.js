@@ -379,7 +379,10 @@ codetypeSelect.addEventListener("change", updateCodetypeUi);
 function renderRowsHeader() {
   const rowsHeader = document.getElementById("rows-header");
   const fields = TYPE_FIELDS[labelType] || [];
-  rowsHeader.innerHTML = fields.map((f) => `<span>${escapeHtml(f.label)}</span>`).join("");
+  rowsHeader.dataset.type = labelType;
+  // WLAN: die Verschlüsselungsauswahl hat keine Überschrift, nimmt aber eine Spalte ein — eine leere
+  // Spalte hält „Passwort" über dem Passwortfeld.
+  rowsHeader.innerHTML = fields.map((f) => `<span>${escapeHtml(f.label)}</span>`).join("") + (labelType === "wifi" ? "<span></span>" : "");
 }
 
 function onTypeChanged() {
