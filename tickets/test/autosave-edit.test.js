@@ -19,7 +19,7 @@ const { getDb } = require("../lib/db");
 
 // --- Browser-Baustein (autosave.js) im vm-Kontext -----------------------------------------------------
 function loadAutosave() {
-  const dialogs = { error: [], confirm: [] };
+  const dialogs = { error: [], confirm: [], fieldError: [], clear: 0 };
   const timers = [];
   const listeners = {};
   const window = {
@@ -27,8 +27,8 @@ function loadAutosave() {
     stackDialog: {
       error: (msg) => { dialogs.error.push(msg); },
       confirm: async (msg) => { dialogs.confirm.push(msg); return false; },
-      fieldError: () => {},
-      clearFieldError: () => {},
+      fieldError: (_scope, msg) => { dialogs.fieldError.push(msg); },
+      clearFieldError: () => { dialogs.clear += 1; },
     },
   };
   const ctx = vm.createContext({
@@ -110,6 +110,34 @@ test("Dialog: ungültiger Zwischenstand wird nicht gesendet, der Grund steht in 
   assert.equal(saved, 0);
   assert.equal(dialogs.error.length, 0);
   assert.match(dialogs.confirm[0], /Titel: erforderlich\./);
+});
+
+test("Dialog: dieselbe Prüfmeldung wird beim Weitertippen nicht erneut angesagt, nach Korrektur und neuem Fehler wieder", () => {
+  const { api, dialogs } = loadAutosave();
+  const handlers = {};
+  const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+  const status = { className: "", textContent: "" };
+  const overlay = {
+    querySelector: (sel) => (sel === "#f" ? form : sel === ".autosave-status" ? status : null),
+    close() {},
+    onClosed() {},
+  };
+  let msg = "Dauer ungültig.";
+  api.wireAutosaveDialog(overlay, "#f", { validate: () => msg, save: async () => {}, delay: 5 });
+  const ev = { target: { closest: () => null } };
+  handlers.input(ev);
+  handlers.input(ev);
+  handlers.input(ev);
+  assert.deepEqual(dialogs.fieldError, ["Dauer ungültig."], "nur einmal gemeldet");
+  assert.match(status.textContent, /Dauer ungültig\./);
+  msg = "Titel: erforderlich.";
+  handlers.input(ev);
+  assert.deepEqual(dialogs.fieldError, ["Dauer ungültig.", "Titel: erforderlich."], "neue Meldung kommt durch");
+  msg = "";
+  handlers.input(ev);
+  msg = "Titel: erforderlich.";
+  handlers.input(ev);
+  assert.equal(dialogs.fieldError.length, 3, "nach Korrektur wird derselbe Fehler wieder gemeldet");
 });
 
 test("Dialog mit deferred: Änderung an zurückgehaltenem Feld speichert nicht von selbst, „Fertig\" schon", async () => {

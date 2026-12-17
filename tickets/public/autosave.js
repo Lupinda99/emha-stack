@@ -218,6 +218,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
   let changed = false;
   let closing = false;
   let deferredDirty = false;
+  let shownMsg = ""; // zuletzt am Dialog gemeldeter Prüffehler
   const saver = createAutosave({
     statusEl: overlay.querySelector(".autosave-status"),
     delay,
@@ -226,7 +227,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     ready: () => {
       const msg = validate({ final: closing });
       if (msg) showInvalid(msg);
-      else { saver.lastError = ""; window.stackDialog.clearFieldError(overlay); }
+      else { saver.lastError = ""; clearInvalid(); }
       return !msg;
     },
     save: async () => {
@@ -235,6 +236,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
         if (closing) deferredDirty = false;
         changed = true;
       } catch (err) {
+        shownMsg = "";
         window.stackDialog.fieldError(overlay, err.message);
         throw err;
       }
@@ -243,10 +245,18 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
   // Ungültiger Wert: sofort am Dialog sichtbar (Feldfehler + Statuszeile mit Zeichen und Wort), nicht erst
   // wenn der Entprellzeitgeber abläuft oder der Dialog geschlossen wird.
   const statusEl = overlay.querySelector(".autosave-status");
+  // Dieselbe Meldung wird beim Weitertippen nicht erneut gesetzt: fieldError leert die Zeile und füllt sie
+  // neu (role="alert"), der Screenreader läse sie sonst nach jedem Zeichen vor.
   function showInvalid(msg) {
     saver.lastError = msg;
+    if (msg === shownMsg) return;
+    shownMsg = msg;
     window.stackDialog.fieldError(overlay, msg);
     setAutosaveStatus(statusEl, "error", `! Nicht gespeichert: ${msg}`);
+  }
+  function clearInvalid() {
+    shownMsg = "";
+    window.stackDialog.clearFieldError(overlay);
   }
   const onEdit = (ev) => {
     const hold = typeof deferred === "function" ? deferred() : deferred;
@@ -254,7 +264,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     saver.schedule();
     const msg = validate({ final: closing });
     if (msg) showInvalid(msg);
-    else window.stackDialog.clearFieldError(overlay);
+    else clearInvalid();
   };
   form.addEventListener("input", onEdit);
   form.addEventListener("change", onEdit);
