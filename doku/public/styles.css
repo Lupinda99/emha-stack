@@ -1448,7 +1448,7 @@
   font-size: var(--fs-sm);
 }
 .reifegrad-item:first-child { border-top: 0; }
-.reifegrad-mark { flex: 0 0 auto; font-weight: var(--fw-semibold); }
+.reifegrad-mark { flex: 0 0 auto; min-width: 3.5em; font-weight: var(--fw-semibold); }
 .reifegrad-text { min-width: 0; }
 .reifegrad-hint { display: block; font-size: var(--fs-xs); margin-top: 1px; }
 

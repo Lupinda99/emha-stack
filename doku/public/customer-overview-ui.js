@@ -215,28 +215,33 @@ async function coMountCompleteness(customerId, token) {
   const level = completenessLevel(score);
   const meta = document.getElementById("co-docu-level");
   if (meta) meta.innerHTML = `<span class="${level.cls}"><span aria-hidden="true">${escapeHtml(level.sign)}</span> ${escapeHtml(level.word)}</span>`;
+  const GAPS_SHOWN = 3;
+  const rest = Math.max(0, open.length - GAPS_SHOWN);
+  const summaryText = (isOpen) => (isOpen ? "Prüfungen ausblenden"
+    : `Alle ${checks.length} Prüfungen anzeigen${rest ? ` (${rest} weitere ${rest === 1 ? "Lücke" : "Lücken"})` : ""}`);
   const item = (c) => {
     const href = c.tab ? `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=${encodeURIComponent(c.tab)}` : "";
     const label = escapeHtml(c.label || c.key || "");
     return `<li class="reifegrad-item ${c.ok ? "st-ok" : "is-open"}">
-      <span class="reifegrad-mark ${c.ok ? "st-text st-ok" : "st-text st-crit"}" aria-hidden="true">${c.ok ? "✓" : "✗"}</span>
+      <span class="reifegrad-mark ${c.ok ? "st-text st-ok" : "st-text st-none"}" aria-hidden="true">${c.ok ? "✓" : "○ offen"}</span>
       <span class="sr-only">${c.ok ? "erfüllt" : "offen"}:</span>
       <span class="reifegrad-text">${href ? `<a href="${href}">${label}</a>` : label}${!c.ok && c.hint ? `<span class="reifegrad-hint muted">${escapeHtml(c.hint)}</span>` : ""}</span>
     </li>`;
   };
+  // Drei Lücken stehen offen da (dafür ist die Zahl da, DK-04), der Rest steckt in der aufklappbaren Prüfliste — so bleibt die Karte kurz.
   // Die Lücken stehen offen da (dafür ist die Zahl da), die volle Prüfliste dahinter aufklappbar — so bleibt die
   // Karte kurz genug, dass die Kacheln darunter (Geräte, Benutzer, Lizenzen …) ohne Blättern sichtbar sind.
   box.innerHTML = `
     <p class="m-0 text-sm"><b>Doku-Reifegrad ${score}&nbsp;%</b> <span class="muted">· ${done} von ${checks.length} Prüfungen erfüllt${open.length ? ` — ${open.length} ${open.length === 1 ? "Lücke" : "Lücken"}` : ""}</span></p>
-    ${open.length ? `<ul class="reifegrad-list">${open.map(item).join("")}</ul>` : ""}
+    ${open.length ? `<ul class="reifegrad-list">${open.slice(0, GAPS_SHOWN).map(item).join("")}</ul>` : ""}
     <details class="fold is-plain reifegrad-details">
-      <summary>Alle ${checks.length} Prüfungen anzeigen</summary>
+      <summary>${summaryText(false)}</summary>
       <ul class="reifegrad-list">${checks.map(item).join("")}</ul>
     </details>`;
   // Die Beschriftung sagt, was der nächste Klick tut — nicht, was gerade zu sehen ist.
   const details = box.querySelector(".reifegrad-details");
   const summary = details.querySelector("summary");
-  details.addEventListener("toggle", () => { summary.textContent = details.open ? "Prüfungen ausblenden" : `Alle ${checks.length} Prüfungen anzeigen`; });
+  details.addEventListener("toggle", () => { summary.textContent = summaryText(details.open); });
 }
 
 // --- Standorte, Lizenzen, Änderungen -----------------------------------------------------------------

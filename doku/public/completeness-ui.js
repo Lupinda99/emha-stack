@@ -8,11 +8,13 @@
 // Benutzt aus app.js: api, escapeHtml, loadingTextHtml.
 
 // Der Reifegrad ist eine Zahl mit einer Meinung dahinter — deshalb steht neben dem Prozentwert
-// immer ein Wort (Hausregel: Status nie nur über die Farbe).
+// immer ein Wort (Hausregel: Status nie nur über die Farbe). Doku-Lücken sind Arbeit, kein Ausfall:
+// „lückenhaft“ ist eine Warnung (gelb), Rot bleibt Alarmen, Offline-Geräten und fehlgeschlagenen
+// Vorgängen vorbehalten (DK-04). Gut gepflegt ist leise (ok ist leise), brauchbar neutral.
 function completenessLevel(score) {
-  if (score >= 85) return { word: "gut gepflegt", sign: "✓", cls: "st-text st-ok" };
-  if (score >= 60) return { word: "brauchbar", sign: "~", cls: "st-text st-warn" };
-  return { word: "lückenhaft", sign: "!", cls: "st-text st-crit" };
+  if (score >= 85) return { word: "gut gepflegt", sign: "✓", cls: "st-text st-ok is-quiet" };
+  if (score >= 60) return { word: "brauchbar", sign: "~", cls: "st-text st-none" };
+  return { word: "lückenhaft", sign: "!", cls: "st-text st-warn" };
 }
 
 // Bewusst ohne Zwischenspeicher: der Reifegrad ist genau die Zahl, die sich ändert, während man
