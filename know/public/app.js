@@ -1165,7 +1165,7 @@ async function runSearch(reset = true) {
   } catch (err) {
     resultsEl.innerHTML = `
       <div class="empty">
-        <p>Suche fehlgeschlagen. Möglicherweise ist die Verbindung unterbrochen.</p>
+        <p>${escapeHtml(friendlyFetchError(err))}</p>
         <button type="button" class="btn btn-primary" id="retry-search-btn">Erneut versuchen</button>
       </div>`;
     document.getElementById("retry-search-btn").addEventListener("click", () => runSearch(reset));
