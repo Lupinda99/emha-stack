@@ -2167,7 +2167,7 @@ function createApp(options = {}) {
   // (Verbindungs- und Datenbankmeldungen) und wird für Nicht-Administratoren gekürzt.
   app.get("/api/reconcile", (req, res) => {
     const isAdmin = authUser(req).isAdmin;
-    const states = reconcile.syncStates(db).map((s) => (isAdmin || !s.lastError ? s : { ...s, lastError: "Fehler" }));
+    const states = reconcile.syncStates(db).map((s) => (isAdmin || !s.lastError ? s : { ...s, lastError: "Details sehen nur Administratoren." }));
     res.json({
       findings: reconcile.listFindings(db, { includeResolved: req.query.all === "1" }),
       syncStates: states,

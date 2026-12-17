@@ -247,8 +247,8 @@ test("Tabelle: Spalten Art/Titel/Fällig/Resttage, Link je Zeile, Zeichen und Wo
   assert.match(html, /28\.09\.2026/);
   assert.match(html, /<td[^>]*>Zertifikat<\/td>|>Zertifikat</, "Art als Wort");
   // Zeichen UND Wort, nicht nur Farbe
-  assert.match(html, /<span class="status-fail"><span aria-hidden="true">✕<\/span> überfällig seit 3 Tagen<\/span>/);
-  assert.match(html, /<span class="status-warn"><span aria-hidden="true">!<\/span> in 10 Tagen<\/span>/);
+  assert.match(html, /<span class="st-text st-crit"><span aria-hidden="true">✕<\/span> überfällig seit 3 Tagen<\/span>/);
+  assert.match(html, /<span class="st-text st-warn"><span aria-hidden="true">!<\/span> in 10 Tagen<\/span>/);
   // Link je Zeile als .row-link, ohne Link als Text
   assert.match(html, /<a class="row-link" href="https:\/\/status\.beispiel\.test\/#\/monitors\?monitor=4">/);
   assert.ok(!/<a class="row-link"[^>]*>musterbau\.example/.test(html), "ohne URL kein toter Link");

@@ -3,7 +3,7 @@
 // Kontakt-Zusammenführung, Papierkorb der Ansprechpartner, CSV für Ansprechpartner.
 //
 // Wird VOR app.js geladen. Die Funktionen hier nutzen Helfer aus app.js (escapeHtml, api, field,
-// openDialog, showFormError, fmtDate, fmtDay, me, meta, can, render …) erst beim Aufruf — beide
+// stackDialog (shared/dialog.js), fmtDate, fmtDay, me, meta, can, render …) erst beim Aufruf — beide
 // Dateien sind klassische Skripte im selben globalen Bereich, keine Module.
 
 const ROLE_FALLBACK = { entscheider: "Entscheider", technik: "Technik", buchhaltung: "Buchhaltung", notfall: "Notfall" };
@@ -21,7 +21,7 @@ function contactRolesCompactHtml(k) {
   const main = (k.mainRoles || []).map((r) => labels[r] || r);
   const rest = (k.roles || []).filter((r) => !(k.mainRoles || []).includes(r)).map((r) => labels[r] || r);
   const parts = [];
-  if (k.isPrimary) parts.push('<span class="badge badge-ok">✓ Hauptkontakt</span>');
+  if (k.isPrimary) parts.push('<span class="badge st-ok">✓ Hauptkontakt</span>');
   if (main.length) parts.push(`<span class="badge badge-info">✓ ${k.isPrimary ? "" : "Hauptkontakt: "}${escapeHtml(main.join(", "))}</span>`);
   if (rest.length) parts.push(`<span class="muted small">${escapeHtml(rest.join(", "))}</span>`);
   return parts.length ? `<span class="cluster contact-roles">${parts.join("")}</span>` : EMPTY;
@@ -106,8 +106,13 @@ function wireContactRowActions(root, customer, contacts) {
 }
 async function downloadAuskunft(contactId) {
   try {
-    const res = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/auskunft`);
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Fehler (${res.status})`);
+    let res;
+    try {
+      res = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/auskunft`);
+    } catch (e) {
+      throw new Error(friendlyFetchError(e));
+    }
+    if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
     const blob = await res.blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -124,7 +129,7 @@ async function downloadAuskunft(contactId) {
 
 async function openContactMergeDialog(source, contacts) {
   const others = contacts.filter((k) => k.id !== source.id);
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Ansprechpartner zusammenführen</h2>
     <p class="muted">„${escapeHtml(source.name)}“ geht im gewählten Ansprechpartner auf. Das Ziel behält seine Angaben; leere Felder werden aus der Quelle gefüllt, Rollen vereinigt. Der Portalzugang wird der <strong>engere</strong> der beiden. Die Quelle kommt danach in den Papierkorb und wird nach der Frist anonymisiert; Verweise in Tickets zeigen aufs Ziel. Abweichende Werte der Quelle stehen im Protokoll des Ziels.</p>
     <form id="cmerge-form" class="stack">
@@ -139,7 +144,7 @@ async function openContactMergeDialog(source, contacts) {
   const target = overlay.querySelector("#cm-target");
   const preview = overlay.querySelector("#cm-preview");
   const submit = overlay.querySelector("#cm-submit");
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   const accessLabels = { none: "kein Zugang", own: "eigene Tickets", all: "alle Tickets" };
   target.addEventListener("change", async () => {
     submit.disabled = true;
@@ -156,9 +161,9 @@ async function openContactMergeDialog(source, contacts) {
         ${p.primary ? "<li>Das Ziel ist danach Hauptkontakt</li>" : ""}
       </ul></div>`;
       submit.disabled = false;
-      showFormError(overlay, "");
+      stackDialog.clearFieldError(overlay);
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message, "cm-target");
     }
   });
   overlay.querySelector("#cmerge-form").addEventListener("submit", async (e) => {
@@ -166,10 +171,10 @@ async function openContactMergeDialog(source, contacts) {
     if (!target.value) return;
     try {
       await api(`/api/contacts/${encodeURIComponent(source.id)}/merge`, { method: "POST", body: { targetId: target.value } });
-      overlay.remove();
+      overlay.close();
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -208,7 +213,7 @@ function billingCardHtml(c) {
 function openBillingDialog(c) {
   const b = c.billing || {};
   const v = (x) => escapeHtml(x == null ? "" : String(x));
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Abrechnung von ${escapeHtml(c.name)}</h2>
     <form id="billing-form" class="stack">
       <div class="field-row">
@@ -245,7 +250,7 @@ function openBillingDialog(c) {
         <button type="submit" class="btn btn-primary">Speichern</button>
       </div>
     </form>`);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#billing-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const val = (id) => overlay.querySelector(id).value;
@@ -256,10 +261,11 @@ function openBillingDialog(c) {
     };
     try {
       await api(`/api/customers/${encodeURIComponent(c.id)}/billing`, { method: "PUT", body });
-      overlay.remove();
+      overlay.close();
       render();
     } catch (err) {
-      showFormError(overlay, err.existing ? `${err.message}` : err.message);
+      // Doppelte Nummer: die Meldung nennt das Feld (Debitorennummer / DATEV-Debitorenkonto).
+      stackDialog.fieldError(overlay, err.message, /^DATEV/i.test(err.message) ? "bf-datev" : /^Debitor/i.test(err.message) ? "bf-debtor" : undefined);
     }
   });
 }
@@ -278,7 +284,7 @@ function automationCardHtml(c) {
   const editable = can("customers.bearbeiten");
   const rows = AUTOMATION_ROWS.map((r) => {
     const on = a[r.key] !== false;
-    const state = on ? `<span class="badge badge-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
+    const state = on ? `<span class="badge st-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
     const head = editable
       ? `<label class="switch-line"><input type="checkbox" role="switch" id="${r.id}" data-automation="${r.key}"${on ? " checked" : ""}> ${escapeHtml(r.label)}</label>`
       : `<span class="field-label">${escapeHtml(r.label)}</span>`;
@@ -338,11 +344,11 @@ function changeListHtml(changes) {
     const diff = ch.diff || [];
     const kind = ch.kind && kinds[ch.kind] ? ` <span class="chip">${escapeHtml(kinds[ch.kind])}</span>` : "";
     return `<li><span class="when">${fmtDate(ch.ts)}</span><div class="change-main"><span>${escapeHtml(ch.summary)}${ch.actor ? ` <span class="muted">· ${escapeHtml(ch.actor)}</span>` : ""}${ch.app ? ` <span class="muted">· ${escapeHtml(ch.app)}</span>` : ""}${kind}</span>
-      ${diff.length ? `<details class="change-diff"><summary>${diff.length === 1 ? "1 Feld" : `${diff.length} Felder`}: alt → neu</summary>
-        <div class="table-wrap"><table class="data-table diff-table"><caption class="sr-only">Geänderte Felder mit altem und neuem Wert</caption>
+      ${diff.length ? `<details class="fold is-plain change-diff"><summary>${diff.length === 1 ? "1 Feld" : `${diff.length} Felder`}: alt → neu</summary>
+        <div class="fold-body"><div class="table-wrap"><table class="data-table diff-table"><caption class="sr-only">Geänderte Felder mit altem und neuem Wert</caption>
           <thead><tr><th scope="col">Feld</th><th scope="col">vorher</th><th scope="col">nachher</th></tr></thead>
           <tbody>${diff.map((d) => `<tr><th scope="row">${escapeHtml(d.label)}</th><td>${changeValueHtml(d.from)}</td><td>${changeValueHtml(d.to)}</td></tr>`).join("")}</tbody>
-        </table></div></details>` : ""}
+        </table></div></div></details>` : ""}
     </div></li>`;
   }).join("")}</ul>`;
 }
@@ -426,7 +432,7 @@ function contactsIoCardHtml() {
     <div class="card-head"><h2>Ansprechpartner (CSV)</h2></div>
     <p class="muted">Zuordnung über die Spalte <strong>Kundennummer</strong> (sonst <strong>Kunde</strong> = Name). Doppelte erkennt der Import an der E-Mail-Adresse, ohne Adresse am Namen. Der Portalzugang kommt nie aus einer Datei; Hauptkontakte werden nur gesetzt, wo der Kunde noch keinen hat.</p>
     ${can("customers.import") ? `<form id="cimport-form" class="stack">
-      ${field(`<label for="ci-file">CSV-Datei <span aria-hidden="true">*</span></label>`, `<input id="ci-file" type="file" accept=".csv,text/csv" required>`)}
+      ${csvDropHtml("ci-file")}
       <fieldset class="field is-full">
         <legend class="field-label">Vorhandene Ansprechpartner</legend>
         <label class="check"><input type="radio" name="ci-mode" value="neu" checked> nur neue anlegen, vorhandene überspringen</label>
@@ -434,7 +440,7 @@ function contactsIoCardHtml() {
       </fieldset>
       <p class="field-error form-error" hidden></p>
       <div class="actions actions-start">
-        <button type="submit" class="btn btn-ghost">Vorschau (nichts schreiben)</button>
+        <button type="submit" class="btn btn-secondary">Vorschau (nichts schreiben)</button>
         <button type="button" class="btn btn-primary" id="ci-go" disabled>Importieren</button>
       </div>
     </form>` : '<div class="callout callout-warn"><strong>Fehlendes Recht.</strong> Importieren darf, wer „Kunden importieren“ hat.</div>'}
@@ -445,21 +451,22 @@ function contactsIoCardHtml() {
 function wireContactsIo() {
   const form = document.getElementById("cimport-form");
   if (!form) return;
+  wireCsvDrop(form);
   const fileInput = document.getElementById("ci-file");
   const report = document.getElementById("cimport-report");
   const go = document.getElementById("ci-go");
   const mode = () => (form.querySelector('input[name="ci-mode"]:checked') || {}).value || "neu";
-  const ACTION = { create: ["badge-ok", "✓ neu"], update: ["badge-info", "+ ergänzen"], skip: ["badge-warn", "– übersprungen"], error: ["badge-danger", "✕ Fehler"] };
+  const ACTION = { create: ["st-ok", "✓ neu"], update: ["badge-info", "+ ergänzen"], skip: ["st-warn", "– übersprungen"], error: ["st-crit", "✕ Fehler"] };
   // Importieren erst nach einer Vorschau derselben Datei im selben Modus.
   let previewed = null;
   const reset = () => { previewed = null; go.disabled = true; };
   fileInput.addEventListener("change", reset);
   form.querySelectorAll('input[name="ci-mode"]').forEach((r) => r.addEventListener("change", reset));
   async function send(dryRun) {
-    showFormError(form, "");
+    stackDialog.clearFieldError(form);
     const file = fileInput.files && fileInput.files[0];
-    if (!file) { showFormError(form, "Bitte eine CSV-Datei wählen."); return; }
-    if (file.size > 2 * 1024 * 1024) { showFormError(form, "Die Datei ist größer als 2 MB."); return; }
+    if (!file) { stackDialog.fieldError(form, "Bitte eine CSV-Datei wählen.", "ci-file"); return; }
+    if (file.size > 2 * 1024 * 1024) { stackDialog.fieldError(form, "Die Datei ist größer als 2 MB.", "ci-file"); return; }
     report.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Import läuft …</span><div class="skeleton-line"></div></div>`;
     try {
       const r = await api(`/api/contacts/import?mode=${mode()}&dryRun=${dryRun ? "1" : "0"}`, { method: "POST", body: await file.text(), contentType: "text/csv" });
@@ -479,7 +486,7 @@ function wireContactsIo() {
       } else reset();
     } catch (err) {
       report.innerHTML = "";
-      showFormError(form, err.message);
+      stackDialog.fieldError(form, err.message);
     }
   }
   form.addEventListener("submit", (e) => { e.preventDefault(); send(true); });
