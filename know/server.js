@@ -29,6 +29,7 @@ const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 // Export-Paket der Kundenakte (Paket P13): Vertrag in lib/customer-export-kit.js.
 const EXPORT_KIT = require("@emha/stack-core/customer-export-kit");
 const { migratePostgres } = require("@emha/stack-core/migrate");
+const { appName } = require("@emha/stack-core/app-names");
 const { buildKnowExport } = require("./lib/customerExport");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus, shareScopeChanged, revokeOpenLinks, hasOpenLink, OPEN_LINK_LOCKED } = require("./lib/shareLinks");
@@ -2108,7 +2109,7 @@ async function streamEntryPdf(res, e, attachmentNames, { customerView = false } 
     renderFormattedParagraph(doc, stepsText, { x: 56, width: contentWidth });
 
     if (attachmentNames.length > 0) {
-      pdfSectionHeading(doc, customerView ? "Anhänge (im Kundenportal)" : `Anhänge (abrufbar unter know.${DOMAIN})`);
+      pdfSectionHeading(doc, customerView ? "Anhänge (im Kundenportal)" : `Anhänge (in ${appName("know")} unter know.${DOMAIN})`);
       doc.x = 56;
       doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(attachmentNames.join(", "));
     }
