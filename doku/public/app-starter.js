@@ -287,7 +287,7 @@
       <div class="actions"><button type="button" class="btn btn-ghost btn-sm" data-add="${esc(arrPath)}">+ ${esc(ADD_LABEL[group || key])}</button></div>`;
   }
 
-  const lockNote = (text) => `<div class="callout callout-warn" role="note"><strong>Gesperrt.</strong> ${text}</div>`;
+  const lockNote = (text, perm) => `<div class="callout callout-warn" role="note"${perm ? ` data-permission="${perm}"` : ""}><strong>Gesperrt.</strong> ${text}</div>`;
 
   function sectionBody(s) {
     const p = S.payload;
@@ -319,7 +319,7 @@
     if (s.key === "netzwerk") return netzwerkBody(s);
     if (s.key === "zugaenge") {
       const locked = secretsLocked();
-      return `${locked ? lockNote("Dir fehlt das Recht „Passwörter ändern“ (doku.secrets-edit). Zugangsdaten lassen sich hier nicht eintragen; sie ergänzt jemand mit dem Recht.") : ""}
+      return `${locked ? lockNote(`Dir fehlt das Recht „Passwörter ändern“. Zugangsdaten lassen sich hier nicht eintragen; sie ergänzt jemand mit dem Recht. ${askAdminHtml()}`, "doku.secrets-edit") : ""}
         <fieldset class="fieldset-plain"${locked ? " disabled" : ""}>${tableHtml({ arrPath: "zugaenge", fields: s.fields, key: "zugaenge", caption: "Zugang", lockSecrets: locked })}</fieldset>`;
     }
     if (s.key === "schraenke") return tableHtml({ arrPath: "schraenke", fields: s.fields, key: "schraenke", caption: "Schrank" });
@@ -943,7 +943,7 @@
     const missingKey = !caps.write ? "doku.write" : "customers.anlegen";
     const alt = caps.anlegen ? " Die Stammdaten allein kannst du im Kundenstamm anlegen." : "";
     return `<div class="starter-page">${headerHtml(false, !!caps.anlegen)}<div class="callout callout-warn" role="note" data-permission="${missingKey}"><strong>Der Starter ist für dich gesperrt.</strong>
-      Dafür fehlt dir das Recht ${missing}. Frag einen Administrator.${alt}</div>
+      Dafür fehlt dir das Recht ${missing}. ${askAdminHtml()}${alt}</div>
       <div class="actions"><a class="btn btn-ghost" href="#/kunden">Zur Kundenliste</a></div></div>`;
   }
 

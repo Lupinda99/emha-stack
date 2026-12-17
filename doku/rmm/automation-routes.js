@@ -114,7 +114,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (existing && !existing.customer_id && !unrestricted(sc, "global-aendern")) return { status: 403, error: GLOBAL_RULE_LOCKED };
     if (!allows(sc, rule.customerId)) return { status: 404, error: "Kunde nicht gefunden." };
     const unlimited = hasPermission(req, "rmm.mass.unlimited");
-    if (!rule.customerId && !unlimited) return { status: 403, error: "Regeln für alle Kunden darf nur anlegen, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat — sonst bitte einen Kunden wählen." };
+    if (!rule.customerId && !unlimited) return { status: 403, error: "Regeln für alle Kunden darf nur anlegen, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat — sonst bitte einen Kunden wählen." };
     if (existing && !existing.customer_id && !unlimited) return { status: 403, error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." };
     if (rule.customerId) {
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [rule.customerId]);

@@ -48,6 +48,14 @@ function loadingTextHtml(label) {
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
 // 403/404 einer Route: Seitenkopf (pageHeadHtml mit H1) wie jede Ansicht, darunter der Weg zurück
 // (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel). title und intro sind fertiges, maskiertes Markup.
+// Weg zum Recht (DK-12, TX-13): im Text steht nie ein Rechteschlüssel. Administratoren bekommen den Link auf Benutzer in den
+// Einstellungen, alle anderen den Hinweis, wen sie fragen. Der Schlüssel selbst bleibt als data-permission am Element.
+function askAdminHtml() {
+  const url = window.stack && window.stack.url ? `${window.stack.url("settings")}/#/benutzer` : "";
+  return meState && meState.isAdmin && url
+    ? `Rechte vergibst du unter <a href="${escapeHtml(url)}">Einstellungen › Benutzer</a>.`
+    : "Frag einen Administrator danach.";
+}
 function routeNoticeHtml(status, title, intro, next, action, permission = "") {
   return `
     ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], status === 403 ? "Kein Zugriff" : "Nicht gefunden"], titleHtml: title, introHtml: intro })}
@@ -87,7 +95,7 @@ function accessOrMissingHtml(err) {
     const label = err.data && typeof err.data.permissionLabel === "string" ? err.data.permissionLabel : "";
     // Im Text steht nur der Klartext; der Schlüssel bleibt als data-permission am Leerzustand (maschinenlesbar).
     const right = key ? `Dafür fehlt dir das Recht „${escapeHtml(label && label !== key ? label : key)}“.` : "Für diese Ansicht fehlt dir das Recht.";
-    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back, escapeHtml(key));
+    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, `${askAdminHtml()} Oder geh zurück zur Kundenliste.`, back, escapeHtml(key));
   }
   // Nur ein Text des Servers wird gezeigt; die allgemeine Antwort für 404 sagt hier weniger als dieser Satz.
   const why = escapeHtml(err.data && err.data.error && err.message ? err.message : "Das gibt es hier nicht (mehr).");

@@ -245,7 +245,7 @@ function isServerAgent(agent) {
 async function massPowerCheck(db, { agents: all, body: b, unlimited, verb = "startet" }) {
   const servers = all.filter((a) => isServerAgent(a));
   if (b.includeServers === true && servers.length && !unlimited) {
-    return { reject: { status: 403, body: { error: "Server und Domänencontroller in einer Massenaktion neu starten darf nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat.", code: "power-servers" } } };
+    return { reject: { status: 403, body: { error: "Server und Domänencontroller in einer Massenaktion neu starten darf nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat.", code: "power-servers" } } };
   }
   const agents = b.includeServers === true ? all : all.filter((a) => !isServerAgent(a));
   const skipped = all.filter((a) => !agents.includes(a));

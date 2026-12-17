@@ -61,20 +61,20 @@ function sessionRefusal({ agent, mode, halt = {}, values = {}, incidentOpen = fa
   }
   const locked = agent.status === "quarantined" ? "Agent in Quarantäne" : halt.all ? "Notaus „alles anhalten“" : "";
   if ((locked || incidentOpen) && !may("rmm.incident")) {
-    return { status: 403, error: `${locked || "Offener Vorfall an diesem Gerät"}: Fernsteuerung nur mit dem Recht „Vorfall-Modus“ (rmm.incident).` };
+    return { status: 403, error: `${locked || "Offener Vorfall an diesem Gerät"}: Fernsteuerung nur mit dem Recht „Vorfall-Modus“.` };
   }
   if (locked && mode !== "desktop") {
     return { status: 409, error: `${locked}: nur der Bildschirm, keine Konsole und keine Dateien.` };
   }
   if (mode === "terminal") {
-    if (!may("rmm.terminal.powershell")) return { status: 403, error: "Die Konsole ist eine SYSTEM-Shell: dafür fehlt das Recht „PowerShell-Konsole“ (rmm.terminal.powershell)." };
+    if (!may("rmm.terminal.powershell")) return { status: 403, error: "Die Konsole ist eine SYSTEM-Shell: dafür fehlt das Recht „PowerShell-Konsole“." };
     if (halt.scripts) return { status: 409, error: "Notaus „Skripte und Automatik“: keine Konsole." };
     if (!policies.allows(values, "scriptsEnabled") || !policies.allows(values, "terminalEnabled")) {
       return { status: 403, error: "Die Richtlinie des Geräts erlaubt keine Konsole (Skripte und Live-Terminal müssen beide erlaubt sein)." };
     }
   }
   if (mode === "files") {
-    if (!may("rmm.files.write")) return { status: 403, error: "Die Dateiansicht kann schreiben und löschen: dafür fehlt das Recht „Dateien hochladen und ändern“ (rmm.files.write)." };
+    if (!may("rmm.files.write")) return { status: 403, error: "Die Dateiansicht kann schreiben und löschen: dafür fehlt das Recht „Dateien hochladen und ändern“." };
     if (halt.scripts) return { status: 409, error: "Notaus „Skripte und Automatik“: keine Dateiübertragung." };
     if (!policies.allows(values, "filesAccess", "full")) return { status: 403, error: "Die Richtlinie des Geräts erlaubt keinen vollen Dateizugriff (filesAccess)." };
   }

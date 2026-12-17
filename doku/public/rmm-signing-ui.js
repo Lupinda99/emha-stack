@@ -184,7 +184,7 @@
     return `${head}
     <div class="empty-state" id="sig-no-right" data-permission="rmm.script.run">
       <h2>Kein Zugriff</h2>
-      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“. Frag bei Bedarf einen Administrator.</p>
+      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“. ${askAdminHtml()}</p>
       <a class="btn btn-primary" href="#/rmm/konfiguration">Zu den RMM-Einstellungen</a>
     </div>`;
   }
