@@ -128,7 +128,8 @@ verweisen hierher.
    („Beim Empfang einer Webhook-Anfrage einen Beitrag im Kanal posten“), bei Slack die einer App
    mit „Incoming Webhooks“, bei Mattermost die eines eingehenden Webhooks unter Integrationen.
    Unter dem Feld steht je Art eine kurze Anleitung. Das Feld ist maskiert (Auge zum Aufdecken,
-   Kopieren-Knopf).
+   Kopieren-Knopf); aufgedeckt wird es nach 30 Sekunden und beim Wechsel in einen anderen Tab
+   wieder verdeckt.
 3. **Ereignisse** ankreuzen, gruppiert nach App. Vorausgewählt sind „Monitor ausgefallen“, „SLA
    gerissen“ und „RMM-Alarm“. Mit „Auswahl als Vorgabe für neue Kanäle merken“ änderst du, was bei
    einem neuen Kanal vorausgewählt ist.

@@ -110,7 +110,8 @@ sich die Gruppe erst nach dem Trennen eines Agenten zusammenführen.
 # Passwörter und Zugänge
 
 Passwörter in den Zugängen werden **verschlüsselt** gespeichert. Angezeigt werden sie maskiert, das
-Auge deckt sie auf, der Knopf daneben kopiert.
+Auge deckt sie auf, der Knopf daneben kopiert. Ein aufgedecktes Passwort wird nach 30 Sekunden und
+beim Wechsel in einen anderen Tab wieder verdeckt.
 
 - Wer Passwörter sehen und ändern darf, legt die Rolle fest. Ohne das Recht bleibt das Feld
   verdeckt.
