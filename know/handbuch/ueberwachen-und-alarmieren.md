@@ -1166,7 +1166,7 @@ darf (auch mit Nur-Lesen-Recht).
 
 - **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet die
   Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
-- **RMM-Einstellungen** (Seitenleiste oder der Knopf im Kopf des Dashboards) enthalten alles, was für alle
+- **RMM-Einstellungen** (Seitenleiste, Eintrag „RMM-Einstellungen“) enthalten alles, was für alle
   Kunden gilt, in sechs Reitern unter dem Kopf — **Überblick**; **Regeln** (Richtlinien, Checks,
   Benachrichtigungen, Wartungsfenster); **Software** (Softwarekatalog, Windows Update);
   **Automatisierung** (Skriptbibliothek, Jobs, Automatik); **Geräte** (Dynamische Gruppen,
