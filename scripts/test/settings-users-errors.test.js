@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const { friendlyFetchError } = require("../../shared/dialog.js");
-const src = fs.readFileSync(path.join(__dirname, "..", "public", "users.js"), "utf8");
+const src = fs.readFileSync(path.join(__dirname, "..", "..", "settings", "public", "users.js"), "utf8");
 const win = {};
 vm.runInNewContext(src, { window: win, friendlyFetchError, Error, Array, Object, String, Number, Date, console });
 const { _httpFail: httpFail } = win.settingsUsers;
