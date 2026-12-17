@@ -1839,3 +1839,9 @@
 @media (max-width: 640px) {
   #wl-q { flex: 1 1 100%; min-width: 0; }
 }
+
+/* Handy (Design-Welle 3, Tippziele): das Zeilenmenü am rechten Tabellenrand bekommt 2 px Polster, damit seine 44-px-Fläche
+   nicht an der Rand der Tabellenhülle (overflow-x: auto) abgeschnitten wird. Kartenansicht (.is-cards) hat ihr eigenes Layout. */
+@media (max-width: 640px) {
+  .data-table:not(.is-cards) td.row-menu-cell { padding-right: 2px; }
+}
