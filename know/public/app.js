@@ -1467,7 +1467,7 @@ function beforeCloseDetail(reason) {
   if (reason === "remove" || reason === "route" || !editFormDirty()) return true;
   if (!discardAsking) {
     discardAsking = true;
-    mayDiscard({ dirty: true, confirm: askDiscardEdit }).then((ok) => {
+    mayDiscard({ dirty: true, ask: askDiscardEdit }).then((ok) => {
       discardAsking = false;
       if (ok && detailDlg) detailDlg.close(reason, { force: true });
     });
@@ -1481,7 +1481,7 @@ window.addEventListener("popstate", async () => {
   if (detailDlg && editFormDirty() && id !== editEntryId) {
     if (discardAsking) return;
     discardAsking = true;
-    const ok = await mayDiscard({ dirty: true, confirm: askDiscardEdit });
+    const ok = await mayDiscard({ dirty: true, ask: askDiscardEdit });
     discardAsking = false;
     if (!ok) {
       if (editEntryId != null && detailDlg) {

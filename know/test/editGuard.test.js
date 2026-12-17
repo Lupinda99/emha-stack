@@ -37,15 +37,15 @@ test("isFormDirty without a start state is never dirty", () => {
 
 test("mayDiscard closes an unchanged form without asking", async () => {
   let asked = 0;
-  const ok = await mayDiscard({ dirty: false, confirm: async () => { asked++; return false; } });
+  const ok = await mayDiscard({ dirty: false, ask: async () => { asked++; return false; } });
   assert.equal(ok, true);
   assert.equal(asked, 0);
 });
 
 test("mayDiscard asks exactly once for a changed form and follows the answer", async () => {
   let asked = 0;
-  assert.equal(await mayDiscard({ dirty: true, confirm: async () => { asked++; return true; } }), true);
-  assert.equal(await mayDiscard({ dirty: true, confirm: async () => { asked++; return false; } }), false);
+  assert.equal(await mayDiscard({ dirty: true, ask: async () => { asked++; return true; } }), true);
+  assert.equal(await mayDiscard({ dirty: true, ask: async () => { asked++; return false; } }), false);
   assert.equal(asked, 2);
 });
 

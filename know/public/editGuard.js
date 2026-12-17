@@ -23,10 +23,10 @@ function isFormDirty(initial, form) {
 }
 
 // Darf der Eintrag geschlossen werden? Ungeändert: ja, ohne Rückfrage. Geändert: genau eine Rückfrage,
-// ihre Antwort entscheidet. `confirm` liefert ein Promise<boolean> (stackDialog.confirm).
-async function mayDiscard({ dirty, confirm }) {
+// ihre Antwort entscheidet. `ask` liefert ein Promise<boolean> (stackDialog.confirm).
+async function mayDiscard({ dirty, ask }) {
   if (!dirty) return true;
-  return Boolean(await confirm());
+  return Boolean(await ask());
 }
 
 const DISCARD_PROMPT = {
