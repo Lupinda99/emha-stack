@@ -444,7 +444,7 @@ function contactsIoCardHtml() {
         <button type="button" class="btn btn-primary" id="ci-go" disabled>Importieren</button>
       </div>
     </form>` : '<div class="callout callout-warn"><strong>Fehlendes Recht.</strong> Importieren darf, wer „Kunden importieren“ hat.</div>'}
-    <p class="cluster"><a href="/api/contacts/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a>${ability("kontakteExport") ? `<a href="/api/contacts/export.csv" download>${DOWNLOAD_ICON} Alle Ansprechpartner exportieren</a>` : ""}</p>
+    <p class="cluster mt-4"><a href="/api/contacts/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a>${ability("kontakteExport") ? `<a href="/api/contacts/export.csv" download>${DOWNLOAD_ICON} Alle Ansprechpartner exportieren</a>` : ""}</p>
     <div id="cimport-report"></div>
   </section>`;
 }
