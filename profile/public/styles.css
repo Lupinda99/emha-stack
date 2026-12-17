@@ -10,8 +10,8 @@
    als Sprungleiste mit unterstrichenen Ankerlinks — .tabs selbst kommt zentral. */
 
 /* Name und E-Mail: Werte aus der Anmeldung, nur zur Ansicht (W3 RA-13). */
-#login-facts { margin-bottom: var(--space-5); }
-.login-note { margin-inline-start: var(--space-2); }
+#login-facts { margin-bottom: var(--space-2); }
+.login-note { margin: 0 0 var(--space-5); }
 
 .consent { margin-top: var(--space-4); }
 .consent .hint { margin: var(--space-1) 0 var(--space-3); }
