@@ -1643,9 +1643,23 @@ stackDialog.notice("Gespeichert.");  stackDialog.warn("…");  stackDialog.error
 
     <h3>Sidepanel und Sheet</h3>
     <p>Detail <em>neben</em> dem Zusammenhang statt an seiner Stelle (<code>.sidepanel</code>,
-       rechts) und das Menü von unten für den Daumen (<code>.sheet</code>). Beide sind modal:
-       <code>role="dialog" aria-modal="true"</code>, Fokusfalle und Escape kommen aus
-       <code>/shared/dialog.js</code>.</p>
+       rechts) und das Menü von unten für den Daumen (<code>.sheet</code>). Das Sheet und das Panel mit
+       abgedunkeltem Hintergrund sind modal: <code>role="dialog" aria-modal="true"</code>, Fokusfalle und Escape
+       kommen aus <code>/shared/dialog.js</code>.</p>
+    <p id="drawer"><strong>Panel ohne Sperre</strong> (seit Design-Welle 3, AX-06): soll die Seite daneben bedienbar
+       bleiben (Benutzer-Detail neben der Liste, Assistent neben den Einträgen), öffnet
+       <code>stackDialog.open(inhalt, { drawer: true })</code> ein <code>aside.sidepanel.is-drawer</code> mit
+       <code>role="dialog"</code> <em>ohne</em> <code>aria-modal</code>, ohne Fokusfalle und ohne Hintergrund. Esc im Panel
+       schließt; den Fokus bekommt der Öffner nur zurück, wenn er beim Schließen im Panel stand. Ein vorhandenes
+       Element (eigenes Aussehen, Inhalt bleibt stehen) wird mit <code>inPlace: true</code> zum Panel; Schließen
+       versteckt es nur. Kein eigenes <code>role="dialog"</code> in der App.</p>
+    <div class="demo">
+      <button type="button" class="btn btn-secondary" data-demo="drawer">Panel ohne Sperre öffnen</button>
+    </div>
+<pre>const p = stackDialog.open(`&lt;div class="sidepanel-head"&gt;&lt;h2&gt;Benutzer&lt;/h2&gt;…&lt;/div&gt;&lt;div class="sidepanel-body"&gt;…&lt;/div&gt;`,
+                           { drawer: true, onClose, beforeClose: (why) =&gt; !dirty });
+p.close();                                 // Schließen-Knopf; p.close("x", { force: true }) ohne beforeClose
+stackDialog.open(document.getElementById("assistant-panel"), { drawer: true, inPlace: true, label: "KI-Assistent" });</pre>
     <div class="demo block">
       <pre><code>window.stackDialog.trap(panelEl, { onClose: close });   // beim Öffnen
 window.stackDialog.release();                          // beim Schließen, gibt den Fokus zurück</code></pre>

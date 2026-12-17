@@ -239,6 +239,7 @@
   }
   function open(content, options) {
     const o = options || {};
+    if (o.drawer) return openDrawer(content, o);
     const opener = focusHome(o.returnFocusTo || document.activeElement);
     const outer = active;
     const overlay = document.createElement("div");
@@ -304,6 +305,106 @@
     if (first && typeof first.focus === "function") first.focus();
     return overlay;
   }
+  // --- Seitenpanel ohne Sperre (AX-06 Rest, Design-Welle 3) ------------------------------------
+  // stackDialog.open(inhalt, { drawer: true, … }): Panel am rechten Rand, das die Seite dahinter
+  // bedienbar lässt — Detail neben der Liste (settings › Benutzer), Assistent neben den Einträgen
+  // (know). Anders als der Dialog:
+  //   - Rolle dialog OHNE aria-modal, keine Fokusfalle, kein abdunkelnder Hintergrund; Klicks und Tab
+  //     dürfen in die Seite.
+  //   - Escape schließt, solange der Fokus im Panel steht (Esc in der Seite gehört der Seite).
+  //   - Fokusrückgabe an den Öffner nur, wenn der Fokus beim Schließen im Panel (oder nirgends) stand —
+  //     wer schon in der Liste weiterarbeitet, wird nicht zurückgerissen.
+  // Weitere Optionen wie bei open(): title, label, describedBy, className, initialFocus, onClose,
+  // beforeClose, returnFocusTo, container. Dazu:
+  //   inPlace  true + Element im Dokument: genau dieses Element wird das Panel (eigenes Aussehen, Inhalt
+  //            bleibt zwischen zwei Öffnungen stehen, z. B. der Chatverlauf); Schließen versteckt es nur.
+  //            Ein zweites open() auf ein offenes Panel gibt es zurück und setzt nur den Fokus.
+  // Ohne inPlace: neues <aside class="sidepanel is-drawer">, Schließen entfernt es.
+  // Rückgabe: das Panel-Element mit .close(reason, {force}) und .card (= das Panel selbst).
+  //   const p = stackDialog.open(`<div class="sidepanel-head"><h2>Benutzer</h2>…</div>…`, { drawer: true, onClose });
+  //   stackDialog.open(document.getElementById("assistant-panel"), { drawer: true, inPlace: true, label: "KI-Assistent" });
+  const drawerHandles = new WeakMap();
+  function openDrawer(content, o) {
+    const inPlace = !!(o.inPlace && content && typeof content === "object" && content.nodeType === 1);
+    if (inPlace && drawerHandles.has(content)) {
+      const first = initialFocusIn(content, o.initialFocus);
+      if (first && typeof first.focus === "function") first.focus();
+      return content;
+    }
+    const opener = focusHome(o.returnFocusTo || document.activeElement);
+    let panel;
+    if (inPlace) {
+      panel = content;
+    } else {
+      panel = document.createElement("aside");
+      panel.className = "sidepanel is-drawer" + (o.className ? " " + o.className : "");
+      if (typeof content === "string") panel.innerHTML = content;
+      else if (content) panel.appendChild(content);
+      if (o.title && !panel.querySelector("h2")) {
+        const h = document.createElement("h2");
+        h.textContent = o.title;
+        panel.prepend(h);
+      }
+    }
+    panel.setAttribute("role", "dialog");
+    panel.removeAttribute("aria-modal");
+    const title = panel.querySelector("h2");
+    if (o.label || (o.title && !title)) {
+      panel.setAttribute("aria-label", String(o.label || o.title));
+    } else if (title) {
+      if (!title.id) title.id = "stack-modal-title-" + ++modalSeq;
+      panel.setAttribute("aria-labelledby", title.id);
+    }
+    if (o.describedBy) panel.setAttribute("aria-describedby", o.describedBy);
+    const hadHiddenClass = inPlace && panel.classList.contains("hidden");
+
+    let closed = false;
+    const detach = inPlace ? null : panel.remove.bind(panel);
+    function onKeydown(ev) {
+      if (ev.key !== "Escape" || ev.defaultPrevented) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      close("escape");
+    }
+    function close(reason, closeOptions) {
+      if (closed) return true;
+      const why = reason == null ? "close" : reason;
+      const force = closeOptions && closeOptions.force;
+      if (!force && typeof o.beforeClose === "function" && o.beforeClose(why) === false) return false;
+      closed = true;
+      const i = openDialogs.indexOf(panel);
+      if (i >= 0) openDialogs.splice(i, 1);
+      drawerHandles.delete(panel);
+      panel.removeEventListener("keydown", onKeydown);
+      const focusInside = panel.contains(document.activeElement);
+      const focusNowhere = !document.activeElement || document.activeElement === document.body;
+      if (inPlace) {
+        panel.hidden = true;
+        if (hadHiddenClass) panel.classList.add("hidden");
+      } else {
+        detach();
+      }
+      if ((focusInside || focusNowhere) && opener && document.contains(opener) && typeof opener.focus === "function") opener.focus();
+      if (typeof o.onClose === "function") o.onClose(why);
+      return true;
+    }
+    panel.addEventListener("keydown", onKeydown);
+    panel.close = close;
+    panel.card = panel;
+    if (!inPlace) panel.remove = () => { close("remove", { force: true }); };
+    if (inPlace) {
+      panel.hidden = false;
+      panel.classList.remove("hidden");
+    } else {
+      (o.container || document.body).appendChild(panel);
+    }
+    drawerHandles.set(panel, close);
+    openDialogs.push(panel);
+    const first = initialFocusIn(panel, o.initialFocus);
+    if (first && typeof first.focus === "function") first.focus();
+    return panel;
+  }
+
   // Alle über open() geöffneten Dialoge schließen (Routenwechsel: sonst läge das Overlay über der
   // neuen Ansicht und finge jeden Klick ab).
   function closeAll(reason) {

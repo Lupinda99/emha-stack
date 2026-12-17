@@ -223,6 +223,14 @@ stackDialog.toast("Gespeichert.", "ok");          // ok|info|warn|danger — sta
   wiederherstellen."), nicht nur „Sind Sie sicher?".
 - Aufrufende Funktion muss `async` sein. Liegt schon ein App-Dialog offen, bekommt er danach
   seine Fokusfalle zurück.
+- **Panel ohne Sperre** (AX-06, seit Design-Welle 3): soll die Seite daneben bedienbar bleiben (Detail neben der
+  Liste, Assistent), `stackDialog.open(inhalt, { drawer: true })` — `aside.sidepanel.is-drawer`, `role="dialog"` ohne
+  `aria-modal`, keine Fokusfalle, kein Hintergrund; Esc im Panel schließt, Fokus zurück an den Öffner nur, wenn er im
+  Panel stand. Vorhandenes Element (Inhalt bleibt stehen): `{ drawer: true, inPlace: true }`. Optionen sonst wie
+  beim Dialog (`beforeClose`, `onClose`, `initialFocus`, `label`, `title`). Katalog `#drawer`.
+- **Feldmeldungen** nennen den Grund (seit Design-Welle 3): kleinster/größter Wert, Schrittweite, Länge, Format —
+  aus `min`/`max`/`step`/`minlength`/`maxlength`/`type`/`title` des Feldes (`stackDialog.invalidMessage`). Ein Muster
+  (`pattern`) beschreibt seine Form im `title`.
 
 ## 4. Formularfelder
 
@@ -522,7 +530,7 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 
 | Zähler | zählt |
 |---|---|
-| `role-dialog` | `role="dialog"`/`alertdialog` außerhalb von shared — Dialoge über `stackDialog.open` |
+| `role-dialog` | `role="dialog"`/`alertdialog` außerhalb von shared — Dialoge über `stackDialog.open`, Seitenpanels ohne Sperre über `stackDialog.open(…, { drawer: true })` |
 | `clipboard` | direkte `navigator.clipboard`-Aufrufe — `stackCopy` aus `shared/copy.js` |
 | `btn-icon-ohne-label` | `.btn-icon`/`.icon-btn` ohne `aria-label`/`aria-labelledby` |
 | `fehler-nackt` | Meldungen, die nur „Fehler“ (ggf. mit Code) sagen — `friendlyFetchError`. Zählt „Fehler (Code)“ immer, das blanke Wort nur als Meldung (`new Error(`, `throw`, `\|\|`, `.json(`, `textContent =` …); Stufenwörter in Tabellen (`error: "Fehler"`) nicht |

@@ -74,6 +74,18 @@ document.addEventListener("click", async (ev) => {
       D.notice("Gespeichert (Beispiel).");
     });
   }
+  if (b.dataset.demo === "drawer") {
+    // Panel ohne Sperre: die Seite daneben bleibt bedienbar, Esc im Panel schließt.
+    const p = D.open(
+      `<div class="sidepanel-head"><h2>Beispiel: Benutzer</h2><button type="button" class="btn-icon" data-close aria-label="Schließen">${window.stackIcon ? window.stackIcon("close") : "×"}</button></div>
+      <div class="sidepanel-body stack">
+        <div class="field"><label for="demo-drawer-name">Name</label><input id="demo-drawer-name" type="text" value="Erika Muster"></div>
+        <p class="hint">Die Seite links bleibt bedienbar — scrollen, klicken, weiterlesen.</p>
+      </div>`,
+      { drawer: true }
+    );
+    p.querySelector("[data-close]").addEventListener("click", () => p.close());
+  }
 });
 
 // Arbeitsfläche: Anteile der Betriebszustands-Balken (data-w → --w). In doku und tickets macht das shared/work-shell.js.

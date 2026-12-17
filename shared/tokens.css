@@ -2915,8 +2915,10 @@ html:has(.save-bar:not([hidden])) .toast-region {
 /* --- Sidepanel -------------------------------------------------------------
    Detail neben dem Zusammenhang, statt Detail anstelle des Zusammenhangs. Ein
    Dialog nimmt die Liste weg, aus der man kommt; das Panel lässt sie stehen.
-   Trotzdem modal (role="dialog" aria-modal="true" + Fokusfalle aus
-   shared/dialog.js), weil dahinter nichts bedient werden soll. */
+   Mit .sidepanel-overlay modal (role="dialog" aria-modal="true" + Fokusfalle aus
+   shared/dialog.js). .sidepanel.is-drawer (stackDialog.open(…, { drawer: true }),
+   Design-Welle 3) ist nicht modal: ohne Hintergrund, ohne Falle, die Seite bleibt
+   bedienbar. */
 .sidepanel-overlay {
   position: fixed;
   inset: 0;
