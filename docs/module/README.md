@@ -1,13 +1,13 @@
-# Modul-Handbücher
+# App-Handbücher
 
-Ein Handbuch je Modul für Anwender im Systemhaus: Zweck, Für wen, Erste Schritte, Funktionen,
+Ein Handbuch je App für Anwender im Systemhaus: Zweck, Für wen, Erste Schritte, Funktionen,
 öffentliche Pfade, Umgebungsvariablen, Datenhaltung, Demo-Daten, Grenzen. Seit 2026-09-24 hat
-jedes Modul ein eigenes Handbuch; Hostnamen und Container listet die Dienste-Tabelle in
+jede App ein eigenes Handbuch; Hostnamen und Container listet die Dienste-Tabelle in
 [docs/betrieb/installation.md](../betrieb/installation.md#dienste-und-hostnamen). Die
-Produktsicht aller Module steht in
+Produktsicht aller Apps steht in
 [docs/produkt/modul-uebersicht.md](../produkt/modul-uebersicht.md).
 
-| Modul | Host | Handbuch | Stand |
+| App | Host | Handbuch | Stand |
 |---|---|---|---|
 | customers | `customers.<domain>` | [customers.md](customers.md) | 2026-09-21 |
 | tickets | `tickets.<domain>` | [tickets.md](tickets.md) | 2026-09-21 |

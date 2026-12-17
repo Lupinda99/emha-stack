@@ -672,7 +672,8 @@ Reiter mit eigener Adresse: wireTablist(leiste, onActivate, { hash: true })   (s
     <p>Hat ein Reiter selbst Unterseiten (tickets › Einstellungen: Bereich → Unterseite), stehen sie als
        <code>.tabs.is-pills.is-sub</code> eng unter der Reiterleiste: klein, rahmenlos, der aktive Eintrag als gefüllte
        Fläche in Fettschrift. So wiegt die Unterebene weniger als die Ebene darüber (vorher: gerahmte 44-px-Pillen unter
-       dünnen Unterstrich-Reitern, TK-08). Am Handy bzw. mit Finger wieder 44 px hoch.</p>
+       dünnen Unterstrich-Reitern, TK-08). Am Handy bzw. mit Finger wieder 44 px hoch; unter 640 px ist die Unterebene wie
+       <code>.tabs</code> eine Zeile zum Wischen mit Rand-Verlauf (<a href="#reiter-handy">oben</a>) statt drei Zeilen Pillen.</p>
     <div class="demo block">
       <nav class="tabs" aria-label="Einstellungen (Beispiel)">
         <a class="tab-btn" href="#unterreiter">Service-Level</a>
@@ -941,7 +942,9 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
        als Zeichen vor dem Wort (<code>st-crit</code> ✕, <code>st-warn</code> !, Stufen der
        <a href="#etiketten">Zustandsleiter</a>) — das Zeichen setzt tokens.css, nicht das Markup. Als
        <code>&lt;a&gt;</code> ist die Kachel ein Filter-Deep-Link auf die Liste, die sie zählt. Weitere Töne:
-       <code>st-ok</code>, <code>st-none</code> (Wert unbekannt) und <code>is-info</code> (Hinweis, keine Stufe).</p>
+       <code>st-ok</code>, <code>st-none</code> (Wert unbekannt) und <code>is-info</code> (Hinweis, keine Stufe).
+       Eine Abweichung tritt hervor: bei <code>st-crit</code>/<code>st-warn</code> steht die Zahl eine Stufe größer
+       (<code>--fs-2xl</code>) und fett, in derselben Zeilenhöhe – Kacheln einer Reihe bleiben gleich hoch (ID-03).</p>
     <div class="demo block">
       <div class="kpi-grid">
         <a class="kpi" href="#arbeitslisten"><span class="kpi-value">12</span><span class="kpi-label">Offene Tickets</span></a>
@@ -1019,7 +1022,8 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
        daraus eine Karte von höchstens 100&nbsp;px: <code>data-card="title"</code> (Überschrift),
        <code>data-card="status"</code> (rechts daneben), <code>data-card="meta"</code> (alle zusammen
        eine Zeile mit „·"), <code>data-card="hide"</code> (nur Desktop). Übrige Zellen bleiben wie bisher.
-       Tabellen mit Rollen werden auf dem Handy immer zu Karten. Zum Ansehen das Fenster schmal ziehen.</p>
+       Tabellen mit Rollen werden auf dem Handy immer zu Karten. Wirklich leere Zellen (<code>:empty</code>) fallen auf der
+       Karte weg; ein „—“ ist ein Wert und bekommt <code>data-card="hide"</code>. Zum Ansehen das Fenster schmal ziehen.</p>
     <div class="demo block">
       <table class="data-table is-cards">
         <caption class="sr-only">Tickets mit Kartenrollen</caption>
@@ -1189,7 +1193,8 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
     <p>Kompakte Form des <code>.view-header</code>: Pfad, Titelzeile (Symbol, Name, Stern,
        Schnellsymbole; rechts die Aktionen), Einleitung, Statuszeile, darunter die vorhandenen
        <code>.tabs</code>. Der Streifen links am Titel (<code>.has-stripe</code> + <code>.st-*</code>)
-       ist Zustand nur zusätzlich — die Statuszeile nennt ihn mit Zeichen und Wort. Der Stern
+       ist Zustand nur zusätzlich — die Statuszeile nennt ihn mit Zeichen und Wort. Ihre Trennstriche stehen nur
+       zwischen Angaben einer Zeile; bricht sie um, beginnt die neue Zeile ohne Strich. Der Stern
        (<code>button.fav-star[data-fav]</code>) wird vom Motor <code>shared/work-shell.js</code> verdrahtet:
        doku <code>customer:&lt;id&gt;</code> oder <code>device:&lt;kunde&gt;:&lt;schlüssel&gt;</code>
        (Schlüssel wie in der Adresse: Zahl, <code>agent-&lt;id&gt;</code>, <code>r&lt;id&gt;</code>), tickets
@@ -1993,9 +1998,9 @@ res.status(404).json({ error: `Noch kein Monitor in ${appName("status")}` }); //
        Ziel, bis es <code>--hit-min</code> erreicht — mit Maus <strong>24 px</strong> (WCAG 2.5.8), unter 640 px oder
        mit Finger (<code>pointer: coarse</code>) <strong>44 px</strong>. Bild und Zeilenhöhe bleiben gleich.
        Zentral für <code>summary</code> (außer im Kopf einer gerahmten <code>.fold</code>, der ist groß genug),
-       <code>.card-head a</code>, Pfad-Links im Kopf (<code>.crumb a</code>, wirksam nur über 640 px – darunter kürzt <code>.crumb</code> mit
-       <code>overflow: hidden</code> und schneidet die Fläche ab; <code>.page-crumbs</code> ist aus demselben Grund
-       ausgenommen). Grenze allgemein: eine Hülle mit <code>overflow</code> (<code>.table-wrap</code>) schneidet die
+       <code>.card-head a</code>, Pfad-Links im Kopf (<code>.crumb a</code>; <code>.page-crumbs a</code> nur unter 640 px). Am Handy kürzt
+       der Pfad mit <code>overflow: hidden</code>; 13 px Polster oben und unten mit gleich großem negativem Rand weiten dort den
+       Schneiderand auf 44 px, ohne Zeile oder Abstand zu ändern. Grenze allgemein: eine Hülle mit <code>overflow</code> (<code>.table-wrap</code>) schneidet die
        Fläche an ihrem Rand ab – Zeichenknöpfe am Tabellenrand tragen <code>.is-touch</code>. Ein <code>.row-link</code> hat seine
        Fläche schon: die ganze Zeile; steht er einmal außerhalb einer Zeile, bekommt er <code>.hit-area</code>.</p>
     <div class="demo block">

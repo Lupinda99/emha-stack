@@ -737,6 +737,10 @@ html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(-
   /* Re-Audit S4: endet die letzte Ebene auf ein bidi-neutrales Zeichen („)", „?", „…"), sprang es
      in der rtl-Zeile an den linken Rand. Ein LRM am Ende bindet es an den LTR-Text davor. */
   .view-header .crumb::after { content: "\200E"; }
+  /* Trefferfläche der Pfad-Links (W3-Nachzug): overflow: hidden schnitt das 44-px-::after von .crumb a (7b.6) auf
+     die Zeilenhöhe ab (15–19 px). 13 px Polster oben und unten weiten den Schneiderand auf ≥ 44 px, die gleich großen
+     negativen Ränder nehmen die Höhe wieder heraus – Zeile, Abstand zum Titel (2 px) und Bild bleiben. */
+  .view-header .crumb { padding-block: 13px; margin-top: -13px; margin-bottom: calc(2px - 13px); }
 }
 .view-header .crumb {
   color: var(--muted);
@@ -1541,10 +1545,9 @@ legend.sr-only {
    andere Positionierung (absolut im Feld, angehoben in der Zeile) gewinnt und bleibt Bezugsrahmen.
    Nicht für .row-link: sein ::after spannt die Zeile auf (Tabelle, [data-row-menu], .stripe-row, go .link-row),
    dort ist die Zeile die Fläche; ein .row-link außerhalb einer Zeile trägt .hit-area. Ausgenommen der Kopf einer gerahmten .fold: mit seinem Polster ist er
-   überall ≥ 44 px. Pfad-Links im Kopf (.crumb a, 15–19 px hoch) gehören dazu – wirksam aber nur über 640 px:
-   darunter hat .view-header .crumb overflow: hidden (Ellipse) und schneidet die Fläche ab. .page-crumbs ist
-   ausgenommen (overflow: hidden für die Ellipse; das ::after kostete dort am Desktop die Subpixel-Glättung) –
-   beides nur über Zeilenhöhe/Abstand der Pfadzeile lösbar (Übergabe doku/customers). Eigene kleine Links in
+   überall ≥ 44 px. Pfad-Links im Kopf (.crumb a, 15–19 px hoch) gehören dazu; unter 640 px kürzt .view-header .crumb
+   mit overflow: hidden, ein Polster der Pfadzeile weitet dort den Schneiderand (Abschnitt 3, W3-Nachzug). .page-crumbs a
+   ist hier ausgenommen (das ::after kostete am Desktop die Subpixel-Glättung) und bekommt es nur am Handy (11.2). Eigene kleine Links in
    Apps: Klasse `.hit-area` statt eigener Regel. Grenze allgemein: eine Hülle mit overflow ≠ visible (.table-wrap)
    schneidet die Fläche am Rand ab. */
 :root { --hit-min: 24px; }
@@ -2983,6 +2986,15 @@ html:has(.save-bar:not([hidden])) .toast-region {
 .kpi.is-danger .kpi-meta { color: var(--danger); }
 .kpi.st-warn .kpi-meta,
 .kpi.is-warn .kpi-meta { color: var(--warn); }
+/* Abweichung tritt hervor (W3-Nachzug, ID-03): die Zahl einer Kachel mit Stufe crit/warn steht eine Stufe größer
+   (--fs-2xl statt --fs-xl) und fett. Die Zeilenhöhe bleibt die der ruhigen Zahl (Ziffern haben keine Unterlänge):
+   Kacheln einer Reihe bleiben gleich hoch, Beschriftungen auf einer Linie, nichts bricht um. .is-quiet (Wert 0)
+   steht später und nimmt es wieder zurück. */
+.kpi:where(.st-crit, .st-warn, .is-danger, .is-warn) .kpi-value {
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-bold);
+  line-height: calc(var(--fs-xl) * var(--lh-tight));
+}
 .kpi.st-off .kpi-value,
 .kpi.st-none .kpi-value,
 .kpi.is-muted .kpi-value { color: var(--muted); }
@@ -2992,7 +3004,7 @@ html:has(.save-bar:not([hidden])) .toast-region {
    Kein Streifen heißt: linker Rand 1 px wie der übrige Rahmen; die 2 px gehen ins Polster, damit die Zahl in einer
    Reihe Kacheln auf derselben Linie bleibt. */
 .kpi.is-quiet { --kpi-tone: var(--border); border-left-width: 1px; padding-left: calc(var(--space-4) + 2px); }
-.kpi.is-quiet .kpi-value { color: var(--muted); }
+.kpi.is-quiet .kpi-value { color: var(--muted); font-size: var(--fs-xl); font-weight: var(--fw-semibold); }
 .kpi.is-quiet .kpi-label::before { content: none; }
 .kpi.is-quiet .kpi-meta { color: var(--muted); }
 .kpi .skeleton-line { margin-top: var(--space-1); }
@@ -3381,7 +3393,10 @@ button.row-link {
      aktiven Reiter ins Bild; dass es weitergeht, zeigt der Rand-Verlauf
      (data-scroll-more, unten). Bewusst keine mask-image-Blende: sie würde auch ein aufgeklapptes
      Menü (position: fixed) innerhalb der Reihe ausblenden. */
+  /* Die leise Unterebene (.tabs.is-pills.is-sub) wischt ebenso (W3-Nachzug: tickets Einstellungen brach bei 375 px
+     in drei Zeilen um); ihre Pillen behalten ihr Polster. */
   .tabs:not(.is-pills),
+  .tabs.is-pills.is-sub,
   .scroll-row {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -3392,10 +3407,13 @@ button.row-link {
   /* Scrollt ein Wrapper um die Reihe (status: .tabs-scroller), setzt mobile.js data-scroll-wrapped: die Reihe
      ist dann kein eigener Scrollbereich, ihr Rand-Verlauf klebt am Rand des Wrappers. */
   .tabs:not(.is-pills)[data-scroll-wrapped],
+  .tabs.is-pills.is-sub[data-scroll-wrapped],
   .scroll-row[data-scroll-wrapped] { overflow: visible; }
   .tabs:not(.is-pills)::-webkit-scrollbar,
+  .tabs.is-pills.is-sub::-webkit-scrollbar,
   .scroll-row::-webkit-scrollbar { display: none; }
   .tabs:not(.is-pills) > .tab-btn,
+  .tabs.is-pills.is-sub > .tab-btn,
   .scroll-row > * { flex: 0 0 auto; white-space: nowrap; }
   .tabs:not(.is-pills) > .tab-btn { padding-inline: var(--space-1); }
   /* Rand-Verlauf (W3 Punkt 11, RA-12): liegt links/rechts noch etwas außerhalb, setzt mobile.js
@@ -3531,6 +3549,11 @@ button.row-link {
      Datum der letzten Änderung …). */
   .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="hide"] { display: none; }
   .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"] ~ [data-card="meta"]::before { content: "·"; margin: 0 0.4em; color: var(--muted); }
+  /* Leere Zellen fallen auf der Karte weg (W3-Nachzug): sonst stand eine Beschriftung ohne Wert da bzw. eine leere
+     Auswahlzelle schob den Titel ein. Nur wirklich leere Zellen (:empty, auch ohne Leerzeichen) – „—“ ist ein Wert,
+     den die App mit data-card="hide" ausblendet. Die zweite Zeile schlägt die Rollen-Regeln oben (gleiches Gewicht + 1). */
+  .data-table.is-cards tbody :is(td, th):empty,
+  .data-table.is-cards tbody tr:has(> [data-card]) > :is(td, th):empty { display: none; }
   /* Das „⋯" oben rechts: Platz daneben lassen — am Etikett, sonst an der Überschrift. */
   .data-table.is-cards tbody tr:has(> td.row-menu-cell) > [data-card="status"] { margin-right: 36px; }
   .data-table.is-cards tbody tr:has(> td.row-menu-cell):not(:has(> [data-card="status"])) > [data-card="title"] { padding-right: 40px; }
@@ -4552,12 +4575,25 @@ main.page-work {
 .page-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .page-tag { color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-normal); }
 .view-header.page-head .page-intro { margin: 2px 0 0; max-width: 72ch; color: var(--muted); font-size: var(--fs-sm); }
-.page-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); margin: 3px 0 0; font-size: var(--fs-sm); }
+/* Trennstrich zwischen den Angaben (W3-Nachzug): er steht links VOR jeder Angabe in der Lücke (negativer Rand,
+   gleiche Abstände wie früher: Lücke 12 px, Strich, 12 px). Bricht die Zeile um, liegt der Strich der ersten
+   Angabe einer Zeile links außerhalb der Statuszeile – clip-path schneidet ihn dort ab (4 px Spiel für
+   Fokusrahmen; oben/unten/rechts nichts). Vorher blieb er am Zeilenanfang stehen (doku Schrankgerät, 375 px). */
+.page-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px calc(var(--space-3) * 2 + 1px);
+  margin: 3px 0 0;
+  font-size: var(--fs-sm);
+  clip-path: inset(-1em -1em -1em -4px);
+}
 .page-status > * + *::before {
   content: "";
   display: inline-block;
   width: 1px;
   height: 1em;
+  margin-left: calc(-1px - var(--space-3));
   margin-right: var(--space-3);
   background: var(--border);
   vertical-align: -2px;
@@ -4584,6 +4620,17 @@ main.page-work {
   }
   .page-crumbs::after { content: "\200E"; }
   .page-crumbs > * + *::before { content: " "; }
+  /* Trefferfläche der Pfad-Links (W3-Nachzug): wie .view-header .crumb oben – 13 px Polster weiten den
+     Schneiderand des overflow: hidden auf ≥ 44 px, negative Ränder halten Zeile und Abstände; die Links bekommen
+     hier (nur am Handy) das ::after aus 7b.6. Auf dem Desktop bleibt .page-crumbs a ohne ::after (Subpixel-Glättung). */
+  .page-crumbs { padding-block: 13px; margin-block: -13px; }
+  .page-crumbs a { position: relative; }
+  .page-crumbs a::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - var(--hit-min)) / 2));
+    inset-inline: min(0px, calc((100% - var(--hit-min)) / 2));
+  }
   .page-actions { margin-left: 0; }
 }
 

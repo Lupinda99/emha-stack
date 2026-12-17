@@ -2170,6 +2170,10 @@
     root.hasAttribute("data-own-title") || root.hasAttribute("data-no-title") ||
     (appSlug === "know" && /\/handbuch/.test(location.pathname));
   let lastTitle = null;
+  // Titel aus dem <title> der Seite, bevor links.js den Grundtitel „App · Marke“ setzt (DOMContentLoaded). Zieht eine
+  // App den Titel früher nach (know: Reiterwahl beim Laden ruft updateViewTitle), steht noch dieser Wert da – er gehört
+  // niemandem, die Shell darf ihn ersetzen (W3-Nachzug; vorher gab sie den Titel dann dauerhaft ab).
+  const titleAtStart = document.title;
   function viewHeading() {
     const scope = document.querySelector("main:not(#scope-lock):not([hidden])") || document.body;
     const list = scope.querySelectorAll(".view-header h1, .page-head h1, h1");
@@ -2184,7 +2188,7 @@
     const brand = stack.name;
     const base = viewTitle("", app, brand);
     // Die App hat den Titel selbst gesetzt (vor uns oder seit unserem letzten Mal): er gehört ihr.
-    if ((lastTitle === null && document.title !== base) || (lastTitle !== null && document.title !== lastTitle)) {
+    if ((lastTitle === null && document.title !== base && document.title !== titleAtStart) || (lastTitle !== null && document.title !== lastTitle)) {
       titleOwned = true;
       return;
     }

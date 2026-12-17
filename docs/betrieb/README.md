@@ -9,8 +9,8 @@ Stand 2026-12-04. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf e
 | **Notfall** | [notfall.md](notfall.md) | für Dritte: Notfallmappe, vier Lagen (App klemmt, alles steht, Server weg, Einbruch), Neuaufbau mit `scripts/restore.sh`, Verbote, jährliche Probe |
 | Kundeninstallation | [installation.md](installation.md) | `install.sh`/`update.sh`, Anforderungen, DNS, Dienste, Benutzer & Gruppen, Fremddienste |
 | Git-Remote | [git-remote.md](git-remote.md) | privates GitHub-Repo, Deploy-Key auf dem VPS, Host-Alias, Pre-Push-Hook = volle CI, nie force-push |
-| Modul-Handbücher | [../module/README.md](../module/README.md) | Index; ein Handbuch je Modul (alle 17) |
-| Produktübersicht | [../produkt/modul-uebersicht.md](../produkt/modul-uebersicht.md) | für Vertrieb/Entscheider: je Modul Funktionen, öffentliche Teile, Fremddienste, Grenzen; Betrieb in Kürze |
+| App-Handbücher | [../module/README.md](../module/README.md) | Index; ein Handbuch je App (alle 17) |
+| Produktübersicht | [../produkt/modul-uebersicht.md](../produkt/modul-uebersicht.md) | für Vertrieb/Entscheider: je App Funktionen, öffentliche Teile, Fremddienste, Grenzen; Betrieb in Kürze |
 | Changelog | [../../CHANGELOG.md](../../CHANGELOG.md) | Keep-a-Changelog, Versions-Tags ab `v2026.09` |
 | Versionen & Auslieferung | [releases.md](releases.md) | Tag-Schema, `scripts/release.sh`, Übernahme per `update.sh <tag>` |
 | Produkt vs. emha-intern | [produkt-vs-emha.md](produkt-vs-emha.md) | was ins Produkt gehört, was nur emha's eigene Infrastruktur ist |
