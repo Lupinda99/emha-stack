@@ -21,11 +21,12 @@
           <div class="mt-4" id="quick-panel"></div>
         </div>
       `;
-      wireTablist(document.getElementById("quick-tabs"), (tab) => {
+      // Reiter in der Adresse (#/quick?tab=…, WZ-04): bleibt beim Neuladen; aus der Adresse kein Fokus (AX-07).
+      wireTablist(document.getElementById("quick-tabs"), (tab, info) => {
         activeOp = tab.dataset.op;
         draw();
-        document.getElementById(`tab-${activeOp}`)?.focus();
-      });
+        if (!info || info.source !== "hash") document.getElementById(`tab-${activeOp}`)?.focus();
+      }, { hash: { param: "tab", path: "#/quick" } });
       const panel = document.getElementById("quick-panel");
       ({ base64: renderBase64, url: renderUrl, hash: renderHash, timestamp: renderTimestamp })[activeOp](panel);
     }

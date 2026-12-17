@@ -26,11 +26,12 @@
           <div class="mt-4" id="img-panel"></div>
         </div>
       `;
-      wireTablist(document.getElementById("img-tabs"), (tab) => {
+      // Reiter in der Adresse (#/images?tab=…, WZ-04): bleibt beim Neuladen; aus der Adresse kein Fokus (AX-07).
+      wireTablist(document.getElementById("img-tabs"), (tab, info) => {
         activeOp = tab.dataset.op;
         draw();
-        document.getElementById(`tab-${activeOp}`)?.focus();
-      });
+        if (!info || info.source !== "hash") document.getElementById(`tab-${activeOp}`)?.focus();
+      }, { hash: { param: "tab", path: "#/images" } });
       const panel = document.getElementById("img-panel");
       ({ preset: renderPreset, watermark: renderWatermark, exif: renderExif, favicon: renderFavicon })[activeOp](panel);
     }

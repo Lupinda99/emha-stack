@@ -21,11 +21,12 @@
           <div class="mt-4" id="certs-panel"></div>
         </div>
       `;
-      wireTablist(document.getElementById("certs-tabs"), (tab) => {
+      // Reiter in der Adresse (#/certs?tab=…, WZ-04): bleibt beim Neuladen; aus der Adresse kein Fokus (AX-07).
+      wireTablist(document.getElementById("certs-tabs"), (tab, info) => {
         activeOp = tab.dataset.op;
         draw();
-        document.getElementById(`tab-${activeOp}`)?.focus();
-      });
+        if (!info || info.source !== "hash") document.getElementById(`tab-${activeOp}`)?.focus();
+      }, { hash: { param: "tab", path: "#/certs" } });
       const panel = document.getElementById("certs-panel");
       ({ info: renderInfo, convert: renderConvert, "to-pfx": renderToPfx, "from-pfx": renderFromPfx })[activeOp](panel);
     }

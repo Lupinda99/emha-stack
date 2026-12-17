@@ -43,11 +43,12 @@
           <div class="mt-4" id="pdf-panel"></div>
         </div>
       `;
-      wireTablist(document.getElementById("pdf-tabs"), (tab) => {
+      // Reiter in der Adresse (#/pdf?tab=…, WZ-04): bleibt beim Neuladen; aus der Adresse kein Fokus (AX-07).
+      wireTablist(document.getElementById("pdf-tabs"), (tab, info) => {
         activeOp = tab.dataset.op;
         draw();
-        document.getElementById(`tab-${activeOp}`)?.focus();
-      });
+        if (!info || info.source !== "hash") document.getElementById(`tab-${activeOp}`)?.focus();
+      }, { hash: { param: "tab", path: "#/pdf" } });
       renderPanel(activeOp);
     }
     draw();

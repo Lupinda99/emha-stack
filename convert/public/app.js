@@ -72,7 +72,8 @@ function renderHome() {
 }
 
 function route() {
-  const id = location.hash.replace(/^#\/?/, "");
+  // „#/pdf?tab=protect": der Teil nach „?" gehört dem Reiter im Werkzeug (shared/tablist.js), nicht dem Router.
+  const id = location.hash.replace(/^#\/?/, "").split("?")[0];
   const tool = TOOLS.find((t) => t.id === id);
   if (tool) tool.render();
   // Eine Werkzeug-Adresse, die es nicht gibt (Tippfehler, altes Lesezeichen): Hinweis und Rückfall auf die
