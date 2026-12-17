@@ -140,6 +140,21 @@ function scanJs(src) {
   return { code: out, segs, strings: segs.map((x) => x.text).join("\n") };
 }
 const stripJsComments = (src) => scanJs(src).code;
+// Protokollzeilen (console.*, warnOnce, log.*) richten sich an den Betrieb, nicht an Nutzer der Oberfläche.
+const LOG_LINE = /\bconsole\.\w+\(|\bwarnOnce\(|\b(?:log|logger)\.(?:info|warn|error|debug)\(/;
+/** Text für Menschen: in JS der Inhalt der Zeichenketten (ohne Protokollzeilen und HTML-Kommentare), in HTML
+ *  der Text samt Attributwerten (title, aria-label, placeholder …), ohne Kommentare, Skripte und Styles. */
+function humanText(src, r) {
+  if (/\.m?js$/.test(r)) {
+    const lines = src.split("\n");
+    return scanJs(src)
+      .segs.filter((x) => !LOG_LINE.test(lines[x.line - 1] || ""))
+      .map((x) => x.text.replace(/<!--[\s\S]*?-->/g, " "))
+      .join("\n");
+  }
+  if (/\.html$/.test(r)) return src.replace(/<!--[\s\S]*?-->/g, blank).replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/g, blank);
+  return "";
+}
 /** CSS-Kommentare entfernen; Strings ("/*" in content oder url) bleiben. */
 function stripCssComments(src) {
   return src.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === "/" ? blank(m) : m));
@@ -343,6 +358,15 @@ const OLD_CLASS = new RegExp(
   "g"
 );
 
+// App-Kürzel in Text für Menschen (TX-07, Design-Welle 3): „Vertrag in tickets anlegen“, „Noch kein Monitor in
+// status“. Gezählt nur im Inhalt von Zeichenketten bzw. im HTML-Text, klein geschriebenes Kürzel nach einer
+// Präposition; Pfade („/api/status“), Bezeichner („in status.js“, „tickets.view“) und Code („key in status“)
+// zählen nicht. Anzeigename über stack.appName(slug) bzw. appName(slug) aus @emha/stack-core/app-names.
+const APP_SLUGS = "tickets|status|know|emergency|doku|customers|runbooks|lookup|pass|share|speak|convert|labels|go|sites|portal|settings|dashboard|profile";
+const APP_KUERZEL = new RegExp(`(?<![\\w/.:#-])(?:[Ii]n|[Aa]us|[Nn]ach|[Üü]ber|[Ii]m|[Vv]on|[Zz]u)[ \\u00a0]+(?:${APP_SLUGS})(?![\\w/.:#@-])`, "g");
+function appKuerzelCount(text) {
+  return count(text, APP_KUERZEL);
+}
 /** Jeder Zähler: (Quelltext ohne Kommentare, Pfad, roher Quelltext) → Anzahl. */
 const CHECKS = {
   "role-dialog": {
@@ -416,6 +440,12 @@ const CHECKS = {
     count: (s, r) => (isCatalog(r) ? 0 : count(s, /[\u2717\u2718]/g)),
     probe: { ext: /\.js$/, add: '\nel.textContent = "\u2717 fehlt";\n' },
   },
+  "app-kuerzel": {
+    hinweis: "Anzeigename statt Kürzel („in Service Desk“ statt „in tickets“): stack.appName(slug) bzw. appName() aus @emha/stack-core/app-names",
+    // seed-demo*.js sind Kommandozeilen-Werkzeuge für den Betrieb, kein Text der Oberfläche.
+    count: (s, r, raw) => (isCatalog(r) || /(^|\/)seed-demo[\w-]*\.js$/.test(r) ? 0 : appKuerzelCount(humanText(raw, r))),
+    probe: { ext: /\.js$/, add: '\nel.textContent = "Vertrag in tickets anlegen";\n' },
+  },
 };
 
 /** Zählstand je App: { app: { check: n } } plus Fundstellen je Datei. */
@@ -471,4 +501,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { scanJs, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
+module.exports = { scanJs, humanText, appKuerzelCount, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };

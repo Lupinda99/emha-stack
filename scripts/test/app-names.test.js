@@ -2,6 +2,7 @@
 // Navigation oben und Dashboard nannten dieselbe App verschieden, mit anderem Symbol).
 //
 // Die eine Liste der Namen ist APP_NAMES in shared/links.js. Gegen sie geprüft:
+//   - Abbild für Servertexte packages/stack-core/app-names.js (appName(slug), TX-07) — muss gleich sein
 //   - Kacheln im Dashboard (Name, Favoriten-Beschriftung, Zeichen = stackIcon("app-<slug>") aus shared/icons.js)
 //   - Servertabelle der Console (customers/lib/console/modules.js)
 //   - Kacheln der Kundenakte (customers/lib/apps.js), Modulgruppen in den Einstellungen
@@ -97,4 +98,27 @@ test("Quellen des zentralen Protokolls haben einen Anzeigenamen (nie der Slug)",
     assert.notEqual(NAMES[slug], slug, `${slug}: Name ist der Slug`);
   }
   assert.equal(NAMES.portal, "Kundenportal");
+});
+
+// Design-Welle 3, TX-07: Servertexte nennen Apps über appName() aus @emha/stack-core/app-names. Der Server kann
+// shared/links.js nicht lesen; sein Abbild muss Eintrag für Eintrag gleich sein, sonst heißt eine App im Browser
+// anders als in Meldungen und Mails.
+test("Servertexte: @emha/stack-core/app-names hat genau die Namen aus shared/links.js", () => {
+  const core = require("../../packages/stack-core/app-names.js");
+  assert.deepEqual({ ...core.APP_NAMES }, { ...NAMES });
+  assert.equal(core.appName("tickets"), "Service Desk");
+  assert.equal(core.appName("status"), "Monitoring");
+  assert.equal(core.appName("gibt-es-nicht"), "gibt-es-nicht", "unbekannt: Kürzel unverändert wie im Browser");
+  assert.ok(Object.isFrozen(core.APP_NAMES));
+});
+
+test("Browser: stack.appName(slug) liefert den Anzeigenamen, unbekannt das Kürzel", () => {
+  const sandbox = {
+    window: {},
+    location: { hostname: "know.example.test" },
+    document: { documentElement: { hasAttribute: () => false, dataset: {} }, readyState: "loading", addEventListener() {} },
+  };
+  vm.runInNewContext(read("shared/links.js"), sandbox);
+  assert.equal(sandbox.window.stack.appName("emergency"), "Notfallhandbuch");
+  assert.equal(sandbox.window.stack.appName("x-y"), "x-y");
 });

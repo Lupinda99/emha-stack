@@ -38,6 +38,9 @@
 // Werkzeugmenü, Dashboard-Kacheln, Fenstertitel (Nutzerwunsch 2026-09-25: „überall gleich nennen“).
 // Die Servertabelle customers/lib/console/modules.js und die Kacheln in dashboard/index.html
 // müssen dieselben Namen tragen — scripts/test/app-names.test.js prüft das in jeder CI.
+// Texte für Menschen nennen eine App mit stack.appName(slug) („in Service Desk“), nie mit dem Kürzel
+// („in tickets“, Zähler app-kuerzel). Servertexte: appName() aus @emha/stack-core/app-names, ein Abbild
+// dieser Liste (der Server liest shared/ nicht; die CI prüft, dass beide gleich sind).
 (function () {
   const brandEnv = (window.stackBrand && typeof window.stackBrand === "object") ? window.stackBrand : {};
   const root = document.documentElement;

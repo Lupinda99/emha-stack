@@ -143,3 +143,25 @@ test("fehlerzeichen (ID-05): „✗“/„✘“ zählen, „✕“ und Kommenta
   assert.equal(c("<!-- ✗ --><span>✕</span>", "a/public/x.html"), 0);
   assert.equal(c("<span>✗ Fehler</span>", "shared/design.html"), 0, "Katalog zeigt das Gegenbeispiel");
 });
+
+test("app-kuerzel (TX-07): Kürzel nach Präposition in Text für Menschen, nicht in Pfaden, Code, Kommentaren, Protokoll", () => {
+  const c = (src, r = "a/public/x.js") => L.CHECKS["app-kuerzel"].count(L.stripComments(src, r), r, src);
+  assert.equal(c('const t = "Vertrag in tickets anlegen";'), 1);
+  assert.equal(c("const t = `Noch kein Monitor in status`;"), 1);
+  assert.equal(c("const t = 'Aus doku übernehmen';"), 1);
+  assert.equal(c('return { error: "Kunde in doku nicht gefunden" };', "a/server.js"), 1, "Servertexte zählen");
+  assert.equal(c("<button>Aus doku übernehmen</button>", "a/public/index.html"), 1);
+  // keine Treffer:
+  assert.equal(c('if ("open" in status) x();'), 0, "Code: in-Operator");
+  assert.equal(c('fetch("/api/status/in"); const u = "in /tickets/1";'), 0, "Pfade");
+  assert.equal(c('const t = "steht in status.js";'), 0, "Dateiname");
+  assert.equal(c('const t = "Recht tickets.view";'), 0, "Rechteschlüssel ohne Präposition");
+  assert.equal(c('const t = `In ${stack.appName("lookup")} prüfen`;'), 0, "Anzeigename über appName");
+  assert.equal(c('x("in", "tickets");'), 0, "zwei Zeichenketten sind kein Satz");
+  assert.equal(c("// Vertrag in tickets anlegen\nconst a = 1;"), 0, "Kommentar");
+  assert.equal(c('console.warn(`share: Benachrichtigung über settings fehlgeschlagen`);'), 0, "Protokollzeile");
+  assert.equal(c('const t = "Im Status steht in Status";'), 0, "deutsches Wort „Status“ (groß)");
+  assert.equal(c('el.innerHTML = `<!-- Sprung aus tickets --><p>x</p>`;'), 0, "HTML-Kommentar in einer Vorlage");
+  assert.equal(c('console.log("Gerät in doku");', "a/seed-demo.js"), 0);
+  assert.equal(c('const t = "Gerät in doku";', "a/seed-demo-rmm.js"), 0, "Kommandozeilen-Werkzeug");
+});
