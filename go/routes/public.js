@@ -171,7 +171,7 @@ function mount(app) {
       await pool.query("INSERT INTO conversions (hit_id, value, label) VALUES ($1, $2, $3)", [rows[0].id, value, label]);
       res.status(201).json({ ok: true });
     } catch {
-      res.status(500).json({ error: "Fehler" });
+      res.status(500).json({ error: "Interner Fehler. Bitte später erneut versuchen." });
     }
   });
 
@@ -211,7 +211,7 @@ function mount(app) {
       });
       res.status(201).json({ hit_token: hit.token });
     } catch {
-      res.status(500).json({ error: "Fehler" });
+      res.status(500).json({ error: "Interner Fehler. Bitte später erneut versuchen." });
     }
   });
 
@@ -265,7 +265,7 @@ function mount(app) {
       if (rowCount === 0) return res.status(404).json({ error: "unbekannter Treffer" });
       res.status(204).end();
     } catch {
-      res.status(500).json({ error: "Fehler" });
+      res.status(500).json({ error: "Interner Fehler. Bitte später erneut versuchen." });
     }
   });
 

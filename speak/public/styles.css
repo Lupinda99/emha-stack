@@ -9,19 +9,11 @@
 
 .eleven-hint { margin: 0 0 var(--space-3); }
 
-/* Aufklappbare Hinweise. Zusammengeklappt, weil sie beim zweiten Mal stören —
-   aber sichtbar vorhanden, weil sie beim ersten Mal die Frage beantworten. */
-.tips-box {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 0.6rem 0.9rem;
-  margin-bottom: var(--space-4);
-  font-size: var(--fs-sm);
-}
-.tips-box summary { cursor: pointer; font-weight: var(--fw-semibold); color: var(--accent); }
-.tips-box ul { margin: var(--space-2) 0 var(--space-1); padding-left: 1.1rem; color: var(--muted); }
-.tips-box li { margin-bottom: var(--space-1); }
+/* Aufklappbare Hinweise: Zusammengeklappt, weil sie beim zweiten Mal stören — aber sichtbar vorhanden,
+   weil sie beim ersten Mal die Frage beantworten. Aussehen kommt von .fold.is-plain (tokens.css). */
+.speak-tips { margin-bottom: var(--space-4); }
+.speak-tips ul { margin: 0; padding-left: 1.1rem; }
+.speak-tips li { margin-bottom: var(--space-1); }
 
 .checkbox-row-single {
   display: flex !important;
@@ -92,16 +84,7 @@
   flex-wrap: wrap;
 }
 .lib-version-row .btn { font-size: var(--fs-xs); padding: 0.25rem 0.5rem; min-height: 28px; }
-.lib-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: var(--space-1); }
-.tag-chip {
-  display: inline-block;
-  font-size: var(--fs-xs);
-  background: var(--accent-wash);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 0.1rem 0.55rem;
-  color: var(--muted);
-}
+.lib-tags { display: flex; margin-top: var(--space-1); }
 
 /* --- Vorlagen --------------------------------------------------------------- */
 .tpl-category { margin-top: var(--space-4); }
@@ -174,11 +157,11 @@
 }
 
 /* --- Musikbett-Auswahl (Erzeugen, Feiertage, Zweisprachig) -------------------- */
-details.fold { margin: var(--space-3) 0; }
-details.fold summary { cursor: pointer; font-weight: var(--fw-semibold); color: var(--accent); }
-details.fold .hint { margin: var(--space-2) 0; }
-details.fold label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-2) 0 5px; }
-details.fold select, details.fold input { width: 100%; }
+.fold-music { margin: var(--space-3) 0; }
+.fold-music > summary { color: var(--accent); }
+.fold-music .hint { margin: var(--space-2) 0; }
+.fold-music label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-2) 0 5px; }
+.fold-music select, .fold-music input { width: 100%; }
 
 /* --- Zweisprachig -------------------------------------------------------------- */
 /* Beschriftung/Breite kommen aus .field (Formular-Raster, siehe #speak-form oben). */

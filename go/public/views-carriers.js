@@ -5,15 +5,6 @@
   const esc = g.escapeHtml;
   const W = window.goWidgets;
 
-  // Auge-Aufdecken + Kopieren fürs Passwortfeld (Bauregel Credential-Felder), dieselben Pfade wie
-  // settings/public/app.js#ICON — hier nur die zwei/drei gebrauchten.
-  const ICON = {
-    eye: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
-    eyeOff: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>',
-    copy: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
-    check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
-  };
-
   // Kopieren-Knopf in der klickbaren .link-row (Kurzlink je Zeile, Design-Runde 2, seit d2-fix
   // Playbook 7a: nur der Titel ist .row-link, die Zeile bleibt per CSS-Ueberlagerung klickbar).
   // stopPropagation ist defensiv, falls das Zeilenmenü (Rechtsklick) denselben Klick spaeter
@@ -24,16 +15,10 @@
     root.querySelectorAll(".link-row-shorturl .copy-btn").forEach((btn) => {
       if (btn.dataset.wired) return;
       btn.dataset.wired = "1";
-      btn.addEventListener("click", async (e) => {
+      btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        try {
-          await navigator.clipboard.writeText(btn.dataset.copy || "");
-          btn.innerHTML = ICON.check;
-          setTimeout(() => (btn.innerHTML = ICON.copy), 1200);
-        } catch (err) {
-          btn.title = "Kopieren fehlgeschlagen";
-        }
+        stackCopy(btn, btn.dataset.copy || "", { announce: "Kurzlink kopiert" });
       });
     });
   }
@@ -71,7 +56,7 @@
   window.renderCarrierList = async function (type, customerCentralId) {
     const c = CFG[type];
     g.view.innerHTML = `
-      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn" data-shortcut="new" data-perm="go.links">+ Neu</button>` })}
+      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn" data-shortcut="new" data-perm="go.links">${stackIcon("plus")} Neu</button>` })}
       <div class="card">
         <div class="filter-bar">
           <input type="search" id="q" placeholder="Suchen …" class="filter-input">
@@ -80,7 +65,7 @@
           <label class="check"><input type="checkbox" id="show-inactive"${customerCentralId ? " checked disabled" : ""}> Inaktive Kunden</label>
         </div>
         <div id="create-slot"></div>
-        <div id="list"><p class="muted">Lade …</p></div>
+        <div id="list">${stackText.loadingHtml()}</div>
       </div>`;
     // Serverseitig seitenweise (100 je Abruf); „Weitere laden" hängt die nächste Seite an.
     const PAGE = 100;
@@ -137,7 +122,7 @@
   const HEALTH_WORDS = { ok: "✓ erreichbar", "eingeschränkt": "~ eingeschränkt", kaputt: "! kaputt", "übersprungen": "– nicht geprüft (internes Ziel)", nicht_pruefbar: "– nicht prüfbar (Testdomain)" };
   function healthLine(it) {
     const word = it.health_status ? HEALTH_WORDS[it.health_status] || it.health_status : "noch nicht geprüft";
-    const cls = it.health_status === "kaputt" ? "status-fail" : it.health_status === "ok" ? "status-ok" : "muted";
+    const cls = it.health_status === "kaputt" ? "st-text st-crit" : it.health_status === "ok" ? "st-text st-ok" : "muted";
     const when = it.health_checked_at ? ` · geprüft ${g.formatDate(it.health_checked_at)}` : "";
     const since = it.health_status === "kaputt" && it.health_broken_since ? ` · seit ${g.formatDate(it.health_broken_since)}` : "";
     const detail = it.health_detail ? ` — ${esc(it.health_detail)}` : "";
@@ -155,7 +140,7 @@
     // Link-Gesundheit (G-6): nur Auffälliges in der Liste, immer mit Zeichen und Wort. Testdomains
     // (*.example/.test/.invalid/example.com, RFC 2606) checkUrl() in link-health.js prüft nie und
     // meldet sie nicht als "kaputt" — sonst würden Demo-/Beispiel-Links jede Nacht als Alarm laufen.
-    if (it.health_status === "kaputt") flags.push(`<span class="badge badge-danger">! Ziel kaputt</span>`);
+    if (it.health_status === "kaputt") flags.push(`<span class="badge st-crit">! Ziel kaputt</span>`);
     else if (it.health_status === "eingeschränkt") flags.push(`<span class="badge">Ziel eingeschränkt</span>`);
     else if (it.health_status === "nicht_pruefbar") flags.push(`<span class="badge">– nicht prüfbar</span>`);
     return flags.join(" ");
@@ -172,12 +157,12 @@
     // Zeilenflaeche (.row-link-Regel in tokens.css hebt Buttons/Inputs dafuer per z-index heraus,
     // siehe "Listenzeilen: Klicken" im Playbook), Klick auf den Knopf oeffnet die Zeile also nicht.
     const shortLink = type === "link" && it.short_url
-      ? `<div class="link-row-shorturl"><span class="mono muted">${esc(it.short_url)}</span><button type="button" class="btn-icon copy-btn" data-copy="${esc(it.short_url)}" title="Kurzlink kopieren" aria-label="Kurzlink kopieren">${ICON.copy}</button></div>`
+      ? `<div class="link-row-shorturl"><span class="mono muted">${esc(it.short_url)}</span><button type="button" class="btn-icon copy-btn" data-copy="${esc(it.short_url)}" title="Kurzlink kopieren" aria-label="Kurzlink kopieren">${stackIcon("copy")}</button></div>`
       : "";
     // Playbook 7a: .row-link nur am Titel statt der ganzen Zeile als <a> — der Kopieren-Knopf lag
     // vorher als <button> IN dieser <a> (ungueltiges HTML, kaputte Fokusreihenfolge). Die Flaeche
     // bleibt trotzdem klickbar (go/public/styles.css: .link-row:has(.row-link)::after).
-    return `<div class="link-row" data-row-menu=""><div class="link-row-main"><div class="link-row-code"><a class="row-link" href="#/${type}/${it.id}">${title}</a></div>${shortLink}<div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></div>`;
+    return `<div class="link-row" data-row-menu=""><div class="link-row-main"><div class="link-row-code${type === "link" ? "" : " is-text"}"><a class="row-link" href="#/${type}/${it.id}">${title}</a></div>${shortLink}<div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></div>`;
   }
 
   // Eine Weiterleitungsregel-Zeile (device/country → eigene Ziel-URL). `country` in Grossbuchstaben
@@ -191,7 +176,7 @@
       <select class="rule-device">${deviceOpts}</select>
       <input type="text" class="rule-country" maxlength="2" placeholder="Land (DE)" value="${esc(rule.country || "")}">
       <input type="url" class="rule-target" placeholder="https://… Ziel für diese Regel" value="${esc(rule.target_url || "")}">
-      <button type="button" class="btn-icon rule-remove" aria-label="Regel entfernen">✕</button>
+      <button type="button" class="btn-icon rule-remove" aria-label="Regel entfernen">${stackIcon("close")}</button>
     </div>`;
   }
   function renderRules(container, rules) {
@@ -219,20 +204,15 @@
   // `data-copy-target` (statt `data-copy`), damit es nicht mit wireCopy()/.copy-btn kollidiert,
   // das `data-copy` als den zu kopierenden TEXT selbst verwendet (Snippet-Blöcke), nicht als ID.
   function wireSecretFields(root) {
-    root.querySelectorAll("[data-reveal]").forEach((btn) =>
-      btn.addEventListener("click", () => {
-        const input = document.getElementById(btn.dataset.reveal);
-        if (!input) return;
-        const show = input.type === "password";
-        input.type = show ? "text" : "password";
-        btn.setAttribute("aria-pressed", show ? "true" : "false");
-        btn.innerHTML = show ? ICON.eyeOff : ICON.eye;
-      })
-    );
+    // Aufdecken mit aria-pressed und automatischem Wieder-Maskieren (stackReveal), Kopieren mit Rückmeldung (stackCopy).
+    root.querySelectorAll("[data-reveal]").forEach((btn) => {
+      const input = document.getElementById(btn.dataset.reveal);
+      if (input) stackReveal(btn, input);
+    });
     root.querySelectorAll("[data-copy-target]").forEach((btn) =>
       btn.addEventListener("click", () => {
         const input = document.getElementById(btn.dataset.copyTarget);
-        if (input && input.value) g.copyToClipboard(input.value, btn);
+        if (input) stackCopy(btn, input.value, { announce: "Passwort kopiert" });
       })
     );
   }
@@ -240,8 +220,8 @@
   function passwordFieldHtml(id, placeholder) {
     return `<div class="input-with-actions">
       <input type="password" id="${id}" autocomplete="new-password" placeholder="${esc(placeholder)}">
-      <button type="button" class="btn-icon" data-reveal="${id}" aria-label="Passwort anzeigen" aria-pressed="false">${ICON.eye}</button>
-      <button type="button" class="btn-icon" data-copy-target="${id}" aria-label="Passwort kopieren">${ICON.copy}</button>
+      <button type="button" class="btn-icon" data-reveal="${id}" aria-label="Passwort anzeigen" aria-pressed="false">${stackIcon("eye")}</button>
+      <button type="button" class="btn-icon" data-copy-target="${id}" aria-label="Passwort kopieren">${stackIcon("copy")}</button>
     </div>`;
   }
 
@@ -269,26 +249,30 @@
         ${fld("f-expires", "Läuft ab am (optional)", `<input type="datetime-local" id="f-expires">`)}
         ${fld("f-click-limit", "Klick-Limit (optional)", `<input type="number" id="f-click-limit" min="1" step="1" placeholder="unbegrenzt">`)}
         <details class="fold"><summary>UTM-Parameter</summary>
+<div class="fold-body">
           <div class="field-row">
             ${fld("f-utm-source", "Source", `<input type="text" id="f-utm-source">`)}
             ${fld("f-utm-medium", "Medium", `<input type="text" id="f-utm-medium">`)}
             ${fld("f-utm-campaign", "Campaign", `<input type="text" id="f-utm-campaign">`)}
-          </div>
+          </div></div>
         </details>
         <details class="fold"><summary>Passwortschutz (optional)</summary>
-          ${fld("f-password", "Passwort", passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz"))}
+<div class="fold-body">
+          ${fld("f-password", "Passwort", passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz"))}</div>
         </details>
         <details class="fold"><summary>Vorschau für Crawler/Messenger (OG-Tags, optional)</summary>
+<div class="fold-body">
           <div class="field-row">
             ${fld("f-og-title", "Vorschautitel", `<input type="text" id="f-og-title" maxlength="200">`)}
             ${fld("f-og-desc", "Beschreibung", `<input type="text" id="f-og-desc" maxlength="500">`)}
             ${fld("f-og-image", "Bild-URL", `<input type="url" id="f-og-image" placeholder="https://…">`)}
-          </div>
+          </div></div>
         </details>
         <details class="fold"><summary>Weiterleitung nach Gerät/Land (optional)</summary>
+<div class="fold-body">
           <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
           <div id="f-rules"></div>
-          <button type="button" class="btn btn-ghost" id="f-rules-add">+ Regel</button>
+          <button type="button" class="btn btn-ghost" id="f-rules-add">${stackIcon("plus")} Regel</button></div>
         </details>
         <label class="check"><input type="checkbox" id="f-weekly"> Wöchentlicher Bericht per Mail</label>`;
     } else if (type === "pixel") {
@@ -302,7 +286,7 @@
     slot.innerHTML = `<div class="form-grid create-form">${fields}
       ${fld("f-campaign", `Kampagne <span class="muted">(optional)</span>`, `<select id="f-campaign">${campOpts}</select>`)}
       ${custField}
-      <div id="create-result"></div>
+      <p class="form-error field-error" id="create-result" hidden></p>
       <div class="create-actions"><button type="button" class="btn btn-ghost" id="cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="save">Erstellen</button></div></div>`;
     document.getElementById("cancel").addEventListener("click", () => (slot.innerHTML = ""));
     document.getElementById("save").addEventListener("click", () => submitCreate(type, reload, slot));
@@ -331,9 +315,8 @@
   async function submitCreate(type, reload, slot) {
     const c = CFG[type];
     const btn = document.getElementById("save");
-    const resEl = document.getElementById("create-result");
     btn.disabled = true;
-    resEl.innerHTML = "";
+    stackDialog.clearFieldError(slot);
     try {
       const campaign_id = document.getElementById("f-campaign").value || null;
       const cust = customerFields();
@@ -347,9 +330,14 @@
         if (campaign_id) qs.set("campaign_id", campaign_id);
         if (cust.customer_central_id) qs.set("customer_central_id", cust.customer_central_id);
         if (cust.customer_name) qs.set("customer_name", cust.customer_name);
-        const res = await fetch(`/api/${c.api}?${qs}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Type": file.type || "" }, body: file });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+        let res;
+        try {
+          res = await fetch(`/api/${c.api}?${qs}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Type": file.type || "" }, body: file });
+        } catch (err) {
+          throw new Error(friendlyFetchError(err));
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw friendlyFetchError.httpError(res, data);
         created = data.item;
       } else {
         const body = { campaign_id, ...cust };
@@ -375,7 +363,7 @@
       wireCopy(slot);
       reload();
     } catch (e) {
-      resEl.innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+      stackDialog.fieldError(slot, friendlyFetchError(e));
     } finally {
       btn.disabled = false;
     }
@@ -408,12 +396,12 @@
     return `<pre class="code-block">${esc(code)}</pre><button type="button" class="btn btn-ghost copy-btn" data-copy="${esc(code)}">Snippet kopieren</button>`;
   }
   function wireCopy(root) {
-    root.querySelectorAll(".copy-btn").forEach((b) => b.addEventListener("click", () => g.copyToClipboard(b.dataset.copy, b)));
+    root.querySelectorAll(".copy-btn").forEach((b) => b.addEventListener("click", () => stackCopy(b, b.dataset.copy || "")));
   }
 
   window.renderCarrierDetail = async function (type, id) {
     const c = CFG[type];
-    g.view.innerHTML = `${g.pageHead(c.singular, { active: c.nav, crumb: `<a href="#/${c.nav}">${c.plural}</a>` })}<div class="card"><a href="#/${c.nav}" class="btn btn-ghost back-link">← ${c.plural}</a><div id="detail"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead(c.singular, { active: c.nav, crumb: `<a href="#/${c.nav}">${c.plural}</a>` })}<div class="card"><a href="#/${c.nav}" class="btn btn-ghost back-link">← ${c.plural}</a><div id="detail">${stackText.loadingHtml()}</div></div>`;
     let item;
     try {
       item = (await g.api("GET", `/api/${c.api}/${id}`)).item;
@@ -432,7 +420,7 @@
       ${type === "link" ? healthLine(item) : ""}
       ${type === "link" ? `<h3>QR-Code</h3><img src="/api/links/${item.id}/qr.png" alt="QR" class="qr-image"><a class="btn btn-ghost" href="/api/links/${item.id}/qr.png" download="${esc(item.short_code)}-qr.png">QR herunterladen</a>` : ""}
       <div id="${rangeId}"></div>
-      <div id="stats-body"><p class="muted">Lade …</p></div>
+      <div id="stats-body">${stackText.loadingHtml()}</div>
       <h3>Treffer</h3><div id="hits-body"></div>
       <div class="danger-zone">
         ${type === "link" ? `<button type="button" class="btn btn-ghost" id="edit-btn" data-perm="go.links">Bearbeiten</button>` : ""}
@@ -498,12 +486,11 @@
 
   async function editLink(item, done) {
     const campaigns = await loadCampaigns();
-    const body = document.getElementById("detail");
     const rules = Array.isArray(item.rules) ? item.rules : [];
     // Zentraler Dialog (.overlay/.dialog-card, 2026-09-29) statt der eigenen .edit-overlay-Kopie:
     // breit und im Raster (tokens.css .form-grid), Felder nebeneinander statt einer langen Spalte.
-    body.insertAdjacentHTML("afterbegin", `<div class="overlay" id="edit-overlay"><div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="e-heading">
-      <h2 id="e-heading">Link bearbeiten</h2>
+    const dlg = stackDialog.open(`
+      <h2>Link bearbeiten</h2>
       <form class="form-grid" id="e-form" novalidate>
       <div class="field is-full"><label for="e-target">Ziel-URL</label><input type="url" id="e-target" value="${esc(item.target_url)}"></div>
       <div class="field"><label for="e-code">Code</label><input type="text" id="e-code" value="${esc(item.short_code)}"></div>
@@ -514,38 +501,30 @@
       <div class="field"><label for="e-expires">Läuft ab am</label><input type="datetime-local" id="e-expires" value="${item.expires_at ? esc(item.expires_at.slice(0, 16)) : ""}"></div>
       <div class="field"><label for="e-click-limit">Klick-Limit</label><input type="number" id="e-click-limit" min="1" step="1" value="${item.click_limit || ""}" placeholder="unbegrenzt"></div>
       <details class="fold"${item.password_set ? " open" : ""}><summary>Passwortschutz</summary>
+<div class="fold-body">
         <div class="field"><label for="e-password">${item.password_set ? "Neues Passwort" : "Passwort"}</label>
         ${passwordFieldHtml("e-password", item.password_set ? "gespeichert — leer lassen = unverändert" : "ohne Eingabe kein Passwortschutz")}</div>
-        ${item.password_set ? `<label class="check"><input type="checkbox" id="e-password-clear"> Passwortschutz entfernen</label>` : ""}
+        ${item.password_set ? `<label class="check"><input type="checkbox" id="e-password-clear"> Passwortschutz entfernen</label>` : ""}</div>
       </details>
       <details class="fold"${item.og_title || item.og_description || item.og_image_url ? " open" : ""}><summary>Vorschau für Crawler/Messenger (OG-Tags)</summary>
+<div class="fold-body">
         <div class="field-row">
           <div class="field"><label for="e-og-title">Vorschautitel</label><input type="text" id="e-og-title" maxlength="200" value="${esc(item.og_title || "")}"></div>
           <div class="field"><label for="e-og-desc">Beschreibung</label><input type="text" id="e-og-desc" maxlength="500" value="${esc(item.og_description || "")}"></div>
           <div class="field"><label for="e-og-image">Bild-URL</label><input type="url" id="e-og-image" value="${esc(item.og_image_url || "")}"></div>
-        </div>
+        </div></div>
       </details>
       <details class="fold"${rules.length ? " open" : ""}><summary>Weiterleitung nach Gerät/Land</summary>
+<div class="fold-body">
         <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
         <div id="e-rules"></div>
-        <button type="button" class="btn btn-ghost" id="e-rules-add">+ Regel</button>
+        <button type="button" class="btn btn-ghost" id="e-rules-add">${stackIcon("plus")} Regel</button></div>
       </details>
       <label class="check"><input type="checkbox" id="e-weekly"${item.weekly_report ? " checked" : ""}> Wöchentlicher Bericht per Mail</label>
-      <div id="e-result"></div>
       <div class="actions"><button type="button" class="btn btn-ghost" id="e-cancel">Abbrechen</button><button type="submit" class="btn btn-primary" id="e-save">Speichern</button></div>
-      </form>
-    </div></div>`);
-    const overlay = document.getElementById("edit-overlay");
-    const closeEdit = () => {
-      if (window.stackDialog) window.stackDialog.release();
-      overlay.remove();
-    };
-    if (window.stackDialog) window.stackDialog.trap(overlay.querySelector(".dialog-card"), { onClose: closeEdit });
-    // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-    let downOnBackdrop = false;
-    overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-    overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) closeEdit(); });
-    wireSecretFields(overlay);
+      </form>`, { wide: true });
+    const closeEdit = () => dlg.close();
+    wireSecretFields(dlg);
     const rulesEl = document.getElementById("e-rules");
     renderRules(rulesEl, rules);
     wireRuleContainer(rulesEl);
@@ -553,6 +532,7 @@
     document.getElementById("e-cancel").addEventListener("click", closeEdit);
     document.getElementById("e-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      stackDialog.clearFieldError(dlg);
       try {
         const clearPw = document.getElementById("e-password-clear");
         const pwVal = val("e-password");
@@ -573,7 +553,7 @@
         closeEdit();
         done();
       } catch (e) {
-        document.getElementById("e-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+        stackDialog.fieldError(dlg, friendlyFetchError(e));
       }
     });
   }

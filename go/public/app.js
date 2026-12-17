@@ -5,6 +5,9 @@ const view = window.go.view;
 
 function route() {
   window.go.clearTimers();
+  // Offene Dialoge (z. B. „Link bearbeiten“) hängen am body, nicht in der Ansicht: bei einem
+  // Adresswechsel (Zurück-Taste) sonst läge das Overlay samt Fokusfalle über der neuen Ansicht.
+  if (window.stackDialog && stackDialog.closeAll) stackDialog.closeAll();
   const hash = window.location.hash.slice(1) || "/";
   // Kunden-Cockpit-Deep-Link (docs/module/customers.md): "#/campaigns?customer=<centralId>" bzw.
   // "#/links?customer=<centralId>" — vor dem Segment-Split abtrennen, sonst würde "campaigns?…"

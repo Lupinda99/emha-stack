@@ -4,7 +4,7 @@
   const esc = g.escapeHtml;
 
   window.renderSettings = async function () {
-    g.view.innerHTML = `${g.pageHead("Einstellungen", { active: "settings" })}<div class="card"><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Einstellungen", { active: "settings" })}<div class="card"><div id="d">${stackText.loadingHtml()}</div></div>`;
     let s;
     try {
       s = await g.api("GET", "/api/settings");
@@ -33,14 +33,13 @@
         <label for="s-privacy">Datenschutztext (öffentlich unter /datenschutz)</label>
         <textarea id="s-privacy" rows="8"${ro}>${esc(s.privacy_text || "")}</textarea>
         ${s.can_edit ? `<div class="create-actions"><button type="button" class="btn btn-primary" id="s-save">Speichern</button></div>` : `<p class="muted">Ändern erfordert das Recht „Einstellungen ändern“ (Einstellungen → Rollen).</p>`}
-        <div id="s-result"></div>
       </div>`;
     document.getElementById("s-apply-default")?.addEventListener("click", async () => {
       try {
         await g.api("PUT", "/api/settings", { ip_retention_days: s.retention_default || "90" });
         window.renderSettings();
       } catch (e) {
-        document.getElementById("s-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+        stackDialog.fieldError(document.getElementById("d"), e.message);
       }
     });
     document.getElementById("s-save")?.addEventListener("click", async () => {
@@ -51,9 +50,9 @@
           privacy_text: document.getElementById("s-privacy").value,
         });
         window.stackDialog.notice("✓ Gespeichert");
-        document.getElementById("s-result").innerHTML = "";
+        stackDialog.clearFieldError(document.getElementById("d"));
       } catch (e) {
-        document.getElementById("s-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+        stackDialog.fieldError(document.getElementById("d"), e.message);
       }
     });
   };

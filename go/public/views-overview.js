@@ -5,7 +5,7 @@
   const W = window.goWidgets;
 
   window.renderOverview = async function () {
-    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><div id="range-slot"></div><div id="ov-body"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><div id="range-slot"></div><div id="ov-body">${stackText.loadingHtml()}</div></div>`;
     const rangeSlot = document.getElementById("range-slot");
     rangeSlot.innerHTML = W.rangePicker();
     W.wireRangePicker(rangeSlot, window.renderOverview);
@@ -17,14 +17,14 @@
       return;
     }
     const top = (stats.top_carriers || [])
-      .map((c) => `<a class="link-row" href="#/${c.type}/${c.id}"><div class="link-row-main"><div class="link-row-code">${esc(c.name || "—")}</div><div class="muted link-row-target">${esc(c.label)}</div></div><div class="link-row-stats"><span>${g.fmtNum(c.count)} Treffer</span></div></a>`)
+      .map((c) => `<a class="link-row" href="#/${c.type}/${c.id}"><div class="link-row-main"><div class="link-row-code is-text">${esc(c.name || "—")}</div><div class="muted link-row-target">${esc(c.label)}</div></div><div class="link-row-stats"><span>${g.fmtNum(c.count)} Treffer</span></div></a>`)
       .join("") || `<p class="muted">Noch keine Treffer.</p>`;
     document.getElementById("ov-body").innerHTML = `
       ${W.statsWidgets(stats)}
       <h3>Top-Träger</h3>
       ${top}
       <h3>Zuletzt</h3>
-      <div id="live-slot"><p class="muted">Lade …</p></div>`;
+      <div id="live-slot">${stackText.loadingHtml()}</div>`;
     loadLivePreview(document.getElementById("live-slot"));
   };
 
@@ -45,7 +45,7 @@
   }
 
   window.renderLive = async function () {
-    g.view.innerHTML = `${g.pageHead("Live", { active: "live", actions: `<label class="check"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label>` })}<div class="card"><p class="muted" id="live-note">Aktualisiert alle 5 Sekunden.</p><div id="live-body"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Live", { active: "live", actions: `<label class="check"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label>` })}<div class="card"><p class="muted" id="live-note">Aktualisiert alle 5 Sekunden.</p><div id="live-body">${stackText.loadingHtml()}</div></div>`;
     document.getElementById("live-bots").addEventListener("change", (e) => {
       g._bots = e.target.checked;
       tick();

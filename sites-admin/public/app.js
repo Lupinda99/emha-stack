@@ -1,18 +1,9 @@
 (function () {
   "use strict";
 
-  const EYE_ICON =
-    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z\"></path><circle cx=\"12\" cy=\"12\" r=\"3\"></circle></svg>";
-  const COPY_ICON =
-    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"13\" height=\"13\" rx=\"2\" ry=\"2\"></rect><path d=\"M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1\"></path></svg>";
-  const CHECK_ICON =
-    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"20 6 9 17 4 12\"></polyline></svg>";
-  const KEY_ICON =
-    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"7.5\" cy=\"15.5\" r=\"5.5\"></circle><path d=\"M21 2l-9.6 9.6\"></path><path d=\"M15.5 7.5l3 3L22 7l-3-3\"></path></svg>";
-  const TRASH_ICON =
-    "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"3 6 5 6 21 6\"></polyline><path d=\"M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6\"></path><path d=\"M10 11v6\"></path><path d=\"M14 11v6\"></path><path d=\"M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2\"></path></svg>";
-  const UPLOAD_ICON =
-    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"></path><polyline points=\"17 8 12 3 7 8\"></polyline><line x1=\"12\" y1=\"3\" x2=\"12\" y2=\"15\"></line></svg>";
+  // Zeichen aus dem gemeinsamen Satz (shared/icons.js); nur der Schlüssel ist ein eigenes Zeichen im selben Raster.
+  const KEY_ICON = () =>
+    stackIcon.svg('<circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/>', 14);
 
   function escapeHtml(str) {
     const d = document.createElement("div");
@@ -40,9 +31,9 @@
   function passwordInputHtml(id) {
     return `<div class="input-with-actions">
       <input id="${id}" type="password" class="mono" autocomplete="new-password" minlength="${PASSWORD_MIN}" placeholder="ohne Passwort = offen, sonst mind. ${PASSWORD_MIN} Zeichen">
-      <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen">${EYE_ICON}</button>
-      <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren">${COPY_ICON}</button>
-      <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Zufaelliges Passwort erzeugen">${KEY_ICON}</button>
+      <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" aria-label="Passwort anzeigen" aria-pressed="false">${stackIcon("eye", 14)}</button>
+      <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" aria-label="Passwort kopieren" title="Passwort kopieren">${stackIcon("copy", 14)}</button>
+      <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" aria-label="Zufälliges Passwort erzeugen" title="Zufälliges Passwort erzeugen">${KEY_ICON()}</button>
     </div>`;
   }
 
@@ -54,48 +45,42 @@
   }
 
   function wirePasswordInputs(scopeEl) {
+    // Aufdecken mit aria-pressed und automatischem Wieder-Maskieren (stackReveal), Kopieren mit Rückmeldung (stackCopy).
+    const reveals = new Map();
     scopeEl.querySelectorAll(".pw-reveal-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const input = document.getElementById(btn.dataset.target);
-        const showing = input.type === "text";
-        input.type = showing ? "password" : "text";
-        btn.title = showing ? "Anzeigen" : "Verbergen";
-        btn.classList.toggle("active", !showing);
-      });
+      const input = document.getElementById(btn.dataset.target);
+      if (input) reveals.set(btn.dataset.target, stackReveal(btn, input));
     });
     scopeEl.querySelectorAll(".pw-copy-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", () => {
         const input = document.getElementById(btn.dataset.target);
-        try {
-          await navigator.clipboard.writeText(input.value || "");
-          btn.innerHTML = CHECK_ICON;
-          setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
-        } catch (err) {
-          btn.title = "Kopieren fehlgeschlagen";
-        }
+        if (input) stackCopy(btn, input.value || "", { announce: "Passwort kopiert" });
       });
     });
     scopeEl.querySelectorAll(".pw-generate-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const input = document.getElementById(btn.dataset.target);
         input.value = generatePassword();
-        input.type = "text";
-        const revealBtn = scopeEl.querySelector(`.pw-reveal-btn[data-target="${btn.dataset.target}"]`);
-        if (revealBtn) { revealBtn.title = "Verbergen"; revealBtn.classList.add("active"); }
+        const reveal = reveals.get(btn.dataset.target);
+        if (reveal) reveal.show();
+        else input.type = "text";
       });
     });
   }
 
   async function api(path, options) {
-    const res = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
-      ...options,
-    });
+    let res;
+    try {
+      res = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+    } catch (err) {
+      throw new Error(friendlyFetchError(err));
+    }
     let body = null;
     try { body = await res.json(); } catch (err) { /* z.B. 204 ohne Body */ }
-    if (!res.ok) {
-      throw new Error((body && body.error) || `Fehler (${res.status})`);
-    }
+    if (!res.ok) throw friendlyFetchError.httpError(res, body);
     return body;
   }
 
@@ -104,7 +89,7 @@
   // normaler Link zum Anklicken (neuer Tab -- Adresse nach aussen, Regel 7a.3) plus Kopieren-Knopf.
   function linkCellHtml(link) {
     return `<span class="link-cell"><a class="mono" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(link)}</a>
-      <button type="button" class="btn-icon copy-text-btn" data-copy-text="${escapeHtml(link)}" title="Link kopieren" aria-label="Link kopieren">${COPY_ICON}</button></span>`;
+      <button type="button" class="btn-icon copy-text-btn" data-copy-text="${escapeHtml(link)}" title="Link kopieren" aria-label="Link kopieren">${stackIcon("copy", 14)}</button></span>`;
   }
 
   // Domain-Zelle der Liste: eigene Kundendomain (falls hinterlegt) mit demselben Status-Badge wie im
@@ -123,15 +108,7 @@
     scopeEl.querySelectorAll("[data-copy-text]").forEach((btn) => {
       if (btn.dataset.copyWired) return;
       btn.dataset.copyWired = "1";
-      btn.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(btn.dataset.copyText || "");
-          btn.innerHTML = CHECK_ICON;
-          setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
-        } catch (err) {
-          btn.title = "Kopieren fehlgeschlagen";
-        }
-      });
+      btn.addEventListener("click", () => stackCopy(btn, btn.dataset.copyText || "", { announce: "Link kopiert" }));
     });
   }
 
@@ -140,69 +117,56 @@
     return window.stackFormat ? window.stackFormat.date(iso) : (iso || "-");
   }
 
-  const overlay = document.getElementById("dialog-overlay");
-  const dialogContent = document.getElementById("dialog-content");
-  let dialogPreviouslyFocused = null;
-  function closeDialog() {
-    overlay.classList.add("hidden");
-    dialogContent.innerHTML = "";
-    if (dialogPreviouslyFocused && dialogPreviouslyFocused.focus) dialogPreviouslyFocused.focus();
-    dialogPreviouslyFocused = null;
-  }
+  // Löschen in den Papierkorb: die Adresse muss eingetippt werden (stackDialog.open, AX-06) — der Knopf bleibt bis
+  // dahin gesperrt. Schließen auf jedem anderen Weg (Abbrechen, Esc, Hintergrund) heißt: nein.
   function confirmDelete(slug, label) {
     return new Promise((resolve) => {
-      dialogPreviouslyFocused = document.activeElement;
-      dialogContent.innerHTML = `
-        <h2>Website in den Papierkorb legen?</h2>
+      let answered = false;
+      const finish = (value) => {
+        if (answered) return;
+        answered = true;
+        resolve(value);
+      };
+      const dlg = stackDialog.open(
+        `<h2>Website in den Papierkorb legen?</h2>
         <p>Website <strong>${escapeHtml(label)}</strong> (<span class="mono">${escapeHtml(slug)}</span>) ist sofort
         nicht mehr erreichbar, eine eigene Domain wird frei. Dateien, Versionen und Einstellungen bleiben
         30 Tage im Papierkorb und lassen sich dort wiederherstellen.</p>
-        <p>Zum Bestätigen Adresse eintippen: <strong class="mono">${escapeHtml(slug)}</strong></p>
+        <p><label for="confirm-slug-input">Zum Bestätigen Adresse eintippen: <strong class="mono">${escapeHtml(slug)}</strong></label></p>
         <input type="text" id="confirm-slug-input" class="mono" autocomplete="off" style="width:100%">
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="confirm-cancel">Abbrechen</button>
           <button type="button" class="btn btn-danger" id="confirm-delete" disabled>In den Papierkorb</button>
-        </div>`;
-      overlay.classList.remove("hidden");
-      const input = document.getElementById("confirm-slug-input");
-      const delBtn = document.getElementById("confirm-delete");
+        </div>`,
+        { onClose: () => finish(false) }
+      );
+      const input = dlg.card.querySelector("#confirm-slug-input");
+      const delBtn = dlg.card.querySelector("#confirm-delete");
       input.addEventListener("input", () => { delBtn.disabled = input.value !== slug; });
-      input.focus();
-      document.getElementById("confirm-cancel").addEventListener("click", () => { closeDialog(); resolve(false); });
-      delBtn.addEventListener("click", () => { closeDialog(); resolve(true); });
-      const onKeydown = (ev) => {
-        if (ev.key !== "Escape") return;
-        ev.preventDefault();
-        overlay.removeEventListener("keydown", onKeydown);
-        closeDialog();
-        resolve(false);
-      };
-      overlay.addEventListener("keydown", onKeydown);
+      dlg.card.querySelector("#confirm-cancel").addEventListener("click", () => dlg.close());
+      delBtn.addEventListener("click", () => {
+        finish(true);
+        dlg.close();
+      });
     });
   }
-  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-  let downOnBackdrop = false;
-  overlay.addEventListener("mousedown", (ev) => { downOnBackdrop = ev.target === overlay; });
-  overlay.addEventListener("click", (ev) => { if (downOnBackdrop && ev.target === overlay) closeDialog(); });
 
   const listBody = document.getElementById("list-body");
 
   // Status nie nur ueber Farbe -- Zeichen + Wort auch hier (vorher ohne Zeichen). "Geschuetzt" ist
   // kein Fehlerzustand (ein Passwort ist eine bewusste Einstellung), deshalb neutral als
   // badge-info mit Schloss statt "!"/badge-warn (Nachbesserung d2-fix).
-  const LOCK_ICON =
-    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M7 10V7a5 5 0 0 1 10 0v3"></path></svg>';
   function statusBadge(hasPassword) {
     return hasPassword
-      ? `<span class="badge badge-info">${LOCK_ICON} Geschützt</span>`
-      : `<span class="badge badge-ok">✓ Offen</span>`;
+      ? `<span class="badge badge-info">${stackIcon("lock", 12)} Geschützt</span>`
+      : `<span class="badge st-ok">✓ Offen</span>`;
   }
 
   // Status nie nur ueber Farbe: jedes Badge traegt zusaetzlich ein Zeichen/Wort.
   function verifyBadge(verified) {
     return verified
-      ? `<span class="badge badge-ok">✓ Aktiv</span>`
-      : `<span class="badge badge-warn">… ausstehend</span>`;
+      ? `<span class="badge st-ok">✓ Aktiv</span>`
+      : `<span class="badge st-warn">… ausstehend</span>`;
   }
 
   // --- Ziel 1: eigene Kundendomain ---------------------------------------------------------------
@@ -221,7 +185,6 @@
           </div>
         </div>
         <label class="check"><input type="checkbox" id="dom-redirect-${client.slug}"> auch die Gegenstück-Adresse (www/Apex) einrichten und dorthin weiterleiten</label>
-        <p class="field-error" id="dom-error-${client.slug}"></p>
         <div class="actions">
           <button type="button" class="btn btn-sm btn-secondary domain-save-btn" data-slug="${client.slug}">Domain speichern</button>
         </div>`;
@@ -238,7 +201,7 @@
         (falls kein CNAME an dieser Stelle erlaubt ist, z. B. bei einer Apex-Domain ohne "www": A-Eintrag auf
         die Server-IP — die aktuelle IP zeigt der Prüfen-Knopf unten an). Danach auf „Prüfen“ klicken.
       </div>
-      <p class="field-error" id="dom-verify-result-${client.slug}"></p>
+      <p class="hint" id="dom-verify-result-${client.slug}" role="status"></p>
       <div class="actions">
         <button type="button" class="btn btn-sm btn-ghost domain-verify-btn" data-slug="${client.slug}">Prüfen</button>
         <button type="button" class="btn btn-sm btn-ghost is-danger domain-remove-btn" data-slug="${client.slug}">Entfernen</button>
@@ -251,8 +214,7 @@
       saveBtn.addEventListener("click", async () => {
         const hostInput = document.getElementById(`dom-host-${client.slug}`);
         const withRedirect = document.getElementById(`dom-redirect-${client.slug}`).checked;
-        const errorEl = document.getElementById(`dom-error-${client.slug}`);
-        errorEl.textContent = "";
+        stackDialog.clearFieldError(scopeEl);
         saveBtn.disabled = true;
         try {
           await api(`/api/clients/${encodeURIComponent(client.slug)}/domain`, {
@@ -261,7 +223,7 @@
           });
           await loadList();
         } catch (err) {
-          errorEl.textContent = err.message;
+          stackDialog.fieldError(scopeEl, err.message, hostInput);
         } finally {
           saveBtn.disabled = false;
         }
@@ -271,6 +233,7 @@
     if (verifyBtn) {
       verifyBtn.addEventListener("click", async () => {
         const resultEl = document.getElementById(`dom-verify-result-${client.slug}`);
+        stackDialog.clearFieldError(scopeEl);
         verifyBtn.disabled = true;
         verifyBtn.setAttribute("aria-busy", "true");
         try {
@@ -283,7 +246,9 @@
           resultEl.textContent = parts.join(" · ") + (r.referenceIp ? ` (Server-IP aktuell: ${r.referenceIp})` : "");
           await loadList();
         } catch (err) {
-          resultEl.textContent = err.message;
+          // Fehler als Fehlermeldung (Rolle alert, „✕“-Zeichen aus fieldError), nicht als grauer Hinweis.
+          resultEl.textContent = "";
+          stackDialog.fieldError(scopeEl, err.message);
         } finally {
           verifyBtn.disabled = false;
           verifyBtn.removeAttribute("aria-busy");
@@ -331,7 +296,6 @@
           <input id="cf-redirect-${client.slug}" type="text" autocomplete="off" maxlength="300" value="${escapeHtml(cf.redirectTo || "")}" placeholder="/danke.html">
         </div>
       </div>
-      <p class="field-error" id="cf-error-${client.slug}"></p>
       <div class="actions">
         <button type="button" class="btn btn-sm btn-secondary contact-save-btn" data-slug="${client.slug}">Speichern</button>
         ${cf.enabled ? `<button type="button" class="btn btn-sm btn-ghost contact-disable-btn" data-slug="${client.slug}">Deaktivieren</button>` : ""}
@@ -342,16 +306,16 @@
   // --- Kontaktformular-Postfach -----------------------------------------------------------------
   // Jede Einsendung liegt hier, auch wenn der Mailversand scheiterte. Status immer als Wort + Zeichen.
   const MAIL_STATUS = {
-    gesendet: `<span class="badge badge-ok">✓ gemailt</span>`,
-    fehlgeschlagen: `<span class="badge badge-danger">! Versand fehlgeschlagen</span>`,
-    ausstehend: `<span class="badge badge-warn">… Versand offen</span>`,
+    gesendet: `<span class="badge st-ok">✓ gemailt</span>`,
+    fehlgeschlagen: `<span class="badge st-crit">! Versand fehlgeschlagen</span>`,
+    ausstehend: `<span class="badge st-warn">… Versand offen</span>`,
   };
   function inboxSummaryHtml(client) {
     const ib = client.inbox || { total: 0, unread: 0, failed: 0 };
     if (!ib.total) return `<p class="hint">Postfach: noch keine Nachrichten.</p>`;
     return `<details class="fold inbox-fold" data-slug="${escapeHtml(client.slug)}">
       <summary>Postfach <span class="fold-count">${ib.total} Nachricht${ib.total === 1 ? "" : "en"}${ib.unread ? ` · ${ib.unread} neu` : ""}${ib.failed ? ` · ${ib.failed} nicht gemailt` : ""}</span></summary>
-      <div class="fold-body inbox-body"><p class="hint">Lädt …</p></div>
+      <div class="fold-body inbox-body">${stackText.loadingHtml()}</div>
     </details>`;
   }
   function inboxMessageHtml(m) {
@@ -417,8 +381,7 @@
     }
     scopeEl.querySelector(".contact-save-btn").addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
-      const errorEl = document.getElementById(`cf-error-${client.slug}`);
-      errorEl.textContent = "";
+      stackDialog.clearFieldError(scopeEl);
       const enabled = document.getElementById(`cf-enabled-${client.slug}`).checked;
       const to = document.getElementById(`cf-to-${client.slug}`).value.trim();
       const redirectTo = document.getElementById(`cf-redirect-${client.slug}`).value.trim();
@@ -430,7 +393,7 @@
         });
         await loadList();
       } catch (err) {
-        errorEl.textContent = err.message;
+        stackDialog.fieldError(scopeEl, err.message);
       } finally {
         btn.disabled = false;
       }
@@ -466,7 +429,7 @@
       .map((v) => {
         const isCurrent = pub.current === v.n;
         return `<tr>
-          <td>Version ${v.n}${isCurrent ? ` <span class="badge badge-ok">✓ aktuell</span>` : ""}</td>
+          <td>Version ${v.n}${isCurrent ? ` <span class="badge st-ok">✓ aktuell</span>` : ""}</td>
           <td>${fmtDateTime(v.publishedAt)}</td>
           <td>${v.files ?? "-"} Dateien, ${fmtBytes(v.bytes)}</td>
           <td>${isCurrent ? "" : `<button type="button" class="btn btn-sm btn-ghost rollback-btn" data-slug="${client.slug}" data-version="${v.n}">Zurückrollen</button>`}</td>
@@ -483,9 +446,8 @@
           <input id="pub-file-${client.slug}" type="file" accept=".zip,application/zip">
         </div>
       </div>
-      <p class="field-error" id="pub-error-${client.slug}"></p>
       <div class="actions">
-        <button type="button" class="btn btn-sm btn-primary publish-btn" data-slug="${client.slug}">${UPLOAD_ICON} Veröffentlichen</button>
+        <button type="button" class="btn btn-sm btn-primary publish-btn" data-slug="${client.slug}">${stackIcon("upload", 14)} Veröffentlichen</button>
       </div>
       ${versions.length ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Versionen</caption>
         <thead><tr><th scope="col">Version</th><th scope="col">Veröffentlicht</th><th scope="col">Umfang</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
@@ -495,12 +457,11 @@
   function wirePublishBlock(scopeEl, client) {
     scopeEl.querySelector(".publish-btn").addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
-      const errorEl = document.getElementById(`pub-error-${client.slug}`);
-      errorEl.textContent = "";
+      stackDialog.clearFieldError(scopeEl);
       const fileInput = document.getElementById(`pub-file-${client.slug}`);
       const file = fileInput.files && fileInput.files[0];
       if (!file) {
-        errorEl.textContent = "Bitte eine ZIP-Datei auswählen.";
+        stackDialog.fieldError(scopeEl, "Bitte eine ZIP-Datei auswählen.", fileInput);
         return;
       }
       const form = new FormData();
@@ -508,13 +469,18 @@
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
       try {
-        const res = await fetch(`/api/clients/${encodeURIComponent(client.slug)}/publish`, { method: "POST", body: form });
+        let res;
+        try {
+          res = await fetch(`/api/clients/${encodeURIComponent(client.slug)}/publish`, { method: "POST", body: form });
+        } catch (err) {
+          throw new Error(friendlyFetchError(err));
+        }
         let body = null;
         try { body = await res.json(); } catch (err) { /* ignore */ }
-        if (!res.ok) throw new Error((body && body.error) || `Fehler (${res.status})`);
+        if (!res.ok) throw friendlyFetchError.httpError(res, body);
         await loadList();
       } catch (err) {
-        errorEl.textContent = err.message;
+        stackDialog.fieldError(scopeEl, err.message);
       } finally {
         btn.disabled = false;
         btn.removeAttribute("aria-busy");
@@ -598,7 +564,7 @@
   function manageBlockHtml(client) {
     const ib = client.inbox || {};
     const flag = ib.failed
-      ? ` <span class="badge badge-danger">! ${ib.failed} nicht gemailt</span>`
+      ? ` <span class="badge st-crit">! ${ib.failed} nicht gemailt</span>`
       : ib.unread ? ` <span class="badge badge-info">● ${ib.unread} neu</span>` : "";
     return `<details class="fold">
       <summary>Verwalten <span class="fold-count">Domain · Zugriffsschutz · Kontaktformular · Veröffentlichen</span>${flag}</summary>
@@ -619,7 +585,7 @@
   }
 
   async function loadList() {
-    listBody.innerHTML = `<div class="loading-state" role="status" aria-busy="true"><span class="sr-only">Laedt...</span><div class="skeleton-line" style="width:35%"></div><div class="skeleton-block"></div></div>`;
+    listBody.innerHTML = `<div class="loading-state" role="status" aria-busy="true"><span class="sr-only">${stackText.LOADING}</span><div class="skeleton-line" style="width:35%"></div><div class="skeleton-block"></div></div>`;
     let clients;
     try {
       clients = await api("/api/clients");
@@ -639,7 +605,7 @@
           <td data-card="meta">${linkCellHtml(c.link)}</td>
           <td data-card="status">${statusBadge(c.hasPassword)}</td>
           <td data-card="hide">${fmtDate(c.createdAt)}</td>
-          <td class="row-menu-cell"><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
+          <td class="row-menu-cell"><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${stackIcon("trash")}</button></td>
         </tr>
         <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
       })
@@ -671,6 +637,7 @@
   // --- Papierkorb -----------------------------------------------------------------------------
   const trashBody = document.getElementById("trash-body");
   async function loadTrash() {
+    if (!trashBody.firstChild) stackText.loading(trashBody);
     let items;
     try {
       items = await api("/api/trash");
@@ -743,6 +710,7 @@
   const logFold = document.getElementById("log-fold");
   const logBody = document.getElementById("log-body");
   async function loadLog() {
+    stackText.loading(logBody);
     try {
       const rows = await api("/api/log");
       logBody.innerHTML = rows.length
@@ -774,8 +742,6 @@
   const form = document.getElementById("create-form");
   const labelInput = document.getElementById("f-label");
   const slugInput = document.getElementById("f-slug");
-  const slugError = document.getElementById("f-slug-error");
-  const createError = document.getElementById("create-error");
   const submitBtn = document.getElementById("create-submit");
   let slugTouched = false;
 
@@ -796,21 +762,20 @@
   slugInput.addEventListener("input", () => {
     slugTouched = true;
     slugInput.setCustomValidity(slugProblem(slugInput.value.trim()));
-    slugError.textContent = "";
   });
   slugInput.addEventListener("change", () => { if (!slugInput.checkValidity()) slugInput.reportValidity(); });
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    createError.textContent = "";
+    stackDialog.clearFieldError(form);
     const label = labelInput.value.trim();
     const slug = slugInput.value.trim();
     const password = document.getElementById("f-password").value;
-    if (!slug) { slugError.textContent = "Adresse darf nicht leer sein."; return; }
+    if (!slug) { stackDialog.fieldError(form, "Adresse darf nicht leer sein.", slugInput); return; }
     const problem = slugProblem(slug);
     if (problem) { slugInput.setCustomValidity(problem); slugInput.reportValidity(); return; }
     if (passwordTooShort(password)) {
-      createError.textContent = `Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`;
+      stackDialog.fieldError(form, `Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`, "f-password");
       return;
     }
 
@@ -826,7 +791,7 @@
       slugTouched = false;
       await loadList();
     } catch (err) {
-      createError.textContent = err.message;
+      stackDialog.fieldError(form, err.message);
     } finally {
       submitBtn.disabled = false;
       submitBtn.removeAttribute("aria-busy");

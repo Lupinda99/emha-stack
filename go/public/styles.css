@@ -67,13 +67,15 @@
   font-size: var(--fs-base);
 }
 .link-row-code .row-link { color: inherit; }
+/* Namen (Kampagne, Mailing, Pixel …) normal, nur Kurzlink-Codes in Festbreite. */
+.link-row-code.is-text { font-family: inherit; }
 /* Playbook 7a (Nachbesserung d2-fix): der Kopieren-Knopf lag als <button> IN der klickbaren
    .link-row (ungueltiges HTML, kaputte Fokusreihenfolge). Jetzt traegt nur der Titel .row-link,
    dessen ::after die ganze Zeile ueberdeckt -- dieselbe Ueberlagerung wie shared/tokens.css bei
    .list-row/.board-card/.card, hier lokal fuer .link-row nachgebaut. */
 .link-row:has(.row-link) { position: relative; cursor: pointer; }
 .link-row:has(.row-link) .row-link::after { content: ""; position: absolute; inset: 0; }
-.link-row:has(.row-link) :where(button, input, select, a:not(.row-link)) { position: relative; z-index: 1; }
+.link-row:has(.row-link) .copy-btn { position: relative; z-index: 1; }
 .link-row-target {
   font-size: var(--fs-sm);
   color: var(--muted);
@@ -281,7 +283,10 @@
 .preview-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: var(--go-light-surface); color: var(--go-on-light-surface); min-height: 120px; overflow: auto; }
 .preview-frame { display: block; width: 100%; height: 420px; border: 0; background: var(--go-light-surface); }
 /* Rand, Radius und Flächen kommen aus tokens.css (Feldrand --control-border, Design-Audit AX-01). */
-textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); padding: var(--space-2); box-sizing: border-box; }
+/* Mehrzeilige Felder füllen die Karte; Vorlagen und CSV-Felder (HTML, Spalten) stehen in Festbreitenschrift,
+   normale Textfelder (Datenschutztext) bleiben in der Grundschrift. */
+.card :where(textarea) { width: 100%; box-sizing: border-box; }
+.code-input { font-family: var(--font-mono); font-size: var(--fs-sm); }
 
 /* Link bearbeiten: zentraler Dialog (.overlay/.dialog-card + .form-grid) seit 2026-09-29. */
 
