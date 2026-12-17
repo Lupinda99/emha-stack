@@ -23,6 +23,8 @@ const codetypeSelect = document.getElementById("codetype-select");
 const codetypeNote = document.getElementById("codetype-note");
 const patchFields = document.getElementById("patch-fields");
 const formatSelect = document.getElementById("format-select");
+// Ladewort des Formatfelds (im HTML leer; das Wort kommt aus der gemeinsamen Konstante).
+if (formatSelect.options[0]) formatSelect.options[0].textContent = stackText.LOADING;
 const outputformatWrap = document.getElementById("outputformat-wrap");
 const outputformatSelect = document.getElementById("outputformat-select");
 const formatNote = document.getElementById("format-note");
@@ -135,14 +137,26 @@ function primaryFieldFor(type) {
 
 let labelType = "text";
 
-const EYE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
-const COPY_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
-const CLOSE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
-const CHECK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+// Zeichen aus dem gemeinsamen Satz (shared/icons.js), 14 px wie bisher in den Zeilenknöpfen.
+const EYE_ICON = stackIcon("eye", 14);
+const COPY_ICON = stackIcon("copy", 14);
+const CLOSE_ICON = stackIcon("close", 14);
+
+// Netz- und Serverfehler mit verständlichem Text (friendlyFetchError, shared/dialog.js): `labelsFetch` für
+// Antworten, die der Aufrufer selbst liest (PDF-Download), `labelsJson` für JSON-Antworten.
+async function labelsFetch(path, opts) {
+  try {
+    return await fetch(path, opts);
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
+}
+async function labelsJson(path, opts) {
+  const res = await labelsFetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
+  return data;
+}
 
 function escapeHtml(str) {
   const d = document.createElement("div");
@@ -215,8 +229,8 @@ function fieldRowHtml(type) {
       <input type="text" class="f-ssid" placeholder="WLAN-Name (SSID)">
       <div class="input-with-actions">
         <input type="password" class="f-password mono" placeholder="Passwort" autocomplete="new-password">
-        <button type="button" class="btn-icon pw-reveal-btn" title="Anzeigen" aria-pressed="false">${EYE_ICON}</button>
-        <button type="button" class="btn-icon pw-copy-btn" title="Kopieren">${COPY_ICON}</button>
+        <button type="button" class="btn-icon pw-reveal-btn" title="Anzeigen" aria-label="Passwort anzeigen" aria-pressed="false">${EYE_ICON}</button>
+        <button type="button" class="btn-icon pw-copy-btn" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
       </div>
       <select class="f-encryption">
         <option value="WPA">WPA/WPA2</option>
@@ -294,7 +308,7 @@ function fieldRowHtml(type) {
 function addRow() {
   const row = document.createElement("div");
   row.className = "label-row label-row-" + labelType;
-  row.innerHTML = fieldRowHtml(labelType) + `<button type="button" class="btn-icon remove-row">${CLOSE_ICON}</button>`;
+  row.innerHTML = fieldRowHtml(labelType) + `<button type="button" class="btn-icon remove-row" aria-label="Zeile entfernen" title="Zeile entfernen">${CLOSE_ICON}</button>`;
   row.querySelector(".remove-row").addEventListener("click", () => removeRow(row));
   wirePasswordField(row);
   rowsEl.appendChild(row);
@@ -308,22 +322,9 @@ function wirePasswordField(row) {
   if (!input) return;
   const revealBtn = row.querySelector(".pw-reveal-btn");
   const copyBtn = row.querySelector(".pw-copy-btn");
-  revealBtn.addEventListener("click", () => {
-    const showing = input.type === "text";
-    input.type = showing ? "password" : "text";
-    revealBtn.title = showing ? "Anzeigen" : "Verbergen";
-    revealBtn.classList.toggle("active", !showing);
-    revealBtn.setAttribute("aria-pressed", String(!showing));
-  });
-  copyBtn.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(input.value || "");
-      copyBtn.innerHTML = CHECK_ICON;
-      setTimeout(() => (copyBtn.innerHTML = COPY_ICON), 1200);
-    } catch {
-      copyBtn.title = "Kopieren fehlgeschlagen";
-    }
-  });
+  // Aufdecken und Kopieren über shared/copy.js (aria-pressed, Ansage, nach 30 s wieder maskiert).
+  stackReveal(revealBtn, input, { iconSize: 14 });
+  copyBtn.addEventListener("click", () => stackCopy(copyBtn, () => input.value, { iconSize: 14, announce: "Passwort kopiert" }));
 }
 
 function removeRow(row) {
@@ -564,9 +565,7 @@ csvFile.addEventListener("change", async () => {
   fd.append("file", csvFile.files[0]);
   formStatus.textContent = "Lese CSV...";
   try {
-    const res = await fetch("/api/labels/parse-csv", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Fehler");
+    const data = await labelsJson("/api/labels/parse-csv", { method: "POST", body: fd });
     csvParsed = data;
     renderCsvMapping();
     // A7-Audit ("ehrliche Mengenmeldung"): eine CSV mit mehr als 200 Datenzeilen wurde bisher
@@ -678,10 +677,11 @@ let formats = [];
 async function loadFormats() {
   try {
     // Eine Fehlerantwort (z. B. 403 der Kundenkreis-Sperre) ist ein Objekt, keine Liste.
-    const data = await (await fetch("/api/formats")).json();
+    const data = await (await labelsFetch("/api/formats")).json();
     formats = Array.isArray(data) ? data : [];
-  } catch {
+  } catch (err) {
     formats = [];
+    formStatus.textContent = "Fehler: Die Formate konnten nicht geladen werden. " + err.message;
   }
   formatSelect.removeAttribute("aria-busy");
   refilterFormatsForType();
@@ -778,7 +778,7 @@ function filenameFromResponse(res, fallback) {
 async function downloadFile(res, fallbackFilename) {
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Fehler");
+    throw friendlyFetchError.httpError(res, data);
   }
   const filename = filenameFromResponse(res, fallbackFilename);
   // A7-Audit ("ehrliche Mengenmeldung"): X-Labels-Count/X-Labels-Skipped sagen, wie viele der
@@ -811,7 +811,7 @@ generateBtn.addEventListener("click", async () => {
   try {
     if (labelType === "patch") {
       await downloadFile(
-        await fetch("/api/labels/patch-pdf", {
+        await labelsFetch("/api/labels/patch-pdf", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -852,12 +852,12 @@ generateBtn.addEventListener("click", async () => {
       };
       if (outputFormat === "pdf") {
         await downloadFile(
-          await fetch("/api/labels/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+          await labelsFetch("/api/labels/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
           "labels.pdf"
         );
       } else {
         await downloadFile(
-          await fetch("/api/labels/export", {
+          await labelsFetch("/api/labels/export", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ...body, outputFormat }),
@@ -1035,7 +1035,7 @@ function clearActiveTemplate() {
 
 async function loadTemplateList() {
   try {
-    const list = await (await fetch("/api/labels/templates")).json();
+    const list = await (await labelsFetch("/api/labels/templates")).json();
     templateSelect.innerHTML =
       '<option value="">— keine Vorlage —</option>' +
       list
@@ -1056,6 +1056,7 @@ async function loadTemplateList() {
 let centralCustomers = [];
 async function loadCentralCustomers() {
   try {
+    // Reiner Komfort (siehe unten): jeder Fehler bleibt still, deshalb ohne friendlyFetchError.
     const res = await fetch("/api/customers");
     const data = await res.json();
     centralCustomers = Array.isArray(data.customers) ? data.customers : [];
@@ -1193,7 +1194,7 @@ async function loadDokuDevices(centralId, preselectIds) {
   }
   dokuImportStatus.textContent = "Lädt Geräte …";
   try {
-    const res = await fetch(`/api/doku/devices?customerId=${encodeURIComponent(centralId)}`);
+    const res = await labelsFetch(`/api/doku/devices?customerId=${encodeURIComponent(centralId)}`);
     const data = await res.json();
     if (data.noAccess) {
       dokuImportStatus.textContent = "Für die Übernahme aus doku fehlt dir der Zugang zu doku.";
@@ -1392,9 +1393,7 @@ templateLoadBtn.addEventListener("click", async () => {
   const id = templateSelect.value;
   if (!id) return;
   try {
-    const res = await fetch(`/api/labels/templates/${id}`);
-    const tpl = await res.json();
-    if (!res.ok) throw new Error(tpl.error || "Fehler");
+    const tpl = await labelsJson(`/api/labels/templates/${id}`);
     labelType = tpl.type;
     typeSelect.value = tpl.type;
     onTypeChanged();
@@ -1423,7 +1422,7 @@ templateDuplicateBtn.addEventListener("click", async () => {
   const id = templateSelect.value;
   if (!id) return;
   try {
-    await fetch(`/api/labels/templates/${id}/duplicate`, { method: "POST" });
+    await labelsJson(`/api/labels/templates/${id}/duplicate`, { method: "POST" });
     await loadTemplateList();
     formStatus.textContent = "Vorlage dupliziert.";
   } catch (err) {
@@ -1439,11 +1438,7 @@ templateDeleteBtn.addEventListener("click", async () => {
   const name = templateSelect.options[templateSelect.selectedIndex]?.textContent || "diese Vorlage";
   if (!(await stackDialog.confirm(`„${name}“ wirklich löschen?`, { title: "Vorlage löschen", confirmLabel: "Löschen" }))) return;
   try {
-    const res = await fetch(`/api/labels/templates/${id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || `Fehler (${res.status})`);
-    }
+    await labelsJson(`/api/labels/templates/${id}`, { method: "DELETE" });
     if (activeTemplateId === id) clearActiveTemplate();
     await loadTemplateList();
     formStatus.textContent = "Vorlage gelöscht.";
@@ -1505,9 +1500,7 @@ templateSaveBtn.addEventListener("click", async () => {
   fd.append("customerCentralId", centralIdForCustomerName(customerName) || "");
   if (templateLogoFile.files[0]) fd.append("logo", templateLogoFile.files[0]);
   try {
-    const res = await fetch("/api/labels/templates", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Fehler");
+    const data = await labelsJson("/api/labels/templates", { method: "POST", body: fd });
     templateSavePanel.classList.add("hidden");
     templateNameInput.value = "";
     templateCustomerInput.value = "";
@@ -1527,13 +1520,11 @@ templateImportFile.addEventListener("change", async () => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    const res = await fetch("/api/labels/templates/import", {
+    const result = await labelsJson("/api/labels/templates/import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    const result = await res.json();
-    if (!res.ok) throw new Error(result.error || "Fehler");
     await loadTemplateList();
     templateSelect.value = result.id;
     syncTemplateButtons();
@@ -1558,9 +1549,8 @@ function fmtLogDateTime(iso) {
 }
 async function loadPrintLog() {
   try {
-    const res = await fetch("/api/labels/print-log");
-    if (!res.ok) throw new Error(`Fehler (${res.status})`);
-    const { entries } = await res.json();
+    stackText.loading(printLogBody);
+    const { entries } = await labelsJson("/api/labels/print-log");
     printLogBody.innerHTML = entries.length
       ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Druckprotokoll</caption>
         <thead><tr><th scope="col">Zeit</th><th scope="col">Kunde</th><th scope="col">Art</th><th scope="col">Anzahl</th><th scope="col">Von … bis</th><th scope="col">Wer</th></tr></thead>
