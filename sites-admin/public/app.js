@@ -233,6 +233,7 @@
     if (verifyBtn) {
       verifyBtn.addEventListener("click", async () => {
         const resultEl = document.getElementById(`dom-verify-result-${client.slug}`);
+        stackDialog.clearFieldError(scopeEl);
         verifyBtn.disabled = true;
         verifyBtn.setAttribute("aria-busy", "true");
         try {
@@ -245,7 +246,9 @@
           resultEl.textContent = parts.join(" · ") + (r.referenceIp ? ` (Server-IP aktuell: ${r.referenceIp})` : "");
           await loadList();
         } catch (err) {
-          resultEl.textContent = err.message;
+          // Fehler als Fehlermeldung (Rolle alert, „✕“-Zeichen aus fieldError), nicht als grauer Hinweis.
+          resultEl.textContent = "";
+          stackDialog.fieldError(scopeEl, err.message);
         } finally {
           verifyBtn.disabled = false;
           verifyBtn.removeAttribute("aria-busy");
