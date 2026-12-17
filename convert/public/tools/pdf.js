@@ -26,13 +26,17 @@
         <div class="tabs is-pills" role="tablist" aria-label="PDF-Aktion" id="pdf-tabs">
           ${GROUPS.map(
             (g) => `
-            <p class="tab-group-label">${escapeHtml(g)}</p>
-            ${OPS.filter((o) => o.group === g)
-              .map(
-                (o) =>
-                  `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`
-              )
-              .join("")}`
+            <div class="tab-group" role="none">
+              <span class="tab-group-label">${escapeHtml(g)}</span>
+              <div class="tab-group-tabs" role="none">
+                ${OPS.filter((o) => o.group === g)
+                  .map(
+                    (o) =>
+                      `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`
+                  )
+                  .join("")}
+              </div>
+            </div>`
           ).join("")}
         </div>
         <div class="card">

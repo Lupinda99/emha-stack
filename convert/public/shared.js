@@ -1,5 +1,8 @@
 // Bausteine, die jedes Werkzeug unten braucht — eine Kopie statt zwölf.
 const view = document.getElementById("view");
+// Ladewort der Startansicht (statisch im HTML leer, das Wort kommt aus der gemeinsamen Konstante).
+const bootLoading = document.getElementById("boot-loading");
+if (bootLoading) bootLoading.textContent = stackText.LOADING;
 
 function escapeHtml(str) {
   const d = document.createElement("div");
@@ -14,10 +17,15 @@ function formatBytes(n) {
 }
 
 async function api(path, opts) {
-  const res = await fetch(path, opts);
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Fehler (${res.status})`);
+    throw friendlyFetchError.httpError(res, data);
   }
   return res;
 }
@@ -99,16 +107,14 @@ function dropzoneHtml(id, title, hint, opts = "") {
   // <label for> association here doesn't reliably reach assistive tech for file inputs (the same
   // gap was found and fixed the same way in share's upload dropzone).
   return `
-    <label for="${id}" class="dropzone" id="${id}-zone">
-      <span class="dropzone-title">${escapeHtml(title)}</span>
+    <label for="${id}" class="drop-zone drop-zone-lg" id="${id}-zone">
+      ${stackIcon("upload", 24)}
+      <span class="drop-zone-title">${escapeHtml(title)}</span>
       <span class="muted">${hint}</span>
       <input id="${id}" type="file" class="sr-only" aria-label="${escapeHtml(title)}" ${opts}>
     </label>
   `;
 }
-
-const EYE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
-const EYE_OFF_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-7-11-7a20.3 20.3 0 0 1 5.06-5.94M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 7 11 7a20.4 20.4 0 0 1-2.16 3.19"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><path d="M1 1l22 22"></path></svg>`;
 
 // Masked-by-default password field with an eye toggle — the stack's standing pattern for any
 // credential/passphrase input (see e.g. PFX passwords below).
@@ -116,24 +122,21 @@ function passwordFieldHtml(id, label) {
   return `
     <div class="options-row">
       <label for="${id}">${escapeHtml(label)}</label>
-      <div class="cluster">
-        <input id="${id}" type="password" autocomplete="new-password" style="flex:1;">
-        <button type="button" class="icon-btn" id="${id}-toggle" aria-label="Passwort anzeigen">${EYE_SVG}</button>
+      <div class="input-with-actions">
+        <input id="${id}" type="password" autocomplete="new-password">
+        <button type="button" class="btn-icon" id="${id}-toggle" aria-label="Passwort anzeigen" title="Anzeigen">${stackIcon("eye")}</button>
       </div>
     </div>
   `;
 }
 
+// Aufdecken über stackReveal (copy.js): aria-pressed, Auge ↔ Auge-zu, nach 30 s und beim Tab-Wechsel
+// wieder maskiert.
 function wirePasswordToggle(id) {
   const input = document.getElementById(id);
   const btn = document.getElementById(`${id}-toggle`);
   if (!input || !btn) return;
-  btn.addEventListener("click", () => {
-    const showing = input.type === "text";
-    input.type = showing ? "password" : "text";
-    btn.innerHTML = showing ? EYE_SVG : EYE_OFF_SVG;
-    btn.setAttribute("aria-label", showing ? "Passwort anzeigen" : "Passwort verbergen");
-  });
+  stackReveal(btn, input);
 }
 
 // Reorderable file list, used by PDF-Zusammenführen and Aus-Bildern-PDF. Drag-and-drop is mouse
@@ -142,9 +145,9 @@ function wirePasswordToggle(id) {
 // {getFiles(), html} — call wire() after the caller injects `html` into the DOM.
 function makeReorderableFileList(initialFiles) {
   let files = [...initialFiles];
-  const upSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>`;
-  const downSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"></path></svg>`;
-  const removeSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>`;
+  const upSvg = stackIcon("arrow-up");
+  const downSvg = stackIcon("arrow-down");
+  const removeSvg = stackIcon("close");
 
   function html(containerId) {
     return `
