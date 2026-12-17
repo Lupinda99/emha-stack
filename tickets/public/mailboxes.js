@@ -62,11 +62,10 @@ function mailboxesSectionHtml(d) {
     <p class="muted">Jedes Postfach hat eine eigene Adresse, eine Zielgruppe und Vorgaben für Kategorie und Priorität. Mails, die an diese Adresse gehen, landen mit diesen Vorgaben im Service Desk; die Antwort geht von diesem Postfach raus. Abruf alle ${d.pollSeconds} Sekunden, nur ungelesene Nachrichten, nie gelöscht. ${escapeHtml(central)}</p>
     ${d.secretsReady ? "" : '<p class="callout callout-warn">! Schlüssel fehlt: Passwörter lassen sich nicht speichern. Bitte die Administration, den Postfach-Schlüssel einzurichten (Handbuch, „Einstellungen“).</p>'}
     ${d.mailboxes.length === 0
-      ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das eingerichtete Konto bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Teams sortiert werden sollen.</p><button type="button" class="btn btn-secondary mb-new">${PLUS_ICON} Postfach anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das eingerichtete Konto bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Teams sortiert werden sollen. Mit „Postfach anlegen“ oben rechts beginnst du.</p></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Postfächer</caption>
       <thead><tr><th scope="col">Postfach</th><th scope="col">Art</th><th scope="col">Vorgaben (Team · Kategorie · Priorität)</th><th scope="col">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm mb-new">${PLUS_ICON} Postfach anlegen</button></div>`}
+      <tbody>${rows}</tbody></table></div>`}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }
@@ -135,7 +134,6 @@ function wireMailboxes(d) {
   const boxSec = view.querySelector('[data-sec="postfaecher"]');
   const ruleSec = view.querySelector('[data-sec="mailregeln"]');
   document.getElementById("hdr-new-mailbox")?.addEventListener("click", () => openMailboxDialog(null));
-  view.querySelectorAll(".mb-new").forEach((b) => b.addEventListener("click", () => openMailboxDialog(null)));
   view.querySelectorAll(".mb-edit").forEach((b) => b.addEventListener("click", () => openMailboxDialog(d.mailboxes.find((m) => String(m.id) === b.dataset.id))));
   view.querySelectorAll(".mb-check").forEach((b) => b.addEventListener("click", async () => {
     const m = d.mailboxes.find((x) => String(x.id) === b.dataset.id);

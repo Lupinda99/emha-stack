@@ -1933,8 +1933,7 @@ async function renderTickets() {
   if (data.tickets.length === 0) {
     const filtered = filterActive(ticketFilter);
     body.classList.remove("is-fit");
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten."}</p>${filtered || !can("tickets.anlegen") ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
-    document.getElementById("empty-new-ticket")?.addEventListener("click", () => openTicketDialog());
+    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : `Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten.${can("tickets.anlegen") ? " Das erste legst du mit „Ticket anlegen“ oben rechts an." : ""}`}</p></div>`;
     return;
   }
   const pager = data.pages > 1
@@ -2197,7 +2196,7 @@ async function renderBoard() {
     ${can("tickets.bearbeiten") ? `<p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>` : ""}
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
-      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder ein Ticket anlegen.</p>${can("tickets.anlegen") ? `<button type="button" class="btn btn-primary" id="board-empty-new">Ticket anlegen</button>` : ""}</div>`
+      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder mit „Ticket anlegen“ oben rechts ein Ticket anlegen.</p></div>`
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
@@ -2208,7 +2207,6 @@ async function renderBoard() {
     </div></div>`}
   `;
 
-  document.getElementById("board-empty-new")?.addEventListener("click", () => openTicketDialog());
   const apply = () => {
     ticketFilter = {
       ...ticketFilter,
@@ -4391,8 +4389,7 @@ async function renderCustomers() {
   document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; render(); });
   const body = document.getElementById("customers-body");
   if (customersCache.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.</p><button type="button" class="btn btn-secondary" id="empty-new-customer">Ersten Kunden anlegen</button></div>`;
-    document.getElementById("empty-new-customer").addEventListener("click", () => openCustomerDialog(null));
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.${can("kunden.verwalten") ? " Den ersten legst du mit „Kunde anlegen“ oben rechts an." : ""}</p></div>`;
     return;
   }
   if (rows.length === 0) {
@@ -4558,8 +4555,7 @@ async function renderContracts() {
   const prefill = takeContractPrefill();
   if (prefill) openContractDialog(null, prefill);
   if (data.contracts.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p>${can("vertraege.verwalten") ? `<button type="button" class="btn btn-secondary" id="empty-new-contract">Ersten Vertrag anlegen</button>` : ""}</div>`;
-    document.getElementById("empty-new-contract")?.addEventListener("click", () => openContractDialog(null));
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.${can("vertraege.verwalten") ? " Den ersten legst du mit „Vertrag anlegen“ oben rechts an." : ""}</p></div>`;
     return;
   }
   const byCustomer = new Map();

@@ -101,11 +101,10 @@ function tcxSystemsHtml(d) {
     <div class="card-head"><h2>3CX-Anlagen</h2><span class="muted">${d.systems.length}</span></div>
     <p class="muted">Jede 3CX-Anlage bekommt einen eigenen API-Schlüssel. 3CX ruft den Service Desk damit serverseitig auf: Kontakt zur Rufnummer suchen, Anrufe protokollieren, auf Wunsch Kontakte anlegen.</p>
     ${d.systems.length === 0
-      ? `<div class="empty-state"><h3>Noch keine 3CX-Anlage</h3><p>Lege eine Anlage an, kopiere den Schlüssel und folge der Anleitung unten.</p><button type="button" class="btn btn-secondary tcx-new">${PLUS_ICON} 3CX-Anlage anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch keine 3CX-Anlage</h3><p>Lege eine Anlage an, kopiere den Schlüssel und folge der Anleitung unten. Mit „3CX-Anlage anlegen“ oben rechts beginnst du.</p></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">3CX-Anlagen</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Schlüssel</th><th scope="col">Anruf-Journal</th><th scope="col">Zuletzt gesehen</th><th scope="col">Anrufe</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm tcx-new">${PLUS_ICON} 3CX-Anlage anlegen</button></div>`}
+      <tbody>${rows}</tbody></table></div>`}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }
@@ -172,7 +171,6 @@ async function renderTelefonie() {
 function wireTelefonie(d) {
   const sec = view.querySelector('[data-sec="tcx-anlagen"]');
   document.getElementById("hdr-new-3cx")?.addEventListener("click", () => openTcxDialog(null));
-  view.querySelectorAll(".tcx-new").forEach((b) => b.addEventListener("click", () => openTcxDialog(null)));
   view.querySelectorAll(".tcx-edit").forEach((b) => b.addEventListener("click", () => openTcxDialog(d.systems.find((s) => String(s.id) === b.dataset.id))));
   view.querySelectorAll(".tcx-rotate").forEach((b) => b.addEventListener("click", async () => {
     const ok = await window.stackDialog.confirm(`Für „${b.dataset.name}“ einen neuen Schlüssel erzeugen? Der alte Schlüssel gilt sofort nicht mehr; der neue muss danach in 3CX eingetragen werden.`, { title: "Neuen Schlüssel erzeugen", confirmLabel: "Neuen Schlüssel erzeugen" });

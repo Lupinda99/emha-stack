@@ -160,3 +160,16 @@ test("TK-05: sichtbarer Einstieg ins Bearbeiten (Beschreibung, Details), am Hand
   assert.ok(wire.includes("(pointer: coarse), (max-width: 640px)") && wire.includes('e.target.closest("a, button")'), "Tippen nur am Handy, Links bleiben Links");
   assert.ok(wire.includes('e.key === "F2"') && wire.includes("e.ctrlKey || e.metaKey"), "Strg+Klick und F2 bleiben");
 });
+
+test("Knopf-Inventar: Leerzustände wiederholen den Hauptknopf des Kopfs nicht (eine Stelle je Funktion)", () => {
+  const ids = ["empty-new-ticket", "board-empty-new", "empty-new-customer", "empty-new-contract", "empty-new-project", "qt-empty-new", "apik-new", "mb-new", "tcx-new"];
+  const all = ["app.js", "projects.js", "quotes.js", "api-webhooks.js", "mailboxes.js", "threecx.js"].map(pub).join("\n");
+  for (const id of ids) assert.ok(!all.includes(id), `${id}: zweiter Knopf für dieselbe Funktion entfernt`);
+  // Die Funktion bleibt im Kopf erreichbar.
+  for (const id of ["hdr-new-ticket", "hdr-new-customer", "hdr-new-contract", "hdr-new-project", "hdr-new-quote", "hdr-new-api-key", "hdr-new-mailbox", "hdr-new-3cx"]) {
+    assert.ok(all.includes(id), `${id} fehlt im Kopf`);
+  }
+  // Ohne eingerichtetes Handy steht „Handy einrichten“ nur im Leerzustand, danach im Kopf.
+  const ort = pub("ortung.js");
+  assert.ok(ort.includes('if (!me.device) setPageHeader("besuche", {});') && ort.includes('id="ort-setup"'));
+});

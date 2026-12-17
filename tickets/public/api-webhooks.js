@@ -77,11 +77,11 @@ function apiKeysHtml(d) {
     <div class="card-head"><h2>API-Schlüssel</h2><span class="muted">${shown.length}${shown.length !== d.keys.length ? ` von ${d.keys.length}` : ""}</span></div>
     <p class="muted">Ein Schlüssel handelt immer im Namen dessen, der ihn anlegt: Er darf nur, was die gewählten Bereiche erlauben <em>und</em> was diese Person laut ihrer Rolle darf. Wird die Person deaktiviert, gilt der Schlüssel nicht mehr.</p>
     ${d.keys.length === 0
-      ? `<div class="empty-state"><h3>Noch kein API-Schlüssel</h3><p>Lege einen Schlüssel für n8n, eigene Skripte oder andere Werkzeuge an.</p><button type="button" class="btn btn-secondary apik-new">${PLUS_ICON} API-Schlüssel anlegen</button></div>`
+      ? `<div class="empty-state"><h3>Noch kein API-Schlüssel</h3><p>Lege mit „API-Schlüssel anlegen“ oben rechts einen Schlüssel für n8n, eigene Skripte oder andere Werkzeuge an.</p></div>`
       : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">API-Schlüssel</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Besitzer</th><th scope="col">Bereiche</th><th scope="col">Gültig bis</th><th scope="col">Zuletzt benutzt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows || '<tr><td colspan="7" class="muted">Alle Schlüssel sind widerrufen und ausgeblendet.</td></tr>'}</tbody></table></div>
-      <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm apik-new">${PLUS_ICON} API-Schlüssel anlegen</button>${revokedCount ? `<span class="spacer"></span><label class="check"><input type="checkbox" id="apik-hide-revoked"${apiHideRevoked ? " checked" : ""}> Widerrufene ausblenden (${revokedCount})</label>` : ""}</div>`}
+      ${revokedCount ? `<div class="toolbar mt-3"><span class="spacer"></span><label class="check"><input type="checkbox" id="apik-hide-revoked"${apiHideRevoked ? " checked" : ""}> Widerrufene ausblenden (${revokedCount})</label></div>` : ""}`}
     <p class="field-error form-error" hidden></p>
   </section>`;
 }
@@ -220,7 +220,6 @@ function wireApiPage(d) {
   const keySec = view.querySelector('[data-sec="api-keys"]');
   const hookSec = view.querySelector('[data-sec="api-hooks"]');
   document.getElementById("hdr-new-api-key")?.addEventListener("click", () => openApiKeyDialog());
-  view.querySelectorAll(".apik-new").forEach((b) => b.addEventListener("click", () => openApiKeyDialog()));
   view.querySelectorAll(".apik-audit").forEach((b) => b.addEventListener("click", () => openApiKeyAudit(Number(b.dataset.id))));
   view.querySelectorAll(".apik-revoke").forEach((b) => b.addEventListener("click", async () => {
     const ok = await window.stackDialog.confirm(`Den Schlüssel „${b.dataset.name}“ widerrufen? Jeder Aufruf damit wird sofort abgelehnt. Das lässt sich nicht rückgängig machen.`, { title: "Schlüssel widerrufen", confirmLabel: "Widerrufen" });
