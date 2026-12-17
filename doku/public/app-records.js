@@ -405,9 +405,13 @@ async function openLabelsForDevices(customerId, deviceIds) {
 // loadRecordDialogCaches bzw. renderRecordListSection füllen. onSaved läuft nach dem Speichern.
 function openRecordEditDialog(rt, customerId, item, onSaved) {
   const isEdit = !!item;
+  // Name bzw. Bezeichnung ist Pflicht (der Server lehnt ein leeres Feld ebenso ab). Ein alter Eintrag
+  // ohne Namen bleibt bearbeitbar, wie auf dem Server.
+  const nameRequired = !isEdit || !!String((item && item[rt.nameField]) || "").trim();
+  const requiredAttr = (f) => (f.name === rt.nameField && nameRequired ? " required" : "");
   function renderField(f) {
     return `
-        <label for="rt-${f.name}">${escapeHtml(f.label)}</label>
+        <label for="rt-${f.name}">${escapeHtml(f.label)}${requiredAttr(f) ? ' <span aria-hidden="true">*</span>' : ""}</label>
         ${
           f.sensitive
             ? meState.canViewSecrets
@@ -464,7 +468,7 @@ function openRecordEditDialog(rt, customerId, item, onSaved) {
                   )
                   .join("")}
               </select>`
-            : `<input id="rt-${f.name}" name="${f.name}" type="${f.type || "text"}" value="${escapeHtml(
+            : `<input id="rt-${f.name}" name="${f.name}" type="${f.type || "text"}"${requiredAttr(f)} value="${escapeHtml(
                 (item && item[f.name]) || ""
               )}">`
         }
@@ -597,7 +601,11 @@ function openRecordEditDialog(rt, customerId, item, onSaved) {
       closeDialog();
       if (onSaved) onSaved();
     } catch (err) {
-      stackDialog.fieldError(errorScope(document.getElementById("rt-error")), err.message);
+      // Lehnt der Server ein Feld ab („Name fehlt.“, field: "name"), steht die Meldung an diesem Feld.
+      const badField = err && err.data && err.data.field;
+      const target = badField && ev.target.elements[badField];
+      if (target) stackDialog.fieldError(ev.target, err.message, target);
+      else stackDialog.fieldError(errorScope(document.getElementById("rt-error")), err.message);
     }
   });
 }
