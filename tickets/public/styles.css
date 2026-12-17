@@ -316,8 +316,8 @@
 .status-live { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-live > * { display: inline; }
 .status-live > [hidden] { display: none; }
-/* Ab 1181 px (drei Spalten) liegt die Meldung rechts unten im Kopf über freiem Platz: ohne eigene Zeile bewegt sich nichts. */
-@media (min-width: 1181px) {
+/* Ab 960 px liegt die Meldung rechts unten im Kopf über freiem Platz: ohne eigene Zeile bewegt sich nichts. */
+@media (min-width: 960px) {
   #view-head .page-title-row { position: relative; }
   .page-status > .status-live { position: absolute; right: 0; bottom: 0; max-width: calc(100% - 33rem); }
   .page-status > .status-live::before { content: none; }
