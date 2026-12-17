@@ -9,10 +9,10 @@
 function agentDownloadButtons(base, mayDownload) {
   if (!mayDownload) {
     const why = "Dafür fehlt das Recht „Enrollment verwalten“.";
-    return `<button type="button" class="btn btn-primary btn-sm" disabled title="${why}">Installationsdatei (MSI)</button>
+    return `<button type="button" class="btn btn-secondary btn-sm" disabled title="${why}">Installationsdatei (MSI)</button>
       <button type="button" class="btn btn-ghost btn-sm" disabled title="${why}">Paket für GPO (ZIP)</button>`;
   }
-  return `<a class="btn btn-primary btn-sm" href="${base}/agent-msi" download>Installationsdatei (MSI)</a>
+  return `<a class="btn btn-secondary btn-sm" href="${base}/agent-msi" download>Installationsdatei (MSI)</a>
     <a class="btn btn-ghost btn-sm" href="${base}/agent-paket" download
        title="MSI und Installieren.ps1 für Gruppenrichtlinie oder Freigabe">Paket für GPO (ZIP)</a>`;
 }
