@@ -42,8 +42,15 @@
 .scenario-card .dont-do { color: var(--danger); }
 .scenario-card .dont-do li { color: var(--text); }
 
-/* Reihenfolge-Schaltflächen bleiben nebeneinander, auch in schmalen Zellen. */
+/* „Bearbeiten“ + „⋯“ nebeneinander, auch in schmalen Zellen. */
 .row-actions { display: inline-flex; gap: 2px; white-space: nowrap; }
+/* Aktionsspalte der Reiter-Tabellen: schmal und rechts. Bewusst keine .row-menu-cell — die liegt auf der Handy-Karte
+   absolut oben rechts und überdeckte den ersten Wert (Nr./Reihenfolge); hier steht sie als eigene Zeile „Aktionen“. */
+.data-table td.cell-actions { width: 1%; white-space: nowrap; text-align: right; }
+.data-table.is-cards tbody td.cell-actions .row-actions { margin-left: auto; }
+/* Handy-Karte der Kundenliste (WB-14): die Inhaltszeile füllt eine Zeile, die Freigabe beginnt die nächste ohne Trennpunkt. */
+.customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts { flex-basis: 100%; }
+.customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts + [data-card="meta"]::before { content: none; }
 /* Eine Telefonnummer bricht nie um — sonst liest man am Telefon zwei halbe Nummern vor. */
 .phone-cell { white-space: nowrap; }
 
