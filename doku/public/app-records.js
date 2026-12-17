@@ -609,7 +609,7 @@ async function trashRecordsBulk(rt, ids, items) {
   if (!ids.length) return false;
   // Seit Runde 3 ist Löschen nicht mehr endgültig: die Zeile landet samt Tags, Verknüpfungen
   // und Anhängen 30 Tage lang im Papierkorb (Spec §4.2).
-  if (!await stackDialog.confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return false;
+  if (!await stackDialog.confirm(`${ids.length === 1 ? "1 Eintrag" : `${ids.length} Einträge`} in den Papierkorb legen? Wiederherstellen geht 30 Tage lang.`)) return false;
   const results = await Promise.allSettled(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
   const failed = results.map((r, i) => ({ r, id: ids[i] })).filter(({ r }) => r.status === "rejected");
   const done = ids.length - failed.length;
@@ -930,7 +930,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     }
     if (resultCountEl) {
       const filtersActive = state.query || chipFilters.some((cf) => state.chips[cf.key].size > 0);
-      resultCountEl.textContent = filtersActive ? `${rows.length} von ${items.length}` : `${items.length} Einträge`;
+      resultCountEl.textContent = filtersActive ? `${rows.length} von ${items.length}` : `${items.length} ${items.length === 1 ? "Eintrag" : "Einträge"}`;
     }
     table.querySelectorAll("th[data-sort-field]").forEach((th) => {
       const active = th.dataset.sortField === state.sortField;
