@@ -133,10 +133,12 @@ echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
 # 22.09. ein roter Routen-Test in der CI grün. Hier sehen sie das ganze Repo (nur Node-Bordmittel).
 # scripts/test per Muster statt Liste (2026-09-30): neue Repo-Tests liefen sonst nie mit.
 # packages/stack-core/test prüft das Paket selbst und dass keine App mehr eine Kopie hält.
+# shared/*.test.js ebenfalls per Muster (Schlussreview Design-Welle 2): icons, copy, tablist, theme,
+# app-shell-views, combobox, bell und die erweiterten dialog-Tests standen nicht in der Liste und
+# liefen nie. Sie brauchen nur Node-Bordmittel und die Datei daneben.
 docker run --rm -e CI=1 -e NODE_PATH=/opt/core "${CORE_MOUNT[@]}" -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
   customers/test/console-modules.test.js packages/stack-core/test/*.test.js \
-  shared/format.test.js shared/mobile.test.js shared/tag-input.test.js shared/scroll-memory.test.js shared/form-layout.test.js shared/work-shell.test.js shared/handoff.test.js shared/assistant-widget.test.js \
-  shared/related-chip.test.js shared/settings-index.test.js shared/save-bar.test.js \
+  shared/*.test.js \
   scripts/test/*.test.js
 
 echo "== Docker-Builds =="
