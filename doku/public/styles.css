@@ -926,10 +926,6 @@
 .agent-facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .dev-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .dev-status.is-online { color: var(--ok); font-weight: var(--fw-semibold); }
-.dev-back { display: none; }
-@media (max-width: 899px) {
-  .dev-back { display: inline-flex; }
-}
 
 /* Beziehungen: "hostet DC" ist ein Satz und gehört zusammen — deshalb keine
    space-between-Zeile, die das Gegenstück an den rechten Rand schöbe. */

@@ -189,7 +189,6 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
     : null;
 
   target.innerHTML = `
-    <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
     ${pageHeadHtml({
       crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`], d.name],
       title: d.name, viewTitle: `${d.name} · ${customer.name}`,

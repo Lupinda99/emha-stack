@@ -97,7 +97,7 @@ async function renderCustomerList() {
     .join("");
 
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: ["Kunden"], title: "Kunden", viewTitle: "Kunden · Dokumentation", introHtml: `IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.`, actions: `${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>` : ""}
+    ${pageHeadHtml({ crumbs: ["Kunden"], title: "Kunden", viewTitle: "Kunden", introHtml: `IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.`, actions: `${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>` : ""}
         ${dokuStartMoreMenuHtml()}`, })}
     ${
       customers.length === 0 && inactiveCount === 0
