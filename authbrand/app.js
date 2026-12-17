@@ -483,7 +483,7 @@ function showLoggedOut() {
   app.appendChild(
     el(`
     <div class="center">
-      <div class="icon-big">${stackIcon.svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>', 40)}</div>
+      <div class="icon-big">${stackIcon("logout", 40)}</div>
       <h1>Abgemeldet</h1>
       <p class="sub">Du wurdest erfolgreich abgemeldet.</p>
       <button class="btn btn-primary" id="relogin-btn">Erneut anmelden</button>

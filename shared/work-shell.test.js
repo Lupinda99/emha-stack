@@ -9,6 +9,15 @@ const { markup } = W;
 const ICONS = { ...W.ICONS, ticket: "<path d=\"M1 1\"/>" };
 
 // --- Markup -------------------------------------------------------------------------------------
+test("Symbole: App-Tabelle zuerst, sonst jeder Name des gemeinsamen Satzes; unbekannt leer", () => {
+  const stackIcon = require("./icons.js");
+  assert.match(markup.svgHtml(ICONS, "ticket"), /d="M1 1"/, "eigene Form der App gewinnt");
+  assert.equal(markup.svgHtml({}, "folder"), stackIcon("folder", 16));
+  assert.equal(markup.svgHtml({}, "user", "x"), stackIcon("user", 16, { cls: "x" }));
+  assert.equal(markup.svgHtml(W.ICONS, "dash"), stackIcon.svg(stackIcon.paths.dashboard, 16), "alte Schlüssel der Leiste bleiben");
+  assert.match(markup.svgHtml({}, "gibt-es-nicht"), /<svg[^>]*><\/svg>/);
+});
+
 test("countLabel: bis 99 wörtlich, darüber 99+", () => {
   assert.equal(W.countLabel(0), "0");
   assert.equal(W.countLabel(99), "99");

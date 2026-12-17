@@ -38,6 +38,7 @@
   // --- Symbole: aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08) -----------------------------
   // Die Schlüssel bleiben die bisherigen (die Apps nennen sie im Modell: icon: "dash", "alert" …), die Formen
   // kommen aus dem Satz. Eigene Zeichen einer App (cfg.icons: Name → SVG-Inhalt) laufen durch denselben Rahmen.
+  // Jeder andere Name des Satzes (stackIcon.names/Aliasse, z. B. "user", "folder", "ticket") geht direkt.
   const iconSet = globalRoot.stackIcon || (typeof module !== "undefined" && module.exports ? require("./icons.js") : null);
   const P = (iconSet && iconSet.paths) || {};
   const ICONS = {
@@ -54,7 +55,10 @@
   // --- Markup (rein: Daten → HTML, ohne DOM; geprüft in shared/work-shell.test.js) ------------------
   // Größe setzt tokens.css (16 px in der Leiste); die Angabe hier ist nur der Rückfall ohne Stile.
   function svgHtml(icons, name, cls) {
-    return iconSet ? iconSet.svg(icons[name] || "", 16, cls ? { cls } : undefined) : "";
+    if (!iconSet) return "";
+    const opts = cls ? { cls } : undefined;
+    if (icons[name]) return iconSet.svg(icons[name], 16, opts);
+    return typeof iconSet.has === "function" && iconSet.has(name) ? iconSet(name, 16, opts) : iconSet.svg("", 16, opts);
   }
   // Zahl am Eintrag: neutral, mit tone "danger" rot — dann steht ein Zeichen (glyph) davor, nie nur die Farbe. Eine Zahl 0
   // zeigt nur, wer showZero setzt. Der sr-only-Text sagt Vorlesehilfen, was die Zahl ist.

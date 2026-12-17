@@ -305,8 +305,7 @@ const CHECK_ICON =
   stackIcon("check", 14);
 // Same key glyph as pass.emha.app's own dashboard tile — reusing it here (instead of a generic
 // "external link" icon) makes the visual association to that specific tool obvious at a glance.
-const KEY_ICON =
-  stackIcon.svg('<circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path>', 14);
+const KEY_ICON = stackIcon("key", 14);
 const FILE_ICON =
   stackIcon("file", 16);
 

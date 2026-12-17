@@ -219,8 +219,8 @@
   ];
   const PLAIN_ITEMS = [
     { key: "projekte", label: "Projekte", href: "#/projekte", icon: "folder", page: "projekte" },
-    { key: "angebote", label: "Angebote", href: "#/angebote", icon: "file", page: "angebote" },
-    { key: "contracts", label: "Serviceverträge", href: "#/contracts", icon: "contract", page: "contracts" },
+    { key: "angebote", label: "Angebote", href: "#/angebote", icon: "file-text", page: "angebote" },
+    { key: "contracts", label: "Serviceverträge", href: "#/contracts", icon: "shield-check", page: "contracts" },
     // Ortung: zu bestätigende Besuche der angemeldeten Person (Zahl aus /api/dashboard).
     { key: "besuche", label: "Besuche", href: "#/besuche", icon: "pin", page: "besuche", count: "visitsOpenCount" },
   ];

@@ -21,21 +21,6 @@
   const main = document.getElementById("main");
   if (!M || !W || !main || typeof api !== "function") return;
 
-  // Symbole im Strichstil des Stacks (Inhalt des <svg viewBox="0 0 24 24">).
-  const ICONS = {
-    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
-    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
-    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
-    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
-    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
-    contract: '<path d="M12 3 4 6v6c0 4.5 3.2 8.2 8 9 4.8-.8 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
-    chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
-    pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
-    eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
-    ticket: '<path d="M3 9a2 2 0 0 0 0 6v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3a2 2 0 0 0 0-6V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"/><path d="M13 4v2M13 10v2M13 16v2"/>',
-  };
-
   // --- Zahlen (eine Anfrage, auch für die Statuszeile im Kopf) -------------------------------------------
   let latest = null;
   let contextKnown = false;
@@ -54,7 +39,7 @@
     ready: appReady,
     cacheKey: "tickets.workSide",
     labels: { bottom: "Verwaltung" },
-    icons: ICONS,
+    // Symbole: Namen aus dem gemeinsamen Satz (shared/icons.js), die Leiste zeichnet sie selbst.
     model: (hash, state) => M.navModel({ hash, lastListHash, counts: state.counts, allowed: pageAllowed }),
     groups: [
       { key: "views", title: "Ansichten", icon: "eye", source: "items", empty: "Keine Ansichten.", show: () => typeof sidebarViewItems === "function", items: (hash) => M.viewItems(safeViewItems(), hash) },

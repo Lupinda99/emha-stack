@@ -6,9 +6,9 @@ const view = document.getElementById("view");
 const bootLoading = document.getElementById("boot-loading");
 if (bootLoading) bootLoading.textContent = stackText.LOADING;
 
-// Zeichen aus dem gemeinsamen Satz (shared/icons.js). Ein QR-Zeichen gibt es dort nicht: eigenes Zeichen im selben Rahmen.
+// Zeichen aus dem gemeinsamen Satz (shared/icons.js).
 const COPY_ICON = stackIcon("copy");
-const QR_ICON = stackIcon.svg('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"/>');
+const QR_ICON = stackIcon("qr");
 const TRASH_ICON = stackIcon("trash", 14);
 const EYE_ICON = stackIcon("eye");
 
