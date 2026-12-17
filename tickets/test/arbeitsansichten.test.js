@@ -139,7 +139,10 @@ test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Statuszeile, Aktionen)", (
     assert.ok(head.includes(k), `${k} fehlt im Kopf`);
   }
   // Ein Hauptknopf je Ansicht: der Kopf hat weder Hauptknopf noch Schnellsymbole, die drei Wege stehen im Menü.
-  assert.ok(!head.includes("primary:") && !head.includes("quick:"), "Kopf ohne Hauptknopf und Schnellsymbole");
+  // TK-12: nur bei einem gelösten Ticket ist „Schließen“ der Hauptknopf im Kopf (dann ist „Erfassen“ im Formular zweitrangig).
+  assert.ok(!head.includes("quick:") && !/primary: (?!btn)/.test(head.replace("{ primary: btn }", "")), "Kopf ohne Schnellsymbole und ohne festen Hauptknopf");
+  assert.ok(head.includes("next.status === \"geschlossen\" ? { primary: btn } : { secondary: btn }"), "Schließen (gelöst) primär, sonst Lösen/Wieder öffnen zweitrangig");
+  assert.ok(fs.readFileSync(path.join(__dirname, "..", "public", "activities.js"), "utf8").includes('t.status === "geloest" ? "btn-secondary" : "btn-primary"'), "höchstens ein Hauptknopf je Akte");
   for (const id of ["hdr-activity", "hdr-timer", "hdr-comment"]) {
     assert.ok(body.includes(`getElementById("${id}")`), `${id} ohne Zuhörer`);
     assert.ok(fn("ticketMenuItemsHtml").includes(`id="${id}"`), `${id} fehlt im Menü`);
