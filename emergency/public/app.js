@@ -309,7 +309,7 @@ async function renderList() {
              <span class="icon">${ICON_BOOK}</span>
              <h2>${customers.length === 0 ? "Noch kein Kunde" : "Kein aktiver Kunde"}</h2>
              <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
-             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Erstes Notfallhandbuch anlegen</button>` : ""}
+             ${customers.length === 0 ? `<button type="button" class="btn btn-secondary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Erstes Notfallhandbuch anlegen</button>` : ""}
            </div>`
         : `<div class="table-wrap"><table class="data-table customer-table">
              <caption class="sr-only">Notfallhandbücher je Kunde</caption>
@@ -445,11 +445,11 @@ async function renderCustomer(id) {
         <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
-        <a class="btn btn-secondary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
-        <button type="button" class="btn btn-secondary" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
+        <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
         <div class="more-menu">
           <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="customer-more-list">${MORE_ICON} Mehr</button>
           <div class="menu more-menu-list" id="customer-more-list" role="menu" hidden>
+            <button type="button" class="menu-item" role="menuitem" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
             <a class="menu-item" role="menuitem" data-perm="emergency.exportieren" href="#/kunden/${id}/handbuch">Handbuch drucken</a>
             ${centralLink ? `<a class="menu-item" role="menuitem" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
             ${me.isAdmin ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="customer-delete">${deleteLabel}</button>` : ""}
@@ -522,7 +522,7 @@ function renderContacts(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="contact-new" data-shortcut="new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
+      <button type="button" class="btn btn-secondary" id="contact-new" data-shortcut="new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
     </div>
     ${
       contacts.length === 0
@@ -652,7 +652,7 @@ function renderSystems(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="system-new" data-shortcut="new" data-perm="emergency.bearbeiten">System anlegen</button>
+      <button type="button" class="btn btn-secondary" id="system-new" data-shortcut="new" data-perm="emergency.bearbeiten">System anlegen</button>
     </div>
     ${
       systems.length === 0
@@ -754,7 +754,7 @@ function renderScenarios(panel, customer) {
       <p class="m-0 muted">Sofortmaßnahmen je Notfall — geschrieben für Menschen ohne IT-Kenntnisse.</p>
       <span class="spacer"></span>
       ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template" data-perm="emergency.bearbeiten">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
-      <button type="button" class="btn btn-primary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
+      <button type="button" class="btn btn-secondary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
     </div>
     <p class="form-error field-error" hidden></p>
     ${
@@ -888,7 +888,7 @@ async function renderProcesses(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Welche Abläufe des Kunden sind zeitkritisch, wie lange dürfen sie höchstens ausfallen (MTPD) — und schaffen die Systeme das?</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
+      <button type="button" class="btn btn-secondary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
     </div>
     ${warns.length ? `<div class="mt-4 callout callout-warn"><p class="mt-0 mb-2 mx-0"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p class="mt-4 mb-0 mx-0"><span class="st-text st-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
     ${
@@ -1137,7 +1137,7 @@ async function renderDuties(panel, customer) {
           </div>
           ${field(`<label for="pr-notes">Hinweise</label>`, `<textarea id="pr-notes" rows="2" maxlength="2000">${escapeHtml(p.notes || "")}</textarea>`)}
           <p id="profile-error" class="form-error field-error" hidden></p>
-          <div class="cluster"><button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button></div>
+          <div class="cluster"><button type="submit" class="btn btn-secondary" data-perm="emergency.bearbeiten">Speichern</button></div>
         </form>
       </section>
       <section class="card">
@@ -1153,7 +1153,7 @@ async function renderDuties(panel, customer) {
     <section class="mt-5 card">
       <div class="card-head"><h2>Meldepflicht-Matrix</h2>
         <span class="cluster">
-          ${d.customMatrix ? `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Fehlende Standardpflichten ergänzen</button><button type="button" class="btn btn-primary btn-sm" id="duty-new" data-perm="emergency.bearbeiten">Eigene Meldepflicht</button>`
+          ${d.customMatrix ? `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Fehlende Standardpflichten ergänzen</button><button type="button" class="btn btn-secondary btn-sm" id="duty-new" data-perm="emergency.bearbeiten">Eigene Meldepflicht</button>`
             : `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Standard übernehmen und anpassen</button>`}
         </span>
       </div>
@@ -1366,7 +1366,7 @@ async function renderExercises(panel, customer) {
     <div class="toolbar">
       <p class="m-0"><span class="${cls}">${sign} ${word}</span> <span class="muted">${st.lastPerformed ? `Letzte Übung ${fmtIsoDay(st.lastPerformed)} · nächste fällig ${fmtIsoDay(st.nextDue)}` : st.planned ? `Geplant: ${fmtIsoDay(st.planned)}` : "Mindestens einmal im Jahr üben (BSI 200-4); Versicherer fragen nach dem Nachweis."}</span></p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
+      <button type="button" class="btn btn-secondary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
     </div>
     ${st.perScenario.length ? `<p class="mt-3 mb-0 mx-0 text-sm muted">Je Szenario: ${st.perScenario.map((s) => `${escapeHtml(s.title)} <span class="${EXERCISE_STATE[s.state][0]}">${EXERCISE_STATE[s.state][1]} ${s.nextDue ? `fällig ${fmtIsoDay(s.nextDue)}` : EXERCISE_STATE[s.state][2]}</span>`).join(" · ")}</p>` : ""}
     ${st.openMeasures.length ? `<div class="mt-3 callout callout-warn"><strong>Offene Maßnahmen aus Übungen</strong><ul class="mt-1 mb-0 mx-0 plain-list">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "st-text st-crit" : "st-text st-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
@@ -1516,7 +1516,7 @@ function releaseCardHtml(customer, releaseData) {
   const realReleases = list.filter((r) => !r.legacy);
   const legacyOnly = list.length > 0 && realReleases.length === 0;
   return `<section class="card" id="release-card">
-    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
+    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-secondary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
     <p class="mt-2 mb-2 mx-0">${releaseStatusHtml(status)}</p>
     <p class="mt-0 mb-3 mx-0 text-xs muted">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
@@ -1578,7 +1578,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
           <p id="meta-error" class="form-error field-error" hidden></p>
           <div class="mt-3 cluster">
-            <button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button>
+            <button type="submit" class="btn btn-secondary" data-perm="emergency.bearbeiten">Speichern</button>
             <span id="meta-saved" class="flash" hidden>✓ Gespeichert</span>
           </div>
         </form>
@@ -1591,11 +1591,9 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
         </section>
         <section class="card">
           <div class="card-head"><h2>Drucken</h2></div>
-          <p class="mt-2 mb-3 mx-0 muted">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang); das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll.</p>
+          <p class="mt-2 mb-3 mx-0 muted">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang): „Notfallkarte drucken“ oben. Das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll: oben unter „Mehr“ → „Handbuch drucken“.</p>
           <div class="cluster">
-            <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
-            <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
-            <a class="btn btn-ghost" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
+            <a class="btn btn-secondary" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
           </div>
           <p class="mt-2 mb-0 mx-0 text-xs muted">Das Offline-PDF ist druckfertig fürs Ordner im Serverraum — mit Deckblatt, Logos und großer Anrufliste, unabhängig vom Browser.</p>
         </section>
@@ -1605,7 +1603,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           <p class="mt-2 mb-3 mx-0 muted">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
           <div id="doku-freshness" class="mb-3 hidden"></div>
           <div class="cluster">
-            <button type="button" class="btn btn-primary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus ${DOKU_NAME} übernehmen</button>
+            <button type="button" class="btn btn-secondary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus ${DOKU_NAME} übernehmen</button>
           </div>
         </section>` : ""}
       </div>
