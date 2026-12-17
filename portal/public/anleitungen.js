@@ -33,7 +33,7 @@
     if (mine !== seq) return;
     loading.hidden = true;
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Anleitungen sind gerade nicht erreichbar.");
+      window.stackDialog.error(r.error);
       return;
     }
     const entries = r.data.entries || [];

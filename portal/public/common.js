@@ -5,18 +5,30 @@
 window.portalCommon = (function () {
   let me = null;
 
-  async function api(method, url, body) {
-    const headers = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (method !== "GET" && me && me.csrfToken) headers["X-Portal-CSRF"] = me.csrfToken;
-    const res = await fetch(url, { method, headers, credentials: "same-origin", body: body !== undefined ? JSON.stringify(body) : undefined });
+  // Antwort immer als { status, ok, data, error }: error ist bei !ok ein verständlicher Satz (Netzfehler, abgelaufene
+  // Anmeldung, Neustart des Dienstes, Text des Servers) aus friendlyFetchError (shared/dialog.js, Sie-Fassung in header.js),
+  // sonst leer. Ein Netzfehler wirft nicht mehr, sondern kommt als status 0 zurück.
+  async function request(url, init) {
+    let res;
+    try {
+      res = await fetch(url, init);
+    } catch (err) {
+      return { status: 0, ok: false, data: {}, error: window.friendlyFetchError(err) };
+    }
     let data = {};
     try {
       data = await res.json();
     } catch {
       data = {};
     }
-    return { status: res.status, ok: res.ok, data };
+    return { status: res.status, ok: res.ok, data, error: res.ok ? "" : window.friendlyFetchError(null, res, data) };
+  }
+
+  async function api(method, url, body) {
+    const headers = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (method !== "GET" && me && me.csrfToken) headers["X-Portal-CSRF"] = me.csrfToken;
+    return request(url, { method, headers, credentials: "same-origin", body: body !== undefined ? JSON.stringify(body) : undefined });
   }
 
   // Wie api(), aber als multipart/form-data (Schritt 3: neues Ticket/Antwort mit Anhängen) -- kein
@@ -27,14 +39,7 @@ window.portalCommon = (function () {
     for (const f of files || []) form.append("files", f, f.name);
     const headers = { Accept: "application/json" };
     if (me && me.csrfToken) headers["X-Portal-CSRF"] = me.csrfToken;
-    const res = await fetch(url, { method, headers, credentials: "same-origin", body: form });
-    let data = {};
-    try {
-      data = await res.json();
-    } catch {
-      data = {};
-    }
-    return { status: res.status, ok: res.ok, data };
+    return request(url, { method, headers, credentials: "same-origin", body: form });
   }
 
   // Lädt die eigene Sitzung; bei 401 zurück zur Anmeldung (nicht angemeldet oder Zugang entzogen).
@@ -45,7 +50,7 @@ window.portalCommon = (function () {
       return null;
     }
     if (!r.ok) {
-      window.stackDialog.error("Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen.");
+      window.stackDialog.error(r.status === 0 || r.status >= 500 ? r.error : "Der Kundenstamm ist gerade nicht erreichbar. Bitte versuchen Sie es gleich noch einmal.");
       return null;
     }
     me = r.data;

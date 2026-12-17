@@ -32,10 +32,10 @@
 
   async function loadEntry() {
     const r = await C.api("GET", `/api/anleitungen/${encodeURIComponent(id)}`);
-    if (!r.ok) return showError(r.status === 404 ? null : r.data.error);
+    if (!r.ok) return showError(r.status === 404 ? null : r.error);
     const e = r.data;
     titleEl.textContent = e.title;
-    document.title = `${e.title} -- Kundenportal`;
+    document.title = `${e.title} · Kundenportal`;
     metaEl.textContent = [e.category, e.updatedAt ? `Stand ${C.formatDate(e.updatedAt)}` : ""].filter(Boolean).join(" · ");
     actionsEl.appendChild(C.el("a", { className: "btn btn-primary", href: `/api/anleitungen/${encodeURIComponent(e.id)}/pdf` }, "Als PDF herunterladen"));
     if (e.context) bodyEl.appendChild(C.el("p", { className: "pre-wrap" }, e.context));
@@ -99,10 +99,10 @@
 
   async function loadChapter() {
     const r = await C.api("GET", `/api/handbuch/${encodeURIComponent(slug)}`);
-    if (!r.ok) return showError(r.status === 404 ? "Dieses Kapitel gibt es nicht (mehr) oder es ist nicht freigegeben." : r.data.error);
+    if (!r.ok) return showError(r.status === 404 ? "Dieses Kapitel gibt es nicht (mehr) oder es ist nicht freigegeben." : r.error);
     const c = r.data;
     titleEl.textContent = c.title;
-    document.title = `${c.title} -- Kundenportal`;
+    document.title = `${c.title} · Kundenportal`;
     metaEl.textContent = c.summary || "";
     const printBtn = C.el("button", { type: "button", className: "btn btn-ghost" }, "Drucken oder als PDF speichern");
     printBtn.addEventListener("click", () => window.print());

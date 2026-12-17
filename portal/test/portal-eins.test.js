@@ -371,7 +371,7 @@ test("Dateien-Ansicht: Wort „verfügbar/abgelaufen“ mit Zeichen, Größen, P
   const V = loadView("dateien.js", "portalFilesView");
   // JSON-Kopie: Objekte aus dem vm-Kontext haben einen eigenen Prototyp.
   const plain = (o) => JSON.parse(JSON.stringify(o));
-  assert.deepEqual(plain(V.availability("available")), { glyph: "✓", label: "verfügbar", className: "badge badge-ok" });
+  assert.deepEqual(plain(V.availability("available")), { glyph: "✓", label: "verfügbar", className: "badge st-ok" });
   assert.deepEqual(plain(V.availability("expired")), { glyph: "–", label: "abgelaufen", className: "badge" });
   assert.equal(V.size(1536), "1,5 KB");
   assert.equal(V.size(52428800), "50 MB");

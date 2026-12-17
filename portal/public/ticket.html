@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>Vorgang -- Kundenportal</title>
+<title>Vorgang · Kundenportal</title>
 <link rel="stylesheet" href="/shared/tokens.css">
 <link rel="stylesheet" href="/shared/branding/brand.css">
 <link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
+<script src="/shared/icons.js"></script>
 <script src="/shared/dialog.js"></script>
 <link rel="stylesheet" href="/portal.css?v=__BUILD__">
 </head>
@@ -89,14 +90,11 @@
         <div class="field">
           <label for="rp-body">Ihre Nachricht <span aria-hidden="true">*</span></label>
           <textarea id="rp-body" name="body" rows="5" required maxlength="5000" placeholder="Was hat sich geändert, was fehlt noch?"></textarea>
-          <span class="field-error" id="rp-body-error" hidden></span>
         </div>
         <div class="field">
           <label for="rp-files">Anhänge (optional)</label>
           <input id="rp-files" name="files" type="file" multiple>
-          <span class="field-error" id="rp-files-error" hidden></span>
         </div>
-        <p class="field-error" id="reply-error" hidden></p>
         <p class="muted"><span aria-hidden="true">*</span> Pflichtfeld</p>
         <div class="actions"><button type="submit" class="btn btn-primary" id="reply-submit">Antwort senden</button></div>
       </form>

@@ -5,9 +5,9 @@
 "use strict";
 (function () {
   const STATES = {
-    up: { glyph: "✓", label: "In Betrieb", className: "badge badge-ok" },
-    down: { glyph: "✕", label: "Gestört", className: "badge badge-danger" },
-    flapping: { glyph: "!", label: "Eingeschränkt", className: "badge badge-warn" },
+    up: { glyph: "✓", label: "In Betrieb", className: "badge st-ok" },
+    down: { glyph: "✕", label: "Gestört", className: "badge st-crit" },
+    flapping: { glyph: "!", label: "Eingeschränkt", className: "badge st-warn" },
     maintenance: { glyph: "◷", label: "Wartung", className: "badge badge-info" },
     unknown: { glyph: "–", label: "Noch keine Daten", className: "badge" },
   };
@@ -115,7 +115,7 @@
       tr.appendChild(main);
       tr.appendChild(C.el("td", {}, dateTime(i.since)));
       const state = C.el("td");
-      state.appendChild(signedBadge("badge badge-warn", "!", i.statusLabel));
+      state.appendChild(signedBadge("badge st-warn", "!", i.statusLabel));
       tr.appendChild(state);
       body.appendChild(tr);
     }
@@ -147,7 +147,7 @@
       return;
     }
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Der Status ist gerade nicht erreichbar. Bitte versuchen Sie es später erneut.");
+      window.stackDialog.error(r.error);
       return;
     }
     const d = r.data;

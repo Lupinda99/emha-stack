@@ -12,15 +12,6 @@
   const filesHint = document.getElementById("nt-files-hint");
   const submitBtn = document.getElementById("submit-btn");
 
-  function setError(id, message) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.textContent = message || "";
-    el.hidden = !message;
-  }
-  function clearErrors() {
-    ["nt-title-error", "nt-description-error", "nt-category-error", "nt-files-error", "form-error"].forEach((id) => setError(id, ""));
-  }
 
   // Anhänge: Drop-Zone aus tokens.css um das versteckte Dateifeld, darunter eine Zeile je Datei.
   const dropZone = document.getElementById("nt-drop-zone");
@@ -60,7 +51,7 @@
   async function loadMeta() {
     const r = await C.api("GET", "/api/meta");
     if (!r.ok) {
-      setError("form-error", r.data.error || "Konnte nicht geladen werden.");
+      stackDialog.fieldError(form, r.error);
       submitBtn.disabled = true;
       return;
     }
@@ -85,14 +76,17 @@
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    clearErrors();
-    let ok = true;
-    if (!titleEl.value.trim()) { setError("nt-title-error", "Bitte einen Titel angeben."); ok = false; }
-    if (!descEl.value.trim()) { setError("nt-description-error", "Bitte eine Beschreibung angeben."); ok = false; }
-    if (!categoryEl.value) { setError("nt-category-error", "Bitte eine Kategorie wählen."); ok = false; }
+    stackDialog.clearFieldError(form);
+    const errors = {};
+    if (!titleEl.value.trim()) errors.title = "Bitte einen Titel angeben.";
+    if (!descEl.value.trim()) errors.description = "Bitte eine Beschreibung angeben.";
+    if (!categoryEl.value) errors.category = "Bitte eine Kategorie wählen.";
     const files = Array.from(filesEl.files || []);
-    if (meta && files.length > (meta.maxFiles || 5)) { setError("nt-files-error", `Höchstens ${meta.maxFiles} Dateien je Anfrage.`); ok = false; }
-    if (!ok) return;
+    if (meta && files.length > (meta.maxFiles || 5)) errors.files = `Höchstens ${meta.maxFiles} Dateien je Anfrage.`;
+    if (Object.keys(errors).length) {
+      stackDialog.fieldError(form, errors);
+      return;
+    }
     submitBtn.disabled = true;
     submitBtn.classList.add("is-busy");
     try {
@@ -102,10 +96,10 @@
         { title: titleEl.value.trim(), description: descEl.value.trim(), category: categoryEl.value, priority: priorityEl.value },
         files
       );
-      if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
+      if (!r.ok) throw new Error(r.error);
       location.href = `/ticket.html?ref=${encodeURIComponent(r.data.ref)}`;
     } catch (err) {
-      setError("form-error", err.message);
+      stackDialog.fieldError(form, err.message);
       submitBtn.disabled = false;
       submitBtn.classList.remove("is-busy");
     }

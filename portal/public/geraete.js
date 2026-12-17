@@ -5,16 +5,16 @@
 "use strict";
 (function () {
   const STATES = {
-    online: { glyph: "✓", className: "badge badge-ok" },
-    delayed: { glyph: "!", className: "badge badge-warn" },
-    offline: { glyph: "✕", className: "badge badge-danger" },
+    online: { glyph: "✓", className: "badge st-ok" },
+    delayed: { glyph: "!", className: "badge st-warn" },
+    offline: { glyph: "✕", className: "badge st-crit" },
     setup: { glyph: "◷", className: "badge badge-info" },
     never: { glyph: "–", className: "badge" },
     none: { glyph: "–", className: "badge" },
   };
   const PATCHES = {
-    current: { glyph: "✓", className: "badge badge-ok" },
-    pending: { glyph: "!", className: "badge badge-warn" },
+    current: { glyph: "✓", className: "badge st-ok" },
+    pending: { glyph: "!", className: "badge st-warn" },
     unknown: { glyph: "–", className: "badge" },
   };
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -42,8 +42,8 @@
 
   // Garantie: Zeichen + Wort + Datum; ohne Datum ein Strich mit Wort.
   function warrantyBadge(d) {
-    if (d.warrantyState === "valid") return { glyph: "✓", label: `Gültig bis ${day(d.warrantyUntil)}`, className: "badge badge-ok" };
-    if (d.warrantyState === "expired") return { glyph: "✕", label: `Abgelaufen am ${day(d.warrantyUntil)}`, className: "badge badge-danger" };
+    if (d.warrantyState === "valid") return { glyph: "✓", label: `Gültig bis ${day(d.warrantyUntil)}`, className: "badge st-ok" };
+    if (d.warrantyState === "expired") return { glyph: "✕", label: `Abgelaufen am ${day(d.warrantyUntil)}`, className: "badge st-crit" };
     return { glyph: "–", label: "Nicht hinterlegt", className: "badge" };
   }
 
@@ -173,7 +173,7 @@
       return;
     }
     const d = r.data.device;
-    document.title = `${d.name} -- Kundenportal`;
+    document.title = `${d.name} · Kundenportal`;
     $("page-title").textContent = d.name;
     $("page-intro").textContent = [d.type, d.location].filter(Boolean).join(" · ") || "Gerät";
     $("detail-title").textContent = "Angaben zum Gerät";

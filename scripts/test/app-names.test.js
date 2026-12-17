@@ -47,8 +47,11 @@ test("Dashboard-Kacheln: Name und Zeichen wie in der Shell", () => {
     const name = card.match(/<h3 class="name"[^>]*>([^<]*)<\/h3>/)[1];
     assert.equal(name, NAMES[slug], `Kachel ${slug}`);
     assert.ok(card.includes(`aria-label="${NAMES[slug]} als Favorit speichern"`), `Favoriten-Beschriftung ${slug}`);
-    const svg = card.match(/<span class="app-icon-box"><svg[^>]*>([\s\S]*?)<\/svg>/)[1];
-    assert.equal(icons[slug], svg, `Zeichen ${slug}: Dashboard und "app-${slug}" in shared/icons.js`);
+    // Das Zeichen kommt zur Laufzeit aus shared/icons.js (dashboard/app.js: stackIcon(data-icon)), keine Kopie im Markup.
+    const box = card.match(/<span class="app-icon-box" data-icon="([\w-]+)"><\/span>/);
+    assert.ok(box, `Kachel ${slug}: data-icon am Zeichenfeld`);
+    assert.equal(box[1], "app-" + slug, `Zeichenname ${slug}`);
+    assert.ok(icons[slug], `Zeichen "app-${slug}" in shared/icons.js`);
   }
 });
 

@@ -201,7 +201,7 @@ test("Ablauf: gültige Bewertung geht als {score, comment} an das Portal, danach
 
 test("Ablauf: Fehler vom Server (z. B. schon bewertet) erscheint im Formular, Knopf wieder frei", async () => {
   const ticket = { current: detail() };
-  const { els, card } = buildPage({ ticket, postHandler: async () => ({ ok: false, status: 409, data: { error: "Dieser Vorgang wurde bereits bewertet." } }) });
+  const { els, card } = buildPage({ ticket, postHandler: async () => ({ ok: false, status: 409, data: { error: "Dieser Vorgang wurde bereits bewertet." }, error: "Dieser Vorgang wurde bereits bewertet." }) });
   await tick();
   card.radios[0].checked = true;
   await card.fire("submit");

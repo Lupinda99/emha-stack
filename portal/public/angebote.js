@@ -24,7 +24,7 @@
     const r = await C.api("GET", "/api/angebote");
     $("loading").hidden = true;
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Angebote sind gerade nicht erreichbar.");
+      window.stackDialog.error(r.error);
       return;
     }
     const list = r.data.quotes || [];
@@ -71,7 +71,7 @@
       return;
     }
     const q = r.data;
-    document.title = `${q.number} -- Kundenportal`;
+    document.title = `${q.number} · Kundenportal`;
     $("page-title").textContent = `Angebot ${q.number}`;
     $("page-intro").textContent = q.subject || "";
     $("detail-title").textContent = q.subject || q.number;
@@ -139,7 +139,7 @@
         action, name: $("decision-name").value.trim() || (me && me.name) || "", confirm: true, optional: action === "annehmen" ? chosen() : [], version: q.version, ...extra,
       });
       if (!r.ok) {
-        await window.stackDialog.error(r.data.error || "Das hat nicht geklappt. Bitte versuchen Sie es später erneut.");
+        await window.stackDialog.error(r.error);
         if (r.status === 409) location.reload();
         return;
       }

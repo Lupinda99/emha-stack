@@ -13,6 +13,9 @@
   // Fenster) darf nichts stören.
   try { localStorage.removeItem("emha_dashboard_recent"); } catch { /* egal */ }
   const $ = (id) => document.getElementById(id);
+  document.querySelectorAll("[data-loading]").forEach((el) => { el.textContent = stackText.LOADING; }); // Ladewort steht nur in dialog.js
+  // Zeichen der Kacheln und Sterne aus dem gemeinsamen Satz (shared/icons.js), nicht als Kopie im Markup.
+  document.querySelectorAll(".app-icon-box[data-icon]").forEach((box) => { box.innerHTML = stackIcon(box.dataset.icon, 20); });
   const cards = Array.from(document.querySelectorAll(".app-card[data-slug]")); // Katalog-Reihenfolge, fest
   const bySlug = new Map(cards.map((card) => [card.dataset.slug, card]));
   const filters = Array.from(document.querySelectorAll(".seg-btn[data-filter]"));
@@ -29,6 +32,8 @@
     info: { word: "Hinweis", sign: "i" },
   };
   const rank = { critical: 0, warning: 1, info: 2 };
+  // Stufe -> Klasse der Zustandsleiter (.st-crit/.st-warn); „Hinweis“ ist keine Stufe und behält .is-info.
+  const SEV_CLASS = { critical: "st-crit", warning: "st-warn", info: "is-info" };
   // Wörter der Bereichsübersicht (Auftrag: „Kritisch / Warnung / Info"), Zeichen wie in der Zeile.
   const AREA_WORDS = { critical: ["Kritisch", "Kritisch"], warning: ["Warnung", "Warnungen"], info: ["Info", "Info"] };
   const AREA_NAMES = { customers: "Kunden" }; // Kundenstamm-Befunde (Abgleich) ohne eigene Katalogkarte
@@ -72,8 +77,10 @@
     catch { return null; }
   }
   async function json(url, options = {}) {
-    const response = await fetch(url, { ...options, headers: { Accept: "application/json", ...options.headers } });
-    if (!response.ok) throw new Error("HTTP " + response.status);
+    let response;
+    try { response = await fetch(url, { ...options, headers: { Accept: "application/json", ...options.headers } }); }
+    catch (err) { throw new Error(friendlyFetchError(err)); }
+    if (!response.ok) throw friendlyFetchError.httpError(response, await response.json().catch(() => ({})));
     return response.json();
   }
   function announce(text) { $("live-status").textContent = text; }
@@ -120,18 +127,18 @@
       if (!queue.loaded) return; // Ladezustand steht im Markup
       const tile = li.querySelector(".kpi");
       const value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
-      tile.classList.remove("is-danger", "is-warn", "is-ok", "is-muted");
+      tile.classList.remove("st-crit", "st-warn", "st-ok", "st-none");
       const unavailable = !queue.available || (PRESETS[key].source === "mine" && !queue.mineAvailable);
       if (unavailable) {
         value.textContent = "–";
         meta.textContent = "Nicht verfügbar";
-        tile.classList.add("is-muted");
+        tile.classList.add("st-none");
         return;
       }
       const list = presetItems(key), c = countBy(list);
       value.textContent = list.length;
       meta.textContent = kpiMeta(key, list, c);
-      tile.classList.add(c.critical ? "is-danger" : list.length ? "is-warn" : "is-ok");
+      tile.classList.add(c.critical ? "st-crit" : list.length ? "st-warn" : "st-ok");
     });
   }
 
@@ -147,7 +154,7 @@
   }
   function buildRow(item, { compact = false } = {}) {
     const sev = severityOf(item);
-    const row = node("article", "attention-row is-" + sev);
+    const row = node("article", "attention-row " + SEV_CLASS[sev]);
     const badge = node("span", "attention-severity");
     const sign = node("span", "attention-sign", SEVERITY[sev].sign);
     sign.setAttribute("aria-hidden", "true");
@@ -217,13 +224,13 @@
   }
   function buildAreaRow(area) {
     const worst = area.critical ? "critical" : area.warning ? "warning" : "info";
-    const row = node("li", "attention-row is-" + worst);
+    const row = node("li", "attention-row " + SEV_CLASS[worst]);
     const name = node("a", "dash-area-name", areaName(area.slug));
     name.href = "#bereich=" + encodeURIComponent(area.slug);
     const counts = node("span", "dash-area-counts");
     ["critical", "warning", "info"].forEach((sev) => {
       const n = area[sev];
-      const count = node("span", "dash-sev is-" + sev + (n ? "" : " is-zero"));
+      const count = node("span", "dash-sev " + SEV_CLASS[sev] + (n ? "" : " is-zero"));
       const sign = node("span", "", SEVERITY[sev].sign);
       sign.setAttribute("aria-hidden", "true");
       count.append(sign, " " + n + " " + AREA_WORDS[sev][n === 1 ? 0 : 1]);
@@ -237,8 +244,8 @@
     [["mine-assigned", "assigned", "mir"], ["mine-groups", "groups", "gruppen"]].forEach(([id, key, umfang]) => {
       const tile = $(id), value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
       tile.href = ticketListUrl(umfang);
-      tile.classList.toggle("is-muted", myTickets.loaded && !myTickets.available);
-      if (!myTickets.loaded) { value.textContent = "…"; meta.textContent = "Wird geladen …"; return; }
+      tile.classList.toggle("st-none", myTickets.loaded && !myTickets.available);
+      if (!myTickets.loaded) { value.textContent = "…"; meta.textContent = stackText.LOADING; return; }
       if (!myTickets.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; return; }
       value.textContent = myTickets[key];
       meta.textContent = key === "groups" && !myTickets.hasGroups ? "Keiner Gruppe zugeordnet"
@@ -249,21 +256,21 @@
     const tile = $("kpi-fristen");
     if (!tile) return;
     const value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
-    tile.classList.remove("is-danger", "is-warn", "is-ok", "is-muted");
+    tile.classList.remove("st-crit", "st-warn", "st-ok", "st-none");
     // Ziel der Kachel: mit gewähltem Kunden dessen Akte (Karte „Fristen"), sonst die Fristen-Ansicht in doku
     // (nur mit Zugriff darauf; ohne bleibt die Kachel eine reine Zahl).
     const to = activeCustomer?.id ? appUrl("customers") + "/#/kunden/" + encodeURIComponent(activeCustomer.id)
       : moduleAllowed("doku") ? appUrl("doku") + "/#/fristen?tage=30" : "";
     if (to) tile.href = to; else tile.removeAttribute("href");
-    if (!deadlines.loaded) { value.textContent = "…"; meta.textContent = "Wird geladen …"; return; }
-    if (!deadlines.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; tile.classList.add("is-muted"); return; }
+    if (!deadlines.loaded) { value.textContent = "…"; meta.textContent = stackText.LOADING; return; }
+    if (!deadlines.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; tile.classList.add("st-none"); return; }
     const partial = deadlines.degraded.length > 0;
     const names = deadlines.degraded.map((d) => d.label || d.module).join(", ");
     value.textContent = deadlines.due30;
     let text = !deadlines.due30 ? "Nichts in Sicht" : deadlines.overdue ? deadlines.overdue + " überfällig" : "in den nächsten 30 Tagen";
     if (partial) text += " · nicht vollständig (" + names + " nicht erreichbar)";
     meta.textContent = text;
-    tile.classList.add(deadlines.overdue ? "is-danger" : deadlines.due30 ? "is-warn" : partial ? "is-muted" : "is-ok");
+    tile.classList.add(deadlines.overdue ? "st-crit" : deadlines.due30 ? "st-warn" : partial ? "st-none" : "st-ok");
   }
   function renderPanels() {
     renderMyTickets();
@@ -383,7 +390,7 @@
       all.slice(queue.page * PAGE_SIZE, (queue.page + 1) * PAGE_SIZE).forEach((item) => list.append(buildRow(item)));
       body.append(list);
     }
-    $("attention-page-status").textContent = !queue.loaded ? "Wird geladen …" : !queue.available ? "Nicht verfügbar" : all.length
+    $("attention-page-status").textContent = !queue.loaded ? stackText.LOADING : !queue.available ? "Nicht verfügbar" : all.length
       ? (queue.page * PAGE_SIZE + 1) + "–" + Math.min((queue.page + 1) * PAGE_SIZE, all.length) + " von " + all.length + " Problemen"
       : "0 Probleme";
     $("attention-prev").disabled = queue.page === 0 || !queue.available;
@@ -565,14 +572,14 @@
     $("module-search").focus();
   });
 
-  const STAR = (fill) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="' + fill + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
+  const STAR = (filled) => stackIcon("star", 18, { filled });
   function renderFavorites() {
     document.querySelectorAll("[data-favorite]").forEach((button) => {
       const slug = button.dataset.favorite, isFavorite = favorites.includes(slug), name = nameOf(bySlug.get(slug));
       button.setAttribute("aria-pressed", String(isFavorite));
       button.setAttribute("aria-label", name + (isFavorite ? " aus Favoriten entfernen" : " als Favorit speichern"));
       button.title = isFavorite ? "Aus Favoriten entfernen" : "Als Favorit speichern";
-      button.firstElementChild.innerHTML = STAR(isFavorite ? "currentColor" : "none");
+      button.firstElementChild.innerHTML = STAR(isFavorite);
       button.disabled = saving;
     });
   }
@@ -596,8 +603,8 @@
       applyFilter();
       announce(favorites.includes(slug) ? nameOf(bySlug.get(slug)) + " steht jetzt bei den Favoriten." : nameOf(bySlug.get(slug)) + " aus den Favoriten entfernt.");
       window.stackShell?.refreshNav();
-    } catch {
-      message.textContent = "Favorit konnte nicht gespeichert werden. Bitte versuche es erneut.";
+    } catch (err) {
+      message.textContent = "Favorit konnte nicht gespeichert werden. " + friendlyFetchError(err);
       message.classList.remove("hidden");
     } finally {
       saving = false;
@@ -649,6 +656,7 @@
   if (document.visibilityState === "visible") startAttentionPolling();
   window.addEventListener("focus", () => { if (!dialog.open && !saving) loadNav(); });
   applyFilter();
+  renderFavorites();
   renderWorklist();
   routeFromHash();
   loadNav();

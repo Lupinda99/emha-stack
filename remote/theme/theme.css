@@ -2,24 +2,34 @@
    remote/emha-init.sh setzt davor die Schriften (aus shared/tokens.css) und die Akzentfarben
    (--emha-accent / --emha-accent-dark aus shared/branding/brand.css) und legt das Ergebnis als
    theme-pack/emha/public/styles/theme.css ab. Werte wie in shared/tokens.css; MeshCentral lädt
-   tokens.css nicht, darum stehen sie hier noch einmal.
+   tokens.css nicht, darum stehen sie hier noch einmal. Dass sie übereinstimmen, prüft
+   scripts/test/remote-theme-tokens.test.js (Design-Audit WZ-15): wer in tokens.css einen Wert ändert,
+   zieht ihn hier nach — die Zuordnung steht im Test (--emha-ok = --ok, --emha-bar = --card …).
 
    Gestaltet wird vor allem die Geräteansicht, die doku öffnet (hide=31: nur Bildschirm, Konsole
    oder Dateien): Kopfleiste mit Marke, Gerät und Status, Bild bis an den Rand, Fußleiste mit
    Werkzeugen. !important nur dort, wo MeshCentral Inline-Stile setzt (Höhe der Bildfläche,
    Abstände im Markup). */
 
+/* Vorgaben für die Akzentfarben, falls emha-init.sh sie nicht setzt (= --accent-solid hell/dunkel aus
+   tokens.css). :where() hat die Gewichtung 0: das :root { --emha-accent: … } aus emha-init.sh gewinnt
+   immer, auch wenn es VOR dieser Datei steht. */
+:where(:root) {
+  --emha-accent: #1f4e79;
+  --emha-accent-dark: #2f6fae;
+}
+
 :root,
 [data-bs-theme="light"] {
-  --emha-accent-solid: var(--emha-accent, #1f4e79);
-  --emha-bar: #ffffff;
+  --emha-accent-solid: var(--emha-accent);
+  --emha-bar: #fcfdfd;
   --emha-bar-border: #dce2e8;
   --emha-text: #171b20;
   --emha-muted: #586573;
   --emha-hover: rgba(23, 27, 32, 0.06);
-  --emha-field: #ffffff;
-  --emha-ok: #3f7d4e;
-  --emha-warn: #856009;
+  --emha-field: #f3f5f7;
+  --emha-ok: #3b7549;
+  --emha-warn: #815d09;
   --emha-danger: #b42332;
   --emha-stage: #0d1014;
   --emha-radius-sm: 8px;
@@ -37,8 +47,8 @@
 }
 
 [data-bs-theme="dark"] {
-  --emha-accent-solid: var(--emha-accent-dark, #2f6fae);
-  --emha-bar: #1b2128;
+  --emha-accent-solid: var(--emha-accent-dark);
+  --emha-bar: #1d242d;
   --emha-bar-border: #36414d;
   --emha-text: #eef0ea;
   --emha-muted: #afbdca;
@@ -48,7 +58,7 @@
   --emha-warn: #e6c271;
   --emha-danger: #ff9b9e;
   --emha-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --bs-link-color: #5b9bd5;
+  --bs-link-color: #68a5d9;
 }
 
 body {

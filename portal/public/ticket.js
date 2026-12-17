@@ -82,13 +82,13 @@
     }
     const r = await C.api("GET", `/api/tickets/${encodeURIComponent(ref)}`);
     if (!r.ok) {
-      errorTextEl.textContent = r.data.error || "Diesen Vorgang gibt es nicht (mehr).";
+      errorTextEl.textContent = r.status === 404 ? r.data.error || "Diesen Vorgang gibt es nicht (mehr)." : r.error;
       errorEl.hidden = false;
       return;
     }
     const t = r.data;
     titleEl.textContent = `${t.label} · ${t.title}`;
-    document.title = `${t.label} -- Kundenportal`;
+    document.title = `${t.label} · Kundenportal`;
     metaEl.textContent = `${t.statusWord} · ${t.category || ""} · zuletzt aktualisiert ${formatDate(t.updatedAt)}`.replace(/\s*·\s*·/, " ·");
     descEl.textContent = t.description || "";
     // Review 2026-09-24, Befund 4: Anhänge direkt am Ticket (nicht an einem Kommentar) -- z. B.
@@ -140,7 +140,7 @@
   async function sendResolution(action, reason) {
     const r = await C.api("POST", `/api/tickets/${encodeURIComponent(ref)}/resolution`, { action, reason });
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Das hat nicht geklappt. Bitte später erneut versuchen.");
+      window.stackDialog.error(r.error);
       return;
     }
     await load();
@@ -179,7 +179,7 @@
     submit.disabled = true;
     try {
       const r = await C.api("POST", `/api/tickets/${encodeURIComponent(ref)}/rating`, answer);
-      if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
+      if (!r.ok) throw new Error(r.error);
       await load();
       // Dankeseite: Screenreader und Tastatur landen dort, nicht im verschwundenen Formular.
       if (!ratingDone.hidden) ratingDone.focus();
@@ -202,12 +202,10 @@
 
   async function onReplySubmit(ev) {
     ev.preventDefault();
-    setError("reply-error", "");
-    setError("rp-body-error", "");
+    stackDialog.clearFieldError(replyForm);
     const body = replyBody.value.trim();
     if (!body) {
-      setError("rp-body-error", "Bitte schreiben Sie eine Nachricht.");
-      replyBody.focus();
+      stackDialog.fieldError(replyForm, "Bitte schreiben Sie eine Nachricht.", replyBody);
       return;
     }
     replySubmit.disabled = true;
@@ -215,7 +213,7 @@
     try {
       const files = Array.from(replyFiles.files || []);
       const r = await C.apiUpload("POST", `/api/tickets/${encodeURIComponent(ref)}/replies`, { body }, files);
-      if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
+      if (!r.ok) throw new Error(r.error);
       replyBody.value = "";
       replyFiles.value = "";
       if (r.data.followUp && r.data.ref) {
@@ -225,7 +223,7 @@
       }
       await load();
     } catch (err) {
-      setError("reply-error", err.message);
+      stackDialog.fieldError(replyForm, err.message);
     } finally {
       replySubmit.disabled = false;
       replySubmit.classList.remove("is-busy");

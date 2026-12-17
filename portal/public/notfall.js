@@ -33,7 +33,7 @@
     const r = await C.api("GET", "/api/notfall");
     document.getElementById("loading").hidden = true;
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Die Notfallkarte ist gerade nicht erreichbar.");
+      window.stackDialog.error(r.error);
       return;
     }
     if (!r.data.available) {
