@@ -218,8 +218,8 @@ function renderCreatePanel() {
     <div id="create-panel" role="tabpanel">
       <form id="create-options-form" class="form-grid" novalidate>
         <div class="field">
-          <label for="opt-title" class="label">${isSend ? "Titel (optional)" : "Titel der Anfrage"}</label>
-          <input type="text" id="opt-title" value="${escapeHtml(prefill.title)}" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
+          <label for="opt-title" class="label">${isSend ? "Titel" : "Titel der Anfrage"}</label>
+          <input type="text" id="opt-title" required value="${escapeHtml(prefill.title)}" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
         </div>
         <div class="field">
           <label for="opt-message" class="label">Nachricht ${isSend ? "an den Empfänger" : "an den Absender"} <span class="muted">(optional)</span></label>
