@@ -52,6 +52,9 @@ async function init() {
   const token = location.pathname.split("/").filter(Boolean).pop();
   const main = document.getElementById("public-main");
   try {
+    // Ohne Kennung in der Adresse (Datei direkt aufgerufen, /public.html) gibt es nichts zu laden — vorher
+    // ging eine Abfrage nach /api/public/public.html raus und endete als 404 in der Konsole.
+    if (!token || /\.html?$/i.test(token)) throw new Error("Diese Statusseite gibt es nicht (mehr).");
     let res;
     try {
       res = await fetch(`/api/public/${token}`);
