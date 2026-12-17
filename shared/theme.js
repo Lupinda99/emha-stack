@@ -134,13 +134,20 @@
   function wireButton() {
     const btn = document.getElementById("theme-toggle");
     if (!btn) return;
-    withIcons(() => { btn.innerHTML = glyph(); });
+    // Nur ersetzen, wenn ein Zeichen da ist: vor dem Nachladen von icons.js (oder wenn es nie ankommt)
+    // bleibt das statische SVG im Knopf stehen, statt dass der Knopf leer wird. Kommt der Satz später,
+    // zeichnet der load-Rückruf das Zeichen zum dann aktuellen Thema.
+    const paint = () => {
+      const g = glyph();
+      if (g) btn.innerHTML = g;
+    };
+    withIcons(paint);
     btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     btn.addEventListener("click", () => {
       current = current === "dark" ? "light" : "dark";
       setCookie(COOKIE_NAME, current);
       applyTheme(current);
-      btn.innerHTML = glyph();
+      paint();
       btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     });
   }

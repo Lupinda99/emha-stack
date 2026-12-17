@@ -1,0 +1,54 @@
+// shared/theme.js: der Theme-Knopf bleibt nie leer, auch wenn icons.js noch fehlt oder nie ankommt.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const src = fs.readFileSync(path.join(__dirname, "theme.js"), "utf8");
+
+function run({ icons }) {
+  const btnListeners = {};
+  const btn = {
+    innerHTML: '<svg data-static="moon"></svg>',
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    addEventListener(t, f) { btnListeners[t] = f; },
+  };
+  const scriptListeners = {};
+  const script = { setAttribute() {}, addEventListener(t, f) { scriptListeners[t] = f; } };
+  const window = {};
+  const document = {
+    cookie: "",
+    readyState: "complete",
+    documentElement: { dataset: {}, hasAttribute: () => false },
+    getElementById: (id) => (id === "theme-toggle" ? btn : null),
+    querySelector: () => null,
+    createElement: () => script,
+    head: { appendChild() {} },
+    addEventListener() {},
+    dispatchEvent() {},
+  };
+  if (icons) window.stackIcon = (name) => `<svg data-i="${name}"></svg>`;
+  const ctx = { window, document, location: { hostname: "app.example.test" }, localStorage: { getItem: () => null }, CustomEvent: class {} };
+  vm.runInNewContext(src, ctx);
+  return { btn, click: () => btnListeners.click(), loadIcons: () => { window.stackIcon = (name) => `<svg data-i="${name}"></svg>`; scriptListeners.load(); } };
+}
+
+test("Klick vor dem Nachladen von icons.js lässt das statische Zeichen stehen; danach kommt das passende Zeichen", () => {
+  const t = run({ icons: false });
+  assert.equal(t.btn.innerHTML, '<svg data-static="moon"></svg>');
+  t.click();
+  assert.equal(t.btn.innerHTML, '<svg data-static="moon"></svg>', "Knopf wird nicht geleert");
+  assert.equal(t.btn.attrs["aria-pressed"], "true");
+  t.loadIcons();
+  assert.equal(t.btn.innerHTML, '<svg data-i="sun"></svg>', "Zeichen zum aktuellen Thema (dunkel → Sonne)");
+});
+
+test("Mit geladenem Satz wechselt das Zeichen bei jedem Klick", () => {
+  const t = run({ icons: true });
+  assert.equal(t.btn.innerHTML, '<svg data-i="moon"></svg>');
+  t.click();
+  assert.equal(t.btn.innerHTML, '<svg data-i="sun"></svg>');
+});
