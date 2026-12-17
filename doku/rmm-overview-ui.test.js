@@ -223,7 +223,7 @@ test("Aktivitäten: Zeichen und Wort je Stufe, Links je Ebene, Zeit mit Titel", 
   }
   const info = O.activityItemHtml(row({ level: "info", kind: "changes" }), G, now);
   assert.ok(info.includes('>·</span>') && info.includes('<span class="sr-only">Hinweis</span>'), "Hinweis ohne Wort sichtbar, aber für Screenreader");
-  assert.ok(O.activityItemHtml(row({ kind: "alerts", level: "ok" }), G, now).includes('<span class="st-text st-ok">Behoben</span>'));
+  assert.ok(O.activityItemHtml(row({ kind: "alerts", level: "ok" }), G, now).includes('<span class="st-text st-ok is-quiet">Behoben</span>'));
   const alarm = O.activityItemHtml(row({ kind: "alerts", href: "#/rmm/alarme?alarm=5", device: null, deviceName: "SRV-1" }), G, now);
   assert.ok(alarm.includes('data-alarm="1"') && alarm.includes('href="#/rmm/alarme?alarm=5"') && alarm.includes("SRV-1"));
   const dup = O.activityItemHtml(row({ detail: "nicht rechtzeitig ausgeführt · Patchverwaltung", actor: "Patchverwaltung" }), G, now);
