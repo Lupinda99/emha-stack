@@ -150,7 +150,7 @@ function routeHarness() {
   const ctx = vm.createContext({
     location, history, console,
     currentRoute: () => { const [id, ...rest] = location.hash.replace(/^#\//, "").split("/"); return { section: { id, title: id, intro: "" }, rest }; },
-    renderNav() {}, titleEl: {}, introEl: {}, actionsEl: {}, view: {}, escapeHtml: String,
+    renderNav() {}, titleEl: {}, introEl: {}, actionsEl: {}, view: {}, escapeHtml: String, loadingBox: () => "", friendlyFetchError: String,
     RENDERERS: new Proxy({}, { get: (_t, id) => async () => { rendered.push(id); } }),
   });
   vm.runInContext(

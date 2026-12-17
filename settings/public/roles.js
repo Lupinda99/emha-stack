@@ -174,7 +174,7 @@
           <div class="card-head"><h2>${d.id ? esc(d.name) : "Neue Rolle"}</h2><span class="muted" id="role-count">${d.permissions.length} von ${total} Rechten</span></div>
           ${d.isDefault ? '<div class="callout" role="note">i Diese Rolle gilt für jeden Benutzer, dem keine Rolle zugewiesen ist. Sie lässt sich bearbeiten, aber nicht löschen.</div>' : ""}
           <div class="field-row">
-            <div class="field"><label for="role-name">Name</label><input id="role-name" maxlength="60" required value="${esc(d.name)}"><p class="field-error" id="role-name-err"></p></div>
+            <div class="field"><label for="role-name">Name</label><input id="role-name" maxlength="60" required value="${esc(d.name)}"></div>
             <div class="field"><label for="role-desc">Beschreibung</label><input id="role-desc" maxlength="300" value="${esc(d.description)}"></div>
           </div>
           ${scopeSectionHtml(d)}
@@ -246,14 +246,10 @@
       form.querySelector("#role-filter").addEventListener("input", (e) => { state.filter = e.target.value; applyFilter(); });
       applyFilter();
       const save = async () => {
-        const errEl = editorEl.querySelector("#role-error");
-        const nameErr = editorEl.querySelector("#role-name-err");
-        errEl.hidden = true;
-        nameErr.textContent = "";
+        stackDialog.clearFieldError(form);
         const body = { name: state.draft.name.trim(), description: state.draft.description.trim(), permissions: state.draft.permissions };
         if (!body.name) {
-          nameErr.textContent = "Bitte einen Namen angeben.";
-          form.querySelector("#role-name").focus();
+          stackDialog.fieldError(form, "Bitte einen Namen angeben.", "role-name");
           throw new Error("Name fehlt");
         }
         try {
@@ -268,11 +264,8 @@
           toast(state.draft.id ? "Rolle gespeichert. Die Apps übernehmen sie innerhalb einer Minute." : "Rolle angelegt.");
           await load(res.role.id);
         } catch (err) {
-          if (err.fields && err.fields.name) nameErr.textContent = err.fields.name;
-          else {
-            errEl.textContent = err.message;
-            errEl.hidden = false;
-          }
+          if (err.fields && err.fields.name) stackDialog.fieldError(form, err.fields.name, "role-name");
+          else stackDialog.fieldError(form, err.message);
           throw err;
         }
       };

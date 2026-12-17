@@ -17,8 +17,8 @@
 
   // Zustand als Wort mit Zeichen (nie nur Farbe).
   function stateBadge(row) {
-    if (row.state === "faellig") return '<span class="badge badge-warn">! fällig</span>';
-    if (row.state === "ok") return '<span class="badge badge-ok">✓ aktuell</span>';
+    if (row.state === "faellig") return '<span class="badge st-warn">! fällig</span>';
+    if (row.state === "ok") return '<span class="badge st-ok">✓ aktuell</span>';
     if (row.state === "ohne-intervall") return '<span class="badge">– nur bei Verdacht</span>';
     return '<span class="badge">– nicht protokolliert</span>';
   }

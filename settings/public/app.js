@@ -16,6 +16,7 @@
   const STATUS_NAME = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("status")) || "Monitoring";
 
   const view = document.getElementById("view");
+  view.innerHTML = loadingBox();
   const titleEl = document.getElementById("view-title");
   const actionsEl = document.getElementById("view-actions");
   const introEl = document.getElementById("view-intro");
@@ -35,22 +36,30 @@
   function fmtDateSeconds(ts) {
     return window.stackFormat.dateTimeSeconds(ts);
   }
+  // TX-03: Netz-, Sitzungs- und Neustartfehler sagen, was zu tun ist (friendlyFetchError, shared/dialog.js).
   async function api(path, opts) {
     const o = opts || {};
-    const res = await fetch(path, {
-      method: o.method || "GET",
-      headers: o.body !== undefined ? { "content-type": "application/json" } : undefined,
-      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
-    });
+    let res;
+    try {
+      res = await fetch(path, {
+        method: o.method || "GET",
+        headers: o.body !== undefined ? { "content-type": "application/json" } : undefined,
+        body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+      });
+    } catch (err) {
+      throw new Error(friendlyFetchError(err));
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(data.error || "Fehler (" + res.status + ")");
-      err.status = res.status;
+      const err = friendlyFetchError.httpError(res, data);
       err.fields = data.fields || null;
-      err.data = data;
       throw err;
     }
     return data;
+  }
+  // Ladehinweis mit Drehpunkt; das Wort kommt aus der gemeinsamen Konstante (TX-14).
+  function loadingBox() {
+    return '<div class="loading-state" role="status"><span class="spinner" aria-hidden="true"></span> ' + stackText.LOADING + "</div>";
   }
   // Design-Runde 4 (Paket d4-rest): eigener Toast-Nachbau entfernt — shared/dialog.js liefert
   // denselben Toast (dieselbe Region, dieselben Klassen) mit Zeichen bei Warnung/Fehler, ohne dass
@@ -61,46 +70,18 @@
     return window.stackDialog.notice("✓ " + message);
   }
 
-  // Inline-SVG im Stil der übrigen Apps (24er Raster, currentColor), nie Emoji.
-  const ICON = {
-    eye: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
-    eyeOff: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>',
-    copy: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
-    plug: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6"></path><path d="M15 2v6"></path><path d="M6 8h12v4a6 6 0 0 1-12 0z"></path><path d="M12 18v4"></path></svg>',
-    mail: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22 6 12 13 2 6"></polyline></svg>',
-    users: '<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>',
-  };
-
   // Status nie nur per Farbe: Zeichen + Wort.
   function stateBadge(ok, yes, no) {
-    return ok ? '<span class="badge badge-ok">✓ ' + escapeHtml(yes) + "</span>" : '<span class="badge">– ' + escapeHtml(no) + "</span>";
+    return ok ? '<span class="badge st-ok">✓ ' + escapeHtml(yes) + "</span>" : '<span class="badge">– ' + escapeHtml(no) + "</span>";
   }
 
-  // Felder mit Fehlermeldungen des Servers versehen (fields: { "smtp.host": "…" }).
-  function showFieldErrors(form, fields) {
-    form.querySelectorAll(".field-error[data-generated]").forEach((e) => e.remove());
-    form.querySelectorAll("[aria-invalid]").forEach((e) => e.removeAttribute("aria-invalid"));
-    let first = null;
-    Object.entries(fields || {}).forEach(([name, msg]) => {
-      const input = form.querySelector('[name="' + CSS.escape(name) + '"]') || form.querySelector('[data-error-for="' + CSS.escape(name) + '"]');
-      const host = input ? input.closest(".field") || input.closest("fieldset") || input.parentElement : form;
-      const err = document.createElement("span");
-      err.className = "field-error";
-      err.dataset.generated = "1";
-      err.textContent = msg;
-      host.appendChild(err);
-      if (input && input.matches("input,select,textarea")) {
-        input.setAttribute("aria-invalid", "true");
-        if (!first) first = input;
-      }
-    });
-    if (first) first.focus();
-  }
-  function formError(form, message) {
-    const el = form.querySelector(".form-error");
-    if (!el) return;
-    el.textContent = message || "";
-    el.hidden = !message;
+  // AX-05: Serverfehler am Formular melden — angesagt, mit dem Feld verbunden, Fokus (stackDialog.fieldError).
+  // Hat der Server Feldfehler geschickt (fields: { "smtp.host": "…" }), stehen sie an den Feldern; sonst die
+  // Meldung in der Formularzeile. Nicht Zuordenbares landet ebenfalls in der Zeile.
+  function reportError(form, err, fields) {
+    const f = fields || (err && err.fields);
+    if (f && Object.keys(f).length) stackDialog.fieldError(form, f);
+    else stackDialog.fieldError(form, (err && err.message) || "");
   }
 
   // Passwort-/Geheimnisfeld (Bauregel 4): maskiert, Auge zum Aufdecken, Kopieren. Gespeicherte
@@ -114,9 +95,9 @@
       '<div class="input-with-actions">' +
       '<input id="' + id + '" name="' + escapeHtml(name) + '" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
       (isSet ? "gespeichert, leer = behalten" : "noch nicht gesetzt") + '">' +
-      '<button type="button" class="btn-icon" data-reveal="' + id + '" aria-label="' + escapeHtml(label) + ' anzeigen" aria-pressed="false">' + ICON.eye + "</button>" +
+      '<button type="button" class="btn-icon" data-reveal="' + id + '" aria-label="' + escapeHtml(label) + ' anzeigen" aria-pressed="false">' + stackIcon("eye") + "</button>" +
       '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren"' +
-      (isSet ? ' data-stored="1" disabled aria-disabled="true" title="Gespeichert – nur neu setzen möglich (der Wert wird nie wieder angezeigt)"' : "") + ">" + ICON.copy + "</button>" +
+      (isSet ? ' data-stored="1" disabled aria-disabled="true" title="Gespeichert – nur neu setzen möglich (der Wert wird nie wieder angezeigt)"' : "") + ">" + stackIcon("copy") + "</button>" +
       "</div>" +
       '<span class="hint">' + (o.hint != null ? escapeHtml(o.hint) : isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt und beim Ändern von Server, Port, Benutzer oder Verschlüsselung verworfen." : "– Noch nicht gespeichert.") + "</span>" +
       (isSet && clearName ? '<label class="check"><input type="checkbox" name="' + escapeHtml(clearName) + '"> Gespeicherten Wert entfernen</label>' : "") +
@@ -139,15 +120,19 @@
       btn.removeAttribute("title");
     }
   });
+  // Aufdecken und Kopieren über shared/copy.js (aria-pressed, Wieder-Maskieren nach 30 s, „Kopiert“ mit Ansage).
+  // Die Knöpfe entstehen in vielen Bereichen (auch in billing.js, chat.js, m365.js, users.js): deshalb ein
+  // Zuhörer am Dokument, der beim ersten Klick den stackReveal-Regler des Knopfs anlegt.
+  const revealers = new WeakMap();
   document.addEventListener("click", (ev) => {
     const reveal = ev.target.closest("[data-reveal]");
     if (reveal) {
+      if (revealers.has(reveal)) return; // stackReveal hört selbst weiter zu
       const input = document.getElementById(reveal.dataset.reveal);
       if (!input) return;
-      const show = input.type === "password";
-      input.type = show ? "text" : "password";
-      reveal.setAttribute("aria-pressed", show ? "true" : "false");
-      reveal.innerHTML = show ? ICON.eyeOff : ICON.eye;
+      const r = stackReveal(reveal, input);
+      revealers.set(reveal, r);
+      r.show();
       return;
     }
     const copy = ev.target.closest("[data-copy]");
@@ -158,10 +143,7 @@
         toast("Nichts zu kopieren — gespeicherte Werte werden nicht angezeigt.", "warn");
         return;
       }
-      navigator.clipboard.writeText(input.value).then(
-        () => toast("In die Zwischenablage kopiert."),
-        () => toast("Kopieren nicht möglich.", "warn")
-      );
+      stackCopy(copy, input.value, { announce: "In die Zwischenablage kopiert" });
     }
   });
 
@@ -287,11 +269,11 @@
     titleEl.textContent = section.title;
     introEl.textContent = section.intro;
     actionsEl.innerHTML = "";
-    view.innerHTML = '<div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div>';
+    view.innerHTML = loadingBox();
     try {
       await RENDERERS[section.id]();
     } catch (err) {
-      view.innerHTML = '<div class="callout callout-danger">! ' + escapeHtml(err.status === 403 ? "Dieser Bereich ist Administratoren vorbehalten." : err.message) + "</div>";
+      view.innerHTML = '<div class="callout callout-danger">! ' + escapeHtml(err.status === 403 ? "Dieser Bereich ist Administratoren vorbehalten." : friendlyFetchError(err)) + "</div>";
     }
   }
   window.addEventListener("hashchange", route);
@@ -323,7 +305,7 @@
       '<section class="card stack"><h2>Persönliche Angaben und Benachrichtigungen</h2>' +
       '<p class="muted">Name, E-Mail-Adresse, Passwort, Abwesenheit und die Wahl, welche Ereignisse dich per E-Mail oder in der App erreichen, pflegst du in deinem Profil.</p>' +
       '<div class="form-actions"><a class="btn btn-primary" href="#" data-link="profile">Profil bearbeiten</a></div></section>' +
-      '<section class="card stack" id="my-perms"><h2>Rechte in den Apps</h2><p class="muted">Lädt …</p></section>';
+      '<section class="card stack" id="my-perms"><h2>Rechte in den Apps</h2><p class="muted">' + stackText.LOADING + "</p></section>";
     if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
     await renderMyPermissions();
   }
@@ -359,11 +341,15 @@
   function textField(name, label, value, opts) {
     const o = opts || {};
     const id = "f-" + name.replace(/\W/g, "-");
+    // Der Hinweis hängt per aria-describedby am Feld (Vorlesehilfen sagen ihn beim Fokus an, auch neben einer
+    // späteren Fehlermeldung — stackDialog.fieldError hängt seine Meldung dazu, ersetzt ihn nicht).
+    const hintId = o.hint ? id + "-hint" : "";
     return (
       '<div class="field"><label for="' + id + '">' + escapeHtml(label) + (o.required ? " *" : "") + "</label>" +
       '<input id="' + id + '" name="' + name + '" type="' + (o.type || "text") + '" value="' + escapeHtml(value || "") + '"' +
-      (o.autocomplete ? ' autocomplete="' + o.autocomplete + '"' : "") + (o.placeholder ? ' placeholder="' + escapeHtml(o.placeholder) + '"' : "") + (o.inputmode ? ' inputmode="' + o.inputmode + '"' : "") + ">" +
-      (o.hint ? '<span class="hint">' + escapeHtml(o.hint) + "</span>" : "") +
+      (o.autocomplete ? ' autocomplete="' + o.autocomplete + '"' : "") + (o.placeholder ? ' placeholder="' + escapeHtml(o.placeholder) + '"' : "") + (o.inputmode ? ' inputmode="' + o.inputmode + '"' : "") +
+      (hintId ? ' aria-describedby="' + hintId + '"' : "") + ">" +
+      (o.hint ? '<span class="hint" id="' + hintId + '">' + escapeHtml(o.hint) + "</span>" : "") +
       "</div>"
     );
   }
@@ -428,10 +414,10 @@
       '<div class="field-row">' + textField("street", "Straße und Hausnummer", c.street, { autocomplete: "street-address" }) + "</div>" +
       '<div class="field-row">' + textField("zip", "PLZ", c.zip, { autocomplete: "postal-code", inputmode: "numeric" }) + textField("city", "Ort", c.city, { autocomplete: "address-level2" }) + textField("country", "Land", c.country, { autocomplete: "country-name" }) + "</div>" +
       '<div class="field-row">' + textField("phone", "Telefon", c.phone, { type: "tel", autocomplete: "tel" }) + textField("email", "E-Mail", c.email, { type: "email", autocomplete: "email" }) + "</div>" +
-      '<div class="field-row">' + textField("website", "Website", c.website, { placeholder: "https://www.beispiel.de" }) + textField("vatId", "USt-ID", c.vatId, { placeholder: "DE123456789" }) + "</div>" +
+      '<div class="field-row">' + textField("website", "Website", c.website, { type: "url", autocomplete: "url", placeholder: "https://www.beispiel.de" }) + textField("vatId", "USt-ID", c.vatId, { placeholder: "DE123456789" }) + "</div>" +
       '<div class="field-row">' +
-      textField("privacyUrl", "Datenschutzerklärung (URL)", c.privacyUrl, { placeholder: "https://www.beispiel.de/datenschutz", hint: "Erscheint im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
-      textField("imprintUrl", "Impressum (URL)", c.imprintUrl, { placeholder: "https://www.beispiel.de/impressum", hint: "Erscheint im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
+      textField("privacyUrl", "Datenschutzerklärung (URL)", c.privacyUrl, { type: "url", placeholder: "https://www.beispiel.de/datenschutz", hint: "Erscheint im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
+      textField("imprintUrl", "Impressum (URL)", c.imprintUrl, { type: "url", placeholder: "https://www.beispiel.de/impressum", hint: "Erscheint im Fuß des Kundenportals. Ohne Eintrag bleibt der Link dort weg." }) +
       "</div>" +
       "</section>" +
       '<section class="card stack" id="logo-card"><h2>Logo</h2>' +
@@ -449,7 +435,7 @@
       '<fieldset class="field-group"><legend>Eigene freie Tage</legend><div id="free-days" class="stack" data-error-for="freeDays">' + (c.freeDays || []).map(freeDayRowHtml).join("") + "</div>" +
       '<div class="toolbar"><button type="button" class="btn btn-ghost btn-sm" id="free-day-add">Freien Tag hinzufügen</button></div>' +
       '<p class="hint">Zum Beispiel 24.12. und 31.12. oder Betriebsurlaub als Zeitraum. „Bis“ leer heißt nur dieser Tag.</p></fieldset>' +
-      '<details><summary>Gesetzliche Feiertage ansehen</summary>' + holidaysHtml(holidays) + "</details>" +
+      '<details class="fold is-plain"><summary>Gesetzliche Feiertage ansehen</summary><div class="fold-body">' + holidaysHtml(holidays) + "</div></details>" +
       "</section>" +
       '<section class="card stack"><h2>Absender für Mails</h2>' +
       textField("senderName", "Absendername", c.senderName, { hint: "Steht in jeder Mail als Absender, z. B. „Muster IT Service“." }) +
@@ -492,19 +478,19 @@
         const val = (k) => form.querySelector('[name="hours.' + d + "." + k + '"]').value;
         body.hours[d] = { closed: !!form.querySelector('[name="hours.' + d + '.closed"]').checked, from: val("from"), to: val("to"), from2: val("from2"), to2: val("to2") };
       });
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       try {
         await api("/api/company", { method: "PUT", body });
         toast("Unternehmensdaten gespeichert.");
         await renderCompany();
       } catch (err) {
-        formError(form, err.message);
+        // Geschäftszeiten-Fehler an die Tageszeile hängen.
+        let mapped = null;
         if (err.fields) {
-          // Geschäftszeiten-Fehler an die Tageszeile hängen.
-          const mapped = {};
+          mapped = {};
           Object.entries(err.fields).forEach(([k, v]) => { mapped[k.startsWith("hours.") ? k + ".from" : k] = v; });
-          showFieldErrors(form, mapped);
         }
+        reportError(form, err, mapped);
         throw err; // die Leiste bleibt offen
       }
     };
@@ -525,8 +511,8 @@
     const errLine = (label, msg, at, okAt) => {
       if (!msg || (okAt && at && okAt > at)) return "";
       const f = friendly(msg);
-      return '<div class="fact"><dt>' + label + '</dt><dd><span class="badge badge-danger">! Fehler</span> ' +
-        (f.text ? escapeHtml(f.text) + ' <span class="muted small">(' + fmtDate(at) + ')</span><details><summary class="small">Meldung des Servers</summary><code class="small">' + escapeHtml(f.raw) + "</code></details>"
+      return '<div class="fact"><dt>' + label + '</dt><dd><span class="badge st-crit">! Fehler</span> ' +
+        (f.text ? escapeHtml(f.text) + ' <span class="muted small">(' + fmtDate(at) + ')</span><details class="fold is-plain"><summary class="small">Meldung des Servers</summary><div class="fold-body"><code class="small">' + escapeHtml(f.raw) + "</code></div></details>"
           : escapeHtml(f.raw) + ' <span class="muted small">(' + fmtDate(at) + ")</span>") + "</dd></div>";
     };
     return (
@@ -541,7 +527,7 @@
       errLine("Letzter Testfehler", rt.lastVerifyError, rt.lastVerifyErrorAt) +
       '<div class="fact"><dt>Verschlüsselung</dt><dd>' + encryptionBadge(v.encryption) + "</dd></div>" +
       ((v.inboundSkipped || []).length
-        ? '<div class="fact"><dt>Übersprungene Eingangsmails</dt><dd><span class="badge badge-warn">! ' + v.inboundSkipped.length + ' übersprungen</span> <a href="#skipped-h">Liste ansehen</a></dd></div>'
+        ? '<div class="fact"><dt>Übersprungene Eingangsmails</dt><dd><span class="badge st-warn">! ' + v.inboundSkipped.length + ' übersprungen</span> <a href="#skipped-h">Liste ansehen</a></dd></div>'
         : "") +
       '</dl><p class="test-result" role="status" aria-live="polite"></p></section>'
     );
@@ -549,10 +535,10 @@
   // Zustand der Verschlüsselung — Zeichen + Wort, nie nur Farbe.
   function encryptionBadge(e) {
     if (!e) return "—";
-    if (e.level === "error") return '<span class="badge badge-danger">! Problem</span>';
-    if (e.locked) return '<span class="badge badge-warn">! Werte unlesbar</span>';
-    if (e.rotationPending) return '<span class="badge badge-warn">! Umschlüsselung ausstehend</span>';
-    return '<span class="badge badge-ok">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
+    if (e.level === "error") return '<span class="badge st-crit">! Problem</span>';
+    if (e.locked) return '<span class="badge st-warn">! Werte unlesbar</span>';
+    if (e.rotationPending) return '<span class="badge st-warn">! Umschlüsselung ausstehend</span>';
+    return '<span class="badge st-ok">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
   }
   function encryptionCallout(e) {
     if (!e || e.level === "ok") return "";
@@ -567,7 +553,7 @@
       '<details class="fold card" id="encryption-card"' + (e.level === "ok" ? "" : " open") + '><summary>Verschlüsselung der Geheimnisse <span class="fold-count">' + encryptionBadge(e) + "</span></summary>" +
       '<p class="muted small">Passwörter und Schlüssel werden mit AES-256-GCM verschlüsselt gespeichert. Nach einem Schlüsseltausch (Anleitung: Betriebshandbuch „Schlüsselrotation“) werden alle Werte beim Neustart automatisch unter den neuen Schlüssel gebracht — oder hier von Hand.</p>' +
       '<dl class="facts">' +
-      '<div class="fact"><dt>Aktiver Schlüssel</dt><dd>' + (e.activeKid ? "<code>" + escapeHtml(e.activeKid) + "</code>" : '<span class="badge badge-danger">! fehlt</span>') + "</dd></div>" +
+      '<div class="fact"><dt>Aktiver Schlüssel</dt><dd>' + (e.activeKid ? "<code>" + escapeHtml(e.activeKid) + "</code>" : '<span class="badge st-crit">! fehlt</span>') + "</dd></div>" +
       '<div class="fact"><dt>Frühere Schlüssel</dt><dd>' + (e.retiredKids.length ? e.retiredKids.map((k) => "<code>" + escapeHtml(k) + "</code>").join(" ") : "keine") + "</dd></div>" +
       '<div class="fact"><dt>Gespeicherte Geheimnisse</dt><dd>' + (inv.total || 0) + " gesamt · " + (inv.active || 0) + " aktuell · " + ((inv.retired || 0) + (inv.legacy || 0)) + " ausstehend · " + (inv.unreadable || 0) + " unlesbar</dd></div>" +
       '<div class="fact"><dt>Letzte Umschlüsselung</dt><dd>' + (last ? fmtDate(last.at) + " · " + last.rekeyed + " umgeschlüsselt" + (last.failed ? ", " + last.failed + " nicht lesbar" : "") + ' <span class="muted small">(' + escapeHtml(last.actor) + ")</span>" : "—") + "</dd></div>" +
@@ -716,8 +702,8 @@
     const v = await api("/api/mail");
     mailState = v;
     actionsEl.innerHTML =
-      '<button type="button" class="btn btn-secondary" id="btn-verify">' + ICON.plug + " Verbindung testen</button>" +
-      '<button type="button" class="btn btn-secondary" id="btn-testmail">' + ICON.mail + " Testmail an mich</button>";
+      '<button type="button" class="btn btn-secondary" id="btn-verify">' + stackIcon("plug") + " Verbindung testen</button>" +
+      '<button type="button" class="btn btn-secondary" id="btn-testmail">' + stackIcon("mail") + " Testmail an mich</button>";
     view.innerHTML =
       '<div class="stack-lg">' +
       encryptionCallout(v.encryption) +
@@ -768,11 +754,11 @@
     try {
       const r = await api(url, { method: "POST", body: {} });
       if (r.ok === false) throw Object.assign(new Error(r.error || "Fehlgeschlagen"), { data: r });
-      out.innerHTML = '<span class="badge badge-ok">✓ Erfolgreich</span> ' + escapeHtml(r.detail || (r.to ? "Testmail an " + r.to + " gesendet." : ""));
+      out.innerHTML = '<span class="badge st-ok">✓ Erfolgreich</span> ' + escapeHtml(r.detail || (r.to ? "Testmail an " + r.to + " gesendet." : ""));
       toast(r.to ? "Testmail an " + r.to + " gesendet." : "Verbindung in Ordnung.");
     } catch (err) {
       const f = window.settingsMailErrors ? window.settingsMailErrors.friendlyMailError(err.message) : { text: "", raw: err.message };
-      out.innerHTML = '<span class="badge badge-danger">! Fehlgeschlagen</span> ' + escapeHtml(f.text || f.raw) + (f.text ? '<details><summary class="small">Meldung des Servers</summary><code class="small">' + escapeHtml(f.raw) + "</code></details>" : "");
+      out.innerHTML = '<span class="badge st-crit">! Fehlgeschlagen</span> ' + escapeHtml(f.text || f.raw) + (f.text ? '<details class="fold is-plain"><summary class="small">Meldung des Servers</summary><div class="fold-body"><code class="small">' + escapeHtml(f.raw) + "</code></div></details>" : "");
     } finally {
       btn.disabled = false;
     }
@@ -811,7 +797,7 @@
       if (kind === "m365") {
         body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), dmarcFolder: val("m365.dmarcFolder"), clearSecret: chk("m365.clearSecret") };
       }
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       try {
         try {
           await api("/api/mail", { method: "PUT", body });
@@ -828,10 +814,7 @@
         toast("E-Mail-Konnektor gespeichert.");
         await renderMail();
       } catch (err) {
-        if (err.message !== "abgebrochen") {
-          formError(form, err.message);
-          if (err.fields) showFieldErrors(form, err.fields);
-        }
+        if (err.message !== "abgebrochen") reportError(form, err);
         throw err; // die Leiste bleibt offen
       }
     };
@@ -897,7 +880,7 @@
       view.innerHTML = '<p class="field-error">Die Abrechnungsvorlagen konnten nicht geladen werden.</p>';
       return;
     }
-    window.settingsBilling.render(view, { api, escapeHtml, toast, secretField, showFieldErrors, formError, fmtDate });
+    window.settingsBilling.render(view, { api, escapeHtml, toast, secretField, reportError, fmtDate });
   }
 
   // Chat-Kanäle (P14: Teams, Slack, Mattermost, generisch als dritter Benachrichtigungskanal): eigene
@@ -921,7 +904,7 @@
       view.innerHTML = '<p class="field-error">Die Kanäle konnten nicht geladen werden.</p>';
       return;
     }
-    await window.settingsChat.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors, formError, actionsEl });
+    await window.settingsChat.render(view, { api, escapeHtml, toast, fmtDate, secretField, reportError, actionsEl });
   }
 
   // Microsoft 365 (App-Registrierung, Tenant je Kunde): eigene Datei wie roles.js.
@@ -945,7 +928,7 @@
       return;
     }
     const rest = location.hash.replace(/^#\/?/, "").split("/").slice(1).join("/");
-    await window.settingsM365.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors }, rest);
+    await window.settingsM365.render(view, { api, escapeHtml, toast, fmtDate, secretField, reportError }, rest);
   }
 
   // System (Rotationsstand der Geheimnisse): eigene Datei wie chat.js.
@@ -990,7 +973,7 @@
     const ok = await loadUsersScript();
     if (!ok || !window.settingsUsers || typeof window.settingsUsers.render !== "function") {
       view.innerHTML =
-        '<div class="empty-state">' + ICON.users +
+        '<div class="empty-state">' + stackIcon("users", 32) +
         "<h2>Benutzer</h2>" +
         "<p>Die Benutzerverwaltung ist in dieser Installation noch nicht eingerichtet. Bis dahin werden Benutzer und Gruppen im Authentik-Admin-Panel gepflegt.</p>" +
         '<p><a class="btn btn-secondary" href="#" data-link="admin" target="_blank" rel="noopener">Admin-Panel öffnen</a></p>' +
@@ -999,7 +982,7 @@
       return;
     }
     view.innerHTML = "";
-    await window.settingsUsers.render(view, { setLeaveGuard: (fn) => { leaveGuard = fn; }, api, me, escapeHtml, toast, fmtDate, secretField, showFieldErrors, actionsEl, mailConfigured: me.mailConfigured });
+    await window.settingsUsers.render(view, { setLeaveGuard: (fn) => { leaveGuard = fn; }, api, me, escapeHtml, toast, fmtDate, secretField, actionsEl, mailConfigured: me.mailConfigured });
   }
 
   // --- Apps und Kundenstamm ---------------------------------------------------------------------------
@@ -1043,7 +1026,7 @@
     view.innerHTML =
       '<section class="card stack" id="tool-customers" aria-labelledby="tool-customers-h">' +
       '<div class="card-head"><h2 id="tool-customers-h">Kundenakte</h2><a class="btn btn-ghost btn-sm" href="' + escapeHtml(appHref("customers", "")) + '">Kundenstamm öffnen</a></div>' +
-      '<div id="customers-tool-body"><div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div></div>' +
+      '<div id="customers-tool-body">' + loadingBox() + "</div>" +
       "</section>";
     await loadCustomersTool();
   }
@@ -1128,9 +1111,9 @@
     syncOptions();
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       const label = form.elements.label.value.trim();
-      if (!label) return formError(form, "Bitte eine Bezeichnung eingeben.");
+      if (!label) return stackDialog.fieldError(form, "Bitte eine Bezeichnung eingeben.", form.elements.label);
       const body = { label, type: typeSel.value, required: form.elements.required.checked, order: Number(form.elements.order.value) || 0 };
       if (typeSel.value === "select") body.options = form.elements.options.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       try {
@@ -1142,7 +1125,7 @@
         document.getElementById("field-new-order").value = nextFieldOrder();
         form.elements.label.focus();
       } catch (err) {
-        formError(form, err.message);
+        reportError(form, err);
       }
     });
   }
@@ -1210,7 +1193,7 @@
     form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancel(); } });
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       const body = { label: form.elements.label.value.trim(), type: typeSel.value, required: form.elements.required.checked, order: Number(form.elements.order.value) || 0 };
       if (typeSel.value === "select") body.options = form.elements.options.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
       try {
@@ -1218,7 +1201,7 @@
         toast("Zusatzfeld gespeichert.");
         await reloadFields();
       } catch (err) {
-        formError(form, err.message);
+        reportError(form, err);
       }
     });
   }
@@ -1244,7 +1227,7 @@
   function wireCustomersSettings() {
     const form = document.getElementById("customers-settings-form");
     const save = async () => {
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       try {
         await api("/api/tools/customers/settings", {
           method: "PUT",
@@ -1253,7 +1236,7 @@
         toast("Kundenstamm-Einstellungen gespeichert.");
         await loadCustomersTool();
       } catch (err) {
-        formError(form, err.message);
+        reportError(form, err);
         throw err;
       }
     };
@@ -1261,9 +1244,9 @@
     const tagForm = document.getElementById("tag-new-form");
     tagForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      formError(tagForm, "");
+      stackDialog.clearFieldError(tagForm);
       const name = tagForm.elements.name.value.trim();
-      if (!name) return formError(tagForm, "Bitte einen Namen eingeben.");
+      if (!name) return stackDialog.fieldError(tagForm, "Bitte einen Namen eingeben.", tagForm.elements.name);
       try {
         await api("/api/tools/customers/tags", { method: "POST", body: { name, color: tagForm.elements.color.value } });
         toast("Tag „" + name + "“ angelegt.");
@@ -1271,7 +1254,7 @@
         tagForm.reset();
         tagForm.elements.name.focus();
       } catch (err) {
-        formError(tagForm, err.message);
+        reportError(tagForm, err);
       }
     });
   }
@@ -1331,13 +1314,13 @@
     form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancel(); } });
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       try {
         await api("/api/tools/customers/tags/" + encodeURIComponent(t.name), { method: "PUT", body: { name: nameInput.value.trim(), color: form.elements.color.value } });
         toast("Tag gespeichert.");
         await reloadTags();
       } catch (err) {
-        formError(form, err.message);
+        reportError(form, err);
       }
     });
   }
@@ -1398,10 +1381,10 @@
     return entries
       .map((e) => {
         const detail = e.before || e.after
-          ? '<details><summary>Details</summary><div class="audit-diff">' +
+          ? '<details class="fold is-plain"><summary>Details</summary><div class="fold-body"><div class="audit-diff">' +
             (e.before ? '<div><div class="small muted">vorher</div><pre>' + escapeHtml(JSON.stringify(e.before, null, 2)) + "</pre></div>" : "") +
             (e.after ? '<div><div class="small muted">nachher</div><pre>' + escapeHtml(JSON.stringify(e.after, null, 2)) + "</pre></div>" : "") +
-            "</div></details>"
+            "</div></div></details>"
           : "—";
         return "<tr><td class=\"nowrap\">" + fmtDateSeconds(e.ts) + "</td><td>" + escapeHtml(e.actor) + "</td><td>" + escapeHtml(ACTION_LABELS[e.action] || e.action) + "</td><td>" + escapeHtml(e.target || "—") + "</td><td>" + detail + "</td></tr>";
       })
@@ -1421,10 +1404,10 @@
   function eventStateCell(p) {
     if (p.source === "none") return '<span class="badge">– keine Meldung</span>';
     if (p.source === "off") return '<span class="badge">– aus</span>';
-    if (p.source === "unreachable") return '<span class="badge badge-danger">✕ nicht erreichbar</span>';
-    if (p.dead > 0) return '<span class="badge badge-warn">! ' + p.dead + " nicht zugestellt</span>";
+    if (p.source === "unreachable") return '<span class="badge st-crit">✕ nicht erreichbar</span>';
+    if (p.dead > 0) return '<span class="badge st-warn">! ' + p.dead + " nicht zugestellt</span>";
     if (p.pending > 0) return '<span class="badge badge-info">– ' + p.pending + " unterwegs</span>";
-    return '<span class="badge badge-ok">✓ zugestellt</span>';
+    return '<span class="badge st-ok">✓ zugestellt</span>';
   }
   // Anzeigename einer App aus der einen Namensliste (shared/links.js APP_NAMES), nie der Slug.
   function appDisplayName(slug) {
@@ -1553,6 +1536,6 @@
       route();
     })
     .catch((err) => {
-      view.innerHTML = '<div class="callout callout-danger">! Einstellungen konnten nicht geladen werden: ' + escapeHtml(err.message) + "</div>";
+      view.innerHTML = '<div class="callout callout-danger">! Einstellungen konnten nicht geladen werden: ' + escapeHtml(friendlyFetchError(err)) + "</div>";
     });
 })();

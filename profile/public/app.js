@@ -34,14 +34,20 @@ function todayIso() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// TX-03: Netz-, Sitzungs- und Neustartfehler sagen, was zu tun ist (friendlyFetchError, shared/dialog.js).
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    method: options.method || "GET",
-    headers: options.body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: options.method || "GET",
+      headers: options.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch (err) {
+    throw new Error(friendlyFetchError(err));
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
@@ -121,11 +127,13 @@ async function load() {
   } catch (err) {
     nameEl.removeAttribute("aria-busy");
     emailEl.removeAttribute("aria-busy");
-    flash(form, "Profil konnte nicht geladen werden.");
+    // AX-05: bleibt stehen und wird angesagt (flash() verschwindet nach 3 s).
+    stackDialog.fieldError(form, "Profil konnte nicht geladen werden. " + err.message, undefined, { focus: false });
   }
 }
 
 async function save(formEl, okText) {
+  stackDialog.clearFieldError(formEl);
   flash(formEl, "Speichere …");
   try {
     await api("/api/profile", { method: "PUT", body: collect() });
@@ -133,8 +141,9 @@ async function save(formEl, okText) {
     flash(formEl, okText);
     loadVcard();
   } catch (err) {
-    // Bei einer abgelehnten Eingabe (400) steht hier, WARUM — nicht nur „Fehler beim Speichern".
-    flash(formEl, err.message || "Fehler beim Speichern.");
+    // Bei einer abgelehnten Eingabe (400) steht hier, WARUM; angesagt (role="alert"), nicht nur im Statusfeld (AX-05).
+    flash(formEl, "");
+    stackDialog.fieldError(formEl, err.message || friendlyFetchError(err));
   }
 }
 
@@ -257,7 +266,7 @@ async function loadVcard() {
   const area = $("vcard-area");
   try {
     const res = await fetch("/api/vcard-qr");
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     area.removeAttribute("role");
     area.removeAttribute("aria-busy");
     if (!res.ok) {
@@ -285,10 +294,11 @@ async function loadVcard() {
   } catch (err) {
     area.removeAttribute("role");
     area.removeAttribute("aria-busy");
-    area.innerHTML = `<p class="muted">Fehler beim Laden.</p>`;
+    area.innerHTML = `<p class="muted">Die Visitenkarte konnte nicht geladen werden. ${escapeHtml(friendlyFetchError(err))}</p>`;
   }
 }
 
+$("vcard-loading").textContent = stackText.LOADING;
 load().then(loadColleagues);
 loadNotifications();
 loadSecurity();
@@ -301,8 +311,16 @@ loadVcard();
 // deshalb aktualisiert diese Funktion aria-selected/tabIndex selbst, statt sich auf einen frischen
 // render() zu verlassen (siehe Kommentar in shared/tablist.js).
 const PROFILE_TABS = ["kontakt", "benachrichtigungen", "sicherheit", "abwesenheit", "visitenkarte"];
-function activateProfileTab(id, { updateHash = false, focus = false } = {}) {
+const TAB_LABELS = { kontakt: "Kontakt", benachrichtigungen: "Benachrichtigungen", sicherheit: "Sicherheit", abwesenheit: "Abwesenheit", visitenkarte: "Visitenkarte" };
+// AX-07: jeder Reiter bekommt seinen Titel („Sicherheit · Mein Profil · Marke“); die Überschrift der Seite bleibt gleich.
+let activeTab = PROFILE_TABS[0];
+function setTabTitle() {
+  if (!window.stack) return;
+  document.title = TAB_LABELS[activeTab] + " · " + window.stack.appName("profile") + " · " + window.stack.name;
+}
+function activateProfileTab(id, { focus = false } = {}) {
   if (!PROFILE_TABS.includes(id)) id = PROFILE_TABS[0];
+  activeTab = id;
   PROFILE_TABS.forEach((key) => {
     const tab = $("tab-" + key);
     const isActive = key === id;
@@ -311,13 +329,12 @@ function activateProfileTab(id, { updateHash = false, focus = false } = {}) {
     tab.tabIndex = isActive ? 0 : -1;
     $(key).hidden = !isActive;
   });
-  if (updateHash) history.replaceState(null, "", "#" + id);
+  setTabTitle();
   if (focus) $("tab-" + id).focus();
 }
-wireTablist($("profile-tabs"), (tab) => activateProfileTab(tab.dataset.tab, { updateHash: true, focus: true }));
-// Nur bekannte Reiter: der Skip-Link springt nach #main — das darf nicht auf „Kontakt" zurückschalten.
-window.addEventListener("hashchange", () => {
-  const id = location.hash.slice(1);
-  if (PROFILE_TABS.includes(id)) activateProfileTab(id);
-});
+// Adresse „#sicherheit“ (ohne Schrägstrich, wie bisher) schreibt und liest shared/tablist.js (WZ-04); der Skip-Link
+// („#main“) und unbekannte Adressen lassen den Reiter stehen. Aus der Adresse (Laden, Zurück, Link) kein Fokus (AX-07).
+wireTablist($("profile-tabs"), (tab, info) => activateProfileTab(tab.dataset.tab, { focus: !info || info.source !== "hash" }), { hash: { prefix: "#" } });
 activateProfileTab(location.hash.slice(1));
+// links.js setzt den Titel erst nach dem Laden der Seite: danach wieder den des Reiters.
+document.addEventListener("DOMContentLoaded", setTabTitle);

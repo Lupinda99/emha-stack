@@ -5,51 +5,10 @@
 //     ctx        optional: { toast(text, kind?), apiBase = "/api/users" }
 //
 // Bausteine aus /shared: tokens.css (.toolbar, .data-table, .sidepanel, .badge, .field …),
-// dialog.js (window.stackDialog.trap/release). Status nie nur per Farbe (Zeichen + Wort).
+// dialog.js (window.stackDialog.trap/release, fieldError), icons.js, copy.js. Status nie nur per Farbe (Zeichen + Wort).
+// Eigene Regeln dieses Bereichs (.su-*) stehen in styles.css.
 (function () {
   "use strict";
-
-  const ICON = {
-    plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
-    close: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
-    eye: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
-    copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
-    check: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
-  };
-
-  // Nur was tokens.css nicht hat: Modulraster im Panel und schmale Tabellen (390 px).
-  const STYLE = `
-.su-modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-2) var(--space-4); }
-.su-modules label { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
-.su-modules label input { margin-top: 3px; }
-.su-hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
-.su-mods { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.su-table tbody tr { cursor: pointer; }
-.su-table tbody tr:hover { background: var(--accent-wash); }
-.su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.su-modules + .hint { margin-top: var(--space-2); }
-.su-section .field-error:empty { display: none; }
-/* Anlegen: Knöpfe bleiben am unteren Panelrand sichtbar, auch wenn die Modulliste lang ist. */
-.su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--surface-raised); border-top: 1px solid var(--border-default, var(--border)); }
-.su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-default, var(--border)); }
-.su-section > h3 { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
-.su-toolbar .field { min-width: 0; }
-.su-search { flex: 1 1 220px; max-width: 480px; }
-.su-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
-.su-nowrap { white-space: nowrap; }
-.su-result:not(:empty) { margin-bottom: var(--space-4); }
-@media (max-width: 640px) {
-  .su-col-email, .su-col-login, .su-col-user { display: none; }
-  .su-search { flex-basis: 100%; max-width: none; }
-}`;
-
-  function injectStyle() {
-    if (document.getElementById("settings-users-style")) return;
-    const el = document.createElement("style");
-    el.id = "settings-users-style";
-    el.textContent = STYLE;
-    document.head.appendChild(el);
-  }
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -78,10 +37,30 @@
     return `${parts[0][0]}.${parts[parts.length - 1]}`;
   }
 
+  // Fehlerobjekt aus einer Serverantwort. Die Routen antworten mit { error: <Code>, message: <Text> }:
+  // der lesbare Text gewinnt (auch bei 502, dort steht z. B. „Dienstkonto fehlt ein Recht“); ein reiner
+  // Code ohne Text (roles: „ungueltig“, „name-vergeben“) wird nie angezeigt, dann greift die gemeinsame Meldung.
+  function httpFail(res, data) {
+    data = data && typeof data === "object" ? data : {};
+    const text = typeof data.message === "string" ? data.message.trim() : "";
+    let err;
+    if (text) {
+      err = new Error(text);
+      err.status = res ? res.status : 0;
+      err.data = data;
+    } else {
+      const isCode = typeof data.error === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(data.error);
+      const fieldsOnly = isCode && data.fields && typeof data.fields === "object";
+      err = friendlyFetchError.httpError(res, isCode ? { ...data, error: fieldsOnly ? "Bitte die markierten Felder prüfen." : undefined } : data);
+    }
+    err.code = data.error;
+    err.fields = data.fields;
+    return err;
+  }
+
   function render(container, ctx) {
     ctx = ctx || {};
     const apiBase = ctx.apiBase || "/api/users";
-    injectStyle();
 
     const state = { data: null, roles: null, scopes: null, scopeError: null, q: "", status: "alle", module: "", internal: false, error: null };
     let panel = null;
@@ -94,20 +73,19 @@
 
     async function api(path, opts) {
       opts = opts || {};
-      const res = await fetch(apiBase + path, {
-        method: opts.method || "GET",
-        headers: opts.body ? { "content-type": "application/json" } : undefined,
-        body: opts.body ? JSON.stringify(opts.body) : undefined,
-        credentials: "same-origin",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const err = new Error(data.message || data.error || `Fehler (${res.status})`);
-        err.status = res.status;
-        err.code = data.error;
-        err.fields = data.fields;
-        throw err;
+      let res;
+      try {
+        res = await fetch(apiBase + path, {
+          method: opts.method || "GET",
+          headers: opts.body ? { "content-type": "application/json" } : undefined,
+          body: opts.body ? JSON.stringify(opts.body) : undefined,
+          credentials: "same-origin",
+        });
+      } catch (err) {
+        throw new Error(friendlyFetchError(err));
       }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw httpFail(res, data);
       return data;
     }
 
@@ -167,7 +145,7 @@
       renderList();
     });
     if (ctx.actionsEl) {
-      ctx.actionsEl.innerHTML = '<button type="button" class="btn btn-primary" id="su-new-hdr" data-shortcut="new">' + ICON.plus + " Benutzer anlegen</button>";
+      ctx.actionsEl.innerHTML = '<button type="button" class="btn btn-primary" id="su-new-hdr" data-shortcut="new">' + stackIcon("plus") + " Benutzer anlegen</button>";
       ctx.actionsEl.querySelector("#su-new-hdr").addEventListener("click", (e) => openPanel(null, e.currentTarget));
     }
 
@@ -205,7 +183,7 @@
     }
 
     function statusCell(u) {
-      return u.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>';
+      return u.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>';
     }
 
     function modsCell(u) {
@@ -224,14 +202,14 @@
       const roleIds = (state.roles && state.roles.assignments[String(u.username)]) || [];
       for (const id of roleIds) {
         const r = state.roles.roles.find((x) => x.id === id);
-        if (r) chips.push(`<span class="badge badge-ok">Rolle: ${esc(r.name)}</span>`);
+        if (r) chips.push(`<span class="badge st-ok">Rolle: ${esc(r.name)}</span>`);
       }
       // Eigener Kundenkreis (übersteuert die Rollen); den wirksamen zeigt das Panel.
       const own = state.scopes && state.scopes.users[String(u.username)];
       if (own) {
         const n = own.customers.length + own.groups.length;
         const text = own.mode === "alle" ? "alle Kunden" : n ? `${own.customers.length} Kunden, ${own.groups.length} Gruppen` : "kein Kunde";
-        chips.push(`<span class="badge badge-warn">Kundenkreis: ${esc(text)}</span>`);
+        chips.push(`<span class="badge st-warn">Kundenkreis: ${esc(text)}</span>`);
       }
       if (!chips.length) chips.push('<span class="muted">keine</span>');
       return `<div class="su-mods">${chips.join("")}</div>`;
@@ -310,14 +288,19 @@
     // Rollen liegen unter /api/roles (routes/roles.js), nicht unter /api/users.
     async function rolesApi(path, opts) {
       opts = opts || {};
-      const res = await fetch("/api/roles" + path, {
-        method: opts.method || "GET",
-        headers: opts.body ? { "content-type": "application/json" } : undefined,
-        body: opts.body ? JSON.stringify(opts.body) : undefined,
-        credentials: "same-origin",
-      });
+      let res;
+      try {
+        res = await fetch("/api/roles" + path, {
+          method: opts.method || "GET",
+          headers: opts.body ? { "content-type": "application/json" } : undefined,
+          body: opts.body ? JSON.stringify(opts.body) : undefined,
+          credentials: "same-origin",
+        });
+      } catch (err) {
+        throw new Error(friendlyFetchError(err));
+      }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw httpFail(res, data);
       return data;
     }
 
@@ -346,7 +329,7 @@
         return `<section class="su-section su-scope-form stack">${head}<div class="callout callout-warn" role="note">! Kundenkreis kann gerade nicht geladen werden${state.scopeError ? ` (${esc(state.scopeError)})` : ""}.</div><div class="su-scope-effective"></div></section>`;
       }
       const editor = readonly ? "" : window.settingsScopes.editorHtml({ id: "su-scope", draft, catalog: state.scopes, userMode: true, hideLegend: true }); // die Überschrift steht schon über dem Abschnitt
-      return `<section class="su-section su-scope-form stack">${head}${editor}<div class="su-scope-effective"><p class="muted">Lädt …</p></div></section>`;
+      return `<section class="su-section su-scope-form stack">${head}${editor}<div class="su-scope-effective"><p class="muted">${stackText.LOADING}</p></div></section>`;
     }
 
     // Was darf dieser Benutzer? Aus der Auskunft von /api/roles/user/:name, nach App gruppiert.
@@ -377,7 +360,7 @@
           <h3>Rollen</h3>
           <p class="hint">Rollen regeln, was der Benutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du unter Benutzer › <a href="#/benutzer/rollen">Rollen</a> ein.</p>
           <div class="su-roles">${boxes || '<p class="muted">Noch keine Rollen angelegt.</p>'}</div>
-          <div class="su-effective-box"><p class="muted">Lädt …</p></div>
+          <div class="su-effective-box"><p class="muted">${stackText.LOADING}</p></div>
         </section>`;
     }
 
@@ -412,8 +395,7 @@
     function fieldHtml(id, label, value, attrs) {
       return `<div class="field">
         <label for="${id}">${label}</label>
-        <input id="${id}" name="${id.replace(/^su-f-/, "")}" value="${esc(value || "")}" ${attrs || ""} aria-describedby="${id}-err">
-        <p class="field-error" id="${id}-err"></p>
+        <input id="${id}" name="${id.replace(/^su-f-/, "")}" value="${esc(value || "")}" ${attrs || ""}>
       </div>`;
     }
 
@@ -438,9 +420,8 @@
         .join("");
       return `<fieldset class="field-group">
           <legend>Apps</legend>
-          <div class="su-modules">${mods || '<p class="muted">Keine App-Gruppen (tool-*) in Authentik gefunden.</p>'}</div>
+          <div class="su-modules" data-error-for="modules">${mods || '<p class="muted">Keine App-Gruppen (tool-*) in Authentik gefunden.</p>'}</div>
           ${state.data.modules.some((m) => m.open) ? '<p class="hint">„für alle offen“: Zugang haben alle Mitarbeiter; die Gruppe steuert Zuständigkeit und Benachrichtigungen.</p>' : ""}
-          <p class="field-error" id="su-f-modules-err"></p>
         </fieldset>
         <label class="cluster"><input type="checkbox" name="admin" ${u && u.admin ? "checked" : ""} ${adminLocked ? "disabled" : ""}>
           <span><strong>Administrator</strong><span class="su-hint">${esc(adminHint)}</span></span></label>`;
@@ -456,8 +437,8 @@
           <div class="input-with-actions">
             <label class="sr-only" for="su-link">Einmal-Link</label>
             <input id="su-link" type="password" class="mono" readonly value="${esc(invite.link)}">
-            <button type="button" class="btn-icon su-reveal" aria-label="Link anzeigen" aria-pressed="false" title="Anzeigen">${ICON.eye}</button>
-            <button type="button" class="btn-icon su-copy" aria-label="Link kopieren" title="Kopieren">${ICON.copy}</button>
+            <button type="button" class="btn-icon su-reveal" aria-label="Link anzeigen" aria-pressed="false" title="Anzeigen">${stackIcon("eye")}</button>
+            <button type="button" class="btn-icon su-copy" aria-label="Link kopieren" title="Kopieren">${stackIcon("copy")}</button>
           </div>
         </div>`;
     }
@@ -465,42 +446,14 @@
     function wireLinkBox(scope) {
       const input = scope.querySelector("#su-link");
       if (!input) return;
-      scope.querySelector(".su-reveal").addEventListener("click", (e) => {
-        const show = input.type === "password";
-        input.type = show ? "text" : "password";
-        e.currentTarget.setAttribute("aria-pressed", String(show));
-        e.currentTarget.setAttribute("aria-label", show ? "Link verbergen" : "Link anzeigen");
-      });
-      scope.querySelector(".su-copy").addEventListener("click", async (e) => {
-        const btn = e.currentTarget;
-        try {
-          await navigator.clipboard.writeText(input.value);
-          btn.innerHTML = ICON.check;
-          toast("Link kopiert.");
-          setTimeout(() => (btn.innerHTML = ICON.copy), 1500);
-        } catch {
-          input.type = "text";
-          input.select();
-          toast("Kopieren nicht möglich – Link ist markiert.", "warn");
-        }
-      });
+      // Aufdecken (aria-pressed, nach 30 s wieder maskiert) und Kopieren (Häkchen + „Kopiert“, Ansage): shared/copy.js.
+      stackReveal(scope.querySelector(".su-reveal"), input);
+      const copyBtn = scope.querySelector(".su-copy");
+      copyBtn.addEventListener("click", () => stackCopy(copyBtn, () => input.value, { announce: "Link kopiert" }));
     }
 
-    function showFieldErrors(scope, fields) {
-      scope.querySelectorAll(".field-error").forEach((p) => (p.textContent = ""));
-      scope.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
-      let first = null;
-      for (const [k, msg] of Object.entries(fields || {})) {
-        const p = scope.querySelector(`#su-f-${k}-err`);
-        if (p) p.textContent = msg;
-        const input = scope.querySelector(`#su-f-${k}`);
-        if (input) {
-          input.setAttribute("aria-invalid", "true");
-          first = first || input;
-        }
-      }
-      if (first) first.focus();
-    }
+    // Serverfehler am Feld (name, username, email) bzw. in der Formularzeile — angesagt und mit dem Feld verbunden.
+    const showFieldErrors = (scope, fields) => window.stackDialog.fieldError(scope, fields || {});
 
     function readAccess(scope) {
       return {
@@ -529,7 +482,7 @@
       el.innerHTML = `
         <div class="sidepanel-head">
           <h2 id="su-panel-title">${esc(title)}</h2>
-          <button type="button" class="icon-btn su-close" aria-label="Schließen">${ICON.close}</button>
+          <button type="button" class="icon-btn su-close" aria-label="Schließen">${stackIcon("close")}</button>
         </div>
         <div class="sidepanel-body">
           <div class="su-result"></div>
@@ -772,5 +725,5 @@
     return { reload: load, destroy: removePanel };
   }
 
-  window.settingsUsers = { render, _suggestUsername: suggestUsername };
+  window.settingsUsers = { render, _suggestUsername: suggestUsername, _httpFail: httpFail };
 })();

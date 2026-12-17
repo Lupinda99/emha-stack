@@ -6,7 +6,7 @@
   "use strict";
 
   function render(container, ctx) {
-    const { api, escapeHtml: esc, toast, secretField, showFieldErrors, formError, fmtDate } = ctx;
+    const { api, escapeHtml: esc, toast, secretField, reportError, fmtDate } = ctx;
     const state = { templates: [], kinds: {}, csvColumns: {}, placeholders: [], defaults: {}, editing: null };
 
     container.innerHTML = `
@@ -29,10 +29,10 @@
 
     function statusHtml(t) {
       if (!t.active) return '<span class="badge">– Inaktiv</span>';
-      if (!t.capabilities.push) return '<span class="badge badge-ok">✓ bereit</span>';
+      if (!t.capabilities.push) return '<span class="badge st-ok">✓ bereit</span>';
       if (!t.hasSecret) return '<span class="badge">– Schlüssel fehlt (Demo-Modus)</span>';
-      if (t.checkOk === true) return `<span class="badge badge-ok">✓ verbunden</span> <span class="muted">geprüft ${esc(fmtDate(t.checkedAt))}</span>`;
-      if (t.checkOk === false) return `<span class="badge badge-danger">✕ Fehler</span> <span class="muted">${esc(t.checkError || "")}</span>`;
+      if (t.checkOk === true) return `<span class="badge st-ok">✓ verbunden</span> <span class="muted">geprüft ${esc(fmtDate(t.checkedAt))}</span>`;
+      if (t.checkOk === false) return `<span class="badge st-crit">✕ Fehler</span> <span class="muted">${esc(t.checkError || "")}</span>`;
       return '<span class="badge">– nicht geprüft</span>';
     }
 
@@ -47,7 +47,7 @@
         <tbody>${state.templates.map((t) => `<tr data-row-menu="">
           <td data-label="Name"><button type="button" class="row-link" data-bt-edit="${t.id}">${esc(t.name)}</button></td>
           <td data-label="Art">${esc(t.kindLabel)}</td>
-          <td data-label="Standard">${t.isDefault ? '<span class="badge badge-ok">✓ Standard</span>' : '<span class="muted">—</span>'}</td>
+          <td data-label="Standard">${t.isDefault ? '<span class="badge st-ok">✓ Standard</span>' : '<span class="muted">—</span>'}</td>
           <td data-label="Zustand">${statusHtml(t)}</td>
           <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml("Aktionen für " + t.name) : ""}<div data-row-actions hidden>
             ${t.isDefault || !t.active ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-bt-default="${t.id}">Als Standard festlegen</button>`}
@@ -214,7 +214,7 @@
     }
 
     async function save(form, t) {
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       const kind = form.querySelector("#bt-kind").value;
       const body = { name: form.querySelector("#bt-name").value, kind, config: readConfig(form, kind), active: form.querySelector('[name="active"]').checked };
       const secretEl = form.querySelector('[name="secret"]');
@@ -227,8 +227,7 @@
         closeEditor();
         await load();
       } catch (err) {
-        if (err.fields) showFieldErrors(form, err.fields);
-        formError(form, err.message);
+        reportError(form, err);
       }
     }
 

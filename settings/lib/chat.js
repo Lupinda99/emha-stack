@@ -337,7 +337,7 @@ function createChat({ db, sender = S.createSender(), schedule = defaultSchedule,
     }
   }
 
-  const describe = (res, row) => `${res.error || "Fehler"} (${res.host || row.url_hint || "?"})`;
+  const describe = (res, row) => `${res.error || "Zustellung fehlgeschlagen"} (${res.host || row.url_hint || "?"})`;
 
   // Zustellung je Art: Webhooks per JSON-POST (SSRF-geprüft im sender); ntfy über die JSON-Schnittstelle
   // am Server (Thema = Pfad der Adresse); E-Mail über den zentralen Konnektor.
