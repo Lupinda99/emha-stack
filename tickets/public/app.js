@@ -2617,8 +2617,8 @@ async function openTicketDialog(existing, template, prefill) {
     return;
   }
   wireDialogForm(overlay, "#ticket-form", async () => {
-    if (!customerSel.value) { stackDialog.fieldError(overlay, "Bitte einen Kunden wählen."); customerSel.focus(); return; }
-    if (!overlay.querySelector("#tf-title").value.trim()) { stackDialog.fieldError(overlay, "Titel erforderlich."); overlay.querySelector("#tf-title").focus(); return; }
+    if (!customerSel.value) { stackDialog.fieldError(overlay, "Bitte einen Kunden wählen.", customerSel); return; }
+    if (!overlay.querySelector("#tf-title").value.trim()) { stackDialog.fieldError(overlay, "Titel erforderlich.", overlay.querySelector("#tf-title")); return; }
     const dueVal = overlay.querySelector("#tf-due").value;
     const body = {
       customerId: customerSel.value,
@@ -4685,7 +4685,7 @@ async function openContractDialog(existing, prefill = null) {
   }
   wireDialogForm(overlay, "#contract-form", async () => {
     const r = readContract(true);
-    if (r.error) { stackDialog.fieldError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error, overlay.querySelector(r.focus)); return; }
     await saveRecord("/api/contracts", null, r.body);
     overlay.remove();
     if (activeTab === "contracts") render();

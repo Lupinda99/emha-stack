@@ -174,7 +174,7 @@ function openProjectDialog(existing) {
     const native = formValidityMessage(overlay.querySelector("#project-form"));
     if (native) { stackDialog.fieldError(overlay, native); return; }
     const r = read();
-    if (r.error) { stackDialog.fieldError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error, overlay.querySelector(r.focus)); return; }
     const created = await api("/api/projects", { method: "POST", body: r.body });
     overlay.remove();
     flash("Projekt angelegt.");
