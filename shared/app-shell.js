@@ -2189,7 +2189,9 @@
       return;
     }
     const h1 = viewHeading();
-    const next = viewTitle(h1 ? h1.textContent : "", app, brand);
+    // data-view-title an der H1: Titel für den Tab, wenn die H1 allein die Ansicht nicht nennt (doku:
+    // H1 ist der Kundenname auf jedem Kundenreiter → „Geräte · MoLe GmbH").
+    const next = viewTitle(h1 ? h1.getAttribute("data-view-title") || h1.textContent : "", app, brand);
     lastTitle = next;
     if (document.title !== next) document.title = next;
   }
