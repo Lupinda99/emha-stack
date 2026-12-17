@@ -107,7 +107,13 @@ module.exports = function register(app, deps) {
               WHERE a.customer_id = c.id AND a.status <> 'revoked'
                 AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)
                        < now() - interval '1 hour' OR a.last_seen_at IS NULL))                       AS agents_offline,
-            (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id)                 AS devices_total,
+            -- Dieselben Geräte wie der Reiter Geräte ohne die Agenten (customer-tab-counts.js): Doku-Geräte und
+            -- Schrankgeräte ohne Doku-Datensatz — sonst steht bei einem Kunden mit nur Schrankgeräten „keine Geräte“.
+            (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id)
+              + (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
+                  WHERE r.customer_id = c.id
+                    AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = c.id AND gd2.linked_device_id = d.id::text))
+                                                                                                     AS devices_total,
             (SELECT count(*)::int FROM rmm_alerts al
               WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged'))                  AS open_alerts,
             (SELECT count(*)::int FROM rmm_sync_suggestions s
