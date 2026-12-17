@@ -221,14 +221,14 @@ function openOrtDeviceDialog(me) {
         <li>In OwnTracks den Standortzugriff <strong>„Immer“</strong> erlauben. Nur dann kommen Ankunft und Abfahrt auch bei gesperrtem Handy an.</li>
       </ol>
       <div id="ort-setup-out"></div>
-      <details class="card">
+      <details class="fold is-plain">
         <summary>Was gespeichert wird</summary>
-        <ul>
+        <div class="fold-body"><ul>
           <li>Ankunft und Abfahrt an bekannten Orten: Büro und Kunden. Daraus werden deine Besuche.</li>
           <li>Die letzte Position, nur um dem Handy die nächstgelegenen Kunden als Bereiche zu schicken. Sie wird bei jeder Meldung überschrieben, eine Bewegungsspur gibt es nicht.</li>
           <li>Die Verwaltung sieht nur, ob und wann sich dein Handy gemeldet hat, nicht wo du bist.</li>
           <li>Unbestätigte und verworfene Besuche verschwinden nach ${escapeHtml(String(me.retentionDays))} Tagen, gebuchte Zeiten bleiben am Ticket.</li>
-        </ul>
+        </ul></div>
       </details>
       ${d ? `<label class="switch-line"><input type="checkbox" role="switch" id="ort-paused" ${d.paused ? "checked" : ""}> Ortung pausieren (z. B. Feierabend, privat unterwegs)</label>` : ""}
       <p class="field-error form-error" hidden></p>

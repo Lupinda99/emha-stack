@@ -287,7 +287,7 @@
       <section class="card" aria-labelledby="h-rec-list">
         <h2 class="card-title" id="h-rec-list">Wiederkehrende Störungen</h2>
         <p class="muted">Derselbe Alarm 3× in 30 Tagen oder eine ähnliche Anfrage desselben Kunden (gleiche Kategorie) 3× in 60 Tagen. Ein Problem-Ticket bündelt die Vorfälle als Einzelfälle; wer es löst, kann sie mitlösen.</p>
-        <div id="rec-list"><p class="muted">Wird geladen …</p></div>
+        <div id="rec-list"><p class="muted">${stackText.LOADING}</p></div>
       </section>`;
     const box = document.getElementById("rec-list");
     async function load() {

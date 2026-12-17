@@ -3465,13 +3465,13 @@ async function renderTicketDetail(id) {
           </div>
           ${runbooksUrl ? `<div class="side-sub">
             <h3 class="side-subtitle">Runbook</h3>
-            <ul class="kb-list" id="rb-list"><li class="muted">Wird geladen …</li></ul>
+            <ul class="kb-list" id="rb-list"><li class="muted">${stackText.LOADING}</li></ul>
             <div id="rb-suggest"></div>
             <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Alle Durchläufe öffnen</a>
           </div>` : ""}
           <div class="side-sub">
             <h3 class="side-subtitle">Freigaben</h3>
-            <ul class="kb-list" id="share-list"><li class="muted">Wird geladen …</li></ul>
+            <ul class="kb-list" id="share-list"><li class="muted">${stackText.LOADING}</li></ul>
             ${shareNewUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(shareNewUrl)}">Datei sicher teilen</a>` : ""}
           </div>
           <div class="side-sub">
@@ -5598,7 +5598,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         <div><dt>Bundesland</dt><dd>${escapeHtml((cfg.slaCalendar.states || {})[cfg.slaCalendar.state] || cfg.slaCalendar.state || "")}</dd></div>
         <div><dt>Eigene freie Tage</dt><dd>${(cfg.slaCalendar.days || []).length ? (cfg.slaCalendar.days || []).map((d) => escapeHtml(`${fmtDay(d.from)}${d.to && d.to !== d.from ? `–${fmtDay(d.to)}` : ""}${d.label ? ` ${d.label}` : ""}`)).join("<br>") : "keine"}</dd></div>
       </dl>
-      <details id="cal-holidays"><summary>Gesetzliche Feiertage ansehen</summary><div id="cal-holidays-body">${calHolidaysHtml(cfg.slaCalendar)}</div></details>
+      <details id="cal-holidays" class="fold is-plain"><summary>Gesetzliche Feiertage ansehen</summary><div class="fold-body" id="cal-holidays-body">${calHolidaysHtml(cfg.slaCalendar)}</div></details>
       <form id="slacal-form" class="stack mt-3">
         <div class="field-row">
           ${field(`<label for="cal-default">Kalender für Tickets ohne Vertrag</label>`, `<select id="cal-default"><option value="24x7" ${cfg.slaCalendar.defaultMode !== "business" ? "selected" : ""}>24/7 (rund um die Uhr)</option><option value="business" ${cfg.slaCalendar.defaultMode === "business" ? "selected" : ""}>Geschäftszeiten</option></select>`, `<span class="hint">Verträge wählen ihren Kalender selbst.</span>`)}
@@ -6417,7 +6417,7 @@ async function openAutomationDialog(existing) {
         </div>
         <div id="au-probe-out" role="status" aria-live="polite"></div>
       </fieldset>
-      ${existing ? `<fieldset class="field-group"><legend>Protokoll (letzte Ausführungen)</legend><div id="au-log"><p class="muted">Wird geladen …</p></div></fieldset>` : ""}
+      ${existing ? `<fieldset class="field-group"><legend>Protokoll (letzte Ausführungen)</legend><div id="au-log"><p class="muted">${stackText.LOADING}</p></div></fieldset>` : ""}
       <label class="switch-line"><input type="checkbox" role="switch" id="au-active" ${existing && a.active !== false ? "checked" : ""}> Aktiv</label>
       ${existing ? "" : '<p class="hint">Neue Regeln starten ausgeschaltet: erst mit „Regel probieren“ prüfen, dann bewusst einschalten.</p>'}
       ${existing ? `<p class="hint" id="au-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen an Auslöser, Bedingungen und Aktionen werden erst mit „Fertig“ gespeichert (der Name sofort), sonst würde sie schon mit jedem Zwischenstand auf alle Tickets wirken.</p>` : ""}

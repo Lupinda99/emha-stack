@@ -390,8 +390,8 @@ function quickActivityFormHtml(t, prefill = {}) {
       ${subjectControlHtml("act")}
       <div class="act-submit"><button type="submit" class="btn btn-primary">${PLUS_ICON} Erfassen</button></div>
     </div>
-    <details class="act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="muted">Datum, Von–Bis, Mitarbeiter, interne Notiz</span></summary>
-      ${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}
+    <details class="fold act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="fold-count">Datum, Von–Bis, Mitarbeiter, interne Notiz</span></summary>
+      <div class="fold-body">${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}</div>
     </details>
     <p class="hint">Strg+Enter erfasst. <span class="autosave-status" id="act-status" role="status" aria-live="polite"></span></p>
     <p class="field-error form-error" hidden></p>

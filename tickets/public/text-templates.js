@@ -122,7 +122,7 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
         : `${field(`<label for="rt-pick">Textbaustein</label>`, `<select id="rt-pick" data-search>${group("personal")}${group("team")}</select>`, `<span class="hint">Suchen: Auswahl öffnen und tippen — Titel, Kürzel oder Kategorie. Im Textfeld geht auch <code>/kürzel</code> und Tab.</span>`)}
       <div class="field">
         <span class="field-label" id="rt-preview-label">Vorschau</span>
-        <div class="rt-preview" id="rt-preview" role="region" aria-labelledby="rt-preview-label" aria-live="polite" tabindex="0"><span class="muted">Lädt …</span></div>
+        <div class="rt-preview" id="rt-preview" role="region" aria-labelledby="rt-preview-label" aria-live="polite" tabindex="0"><span class="muted">${stackText.LOADING}</span></div>
         <p class="hint" id="rt-problems" role="status" hidden></p>
       </div>`}
       <p class="field-error form-error" hidden></p>
@@ -143,7 +143,7 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
     const mine = ++seq;
     insertBtn.disabled = true;
     current = null;
-    preview.innerHTML = `<span class="muted">Lädt …</span>`;
+    preview.innerHTML = `<span class="muted">${stackText.LOADING}</span>`;
     problems.hidden = true;
     try {
       const r = await api(`/api/text-templates/${id}/render`, { method: "POST", body: textTemplateRequestBody(ctx) });

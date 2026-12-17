@@ -358,7 +358,7 @@ test("F2/F3/B7: Stoppuhr-Leiste und Spalten weichen dem Assistenten aus, Handy g
   const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
   assert.ok(css.includes(".timer-bar { margin-right: 60px; }"));
   assert.ok(/@media \(max-width: 640px\) \{\n  \/\*[\s\S]*?\*\/\n  \.timer-bar \{\n    position: fixed;/.test(css), "Handy: Stoppuhr fest unten");
-  assert.ok(css.includes("body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
+  assert.ok(css.includes(".work-shell:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
   assert.ok(fn("paintTimerBar").includes('setProperty("--timer-bar-h", h)'));
   // shared/ sieht die CI der App nicht immer (vgl. w4d-fixes) — dann nur die App-Regeln.
   const tokensPath = path.join(__dirname, "..", "..", "shared", "tokens.css");

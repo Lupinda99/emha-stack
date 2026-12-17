@@ -5,6 +5,7 @@
   "use strict";
   const view = document.getElementById("view");
   const intro = document.getElementById("caller-intro");
+  intro.textContent = stackText.LOADING;
   const params = new URLSearchParams(location.search);
   const number = (params.get("number") || "").trim();
   const contact = (params.get("contact") || "").trim();
