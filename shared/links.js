@@ -82,7 +82,7 @@
     settings: "Einstellungen"
   });
   function appName(slug) {
-    return Object.prototype.hasOwnProperty.call(APP_NAMES, slug) ? APP_NAMES[slug] : slug;
+    return Object.prototype.hasOwnProperty.call(APP_NAMES, slug) ? APP_NAMES[slug] : String(slug == null ? "" : slug);
   }
 
   function url(app) {

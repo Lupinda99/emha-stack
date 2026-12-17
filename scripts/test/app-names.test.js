@@ -109,6 +109,8 @@ test("Servertexte: @emha/stack-core/app-names hat genau die Namen aus shared/lin
   assert.equal(core.appName("tickets"), "Service Desk");
   assert.equal(core.appName("status"), "Monitoring");
   assert.equal(core.appName("gibt-es-nicht"), "gibt-es-nicht", "unbekannt: Kürzel unverändert wie im Browser");
+  assert.equal(core.appName(null), "", "null/undefined: leer, nie „undefined“ im Text");
+  assert.equal(core.appName(undefined), "");
   assert.ok(Object.isFrozen(core.APP_NAMES));
 });
 
@@ -121,4 +123,7 @@ test("Browser: stack.appName(slug) liefert den Anzeigenamen, unbekannt das Kürz
   vm.runInNewContext(read("shared/links.js"), sandbox);
   assert.equal(sandbox.window.stack.appName("emergency"), "Notfallhandbuch");
   assert.equal(sandbox.window.stack.appName("x-y"), "x-y");
+  // gleich wie der Server-Helfer (Review W3 shared): null/undefined → "", nie „undefined“ in einer Vorlage
+  assert.equal(sandbox.window.stack.appName(null), "");
+  assert.equal(sandbox.window.stack.appName(undefined), "");
 });
