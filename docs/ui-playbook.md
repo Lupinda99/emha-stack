@@ -418,6 +418,11 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    Zeilenhöhe ändern (`tokens.css`, „Trefferfläche ohne Layout"; Katalog `#trefferflaeche`). Zentral für
    `summary`, `.card-head a`, Pfad-Links und `.row-link` außerhalb einer Zeile. Eigene kleine Links einer
    App tragen `.hit-area` (sites: Link-Spalte) — keine eigene `min-height`/Polster-Regel.
+7. **Tippziele** (seit Welle 3): unter 640 px bzw. mit Finger bekommen auch Zeichenknöpfe (`.btn-icon`, `.fav-star`,
+   `.fold-toggle`) und kleine Textknöpfe (`.btn-sm`, Kopf-Aktionen `.page-actions .btn`) diese Fläche bis 44 px;
+   Segmentknöpfe (`.seg-btn`, auch in der dichten Leiste) werden selbst 44 px hoch, weil `.segmented` abschneidet.
+   Desktop mit Maus unverändert. Was sitzt, wo eine Fläche abgeschnitten wird (`overflow: hidden`), macht die App
+   selbst groß (z. B. `.btn-icon.is-touch`).
 
 ## 7c. Rechte in der Oberfläche (seit 2026-09-26)
 

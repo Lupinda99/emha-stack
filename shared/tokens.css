@@ -1555,6 +1555,19 @@ legend.sr-only {
   inset-block: min(0px, calc((100% - var(--hit-min)) / 2));
   inset-inline: min(0px, calc((100% - var(--hit-min)) / 2));
 }
+/* Tippziele (W3 Punkt 3): Zeichenknöpfe (.btn-icon 30 px, Stern 30 px, Klappknopf 32 px, Schnellsymbole 32 px) und kleine
+   Textknöpfe (.btn-sm 32 px, Kopf-Aktionen der Arbeitsfläche 34 px) bekommen unter 640 px bzw. mit
+   Finger dieselbe unsichtbare Fläche bis 44 px. Auf dem Desktop mit Maus nichts (alle ≥ 24 px).
+   Segmentknöpfe: siehe .seg-btn (werden dort selbst 44 px hoch). */
+@media (max-width: 640px), (pointer: coarse) {
+  :where(.btn-icon, .fav-star, .fold-toggle, .btn-sm, .page-actions .btn) { position: relative; }
+  :where(.btn-icon, .fav-star, .fold-toggle, .btn-sm, .page-actions .btn)::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - var(--hit-min)) / 2));
+    inset-inline: min(0px, calc((100% - var(--hit-min)) / 2));
+  }
+}
 
 /* Laufender Vorgang an der Schaltfläche selbst: der Knopf bleibt stehen, sagt
    was er tut und lässt sich nicht ein zweites Mal drücken. Ein Knopf, der
@@ -2867,6 +2880,9 @@ html:has(.save-bar:not([hidden])) .toast-region {
 :root[data-theme="dark"] .seg-btn.is-active,
 :root[data-theme="dark"] a.seg-btn[aria-current="page"] { color: var(--accent-contrast); }
 .seg-btn .chip-count { font-weight: var(--fw-normal); }
+/* Tippziel (W3 Punkt 3): .segmented schneidet mit overflow: hidden jede unsichtbare Fläche ab, deshalb
+   wird der Segmentknopf unter 640 px bzw. mit Finger selbst 44 px hoch (38 → 44; keine Tabellenzeile). */
+@media (max-width: 640px), (pointer: coarse) { .seg-btn { min-height: 44px; } }
 
 /* --- Kennzahlen (Design-Runde 2, 2026-09-28) --------------------------------------------------
    Zahl oben, Wort darunter, optional eine Metazeile. Der Ton steht als Kante links UND als Zeichen
@@ -4789,7 +4805,8 @@ main.page-work {
 .list-toolbar.is-dense :where(.btn) { min-height: 34px; }
 @media (max-width: 640px) {
   .list-toolbar.is-dense :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 44px; font-size: 16px; }
-  .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 40px; }
+  /* W3 Tippziele: 44 statt 40 px – Segment und Knöpfe der dichten Leiste sind am Handy Fingerziele. */
+  .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 44px; }
 }
 /* Unten rechts schwebt der Assistent (shared/assistant-widget.js: 52 px, 1,5 rem vom Rand). Die rechte Spalte
    einer Arbeitsfläche endet über ihm (3,75 rem kürzer) — so liegt kein Klappknopf ihrer Karten je unter dem Knopf,

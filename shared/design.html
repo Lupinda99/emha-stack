@@ -1922,6 +1922,15 @@ mw-160 mw-200 mw-220 mw-260 mw-360 mw-420 mw-9rem mw-10rem · w-35 w-55 w-full �
       <details class="fold is-plain"><summary>Details</summary><div class="fold-body">Auch der Kopf eines schlichten Aufklappers trifft mindestens 24 px hoch.</div></details>
     </div>
 <pre>&lt;a class="mono hit-area" href="…"&gt;https://…&lt;/a&gt;   eigener kleiner Link einer App: Klasse statt eigener Regel</pre>
+    <p><strong>Tippziele am Handy</strong> (unter 640 px oder <code>pointer: coarse</code>): dieselbe Fläche bis 44 px
+       auch für <code>.btn-icon</code> (30 px), <code>.fav-star</code>, <code>.fold-toggle</code>, <code>.btn-sm</code> und die
+       Kopf-Aktionen der Arbeitsfläche (<code>.page-actions .btn</code>, 34 px). <code>.seg-btn</code> wird dort selbst
+       44 px hoch. Zum Ausprobieren dieses Fenster schmal ziehen:</p>
+    <div class="demo cluster">
+      <button type="button" class="btn-icon" aria-label="Kopieren (Beispiel)"><span data-icon="copy"></span></button>
+      <button type="button" class="btn btn-ghost btn-sm">Klein</button>
+      <div class="segmented" role="group" aria-label="Beispiel"><button type="button" class="seg-btn is-active">Aktiv</button><button type="button" class="seg-btn">Alle</button></div>
+    </div>
     <div class="callout">
       Nicht für Ziele, die ihr <code>::after</code> schon brauchen, und nicht in Behältern mit
       <code>overflow: hidden</code> (dort wird die Fläche abgeschnitten — das Ziel selbst muss dann groß genug sein,

@@ -80,3 +80,18 @@ test("Trefferfläche: --hit-min 24 px, unter 640 px/Finger 44 px; ::after mittig
   assert.ok(katalog.includes('id="trefferflaeche"'), "Katalog #trefferflaeche");
   assert.match(playbook, /6\. \*\*Trefferfläche\*\* \(seit Welle 3, AX-12\)/);
 });
+
+// --- Punkt 3: Tippziele am Handy -----------------------------------------------------------------------------------
+test("Tippziele: unter 640 px/Finger Fläche bis 44 px für Zeichen- und kleine Textknöpfe, Segment selbst 44 px", () => {
+  const b = hitBlock();
+  const m = b.match(/@media \(max-width: 640px\), \(pointer: coarse\) \{\n  :where\(([^)]*)\) \{ position: relative; \}\n  :where\(([^)]*)\)::after \{/);
+  assert.ok(m, "Handy-Block für Tippziele fehlt");
+  assert.equal(m[1], m[2]);
+  for (const sel of [".btn-icon", ".fav-star", ".fold-toggle", ".btn-sm", ".page-actions .btn"]) assert.ok(m[1].split(", ").includes(sel), sel);
+  assert.match(tokens, /@media \(max-width: 640px\), \(pointer: coarse\) \{ \.seg-btn \{ min-height: 44px; \} \}/);
+  assert.match(tokens, /\.list-toolbar\.is-dense \.seg-btn, \.list-toolbar\.is-dense :where\(\.btn\) \{ min-height: 44px; \}/);
+  // Desktop mit Maus: Grundmaße bleiben
+  assert.match(tokens, /\.btn-icon \{[^}]*min-width: 30px;\n  min-height: 30px;/);
+  assert.match(tokens, /\.seg-btn \{[^}]*min-height: 38px;/);
+  assert.match(playbook, /7\. \*\*Tippziele\*\* \(seit Welle 3\)/);
+});
