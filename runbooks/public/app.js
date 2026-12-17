@@ -299,8 +299,9 @@ async function render() {
             break;
           }
           // Mobil (< 640 px): ein laufender Durchlauf öffnet direkt im Arbeitsmodus beim ersten
-          // offenen Schritt; "Alle Schritte" führt von dort in die Listenansicht (UX-Konzept 8).
-          if (window.matchMedia("(max-width: 639px)").matches) {
+          // offenen Schritt; "Alle Schritte" führt von dort in die Listenansicht (UX-Konzept 8) – mit
+          // ?liste=1, sonst leitete dieselbe Regel sofort wieder in den Arbeitsmodus um.
+          if (window.matchMedia("(max-width: 639px)").matches && !route.params.has("liste")) {
             const r = await api(`/api/runs/${id}`).catch(() => null);
             if (isStale(gen)) return;
             if (r && (r.status === "offen" || r.status === "in_arbeit")) {
@@ -808,7 +809,7 @@ async function renderRunWorkMode(id, stepNumber) {
 
   view.innerHTML = `
     <div class="no-print work-mode">
-      <p><a href="#/runs/${id}">← Alle Schritte</a></p>
+      <p><a href="#/runs/${id}?liste=1">← Alle Schritte</a></p>
       <div class="work-head">
         <div class="work-customer">${escapeHtml(run.customerName || "Ohne Kunde")}${run.subject ? " · " + escapeHtml(run.subject) : ""}</div>
         <h2>${escapeHtml(run.title)}</h2>
@@ -1119,12 +1120,12 @@ async function askReopenReason(step) {
 
 // Abgebrochen lässt sich wieder aufnehmen, Erledigtes weder abbrechen noch wieder aufnehmen.
 function runStatusButtonHtml(status) {
-  return status === "abgebrochen" ? `<button class="btn btn-primary" id="rd-resume">Wieder aufnehmen</button>` : "";
+  return status === "abgebrochen" ? `<button class="btn btn-primary" id="rd-resume" data-perm="runbooks.ausfuehren">Wieder aufnehmen</button>` : "";
 }
 // Selten und endgültig (Knopf-Inventar Welle 3): Abbrechen und Löschen liegen im Mehr-Menü, die Handler hängen weiter an den ids.
 function runMoreItems(run, me) {
   const items = [];
-  if (run.status !== "abgebrochen" && run.status !== "erledigt") items.push({ id: "rd-cancel", label: "Durchlauf abbrechen …", danger: true });
+  if (run.status !== "abgebrochen" && run.status !== "erledigt") items.push({ id: "rd-cancel", label: "Durchlauf abbrechen …", perm: "runbooks.ausfuehren", danger: true });
   if (me.isAdmin) items.push({ id: "rd-delete", label: "Durchlauf löschen", danger: true });
   return items;
 }
