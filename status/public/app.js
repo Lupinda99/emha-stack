@@ -529,13 +529,22 @@ async function renderOverview() {
   const availCell = (v) => (typeof v === "number" && v < AVAIL_LOW ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
   // „Ohne Befund“ heißt wirklich ohne Befund: was oben als Abweichung steht (Signalgeber ohne erstes Signal,
   // Zertifikat/Domain unter 30 Tagen), zählt und erscheint hier nicht noch einmal mit Häkchen.
-  const shownAbove = new Set([...hbShown.map((m) => m.id), ...expiryShown.map(({ m }) => m.id)]);
+  // Stack-Dienste mit Abweichung (gestört, pausiert, gemeldet) stehen als eigene Gruppe bei den Abweichungen,
+  // unter „Ohne Befund“ nur, was gesund ist.
+  const internalBad = internal.filter((m) => !m.active || m.state.state !== "up" || alerted.has(m.id));
+  const internalOk = internal.filter((m) => !internalBad.includes(m));
+  const shownAbove = new Set([...hbShown.map((m) => m.id), ...expiryShown.map(({ m }) => m.id), ...internalBad.map((m) => m.id)]);
   const quietHealthy = healthy.filter((m) => !shownAbove.has(m.id));
   const otherHealthy = quietHealthy.filter((m) => m.kind !== "internal");
-  const availLowCount = internal.filter((m) => [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW)).length;
-  // Eingeklappt, solange nur die Verfügbarkeit knapp ist (das sagt die Zusammenfassung); offen bei gestörtem
-  // oder pausiertem Stack-Dienst und voller Platte.
-  const healthyOpen = internal.some((m) => !m.active || m.state.state !== "up") || diskHigh;
+  const availLowCount = internalOk.filter((m) => [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW)).length;
+  const stackRowHtml = (m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td data-label="Zustand">${monitorStateBadge(m)}</td><td class="muted" data-label="Letzte Prüfung">${escapeHtml(m.state.lastDetail || "—")}</td><td class="num" data-label="24 h">${availCell(m.availability.h24)}</td><td class="num" data-label="7 d">${availCell(m.availability.d7)}</td><td class="num" data-label="30 d">${availCell(m.availability.d30)}</td></tr>`;
+  const stackTableHtml = (rows, caption) => `<div class="table-wrap"><table class="data-table is-compact is-cards">
+            <caption class="sr-only">${caption}</caption>
+            <thead><tr><th scope="col">Dienst</th><th scope="col">Zustand</th><th scope="col">Letzte Prüfung</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
+            <tbody>${rows.map(stackRowHtml).join("")}</tbody>
+          </table></div>`;
+  // „Ohne Befund“ ist eingeklappt; die Zusammenfassung nennt knappe Verfügbarkeit.
+  const healthyOpen = false;
 
   view.innerHTML = `
     <section class="card" aria-labelledby="ov-alerts">
@@ -626,20 +635,27 @@ async function renderOverview() {
           ${expiryQuiet.length > 0 ? `<p class="muted m-0 ${expiryShown.length ? "mt-3" : ""}">${okText()} · ${expiryQuiet.length === 1 ? "1 weitere Überwachung" : `${expiryQuiet.length} weitere Überwachungen`} mit mehr als ${EXPIRY_SOON_DAYS} Tagen Restlaufzeit${nextQuiet ? ` (nächster Ablauf in ${nextQuiet.days} Tagen: ${escapeHtml(nextQuiet.m.name.replace("Zertifikat ", ""))})` : ""}.</p>` : ""}`}
     </section>
 
+    ${internalBad.length === 0 && !diskHigh
+      ? ""
+      : `<section class="card mt-5" aria-labelledby="ov-stack">
+      <div class="card-head">
+        <h2 id="ov-stack">Stack-Dienste mit Abweichung</h2>
+        <span class="muted">${internalBad.length === 1 ? "1 Dienst" : `${internalBad.length} Dienste`}${diskHigh ? " · Festplatte" : ""}</span>
+      </div>
+      ${internalBad.length === 0 ? "" : stackTableHtml(internalBad, "Stack-Dienste mit Abweichung, Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage")}
+      ${diskHigh ? `<dl class="facts ${internalBad.length ? "mt-5" : ""}">${diskHtml}</dl>` : ""}
+    </section>`}
+
     <section class="card mt-5" aria-labelledby="ov-healthy">
       <h2 id="ov-healthy">Ohne Befund</h2>
-      <p class="muted">Stack-Dienste mit Verfügbarkeit, Speicher und alle weiteren unauffälligen Monitore.</p>
+      <p class="muted">Stack-Dienste mit Verfügbarkeit, Speicher und alle weiteren unauffälligen Monitore. Was abweicht, steht weiter oben.</p>
       <details class="fold healthy-details"${healthyOpen ? " open" : ""}>
-        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}${availLowCount ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${availLowCount === 1 ? "1 Stack-Dienst" : `${availLowCount} Stack-Dienste`} unter 99,9 % Verfügbarkeit</span>` : ""}${diskHigh ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> Festplatte ${escapeHtml(fmtPct(disk.usedPercent))} belegt</span>` : ""}</span></summary>
+        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}${availLowCount ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${availLowCount === 1 ? "1 Stack-Dienst" : `${availLowCount} Stack-Dienste`} unter 99,9 % Verfügbarkeit</span>` : ""}</span></summary>
         <div class="fold-body">
-          <h3>Stack-Dienste</h3>
-          <div class="table-wrap"><table class="data-table is-compact is-cards">
-            <caption class="sr-only">Stack-Dienste mit Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage</caption>
-            <thead><tr><th scope="col">Dienst</th><th scope="col">Zustand</th><th scope="col">Letzte Prüfung</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
-            <tbody>${internal.map((m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td data-label="Zustand">${monitorStateBadge(m)}</td><td class="muted" data-label="Letzte Prüfung">${escapeHtml(m.state.lastDetail || "—")}</td><td class="num" data-label="24 h">${availCell(m.availability.h24)}</td><td class="num" data-label="7 d">${availCell(m.availability.d7)}</td><td class="num" data-label="30 d">${availCell(m.availability.d30)}</td></tr>`).join("")}</tbody>
-          </table></div>
-          <h3 class="mt-5">Speicher</h3>
-          <dl class="facts">${diskHtml}</dl>
+          ${internalOk.length === 0 ? "" : `<h3>Stack-Dienste</h3>
+          ${stackTableHtml(internalOk, "Stack-Dienste mit Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage")}`}
+          ${diskHigh ? "" : `<h3${internalOk.length ? ' class="mt-5"' : ""}>Speicher</h3>
+          <dl class="facts">${diskHtml}</dl>`}
           ${otherHealthy.length === 0 ? "" : `<h3 class="mt-5">Weitere Monitore ohne Befund</h3>
           <ul class="healthy-list">
             ${otherHealthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
@@ -1526,9 +1542,9 @@ function fmtDurationSec(sec) {
   return window.stackText && min > 0 ? window.stackText.duration(min) : `${min} Min.`;
 }
 
-// „Letztes Signal“ als Text: vor dem ersten Signal „noch keins“, sonst der Satz aus dem Zustand (letztes Signal vor 5 h, überfällig …).
+// „Letztes Signal“ als Text: vor dem ersten Signal „noch kein Signal“, sonst der Satz aus dem Zustand (letztes Signal vor 5 h, überfällig …).
 function heartbeatSignalText(m) {
-  return awaitingFirstSignal(m) ? `<span class="muted">noch keins</span>` : escapeHtml(m.state.lastDetail || "noch kein Signal");
+  return awaitingFirstSignal(m) ? `<span class="muted">noch kein Signal</span>` : escapeHtml(m.state.lastDetail || "noch kein Signal");
 }
 
 async function renderHeartbeats() {
@@ -1581,7 +1597,7 @@ async function renderHeartbeats() {
     );
   }
   if (stackOwn.length > 0) {
-    document.getElementById("hb-stack").innerHTML = `<section class="card mt-5" aria-labelledby="hb-stack-h">
+    document.getElementById("hb-stack").innerHTML = `<section class="mt-6" aria-labelledby="hb-stack-h">
       <h2 id="hb-stack-h">Stackinterne Signalgeber <span class="muted">(${stackOwn.length}, nur lesbar)</span></h2>
       <p class="muted">Vom Stack selbst bediente Signalgeber, etwa die Läufe von Backup und Restore-Test auf dem Server. Sie zählen in der Übersicht mit, lassen sich hier aber nicht ändern.</p>
       <div class="table-wrap"><table class="data-table is-cards">
