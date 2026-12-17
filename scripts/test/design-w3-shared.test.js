@@ -154,3 +154,12 @@ test("Rand-Verlauf: data-scroll-more → klebendes Pseudoelement ohne Platz und 
   assert.ok(katalog.includes('id="reiter-handy"'));
   assert.match(playbook, /\*\*Rand-Verlauf\*\*/);
 });
+
+// --- Punkt 12: Seitenpanel ohne Sperre liegt unter Dialog/Sheet/Menü (Review W3 shared) ------------------------------
+test("Panel ohne Sperre: .sidepanel.is-drawer unter .overlay/.sheet/.menu, über Kopfleiste und Arbeitsfläche", () => {
+  const z = (sel) => Number((rule(sel).match(/z-index: (\d+);/) || [])[1]);
+  const drawer = z(".sidepanel.is-drawer");
+  // Rückfragen aus dem Panel (settings: Deaktivieren, Verwerfen …) müssen darüber liegen, sonst sind sie am Handy verdeckt
+  for (const sel of [".overlay", ".sheet-overlay", ".sheet", ".menu"]) assert.ok(drawer < z(sel), `${sel} über dem Panel`);
+  assert.ok(drawer > 100, "über der Kopfleiste (100)");
+});

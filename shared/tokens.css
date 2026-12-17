@@ -3016,6 +3016,10 @@ html:has(.save-bar:not([hidden])) .toast-region {
   display: flex;
   flex-direction: column;
 }
+/* Das Panel ohne Sperre liegt UNTER Dialog, Sheet und Menü (200) und Meldung (210): Rückfragen aus
+   dem Panel heraus (Deaktivieren, Verwerfen …) müssen über ihm stehen. Über Kopfleiste (100) und
+   Arbeitsfläche (80/81) bleibt es. */
+.sidepanel.is-drawer { z-index: 190; }
 .sidepanel-head {
   display: flex;
   align-items: center;
