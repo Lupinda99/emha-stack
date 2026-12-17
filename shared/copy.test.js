@@ -1,0 +1,140 @@
+// shared/copy.js: Kopieren (WZ-03) und Geheimnis aufdecken (DK-13) — gegen eine kleine DOM-Attrappe.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const src = fs.readFileSync(path.join(__dirname, "copy.js"), "utf8");
+
+// Minimale Attrappe: Knopf mit innerHTML/Attributen/Klassen, Dokument mit Live-Region und Ereignissen.
+function fakeEl(tag, text = "") {
+  const attrs = {};
+  const classes = new Set();
+  const listeners = {};
+  return {
+    nodeType: 1, tagName: tag, innerHTML: "", textContent: text, disabled: false, type: "password", value: "",
+    setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null),
+    hasAttribute: (k) => k in attrs, removeAttribute(k) { delete attrs[k]; },
+    classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
+    querySelector(sel) { return sel === "svg" && /<svg/.test(this.innerHTML) ? {} : null; },
+    addEventListener(t, f) { listeners[t] = f; }, removeEventListener(t) { delete listeners[t]; },
+    listeners, attrs,
+  };
+}
+function setup({ clipboard }) {
+  const region = { textContent: "" };
+  const docListeners = {};
+  const errors = [];
+  global.document = {
+    hidden: false, body: { appendChild() {} }, readyState: "complete",
+    getElementById: (id) => (id === "stack-copy-live" ? region : null),
+    createElement: () => region, addEventListener(t, f) { docListeners[t] = f; }, removeEventListener(t) { delete docListeners[t]; },
+  };
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard }, configurable: true, writable: true });
+  global.stackDialog = { error: (m) => errors.push(m) };
+  global.stackIcon = (n) => `<svg data-i="${n}"></svg>`;
+  delete require.cache[require.resolve("./copy.js")];
+  const mod = require("./copy.js");
+  return { mod, region, errors, docListeners };
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("stackCopy: schreibt, zeigt Häkchen + „Kopiert“, sagt an und setzt nach der Zeit zurück", async () => {
+  let written = null;
+  const { mod, region } = setup({ clipboard: { writeText: async (t) => { written = t; } } });
+  const btn = fakeEl("BUTTON");
+  btn.innerHTML = '<svg data-i="copy"></svg>';
+  btn.setAttribute("title", "Kopieren");
+  const ok = await mod.stackCopy(btn, "geheim", { ms: 30, announce: "Passwort kopiert" });
+  assert.equal(ok, true);
+  assert.equal(written, "geheim");
+  assert.match(btn.innerHTML, /data-i="check"/);
+  assert.match(btn.innerHTML, /<span class="copy-flag" aria-hidden="true">Kopiert<\/span>/, "reiner Zeichenknopf: Marke daneben");
+  assert.equal(btn.classList.contains("is-copied"), true);
+  await wait(80);
+  assert.equal(region.textContent, "Passwort kopiert");
+  assert.equal(btn.innerHTML, '<svg data-i="copy"></svg>', "zurück zum alten Inhalt");
+  assert.equal(btn.getAttribute("title"), "Kopieren");
+  assert.equal(btn.classList.contains("is-copied"), false);
+});
+
+test("stackCopy: Knopf mit Wort zeigt das Wort „Kopiert“; Wert als Funktion wird erst beim Klick geholt", async () => {
+  let written = null;
+  const { mod } = setup({ clipboard: { writeText: async (t) => { written = t; } } });
+  const btn = fakeEl("BUTTON", "Link kopieren");
+  btn.innerHTML = "Link kopieren";
+  await mod.stackCopy(btn, async () => "https://x", { ms: 10 });
+  assert.equal(written, "https://x");
+  assert.match(btn.innerHTML, /<span aria-hidden="true">Kopiert<\/span>/);
+  await wait(30);
+});
+
+test("stackCopy: Fehler gehen an stackDialog.error mit verständlichem Text; leerer Wert meldet „nichts zu kopieren“", async () => {
+  const { mod, errors } = setup({ clipboard: { writeText: async () => { throw Object.assign(new Error("Document is not focused."), { name: "NotAllowedError" }); } } });
+  global.document.execCommand = undefined;
+  const btn = fakeEl("BUTTON");
+  assert.equal(await mod.stackCopy(btn, "x"), false);
+  assert.equal(errors[0], mod.TEXT.copyFailed);
+  assert.equal(await mod.stackCopy(btn, ""), false);
+  assert.equal(errors[1], mod.TEXT.nothing);
+  // Ein Ladefehler (Server) wird weitergegeben, nicht als Kopierfehler getarnt.
+  const { mod: m2, errors: e2 } = setup({ clipboard: { writeText: async () => {} } });
+  assert.equal(await m2.stackCopy(fakeEl("BUTTON"), async () => { throw new Error("Keine Berechtigung für diesen Zugang."); }), false);
+  assert.equal(e2[0], "Keine Berechtigung für diesen Zugang.");
+  assert.equal(fakeEl("BUTTON").classList.contains("is-copied"), false);
+});
+
+test("stackReveal: Eingabefeld — aria-pressed, Titel, nach Ablauf und bei verstecktem Tab wieder maskiert", async () => {
+  const { mod, docListeners } = setup({ clipboard: {} });
+  const btn = fakeEl("BUTTON");
+  const input = fakeEl("INPUT");
+  const r = mod.stackReveal(btn, input, { ms: 30 });
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  btn.listeners.click();
+  await wait(0);
+  assert.equal(input.type, "text");
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  assert.equal(btn.getAttribute("title"), "Verbergen");
+  assert.equal(r.shown, true);
+  await wait(60);
+  assert.equal(input.type, "password", "nach Ablauf wieder maskiert");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  btn.listeners.click();
+  await wait(0);
+  global.document.hidden = true;
+  docListeners.visibilitychange();
+  assert.equal(input.type, "password", "Tab im Hintergrund → maskiert");
+  r.destroy();
+});
+
+test("stackReveal: Textelement mit load() — holt einmal, maskiert mit „••••••••“, Fehler über stackDialog.error", async () => {
+  const { mod, errors } = setup({ clipboard: {} });
+  let loads = 0;
+  const btn = fakeEl("BUTTON");
+  const el = fakeEl("SPAN", "••••••••");
+  const r = mod.stackReveal(btn, el, { load: async () => { loads++; return "pw-123"; }, ms: 0 });
+  await r.show();
+  assert.equal(el.textContent, "pw-123");
+  assert.equal(el.getAttribute("data-revealed"), "true");
+  assert.equal(r.value, "pw-123");
+  r.hide();
+  assert.equal(el.textContent, mod.MASK);
+  await r.show();
+  assert.equal(loads, 1, "einmal geholt, danach aus dem Speicher");
+  r.destroy();
+  const bad = mod.stackReveal(fakeEl("BUTTON"), fakeEl("SPAN"), { load: async () => { throw new Error("Abgelehnt."); } });
+  await bad.show();
+  assert.equal(bad.shown, false);
+  assert.equal(errors[0], "Abgelehnt.");
+  bad.destroy();
+});
+
+test("Grundregeln: 30 s, Live-Region vorab, keine eigene Zeichnung", () => {
+  const { mod } = setup({ clipboard: {} });
+  assert.equal(mod.REVEAL_MS, 30000);
+  assert.match(src, /setAttribute\("aria-live", "polite"\)/);
+  assert.match(src, /visibilitychange/);
+  assert.doesNotMatch(src, /<svg viewBox/);
+  delete global.document; delete global.stackDialog; delete global.stackIcon;
+});

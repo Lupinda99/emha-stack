@@ -1,0 +1,286 @@
+// shared/copy.js — Kopieren und Geheimnis aufdecken, einmal für alle Apps (WZ-03, DK-13, Welle 2).
+//
+// Vorher fünf verschiedene Kopier-Rückmeldungen (Häkchen ohne Wort, Farbe allein, nur Titel, gar
+// keine), keine Ansage für Vorlesehilfen; aufgedeckte Passwörter blieben offen, bis neu gezeichnet wurde.
+//
+// Kopieren:
+//   copyBtn.addEventListener("click", () => stackCopy(copyBtn, input.value));
+//   stackCopy(btn, () => loadSecret("copy"), { announce: "Passwort kopiert" });   // Wert erst beim Klick holen
+//   stackCopy.wire(scope);   // alle [data-copy="Text"] und [data-copy-target="#id"] im Bereich (einmalig)
+// Rückmeldung: Häkchen plus Wort „Kopiert“ (bei reinen Zeichenknöpfen als kleine Marke am Knopf), Ansage
+// über eine höfliche Live-Region, nach 1,5 s zurück. Fehler: stackDialog.error mit verständlichem Text.
+// Rückgabe: Promise<boolean> (true = kopiert).
+//
+// Geheimnis aufdecken:
+//   const r = stackReveal(eyeBtn, input);                                   // Eingabefeld: type password ↔ text
+//   const r = stackReveal(eyeBtn, valueEl, { load: () => fetchSecret() });  // Text in einem Element, Maske „••••••••“
+//   r.hide(); r.show(); r.shown;  r.destroy();
+// Der Knopf trägt aria-pressed (Name bleibt „Passwort anzeigen“), title „Anzeigen“/„Verbergen“, das Zeichen
+// wechselt zwischen Auge und durchgestrichenem Auge. Nach 30 s (opts.ms) und sobald der Tab in den Hintergrund
+// geht (visibilitychange), wird wieder maskiert.
+(function (root) {
+  "use strict";
+
+  const COPIED_MS = 1500;
+  const REVEAL_MS = 30000;
+  const MASK = "••••••••";
+  const TEXT = {
+    copied: "Kopiert",
+    copyFailed: "Kopieren hat nicht geklappt. Bitte den Text markieren und mit Strg+C kopieren.",
+    nothing: "Es gibt nichts zu kopieren.",
+    show: "Anzeigen",
+    hide: "Verbergen",
+    empty: "(leer)",
+  };
+
+  // Zustand der Rückmeldung je Knopf (zum Zurücksetzen bei schnellem Doppelklick).
+  const flashState = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  // Kopierfehler sind meist technisch („Document is not focused“, NotAllowedError): dann der eigene Satz.
+  // Ein Fehler aus dem Laden des Werts (z. B. Server sagt „Keine Berechtigung“) wird weitergegeben.
+  function failText(err) {
+    const msg = err && typeof err.message === "string" ? err.message : "";
+    if (!msg || /clipboard|not focused|notallowed|permission|denied|secure context|writeText/i.test(msg) || (err && err.name === "NotAllowedError")) return TEXT.copyFailed;
+    if (root && typeof root.friendlyFetchError === "function") return root.friendlyFetchError(err);
+    return msg;
+  }
+
+  // Ist der Knopf ein reiner Zeichenknopf (kein sichtbarer Text)? Dann steht „Kopiert“ als Marke daneben,
+  // statt den Knopf breiter zu machen und das Feld daneben zu verschieben.
+  function iconOnly(btn) {
+    return !String(btn.textContent || "").trim();
+  }
+
+  function liveRegion() {
+    if (typeof document === "undefined") return null;
+    let r = document.getElementById("stack-copy-live");
+    if (!r && document.body) {
+      r = document.createElement("div");
+      r.id = "stack-copy-live";
+      r.className = "sr-only";
+      r.setAttribute("role", "status");
+      r.setAttribute("aria-live", "polite");
+      document.body.appendChild(r);
+    }
+    return r;
+  }
+  function announce(text) {
+    const r = liveRegion();
+    if (!r) return;
+    r.textContent = "";
+    setTimeout(() => { r.textContent = text; }, 60);
+  }
+
+  function icon(name, size) {
+    return root && root.stackIcon ? root.stackIcon(name, size) : "";
+  }
+
+  function flash(btn, opts) {
+    const prev = flashState && flashState.get(btn);
+    if (prev) { clearTimeout(prev.timer); prev.restore(); }
+    const before = { html: btn.innerHTML, title: btn.getAttribute("title") };
+    const size = Number(opts.iconSize) || 16;
+    btn.classList.add("is-copied");
+    btn.setAttribute("title", TEXT.copied);
+    if (iconOnly(btn)) {
+      btn.innerHTML = icon("check", size) + `<span class="copy-flag" aria-hidden="true">${TEXT.copied}</span>`;
+    } else {
+      btn.innerHTML = icon("check", size) + `<span aria-hidden="true">${TEXT.copied}</span>`;
+    }
+    const restore = () => {
+      btn.classList.remove("is-copied");
+      btn.innerHTML = before.html;
+      if (before.title == null) btn.removeAttribute("title");
+      else btn.setAttribute("title", before.title);
+      if (flashState) flashState.delete(btn);
+    };
+    const timer = setTimeout(restore, Number(opts.ms) || COPIED_MS);
+    if (flashState) flashState.set(btn, { timer, restore });
+  }
+
+  // Ältere Browser oder Seiten ohne Clipboard-API: unsichtbares Textfeld + execCommand.
+  function legacyCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.className = "sr-only";
+    document.body.appendChild(ta);
+    const active = document.activeElement;
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } finally {
+      ta.remove();
+      if (active && typeof active.focus === "function") active.focus();
+    }
+    if (!ok) throw new Error("clipboard");
+  }
+
+  async function write(text) {
+    const nav = root && root.navigator;
+    if (typeof text === "function") {
+      // Wert erst beim Klick laden (Geheimnis vom Server). Safari verlangt, dass clipboard.write noch im
+      // Klick beginnt — deshalb ClipboardItem mit Promise, wo es das gibt.
+      if (nav && nav.clipboard && typeof nav.clipboard.write === "function" && typeof root.ClipboardItem === "function") {
+        let loaded = null;
+        const blob = Promise.resolve(text()).then((v) => {
+          loaded = String(v == null ? "" : v);
+          if (!loaded) throw Object.assign(new Error(TEXT.nothing), { nothing: true });
+          return new Blob([loaded], { type: "text/plain" });
+        });
+        try {
+          await nav.clipboard.write([new root.ClipboardItem({ "text/plain": blob })]);
+          return;
+        } catch (err) {
+          if (err && err.nothing) throw err;
+          if (loaded === null) await blob; // Ladefehler weitergeben
+          // ClipboardItem abgelehnt (z. B. Firefox-Varianten): mit dem geladenen Text erneut.
+          return write(loaded);
+        }
+      }
+      return write(await text());
+    }
+    const value = String(text == null ? "" : text);
+    if (!value) throw Object.assign(new Error(TEXT.nothing), { nothing: true });
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function") {
+      try {
+        await nav.clipboard.writeText(value);
+        return;
+      } catch (err) {
+        if (typeof document === "undefined" || typeof document.execCommand !== "function") throw err;
+      }
+    }
+    legacyCopy(value);
+  }
+
+  async function stackCopy(btn, text, options) {
+    const opts = options || {};
+    try {
+      await write(text);
+    } catch (err) {
+      const msg = err && err.nothing ? TEXT.nothing : failText(err);
+      if (opts.onError) opts.onError(err, msg);
+      else if (root && root.stackDialog) root.stackDialog.error(msg);
+      return false;
+    }
+    if (btn && btn.nodeType === 1) flash(btn, opts);
+    announce(opts.announce || TEXT.copied);
+    return true;
+  }
+
+  // Delegation für einfache Fälle: data-copy="Text" kopiert den Text, data-copy-target="#id" den Wert
+  // (input/textarea) bzw. den Text des Elements. data-copy-announce setzt die Ansage.
+  function wire(scope) {
+    const el = scope || (typeof document !== "undefined" ? document : null);
+    if (!el || el.__stackCopyWired) return;
+    el.__stackCopyWired = true;
+    el.addEventListener("click", (ev) => {
+      const btn = ev.target.closest && ev.target.closest("[data-copy], [data-copy-target]");
+      if (!btn || !el.contains(btn)) return;
+      ev.preventDefault();
+      let value = btn.getAttribute("data-copy");
+      if (value == null) {
+        const sel = btn.getAttribute("data-copy-target");
+        const target = sel ? document.querySelector(sel.startsWith("#") || /[.\[]/.test(sel) ? sel : `#${sel}`) : null;
+        value = target ? ("value" in target ? target.value : target.textContent) : "";
+      }
+      stackCopy(btn, value, { announce: btn.getAttribute("data-copy-announce") || undefined });
+    });
+  }
+
+  // --- Geheimnis aufdecken -------------------------------------------------------------------
+  function stackReveal(btn, target, options) {
+    const opts = options || {};
+    const isInput = target && /^(INPUT|TEXTAREA)$/.test(target.tagName);
+    const mask = opts.mask || MASK;
+    const ms = opts.ms === 0 ? 0 : Number(opts.ms) || REVEAL_MS;
+    const size = Number(opts.iconSize) || 16;
+    let shown = false;
+    let timer = null;
+    let cached = null;
+    let busy = false;
+
+    function paint() {
+      btn.setAttribute("aria-pressed", String(shown));
+      btn.setAttribute("title", shown ? TEXT.hide : TEXT.show);
+      btn.classList.toggle("active", shown);
+      if (opts.swapIcon !== false && btn.querySelector("svg")) btn.innerHTML = icon(shown ? "eye-off" : "eye", size);
+    }
+    function hide() {
+      clearTimeout(timer);
+      timer = null;
+      if (!shown) return;
+      shown = false;
+      if (isInput) target.type = "password";
+      else target.textContent = mask;
+      if (!isInput) target.setAttribute("data-revealed", "false");
+      if (opts.forget) cached = null;
+      paint();
+      if (typeof opts.onHide === "function") opts.onHide();
+    }
+    async function show() {
+      if (shown || busy) return;
+      if (!isInput) {
+        let value = cached;
+        if (value === null) {
+          if (typeof opts.load === "function") {
+            busy = true;
+            btn.disabled = true;
+            try {
+              value = String((await opts.load()) ?? "");
+            } catch (err) {
+              const msg = root && root.friendlyFetchError ? root.friendlyFetchError(err) : (err && err.message) || TEXT.copyFailed;
+              if (root && root.stackDialog) root.stackDialog.error(msg);
+              return;
+            } finally {
+              busy = false;
+              btn.disabled = false;
+            }
+          } else {
+            value = target.getAttribute("data-secret") || "";
+          }
+          cached = value;
+        }
+        target.textContent = value || TEXT.empty;
+        target.setAttribute("data-revealed", "true");
+      } else {
+        target.type = "text";
+      }
+      shown = true;
+      paint();
+      if (ms > 0) timer = setTimeout(hide, ms);
+      if (typeof opts.onShow === "function") opts.onShow();
+    }
+    const onClick = () => (shown ? hide() : show());
+    const onVisibility = () => { if (document.hidden) hide(); };
+    btn.addEventListener("click", onClick);
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!btn.hasAttribute("aria-pressed")) btn.setAttribute("aria-pressed", "false");
+    if (!btn.getAttribute("title")) btn.setAttribute("title", TEXT.show);
+    return {
+      show, hide,
+      get shown() { return shown; },
+      // Wert für Kopieren ohne erneuten Abruf (null, solange nie aufgedeckt).
+      get value() { return isInput ? target.value : cached; },
+      destroy() {
+        hide();
+        btn.removeEventListener("click", onClick);
+        document.removeEventListener("visibilitychange", onVisibility);
+      },
+    };
+  }
+
+  stackCopy.wire = wire;
+  stackCopy.TEXT = TEXT;
+  stackReveal.MASK = MASK;
+  stackReveal.MS = REVEAL_MS;
+
+  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, failText, iconOnly, TEXT, MASK, REVEAL_MS, COPIED_MS };
+  if (root && typeof document !== "undefined") {
+    root.stackCopy = stackCopy;
+    root.stackReveal = stackReveal;
+    // Live-Region schon beim Laden anlegen — eine Region, die erst mit ihrem Inhalt entsteht, sagen
+    // manche Vorlesehilfen nicht an.
+    if (document.body) liveRegion();
+    else document.addEventListener("DOMContentLoaded", liveRegion, { once: true });
+  }
+})(typeof window !== "undefined" ? window : globalThis);
