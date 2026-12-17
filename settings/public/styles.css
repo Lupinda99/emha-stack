@@ -70,6 +70,11 @@
   overflow-wrap: anywhere;
 }
 .audit-table td, .audit-table.is-compact td { vertical-align: top; }
+/* Protokoll: die Umschalter-Leiste (Einstellungen / Alle Apps) klebte an der Karte bzw. am Filter darunter. */
+#view .toolbar:has(> .segmented) { margin-bottom: var(--space-3); }
+/* Karten und Falten, die das Protokoll ohne Hülle untereinander setzt: Abstand wie in .stack-lg. */
+#view > .card + .card, #view > .card + .fold, #view > .fold + .card { margin-top: var(--space-4); }
+#view > .card > .cluster + .facts, #view > .card > p + .facts { margin-top: var(--space-4); }
 
 .empty-state svg { color: var(--text-secondary); }
 
