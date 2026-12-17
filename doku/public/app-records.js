@@ -500,7 +500,7 @@ function openRecordEditDialog(rt, customerId, item, onSaved) {
         rt.key === "general-devices" && isEdit
           ? `<fieldset class="field-group">
                <legend>Verknüpfte Geräte</legend>
-               <div id="rt-relations">${loadingTextHtml("Lädt Verknüpfungen...")}</div>
+               <div id="rt-relations">${loadingTextHtml("Lädt Verknüpfungen …")}</div>
              </fieldset>`
           : ""
       }

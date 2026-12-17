@@ -291,7 +291,7 @@ async function renderDevicePage(customerId, dev, tabKey, subKey) {
     && document.getElementById("dp-body");
   if (!reuse) {
     const token = dpRouteToken();
-    view.innerHTML = loadingHtml("Lädt Gerät...");
+    view.innerHTML = loadingHtml("Lädt Gerät …");
     const agentKey = /^agent-(\d+)$/.exec(String(dev));
     const ctx = agentKey ? await dpLoadAgent(customerId, agentKey[1], token) : await dpLoadDevice(customerId, dev, token);
     // Umgeleitet, Leerzustand gezeichnet oder inzwischen woanders: nichts zeichnen, nichts merken.
@@ -1249,7 +1249,7 @@ function dpInfoCardHtml(ctx) {
       ${(ctx.data.tags || []).length ? dpKv("Tags", `<span class="tags">${ctx.data.tags.map((t) => `<span class="tag">${escapeHtml(t.name)}</span>`).join("")}</span>`, { html: true }) : ""}
       ${rel.length ? dpKv("Abhängigkeiten", `<ul class="rel-list">${rel.map((x) => `<li class="rel-item"><span class="rel-verb">${x.direction === "in" ? "hängt ab von" : "versorgt"}</span> <a href="#/kunden/${cid}/geraete/${x.related_device_id}">${escapeHtml(x.related_name)}</a>${x.label ? ` <span class="muted">(${escapeHtml(x.label)})</span>` : ""}</li>`).join("")}</ul>`, { html: true }) : ""}
     </dl>
-    <div class="dp-ov-tickets"><p class="kv-subhead text-xs muted mb-1 mt-2">Tickets</p><div id="dp-ov-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>` : "";
+    <div class="dp-ov-tickets"><p class="kv-subhead text-xs muted mb-1 mt-2">Tickets</p><div id="dp-ov-tickets">${loadingTextHtml("Lädt Tickets …")}</div></div>` : "";
   return `<section class="card is-fill dp-info">
     <div class="card-head"><h2>Informationen zum Gerät</h2>${seen ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(seen))}</span>` : ""}</div>
     <div class="card-scroll">
@@ -1545,12 +1545,12 @@ function dpRenderDoku(ctx, body) {
   const ip = String(d.ip_adresse || "").trim();
   body.innerHTML = `<div class="work-body"><div class="device-file-grid">
     <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(d)}</section>
-    <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung...")}</div></section>
-    <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
-    <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe...")}</div></section>
+    <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung …")}</div></section>
+    <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets …")}</div></section>
+    <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe …")}</div></section>
     <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
-    <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
-    <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+    <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung …")}</div></section>
+    <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
     <section class="card" data-fold="verknuepfungen"><h2>Dokumente und Verknüpfungen</h2>${deviceDocumentsHtml(ctx.data.documents, cid) || ""}<div id="dp-relations"></div></section>
     ${ctx.rmm ? `<section class="card" data-fold="snmp"><div id="dp-snmp"></div></section>` : ""}
   </div></div>`;
@@ -1655,7 +1655,7 @@ function deviceAgentBlockHtml(customerId, agents) {
 async function renderRackDevicePage(customerId, rackDeviceId) {
   dpEnterPlace(`${customerId}:r${rackDeviceId}`);
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Schrankgerät...");
+  view.innerHTML = loadingHtml("Lädt Schrankgerät …");
   let detail;
   try {
     detail = await api(`/api/devices/${rackDeviceId}/detail`);

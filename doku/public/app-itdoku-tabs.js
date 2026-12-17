@@ -354,7 +354,7 @@ function wireNetzFoldPersistence(root) {
 // stehen je Gruppe. Kunde bearbeiten/löschen, Export und „Standort anlegen" stehen im Mehr-Menü
 // der Kundenseite und sind hier deshalb nicht noch einmal.
 async function renderRacksSection(container, customerId) {
-  container.innerHTML = loadingTextHtml("Lädt Schränke...");
+  container.innerHTML = loadingTextHtml("Lädt Schränke …");
   const tabToken = itDokuTabToken();
   const { racks, locations } = await api(`/api/customers/${customerId}`);
   if (tabToken !== itDokuTabToken()) return;
@@ -533,7 +533,7 @@ async function renderVlanSummarySection(container, customerId, opts = {}) {
   if (!container) return;
   container.innerHTML = `
     ${opts.fold ? "" : `<h2 class="doku-subsection-title">VLANs</h2>`}
-    <div id="vlan-summary-body">${loadingTextHtml("Lädt VLANs...")}</div>`;
+    <div id="vlan-summary-body">${loadingTextHtml("Lädt VLANs …")}</div>`;
   const body = document.getElementById("vlan-summary-body");
   let items = [];
   try {

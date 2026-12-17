@@ -148,7 +148,7 @@ async function renderDocumentsSection(container, customerId) {
   const state = docListStateFor(customerId);
   // Auf der Kundenseite (Übersicht-Runde 2026-09-22) wandern die Knöpfe in den Seitenkopf.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
-  container.innerHTML = loadingTextHtml("Lädt Dokumente...");
+  container.innerHTML = loadingTextHtml("Lädt Dokumente …");
   const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   const data = await api(`/api/customers/${customerId}/documents${docQuery(state)}`);
   // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
@@ -159,7 +159,7 @@ async function renderDocumentsSection(container, customerId) {
     <div class="doc-layout">
       <aside class="doc-side" aria-label="Ordner und Schlagworte">
         <label class="sr-only" for="doc-search">Dokumente durchsuchen</label>
-        <input id="doc-search" class="page-search-input" type="search" placeholder="Dokumente durchsuchen..."
+        <input id="doc-search" class="page-search-input" type="search" placeholder="Dokumente durchsuchen …"
                autocomplete="off" value="${escapeHtml(state.q)}">
         ${docFolderTreeHtml(data.folders, state)}
         ${docTagsHtml(data.tags, state)}
@@ -505,7 +505,7 @@ let docPageMode = "ansicht";
 
 async function renderDocumentPage(customerId, documentId, opts) {
   docPageMode = opts && opts.edit ? "bearbeiten" : "ansicht";
-  view.innerHTML = loadingHtml("Lädt Dokument...");
+  view.innerHTML = loadingHtml("Lädt Dokument …");
   const data = await api(`/api/documents/${documentId}`);
   const doc = data.document;
   if (String(doc.customer_id) !== String(customerId)) {
@@ -903,7 +903,7 @@ function drawDocumentEditor(container, doc, links, versionCount) {
 
   async function save() {
     stackDialog.clearFieldError(errorScope(errorEl));
-    saveState.textContent = "Speichert...";
+    saveState.textContent = "Speichert …";
     try {
       await api(`/api/documents/${doc.id}`, {
         method: "PATCH",
@@ -1018,7 +1018,7 @@ function applyMarkdownCommand(textarea, cmd) {
 // --- Versionshistorie mit Vergleich ------------------------------------------------------------
 
 async function drawDocumentHistory(container, doc) {
-  container.innerHTML = loadingTextHtml("Lädt Versionen...");
+  container.innerHTML = loadingTextHtml("Lädt Versionen …");
   const { items, current } = await api(`/api/documents/${doc.id}/versions`);
   if (items.length === 0) {
     container.innerHTML = `<div class="empty-state"><h2>Keine Fassungen</h2><p>Sobald das Dokument gespeichert wird, entsteht hier die Historie.</p></div>`;
@@ -1077,7 +1077,7 @@ async function drawDocumentHistory(container, doc) {
 
   async function renderDiff() {
     const out = document.getElementById("doc-diff-out");
-    out.innerHTML = loadingTextHtml("Vergleicht...");
+    out.innerHTML = loadingTextHtml("Vergleicht …");
     const [a, b] = await Promise.all([bodyOf(selA.value), bodyOf(selB.value)]);
     const result = window.DokuDiff.diffLines(a, b);
     const stats = document.getElementById("doc-diff-stats");

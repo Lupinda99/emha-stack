@@ -327,7 +327,7 @@ function buildNetplanSvg(customerId, layout, { showLocationLabels }) {
 // (`#/netzwerkplan` existiert nicht mehr, legacyRedirect leitet um) bleibt als Funktion.
 async function renderNetworkPlan(customerId, query, opts = {}) {
   const container = opts.container || view;
-  if (!opts.embedded) container.innerHTML = loadingHtml("Lädt Netzwerkplan...");
+  if (!opts.embedded) container.innerHTML = loadingHtml("Lädt Netzwerkplan …");
   const highlightKey = (query && query.get("geraet")) || null;
   // Ein Hervorhebungs-Sprung aus der Geräteakte soll das Gerät garantiert zeigen, unabhängig
   // davon, zu welchem Standort es gehört — deshalb ignoriert er einen Standort-Filter.

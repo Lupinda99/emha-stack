@@ -128,7 +128,7 @@ async function renderAssetsSection(container, customerId) {
   // Auf der Kundenseite (Reiter „Lizenzen & Verträge") stehen Anlegen, CSV und Asset-Typen im
   // Mehr-Menü des Seitenkopfs (Gruppe „Verträge & Dienste") — ein Menümuster für ganz doku.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
-  container.innerHTML = loadingTextHtml("Lädt Assets...");
+  container.innerHTML = loadingTextHtml("Lädt Assets …");
   const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   const data = await api(`/api/customers/${customerId}/assets${assetQuery(state)}`);
   // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
@@ -143,7 +143,7 @@ async function renderAssetsSection(container, customerId) {
     <div class="doc-layout">
       <aside class="doc-side" aria-label="Asset-Typen und Schlagworte">
         <label class="sr-only" for="asset-search">Assets durchsuchen</label>
-        <input id="asset-search" class="page-search-input" type="search" placeholder="Assets durchsuchen..."
+        <input id="asset-search" class="page-search-input" type="search" placeholder="Assets durchsuchen …"
                autocomplete="off" value="${escapeHtml(state.q)}">
         ${assetTypeNavHtml(data.types, state)}
         ${assetTagsHtml(data.tags, state)}
@@ -402,7 +402,7 @@ function assetCellHtml(field, value, refs) {
 // ============================================================================
 
 async function renderAssetPage(customerId, assetId) {
-  view.innerHTML = loadingHtml("Lädt Asset...");
+  view.innerHTML = loadingHtml("Lädt Asset …");
   const data = await api(`/api/assets/${assetId}`);
   const asset = data.asset;
   if (String(asset.customer_id) !== String(customerId)) {
@@ -711,7 +711,7 @@ async function mountRelations(container, opts) {
   const { customerId, type, id, canEdit } = opts;
   let items = opts.preloaded;
   if (!items) {
-    container.innerHTML = loadingTextHtml("Lädt Verknüpfungen...");
+    container.innerHTML = loadingTextHtml("Lädt Verknüpfungen …");
     try {
       items = (await api(`/api/related?type=${encodeURIComponent(type)}&id=${id}`)).items;
     } catch {
@@ -861,7 +861,7 @@ const ABLAUF_RANGES = [30, 60, 90, 180, 365];
 
 async function renderAblaufView(query) {
   setHeaderPath("Fristen");
-  view.innerHTML = loadingHtml("Lädt Abläufe...");
+  view.innerHTML = loadingHtml("Lädt Abläufe …");
 
   const days = ABLAUF_RANGES.includes(Number(query.get("tage"))) ? Number(query.get("tage")) : 90;
   // `kunde` ist der Parameter dieser Ansicht; `customerId` heißt er in der API und steht so in
@@ -992,7 +992,7 @@ async function renderAblaufView(query) {
 
 async function renderAssetTypesView() {
   setHeaderPath("Asset-Typen");
-  view.innerHTML = loadingHtml("Lädt Asset-Typen...");
+  view.innerHTML = loadingHtml("Lädt Asset-Typen …");
   const data = await api("/api/asset-types?archived=1");
 
   view.innerHTML = `

@@ -239,7 +239,7 @@ async function fillRackLocationSelect(rack) {
 // den Schrank und öffnet dort gleich den Bearbeiten-Dialog dieses Geräts (ohne Schreibrecht nur den
 // Schrank).
 async function renderRackEditor(rackId, { openDeviceId = null } = {}) {
-  view.innerHTML = loadingHtml("Lädt Schrank...");
+  view.innerHTML = loadingHtml("Lädt Schrank …");
   const [{ rack, devices, connections }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
     api("/api/device-templates"),

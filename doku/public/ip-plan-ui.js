@@ -59,7 +59,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
   const head = opts.fold ? "" : `<h2 class="doku-subsection-title">IP-Plan</h2>`;
   const count = (text) => { if (opts.fold && typeof setNetzFoldCount === "function") setNetzFoldCount(opts.fold, text); };
   if (!opts.fold) el.classList.add("doku-subsection");
-  el.innerHTML = `${head}${loadingTextHtml("Lädt IP-Plan...")}`;
+  el.innerHTML = `${head}${loadingTextHtml("Lädt IP-Plan …")}`;
 
   let data;
   try {

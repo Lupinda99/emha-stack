@@ -239,7 +239,7 @@
 
   async function renderScanPage(token) {
     const here = () => String(window.location.hash).split("?")[0] === `#/scan/${token}`;
-    view.innerHTML = loadingHtml("Lädt Gerät...");
+    view.innerHTML = loadingHtml("Lädt Gerät …");
     let data;
     try {
       data = await api(`/api/scan/${encodeURIComponent(token)}`);

@@ -62,7 +62,7 @@ function mountAttachments(el, options) {
 
   el.classList.add("attachments");
   el.innerHTML = `
-    <div id="${uid}-list">${loadingTextHtml("Lädt Anhänge...")}</div>
+    <div id="${uid}-list">${loadingTextHtml("Lädt Anhänge …")}</div>
     <p class="attachments-status" id="${uid}-status" role="status"></p>
     ${
       canWrite
@@ -77,7 +77,7 @@ function mountAttachments(el, options) {
   const addBtn = document.getElementById(`${uid}-add`);
   let busy = false;
 
-  // Zustand immer als Wort, nie nur als Farbe (Hausregel): „Lädt hoch...", „… hinzugefügt.",
+  // Zustand immer als Wort, nie nur als Farbe (Hausregel): „Lädt hoch …", „… hinzugefügt.",
   // „… gelöscht." oder der Fehlertext des Servers. `.field-error` blendet sich bei leerem Inhalt
   // selbst aus, deshalb wird zum Zurücksetzen textContent geleert, nicht ein Leerzeichen gesetzt.
   function setStatus(text, isError) {
@@ -89,7 +89,7 @@ function mountAttachments(el, options) {
     busy = state;
     if (addBtn) {
       addBtn.disabled = state;
-      addBtn.textContent = state ? "Lädt hoch..." : "Datei hinzufügen";
+      addBtn.textContent = state ? "Lädt hoch …" : "Datei hinzufügen";
     }
   }
 
@@ -166,7 +166,7 @@ function mountAttachments(el, options) {
       fileInput.value = "";
       if (!file) return;
       setBusy(true);
-      setStatus(`„${file.name}" wird hochgeladen...`, false);
+      setStatus(`„${file.name}" wird hochgeladen …`, false);
       try {
         const fd = new FormData();
         fd.append("file", file);

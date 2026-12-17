@@ -301,7 +301,7 @@ function coRecentCardHtml(customerId, recent) {
 
 async function renderCustomerDashboard(customerId) {
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Kunden-Überblick...");
+  view.innerHTML = loadingHtml("Lädt Kunden-Überblick …");
   const rmm = can("rmm.view");
   // Alle RMM-Abrufe hängen an rmm.view (die Routen verlangen es): ohne das Recht kein Aufruf, also auch keine 403.
   const [dash, sum, actions, overview, agentsRes, fileList, fleetRes, healthRes] = await Promise.all([

@@ -229,10 +229,10 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         <p>Dieses Schrankgerät ist noch nicht mit einem Gerät aus der Geräteliste verknüpft.
            Verknüpft laufen Zugänge, Wissen, Tickets und Überwachung in einer gemeinsamen Akte
            zusammen.</p>
-        <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste...")}</div>
+        <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste …")}</div>
       </section>
 
-      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
 
       ${renderDocumentsCard(detail.documents)}
       ${renderAuditCard(detail.audit)}

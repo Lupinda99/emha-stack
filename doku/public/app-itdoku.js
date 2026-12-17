@@ -5,7 +5,7 @@
 // --- Geräte-Vorlagen ---
 async function renderTemplates() {
   setHeaderPath("Geräte-Vorlagen");
-  view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen...");
+  view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen …");
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
     <div class="view-header">
@@ -470,7 +470,7 @@ function itDokuTabKeys() {
 }
 
 async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet, initialFilter) {
-  view.innerHTML = loadingHtml("Lädt IT-Dokumentation...");
+  view.innerHTML = loadingHtml("Lädt IT-Dokumentation …");
   const { customer, locations } = await api(`/api/customers/${customerId}`);
   // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
   // for — e.g. a search result landing straight on "Zugänge" instead of Netzwerk-Übersicht.

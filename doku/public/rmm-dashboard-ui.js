@@ -119,7 +119,7 @@ async function renderRmmOverview() {
     return;
   }
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Dashboard...");
+  view.innerHTML = loadingHtml("Lädt Dashboard …");
   // Die Auswertung (fleet-summary) und die Übersicht dürfen ausfallen: dann sagt es die Seite auf Deutsch, und die Karten
   // Bedenkzeit (der einzige Ort zum Abbrechen) und Neu gemeldet bleiben nutzbar (Review M5).
   const [sum, o, flagState, actions, pending, holds, health, grundschutz] = await Promise.all([
@@ -182,7 +182,7 @@ async function renderRmmCustomers(query) {
     return;
   }
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Kunden...");
+  view.innerHTML = loadingHtml("Lädt Kunden …");
   const H = window.dokuRmmHealth;
   const filterKey = query && H.CUSTOMER_FILTERS.includes(query.get("filter")) ? query.get("filter") : "";
   const [o, sum, swRaw, bkRaw, avRaw, comp, groupData] = await Promise.all([

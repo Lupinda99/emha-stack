@@ -570,7 +570,7 @@ async function renderScanImportStep1(container, customerId, rt) {
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files[0];
     if (!file) return;
-    document.getElementById("scan-filename").textContent = `${file.name} — lade...`;
+    document.getElementById("scan-filename").textContent = `${file.name} — ${stackText.LOADING}`;
     stackDialog.clearFieldError(errorScope(document.getElementById("scan-error")));
     const fd = new FormData();
     fd.append("file", file);

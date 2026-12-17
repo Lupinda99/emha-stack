@@ -80,7 +80,7 @@ let kundenGroupSel = [];
 // Doku-Stand laden danach mit je EINER Sammelanfrage nach und sortieren die Zeilen dann neu.
 async function renderCustomerList() {
   setHeaderPath();
-  view.innerHTML = loadingHtml("Lädt Kundenliste...");
+  view.innerHTML = loadingHtml("Lädt Kundenliste …");
   const [{ customers: allCustomers }, groupData] = await Promise.all([api("/api/customers"), window.dokuCustomerGroups.load(api)]);
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);

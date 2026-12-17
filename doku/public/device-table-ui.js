@@ -351,7 +351,7 @@ async function renderCustomerDeviceTable(customerId, query) {
   // nach einem weiteren Routenwechsel zeichnen nichts mehr (M2).
   dpEnterPlace(`${customerId}:geraete`);
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Geräte...");
+  view.innerHTML = loadingHtml("Lädt Geräte …");
   const T = window.dokuDeviceTable;
   const q0 = query || new URLSearchParams();
   const filterParam = q0.get("filter") || "";
@@ -1175,7 +1175,7 @@ async function dtLoadExtras() {
 // --- RMM › Alle Geräte (global, seitenweise) ----------------------------------------------------------
 
 async function renderGlobalDeviceTable(query) {
-  view.innerHTML = loadingHtml("Lädt Geräte...");
+  view.innerHTML = loadingHtml("Lädt Geräte …");
   setShellCustomer(null);
   const T = window.dokuDeviceTable;
   const filters = allDevicesFiltersFromQuery(query);

@@ -565,7 +565,7 @@ function rulesFromForm(form) {
 }
 
 async function renderRmmGroups(groupId) {
-  view.innerHTML = loadingHtml("Lädt Gruppen...");
+  view.innerHTML = loadingHtml("Lädt Gruppen …");
   const [{ items, fields, operators, booleanOperators = [] }, { customers }] = await Promise.all([api("/api/rmm/groups"), api("/api/customers")]);
   setHeaderPath("Gruppen");
   const editable = can("rmm.checks.edit");
@@ -1069,7 +1069,7 @@ function wireAgentsView(customerId, reload, root = view) {
       if (open) { row.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); return; }
       row.classList.remove("hidden");
       btn.setAttribute("aria-expanded", "true");
-      row.firstElementChild.innerHTML = loadingHtml("Lädt Befehle...");
+      row.firstElementChild.innerHTML = loadingHtml("Lädt Befehle …");
       const { items, types, features } = await api(`/api/agents/${id}/commands?limit=10`);
       row.firstElementChild.innerHTML = commandHistoryHtml(items, types, features);
       row.querySelectorAll(".cmd-cancel-btn").forEach((c) =>
