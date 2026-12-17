@@ -9,7 +9,7 @@
 // werden hier mit window.stack.url(app) zur Adresse — kein Hostname im Code.
 // Abbau und Export: nur für Administratoren; Export-Paket erstellen, herunterladen (24 h gültig).
 
-const ONB_BADGE = { done: "badge badge-ok", skipped: "badge badge-info", open: "badge" };
+const ONB_BADGE = { done: "badge st-ok", skipped: "badge badge-info", open: "badge" };
 
 function lifecycleHref(link) {
   if (!link || !link.app) return null;
@@ -60,7 +60,7 @@ function renderOnboarding(c, v) {
   const editable = can("customers.bearbeiten");
   if (note) note.textContent = v.complete ? "" : `${v.progress.done} von ${v.progress.total} Schritten erledigt`;
   const head = v.complete
-    ? `<p><span class="badge badge-ok">✓ Einrichtung abgeschlossen</span> <span class="muted small">${v.completedAt ? `am ${escapeHtml(fmtDay(v.completedAt))}` : ""}${v.completedBy ? ` · ${escapeHtml(v.completedBy)}` : ""}</span>
+    ? `<p><span class="badge st-ok">✓ Einrichtung abgeschlossen</span> <span class="muted small">${v.completedAt ? `am ${escapeHtml(fmtDay(v.completedAt))}` : ""}${v.completedBy ? ` · ${escapeHtml(v.completedBy)}` : ""}</span>
         <button type="button" class="btn btn-ghost btn-sm no-print" id="onboarding-toggle" aria-expanded="false" aria-controls="onboarding-steps">Schritte anzeigen</button></p>`
     : `<p class="muted small">Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
        ${editable ? '<p class="no-print"><button type="button" class="btn btn-secondary btn-sm" id="onboarding-check">Alle prüfen</button></p>' : ""}`;
@@ -165,7 +165,7 @@ function exportFoldHtml(c) {
 
 function exportAppsHtml(apps) {
   return `<span class="cluster">${(apps || []).map((a) => {
-    const cls = a.status === "ok" ? "badge badge-ok" : a.status === "leer" ? "badge" : "badge badge-danger";
+    const cls = a.status === "ok" ? "badge st-ok" : a.status === "leer" ? "badge" : "badge st-crit";
     const sign = a.status === "ok" ? "✓" : a.status === "leer" ? "–" : "✕";
     return `<span class="${cls}" title="${escapeHtml(a.zustand || "")}${a.reason ? ` — ${escapeHtml(a.reason)}` : ""}">${sign} ${escapeHtml(a.app)}</span>`;
   }).join("")}</span>`;
@@ -186,7 +186,7 @@ function renderExportBody(c, data, { working = false } = {}) {
       <td data-label="Erstellt" data-card="title">${escapeHtml(fmtDate(p.createdAt))}<br><span class="muted small">${escapeHtml(p.createdBy || "")}</span></td>
       <td data-label="Inhalt">${exportAppsHtml(p.apps)}</td>
       <td data-label="Größe" class="num">${escapeHtml(fmtSize(p.bytes))}</td>
-      <td data-label="Zustand">${p.available ? `<span class="badge badge-ok">✓ abrufbar</span><br><span class="muted small">bis ${escapeHtml(fmtDate(p.expiresAt))}</span>` : '<span class="badge">– abgelaufen</span>'}</td>
+      <td data-label="Zustand">${p.available ? `<span class="badge st-ok">✓ abrufbar</span><br><span class="muted small">bis ${escapeHtml(fmtDate(p.expiresAt))}</span>` : '<span class="badge">– abgelaufen</span>'}</td>
       <td data-label="Aktion" class="no-print">${p.available ? `<a class="btn btn-secondary btn-sm" href="/api/customers/${encodeURIComponent(c.id)}/export-package/${encodeURIComponent(p.file)}" download>Herunterladen</a>` : ""}</td>
     </tr>`).join("");
   body.innerHTML = `

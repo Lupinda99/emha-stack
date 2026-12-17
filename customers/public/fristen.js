@@ -49,8 +49,8 @@
   // Zeichen + Wort je Schwere. Hinweis (info) bekommt nur das Wort: er ist keine Handlungsaufforderung.
   function dueHtml(item) {
     const word = esc(dueWord(item.daysLeft));
-    if (item.severity === "critical") return `<span class="status-fail"><span aria-hidden="true">✕</span> ${word}</span>`;
-    if (item.severity === "warning") return `<span class="status-warn"><span aria-hidden="true">!</span> ${word}</span>`;
+    if (item.severity === "critical") return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${word}</span>`;
+    if (item.severity === "warning") return `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${word}</span>`;
     return `<span>${word}</span>`;
   }
 

@@ -83,9 +83,9 @@
    190 px, da brachen Ticket-Titel über vier Zeilen. Eine nicht erreichbare App sagt das als Wort. */
 .cockpit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; align-items: start; }
 .cockpit-tile { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--card); padding: var(--space-3); font-size: var(--fs-sm); min-width: 0; }
-.cockpit-tile.is-down { border-left-color: var(--border); }
-.cockpit-tile.is-critical { border-left-color: var(--danger); }
-.cockpit-tile.is-warning { border-left-color: var(--warn); }
+.cockpit-tile.st-none { border-left-color: var(--border); }
+.cockpit-tile.st-crit { border-left-color: var(--danger); }
+.cockpit-tile.st-warn { border-left-color: var(--warn); }
 .cockpit-app { display: block; font-weight: var(--fw-semibold); margin-bottom: var(--space-1); }
 /* Jede Zeile ein zweispaltiges Raster: Bezeichnung links (bricht um, nie abgeschnitten), kurzer
    Wert rechtsbündig mit gleich breiten Ziffern, beides oben ausgerichtet. Darunter über die ganze
@@ -98,8 +98,8 @@
 .cockpit-sub { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
 .cockpit-detail { overflow-wrap: anywhere; }
 .cockpit-meta { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.cockpit-row.is-danger .cockpit-value, .cockpit-row.is-danger .cockpit-detail { color: var(--danger); }
-.cockpit-row.is-warn .cockpit-value, .cockpit-row.is-warn .cockpit-detail { color: var(--warn); }
+.cockpit-row.st-crit .cockpit-value, .cockpit-row.st-crit .cockpit-detail { color: var(--danger); }
+.cockpit-row.st-warn .cockpit-value, .cockpit-row.st-warn .cockpit-detail { color: var(--warn); }
 
 /* Stammdaten: Abstand über Tags und Notizen (vorher Inline-Styles). */
 .masterdata-tags { margin-top: var(--space-4); }
@@ -141,7 +141,7 @@
 
 /* Endgültig gelöscht: nie nur über die Farbe erkennbar (die Wörter "endgültig gelöscht" stehen
    immer daneben) — die Abblendung ist nur ein zusätzlicher Hinweis. */
-tr.is-purged { opacity: 0.6; }
+.data-table tr.is-purged { opacity: 0.6; }
 .callout.is-purged { border-color: var(--border); color: var(--muted); }
 
 @media print {
@@ -182,8 +182,7 @@ tr.is-purged { opacity: 0.6; }
 
 /* Änderungsprotokoll: je Eintrag aufklappbarer Feld-Diff. */
 .change-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 auto; }
-.change-diff > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
-.change-diff > summary:hover { color: var(--text); }
+.change-diff > summary { font-size: var(--fs-xs); }
 .diff-table { margin-top: var(--space-2); font-size: var(--fs-xs); }
 .diff-table th[scope="row"] { font-weight: var(--fw-semibold); white-space: nowrap; }
 .diff-value { overflow-wrap: anywhere; white-space: pre-wrap; }

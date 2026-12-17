@@ -1,7 +1,7 @@
 // Kundengruppen (Paket rl-sms-kundengruppen): Chips in der Kundenakte, Zuordnung per Auswahl mit Suchfeld
 // (shared/select-search.js), Verwaltung des Katalogs als Dialog, Filter in der Kundenliste.
 //
-// Wird VOR app.js geladen. Nutzt Helfer aus app.js (api, escapeHtml, openDialog, field, showFormError,
+// Wird VOR app.js geladen. Nutzt Helfer aus app.js (api, escapeHtml, field,
 // can, render) erst beim Aufruf — klassische Skripte im selben globalen Bereich, keine Module.
 "use strict";
 
@@ -44,7 +44,7 @@ async function openGroupsDialog(customer) {
   await loadGroups();
   let picked = (customer.groups || []).map((g) => g.id).filter((id) => groupsCache.some((g) => g.id === id));
   const manage = can("customers.bearbeiten");
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Kundengruppen von ${escapeHtml(customer.name)}</h2>
     <form id="groups-form" class="stack">
       <div class="field"><span class="field-label">Zugeordnet</span><div id="gf-chips" class="chips" role="list"></div></div>
@@ -63,7 +63,7 @@ async function openGroupsDialog(customer) {
     chips.innerHTML = picked.length
       ? picked.map((id) => {
         const g = groupsCache.find((x) => x.id === id);
-        return `<span class="chip tag-${escapeHtml(g.color || "grau")}" role="listitem">${escapeHtml(g.name)} <button type="button" class="btn-icon" data-remove="${escapeHtml(id)}" aria-label="${escapeHtml(g.name)} entfernen" title="Entfernen">×</button></span>`;
+        return `<span class="chip tag-${escapeHtml(g.color || "grau")}" role="listitem">${escapeHtml(g.name)} <button type="button" class="btn-icon" data-remove="${escapeHtml(id)}" aria-label="${escapeHtml(g.name)} entfernen" title="Entfernen">${stackIcon("close", 14)}</button></span>`;
       }).join("")
       : '<span class="is-empty">Keine Gruppe</span>';
     const rest = groupsCache.filter((g) => !picked.includes(g.id));
@@ -83,15 +83,15 @@ async function openGroupsDialog(customer) {
     picked = picked.filter((id) => id !== b.dataset.remove);
     draw();
   });
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#groups-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
       await api(`/api/customers/${encodeURIComponent(customer.id)}/groups`, { method: "PUT", body: { groupIds: picked } });
-      overlay.remove();
+      overlay.close();
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -100,7 +100,7 @@ async function openGroupsDialog(customer) {
 async function openGroupsManager(onChange) {
   await loadGroups();
   const colorSelect = (id, current) => `<select id="${id}" aria-label="Farbe">${Object.entries(GROUP_COLOR_LABELS).map(([k, l]) => `<option value="${k}"${k === current ? " selected" : ""}>${l}</option>`).join("")}</select>`;
-  const overlay = openDialog(`<h2>Kundengruppen verwalten</h2><div id="gm-body" class="stack"></div>
+  const overlay = stackDialog.open(`<h2>Kundengruppen verwalten</h2><div id="gm-body" class="stack"></div>
     <div class="actions"><button type="button" class="btn btn-primary" id="gm-close">Fertig</button></div>`, { className: "is-form" });
   const body = overlay.querySelector("#gm-body");
   const draw = () => {
@@ -132,7 +132,7 @@ async function openGroupsManager(onChange) {
       await refresh();
       body.querySelector("#gm-name").focus();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
   body.addEventListener("click", async (e) => {
@@ -153,8 +153,8 @@ async function openGroupsManager(onChange) {
         await refresh();
       }
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
-  overlay.querySelector("#gm-close").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#gm-close").addEventListener("click", () => overlay.close());
 }

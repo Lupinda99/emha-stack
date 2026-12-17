@@ -39,15 +39,19 @@ function purgeDueDate(deletedAt) {
 }
 
 async function api(path, opts) {
-  const res = await fetch(path, {
-    method: opts?.method || "GET",
-    headers: opts?.body ? { "content-type": opts.contentType || "application/json" } : undefined,
-    body: opts?.body ? (typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body)) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts?.method || "GET",
+      headers: opts?.body ? { "content-type": opts.contentType || "application/json" } : undefined,
+      body: opts?.body ? (typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body)) : undefined,
+    });
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || `Fehler (${res.status})`);
-    err.status = res.status;
+    const err = friendlyFetchError.httpError(res, data);
     err.existing = data.existing;
     throw err;
   }
@@ -55,16 +59,18 @@ async function api(path, opts) {
 }
 
 // --- Icons (Inline-SVG im Stil der übrigen Apps, nie Emoji) --------------------------------------
-const PLUS_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
-const DOWNLOAD_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
-const MERGE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v6a6 6 0 0 0 6 6h6"></path><polyline points="15 12 18 15 15 18"></polyline><line x1="6" y1="15" x2="6" y2="21"></line></svg>';
-const EXTERNAL_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>';
-const MORE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+const PLUS_ICON = stackIcon("plus");
+const DOWNLOAD_ICON = stackIcon("download");
+const MERGE_ICON = stackIcon("merge");
+const EXTERNAL_ICON = stackIcon("external", 14);
+const MORE_ICON = stackIcon("more");
 
 // --- Etiketten ------------------------------------------------------------------------------------
 // Status nie nur über Farbe: jedes Etikett trägt Zeichen UND Wort.
 const STATUS_LABELS = { aktiv: "Aktiv", inaktiv: "Inaktiv", interessent: "Interessent" };
-const STATUS_BADGE = { aktiv: "badge-ok", inaktiv: "", interessent: "badge-info" };
+const STATUS_BADGE = { aktiv: "st-ok", inaktiv: "", interessent: "badge-info" };
+// Schwere aus den Modul-Antworten (kpi.js: "danger"/"warn") → Stufe der Zustandsleiter.
+const TONE_STATE = { danger: "st-crit", crit: "st-crit", warn: "st-warn", ok: "st-ok", info: "badge-info" };
 // Kundenportal (Ausbau, Review 2026-09-24): Zugriffsumfang je Ansprechpartner.
 const PORTAL_ACCESS_LABELS = { none: "kein Zugang", own: "eigene Tickets", all: "alle Tickets" };
 const STATUS_SIGN = { aktiv: "✓", inaktiv: "–", interessent: "•" };
@@ -84,56 +90,43 @@ function field(labelHtml, controlHtml, extra = "") {
   return `<div class="field">${labelHtml}${controlHtml}${extra}</div>`;
 }
 
-// --- Dialoge ---------------------------------------------------------------------------------------
-let dialogSeq = 0;
-function openDialog(html, { className = "" } = {}) {
-  const opener = document.activeElement;
-  const overlay = document.createElement("div");
-  overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card${className ? ` ${className}` : ""}" role="dialog" aria-modal="true">${html}</div>`;
-  const card = overlay.firstElementChild;
-  const heading = card.querySelector("h2");
-  if (heading) {
-    heading.id = heading.id || `dialog-title-${++dialogSeq}`;
-    card.setAttribute("aria-labelledby", heading.id);
-  }
-  const remove = overlay.remove.bind(overlay);
-  overlay.remove = () => {
-    remove();
-    if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
-  };
-  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-  let downOnBackdrop = false;
-  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.remove(); });
-  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); overlay.remove(); } });
-  document.body.appendChild(overlay);
-  const first = overlay.querySelector("input, select, textarea, button");
-  if (first) first.focus();
-  return overlay;
+// CSV-Datei: die Ablage .drop-zone aus shared/tokens.css statt des rohen Dateifelds. Das echte Feld sitzt
+// unsichtbar (.sr-only) in der Fläche; ein abgelegte Datei geht denselben change-Weg wie die Auswahl, der
+// Dateiname steht danach als Text in der Fläche. Verdrahten mit wireCsvDrop(scope).
+function csvDropHtml(inputId) {
+  return `<div class="field"><span class="field-label">CSV-Datei <span aria-hidden="true">*</span></span>
+    <label for="${inputId}" class="drop-zone drop-zone-sm" data-csv-drop><span data-drop-text>CSV-Datei hierher ziehen oder hier klicken</span><input type="file" id="${inputId}" accept=".csv,text/csv" class="sr-only" required></label></div>`;
 }
-function confirmDialog(message, confirmLabel = "Löschen") {
-  return new Promise((resolve) => {
-    const overlay = openDialog(`
-      <h2>${escapeHtml(confirmLabel === "Löschen" ? "Bitte bestätigen" : confirmLabel)}</h2>
-      <p>${escapeHtml(message)}</p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
-        <button type="button" class="btn btn-danger" id="confirm-yes">${escapeHtml(confirmLabel)}</button>
-      </div>
-    `);
-    const finish = (result) => { overlay.remove(); resolve(result); };
-    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
-    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
+function wireCsvDrop(scope) {
+  const zone = scope.querySelector("[data-csv-drop]");
+  if (!zone) return;
+  const input = zone.querySelector("input[type=file]");
+  const text = zone.querySelector("[data-drop-text]");
+  const idle = text.textContent;
+  for (const t of ["dragenter", "dragover"]) zone.addEventListener(t, (ev) => { ev.preventDefault(); zone.classList.add("drag-over"); });
+  for (const t of ["dragleave", "drop"]) zone.addEventListener(t, (ev) => { ev.preventDefault(); zone.classList.remove("drag-over"); });
+  zone.addEventListener("drop", (ev) => {
+    const files = ev.dataTransfer && ev.dataTransfer.files;
+    if (!files || !files.length) return;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(files[0]);
+      input.files = dt.files;
+    } catch { return; }
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  input.addEventListener("change", () => {
+    const file = input.files && input.files[0];
+    text.textContent = file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB) — andere Datei: hierher ziehen oder klicken` : idle;
   });
 }
-function showFormError(scope, message) {
-  const el = scope.querySelector(".form-error");
-  if (!el) return;
-  el.textContent = message || "";
-  el.hidden = !message;
-  // Lange Dialoge scrollen: die Meldung muss sichtbar sein, sonst wirkt das Formular tot.
-  if (message) el.scrollIntoView({ block: "nearest" });
+
+// --- Dialoge ---------------------------------------------------------------------------------------
+// Dialoge und Rückfragen kommen aus shared/dialog.js (stackDialog.open/confirm/fieldError): Fokusfalle,
+// Esc, Klick daneben, Fokusrückgabe und aria-Beschriftung sind dort eingebaut.
+// Bestätigung mit zerstörerischem Knopf (Löschen, Entfernen, Deaktivieren …).
+function confirmDelete(message, confirmLabel = "Löschen") {
+  return stackDialog.confirm(message, { confirmLabel, danger: true });
 }
 
 // --- Routing --------------------------------------------------------------------------------------
@@ -156,7 +149,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, "").split("?")[0];
   const [tab, id] = h.split("/");
-  return { tab: TABS.includes(tab) ? tab : "kunden", id: id || null };
+  // unknown: eine Adresse „#/irgendwas“, die es nicht gibt (Tippfehler, altes Lesezeichen) — Sprungmarken wie
+  // „#main“ zählen nicht.
+  return { tab: TABS.includes(tab) ? tab : "kunden", id: id || null, unknown: Boolean(tab) && !TABS.includes(tab) && location.hash.startsWith("#/") };
 }
 
 // Deep-Link-Konvention der Console: `?customer=<centralId>` (uuid) führt in die Kundenakte.
@@ -290,7 +285,9 @@ async function loadFieldDefs() {
 }
 
 async function render() {
-  const { tab, id: hashId } = parseHash();
+  const { tab, id: hashId, unknown } = parseHash();
+  // RA-01: unbekannte Adresse → Hinweis und zurück auf die Kundenliste.
+  if (unknown) { stackShell.unknownRoute({ home: "#/kunden" }); return; }
   // „Neuen Kunden anlegen“ als Adresse (#/kunden/neu, z. B. aus doku „Kunde anbinden“): Kundenliste zeigen
   // und den Anlegedialog öffnen; die Adresse wird auf die Liste zurückgesetzt (Zurück-Taste öffnet ihn nicht erneut).
   const openNew = tab === "kunden" && hashId === "neu";
@@ -305,8 +302,8 @@ async function render() {
     return;
   }
   activeTab = tab;
-  document.querySelectorAll(".overlay").forEach((o) => o.remove());
-  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  stackDialog.closeAll();
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">${stackText.LOADING}</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   if (PAGE_TITLES[tab]) renderHead({ title: PAGE_TITLES[tab], crumb: PAGE_TITLES[tab] });
   try {
     await Promise.all([loadTags(), loadFieldDefs()]);
@@ -729,7 +726,7 @@ const PORTAL_SECTION_LABELS = {
 function portalSectionsFieldHtml(c) {
   const keys = Object.keys(PORTAL_SECTION_LABELS);
   // Zustand immer als Zeichen UND Wort, auch neben dem Schalter (wie die Karte Automatik).
-  const state = (key) => `<span class="badge ${c.portalSections[key] ? "badge-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span>`;
+  const state = (key) => `<span class="badge ${c.portalSections[key] ? "st-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span>`;
   return `<div class="field">
       <span class="field-label">Bereiche im Portal</span>
       ${can("customers.portal")
@@ -747,7 +744,7 @@ function portalCardHtml(c, contacts) {
       <div class="field">
         <span class="field-label">Zugang</span>
         <div class="cluster">
-          <span class="badge ${c.portalEnabled ? "badge-ok" : ""}">${c.portalEnabled ? "✓ eingeschaltet" : "– ausgeschaltet"}</span>
+          <span class="badge ${c.portalEnabled ? "st-ok" : ""}">${c.portalEnabled ? "✓ eingeschaltet" : "– ausgeschaltet"}</span>
           ${c.portalEnabled && c.portalEnabledAt ? `<span class="muted small">freigeschaltet seit ${fmtDay(c.portalEnabledAt)}</span>` : ""}
         </div>
         ${can("customers.portal") ? `<label class="switch-line"><input type="checkbox" id="portal-toggle" role="switch" ${c.portalEnabled ? "checked" : ""}> Portal für diesen Kunden</label>` : ""}
@@ -903,7 +900,7 @@ async function renderCustomerDetail(id) {
       "new-contact": () => openContactDialog(c.id, null),
       merge: () => openMergeDialog(c),
       delete: async () => {
-        if (!(await confirmDialog(`„${c.name}“ deaktivieren? Der Kunde wandert in den Papierkorb, die Apps setzen ihre Zeile auf inaktiv. Es gehen keine Daten verloren.`, "Deaktivieren"))) return;
+        if (!(await confirmDelete(`„${c.name}“ deaktivieren? Der Kunde wandert in den Papierkorb, die Apps setzen ihre Zeile auf inaktiv. Es gehen keine Daten verloren.`, "Deaktivieren"))) return;
         try {
           await api(`/api/customers/${encodeURIComponent(c.id)}`, { method: "DELETE" });
           navigate("#/kunden");
@@ -912,7 +909,7 @@ async function renderCustomerDetail(id) {
         }
       },
       purge: async () => {
-        if (!(await confirmDialog(`„${c.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
+        if (!(await confirmDelete(`„${c.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
         try {
           await api(`/api/customers/${encodeURIComponent(c.id)}/purge`, { method: "POST" });
           render();
@@ -1036,9 +1033,15 @@ async function renderCustomerDetail(id) {
     if (!f) return;
     if (!/^image\/(png|jpeg)$/.test(f.type)) { stackDialog.warn("Bitte ein PNG- oder JPEG-Bild wählen."); return; }
     if (f.size > 1024 * 1024) { stackDialog.warn("Das Logo ist größer als 1 MB."); return; }
-    const res = await fetch(`/api/customers/${encodeURIComponent(c.id)}/logo`, { method: "PUT", headers: { "content-type": f.type }, body: f });
+    let res;
+    try {
+      res = await fetch(`/api/customers/${encodeURIComponent(c.id)}/logo`, { method: "PUT", headers: { "content-type": f.type }, body: f });
+    } catch (e) {
+      stackDialog.error(friendlyFetchError(e));
+      return;
+    }
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) { stackDialog.error(body.error || "Hochladen fehlgeschlagen."); return; }
+    if (!res.ok) { stackDialog.error(friendlyFetchError(null, res, body)); return; }
     stackDialog.notice("Logo gespeichert.");
     render();
   });
@@ -1059,7 +1062,7 @@ async function renderCustomerDetail(id) {
   document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));
   view.querySelectorAll(".contact-edit").forEach((b) => b.addEventListener("click", () => openContactDialog(c.id, data.contacts.find((k) => k.id === b.dataset.id))));
   view.querySelectorAll(".contact-delete").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Ansprechpartner „${b.dataset.name}“ entfernen? Er wandert in den Papierkorb (dort wiederherstellbar) und wird nach ${meta.trashDays} Tagen anonymisiert. Portalzugang und Hauptkontakt-Merker entfallen sofort.`, "Entfernen"))) return;
+    if (!(await confirmDelete(`Ansprechpartner „${b.dataset.name}“ entfernen? Er wandert in den Papierkorb (dort wiederherstellbar) und wird nach ${meta.trashDays} Tagen anonymisiert. Portalzugang und Hauptkontakt-Merker entfallen sofort.`, "Entfernen"))) return;
     try {
       await api(`/api/contacts/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
       render();
@@ -1185,12 +1188,12 @@ function cockpitRowHtml(item, { app = "" } = {}) {
     ? `<a href="${escapeHtml(r.url)}">${escapeHtml(r.label)}</a>`
     : escapeHtml(r.label);
   const signed = (text) => `${r.sign ? `<span aria-hidden="true">${r.sign}</span> ` : ""}${escapeHtml(text)}`;
-  const badges = r.badges.map((b) => `<span class="badge${b.tone ? ` badge-${b.tone}` : ""}">${escapeHtml(b.text)}</span>`).join("");
+  const badges = r.badges.map((b) => `<span class="badge${TONE_STATE[b.tone] ? ` ${TONE_STATE[b.tone]}` : ""}">${escapeHtml(b.text)}</span>`).join("");
   const meta = [r.meta, app].filter(Boolean).map(escapeHtml).join(" · ");
   const sub = badges || r.detail || meta
     ? `<span class="cockpit-sub">${badges}${r.detail ? `<span class="cockpit-detail">${signed(r.detail)}</span>` : ""}${meta ? `<span class="cockpit-meta">${meta}</span>` : ""}</span>`
     : "";
-  return `<li class="cockpit-row${r.tone ? ` is-${r.tone}` : ""}"><span class="cockpit-label">${label}</span>${r.value ? `<span class="cockpit-value">${signed(r.value)}</span>` : ""}${sub}</li>`;
+  return `<li class="cockpit-row${TONE_STATE[r.tone] ? ` ${TONE_STATE[r.tone]}` : ""}"><span class="cockpit-label">${label}</span>${r.value ? `<span class="cockpit-value">${signed(r.value)}</span>` : ""}${sub}</li>`;
 }
 
 // Risiken im Überblick: was die Module als kritisch/Warnung melden, kritisch zuerst, höchstens 6.
@@ -1199,20 +1202,20 @@ function renderRisks(apps) {
   if (!box) return;
   const risks = riskItems(apps);
   if (!risks.length) {
-    box.innerHTML = `<p class="risk-none"><span class="badge badge-ok">✓ Keine Risiken</span> <span class="muted small">Kein Modul meldet etwas Kritisches.</span></p>`;
+    box.innerHTML = `<p class="risk-none"><span class="badge st-ok">✓ Keine Risiken</span> <span class="muted small">Kein Modul meldet etwas Kritisches.</span></p>`;
     return;
   }
   const worst = risks.some((r) => r.severity === "critical");
   const more = risks.length > 6 ? `<p class="muted small">… und ${risks.length - 6} weitere unter „Alle Werkzeuge“.</p>` : "";
-  box.innerHTML = `<h3 class="risk-head"><span class="badge ${worst ? "badge-danger" : "badge-warn"}">${worst ? "✕" : "!"} ${risks.length} ${risks.length === 1 ? "Risiko" : "Risiken"}</span></h3>
+  box.innerHTML = `<h3 class="risk-head"><span class="badge ${worst ? "st-crit" : "st-warn"}">${worst ? "✕" : "!"} ${risks.length} ${risks.length === 1 ? "Risiko" : "Risiken"}</span></h3>
     <ul class="cockpit-items risk-items">${risks.slice(0, 6).map((r) => cockpitRowHtml(r, { app: r.app })).join("")}</ul>${more}`;
 }
 
 function toolTileHtml(a) {
   const head = `<span class="cockpit-app">${escapeHtml(a.label)}</span>`;
-  if (!a.ok) return `<li class="cockpit-tile is-down">${head}<span class="status-unknown">✕ nicht erreichbar</span></li>`;
+  if (!a.ok) return `<li class="cockpit-tile st-none">${head}<span class="st-text st-none">✕ nicht erreichbar</span></li>`;
   if (!a.items.length) return `<li class="cockpit-tile">${head}<span class="is-empty">keine Einträge</span></li>`;
-  const worst = a.items.some((i) => i.severity === "critical") ? " is-critical" : a.items.some((i) => i.severity === "warning") ? " is-warning" : "";
+  const worst = a.items.some((i) => i.severity === "critical") ? " st-crit" : a.items.some((i) => i.severity === "warning") ? " st-warn" : "";
   return `<li class="cockpit-tile${worst}">${head}<ul class="cockpit-items">${a.items.map((i) => cockpitRowHtml(i)).join("")}</ul></li>`;
 }
 
@@ -1230,7 +1233,7 @@ async function loadCockpit(id) {
     if (note) note.textContent = "";
     if (kpiRow) {
       kpiRow.removeAttribute("aria-busy");
-      kpiRow.innerHTML = `<li><div class="kpi is-muted"><span class="kpi-value">—</span><span class="kpi-label">Cockpit</span><span class="kpi-meta">✕ ${escapeHtml(err.message)}</span></div></li>`;
+      kpiRow.innerHTML = `<li><div class="kpi st-none"><span class="kpi-value">—</span><span class="kpi-label">Cockpit</span><span class="kpi-meta">✕ ${escapeHtml(err.message)}</span></div></li>`;
     }
     return;
   }
@@ -1255,7 +1258,7 @@ async function loadCockpit(id) {
 // Kennzahlen-Kacheln aus shared/tokens.css (.kpi-grid/.kpi, Design-Runde 2): Zahl oben, Modul
 // darunter, Zustandswort als Metazeile. Bei crit/warn setzt tokens.css das Zeichen (✕ / !) vor das
 // Wort; die übrigen Zeichen aus kpi.js (✓, –) bleiben vor dem Wert.
-const KPI_TONE = { crit: "is-danger", warn: "is-warn", ok: "is-ok", neutral: "is-info", none: "is-muted", down: "is-muted" };
+const KPI_TONE = { crit: "st-crit", warn: "st-warn", ok: "st-ok", neutral: "is-info", none: "st-none", down: "st-none" };
 function kpiItemHtml(t) {
   const tone = KPI_TONE[t.state] || "";
   const sign = t.sign && t.state !== "crit" && t.state !== "warn" ? `<span aria-hidden="true">${escapeHtml(t.sign)} </span>` : "";
@@ -1356,9 +1359,9 @@ function renderActivities(items) {
 // Titel und Schwere kommen aus dem Ereigniskatalog des Servers (client/stack-events.js) — der
 // Browser führt keine zweite Liste. Schwere immer als Zeichen UND Wort, Farbe nur zusätzlich.
 const EVENT_TONE = {
-  critical: ["badge-danger", "✕ kritisch"],
-  warning: ["badge-warn", "! Warnung"],
-  ok: ["badge-ok", "✓ in Ordnung"],
+  critical: ["st-crit", "✕ kritisch"],
+  warning: ["st-warn", "! Warnung"],
+  ok: ["st-ok", "✓ in Ordnung"],
   info: ["badge-info", "– Hinweis"],
 };
 // Apps, die in dieser Kundenakte schon Ereignisse hatten — die Auswahl des Filters.
@@ -1425,7 +1428,7 @@ function renderEventFilter(id, app) {
 async function openCustomerDialog(existing) {
   const c = existing || {};
   await loadStaff();
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>${existing ? "Kunde bearbeiten" : "Kunde anlegen"}</h2>
     <form id="customer-form">
       <div class="field-groups">
@@ -1474,7 +1477,7 @@ async function openCustomerDialog(existing) {
       </div>
     </form>
   `, { className: "is-form" });
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#customer-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = {
@@ -1496,15 +1499,17 @@ async function openCustomerDialog(existing) {
     try {
       if (existing) {
         await api(`/api/customers/${encodeURIComponent(existing.id)}`, { method: "PUT", body });
-        overlay.remove();
+        overlay.close();
         render();
       } else {
         const r = await api("/api/customers", { method: "POST", body });
-        overlay.remove();
+        overlay.close();
         navigate(`#/kunden/${r.customer.id}`);
       }
     } catch (err) {
-      showFormError(overlay, err.existing ? `${err.message}: ${err.existing.name} (${err.existing.number || "ohne Nummer"})` : err.message);
+      // Doppelter Name: die Meldung hängt am Namensfeld (aria-invalid, Fokus), sonst steht sie über den Knöpfen.
+      if (err.existing) stackDialog.fieldError(overlay, `${err.message}: ${err.existing.name} (${err.existing.number || "ohne Nummer"})`, "cf-name");
+      else stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1512,7 +1517,7 @@ async function openCustomerDialog(existing) {
 function openContactDialog(customerId, existing) {
   const k = existing || {};
   const portalContact = !!existing && !!k.portalAccess && k.portalAccess !== "none";
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>${existing ? "Ansprechpartner bearbeiten" : "Ansprechpartner hinzufügen"}</h2>
     <form id="contact-form" class="stack">
       ${field(`<label for="kf-name">Name <span aria-hidden="true">*</span></label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(k.name || "")}">`)}
@@ -1535,7 +1540,7 @@ function openContactDialog(customerId, existing) {
       </div>
     </form>
   `);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   wireContactFormExtras(overlay);
   overlay.querySelector("#contact-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1556,10 +1561,10 @@ function openContactDialog(customerId, existing) {
     try {
       if (existing) await api(`/api/contacts/${encodeURIComponent(existing.id)}`, { method: "PUT", body });
       else await api(`/api/customers/${encodeURIComponent(customerId)}/contacts`, { method: "POST", body });
-      overlay.remove();
+      overlay.close();
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1575,7 +1580,7 @@ function openTagsDialog(customer) {
     : extras.length
       ? field(`<label for="tf-extra">Bereits vergebene Sondertags</label>`, `<input id="tf-extra" type="text" data-tag-input placeholder="Zum Entfernen „×“ am Tag" value="${escapeHtml(extras.join(", "))}">`) + adminHint
       : adminHint;
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Tags von ${escapeHtml(customer.name)}</h2>
     <form id="tags-form" class="stack">
       ${tagsCache.length === 0 ? (can("customers.tags-neu") ? '<p class="muted">Es gibt noch keine Tags. Unten eintragen oder zentral unter Einstellungen → Werkzeuge → Kunden anlegen.</p>' : '<p class="muted">Es gibt noch keine Tags.</p>') : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
@@ -1587,7 +1592,7 @@ function openTagsDialog(customer) {
       </div>
     </form>
   `);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#tags-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const picked = [...overlay.querySelectorAll('.chip-check input[type="checkbox"]')].filter((i) => i.checked).map((i) => i.value);
@@ -1595,10 +1600,10 @@ function openTagsDialog(customer) {
     const extra = extraInput ? extraInput.value.split(",").map((s) => s.trim()).filter(Boolean) : [];
     try {
       await api(`/api/customers/${encodeURIComponent(customer.id)}`, { method: "PUT", body: { tags: picked.concat(extra) } });
-      overlay.remove();
+      overlay.close();
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1606,7 +1611,7 @@ function openTagsDialog(customer) {
 // --- Weitere Angaben (Zusatzfelder) ------------------------------------------------------------------
 function renderCustomFieldValue(def, value) {
   if (value === undefined || value === null || value === "") return '<span class="is-empty">—</span>';
-  if (def.type === "bool") return value ? '<span class="badge badge-ok">✓ Ja</span>' : '<span class="badge">✕ Nein</span>';
+  if (def.type === "bool") return value ? '<span class="badge st-ok">✓ Ja</span>' : '<span class="badge">✕ Nein</span>';
   if (def.type === "date") return escapeHtml(fmtDay(Date.parse(`${value}T00:00:00`)));
   if (def.type === "link") return `<a href="${escapeHtml(value)}" target="_blank" rel="noopener noreferrer">${escapeHtml(value)} ${EXTERNAL_ICON}</a>`;
   if (def.type === "multiline") return `<p class="notes">${escapeHtml(value)}</p>`;
@@ -1642,7 +1647,7 @@ function customFieldInputHtml(f, value) {
 function openCustomFieldsDialog(customer) {
   if (!customFieldDefs.length) return;
   const values = customer.customFields || {};
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Weitere Angaben von ${escapeHtml(customer.name)}</h2>
     <form id="customfields-form" class="stack">
       ${customFieldDefs.map((f) => customFieldInputHtml(f, values[f.key])).join("")}
@@ -1653,7 +1658,7 @@ function openCustomFieldsDialog(customer) {
       </div>
     </form>
   `);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#customfields-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = { values: {} };
@@ -1664,17 +1669,17 @@ function openCustomFieldsDialog(customer) {
     }
     try {
       await api(`/api/customers/${encodeURIComponent(customer.id)}/custom-fields`, { method: "PUT", body });
-      overlay.remove();
+      overlay.close();
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
 
 async function openMergeDialog(customer, preselectTarget = "") {
   const all = (await api("/api/customers")).customers.filter((c) => c.id !== customer.id);
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Zusammenführen</h2>
     <p class="muted">„${escapeHtml(customer.name)}“ wird in einen anderen Kunden überführt. Das Ziel behält seine Kundennummer; dieser Kunde bleibt als Verweis stehen, damit die Apps ihre Einträge umhängen können.</p>
     <form id="merge-form" class="stack">
@@ -1690,7 +1695,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
   const target = overlay.querySelector("#mf-target");
   const preview = overlay.querySelector("#merge-preview");
   const submit = overlay.querySelector("#mf-submit");
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   target.addEventListener("change", loadPreview);
   // Aus dem Abgleich heraus ist das Ziel schon bekannt — die Vorschau bleibt trotzdem Pflicht.
   if (preselectTarget && all.some((c) => c.id === preselectTarget)) {
@@ -1718,9 +1723,9 @@ async function openMergeDialog(customer, preselectTarget = "") {
         <li>Kundennummer nach der Zusammenführung: <span class="mono">${escapeHtml(p.target.number || "—")}</span></li>
       </ul></div>`;
       submit.disabled = false;
-      showFormError(overlay, "");
+      stackDialog.clearFieldError(overlay);
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message, "mf-target");
     }
   }
   overlay.querySelector("#merge-form").addEventListener("submit", async (e) => {
@@ -1728,10 +1733,10 @@ async function openMergeDialog(customer, preselectTarget = "") {
     if (!target.value) return;
     try {
       const r = await api(`/api/customers/${encodeURIComponent(customer.id)}/merge`, { method: "POST", body: { targetId: target.value } });
-      overlay.remove();
+      overlay.close();
       navigate(`#/kunden/${r.customer.id}`);
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1806,8 +1811,8 @@ async function renderReconcile() {
             <tbody>${states.map((s) => `<tr>
               <td>${escapeHtml(s.app)}</td>
               <td>${s.lastError
-                ? `<span class="badge badge-danger">✕ Fehler</span> <span class="muted small">${escapeHtml(s.lastError)}</span>`
-                : `<span class="badge badge-ok">✓ In Ordnung</span>`}</td>
+                ? `<span class="badge st-crit">✕ Fehler</span> <span class="muted small">${escapeHtml(s.lastError)}</span>`
+                : `<span class="badge st-ok">✓ In Ordnung</span>`}</td>
               <td>${s.lastPullAt ? fmtDate(s.lastPullAt) : '<span class="is-empty">—</span>'}</td>
               <td class="num">${s.unadopted || 0}</td>
             </tr>`).join("")}</tbody>
@@ -1817,11 +1822,15 @@ async function renderReconcile() {
 
   wireContactFindings(view);
   document.getElementById("rc-run")?.addEventListener("click", async () => {
-    await api("/api/reconcile/run", { method: "POST" });
-    renderReconcile();
+    try {
+      await api("/api/reconcile/run", { method: "POST" });
+      renderReconcile();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
   });
   view.querySelectorAll(".rc-ignore").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Befund „${b.dataset.label}“ ignorieren? Er verschwindet aus der Liste und kommt nicht wieder — die Daten selbst bleiben unverändert.`, "Ignorieren"))) return;
+    if (!(await confirmDelete(`Befund „${b.dataset.label}“ ignorieren? Er verschwindet aus der Liste und kommt nicht wieder — die Daten selbst bleiben unverändert.`, "Ignorieren"))) return;
     try {
       await api(`/api/reconcile/${encodeURIComponent(b.dataset.id)}/ignore`, { method: "POST" });
       renderReconcile();
@@ -1896,10 +1905,10 @@ async function renderImport() {
         <p class="muted">Eine Liste mit Kunden einlesen. Die Kopfzeile bestimmt die Spalten (Reihenfolge egal), Trennzeichen werden erkannt (Semikolon, Komma, Tabulator). Pflichtspalte ist <strong>Name</strong>. Kunden, die es dem Namen nach schon gibt, werden übersprungen — nie überschrieben.</p>
         ${can("customers.import") ? `
         <form id="import-form" class="stack">
-          ${field(`<label for="im-file">CSV-Datei <span aria-hidden="true">*</span></label>`, `<input id="im-file" type="file" accept=".csv,text/csv" required>`)}
+          ${csvDropHtml("im-file")}
           <p class="field-error form-error" hidden></p>
           <div class="actions actions-start">
-            <button type="submit" class="btn btn-ghost" id="im-dry">Vorschau (nichts schreiben)</button>
+            <button type="submit" class="btn btn-secondary" id="im-dry">Vorschau (nichts schreiben)</button>
             <button type="button" class="btn btn-primary" id="im-go" disabled>Importieren</button>
           </div>
         </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Werkzeuge an; dafür braucht es die Gruppe „admins“.</div>`}
@@ -1919,6 +1928,7 @@ async function renderImport() {
   wireContactsIo();
   const form = document.getElementById("import-form");
   if (!form) return;
+  wireCsvDrop(form);
   const fileInput = document.getElementById("im-file");
   const report = document.getElementById("import-report");
   const goBtn = document.getElementById("im-go");
@@ -1926,10 +1936,10 @@ async function renderImport() {
   fileInput.addEventListener("change", () => { goBtn.disabled = true; });
 
   async function send(dryRun) {
-    showFormError(form, "");
+    stackDialog.clearFieldError(form);
     const file = fileInput.files && fileInput.files[0];
-    if (!file) { showFormError(form, "Bitte eine CSV-Datei wählen."); return; }
-    if (file.size > 2 * 1024 * 1024) { showFormError(form, "Die Datei ist größer als 2 MB."); return; }
+    if (!file) { stackDialog.fieldError(form, "Bitte eine CSV-Datei wählen."); return; }
+    if (file.size > 2 * 1024 * 1024) { stackDialog.fieldError(form, "Die Datei ist größer als 2 MB."); return; }
     report.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Import läuft …</span><div class="skeleton-line"></div></div>`;
     try {
       const text = await file.text();
@@ -1942,13 +1952,13 @@ async function renderImport() {
         <div class="table-wrap"><table class="data-table">
           <caption class="sr-only">Ergebnis je Zeile der eingelesenen CSV-Datei</caption>
           <thead><tr><th scope="col">Zeile</th><th scope="col">Name</th><th scope="col">Ergebnis</th></tr></thead>
-          <tbody>${r.messages.map((m) => `<tr><td class="num">${m.line}</td><td>${escapeHtml(m.name || "—")}</td><td><span class="badge ${m.level === "error" ? "badge-danger" : m.level === "skip" ? "badge-warn" : "badge-ok"}">${m.level === "error" ? "✕ Fehler" : m.level === "skip" ? "– übersprungen" : "✓ ok"}</span> ${escapeHtml(m.text)}</td></tr>`).join("")}</tbody>
+          <tbody>${r.messages.map((m) => `<tr><td class="num">${m.line}</td><td>${escapeHtml(m.name || "—")}</td><td><span class="badge ${m.level === "error" ? "st-crit" : m.level === "skip" ? "st-warn" : "st-ok"}">${m.level === "error" ? "✕ Fehler" : m.level === "skip" ? "– übersprungen" : "✓ ok"}</span> ${escapeHtml(m.text)}</td></tr>`).join("")}</tbody>
         </table></div>`;
       if (r.dryRun) goBtn.disabled = !(r.created > 0);
       else { goBtn.disabled = true; if (r.created > 0) await loadTags(); }
     } catch (err) {
       report.innerHTML = "";
-      showFormError(form, err.message);
+      stackDialog.fieldError(form, err.message);
     }
   }
   form.addEventListener("submit", (e) => { e.preventDefault(); send(true); });
@@ -2003,7 +2013,7 @@ async function renderTrash() {
     render();
   }));
   view.querySelectorAll(".purge-btn").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`„${b.dataset.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
+    if (!(await confirmDelete(`„${b.dataset.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
     try {
       await api(`/api/customers/${encodeURIComponent(b.dataset.id)}/purge`, { method: "POST" });
       render();
