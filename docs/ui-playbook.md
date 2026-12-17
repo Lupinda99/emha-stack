@@ -48,6 +48,8 @@ Geräteseite). Alles zum Anschalten, Bausteine in `tokens.css` Abschnitt 11, Bei
   `main.page-work`. Das Fenster bleibt der Scroll-Container.
 - **Kopf** `.view-header.page-head` (kompakte Form, Konvention „jede Ansicht hat einen .view-header"
   bleibt): Pfad, Titel mit Symbol/Stern/Schnellsymbolen, Aktionen rechts, Statuszeile, darunter `.tabs`.
+  **Jedes** Ziel der Seitenleiste nutzt diesen Kopf mit `nav.page-crumbs` — auch Einstellungen, Fristen und
+  Verwaltung; der große `.view-header` ist Apps ohne Seitenleiste vorbehalten (DK-02, Zähler `kopf-arbeitsflaeche`).
 - **Körper** `.work-body` (+ `.is-fit`: ab 1181 px feste Höhe, Spalten `.work-col.is-scroll` scrollen
   einzeln), `.work-cols.cols-3|cols-121`, `.card.is-fill` + `.card-scroll`. Karten im Körper sind dichter.
 - **Bausteine**: `.stripe-list`/`.stripe-row`, `.health-bar[role=img]` + `.health-legend` (Anteil per
@@ -519,6 +521,7 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `fehlerzeichen` | „✗“/„✘“ statt des einen Fehlerzeichens „✕“ (Abschnitt 5, seit Design-Welle 3) |
 | `app-kuerzel` | internes App-Kürzel nach einer Präposition in Text für Menschen („Vertrag in tickets anlegen“, „Aus doku übernehmen“) — Anzeigename über `stack.appName(slug)` (Browser, `shared/links.js`) bzw. `appName(slug)` aus `@emha/stack-core/app-names` (Server). Gezählt nur im Inhalt von Zeichenketten und im HTML-Text; Pfade, Dateinamen, Code (`key in status`), Kommentare, Protokollzeilen (`console.*`) und `seed-demo*.js` nicht |
 | `platzhalter-bedeutung` | Platzhalter mit Bedeutung („leer = alle“) — die Bedeutung gehört in `<span class="hint" id="…-hint">` mit `aria-describedby`, im Platzhalter höchstens ein Beispiel (AX-02; bis Welle 2 eine Allowlist je Datei in ui-conventions.test.js) |
+| `kopf-arbeitsflaeche` | in Apps mit `shared/work-shell.js` (doku, tickets): jeder Kopf `.view-header` ohne `page-head` oder ohne `nav.page-crumbs` — gezählt in der index.html und den Skripten, die sie lädt; ein fester Kopf mit id, den ein Skript mit Pfad füllt (tickets `#view-head`), zählt nicht (1d, DK-02) |
 | `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
 
 Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.

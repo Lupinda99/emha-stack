@@ -174,3 +174,15 @@ test("platzhalter-bedeutung (AX-02): „leer = …“ im Platzhalter zählt, im 
   assert.equal(n(`<input aria-label="Vertritt (leer = alle)" placeholder="alle">`), 0);
   assert.equal(n(`<input placeholder="z. B. 120"><span class="hint">Leer lassen: keine Pauschale.</span>`), 0);
 });
+
+test("kopf-arbeitsflaeche (DK-02): .view-header ohne page-head bzw. ohne Pfad zählt nur auf Arbeitsflächen-Seiten", () => {
+  assert.equal(L.workHeadCount('v.innerHTML = `<div class="view-header"><h1>Fristen</h1></div>`;'), 1);
+  assert.equal(L.workHeadCount('v.innerHTML = `<div class="view-header page-head"><nav class="page-crumbs"></nav><h1>X</h1></div>`;'), 0);
+  assert.equal(L.workHeadCount('v.innerHTML = `<div class="view-header page-head"><h1>X</h1></div>`;'), 1, "ohne Pfad");
+  assert.equal(L.workHeadCount('document.querySelector(".view-header h1")'), 0, "Selektor ist kein Kopf");
+  assert.equal(L.workHeadCount('<div class="view-header page-head" id="view-head"><h1>X</h1></div>', true), 0, "fester Kopf, den ein Skript mit Pfad füllt");
+  assert.equal(L.workHeadCount('<div class="view-header page-head" id="view-head"><h1>X</h1></div>', false), 1);
+  const files = L.workShellFiles(sources);
+  assert.ok(files.has("doku/public/index.html") && files.has("doku/public/app.js") && files.has("tickets/public/app.js"));
+  assert.ok(!files.has("tickets/public/anrufer.html") && !files.has("status/public/app.js"), "nur Seiten mit work-shell.js");
+});

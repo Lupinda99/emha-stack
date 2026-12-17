@@ -372,6 +372,44 @@ function appKuerzelCount(text) {
 function placeholderMeaningCount(src) {
   return count(src, /placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*=/gi);
 }
+// Kopf der Arbeitsfläche (DK-02, Playbook 1d): in Apps mit work-shell trägt jede Ansicht .view-header.page-head
+// mit .page-crumbs. Gezählt in den Skripten, die die index.html der App lädt (und in ihr selbst), je
+// class-Wert mit „view-header“: ohne „page-head“ oder ohne „page-crumbs“ in den folgenden 1500 Zeichen.
+const CLASS_ATTR = /class(?:Name)?\s*=\s*\\?["'`]([^"'`]*)/g;
+// Ein fester Kopf in der index.html mit id (tickets: #view-head) wird je Ansicht von einem Skript gefüllt — er
+// zählt als richtig, wenn die Skripte der Seite den Pfad (.page-crumbs) bauen (crumbsByScript).
+function workHeadCount(code, crumbsByScript) {
+  let n = 0;
+  for (const m of code.matchAll(CLASS_ATTR)) {
+    const cls = m[1].split(/\s+/);
+    if (!cls.includes("view-header")) continue;
+    if (!cls.includes("page-head")) { n++; continue; }
+    if (/page-crumbs/.test(code.slice(m.index, m.index + 1500))) continue;
+    const tag = code.slice(code.lastIndexOf("<", m.index), code.indexOf(">", m.index) + 1);
+    if (crumbsByScript && /\sid\s*=/.test(tag)) continue;
+    n++;
+  }
+  return n;
+}
+let workShellFilesCache = null;
+/** Dateien der Arbeitsflächen-Seiten: index.html jeder App, die shared/work-shell.js lädt, und ihre lokalen Skripte. */
+function workShellFiles(sources) {
+  if (workShellFilesCache && workShellFilesCache.sources === sources) return workShellFilesCache.files;
+  const files = new Set();
+  for (const [r, src] of sources) {
+    if (!/^[\w-]+\/public\/index\.html$/.test(r) || !/\/shared\/work-shell\.js/.test(src)) continue;
+    const app = appOf(r);
+    files.add(r);
+    for (const m of src.matchAll(/<script[^>]*\bsrc="\/(?!shared\/)([^"?]+)/g)) files.add(`${app}/public/${m[1]}`);
+  }
+  workShellFilesCache = { sources, files };
+  return files;
+}
+function crumbsByScript(sources, app) {
+  for (const f of workShellFiles(sources)) if (f.startsWith(`${app}/`) && f.endsWith(".js") && /page-crumbs/.test(sources.get(f) || "")) return true;
+  return false;
+}
+
 /** Jeder Zähler: (Quelltext ohne Kommentare, Pfad, roher Quelltext) → Anzahl. */
 const CHECKS = {
   "role-dialog": {
@@ -456,6 +494,11 @@ const CHECKS = {
     count: (s, r) => (isCatalog(r) || !/\.(js|html)$/.test(r) ? 0 : placeholderMeaningCount(s)),
     probe: { ext: /\.(js|html)$/, add: '\n<input placeholder="leer = alle">\n' },
   },
+  "kopf-arbeitsflaeche": {
+    hinweis: "in Apps mit work-shell: jede Ansicht .view-header.page-head mit nav.page-crumbs (Playbook 1d, DK-02)",
+    count: (s, r, raw, sources) => (sources && workShellFiles(sources).has(r) ? workHeadCount(s, /\.html$/.test(r) && crumbsByScript(sources, appOf(r))) : 0),
+    probe: { ext: /^(doku|tickets)\/public\/app\.js$/, add: '\nconst h = `<div class="view-header"><h1>X</h1></div>`;\n' },
+  },
 };
 
 /** Zählstand je App: { app: { check: n } } plus Fundstellen je Datei. */
@@ -511,4 +554,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { scanJs, humanText, appKuerzelCount, placeholderMeaningCount, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
+module.exports = { scanJs, humanText, appKuerzelCount, placeholderMeaningCount, workHeadCount, workShellFiles, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
