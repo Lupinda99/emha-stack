@@ -128,8 +128,12 @@
     });
   }
 
+  // Titel, den die Seite beim Laden von links.js mitbringt. Hat die App ihn bis DOMContentLoaded schon
+  // selbst gesetzt (go: „Einstellungen · Kampagnen · …" beim ersten Zeichnen), bleibt ihrer stehen.
+  const titleAtLoad = document.title;
   function applyTitle() {
     if (root.hasAttribute("data-no-title")) return;
+    if (document.title !== titleAtLoad) return;
     const app = root.dataset.app;
     if (isApex) document.title = name;
     else if (app) document.title = `${appName(app)} · ${name}`;
