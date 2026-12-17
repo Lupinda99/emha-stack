@@ -13,7 +13,8 @@ const appJs = read("app.js");
 const chatJs = read("chat.js");
 
 // Das echte secretField (Maskierung, Auge, Kopieren) aus app.js — nicht nachgebaut.
-const stackIcon = require("../../shared/icons.js"); // Zeichen kommen aus dem gemeinsamen Satz (SY-09)
+// Zeichen kommen aus dem gemeinsamen Satz (shared/icons.js, SY-09); App-Tests lesen nichts außerhalb ihrer App: Attrappe.
+const stackIcon = (name) => `<svg data-icon="${name}"></svg>`;
 const secretCode = appJs.slice(appJs.indexOf("function secretField("), appJs.indexOf("// Gespeicherter Wert: „Kopieren“"));
 const escapeHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const sandbox = { escapeHtml, stackIcon, window: { stackFormat: { dateTime: (ts) => `01.10.2026, 14:05 (${ts})` } } };
