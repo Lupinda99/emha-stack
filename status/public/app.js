@@ -535,7 +535,7 @@ async function renderOverview() {
     <section class="card" aria-labelledby="ov-alerts">
       <div class="card-head">
         <h2 id="ov-alerts">Störungen und Warnungen</h2>
-        <span class="muted">${criticalCount} Störungen · ${warningCount} Warnungen</span>
+        <span class="muted">${criticalCount} ${criticalCount === 1 ? "Störung" : "Störungen"} · ${warningCount} ${warningCount === 1 ? "Warnung" : "Warnungen"}</span>
       </div>
       ${groups.length === 0
         ? `<div class="empty-state"><h3>${okText("Keine offenen Befunde")}</h3><p>Alle überwachten Dienste, Zertifikate und Domains sind unauffällig.</p></div>`
@@ -1706,7 +1706,7 @@ async function renderAlerts() {
       ${channels.legacy && channels.legacy.length ? `<p class="small muted">${channels.legacy.length} ältere Kanäle von hier werden übernommen, sobald die Einstellungen erreichbar sind; bis dahin senden sie selbst.</p>` : ""}
     </section>
     <section class="card mt-5">
-      <div class="toolbar"><h2 class="m-0">Regeln</h2></div>
+      <div class="toolbar mb-2"><h2 class="m-0">Regeln</h2></div>
       ${
         rules.rules.length === 0
           ? `<p class="muted">Noch keine Alarmregel — ohne Regel wird kein Kanal benachrichtigt.</p>`
