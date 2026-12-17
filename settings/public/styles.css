@@ -57,7 +57,7 @@
 .test-result:empty { display: none; }
 
 /* Protokoll: vorher/nachher nebeneinander, auf dem Telefon untereinander. */
-.audit-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
+.audit-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
 .audit-diff pre {
   margin: 0;
   max-height: 20rem;

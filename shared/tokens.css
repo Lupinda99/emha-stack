@@ -2277,6 +2277,11 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 /* In einer Tabellenzelle (settings Protokoll „Details") hat die Zelle schon ihren Innenabstand: ohne
    eigenen Abstand bleibt die Zeile so hoch wie ihre Nachbarn und „Details" auf deren Textlinie. */
 td > .fold.is-plain > summary { padding-block: 0; }
+/* Breiter Inhalt im Aufklapper (JSON, Serverantworten in <pre>) sprengt nie die Karte oder Zelle:
+   der Block bleibt so breit wie sein Platz und scrollt in sich, statt rechts abgeschnitten zu werden. */
+.fold { min-width: 0; max-width: 100%; }
+.fold > .fold-body { min-width: 0; }
+.fold > .fold-body pre { max-width: 100%; overflow-x: auto; text-align: left; }
 
 /* Seitenleiste für Verwaltungsbereiche mit vielen Unterseiten (doku RMM-Verwaltung, 2026-09-28).
    Kopf und Reiter bleiben über der vollen Breite; darunter Leiste | Inhalt. Unter 900 px wird die
@@ -3322,6 +3327,10 @@ button.row-link {
   .data-table.is-cards tbody :is(td, th)[data-label] { text-align: right; overflow-wrap: anywhere; }
   .data-table.is-cards tbody :is(td, th)[data-label]::before { text-align: left; }
   .data-table.is-cards tbody :is(td, th):has(> .row-link) { text-align: left; }
+  /* Ein aufgeklappter Aufklapper („Details" im Protokoll) bekommt die volle Kartenbreite unter seiner
+     Beschriftung, links ausgerichtet; neben der Beschriftung hätte ein <pre> nur einen Rest der Breite. */
+  .data-table.is-cards tbody :is(td, th)[data-label]:has(> .fold[open]) { flex-wrap: wrap; }
+  .data-table.is-cards tbody :is(td, th)[data-label] > .fold[open] { flex: 1 1 100%; text-align: left; }
   /* Das Menü oben rechts darf den Wert der ersten Zeile nicht überdecken. */
   .data-table.is-cards tbody tr:has(> td.row-menu-cell) > :first-child { padding-right: 44px; }
   /* Eine Zeile aus nur einer Zelle über alle Spalten — „Keine Einträge" oder eine
