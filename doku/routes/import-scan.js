@@ -108,7 +108,7 @@ module.exports = function register(app, deps) {
   });
 
   // Step 2: "creates" are new devices — one general_devices insert + audit entry each, exactly like
-  // a manual "+ Neuer Eintrag" would leave. "updates" are re-scan-detected IP/name changes on
+  // a manual "Gerät anlegen" would leave. "updates" are re-scan-detected IP/name changes on
   // already-documented devices — a targeted UPDATE touching only ip_adresse/name, deliberately never
   // the admin-maintained columns (Passwort, Standort, Benutzername, Betriebssystem, Bemerkungen,
   // Gerätetyp), which a scan has no data for and must never overwrite.

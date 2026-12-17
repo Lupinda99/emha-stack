@@ -78,7 +78,7 @@ export const flows = [
       await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/geraete`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { level: 1, name: customer.name }).waitFor();
       await page.locator("#dt-search").waitFor();
-      assert((await page.locator("#dev-add-btn").count()) === 0, "„Gerät erfassen“ ist für das lesende Konto sichtbar");
+      assert((await page.locator("#dev-add-btn").count()) === 0, "„Gerät anlegen“ ist für das lesende Konto sichtbar");
       assert((await page.locator("#dev-import-btn").count()) === 0, "„Importieren“ ist für das lesende Konto sichtbar");
       // Der Server lehnt Schreiben auch ohne Knopf ab.
       const r = await pageFetch(page, "POST", `/api/customers/${customer.id}/general-devices`, { name: `${PREFIX}lesend-${stamp()}` });
