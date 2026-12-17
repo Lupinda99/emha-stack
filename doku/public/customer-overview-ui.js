@@ -228,8 +228,7 @@ async function coMountCompleteness(customerId, token) {
       <span class="reifegrad-text">${href ? `<a href="${href}">${label}</a>` : label}${!c.ok && c.hint ? `<span class="reifegrad-hint muted">${escapeHtml(c.hint)}</span>` : ""}</span>
     </li>`;
   };
-  // Drei Lücken stehen offen da (dafür ist die Zahl da, DK-04), der Rest steckt in der aufklappbaren Prüfliste — so bleibt die Karte kurz.
-  // Die Lücken stehen offen da (dafür ist die Zahl da), die volle Prüfliste dahinter aufklappbar — so bleibt die
+  // Drei Lücken stehen offen da (dafür ist die Zahl da, DK-04), die volle Prüfliste dahinter aufklappbar — so bleibt die
   // Karte kurz genug, dass die Kacheln darunter (Geräte, Benutzer, Lizenzen …) ohne Blättern sichtbar sind.
   box.innerHTML = `
     <p class="m-0 text-sm"><b>Doku-Reifegrad ${score}&nbsp;%</b> <span class="muted">· ${done} von ${checks.length} Prüfungen erfüllt${open.length ? ` — ${open.length} ${open.length === 1 ? "Lücke" : "Lücken"}` : ""}</span></p>
