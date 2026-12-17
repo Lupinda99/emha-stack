@@ -67,8 +67,8 @@
   const PANEL_FRESH_MS = 30000;
   const SHORTCUT = { key: "n", label: "Alt+Umschalt+N", aria: "Alt+Shift+N" };
   const SEVERITY = {
-    critical: { word: "Kritisch", glyph: "!", cls: "badge-danger" },
-    warning: { word: "Warnung", glyph: "!", cls: "badge-warn" },
+    critical: { word: "Kritisch", glyph: "!", cls: "st-crit" },
+    warning: { word: "Warnung", glyph: "!", cls: "st-warn" },
     info: { word: "Hinweis", glyph: "i", cls: "badge-info" },
   };
   const KIND_WORDS = { sla: "SLA", frist: "Frist", alarm: "Alarm", runbook: "Runbook", pruefung: "Prüfung", eingang: "Eingang", abgleich: "Abgleich" };

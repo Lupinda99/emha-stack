@@ -1393,7 +1393,7 @@ el.textContent = stackText.LOADING // das eine Ladewort; eigener Wortlaut nur, w
     <h3>Dialog</h3>
     <p>Jeder Dialog ist <code>.overlay &gt; .dialog-card</code> und wird mit <code>stackDialog.open</code> geöffnet (Fokusfalle,
        Esc, Hintergrundklick nur, wenn er dort begann, Fokusrückgabe). Kein eigenes <code>role="dialog"</code> in Apps —
-       die CI zählt es je App. Breit: <code>wide: true</code> (640 px; ein Formularraster macht den Dialog von selbst bis 960 px breit); langes Formular: <code>.dialog-card.is-form</code>.</p>
+       die CI zählt es je App. Breit: <code>wide: true</code> (setzt <code>.dialog-card.is-wide</code>, 640 px; ein Formularraster macht den Dialog von selbst bis 960 px breit); langes Formular: <code>.dialog-card.is-form</code>.</p>
     <div class="demo">
       <button type="button" class="btn btn-secondary" data-demo="open">Dialog öffnen</button>
     </div>
