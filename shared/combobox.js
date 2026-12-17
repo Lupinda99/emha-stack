@@ -160,17 +160,31 @@
     return true;
   }
 
+  // Beim Fokus geht die Liste nur nach einem Klick/Tippen ins Feld auf (wie die Browserliste). Setzt ein
+  // Dialog den Fokus selbst ins erste Feld oder kommt man per Tab hinein, bleibt sie zu — sonst deckte sie
+  // gleich beim Öffnen die Felder darunter ab (emergency „Kontakt anlegen", Vorschau W2). Tippen oder
+  // Pfeil runter öffnen sie wie bisher.
+  let pointerOn = null;
+  document.addEventListener("pointerdown", (ev) => { pointerOn = ev.target; }, true);
   document.addEventListener("focusin", (ev) => {
     const el = ev.target;
     if (!(el instanceof HTMLInputElement)) return;
     if (!adopt(el)) return;
     input = el;
+    const byPointer = pointerOn === el;
+    pointerOn = null;
+    if (!byPointer) return;
     const mine = ++seq;
     // Einen Takt warten: manche Apps füllen die <datalist> erst beim Fokus.
     setTimeout(() => { if (mine === seq && document.activeElement === el) render(); }, 0);
   });
   document.addEventListener("focusout", (ev) => {
     if (ev.target === input) close();
+  });
+  // Klick in ein Feld, das den Fokus schon hat (vom Dialog gesetzt, Liste per Esc geschlossen): öffnen.
+  document.addEventListener("click", (ev) => {
+    if (ev.target !== input || document.activeElement !== input) return;
+    if (!(pop && pop.matches(":popover-open"))) render();
   });
   document.addEventListener("input", (ev) => {
     if (ev.target === input && ev.isTrusted) render();
