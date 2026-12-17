@@ -3370,9 +3370,9 @@ button.row-link {
 
   /* Reiter und Chip-Reihen (.scroll-row): eine Zeile, die man wischt, statt
      drei Zeilen, die wie drei Navigationsebenen aussehen (settings) oder eine
-     halbe Bildschirmhöhe Filter vor der Liste (tickets). Dass es weitergeht,
-     zeigt der angeschnittene letzte Eintrag; mobile.js holt den aktiven Reiter
-     ins Bild. Bewusst keine mask-image-Blende: sie würde auch ein aufgeklapptes
+     halbe Bildschirmhöhe Filter vor der Liste (tickets). mobile.js holt den
+     aktiven Reiter ins Bild; dass es weitergeht, zeigt der Rand-Verlauf
+     (data-scroll-more, unten). Bewusst keine mask-image-Blende: sie würde auch ein aufgeklapptes
      Menü (position: fixed) innerhalb der Reihe ausblenden. */
   .tabs:not(.is-pills),
   .scroll-row {
@@ -3382,6 +3382,10 @@ button.row-link {
     scrollbar-width: none;
     overscroll-behavior-x: contain;
   }
+  /* Scrollt ein Wrapper um die Reihe (status: .tabs-scroller), setzt mobile.js data-scroll-wrapped: die Reihe
+     ist dann kein eigener Scrollbereich, ihr Rand-Verlauf klebt am Rand des Wrappers. */
+  .tabs:not(.is-pills)[data-scroll-wrapped],
+  .scroll-row[data-scroll-wrapped] { overflow: visible; }
   .tabs:not(.is-pills)::-webkit-scrollbar,
   .scroll-row::-webkit-scrollbar { display: none; }
   .tabs:not(.is-pills) > .tab-btn,

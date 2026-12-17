@@ -118,7 +118,10 @@
   // gezeichnet (tickets baut die Filter nach jedem Klick neu), behält sie ihre Scrollposition.
   function scroller(row) {
     const parent = row.parentElement;
-    if (parent && parent.children.length === 1 && getComputedStyle(parent).overflowX !== "visible") return parent;
+    // Nur ein Wrapper, der wirklich scrollt (auto/scroll): ein Elternteil mit overflow: hidden (Karte mit runden
+    // Ecken) ist kein Wrapper – die Reihe muss dann selbst scrollen.
+    const ox = parent ? getComputedStyle(parent).overflowX : "";
+    if (parent && parent.children.length === 1 && (ox === "auto" || ox === "scroll")) return parent;
     return row;
   }
   function rowKey(row) {
@@ -150,6 +153,7 @@
   }
   function clearEdges() {
     for (const row of document.querySelectorAll("[data-scroll-more]")) row.removeAttribute("data-scroll-more");
+    for (const row of document.querySelectorAll("[data-scroll-wrapped]")) row.removeAttribute("data-scroll-wrapped");
   }
   // Segmentleisten, die eine App scrollen lässt (dashboard Apps-Filter): nur der Rand-Verlauf, kein Zentrieren
   // (eine Mehrfach-/Filterauswahl hat keinen „aktiven Reiter“).
@@ -167,6 +171,12 @@
   function fitTabs() {
     for (const row of document.querySelectorAll(".tabs:not(.is-pills), .scroll-row")) {
       const el = scroller(row);
+      // Scrollt ein Wrapper (status: .tabs-scroller), darf die Reihe selbst kein eigener Scrollbereich sein:
+      // sonst klebt ihr Rand-Verlauf an ihrem eigenen, unsichtbaren Rand statt am Rand des Wrappers
+      // (tokens.css 7c: [data-scroll-wrapped] → overflow: visible). Ein data-Attribut, keine Klasse: der
+      // Beobachter unten hört auf class.
+      if (el !== row) { if (!row.hasAttribute("data-scroll-wrapped")) row.setAttribute("data-scroll-wrapped", ""); }
+      else if (row.hasAttribute("data-scroll-wrapped")) row.removeAttribute("data-scroll-wrapped");
       const key = rowKey(row);
       if (!wired.has(el)) {
         wired.add(el);

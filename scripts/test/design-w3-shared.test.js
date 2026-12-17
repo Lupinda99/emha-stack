@@ -151,6 +151,11 @@ test("Rand-Verlauf: data-scroll-more → klebendes Pseudoelement ohne Platz und 
   assert.match(mobile, /setAttribute\("data-scroll-more", v\)/);
   assert.match(mobile, /setProperty\("--scroll-gap", gap\)/);
   assert.match(mobile, /clearEdges\(\);/, "über 640 px kein Attribut");
+  // Review W3 shared (status .tabs-scroller): scrollt ein Wrapper, ist die Reihe kein eigener Scrollbereich – sonst
+  // klebt der Verlauf an ihrem eigenen, unsichtbaren Rand (status 375 px: x ≈ 636–668, nie im Bild).
+  assert.match(mobile, /if \(el !== row\) \{ if \(!row\.hasAttribute\("data-scroll-wrapped"\)\) row\.setAttribute\("data-scroll-wrapped", ""\); \}/);
+  assert.match(mobile, /\(ox === "auto" \|\| ox === "scroll"\)\) return parent;/, "nur ein Wrapper, der wirklich scrollt");
+  assert.match(tokens, /\.tabs:not\(\.is-pills\)\[data-scroll-wrapped\],\n  \.scroll-row\[data-scroll-wrapped\] \{ overflow: visible; \}/);
   assert.ok(katalog.includes('id="reiter-handy"'));
   assert.match(playbook, /\*\*Rand-Verlauf\*\*/);
 });
