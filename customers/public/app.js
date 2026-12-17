@@ -533,7 +533,7 @@ async function loadCustomerList() {
     const filtered = filterActive();
     body.innerHTML = `<div class="empty-state">
       <h2>${filtered ? "Keine Kunden für diesen Filter" : "Noch keine Kunden"}</h2>
-      <p>${filtered ? "Filter anpassen oder zurücksetzen." : "Der Kundenstamm ist die eine Kundenakte für alle Werkzeuge: Stammdaten, Ansprechpartner und Tags stehen hier einmal und werden von Service Desk, Dokumentation, Monitoring und den übrigen Apps mitbenutzt. Zuerst einen Kunden anlegen oder eine CSV-Liste importieren."}</p>
+      <p>${filtered ? "Filter anpassen oder zurücksetzen." : "Der Kundenstamm ist die eine Kundenakte für alle Apps: Stammdaten, Ansprechpartner und Tags stehen hier einmal und werden von Service Desk, Dokumentation, Monitoring und den übrigen Apps mitbenutzt. Zuerst einen Kunden anlegen oder eine CSV-Liste importieren."}</p>
       ${filtered
         ? `<button type="button" class="btn btn-ghost" id="empty-filter-reset">Filter zurücksetzen</button>`
         : can("customers.anlegen") || can("customers.import") ? `<div class="cluster">${can("customers.anlegen") ? '<button type="button" class="btn btn-primary" id="empty-new">Ersten Kunden anlegen</button>' : ""}${can("customers.import") ? '<button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button>' : ""}</div>` : ""}
@@ -677,7 +677,7 @@ function wireBulkBar() {
     if (!a || !selectedIds.size) return;
     const value = fields[a] ? document.getElementById(fields[a]).value.trim() : null;
     const label = action.options[action.selectedIndex].textContent;
-    const what = a === "trash" ? "in den Papierkorb legen (für alle Werkzeuge inaktiv, wiederherstellbar)" : `${label}${value ? `: „${a === "status" ? STATUS_LABELS[value] || value : value}“` : a === "owner" ? ": niemand" : ""}`;
+    const what = a === "trash" ? "in den Papierkorb legen (in allen Apps inaktiv, wiederherstellbar)" : `${label}${value ? `: „${a === "status" ? STATUS_LABELS[value] || value : value}“` : a === "owner" ? ": niemand" : ""}`;
     if (!(await stackDialog.confirm(`${selectedIds.size} ${selectedIds.size === 1 ? "Kunde" : "Kunden"} ${a === "trash" ? what : `— ${what}`}?`, { title: "Massenaktion", confirmLabel: a === "trash" ? "In den Papierkorb" : "Ausführen" }))) return;
     try {
       const r = await api("/api/customers/bulk", { method: "POST", body: { ids: [...selectedIds], action: a, value } });
@@ -732,7 +732,7 @@ function portalSectionsFieldHtml(c) {
       ${can("customers.portal")
         ? keys.map((key) => `<div class="cluster"><label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>${state(key)}</div>`).join("")
         : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span>${state(key)}</li>`).join("")}</ul>`}
-      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich in status („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugangsdaten, Notizen, IP oder Seriennummer).</p>
+      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich im ${window.stack.appName("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugangsdaten, Notizen, IP oder Seriennummer).</p>
     </div>`;
 }
 
@@ -882,7 +882,7 @@ async function renderCustomerDetail(id) {
       if (can("customers.zusammenfuehren")) own.push({ action: "merge", text: "Zusammenführen …", hint: "mit Vorschau", danger: true });
       if (can("customers.deaktivieren")) own.push({ action: "delete", text: "Deaktivieren", hint: "in den Papierkorb, keine Daten gehen verloren", danger: true });
     } else if (me.isAdmin) {
-      own.push({ action: "purge", text: "Jetzt endgültig löschen", hint: "in allen Modulen, nicht umkehrbar", danger: true });
+      own.push({ action: "purge", text: "Jetzt endgültig löschen", hint: "in allen Apps, nicht umkehrbar", danger: true });
     }
   }
   renderHead({
@@ -892,7 +892,7 @@ async function renderCustomerDetail(id) {
     secondary: c.purgedAt || !can("customers.bearbeiten") ? "" : `<button type="button" class="btn btn-secondary" data-action="edit">Bearbeiten</button>`,
     groups: [
       ...(own.length ? [{ label: "Dieser Kunde", items: own }] : []),
-      ...(c.deletedAt ? [] : [{ label: "In anderen Modulen", items: customerModuleLinks(c.id).filter((l) => l.href).map((l) => ({ href: l.href, text: l.label })) }]),
+      ...(c.deletedAt ? [] : [{ label: "In anderen Apps", items: customerModuleLinks(c.id).filter((l) => l.href).map((l) => ({ href: l.href, text: l.label })) }]),
     ],
     actions: {
       edit: () => openCustomerDialog(c),
@@ -909,7 +909,7 @@ async function renderCustomerDetail(id) {
         }
       },
       purge: async () => {
-        if (!(await confirmDelete(`„${c.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
+        if (!(await confirmDelete(`„${c.name}“ jetzt endgültig löschen? In allen Apps werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
         try {
           await api(`/api/customers/${encodeURIComponent(c.id)}/purge`, { method: "POST" });
           render();
@@ -996,7 +996,7 @@ async function renderCustomerDetail(id) {
           <div id="activities-body"></div>
         </section>
         <section class="card" data-fold="events">
-          <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Modulen</span><span id="events-filter"></span></div>
+          <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Apps</span><span id="events-filter"></span></div>
           <div id="events-body">${paused
             ? `<p class="muted">Im Papierkorb — Ereignisse ausgesetzt.</p>`
             : `<div class="loading-state" role="status"><span class="sr-only">Lädt Ereignisse …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
@@ -1005,7 +1005,7 @@ async function renderCustomerDetail(id) {
     </div>
     <div class="stack fold-stack">
       ${paused ? "" : `<details class="fold" id="tools-fold">
-        <summary>Alle Werkzeuge <span class="fold-count" id="tools-count"></span></summary>
+        <summary>Alle Apps <span class="fold-count" id="tools-count"></span></summary>
         <div class="fold-body">
           <p class="muted small" id="cockpit-note">${stackText.LOADING}</p>
           <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Cockpit …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
@@ -1202,11 +1202,11 @@ function renderRisks(apps) {
   if (!box) return;
   const risks = riskItems(apps);
   if (!risks.length) {
-    box.innerHTML = `<p class="risk-none"><span class="badge st-ok">✓ Keine Risiken</span> <span class="muted small">Kein Modul meldet etwas Kritisches.</span></p>`;
+    box.innerHTML = `<p class="risk-none"><span class="badge st-ok">✓ Keine Risiken</span> <span class="muted small">Keine App meldet etwas Kritisches.</span></p>`;
     return;
   }
   const worst = risks.some((r) => r.severity === "critical");
-  const more = risks.length > 6 ? `<p class="muted small">… und ${risks.length - 6} weitere unter „Alle Werkzeuge“.</p>` : "";
+  const more = risks.length > 6 ? `<p class="muted small">… und ${risks.length - 6} weitere unter „Alle Apps“.</p>` : "";
   box.innerHTML = `<h3 class="risk-head"><span class="badge ${worst ? "st-crit" : "st-warn"}">${worst ? "✕" : "!"} ${risks.length} ${risks.length === 1 ? "Risiko" : "Risiken"}</span></h3>
     <ul class="cockpit-items risk-items">${risks.slice(0, 6).map((r) => cockpitRowHtml(r, { app: r.app })).join("")}</ul>${more}`;
 }
@@ -1245,7 +1245,7 @@ async function loadCockpit(id) {
   renderKpis(buildKpis(visible, { centralId: id, appUrl }));
   renderActivities(activityItems(visible));
   const reachable = apps.filter((a) => a.ok).length;
-  if (note) note.textContent = `${reachable} von ${apps.length} Werkzeugen erreichbar · Stand ${fmtDate(data.checkedAt)}`;
+  if (note) note.textContent = `${reachable} von ${apps.length} Apps erreichbar · Stand ${fmtDate(data.checkedAt)}`;
   if (overviewNote) overviewNote.textContent = `Stand ${fmtDate(data.checkedAt)}`;
   const count = document.getElementById("tools-count");
   if (count) count.textContent = reachable === apps.length ? `(${apps.length})` : `(${apps.length}, ${apps.length - reachable} nicht erreichbar)`;
@@ -1574,7 +1574,7 @@ function openTagsDialog(customer) {
   // Tags außerhalb des Katalogs (Altbestand/Import). Neue legen nur Administratoren an — normale
   // Nutzer sehen das Freitextfeld nur, damit vorhandene Sondertags nicht verloren gehen.
   const extras = (customer.tags || []).filter((t) => !tagsCache.some((x) => x.name.toLowerCase() === t.toLowerCase()));
-  const adminHint = '<p class="hint">Fehlt ein Tag? Neue Tags legt die Administration unter Einstellungen → Werkzeuge → Kunden an.</p>';
+  const adminHint = '<p class="hint">Fehlt ein Tag? Neue Tags legt die Administration unter Einstellungen → Kundenstamm an.</p>';
   const extraField = can("customers.tags-neu")
     ? field(`<label for="tf-extra">Neue oder weitere Tags</label>`, `<input id="tf-extra" type="text" data-tag-input placeholder="Tag eingeben, Enter übernimmt" value="${escapeHtml(extras.join(", "))}">`)
     : extras.length
@@ -1583,7 +1583,7 @@ function openTagsDialog(customer) {
   const overlay = stackDialog.open(`
     <h2>Tags von ${escapeHtml(customer.name)}</h2>
     <form id="tags-form" class="stack">
-      ${tagsCache.length === 0 ? (can("customers.tags-neu") ? '<p class="muted">Es gibt noch keine Tags. Unten eintragen oder zentral unter Einstellungen → Werkzeuge → Kunden anlegen.</p>' : '<p class="muted">Es gibt noch keine Tags.</p>') : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
+      ${tagsCache.length === 0 ? (can("customers.tags-neu") ? '<p class="muted">Es gibt noch keine Tags. Unten eintragen oder zentral unter Einstellungen → Kundenstamm anlegen.</p>' : '<p class="muted">Es gibt noch keine Tags.</p>') : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
       ${extraField}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -1911,7 +1911,7 @@ async function renderImport() {
             <button type="submit" class="btn btn-secondary" id="im-dry">Vorschau (nichts schreiben)</button>
             <button type="button" class="btn btn-primary" id="im-go" disabled>Importieren</button>
           </div>
-        </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Werkzeuge an; dafür braucht es die Gruppe „admins“.</div>`}
+        </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Apps an; dafür braucht es die Gruppe „admins“.</div>`}
         <p class="mt-4"><a href="/api/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a></p>
         <div id="import-report"></div>
       </section>
@@ -1964,7 +1964,7 @@ async function renderImport() {
   form.addEventListener("submit", (e) => { e.preventDefault(); send(true); });
   goBtn.addEventListener("click", async () => {
     if (goBtn.disabled) return;
-    if (!(await stackDialog.confirm("Die Vorschau jetzt ausführen? Die Kunden werden für alle Werkzeuge angelegt.", { title: "Kunden importieren", confirmLabel: "Importieren" }))) return;
+    if (!(await stackDialog.confirm("Die Vorschau jetzt ausführen? Die Kunden werden für alle Apps angelegt.", { title: "Kunden importieren", confirmLabel: "Importieren" }))) return;
     send(false);
   });
 }
@@ -1978,7 +1978,7 @@ async function renderTrash() {
   const customersHtml = data.customers.length === 0
     ? `<p class="muted">Keine Kunden im Papierkorb. Deaktivierte Kunden landen hier. Sie bleiben in den Apps als inaktive Zeile erhalten — es gehen keine Tickets, Dokumente oder Messwerte verloren.</p>`
     : `
-    <p class="muted">${trashOpen} ${trashOpen === 1 ? "Kunde" : "Kunden"} im Papierkorb${trashPurged ? ` (dazu ${trashPurged} endgültig gelöscht, nur noch als Nachweis in der Liste)` : ""}. Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
+    <p class="muted">${trashOpen} ${trashOpen === 1 ? "Kunde" : "Kunden"} im Papierkorb${trashPurged ? ` (dazu ${trashPurged} endgültig gelöscht, nur noch als Nachweis in der Liste)` : ""}. Diese Kunden sind in allen Apps inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Apps. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
     <div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Papierkorb, ${data.customers.length === 1 ? "1 Kunde" : data.customers.length + " Kunden"} mit Frist zum endgültigen Löschen</caption>
       <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -2013,7 +2013,7 @@ async function renderTrash() {
     render();
   }));
   view.querySelectorAll(".purge-btn").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDelete(`„${b.dataset.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
+    if (!(await confirmDelete(`„${b.dataset.name}“ jetzt endgültig löschen? In allen Apps werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
     try {
       await api(`/api/customers/${encodeURIComponent(b.dataset.id)}/purge`, { method: "POST" });
       render();

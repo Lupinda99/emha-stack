@@ -409,7 +409,7 @@ function createApp(options = {}) {
     for (const t of parseTags(row && row.tags_json)) known.add(t.toLowerCase());
     const unknown = (tags || []).filter((t) => !known.has(String(t).toLowerCase()));
     if (!unknown.length) return null;
-    return `Tag „${unknown.join("“, „")}“ gibt es noch nicht. Neue Tags legt die Administration unter Einstellungen → Werkzeuge an.`;
+    return `Tag „${unknown.join("“, „")}“ gibt es noch nicht. Neue Tags legt die Administration unter Einstellungen → Kundenstamm an.`;
   }
 
   // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): Ein-/Ausschalten für den ganzen Kunden
