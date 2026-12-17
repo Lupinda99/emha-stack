@@ -30,23 +30,7 @@
   margin-top: var(--space-3);
 }
 
-/* --- Passwort-Feld: maskiert + Auge + Kopieren --------------------------- */
-.pw-field { display: flex; gap: var(--space-2); margin-top: 0; }
-.pw-field input { flex: 1; min-width: 0; }
-.icon-btn-sm {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  cursor: pointer;
-}
-.icon-btn-sm.copied { color: var(--accent-solid); border-color: var(--accent-solid); }
+/* Passwort-Feld: zentral .input-with-actions + .btn-icon (shared/tokens.css), Verhalten stackReveal/stackCopy. */
 
 /* --- Fortschritt ----------------------------------------------------------
    Bewegung, die eine Frage beantwortet ("wie lange noch"), nicht dekoriert. */
