@@ -676,12 +676,15 @@ let formats = [];
 
 async function loadFormats() {
   try {
-    // Eine Fehlerantwort (z. B. 403 der Kundenkreis-Sperre) ist ein Objekt, keine Liste.
-    const data = await (await labelsFetch("/api/formats")).json();
+    const data = await labelsJson("/api/formats");
     formats = Array.isArray(data) ? data : [];
   } catch (err) {
     formats = [];
-    formStatus.textContent = "Fehler: Die Formate konnten nicht geladen werden. " + err.message;
+    // 403 der Kundenkreis-Sperre: wie bisher keine Liste und keine Meldung (die Seite zeigt die Sperre selbst).
+    // Alles andere mit dem verständlichen Text aus friendlyFetchError statt rohem Parser-/Programmfehler.
+    if (err && err.status !== 403) {
+      formStatus.textContent = "Fehler: Die Formate konnten nicht geladen werden. " + friendlyFetchError(err);
+    }
   }
   formatSelect.removeAttribute("aria-busy");
   refilterFormatsForType();
