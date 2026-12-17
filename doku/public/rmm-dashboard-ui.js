@@ -22,11 +22,13 @@ function rmmCustomerListRowHtml(c) {
   </div></li>`;
 }
 
+// Das Suchfeld lohnt erst bei mehr als fünf Kunden (DK-07): darunter ist die Liste kürzer als das Feld.
+const RMM_CUST_SEARCH_MIN = 5;
 function rmmCustomerListCardHtml(sum) {
   const list = sum.customers || [];
   return `<section class="card is-fill">
     <div class="card-head"><h2>Kunden</h2><span class="card-meta" id="rmm-cust-count" role="status">${list.length} ${list.length === 1 ? "Ergebnis" : "Ergebnisse"}</span></div>
-    <div class="card-tools"><label class="sr-only" for="rmm-cust-q">Nach Kunden suchen</label><input id="rmm-cust-q" type="search" placeholder="Nach Kunden suchen" autocomplete="off"></div>
+    ${list.length > RMM_CUST_SEARCH_MIN ? `<div class="card-tools"><label class="sr-only" for="rmm-cust-q">Nach Kunden suchen</label><input id="rmm-cust-q" type="search" placeholder="Nach Kunden suchen" autocomplete="off"></div>` : ""}
     <div class="card-scroll">${list.length
       ? `<ul class="stripe-list" id="rmm-cust-list">${list.map(rmmCustomerListRowHtml).join("")}</ul><p class="muted text-sm m-0" id="rmm-cust-none" hidden>Kein Kunde passt zur Suche.</p>`
       : `<div class="empty-state"><p>Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter RMM-Einstellungen › Agent installieren.</p><a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a></div>`}</div>
@@ -50,6 +52,25 @@ function rmmWireCustomerSearch() {
     if (count) count.textContent = `${n} ${n === 1 ? "Ergebnis" : "Ergebnisse"}`;
     if (none) none.hidden = n > 0;
   });
+}
+
+// Leere Flotte (DK-07): kein Agent bei irgendeinem Kunden. Statt sechs leerer Karten und einer Spalte voller Nullen steht eine Einstiegskarte
+// mit der einen Handlung da; Bedenkzeit und Neu gemeldet erscheinen nur, wenn sie etwas zu tun geben.
+function rmmFleetEmpty(sum) {
+  const b = sum && sum.buckets;
+  return !!b && b.ok + b.warning + b.critical + b.offline === 0;
+}
+function rmmFirstAgentCardHtml() {
+  return `<section class="card" id="rmm-first-agent">
+    <div class="card-head"><h2>Noch kein Gerät mit Agent</h2></div>
+    <p class="mt-0">Das Dashboard füllt sich, sobald der erste Rechner meldet. So kommt er hierher:</p>
+    <ol class="measure">
+      <li>Kunden öffnen und den Kunden wählen.</li>
+      <li>Im Kopf „Agent installieren“ wählen und das Installationspaket laden.</li>
+      <li>Das Paket auf dem Rechner ausführen; er erscheint danach hier und in der Geräteliste.</li>
+    </ol>
+    <div class="actions"><a class="btn btn-primary" href="#/kunden">Kunden öffnen</a></div>
+  </section>`;
 }
 
 // Bedenkzeit-Warteschlange: die Karte steht immer da (der einzige Ort zum Abbrechen); wartet nichts, sagt sie es in einer Zeile.
@@ -142,7 +163,9 @@ async function renderRmmOverview() {
     ${rmmDashHead("lagebild", { introHtml: `${escapeHtml("Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.")}`, })}
     <div class="rmm-banners">${notausBannerHtml(flagState)}${o ? intakeBannerHtml(o.intake) : ""}</div>
     <div class="work-body is-fit">
-      <div class="work-cols cols-3">
+      ${sum && rmmFleetEmpty(sum) ? `<div class="work-cols">
+        <div class="work-col is-scroll">${rmmFirstAgentCardHtml()}${holds && holds.items.length ? rmmHoldsCardHtml(holds) : ""}${pending && (pending.items || []).length ? rmmNewAgentsCardHtml(pending) : ""}</div>
+      </div>` : `<div class="work-cols cols-3">
         <div class="work-col">${sum ? rmmCustomerListCardHtml(sum) : rmmSummaryFailedHtml("Die Kundenliste")}</div>
         <div class="work-col is-scroll">
           ${sum ? rmmBucketCardHtml(sum, { scope: "global" }) : rmmSummaryFailedHtml("Betriebszustand und Gerätegesundheit")}
@@ -155,7 +178,7 @@ async function renderRmmOverview() {
           ${rmmHoldsCardHtml(holds)}
           ${rmmNewAgentsCardHtml(pending)}
         </div>
-      </div>
+      </div>`}
     </div>`;
   rmmWireDashboard(view);
 }

@@ -222,19 +222,27 @@ function rmmProblemCardHtml(sum, { scope = "global", customerId = null, extra = 
   const valueOf = (r) => (r.kind === "config" ? extra[r.key] : sum.values[r.key]);
   // Die Einheit dort, wo die Zahl nicht die Zeilen der Liste zählt (Katalog: noteFor) — nichts wirkt widersprüchlich (Abnahme N3).
   const hintOf = (r, n, cw) => H.noteFor(scope, r.key, { n, devices: sum.counts[r.key] || 0, agents: sum.agents, customerCount: cw.count });
-  const body = H.GROUPS.map((g) => {
-    const list = rows.filter((r) => r.group === g.key && valueOf(r) != null);
-    if (!list.length) return "";
-    return `<h3 class="problem-group">${g.glyph} ${g.title}</h3>${list.map((r) => {
+  // Zeilen mit 0 sind keine Nachricht (DK-07, ID-03): die Karte zeigt nur, was einen Wert hat; die Nullzeilen stehen eingeklappt darunter.
+  const zeroRows = [];
+  const rowHtml = (g, r) => {
       const n = Number(valueOf(r)) || 0;
       const cw = (extra.customersWith && extra.customersWith[r.key]) || {};
       const href = H.hrefFor(scope, r.key, { customerId, can, customerCount: cw.count, firstCustomerId: cw.first });
       const cls = n === 0 ? "is-zero" : g.st;
       const hint = hintOf(r, n, cw);
       return `<a class="problem-row ${cls}" href="${href}"><span class="problem-glyph" aria-hidden="true">${n === 0 ? "·" : g.glyph}</span>${escapeHtml(r.label)}${hint ? ` <span class="muted text-xs">${escapeHtml(hint)}</span>` : ""}<span class="problem-count">${n}</span></a>`;
-    }).join("")}`;
+  };
+  const body = H.GROUPS.map((g) => {
+    const list = rows.filter((r) => r.group === g.key && valueOf(r) != null);
+    const hit = list.filter((r) => (Number(valueOf(r)) || 0) > 0);
+    for (const r of list) if (!((Number(valueOf(r)) || 0) > 0)) zeroRows.push(rowHtml(g, r));
+    if (!hit.length) return "";
+    return `<h3 class="problem-group">${g.glyph} ${g.title}</h3>${hit.map((r) => rowHtml(g, r)).join("")}`;
   }).join("");
-  return `<section class="card"><div class="card-head"><h2>Gerätegesundheit</h2></div><div class="problem-list">${body}</div></section>`;
+  const quiet = zeroRows.length
+    ? `${body ? "" : `<p class="m-0 muted"><span aria-hidden="true">✓</span> Nichts auffällig.</p>`}<details class="fold is-plain problem-zero"><summary>${zeroRows.length} ${zeroRows.length === 1 ? "Prüfung" : "Prüfungen"} ohne Befund</summary><div class="problem-list">${zeroRows.join("")}</div></details>`
+    : "";
+  return `<section class="card"><div class="card-head"><h2>Gerätegesundheit</h2></div><div class="problem-list">${body}</div>${quiet}</section>`;
 }
 
 // Ausgeführte Aktionen (letzte 7 Tage): jede Zahl führt in die passende Liste (Patching, Aktivitäten).
@@ -251,7 +259,7 @@ function rmmActionsCardHtml(a, { scope = "global", customerId = null } = {}) {
   ];
   // Beim Kunden heißt der Reiter Software; im Dashboard „programme" — die Aktivitäten-Reiter sind gleich.
   return `<section class="card"><div class="card-head"><h2>Ausgeführte Aktionen</h2><span class="card-meta">letzte ${a.days || 7} Tage</span></div>
-    <dl class="kv-list is-spread">${rows.map(([label, n, href]) => `<dt>${escapeHtml(label)}</dt><dd class="num"><a href="${href}">${Number(n) || 0}</a></dd>`).join("")}</dl>
+    <dl class="kv-list is-spread">${rows.map(([label, n, href]) => `<dt>${escapeHtml(label)}</dt><dd class="num">${Number(n) > 0 ? `<a href="${href}">${Number(n)}</a>` : `<span class="muted">0</span>`}</dd>`).join("")}</dl>
   </section>`;
 }
 

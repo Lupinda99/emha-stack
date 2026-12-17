@@ -62,3 +62,54 @@ test("Kundenliste: Geräte nennt dokumentierte Geräte und Agenten getrennt (DK-
   const quiet = vm.runInContext(`kundenDevicesCell({devicesTotal:3,agentsTotal:3,agentsOffline:0})`, ctx);
   assert.match(quiet, /st-ok is-quiet/, "gesund ist leise");
 });
+
+// --- DK-07: leere Flotte, Nullzeilen eingeklappt --------------------------------------------------------------------------------
+function loadFleet() {
+  const H = require("../public/rmm-health-map.js");
+  const ctx = load(["rmm-fleet-ui.js", "rmm-dashboard-ui.js"], {
+    window: { dokuRmmHealth: H }, can: () => true, rmmIcon: () => "", rmmClock: () => "12:00", RMM_PLURAL_DEVICES: (n) => `${n} Geräte`,
+    rmmCustomerStripe: () => "", rmmCountLinksHtml: () => "", document: {}, stackIcon: { svg: () => "" },
+  });
+  return { ctx, H };
+}
+// Jede Zeile des Katalogs hat in der Antwort des Servers eine Zahl (auch 0); die übergebenen Werte überschreiben sie.
+const ZERO_VALUES = Object.fromEntries(require("../public/rmm-health-map.js").ROWS.filter((r) => r.kind !== "config").map((r) => [r.key, 0]));
+const SUM = (values, buckets = { ok: 9, warning: 2, critical: 0, offline: 1 }) => ({
+  generatedAt: "2026-12-17T10:00:00Z", devices: 12, agentDevices: 12, agents: { total: 12 }, buckets, counts: {}, values: { ...ZERO_VALUES, ...values }, available: { backup: false, av: false, sw: true }, customers: [],
+});
+
+test("Gerätegesundheit: nur Zeilen mit Wert stehen offen, die Nullzeilen eingeklappt dahinter", () => {
+  const { ctx } = loadFleet();
+  ctx.__sum = SUM({ "alarme-warnung": 2, offline: 1, updates: 3 });
+  const html = vm.runInContext(`rmmProblemCardHtml(__sum, { scope: "global", extra: {} })`, ctx);
+  const [offen, zu] = html.split('<details class="fold is-plain problem-zero">');
+  assert.ok(zu, "es gibt eine eingeklappte Gruppe");
+  assert.match(offen, /Warnungen/);
+  assert.doesNotMatch(offen, /Server offline/, "eine Nullzeile steht nicht offen da");
+  assert.doesNotMatch(offen, /problem-group">✕ Fehlerhaft/, "eine Gruppe ohne Wert hat keine Überschrift");
+  assert.match(zu, /Server offline/);
+  assert.match(text(zu), /^\d+ Prüfungen ohne Befund/);
+});
+
+test("Gerätegesundheit: ohne jeden Befund steht „Nichts auffällig“ und alle Zeilen eingeklappt, nie grün", () => {
+  const { ctx } = loadFleet();
+  ctx.__sum = SUM({});
+  const html = vm.runInContext(`rmmProblemCardHtml(__sum, { scope: "global", extra: {} })`, ctx);
+  assert.match(html, /Nichts auffällig/);
+  assert.doesNotMatch(html, /st-ok/);
+  assert.match(html, /<details class="fold is-plain problem-zero">/);
+});
+
+test("RMM-Dashboard: leere Flotte = eine Einstiegskarte mit dem einen Hauptknopf; Suche erst ab sechs Kunden", () => {
+  const { ctx } = loadFleet();
+  ctx.__empty = SUM({}, { ok: 0, warning: 0, critical: 0, offline: 0 });
+  assert.equal(vm.runInContext(`rmmFleetEmpty(__empty)`, ctx), true);
+  assert.equal(vm.runInContext(`rmmFleetEmpty(${JSON.stringify(SUM({}))})`, ctx), false);
+  const card = vm.runInContext(`rmmFirstAgentCardHtml()`, ctx);
+  assert.equal((card.match(/btn-primary/g) || []).length, 1, "genau ein Hauptknopf");
+  assert.match(card, /href="#\/kunden"/);
+  const cust = (n) => ({ customers: Array.from({ length: n }, (_, i) => ({ id: i + 1, name: "K" + i, devices: 1, agentDevices: 1, agents: { online: 1 }, buckets: { ok: 1, warning: 0, critical: 0, offline: 0 } })) });
+  ctx.__c5 = cust(5); ctx.__c6 = cust(6);
+  assert.doesNotMatch(vm.runInContext(`rmmCustomerListCardHtml(__c5)`, ctx), /rmm-cust-q/, "bis fünf Kunden kein Suchfeld");
+  assert.match(vm.runInContext(`rmmCustomerListCardHtml(__c6)`, ctx), /rmm-cust-q/);
+});
