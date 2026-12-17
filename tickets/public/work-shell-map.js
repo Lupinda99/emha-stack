@@ -247,8 +247,11 @@
       // Die frühere Kachel nannte unter „SLA gerissen“ auch „N bald fällig“ — jetzt im Hinweistext des Eintrags
       // (die Liste dazu: Ansicht „SLA in Gefahr“).
       const soon = it.danger && counts && Number(counts.slaSoonCount) > 0 ? `, ${Number(counts.slaSoonCount)} bald fällig` : "";
-      if (it.danger && n > 0) { out.tone = "danger"; out.glyph = "✕"; out.srPrefix = "Gerissen: "; out.title = `${it.label} (${n}${soon})`; }
-      else if (n != null) { out.srPrefix = "Anzahl: "; out.title = `${it.label} (${n}${soon})`; }
+      // Die Zahl sagt, was sie zählt (TK-03): die Zuständigkeits-Einträge zählen aktive Tickets (neu, offen, wartet auf Kunde),
+      // nicht gelöste und geschlossene — das Board zeigt diese Menge als „N aktiv“.
+      const what = `${n} ${n === 1 ? "aktives Ticket" : "aktive Tickets"}`;
+      if (it.danger && n > 0) { out.tone = "danger"; out.glyph = "✕"; out.srPrefix = "Gerissen: "; out.title = `${it.label}: ${n} ${n === 1 ? "Ticket" : "Tickets"}${soon}`; }
+      else if (n != null) { out.srPrefix = "Aktive Tickets: "; out.title = it.danger ? `${it.label}: ${n} Tickets${soon}` : `${it.label}: ${what}${soon}`; }
       return out;
     });
     for (const it of PLAIN_ITEMS) {

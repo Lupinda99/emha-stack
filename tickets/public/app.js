@@ -965,8 +965,7 @@ async function render() {
   if (rawCustomer) {
     const localId = await resolveCustomerParam(rawCustomer);
     contextCustomerId = localId ? String(localId) : "";
-    boardFilter = { ...boardFilter, customerId: contextCustomerId };
-    if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
+      if ((tab === "tickets" && !activeTicketId) || tab === "board") ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
     else if (tab === "contracts") {
       contractFilter = { customerId: localId };
       // Einrichtung in der Kundenakte (Paket P13): `vorlage=standard` öffnet „Vertrag anlegen“
@@ -2067,8 +2066,28 @@ function wireBulkBar(scope) {
 const BOARD_LIMIT = 50;
 // Zuständigkeit (Personen/Gruppen/niemand) teilt sich das Board mit der Liste (ticketFilter), damit
 // „meine Arbeitsliste" in beiden Ansichten dieselbe ist. Hier nur Kunde, Priorität, Tag, Suche.
-const EMPTY_BOARD_FILTER = { customerId: "", priority: "", tagId: "", q: "" };
-let boardFilter = { ...EMPTY_BOARD_FILTER };
+// Seit TK-03 ohne eigenen Stand: Kunde, Priorität, Tag und Suche des Boards sind die der Liste (ticketFilter) — wer von
+// der Liste zum Board wechselt, sieht dieselbe Menge, und „Zurücksetzen“ führt in beiden auf den Umfang zurück.
+const boardFilterOf = () => ({ customerId: String(ticketFilter.customerId || ""), priority: ticketFilter.priority || "", tagId: String(ticketFilter.tagId || ""), q: ticketFilter.q || "" });
+// Gelöst/Geschlossen: bei der Vorgabe „aktiv“ steht „Geschlossen“ eingeklappt (nur Zahl) — sonst überdeckt das Archiv
+// die Arbeit (Mir zugewiesen: Leiste 0, Board 25 Karten). Ein ausdrücklich gewählter Status gilt immer.
+let boardClosedOpen = false;
+const boardFoldedStatuses = (sel) => (sel && sel.statuses ? [] : boardClosedOpen ? [] : ["geschlossen"]);
+// Zahlen über dem Board mit Wort: „12 aktiv · 3 gelöst · 25 geschlossen“ (nur Gruppen mit Tickets; Spalten außerhalb der Auswahl zählen nicht).
+function boardCountParts(columns) {
+  const sum = (list) => list.reduce((n, c) => n + (c.outside ? 0 : c.total), 0);
+  const parts = [
+    { n: sum(columns.filter((c) => c.status !== "geloest" && c.status !== "geschlossen")), word: "aktiv" },
+    { n: sum(columns.filter((c) => c.status === "geloest")), word: "gelöst" },
+    { n: sum(columns.filter((c) => c.status === "geschlossen")), word: "geschlossen" },
+  ].filter((p) => p.n > 0);
+  return parts;
+}
+function boardCountHtml(columns) {
+  const parts = boardCountParts(columns);
+  if (!parts.length) return `<p class="list-count is-inline" role="status"><strong>0</strong> Tickets</p>`;
+  return `<p class="list-count is-inline" role="status">${parts.map((p, i) => (i === 0 ? `<strong>${p.n}</strong> ${p.word}` : `<span class="muted">${p.n} ${p.word}</span>`)).join(" · ")}</p>`;
+}
 // Zielspalte, die die Tastaturbedienung gerade vorschlägt: { ticketId, status } oder null.
 let boardPending = null;
 
@@ -2114,6 +2133,7 @@ async function renderBoard() {
     return;
   }
   await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags()]);
+  const boardFilter = boardFilterOf();
   const params = new URLSearchParams();
   for (const k of ["customerId", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
   for (const k of ["assignee", "teamId", "unassigned"]) if (ticketFilter[k]) params.set(k, ticketFilter[k]);
@@ -2130,6 +2150,7 @@ async function renderBoard() {
   const facetsPromise = api(`/api/tickets?${facetQs}`).then((d) => d.facets).catch(() => null);
   // Eine Abfrage je Spalte: so stimmt der Zähler je Status auch dann, wenn eine Spalte länger ist
   // als eine Seite.
+  const folded = boardFoldedStatuses(sel);
   const columns = await Promise.all(
     meta.statuses.map(async (status) => {
       if (sel.statuses && !sel.statuses.includes(status)) return { status, total: 0, tickets: [], outside: true };
@@ -2137,7 +2158,7 @@ async function renderBoard() {
       qs.set("status", status);
       qs.set("sort", "priority");
       const data = await api(`/api/tickets?${qs}`);
-      return { status, total: data.total, tickets: data.tickets.slice(0, BOARD_LIMIT) };
+      return { status, total: data.total, tickets: data.tickets.slice(0, BOARD_LIMIT), folded: folded.includes(status) };
     })
   );
   const totalAll = columns.reduce((s, c) => s + c.total, 0);
@@ -2147,7 +2168,7 @@ async function renderBoard() {
   // 11.8): oben die Zuständigkeitsleiste, dann Kunde, Priorität, Suche, der Tag-Filter unter
   // „Weitere Filter", „Zurücksetzen" nur bei aktivem Filter, rechts die Zahl. Liste · Board · Planung
   // sind die Reiter unter dem Kopf.
-  const boardFiltered = Object.values(boardFilter).some(Boolean) || respKeys(ticketFilter).size > 0;
+  const boardFiltered = filterDiffersFromScope();
   view.innerHTML = `
     ${respBarHtml(facets)}
     <form class="list-toolbar is-dense no-print" id="board-filter" role="search" aria-label="Board filtern">
@@ -2164,7 +2185,7 @@ async function renderBoard() {
       <div class="list-toolbar-actions">
         ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
         ${boardFiltered ? `<button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>` : ""}
-        <p class="list-count is-inline" role="status"><strong>${totalAll}</strong> ${totalAll === 1 ? "Ticket" : "Tickets"}</p>
+        ${boardCountHtml(columns)}
       </div>
     </form>
     ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
@@ -2176,19 +2197,22 @@ async function renderBoard() {
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
-        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
-        ${c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
+        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.folded ? `<p class="muted board-col-empty">${c.total === 0 ? "Keine Tickets." : `${c.total} ${c.total === 1 ? "Ticket" : "Tickets"} eingeklappt.`}</p>${c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-show-closed" aria-expanded="false">${STATUS_LABELS[c.status]} einblenden</button>` : ""}` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
+        ${!c.folded && !sel.statuses && c.status === "geschlossen" && c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-hide-closed" aria-expanded="true">${STATUS_LABELS[c.status]} einklappen</button>` : ""}
+        ${!c.folded && c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
       </section>`).join("")}
     </div></div>`}
   `;
 
   document.getElementById("board-empty-new")?.addEventListener("click", () => openTicketDialog());
   const apply = () => {
-    boardFilter = {
+    ticketFilter = {
+      ...ticketFilter,
       customerId: document.getElementById("b-customer").value,
       priority: document.getElementById("b-priority").value,
       tagId: document.getElementById("b-tag")?.value || "",
       q: document.getElementById("b-q").value.trim(),
+      page: 1,
     };
     renderBoard();
   };
@@ -2202,11 +2226,12 @@ async function renderBoard() {
   let qTimer;
   document.getElementById("b-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
   document.getElementById("b-reset")?.addEventListener("click", () => {
-    boardFilter = { ...EMPTY_BOARD_FILTER };
-    ticketFilter = { ...ticketFilter, ...toggleResp("all") };
+    ticketFilter = scopeBaseFilter();
     saveListPrefs(ticketFilter);
     renderBoard();
   });
+  document.getElementById("b-hide-closed")?.addEventListener("click", () => { boardClosedOpen = false; renderBoard(); });
+  document.getElementById("b-show-closed")?.addEventListener("click", () => { boardClosedOpen = true; renderBoard(); });
   document.getElementById("b-more")?.addEventListener("click", (e) => {
     const panel = document.getElementById("b-more-panel");
     const open = panel.classList.toggle("hidden") === false;
@@ -6734,7 +6759,6 @@ setTimeout(() => resolveCustomerContext(), 3000);
     const localId = await resolveCustomerParam(ev.detail && ev.detail.id);
     const changedContext = String(contextCustomerId || "") !== String(localId || "");
     contextCustomerId = localId ? String(localId) : "";
-    boardFilter = { ...boardFilter, customerId: contextCustomerId };
     // Erstladen: render() wartet auf die Shell (shellCustomerPromise) und wendet danach die Adresse an — hier nur den
     // Kunden merken. Würde der Filter hier neu gebaut und die Liste gleich geladen, gingen die Adressfilter (Ansicht,
     // Heute erfasst, Nicht zugewiesen …) verloren: die Liste zeigte alle Tickets, Kopf und Leiste nannten die Ansicht.
@@ -6773,7 +6797,6 @@ setTimeout(() => resolveCustomerContext(), 3000);
       const localId = await resolveCustomerParam(shellCustomer.id);
       if (localId) {
         contextCustomerId = String(localId);
-        boardFilter = { ...boardFilter, customerId: contextCustomerId };
         // Auch die Liste (Umbau Arbeitsansichten 2026-09-30): die Zahlen der Seitenleiste zählen mit
         // diesem Kunden — ohne ihn zeigte die Liste beim ersten Laden alle Kunden (Zahl ≠ Liste).
         if (!ticketFilter.customerId) ticketFilter = { ...ticketFilter, customerId: contextCustomerId };
