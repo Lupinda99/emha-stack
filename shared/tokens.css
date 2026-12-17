@@ -2988,8 +2988,10 @@ html:has(.save-bar:not([hidden])) .toast-region {
 .kpi.is-muted .kpi-value { color: var(--muted); }
 /* Wert 0 ist leise (W3 ID-03): „nichts zu tun“ ist kein grüner Erfolg. .is-quiet nimmt Streifen und Ton weg und graut
    die Zahl aus – auch wenn eine Stufe daneben steht (steht später, gleiches Gewicht). Nicht .is-muted: das ist der alte
-   Name für .st-none (Wert unbekannt) und wird je App gezählt. Farbe und Streifen nur bei Wert > 0. */
-.kpi.is-quiet { --kpi-tone: var(--border); }
+   Name für .st-none (Wert unbekannt) und wird je App gezählt. Farbe und Streifen nur bei Wert > 0.
+   Kein Streifen heißt: linker Rand 1 px wie der übrige Rahmen; die 2 px gehen ins Polster, damit die Zahl in einer
+   Reihe Kacheln auf derselben Linie bleibt. */
+.kpi.is-quiet { --kpi-tone: var(--border); border-left-width: 1px; padding-left: calc(var(--space-4) + 2px); }
 .kpi.is-quiet .kpi-value { color: var(--muted); }
 .kpi.is-quiet .kpi-label::before { content: none; }
 .kpi.is-quiet .kpi-meta { color: var(--muted); }

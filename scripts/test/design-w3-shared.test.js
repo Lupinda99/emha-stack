@@ -119,6 +119,9 @@ test("Unterebene .tabs.is-pills.is-sub: rahmenlos, klein, aktiv gefüllt + fett,
 test("ok ist leise: .st-text.is-quiet gedämpft ohne Pille, .kpi.is-quiet ohne Streifen/Ton, nach den Stufen", () => {
   assert.match(rule(".st-text.is-quiet"), /color: var\(--muted\);/);
   assert.match(rule(".kpi.is-quiet"), /--kpi-tone: var\(--border\);/);
+  // kein Streifen (Review W3 shared): linker Rand wie der Rahmen, die 2 px gehen ins Polster (Zahl bleibt auf der Linie)
+  assert.match(rule(".kpi.is-quiet"), /border-left-width: 1px; padding-left: calc\(var\(--space-4\) \+ 2px\);/);
+  assert.match(rule(".kpi"), /padding: var\(--space-3\) var\(--space-4\);\n  border: 1px solid var\(--border\);\n  border-left: 3px solid var\(--kpi-tone\);/);
   assert.match(rule(".kpi.is-quiet .kpi-value"), /color: var\(--muted\);/);
   assert.match(rule(".kpi.is-quiet .kpi-label::before"), /content: none;/);
   // gleiches Gewicht wie .kpi.st-ok / .kpi.st-crit: steht später und gewinnt
