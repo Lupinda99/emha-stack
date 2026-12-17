@@ -155,6 +155,20 @@
     if (o.cancelLabel) return String(o.cancelLabel);
     return /^\s*abbrech/i.test(String(confirmLabel || "")) ? "Zurück" : "Abbrechen";
   }
+  // Überschrift der Rückfrage aus dem Knopfwort (AX-04): „Löschen bestätigen“ sagt beim Ansagen des
+  // Dialogs schon, worum es geht — „Bitte bestätigen“ sagte nichts. Nur ein Tätigkeitswort (ein bis
+  // drei Wörter, endet auf -en/-ern/-eln) wird so verlängert; Ortsangaben („In den Papierkorb“) bekommen
+  // ihr Verb, alles andere (Sätze, „Weiter“, „Trotzdem …“) bleibt bei „Bitte bestätigen“.
+  function titleFor(confirmLabel) {
+    const label = String(confirmLabel || "").trim();
+    if (/^in den papierkorb$/i.test(label)) return "In den Papierkorb legen";
+    if (/^in quarantäne$/i.test(label)) return "In Quarantäne verschieben";
+    if (!label || /^bestätigen$/i.test(label) || /bestätigen$/i.test(label)) return "Bitte bestätigen";
+    if (/[,.!?:;]|\b(und|oder|ohne|trotzdem|weiter|ja|nein)\b/i.test(label)) return "Bitte bestätigen";
+    const words = label.split(/\s+/);
+    if (words.length > 3 || !/(en|ern|eln)$/i.test(words[words.length - 1])) return "Bitte bestätigen";
+    return `${label} bestätigen`;
+  }
   // Markup der Rückfrage. Der Fragetext trägt eine id und ist über aria-describedby mit dem Dialog
   // verbunden (Design-Audit AX-04): Vorlesehilfen hörten sonst nur „Bitte bestätigen, Dialog,
   // Abbrechen" — ohne die Frage, um die es geht.
@@ -166,7 +180,7 @@
     const id = "stack-modal-" + ++modalSeq;
     return {
       danger,
-      html: `<h2 id="${id}-title">${esc(o.title || "Bitte bestätigen")}</h2>
+      html: `<h2 id="${id}-title">${esc(o.title || titleFor(confirmLabel))}</h2>
          <p class="stack-modal-text" id="${id}-text">${esc(message)}</p>
          <div class="actions">
            <button type="button" class="btn btn-ghost" data-act="no">${esc(cancelLabelFor(confirmLabel, o))}</button>
@@ -180,17 +194,116 @@
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  function openModal(html, onCancel) {
+  // --- Dialog öffnen (AX-06) ----------------------------------------------------------------
+  // DER Dialog des Stacks. Vorher hatten customers, runbooks, emergency und sites-admin je eine eigene
+  // Fassung (Overlay, role, Beschriftung, Escape) — zwei davon ohne Fokusfalle, eine ohne Namen.
+  //   const dlg = stackDialog.open(`<h2>Kunde bearbeiten</h2><form>…</form>`, { wide: true, onClose });
+  //   dlg.querySelector("form") …;  dlg.close();       // Abbrechen, Speichern-Erfolg
+  // Inhalt: HTML-Zeichenkette (nur aus eigenen, entschärften Teilen) oder ein Element.
+  // Optionen:
+  //   title        Überschrift, falls der Inhalt keine <h2> hat (wird zur Beschriftung)
+  //   label        Name ohne sichtbare Überschrift (aria-label), selten
+  //   wide         breite Karte (.dialog-card.is-wide); className: weitere Klassen an der Karte
+  //   onClose(reason)   nach dem Schließen; reason = "escape" | "backdrop" | "close" | "remove" | "route" | eigener Wert
+  //   beforeClose(reason) → false hält den Dialog offen (z. B. ungespeicherte Eingaben); gilt nicht für close(…, {force:true})
+  //   initialFocus Selektor, Element oder false; sonst [autofocus], erstes Feld, erstes bedienbares Element
+  //   backdropClose false: Klick daneben schließt nicht
+  //   describedBy  id eines Elements im Dialog, das ihn beschreibt
+  // Rückgabe: das Overlay-Element mit .card, .close(reason) und .remove() (= close("remove"), damit
+  // Aufrufer mit overlay.remove() weiter funktionieren). Fokusfalle, Escape, Klick daneben (nur wenn der
+  // Klick auf dem Hintergrund BEGANN — Markieren über den Rand hinaus schließt nicht) und Fokusrückgabe
+  // an den Öffner sind eingebaut. Ein Dialog aus einem Dialog heraus gibt beim Schließen die Falle an
+  // den äußeren zurück.
+  const openDialogs = [];
+  const FIRST_FIELD = "input:not([type=hidden]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])";
+  function initialFocusIn(card, wanted) {
+    if (wanted === false) return null;
+    if (wanted && typeof wanted === "object") return wanted;
+    const pick = (sel) => getFocusable(card).find((el) => el.matches(sel)) || null;
+    if (typeof wanted === "string") return card.querySelector(wanted);
+    return pick("[autofocus]") || pick(FIRST_FIELD) || getFocusable(card)[0] || null;
+  }
+  function open(content, options) {
+    const o = options || {};
+    const opener = o.returnFocusTo || document.activeElement;
+    const outer = active;
     const overlay = document.createElement("div");
-    overlay.className = "overlay stack-modal";
-    overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true">${html}</div>`;
-    document.body.appendChild(overlay);
-    const card = overlay.firstElementChild;
+    overlay.className = "overlay" + (o.overlayClass ? " " + o.overlayClass : "");
+    const card = document.createElement("div");
+    card.className = "dialog-card" + (o.wide ? " is-wide" : "") + (o.className ? " " + o.className : "");
+    card.setAttribute("role", o.role === "alertdialog" ? "alertdialog" : "dialog");
+    card.setAttribute("aria-modal", "true");
+    if (typeof content === "string") card.innerHTML = content;
+    else if (content) card.appendChild(content);
+    if (o.title && !card.querySelector("h2")) {
+      const h = document.createElement("h2");
+      h.textContent = o.title;
+      card.prepend(h);
+    }
     const title = card.querySelector("h2");
     if (title) {
       if (!title.id) title.id = "stack-modal-title-" + ++modalSeq;
       card.setAttribute("aria-labelledby", title.id);
+    } else if (o.label) {
+      card.setAttribute("aria-label", String(o.label));
     }
+    if (o.describedBy) card.setAttribute("aria-describedby", o.describedBy);
+    overlay.appendChild(card);
+
+    let closed = false;
+    const detach = overlay.remove.bind(overlay);
+    function close(reason, closeOptions) {
+      if (closed) return true;
+      const why = reason == null ? "close" : reason;
+      const force = closeOptions && closeOptions.force;
+      if (!force && typeof o.beforeClose === "function" && o.beforeClose(why) === false) return false;
+      closed = true;
+      const i = openDialogs.indexOf(overlay);
+      if (i >= 0) openDialogs.splice(i, 1);
+      detach();
+      // Eigene Falle lösen (gibt den Fokus an den Öffner zurück), dann die des äußeren Dialogs wieder
+      // scharf stellen. Ohne Falle (anderer Dialog liegt darüber) nur den Fokus zurückgeben.
+      if (active && active.container === card) release();
+      else if (opener && document.contains(opener) && typeof opener.focus === "function") opener.focus();
+      if (outer && outer.container !== card && document.contains(outer.container) && !active) {
+        trap(outer.container, { onClose: outer.onClose, returnFocusTo: outer.previouslyFocused });
+      }
+      if (typeof o.onClose === "function") o.onClose(why);
+      return true;
+    }
+    overlay.card = card;
+    overlay.close = close;
+    overlay.remove = () => { close("remove", { force: true }); };
+
+    let downOnBackdrop = false;
+    overlay.addEventListener("mousedown", (ev) => { downOnBackdrop = ev.target === overlay; });
+    overlay.addEventListener("click", (ev) => {
+      const begun = downOnBackdrop;
+      downOnBackdrop = false;
+      if (o.backdropClose !== false && begun && ev.target === overlay) close("backdrop");
+    });
+
+    (o.container || document.body).appendChild(overlay);
+    openDialogs.push(overlay);
+    trap(card, { onClose: () => close("escape"), returnFocusTo: opener });
+    const first = initialFocusIn(card, o.initialFocus);
+    if (first && typeof first.focus === "function") first.focus();
+    return overlay;
+  }
+  // Alle über open() geöffneten Dialoge schließen (Routenwechsel: sonst läge das Overlay über der
+  // neuen Ansicht und finge jeden Klick ab).
+  function closeAll(reason) {
+    [...openDialogs].reverse().forEach((d) => d.close(reason || "route", { force: true }));
+  }
+
+  // Rückfrage und Eingabe bauen auf open() auf.
+  function openModal(html, onCancel) {
+    const overlay = open(html, {
+      overlayClass: "stack-modal",
+      initialFocus: false,
+      onClose: (reason) => { if (reason !== "done") onCancel(); },
+    });
+    const card = overlay.card;
     // Der Fragetext beschreibt den Dialog (AX-04). In der Eingabe ist er schon die Beschriftung
     // des Feldes (<label>) — dort bleibt es dabei.
     const text = card.querySelector("p.stack-modal-text");
@@ -198,10 +311,6 @@
       if (!text.id) text.id = "stack-modal-text-" + ++modalSeq;
       card.setAttribute("aria-describedby", text.id);
     }
-    trap(card, { onClose: onCancel });
-    overlay.addEventListener("mousedown", (ev) => {
-      if (ev.target === overlay) onCancel();
-    });
     return overlay;
   }
 
@@ -209,17 +318,11 @@
     const { danger, html } = confirmMarkup(message, options);
     return new Promise((resolve) => {
       let overlay = null;
-      // Liegt schon ein Dialog der App offen, bekommt er nach der Rückfrage seine Fokusfalle
-      // zurück (trap() kennt nur eine Ebene).
-      const outer = active;
       const finish = (value) => {
         if (!overlay) return;
-        overlay.remove();
+        const o = overlay;
         overlay = null;
-        release();
-        if (outer && document.contains(outer.container)) {
-          trap(outer.container, { onClose: outer.onClose, returnFocusTo: outer.previouslyFocused });
-        }
+        o.close("done", { force: true });
         resolve(value);
       };
       overlay = openModal(html, () => finish(false));
@@ -235,17 +338,11 @@
     const o = options || {};
     return new Promise((resolve) => {
       let overlay = null;
-      // Liegt schon ein Dialog der App offen, bekommt er nach der Rückfrage seine Fokusfalle
-      // zurück (trap() kennt nur eine Ebene).
-      const outer = active;
       const finish = (value) => {
         if (!overlay) return;
-        overlay.remove();
+        const ov = overlay;
         overlay = null;
-        release();
-        if (outer && document.contains(outer.container)) {
-          trap(outer.container, { onClose: outer.onClose, returnFocusTo: outer.previouslyFocused });
-        }
+        ov.close("done", { force: true });
         resolve(value);
       };
       overlay = openModal(
@@ -255,7 +352,7 @@
              <label for="stack-modal-input" class="stack-modal-text">${esc(message)}</label>
              <input id="stack-modal-input" type="text" autocomplete="off" maxlength="${Number(o.maxLength) || 500}" value="${esc(o.value || "")}">
            </div>
-           <p class="field-error" hidden></p>
+           <p class="form-error field-error" hidden></p>
            <div class="actions">
              <button type="button" class="btn btn-ghost" data-act="no">Abbrechen</button>
              <button type="submit" class="btn btn-primary">${esc(o.confirmLabel || "Übernehmen")}</button>
@@ -264,15 +361,13 @@
         () => finish(null)
       );
       const input = overlay.querySelector("input");
+      const form = overlay.querySelector("form");
       overlay.querySelector('[data-act="no"]').addEventListener("click", () => finish(null));
-      overlay.querySelector("form").addEventListener("submit", (ev) => {
+      form.addEventListener("submit", (ev) => {
         ev.preventDefault();
         const value = input.value.trim();
         if (!value && o.required !== false) {
-          const err = overlay.querySelector(".field-error");
-          err.textContent = "Bitte etwas eingeben.";
-          err.hidden = false;
-          input.focus();
+          fieldError(form, "Bitte etwas eingeben.", input);
           return;
         }
         finish(value);
@@ -280,6 +375,202 @@
       input.focus();
       input.select();
     });
+  }
+
+  // --- Fehler im Formular (AX-05) ----------------------------------------------------------
+  // Serverfehler und eigene Prüfungen einer App am Formular melden — angesagt (role="alert"), mit dem
+  // Feld verbunden (aria-invalid + aria-describedby) und mit dem Fokus auf dem Feld:
+  //   stackDialog.fieldError(form, err.message);                  // Meldung für das ganze Formular
+  //   stackDialog.fieldError(form, "Name ist schon vergeben.", "name");   // am Feld (name, id oder Element)
+  //   stackDialog.fieldError(form, { "smtp.host": "fehlt", port: "1–65535" });  // mehrere Felder
+  //   stackDialog.fieldError(form, "");   // = stackDialog.clearFieldError(form): alles zurücksetzen
+  // form: das <form> oder der Bereich darum (Dialogkarte, Overlay). Die Meldung fürs ganze Formular
+  // nutzt eine vorhandene .form-error-Zeile (sonst entsteht eine vor .actions). Feldmeldungen stehen
+  // direkt am Feld wie die Meldungen der Browser-Prüfung (Handler unten) — es steht nie beides da:
+  // jede Meldung räumt die andere weg. Tippen im Feld nimmt seine Meldung zurück.
+  let errSeq = 0;
+  function findField(scope, field) {
+    if (!field) return null;
+    if (typeof field !== "string") return field;
+    const q = (sel) => { try { return scope.querySelector(sel); } catch (e) { return null; } };
+    const name = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(field) : field.replace(/"/g, '\\"');
+    return q(`[name="${name}"]`) || q(`#${name}`) || q(`[data-error-for="${name}"]`);
+  }
+  function describe(el, id, on) {
+    const ids = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter((x) => x && x !== id);
+    if (on) ids.push(id);
+    if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
+    else el.removeAttribute("aria-describedby");
+  }
+  // Ort einer Meldung direkt am Feld: im .field-Kasten am Ende, sonst hinter Label/Feldgruppe.
+  function placeNear(scope, field, line) {
+    const box = field.closest && field.closest(".field");
+    if (box && scope.contains(box)) box.appendChild(line);
+    else (field.closest("label, .input-with-actions") || field).insertAdjacentElement("afterend", line);
+  }
+  function hideAutoLines(scope) {
+    scope.querySelectorAll("[data-auto-invalid]").forEach((l) => { l.hidden = true; });
+  }
+  function clearFieldError(scope) {
+    if (!scope) return;
+    scope.querySelectorAll("[data-field-error-for]").forEach((f) => {
+      describe(f, f.getAttribute("data-field-error-for"), false);
+      f.removeAttribute("aria-invalid");
+      f.removeAttribute("data-field-error-for");
+    });
+    scope.querySelectorAll("[data-field-error]").forEach((l) => l.remove());
+    scope.querySelectorAll("[data-field-error-active]").forEach((l) => {
+      l.removeAttribute("data-field-error-active");
+      l.textContent = "";
+      l.hidden = true;
+    });
+  }
+  function markField(scope, field, message) {
+    const line = document.createElement("p");
+    line.className = "form-error field-error";
+    line.id = "stack-field-error-" + ++errSeq;
+    line.setAttribute("role", "alert");
+    line.setAttribute("data-field-error", "");
+    line.textContent = String(message);
+    placeNear(scope, field, line);
+    field.setAttribute("aria-invalid", "true");
+    field.setAttribute("data-field-error-for", line.id);
+    describe(field, line.id, true);
+    return line;
+  }
+  function formLine(scope) {
+    let line = scope.querySelector(".form-error:not([data-auto-invalid]):not([data-field-error])");
+    if (!line) {
+      line = document.createElement("p");
+      line.className = "form-error field-error";
+      const actions = scope.querySelector(".actions, .dialog-actions, .form-actions");
+      if (actions && actions.parentNode) actions.parentNode.insertBefore(line, actions);
+      else (scope.querySelector("form") || scope).appendChild(line);
+    }
+    if (!line.id) line.id = "stack-form-error-" + ++errSeq;
+    line.setAttribute("role", "alert");
+    return line;
+  }
+  function fieldError(scope, message, field, options) {
+    if (!scope) return null;
+    const opt = options || {};
+    clearFieldError(scope);
+    if (message == null || message === "" || (typeof message === "object" && !Object.keys(message).length)) return null;
+    hideAutoLines(scope);
+    let first = null, firstLine = null;
+    if (typeof message === "object") {
+      // Mehrere Felder; was sich keinem Feld zuordnen lässt, kommt in die Zeile des Formulars.
+      const rest = [];
+      Object.keys(message).forEach((key) => {
+        const f = findField(scope, key);
+        if (f) {
+          const line = markField(scope, f, message[key]);
+          if (!first) { first = f; firstLine = line; }
+        } else rest.push(String(message[key]));
+      });
+      if (rest.length) {
+        const line = formLine(scope);
+        line.textContent = rest.join(" ");
+        line.hidden = false;
+        line.setAttribute("data-field-error-active", "");
+        if (!firstLine) firstLine = line;
+      }
+    } else {
+      const f = findField(scope, field);
+      if (f) {
+        first = f;
+        firstLine = markField(scope, f, message);
+      } else {
+        firstLine = formLine(scope);
+        firstLine.textContent = String(message);
+        firstLine.hidden = false;
+        firstLine.setAttribute("data-field-error-active", "");
+      }
+    }
+    if (first && opt.focus !== false && typeof first.focus === "function") first.focus();
+    if (firstLine && typeof firstLine.scrollIntoView === "function") firstLine.scrollIntoView({ block: "nearest" });
+    return firstLine;
+  }
+
+  // --- Verständliche Fehlertexte für fetch (TX-03) ------------------------------------------
+  // Statt „Failed to fetch“, „Fehler (502)“ oder nacktem „Fehler“ ein Satz mit Ursache und Ausweg.
+  // Tritt nach jedem Neustart eines Dienstes (502–504) und bei abgelaufener Sitzung auf.
+  //   friendlyFetchError(err)              Netzfehler/Abbruch aus fetch() (catch-Zweig)
+  //   friendlyFetchError(null, res, data)  Antwort mit !res.ok; data = gelesener JSON-Körper (optional)
+  //   friendlyFetchError(err)              Error mit .status/.data aus einem api()-Helfer geht auch
+  //   throw friendlyFetchError.httpError(res, data)   fertiges Error-Objekt mit .status und .data
+  // Eine Meldung des Servers (data.error / data.message) gewinnt, außer bei 401 und 502–504: dort
+  // stammt der Körper meist vom Proxy und sagt nichts.
+  const FETCH_TEXT = {
+    network: "Keine Verbindung zum Server – oder die Anmeldung ist abgelaufen. Bitte die Seite neu laden und es noch einmal versuchen.",
+    session: "Deine Anmeldung ist abgelaufen. Bitte die Seite neu laden und dich erneut anmelden.",
+    restart: "Der Dienst startet gerade neu oder ist kurz nicht erreichbar. Bitte in einigen Sekunden noch einmal versuchen.",
+    forbidden: "Dafür fehlen dir die Rechte.",
+    notFound: "Nicht gefunden – vielleicht wurde der Eintrag inzwischen gelöscht oder verschoben.",
+    tooLarge: "Die Datei oder Eingabe ist zu groß.",
+    tooMany: "Zu viele Anfragen in kurzer Zeit. Bitte einen Moment warten und dann noch einmal versuchen.",
+    aborted: "Die Anfrage wurde abgebrochen.",
+    server: (status) => `Der Server hat einen Fehler gemeldet (${status}). Bitte noch einmal versuchen; bleibt es dabei, Bescheid geben.`,
+    other: (status) => `Die Anfrage ist fehlgeschlagen (${status}).`,
+  };
+  // Texte, die nichts sagen und deshalb ersetzt werden (aus dem Browser oder alten api()-Helfern).
+  const RAW_ERROR_RE = /^(failed to fetch|networkerror.*|load failed|network request failed|fehler|error|fehler \(\d{3}\)|http-\d{3}|session|internal server error|bad gateway|service unavailable|gateway time-?out)\.?$/i;
+  function serverMessage(data) {
+    if (!data || typeof data !== "object") return "";
+    const m = typeof data.error === "string" ? data.error : typeof data.message === "string" ? data.message : "";
+    const t = m.trim();
+    return t && !RAW_ERROR_RE.test(t) ? t : "";
+  }
+  function friendlyFetchError(err, res, data) {
+    const e = err || null;
+    const r = res || (e && typeof e.status === "number" ? { status: e.status, type: e.type } : null);
+    const body = data !== undefined ? data : e && e.data;
+    if (r) {
+      const status = Number(r.status) || 0;
+      if (r.type === "opaqueredirect" || status === 401) return FETCH_TEXT.session;
+      if (status >= 502 && status <= 504) return FETCH_TEXT.restart;
+      const own = serverMessage(body);
+      if (own) return own;
+      if (status === 0) return FETCH_TEXT.network;
+      if (status === 403) return FETCH_TEXT.forbidden;
+      if (status === 404) return FETCH_TEXT.notFound;
+      if (status === 413) return FETCH_TEXT.tooLarge;
+      if (status === 429) return FETCH_TEXT.tooMany;
+      if (status >= 500) return FETCH_TEXT.server(status);
+      const msg = e && typeof e.message === "string" ? e.message.trim() : "";
+      if (msg && !RAW_ERROR_RE.test(msg)) return msg;
+      return FETCH_TEXT.other(status);
+    }
+    if (e && e.name === "AbortError") return FETCH_TEXT.aborted;
+    const msg = e && typeof e.message === "string" ? e.message.trim() : typeof e === "string" ? e.trim() : "";
+    if (!msg || RAW_ERROR_RE.test(msg) || e instanceof TypeError) return FETCH_TEXT.network;
+    return msg;
+  }
+  friendlyFetchError.httpError = function httpError(res, data) {
+    const error = new Error(friendlyFetchError(null, res, data));
+    error.status = res ? res.status : 0;
+    error.data = data;
+    return error;
+  };
+  friendlyFetchError.TEXT = FETCH_TEXT;
+
+  // --- Ladewort (TX-14) ----------------------------------------------------------------------
+  // Ein Wort für „wird geladen“ im ganzen Stack, mit echtem Auslassungszeichen:
+  //   el.textContent = stackText.LOADING;               // „Lädt …“
+  //   stackText.loading(tbodyOrBox);                     // setzt eine Ladezeile mit role="status"
+  //   html += stackText.loadingHtml("Suche läuft");      // eigener Wortlaut nur, wenn er mehr sagt
+  const LOADING = "Lädt …";
+  function loadingHtml(text) {
+    return `<p class="stack-loading muted" role="status">${esc(text || LOADING)}</p>`;
+  }
+  function setLoading(el, text) {
+    if (!el) return;
+    if (el.tagName === "TBODY") {
+      const cols = (el.closest("table") && el.closest("table").querySelectorAll("thead th").length) || 1;
+      el.innerHTML = `<tr class="stack-loading-row"><td colspan="${cols}">${loadingHtml(text)}</td></tr>`;
+    } else {
+      el.innerHTML = loadingHtml(text);
+    }
   }
 
   // --- Meldungen (Toasts) ------------------------------------------------------------------
@@ -300,7 +591,8 @@
     if (v === "info") return { cls: "toast-info", sign: "", persist: false, ms: TOAST_MS, live: "status" };
     return { cls: "toast-ok", sign: "✓ ", persist: false, ms: TOAST_MS, live: "status" };
   }
-  const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+  // Zeichen aus dem gemeinsamen Satz (shared/icons.js, SY-09); fehlt er, bleibt das Wort im aria-label.
+  const closeIcon = () => (root.stackIcon ? root.stackIcon("close", 16) : "");
   function toastRegion() {
     let region = document.getElementById("toast-region");
     if (!region) {
@@ -388,7 +680,7 @@
     close.className = "toast-close";
     close.setAttribute("aria-label", "Meldung schließen");
     close.title = "Meldung schließen";
-    close.innerHTML = CLOSE_ICON;
+    close.innerHTML = closeIcon();
     t.append(body, close);
     placeAtEnd(t);
     announce(region, spec.live, text);
@@ -431,7 +723,7 @@
 
   // In Node (Test shared/dialog.test.js) nur die reinen Helfer, ohne DOM.
   if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
-    module.exports = { labelFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc };
+    module.exports = { labelFor, titleFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc, friendlyFetchError, LOADING, loadingHtml };
     return;
   }
   // Die Ansage-Regionen stehen schon vor der ersten Meldung im Dokument — eine Live-Region, die erst
@@ -439,8 +731,22 @@
   if (document.body) toastRegion();
   else document.addEventListener("DOMContentLoaded", toastRegion, { once: true });
 
+  // Übergang (Welle 2): shared/icons.js gehört als eigenes Script-Tag VOR dialog.js. Fehlt es noch,
+  // wird es hier eingefügt — während die Seite noch geparst wird per document.write, damit es vor
+  // app-shell.js läuft (ein per createElement eingefügtes Skript liefe erst danach). Kein Inline-
+  // Skript, gleiche Herkunft: die CSP script-src 'self' bleibt scharf.
+  if (!root.stackIcon && document.readyState === "loading" && document.currentScript) {
+    const src = String(document.currentScript.src || "").replace(/dialog\.js(\?.*)?$/, "icons.js$1");
+    if (/icons\.js/.test(src)) document.write(`<script src="${esc(src)}"></script>`);
+  }
+
+  root.friendlyFetchError = friendlyFetchError;
+  root.stackText = Object.freeze({ LOADING, loadingHtml, loading: setLoading });
+
   root.stackDialog = Object.freeze({
     trap, release, getFocusable, isOpen,
+    open, closeAll, fieldError, clearFieldError,
+    fetchError: friendlyFetchError,
     confirm: confirmDialog,
     prompt: promptDialog,
     notice: (m) => { show(m, "info"); },
@@ -462,6 +768,7 @@
   "use strict";
   if (typeof document === "undefined") return;
   var pending = false;
+  var autoSeq = 0;
   function labelOf(field) {
     var label = (field.labels && field.labels[0]) || (field.closest && field.closest("label"));
     var text = label ? label.textContent : field.getAttribute("aria-label") || field.placeholder || "";
@@ -497,20 +804,43 @@
     if (pending) return; // nur das erste ungültige Feld je Absendeversuch melden
     pending = true;
     setTimeout(function () { pending = false; }, 0);
+    // Meldungen aus stackDialog.fieldError (Serverfehler) weichen — es steht nie beides da (AX-05).
+    if (window.stackDialog && window.stackDialog.clearFieldError) window.stackDialog.clearFieldError(form);
     var line = lineFor(form, field);
+    if (!line.id) line.id = "stack-auto-invalid-" + ++autoSeq;
     line.textContent = messageFor(field);
     line.hidden = false;
     field.setAttribute("aria-invalid", "true");
+    var ids = (field.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (x) { return x && x !== line.id; });
+    ids.push(line.id);
+    field.setAttribute("aria-describedby", ids.join(" "));
     if (typeof field.focus === "function") field.focus();
     if (typeof line.scrollIntoView === "function") line.scrollIntoView({ block: "nearest" });
   }, true);
+  function unlink(field, id) {
+    var ids = (field.getAttribute("aria-describedby") || "").split(/\s+/).filter(function (x) { return x && x !== id; });
+    if (ids.length) field.setAttribute("aria-describedby", ids.join(" "));
+    else field.removeAttribute("aria-describedby");
+  }
   function clear(event) {
     var field = event.target;
-    var form = field && field.form;
-    if (!form || !field.hasAttribute || !field.hasAttribute("aria-invalid")) return;
+    if (!field || !field.hasAttribute || !field.hasAttribute("aria-invalid")) return;
     field.removeAttribute("aria-invalid");
+    // Meldung aus stackDialog.fieldError an genau diesem Feld: zurücknehmen.
+    var own = field.getAttribute("data-field-error-for");
+    if (own) {
+      field.removeAttribute("data-field-error-for");
+      unlink(field, own);
+      var ownLine = document.getElementById(own);
+      if (ownLine && ownLine.hasAttribute("data-field-error")) ownLine.remove();
+    }
+    var form = field.form;
+    if (!form) return;
     var line = form.querySelector("[data-auto-invalid]");
-    if (line) line.hidden = true;
+    if (line) {
+      unlink(field, line.id);
+      line.hidden = true;
+    }
   }
   document.addEventListener("input", clear);
   document.addEventListener("change", clear);

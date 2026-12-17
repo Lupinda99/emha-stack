@@ -3,12 +3,14 @@
 //   TX-01  kein zweites „Abbrechen“, wenn der Bestätigen-Knopf selbst „Abbrechen …“ heißt
 //   AX-08  eine Toast-Funktion: Fehler bleiben bis zum Schließen (role="alert"), Zeichen statt nur Farbe
 //   R1     gleiche Meldungen zusammengefasst, höchstens drei, Ablage über der Speichern-Leiste
+//   AX-04  Standardtitel aus dem Knopfwort („Löschen bestätigen“)
+//   AX-05  stackDialog.fieldError, AX-06 stackDialog.open, TX-03 friendlyFetchError, TX-14 Ladewort
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { labelFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc } = require("./dialog.js");
+const { labelFor, titleFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc, friendlyFetchError, LOADING, loadingHtml } = require("./dialog.js");
 
 const src = fs.readFileSync(path.join(__dirname, "dialog.js"), "utf8");
 const shell = fs.readFileSync(path.join(__dirname, "app-shell.js"), "utf8");
@@ -33,7 +35,7 @@ test("TX-01: Bestätigen heißt „Abbrechen …“ → der Abbruch heißt „Zu
 test("AX-04: der Fragetext hat eine id, openModal verbindet ihn per aria-describedby", () => {
   const m = confirmMarkup("Kunde „A & B“ löschen?", {});
   assert.match(m.html, /<p class="stack-modal-text" id="stack-modal-\d+-text">Kunde „A &amp; B“ löschen\?<\/p>/);
-  assert.match(m.html, /<h2 id="stack-modal-\d+-title">Bitte bestätigen<\/h2>/);
+  assert.match(m.html, /<h2 id="stack-modal-\d+-title">Löschen bestätigen<\/h2>/);
   assert.equal(m.danger, true);
   assert.match(src, /card\.setAttribute\("aria-describedby", text\.id\)/);
   assert.match(src, /card\.setAttribute\("aria-labelledby", title\.id\)/);
@@ -95,4 +97,95 @@ test("R1: die Ablage rückt bei sichtbarer Speichern-Leiste nach oben, auch unte
   const css = fs.readFileSync(path.join(__dirname, "tokens.css"), "utf8");
   const rules = css.match(/html:has\(\.save-bar:not\(\[hidden\]\)\) \.toast-region \{[^}]*bottom:[^}]*\}/g) || [];
   assert.equal(rules.length, 2, "eine Regel für breite Schirme, eine im Block unter 640 px");
+});
+
+test("AX-04: Überschrift der Rückfrage aus dem Knopfwort", () => {
+  assert.equal(titleFor("Löschen"), "Löschen bestätigen");
+  assert.equal(titleFor("Neu starten"), "Neu starten bestätigen");
+  assert.equal(titleFor("Befehl abbrechen"), "Befehl abbrechen bestätigen");
+  assert.equal(titleFor("In den Papierkorb"), "In den Papierkorb legen");
+  assert.equal(titleFor("In Quarantäne"), "In Quarantäne verschieben");
+  for (const raw of ["Bestätigen", "Abbrechen bestätigen", "Weiter", "Verwerfen und wechseln", "Trotzdem speichern", "Ohne Signatur senden", "Ja, senden", "OK", ""]) {
+    assert.equal(titleFor(raw), "Bitte bestätigen", raw);
+  }
+  // Ohne eigenen Titel und ohne eigenes Knopfwort: Überschrift aus dem abgeleiteten Knopfwort.
+  assert.match(confirmMarkup("Ticket in den Papierkorb legen?").html, />In den Papierkorb legen<\/h2>/);
+  assert.match(confirmMarkup("Weiter?").html, />Bitte bestätigen<\/h2>/);
+  assert.match(confirmMarkup("Regel anwenden?", { confirmLabel: "Übernehmen" }).html, />Übernehmen bestätigen<\/h2>/);
+  assert.match(confirmMarkup("x?", { title: "Eigener Titel" }).html, />Eigener Titel<\/h2>/);
+});
+
+test("AX-06: stackDialog.open — role, aria-modal, Beschriftung, Falle, Hintergrund nur bei Beginn dort, Rückgabe", () => {
+  const fn = src.slice(src.indexOf("function open(content, options)"), src.indexOf("function closeAll("));
+  assert.match(fn, /setAttribute\("role", o\.role === "alertdialog" \? "alertdialog" : "dialog"\)/);
+  assert.match(fn, /setAttribute\("aria-modal", "true"\)/);
+  assert.match(fn, /setAttribute\("aria-labelledby", title\.id\)/);
+  assert.match(fn, /trap\(card, \{ onClose: \(\) => close\("escape"\), returnFocusTo: opener \}\)/);
+  assert.match(fn, /downOnBackdrop = ev\.target === overlay/);
+  assert.match(fn, /begun && ev\.target === overlay/);
+  assert.match(fn, /overlay\.remove = \(\) =>/, "overlay.remove() der alten Aufrufer schließt richtig");
+  assert.match(fn, /trap\(outer\.container/, "der äußere Dialog bekommt seine Falle zurück");
+  assert.match(src, /open, closeAll, fieldError, clearFieldError,/);
+  // Rückfrage und Eingabe laufen über open(): nur noch eine Stelle baut role="dialog".
+  assert.equal((src.match(/role="dialog"/g) || []).length, 0);
+  assert.match(src, /function openModal\(html, onCancel\) \{\s*const overlay = open\(html/);
+});
+
+test("AX-05: fieldError meldet angesagt, verknüpft und fokussiert; Tippen nimmt die Meldung zurück", () => {
+  const fn = src.slice(src.indexOf("function markField("), src.indexOf("function fieldError("));
+  assert.match(fn, /setAttribute\("role", "alert"\)/);
+  assert.match(fn, /setAttribute\("aria-invalid", "true"\)/);
+  assert.match(fn, /describe\(field, line\.id, true\)/);
+  const main = src.slice(src.indexOf("function fieldError("), src.indexOf("// --- Verständliche Fehlertexte"));
+  assert.match(main, /clearFieldError\(scope\)/, "jede Meldung beginnt mit dem Zurücksetzen");
+  assert.match(main, /hideAutoLines\(scope\)/, "die Meldung der Browser-Prüfung weicht");
+  assert.match(main, /first\.focus\(\)/);
+  // Der invalid-Handler räumt umgekehrt die Server-Meldung weg und verknüpft seine Zeile.
+  const inv = src.slice(src.indexOf('document.addEventListener("invalid"'));
+  assert.match(inv, /stackDialog\.clearFieldError\(form\)/);
+  assert.match(inv, /aria-describedby/);
+  assert.match(inv, /data-field-error-for/);
+});
+
+test("TX-03: friendlyFetchError — Netz, Neustart, Sitzung, Servertext, Sonstiges", () => {
+  const T = friendlyFetchError.TEXT;
+  assert.equal(friendlyFetchError(new TypeError("Failed to fetch")), T.network);
+  assert.equal(friendlyFetchError(new Error("NetworkError when attempting to fetch resource.")), T.network);
+  assert.equal(friendlyFetchError({ name: "AbortError", message: "aborted" }), T.aborted);
+  for (const status of [502, 503, 504]) assert.equal(friendlyFetchError(null, { status }, { error: "Bad Gateway" }), T.restart);
+  assert.equal(friendlyFetchError(null, { status: 401 }, { error: "unauthorized" }), T.session);
+  assert.equal(friendlyFetchError(null, { status: 0, type: "opaqueredirect" }), T.session);
+  assert.equal(friendlyFetchError(null, { status: 409 }, { error: "Name ist schon vergeben." }), "Name ist schon vergeben.");
+  assert.equal(friendlyFetchError(null, { status: 400 }, { message: "Datum fehlt." }), "Datum fehlt.");
+  assert.equal(friendlyFetchError(null, { status: 403 }, {}), T.forbidden);
+  assert.equal(friendlyFetchError(null, { status: 404 }), T.notFound);
+  assert.equal(friendlyFetchError(null, { status: 413 }), T.tooLarge);
+  assert.equal(friendlyFetchError(null, { status: 500 }, { error: "Internal Server Error" }), T.server(500));
+  assert.equal(friendlyFetchError(null, { status: 418 }, {}), T.other(418));
+  // Error aus einem alten api()-Helfer: „Fehler (502)“ mit .status wird übersetzt, eigene Texte bleiben.
+  const old = Object.assign(new Error("Fehler (502)"), { status: 502 });
+  assert.equal(friendlyFetchError(old), T.restart);
+  const own = Object.assign(new Error("Kunde gesperrt."), { status: 409, data: { error: "Kunde gesperrt." } });
+  assert.equal(friendlyFetchError(own), "Kunde gesperrt.");
+  assert.equal(friendlyFetchError(new Error("Fehler")), T.network, "nacktes „Fehler“ wird ersetzt");
+  assert.equal(friendlyFetchError(new Error("Datei ist leer.")), "Datei ist leer.");
+  const e = friendlyFetchError.httpError({ status: 503 }, { error: "x" });
+  assert.ok(e instanceof Error);
+  assert.equal(e.status, 503);
+  assert.equal(e.message, T.restart);
+  for (const text of [T.network, T.session, T.restart, T.server(500)]) assert.doesNotMatch(text, /^Fehler\b/, "kein nacktes „Fehler“");
+});
+
+test("TX-14: ein Ladewort mit echtem Auslassungszeichen", () => {
+  assert.equal(LOADING, "Lädt …");
+  assert.doesNotMatch(LOADING, /\.\.\./);
+  assert.equal(loadingHtml(), '<p class="stack-loading muted" role="status">Lädt …</p>');
+  assert.equal(loadingHtml("Suche <läuft>"), '<p class="stack-loading muted" role="status">Suche &lt;läuft&gt;</p>');
+  assert.match(src, /root\.stackText = Object\.freeze\(\{ LOADING, loadingHtml, loading: setLoading \}\)/);
+});
+
+test("SY-09: dialog.js bringt icons.js mit, solange das Script-Tag in einer App noch fehlt", () => {
+  assert.match(src, /document\.write\(`<script src="\$\{esc\(src\)\}"><\/script>`\)/);
+  assert.match(src, /document\.readyState === "loading"/);
+  assert.doesNotMatch(src, /stroke-width="2"/, "keine eigene Zeichnung mehr in dialog.js");
 });
