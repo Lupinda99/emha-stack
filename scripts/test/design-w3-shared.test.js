@@ -70,8 +70,8 @@ test("Trefferfläche: --hit-min 24 px, unter 640 px/Finger 44 px; ::after mittig
   assert.equal(lists.length, 2);
   assert.equal(lists[0][1], lists[1][1], "Bezugsrahmen und Fläche haben dieselbe Liste");
   for (const sel of ["summary:not(.fold:not(.is-plain) > summary)", ".card-head a", ".page-crumbs a", ".crumb a", ".hit-area"]) assert.ok(lists[0][1].includes(sel), sel);
-  // .row-link nur außerhalb der Zeilen, in denen ::after die Zeile aufspannt
-  assert.match(lists[0][1], /\.row-link:not\(\.data-table tbody tr > \* > \.row-link, \[data-row-menu\] \.row-link, \.stripe-row \.row-link, \.link-row \.row-link\)/);
+  // .row-link nie: sein ::after spannt die Zeile auf, position: relative am Link würde die Fläche auf den Link schrumpfen
+  assert.doesNotMatch(lists[0][1], /row-link/);
   assert.match(b, /inset-block: min\(0px, calc\(\(100% - var\(--hit-min\)\) \/ 2\)\);/);
   assert.match(b, /inset-inline: min\(0px, calc\(\(100% - var\(--hit-min\)\) \/ 2\)\);/);
   // die Zeilenfläche selbst bleibt unverändert

@@ -1539,17 +1539,15 @@ legend.sr-only {
    Ein Ziel, das schon groß genug ist, wächst nicht (min(0px, …)); das Bild und die Zeilenhöhe bleiben
    pixelgleich, nur der Klick trifft weiter. `position: relative` steht in :where() (Gewicht 0): jede
    andere Positionierung (absolut im Feld, angehoben in der Zeile) gewinnt und bleibt Bezugsrahmen.
-   Nicht für Ziele, deren ::after schon belegt ist (.row-link in der Zeile spannt damit die Zeile auf –
-   dort ist die Zeile die Fläche). Ausgenommen der Kopf einer gerahmten .fold: mit seinem Polster ist er
+   Nicht für .row-link: sein ::after spannt die Zeile auf (Tabelle, [data-row-menu], .stripe-row, go .link-row),
+   dort ist die Zeile die Fläche; ein .row-link außerhalb einer Zeile trägt .hit-area. Ausgenommen der Kopf einer gerahmten .fold: mit seinem Polster ist er
    überall ≥ 44 px. Pfad-Links (.page-crumbs, .crumb) gehören dazu: 15–19 px hoch. Eigene kleine Links in Apps: Klasse `.hit-area` statt eigener Regel. */
 :root { --hit-min: 24px; }
 @media (max-width: 640px), (pointer: coarse) { :root { --hit-min: 44px; } }
-:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area,
-       .row-link:not(.data-table tbody tr > * > .row-link, [data-row-menu] .row-link, .stripe-row .row-link, .link-row .row-link)) {
+:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area) {
   position: relative;
 }
-:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area,
-       .row-link:not(.data-table tbody tr > * > .row-link, [data-row-menu] .row-link, .stripe-row .row-link, .link-row .row-link))::after {
+:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area)::after {
   content: "";
   position: absolute;
   inset-block: min(0px, calc((100% - var(--hit-min)) / 2));
