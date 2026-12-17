@@ -24,7 +24,11 @@
   const toolbox = window.stackShell && typeof window.stackShell.toolboxSlugs === "function" ? new Set(window.stackShell.toolboxSlugs()) : null;
   if (toolbox) cards.forEach((card) => { if (toolbox.has(card.dataset.slug)) card.dataset.group = "tools"; });
   const titles = { all: "Alle Apps", kunden: "Kunden & Doku", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Werkzeuge" };
-  const dialog = $("attention-dialog");
+  // „Offene Probleme“ ist ein stackDialog (Fokusfalle, Esc, Fokusrückgabe zentral). Das Markup liegt im verborgenen
+  // Halter und wandert beim Öffnen in die Dialogkarte, beim Schließen zurück: alle ids bleiben erhalten.
+  const layout = $("attention-dialog"), holder = $("attention-holder");
+  let problemsDlg = null;
+  const dialogOpen = () => !!problemsDlg;
   const PAGE_SIZE = 6;
   const SEVERITY = {
     critical: { word: "Kritisch", sign: "●" },
@@ -410,12 +414,13 @@
     queue.mineOn = false;
     queue.page = 0;
     renderProblems();
-    if (!dialog.open) {
+    if (!problemsDlg) {
       dialogOpener = document.activeElement;
-      dialog.showModal();
-      window.stackDialog?.trap(dialog, { onClose: () => dialog.close(), returnFocusTo: dialogOpener });
-    }
-    $("attention-close").focus();
+      problemsDlg = window.stackDialog.open(layout, {
+        className: "problems-dialog", returnFocusTo: dialogOpener, initialFocus: "#attention-close",
+        onClose: () => { problemsDlg = null; holder.append(layout); clearHash(); },
+      });
+    } else $("attention-close").focus();
   }
   // #probleme bzw. #probleme=<key> und #bereich=<slug> sind Adressen des Dialogs — die Kacheln
   // und Bereichszeilen sind echte Links und lassen sich teilen oder in einem neuen Tab öffnen.
@@ -429,13 +434,7 @@
     if (/^#(probleme|bereich=)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
   }
   window.addEventListener("hashchange", routeFromHash);
-  $("attention-close").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => { window.stackDialog?.release(); clearHash(); dialogOpener?.focus(); });
-  dialog.addEventListener("click", (ev) => {
-    if (ev.target !== dialog) return;
-    const r = dialog.getBoundingClientRect();
-    if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) dialog.close();
-  });
+  $("attention-close").addEventListener("click", () => problemsDlg?.close("close"));
   function changeProblemPage() { renderProblems(); $("attention-body").scrollTop = 0; }
   $("severity-filter").addEventListener("change", (ev) => { queue.severity = ev.target.value; queue.page = 0; changeProblemPage(); });
   $("preset-filter").addEventListener("change", (ev) => { queue.preset = ev.target.value; queue.page = 0; changeProblemPage(); });
@@ -497,7 +496,7 @@
     const busy = (on) => ["worklist", "problems-panel", "attention-body"].forEach((el) => $(el).setAttribute("aria-busy", String(on)));
     busy(true);
     $("attention-refresh").disabled = true;
-    if (!queue.loaded) { renderWorklist(); if (dialog.open) renderProblems(); }
+    if (!queue.loaded) { renderWorklist(); if (dialogOpen()) renderProblems(); }
     const params = new URLSearchParams();
     if (activeCustomer?.id) params.set("customer", activeCustomer.id);
     // Ein Fan-out statt zwei (A7-Audit): der Server liefert „alles" und „meine Arbeit" zusammen.
@@ -523,7 +522,7 @@
       if (id === requestNumber) { busy(false); $("attention-refresh").disabled = false; }
     }
     renderWorklist();
-    if (dialog.open) renderProblems();
+    if (dialogOpen()) renderProblems();
   }
 
   // --- Katalog ----------------------------------------------------------------------------------
@@ -567,7 +566,7 @@
   $("module-search").addEventListener("input", applyFilter);
   $("module-reset").addEventListener("click", () => { category = "all"; $("module-search").value = ""; applyFilter(); $("module-search").focus(); });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || dialog.open || window.stackDialog?.isOpen()) return;
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || dialogOpen() || window.stackDialog?.isOpen()) return;
     if (document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) return;
     ev.preventDefault();
     $("module-search").focus();
@@ -629,7 +628,7 @@
     renderFavorites();
     applyFilter();
     renderWorklist();
-    if (dialog.open) renderProblems();
+    if (dialogOpen()) renderProblems();
   }
 
   document.addEventListener("stack:customer", (ev) => {
@@ -637,25 +636,25 @@
     const changed = String(next?.id || "") !== String(activeCustomer?.id || "");
     activeCustomer = next;
     if (changed) { queue.page = 0; loadAttention(); }
-    else if (dialog.open) renderProblems();
+    else if (dialogOpen()) renderProblems();
   });
 
   // Nur bei sichtbarem Tab pollen (A7-Audit); beim Zurückkommen sofort frisch laden. Bei offenem
   // Dialog bleibt die Liste stehen (Fokus, Seite und Lesestelle) — dort lädt „Aktualisieren".
   let attentionTimer = null;
   function startAttentionPolling() {
-    if (!attentionTimer) attentionTimer = setInterval(() => { if (!dialog.open) loadAttention(); }, 60000);
+    if (!attentionTimer) attentionTimer = setInterval(() => { if (!dialogOpen()) loadAttention(); }, 60000);
   }
   function stopAttentionPolling() {
     clearInterval(attentionTimer);
     attentionTimer = null;
   }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { startAttentionPolling(); if (!dialog.open) loadAttention(); }
+    if (document.visibilityState === "visible") { startAttentionPolling(); if (!dialogOpen()) loadAttention(); }
     else stopAttentionPolling();
   });
   if (document.visibilityState === "visible") startAttentionPolling();
-  window.addEventListener("focus", () => { if (!dialog.open && !saving) loadNav(); });
+  window.addEventListener("focus", () => { if (!dialogOpen() && !saving) loadNav(); });
   applyFilter();
   renderFavorites();
   renderWorklist();

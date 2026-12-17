@@ -7,7 +7,7 @@
    Die eigene 72-px-Kopfleiste und die Seitenleiste sind entfallen — die Shell ist dieselbe wie
    in jeder App (fitNav-Stufen, Kunde wählen, Glocke, Suche). */
 
-html:has(.problems-dialog[open]) { overflow: hidden; }
+html:has(.problems-dialog) { overflow: hidden; }
 
 /* --- Arbeitsliste -------------------------------------------------------------------------------- */
 .dash-worklist { margin-top: var(--space-5); }
@@ -75,15 +75,15 @@ html:has(.problems-dialog[open]) { overflow: hidden; }
 #module-empty { margin-top: var(--space-3); }
 
 /* --- Dialog „Offene Probleme" -------------------------------------------------------------------- */
-.problems-dialog { width: min(960px, calc(100% - 48px)); max-width: none; height: min(820px, calc(100dvh - 64px)); max-height: none; margin: auto; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--text); box-shadow: var(--shadow-lg); overflow: hidden; }
-.problems-dialog::backdrop { background: rgb(10 20 32 / 50%); }
+/* Karte des stackDialog (.dialog-card.problems-dialog): feste Höhe, Kopf und Fuß stehen, die Liste scrollt. */
+.dialog-card.problems-dialog { max-width: 960px; height: min(820px, calc(100dvh - 2 * var(--overlay-pad-y))); padding: 0; overflow: hidden; }
 .problems-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .problems-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-5) var(--space-6) var(--space-4); }
 .dialog-eyebrow { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 var(--space-1); }
 .problems-header h2 { font-size: var(--fs-xl); margin: 0; }
 .problems-controls { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; padding: 0 var(--space-6) var(--space-4); border-bottom: 1px solid var(--border); }
 .problems-controls label { font-size: var(--fs-sm); color: var(--muted); }
-.problems-controls select { display: block; width: 184px; min-height: 40px; margin-top: var(--space-1); }
+.problems-controls select { display: flex; width: 184px; min-height: 40px; margin-top: var(--space-1); }
 #attention-refresh { margin-left: auto; }
 .attention-context { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-6); background: var(--accent-wash); font-size: var(--fs-sm); }
 #attention-degraded { flex-shrink: 0; font-size: var(--fs-sm); }
@@ -114,7 +114,7 @@ html:has(.problems-dialog[open]) { overflow: hidden; }
   .app-icon-box { grid-row: auto; }
   .app-card .name { white-space: normal; }
   .favorite-button { top: 4px; transform: none; width: 44px; height: 44px; }
-  .problems-dialog { width: calc(100% - 16px); height: calc(100dvh - 24px); border-radius: var(--radius-md); }
+  .dialog-card.problems-dialog { border-radius: var(--radius-md); }
   .problems-header { padding: var(--space-4); gap: var(--space-2); }
   .problems-header h2 { font-size: var(--fs-lg); }
   .problems-controls { padding: 0 var(--space-4) var(--space-4); gap: var(--space-2); }

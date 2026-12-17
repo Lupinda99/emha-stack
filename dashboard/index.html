@@ -232,8 +232,8 @@
       </div>
     </section>
   </main>
-  <dialog id="attention-dialog" class="problems-dialog" aria-labelledby="problems-title">
-    <div class="problems-layout">
+  <div id="attention-holder" hidden>
+    <div class="problems-layout" id="attention-dialog">
       <header class="problems-header"><div><p class="dialog-eyebrow">Arbeitsübersicht</p><h2 id="problems-title">Offene Probleme</h2></div><button type="button" class="btn btn-ghost" id="attention-close" autofocus>Schließen <svg class="stack-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path vector-effect="non-scaling-stroke" d="M18 6 6 18M6 6l12 12"/></svg></button></header>
       <div class="problems-controls">
         <label for="severity-filter">Dringlichkeit<select id="severity-filter"><option value="all">Alle Probleme</option><option value="critical">Nur kritisch</option><option value="warning">Nur Warnungen</option><option value="info">Nur Hinweise</option></select></label>
@@ -248,7 +248,7 @@
       <div id="attention-body" class="problems-body" aria-busy="true"></div>
       <footer class="problems-pagination"><span id="attention-page-status" role="status"></span><div><button type="button" class="btn btn-ghost" id="attention-prev">Zurück</button><button type="button" class="btn btn-ghost" id="attention-next">Weiter</button></div></footer>
     </div>
-  </dialog>
+  </div>
   <p id="live-status" class="sr-only" role="status" aria-live="polite"></p>
   <div id="user-data" hidden
        data-name="{{html (placeholder "http.request.header.X-Authentik-Name")}}"
