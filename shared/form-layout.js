@@ -73,12 +73,18 @@
   }
 
   function wrapGroups(container, kids, groups) {
+    // Verschieben nimmt einem Feld den Fokus. Der Dialog hat ihn aber schon ins erste Feld gesetzt
+    // (stackDialog.open), bevor dieser Beobachter läuft — danach stand er auf <body> (doku „Zugang
+    // anlegen", „Gerät erfassen"). Also merken und zurückgeben.
+    const focused = document.activeElement;
+    const restore = focused && focused !== document.body && container.contains(focused) ? focused : null;
     for (const [start, end] of groups) {
       const wrap = document.createElement("div");
       wrap.className = "field";
       container.insertBefore(wrap, kids[start]);
       for (let i = start; i <= end; i++) wrap.appendChild(kids[i]);
     }
+    if (restore && document.activeElement !== restore && restore.isConnected) restore.focus({ preventScroll: true });
   }
 
   // Such-, Filter- und Werkzeugleisten sind keine Eingabeformulare — nie ins Raster.
