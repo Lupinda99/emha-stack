@@ -153,7 +153,7 @@ was erledigt ist; vieles hat der Starter schon abgehakt. Offen bleiben typischer
    Eingang → Meldeformulare** das **Meldeformular** aktivieren (siehe
    [Störung melden](kapitel:kunden-stoerung-melden)).
 4. **Notfallhandbuch**: im [Notfallhandbuch](app:emergency) den Kunden öffnen, im Reiter Handbuch
-   **„Aus doku übernehmen“** klicken (holt Ansprechpartner, kritische Systeme, Internet, Backup und
+   **„Aus Dokumentation übernehmen“** klicken (holt Ansprechpartner, kritische Systeme, Internet, Backup und
    Dienstleister), Szenarien ergänzen, **Notfallkarte drucken** und übergeben. Siehe
    [Einen IT-Notfall vorbereiten](kapitel:it-notfall).
 5. **RMM-Agent** beim Kunden installieren; das Installationspaket liegt in der Dokumentation beim

@@ -54,8 +54,8 @@ Die [Übersicht](app:dashboard) ist die Startseite für den Arbeitstag, **Dein A
 Sie hat dieselbe Kopfleiste wie jede App (Kunde wählen, Glocke, Suche) und zeigt von oben nach
 unten:
 
-- **Kennzahlen**: Meine Tickets (deine Tickets mit drängender Frist oder SLA), SLA gefährdet
-  (gerissen und bald fällig), Offene Alarme, Runbooks fällig und Geräte offline. Ein Klick auf
+- **Kennzahlen**: Meine Tickets (deine Tickets mit drängender Frist oder SLA), SLA gefährdet oder gerissen
+  (bald fällig oder schon überschritten), Offene Alarme, Runbooks fällig und Geräte offline. Ein Klick auf
   eine Kachel öffnet genau diese Einträge in der Liste „Offene Probleme“. Kacheln für Apps, die
   du nicht nutzen darfst, erscheinen nicht. Ist ein Kunde gewählt, zählen nur seine Einträge.
   **Offene Alarme** und **Geräte offline** gibt es nur mit dem Recht „RMM ansehen“: ohne es fehlen die
@@ -160,7 +160,7 @@ breiten Bildschirmen steht dort „Suche“). Mit den Pfeiltasten auswählen, mi
 findest nur, was du auch sehen darfst.
 
 Ohne Eingabe zeigt die Suche zuerst **Zuletzt geöffnet** (deine zuletzt gewählten Kunden — ein
-Klick setzt den Kunden oben als aktiven Kunden), darunter **Aktionen** und die **Module** mit ihrer
+Klick setzt den Kunden oben als aktiven Kunden), darunter **Aktionen** und die **Apps** mit ihrer
 Kategorie. Aktionen sind Abkürzungen zu einem Formular, sie führen selbst nichts aus: Ticket
 anlegen, Zeit erfassen, Kunde anlegen, Runbook starten, Monitor anlegen, Domain prüfen, Passwort
 erzeugen, Kurzlink anlegen, Datei freigeben, Etikett drucken, Notfallkarte öffnen. Ist ein Kunde

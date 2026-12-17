@@ -390,10 +390,10 @@ Aktionsleiste mit **Tätigkeit erfassen**, **Kommentar**, dem nächsten Schritt 
 6. **Lösen**: der Knopf **Lösen** im Kopf (Status **Gelöst**). Der Melder bekommt die Lösungsmeldung, sofern
    Mailversand eingerichtet ist.
 
-Das Menü **Aktionen** bündelt den Rest: Beobachten, Bearbeiten, Termin planen, Reisezeit, Material,
+Das Menü **Aktionen** bündelt den Rest: Beobachten, Termin planen, Reisezeit, Material,
 Protokoll, Verknüpfen, Zusammenführen, Angebot erstellen, Reklamation, Statuslink kopieren, den
 Leistungsnachweis dieses Tickets als PDF und die Wege ins Wissen und zu den Runbooks (siehe
-unten).
+unten). **Bearbeiten** steht nicht mehr im Menü, sondern an den Karten **Beschreibung** und **Details**.
 
 Ein nicht abgeschickter Kommentar bleibt als Entwurf im Browser erhalten.
 

@@ -24,6 +24,12 @@ Zuständigen“). Der Status steht immer als Wort in der Liste.
   dreht die Richtung. Gibt es mehr als eine Seite, wählt man unten die Seite und wie viele Kunden je
   Seite erscheinen. Spalten, die auf der Seite bei keinem Kunden gefüllt sind (etwa Ort oder
   Zuständig), blendet die Liste aus.
+- **Handy**: Unter 640 Pixel Breite bleibt die Suche sichtbar, die Filterfelder stecken hinter dem Knopf
+  **Filter (n aktiv)** (n zählt, wie viele Filter gesetzt sind).
+- **Mehr**: Der Hauptknopf der Liste ist **Kunde anlegen**; alles Seltene steht im Menü **Mehr**:
+  **Import/Export**, **Kundenliste als CSV** (mit dem aktuellen Filter), unter „Verwaltung“ **Kundengruppen
+  verwalten**, **Abgleich** (mit „n offene Befunde“, nur mit Recht), **Einstellungen** (nur Administratoren)
+  und **Papierkorb**.
 - **Gespeicherte Filter**: „Filter speichern“ merkt sich Suche, Filter und Sortierung unter einem
   Namen — nur für Sie, auf jedem Gerät. Über die Auswahl daneben wieder anwenden oder entfernen.
 - **Massenaktionen**: Kunden über das Kästchen vorn auswählen (auch seitenübergreifend, das Kästchen
@@ -37,7 +43,7 @@ Gruppen bündeln Kunden nach einem Merkmal, das ihr selbst festlegt, zum Beispie
 **Region Süd** oder **Ohne Vertrag**. Ein Kunde kann in mehreren Gruppen sein. Anders als Tags haben Gruppen eine feste
 Farbe und sind dafür gedacht, in der Dokumentation zu filtern (siehe unten).
 
-- **Gruppen anlegen und pflegen**: in der Kundenliste **Gruppen verwalten**. Name höchstens 60 Zeichen und je Gruppe
+- **Gruppen anlegen und pflegen**: in der Kundenliste unter **Mehr › Verwaltung › Kundengruppen verwalten**. Name höchstens 60 Zeichen und je Gruppe
   einmalig (Groß- und Kleinschreibung zählt nicht), dazu eine von fünf Farben. Umbenennen und Umfärben wirkt sofort
   überall, Löschen entfernt nur die Zuordnung, die Kunden bleiben. Dafür brauchst du das Recht „Stammdaten und
   Zusatzfelder bearbeiten“.
@@ -59,18 +65,18 @@ Farbe und sind dafür gedacht, in der Dokumentation zu filtern (siehe unten).
 | Tags | aus der Vorschlagsliste mit Farbe oder frei |
 | Zusatzfelder | vom Administrator festgelegte eigene Felder, etwa „Wartungsvertrag“ |
 | Notizen | freier Text |
-| Fristen | alles, was für diesen Kunden abläuft oder fällig wird, aus allen Werkzeugen in einer Tabelle, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-kundenakte) |
+| Fristen | alles, was für diesen Kunden abläuft oder fällig wird, aus allen Apps in einer Tabelle, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-kundenakte) |
 | Cockpit | je App eine Kachel mit Zahl und Link. Zeilen aus dem RMM (offene Alarme, RMM-Abdeckung, Gesundheitsscore, Grundschutz, einzelne stille Rechner) und die Zahl der Geräte mit offenen Alarmen sieht nur, wer **RMM ansehen** hat; die Kachel „Geräte“ nennt sonst nur, was die Dokumentation selbst weiß („davon 2 mit abgelaufener Garantie“) |
 | Kundenportal | Schalter und Zugänge, siehe [Kundenportal einrichten](kapitel:kundenportal-einrichten) |
 | Änderungsprotokoll | wer wann was geändert hat, auch aus anderen Apps heraus — je Feld alt → neu, filterbar |
 
-Von der Kundenakte führen Links zur **IT-Dokumentation**, zu den **Tickets** und zu
-**Neues Ticket** für diesen Kunden.
+Von der Kundenakte führen Links zur **Dokumentation**, zum **Service Desk** (Tickets dieses Kunden) und zu
+**Neues Ticket** für diesen Kunden; du findest sie im Menü **Mehr** der Akte unter „In anderen Apps“. Seltenes wie **Zusammenführen …**, **Deaktivieren** und, im Papierkorb, **Jetzt endgültig löschen** liegt dort unter „Dieser Kunde“ (rot, weil nicht rückgängig zu machen). **Tags ändern** und **Hinzufügen** (Ansprechpartner) stehen nur an ihrer Karte.
 
 # Fristen der Kundenakte
 
 Die Karte **Fristen** in der Kundenakte führt zusammen, was bei diesem Kunden in den nächsten Tagen abläuft.
-Sie fragt dieselben Werkzeuge wie das Cockpit und zeigt nur, was du dort auch sehen darfst:
+Sie fragt dieselben Apps wie das Cockpit und zeigt nur, was du dort auch sehen darfst:
 
 | Art | Quelle |
 |---|---|
@@ -81,9 +87,9 @@ Sie fragt dieselben Werkzeuge wie das Cockpit und zeigt nur, was du dort auch se
 
 Die Tabelle ist nach Fälligkeit sortiert und nennt die **Resttage in Worten**: „in 12 Tagen“, „morgen“, „heute“,
 „überfällig seit 3 Tagen“. Kritisches (bis 7 Tage oder überfällig) trägt ein ✕, Warnungen (bis 30 Tage) ein !. Ein
-Klick auf den Titel öffnet die Stelle im jeweiligen Werkzeug, im selben Tab. Oben wählst du die **Art** und den
+Klick auf den Titel öffnet die Stelle in der jeweiligen App, im selben Tab. Oben wählst du die **Art** und den
 **Zeitraum** (30, 90 oder 365 Tage). Zugangsdaten erscheinen nur mit dem Dienst, nie mit Benutzername oder Passwort;
-wer „Dokumentation ohne Passwörter“ hat, sieht sie gar nicht. Antwortet ein Werkzeug nicht, steht es in Worten unter
+wer „Dokumentation ohne Passwörter“ hat, sieht sie gar nicht. Antwortet eine App nicht, steht sie in Worten unter
 der Tabelle („nicht erreichbar — die Liste ist nicht vollständig“), nie als stille Leere.
 
 Die Kachel **Fristen ≤ 30 Tage** im Überblick der Kundenakte zählt alles, was in den nächsten 30 Tagen fällig oder
@@ -113,7 +119,9 @@ Im Zeilenmenü eines Ansprechpartners (Knopf „⋯“):
   Ansprechpartner kommt in den Papierkorb und wird nach der Frist anonymisiert.
 
 Doppelte Ansprechpartner (gleiche E-Mail-Adresse oder gleiche Telefonnummer, auch bei verschiedenen
-Kunden) meldet der **Abgleich** als Vorschlag. Beim selben Kunden führt „Zusammenführen …“ direkt in
+Kunden) meldet der **Abgleich** (Mehr › Verwaltung › Abgleich) als Vorschlag. Je Befund steht ein Knopf
+in der Zeile (**Zusammenführen** bzw. die erste passende Möglichkeit), die übrigen Wege und **Ignorieren**
+(immer zuletzt) im **⋯**. Beim selben Kunden führt „Zusammenführen …“ direkt in
 die Vorschau; bei verschiedenen Kunden bleibt es ein Hinweis.
 
 # Abrechnung
@@ -159,9 +167,14 @@ Recht „Kunden bearbeiten“ hat.
 
 # Einrichtung
 
-Oben in der Kundenakte steht die Karte **Einrichtung**: der Ablauf „Kunde einrichten“ in neun
-Schritten, jeder mit Zustand als Zeichen und Wort (✓ erledigt, – offen, → übersprungen), wer ihn
-wann erledigt hat und einem Knopf.
+In der Kundenakte steht unter den Ansprechpartnern die Karte **Einrichtung**: der Ablauf „Kunde
+einrichten“ in neun Schritten. Zugeklappt ist sie eine einzige Zeile: eine Fortschrittsanzeige
+(„3 von 9 Schritten erledigt“), was als Pflicht noch fehlt, und der Knopf **Einrichtung fortsetzen**.
+Der klappt die neun Schritte auf (und wieder zu mit **Schritte ausblenden**). Jeder Schritt zeigt
+seinen Zustand als Zeichen und Wort (✓ erledigt, ○ offen, → übersprungen), wer ihn wann erledigt hat
+und **einen** sichtbaren Knopf (**Ausführen** oder **Öffnen**); alles Seltenere — **Prüfen**,
+**Abhaken**, **Überspringen**, **Wieder öffnen** — liegt im **⋯** der Zeile. Sind alle Schritte
+erledigt, bleibt nur „✓ Einrichtung abgeschlossen“ mit **Schritte anzeigen**.
 
 | Schritt | Pflicht | Was passiert |
 |---|---|---|
@@ -173,11 +186,11 @@ wann erledigt hat und einem Knopf.
 | Domain- und Website-Überwachung | nein | **Ausführen** legt im Monitoring Domain-Ablauf und Zertifikat für die Domain aus „Website“ an (nur Administratoren). |
 | Wissensbereich | nein | **Öffnen** startet in Wissen einen neuen Eintrag mit dem Kunden; der Bereich entsteht mit dem ersten Eintrag. |
 | Notfallkarte aus Vorlage | nein | **Öffnen** führt ins Notfallhandbuch; erledigt, sobald es begonnen ist. |
-| Agent-Registrierung | nein | **Öffnen** führt in der Dokumentation zu den Agenten; dort ein Profil mit 30 Tagen Ablauf anlegen und hier **Abhaken**. |
+| Agent-Registrierung | nein | **Öffnen** führt in der Dokumentation zu den Agenten; dort ein Profil mit 30 Tagen Ablauf anlegen und hier im **⋯** **Abhaken**. |
 
 Jeder Schritt lässt sich gefahrlos wiederholen: zweimal **Ausführen** legt nichts doppelt an und
-lädt nicht zweimal ein. Beim Öffnen der Akte und mit **Alle prüfen** fragt die Karte die anderen
-Apps, was dort schon steht. Wer einen Schritt überspringt, kann einen Grund angeben; er steht im
+lädt nicht zweimal ein. Beim Öffnen der Akte und mit **Alle prüfen** (in der aufgeklappten Liste) fragt die Karte die anderen
+Apps, was dort schon steht. Wer einen Schritt überspringt (im **⋯**), kann einen Grund angeben; er steht im
 Änderungsprotokoll. Sind alle Pflichtschritte erledigt, zeigt die Karte „✓ Einrichtung
 abgeschlossen“ und meldet das einmal als Ereignis in der Zeitleiste. Einrichten darf, wer „Kunden
 bearbeiten“ hat.
@@ -185,7 +198,7 @@ bearbeiten“ hat.
 Wurde der Kunde mit **Neuen Kunden einrichten** angelegt, zeigt die Karte beim Öffnen der Akte
 Stammdaten (wenn Anschrift und E-Mail oder Telefon eingetragen waren), Ansprechpartner,
 IT-Dokumentation und, falls gewählt, den Vertrag schon als ✓. Hat der Starter ein
-RMM-Installationspaket erzeugt, hakst du die Agent-Registrierung hier ab.
+RMM-Installationspaket erzeugt, hakst du die Agent-Registrierung hier im **⋯** ab.
 
 # Abbau und Export-Paket
 
@@ -228,7 +241,7 @@ Abgleich und die Einstellungen des Kundenstamms bleiben Administratoren vorbehal
 
 # Import und Export
 
-- **Import** (über „Import/Export“, nur mit Recht): Vorlage herunterladen, ausfüllen, erst **„Prüfen (nichts
+- **Import** (über **Mehr › Import/Export**, nur mit Recht): Vorlage herunterladen, ausfüllen, erst **„Prüfen (nichts
   schreiben)“**, dann **„Importieren“**. Pflicht ist nur die Spalte `Name`. Kunden, die es schon
   gibt, werden übersprungen und gemeldet, nie überschrieben.
 - **Export**: CSV mit Semikolon, direkt in Excel lesbar. Die Filter der Liste wirken mit.
@@ -255,4 +268,5 @@ ihres Kreises zusammengeführt wurde, „ein anderer Kunde“ statt Name und Num
 # Einstellungen
 
 Nummernkreis (Vorgabe `K-`), Papierkorb-Frist, Tag-Vorschläge mit Farbe und Zusatzfelder pflegt ein
-Administrator zentral unter [Einstellungen](app:settings) → Werkzeuge → Kunden.
+Administrator zentral unter [Einstellungen](app:settings) → Apps → Kundenstamm. Aus der Kundenliste
+führt **Mehr › Verwaltung › Einstellungen** direkt dorthin.

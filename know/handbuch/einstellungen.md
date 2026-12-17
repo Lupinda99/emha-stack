@@ -131,8 +131,9 @@ verweisen hierher.
    Kopieren-Knopf); aufgedeckt wird es nach 30 Sekunden und beim Wechsel in einen anderen Tab
    wieder verdeckt.
 3. **Ereignisse** ankreuzen, gruppiert nach App. Vorausgewählt sind „Monitor ausgefallen“, „SLA
-   gerissen“ und „RMM-Alarm“. Mit „Auswahl als Vorgabe für neue Kanäle merken“ änderst du, was bei
-   einem neuen Kanal vorausgewählt ist.
+   gerissen“ und „RMM-Alarm“. Neben **Alle wählen** und **Keine** öffnet das **⋯**-Menü zwei seltenere
+   Wege: **Vorgabe wählen** setzt die gemerkte Vorgabe, und mit **Auswahl als Vorgabe für neue Kanäle
+   merken** änderst du, was bei einem neuen Kanal vorausgewählt ist.
 4. **Kunden** (optional): ohne Auswahl kommen Ereignisse zu allen Kunden. Mit Auswahl kommen nur
    Ereignisse, die zu einem dieser Kunden gehören. Ereignisse ohne Kundenbezug werden dann nicht
    gesendet. Gefiltert wird auf dem Server.
@@ -171,14 +172,17 @@ Antworten über 64 KB werden abgelehnt, eine Zustellung bricht nach 5 Sekunden a
 # Apps
 
 **Kundenstamm**: Nummernkreis, Papierkorb-Frist (7 bis 365 Tage, Vorgabe 30), Tag-Vorschläge und
-Zusatzfelder für den Kundenstamm.
+Zusatzfelder für den Kundenstamm. Bei Tags und Zusatzfeldern stehen **Bearbeiten** und **Löschen**
+(rot) im **⋯** der Zeile. In [Kunden](app:customers) führt **Mehr › Verwaltung › Einstellungen**
+(nur für Administratoren) direkt hierher.
 
-**Alle Apps** ist das Verzeichnis der Einstellungen jeder App, je App eine Karte mit allen
-Einstellungsseiten und einer Zeile, was man dort einstellt: Service Desk (SLA, E-Mail-Eingang, Telefonie, API,
+**Alle Apps** ist das Verzeichnis der Einstellungen jeder App: eine aufklappbare Zeile je App mit der
+Zahl ihrer Einstellungen, nichts ist vorgeöffnet. Aufgeklappt steht eine Tabelle mit allen
+Einstellungsseiten und dem, was man dort einstellt: Service Desk (SLA, E-Mail-Eingang, Telefonie, API,
 Automationen, Kategorien, Artikel, Zeitarten, Textvorlagen …), Dokumentation (RMM: Richtlinien, Checks, Skripte,
 Agent-Versionen, Gerätegruppen, Funktionsschalter …; Asset-Typen), Monitoring (Alarmkanäle und -regeln,
 Wartungsfenster), Kampagnen und Wissen (Prüfintervalle). Apps ohne eigene Einstellungen stehen unten in einer
-Karte. Das Verzeichnis entsteht aus derselben Liste wie die Suche (Strg+K), es ist also nie veraltet.
+eigenen aufklappbaren Zeile. Das Verzeichnis entsteht aus derselben Liste wie die Suche (Strg+K), es ist also nie veraltet.
 
 # Service Desk: Schlüssel und Verbindungen für die Administration
 
@@ -229,8 +233,8 @@ das Alter und das empfohlene Intervall. Werte sind hier nie zu sehen.
 - **– nur bei Verdacht**: kein turnusmäßiger Wechsel (Schlüssel mit Datenbezug).
 - **– nicht protokolliert**: noch kein Eintrag.
 
-Die Auswahl über der Tabelle steht auf **Braucht Aufmerksamkeit** (fällig oder nicht protokolliert), damit nicht
-rund 90 Zeilen vor dem Wichtigen stehen; „Alle“ zeigt jeden Schlüssel. Gewechselt wird auf
+Die Auswahl über der Tabelle steht auf **Fällig oder nicht protokolliert (n)**, damit nicht
+rund 90 Zeilen vor dem Wichtigen stehen; sie nennt hinter jedem Eintrag die Zahl der Zeilen, „Alle“ zeigt jeden Schlüssel. Gewechselt wird auf
 dem Server ([Betrieb](kapitel:betrieb)); die Skripte tragen jeden Wechsel selbst ein.
 
 # Protokoll und Ereigniszustellung
@@ -241,9 +245,9 @@ dem Server ([Betrieb](kapitel:betrieb)); die Skripte tragen jeden Wechsel selbst
 Zeitpunkt und Person. Die Prüfläufe der Hash-Kette („Zentrales Protokoll: Kette geprüft“) sind
 ausgeblendet, damit sie die echten Änderungen nicht verdrängen; ein Schalter zeigt sie wieder.
 
-**Ereigniszustellung** (eigener Bereich unter System): Die Werkzeuge melden, was passiert (Gerät
+**Ereigniszustellung** (eigener Bereich unter System): Die Apps melden, was passiert (Gerät
 offline, Backup fehlgeschlagen, Wissenseintrag angelegt …), an den Kundenstamm — daraus entstehen
-die Zeitleiste in der Kundenakte und die Webhooks des Service Desks. Die Tabelle zeigt je Werkzeug,
+die Zeitleiste in der Kundenakte und die Webhooks des Service Desks. Die Tabelle zeigt je App,
 wie viele Ereignisse noch unterwegs sind und wie viele **nicht zugestellt** wurden (nach acht
 Versuchen aufgegeben oder abgewiesen), dazu den letzten Fehler und den Stand. Darunter die
 Zustellung vom Kundenstamm an seine Abonnenten und, aufklappbar, die abgewiesenen Ereignisse der
@@ -272,7 +276,7 @@ geändert wurde.
 - **Kette prüfen** rechnet alle Fingerabdrücke nach und ändert dabei nichts. Ergebnis:
   „✓ Kette unverändert“ oder „! Kette verändert ab Zeile …“ — dann bitte die Betriebsanleitung
   `docs/betrieb/protokoll.md` hinzuziehen.
-- **Jetzt abholen** holt sofort nach, statt auf die nächste Minute zu warten.
+- **Jetzt abholen** (im **⋯**-Menü neben **Kette prüfen**) holt sofort nach, statt auf die nächste Minute zu warten.
 - **Stand je App** (eingeklappt) zeigt, ob jede App angebunden ist und wann zuletzt abgeholt wurde. „Abgelehnt“
   zählt Zeilen, die die Prüfung beim Übernehmen nicht bestanden haben.
 

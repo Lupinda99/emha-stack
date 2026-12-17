@@ -163,7 +163,7 @@ hat niemand einen Kundenkreis, alle sehen alle Kunden wie bisher.
   fremder Kunde verhält sich wie einer, den es nicht gibt („Nicht gefunden“).
 - **Tickets ohne Kunden** sieht ein beschränktes Konto nicht. Was im Fernwartungsbereich für alle
   Kunden gilt (globale Jobs, Skripte, Regeln), kann es lesen, aber weder ändern noch auslösen.
-- **Werkzeuge ohne Kundenfilter** (Wissen, Abläufe, Notfall, Kurzlinks, Ansagen, Dateien teilen,
+- **Apps ohne Kundenfilter** (Wissen, Abläufe, Notfall, Kurzlinks, Ansagen, Dateien teilen,
   Prüfungen, Etiketten) sind für beschränkte Konten gesperrt. Statt der App steht dort eine
   Sperrseite mit dem Grund und dem Weg zurück zur Übersicht. Wer sie braucht, bekommt „Alle Kunden“.
   Dieses Handbuch bleibt für sie lesbar.
@@ -224,7 +224,7 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
 
 1. Am Benutzer **„Deaktivieren“**. Das sperrt die Anmeldung sofort und beendet laufende
    Sitzungen. Gelöscht wird niemand, damit Verlauf, Tickets und Zeiten ihren Namen behalten.
-2. Darunter **„Ausscheiden in doku vorbereiten“** öffnen. Die Seite zeigt alles, was an der
+2. Darunter, im Benutzer-Panel, den Link **„Ausscheiden vorbereiten“** öffnen (er führt in die Dokumentation). Die Seite zeigt alles, was an der
    Person hängt, und erledigt es Schritt für Schritt:
    - **Fernsteuerung entziehen**: alle Rechte auf Geräte weg, offene Sitzungen auf den Geräten der
      letzten zwei Tage getrennt, ihr Konto in der Fernsteuerung gelöscht. (Das passiert nach dem Deaktivieren ohnehin innerhalb

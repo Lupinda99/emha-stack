@@ -20,7 +20,7 @@ Zugang**. Beides schaltest du gezielt ein.
    „alle Tickets“.
 3. Weiteren Ansprechpartnern Zugang geben: **kein Zugang**, **eigene Tickets** (nur selbst
    gemeldete) oder **alle Tickets** des Kunden.
-4. Je Ansprechpartner **„Einladung senden“**. Das verschickt eine Mail mit Anmeldelink.
+4. Je Ansprechpartner **„Einladung senden“** (der Knopf steht in der Zeile, sobald er Zugang hat). Das verschickt eine Mail mit Anmeldelink.
 5. Im [Service Desk](app:tickets) unter **Einstellungen → Stammdaten → Kategorien & Ticket-Tags** festlegen, welche Kategorien im
    Portal wählbar sind („Im Kundenportal wählbar“), etwa nur „Störung“ und „Anfrage“.
 
@@ -156,7 +156,7 @@ Protokoll der Kundenakte („Kundenportal: …“). E-Mail-Adresse und Zugangsum
 - Anmeldelinks gelten **15 Minuten** und nur **einmal**. Erst der Knopf auf der Bestätigungsseite
   meldet an, ein Mail-Scanner, der den Link öffnet, verbraucht ihn nicht.
 - Eine Sitzung endet nach **3 Tagen** ohne Aktivität, spätestens nach **14 Tagen**.
-- **„Sitzungen beenden“** am Ansprechpartner beendet alle seine Anmeldungen sofort.
+- **„Sitzungen beenden …“** im **⋯** des Ansprechpartners (roter Eintrag, mit Rückfrage) beendet alle seine Anmeldungen sofort.
 - Zugang entziehen, Ansprechpartner löschen, Adresse ändern, Kunde deaktivieren oder Portal
   ausschalten wirkt **sofort**, auch in einer laufenden Sitzung.
 - Die **E-Mail-Adresse** eines Ansprechpartners mit Portalzugang ändert nur, wer das Portal
@@ -173,7 +173,7 @@ Protokoll der Kundenakte („Kundenportal: …“). E-Mail-Adresse und Zugangsum
 
 # Datenschutz
 
-- **Auskunft**: „Portal-Aktivität (CSV)“ am Ansprechpartner listet, was im Portal wann geschah.
+- **Auskunft**: „Portal-Aktivität (CSV)“ im **⋯** des Ansprechpartners listet, was im Portal wann geschah.
 - **Löschen**: Wird ein Ansprechpartner endgültig gelöscht, verfallen seine Sitzungen sofort und
   sein Protokoll wird anonymisiert.
 - Der Portal-Fuß nennt uns als Absender: Firmenname, Telefon und die Links zu Impressum und

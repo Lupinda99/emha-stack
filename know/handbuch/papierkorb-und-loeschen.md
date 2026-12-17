@@ -31,19 +31,23 @@ und meldet das einmal als Ereignis an die Zeitleiste der Kundenakte.
 
 # Stufe 1: Papierkorb
 
-In der Kundenakte **„Deaktivieren“** (eigenes Recht) legt den Kunden in den Papierkorb.
+In der Kundenakte legt **Mehr › Dieser Kunde › Deaktivieren** (eigenes Recht, mit Rückfrage) den Kunden in den Papierkorb.
 
 - Er verschwindet aus allen Listen, Auswahlfeldern, Kennzahlen, Alarmen und öffentlichen Seiten.
 - **Alle Daten bleiben erhalten**: Tickets, Dokumentation, Verträge, Messwerte, Notfallhandbuch.
 - Unter „Inaktive anzeigen“ tauchen solche Kunden in den Apps mit dem Wort „im Papierkorb“ auf.
-- **Wiederherstellen** geht im Reiter **Papierkorb** von [Kunden](app:customers). Danach ist in allen
-  Apps wieder alles da.
+- **Wiederherstellen** geht unter **Mehr › Papierkorb** von [Kunden](app:customers): im **⋯** der
+  Zeile. Danach ist in allen Apps wieder alles da.
+- Der Papierkorb zeigt zuerst, was sich wiederherstellen lässt, mit dem Termin „wird endgültig gelöscht
+  am …“. Kunden, die schon endgültig gelöscht sind, stehen darunter eingeklappt als **Nachweis**
+  („Endgültig gelöscht — nur noch als Nachweis“), mit ✕ und Datum.
 
 # Stufe 2: Endgültig löschen
 
 Nach Ablauf der **Papierkorb-Frist** (Vorgabe 30 Tage, in den Einstellungen 7 bis 365 Tage)
 löscht der Kundenstamm den Kunden endgültig. Ein Administrator kann das im Papierkorb auch sofort
-auslösen: **„Jetzt endgültig löschen“**.
+auslösen: im **⋯** der Zeile als letzter, roter Eintrag **„Endgültig löschen …“** (mit Rückfrage), bei
+geöffneter Kundenakte unter **Mehr › Dieser Kunde › Jetzt endgültig löschen**.
 
 > [!gefahr] Endgültig heißt: **Jede App entfernt alle Daten dieses Kunden** — Tickets,
 > Zeiteinträge, Verträge, Dokumentation mit Zugängen, Geräte, Messwerte, Notfallhandbuch,
@@ -65,18 +69,18 @@ Verweis stehen und wird nie endgültig gelöscht. Auch das lässt sich nicht rü
 
 # Ansprechpartner
 
-Ein Ansprechpartner, der in der Kundenakte **entfernt** wird, kommt in den Papierkorb — im Reiter
-**Papierkorb** von [Kunden](app:customers) steht er unter „Ansprechpartner“ mit dem Termin der
-Anonymisierung. Portalzugang und Hauptkontakt-Merker entfallen sofort, seine Portal-Sitzungen enden.
+Ein Ansprechpartner, der in der Kundenakte **entfernt** wird (**⋯** der Zeile › **Entfernen**), kommt in
+den Papierkorb — unter **Mehr › Papierkorb** von [Kunden](app:customers) steht er im Abschnitt
+„Ansprechpartner“ mit dem Termin der Anonymisierung. Portalzugang und Hauptkontakt-Merker entfallen sofort, seine Portal-Sitzungen enden.
 
-- **Wiederherstellen** geht bis zum Ablauf der Frist (dieselbe Papierkorb-Frist wie bei Kunden).
+- **Wiederherstellen** (im **⋯** der Zeile) geht bis zum Ablauf der Frist (dieselbe Papierkorb-Frist wie bei Kunden).
   Portalzugang und Hauptkontakt vergibt danach ein Mensch neu.
 - Nach der Frist wird er **anonymisiert** statt gelöscht: Name wird „Ehemaliger Kontakt“, E-Mail,
   Telefon, Mobil, Notiz, Rollen und Erreichbarkeit werden geleert — auch im Änderungsprotokoll. Die
   Zeile selbst bleibt, damit Tickets und Portal-Antworten, die auf ihn zeigen, „Ehemaliger Kontakt“
   anzeigen statt ins Leere zu laufen.
-- Ein Administrator kann im Papierkorb **„Jetzt anonymisieren“** (etwa bei einem Löschersuchen
-  der Person). Das ist endgültig.
+- Ein Administrator kann im **⋯** der Zeile **„Jetzt anonymisieren …“** wählen (roter Eintrag, etwa bei
+  einem Löschersuchen der Person). Das ist endgültig.
 
 Die **Datenauskunft** zu einer Person (Zeilenmenü des Ansprechpartners) gibt es bis zur
 Anonymisierung.
