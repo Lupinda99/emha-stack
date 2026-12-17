@@ -36,7 +36,7 @@
   </header>
 
   <main class="page-narrow no-print" id="main">
-    <div class="view-header"><div><h1>Mein Profil</h1><p>Dein Konto an einer Stelle: Kontakt, Benachrichtigungen, Sicherheit und Abwesenheit. Name und E-Mail kommen aus deiner Anmeldung und werden hier nur angezeigt.</p></div></div>
+    <div class="view-header"><div><h1>Mein Profil</h1><p>Dein Konto an einer Stelle: Kontakt, Benachrichtigungen, Sicherheit und Abwesenheit.</p></div></div>
 
     <div class="tabs" role="tablist" aria-label="Abschnitte" id="profile-tabs">
       <button type="button" role="tab" id="tab-kontakt" aria-selected="true" aria-controls="panel-kontakt" class="tab-btn active" data-tab="kontakt">Kontakt</button>
@@ -47,17 +47,11 @@
     </div>
 
     <section class="card" id="panel-kontakt" role="tabpanel" aria-labelledby="tab-kontakt">
-      <h2 id="h-kontakt">Kontakt</h2>
-      <div class="field-row">
-        <div class="field">
-          <label>Name</label>
-          <div class="readonly-value" id="p-name" aria-busy="true"><span class="skeleton-line" style="width:140px"></span></div>
-        </div>
-        <div class="field">
-          <label>E-Mail</label>
-          <div class="readonly-value" id="p-email" aria-busy="true"><span class="skeleton-line" style="width:180px"></span></div>
-        </div>
-      </div>
+      <h2 id="h-kontakt" class="sr-only">Kontakt</h2>
+      <dl class="facts" id="login-facts">
+        <div><dt>Name</dt><dd><span id="p-name" aria-busy="true"><span class="skeleton-line" style="width:140px"></span></span> <span class="muted small login-note">aus der Anmeldung, hier nicht änderbar</span></dd></div>
+        <div><dt>E-Mail</dt><dd><span id="p-email" aria-busy="true"><span class="skeleton-line" style="width:180px"></span></span> <span class="muted small login-note">aus der Anmeldung, hier nicht änderbar</span></dd></div>
+      </dl>
 
       <form id="profile-form" novalidate>
         <div class="field">
@@ -101,7 +95,7 @@
     </section>
 
     <section class="card" id="panel-benachrichtigungen" role="tabpanel" aria-labelledby="tab-benachrichtigungen" hidden>
-      <h2 id="h-benachrichtigungen">Benachrichtigungen</h2>
+      <h2 id="h-benachrichtigungen" class="sr-only">Benachrichtigungen</h2>
       <p class="muted">Jedes Ereignis kann per E-Mail kommen und in der App — im Posteingang der Glocke oben rechts. Die Vorgaben setzt die Verwaltung; hier stellst du deine eigene Wahl ein.</p>
       <div id="notify-area" role="status" aria-busy="true">
         <div class="skeleton-line" style="width:60%"></div>
@@ -110,7 +104,7 @@
     </section>
 
     <section class="card" id="panel-sicherheit" role="tabpanel" aria-labelledby="tab-sicherheit" hidden>
-      <h2 id="h-sicherheit">Sicherheit</h2>
+      <h2 id="h-sicherheit" class="sr-only">Sicherheit</h2>
       <dl class="facts" id="security-facts">
         <div><dt>Letzte Anmeldung</dt><dd id="sec-last-login" aria-busy="true">…</dd></div>
         <div><dt>Zwei-Faktor und Passkeys</dt><dd id="sec-mfa">Verwaltest du in deinem Konto bei der Anmeldung — dort siehst du auch, welche Geräte eingerichtet sind.</dd></div>
