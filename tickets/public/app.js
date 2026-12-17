@@ -182,16 +182,18 @@ function statusBadge(status) {
 function priorityBadge(priority) {
   return `<span class="badge ${PRIORITY_BADGE[priority] || ""}">${PRIORITY_SIGN[priority] || ""} ${PRIORITY_LABELS[priority] || priority}</span>`;
 }
+// „ok ist leise“ (Playbook 5): ein gesunder SLA-Zustand steht als gedämpfter Text mit Zeichen, nur Abweichungen als Pille.
+const slaTag = (cls) => (cls === "st-ok" ? "st-text st-ok is-quiet" : `badge ${cls}`);
 function slaCell(t) {
   const s = t.sla;
   if (!s || !s.worst) return "—";
-  if (t.status === "geloest" || t.status === "geschlossen") return `<span class="badge ${SLA_BADGE[s.worst]}">${SLA_LABELS[s.worst]}</span>`;
+  if (t.status === "geloest" || t.status === "geschlossen") return `<span class="${slaTag(SLA_BADGE[s.worst])}">${SLA_LABELS[s.worst]}</span>`;
   const business = s.calendar === "business";
   const rest = fmtRemaining(s.remainingMs, business);
   const unit = business ? " · Restzeit in Geschäftszeit" : "";
   // SLA-Pause (Vertragsschalter): Zeichen UND Wort, der Rest steht eingefroren daneben.
-  if (s.paused) return `<span class="badge ${SLA_BADGE[s.worst]}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet${unit}">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
-  return `<span class="badge ${SLA_BADGE[s.worst]}" title="${SLA_LABELS[s.worst]}${unit}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
+  if (s.paused) return `<span class="${slaTag(SLA_BADGE[s.worst])}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet${unit}">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
+  return `<span class="${slaTag(SLA_BADGE[s.worst])}" title="${SLA_LABELS[s.worst]}${unit}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
 }
 function userLabel(username) {
   if (!username) return "—";
@@ -2200,8 +2202,8 @@ async function renderBoard() {
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
-        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.folded ? `<p class="muted board-col-empty">${c.total === 0 ? "Keine Tickets." : `${c.total} ${c.total === 1 ? "Ticket" : "Tickets"} eingeklappt.`}</p>${c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-show-closed" aria-expanded="false">${STATUS_LABELS[c.status]} einblenden</button>` : ""}` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
         ${!c.folded && !sel.statuses && c.status === "geschlossen" && c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-hide-closed" aria-expanded="true">${STATUS_LABELS[c.status]} einklappen</button>` : ""}
+        ${c.outside ? `<p class="muted board-col-empty">Nicht in dieser Auswahl.</p>` : c.folded ? `<p class="muted board-col-empty">${c.total === 0 ? "Keine Tickets." : `${c.total} ${c.total === 1 ? "Ticket" : "Tickets"} eingeklappt.`}</p>${c.total ? `<button type="button" class="btn btn-ghost btn-sm" id="b-show-closed" aria-expanded="false">${STATUS_LABELS[c.status]} einblenden</button>` : ""}` : c.tickets.length === 0 ? `<p class="muted board-col-empty">Keine Tickets.</p>` : `<ul class="board-list">${c.tickets.map(boardCardHtml).join("")}</ul>`}
         ${!c.folded && c.total > c.tickets.length ? `<p class="muted board-col-more">erste ${c.tickets.length} von ${c.total} angezeigt</p>` : ""}
       </section>`).join("")}
     </div></div>`}
@@ -3386,7 +3388,7 @@ async function renderTicketDetail(id) {
     if (!s || !s.dueAt) return "";
     // Bei Geschäftszeiten steht das Wort dabei: die Frist ist Datum + Uhrzeit, gezählt in Geschäftszeit.
     const bizNote = t.sla && t.sla.calendar === "business" ? " (Geschäftszeit)" : "";
-    return `<dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd>`;
+    return `<dt>${label}</dt><dd><span class="${slaTag(SLA_BADGE[s.state] || "")}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${bizNote}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd>`;
   };
   const quota = t.contract && t.contract.usage && t.contract.usage.remainingMinutes != null
     ? ` <span class="muted">· ${t.contract.usage.remainingMinutes >= 0 ? `${fmtHm(t.contract.usage.remainingMinutes)} h übrig` : `${fmtHm(-t.contract.usage.remainingMinutes)} h über Kontingent`}</span>`

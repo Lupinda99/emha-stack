@@ -173,3 +173,17 @@ test("Knopf-Inventar: Leerzustände wiederholen den Hauptknopf des Kopfs nicht (
   const ort = pub("ortung.js");
   assert.ok(ort.includes('if (!me.device) setPageHeader("besuche", {});') && ort.includes('id="ort-setup"'));
 });
+
+test("ID-04: ein gesunder SLA-Zustand steht leise (Text mit Zeichen, ohne Pille), Abweichungen bleiben Pille", () => {
+  const ctx = vm.createContext({
+    SLA_LABELS: { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig", ok: "✓ im Rahmen", erfuellt: "✓ erfüllt" },
+    SLA_BADGE: { verletzt: "st-crit", bald_faellig: "st-warn", ok: "st-ok", erfuellt: "st-ok" },
+    SLA_SIGN: { verletzt: "✕", bald_faellig: "!", ok: "✓" },
+    fmtRemaining: () => "3 h",
+  });
+  vm.runInContext(src.slice(src.indexOf("const slaTag"), src.indexOf("\n", src.indexOf("const slaTag"))) + fn("slaCell") + "\nglobalThis.slaCell = slaCell;", ctx);
+  assert.match(ctx.slaCell({ status: "geschlossen", sla: { worst: "erfuellt" } }), /class="st-text st-ok is-quiet">✓ erfüllt</);
+  assert.match(ctx.slaCell({ status: "offen", sla: { worst: "ok", remainingMs: 1 } }), /class="st-text st-ok is-quiet"/);
+  assert.match(ctx.slaCell({ status: "offen", sla: { worst: "verletzt", remainingMs: -1 } }), /class="badge st-crit"/);
+  assert.match(ctx.slaCell({ status: "offen", sla: { worst: "bald_faellig", remainingMs: 1 } }), /class="badge st-warn"/);
+});
