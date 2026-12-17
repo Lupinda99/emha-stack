@@ -357,7 +357,7 @@ const AGENT_STATUS_WORDS = {
   quarantined: "in Quarantäne", disabled: "abgemeldet (deinstalliert)", revoked: "gesperrt", retired: "außer Betrieb",
 };
 function agentStatusSentence(agent) {
-  if (agent.status === "quarantined" && agent.approval_pending_at) return "Agent wartet auf Freigabe (Kunde → Agenten → Freigeben).";
+  if (agent.status === "quarantined" && agent.approval_pending_at) return "Agent wartet auf Freigabe (Freigeben unter RMM › RMM-Einstellungen › Agent-Freigaben oder am Hinweis auf der Geräteseite).";
   return `Agent ist ${AGENT_STATUS_WORDS[agent.status] || agent.status}.`;
 }
 

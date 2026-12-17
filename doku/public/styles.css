@@ -855,6 +855,7 @@
 /* Zustand als Wort mit Zeichen; die Schriftfarbe kommt aus der Zustandsklasse (--st-text), nie
    trägt die Farbe allein die Aussage. */
 .dp-health { display: inline-flex; align-items: baseline; gap: 4px; color: var(--st-text, var(--text)); font-weight: var(--fw-semibold); }
+.dp-health.is-quiet { color: var(--muted); font-weight: var(--fw-normal); } /* gesund: „✓ In Ordnung“ ohne Farbe (W3 ok ist leise) */
 .dp-contact { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Reiter mit Untermenü (Patching ▾, Werkzeuge ▾) stehen in derselben Leiste wie die übrigen. */

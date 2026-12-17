@@ -15,12 +15,12 @@
   const esc = (v) => escapeHtml(v == null ? "" : String(v));
 
   const MFA = {
-    registered: '<span class="badge st-ok">✓ MFA</span>',
+    registered: '<span class="st-text st-ok is-quiet">✓ MFA</span>',
     not_registered: '<span class="badge st-crit">! ohne MFA</span>',
     unknown: '<span class="badge">? unbekannt</span>',
   };
   const RUN_STATUS = {
-    ok: '<span class="badge st-ok">✓ Abgeglichen</span>',
+    ok: '<span class="st-text st-ok is-quiet">✓ Abgeglichen</span>',
     warnung: '<span class="badge st-warn">! Mit Warnungen</span>',
     fehler: '<span class="badge st-crit">✕ Fehler</span>',
     laeuft: '<span class="badge">… läuft</span>',
@@ -49,7 +49,7 @@
   function statusText(u) {
     if (u.removed_in_tenant_at) return '<span class="badge">– im Tenant gelöscht</span>';
     const parts = [];
-    parts.push(u.account_enabled ? '<span class="badge st-ok">✓ Aktiv</span>' : '<span class="badge st-warn">– Deaktiviert</span>');
+    parts.push(u.account_enabled ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="badge st-warn">– Deaktiviert</span>');
     if (u.user_type === "Guest") parts.push('<span class="badge badge-info">Gast</span>');
     if (u.on_prem_synced) parts.push('<span class="badge">AD-synchronisiert</span>');
     return parts.join("");
@@ -100,7 +100,7 @@
               (s) => `<li class="m365-suggestion">
                 <div><strong>${esc(s.title)}</strong><div class="muted small">${esc(s.detail)}</div></div>
                 ${data.canManage ? `<div class="cluster">
-                  <button type="button" class="btn btn-primary btn-sm" data-m365-accept="${s.id}" data-kind="${esc(s.kind)}">${s.kind === "benutzer_offboarding" ? "Checkliste öffnen" : "Übernehmen"}</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-m365-accept="${s.id}" data-kind="${esc(s.kind)}">${s.kind === "benutzer_offboarding" ? "Checkliste öffnen" : "Übernehmen"}</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-m365-ignore="${s.id}">Ignorieren</button>
                 </div>` : ""}
               </li>`
@@ -134,7 +134,7 @@
 
   function summaryHtml(sum, t) {
     const mfa = t.mfa_source === "ok"
-      ? `<span class="badge st-ok">✓ ${sum.mfaRegistered} mit MFA</span>${sum.mfaMissing ? `<span class="badge st-crit">! ${sum.mfaMissing} ohne MFA</span>` : ""}${sum.mfaUnknown ? `<span class="badge">? ${sum.mfaUnknown} unbekannt</span>` : ""}`
+      ? `<span class="st-text st-ok is-quiet">✓ ${sum.mfaRegistered} mit MFA</span>${sum.mfaMissing ? `<span class="badge st-crit">! ${sum.mfaMissing} ohne MFA</span>` : ""}${sum.mfaUnknown ? `<span class="badge">? ${sum.mfaUnknown} unbekannt</span>` : ""}`
       : `<span class="badge">? MFA unbekannt</span>`;
     return `<div class="cluster m365-summary">
       <span class="badge">${sum.members} aktive Konten</span>
@@ -185,7 +185,7 @@
           const status = s.removed_in_tenant_at
             ? '<span class="badge">– nicht mehr im Tenant</span>'
             : String(s.capability_status).toLowerCase() === "enabled"
-              ? '<span class="badge st-ok">✓ Aktiv</span>'
+              ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>'
               : `<span class="badge st-warn">! ${esc(s.capability_status || "unbekannt")}</span>`;
           return `<tr>
             <td><strong>${esc(s.friendly_name || s.sku_part_number)}</strong><div class="muted small mono">${esc(s.sku_part_number)}</div>${s.free ? '<div class="muted small">kostenlos / Test</div>' : ""}</td>

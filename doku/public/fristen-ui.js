@@ -41,7 +41,7 @@ async function mountFristenBar(el, customerId) {
 
   // Zustand immer als Wort, nie nur über die Farbe (Hausregel).
   const word = overdue > 0 ? "überfällig" : "nichts überfällig";
-  const badgeClass = overdue > 0 ? "badge st-crit" : "badge st-ok";
+  const badgeClass = overdue > 0 ? "badge st-crit" : "st-text st-ok is-quiet";
   const href = `#/fristen?tage=${FRISTEN_DAYS}&kunde=${encodeURIComponent(customerId)}`;
 
   el.innerHTML = `
@@ -50,7 +50,7 @@ async function mountFristenBar(el, customerId) {
       <span class="fristen-bar-text">
         <strong>${total}</strong> ${total === 1 ? "Frist" : "Fristen"} in ${FRISTEN_DAYS} Tagen
         <span class="fristen-bar-sep" aria-hidden="true">·</span>
-        <span class="${badgeClass}">${overdue > 0 ? `${overdue} ${word}` : word}</span>
+        <span class="${badgeClass}">${overdue > 0 ? `${overdue} ${word}` : `<span aria-hidden="true">✓</span> ${word}`}</span>
       </span>
       <a class="btn btn-ghost btn-sm fristen-bar-link" href="${href}">Fristen ansehen</a>
     </div>`;

@@ -16,7 +16,7 @@ const V = require("./lib/webauthn-verify");
 const { withPageHead, loadAdminHead } = require("./test/head-env");
 
 test("Zustand des Geräts als Zeichen UND Wort, je Klasse aus Format §4", () => {
-  assert.equal(U.deviceStateHtml("ok"), '<span class="st-text st-ok"><span aria-hidden="true">✓</span> Gerät: Signatur gültig</span>');
+  assert.equal(U.deviceStateHtml("ok"), '<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> Gerät: Signatur gültig</span>');
   assert.match(U.deviceStateHtml("missing"), /st-warn.*!.*Signatur fehlt/);
   assert.match(U.deviceStateHtml("invalid"), /st-crit.*✕.*ungültig/);
   assert.match(U.deviceStateHtml("unknown_key"), /st-crit.*unbekannt oder widerrufen/);
@@ -117,7 +117,7 @@ test("Vertrauensliste: Stand, Hochgeladen, aktive Schlüssel; Hinweise bei fehle
 test("Mindestmodus der Vertrauensliste: in der Liste und unter Modus, mit Zeichen und Wort", () => {
   const html = U.trustlistHtml({ present: true, generatedAt: "2026-10-02T08:00:00Z", activeKeys: 2, totalKeys: 2, etag: '"0123456789abcdef0123456789abcdef"', minMode: "enforce" });
   assert.match(html, /Mindestmodus \(signiert\)/);
-  assert.match(html, /st-ok"><span aria-hidden="true">✓<\/span> erzwingen/);
+  assert.match(html, /st-ok is-quiet"><span aria-hidden="true">✓<\/span> erzwingen/);
   assert.match(U.trustlistHtml({ present: true, activeKeys: 1, totalKeys: 1 }), /aus — die Richtlinie entscheidet/, "ohne Feld: aus");
   assert.match(U.minModeHtml("warn"), /st-warn"><span aria-hidden="true">!<\/span> warnen/);
   const modes = U.modesHtml({ warn: 0, enforce: 0 }, "enforce");

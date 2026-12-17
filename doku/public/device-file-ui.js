@@ -234,7 +234,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
   `;
   wireFolds();
   target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
-  mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-primary");
+  mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-secondary");
   loadLinkForm(customerId, d);
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" "));
 }

@@ -31,7 +31,7 @@
   const AGENT28 = "Liefert der Agent ab Version 2.8.";
   const AGENT29 = "Liefert der Agent ab Version 2.9.";
   const STATE = {
-    ok: { sign: "✓", word: "erfüllt", cls: "st-text st-ok", st: "st-ok" },
+    ok: { sign: "✓", word: "erfüllt", cls: "st-text st-ok is-quiet", st: "st-ok" },
     deviation: { sign: "!", word: "Abweichung", cls: "st-text st-warn", st: "st-warn" },
     unknown: { sign: "–", word: "unbekannt", cls: "st-text st-none", st: "st-off" },
     pending: { sign: "–", word: "noch nicht geprüft", cls: "st-text st-none", st: "st-off" },

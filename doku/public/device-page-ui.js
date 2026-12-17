@@ -513,7 +513,7 @@ function dpHeadHtml(ctx, tab, sub) {
   ].map((x) => String(x || "").trim()).filter(Boolean);
   const inMaint = (ctx.maint || []).some((m) => m.active);
   const status = [
-    `<span class="dp-health ${health.st}"><span aria-hidden="true">${health.sign}</span> ${escapeHtml(health.word)}</span>`,
+    `<span class="dp-health ${health.st}${health.st === "st-ok" ? " is-quiet" : ""}"><span aria-hidden="true">${health.sign}</span> ${escapeHtml(health.word)}</span>`,
     // Der Punkt nur für online/zuletzt: bei „Offline“/„noch nie“ steht das ○ des Zustandswortes schon davor (Live-Check H7).
     contactText ? `<span class="dp-contact">${contact.dot === "is-never" || health.st === "st-off" ? "" : `<span class="dot ${contact.dot}" aria-hidden="true"></span>`}${escapeHtml(contactText)}</span>` : "",
     inMaint ? `<span class="badge badge-info">‖ Wartung</span>` : "",
@@ -975,7 +975,7 @@ async function dpRenderSwUpdates(ctx, el) {
   const mine = { ...data, devices, history };
   box.innerHTML = `
     <p class="mt-0 text-sm muted measure">Was die Richtlinie über WinGet aktuell hält (einmal am Tag vom Gerät gemeldet). Sofort nachsehen und einzeln aktualisieren: Reiter <a href="${dpHref(ctx, "software")}">Software</a> › Aktualisierungen prüfen.</p>
-    ${devices.length ? swuDevicesHtml(mine, ctx.customerId) : `<p class="text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine ausstehenden Software-Updates.</span></p>`}
+    ${devices.length ? swuDevicesHtml(mine, ctx.customerId) : `<p class="text-sm"><span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> Keine ausstehenden Software-Updates.</span></p>`}
     <h3 class="kv-heading">Verlauf</h3>
     ${swuHistoryHtml(mine, ctx.customerId)}`;
 }
@@ -1102,7 +1102,7 @@ function dpSmartText(m) {
   const warn = h.filter((x) => x && x.health === "Warning").length;
   if (bad) return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> SMART: ${bad} defekt</span>`;
   if (warn) return `<span class="st-text st-warn"><span aria-hidden="true">!</span> SMART: ${warn} Warnung</span>`;
-  return `<span class="st-text st-ok"><span aria-hidden="true">✓</span> SMART in Ordnung</span>`;
+  return `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> SMART in Ordnung</span>`;
 }
 
 function dpDisksCardHtml(ctx) {
@@ -1173,7 +1173,7 @@ function dpKv(label, value, { html = false, mono = false } = {}) {
 function dpSec(ok, text) {
   const state = ok === null || ok === undefined ? "unknown" : ok ? "ok" : "bad";
   const mark = state === "ok" ? "✓" : state === "bad" ? "!" : "–";
-  const cls = state === "ok" ? "st-text st-ok" : state === "bad" ? "st-text st-warn" : "muted";
+  const cls = state === "ok" ? "st-text st-ok is-quiet" : state === "bad" ? "st-text st-warn" : "muted";
   return `<span class="${cls}"><span aria-hidden="true">${mark}</span></span> ${escapeHtml(text || (state === "ok" ? "aktiv" : state === "bad" ? "nicht aktiv" : "unbekannt"))}`;
 }
 
@@ -1275,7 +1275,7 @@ function dpAlarmsCardHtml(ctx) {
   if (!alerts.length) {
     return `<section class="card dp-alarms">
       <div class="card-head"><h2>Offene Alarme</h2><span class="card-meta"><a href="${dpHref(ctx, "alarme")}">alle</a></span></div>
-      <p class="m-0 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span></p>
+      <p class="m-0 text-sm"><span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span></p>
     </section>`;
   }
   return `<section class="card is-fill dp-alarms">
@@ -1478,7 +1478,7 @@ async function dpRenderVulns(ctx, el) {
         <td data-label="Programm">${escapeHtml(v.name)} <span class="text-xs mono muted">${escapeHtml(v.version)}</span></td>
         <td data-label="CVSS" class="num">${v.cvss ?? "–"}</td>
         <td data-label="Lage">${v.kev ? rmmStatusBadge("danger", "wird ausgenutzt") : v.cvss >= 9 ? rmmStatusBadge("danger", "kritisch") : v.cvss >= 7 ? rmmStatusBadge("warn", "hoch") : rmmStatusBadge("info", "mittel/niedrig")}</td>
-      </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine bekannten Schwachstellen.</span></p>`}`;
+      </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 text-sm"><span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> Keine bekannten Schwachstellen.</span></p>`}`;
 }
 
 // --- Alarme, Aktivitäten, Dokumentation --------------------------------------------------------
@@ -1490,7 +1490,7 @@ function dpRenderAlarms(ctx, body) {
   body.innerHTML = `<div class="work-body"><section class="card">
     <div class="card-head"><h2>Alarme dieses Geräts</h2>${ctx.rmm ? `<span class="card-meta"><a href="#/kunden/${ctx.customerId}/alarme${resolved ? `?status=${encodeURIComponent(resolved)}` : ""}">Erledigte Alarme des Kunden</a></span>` : ""}</div>
     ${alerts.length ? `<ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: d.customer_id, general_device_id: d.id, device_name: d.name }, { showCustomer: false, showDevice: false })).join("")}</ul>`
-      : `<p class="m-0 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span> <span class="muted">Erledigte stehen unter Aktivitäten und beim Kunden.</span></p>`}
+      : `<p class="m-0 text-sm"><span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span> <span class="muted">Erledigte stehen unter Aktivitäten und beim Kunden.</span></p>`}
   </section></div>`;
   dpWireAlerts(ctx, body);
 }

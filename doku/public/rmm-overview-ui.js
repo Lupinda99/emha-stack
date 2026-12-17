@@ -212,7 +212,7 @@
   }
 
   const LEVEL_VIEW = {
-    ok: { st: "st-ok", cls: "st-text st-ok", glyph: "✓", word: "Erfolgreich" },
+    ok: { st: "st-ok", cls: "st-text st-ok is-quiet", glyph: "✓", word: "Erfolgreich" },
     warn: { st: "st-warn", cls: "st-text st-warn", glyph: "!", word: "Warnung" },
     crit: { st: "st-crit", cls: "st-text st-crit", glyph: "✕", word: "Fehler" },
     info: { st: "st-none", cls: "muted", glyph: "·", word: "" },

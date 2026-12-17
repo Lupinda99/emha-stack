@@ -499,7 +499,7 @@ function dtHintsHtml() {
       title: `${pending.length} ${one ? "Agent wartet" : "Agenten warten"} auf Freigabe`,
       body: one ? `${link(one)} <span class="text-xs muted">${escapeHtml([one.location_name, one.ip_address, one.agent_version].filter(Boolean).join(" · "))}</span>` : dtNames(pending.map(link)),
       action: !mayApprove ? `<span class="text-xs muted">Zum Freigeben fehlt das Recht.</span>`
-        : one ? `<button type="button" class="btn btn-primary btn-sm" data-approve="${one.id}">Freigeben …</button>`
+        : one ? `<button type="button" class="btn btn-secondary btn-sm" data-approve="${one.id}">Freigeben …</button>`
         : `<button type="button" class="btn btn-primary btn-sm" data-approve-all>Alle ${pending.length} freigeben …</button>`,
       more: `<p class="mt-0 mb-2 text-xs muted measure">Sie melden schon, bekommen aber keine Befehle, keine Onboarding-Jobs und keine geheimen Parameter. Nur freigeben, was wirklich zu diesem Kunden gehört.</p>
         ${one ? "" : `<ul class="rel-list">${pending.map((a) => `<li class="gap-3 flex-wrap rel-item">${link(a)}
@@ -516,7 +516,7 @@ function dtHintsHtml() {
       tone: "danger",
       title: `${re.length} ${r1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe`,
       body: dtNames(re.map((r) => `<strong>${escapeHtml(r.hostname)}</strong>`)),
-      action: r1 && mayDecide ? `<button type="button" class="btn btn-primary btn-sm reenroll-approve-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Freigeben</button>
+      action: r1 && mayDecide ? `<button type="button" class="btn btn-secondary btn-sm reenroll-approve-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Freigeben</button>
         <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn" data-id="${r1.id}" data-name="${escapeHtml(r1.hostname)}">Ablehnen</button>`
         : r1 ? `<span class="text-xs muted">Zum Entscheiden fehlt das Recht.</span>` : "",
       more: reenrollmentsSectionHtml(r1 ? [] : re) || `<p class="m-0 text-xs muted measure">Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet (Neuaufsetzen, Hardwaretausch). Bis zur Freigabe behält der bisherige Agent seinen Zugang. Nur freigeben, wenn der Rechner wirklich neu aufgesetzt oder ersetzt wurde.</p>`,

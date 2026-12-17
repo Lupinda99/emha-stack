@@ -36,6 +36,8 @@
   function levelBadgeHtml(x) {
     const l = x && LEVEL[x.level];
     if (!l) return "";
+    // „ok ist leise“: „✓ gut“ ist gedämpfter Text, die Pille bleibt für beobachten/kritisch.
+    if (l.st === "st-ok") return `<span class="st-text st-ok is-quiet">${sign(x.sign || l.sign)} ${esc(x.word || l.word)}</span>`;
     return `<span class="badge ${l.st}">${sign(x.sign || l.sign)} ${esc(x.word || l.word)}</span>`;
   }
 

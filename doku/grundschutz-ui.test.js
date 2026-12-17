@@ -29,7 +29,7 @@ const DEVICE = {
 };
 
 test("Zustand als Zeichen und Wort; hohe Abweichung rot, sonst gelb", () => {
-  assert.equal(U.stateHtml({ state: "ok" }), '<span class="st-text st-ok"><span aria-hidden="true">✓</span> erfüllt</span>');
+  assert.equal(U.stateHtml({ state: "ok" }), '<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> erfüllt</span>');
   assert.equal(U.stateHtml({ state: "deviation", severity: "medium" }), '<span class="st-text st-warn"><span aria-hidden="true">!</span> Abweichung</span>');
   assert.match(U.stateHtml({ state: "deviation", severity: "high" }), /^<span class="st-text st-crit">.*! <\/span>|st-crit.*!.*Abweichung/);
   assert.equal(U.stateHtml({ state: "unknown" }), '<span class="st-text st-none"><span aria-hidden="true">–</span> unbekannt</span>');
@@ -50,7 +50,7 @@ test("Geräteseite: Regeln mit Zustand, Befund, seit, Herkunft; Übergabe in die
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /<li class="st-crit">\s*<div class="feed-head"><span class="feed-glyph" aria-hidden="true">!<\/span><b>Verbotene Software<\/b>/, "Zeichen und Name");
   assert.match(html, /<p><span class="st-text st-crit">Abweichung<\/span> · Schwere hoch — Gefunden/, "Wort zum Zeichen");
-  assert.match(html, /<span class="st-text st-ok">erfüllt<\/span>/);
+  assert.match(html, /<span class="st-text st-ok is-quiet">erfüllt<\/span>/);
   assert.match(html, /<span class="st-text st-none">unbekannt<\/span> — Liefert der Agent ab Version 2\.8\./);
   assert.match(html, /<time datetime="2026-09-30T05:45:00\.000Z">seit 30\.09\.2026<\/time>/);
   assert.match(html, /<a href="#\/rmm\/richtlinien">Globale Einstellungen<\/a>/);
@@ -85,7 +85,7 @@ test("Geräteseite: erfüllte Regeln eingeklappt als „n erfüllt“, Abweichun
   const folded = inside(html);
   assert.match(folded, /Windows-Updates eingespielt/);
   assert.match(folded, /Systemlaufwerk verschlüsselt/);
-  assert.match(folded, /<span class="st-text st-ok">erfüllt<\/span>/, "auch hinter dem Klappen steht das Wort");
+  assert.match(folded, /<span class="st-text st-ok is-quiet">erfüllt<\/span>/, "auch hinter dem Klappen steht das Wort");
   assert.doesNotMatch(folded, /Verbotene Software|SMBv1/);
   assert.equal(count(html, /<details/g), 1, "genau eine Gruppe");
   // Zahlen und Legende bleiben die der ganzen Karte.

@@ -30,7 +30,9 @@
   const MODE_WORDS = { off: "aus", warn: "warnen", enforce: "erzwingen" };
 
   function statusHtml(cls, sign, word) {
-    return `<span class="${cls}"><span aria-hidden="true">${sign}</span> ${esc(word)}</span>`;
+    // Gesunder Normalzustand ist leise (W3 „ok ist leise“): gedämpfter Text ohne Farbe, Abweichungen behalten ihre Stufe.
+    const quiet = /\bst-ok\b/.test(cls) ? " is-quiet" : "";
+    return `<span class="${cls}${quiet}"><span aria-hidden="true">${sign}</span> ${esc(word)}</span>`;
   }
 
   function deviceStateHtml(state) {

@@ -29,7 +29,7 @@ function swuPackageCountsHtml(p) {
   if (p.open) parts.push(`${p.open} ausstehend`);
   if (p.failed) parts.push(`<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${p.failed} fehlgeschlagen</span>`);
   if (p.installing) parts.push(`${p.installing} läuft`);
-  if (p.updated) parts.push(`<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${p.updated} aktualisiert</span>`);
+  if (p.updated) parts.push(`<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${p.updated} aktualisiert</span>`);
   return parts.join(" · ") || "–";
 }
 
@@ -130,7 +130,7 @@ function swuFactsHtml(data) {
     <div><dt>Ausschlussliste</dt><dd>${list(p.block)}</dd></div>
     <div><dt>Neustart</dt><dd>${escapeHtml(p.reboot)} — nie erzwungen</dd></div>
     <div><dt>Alarm</dt><dd>nach ${escapeHtml(String(p.alertAfter))} Fehlschlägen in Folge</dd></div>`}
-    <div><dt>Notbremse</dt><dd>${data.brake ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> gezogen — nichts wird installiert</span>` : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
+    <div><dt>Notbremse</dt><dd>${data.brake ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> gezogen — nichts wird installiert</span>` : `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
   </dl>`;
 }
 

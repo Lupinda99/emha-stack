@@ -113,3 +113,19 @@ test("RMM-Dashboard: leere Flotte = eine Einstiegskarte mit dem einen Hauptknopf
   assert.doesNotMatch(vm.runInContext(`rmmCustomerListCardHtml(__c5)`, ctx), /rmm-cust-q/, "bis fünf Kunden kein Suchfeld");
   assert.match(vm.runInContext(`rmmCustomerListCardHtml(__c6)`, ctx), /rmm-cust-q/);
 });
+
+test("Kundenliste (SQL): devices_total zählt dieselben Zeilen wie der Reiter Geräte (customer-tab-counts.js)", () => {
+  // DB-Tests laufen lokal nicht (kein Postgres): die Bedingungen stehen in beiden Abfragen gleich da, Tabellen und Spalten gibt es
+  // in migrations/ (racks.customer_id, devices.rack_id, general_devices.linked_device_id TEXT, rmm_agents.general_device_id).
+  const risks = fs.readFileSync(path.join(__dirname, "..", "routes", "customers.js"), "utf8");
+  const tabs = fs.readFileSync(path.join(__dirname, "..", "customer-tab-counts.js"), "utf8");
+  const sel = /AS devices_total/.exec(risks);
+  assert.ok(sel, "devices_total fehlt");
+  const block = risks.slice(risks.lastIndexOf("-- Dieselbe Zahl", sel.index), sel.index);
+  assert.match(block, /FROM general_devices g WHERE g\.customer_id = c\.id/, "Doku-Geräte");
+  assert.match(block, /FROM devices d JOIN racks r ON r\.id = d\.rack_id[\s\S]*gd2\.linked_device_id = d\.id::text/, "Schrankgeräte ohne Doku-Datensatz");
+  assert.match(block, /FROM rmm_agents a2[\s\S]*a2\.general_device_id IS NULL AND a2\.status NOT IN \('revoked', 'disabled'\)/, "Agenten ohne Gerät");
+  for (const frag of ["gd2.linked_device_id = d.id::text", "a.general_device_id IS NULL", "a.status NOT IN ('revoked', 'disabled')"]) {
+    assert.ok(tabs.includes(frag), `customer-tab-counts.js: ${frag}`);
+  }
+});
