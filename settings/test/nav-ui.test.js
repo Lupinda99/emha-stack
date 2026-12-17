@@ -124,7 +124,7 @@ test("Rollen-Editor: App-Blöcke eingeklappt mit Zähler, Suche klappt auf", () 
 // Vorher überschrieb die Seite den ANGESTEUERTEN Verlaufseintrag mit der alten Adresse (replaceState);
 // der Verlauf stand danach einen Schritt zu weit hinten, und ein zweites Zurück verließ die
 // Einstellungen ohne Rückfrage. Jetzt wird die abgelehnte Navigation zurückgenommen (history.go).
-function routeHarness() {
+function routeHarness(opts = {}) {
   const cut = (name) => {
     const at = appJs.indexOf(`function ${name}(`);
     assert.ok(at >= 0, `${name} nicht gefunden`);
@@ -141,15 +141,27 @@ function routeHarness() {
   let at = 0;
   const rendered = [];
   let onHashChange = null;
-  const location = { get hash() { return entries[at].hash; }, get href() { return "https://x.test/" + entries[at].hash; } };
+  const location = {
+    get hash() { return entries[at].hash; },
+    get href() { return "https://x.test/" + entries[at].hash; },
+    // Wie im Browser: neuer Eintrag an derselben Stelle (ohne state), danach hashchange.
+    replace(url) { entries[at] = { hash: "#" + String(url).split("#")[1], state: null }; return onHashChange(); },
+  };
   const history = {
     get state() { return entries[at].state; },
     replaceState(state, _t, url) { entries[at] = { hash: url === undefined || url === "" ? entries[at].hash : "#" + String(url).split("#")[1], state }; },
     go(n) { at += n; return onHashChange(); },
   };
+  const unknownIds = opts.unknown || [];
+  const notices = [];
+  // stackShell.unknownRoute wie in shared/app-shell.js: Hinweis, und nur bei abweichender Adresse location.replace.
+  const window = { stackShell: { unknownRoute(o) { notices.push(o.message); if (location.hash !== o.home) location.replace(o.home); return true; } } };
   const ctx = vm.createContext({
-    location, history, console,
-    currentRoute: () => { const [id, ...rest] = location.hash.replace(/^#\//, "").split("/"); return { section: { id, title: id, intro: "" }, rest }; },
+    location, history, console, window,
+    currentRoute: () => {
+      const [id, ...rest] = location.hash.replace(/^#\//, "").split("/");
+      return { section: { id, title: id, intro: "" }, rest, unknown: unknownIds.includes(id) };
+    },
     renderNav() {}, titleEl: {}, introEl: {}, actionsEl: {}, view: {}, escapeHtml: String, loadingBox: () => "", friendlyFetchError: String,
     RENDERERS: new Proxy({}, { get: (_t, id) => async () => { rendered.push(id); } }),
   });
@@ -159,7 +171,7 @@ ${cut("entryPos")}\n${cut("stampEntry")}\n${cut("stepsToUndo")}\n${cut("route")}
 this.api = { route, setGuard(fn) { leaveGuard = fn; }, get pos() { return histPos; } };`, ctx);
   onHashChange = () => ctx.api.route();
   const push = (hash) => { entries.splice(at + 1, entries.length, { hash, state: null }); at += 1; return ctx.api.route(); };
-  return { api: ctx.api, entries, rendered, push, back: () => history.go(-1), here: () => entries[at].hash, index: () => at };
+  return { api: ctx.api, entries, rendered, notices, push, back: () => history.go(-1), here: () => entries[at].hash, index: () => at };
 }
 
 test("Rückfrage abgelehnt nach Zurück: der Verlauf steht wieder auf dem Benutzer-Eintrag, ein zweites Zurück fragt erneut", async () => {
@@ -213,4 +225,29 @@ test("Verlauf: Einträge behalten ihre Nummer und fremden Zustand (Scroll-Merker
   assert.equal(h.entries[1].state.stackScroll, 120);
   assert.doesNotMatch(appJs, /history\.replaceState\(null,/);
   assert.doesNotMatch(read("m365.js"), /history\.replaceState\(null,/);
+});
+
+test("Unbekannte Adresse bei offenem Bereich: Eintrag bekommt Adresse UND Nummer, spätere abgelehnte Rückfrage landet richtig", async () => {
+  const h = routeHarness({ unknown: ["xyz"] });
+  await h.push("#/konto");
+  h.rendered.length = 0;
+  await h.push("#/xyz"); // von Hand getippt
+  assert.equal(h.notices.length, 1, "Hinweis erscheint");
+  assert.equal(h.here(), "#/konto", "Adresse zeigt wieder den offenen Bereich");
+  assert.equal(h.entries[h.index()].state.settingsPos, 2, "der Eintrag ist nummeriert");
+  assert.deepEqual(h.rendered, [], "der offene Bereich wird nicht neu gezeichnet");
+
+  await h.push("#/benutzer");
+  assert.equal(h.index(), 3);
+  let asked = 0;
+  h.api.setGuard(async () => { asked += 1; return false; }); // Panel mit Eingaben, „bleiben“
+  h.rendered.length = 0;
+  await h.back();
+  assert.equal(asked, 1);
+  assert.equal(h.index(), 3, "vorwärts zurück auf den Benutzer-Eintrag, nicht noch einen Schritt weiter zurück");
+  assert.equal(h.here(), "#/benutzer");
+  assert.deepEqual(h.rendered, []);
+
+  await h.back();
+  assert.equal(asked, 2, "zweites Zurück fragt erneut (restoring hängt nicht)");
 });

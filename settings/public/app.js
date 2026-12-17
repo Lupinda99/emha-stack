@@ -233,7 +233,13 @@
       // Schon ein Bereich offen: dort bleiben, ohne ihn neu zu zeichnen (ungespeicherte Eingaben bleiben).
       // Sonst auf den ersten sichtbaren Bereich; der hashchange zeichnet ihn.
       const where = activeRoute ? "Du bleibst im aktuellen Bereich." : "Du siehst jetzt die Startansicht.";
-      if (activeRoute) restoring = true;
+      if (activeRoute) {
+        // Adresse selbst zurückschreiben und den Eintrag nummerieren: unknownRoute findet dann die
+        // richtige Adresse vor und zeigt nur den Hinweis. Mit location.replace bliebe ein Eintrag
+        // ohne settingsPos, und eine spätere abgelehnte Rückfrage spränge im Verlauf daneben.
+        history.replaceState(history.state, "", activeRoute.canonical);
+        stampEntry();
+      }
       window.stackShell.unknownRoute({
         home: activeRoute ? activeRoute.canonical : "#/" + section.id,
         message: (hidden ? "Diesen Bereich darfst du nicht öffnen. " : "Diesen Bereich gibt es nicht. ") + where,
