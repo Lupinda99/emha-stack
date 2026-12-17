@@ -43,7 +43,8 @@ test("RA-01 settings: unbekannte oder verborgene Adresse → unknown, #main/#/ l
   for (const h of ["", "#", "#/", "#main"]) assert.equal(settingsCurrentRoute(h, opts).unknown, false, h);
   const src = read("settings", "public", "app.js");
   assert.match(src, /window\.stackShell\.unknownRoute\(\{\s*home: activeRoute \? activeRoute\.canonical : "#\/" \+ section\.id,/);
-  assert.match(src, /if \(activeRoute\) restoring = true;/, "offener Bereich wird nicht neu gezeichnet");
+  assert.match(src, /if \(activeRoute\) \{\s*(?:\/\/[^\n]*\s*)*history\.replaceState\(history\.state, "", activeRoute\.canonical\);\s*stampEntry\(\);/,
+    "offener Bereich: Adresse zurück und Eintrag nummeriert, ohne Neuzeichnen (Ablauf prüft settings/test/nav-ui.test.js)");
 });
 
 test("RA-01 profile: unbekannter Reiter-Hash meldet die Shell, #main und # nicht", () => {
@@ -61,4 +62,8 @@ test("RA-01 profile: unbekannter Reiter-Hash meldet die Shell, #main und # nicht
   assert.match(calls[0].message, /Diesen Reiter gibt es nicht\. Du bleibst im offenen Reiter\./);
   run("#alt", null);
   assert.match(calls[1].message, /ersten Reiter/);
+  // Kaputte Prozent-Folge (abgeschnittener Link): kein URIError, sondern die Meldung „unbekannt“.
+  assert.doesNotThrow(() => run("#%E0", null));
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].home, "#sicherheit");
 });

@@ -339,7 +339,12 @@ activateProfileTab(location.hash.slice(1));
 // RA-01: eine unbekannte Adresse („#sicherhiet“, altes Lesezeichen) meldet die Shell, statt dass der Reiter stumm
 // stehen bleibt; danach steht in der Adresse der angezeigte Reiter. Der Sprunglink „#main“ und „#“ sind keine Reiter.
 function checkProfileHash(ev) {
-  const key = decodeURIComponent(location.hash.slice(1));
+  let key = location.hash.slice(1);
+  try {
+    key = decodeURIComponent(key);
+  } catch {
+    // Kaputte Prozent-Folge (z. B. abgeschnittener Link): Rohwert, er gilt dann als unbekannter Reiter.
+  }
   if (!key || key === "main" || PROFILE_TABS.includes(key)) return;
   if (window.stackShell && typeof window.stackShell.unknownRoute === "function") {
     window.stackShell.unknownRoute({ home: "#" + activeTab, message: "Diesen Reiter gibt es nicht. " + (ev && ev.type === "hashchange" ? "Du bleibst im offenen Reiter." : "Du siehst jetzt den ersten Reiter.") });
