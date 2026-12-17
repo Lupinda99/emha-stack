@@ -43,6 +43,8 @@ function wireLogo(img, url, alt, shown) {
 function friendlyPublicError(err, status) {
   if (status >= 502 && status <= 504) return "Der Dienst ist gerade kurz nicht erreichbar. Bitte versuchen Sie es in einigen Sekunden noch einmal.";
   if (status === 429) return "Zu viele Aufrufe in kurzer Zeit. Bitte warten Sie einen Moment und laden Sie die Seite dann neu.";
+  if (status >= 500) return "Die Statusseite ist gerade nicht verfügbar. Bitte versuchen Sie es später noch einmal.";
+  if (status) return "Die Statusseite konnte nicht geladen werden. Bitte laden Sie die Seite neu und versuchen Sie es später noch einmal.";
   return "Die Statusseite konnte nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und laden Sie die Seite neu.";
 }
 
