@@ -13,7 +13,7 @@ const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
 test("dashboard/404.html existiert und trägt Rahmen und Kopf wie index.html", () => {
   assert.ok(fs.existsSync(path.join(dir, "404.html")));
   const html = read("404.html");
-  assert.match(html, /<html lang="de" data-apex data-app="dashboard" data-no-title>/);
+  assert.match(html, /<html lang="de" data-apex data-app="dashboard" data-no-title data-no-current>/);
   assert.match(html, /<div class="view-header">\s*<div>\s*<h1>Seite nicht gefunden<\/h1>\s*<p>[^<]+<\/p>\s*<\/div>/);
   assert.match(html, /<a class="btn btn-primary" href="\/" data-link="dashboard">Zur Übersicht<\/a>/);
   assert.match(html, /<meta name="robots" content="noindex">/);
@@ -21,6 +21,18 @@ test("dashboard/404.html existiert und trägt Rahmen und Kopf wie index.html", (
   assert.match(html, /\{\{env "BRAND_NAME" \| html\}\}/);
   assert.doesNotMatch(html, /emha/i);
   assert.match(html, /id="user-data"/, "Konto-Menü bekommt dieselben Authentik-Angaben");
+});
+
+test("404.html: kein aktiver Ort über data-no-current (app-shell.js), kein eigenes Skript mit MutationObserver", () => {
+  const html = read("404.html");
+  assert.ok(!fs.existsSync(path.join(dir, "404.js")), "dashboard/404.js entfällt");
+  assert.doesNotMatch(html, /404\.js/);
+  const shell = fs.readFileSync(path.join(__dirname, "..", "..", "shared", "app-shell.js"), "utf8");
+  assert.match(shell, /const currentSlug = root\.hasAttribute\("data-no-current"\) \? "" : appSlug;/);
+  // Jede Markierung des aktuellen Orts vergleicht mit currentSlug, keine mehr mit appSlug.
+  const marks = shell.split("\n").filter((l) => /aria-current|inCore|inAccount|inTools|sheetLink\(|m\.slug === /.test(l));
+  assert.ok(marks.some((l) => /=== currentSlug/.test(l)));
+  assert.deepEqual(marks.filter((l) => /(===|indexOf\()\s*appSlug/.test(l)), []);
 });
 
 test("404.html: Head- und Skript-Reihenfolge nach Playbook, keine Inline-Skripte", () => {

@@ -193,6 +193,9 @@
   // --- Zustand -------------------------------------------------------------
   const root = document.documentElement;
   const appSlug = root.hasAttribute("data-apex") ? "dashboard" : root.dataset.app || "";
+  // Aktueller Ort in Leiste, Werkzeug-Menü, Kontoknopf und Handy-Menü. <html data-no-current>: die Seite gehört
+  // zu keinem Bereich (Fehlerseite 404) – dann ist nichts als aktueller Ort markiert, auch nach jedem Neuaufbau.
+  const currentSlug = root.hasAttribute("data-no-current") ? "" : appSlug;
   const customerOff = root.getAttribute("data-shell-customer") === "off";
   const stack = window.stack || null;
   const CUSTOMER_CACHE_KEY = "stack.shell.customer";
@@ -695,7 +698,7 @@
       if (!moduleAllowed(mod.slug)) return;
       const a = buildNavLink(mod);
       a.setAttribute("href", withCustomer(moduleUrl(mod.slug), moduleCustomerAware(mod.slug, mod.customerAware)));
-      if (mod.slug === appSlug) a.setAttribute("aria-current", "page");
+      if (mod.slug === currentSlug) a.setAttribute("aria-current", "page");
       navLinksEl.appendChild(a);
     });
   }
@@ -711,9 +714,9 @@
   // der aktuelle Ort am Konto-Knopf, nicht an „Werkzeuge“ (Design-Audit RA-02).
   function markToolboxActive() {
     if (!toolboxBtn) return;
-    const inCore = CORE.some((m) => m.slug === appSlug);
-    const inAccount = ACCOUNT_APPS.indexOf(appSlug) >= 0;
-    const inTools = !inCore && !inAccount && !!appSlug && appSlug !== "dashboard";
+    const inCore = CORE.some((m) => m.slug === currentSlug);
+    const inAccount = ACCOUNT_APPS.indexOf(currentSlug) >= 0;
+    const inTools = !inCore && !inAccount && !!currentSlug && currentSlug !== "dashboard";
     if (inTools) toolboxBtn.setAttribute("aria-current", "page");
     else toolboxBtn.removeAttribute("aria-current");
     const accountBtn = document.getElementById("account-btn");
@@ -745,7 +748,7 @@
     const a = row.querySelector(".account-item");
     a.querySelector("span").textContent = moduleLabel(mod.slug, mod.label);
     a.setAttribute("href", withCustomer(moduleUrl(mod.slug), moduleCustomerAware(mod.slug, mod.customerAware)));
-    if (mod.slug === appSlug) a.setAttribute("aria-current", "page");
+    if (mod.slug === currentSlug) a.setAttribute("aria-current", "page");
     // Favoriten gibt es nur mit Prefs-Speicher. Ohne API wäre der Stern ein
     // Knopf, der nichts merkt — den zeigen wir lieber gar nicht.
     if (apiAvailable) {
@@ -1939,7 +1942,7 @@
     CORE.forEach((m) => {
       if (!moduleAllowed(m.slug)) return;
       coreSec.appendChild(
-        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === appSlug, m.slug)
+        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === currentSlug, m.slug)
       );
     });
     body.appendChild(coreSec);
@@ -1950,7 +1953,7 @@
       const link = sheetLink(
         moduleLabel(m.slug, m.label),
         withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
-        m.slug === appSlug,
+        m.slug === currentSlug,
         m.slug
       );
       if (!apiAvailable) {
