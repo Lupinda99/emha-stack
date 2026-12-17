@@ -3,12 +3,14 @@ const app = document.getElementById("app");
 // Seitentitel je Ansicht (AX-07): "<Überschrift> · Anmeldung · <Marke>", nachgeführt nach jedem Rendern.
 // Ladeanzeigen haben keine Überschrift und lassen den Titel stehen.
 const APP_TITLE = "Anmeldung";
+// Überschriften, die nur den App-Namen wiederholen („Anmelden · Anmeldung" las sich doppelt).
+const SAME_AS_APP = new Set([APP_TITLE, "Anmelden"]);
 function syncTitle() {
   const h1 = app.querySelector("h1");
   const heading = h1 ? h1.textContent.replace(/\s+/g, " ").trim() : "";
   if (!heading) return;
   const brand = (window.stack && window.stack.name) || "";
-  document.title = [heading !== APP_TITLE ? heading : "", APP_TITLE, brand !== APP_TITLE ? brand : ""].filter(Boolean).join(" · ");
+  document.title = [SAME_AS_APP.has(heading) ? "" : heading, APP_TITLE, brand !== APP_TITLE ? brand : ""].filter(Boolean).join(" · ");
 }
 new MutationObserver(syncTitle).observe(app, { childList: true });
 
