@@ -450,7 +450,7 @@ function dtHintHtml({ tone, title, body, action, more, moreLabel }) {
   const cls = tone === "warn" ? " is-warn" : tone === "danger" ? " is-danger" : "";
   return `<div class="hint-bar${cls}" role="status">
     <span class="hint-bar-text"><strong><span aria-hidden="true">${DT_HINT_MARK[tone] || "i"}</span> ${escapeHtml(title)}:</strong> ${body}</span>
-    ${more ? `<details class="dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
+    ${more ? `<details class="fold is-plain dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
     ${action ? `<span class="cluster">${action}</span>` : ""}
   </div>`;
 }
@@ -969,7 +969,7 @@ function dtCellHtml(r, key) {
       const texts = (r.issues || []).map((i) => i.text).filter(Boolean);
       // Mehr als ein Befund: alle aufklappbar (Tastatur und Touch), nicht nur im Tooltip (Review B, L6).
       const more = texts.length > 1
-        ? `<details class="dt-issues"><summary>alle ${texts.length} Befunde</summary><ul>${texts.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></details>` : "";
+        ? `<details class="fold is-plain dt-issues"><summary>alle ${texts.length} Befunde</summary><ul>${texts.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul></details>` : "";
       return `<td data-label="Zustand" data-card="status"><span class="cluster dt-state"><span class="dp-health dt-clip dt-clip-state ${r.health.st}" title="${escapeHtml(texts.join(" · ") || r.health.word)}"><span aria-hidden="true">${r.health.sign}</span> ${escapeHtml(r.health.word)}</span>${extra}</span>${more}</td>`;
     }
     case "verbindung": return `<td data-label="Verbindung" data-card="meta">${r.connection.label

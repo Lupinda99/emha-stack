@@ -229,7 +229,7 @@ async function coMountCompleteness(customerId, token) {
   box.innerHTML = `
     <p class="m-0 text-sm"><b>Doku-Reifegrad ${score}&nbsp;%</b> <span class="muted">· ${done} von ${checks.length} Prüfungen erfüllt${open.length ? ` — ${open.length} ${open.length === 1 ? "Lücke" : "Lücken"}` : ""}</span></p>
     ${open.length ? `<ul class="reifegrad-list">${open.map(item).join("")}</ul>` : ""}
-    <details class="reifegrad-details">
+    <details class="fold is-plain reifegrad-details">
       <summary>Alle ${checks.length} Prüfungen anzeigen</summary>
       <ul class="reifegrad-list">${checks.map(item).join("")}</ul>
     </details>`;

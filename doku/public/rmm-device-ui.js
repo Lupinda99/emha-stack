@@ -263,7 +263,7 @@ async function mountDeviceSnmp(el, device) {
       ${d.sysName || d.sysDescr ? `<p class="m-0">${escapeHtml(d.sysName || "")}${d.uptimeSec != null ? ` · läuft seit ${escapeHtml(fmtUptime(d.uptimeSec))}` : ""}<br><span class="text-xs muted">${escapeHtml(d.sysDescr || "")}</span></p>` : ""}
       ${Array.isArray(d.supplies) && d.supplies.length ? `<ul class="run-list">${d.supplies.map((x) => `<li>${escapeHtml(x.name)}: ${x.percent == null ? "–" : `${rmmStatusBadge(x.percent < 10 ? "danger" : x.percent < 25 ? "warn" : "ok", `${x.percent} %`)}`}</li>`).join("")}</ul>` : ""}
       ${d.ups ? `<p class="m-0">${d.ups.onBattery ? rmmStatusBadge("danger", "auf Batterie") : rmmStatusBadge("ok", "Netzbetrieb")} ${d.ups.chargePercent != null ? `Ladung ${escapeHtml(String(d.ups.chargePercent))} %` : ""}${d.ups.minutesLeft != null ? ` · Restlaufzeit ${escapeHtml(String(d.ups.minutesLeft))} min` : ""}${d.ups.batteryLow ? ` ${rmmStatusBadge("warn", "Batterie schwach")}` : ""}</p>` : ""}
-      ${Array.isArray(d.interfaces) && d.interfaces.length ? `<details><summary>${d.interfaces.filter((i) => i.operUp).length} von ${d.interfaces.length} Ports verbunden</summary>
+      ${Array.isArray(d.interfaces) && d.interfaces.length ? `<details class="fold is-plain"><summary>${d.interfaces.filter((i) => i.operUp).length} von ${d.interfaces.length} Ports verbunden</summary>
         <ul class="run-list">${d.interfaces.map((i) => `<li>${escapeHtml(i.name)}: ${i.operUp ? rmmStatusBadge("ok", "verbunden") : i.adminUp ? rmmStatusBadge("warn", "keine Verbindung") : rmmStatusBadge("info", "abgeschaltet")}</li>`).join("")}</ul></details>` : ""}
       ${oidValuesHtml(d)}`}
     </div>`;

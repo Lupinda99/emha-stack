@@ -87,7 +87,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
         // Wer Zugänge ausstellen DARF (Recht des Servers, lib/enrollment-routes.js POST), sieht den Abschnitt — nicht nur die
         // Administratorgruppe (Nachbesserung Welle G); ohne das Recht bliebe das Formular ein Knopf, der 403 liefert.
         mayDownload
-          ? `<details class="agent-advanced">
+          ? `<details class="fold is-plain agent-advanced">
                <summary>Zugänge verwalten</summary>
                <p class="mt-3 mb-3 mx-0 text-sm measure muted">
                  Je Standort gibt es genau einen Zugang; er entsteht beim ersten Download (${ENROLL_DEFAULT_DAYS} Tage
@@ -479,11 +479,11 @@ function intakeBannerHtml(intake) {
   } else if (intake.graceUntil) {
     // Eingeklappt (Design-Prüfung 09-28): der Hinweis ist wichtig, aber kein Alarm — eine Zeile
     // reicht, die Einzelheiten liegen hinter dem Aufklapper.
-    parts.push(`<details class="mb-4 callout callout-warn" role="status">
+    parts.push(`<div class="mb-4 callout callout-warn" role="status"><details class="fold is-plain">
       <summary><span aria-hidden="true">!</span> <strong>Schonfrist nach Wiederanlauf</strong> bis ${escapeHtml(time(intake.graceUntil))} — keine Offline-Alarme</summary>
       <p>Die Agenten melden sich gerade zurück, bis dahin öffnen sich keine Offline-Alarme.
       ${intake.lastOutage ? `Unterbrechung ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.` : ""} ${link}</p>
-    </details>`);
+    </details></div>`);
   } else if (intake.lastOutage && Date.now() - new Date(intake.lastOutage.to).getTime() < 24 * 3600000) {
     parts.push(`<div class="mb-4 callout" role="status">
       <p><span aria-hidden="true">i</span> Letzte Unterbrechung des Agent-Eingangs: ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.

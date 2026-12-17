@@ -25,7 +25,7 @@
   --type-other: #6b7280;
 }
 
-main { display: flex; flex-direction: column; gap: var(--space-5); }
+:where(#view) { display: flex; flex-direction: column; gap: var(--space-5); }
 
 
 /* ============================================================================
@@ -503,7 +503,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   text-align: left;
 }
 .summary-row:first-of-type { border-top: none; }
-button.summary-row:hover { background: var(--accent-wash); }
+.summary-row:not(.is-external):hover { background: var(--accent-wash); }
 /* Bis Runde 3 wurden beide Namen hier abgeschnitten — bei „Serverschrank Archivraum / Switch EG"
    blieb „Serversch…" übrig, also genau das, was man wissen wollte, nicht. Jetzt umbrechen sie
    (Spec §5.3). */
@@ -921,16 +921,13 @@ button.summary-row:hover { background: var(--accent-wash); }
 .row-link.cell-name:hover .dt-clip-name { text-decoration: underline; }
 /* Weitere Befunde einer Zeile zum Aufklappen (Tastatur, Touch) — über der Klickfläche der Zeile. */
 .dt-issues { font-size: var(--fs-xs); }
-.dt-issues > summary { position: relative; z-index: 1; width: fit-content; color: var(--muted); cursor: pointer; }
-.dt-issues > summary:hover { color: var(--text); }
+.dt-issues > summary { position: relative; z-index: 1; width: fit-content; }
 .dt-issues > ul { margin: 2px 0 0; padding-left: 1.1em; white-space: normal; }
 .dt-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .dt-foot > .cluster { margin-left: auto; }
 
 /* Einzelheiten einer Hinweisleiste (Freigabe, Neuanmeldung, Inventar): aufgeklappt über die ganze
    Breite unter der Zeile. */
-.dev-hint-more > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
-.dev-hint-more > summary:hover { color: var(--text); }
 .dev-hint-more[open] { order: 3; flex: 1 0 100%; padding-bottom: var(--space-2); }
 .dev-hint-more[open] > summary { margin-bottom: var(--space-2); }
 
@@ -1128,15 +1125,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 }
 .agent-loc:first-child { border-top: 0; padding-top: 0; }
 .agent-loc-name { flex: 1; min-width: 0; font-size: var(--fs-sm); font-weight: 600; }
-.agent-advanced { margin-top: var(--space-5); border-top: 1px solid var(--border); padding-top: var(--space-3); }
-.agent-advanced summary {
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--muted);
-}
-.agent-advanced summary:hover { color: var(--text); }
-.agent-advanced summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.fold.is-plain.agent-advanced { margin-top: var(--space-5); border-top: 1px solid var(--border); padding-top: var(--space-3); }
 
 /* Ein Agent, der sich meldet, aber keinem Gerät zugeordnet ist. Zwei Zeilen: oben, worum es
    geht, unten die beiden Wege. Nebeneinander wäre es auf schmalen Schirmen eine Knopfwurst. */
@@ -1234,7 +1223,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 .report-device .nowrap { white-space: nowrap; }
 .rule-row { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
 .rule-row .rule-value { min-width: 8rem; }
-tr.is-disabled td { opacity: .55; }
+.is-disabled > td { opacity: .55; }
 @media (max-width: 720px) { .alert-row { grid-template-columns: 1fr; } .alert-actions { grid-row: auto; } }
 @media (max-width: 720px) {
   .alert-list.has-select .alert-row { grid-template-columns: auto minmax(0, 1fr); }
@@ -1485,13 +1474,6 @@ tr.is-disabled td { opacity: .55; }
 .reifegrad-card { min-width: 0; }
 .reifegrad-card .dash-card-head { flex-wrap: wrap; }
 .reifegrad-sub { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
-.reifegrad-details > summary {
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  padding: var(--space-1) 0;
-}
-.reifegrad-details > summary:hover { color: var(--text); }
 .reifegrad-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .reifegrad-item {
   display: flex;
@@ -1519,7 +1501,7 @@ tr.is-disabled td { opacity: .55; }
    Übersicht-Runde 2026-09-22: Kundenliste, Kundenseite, Netzwerk-Abschnitte
    ============================================================================ */
 /* Reiter als Links (Startansicht Kunden · RMM): ein <a> braucht dieselbe Fingerhöhe wie der Knopf. */
-a.tab-btn { display: inline-flex; align-items: center; }
+.tab-btn:where(a) { display: inline-flex; align-items: center; }
 .view-header + .tabs { margin-top: var(--space-4); }
 
 /* Kundenliste als Tabelle (Design-Runde 2): Name mit kleinen Hinweisen darunter, Zahlen
@@ -1837,7 +1819,7 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .dt-clip-custname { --clip: 9.5rem; white-space: normal; text-overflow: clip; }
 .dt-clip-viol { --clip: 5.5rem; }
 @media (min-width: 641px) {
-  .data-table.is-dense.is-tight :is(th, td):not(.st-cell) { padding-inline: 0.45rem; }
+  .data-table.is-dense.is-tight th:not(.st-cell), .data-table.is-dense.is-tight td:not(.st-cell) { padding-inline: 0.45rem; }
   .data-table.is-dense.is-tight thead th { letter-spacing: 0.02em; }
 }
 /* Der Antrag, auf den ein Glocken-Link zeigt (#/rmm?bedenkzeit=<id>). */
