@@ -754,6 +754,7 @@ function renderScenarios(panel, customer) {
       ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template" data-perm="emergency.bearbeiten">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
       <button type="button" class="btn btn-primary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
     </div>
+    <p class="form-error field-error" hidden></p>
     ${
       scenarios.length === 0
         ? `<div class="mt-4 empty-state"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="justify-center cluster"><button type="button" class="btn btn-secondary" id="scenario-template-empty" data-perm="emergency.bearbeiten">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty" data-perm="emergency.bearbeiten">Eigenes Szenario anlegen</button></div></div>`
@@ -762,16 +763,7 @@ function renderScenarios(panel, customer) {
   `;
   panel.querySelectorAll("#scenario-new, #scenario-new-empty").forEach((b) => b.addEventListener("click", () => openScenarioDialog(customer, null)));
   panel.querySelectorAll("#scenario-template, #scenario-template-empty").forEach((b) =>
-    b.addEventListener("click", async () => {
-      b.classList.add("is-busy");
-      try {
-        await api(`/api/customers/${customer.id}/scenarios/from-template`, { method: "POST", body: {} });
-        await renderCustomer(customer.id);
-      } catch (err) {
-        b.classList.remove("is-busy");
-        b.insertAdjacentHTML("afterend", `<p class="field-error">${escapeHtml(err.message)}</p>`);
-      }
-    })
+    b.addEventListener("click", () => fromTemplate(b, panel, `/api/customers/${customer.id}/scenarios/from-template`, customer.id))
   );
   panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openScenarioDialog(customer, scenarios.find((s) => s.id === Number(b.dataset.id)))));
   panel.querySelectorAll(".delete-btn").forEach((b) =>
@@ -1004,6 +996,7 @@ function renderAlarm(panel, customer) {
       <span class="spacer"></span>
       ${levels.some((l) => !l.defined) && anyDefined ? `<button type="button" class="btn btn-ghost" id="alarm-template" data-perm="emergency.bearbeiten">Fehlende Stufen aus Vorlage</button>` : ""}
     </div>
+    <p class="form-error field-error" hidden></p>
     ${
       !anyDefined
         ? `<div class="mt-4 empty-state"><h2>Noch keine Alarmierungsstufen</h2><p>Die Vorlage bringt Kriterien und Maßnahmen für Störung, Notfall und Krise mit; die Alarmierungskette stellst du danach aus den Kontakten zusammen.</p><button type="button" class="btn btn-secondary" id="alarm-template-empty" data-perm="emergency.bearbeiten">Stufen aus Vorlage anlegen</button></div>`
@@ -1011,16 +1004,27 @@ function renderAlarm(panel, customer) {
     }
   `;
   panel.querySelectorAll("#alarm-template, #alarm-template-empty").forEach((b) =>
-    b.addEventListener("click", async () => {
-      try {
-        await api(`/api/customers/${customer.id}/alarm/from-template`, { method: "POST", body: {} });
-        await renderCustomer(customer.id);
-      } catch (err) {
-        stackDialog.error(err.message);
-      }
-    })
+    b.addEventListener("click", () => fromTemplate(b, panel, `/api/customers/${customer.id}/alarm/from-template`, customer.id))
   );
   panel.querySelectorAll("[data-alarm-edit]").forEach((b) => b.addEventListener("click", () => openAlarmDialog(customer, levels.find((l) => l.level === b.dataset.alarmEdit))));
+}
+
+// „Aus Vorlage anlegen“ (Szenarien, Alarmierungsstufen): ein Fehler steht als Fehlerzeile beim Knopf –
+// im Leerzustand unter dem Knopf, sonst unter der Werkzeugleiste – über stackDialog.fieldError, also
+// role="alert", bei jedem Versuch ersetzt statt angehängt (Design-Welle 2, Nachzug).
+async function fromTemplate(btn, panel, url, customerId) {
+  const scope = btn.closest(".empty-state") || panel;
+  stackDialog.clearFieldError(scope);
+  btn.classList.add("is-busy");
+  btn.disabled = true;
+  try {
+    await api(url, { method: "POST", body: {} });
+    await renderCustomer(customerId);
+  } catch (err) {
+    btn.classList.remove("is-busy");
+    btn.disabled = false;
+    stackDialog.fieldError(scope, err.message);
+  }
 }
 
 function alarmLevelCardHtml(l) {

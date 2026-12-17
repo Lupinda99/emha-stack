@@ -1912,7 +1912,7 @@ async function renderImport() {
             <button type="button" class="btn btn-primary" id="im-go" disabled>Importieren</button>
           </div>
         </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Werkzeuge an; dafür braucht es die Gruppe „admins“.</div>`}
-        <p><a href="/api/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a></p>
+        <p class="mt-4"><a href="/api/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a></p>
         <div id="import-report"></div>
       </section>
       <section class="card">

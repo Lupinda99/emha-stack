@@ -168,7 +168,12 @@
     const vis = visibleSections();
     const r = IDX.resolve(location.hash);
     const hit = r.section && vis.find((x) => x.id === r.section.id);
-    return hit ? { section: hit, rest: r.rest } : { section: vis[0], rest: [] };
+    if (hit) return { section: hit, rest: r.rest };
+    // RA-01: eine Adresse, die es nicht gibt (oder deren Bereich du nicht sehen darfst), wird gemeldet statt
+    // stumm umgeschaltet. Leere Adresse, „#“, „#/“ und der Sprunglink „#main“ sind keine Bereiche.
+    const h = location.hash;
+    const unknown = !!h && h !== "#" && h !== "#/" && h !== "#main";
+    return { section: vis[0], rest: [], unknown, hidden: unknown && !!r.section };
   }
   function renderNav(active) {
     const vis = visibleSections();
@@ -223,7 +228,18 @@
     return to === null ? -1 : from - to;
   }
   async function route() {
-    const { section, rest } = currentRoute();
+    const { section, rest, unknown, hidden } = currentRoute();
+    if (unknown && window.stackShell && typeof window.stackShell.unknownRoute === "function") {
+      // Schon ein Bereich offen: dort bleiben, ohne ihn neu zu zeichnen (ungespeicherte Eingaben bleiben).
+      // Sonst auf den ersten sichtbaren Bereich; der hashchange zeichnet ihn.
+      const where = activeRoute ? "Du bleibst im aktuellen Bereich." : "Du siehst jetzt die Startansicht.";
+      if (activeRoute) restoring = true;
+      window.stackShell.unknownRoute({
+        home: activeRoute ? activeRoute.canonical : "#/" + section.id,
+        message: (hidden ? "Diesen Bereich darfst du nicht öffnen. " : "Diesen Bereich gibt es nicht. ") + where,
+      });
+      return;
+    }
     // Alte Adresse → neue, ohne den Verlauf zu füllen.
     const canonical = "#/" + section.id + (rest.length ? "/" + rest.join("/") : "");
     if (restoring) {

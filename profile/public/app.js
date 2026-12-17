@@ -336,5 +336,17 @@ function activateProfileTab(id, { focus = false } = {}) {
 // („#main“) und unbekannte Adressen lassen den Reiter stehen. Aus der Adresse (Laden, Zurück, Link) kein Fokus (AX-07).
 wireTablist($("profile-tabs"), (tab, info) => activateProfileTab(tab.dataset.tab, { focus: !info || info.source !== "hash" }), { hash: { prefix: "#" } });
 activateProfileTab(location.hash.slice(1));
+// RA-01: eine unbekannte Adresse („#sicherhiet“, altes Lesezeichen) meldet die Shell, statt dass der Reiter stumm
+// stehen bleibt; danach steht in der Adresse der angezeigte Reiter. Der Sprunglink „#main“ und „#“ sind keine Reiter.
+function checkProfileHash(ev) {
+  const key = decodeURIComponent(location.hash.slice(1));
+  if (!key || key === "main" || PROFILE_TABS.includes(key)) return;
+  if (window.stackShell && typeof window.stackShell.unknownRoute === "function") {
+    window.stackShell.unknownRoute({ home: "#" + activeTab, message: "Diesen Reiter gibt es nicht. " + (ev && ev.type === "hashchange" ? "Du bleibst im offenen Reiter." : "Du siehst jetzt den ersten Reiter.") });
+  }
+}
+window.addEventListener("hashchange", checkProfileHash);
+if (window.stackShell) checkProfileHash(null);
+else document.addEventListener("DOMContentLoaded", checkProfileHash, { once: true });
 // links.js setzt den Titel erst nach dem Laden der Seite: danach wieder den des Reiters.
 document.addEventListener("DOMContentLoaded", setTabTitle);
