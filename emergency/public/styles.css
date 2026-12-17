@@ -23,17 +23,16 @@
   font-size: var(--fs-sm);
 }
 .checklist li:last-child { border-bottom: 0; }
-.checklist .is-ok svg { color: var(--ok); }
-.checklist .is-missing svg { color: var(--danger); }
-.checklist .is-missing { color: var(--text); }
+.checklist .st-ok svg { color: var(--ok); }
+.checklist .st-crit svg { color: var(--danger); }
+.checklist .st-crit { color: var(--text); }
 .checklist .check-word { margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
-.checklist .is-ok .check-word { color: var(--ok); }
-.checklist .is-missing .check-word { color: var(--danger); }
+.checklist .st-ok .check-word { color: var(--ok); }
+.checklist .st-crit .check-word { color: var(--danger); }
 
 /* --- Änderungsprotokoll mit alten/neuen Werten (E2) ------------------------------------------- */
 .revision-diff { margin-top: var(--space-1); font-size: var(--fs-xs); }
-.revision-diff > summary { cursor: pointer; color: var(--muted); }
-.revision-diff ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
+.revision-diff ul { margin: 0; padding-left: var(--space-4); }
 .revision-diff del { color: var(--muted); }
 .revision-diff ins { text-decoration: none; font-weight: var(--fw-semibold); }
 
@@ -42,11 +41,6 @@
 .scenario-card li { margin: 2px 0; font-size: var(--fs-sm); }
 .scenario-card .dont-do { color: var(--danger); }
 .scenario-card .dont-do li { color: var(--text); }
-
-/* Breitere Dialoge für die Detailformulare (System, Szenario) — ein Textbereich mit fünf
-   Wiederanlaufschritten braucht mehr als 460px. Formulare im Raster (.form-grid) werden von
-   shared/tokens.css selbst bis 960px breit; dieser Wert weicht dort, damit er nicht kappt. */
-.dialog-card.is-wide:not(:has(form.form-grid)) { max-width: 680px; }
 
 /* Reihenfolge-Schaltflächen bleiben nebeneinander, auch in schmalen Zellen. */
 .row-actions { display: inline-flex; gap: 2px; white-space: nowrap; }
@@ -172,8 +166,8 @@
     --accent: #000;
     --accent-solid: #000;
   }
-  html, body { background: #fff; color: #000; }
-  main { max-width: none; padding: 0; margin: 0; }
+  :root { background: #fff; color: #000; }
+  #main { max-width: none; padding: 0; margin: 0; }
   #view { margin: 0; }
   .ops-assistant-fab, .ops-assistant-panel, .print-toolbar { display: none !important; }
   /* app-shell.js hängt die Hauptnavigation und den Kundenchip als eigene Elemente ein — .app-header
@@ -183,7 +177,7 @@
   .emergency-card.is-dl { max-width: none; }
   .handbook .cover { min-height: 80vh; }
   .data-table th, .data-table td { border-color: #000; }
-  a[href]::after { content: none; }
+  #main a[href]::after { content: none; }
   /* Telefonnummern sind am Bildschirm anrufbar (.tel-link, shared/tokens.css); auf Papier bleibt
      die Karte wie sie war: Textfarbe, ohne Unterstreichung und ohne Symbol. */
   .print-sheet .tel-link { color: inherit; text-decoration: none; }
