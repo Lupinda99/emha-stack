@@ -1997,7 +1997,14 @@ function editEntry(e) {
   wireImagePaste(editContextEl, e.id);
   wireImagePaste(editSolutionEl, e.id);
   editEntryId = e.id;
-  editInitial = formSnapshot(document.getElementById("edit-form"));
+  editInitial = null;
+  // Erst nach dem Einhängen der Felder-Bausteine (shared/tag-input.js ergänzt per MutationObserver das
+  // Eingabefeld "edit-tags-entry"): sonst gilt ein unberührtes Formular sofort als geändert.
+  const snapshotFor = e.id;
+  setTimeout(() => {
+    const form = document.getElementById("edit-form");
+    if (form && editEntryId === snapshotFor) editInitial = formSnapshot(form);
+  }, 0);
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
