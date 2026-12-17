@@ -4347,6 +4347,15 @@ main.page-work {
   /* 44 px hoch wie Glocke, Suche und Avatar (Tippziel). */
   .work-drawer-btn[data-ws-label] { width: auto; height: 44px; padding: 0 var(--space-2); }
 }
+@media (max-width: 479px) {
+  /* Schmales Handy: das Wort kostete den App-Namen daneben („Doku…", „Servic…"). Es bleibt für
+     Screenreader (aria-label), sichtbar nur das eigene Zeichen „Leiste links" – unterscheidbar vom ☰. */
+  .work-drawer-btn[data-ws-label] { width: 44px; padding: 0; justify-content: center; }
+  .work-drawer-btn[data-ws-label] > .work-drawer-label {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .work-side, .work-nav-group-head > .work-nav-chevron { transition: none; }
 }
