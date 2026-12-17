@@ -27,7 +27,7 @@ test("Zahl am Eintrag: neutral, rot nur mit tone und dann mit Zeichen, 0 nur mit
 test("Haupteintrag: aria-current, Titel, Symbol, Zahl; alles wird escaped", () => {
   const html = markup.navLinkHtml({ key: "mir", label: "Mir <zugewiesen>", href: "#/tickets?umfang=mir&x=1", icon: "ticket", current: "page", count: 3, title: 'Mir "zugewiesen" (3)' }, ICONS);
   assert.match(html, /^<a class="work-nav-link" href="#\/tickets\?umfang=mir&amp;x=1" data-fid="n:mir" title="Mir &quot;zugewiesen&quot; \(3\)" aria-current="page">/);
-  assert.match(html, /<svg viewBox="0 0 24 24"[^>]*aria-hidden="true"><path d="M1 1"\/><\/svg>/);
+  assert.match(html, /<svg class="stack-icon" viewBox="0 0 24 24"[^>]*aria-hidden="true" focusable="false"><path vector-effect="non-scaling-stroke" d="M1 1"\/><\/svg>/);
   assert.match(html, /<span class="work-nav-label">Mir &lt;zugewiesen&gt;<\/span>/);
   assert.doesNotMatch(markup.navLinkHtml({ key: "a", label: "A", href: "#/a", icon: "ticket" }, ICONS), /aria-current/);
 });
@@ -405,7 +405,7 @@ test("Schublade: Knopf öffnet (inert, Fokus), Escape schließt und gibt den Fok
     assert.equal(env.shell.classList.contains("is-drawer-open"), false);
     assert.equal(env.main.inert, false);
     assert.equal(env.focused, "opener");
-    assert.equal(env.opener.attrs["aria-label"], "Navigation öffnen");
+    assert.equal(env.opener.attrs["aria-label"], "Bereiche öffnen");
     env.handlers.opener.click();
     env.handlers.side.click({ target: { closest: (s) => (s === "a.work-nav-link" ? {} : null) } });
     assert.equal(env.shell.classList.contains("is-drawer-open"), false, "ein Klick auf einen Eintrag schließt die Schublade");
@@ -426,4 +426,18 @@ test("Ohne Pflichtangaben liefert init null (kein Fehler auf Seiten ohne Gerüst
   assert.equal(W.init({}), null);
   const env = makeEnv();
   assert.equal(W.init({ shell: env.shell, side: env.side, main: env.main, root: env.root }), null, "ohne request und model");
+});
+
+test("DK-11/TK-09/ID-07: Knopf der Schublade bekommt eigenes Zeichen (Leiste links) und das Wort „Bereiche“", async () => {
+  await withTimers(async () => {
+    const env = makeEnv({}, { width: 375 });
+    Object.assign(env.opener, { innerHTML: '<svg><path d="M4 7h16"/></svg>', title: "", querySelector: () => null, hasAttribute(k) { return k in this.attrs; } });
+    env.init();
+    assert.match(env.opener.innerHTML, /^<svg class="stack-icon"[^>]*><rect vector-effect="non-scaling-stroke" x="3" y="3" width="18" height="18" rx="2"\/><path vector-effect="non-scaling-stroke" d="M9 3v18"\/><\/svg><span class="work-drawer-label">Bereiche<\/span>$/);
+    assert.equal(env.opener.attrs["aria-label"], "Bereiche öffnen", "Name enthält das sichtbare Wort (WCAG 2.5.3)");
+    assert.equal(env.opener.attrs["data-ws-label"], "");
+    const again = env.opener.innerHTML;
+    env.init();
+    assert.equal(env.opener.innerHTML, again, "zweites init baut nichts doppelt");
+  });
 });

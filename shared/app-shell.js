@@ -71,7 +71,7 @@
 
   // --- Bereiche ------------------------------------------------------------
   // Namen kommen aus der einen Liste in shared/links.js (window.stack.appNames) — dieselben wie
-  // auf den Dashboard-Kacheln und in der Kopfzeile jeder App. Zeichen: ICONS["app-<slug>"] unten,
+  // auf den Dashboard-Kacheln und in der Kopfzeile jeder App. Zeichen: stackIcon("app-<slug>") aus shared/icons.js,
   // gleich den Kachel-Zeichen im Dashboard (scripts/test/app-names.test.js hält beides gleich).
   function appLabel(slug) {
     return window.stack && typeof window.stack.appName === "function" ? window.stack.appName(slug) : slug;
@@ -170,54 +170,15 @@
   ];
 
   // --- Zeichen -------------------------------------------------------------
-  // Inline-SVG im Stil der vorhandenen Kopfzeilen-Zeichen (24er Raster, Strich
-  // 1.8, currentColor). Keine Emojis: die sehen auf jedem Betriebssystem anders
-  // aus, lassen sich nicht einfärben und werden von Vorlesehilfen vorgelesen.
-  const ICONS = {
-    grid: '<rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect>',
-    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
-    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>',
-    book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>',
-    activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>',
-    checklist: '<polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
-    bulb: '<path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>',
-    dots: '<circle cx="12" cy="12" r="1.6"></circle><circle cx="5" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle>',
-    search: '<circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
-    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>',
-    sun: '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>',
-    burger: '<line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line>',
-    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',
-    star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"></polygon>',
-    warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
-    close: '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>',
-    // Zeichen der Apps — wörtlich wie auf den Dashboard-Kacheln.
-    "app-customers": '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
-    "app-tickets": '<path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>',
-    "app-doku": '<rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line>',
-    "app-know": '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>',
-    "app-runbooks": '<polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
-    "app-status": '<path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>',
-    "app-emergency": '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
-    "app-pass": '<circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path>',
-    "app-share": '<circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>',
-    "app-convert": '<path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path>',
-    "app-lookup": '<circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
-    "app-speak": '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>',
-    "app-go": '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>',
-    "app-labels": '<rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><line x1="14" y1="14" x2="21" y2="14"></line><line x1="14" y1="21" x2="21" y2="21"></line><line x1="17.5" y1="14" x2="17.5" y2="21"></line>',
-    "app-sites": '<rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><circle cx="6.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle><circle cx="9" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle>',
-    "app-profile": '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',
-    "app-settings": '<circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>',
-  };
+  // Aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08): eine Strichstärke, 24er Raster,
+  // currentColor. dialog.js lädt icons.js mit, falls das Script-Tag in einer App noch fehlt. Ein
+  // unbekanntes Zeichen (Modul vom Server ohne eigenes Zeichen) bleibt ein leerer Rahmen, damit die
+  // Zeile nicht springt.
   function icon(name, size, filled) {
-    const px = size || 16;
-    return (
-      '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="' +
-      (filled ? "currentColor" : "none") +
-      '" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      (ICONS[name] || "") +
-      "</svg>"
-    );
+    const set = window.stackIcon;
+    if (!set) return "";
+    const opts = filled ? { filled: true } : undefined;
+    return set.has(name) ? set(name, size || 16, opts) : set.svg("", size || 16);
   }
 
   // el() baut ausschließlich aus festen Zeichenketten dieser Datei. Alles, was
@@ -996,7 +957,10 @@
     }
 
     if (!apiAvailable) return;
-    actionsHost.appendChild(el('<div class="shell-menu-label">Wird geladen …</div>'));
+    // Ladewort aus dialog.js (TX-14); el() bekommt nur die feste Hülle, das Wort kommt über textContent.
+    const loadingLabel = el('<div class="shell-menu-label"></div>');
+    loadingLabel.textContent = (window.stackText && window.stackText.LOADING) || "Lädt …";
+    actionsHost.appendChild(loadingLabel);
     try {
       const data = await api("/api/console/customers/" + encodeURIComponent(customer.id) + "/quick");
       actionsHost.textContent = "";
@@ -2140,6 +2104,7 @@
     }
 
     if (!buildShell()) return;
+    watchViews();
     announceCustomer();
     ensureDialog(); // im Hintergrund, damit das erste Strg+K sofort sitzt
     refreshNav();
@@ -2172,6 +2137,149 @@
   // Öffentliche Schnittstelle. window.stack ist von links.js eingefroren, also
   // ist window.stackShell die verbindliche Adresse; der Versuch, stack.shell zu
   // ergänzen, ist nur Bequemlichkeit und darf scheitern.
+  // --- Seitentitel und Fokus je Ansicht (AX-07) -----------------------------
+  // Jede Hash-Ansicht bekommt einen eigenen Titel „H1 · App · Marke“ (vorher hieß jeder doku-Reiter
+  // „Dokumentation · emha“), und wer über die Seitenleiste oder Reiter navigiert, landet mit dem Fokus
+  // auf der Überschrift der neuen Ansicht — Vorlesehilfen sagen sie an, der nächste Tab beginnt dort.
+  // Regeln: nie beim ersten Laden fokussieren, nie beim bloßen Neuzeichnen (nur nach einem Klick auf
+  // einen Navigationslink mit Adresswechsel), nie während jemand tippt, nie wenn die App den Fokus schon
+  // selbst in die Ansicht gesetzt hat. Apps mit eigenem Titel (tickets, customers, go, portal,
+  // know/handbuch; <html data-own-title>) bleiben unberührt — ebenso jede App, die den Titel nach dem
+  // Laden selbst ändert (erkannt am Unterschied zum zuletzt gesetzten Wert).
+  const OWN_TITLE_APPS = ["tickets", "customers", "go", "portal"];
+  function viewTitle(h1, app, brand) {
+    const h = String(h1 || "").replace(/\s+/g, " ").trim();
+    const parts = [];
+    if (h && h !== app && h !== brand) parts.push(h);
+    if (app) parts.push(app);
+    if (brand && brand !== app) parts.push(brand);
+    return parts.join(" · ");
+  }
+  let titleOwned =
+    OWN_TITLE_APPS.indexOf(appSlug) >= 0 || appSlug === "dashboard" ||
+    root.hasAttribute("data-own-title") || root.hasAttribute("data-no-title") ||
+    (appSlug === "know" && /\/handbuch/.test(location.pathname));
+  let lastTitle = null;
+  function viewHeading() {
+    const scope = document.querySelector("main:not(#scope-lock):not([hidden])") || document.body;
+    const list = scope.querySelectorAll(".view-header h1, .page-head h1, h1");
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].offsetParent !== null || list[i].getClientRects().length) return list[i];
+    }
+    return null;
+  }
+  function applyViewTitle() {
+    if (titleOwned || !stack || !appSlug) return;
+    const app = stack.appName(appSlug);
+    const brand = stack.name;
+    const base = viewTitle("", app, brand);
+    // Die App hat den Titel selbst gesetzt (vor uns oder seit unserem letzten Mal): er gehört ihr.
+    if ((lastTitle === null && document.title !== base) || (lastTitle !== null && document.title !== lastTitle)) {
+      titleOwned = true;
+      return;
+    }
+    const h1 = viewHeading();
+    const next = viewTitle(h1 ? h1.textContent : "", app, brand);
+    lastTitle = next;
+    if (document.title !== next) document.title = next;
+  }
+
+  // Navigationsabsicht: Klick (oder Enter) auf einen Link in Seitenleiste, Navigation oder Reiterleiste.
+  let navIntent = null; // { at, startHash, from, zone, wasTab, h1, h1Text, hashChanged }
+  const NAV_SCOPE = ".work-side, nav, [role='navigation'], [role='tablist'], .view-tabs, .page-tabs, .settings-nav";
+  function noteNavIntent(ev) {
+    const a = ev.target && ev.target.closest && ev.target.closest("a[href]");
+    if (!a || ev.defaultPrevented || ev.button > 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const zone = a.closest(NAV_SCOPE);
+    if (!zone || zone.closest("header.app-header") || zone.closest(".overlay, .shell-sheet")) return;
+    let url;
+    try { url = new URL(a.getAttribute("href"), location.href); } catch (err) { return; }
+    if (url.origin !== location.origin || url.pathname !== location.pathname || !url.hash || url.hash === location.hash) return;
+    const h1 = viewHeading();
+    navIntent = { at: Date.now(), startHash: location.hash, from: a, zone: zone, wasTab: !!a.closest("[role='tablist'], .view-tabs, .page-tabs") || a.getAttribute("role") === "tab", h1: h1, h1Text: h1 ? h1.textContent.trim() : "" };
+  }
+  function focusViewHeading() {
+    const intent = navIntent;
+    // Adresswechsel per hashchange oder per pushState/replaceState der App (kein hashchange-Ereignis).
+    if (!intent || !(intent.hashChanged || location.hash !== intent.startHash)) return;
+    if (Date.now() - intent.at > 3000) { navIntent = null; return; }
+    const h1 = viewHeading();
+    if (!h1) return; // die Ansicht ist noch nicht gezeichnet — nächster Durchlauf
+    const text = h1.textContent.trim();
+    // Reiter derselben Sache (gleiche Überschrift): der Fokus bleibt in der Reiterleiste (APG-Muster).
+    if (intent.wasTab && text === intent.h1Text) { navIntent = null; return; }
+    if (h1 === intent.h1 && text === intent.h1Text) return; // die alte Ansicht steht noch — nächster Durchlauf
+    navIntent = null;
+    const activeEl = document.activeElement;
+    if (typingTarget(activeEl)) return;
+    const stillOnNav = !activeEl || activeEl === document.body || activeEl === intent.from || (intent.zone && intent.zone.contains(activeEl)) || !document.contains(intent.from);
+    if (!stillOnNav) return; // die App hat den Fokus selbst gesetzt
+    putFocus(h1);
+    // Manche Ansichten zeichnen kurz danach noch einmal (Gerüst, dann Daten) und ersetzen die Überschrift —
+    // der Fokus fiele auf <body>. Bis zu 2 s lang folgt er deshalb der neuen Überschrift gleichen Wortlauts.
+    focusFollow = { text: h1.textContent.trim(), until: Date.now() + 2000 };
+  }
+  let focusFollow = null;
+  function putFocus(h1) {
+    if (!h1.hasAttribute("tabindex")) h1.setAttribute("tabindex", "-1");
+    h1.classList.add("is-view-focus");
+    h1.focus({ preventScroll: true });
+  }
+  function followFocus() {
+    const f = focusFollow;
+    if (!f) return;
+    if (Date.now() > f.until) { focusFollow = null; return; }
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body) {
+      if (!activeEl.classList || !activeEl.classList.contains("is-view-focus")) focusFollow = null; // jemand anderes hat den Fokus
+      return;
+    }
+    const h1 = viewHeading();
+    if (h1 && h1.textContent.trim() === f.text) putFocus(h1);
+  }
+  let viewQueued = false;
+  function scheduleView() {
+    if (viewQueued) return;
+    viewQueued = true;
+    setTimeout(() => {
+      viewQueued = false;
+      applyViewTitle();
+      focusViewHeading();
+      followFocus();
+    }, 60);
+  }
+  function watchViews() {
+    document.addEventListener("click", noteNavIntent, true);
+    window.addEventListener("hashchange", () => {
+      if (navIntent) navIntent.hashChanged = true;
+      scheduleView();
+    });
+    const main = document.querySelector("main") || document.body;
+    new MutationObserver(scheduleView).observe(main, { childList: true, subtree: true, characterData: true });
+    scheduleView();
+  }
+
+  // --- Unbekannte Hash-Route (RA-01) ---------------------------------------
+  // Eine Adresse, die es (nicht mehr) gibt — Tippfehler, altes Lesezeichen —, zeigte bisher eine leere
+  // Fläche oder sprang stumm um. Der Router einer App ruft im Rückfall-Zweig:
+  //   default: return stackShell.unknownRoute({ home: "#/" });
+  // Hinweis „Diese Ansicht gibt es nicht“ und Rückfall auf die Startansicht (location.replace: kein
+  // zusätzlicher Verlaufseintrag; der hashchange zeichnet die Startansicht). render: eigener Aufruf,
+  // falls der Router nicht auf hashchange hört. message: anderer Wortlaut (Endkundenseiten siezen).
+  function unknownRoute(opts) {
+    const o = opts || {};
+    const home = o.home || "#/";
+    const message = o.message || "Diese Ansicht gibt es nicht. Du siehst jetzt die Startansicht.";
+    if (window.stackDialog) window.stackDialog.notice(message);
+    const current = location.hash || "#";
+    if (current !== home && !(home === "#/" && (current === "#" || current === ""))) {
+      location.replace(home);
+    } else if (typeof o.render === "function") {
+      o.render();
+    }
+    return true;
+  }
+
   const shellApi = {
     openPalette: openPalette,
     openShortcutHelp: openShortcutHelp,
@@ -2179,6 +2287,9 @@
     followCustomer: followCustomer,
     toast: toast,
     refreshNav: refreshNav,
+    unknownRoute: unknownRoute,
+    // Titel nach einem Neuzeichnen ohne Adresswechsel sofort nachziehen (sonst nach ~60 ms von selbst).
+    updateViewTitle: applyViewTitle,
     // Die Apps des Menüs „Werkzeuge“ (ohne Rechtefilter): das Dashboard gruppiert seinen Filter „Werkzeuge“
     // danach, damit Filterzähler und Menü dieselbe Menge zeigen.
     toolboxSlugs: function () {

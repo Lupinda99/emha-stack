@@ -83,12 +83,11 @@
     { key: "tomorrow", label: "Morgen 8 Uhr" },
     { key: "week", label: "Nächste Woche" },
   ];
-  const BELL_ICON =
-    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg>';
-  const CLOSE_ICON =
-    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+  // Zeichen aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08), erst beim Zeichnen geholt.
+  const icon = (name, size) => {
+    const set = (typeof window !== "undefined" && window.stackIcon) || (typeof require === "function" ? require("./icons.js") : null);
+    return set ? set(name, size) : "";
+  };
 
   let button = null;
   let countEl = null;
@@ -319,7 +318,7 @@
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", "shell-bell-panel");
     button.setAttribute("aria-keyshortcuts", SHORTCUT.aria);
-    button.innerHTML = BELL_ICON;
+    button.innerHTML = icon("bell", 18);
     countEl = node("span", "shell-bell-count hidden");
     countEl.setAttribute("aria-hidden", "true");
     button.appendChild(countEl);
@@ -445,7 +444,7 @@
       closeBtn.type = "button";
       closeBtn.setAttribute("aria-label", "Schließen");
       closeBtn.setAttribute("data-focus-key", "close");
-      closeBtn.innerHTML = CLOSE_ICON;
+      closeBtn.innerHTML = icon("close", 18);
       closeBtn.addEventListener("click", close);
       head.appendChild(closeBtn);
       panelBody.appendChild(head);
@@ -532,7 +531,7 @@
   }
   function loading(body) {
     const wrap = node("div", "shell-bell-loading");
-    wrap.appendChild(node("span", "sr-only", "Lädt …"));
+    wrap.appendChild(node("span", "sr-only", (window.stackText && window.stackText.LOADING) || "Lädt …"));
     for (let i = 0; i < 3; i++) wrap.appendChild(node("div", "skeleton-block"));
     body.appendChild(wrap);
   }

@@ -7,7 +7,7 @@
 //      Zuletzt besucht …), Einträge unten. Fokus bleibt beim Neuaufbau erhalten (data-fid).
 //   2. Einklappen (Symbolleiste; bis 1319 px ohne eigene Wahl eingeklappt) und Speichern je Benutzer auf dem Server
 //      (Einstellung work-side-collapsed) mit localStorage-Cache gegen das Aufblitzen.
-//   3. Schublade unter 900 px: Knopf #work-side-open, Escape, Klick daneben und Navigation schließen sie, Fokusfalle,
+//   3. Schublade unter 900 px: Knopf #work-side-open (Zeichen „Leiste links“ + Wort „Bereiche“), Escape, Klick daneben und Navigation schließen sie, Fokusfalle,
 //      der Hauptbereich ist dabei inert.
 //   4. Stern: button.fav-star[data-fav] überall in der App — Zustand, Titel, Symbol, Umschalten und die Leiste.
 //   5. Verlauf: beim Öffnen eines Ziels (historyTarget) wird der Besuch entprellt an den Server gemeldet.
@@ -35,20 +35,15 @@
 (function (globalRoot) {
   "use strict";
 
-  // --- Symbole (Inline-SVG im Strichstil des Stacks) -----------------------------------------
+  // --- Symbole: aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08) -----------------------------
+  // Die Schlüssel bleiben die bisherigen (die Apps nennen sie im Modell: icon: "dash", "alert" …), die Formen
+  // kommen aus dem Satz. Eigene Zeichen einer App (cfg.icons: Name → SVG-Inhalt) laufen durch denselben Rahmen.
+  const iconSet = globalRoot.stackIcon || (typeof module !== "undefined" && module.exports ? require("./icons.js") : null);
+  const P = (iconSet && iconSet.paths) || {};
   const ICONS = {
-    dash: '<rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/>',
-    devices: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
-    alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
-    building: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/>',
-    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-    tool: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>',
-    star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
-    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-    down: '<path d="m6 9 6 6 6-6"/>',
-    left: '<path d="m15 18-6-6 6-6"/>',
-    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    dash: P.dashboard, devices: P.devices, alert: P.warn, building: P.building, gear: P.gear, tool: P.tool,
+    star: P.star, clock: P.clock, down: P["chevron-down"], left: P["chevron-left"], menu: P.menu, close: P.close,
+    panel: P["panel-left"],
   };
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -57,8 +52,9 @@
   const pathOf = (hash) => String(hash || "").split("?")[0];
 
   // --- Markup (rein: Daten → HTML, ohne DOM; geprüft in shared/work-shell.test.js) ------------------
+  // Größe setzt tokens.css (16 px in der Leiste); die Angabe hier ist nur der Rückfall ohne Stile.
   function svgHtml(icons, name, cls) {
-    return `<svg${cls ? ` class="${cls}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ""}</svg>`;
+    return iconSet ? iconSet.svg(icons[name] || "", 16, cls ? { cls } : undefined) : "";
   }
   // Zahl am Eintrag: neutral, mit tone "danger" rot — dann steht ein Zeichen (glyph) davor, nie nur die Farbe. Eine Zahl 0
   // zeigt nur, wer showZero setzt. Der sr-only-Text sagt Vorlesehilfen, was die Zahl ist.
@@ -90,9 +86,12 @@
   }
 
   const DEFAULT_LABELS = {
-    title: "Navigation",
-    closeDrawer: "Navigation schließen",
-    openDrawer: "Navigation öffnen",
+    // Die Schublade heißt sichtbar „Bereiche“ (Knopf in der Kopfleiste unter 900 px, Kopf der Schublade) — so
+    // unterscheidet sie sich vom App-Menü der Shell (Zeichen „menu“), DK-11/TK-09/ID-07.
+    title: "Bereiche",
+    drawerButton: "Bereiche",
+    closeDrawer: "Bereiche schließen",
+    openDrawer: "Bereiche öffnen",
     main: "Bereiche",
     bottom: "Pflege",
     collapse: "Seitenleiste einklappen",
@@ -219,6 +218,15 @@
       else if (focus && opener) opener.focus({ preventScroll: true });
     }
     function closeDrawer(focusOpener) { if (state.drawer) setDrawer(false, focusOpener); }
+    // Der Knopf bekommt ein eigenes Zeichen (Leiste links) und ein sichtbares Wort — vorher dasselbe ☰ wie das
+    // App-Menü daneben, nur das aria-label unterschied die beiden. Das Markup der App (id, aria-controls,
+    // aria-expanded) bleibt, nur der Inhalt wird ersetzt.
+    if (opener && typeof opener.querySelector === "function" && !opener.hasAttribute("data-ws-label")) {
+      opener.innerHTML = `${svg("panel")}<span class="work-drawer-label">${esc(labels.drawerButton)}</span>`;
+      opener.setAttribute("data-ws-label", "");
+      opener.setAttribute("aria-label", labels.openDrawer);
+      opener.title = labels.openDrawer;
+    }
     if (opener) opener.addEventListener("click", () => setDrawer(!state.drawer, true));
     if (backdrop) backdrop.addEventListener("click", () => closeDrawer(true));
     doc.addEventListener("keydown", (ev) => {
@@ -270,7 +278,7 @@
       const f = cfg.parseFav && cfg.parseFav(btn.dataset.fav);
       if (!f) return;
       const on = keys.has(f.key);
-      if (!btn.querySelector("svg")) btn.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 24 24" aria-hidden="true">${icons.star}</svg>`);
+      if (!btn.querySelector("svg")) btn.insertAdjacentHTML("afterbegin", svg("star"));
       btn.setAttribute("aria-pressed", String(on));
       btn.setAttribute("aria-label", "Favorit");
       btn.title = on ? labels.favoriteOn : labels.favoriteOff;

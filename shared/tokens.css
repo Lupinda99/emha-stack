@@ -4651,3 +4651,55 @@ main.page-work {
 @media screen and (min-width: 1181px) {
   .work-shell > main:not(:has(.work-body.is-fit)) { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
 }
+
+/* ============================================================================
+   Design-Welle 2, Paket shared-js: Bausteine der gemeinsamen Helfer
+   (shared/icons.js, copy.js, dialog.js, work-shell.js, app-shell.js; API.md)
+   Nur Ergänzungen — Umbau und Einordnung in die Abschnitte oben macht shared-css.
+   ============================================================================ */
+
+/* Zeichen aus stackIcon(): nie gequetscht, in Zeile mit Text mittig. */
+.stack-icon { flex: none; vertical-align: middle; }
+
+/* Knopf der Bereichsleiste in der Kopfleiste (work-shell.js, DK-11/TK-09/ID-07): eigenes Zeichen
+   „Leiste links" und sichtbares Wort, damit er sich vom App-Menü (☰) unterscheidet. */
+.work-drawer-btn[data-ws-label] {
+  width: auto;
+  gap: 6px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.work-drawer-btn[data-ws-label] > svg { width: 18px; height: 18px; }
+@media (max-width: 640px) {
+  .work-drawer-btn[data-ws-label] { width: auto; padding: 0 var(--space-2); }
+}
+
+/* Kopieren (copy.js, WZ-03): Häkchen plus Wort. Reine Zeichenknöpfe zeigen „Kopiert" als kleine Marke
+   über dem Knopf, damit nichts daneben verrutscht. Zustand nie nur über Farbe: Zeichen und Wort. */
+.is-copied { position: relative; color: var(--ok); }
+.copy-flag {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--surface);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Ladezeile (stackText.loading, TX-14). */
+.stack-loading { margin: 0; padding: var(--space-3) 0; }
+.stack-loading-row > td { text-align: center; }
+
+/* Überschrift, die app-shell.js nach einer Navigation fokussiert (AX-07): kein Rahmen bei Mausnavigation,
+   mit Tastatur bleibt der Fokusring (:focus-visible). */
+.is-view-focus:focus:not(:focus-visible) { outline: none; }

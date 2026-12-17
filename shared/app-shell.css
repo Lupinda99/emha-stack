@@ -74,7 +74,7 @@
    Reihe neben Kundenchip, Suche und Konto nicht mehr passt, und unter 1280px
    immer (Media-Block „Tablet" unten). Reicht selbst die volle Breite nicht, schiebt sich die Reihe
    waagerecht (ohne sichtbare Rollleiste); die Seite scrollt nie zur Seite. */
-.app-header.nav-below { flex-wrap: wrap; row-gap: 0; }
+.app-header.nav-below { flex-wrap: wrap; row-gap: 0; padding-top: var(--space-2); }
 /* Die Leiste löst sich auf, damit die Reihe die volle Breite der Kopfleiste
    bekommt und nicht nur den Platz zwischen Marke und Konto. */
 .app-header.nav-below .shell-bar { display: contents; }
@@ -591,7 +591,9 @@
   /* Zweizeilige Leiste: unter dem Konto-Knopf beginnt sofort die Bereichszeile. Der Balken für
      „Ort im Kontomenü“ sitzt deshalb an der Unterkante IM Knopf statt darunter. */
   .account-btn[aria-current="page"]::after { bottom: 0; }
-  .app-header { flex-wrap: wrap; row-gap: 0; }
+  /* Innenabstand oben (DK-11/RA-10, Welle 2): ohne ihn klebte die erste Zeile an der Oberkante, und die
+     Zahl an der Glocke (top: -5px) ragte über den Rand hinaus. */
+  .app-header { flex-wrap: wrap; row-gap: 0; padding-top: var(--space-2); }
   .app-header .shell-bar { display: contents; }
   .app-header .shell-tools { margin-left: auto; }
   .app-header .shell-nav {
@@ -659,8 +661,15 @@
   .app-header .brand > a:last-child { overflow: hidden; text-overflow: ellipsis; }
   .app-header .brand:has(> .sep) > a:first-child,
   .app-header .brand:has(> .sep) > .sep:first-of-type { display: none; }
-  .app-header > nav { order: 2; flex: 0 0 auto; flex-wrap: nowrap; gap: var(--space-1); }
-  .app-header > .shell-bar { order: 3; }
+  /* Reihenfolge wie am Desktop (RA-10/ID-07, Welle 2): Glocke und Suche, dann der Konto-Avatar, ganz
+     außen das App-Menü. Vorher stand der Avatar vor Glocke und Suche und war das auffälligste Element.
+     Dafür lösen sich Leiste und Werkzeuggruppe auf (display: contents), ihre Knöpfe werden Geschwister
+     der Konto-nav und lassen sich einzeln ordnen. */
+  .app-header > .shell-bar,
+  .app-header > .shell-bar > .shell-tools { display: contents; }
+  .app-header > .shell-bar > .shell-tools > * { order: 3; flex: 0 0 auto; }
+  .app-header > nav { order: 4; flex: 0 0 auto; flex-wrap: nowrap; gap: var(--space-1); }
+  .app-header > .shell-bar > .shell-tools > .shell-burger { order: 5; }
   .app-header #theme-toggle { display: none; }
   .shell-search { padding: 0; width: 44px; justify-content: center; }
   /* Die Leiste (Glocke, Suche, Menü; der Kundenchip steht in eigener Zeile) wächst
@@ -671,6 +680,9 @@
      App-Name mit „…" (Regel oben, .brand min-width:0). */
   .shell-bar { flex: 0 0 auto; justify-content: flex-end; }
   .shell-tools { gap: var(--space-1); }
+  /* Leere Plätze (Kundenchip steht in eigener Zeile, Glocke vor der API-Antwort) nehmen keinen Abstand. */
+  .app-header > .shell-bar > .shell-tools > .shell-customer-slot,
+  .app-header > .shell-bar > .shell-tools > .shell-bell-slot:empty { display: none; }
 
   /* top und nicht 0 — die Kopfleiste klebt selbst bei 0 und liegt mit z-index
      80 darüber. Bei gleichem top wäre die Kundenzeile beim ersten Scrollen
