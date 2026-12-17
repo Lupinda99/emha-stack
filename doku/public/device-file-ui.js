@@ -176,9 +176,9 @@ function defRow(label, value, html) {
 
 // --- Karte: Schrankgerät (devices) -------------------------------------------------------------
 
-// Seit der Abschluss-Fixrunde (F1) nur noch eingebettet: Kunde › Geräte › Zeile „nur Schrank"
-// (#/kunden/:id/geraete/r<id>, device-page-ui.js renderRackDevicePage) zeichnet hier in opts.container.
-// Die eine H1 der Seite ist der Kundenname im Kundenkopf (withCustomerTabs); der Gerätename ist H2 (Abnahme Welle 2, H7).
+// Kunde › Geräte › Zeile „nur Schrank" (#/kunden/:id/geraete/r<id>, device-page-ui.js renderRackDevicePage) zeichnet hier
+// in opts.container. Seit Design-Welle 3 (DK-03) hat die Seite wie die Agent-Geräteseite einen eigenen Kopf (Pfad Kunden ›
+// Kunde › Geräte › Name, H1 = Gerätename, ein Stern, ein Mehr-Menü) und steht nicht mehr im Kundenrahmen.
 async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}) {
   const d = detail.device;
   const target = opts.container || view;
@@ -190,16 +190,13 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
 
   target.innerHTML = `
     <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
-    <div class="dev-head">
-      <div>
-        <div class="page-title-line">
-          <h2 class="dev-title">${escapeHtml(d.name)}</h2>
-          <!-- Stern wie auf der Geräteseite (Live-Check B1): Schlüssel = Routenschlüssel r<id>. -->
-          <button type="button" class="fav-star" data-fav="device:${escapeHtml(customerId)}:${escapeHtml(key)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${typeof dpIcon === "function" ? dpIcon("star", 18) : ""}</button>
-        </div>
-        <div class="dev-meta">${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")} · Schrankgerät ohne Doku-Datensatz</div>
-      </div>
-      <div class="cluster">
+    ${pageHeadHtml({
+      crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`], d.name],
+      title: d.name, viewTitle: `${d.name} · ${customer.name}`,
+      // Stern wie auf der Geräteseite (Live-Check B1): Schlüssel = Routenschlüssel r<id>.
+      lineHtml: `<button type="button" class="fav-star" data-fav="device:${escapeHtml(customerId)}:${escapeHtml(key)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${typeof dpIcon === "function" ? dpIcon("star", 18) : ""}</button>`,
+      statusHtml: `<span class="muted">${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")}</span>${stateBadge("unknown", "Kein RMM-Agent")}<span class="muted">Schrankgerät ohne Doku-Datensatz</span>`,
+      actions: `
         ${ticketHref ? `<span id="dev-ticket-new"></span>` : ""}
         ${moreMenuHtml([
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
@@ -207,9 +204,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
           { label: "Bearbeiten", href: `#/schrank/${d.rack_id}?geraet=${d.id}` },
           // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
-        ])}
-      </div>
-    </div>
+        ])}` })}
 
     <div class="device-file-grid">
       <section class="card" data-fold="stammdaten">
@@ -238,7 +233,6 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
       ${renderAuditCard(detail.audit)}
     </div>
   `;
-  if (typeof syncCustomerViewTitle === "function") syncCustomerViewTitle(d.name);
   wireFolds();
   target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
   mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-primary");
