@@ -71,7 +71,7 @@
 }
 .audit-table td, .audit-table.is-compact td { vertical-align: top; }
 /* Protokoll: die Umschalter-Leiste (Einstellungen / Alle Apps) klebte an der Karte bzw. am Filter darunter. */
-#view .toolbar:has(> .segmented) { margin-bottom: var(--space-3); }
+#view .audit-switch { margin-bottom: var(--space-3); }
 /* Karten und Falten, die das Protokoll ohne Hülle untereinander setzt: Abstand wie in .stack-lg. */
 #view > .card + .card, #view > .card + .fold, #view > .fold + .card { margin-top: var(--space-4); }
 #view > .card > .cluster + .facts, #view > .card > p + .facts { margin-top: var(--space-4); }
@@ -238,7 +238,7 @@
 
 /* Unternehmen › Eigene freie Tage: Beschriftung über dem Feld (Von/Bis hingen links neben dem Datumsfeld und
    wurden überdeckt), Luft über der Gruppe und über „Freien Tag hinzufügen“. */
-fieldset.field-group:has(> #free-days) { margin-top: var(--space-5); }
+.field-group:has(> #free-days) { margin-top: var(--space-5); }
 [data-free-day] { align-items: end; }
 [data-free-day] .field > label { display: grid; gap: var(--space-1); }
 #free-days + .toolbar { margin-top: var(--space-3); }

@@ -1528,7 +1528,7 @@
   function auditSwitchHtml(active) {
     const btn = (id, label, hash) =>
       '<button type="button" class="seg-btn' + (active === id ? " is-active" : "") + '" aria-pressed="' + (active === id) + '" data-audit-view="' + hash + '">' + label + "</button>";
-    return '<div class="toolbar"><div class="segmented" role="group" aria-label="Protokoll">' +
+    return '<div class="toolbar audit-switch"><div class="segmented" role="group" aria-label="Protokoll">' +
       btn("settings", "Einstellungen", "#/protokoll") + btn("alle", "Alle Apps", "#/protokoll/alle") + "</div></div>";
   }
   function wireAuditSwitch() {
