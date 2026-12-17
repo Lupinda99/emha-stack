@@ -39,7 +39,7 @@ const channel = (extra = {}) => ({
 const opts = (extra = {}) => ({ channel: null, kinds: KINDS, events: EVENTS, defaults: DEFAULTS, customers: { list: [{ id: "c-100", name: "Musterbau GmbH", number: "K-1001" }, { id: "c-200", name: "Beispiel AG", number: "K-1002" }], error: null }, selected: [], keyAvailable: true, ...extra });
 
 test("Zustand steht als Wort mit Zeichen: ✓ aktiv, ! fehlerhaft, ✕ abgeschaltet (– ohne Fehler)", () => {
-  assert.match(UI.stateBadge(channel()), /st-ok">✓ aktiv</);
+  assert.match(UI.stateBadge(channel()), /st-ok is-quiet">✓ aktiv</);
   assert.match(UI.stateBadge(channel({ state: "fehlerhaft", failCount: 1, lastError: "HTTP 500 (x)" })), /st-warn">! fehlerhaft</);
   assert.match(UI.stateBadge(channel({ active: false, state: "abgeschaltet", lastError: "HTTP 404 (x)" })), /st-crit">✕ abgeschaltet</);
   assert.match(UI.stateBadge(channel({ active: false, state: "abgeschaltet" })), /class="badge">– abgeschaltet</);

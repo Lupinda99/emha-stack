@@ -90,13 +90,13 @@ test("Mail-Fehler: bekannte rohe Meldungen werden deutsch, das Original bleibt",
   assert.deepEqual(friendlyMailError(null), { text: "", raw: "" });
 });
 
-test("Systemansicht: Vorgabe ist „Braucht Aufmerksamkeit“ (fällig oder nicht protokolliert)", () => {
+test("Systemansicht: Vorgabe ist „Fällig oder nicht protokolliert“", () => {
   const win = {};
   vm.runInNewContext(read("system.js"), { window: win });
   const UI = win.settingsSystem;
   const rows = [{ state: "faellig" }, { state: "ok" }, { state: "ohne-intervall" }, { state: "offen" }];
   assert.deepEqual(UI.filterRows(rows, "aufmerksamkeit").map((r) => r.state), ["faellig", "offen"]);
-  assert.match(UI.tableHtml([], (s) => s, "aufmerksamkeit"), /Nichts braucht Aufmerksamkeit/);
+  assert.match(UI.tableHtml([], (s) => s, "aufmerksamkeit"), /Nichts ist fällig oder unprotokolliert/);
   assert.match(read("system.js"), /let filter = "aufmerksamkeit";/);
 });
 

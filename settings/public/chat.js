@@ -25,7 +25,7 @@
       return ch.lastError ? '<span class="badge st-crit">✕ abgeschaltet</span>' : '<span class="badge">– abgeschaltet</span>';
     }
     if (ch.state === "fehlerhaft") return '<span class="badge st-warn">! fehlerhaft</span>';
-    return '<span class="badge st-ok">✓ aktiv</span>';
+    return '<span class="st-text st-ok is-quiet">✓ aktiv</span>';
   }
 
   function customersLabel(ch, esc) {
@@ -40,8 +40,7 @@
     if (!channels.length) {
       return (
         '<div class="empty-state"><h3>Noch kein Kanal</h3>' +
-        "<p>Ohne Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich nach Teams, Slack, Mattermost, Discord, ntfy oder an feste E-Mail-Adressen — und ist Ziel für Monitoring-Alarme und RMM-Benachrichtigungen.</p>" +
-        '<button type="button" class="btn btn-secondary" id="chat-new-empty">' + PLUS + " Kanal anlegen</button></div>"
+        "<p>Ohne Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich nach Teams, Slack, Mattermost, Discord, ntfy oder an feste E-Mail-Adressen — und ist Ziel für Monitoring-Alarme und RMM-Benachrichtigungen. Den ersten Kanal legst du mit „Kanal anlegen“ über der Liste an.</p></div>"
       );
     }
     const rows = channels
@@ -160,8 +159,10 @@
       '<div class="cluster">' +
       '<button type="button" class="btn btn-ghost btn-sm" data-chat-events="all">Alle wählen</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-chat-events="none">Keine</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-chat-events="default">Vorgabe wählen</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-chat-save-defaults>Auswahl als Vorgabe für neue Kanäle merken</button></div>' +
+      '<div class="more-menu"><button type="button" class="btn btn-ghost btn-sm" data-more-menu aria-haspopup="menu" aria-expanded="false" aria-controls="chat-events-more" aria-label="Weitere Aktionen für die Auswahl">' + stackIcon("more", 16) + "</button>" +
+      '<div class="more-menu-list menu is-left" id="chat-events-more" role="menu" hidden>' +
+      '<button type="button" class="menu-item" role="menuitem" data-chat-events="default">Vorgabe wählen</button>' +
+      '<button type="button" class="menu-item" role="menuitem" data-chat-save-defaults>Auswahl als Vorgabe für neue Kanäle merken</button></div></div></div>' +
       '<div class="chat-events">' + eventGroupsHtml(o.events, chosen, esc) + "</div></fieldset>" +
       '<fieldset class="field-group" data-error-for="customers"><legend>Kunden (optional)</legend>' +
       '<p class="hint">Ohne Auswahl kommen Ereignisse zu allen Kunden. Mit Auswahl nur Ereignisse, die zu einem dieser Kunden gehören — Ereignisse ohne Kundenbezug werden dann nicht gesendet.</p>' +
@@ -224,8 +225,6 @@
     function renderList() {
       listEl.innerHTML = listHtml(state.channels, builders);
       alertsEl.innerHTML = alertsHtml(state.channels, builders);
-      const empty = listEl.querySelector("#chat-new-empty");
-      if (empty) empty.addEventListener("click", () => openEditor(null));
     }
 
     async function run(path, method, message) {

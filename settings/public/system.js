@@ -8,18 +8,24 @@
 
   // Vorgabe „Braucht Aufmerksamkeit“ (fällig oder nicht protokolliert): von rund 90 Zeilen bleiben die, um
   // die sich jemand kümmern muss; „Alle“ zeigt wie bisher alles (W1-S, Audit 2026-11-13).
+  // Die Auswahl nennt, was sie zeigt, und die Zahl dahinter: „Fällig oder nicht protokolliert (8)“ steht neben der
+  // Zusammenfassung „nichts fällig · 8 nicht protokolliert“ ohne Widerspruch (W3 RA-11).
   const FILTERS = [
-    ["aufmerksamkeit", "Braucht Aufmerksamkeit"],
+    ["aufmerksamkeit", "Fällig oder nicht protokolliert"],
     ["", "Alle"],
     ["faellig", "Fällig"],
     ["offen", "Nicht protokolliert"],
   ];
+  function filterLabel(rows, [value, label]) {
+    return label + " (" + filterRows(rows, value).length + ")";
+  }
 
-  // Zustand als Wort mit Zeichen (nie nur Farbe).
+  // Zustand als Wort mit Zeichen (nie nur Farbe). „ok ist leise“: aktuell und „nur bei Verdacht“ sind gedämpfter Text,
+  // Pillen nur für das, was Aufmerksamkeit braucht.
   function stateBadge(row) {
     if (row.state === "faellig") return '<span class="badge st-warn">! fällig</span>';
-    if (row.state === "ok") return '<span class="badge st-ok">✓ aktuell</span>';
-    if (row.state === "ohne-intervall") return '<span class="badge">– nur bei Verdacht</span>';
+    if (row.state === "ok") return '<span class="st-text st-ok is-quiet">✓ aktuell</span>';
+    if (row.state === "ohne-intervall") return '<span class="st-text st-none">– nur bei Verdacht</span>';
     return '<span class="badge">– nicht protokolliert</span>';
   }
 
@@ -34,7 +40,7 @@
       .map((r) =>
         "<tr>" +
         '<th scope="row"><code>' + esc(r.name) + "</code></th>" +
-        "<td>" + esc(r.zweck) + "</td>" +
+        '<td class="sys-zweck">' + esc(r.zweck) + "</td>" +
         '<td class="nowrap">' + (r.last ? day(r.last) + (r.kind === "erfasst" ? ' <span class="muted small">(erfasst)</span>' : "") : "—") + "</td>" +
         '<td class="nowrap">' + (r.ageDays == null ? "—" : days(r.ageDays)) + "</td>" +
         '<td class="nowrap">' + (r.intervallTage ? days(r.intervallTage) : "bei Verdacht") + (r.state === "faellig" ? '<div class="muted small">fällig seit ' + day(r.dueAt) + "</div>" : "") + "</td>" +
@@ -45,10 +51,10 @@
 
   function summaryHtml(s) {
     const parts = [];
-    parts.push(s.faellig ? '<strong>! ' + s.faellig + " fällig</strong>" : "✓ nichts fällig");
+    parts.push(s.faellig ? '<strong>! ' + s.faellig + " fällig</strong>" : '<span class="st-text st-ok is-quiet">✓ nichts fällig</span>');
+    if (s.offen) parts.push("– " + s.offen + " nicht protokolliert");
     parts.push("✓ " + s.ok + " aktuell");
     if (s.ohneIntervall) parts.push("– " + s.ohneIntervall + " nur bei Verdacht");
-    if (s.offen) parts.push("– " + s.offen + " nicht protokolliert");
     return '<p class="small" id="sys-rot-summary">' + parts.join(" · ") + "</p>";
   }
 
@@ -61,7 +67,7 @@
   }
 
   function tableHtml(rows, esc, filter) {
-    if (!rows.length) return '<div class="empty-state"><p>' + (filter === "aufmerksamkeit" ? "✓ Nichts braucht Aufmerksamkeit. Mit „Alle“ siehst du jeden Schlüssel." : "Keine Schlüssel in dieser Auswahl.") + "</p></div>";
+    if (!rows.length) return '<div class="empty-state"><p>' + (filter === "aufmerksamkeit" ? "✓ Nichts ist fällig oder unprotokolliert. Mit „Alle“ siehst du jeden Schlüssel." : "Keine Schlüssel in dieser Auswahl.") + "</p></div>";
     return (
       '<div class="table-wrap"><table class="data-table"><thead><tr>' +
       '<th scope="col">Schlüssel</th><th scope="col">Zweck</th><th scope="col">Letzte Rotation</th><th scope="col">Alter</th><th scope="col">Intervall</th><th scope="col">Zustand</th>' +
@@ -86,10 +92,10 @@
       '<div class="stack">' +
       '<p class="muted small">Aus dem Rotationsprotokoll auf dem Server, nie aus der Konfiguration selbst; Werte sind hier nie sichtbar. Rotiert wird auf dem Server mit den mitgelieferten Rotationsskripten (Anleitung im <a href="' + window.stack.url("know") + '/handbuch/betrieb">Handbuch</a>); sie tragen jede Rotation selbst ein.</p>' +
       noticeHtml(data, esc) +
-      '<section class="card stack" aria-labelledby="sys-rot-h"><div class="card-head"><h2 id="sys-rot-h">Schlüsselrotation</h2></div>' +
+      '<section class="card stack" aria-label="Rotationsstand der Schlüssel">' +
       summaryHtml(data.summary) +
       '<div class="toolbar"><label for="sys-rot-filter" class="sr-only">Auswahl</label><select id="sys-rot-filter">' +
-      FILTERS.map(([v, l]) => '<option value="' + v + '"' + (v === filter ? " selected" : "") + ">" + l + "</option>").join("") +
+      FILTERS.map((f) => '<option value="' + f[0] + '"' + (f[0] === filter ? " selected" : "") + ">" + filterLabel(data.rows, f) + "</option>").join("") +
       "</select></div>" +
       '<div id="sys-rot-table">' + tableHtml(filterRows(data.rows, filter), esc, filter) + "</div>" +
       "</section></div>";
@@ -100,5 +106,5 @@
     });
   }
 
-  window.settingsSystem = { render, rowsHtml, summaryHtml, noticeHtml, tableHtml, filterRows, stateBadge };
+  window.settingsSystem = { render, rowsHtml, summaryHtml, noticeHtml, tableHtml, filterRows, stateBadge, filterLabel, FILTERS };
 })();

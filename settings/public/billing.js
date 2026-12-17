@@ -29,17 +29,16 @@
 
     function statusHtml(t) {
       if (!t.active) return '<span class="badge">– Inaktiv</span>';
-      if (!t.capabilities.push) return '<span class="badge st-ok">✓ bereit</span>';
+      if (!t.capabilities.push) return '<span class="st-text st-ok is-quiet">✓ bereit</span>';
       if (!t.hasSecret) return '<span class="badge">– Schlüssel fehlt (Demo-Modus)</span>';
-      if (t.checkOk === true) return `<span class="badge st-ok">✓ verbunden</span> <span class="muted">geprüft ${esc(fmtDate(t.checkedAt))}</span>`;
+      if (t.checkOk === true) return `<span class="st-text st-ok is-quiet">✓ verbunden</span> <span class="muted">geprüft ${esc(fmtDate(t.checkedAt))}</span>`;
       if (t.checkOk === false) return `<span class="badge st-crit">✕ Fehler</span> <span class="muted">${esc(t.checkError || "")}</span>`;
       return '<span class="badge">– nicht geprüft</span>';
     }
 
     function renderList() {
       if (!state.templates.length) {
-        listEl.innerHTML = '<div class="empty-state"><h3>Noch keine Vorlage</h3><p>Ohne Vorlage exportiert der Service Desk Abrechnungsläufe nur als PDF-Beleg.</p><button type="button" class="btn btn-secondary" id="bt-new-empty">Vorlage anlegen</button></div>';
-        listEl.querySelector("#bt-new-empty")?.addEventListener("click", () => openEditor(null));
+        listEl.innerHTML = '<div class="empty-state"><h3>Noch keine Vorlage</h3><p>Ohne Vorlage exportiert der Service Desk Abrechnungsläufe nur als PDF-Beleg. Mit „Vorlage anlegen“ über der Liste legst du die erste an.</p></div>';
         return;
       }
       listEl.innerHTML = `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Exportvorlagen</caption>

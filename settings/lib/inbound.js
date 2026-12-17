@@ -13,6 +13,7 @@
 // accepting:false (z. B. TICKETS_IMAP_* gesetzt) wird nicht abgerufen.
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
+const { appName } = require("@emha/stack-core/app-names");
 const connector = require("./connector");
 
 const POLL_INTERVAL_MS = 60 * 1000;
@@ -205,7 +206,7 @@ async function pollOnce(db, options = {}) {
     // falschen Schlüssel alle Mails verloren.
     if (res.status === 401 || res.status === 403 || res.status === 404) {
       result.retry += 1;
-      throw new Error(`tickets lehnt ab (${res.status}) — Dienst-Schlüssel (SERVICE_PUBKEYS) bei tickets und settings aktuell?`);
+      throw new Error(`${appName("tickets")} lehnt ab (${res.status}) — Dienst-Schlüssel (SERVICE_PUBKEYS) bei ${appName("tickets")} und ${appName("settings")} aktuell?`);
     }
     if (res.status >= 400 && res.status < 500) {
       const body = await res.text().catch(() => "");

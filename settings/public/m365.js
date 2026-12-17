@@ -27,7 +27,7 @@
 
     function statusBadge(t) {
       if (!t.tenantId) return '<span class="badge st-warn">– Wartet auf Zustimmung</span>';
-      if (t.consentState === "granted" && !t.lastError) return '<span class="badge st-ok">✓ Verbunden</span>';
+      if (t.consentState === "granted" && !t.lastError) return '<span class="st-text st-ok is-quiet">✓ Verbunden</span>';
       if (t.consentState === "granted") return '<span class="badge st-crit">! Fehler beim letzten Abruf</span>';
       if (t.consentState === "pending") return '<span class="badge st-warn">– Zustimmung noch nicht bestätigt</span>';
       return '<span class="badge st-crit">! Fehler</span>';
@@ -41,7 +41,7 @@
       return (
         '<section class="card stack" data-fold="m365-app" aria-labelledby="m365-app-h">' +
         '<div class="card-head"><h2 id="m365-app-h">App-Registrierung</h2>' +
-        (cfg.configured ? '<span class="badge st-ok">✓ Eingerichtet</span>' : '<span class="badge">– Nicht eingerichtet</span>') +
+        (cfg.configured ? '<span class="st-text st-ok is-quiet">✓ Eingerichtet</span>' : '<span class="badge">– Nicht eingerichtet</span>') +
         "</div>" +
         '<p class="muted small">Eine mandantenfähige App in deinem eigenen Microsoft-Tenant (Entra ID → App-Registrierungen, „Konten in einem beliebigen Organisationsverzeichnis“). Die Kunden stimmen ihr einmal zu; Kundenpasswörter werden nie gebraucht. Anleitung: Handbuch → Einstellungen, Abschnitt Microsoft 365.</p>' +
         '<form id="m365-app-form" class="stack form-grid" novalidate>' +

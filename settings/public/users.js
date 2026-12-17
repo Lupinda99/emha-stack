@@ -183,7 +183,7 @@
     }
 
     function statusCell(u) {
-      return u.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>';
+      return u.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>';
     }
 
     function modsCell(u) {
@@ -365,21 +365,22 @@
     }
 
     // --- Panel: Benutzer anlegen / bearbeiten -------------------------------------------------
+    // Das Panel ist ein nicht-modales Seitenpanel (stackDialog.open mit drawer: true): die Liste dahinter bleibt
+    // bedienbar, Esc schließt, solange der Fokus im Panel steht. Ungespeicherte Änderungen (gemeinsame
+    // Speichern-Leiste) werden beim Schließen erst nachgefragt.
+    const isDirty = () => !!(panel && panel.saveBar && panel.saveBar.isDirty());
+    async function confirmDiscard() {
+      return window.stackDialog.confirm("Die Änderungen an diesem Benutzer sind noch nicht gespeichert. Panel trotzdem schließen?", { title: "Änderungen verwerfen?", confirmLabel: "Verwerfen und schließen" });
+    }
     async function closePanel() {
       if (!panel) return;
-      // Ungespeicherte Änderungen im Panel (gemeinsame Speichern-Leiste): erst nachfragen.
-      if (panel.saveBar && panel.saveBar.isDirty() && window.stackDialog &&
-        !(await window.stackDialog.confirm("Die Änderungen an diesem Benutzer sind noch nicht gespeichert. Panel trotzdem schließen?", { title: "Änderungen verwerfen?", confirmLabel: "Verwerfen und schließen" }))) return;
-      removePanel();
+      if (isDirty() && !(await confirmDiscard())) return;
+      if (panel) panel.el.close("close", { force: true });
     }
     // Sofort entfernen, ohne Nachfrage (Neuaufbau nach dem Speichern, Wechsel zu einem anderen Benutzer).
     function removePanel() {
       if (!panel) return;
-      if (panel.saveBar) panel.saveBar.detach();
-      panel.overlay.remove();
-      panel.el.remove();
-      panel = null;
-      if (window.stackDialog) window.stackDialog.release();
+      panel.el.close("remove", { force: true });
     }
 
     // Bereichswechsel per Adresse (Zurück-Taste, Lesezeichen): Panel schließen, mit derselben Rückfrage wie beim
@@ -471,15 +472,8 @@
       const readonly = Boolean(user && user.readonly);
       const scopeDraft = user ? ownScope(user.username) : null;
       const isSelf = user && me && user.username.toLowerCase() === String(me.username).toLowerCase();
-      const overlay = document.createElement("div");
-      overlay.className = "sidepanel-overlay";
-      const el = document.createElement("aside");
-      el.className = "sidepanel";
-      el.setAttribute("role", "dialog");
-      el.setAttribute("aria-modal", "true");
-      el.setAttribute("aria-labelledby", "su-panel-title");
       const title = isNew ? "Benutzer anlegen" : user.name || user.username;
-      el.innerHTML = `
+      const html = `
         <div class="sidepanel-head">
           <h2 id="su-panel-title">${esc(title)}</h2>
           <button type="button" class="icon-btn su-close" aria-label="Schließen">${stackIcon("close")}</button>
@@ -532,10 +526,24 @@
                 }`
           }
         </div>`;
-      document.body.appendChild(overlay);
-      document.body.appendChild(el);
-      panel = { el, overlay, user, opener };
-      overlay.addEventListener("click", closePanel);
+      let el = null;
+      el = window.stackDialog.open(html, {
+        drawer: true,
+        returnFocusTo: opener,
+        initialFocus: false,
+        // Esc (und jedes Schließen ohne force): bei offenen Änderungen erst nachfragen, dann erzwungen schließen.
+        beforeClose: (why) => {
+          if (why === "remove" || !isDirty()) return true;
+          confirmDiscard().then((ok) => { if (ok && panel && panel.el === el) el.close("close", { force: true }); });
+          return false;
+        },
+        onClose: () => {
+          if (!panel || panel.el !== el) return;
+          if (panel.saveBar) panel.saveBar.detach();
+          panel = null;
+        },
+      });
+      panel = { el, user, opener };
       el.querySelector(".su-close").addEventListener("click", closePanel);
       // Offboarding lebt in doku (Paket rmm-p1-offboarding); Host aus links.js, nie im Code.
       const offboard = el.querySelector(".su-offboard");
@@ -544,8 +552,6 @@
       } else if (offboard) {
         offboard.closest("p").remove();
       }
-      if (window.stackDialog) window.stackDialog.trap(el, { onClose: closePanel });
-      else el.addEventListener("keydown", (e) => e.key === "Escape" && closePanel());
 
       const result = el.querySelector(".su-result");
       const setResult = (html) => {
