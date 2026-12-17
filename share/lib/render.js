@@ -73,7 +73,6 @@ function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME 
   .file-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; }
   .file-row-size { color: var(--muted); font-size: 0.78rem; }
   .file-row-actions { display: flex; gap: 0.4rem; flex-shrink: 0; }
-  .file-row-actions .btn-icon { min-width: 44px; min-height: 44px; border-color: var(--control-border); }
   .file-list { margin: 0.8rem 0; text-align: left; }
   .zip-btn { width: 100%; margin: 0.6rem 0 0.2rem; }
   .qr-wrap { text-align: center; margin-top: 1rem; }
@@ -140,8 +139,8 @@ function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
         <span aria-hidden="true">${ICONS.file}</span>
         <span class="file-row-name">${escapeHtml(f.filename)}<br><span class="file-row-size">${formatSize(f.size)}</span></span>
         <span class="file-row-actions">
-          ${f.previewable ? `<a class="btn-icon" href="/d/${entry.token}/preview/${f.id}" target="_blank" rel="noopener" aria-label="Vorschau von ${escapeHtml(f.filename)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></a>` : ""}
-          <a class="btn-icon" href="/d/${entry.token}/files/${f.id}" aria-label="${escapeHtml(f.filename)} herunterladen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a>
+          ${f.previewable ? `<a class="btn-icon is-outlined is-touch" href="/d/${entry.token}/preview/${f.id}" target="_blank" rel="noopener" aria-label="Vorschau von ${escapeHtml(f.filename)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></a>` : ""}
+          <a class="btn-icon is-outlined is-touch" href="/d/${entry.token}/files/${f.id}" aria-label="${escapeHtml(f.filename)} herunterladen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a>
         </span>
       </div>`
     )

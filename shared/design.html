@@ -306,6 +306,20 @@
 &lt;button class="btn btn-danger"&gt;Löschen&lt;/button&gt;         Gefahr (.btn-danger-solid nur in der Rückfrage)
 &lt;button class="icon-btn"  aria-label="…"&gt;  44×44, in der Kopfleiste
 &lt;button class="btn-icon"  aria-label="…"&gt;  klein, rahmenlos, in einer Zeile</pre>
+    <h3 id="zeilenaktion">Gerahmter Zeichenknopf und Zeilenaktion</h3>
+    <p><code>.btn-icon.is-outlined</code> bekommt den Rand der Feldknöpfe – für Seiten, auf denen ein rahmenloses Zeichen
+       nicht als Knopf erkannt wird (Endkundenseiten wie die share-Download-Seite). <code>.btn-icon.is-touch</code> ist das
+       Maß einer Zeilenaktion mit Touch-Ausgleich: 44 × 44 px Fingerfläche statt der kompakten 30 px. Beide zusammen in
+       Dateizeilen (share-Akte und Download-Seite).</p>
+    <div class="demo">
+      <span class="cluster">
+        <a class="btn-icon is-outlined is-touch" href="#zeilenaktion" aria-label="Vorschau von rechnung.pdf"><span data-icon="eye"></span></a>
+        <a class="btn-icon is-outlined is-touch" href="#zeilenaktion" aria-label="rechnung.pdf herunterladen"><span data-icon="download"></span></a>
+      </span>
+      <button type="button" class="btn-icon is-outlined" aria-label="Kopieren" title="Kopieren"><span data-icon="copy"></span></button>
+    </div>
+<pre>&lt;a class="btn-icon is-outlined is-touch" href="…" aria-label="rechnung.pdf herunterladen"&gt;…&lt;/a&gt;   Zeilenaktion, gerahmt, 44 px
+&lt;button class="btn-icon is-outlined" aria-label="…"&gt;                                              nur gerahmt</pre>
     <div class="callout">
       Pro Ansicht genau <strong>eine</strong> primäre Schaltfläche. Sind zwei gleich wichtig, ist
       keine von beiden wichtig. Die Beschriftung sagt, was passiert — „Speichern“, nicht
@@ -648,8 +662,20 @@ Reiter mit eigener Adresse: wireTablist(leiste, onActivate, { hash: true })   (s
         <button class="chip" aria-pressed="false">Firewall <span class="chip-count">2</span></button>
       </div>
     </div>
-    <p><code>.filter-bar</code> (go, know, lookup) ist die ruhige Fläche um eine Filterreihe; ob sie neben
-       <code>.list-toolbar</code> bleibt, ist offen (Nutzerentscheidung) — neue Listen nehmen die Listen-Werkzeugleiste.</p>
+    <h3 id="filterleiste">Filterleiste</h3>
+    <p><code>.filter-bar</code> (go, know, lookup) ist die ruhige Fläche um eine Filterreihe: Suche, Auswahlen und Schalter
+       in einer Reihe, die umbricht, Felder in Fingerhöhe, Auswahlen so breit wie ihr Inhalt. Steht <code>.toolbar</code> mit
+       an der Leiste, gilt deren Abstand; den Außenabstand setzt die Ansicht. Ob sie neben <code>.list-toolbar</code> bleibt,
+       ist offen (Nutzerentscheidung) — neue Listen nehmen die Listen-Werkzeugleiste.</p>
+    <div class="demo block">
+      <div class="filter-bar">
+        <input type="search" placeholder="Suchen …" aria-label="Suchen (Beispiel)" style="flex: 1 1 14rem">
+        <select aria-label="Sortierung (Beispiel)"><option>Neueste</option><option>Meiste Treffer</option></select>
+        <label class="check"><input type="checkbox"> Archiv</label>
+        <label class="switch-line"><input type="checkbox" role="switch"> Inaktive anzeigen (3)</label>
+      </div>
+    </div>
+<pre>&lt;div class="filter-bar"&gt;&lt;input type="search" …&gt;&lt;select …&gt;…&lt;/select&gt;&lt;label class="check"&gt;…&lt;/label&gt;&lt;/div&gt;</pre>
     <div class="callout">
       Vorher hatten vier Apps <code>.tabs/.tab-btn</code> unter demselben Namen mit zwei völlig
       verschiedenen Aussehen. Welches man bekam, hing davon ab, welche Datei zuletzt geladen wurde.
@@ -718,6 +744,13 @@ Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-c
     </div>
 <pre>&lt;span class="tags"&gt;&lt;span class="tag"&gt;Drucker&lt;/span&gt;…&lt;/span&gt;                   anzeigen
 &lt;button type="button" class="chip" aria-pressed="true"&gt;Drucker&lt;/button&gt;   filtern (zweiter Klick wählt ab)</pre>
+    <p class="muted">Farbvariante: <code>.tag.is-tinted</code> färbt Rahmen, Fläche und Schrift aus <code>--state</code> wie ein
+      Etikett; die App setzt <code>--state</code> (tickets: Palette <code>tag-grau</code> … <code>tag-rot</code>). Die Farbe verstärkt
+      nur, der Name steht immer da.</p>
+    <div class="demo">
+      <span class="tags"><span class="tag is-tinted" style="--state: var(--ok)">Garantie</span><span class="tag is-tinted" style="--state: var(--warn)">Rückruf</span><span class="tag is-tinted" style="--state: var(--danger)">VIP</span><span class="tag is-tinted">ohne Farbe</span></span>
+    </div>
+<pre>&lt;span class="tags"&gt;&lt;span class="tag is-tinted tag-rot"&gt;VIP&lt;/span&gt;&lt;/span&gt;   .tag-rot { --state: var(--danger); } in der App</pre>
     <div class="demo">
       <ol class="run-strip" aria-label="Letzte 6 Läufe, ältester zuerst">
         <li class="run-strip-cell st-ok" title="24.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">24.09. 22:00 erfolgreich</span></li>
@@ -1182,6 +1215,8 @@ Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-c
                     <li class="st-none"><div class="feed-head"><span class="feed-glyph" aria-hidden="true">↻</span><b>Programm aktualisiert: Google Chrome 129.0 → 130.0</b><time>gestern 18:30</time></div><p><span class="muted">aktualisiert</span> · Google LLC</p></li>
                   </ul></details></li>
               </ul>
+              <p class="muted text-sm">Gruppe im Verlauf: <code>&lt;details class="feed-group"&gt;</code> ist die Fold-Variante für Ereignislisten
+                (Kopf mit Zeichen + Wort, Winkel, eingerückte Liste) – sie zählt wie <code>.fold</code>.</p>
             </section>
           </div>
         </div>

@@ -57,14 +57,7 @@
 .tag-gruen { --state: var(--ok); }
 .tag-gelb { --state: var(--warn); }
 .tag-rot { --state: var(--danger); }
-/* Die Farbe der Palette färbt das neutrale .tag aus tokens.css (Rahmen, Fläche, Schrift aus --state wie bei .badge). */
-.tags > .tag[class*="tag-"] {
-  border-color: color-mix(in srgb, var(--state) 40%, transparent);
-  background: color-mix(in srgb, var(--state) 10%, transparent);
-  color: color-mix(in srgb, var(--state) 78%, var(--text));
-  font-weight: var(--fw-semibold);
-}
-:root[data-theme="dark"] .tags > .tag[class*="tag-"] { color: var(--state); }
+/* Die Farbe der Palette färbt das .tag über die zentrale Farbvariante .tag.is-tinted (tokens.css). */
 .tag-list { margin-left: var(--space-2); vertical-align: middle; }
 .ticket-row td.title-cell .tag-list { margin-left: 0; margin-top: 2px; max-width: 100%; }
 .tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }

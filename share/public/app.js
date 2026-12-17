@@ -380,12 +380,12 @@ function renderShareDetail(s) {
     <div class="file-row-manage" data-file-id="${f.id}">
       <span class="file-row-name">${!f.seen ? '<span class="new-dot" aria-hidden="true"></span>' : ""}${escapeHtml(f.filename)} <span class="muted">(${formatSize(f.size)})</span>${f.uploaderName ? ` · von ${escapeHtml(f.uploaderName)}` : ""}</span>
       <span class="file-row-actions">
-        <a class="btn-icon" href="/api/shares/${s.id}/files/${f.id}" download data-download aria-label="${escapeHtml(f.filename)} herunterladen" title="Herunterladen">${ICON_DOWNLOAD}</a>
+        <a class="btn-icon is-outlined is-touch" href="/api/shares/${s.id}/files/${f.id}" download data-download aria-label="${escapeHtml(f.filename)} herunterladen" title="Herunterladen">${ICON_DOWNLOAD}</a>
         ${
           s.canManage === false
             ? ""
             : `${!f.seen ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-mark-seen="${f.id}">Gesehen</button>` : ""}
-        <button type="button" class="btn-icon" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>`
+        <button type="button" class="btn-icon is-outlined is-touch" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>`
         }
       </span>
     </div>`

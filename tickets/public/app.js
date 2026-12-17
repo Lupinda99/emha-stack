@@ -253,10 +253,10 @@ function quotaHtml(usage) {
   </div>`;
 }
 
-// Tag-Etikett (.tag in .tags, shared/tokens.css): die Farbe aus der Palette (tag-<farbe> setzt --state) ist
+// Tag-Etikett (.tag.is-tinted in .tags, shared/tokens.css): die Farbe aus der Palette (tag-<farbe> setzt --state) ist
 // Verstärkung, der Name steht immer dabei. Steht nur innerhalb eines .tags-Behälters.
 function tagBadgeHtml(tag) {
-  return `<span class="tag tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}</span>`;
+  return `<span class="tag is-tinted tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}</span>`;
 }
 function tagListHtml(tags) {
   if (!tags || tags.length === 0) return "";
@@ -264,7 +264,7 @@ function tagListHtml(tags) {
 }
 // Im Detail zusätzlich mit Entfernen-Knopf — ein echter <button>, also auch mit der Tastatur.
 function tagChipHtml(tag) {
-  return `<span class="tag tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}<button type="button" class="tag-remove" data-tag="${tag.id}" aria-label="Tag ${escapeHtml(tag.name)} entfernen" title="Entfernen">${X_ICON}</button></span>`;
+  return `<span class="tag is-tinted tag-${escapeHtml(tag.color || "grau")}">${escapeHtml(tag.name)}<button type="button" class="tag-remove" data-tag="${tag.id}" aria-label="Tag ${escapeHtml(tag.name)} entfernen" title="Entfernen">${X_ICON}</button></span>`;
 }
 
 async function loadCustomers() {

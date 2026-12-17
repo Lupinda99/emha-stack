@@ -353,8 +353,10 @@ const CHECKS = {
     probe: { ext: /\.css$/, add: "\ntable { border: 0; }\n" },
   },
   "details-ohne-fold": {
-    hinweis: "<details class=\"fold\"> oder .fold.is-plain (Playbook 2)",
-    count: (s) => openTags(s, "details").filter((t) => !/class\s*=\s*\\?["'`][^"'`]*(?<![\w-])fold(?![\w-])/.test(t)).length,
+    // .feed-group (Verlauf/Feed, tokens.css) ist die Fold-Variante für Gruppen in einer Ereignisliste: eigener
+    // Kopf mit Zeichen + Wort, Aufklappwinkel und Einrückung – zählt wie .fold.
+    hinweis: "<details class=\"fold\"> oder .fold.is-plain, in Feeds .feed-group (Playbook 2)",
+    count: (s) => openTags(s, "details").filter((t) => !/class\s*=\s*\\?["'`][^"'`]*(?<![\w-])(fold|feed-group)(?![\w-])/.test(t)).length,
     probe: { ext: /\.(js|html)$/, add: "\n<details><summary>Mehr</summary></details>\n" },
   },
   "stroke-width": {

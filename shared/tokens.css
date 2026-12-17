@@ -648,14 +648,19 @@ main.page-full { --page-max: var(--w-full); }
 html { scroll-padding-top: calc(var(--shell-header-h, var(--header-h)) + var(--space-2)); }
 html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(--space-3) + 3px + var(--space-2)); }
 
-/* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe. */
+/* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe, eine Reihe, die umbricht.
+   Das Reihen-Layout hat Gewicht 0 (:where): steht .toolbar mit an der Leiste (know, lookup), bleibt
+   dessen größerer Abstand; eine App kann den Abstand mit einer Klasse enger stellen (know-toolbar).
+   Außenabstand setzt die Ansicht (go: über der Liste in der Karte). Katalog „Filterleiste“. */
 .filter-bar {
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
 }
+:where(.filter-bar) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .filter-bar :where(input, select) { min-height: 44px; }
+.filter-bar :where(select) { width: auto; }
 
 /* Raster, das sich selbst füllt. --col-min steuert, ab wann umbrochen wird. */
 .grid-auto {
@@ -1516,6 +1521,13 @@ legend.sr-only {
    `style="color:var(--danger)"` selbst hingeschrieben (allein in doku viermal). */
 .btn-icon.is-danger { color: var(--danger); }
 .btn-icon.is-danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+/* Gerahmter Zeichenknopf: Rand wie die Knöpfe neben Feldern (.input-with-actions). Für Seiten, auf denen
+   ein rahmenloses Zeichen nicht als Knopf erkennbar ist – Endkundenseiten (share-Download), Dateizeilen. */
+.btn-icon.is-outlined { border-color: var(--control-border); }
+.btn-icon.is-outlined:hover { border-color: var(--muted); }
+/* Zeilenaktion mit Touch-Ausgleich: Zeichenknopf in einer Listenzeile mit voller Fingerfläche 44 × 44 px
+   (WCAG 2.5.5) statt der kompakten 30 px – für Zeilen, die auch am Handy bedient werden (Dateizeilen). */
+.btn-icon.is-touch { min-width: 44px; min-height: 44px; }
 
 /* Laufender Vorgang an der Schaltfläche selbst: der Knopf bleibt stehen, sagt
    was er tut und lässt sich nicht ein zweites Mal drücken. Ein Knopf, der
@@ -1916,6 +1928,15 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   font-family: var(--font-sans);
   font-size: var(--fs-xs);
 }
+/* Farbvariante: .tag.is-tinted färbt Rahmen, Fläche und Schrift aus --state (wie .badge), die App setzt
+   --state (tickets: Palette tag-grau … tag-rot). Die Farbe verstärkt nur – der Name steht immer da. */
+.tags > .tag.is-tinted {
+  border-color: color-mix(in srgb, var(--state, var(--neutral)) 40%, transparent);
+  background: color-mix(in srgb, var(--state, var(--neutral)) 10%, transparent);
+  color: color-mix(in srgb, var(--state, var(--neutral)) 78%, var(--text));
+  font-weight: var(--fw-semibold);
+}
+:root[data-theme="dark"] .tags > .tag.is-tinted { color: var(--state, var(--neutral)); }
 
 /* Zustand als Text in einer Zelle, ohne Rahmen. Das Zeichen davor kommt aus dem
    Markup (✓ ! – ), nicht aus CSS: es soll beim Kopieren der Zeile mitgehen.

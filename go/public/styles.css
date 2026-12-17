@@ -181,15 +181,9 @@
 }
 
 /* --- v2: Subnavigation, Filter, Tabellen, Badges, Heatmap ------------------ */
-.filter-bar {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  align-items: center;
-  margin: var(--space-4) 0;
-}
+/* .filter-bar: Fläche und Reihen-Layout zentral (tokens.css); hier nur der Abstand in der Listenkarte. */
+.filter-bar { margin: var(--space-4) 0; }
 .filter-input { flex: 1; min-width: 160px; }
-.filter-bar select { width: auto; }
 
 .range-picker {
   display: flex;
