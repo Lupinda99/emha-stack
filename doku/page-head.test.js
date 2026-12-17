@@ -50,3 +50,43 @@ test("index.html lädt page-head.js vor app.js", () => {
   const a = html.indexOf("/page-head.js"), b = html.indexOf("/app.js?v=");
   assert.ok(a > 0 && b > a);
 });
+
+test("Zusatzoptionen: h1Attrs, actionsId, actionsCls, iconTitle, belowHtml", () => {
+  const h = pageHeadHtml({ title: "Rechnung", h1Attrs: 'id="doc-heading"', actionsId: "doc-page-actions", actionsCls: "no-print", icon: "<svg></svg>", iconTitle: "Switch", belowHtml: '<p class="rel">x</p>' });
+  assert.match(h, /<h1 id="doc-heading">Rechnung<\/h1>/);
+  assert.match(h, /<div class="page-actions no-print" id="doc-page-actions">/);
+  assert.match(h, /<span class="page-icon" title="Switch"><svg><\/svg><\/span>/);
+  assert.match(h, /<p class="rel">x<\/p>/);
+});
+
+test("customerSlotHtml: eingebettete Seite im Kundenrahmen, Titel als Pfad-Ende, Aktionen und Einleitung bleiben übernehmbar", () => {
+  const { customerSlotHtml } = require("./public/page-head.js");
+  const h = customerSlotHtml({ title: "IT-Doku", introHtml: "Einleitung", actions: '<a class="btn">Drucken</a>' });
+  assert.match(h, /class="view-header page-head is-embedded"/);
+  assert.match(h, /<span aria-current="page">IT-Doku<\/span>/);
+  assert.match(h, /<p class="page-intro">Einleitung<\/p>/);
+  assert.match(h, /<a class="btn">Drucken<\/a>/);
+});
+
+test("Arbeitsfläche: kein Quelltext schreibt mehr einen eigenen .view-header (Zähler kopf-arbeitsflaeche 0)", () => {
+  const dir = path.join(__dirname, "public");
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js") && x !== "page-head.js")) {
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    const hits = src.split(/\r?\n/).filter((l) => /class="[^"]*view-header/.test(l) && !/page-head/.test(l));
+    assert.deepEqual(hits.map((l) => l.trim().slice(0, 80)), [], f);
+  }
+});
+
+test("Software-Reiter haben eigene Adressen: ?ansicht=bestand|schwachstellen, Router reicht die Adresse durch", () => {
+  const dev = fs.readFileSync(path.join(__dirname, "public", "rmm-device-ui.js"), "utf8");
+  assert.match(dev, /wireTablist\(tabs, [^]*?\{ hash: \{ param: "ansicht", path: "#\/rmm\/software" \} \}\)/);
+  assert.match(dev, /data-hash="\$\{k\}"/);
+  assert.match(dev, /async function renderRmmSoftware\(query\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, "public", "app.js"), "utf8"), /renderRmmSoftware\(query\)/);
+});
+
+test("Alarm-Segment: der Fokus bleibt nach dem Klick auf dem aktiven Segment", () => {
+  const src = fs.readFileSync(path.join(__dirname, "public", "rmm-worklist-ui.js"), "utf8");
+  assert.match(src, /closest\("\[data-alarm-segment\]"\)/);
+  assert.match(src, /\.seg-btn\.is-active"\);\s*if \(active\) active\.focus\(/);
+});

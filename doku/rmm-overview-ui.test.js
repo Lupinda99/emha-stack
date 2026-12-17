@@ -322,7 +322,7 @@ test("app.js: Routen der drei Reiter auf RMM- und Kundenebene über die Rahmen-F
     assert.ok(app.includes(`parts[2] === "${seg}")\n    return dispatchRoute(withCustomerTabs(parts[1], "${seg}", ${fn}(parts[1], query)))`), `Kunde ${seg}`);
   }
   // #/rmm/software bleibt der Softwarekatalog der Konfiguration.
-  assert.ok(app.includes('parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware()'));
+  assert.ok(app.includes('parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(query)'));
 });
 
 test("Geräteseite: der Feed ersetzt den Verlauf nur mit rmm.view, sonst bleibt der bisherige", () => {

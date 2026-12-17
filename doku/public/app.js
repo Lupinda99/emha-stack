@@ -954,7 +954,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "automatik") return dispatchRoute(withRmmAdmin("automatik", renderRmmAutomation(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates(), query));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
-  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(), query));
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(query), query));
   // rmm-notify-ui.js: Alarm-Benachrichtigungen
   if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmAdmin("benachrichtigungen", renderRmmNotifications(), query));
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a

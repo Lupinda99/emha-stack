@@ -316,16 +316,29 @@ async function mountDeviceSnmp(el, device) {
 // --- #/rmm/software: Katalog | Bestand | Schwachstellen -------------------------------------------------
 
 let rmmSoftwareTab = "katalog";
+const RMM_SOFTWARE_TABS = [["katalog", "Katalog"], ["bestand", "Bestand"], ["schwachstellen", "Schwachstellen"]];
+// Kopf der Reiter Bestand und Schwachstellen: wie der Katalog unter RMM-Einstellungen › Softwarekatalog.
+const RMM_SOFTWARE_HEADS = {
+  bestand: ["Softwarebestand", "Welche Programme auf den Geräten aller Kunden installiert sind."],
+  schwachstellen: ["Schwachstellen", "Mögliche Sicherheitslücken in den installierten Programmen."],
+};
 
-async function renderRmmSoftware() {
+// query: aus der Adresse (#/rmm/software?ansicht=bestand|schwachstellen). Ohne Parameter in der Adresse = Katalog; ohne query
+// (Neuzeichnen nach Speichern, Reiterwechsel) bleibt der offene Reiter.
+async function renderRmmSoftware(query) {
   const view = document.getElementById("view");
+  if (query) {
+    const wanted = query.get("ansicht");
+    rmmSoftwareTab = RMM_SOFTWARE_TABS.some(([k]) => k === wanted) ? wanted : "katalog";
+  }
   // Ohne das Recht Software ansehen sofort die Sperrseite: sonst lädt die Ansicht den Katalog und läuft in ein 403.
   if (!can("rmm.software.read")) { await rmmRenderDenied("Softwarekatalog", null, "Software ansehen", "rmm.software.read"); return; }
   if (rmmSoftwareTab === "katalog") {
     await renderRmmSoftwareCatalog();
   } else {
-    view.innerHTML = `${rmmDashHead("programme", { })}<div id="sw-body"></div>`;
-    setHeaderPath("Software");
+    const [headTitle, headIntro] = RMM_SOFTWARE_HEADS[rmmSoftwareTab];
+    view.innerHTML = `${rmmAdminHead("software", { title: headTitle, intro: headIntro, tail: [headTitle] })}<div id="sw-body"></div>`;
+    setHeaderPath(["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], ["Softwarekatalog", "#/rmm/software"], headTitle);
     const body = view.querySelector("#sw-body");
     if (rmmSoftwareTab === "bestand") await renderSoftwareInventory(body);
     else await renderVulnerabilities(body);
@@ -337,14 +350,16 @@ async function renderRmmSoftware() {
   tabs.className = "tabs rmm-subtabs";
   tabs.setAttribute("role", "tablist");
   tabs.setAttribute("aria-label", "Software");
-  tabs.innerHTML = [["katalog", "Katalog"], ["bestand", "Bestand"], ["schwachstellen", "Schwachstellen"]]
-    .map(([k, l]) => `<button type="button" role="tab" class="tab-btn" id="swtab-${k}" data-swtab="${k}" aria-selected="${rmmSoftwareTab === k}">${l}</button>`).join("");
+  tabs.id = "rmm-subtabs-software";
+  tabs.innerHTML = RMM_SOFTWARE_TABS
+    .map(([k, l]) => `<button type="button" role="tab" class="tab-btn" id="swtab-${k}" data-swtab="${k}" data-hash="${k}" aria-selected="${rmmSoftwareTab === k}">${l}</button>`).join("");
   // Unter der Reiterzeile der RMM-Einstellungen, wie bei Checks und Automatik (ensureRmmAdmin setzt sie sonst davor).
   (view.querySelector(":scope > .rmm-admin-nav") || header).after(tabs);
-  window.wireTablist(tabs, (tab) => {
+  // Eigene Adresse je Reiter: „#/rmm/software?ansicht=bestand“ (Lesezeichen, Zurück, Link); der Katalog ist die Adresse ohne Parameter-Wert.
+  window.wireTablist(tabs, (tab, { source } = {}) => {
     rmmSoftwareTab = tab.dataset.swtab;
-    renderRmmSoftware().then(() => document.getElementById(`swtab-${rmmSoftwareTab}`)?.focus());
-  });
+    renderRmmSoftware().then(() => { if (source !== "hash") document.getElementById(`swtab-${rmmSoftwareTab}`)?.focus(); });
+  }, { hash: { param: "ansicht", path: "#/rmm/software" } });
 }
 
 async function renderSoftwareInventory(body, q = "") {

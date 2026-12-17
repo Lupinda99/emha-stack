@@ -97,11 +97,19 @@ function rmmAlarmSegmentHtml(mode, base = "#/rmm/alarme") {
 async function renderRmmAlarmsPage(query) {
   const q = query || new URLSearchParams();
   const mode = q.get("ansicht") === "vorfaelle" ? "vorfaelle" : q.get("status") === WL_STATUS_HASH.resolved ? "erledigt" : "offen";
+  // Ein Klick auf ein Segment zeichnet die ganze Ansicht neu: stand der Fokus auf dem Segment, bleibt er danach auf dem
+  // (neuen) aktiven Segment, damit Tastaturbedienung nicht am Seitenanfang landet (Design-Welle 3, Reiter/Segmente).
+  const ae = document.activeElement;
+  const hadFocus = !!(ae && ae.closest && ae.closest("[data-alarm-segment]"));
   if (mode === "vorfaelle") await renderRmmIncidents(q);
   else await renderRmmAlarms(q);
   // Unter die RMM-Reiterleiste (der Beobachter von withRmmTabs hat sie evtl. schon eingesetzt).
   const anchor = view.querySelector(":scope > .rmm-tabs") || view.querySelector(":scope > .view-header");
   if (anchor && !view.querySelector("[data-alarm-segment]")) anchor.insertAdjacentHTML("afterend", rmmAlarmSegmentHtml(mode));
+  if (hadFocus) {
+    const active = view.querySelector("[data-alarm-segment] .seg-btn.is-active");
+    if (active) active.focus({ preventScroll: true });
+  }
 }
 
 async function renderRmmAlarms(query, opts = {}) {
