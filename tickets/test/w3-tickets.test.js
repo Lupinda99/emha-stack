@@ -27,7 +27,7 @@ test("TK-03: Board nennt seine Zahlen mit Wort — aktiv · gelöst · geschloss
   vm.runInContext(fn("boardCountParts") + fn("boardCountHtml"), ctx);
   const parts = (cols) => plain(ctx.boardCountParts(cols));
   // „Mir zugewiesen“: Leiste 0, im Archiv 25 — das Board sagt es ausdrücklich.
-  assert.deepEqual(parts([col("neu", 0), col("offen", 0), col("wartet_kunde", 0), col("geloest", 0), col("geschlossen", 25)]), [{ n: 25, word: "geschlossen" }]);
+  assert.deepEqual(parts([col("neu", 0), col("offen", 0), col("wartet_kunde", 0), col("geloest", 0), col("geschlossen", 25)]), [{ n: 0, word: "aktiv" }, { n: 25, word: "geschlossen" }]);
   // Aktiv = neu + offen + wartet (genau die Zahl der Seitenleiste).
   assert.deepEqual(parts([col("neu", 2), col("offen", 5), col("wartet_kunde", 1), col("geloest", 3), col("geschlossen", 20)]),
     [{ n: 8, word: "aktiv" }, { n: 3, word: "gelöst" }, { n: 20, word: "geschlossen" }]);
@@ -36,7 +36,9 @@ test("TK-03: Board nennt seine Zahlen mit Wort — aktiv · gelöst · geschloss
   const html = ctx.boardCountHtml([col("offen", 8), col("geloest", 3)]);
   assert.match(html, /<strong>8<\/strong> aktiv/);
   assert.match(html, /3 gelöst/);
-  assert.match(ctx.boardCountHtml([col("offen", 0)]), /<strong>0<\/strong> Tickets/);
+  assert.match(ctx.boardCountHtml([col("offen", 0)]), /<strong>0<\/strong> aktiv/);
+  // Nur Gelöst/Geschlossen zur Auswahl: kein „0 aktiv“.
+  assert.deepEqual(parts([col("offen", 0, { outside: true }), col("geloest", 2)]), [{ n: 2, word: "gelöst" }]);
 });
 
 test("TK-03: „Geschlossen“ steht bei der Vorgabe eingeklappt; ein ausdrücklicher Status oder „Einblenden“ zeigt sie", () => {
@@ -192,4 +194,14 @@ test("ID-04: ein gesunder SLA-Zustand steht leise (Text mit Zeichen, ohne Pille)
   assert.match(ctx.slaCell({ status: "offen", sla: { worst: "ok", remainingMs: 1 } }), /class="st-text st-ok is-quiet"/);
   assert.match(ctx.slaCell({ status: "offen", sla: { worst: "verletzt", remainingMs: -1 } }), /class="badge st-crit"/);
   assert.match(ctx.slaCell({ status: "offen", sla: { worst: "bald_faellig", remainingMs: 1 } }), /class="badge st-warn"/);
+});
+
+test("Nachzug W3: „mehr anzeigen“ verschwindet mit dem geöffneten Beschreibungs-Editor, die Statuszeile des Kopfes bleibt einzeilig", () => {
+  const edit = fn("startInlineEdit");
+  assert.match(edit, /getElementById\("desc-more"\)/);
+  assert.match(edit, /moreBtn\.hidden = true/);
+  assert.match(edit, /moreBtn\.hidden = false/);
+  const css = pub("styles.css");
+  assert.match(css, /\.status-live \{[^}]*white-space: nowrap/);
+  assert.match(src, /statusLive\.title = statusLive\.innerText/);
 });

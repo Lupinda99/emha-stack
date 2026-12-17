@@ -2082,12 +2082,14 @@ const boardFoldedStatuses = (sel) => (sel && sel.statuses ? [] : boardClosedOpen
 // Zahlen über dem Board mit Wort: „12 aktiv · 3 gelöst · 25 geschlossen“ (nur Gruppen mit Tickets; Spalten außerhalb der Auswahl zählen nicht).
 function boardCountParts(columns) {
   const sum = (list) => list.reduce((n, c) => n + (c.outside ? 0 : c.total), 0);
+  const active = columns.filter((c) => c.status !== "geloest" && c.status !== "geschlossen");
   const parts = [
-    { n: sum(columns.filter((c) => c.status !== "geloest" && c.status !== "geschlossen")), word: "aktiv" },
+    { n: sum(active), word: "aktiv" },
     { n: sum(columns.filter((c) => c.status === "geloest")), word: "gelöst" },
     { n: sum(columns.filter((c) => c.status === "geschlossen")), word: "geschlossen" },
-  ].filter((p) => p.n > 0);
-  return parts;
+  ];
+  // „0 aktiv“ steht, solange aktive Spalten zur Auswahl gehören (sonst wirkt ein Board nur mit Archiv wie „leer“); die anderen Gruppen nur mit Tickets.
+  return parts.filter((p) => p.n > 0 || (p.word === "aktiv" && active.some((c) => !c.outside)));
 }
 function boardCountHtml(columns) {
   const parts = boardCountParts(columns);
@@ -3073,6 +3075,9 @@ function startInlineEdit(el) {
   hint.textContent = spec.kind === "textarea" ? "Strg+Enter speichert, Escape bricht ab" : "Enter speichert, Escape bricht ab";
   el.classList.add("is-editing");
   el.hidden = true;
+  // „mehr anzeigen“ gehört zum gekürzten Text, nicht unter den geöffneten Editor.
+  const moreBtn = el.id === "desc-text" ? document.getElementById("desc-more") : null;
+  if (moreBtn) moreBtn.hidden = true;
   el.after(input, hint);
   input.focus();
   if (input.select && spec.kind !== "textarea") input.select();
@@ -3114,7 +3119,7 @@ function startInlineEdit(el) {
   let done = false;
   const close = () => {
     saver.dispose();
-    input.remove(); hint.remove(); el.hidden = false; el.classList.remove("is-editing"); el.focus();
+    input.remove(); hint.remove(); el.hidden = false; if (moreBtn) moreBtn.hidden = false; el.classList.remove("is-editing"); el.focus();
   };
   const finish = async (save) => {
     if (done) return;
