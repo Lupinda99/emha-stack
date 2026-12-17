@@ -124,7 +124,8 @@ test("Aktionszeilen: ▲▼ in Reihenfolge, erste ohne „Wann“, Geheimes mask
   assert.match(html, /pw-reveal-btn/);
   assert.match(html, /pw-copy-btn/);
   assert.match(html, /gespeichert, leer lassen zum Behalten/);
-  assert.match(html, /leer = Dienst aus dem Check des Alarms/);
+  assert.match(html, /placeholder="z\. B\. Spooler"[^>]*aria-describedby="[^"]*svc-hint"/);
+  assert.match(html, /Leer lassen bei einem Alarm „Dienst läuft“/);
   assert.match(html, /<option value="ch:teams" selected>Microsoft Teams/);
   assert.match(html, /Bereitschaft \(E-Mail\)/);
 });

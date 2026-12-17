@@ -68,7 +68,7 @@ function withDokuSettings(key, rendering) {
 
 // Fristen-Erinnerungen: die Karte aus deadline-reminders-ui.js (vorher unter den Abläufen, nur für Admins).
 async function renderFristenEinstellungen() {
-  view.innerHTML = `${dokuSettingsHead("fristen", { actions: `<a class="btn btn-ghost" href="#/fristen">Zur Fristenliste</a>` })}
+  view.innerHTML = `${dokuSettingsHead("fristen", {})}
     ${meState.isAdmin ? `<div id="fristen-einstellungen"></div>` : `<div class="callout" role="status">Ansehen und ändern dürfen nur Administratoren.</div>`}`;
   if (meState.isAdmin) await mountFristenEinstellungenCard(document.getElementById("fristen-einstellungen"));
 }

@@ -135,7 +135,7 @@ function enrollTokenFormHtml(locations) {
           <input id="enroll-name" type="text" maxlength="120" placeholder="z. B. Rollout Buchhaltung">
         </div>
       </div>
-      <div class="actions"><button type="submit" class="btn btn-primary btn-sm">Zugang ausstellen</button></div>
+      <div class="actions"><button type="submit" class="btn btn-secondary btn-sm">Zugang ausstellen</button></div>
     </form>`;
 }
 
@@ -694,7 +694,7 @@ async function renderAgentVersions() {
         ${field("recommended_version", "Empfohlene Version", m.recommended_version, "Ab hier gilt ein Agent als in Ordnung; darunter „veraltet“.")}
         ${field("minimum_version", "Mindestversion", m.minimum_version, "Darunter „nicht unterstützt“ — Pflichtfeld.")}
         <div class="cluster">
-          <button type="submit" class="btn btn-primary" ${mayEdit ? "" : "disabled"}>Speichern</button>
+          <button type="submit" class="btn btn-secondary" ${mayEdit ? "" : "disabled"}>Speichern</button>
           ${mayEdit ? "" : `<span class="text-xs muted">Nur lesbar: zum Ändern fehlt das Recht „Agent-Versionen verwalten“.</span>`}
           <span class="text-xs muted">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(rmmAuthorName(m.updated_by))}` : ""}</span>
         </div>

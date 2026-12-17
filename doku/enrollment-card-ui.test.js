@@ -33,7 +33,7 @@ test("mit rmm.enrollment.manage: Abschnitt „Zugänge verwalten“ samt Formula
   const html = load({ perms: ["rmm.view", "rmm.enrollment.manage"], isAdmin: false })(7, INFO, [{ id: 1 }, { id: 2 }], LOCATIONS);
   assert.match(html, /<details class="fold is-plain agent-advanced">\s*<summary>Zugänge verwalten<\/summary>/);
   assert.match(html, /<form class="mt-4 stack" id="enroll-form" novalidate>/);
-  assert.match(html, /<button type="submit" class="btn btn-primary btn-sm">Zugang ausstellen<\/button>/);
+  assert.match(html, /<button type="submit" class="btn btn-secondary btn-sm">Zugang ausstellen<\/button>/);
   assert.match(html, /<ul id="tokens">2<\/ul>/);
   assert.match(html, /<option value="3">Büro<\/option>/);
   assert.doesNotMatch(html, /Frag dafür einen Administrator/, "kein Hinweis, dass das Recht fehlt");

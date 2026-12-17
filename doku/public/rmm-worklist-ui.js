@@ -635,7 +635,7 @@ async function renderRmmMaintenance(query) {
   const may = can("rmm.alerts.ack");
   const ctx = { may, fmt: { dateTime: wlDateTime }, rowMenuButton: (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "") };
   view.innerHTML = `
-    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".`, actions: `<a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a>`, })}
+    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".`, })}
     <div class="toolbar">
       <label class="check"><input type="checkbox" id="mw-all"${all ? " checked" : ""}> Auch beendete anzeigen</label>
       ${kunde ? `<span class="muted">Nur die Fenster dieses Kunden · <a href="#/rmm/wartung${all ? "?alle=1" : ""}">alle Kunden anzeigen</a></span>` : ""}

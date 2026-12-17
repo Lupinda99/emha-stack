@@ -13,8 +13,8 @@ const cut = (from, to) => app.slice(app.indexOf(from), app.indexOf(to, app.index
 const escapeHtml = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const code = `${cut("const ROUTE_AREA_NAMES", "// Kein Zugriff auf die App selbst")}
   return { routeAreaName, accessOrMissingHtml };`;
-const fns = new Function("escapeHtml", "routeNoticeHtml", "window", `${code}`);
-const build = (hash) => fns(escapeHtml, (status, title, intro, next, action, permission) => JSON.stringify({ status, title, intro, permission }), { location: { hash } });
+const fns = new Function("escapeHtml", "routeNoticeHtml", "window", "askAdminHtml", `${code}`);
+const build = (hash) => fns(escapeHtml, (status, title, intro, next, action, permission) => JSON.stringify({ status, title, intro, permission }), { location: { hash } }, () => "");
 
 test("Ansicht aus der Adresse: RMM-Seiten, Kundenreiter, sonst allgemein", () => {
   const n = (hash) => build(hash).routeAreaName(hash);

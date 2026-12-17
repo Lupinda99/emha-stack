@@ -87,8 +87,7 @@ async function renderRmmAutomation(id) {
             <button type="button" class="btn btn-ghost btn-sm" data-am-toggle="${r.id}" data-enabled="${r.enabled ? 0 : 1}">${r.enabled ? "Ausschalten" : "Einschalten"}</button>
             <button type="button" class="btn btn-danger btn-sm" data-am-del="${r.id}">Löschen</button></div>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
-        : `<div class="empty-state"><h2>Noch keine Regel</h2><p>Am schnellsten geht es mit einer Vorlage, z. B. „Dienst gestoppt → Dienst starten, nach zweitem Fehlschlag Ticket“.</p>
-          ${mayEdit ? `<button type="button" class="btn btn-primary" data-am-templates>Aus Vorlage …</button>` : ""}</div>`}
+        : `<div class="empty-state"><h2>Noch keine Regel</h2><p>Am schnellsten geht es mit einer Vorlage${mayEdit ? " (oben „Aus Vorlage …“)" : ""}, z. B. „Dienst gestoppt → Dienst starten, nach zweitem Fehlschlag Ticket“.</p></div>`}
     </section>`;
   if (!mayEdit) return;
   view.querySelectorAll("[data-am-new]").forEach((b) => b.addEventListener("click", async () => { if (await amOpenDialog(null)) renderRmmAutomation(); }));

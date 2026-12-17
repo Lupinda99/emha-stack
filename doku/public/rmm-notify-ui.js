@@ -52,7 +52,7 @@ async function renderRmmNotifications() {
       ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
       ${data.smsConfigured || !data.items.some((r) => r.channel === "sms") ? "" : `<div class="callout callout-warn"><strong>SMS: nicht eingerichtet.</strong> Es ist kein SMS-Gateway hinterlegt. SMS-Regeln bleiben gespeichert, gesendet wird nichts — im Versandprotokoll steht „übersprungen“, bis der Administrator das Gateway einrichtet.</div>`}
     </section>
-    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.</p>${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Regel anlegen</button>` : ""}</div>` : `
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.${mayEdit ? " Die erste Regel legst du oben mit „Regel anlegen“ an." : ""}</p></div>` : `
     <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Alarmregeln</caption>
@@ -87,8 +87,7 @@ async function renderRmmNotifications() {
         </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Noch nichts versandt.</p>`}
     </section>`;
 
-  // querySelectorAll statt querySelector (Design-Runde 4, Paket d4-rest): der Leerzustand hat jetzt
-  // einen eigenen „Regel anlegen"-Knopf mit demselben Attribut wie der im Kopf.
+  // querySelectorAll: mehrere Knöpfe mit demselben Attribut dürfen auf die Seite; der Leerzustand hat keinen eigenen mehr (Knopf-Inventar W3).
   view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => editNotifyRule(null, customers, data.channels || [], oncallPlans)));
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers, data.channels || [], oncallPlans)));
   wireOncallSection(view, oncallPlans, renderRmmNotifications);

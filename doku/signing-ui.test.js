@@ -9,6 +9,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
+// askAdminHtml kommt im Browser aus app.js (Klassik-Skript); hier als Attrappe.
+globalThis.askAdminHtml = () => "Frag einen Administrator danach.";
 const U = require("./public/rmm-signing-ui.js");
 const V = require("./lib/webauthn-verify");
 const { withPageHead, loadAdminHead } = require("./test/head-env");
@@ -170,7 +172,7 @@ function signingPage({ allowed, apiAnswer }) {
     api: async (url) => { calls.push(url); if (apiAnswer instanceof Error) throw apiAnswer; return apiAnswer; },
     loadingHtml: (t) => `<p class="loading">${t}</p>`,
     setHeaderPath: (...p) => paths.push(p),
-    stackDialog: {},
+    stackDialog: {}, askAdminHtml: () => "Frag einen Administrator danach.",
   }));
   loadAdminHead(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "rmm-signing-ui.js"), "utf8"), ctx, { filename: "rmm-signing-ui.js" });

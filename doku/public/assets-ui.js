@@ -980,7 +980,7 @@ async function renderAssetTypesView() {
 
   view.innerHTML = `
     ${dokuSettingsHead("asset-typen", { introHtml: `Ein Typ gilt für ALLE Kunden. Wer hier ein Feld ändert, ändert es überall
-          — bestehende Werte bleiben erhalten, auch wenn ihr Feld verschwindet.`, actions: `<a class="btn btn-ghost" href="#/fristen">Fristen</a>
+          — bestehende Werte bleiben erhalten, auch wenn ihr Feld verschwindet.`, actions: `
         ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">+ Neuer Typ</button>` : ""}`, })}
     ${data.canEdit ? "" : `<div class="callout" role="status">Ansehen darf jeder, ändern nur Administratoren.</div>`}
     <div class="list">

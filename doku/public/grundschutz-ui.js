@@ -145,7 +145,7 @@
     if (!c || !c.available) {
       return `<header class="dash-card-head"><h2>Grundschutz</h2></header>
         <div class="empty-state"><p>Für die Geräte dieses Kunden gilt noch keine Soll-Vorgabe. Mit der Vorlage Grundschutz (private Fernwartung verboten, Virenschutz, Datensicherung, Updates, BitLocker …) ist der Anfang in einer Minute gemacht.</p>
-          ${canEdit ? '<button type="button" class="btn btn-primary" data-gs-edit>Soll-Vorgaben festlegen …</button>' : ""}</div>`;
+          ${canEdit ? '<button type="button" class="btn btn-secondary" data-gs-edit>Soll-Vorgaben festlegen …</button>' : ""}</div>`;
     }
     const kpis = `<div class="kpi-grid">
       ${kpiHtml({ value: c.percent === null || c.percent === undefined ? "–" : `${c.percent} %`, label: "Grundschutz", meta: `${c.ok} erfüllt, ${c.deviation} abweichend`, tone: c.percent === null ? "st-none" : c.deviation ? "st-warn" : "st-ok" })}
