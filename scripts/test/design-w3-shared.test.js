@@ -95,3 +95,19 @@ test("Tippziele: unter 640 px/Finger Fläche bis 44 px für Zeichen- und kleine 
   assert.match(tokens, /\.seg-btn \{[^}]*min-height: 38px;/);
   assert.match(playbook, /7\. \*\*Tippziele\*\* \(seit Welle 3\)/);
 });
+
+// --- Punkt 6: leise Unterebene der Pillen-Reiter (TK-08) ------------------------------------------------------------
+test("Unterebene .tabs.is-pills.is-sub: rahmenlos, klein, aktiv gefüllt + fett, eng unter der Reiterleiste, am Handy 44 px", () => {
+  const sub = rule(".tabs.is-pills.is-sub .tab-btn");
+  assert.match(sub, /min-height: 32px;/);
+  assert.match(sub, /border-color: transparent;/);
+  assert.match(sub, /background: none;/);
+  assert.match(tokens, /\.tabs\.is-pills\.is-sub a\.tab-btn\[aria-current="page"\] \{[^}]*font-weight: var\(--fw-semibold\);/);
+  assert.match(tokens, /\.tabs:has\(\+ \.tabs\.is-pills\.is-sub\) \{ margin-bottom: 0; \}/);
+  assert.match(tokens, /\.tabs \+ \.tabs\.is-pills\.is-sub \{ margin-top: var\(--space-2\); \}/);
+  assert.match(tokens, /@media \(max-width: 640px\), \(pointer: coarse\) \{ \.tabs\.is-pills\.is-sub \.tab-btn \{ min-height: 44px; \} \}/);
+  // die Unterebene steht nach den Pillen-Grundregeln (gleiches Gewicht → später gewinnt)
+  assert.ok(tokens.indexOf(".tabs.is-pills.is-sub .tab-btn {") > tokens.indexOf(".tabs.is-pills .tab-btn {"));
+  assert.ok(katalog.includes('id="unterreiter"') && katalog.includes('class="tabs is-pills is-sub"'), "Katalog #unterreiter");
+  assert.match(playbook, /`\.tabs\.is-pills\.is-sub`/);
+});

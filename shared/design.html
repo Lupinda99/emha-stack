@@ -652,6 +652,26 @@ Ohne Gruppen-Hülle: &lt;p class="tab-group-label"&gt; erzwingt nur einen Umbruc
 Reiter mit eigener Adresse: wireTablist(leiste, onActivate, { hash: true })   (shared/tablist.js)</pre>
     </div>
 
+    <h3 id="unterreiter">Unterebene — leise Pillen unter den Bereichsreitern (<code>.is-sub</code>)</h3>
+    <p>Hat ein Reiter selbst Unterseiten (tickets › Einstellungen: Bereich → Unterseite), stehen sie als
+       <code>.tabs.is-pills.is-sub</code> eng unter der Reiterleiste: klein, rahmenlos, der aktive Eintrag als gefüllte
+       Fläche in Fettschrift. So wiegt die Unterebene weniger als die Ebene darüber (vorher: gerahmte 44-px-Pillen unter
+       dünnen Unterstrich-Reitern, TK-08). Am Handy bzw. mit Finger wieder 44 px hoch.</p>
+    <div class="demo block">
+      <nav class="tabs" aria-label="Einstellungen (Beispiel)">
+        <a class="tab-btn" href="#unterreiter">Service-Level</a>
+        <a class="tab-btn" href="#unterreiter" aria-current="page">Abläufe</a>
+        <a class="tab-btn" href="#unterreiter">Stammdaten</a>
+      </nav>
+      <nav class="tabs is-pills is-sub" aria-label="Abläufe: Bereich wählen (Beispiel)">
+        <a class="tab-btn" href="#unterreiter" aria-current="page">Regeln</a>
+        <a class="tab-btn" href="#unterreiter">Vorlagen</a>
+        <a class="tab-btn" href="#unterreiter">Workflows</a>
+      </nav>
+    </div>
+<pre>&lt;nav class="tabs" aria-label="Einstellungen"&gt;…&lt;/nav&gt;
+&lt;nav class="tabs is-pills is-sub" aria-label="Abläufe: Bereich wählen"&gt;&lt;a class="tab-btn" aria-current="page" href="…"&gt;Regeln&lt;/a&gt; …&lt;/nav&gt;</pre>
+
     <h3>Seitenleiste — ein Verwaltungsbereich mit vielen Unterseiten</h3>
     <p>Erst ab etwa acht Unterseiten, die man selten wechselt (Einstellungen, Vorlagen, Kataloge) —
        sonst Reiter. Kopf und Reiter bleiben über der vollen Breite, die Leiste steht darunter links;
