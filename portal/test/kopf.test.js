@@ -37,7 +37,7 @@ test("Anmeldeseiten stehen in der Kartenspalte (main.page-login), die übrigen n
   }
   const css = read("portal.css");
   assert.match(css, /--w-login: 420px;/);
-  assert.match(css, /main\.page-login \{ --page-max: calc\(var\(--w-login\) \+ 2 \* var\(--space-4\)\); \}/);
+  assert.match(css, /\.page-login \{ --page-max: calc\(var\(--w-login\) \+ 2 \* var\(--space-4\)\); \}/);
   assert.doesNotMatch(css, /\.card-narrow \{ max-width/, "die Karte ist nicht mehr schmaler als die Spalte");
 });
 

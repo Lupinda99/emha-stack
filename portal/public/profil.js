@@ -8,12 +8,6 @@
   const form = document.getElementById("profile-form");
   const submit = document.getElementById("profile-submit");
 
-  function setError(id, message) {
-    const el = document.getElementById(id);
-    el.textContent = message || "";
-    el.hidden = !message;
-  }
-
   function fill(p) {
     document.getElementById("pf-company").textContent = p.customerName || "—";
     document.getElementById("pf-email").textContent = p.email || "—";
@@ -28,7 +22,7 @@
     const r = await C.api("GET", "/api/profil");
     document.getElementById("loading").hidden = true;
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Ihr Profil ist gerade nicht erreichbar.");
+      window.stackDialog.error(r.error);
       return;
     }
     fill(r.data);
@@ -37,12 +31,10 @@
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    setError("profile-error", "");
-    setError("pf-name-error", "");
+    stackDialog.clearFieldError(form);
     const name = document.getElementById("pf-name").value.trim();
     if (!name) {
-      setError("pf-name-error", "Bitte geben Sie Ihren Namen an.");
-      document.getElementById("pf-name").focus();
+      stackDialog.fieldError(form, "Bitte geben Sie Ihren Namen an.", document.getElementById("pf-name"));
       return;
     }
     submit.disabled = true;
@@ -54,12 +46,12 @@
         mobile: document.getElementById("pf-mobile").value.trim(),
         notify: document.getElementById("pf-notify").checked,
       });
-      if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
+      if (!r.ok) throw new Error(r.error);
       const nameEl = document.getElementById("portal-user-name");
       if (nameEl && r.data.name) nameEl.textContent = r.data.name;
       window.stackDialog.notice(r.data.changed && r.data.changed.length ? "Ihre Angaben sind gespeichert." : "Es gab nichts zu ändern.");
     } catch (err) {
-      setError("profile-error", err.message);
+      stackDialog.fieldError(form, err.message);
     } finally {
       submit.disabled = false;
       submit.classList.remove("is-busy");

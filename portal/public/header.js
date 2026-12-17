@@ -14,6 +14,20 @@
     return labels.length > 1 ? labels.slice(1).join(".") : "";
   }
 
+  // Das Portal ist eine Endkundenseite: die Standardtexte von friendlyFetchError (shared/dialog.js) duzen,
+  // hier gelten sie in der Sie-Fassung. Die Tabelle wird zur Laufzeit gelesen, das Überschreiben wirkt also
+  // für jeden späteren Aufruf (common.js api()).
+  const FORMAL = {
+    network: "Keine Verbindung zum Server – oder Ihre Anmeldung ist abgelaufen. Bitte laden Sie die Seite neu und versuchen Sie es noch einmal.",
+    session: "Ihre Anmeldung ist abgelaufen. Bitte laden Sie die Seite neu und melden Sie sich erneut an.",
+    restart: "Der Dienst startet gerade neu oder ist kurz nicht erreichbar. Bitte versuchen Sie es in einigen Sekunden noch einmal.",
+    forbidden: "Dafür fehlen Ihnen die Rechte.",
+    tooMany: "Zu viele Anfragen in kurzer Zeit. Bitte warten Sie einen Moment und versuchen Sie es dann noch einmal.",
+    server: (status) => `Der Server hat einen Fehler gemeldet (${status}). Bitte versuchen Sie es noch einmal; bleibt es dabei, melden Sie sich bei uns.`,
+    unexpected: "Etwas ist schiefgelaufen. Bitte laden Sie die Seite neu; bleibt es dabei, melden Sie sich bei uns.",
+  };
+  if (window.friendlyFetchError && window.friendlyFetchError.TEXT) Object.assign(window.friendlyFetchError.TEXT, FORMAL);
+
   const name = brandName();
   window.portalBrand = Object.freeze({ name });
 

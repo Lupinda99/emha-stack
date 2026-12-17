@@ -6,7 +6,7 @@
 "use strict";
 (function () {
   const AVAILABILITY = {
-    available: { glyph: "✓", label: "verfügbar", className: "badge badge-ok" },
+    available: { glyph: "✓", label: "verfügbar", className: "badge st-ok" },
     expired: { glyph: "–", label: "abgelaufen", className: "badge" },
   };
   function availability(status) {
@@ -179,7 +179,7 @@
     errorEl.textContent = "";
     const r = await sendFile(chosen);
     if (!r.ok) {
-      errorEl.textContent = r.data.error || "Die Datei konnte nicht gesendet werden. Bitte versuchen Sie es später erneut.";
+      errorEl.textContent = r.error;
       if (r.status === 409) document.getElementById("send-closed").hidden = false;
       submit.disabled = false;
       return;
@@ -200,7 +200,7 @@
       return;
     }
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Ihre Dateien sind gerade nicht erreichbar. Bitte versuchen Sie es später erneut.");
+      window.stackDialog.error(r.error);
       return;
     }
     renderShares(r.data.shares || []);

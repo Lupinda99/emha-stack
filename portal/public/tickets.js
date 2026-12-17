@@ -22,8 +22,8 @@
   let filterTimer = null;
 
   function badgeClass(status) {
-    if (status === "geloest" || status === "geschlossen") return "badge-ok";
-    if (status === "wartet_kunde") return "badge-warn";
+    if (status === "geloest" || status === "geschlossen") return "st-ok";
+    if (status === "wartet_kunde") return "st-warn";
     return "badge-info";
   }
 
@@ -69,7 +69,7 @@
     const r = await C.api("GET", `/api/tickets?${qs.toString()}`);
     loadMoreBtn.disabled = false;
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Vorgänge sind gerade nicht erreichbar.");
+      window.stackDialog.error(r.error);
       return;
     }
     const tickets = r.data.tickets || [];

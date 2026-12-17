@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>Mein Profil -- Kundenportal</title>
+<title>Mein Profil · Kundenportal</title>
 <link rel="stylesheet" href="/shared/tokens.css">
 <link rel="stylesheet" href="/shared/branding/brand.css">
 <link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
+<script src="/shared/icons.js"></script>
 <script src="/shared/dialog.js"></script>
 <link rel="stylesheet" href="/portal.css?v=__BUILD__">
 </head>
@@ -56,7 +57,6 @@
       <div class="field">
         <label for="pf-name">Name <span aria-hidden="true">*</span></label>
         <input id="pf-name" name="name" type="text" maxlength="160" required autocomplete="name">
-        <span class="field-error" id="pf-name-error" hidden></span>
       </div>
       <div class="field">
         <label for="pf-phone">Telefon</label>
@@ -69,7 +69,6 @@
       <h2>Benachrichtigungen</h2>
       <label class="switch-line"><input type="checkbox" role="switch" id="pf-notify" name="notify"> E-Mail bei neuen Antworten und gelösten Vorgängen</label>
       <p class="muted">Ohne E-Mail sehen Sie den Stand Ihrer Vorgänge weiterhin hier im Portal.</p>
-      <p class="field-error" id="profile-error" hidden></p>
       <p class="muted"><span aria-hidden="true">*</span> Pflichtfeld</p>
       <div class="actions"><button type="submit" class="btn btn-primary" id="profile-submit">Speichern</button></div>
     </form>

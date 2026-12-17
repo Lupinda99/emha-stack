@@ -21,7 +21,7 @@
     const r = await C.api("GET", "/api/berichte");
     document.getElementById("loading").hidden = true;
     if (!r.ok) {
-      window.stackDialog.error(r.data.error || "Berichte sind gerade nicht erreichbar.");
+      window.stackDialog.error(r.error);
       return;
     }
     const reports = r.data.reports || [];

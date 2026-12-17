@@ -8,7 +8,7 @@
 }
 /* Anmeldeseiten (index, anmelden, 404): Überschrift, Karte, Hilfelink und Fuss stehen in EINER
    zentrierten Spalte in Kartenbreite statt unter einer 760-px-Linie (Audit TK-02/ID-01). */
-main.page-login { --page-max: calc(var(--w-login) + 2 * var(--space-4)); }
+.page-login { --page-max: calc(var(--w-login) + 2 * var(--space-4)); }
 
 .brand {
   display: flex;
@@ -86,7 +86,7 @@ main.page-login { --page-max: calc(var(--w-login) + 2 * var(--space-4)); }
 /* P9 portal-eins: Kacheln Status/Dateien auf der Startseite (Bausteine .kpi-grid/.kpi aus
    tokens.css), Abstand der Abschnitte auf Status- und Dateien-Seite. Nur Anordnung. */
 .portal-tiles { margin-bottom: var(--space-5); }
-main > section + section { margin-top: var(--space-6); }
+#main > section + section { margin-top: var(--space-6); }
 #summary { margin-bottom: var(--space-5); }
 #status-hint, #partial { margin-top: var(--space-5); }
 #send-done, #send-closed, #sent-wrap { margin-top: var(--space-4); }
