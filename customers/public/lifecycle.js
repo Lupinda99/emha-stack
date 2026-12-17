@@ -81,7 +81,7 @@ function renderOnboarding(c, v) {
     : `<div class="onb-line">
         <progress class="onb-progress" max="${v.progress.total}" value="${v.progress.done}" aria-label="Fortschritt der Einrichtung">${v.progress.done} von ${v.progress.total}</progress>
         <span class="muted small onb-next">${requiredOpen.length ? `Pflicht offen: ${requiredOpen.map(escapeHtml).join(", ")}` : "Pflichtschritte erledigt — Weiteres nach Bedarf."}</span>
-        <button type="button" class="btn btn-secondary btn-sm no-print" id="onboarding-toggle" aria-expanded="${showSteps}" aria-controls="onboarding-steps">${showSteps ? "Schritte ausblenden" : "Einrichtung fortsetzen"}</button>
+        <button type="button" class="btn btn-secondary btn-sm no-print" id="onboarding-toggle" aria-expanded="${showSteps}" aria-controls="onboarding-steps">${showSteps ? "Schritte ausblenden" : editable ? "Einrichtung fortsetzen" : "Schritte anzeigen"}</button>
       </div>`;
   const steps = `<div id="onboarding-steps"${showSteps ? "" : " hidden"}>
       <p class="muted small">Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
