@@ -132,7 +132,11 @@ function wireCustomerHeader(customer) {
 // Welle 2 (Re-Review N1): dazu Download-Links und Druckknöpfe der eingebetteten Seite
 // (Compliance-Bericht: CSV, Drucken). Ein gerettetes `.more-menu` wird NICHT als zweiter
 // „Mehr"-Knopf eingesetzt, sondern in das eine Menü des Kundenkopfs einsortiert (N2).
-const RESCUE_HEADER_SELECTORS = ["#itdoku-primary", "[data-edit-customer]", "a[download]", "[data-print]"];
+// Welle 3 (Nachzug): gerettet wird ALLES, was im `.page-actions` der eingebetteten Seite steht (jedes direkte Kind), nicht nur
+// fünf bekannte Selektoren — eine neue Aktionsart in einem eingebetteten Kopf geht so nicht mehr still verloren. Die
+// Selektoren bleiben als Zusatz für Knoten, die außerhalb von `.page-actions` im Kopf sitzen; doku/test/customer-rescue.test.js
+// hält beides fest.
+const RESCUE_HEADER_SELECTORS = [".page-actions > *", "#itdoku-primary", "[data-edit-customer]", "a[download]", "[data-print]"];
 
 // N2: Einträge eines geretteten Menüs der eingebetteten Seite (IT-Doku: IP-Plan, Reifegrad,
 // Checklisten, Drucken, Papierkorb samt Reiter-Einschub #itdoku-tab-menu; Bericht: Monatsbericht)
@@ -178,14 +182,15 @@ function renderCustomerHeaderAndTabs() {
   let subTitle = null;
   let subTitleText = "";
   if (existing) {
+    for (const m of existing.querySelectorAll(".more-menu")) { m.remove(); menus.push(m); }   // zuerst: Menüs gehen ins Menü des Kundenkopfs
     for (const sel of RESCUE_HEADER_SELECTORS) {
       for (const node of existing.querySelectorAll(sel)) {
+        if (!node.isConnected || rescued.includes(node)) continue;   // schon gerettet (Selektoren überlappen) oder mit einem Vorfahren entfernt
         if (node.closest(".more-menu")) continue;   // steckt im Menü, kommt mit dem Menü
         node.remove();
         rescued.push(node);
       }
     }
-    for (const m of existing.querySelectorAll(".more-menu")) { m.remove(); menus.push(m); }
     // N1: Titel der eingebetteten Seite als Unterüberschrift erhalten, wenn er mehr sagt als der
     // Reiter (Compliance-Bericht im Reiter Geräte) — nicht, wenn er nur den Kunden- oder
     // Reiternamen wiederholt (IT-Doku, Alarme, RMM-Einstellungen).
