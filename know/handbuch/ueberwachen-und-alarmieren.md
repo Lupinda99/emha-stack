@@ -1179,8 +1179,8 @@ darf (auch mit Nur-Lesen-Recht).
   Stufe der Fernwartung, ob ein Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet,
   laufende Wartungsfenster.
 
-Was nur für einen Kunden gilt, steht **beim Kunden hinter dem Knopf RMM-Einstellungen** (oben rechts
-im Kundenkopf): seine Richtlinie
+Was nur für einen Kunden gilt, steht **beim Kunden unter Mehr → RMM-Einstellungen** (erster Eintrag
+im Mehr-Menü des Kundenkopfs): seine Richtlinie
 mit der Spalte **Woher** je Einstellung (dort **Richtlinie anlegen …** bzw. **Richtlinie bearbeiten
 …**), die Richtlinien seiner Standorte und Geräte, **Agent installieren** (Installationsdatei je
 Standort, Zugänge verwalten), die Zahl der Agenten (Link auf Geräte › Mit Agent), Windows Update
