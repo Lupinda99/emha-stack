@@ -1135,7 +1135,7 @@ function stackModuleUrl(slug, path, centralId) {
 function customerModuleItems(centralId, { tickets = true } = {}) {
   if (!centralId) return [];
   return [
-    { group: "In anderen Modulen" },
+    { group: "In anderen Apps" },
     { label: "Kundenakte (Kundenstamm)", href: stackModuleUrl("customers", `/#/kunden/${encodeURIComponent(centralId)}`) },
     tickets && { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
     tickets && { label: "Neues Ticket", href: stackModuleUrl("tickets", "/#/new", centralId) },
