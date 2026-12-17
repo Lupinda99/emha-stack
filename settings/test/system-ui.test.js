@@ -23,8 +23,8 @@ const ROWS = [
 
 test("Zeilen: Zustand immer mit Zeichen und Wort, Daten deutsch, Zweck maskiert", () => {
   const html = UI.rowsHtml(ROWS, escapeHtml);
-  assert.match(html, /badge badge-warn">! fällig</);
-  assert.match(html, /badge badge-ok">✓ aktuell</);
+  assert.match(html, /badge st-warn">! fällig</);
+  assert.match(html, /badge st-ok">✓ aktuell</);
   assert.match(html, />– nur bei Verdacht</);
   assert.match(html, />– nicht protokolliert</);
   assert.match(html, /01\.09\.2025/);

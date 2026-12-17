@@ -161,7 +161,7 @@
 
   // Anzeige des WIRKSAMEN Kundenkreises (Antwort von GET /api/roles/user/:name/scope).
   function effectiveHtml(s, catalog) {
-    if (s.superuser) return '<p class="scope-effective"><span class="badge badge-ok">✓ Alle Kunden</span> Administrator — sieht immer alle Kunden, unabhängig vom Kundenkreis.</p>';
+    if (s.superuser) return '<p class="scope-effective"><span class="badge st-ok">✓ Alle Kunden</span> Administrator — sieht immer alle Kunden, unabhängig vom Kundenkreis.</p>';
     const from = {
       benutzer: "eigene Einstellung dieses Benutzers",
       "uid-abweichung": "eigene Einstellung — gehört aber zu einem früheren Konto mit diesem Namen",
@@ -171,9 +171,9 @@
       standard: "aus der Standard-Rolle (keine Rolle vergeben)",
     }[s.source] || "";
     let head;
-    if (s.effective.mode === "alle") head = '<span class="badge badge-ok">✓ Alle Kunden</span>';
-    else if (!s.effective.customers.length) head = '<span class="badge badge-danger">✕ Kein Kunde</span>';
-    else head = `<span class="badge badge-warn">Nur ${s.effective.customers.length} ${s.effective.customers.length === 1 ? "Kunde" : "Kunden"}</span>`;
+    if (s.effective.mode === "alle") head = '<span class="badge st-ok">✓ Alle Kunden</span>';
+    else if (!s.effective.customers.length) head = '<span class="badge st-crit">✕ Kein Kunde</span>';
+    else head = `<span class="badge st-warn">Nur ${s.effective.customers.length} ${s.effective.customers.length === 1 ? "Kunde" : "Kunden"}</span>`;
     const names = s.effective.mode === "beschraenkt"
       ? s.effective.customers.map((id) => esc(nameOf(catalog, "customer", id) || `nicht auffindbar (${id})`))
       : [];

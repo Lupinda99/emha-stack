@@ -33,7 +33,7 @@
 
 /* .form-actions (Knopfleiste unter Formularen) steht zentral in shared/tokens.css. */
 .form-error[hidden] { display: none; }
-section[hidden], .imap-fields[hidden] { display: none; }
+.card[hidden], .imap-fields[hidden] { display: none; }
 
 /* Mein Konto: Gruppenzeilen der Ereignistabelle. */
 .notify-table .group-row th {
@@ -127,7 +127,7 @@ section[hidden], .imap-fields[hidden] { display: none; }
 .roles-row { min-height: 0; padding: var(--space-3); }
 .roles-row.is-current { border-color: var(--accent-solid); background: var(--accent-wash); }
 .roles-app { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4) var(--space-4); margin: 0; }
-details.roles-app { padding: 0; }
+.roles-app.fold { padding: 0; }
 .roles-app > .fold-body { padding-top: 0; }
 .roles-app > summary .fold-count { margin-left: var(--space-2); }
 #role-filter-note { white-space: nowrap; }
@@ -185,9 +185,9 @@ details.roles-app { padding: 0; }
 }
 
 /* Benutzer-Panel: „Stammdaten“ klebte ohne Abstand unter der Zeile „Letzter Login“. */
-dl.facts + form.su-panel-form { margin-top: var(--space-5); }
+.facts + .su-panel-form { margin-top: var(--space-5); }
 /* Abschnitt „Konto“ unter dem Formular (Wirksam … / Konto standen ohne Abstand untereinander). */
-form.su-panel-form + .su-section { margin-top: var(--space-5); }
+.su-panel-form + .su-section { margin-top: var(--space-5); }
 
 /* Microsoft 365: Umleitungs-URI in voller Breite, damit die Adresse nicht abgeschnitten wird. */
 #f-m365-redirect { min-width: 0; width: 100%; max-width: none; text-overflow: clip; }
@@ -204,3 +204,29 @@ form.su-panel-form + .su-section { margin-top: var(--space-5); }
 /* Der leere Trefferhinweis (Live-Region) blieb als Flex-Element samt Lücke stehen: Suchfeld endete ~11 px vor dem Kartenrand. */
 #role-filter-note:empty { margin-left: calc(-1 * var(--space-3)); }
 .roles-list { margin: 0; padding: 0; }
+
+/* --- Benutzer (users.js) -----------------------------------------------------------------------
+   Vorher als Style-Block aus dem Skript eingespritzt (SY-12). Modulraster im Panel und schmale
+   Tabellen (390 px); Rest (Panel, Tabelle, Badges) kommt aus tokens.css. */
+.su-modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-2) var(--space-4); }
+.su-modules label { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
+.su-modules label input { margin-top: 3px; }
+.su-hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
+.su-mods { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.su-table tbody tr { cursor: pointer; }
+.su-table tbody tr:hover { background: var(--accent-wash); }
+.su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.su-modules + .hint { margin-top: var(--space-2); }
+/* Anlegen: Knöpfe bleiben am unteren Panelrand sichtbar, auch wenn die Modulliste lang ist. */
+.su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--surface-raised); border-top: 1px solid var(--border-default, var(--border)); }
+.su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-default, var(--border)); }
+.su-section > h3 { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
+.su-toolbar .field { min-width: 0; }
+.su-search { flex: 1 1 220px; max-width: 480px; }
+.su-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.su-nowrap { white-space: nowrap; }
+.su-result:not(:empty) { margin-bottom: var(--space-4); }
+@media (max-width: 640px) {
+  .su-col-email, .su-col-login, .su-col-user { display: none; }
+  .su-search { flex-basis: 100%; max-width: none; }
+}

@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
+  const PLUS = stackIcon("plus");
   const KIND_HINTS = {
     teams: "Teams: im Kanal unter „Workflows“ die Vorlage „Beim Empfang einer Webhook-Anfrage einen Beitrag im Kanal posten“ einrichten und die dort angezeigte HTTP-POST-Adresse hier eintragen.",
     slack: "Slack: unter api.slack.com/apps eine App mit „Incoming Webhooks“ anlegen, einem Kanal zuweisen und die Adresse (beginnt mit https://hooks.slack.com/services/) hier eintragen.",
@@ -22,10 +22,10 @@
   // --- Zustand als Wort mit Zeichen (nie nur Farbe) -------------------------------------------------------
   function stateBadge(ch) {
     if (ch.state === "abgeschaltet" || !ch.active) {
-      return ch.lastError ? '<span class="badge badge-danger">✕ abgeschaltet</span>' : '<span class="badge">– abgeschaltet</span>';
+      return ch.lastError ? '<span class="badge st-crit">✕ abgeschaltet</span>' : '<span class="badge">– abgeschaltet</span>';
     }
-    if (ch.state === "fehlerhaft") return '<span class="badge badge-warn">! fehlerhaft</span>';
-    return '<span class="badge badge-ok">✓ aktiv</span>';
+    if (ch.state === "fehlerhaft") return '<span class="badge st-warn">! fehlerhaft</span>';
+    return '<span class="badge st-ok">✓ aktiv</span>';
   }
 
   function customersLabel(ch, esc) {
@@ -194,7 +194,7 @@
 
   // --- Ansicht ----------------------------------------------------------------------------------------------
   function render(container, ctx) {
-    const { api, escapeHtml: esc, toast, fmtDate, secretField, showFieldErrors, formError, actionsEl } = ctx;
+    const { api, escapeHtml: esc, toast, fmtDate, secretField, reportError, actionsEl } = ctx;
     const builders = { esc, fmtDate, secretField, rowMenuButton: (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "") };
     const state = { channels: [], kinds: [], events: [], defaults: {}, keyAvailable: true, customers: null, editing: null, selected: [] };
 
@@ -357,7 +357,7 @@
     }
 
     async function save(form) {
-      formError(form, "");
+      stackDialog.clearFieldError(form);
       const body = readForm(form, state.selected);
       const editing = state.editing;
       try {
@@ -366,8 +366,7 @@
         closeEditor();
         await load();
       } catch (err) {
-        if (err.fields) showFieldErrors(form, err.fields);
-        formError(form, err.message);
+        reportError(form, err);
       }
     }
 

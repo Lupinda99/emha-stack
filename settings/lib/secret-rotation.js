@@ -60,7 +60,7 @@ function readLog(file, { maxBytes = MAX_BYTES } = {}) {
     return { ok: true, missing: false, text };
   } catch (err) {
     if (err && err.code === "ENOENT") return { ok: true, missing: true, text: "" };
-    return { ok: false, error: `Rotationsprotokoll nicht lesbar (${(err && err.code) || "Fehler"}).` };
+    return { ok: false, error: `Rotationsprotokoll nicht lesbar (${(err && err.code) || "unbekannt"}).` };
   } finally {
     if (fd !== undefined) {
       try {

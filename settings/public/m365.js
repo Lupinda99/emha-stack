@@ -21,16 +21,16 @@
   };
 
   function render(container, ctx, rest) {
-    const { api, escapeHtml: esc, toast, fmtDate, secretField, showFieldErrors } = ctx;
+    const { api, escapeHtml: esc, toast, fmtDate, secretField, reportError } = ctx;
     let data = null;
     let consentPanel = null; // { centralId, name, url, expiresAt }
 
     function statusBadge(t) {
-      if (!t.tenantId) return '<span class="badge badge-warn">– Wartet auf Zustimmung</span>';
-      if (t.consentState === "granted" && !t.lastError) return '<span class="badge badge-ok">✓ Verbunden</span>';
-      if (t.consentState === "granted") return '<span class="badge badge-danger">! Fehler beim letzten Abruf</span>';
-      if (t.consentState === "pending") return '<span class="badge badge-warn">– Zustimmung noch nicht bestätigt</span>';
-      return '<span class="badge badge-danger">! Fehler</span>';
+      if (!t.tenantId) return '<span class="badge st-warn">– Wartet auf Zustimmung</span>';
+      if (t.consentState === "granted" && !t.lastError) return '<span class="badge st-ok">✓ Verbunden</span>';
+      if (t.consentState === "granted") return '<span class="badge st-crit">! Fehler beim letzten Abruf</span>';
+      if (t.consentState === "pending") return '<span class="badge st-warn">– Zustimmung noch nicht bestätigt</span>';
+      return '<span class="badge st-crit">! Fehler</span>';
     }
 
     function appCard(cfg) {
@@ -41,7 +41,7 @@
       return (
         '<section class="card stack" data-fold="m365-app" aria-labelledby="m365-app-h">' +
         '<div class="card-head"><h2 id="m365-app-h">App-Registrierung</h2>' +
-        (cfg.configured ? '<span class="badge badge-ok">✓ Eingerichtet</span>' : '<span class="badge">– Nicht eingerichtet</span>') +
+        (cfg.configured ? '<span class="badge st-ok">✓ Eingerichtet</span>' : '<span class="badge">– Nicht eingerichtet</span>') +
         "</div>" +
         '<p class="muted small">Eine mandantenfähige App in deinem eigenen Microsoft-Tenant (Entra ID → App-Registrierungen, „Konten in einem beliebigen Organisationsverzeichnis“). Die Kunden stimmen ihr einmal zu; Kundenpasswörter werden nie gebraucht. Anleitung: Handbuch → Einstellungen, Abschnitt Microsoft 365.</p>' +
         '<form id="m365-app-form" class="stack form-grid" novalidate>' +
@@ -65,7 +65,7 @@
         '<div class="field"><label for="f-m365-redirect">Umleitungs-URI (in Entra als „Web“ eintragen)</label>' +
         '<div class="input-with-actions"><input id="f-m365-redirect" class="mono" readonly value="' + esc(data.redirectUri) + '">' +
         '<button type="button" class="btn-icon" data-copy="f-m365-redirect" aria-label="Umleitungs-URI kopieren">' +
-        '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button></div></div>' +
+        stackIcon("copy") + '</button></div></div>' +
         '<details class="fold"><summary>Benötigte Anwendungsberechtigungen (Microsoft Graph)</summary><div class="fold-body"><ul>' +
         data.permissions.map((p) => '<li><span class="mono">' + esc(p.name) + "</span> — " + esc(p.why) + "</li>").join("") +
         "</ul><p class=\"muted small\">Nur Anwendungsberechtigungen, nur lesend. Danach „Administratorzustimmung erteilen“ für den eigenen Tenant nicht nötig — die Zustimmung erteilt jeder Kunde für sich.</p></div></details>" +
@@ -112,7 +112,7 @@
         "<p><strong>Zustimmungs-Link für " + esc(consentPanel.name) + "</strong></p>" +
         '<p class="small">Diesen Link an den globalen Administrator des Kunden geben — oder selbst öffnen und sich mit dessen Konto bei Microsoft anmelden. Nach der Zustimmung springt Microsoft hierher zurück. Landet der Rücksprung beim Kunden, genügt hier „Tenant-ID eintragen“. Gültig bis ' + esc(new Date(consentPanel.expiresAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })) + ", nur einmal verwendbar.</p>" +
         '<div class="input-with-actions"><input id="m365-consent-url" class="mono" readonly value="' + esc(consentPanel.url) + '">' +
-        '<button type="button" class="btn-icon" data-copy="m365-consent-url" aria-label="Link kopieren"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button></div>' +
+        '<button type="button" class="btn-icon" data-copy="m365-consent-url" aria-label="Link kopieren">' + stackIcon("copy") + '</button></div>' +
         '<div class="form-actions"><a class="btn btn-secondary" href="' + esc(consentPanel.url) + '" target="_blank" rel="noopener noreferrer">Link öffnen</a>' +
         '<button type="button" class="btn btn-ghost" id="m365-consent-close">Schließen</button></div>' +
         "</div>"
@@ -173,8 +173,7 @@
       });
       // Speichern über die gemeinsame Leiste (shared/save-bar.js); „Anmeldung testen“ prüft den gespeicherten Stand.
       const save = async () => {
-        const errEl = form.querySelector(".form-error");
-        errEl.hidden = true;
+        stackDialog.clearFieldError(form);
         try {
           const body = {
             clientId: form.clientId.value.trim(),
@@ -190,9 +189,7 @@
           toast("Gespeichert.");
           draw();
         } catch (err) {
-          errEl.textContent = err.message;
-          errEl.hidden = false;
-          if (err.fields) showFieldErrors(form, err.fields);
+          reportError(form, err);
           throw err; // die Leiste bleibt offen
         }
       };

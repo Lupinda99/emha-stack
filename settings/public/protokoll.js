@@ -66,14 +66,14 @@
   }
   function verifyBadge(v) {
     // badge-wrap: das Ergebnis ist ein ganzer Satz und darf auf dem Handy umbrechen (tokens.css).
-    const cls = !v ? "badge badge-wrap" : v.ok ? "badge badge-ok badge-wrap" : "badge badge-danger badge-wrap";
+    const cls = !v ? "badge badge-wrap" : v.ok ? "badge st-ok badge-wrap" : "badge st-crit badge-wrap";
     return `<span class="${cls}" id="central-verify-result" role="status">${esc(verifyText(v))}</span>`;
   }
   function sourceBadge(s) {
     if (!s.configured) return '<span class="badge">– Nicht angebunden</span>';
-    if (s.lastError) return '<span class="badge badge-danger">! Fehler</span>';
+    if (s.lastError) return '<span class="badge st-crit">! Fehler</span>';
     if (!s.lastOkAt) return '<span class="badge">– Noch nicht abgeholt</span>';
-    return '<span class="badge badge-ok">✓ Verbunden</span>';
+    return '<span class="badge st-ok">✓ Verbunden</span>';
   }
   function queryString(f) {
     return Object.entries(f || {})
@@ -113,8 +113,8 @@
     if (e.redacted) return '<span class="badge">– geschwärzt</span>';
     const d = e.detail && typeof e.detail === "object" ? e.detail : {};
     if (!Object.keys(d).length) return "—";
-    return '<details><summary>Details</summary><div class="audit-diff"><pre>' + esc(JSON.stringify(d, null, 2)) + "</pre>" +
-      `<div class="small muted">Quelle ${esc(e.sourceId || "")} · Hash <span class="mono">${esc(shortHash(e.hash))}</span></div></div></details>`;
+    return '<details class="fold is-plain"><summary>Details</summary><div class="fold-body"><div class="audit-diff"><pre>' + esc(JSON.stringify(d, null, 2)) + "</pre>" +
+      `<div class="small muted">Quelle ${esc(e.sourceId || "")} · Hash <span class="mono">${esc(shortHash(e.hash))}</span></div></div></div></details>`;
   }
   function rowsHtml(entries, { fmt, customers }) {
     const names = customers || new Map();

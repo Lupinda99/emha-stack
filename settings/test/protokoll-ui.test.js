@@ -34,8 +34,8 @@ test("Kette prüfen: Ergebnis als Wort mit Zeichen", () => {
   assert.match(P.verifyText({ ok: true, rows: 1234, redacted: 0, anchors: { checked: 3, broken: 0 } }), /^✓ Kette unverändert · 1\.234 Zeilen geprüft/);
   assert.match(P.verifyText({ ok: false, rows: 9, firstBrokenId: 7, anchors: { checked: 1, broken: 0 } }), /^! Kette verändert ab Zeile 7/);
   assert.match(P.verifyText({ ok: false, rows: 9, firstBrokenId: null, anchors: { checked: 2, broken: 1, firstBrokenDay: "2026-09-30" } }), /^! Tagesanker vom 30\.09\.2026 stimmt nicht/);
-  assert.match(P.verifyBadge({ ok: true, rows: 1, anchors: {} }), /class="badge badge-ok badge-wrap"/);
-  assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge badge-danger badge-wrap"/);
+  assert.match(P.verifyBadge({ ok: true, rows: 1, anchors: {} }), /class="badge st-ok badge-wrap"/);
+  assert.match(P.verifyBadge({ ok: false, rows: 1, firstBrokenId: 1, anchors: {} }), /class="badge st-crit badge-wrap"/);
 });
 
 test("Kette prüfen: Einzahl und Mehrzahl (1 Tagesanker stimmt, 2 stimmen; 1 Zeile)", () => {
@@ -82,7 +82,7 @@ test("Zeilen: escaped, Akteur zugeordnet oder roh, Detail aufklappbar, geschwär
   assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;"));
   assert.match(html, /a\.schmidt/);
   assert.match(html, /fremd@example\.test <span class="small muted">\(nicht zugeordnet\)<\/span>/);
-  assert.match(html, /<details><summary>Details<\/summary>/);
+  assert.match(html, /<details class="fold is-plain"><summary>Details<\/summary>/);
   assert.match(html, /– geschwärzt/);
   assert.match(html, /Musterbau GmbH/);
 });

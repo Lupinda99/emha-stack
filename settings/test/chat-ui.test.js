@@ -13,13 +13,13 @@ const appJs = read("app.js");
 const chatJs = read("chat.js");
 
 // Das echte secretField (Maskierung, Auge, Kopieren) aus app.js — nicht nachgebaut.
-const iconCode = appJs.slice(appJs.indexOf("const ICON = {"), appJs.indexOf("// Status nie nur per Farbe"));
+const stackIcon = require("../../shared/icons.js"); // Zeichen kommen aus dem gemeinsamen Satz (SY-09)
 const secretCode = appJs.slice(appJs.indexOf("function secretField("), appJs.indexOf("// Gespeicherter Wert: „Kopieren“"));
 const escapeHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const sandbox = { escapeHtml, window: { stackFormat: { dateTime: (ts) => `01.10.2026, 14:05 (${ts})` } } };
-vm.runInNewContext(`${iconCode}\n${secretCode}\nthis.secretField = secretField;`, sandbox);
+const sandbox = { escapeHtml, stackIcon, window: { stackFormat: { dateTime: (ts) => `01.10.2026, 14:05 (${ts})` } } };
+vm.runInNewContext(`${secretCode}\nthis.secretField = secretField;`, sandbox);
 const win = { stackFormat: sandbox.window.stackFormat };
-vm.runInNewContext(chatJs, { window: win, document: undefined });
+vm.runInNewContext(chatJs, { window: win, document: undefined, stackIcon });
 const UI = win.settingsChat;
 const ctx = { esc: escapeHtml, secretField: sandbox.secretField, fmtDate: (ts) => `01.10.2026, 14:05 (${ts})` };
 
@@ -38,9 +38,9 @@ const channel = (extra = {}) => ({
 const opts = (extra = {}) => ({ channel: null, kinds: KINDS, events: EVENTS, defaults: DEFAULTS, customers: { list: [{ id: "c-100", name: "Musterbau GmbH", number: "K-1001" }, { id: "c-200", name: "Beispiel AG", number: "K-1002" }], error: null }, selected: [], keyAvailable: true, ...extra });
 
 test("Zustand steht als Wort mit Zeichen: ✓ aktiv, ! fehlerhaft, ✕ abgeschaltet (– ohne Fehler)", () => {
-  assert.match(UI.stateBadge(channel()), /badge-ok">✓ aktiv</);
-  assert.match(UI.stateBadge(channel({ state: "fehlerhaft", failCount: 1, lastError: "HTTP 500 (x)" })), /badge-warn">! fehlerhaft</);
-  assert.match(UI.stateBadge(channel({ active: false, state: "abgeschaltet", lastError: "HTTP 404 (x)" })), /badge-danger">✕ abgeschaltet</);
+  assert.match(UI.stateBadge(channel()), /st-ok">✓ aktiv</);
+  assert.match(UI.stateBadge(channel({ state: "fehlerhaft", failCount: 1, lastError: "HTTP 500 (x)" })), /st-warn">! fehlerhaft</);
+  assert.match(UI.stateBadge(channel({ active: false, state: "abgeschaltet", lastError: "HTTP 404 (x)" })), /st-crit">✕ abgeschaltet</);
   assert.match(UI.stateBadge(channel({ active: false, state: "abgeschaltet" })), /class="badge">– abgeschaltet</);
 });
 
