@@ -40,16 +40,21 @@ test("Titel: .view-header h1 = --fs-xl ohne clamp/Sonder-Laufweite, nur .is-home
   assert.doesNotMatch(h1, /clamp\(|letter-spacing/);
   assert.match(rule(".view-header.is-home h1"), /font-size: var\(--fs-2xl\);/);
   assert.match(tokens, /\.view-header\.page-head h1 \{[^}]*font-size: var\(--fs-lg\)/);
-  // keine App setzt die Titelgröße selbst
+  // keine App setzt die Titelgröße selbst – auch nicht dashboard, dessen Stylesheet ohne public/ liegt (dashboard/dashboard.css)
   const root = path.join(__dirname, "..", "..");
   const hits = [];
+  let checked = 0;
   for (const app of fs.readdirSync(root)) {
-    const dir = path.join(root, app, "public");
-    if (app === "shared" || !fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".css"))) {
-      if (/\.view-header[^{,]*\bh1\b[^{]*\{[^}]*font-size/.test(fs.readFileSync(path.join(dir, f), "utf8"))) hits.push(`${app}/public/${f}`);
+    if (app === "shared" || app.startsWith(".") || app === "node_modules") continue;
+    for (const dir of [path.join(root, app), path.join(root, app, "public")]) {
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+      for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".css"))) {
+        checked++;
+        if (/\.view-header[^{,]*\bh1\b[^{]*\{[^}]*font-size/.test(fs.readFileSync(path.join(dir, f), "utf8"))) hits.push(path.relative(root, path.join(dir, f)));
+      }
     }
   }
+  assert.ok(fs.existsSync(path.join(root, "dashboard", "dashboard.css")) && checked > 10, "dashboard.css wird mitgeprüft");
   assert.deepEqual(hits, []);
   assert.ok(katalog.includes('id="titelgroesse"') && katalog.includes(".view-header.is-home h1"), "Katalog #titelgroesse");
   assert.match(playbook, /\*\*Titelgröße\*\* \(seit Welle 3, ID-02\)/);
