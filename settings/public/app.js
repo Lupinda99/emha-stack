@@ -72,7 +72,7 @@
 
   // Status nie nur per Farbe: Zeichen + Wort.
   function stateBadge(ok, yes, no) {
-    return ok ? '<span class="badge st-ok">✓ ' + escapeHtml(yes) + "</span>" : '<span class="badge">– ' + escapeHtml(no) + "</span>";
+    return ok ? '<span class="st-text st-ok is-quiet">✓ ' + escapeHtml(yes) + "</span>" : '<span class="badge">– ' + escapeHtml(no) + "</span>";
   }
 
   // AX-05: Serverfehler am Formular melden — angesagt, mit dem Feld verbunden, Fokus (stackDialog.fieldError).
