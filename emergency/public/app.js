@@ -189,6 +189,8 @@ function formDialog({ title, bodyHtml, wide = false, submitLabel = "Speichern", 
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#dlg-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(overlay);
     const btn = overlay.querySelector('button[type="submit"]');
     btn.classList.add("is-busy");

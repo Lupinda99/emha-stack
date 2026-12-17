@@ -717,6 +717,8 @@ async function openNewRunDialog(preset = {}) {
   if (preset.handoffFrom && window.stackHandoff) window.stackHandoff.showNotice(preset.handoffFrom, overlay.querySelector("#run-form"));
   overlay.querySelector("#run-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(overlay);
     const deviceOpt = deviceSelect.selectedOptions[0];
     try {
@@ -1979,6 +1981,8 @@ async function renderCustomers() {
   `;
   document.getElementById("customer-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(view);
     try {
       await api("/api/customers", { method: "POST", body: { name: document.getElementById("customer-name").value } });
@@ -2058,6 +2062,8 @@ function openRenameCustomerDialog(c) {
   overlay.querySelector("#rn-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#rename-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(overlay);
     try {
       await api(`/api/customers/${c.id}`, { method: "PUT", body: { name: overlay.querySelector("#rn-name").value } });
@@ -2283,6 +2289,8 @@ async function openCustomerRuleDialog({ existing, onSaved } = {}) {
   });
   overlay.querySelector("#cr-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(overlay);
     const kindValue = overlay.querySelector("#cr-kind").value;
     const body = {
@@ -2452,6 +2460,8 @@ async function openRuleDialog({ existing, onSaved } = {}) {
   overlay.querySelector("#rule-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#rule-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(overlay);
     const body = { category: overlay.querySelector("#rule-category").value, templateId: Number(overlay.querySelector("#rule-template").value) };
     try {
@@ -2535,6 +2545,8 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
   });
   overlay.querySelector("#sched-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    // Formular ist novalidate: leere Pflichtfelder hier melden, am Feld (dialog.js, invalid-Ereignis).
+    if (!ev.target.reportValidity()) return;
     stackDialog.clearFieldError(overlay);
     const intervalValue = overlay.querySelector("#sd-interval").value;
     const kindValue = overlay.querySelector("#sd-kind").value;
