@@ -77,13 +77,28 @@
     return root && root.stackIcon ? root.stackIcon(name, size) : "";
   }
 
-  // Marke ragt links über den Knopf hinaus (rechtsbündig am Knopf): stößt sie an den linken Fensterrand,
-  // rückt sie nach rechts, bis sie ganz sichtbar ist.
+  // Linker Rand, an dem die Marke noch sichtbar ist: der Fensterrand oder der nächste Vorfahr, der
+  // waagrecht abschneidet (z. B. .table-wrap mit overflow-x:auto), je nachdem, was weiter rechts liegt.
+  function visibleLeft(el) {
+    let left = 0;
+    const cs = root && typeof root.getComputedStyle === "function" ? root.getComputedStyle : null;
+    for (let p = el && el.parentElement; cs && p && p.nodeType === 1; p = p.parentElement) {
+      const ox = cs(p).overflowX;
+      if (ox && ox !== "visible") {
+        left = Math.max(left, p.getBoundingClientRect().left);
+        break;
+      }
+    }
+    return left;
+  }
+
+  // Marke ragt links über den Knopf hinaus (rechtsbündig am Knopf): stößt sie an den linken Fensterrand
+  // oder an einen abschneidenden Behälter, rückt sie nach rechts, bis sie ganz sichtbar ist.
   function keepInView(flag) {
     if (!flag || typeof flag.getBoundingClientRect !== "function") return;
     const r = flag.getBoundingClientRect();
-    const margin = 4;
-    if (r.left < margin) flag.style.right = `${r.left - margin}px`;
+    const edge = visibleLeft(flag) + 4;
+    if (r.left < edge) flag.style.right = `${r.left - edge}px`;
   }
 
   function flash(btn, opts) {
@@ -364,7 +379,7 @@
   stackReveal.MASK = MASK;
   stackReveal.MS = REVEAL_MS;
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, TEXT, MASK, REVEAL_MS, COPIED_MS };
+  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, keepInView, TEXT, MASK, REVEAL_MS, COPIED_MS };
   if (root && typeof document !== "undefined") {
     root.stackCopy = stackCopy;
     root.stackReveal = stackReveal;

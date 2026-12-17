@@ -63,6 +63,30 @@ test("stackCopy: schreibt, zeigt Häkchen + „Kopiert“, sagt an und setzt nac
   assert.equal(btn.classList.contains("is-copied"), false);
 });
 
+test("keepInView: Marke rückt vor den linken Rand eines abschneidenden Behälters, sonst vor den Fensterrand", () => {
+  const { mod } = setup({ clipboard: { writeText: async () => {} } });
+  const box = (left) => () => ({ left });
+  const wrap = { nodeType: 1, getBoundingClientRect: box(100), parentElement: null, ov: "auto" };
+  const cell = { nodeType: 1, getBoundingClientRect: box(90), parentElement: wrap, ov: "visible" };
+  const btn = { nodeType: 1, parentElement: cell, ov: "visible" };
+  const mk = (left) => ({ style: {}, parentElement: btn, getBoundingClientRect: box(left) });
+  global.getComputedStyle = (el) => ({ overflowX: el.ov });
+  try {
+    const clipped = mk(80);
+    mod.keepInView(clipped);
+    assert.equal(clipped.style.right, "-24px", "80 → 104 (Behälter bei 100 + 4)");
+    const inside = mk(120);
+    mod.keepInView(inside);
+    assert.equal(inside.style.right, undefined, "ganz sichtbar: bleibt");
+    wrap.ov = "visible";
+    const atWindow = mk(-10);
+    mod.keepInView(atWindow);
+    assert.equal(atWindow.style.right, "-14px", "kein abschneidender Behälter: Fensterrand + 4");
+  } finally {
+    delete global.getComputedStyle;
+  }
+});
+
 test("stackCopy: Knopf mit Wort zeigt das Wort „Kopiert“; Wert als Funktion wird erst beim Klick geholt", async () => {
   let written = null;
   const { mod } = setup({ clipboard: { writeText: async (t) => { written = t; } } });
