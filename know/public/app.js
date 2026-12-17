@@ -1449,14 +1449,55 @@ function unsyncEntryUrl() {
     history.replaceState(null, "", u.pathname + u.search + u.hash);
   }
 }
-window.addEventListener("popstate", () => {
+// Geändertes Bearbeiten-Formular: weder Zurück noch Esc, Klick daneben oder „Schließen“ verwerfen es still.
+// editInitial = Stand der Felder beim Öffnen (editGuard.js), editEntryId = der Eintrag im Formular.
+let editInitial = null;
+let editEntryId = null;
+let discardAsking = false;
+function editFormDirty() {
+  const form = detailDlg ? document.getElementById("edit-form") : null;
+  return Boolean(form && form.isConnected && isFormDirty(editInitial, form));
+}
+function askDiscardEdit() {
+  const p = DISCARD_PROMPT;
+  return stackDialog.confirm(p.text, { title: p.title, confirmLabel: p.confirmLabel, cancelLabel: "Weiter bearbeiten" });
+}
+// Esc, Klick daneben, „Schließen“ (Dialog-Hook beforeClose): bei Änderungen erst fragen, dann erzwungen schließen.
+function beforeCloseDetail(reason) {
+  if (reason === "remove" || reason === "route" || !editFormDirty()) return true;
+  if (!discardAsking) {
+    discardAsking = true;
+    mayDiscard({ dirty: true, confirm: askDiscardEdit }).then((ok) => {
+      discardAsking = false;
+      if (ok && detailDlg) detailDlg.close(reason, { force: true });
+    });
+  }
+  return false;
+}
+window.addEventListener("popstate", async () => {
   const id = entryParamFromLocation();
+  // Der Browser ist schon zurück: bei ungespeicherten Änderungen fragen, bei „Weiter bearbeiten“ den
+  // Eintrag wieder in die Adresse legen (neuer Verlaufseintrag, das Formular bleibt unangetastet).
+  if (detailDlg && editFormDirty() && id !== editEntryId) {
+    if (discardAsking) return;
+    discardAsking = true;
+    const ok = await mayDiscard({ dirty: true, confirm: askDiscardEdit });
+    discardAsking = false;
+    if (!ok) {
+      if (editEntryId != null && detailDlg) {
+        history.pushState({ entry: editEntryId }, "", entryLinkUrl(editEntryId).replace(location.origin, ""));
+        entryPushed = true;
+      }
+      return;
+    }
+    editInitial = null;
+  }
   if (id != null) {
     entryPushed = true;
     openDetail(id);
   } else if (detailDlg) {
     closingFromPopstate = true;
-    detailDlg.close();
+    detailDlg.close("popstate", { force: true });
   }
 });
 
@@ -1732,7 +1773,8 @@ function showDetailOverlay(wasOpen) {
       label: "Eintrag-Details",
       className: "detail-card",
       initialFocus: detailClose,
-      onClose: () => { detailDlg = null; unsyncEntryUrl(); },
+      beforeClose: beforeCloseDetail,
+      onClose: () => { detailDlg = null; editInitial = null; editEntryId = null; unsyncEntryUrl(); },
     });
   }
   labelDetailDialog();
@@ -1954,6 +1996,8 @@ function editEntry(e) {
   wireMarkdownPreview(editSolutionEl, document.getElementById("edit-solution-preview"), renderStepsPreview);
   wireImagePaste(editContextEl, e.id);
   wireImagePaste(editSolutionEl, e.id);
+  editEntryId = e.id;
+  editInitial = formSnapshot(document.getElementById("edit-form"));
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
