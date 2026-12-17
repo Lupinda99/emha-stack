@@ -1,5 +1,17 @@
 const app = document.getElementById("app");
 
+// Seitentitel je Ansicht (AX-07): "<Überschrift> · Anmeldung · <Marke>", nachgeführt nach jedem Rendern.
+// Ladeanzeigen haben keine Überschrift und lassen den Titel stehen.
+const APP_TITLE = "Anmeldung";
+function syncTitle() {
+  const h1 = app.querySelector("h1");
+  const heading = h1 ? h1.textContent.replace(/\s+/g, " ").trim() : "";
+  if (!heading) return;
+  const brand = (window.stack && window.stack.name) || "";
+  document.title = [heading !== APP_TITLE ? heading : "", APP_TITLE, brand !== APP_TITLE ? brand : ""].filter(Boolean).join(" · ");
+}
+new MutationObserver(syncTitle).observe(app, { childList: true });
+
 function el(html) {
   const div = document.createElement("div");
   div.innerHTML = html.trim();
@@ -64,7 +76,9 @@ const SLUG_RE = /^[A-Za-z0-9_-]{1,100}$/;
 
 // Liefert die JSON-Antwort oder null (ungültiger Slug, Netzfehler, keine JSON-Antwort): step()
 // zeigt dann den Fehlerbildschirm statt einer endlos drehenden Ladeanzeige.
+let lastRequestError = ""; // verständlicher Grund des letzten Fehlschlags (friendlyFetchError), leer = Sitzung ungültig
 async function executorRequest(slug, query, body) {
+  lastRequestError = "";
   if (!SLUG_RE.test(slug || "")) return null;
   const url = `/api/v3/flows/executor/${slug}/?query=${encodeURIComponent(query || "")}`;
   const opts = body
@@ -76,8 +90,14 @@ async function executorRequest(slug, query, body) {
     : { method: "GET" };
   try {
     const res = await fetch(url, opts);
-    return await res.json();
+    try {
+      return await res.json();
+    } catch (e) {
+      lastRequestError = friendlyFetchError(null, res); // keine JSON-Antwort: meist der Proxy (502–504)
+      return null;
+    }
   } catch (e) {
+    lastRequestError = friendlyFetchError(e);
     return null;
   }
 }
@@ -110,7 +130,7 @@ function fieldErrorId(key) {
 function fieldErrors(data, key) {
   const errs = data.response_errors && data.response_errors[key];
   if (!errs) return "";
-  return `<div class="field-error" id="${fieldErrorId(key)}">${escapeHtml(errs.map((e) => e.string).join(", "))}</div>`;
+  return `<div class="field-error" role="alert" id="${fieldErrorId(key)}">${escapeHtml(errs.map((e) => e.string).join(", "))}</div>`;
 }
 
 // Extra attributes to splice into an <input> so screen readers announce the error next to it.
@@ -122,7 +142,7 @@ function fieldA11yAttrs(data, key) {
 function nonFieldErrors(data) {
   const errs = data.response_errors && data.response_errors.non_field_errors;
   if (!errs) return "";
-  return `<div class="form-error">${escapeHtml(errs.map((e) => e.string).join(", "))}</div>`;
+  return `<div class="form-error" role="alert">${escapeHtml(errs.map((e) => e.string).join(", "))}</div>`;
 }
 
 // Drives one Authentik flow end-to-end, rendering each stage with our own UI.
@@ -139,7 +159,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
 
   async function step(data) {
     if (!data || data.detail) {
-      renderError("Diese Anmeldesitzung ist abgelaufen oder ungültig.", opts.loginLink !== false);
+      renderError((!data && lastRequestError) || "Diese Anmeldesitzung ist abgelaufen oder ungültig.", opts.loginLink !== false);
       return;
     }
     switch (data.component) {
@@ -161,7 +181,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       case "ak-stage-authenticator-validate":
         if ((data.device_challenges || []).length === 0 && (data.configuration_stages || []).length === 0) {
           // Nothing to validate against — let the backend resolve/skip this stage.
-          renderLoading("Anmeldung wird abgeschlossen...");
+          renderLoading("Anmeldung wird abgeschlossen …");
           const next = await executorRequest(slug, initialQuery);
           await step(next);
         } else {
@@ -179,7 +199,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
         return;
       default:
         // Unknown/auto-advancing stage (e.g. final internal login stage) — try to advance silently.
-        renderLoading("Einen Moment...");
+        renderLoading("Einen Moment …");
         {
           const next = await executorRequest(slug, initialQuery, {});
           if (JSON.stringify(next) === JSON.stringify(data)) {
@@ -209,7 +229,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     app.innerHTML = "";
     const node = el(`
       <div class="center">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>
+        <div class="icon-big">${stackIcon("warn", 40)}</div>
         <h1>Etwas ist schiefgelaufen</h1>
         <p class="sub">${escapeHtml(message)}</p>
         ${fallback ? `<a class="btn btn-primary fallback-link">${escapeHtml(fallback.label)}</a>` : ""}
@@ -248,7 +268,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       const fd = new FormData(ev.target);
       const body = { uid_field: fd.get("uid_field") };
       if (wantsPassword) body.password = fd.get("password");
-      renderLoading("Anmelden...");
+      renderLoading("Anmelden …");
       const next = await executorRequest(slug, initialQuery, body);
       await step(next);
     });
@@ -277,7 +297,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     document.getElementById("pw-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
-      renderLoading("Anmelden...");
+      renderLoading("Anmelden …");
       const next = await executorRequest(slug, initialQuery, { password: fd.get("password") });
       await step(next);
     });
@@ -295,7 +315,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     `)
     );
     document.getElementById("consent-btn").addEventListener("click", async () => {
-      renderLoading("Weiter...");
+      renderLoading("Weiter …");
       const next = await executorRequest(slug, initialQuery, {});
       await step(next);
     });
@@ -321,7 +341,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     document.getElementById("mfa-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
-      renderLoading("Prüfe...");
+      renderLoading("Prüfe …");
       const next = await executorRequest(slug, initialQuery, {
         component: challenge.component,
         code: fd.get("code"),
@@ -369,9 +389,9 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
         ${qrSvg ? `<div class="qr-box">${qrSvg}</div>` : ""}
         ${
           secret
-            ? `<details class="manual-entry"><summary>Kein Scanner zur Hand? Code manuell eingeben</summary><code>${escapeHtml(
+            ? `<details class="fold is-plain manual-entry"><summary>Kein Scanner zur Hand? Code manuell eingeben</summary><div class="fold-body"><code>${escapeHtml(
                 secret
-              )}</code></details>`
+              )}</code></div></details>`
             : ""
         }
         <form id="totp-form">
@@ -389,7 +409,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     document.getElementById("totp-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
-      renderLoading("Prüfe...");
+      renderLoading("Prüfe …");
       const next = await executorRequest(slug, initialQuery, {
         component: data.component,
         code: fd.get("code"),
@@ -439,7 +459,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       const fd = new FormData(ev.target);
       const body = {};
       for (const f of data.fields || []) body[f.field_key] = fd.get(f.field_key) ?? f.initial_value ?? "";
-      renderLoading("Speichere...");
+      renderLoading("Speichere …");
       const next = await executorRequest(slug, initialQuery, body);
       if (next.component === "xak-flow-redirect" && opts.onPromptDone) {
         opts.onPromptDone();
@@ -463,7 +483,7 @@ function showLoggedOut() {
   app.appendChild(
     el(`
     <div class="center">
-      <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg></div>
+      <div class="icon-big">${stackIcon.svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>', 40)}</div>
       <h1>Abgemeldet</h1>
       <p class="sub">Du wurdest erfolgreich abgemeldet.</p>
       <button class="btn btn-primary" id="relogin-btn">Erneut anmelden</button>
@@ -482,7 +502,7 @@ function showPasswordChanged() {
   app.appendChild(
     el(`
     <div class="center">
-      <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg></div>
+      <div class="icon-big">${stackIcon("check-circle", 40)}</div>
       <h1>Passwort geändert</h1>
       <a class="text-link" href="${DASHBOARD_URL}">Zurück zum Dashboard</a>
     </div>
@@ -512,12 +532,12 @@ if (path.startsWith("/if/flow/")) {
   app.appendChild(
     el(`
     <div class="center">
-      <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
+      <div class="icon-big">${stackIcon("lock", 40)}</div>
       <h1>Konto</h1>
       <p class="sub">Passwort ändern oder abmelden.</p>
       <button class="btn btn-primary" id="account-pwchange-btn">Passwort ändern</button>
       <button class="btn btn-ghost" id="account-logout-btn">Abmelden</button>
-      <p class="sub-text" style="margin-top:1.2rem"><a class="text-link" href="${DASHBOARD_URL}">← Zurück zum Dashboard</a></p>
+      <p class="sub-text is-spaced"><a class="text-link" href="${DASHBOARD_URL}">← Zurück zum Dashboard</a></p>
     </div>
   `)
   );

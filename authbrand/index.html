@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de" data-app="Anmeldung">
+<html lang="de" data-app="Anmeldung" data-no-title>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
@@ -10,6 +10,8 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
+<script src="/shared/icons.js"></script>
+<script src="/shared/dialog.js"></script>
 <style>
   /* auth.<domain> — die Anmeldung. Nur was es ausschließlich hier gibt.
      Karte, Felder, Beschriftungen, Schaltflächen, .spinner, .field-error und
@@ -20,8 +22,8 @@
      absichtlich karg: eine Karte, mittig, nichts daneben. Wer sich anmeldet,
      will sich anmelden. */
 
-  body { min-height: 100vh; display: flex; flex-direction: column; }
-  main {
+  .auth-page { min-height: 100vh; display: flex; flex-direction: column; }
+  .auth-main {
     flex: 1;
     display: flex;
     align-items: center;
@@ -33,8 +35,8 @@
   #app .sub { color: var(--muted); font-size: var(--fs-sm); margin: 0 0 var(--space-5); }
   #app .btn { width: 100%; margin-top: var(--space-4); }
 
-  label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
-  input, select { width: 100%; }
+  #app label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+  #app input, #app select { width: 100%; }
 
   /* Ein Fehler bei der Anmeldung ist der einzige Moment, in dem diese Seite
      laut wird — und er sagt, was zu tun ist, statt sich zu entschuldigen. */
@@ -50,8 +52,9 @@
 
   .center { text-align: center; }
   .sub-text { color: var(--muted); font-size: var(--fs-xs); margin-top: 2px; }
-  a.text-link { color: var(--accent); text-decoration: none; font-size: var(--fs-sm); }
-  a.text-link:hover { text-decoration: underline; }
+  .sub-text.is-spaced { margin-top: 1.2rem; }
+  .text-link { color: var(--accent); text-decoration: none; font-size: var(--fs-sm); }
+  .text-link:hover { text-decoration: underline; }
   /* Ausweg-Schaltfläche (nicht unterstützte Stage) über dem Login-Link: Luft dazwischen. */
   #app a.btn { box-sizing: border-box; text-decoration: none; }
   #app a.btn + .text-link { display: inline-block; margin-top: var(--space-4); }
@@ -100,7 +103,6 @@
   .qr-box svg { width: 180px; height: 180px; }
 
   .manual-entry { margin: 0 0 var(--space-4); font-size: var(--fs-sm); color: var(--muted); }
-  .manual-entry summary { cursor: pointer; color: var(--accent); }
   .manual-entry code {
     display: block;
     margin-top: var(--space-2);
@@ -113,14 +115,14 @@
   }
 </style>
 </head>
-<body>
+<body class="auth-page">
   <header class="app-header">
     <a class="brand" href="#" data-link="dashboard"><span data-brand="wordmark">emha</span><span class="sep" data-brand="wordmark-suffix">.app</span></a>
     <nav>
-      <button class="icon-btn" id="theme-toggle" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
+      <button class="icon-btn" id="theme-toggle" aria-label="Dark Mode umschalten"><svg class="stack-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path vector-effect="non-scaling-stroke" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
     </nav>
   </header>
-  <main>
+  <main class="auth-main">
     <div id="app" class="card"></div>
   </main>
   <script src="/qrcode.js"></script>
