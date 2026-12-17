@@ -2217,7 +2217,8 @@
     putFocus(h1);
     // Manche Ansichten zeichnen kurz danach noch einmal (Gerüst, dann Daten) und ersetzen die Überschrift —
     // der Fokus fiele auf <body>. Bis zu 2 s lang folgt er deshalb der neuen Überschrift gleichen Wortlauts.
-    focusFollow = { text: h1.textContent.trim(), until: Date.now() + 2000 };
+    // Nur wenn die fokussierte Überschrift selbst aus dem DOM verschwindet; ein eigener Klick beendet das.
+    focusFollow = { text: h1.textContent.trim(), until: Date.now() + 2000, h1: h1 };
   }
   let focusFollow = null;
   function putFocus(h1) {
@@ -2234,8 +2235,18 @@
       if (!activeEl.classList || !activeEl.classList.contains("is-view-focus")) focusFollow = null; // jemand anderes hat den Fokus
       return;
     }
+    // Fokus auf <body>, aber die fokussierte Überschrift steht noch: das kam vom Nutzer (Klick daneben),
+    // nicht vom Neuzeichnen — nicht zurückholen.
+    if (f.h1 && f.h1.isConnected) { focusFollow = null; return; }
     const h1 = viewHeading();
-    if (h1 && h1.textContent.trim() === f.text) putFocus(h1);
+    if (h1 && h1.textContent.trim() === f.text) {
+      putFocus(h1);
+      f.h1 = h1;
+    }
+  }
+  function stopFollowOnPointer(ev) {
+    const f = focusFollow;
+    if (f && !(f.h1 && f.h1.contains && f.h1.contains(ev.target))) focusFollow = null;
   }
   let viewQueued = false;
   function scheduleView() {
@@ -2250,6 +2261,7 @@
   }
   function watchViews() {
     document.addEventListener("click", noteNavIntent, true);
+    document.addEventListener("pointerdown", stopFollowOnPointer, true);
     window.addEventListener("hashchange", () => {
       if (navIntent) navIntent.hashChanged = true;
       scheduleView();
