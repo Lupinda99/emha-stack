@@ -58,6 +58,13 @@
     color: var(--muted);
   }
 
+  /* Handy: Codebeispiele brechen um, statt in sich waagerecht zu scrollen — man liest sie dann ohne Wischen. */
+  @media (max-width: 640px) {
+    .catalog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    /* Zustandsleiter: fünf Spalten passen nicht in 375 px; die Tafel scrollt in sich statt die Seite zu verbreitern. */
+    .catalog .ladder-demo { grid-template-columns: 6rem repeat(5, max-content); overflow-x: auto; padding-bottom: var(--space-2); }
+  }
+
   .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
   .swatch { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
   .swatch .fill { height: 44px; }
@@ -809,6 +816,7 @@ Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-c
        schon sichtbar trägt. Trägt die erste Spalte den Namen der Zeile, bekommt sie
        <code>&lt;th scope="row"&gt;</code>.</p>
     <div class="demo block">
+      <div class="table-wrap">
       <table class="data-table">
         <caption class="sr-only">Geräte im Serverraum mit IP, Portzahl und Zustand</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">IP</th><th scope="col" class="num">Ports</th><th scope="col">Zustand</th></tr></thead>
@@ -818,6 +826,7 @@ Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-c
           <tr><th scope="row">fw-standort</th><td class="mono">192.168.10.1</td><td class="num">4</td><td><span class="st-text st-crit">✕ offline</span></td></tr>
         </tbody>
       </table>
+      </div>
     </div>
     <p>Sortierbarer Spaltenkopf: <code>&lt;th aria-sort&gt;&lt;button class="th-sort"&gt;Name &lt;span class="th-arrow"&gt;▲&lt;/span&gt;&lt;/button&gt;&lt;/th&gt;</code>.
        Fakten als einzelne Zeilen außerhalb einer Liste: <code>.fact</code>; Zwischentitel in einer <code>.kv-list</code>:
