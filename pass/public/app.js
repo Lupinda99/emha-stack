@@ -678,3 +678,12 @@ async function init() {
 }
 
 init();
+
+// Unbekannte Adresse („#/gibtsnicht", altes Lesezeichen): Hinweis und Rückfall auf die Startansicht (RA-01)
+// statt stumm die Startansicht unter der falschen Adresse. „#/?…" (Reiter in der Adresse) und Sprungmarken
+// wie „#main" sind keine Ansichten.
+function checkUnknownHash() {
+  if (/^#\/[^?]/.test(location.hash) && window.stackShell && window.stackShell.unknownRoute) window.stackShell.unknownRoute({ home: "#/" });
+}
+window.addEventListener("hashchange", checkUnknownHash);
+setTimeout(checkUnknownHash, 0);
