@@ -716,9 +716,9 @@ function openSystemDialog(customer, system) {
       </div>
       ${field(`<label for="sf-steps">Wiederanlaufschritte</label>`, `<textarea id="sf-steps" rows="6" maxlength="5000" placeholder="Ein Schritt je Zeile">${escapeHtml(system?.recovery_steps || "")}</textarea>`, "Ein Schritt je Zeile; die Nummerierung entsteht im Druck von selbst.")}
       <div class="field-row">
-        ${field(`<label for="sf-rto">RTO (Stunden)</label>`, `<input id="sf-rto" type="number" min="0" step="0.5" value="${system?.rto_hours ?? ""}">`, "Wie lange darf es maximal ausfallen?")}
-        ${field(`<label for="sf-rpo">RPO (Stunden)</label>`, `<input id="sf-rpo" type="number" min="0" step="0.5" value="${system?.rpo_hours ?? ""}">`, "Wie viel Datenverlust ist maximal hinnehmbar?")}
-        ${field(`<label for="sf-interval">Sicherungsintervall (Stunden)</label>`, `<input id="sf-interval" type="number" min="0" step="0.5" value="${system?.backup_interval_hours ?? ""}">`, "Wie oft wird gesichert? 24 = täglich. Wird gegen RPO und Geschäftsprozesse geprüft.")}
+        ${field(`<label for="sf-rto">RTO (Stunden)</label>`, `<input id="sf-rto" type="number" min="0" step="any" value="${system?.rto_hours ?? ""}">`, "Wie lange darf es maximal ausfallen?")}
+        ${field(`<label for="sf-rpo">RPO (Stunden)</label>`, `<input id="sf-rpo" type="number" min="0" step="any" value="${system?.rpo_hours ?? ""}">`, "Wie viel Datenverlust ist maximal hinnehmbar?")}
+        ${field(`<label for="sf-interval">Sicherungsintervall (Stunden)</label>`, `<input id="sf-interval" type="number" min="0" step="any" value="${system?.backup_interval_hours ?? ""}">`, "Wie oft wird gesichert? 24 = täglich. Wird gegen RPO und Geschäftsprozesse geprüft.")}
       </div>
       ${field(`<label for="sf-backup">Sicherungsort</label>`, `<input id="sf-backup" maxlength="300" placeholder="z. B. täglich auf NAS + Offsite-Kopie" value="${escapeHtml(system?.backup_location || "")}">`)}
       ${field(`<label for="sf-notes">Notizen</label>`, `<textarea id="sf-notes" rows="2" maxlength="2000">${escapeHtml(system?.notes || "")}</textarea>`)}
@@ -944,11 +944,11 @@ function openProcessDialog(customer, process, bia) {
       </div>
       <div class="field-row">
         ${field(`<label for="pf-crit">Kritikalität</label>`, `<select id="pf-crit">${optionsHtml(PROCESS_CRIT, process?.criticality || "mittel")}</select>`)}
-        ${field(`<label for="pf-mtpd">MTPD (Stunden)</label>`, `<input id="pf-mtpd" type="number" min="0" step="0.5" value="${process?.mtpd_hours ?? ""}">`, "Maximal tolerierbare Ausfallzeit: Wie lange darf der Prozess höchstens stillstehen?")}
+        ${field(`<label for="pf-mtpd">MTPD (Stunden)</label>`, `<input id="pf-mtpd" type="number" min="0" step="any" value="${process?.mtpd_hours ?? ""}">`, "Maximal tolerierbare Ausfallzeit: Wie lange darf der Prozess höchstens stillstehen?")}
       </div>
       <div class="field-row">
-        ${field(`<label for="pf-rto">RTO-Ziel (Stunden)</label>`, `<input id="pf-rto" type="number" min="0" step="0.5" value="${process?.rto_target_hours ?? ""}">`, "Bis wann müssen die Systeme wieder laufen (kleiner als MTPD, Puffer für Anlauf)?")}
-        ${field(`<label for="pf-rpo">RPO-Ziel (Stunden)</label>`, `<input id="pf-rpo" type="number" min="0" step="0.5" value="${process?.rpo_target_hours ?? ""}">`, "Wie viele Stunden Daten dürfen höchstens verloren gehen?")}
+        ${field(`<label for="pf-rto">RTO-Ziel (Stunden)</label>`, `<input id="pf-rto" type="number" min="0" step="any" value="${process?.rto_target_hours ?? ""}">`, "Bis wann müssen die Systeme wieder laufen (kleiner als MTPD, Puffer für Anlauf)?")}
+        ${field(`<label for="pf-rpo">RPO-Ziel (Stunden)</label>`, `<input id="pf-rpo" type="number" min="0" step="any" value="${process?.rpo_target_hours ?? ""}">`, "Wie viele Stunden Daten dürfen höchstens verloren gehen?")}
       </div>
       <fieldset class="field"><legend>Schaden bei Ausfall (1 gering – 4 sehr hoch)</legend>
         <div class="field-row">
@@ -1133,7 +1133,7 @@ async function renderDuties(panel, customer) {
           </div>
           <div class="field-row">
             ${field(`<label for="pr-hotline">Schaden-Hotline</label>`, `<input id="pr-hotline" type="tel" class="mono" maxlength="40" value="${escapeHtml(p.insurance_hotline || "")}">`)}
-            ${field(`<label for="pr-deadline">Meldefrist der Police (Stunden)</label>`, `<input id="pr-deadline" type="number" min="0" step="1" value="${p.insurance_deadline_hours ?? ""}">`)}
+            ${field(`<label for="pr-deadline">Meldefrist der Police (Stunden)</label>`, `<input id="pr-deadline" type="number" min="0" step="any" value="${p.insurance_deadline_hours ?? ""}">`)}
           </div>
           ${field(`<label for="pr-notes">Hinweise</label>`, `<textarea id="pr-notes" rows="2" maxlength="2000">${escapeHtml(p.notes || "")}</textarea>`)}
           <p id="profile-error" class="form-error field-error" hidden></p>
@@ -1239,7 +1239,7 @@ function openDutyDialog(customer, duty) {
       </div>
       <div class="field-row">
         ${field(`<label for="du-rule">Fristregel</label>`, `<select id="du-rule">${optionMap(DEADLINE_RULE_LABELS, duty?.deadline_rule || "")}</select>`)}
-        ${field(`<label for="du-hours">Frist (Stunden)</label>`, `<input id="du-hours" type="number" min="0" step="1" value="${duty?.deadline_hours ?? ""}">`)}
+        ${field(`<label for="du-hours">Frist (Stunden)</label>`, `<input id="du-hours" type="number" min="0" step="any" value="${duty?.deadline_hours ?? ""}">`)}
       </div>
       ${field(`<label for="du-notes">Hinweise</label>`, `<textarea id="du-notes" rows="3" maxlength="2000">${escapeHtml(duty?.notes || "")}</textarea>`)}
       <label class="check"><input type="checkbox" id="du-active" ${!duty || duty.active ? "checked" : ""}> Aktiv (zählt in der Fristen-Uhr)</label>
