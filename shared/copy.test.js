@@ -154,6 +154,34 @@ test("stackReveal: load() hält den Fokus (aria-disabled statt disabled), Klicks
   r.destroy();
 });
 
+test("stackReveal: Eingabefeld mit load() — Wert kommt ins Feld, undefined lässt den Feldwert, Fehler hält maskiert", async () => {
+  const { mod, errors } = setup({ clipboard: {} });
+  const input = fakeEl("INPUT");
+  let pristine = true;
+  let loads = 0;
+  const btn = fakeEl("BUTTON");
+  const r = mod.stackReveal(btn, input, { ms: 0, load: async () => { loads++; if (!pristine) return undefined; pristine = false; return "gespeichert"; } });
+  btn.listeners.click();
+  assert.equal(btn.getAttribute("aria-busy"), "true", "während des Ladens beschäftigt");
+  await wait(0);
+  assert.equal(input.value, "gespeichert");
+  assert.equal(input.type, "text");
+  assert.equal(r.value, "gespeichert");
+  r.hide();
+  input.value = "geändert";
+  await r.show();
+  assert.equal(loads, 2);
+  assert.equal(input.value, "geändert", "undefined: Feldwert bleibt");
+  r.destroy();
+  const badInput = fakeEl("INPUT");
+  const bad = mod.stackReveal(fakeEl("BUTTON"), badInput, { load: async () => { throw new Error("Keine Berechtigung."); } });
+  await bad.show();
+  assert.equal(bad.shown, false);
+  assert.equal(badInput.type, "password");
+  assert.equal(errors[0], "Keine Berechtigung.");
+  bad.destroy();
+});
+
 test("stackReveal: tauscht nur das Zeichen, Wort und Name bleiben; fester aria-label bei reinem Zeichenknopf", async () => {
   setup({ clipboard: {} });
   const mod = require("./copy.js");

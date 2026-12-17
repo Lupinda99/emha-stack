@@ -536,27 +536,9 @@ function wirePasswordInputs(scopeEl) {
   scopeEl.querySelectorAll(".pw-reveal-btn").forEach((btn) => {
     const input = document.getElementById(btn.dataset.target);
     if (!input || secretReveals.has(input)) return;
-    // Ein unberührtes gespeichertes Passwort steht noch nicht im Feld: Der erste Klick holt es (Zweck "edit",
-    // protokolliert) und deckt dann erst auf. Dieser Zuhörer steht VOR dem von stackReveal und hält dessen
-    // Klick in diesem einen Fall an.
-    btn.addEventListener("click", async (ev) => {
-      if (!isPristineSecret(input) || reveal.shown) return;
-      ev.stopImmediatePropagation();
-      btn.setAttribute("aria-disabled", "true");
-      btn.setAttribute("aria-busy", "true");
-      try {
-        await loadPristineSecret(input, "edit");
-      } catch (err) {
-        stackDialog.error(friendlyFetchError(err));
-        return;
-      } finally {
-        btn.removeAttribute("aria-disabled");
-        btn.removeAttribute("aria-busy");
-      }
-      reveal.show();
-    });
-    // Nach 30 s oder beim Verlassen des Tabs wieder maskiert; der Wert bleibt im Feld (er gehört dem Formular).
-    const reveal = stackReveal(btn, input, { iconSize: 14 });
+    // Ein unberührtes gespeichertes Passwort steht noch nicht im Feld: das erste Aufdecken holt es (Zweck "edit",
+    // protokolliert). Nach 30 s oder beim Verlassen des Tabs wieder maskiert; der Wert bleibt im Feld (er gehört dem Formular).
+    const reveal = stackReveal(btn, input, { iconSize: 14, load: () => (isPristineSecret(input) ? loadPristineSecret(input, "edit") : undefined) });
     secretReveals.set(input, reveal);
   });
   scopeEl.querySelectorAll(".pw-copy-btn").forEach((btn) => {

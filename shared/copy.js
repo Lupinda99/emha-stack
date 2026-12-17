@@ -13,6 +13,7 @@
 //
 // Geheimnis aufdecken:
 //   const r = stackReveal(eyeBtn, input);                                   // Eingabefeld: type password ↔ text
+//   const r = stackReveal(eyeBtn, input, { load: () => pristine ? fetchSecret() : undefined });  // Feldwert erst beim Aufdecken holen
 //   const r = stackReveal(eyeBtn, valueEl, { load: () => fetchSecret() });  // Text in einem Element, Maske „••••••••“
 //   r.hide(); r.show(); r.shown;  r.destroy();
 // Der Knopf trägt aria-pressed (Name bleibt „Passwort anzeigen“), title „Anzeigen“/„Verbergen“, das Zeichen
@@ -242,27 +243,33 @@
       paint();
       if (typeof opts.onHide === "function") opts.onHide();
     }
+    // Wert über opts.load holen; Ladeanzeige über aria-disabled/aria-busy. Fehler: Meldung, Rückgabe undefined.
+    async function loadValue() {
+      busy = true;
+      // Nicht disabled: ein fokussierter Knopf verlöre dabei den Fokus (er fiele auf <body>).
+      btn.setAttribute("aria-disabled", "true");
+      btn.setAttribute("aria-busy", "true");
+      try {
+        return { value: await opts.load() };
+      } catch (err) {
+        const msg = root && root.friendlyFetchError ? root.friendlyFetchError(err) : (err && err.message) || TEXT.copyFailed;
+        if (root && root.stackDialog) root.stackDialog.error(msg);
+        return null;
+      } finally {
+        busy = false;
+        btn.removeAttribute("aria-disabled");
+        btn.removeAttribute("aria-busy");
+      }
+    }
     async function show() {
       if (shown || busy) return;
       if (!isInput) {
         let value = cached;
         if (value === null) {
           if (typeof opts.load === "function") {
-            busy = true;
-            // Nicht disabled: ein fokussierter Knopf verlöre dabei den Fokus (er fiele auf <body>).
-            btn.setAttribute("aria-disabled", "true");
-            btn.setAttribute("aria-busy", "true");
-            try {
-              value = String((await opts.load()) ?? "");
-            } catch (err) {
-              const msg = root && root.friendlyFetchError ? root.friendlyFetchError(err) : (err && err.message) || TEXT.copyFailed;
-              if (root && root.stackDialog) root.stackDialog.error(msg);
-              return;
-            } finally {
-              busy = false;
-              btn.removeAttribute("aria-disabled");
-              btn.removeAttribute("aria-busy");
-            }
+            const got = await loadValue();
+            if (!got) return;
+            value = String(got.value ?? "");
           } else {
             value = target.getAttribute("data-secret") || "";
           }
@@ -271,6 +278,14 @@
         target.textContent = value || TEXT.empty;
         target.setAttribute("data-revealed", "true");
       } else {
+        // Eingabefeld: load (falls gesetzt) läuft vor jedem Aufdecken und darf undefined liefern (= Feld hat
+        // den Wert schon). Ein geliefertes Ergebnis kommt ins Feld – z. B. ein gespeichertes Passwort, das
+        // erst beim ersten Aufdecken vom Server geholt wird.
+        if (typeof opts.load === "function") {
+          const got = await loadValue();
+          if (!got) return;
+          if (got.value != null) target.value = String(got.value);
+        }
         target.type = "text";
       }
       shown = true;
