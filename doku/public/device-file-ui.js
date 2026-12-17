@@ -238,6 +238,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
       ${renderAuditCard(detail.audit)}
     </div>
   `;
+  if (typeof syncCustomerViewTitle === "function") syncCustomerViewTitle(d.name);
   wireFolds();
   target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
   mountNewTicketButton(target.querySelector("#dev-ticket-new"), customerId, key, ticketHref, "btn btn-primary");

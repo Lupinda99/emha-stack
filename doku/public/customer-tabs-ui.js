@@ -166,6 +166,15 @@ function mergeEmbeddedMenu(headMenuList, embeddedMenu, groupLabel) {
   headMenuList.prepend(frag);
 }
 
+// Seitentitel je Reiter bzw. Gerät (AX-07): die H1 ist auf jedem Kundenreiter der Kundenname; der
+// Tab-Titel nennt davor, was man sieht („Alarme · MoLe GmbH", „Patchfeld 24 · MoLe GmbH").
+function syncCustomerViewTitle(what) {
+  const h1 = customerTabsCustomer && view.querySelector(":scope > .customer-view-header h1");
+  if (!h1) return;
+  h1.setAttribute("data-view-title", what ? `${what} · ${customerTabsCustomer.name}` : customerTabsCustomer.name);
+  if (window.stackShell && typeof window.stackShell.updateViewTitle === "function") window.stackShell.updateViewTitle();
+}
+
 // Setzt Kopf+Reiter ein: ersetzt ein evtl. vorhandenes .view-header (das die eingebettete Ansicht
 // noch selbst baut) oder stellt sie an den Anfang. Einzige Stelle, die das DOM dafür anfasst —
 // sowohl withCustomerTabs (frischer Aufruf) als auch ensureCustomerTabs (Beobachter) rufen sie.
@@ -176,6 +185,7 @@ function renderCustomerHeaderAndTabs() {
   const rescued = [];
   const menus = [];
   let subTitle = null;
+  let subTitleText = "";
   if (existing) {
     for (const sel of RESCUE_HEADER_SELECTORS) {
       for (const node of existing.querySelectorAll(sel)) {
@@ -193,6 +203,7 @@ function renderCustomerHeaderAndTabs() {
     const title = h1 ? h1.textContent.trim() : "";
     if (title && title !== customerTabsCustomer.name && !title.startsWith(customerTabsCustomer.name) && (!tab || tab.label !== title)) {
       const intro = h1.parentElement.querySelector(":scope > p");
+      subTitleText = title;
       subTitle = `<div class="mb-3" data-embedded-title><h2 class="mt-0 mb-1">${escapeHtml(title)}</h2>${intro ? `<p class="m-0 muted">${intro.innerHTML}</p>` : ""}</div>`;
     }
   }
@@ -208,6 +219,10 @@ function renderCustomerHeaderAndTabs() {
     for (let i = rescued.length - 1; i >= 0; i--) actions.prepend(rescued[i]);
   }
   const tabLabel = (window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
+  // Seitentitel je Reiter bzw. eingebetteter Seite (AX-07): die H1 ist überall der Kundenname, der Titel
+  // nennt davor den Reiter oder das Gerät („Alarme · MoLe GmbH · Dokumentation · …").
+  const devTitle = view.querySelector(".dev-title");
+  syncCustomerViewTitle(subTitleText || (devTitle && devTitle.textContent.trim()) || tabLabel);
   for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
 }

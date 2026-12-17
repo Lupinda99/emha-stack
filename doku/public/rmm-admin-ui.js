@@ -131,6 +131,12 @@ function rmmAdminFixHeader() {
   if (!h1) return;
   const onPage = window.location.hash.split("?")[0] === item.href.split("?")[0];
   if (onPage && h1.textContent.trim() !== item.label && !h1.querySelector("*")) h1.textContent = item.label;
+  // Tab-Titel mit Bereich: „Überblick · RMM-Einstellungen · Dokumentation" statt nur „Überblick" (AX-07).
+  const viewTitle = `${h1.textContent.trim()} · RMM-Einstellungen`;
+  if (h1.textContent.trim() !== "RMM-Einstellungen" && h1.getAttribute("data-view-title") !== viewTitle) {
+    h1.setAttribute("data-view-title", viewTitle);
+    if (window.stackShell && typeof window.stackShell.updateViewTitle === "function") window.stackShell.updateViewTitle();
+  }
   if (onPage && !head.querySelector("h1 ~ p, h1 + p") && !head.querySelector("[data-admin-intro]")) {
     h1.insertAdjacentHTML("afterend", `<p class="measure muted" data-admin-intro>${escapeHtml(item.intro)}</p>`);
   }
