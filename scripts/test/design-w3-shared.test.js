@@ -54,3 +54,29 @@ test("Titel: .view-header h1 = --fs-xl ohne clamp/Sonder-Laufweite, nur .is-home
   assert.ok(katalog.includes('id="titelgroesse"') && katalog.includes(".view-header.is-home h1"), "Katalog #titelgroesse");
   assert.match(playbook, /\*\*Titelgröße\*\* \(seit Welle 3, ID-02\)/);
 });
+
+// --- Punkt 2: Trefferfläche ohne Layout (AX-12) ---------------------------------------------------------------------
+const hitBlock = () => {
+  const i = tokens.indexOf("/* --- Trefferfläche ohne Layout");
+  assert.ok(i > 0, "Abschnitt Trefferfläche fehlt");
+  return tokens.slice(i, tokens.indexOf("/* Laufender Vorgang", i));
+};
+test("Trefferfläche: --hit-min 24 px, unter 640 px/Finger 44 px; ::after mittig, Gewicht 0, nur wo ::after frei ist", () => {
+  const b = hitBlock();
+  assert.match(b, /:root \{ --hit-min: 24px; \}/);
+  assert.match(b, /@media \(max-width: 640px\), \(pointer: coarse\) \{ :root \{ --hit-min: 44px; \} \}/);
+  // beide Regeln mit derselben Liste, in :where() (kein Gewicht → absolute Positionierung der App gewinnt)
+  const lists = [...b.matchAll(/:where\(([^{]*?)\)(::after)? \{/g)].filter((m) => m[1].includes("summary"));
+  assert.equal(lists.length, 2);
+  assert.equal(lists[0][1], lists[1][1], "Bezugsrahmen und Fläche haben dieselbe Liste");
+  for (const sel of ["summary:not(.fold:not(.is-plain) > summary)", ".card-head a", ".page-crumbs a", ".crumb a", ".hit-area"]) assert.ok(lists[0][1].includes(sel), sel);
+  // .row-link nur außerhalb der Zeilen, in denen ::after die Zeile aufspannt
+  assert.match(lists[0][1], /\.row-link:not\(\.data-table tbody tr > \* > \.row-link, \[data-row-menu\] \.row-link, \.stripe-row \.row-link, \.link-row \.row-link\)/);
+  assert.match(b, /inset-block: min\(0px, calc\(\(100% - var\(--hit-min\)\) \/ 2\)\);/);
+  assert.match(b, /inset-inline: min\(0px, calc\(\(100% - var\(--hit-min\)\) \/ 2\)\);/);
+  // die Zeilenfläche selbst bleibt unverändert
+  assert.match(tokens, /\.data-table tbody tr:has\(> :is\(td, th\) > \.row-link\) \.row-link::after \{\n  content: "";\n  position: absolute;\n  inset: 0;/);
+  assert.ok(read("sites-admin", "public", "app.js").includes('<a class="mono hit-area" href='), "sites: Link-Spalte mit .hit-area");
+  assert.ok(katalog.includes('id="trefferflaeche"'), "Katalog #trefferflaeche");
+  assert.match(playbook, /6\. \*\*Trefferfläche\*\* \(seit Welle 3, AX-12\)/);
+});

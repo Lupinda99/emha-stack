@@ -88,7 +88,7 @@
   // Eingabefeld, das wie ein Formularfeld aussah, obwohl man darin nichts eintippt. Jetzt ein
   // normaler Link zum Anklicken (neuer Tab -- Adresse nach aussen, Regel 7a.3) plus Kopieren-Knopf.
   function linkCellHtml(link) {
-    return `<span class="link-cell"><a class="mono" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(link)}</a>
+    return `<span class="link-cell"><a class="mono hit-area" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(link)}</a>
       <button type="button" class="btn-icon copy-text-btn" data-copy-text="${escapeHtml(link)}" title="Link kopieren" aria-label="Link kopieren">${stackIcon("copy", 14)}</button></span>`;
   }
 

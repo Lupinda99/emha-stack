@@ -1533,6 +1533,29 @@ legend.sr-only {
    (WCAG 2.5.5) statt der kompakten 30 px – für Zeilen, die auch am Handy bedient werden (Dateizeilen). */
 .btn-icon.is-touch { min-width: 44px; min-height: 44px; }
 
+/* --- Trefferfläche ohne Layout (Design-Welle 3, AX-12 + Tippziele) --------------------------------
+   Kleine Ziele bekommen eine unsichtbare Fläche (::after, absolut, mittig) bis --hit-min: auf dem
+   Desktop 24 px (WCAG 2.5.8), unter 640 px oder mit Finger (pointer: coarse) 44 px (WCAG 2.5.5).
+   Ein Ziel, das schon groß genug ist, wächst nicht (min(0px, …)); das Bild und die Zeilenhöhe bleiben
+   pixelgleich, nur der Klick trifft weiter. `position: relative` steht in :where() (Gewicht 0): jede
+   andere Positionierung (absolut im Feld, angehoben in der Zeile) gewinnt und bleibt Bezugsrahmen.
+   Nicht für Ziele, deren ::after schon belegt ist (.row-link in der Zeile spannt damit die Zeile auf –
+   dort ist die Zeile die Fläche). Ausgenommen der Kopf einer gerahmten .fold: mit seinem Polster ist er
+   überall ≥ 44 px. Pfad-Links (.page-crumbs, .crumb) gehören dazu: 15–19 px hoch. Eigene kleine Links in Apps: Klasse `.hit-area` statt eigener Regel. */
+:root { --hit-min: 24px; }
+@media (max-width: 640px), (pointer: coarse) { :root { --hit-min: 44px; } }
+:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area,
+       .row-link:not(.data-table tbody tr > * > .row-link, [data-row-menu] .row-link, .stripe-row .row-link, .link-row .row-link)) {
+  position: relative;
+}
+:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area,
+       .row-link:not(.data-table tbody tr > * > .row-link, [data-row-menu] .row-link, .stripe-row .row-link, .link-row .row-link))::after {
+  content: "";
+  position: absolute;
+  inset-block: min(0px, calc((100% - var(--hit-min)) / 2));
+  inset-inline: min(0px, calc((100% - var(--hit-min)) / 2));
+}
+
 /* Laufender Vorgang an der Schaltfläche selbst: der Knopf bleibt stehen, sagt
    was er tut und lässt sich nicht ein zweites Mal drücken. Ein Knopf, der
    während des Speicherns einfach nichts tut, sieht aus wie ein Knopf, der

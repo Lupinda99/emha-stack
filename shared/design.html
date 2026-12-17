@@ -1904,11 +1904,28 @@ mw-160 mw-200 mw-220 mw-260 mw-360 mw-420 mw-9rem mw-10rem · w-35 w-55 w-full �
           <tr><td>Nur für Screenreader</td><td><code>class="sr-only"</code> statt <code>display:none</code></td></tr>
           <tr><td>Ausblenden</td><td><code>el.hidden = true</code> oder <code>class="hidden"</code></td></tr>
           <tr><td>Schaltfläche ohne Text</td><td>braucht <code>aria-label</code></td></tr>
-          <tr><td>Zielgröße</td><td>44×44 für alles, was man mit dem Finger trifft</td></tr>
+          <tr><td>Zielgröße</td><td>44×44 für alles, was man mit dem Finger trifft; mit Maus mindestens 24 px (siehe unten)</td></tr>
           <tr><td>Zustand</td><td>nie Farbe allein — Zeichen, Form oder Wort tragen mit</td></tr>
           <tr><td>Bewegung</td><td><code>prefers-reduced-motion</code> wird zentral respektiert</td></tr>
         </tbody>
       </table>
+    </div>
+    <h3 id="trefferflaeche">Trefferfläche ohne Layout (<code>--hit-min</code>, <code>.hit-area</code>)</h3>
+    <p>Kleine Ziele treffen weiter, als sie aussehen: ein unsichtbares <code>::after</code> legt sich mittig um das
+       Ziel, bis es <code>--hit-min</code> erreicht — mit Maus <strong>24 px</strong> (WCAG 2.5.8), unter 640 px oder
+       mit Finger (<code>pointer: coarse</code>) <strong>44 px</strong>. Bild und Zeilenhöhe bleiben gleich.
+       Zentral für <code>summary</code> (außer im Kopf einer gerahmten <code>.fold</code>, der ist groß genug),
+       <code>.card-head a</code>, Pfad-Links (<code>.page-crumbs a</code>, <code>.crumb a</code>) und einen
+       <code>.row-link</code> außerhalb einer Zeile (in der Zeile ist die Zeile die Fläche).</p>
+    <div class="demo block">
+      <p>Ein Verweis im Fließtext mit Fläche: <a class="mono hit-area" href="#trefferflaeche">https://beispiel.sites.example</a></p>
+      <details class="fold is-plain"><summary>Details</summary><div class="fold-body">Auch der Kopf eines schlichten Aufklappers trifft mindestens 24 px hoch.</div></details>
+    </div>
+<pre>&lt;a class="mono hit-area" href="…"&gt;https://…&lt;/a&gt;   eigener kleiner Link einer App: Klasse statt eigener Regel</pre>
+    <div class="callout">
+      Nicht für Ziele, die ihr <code>::after</code> schon brauchen, und nicht in Behältern mit
+      <code>overflow: hidden</code> (dort wird die Fläche abgeschnitten — das Ziel selbst muss dann groß genug sein,
+      so wie <code>.seg-btn</code>). Gemessen wird mit <code>elementFromPoint</code> am Rand, nicht mit dem Kasten.
     </div>
     <div class="callout">
       <strong>Jede neue Ansicht wird in hell UND dunkel angesehen, bevor sie fertig ist.</strong>

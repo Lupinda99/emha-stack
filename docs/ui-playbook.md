@@ -413,6 +413,11 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    feste Leisten unten müssen ihm ausweichen.
 5. Prüfen bei 375 px hell und dunkel; Desktop vorher/nachher vergleichen (Werkzeug
    `emha-visual`: `desktop-check.sh`).
+6. **Trefferfläche** (seit Welle 3, AX-12): kleine Ziele bekommen zentral eine unsichtbare Fläche bis
+   `--hit-min` — mit Maus 24 px, unter 640 px bzw. `pointer: coarse` 44 px —, ohne dass sich Bild oder
+   Zeilenhöhe ändern (`tokens.css`, „Trefferfläche ohne Layout"; Katalog `#trefferflaeche`). Zentral für
+   `summary`, `.card-head a`, Pfad-Links und `.row-link` außerhalb einer Zeile. Eigene kleine Links einer
+   App tragen `.hit-area` (sites: Link-Spalte) — keine eigene `min-height`/Polster-Regel.
 
 ## 7c. Rechte in der Oberfläche (seit 2026-09-26)
 
