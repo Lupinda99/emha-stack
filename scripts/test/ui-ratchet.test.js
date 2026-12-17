@@ -165,3 +165,12 @@ test("app-kuerzel (TX-07): Kürzel nach Präposition in Text für Menschen, nich
   assert.equal(c('console.log("Gerät in doku");', "a/seed-demo.js"), 0);
   assert.equal(c('const t = "Gerät in doku";', "a/seed-demo-rmm.js"), 0, "Kommandozeilen-Werkzeug");
 });
+
+test("platzhalter-bedeutung (AX-02): „leer = …“ im Platzhalter zählt, im Hinweis oder aria-label nicht", () => {
+  const n = (src) => L.placeholderMeaningCount(src);
+  assert.equal(n(`<input placeholder="leer = keine">`), 1);
+  assert.equal(n(`{ placeholder: "leer = dynamisch" }`), 1);
+  assert.equal(n(`<input placeholder="z. B. Buchhaltung (leer = alle)">`), 1);
+  assert.equal(n(`<input aria-label="Vertritt (leer = alle)" placeholder="alle">`), 0);
+  assert.equal(n(`<input placeholder="z. B. 120"><span class="hint">Leer lassen: keine Pauschale.</span>`), 0);
+});

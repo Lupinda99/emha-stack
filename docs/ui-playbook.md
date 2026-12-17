@@ -518,6 +518,7 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `stroke-width` | Strich ungleich 1.5 an Zeichen: SVG mit `viewBox="0 0 24 24"` (auch data:-URI) und CSS an `svg` — Zeichen aus `stackIcon()`. Diagramme (Netzplan, Sparkline) zählen nicht |
 | `fehlerzeichen` | „✗“/„✘“ statt des einen Fehlerzeichens „✕“ (Abschnitt 5, seit Design-Welle 3) |
 | `app-kuerzel` | internes App-Kürzel nach einer Präposition in Text für Menschen („Vertrag in tickets anlegen“, „Aus doku übernehmen“) — Anzeigename über `stack.appName(slug)` (Browser, `shared/links.js`) bzw. `appName(slug)` aus `@emha/stack-core/app-names` (Server). Gezählt nur im Inhalt von Zeichenketten und im HTML-Text; Pfade, Dateinamen, Code (`key in status`), Kommentare, Protokollzeilen (`console.*`) und `seed-demo*.js` nicht |
+| `platzhalter-bedeutung` | Platzhalter mit Bedeutung („leer = alle“) — die Bedeutung gehört in `<span class="hint" id="…-hint">` mit `aria-describedby`, im Platzhalter höchstens ein Beispiel (AX-02; bis Welle 2 eine Allowlist je Datei in ui-conventions.test.js) |
 | `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
 
 Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.

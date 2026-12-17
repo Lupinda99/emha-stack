@@ -367,6 +367,11 @@ const APP_KUERZEL = new RegExp(`(?<![\\w/.:#-])(?:[Ii]n|[Aa]us|[Nn]ach|[Üü]ber
 function appKuerzelCount(text) {
   return count(text, APP_KUERZEL);
 }
+// Platzhalter tragen keine Bedeutung (AX-02): „leer = keine“ im Platzhalter ist weg, sobald man tippt. Aus
+// ui-conventions.test.js (PLACEHOLDER_MEANING_ALLOWLIST) übernommen, damit die Apps je App senken.
+function placeholderMeaningCount(src) {
+  return count(src, /placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*=/gi);
+}
 /** Jeder Zähler: (Quelltext ohne Kommentare, Pfad, roher Quelltext) → Anzahl. */
 const CHECKS = {
   "role-dialog": {
@@ -446,6 +451,11 @@ const CHECKS = {
     count: (s, r, raw) => (isCatalog(r) || /(^|\/)seed-demo[\w-]*\.js$/.test(r) ? 0 : appKuerzelCount(humanText(raw, r))),
     probe: { ext: /\.js$/, add: '\nel.textContent = "Vertrag in tickets anlegen";\n' },
   },
+  "platzhalter-bedeutung": {
+    hinweis: "Bedeutung als <span class=\"hint\" id=\"…-hint\"> mit aria-describedby, im Platzhalter höchstens ein Beispiel (AX-02)",
+    count: (s, r) => (isCatalog(r) || !/\.(js|html)$/.test(r) ? 0 : placeholderMeaningCount(s)),
+    probe: { ext: /\.(js|html)$/, add: '\n<input placeholder="leer = alle">\n' },
+  },
 };
 
 /** Zählstand je App: { app: { check: n } } plus Fundstellen je Datei. */
@@ -501,4 +511,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { scanJs, humanText, appKuerzelCount, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
+module.exports = { scanJs, humanText, appKuerzelCount, placeholderMeaningCount, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };

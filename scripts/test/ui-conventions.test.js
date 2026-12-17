@@ -559,35 +559,9 @@ test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je D
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
 });
 
-// Design-Audit AX-02 (2026-12-16, Review R5): ein Platzhalter trägt nie Information. „leer = keine“ im Platzhalter ist weg,
-// sobald man tippt, und sieht im Dunklen wie ein Wert aus. Die Bedeutung eines leeren Felds gehört in einen
-// <span class="hint" id="…-hint"> mit aria-describedby am Feld; im Platzhalter bleibt höchstens ein Beispiel.
-// Zähler je Datei: die bekannten Stellen werden in den Paketen der Apps bereinigt, dann die Zahl senken.
-function countPlaceholderMeaning(src) {
-  return (src.match(/placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*=/gi) || []).length;
-}
-const PLACEHOLDER_MEANING_ALLOWLIST = {
-  "doku/public/rmm-automation-rules-ui.js": 2,
-  "doku/public/rmm-incident-ui.js": 1,
-  "doku/public/starter-fields.js": 1,
-  "emergency/public/app.js": 1,
-  "runbooks/public/app.js": 1,
-  "tickets/public/app.js": 2,
-  "tickets/public/articles.js": 1,
-  "tickets/public/mailboxes.js": 1,
-  "tickets/public/materials.js": 1,
-  "tickets/public/unit-pricing.js": 1,
-};
-test("countPlaceholderMeaning: erkennt „leer = …“ im Platzhalter, nicht im Hinweis oder aria-label", () => {
-  assert.equal(countPlaceholderMeaning(`<input placeholder="leer = keine">`), 1);
-  assert.equal(countPlaceholderMeaning(`{ placeholder: "leer = dynamisch" }`), 1);
-  assert.equal(countPlaceholderMeaning(`<input placeholder="z. B. Buchhaltung (leer = alle)">`), 1);
-  assert.equal(countPlaceholderMeaning(`<input aria-label="Vertritt (leer = alle)" placeholder="alle">`), 0);
-  assert.equal(countPlaceholderMeaning(`<input placeholder="z. B. 120"><span class="hint">Leer lassen: keine Pauschale.</span>`), 0);
-});
-test("Platzhalter tragen keine Bedeutung („leer = …“) — Zähler je Datei (AX-02)", (t) => {
-  checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countPlaceholderMeaning), PLACEHOLDER_MEANING_ALLOWLIST, "Bedeutung als <span class=\"hint\" id=\"…-hint\"> mit aria-describedby, im Platzhalter höchstens ein Beispiel");
-});
+// Design-Audit AX-02 (2026-12-16, Review R5): ein Platzhalter trägt nie Information („leer = keine“). Seit Design-Welle 3
+// ein Sperrklinken-Zähler je App: scripts/test/ui-ratchet.test.js, Zähler „platzhalter-bedeutung“, Stand in
+// fixtures/ui-ratchet/<app>.json (die Apps senken ihn parallel).
 
 // Design-Audit SY-02 (2026-12-16): `var(--x)` ohne Ersatzwert, für das es nirgends eine Definition gibt, ergibt den
 // Anfangswert — die aufgeklappte Auswahl, die Vorschlagsliste und die Auswahl mit Suche hatten so mit `var(--radius)` eckige
