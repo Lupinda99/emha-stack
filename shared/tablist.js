@@ -36,6 +36,10 @@
 // Gehört der Hash gerade einer anderen Ansicht der App (Pfad passt nicht zu { hash: { path: "#/pdf" } } bzw. kein
 // Reiter heißt so), passiert nichts: der Router der App bleibt zuständig. Ausnahme Parameter-Modus: ein unbekannter
 // Wert im eigenen Parameter („?tab=gibtsnicht“) bekommt einen Hinweis, die Adresse zeigt dann den offenen Reiter.
+// Gehört der ganze Hash der Leiste (Reiter = alle Ansichten der App, lookup, speak), sagt { hash: { unknown } } das:
+//   unknown: true      → unbekannter Schlüssel („#zzz“, „#/gibtsnicht“) bekommt denselben Hinweis, Adresse = offener Reiter
+//   unknown: (key) => … → die App entscheidet (weitere Ansichten ohne Reiter, sonst stackShell.unknownRoute)
+// Ein Sprunglink („#view“, „#main“: es gibt ein Element mit dieser id) ist nie unbekannt.
 (function (root) {
   "use strict";
 
@@ -53,7 +57,7 @@
     const h = opts && opts.hash;
     if (!h) return null;
     if (h === true) return { mode: "path", push: false, prefix: "#/" };
-    return { mode: h.param ? "param" : "path", param: h.param || null, path: h.path || null, push: !!h.push, prefix: h.prefix || "#/" };
+    return { mode: h.param ? "param" : "path", param: h.param || null, path: h.path || null, push: !!h.push, prefix: h.prefix || "#/", unknown: h.unknown || false };
   }
   // Reiter-Schlüssel aus einer Adresse; null = die Adresse sagt nichts über diese Leiste.
   function readKey(hash, cfg) {
@@ -93,6 +97,10 @@
     const target = tabs.find((t) => keyOf(t) === key);
     if (!target) {
       if (entry.cfg.mode === "param") fixUnknown(entry.cfg, tabs);
+      else if (entry.cfg.unknown && !isJumpTarget(key)) {
+        if (typeof entry.cfg.unknown === "function") entry.cfg.unknown(key);
+        else fixUnknown(entry.cfg, tabs);
+      }
       return;
     }
     if (target.getAttribute("aria-selected") === "true") return;
@@ -111,6 +119,10 @@
     const label = String(active.textContent || "").replace(/\s+/g, " ").trim();
     const msg = "Diesen Reiter gibt es nicht." + (label ? " Du siehst jetzt „" + label + "“." : "");
     if (root.stackDialog && typeof root.stackDialog.notice === "function") root.stackDialog.notice(msg);
+  }
+  function isJumpTarget(key) {
+    const doc = root.document;
+    return !!(doc && typeof doc.getElementById === "function" && doc.getElementById(key));
   }
   function onHashChange() {
     registry.forEach((entry) => {

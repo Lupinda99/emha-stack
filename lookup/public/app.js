@@ -249,6 +249,7 @@ function wireTabs() {
   const tablist = view.querySelector('[role="tablist"]');
   // Adresse „#<diagnoseart>“ (WZ-04): die alten Sprünge #watchlist und #history aus Ticket und Kundenakte
   // sind dieselbe Schreibweise. Beim Laden/Zurück/Link (source "hash") bleibt der Fokus, wo er ist (AX-07).
+  // Der ganze Hash gehört dieser Leiste: „#zzz“ oder „#/gibtsnicht“ melden „Diesen Reiter gibt es nicht“ (RA-01).
   wireTablist(
     tablist,
     (tab, { source } = {}) => {
@@ -257,7 +258,7 @@ function wireTabs() {
       render();
       if (source !== "hash") document.getElementById(targetId)?.focus();
     },
-    { hash: { prefix: "#" } }
+    { hash: { prefix: "#", unknown: true } }
   );
 }
 

@@ -105,3 +105,43 @@ test("Parameter-Modus: unbekannter Reiter → Hinweis und Adresse auf den offene
   assert.equal(notices.length, 1);
   delete root.location; delete root.history; delete root.addEventListener; delete root.document; delete root.stackDialog;
 });
+
+test("Pfad-Modus mit unknown: unbekannter Schlüssel → Hinweis bzw. App-Entscheidung; Sprunglinks bleiben (Nachlauf W2)", async () => {
+  const history = [];
+  const notices = [];
+  const listeners = {};
+  const loc = { hash: "#zzz" };
+  const root = globalThis;
+  root.location = loc;
+  root.history = { state: null, replaceState: (s, t, url) => { history.push(url); loc.hash = url; } };
+  root.addEventListener = (ev, fn) => { listeners[ev] = fn; };
+  root.stackDialog = { notice: (m) => notices.push(m) };
+  root.document = { getElementById: (id) => (id === "view" ? {} : null) };
+  const mkTab = (key, sel, text) => ({ dataset: { mode: key }, id: `tab-${key}`, textContent: text, tabIndex: 0, getAttribute: (k) => (k === "aria-selected" ? String(sel) : null), addEventListener: () => {} });
+  const tabs = [mkTab("full", true, "Komplett"), mkTab("dns", false, "DNS")];
+  const activated = [];
+  // Frisches Modul: Hash-Hörer und Leisten-Register sind je Modul einmalig.
+  delete require.cache[require.resolve("./tablist.js")];
+  const { wireTablist } = require("./tablist.js");
+  wireTablist({ id: "lookup-tabs-test", isConnected: true, querySelectorAll: () => tabs }, (t) => activated.push(t.dataset.mode), { hash: { prefix: "#", unknown: true } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(loc.hash, "#full", "Adresse zeigt den offenen Reiter");
+  assert.deepEqual(notices, ["Diesen Reiter gibt es nicht. Du siehst jetzt „Komplett“."]);
+  loc.hash = "#/gibtsnicht";
+  listeners.hashchange();
+  assert.equal(notices.length, 2, "„#/gibtsnicht“ ist ebenfalls unbekannt");
+  loc.hash = "#view";
+  listeners.hashchange();
+  assert.equal(notices.length, 2, "Sprunglink zum Hauptinhalt bleibt unberührt");
+  assert.equal(loc.hash, "#view");
+  loc.hash = "#dns";
+  listeners.hashchange();
+  assert.deepEqual(activated, ["dns"], "gültiger Reiter wird aktiviert");
+  // Funktion: die App entscheidet (speak: Bereiche ohne Reiter, sonst unknownRoute).
+  const seen = [];
+  loc.hash = "#/bibliothek/x";
+  wireTablist({ id: "speak-tabs-test", isConnected: true, querySelectorAll: () => [mkTab("erzeugen", true, "Erzeugen")] }, () => {}, { hash: { unknown: (k) => seen.push(k) } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(seen, ["bibliothek/x"]);
+  delete root.location; delete root.history; delete root.addEventListener; delete root.document; delete root.stackDialog;
+});

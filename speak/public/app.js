@@ -245,7 +245,8 @@ function resolveCustomerId(raw) {
   return match ? match.id : raw;
 }
 function applyDeepLinkFromHash() {
-  const m = /^#\/(\w+)(?:\?(.*))?$/.exec(location.hash || "");
+  // Ganzer Pfad bis „?“: „#/zzz-unbekannt“ und „#/bibliothek/x“ sind unbekannt, nicht „kein Bereich“ (RA-01).
+  const m = /^#\/([^?]*)(?:\?(.*))?$/.exec(location.hash || "");
   const hashSection = m ? m[1] : null;
   const hashCustomer = new URLSearchParams((m && m[2]) || "").get("customer");
   // Vertrag 2.5: die Shell hängt ?customer= an die Wurzel-URL (vor dem #), nicht an den Hash —
@@ -529,7 +530,18 @@ function render() {
       render();
       if (source !== "hash") document.getElementById(targetId)?.focus();
     },
-    { hash: true }
+    {
+      hash: {
+        // Bereiche ohne Reiter (Aussprache, Musik) über die Adresse öffnen; alles andere ist unbekannt (RA-01).
+        unknown: (key) => {
+          if (SECTIONS.includes(key)) {
+            if (section !== key) { section = key; render(); }
+            return;
+          }
+          if (window.stackShell) window.stackShell.unknownRoute({ home: "#/erzeugen" });
+        },
+      },
+    }
   );
   view.querySelectorAll("[data-more-section]").forEach((btn) => {
     btn.addEventListener("click", () => {
