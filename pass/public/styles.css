@@ -23,7 +23,7 @@
   cursor: pointer;
 }
 
-label[for="opt-count"] {
+.range-label {
   display: block;
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);

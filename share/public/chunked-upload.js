@@ -10,24 +10,38 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+// Texte für Netz- und Serverfehler: im Dashboard aus friendlyFetchError (shared/dialog.js), auf der
+// öffentlichen Upload-Seite (lädt dialog.js nicht) ein eigener Satz mit Ausweg.
+function friendlyUploadError(err, res, data) {
+  if (typeof friendlyFetchError === "function") return friendlyFetchError(err, res, data);
+  if (res) return (data && data.error) || `Der Server hat den Upload abgelehnt (${res.status}). Bitte in einer Minute erneut versuchen.`;
+  return "Keine Verbindung zum Server. Bitte Verbindung prüfen und erneut versuchen.";
+}
+
 async function readError(res) {
+  let data = {};
   try {
-    const body = await res.json();
-    return body.error || `Fehler (${res.status})`;
+    data = await res.json();
   } catch (e) {
-    return `Fehler (${res.status})`;
+    data = {};
   }
+  return friendlyUploadError(null, res, data);
 }
 
 // opts: { initUrl, extraInit, chunkUrl(uploadId), completeUrl(uploadId), extraComplete,
 //         onProgress({loaded,total,bytesPerSec}), signal }
 async function uploadFileChunked(file, opts) {
-  const initRes = await fetch(opts.initUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: file.name, size: file.size, mime: file.type || "application/octet-stream", ...(opts.extraInit || {}) }),
-    signal: opts.signal,
-  });
+  let initRes;
+  try {
+    initRes = await fetch(opts.initUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, size: file.size, mime: file.type || "application/octet-stream", ...(opts.extraInit || {}) }),
+      signal: opts.signal,
+    });
+  } catch (e) {
+    throw new Error(friendlyUploadError(e));
+  }
   if (!initRes.ok) throw new Error(await readError(initRes));
   const { uploadId } = await initRes.json();
 
@@ -59,7 +73,7 @@ async function uploadFileChunked(file, opts) {
       } catch (e) {
         if (opts.signal && opts.signal.aborted) throw new Error("Abgebrochen.");
         attempt++;
-        if (attempt > 6) throw e;
+        if (attempt > 6) throw e instanceof Error && e.name !== "TypeError" ? e : new Error(friendlyUploadError(e));
         await sleep(Math.min(800 * attempt, 6000));
       }
     }
@@ -67,12 +81,17 @@ async function uploadFileChunked(file, opts) {
     if (opts.onProgress) opts.onProgress({ loaded: offset, total: file.size, bytesPerSec: elapsedMs > 0 ? (offset / elapsedMs) * 1000 : 0 });
   }
 
-  const completeRes = await fetch(opts.completeUrl(uploadId), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(opts.extraComplete || {}),
-    signal: opts.signal,
-  });
+  let completeRes;
+  try {
+    completeRes = await fetch(opts.completeUrl(uploadId), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(opts.extraComplete || {}),
+      signal: opts.signal,
+    });
+  } catch (e) {
+    throw new Error(friendlyUploadError(e));
+  }
   if (!completeRes.ok) throw new Error(await readError(completeRes));
   return completeRes.json();
 }

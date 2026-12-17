@@ -1,4 +1,7 @@
 const view = document.getElementById("view");
+// Ladewort der Startansicht (im HTML leer, das Wort kommt aus der gemeinsamen Konstante).
+const bootLoading = document.getElementById("boot-loading");
+if (bootLoading) bootLoading.textContent = stackText.LOADING;
 
 function escapeHtml(str) {
   const d = document.createElement("div");
@@ -37,41 +40,37 @@ function formatDateTime(ms) {
 }
 
 async function apiFetch(url, opts) {
-  const res = await fetch(url, opts);
+  let res;
+  try {
+    res = await fetch(url, opts);
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Fehler (${res.status})`);
+    throw friendlyFetchError.httpError(res, body);
   }
   if (res.status === 204) return null;
   return res.json();
 }
 
 // --- Passwort-Feld: maskiert + Auge + Kopieren (Standard fuer Zugangsdaten im ganzen Stack) -----
+// Aufdecken und Kopieren laufen ueber stackReveal/stackCopy (shared/copy.js): aria-pressed, Ansage,
+// nach 30 s und beim Tab-Wechsel wieder maskiert.
 function passwordFieldHtml(id, placeholder) {
   return `
-    <div class="pw-field">
+    <div class="input-with-actions">
       <input type="password" id="${id}" placeholder="${escapeHtml(placeholder)}" autocomplete="new-password">
-      <button type="button" class="icon-btn-sm pw-toggle" data-for="${id}" aria-label="Passwort anzeigen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
-      <button type="button" class="icon-btn-sm pw-copy" data-for="${id}" aria-label="Passwort kopieren"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+      <button type="button" class="btn-icon pw-toggle" data-for="${id}" aria-label="Passwort anzeigen" title="Anzeigen">${stackIcon("eye")}</button>
+      <button type="button" class="btn-icon pw-copy" data-for="${id}" aria-label="Passwort kopieren" title="Kopieren">${stackIcon("copy")}</button>
     </div>`;
 }
 function wirePasswordFields(root) {
   root.querySelectorAll(".pw-toggle").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const input = document.getElementById(btn.dataset.for);
-      const showing = input.type === "text";
-      input.type = showing ? "password" : "text";
-      btn.setAttribute("aria-label", showing ? "Passwort anzeigen" : "Passwort verbergen");
-    });
+    stackReveal(btn, document.getElementById(btn.dataset.for));
   });
   root.querySelectorAll(".pw-copy").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const input = document.getElementById(btn.dataset.for);
-      if (!input.value) return;
-      await navigator.clipboard.writeText(input.value);
-      btn.classList.add("copied");
-      setTimeout(() => btn.classList.remove("copied"), 900);
-    });
+    btn.addEventListener("click", () => stackCopy(btn, () => document.getElementById(btn.dataset.for).value, { announce: "Passwort kopiert" }));
   });
 }
 
@@ -173,10 +172,10 @@ function statusLabel(s) {
 
 // Zustandsfarbe des zentralen .badge (tokens.css, --state-Muster) statt einer eigenen Kopie der
 // Klasse (Re-Audit R4/D4, Paket share-5): aktiv passt zur Akzentfarbe (badge-info), Papierkorb zur
-// Gefahrenfarbe (badge-danger); abgelaufen/deaktiviert bleiben ohne Modifikator (--neutral, die
+// Gefahrenfarbe (Zustandsleiter st-crit); abgelaufen/deaktiviert bleiben ohne Modifikator (--neutral, die
 // Vorgabe von .badge selbst).
 function statusBadgeClass(s) {
-  return { active: "badge-info", trash: "badge-danger" }[s] || "";
+  return { active: "badge-info", trash: "st-crit" }[s] || "";
 }
 
 function tabsHtml() {
@@ -187,7 +186,7 @@ function tabsHtml() {
     { key: "trash", label: "Papierkorb" },
   ];
   return `
-    <div class="tabs is-pills" role="tablist" aria-label="Freigaben filtern">
+    <div class="tabs is-pills" role="tablist" aria-label="Freigaben filtern" id="filter-tabs">
       ${tabs
         .map(
           (t) => `<button type="button" role="tab" id="filter-tab-${t.key || "all"}" aria-selected="${filters.status === t.key}" aria-controls="share-list"
@@ -199,15 +198,15 @@ function tabsHtml() {
 
 function createTabsHtml() {
   const tabs = [
-    { key: "send", label: "Dateien senden" },
-    { key: "request", label: "Datei-Anfrage erstellen" },
+    { key: "send", label: "Dateien senden", hash: "senden" },
+    { key: "request", label: "Datei-Anfrage erstellen", hash: "anfrage" },
   ];
   return `
-    <div class="tabs is-pills" role="tablist" aria-label="Art der Freigabe">
+    <div class="tabs" role="tablist" aria-label="Art der Freigabe" id="create-tabs">
       ${tabs
         .map(
           (t) => `<button type="button" role="tab" id="create-tab-${t.key}" aria-selected="${createKind === t.key}" aria-controls="create-panel"
-            class="tab-btn ${createKind === t.key ? "active" : ""}" data-kind="${t.key}">${t.label}</button>`
+            class="tab-btn ${createKind === t.key ? "active" : ""}" data-kind="${t.key}" data-hash="${t.hash}">${t.label}</button>`
         )
         .join("")}
     </div>`;
@@ -340,10 +339,10 @@ function renderShareCard(s) {
     </div>`;
 }
 
-const ICON_LOCK = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`;
-const ICON_TRASH = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+const ICON_LOCK = stackIcon("lock", 12);
+const ICON_TRASH = stackIcon("trash", 14);
 
-const ICON_DOWNLOAD = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
+const ICON_DOWNLOAD = stackIcon("download", 14);
 
 // Download- und Eingangsprotokoll (A7 P2, Härtung Welle 2): eingeklappt, neueste zuerst. IP ist
 // serverseitig schon gekürzt, vom Browser nur die Familie. Status nie nur per Farbe — jede Zeile
@@ -381,12 +380,12 @@ function renderShareDetail(s) {
     <div class="file-row-manage" data-file-id="${f.id}">
       <span class="file-row-name">${!f.seen ? '<span class="new-dot" aria-hidden="true"></span>' : ""}${escapeHtml(f.filename)} <span class="muted">(${formatSize(f.size)})</span>${f.uploaderName ? ` · von ${escapeHtml(f.uploaderName)}` : ""}</span>
       <span class="file-row-actions">
-        <a class="icon-btn-sm" href="/api/shares/${s.id}/files/${f.id}" download data-download aria-label="${escapeHtml(f.filename)} herunterladen" title="Herunterladen">${ICON_DOWNLOAD}</a>
+        <a class="btn-icon" href="/api/shares/${s.id}/files/${f.id}" download data-download aria-label="${escapeHtml(f.filename)} herunterladen" title="Herunterladen">${ICON_DOWNLOAD}</a>
         ${
           s.canManage === false
             ? ""
             : `${!f.seen ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-mark-seen="${f.id}">Gesehen</button>` : ""}
-        <button type="button" class="icon-btn-sm" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>`
+        <button type="button" class="btn-icon" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>`
         }
       </span>
     </div>`
@@ -532,7 +531,7 @@ function wireFilterBanner() {
     filters.customerName = "";
     filters.ticket = "";
     filters.share = "";
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", location.pathname + location.hash);
     render();
   });
 }
@@ -545,16 +544,21 @@ function wireFilterBanner() {
 // wrong. Fixed by re-rendering the tablist's own outerHTML on every activation and re-wiring it.
 function wireCreateTabs() {
   const tablist = view.querySelector('[aria-label="Art der Freigabe"]');
-  wireTablist(tablist, (tab) => {
-    createKind = tab.dataset.kind;
-    tablist.outerHTML = createTabsHtml();
-    document.getElementById("create-panel").outerHTML = renderCreatePanel();
-    wirePasswordFields(view);
-    wireCreateForm();
-    wireCreateTabs();
-    loadCustomers();
-    document.getElementById(tab.id)?.focus();
-  });
+  // Adresse: #?modus=senden | anfrage (WZ-04). Aus der Adresse (Laden, Zurück) kein Fokus auf den Reiter.
+  wireTablist(
+    tablist,
+    (tab, { source } = {}) => {
+      createKind = tab.dataset.kind;
+      tablist.outerHTML = createTabsHtml();
+      document.getElementById("create-panel").outerHTML = renderCreatePanel();
+      wirePasswordFields(view);
+      wireCreateForm();
+      wireCreateTabs();
+      loadCustomers();
+      if (source !== "hash") document.getElementById(tab.id)?.focus();
+    },
+    { hash: { param: "modus" } }
+  );
 }
 function wireFilterTabs() {
   const tablist = view.querySelector('[aria-label="Freigaben filtern"]');
@@ -592,38 +596,24 @@ function wireCreateForm() {
   document.getElementById("create-share-btn").addEventListener("click", async () => {
     const btn = document.getElementById("create-share-btn");
     const resultEl = document.getElementById("create-result");
+    const panel = document.getElementById("create-panel");
     btn.disabled = true;
     resultEl.innerHTML = "";
+    stackDialog.clearFieldError(panel);
     try {
       const opts = currentQueueOptions();
       // Durchklick 2026-12-08: ein leeres Formular legte still eine namenlose Freigabe an.
+      // Meldung direkt am Feld (role=alert, aria-invalid, Fokus): am Formularende lag sie auf dem Handy
+      // außerhalb der Sicht.
       if (!opts.title) {
-        // Meldung direkt am Feld: am Formularende lag sie auf dem Handy außerhalb der Sicht.
-        const titleInput = document.getElementById("opt-title");
-        if (!titleInput) {
-          resultEl.innerHTML = `<p class="field-error" role="alert">„Titel“ fehlt.</p>`;
-          return;
-        }
-        let line = titleInput.parentElement.querySelector("[data-title-missing]");
-        if (!line) {
-          line = document.createElement("p");
-          line.className = "field-error";
-          line.setAttribute("role", "alert");
-          line.dataset.titleMissing = "";
-          line.textContent = "„Titel“ fehlt.";
-          titleInput.insertAdjacentElement("afterend", line);
-        }
-        titleInput.setAttribute("aria-invalid", "true");
-        titleInput.focus();
-        titleInput.addEventListener("input", () => { line.remove(); titleInput.removeAttribute("aria-invalid"); }, { once: true });
+        stackDialog.fieldError(panel, "„Titel“ fehlt.", document.getElementById("opt-title"));
         return;
       }
       const created = await apiFetch("/api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts) });
       resultEl.innerHTML = `<div class="share-result"><p class="muted">${created.kind === "send" ? "Freigabe erstellt" : "Anfrage erstellt"}:</p>
         <div class="share-link-row"><input type="text" readonly value="${escapeHtml(created.url)}" id="new-link-input"><button type="button" class="btn btn-primary" id="copy-new-link-btn">Kopieren</button></div></div>`;
-      document.getElementById("copy-new-link-btn").addEventListener("click", async () => {
-        await navigator.clipboard.writeText(document.getElementById("new-link-input").value);
-      });
+      const copyNewBtn = document.getElementById("copy-new-link-btn");
+      copyNewBtn.addEventListener("click", () => stackCopy(copyNewBtn, () => document.getElementById("new-link-input").value, { announce: "Link kopiert" }));
       if (created.kind === "send") {
         const panel = document.getElementById("send-files-panel");
         panel.classList.remove("is-disabled");
@@ -637,7 +627,7 @@ function wireCreateForm() {
       document.getElementById("create-options-form")?.reset();
       loadShares();
     } catch (e) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(e.message)}</p>`;
+      stackDialog.fieldError(panel, e.message);
     } finally {
       btn.disabled = false;
     }
@@ -725,12 +715,7 @@ function wireListEvents(el) {
     });
   });
   el.querySelectorAll("[data-copy-link]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(document.getElementById(`link-${btn.dataset.copyLink}`).value);
-      const orig = btn.textContent;
-      btn.textContent = "Kopiert!";
-      setTimeout(() => (btn.textContent = orig), 1200);
-    });
+    btn.addEventListener("click", () => stackCopy(btn, () => document.getElementById(`link-${btn.dataset.copyLink}`).value, { announce: "Link kopiert" }));
   });
   // A7-Audit ("Sicherheitsnetz in der Liste"): jede Listen-Aktion lief bisher als nacktes
   // `await apiFetch(...)` ohne try/catch — ein 403/500 wurde zur unbehandelten Ablehnung, die

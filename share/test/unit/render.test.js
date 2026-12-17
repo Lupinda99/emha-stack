@@ -69,3 +69,9 @@ test("no page loads shared assets from an absolute emha.app URL", () => {
   assert.match(html, /href="\/shared\/tokens\.css"/);
   assert.match(html, /href="\/shared\/branding\/favicon\.svg"/);
 });
+
+test("Zeichenknöpfe der Dateizeilen haben ein 44-px-Ziel und einen Rand (Download-Seite)", () => {
+  const entry = { token: "tok", title: "x", message: "", expiresAt: Date.now() + 3600e3, senderName: "", brandingLogoUrl: null };
+  const html = render.downloadPage({ entry, files: [{ id: "f1", filename: "a.pdf", size: 100, previewable: true }] });
+  assert.match(html, /\.file-row-actions \.btn-icon\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px[^}]*border-color:\s*var\(--control-border\)/);
+});

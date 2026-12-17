@@ -116,7 +116,7 @@ function renderChecker() {
           <label for="checker-input">Zu prüfendes Passwort</label>
           <div class="input-with-actions">
             <input id="checker-input" type="password" class="mono" autocomplete="off" spellcheck="false">
-            <button type="button" class="btn-icon" id="checker-reveal-btn" title="Anzeigen">${EYE_ICON}</button>
+            <button type="button" class="btn-icon" id="checker-reveal-btn" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
           </div>
         </div>
       </div>
@@ -138,12 +138,7 @@ function renderChecker() {
   const input = document.getElementById("checker-input");
   const revealBtn = document.getElementById("checker-reveal-btn");
   const toggle = document.getElementById("hibp-toggle");
-  revealBtn.addEventListener("click", () => {
-    const showing = input.type === "text";
-    input.type = showing ? "password" : "text";
-    revealBtn.classList.toggle("active", !showing);
-    revealBtn.title = showing ? "Anzeigen" : "Verbergen";
-  });
+  stackReveal(revealBtn, input);
   input.addEventListener("input", () => {
     checkerPassword = input.value;
     renderCheckerResult();

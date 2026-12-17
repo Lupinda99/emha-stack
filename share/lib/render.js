@@ -36,10 +36,10 @@ function formatRelativeExpiry(expiresAt, now = Date.now()) {
 }
 
 const ICONS = {
-  lock: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`,
-  file: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`,
-  upload: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>`,
-  check: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`,
+  lock: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`,
+  file: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`,
+  upload: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>`,
+  check: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`,
 };
 
 function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME }) {
@@ -73,8 +73,8 @@ function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME 
   .file-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; }
   .file-row-size { color: var(--muted); font-size: 0.78rem; }
   .file-row-actions { display: flex; gap: 0.4rem; flex-shrink: 0; }
+  .file-row-actions .btn-icon { min-width: 44px; min-height: 44px; border-color: var(--control-border); }
   .file-list { margin: 0.8rem 0; text-align: left; }
-  .icon-btn-sm { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
   .zip-btn { width: 100%; margin: 0.6rem 0 0.2rem; }
   .qr-wrap { text-align: center; margin-top: 1rem; }
   .qr-wrap img { border-radius: var(--radius-sm); border: 1px solid var(--border); }
@@ -140,8 +140,8 @@ function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
         <span aria-hidden="true">${ICONS.file}</span>
         <span class="file-row-name">${escapeHtml(f.filename)}<br><span class="file-row-size">${formatSize(f.size)}</span></span>
         <span class="file-row-actions">
-          ${f.previewable ? `<a class="icon-btn-sm" href="/d/${entry.token}/preview/${f.id}" target="_blank" rel="noopener" aria-label="Vorschau von ${escapeHtml(f.filename)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></a>` : ""}
-          <a class="icon-btn-sm" href="/d/${entry.token}/files/${f.id}" aria-label="${escapeHtml(f.filename)} herunterladen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a>
+          ${f.previewable ? `<a class="btn-icon" href="/d/${entry.token}/preview/${f.id}" target="_blank" rel="noopener" aria-label="Vorschau von ${escapeHtml(f.filename)}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></a>` : ""}
+          <a class="btn-icon" href="/d/${entry.token}/files/${f.id}" aria-label="${escapeHtml(f.filename)} herunterladen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></a>
         </span>
       </div>`
     )
