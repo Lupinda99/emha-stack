@@ -36,8 +36,9 @@
      2  Grundschicht      rohe Elemente: body, Überschriften, Absätze, Links, Code
      3  Aufbau            main, .stack, .cluster, .toolbar, .grid-auto, .view-header
      4  Formular          Eingabefelder, Auswahl, .field, .hint, .field-error
-     5  Bausteine         .btn, .icon-btn, .card, .tabs, .chip, .badge, .data-table,
-                          .facts, .list-row, .dialog, .callout, .empty-state
+     5  Bausteine         .btn, .icon-btn, .stack-icon, .card, .tabs, .tab-group, .chip,
+                          Zustandsleiter .st-*, .badge, .tag, .data-table, .facts,
+                          .list-row, .dialog, .fold, .callout, .empty-state
      6  Zustand           Laden, Leere, Fehler, Erfolg
      7  Rahmen            Kopfleiste, Kontomenü
      8  Bewegung & Druck
@@ -225,7 +226,7 @@
   --header-h: 64px;
 
   /* Fläche der Tabellenköpfe: zwischen Seitengrund und Karte. Deckend, weil
-     ein stehenbleibender Kopf (.is-sticky) sonst die Zeilen durchscheinen ließe. */
+     ein stehenbleibender Kopf (.data-table.is-dense) sonst die Zeilen durchscheinen ließe. */
   --table-head-bg: color-mix(in srgb, var(--bg) 65%, var(--card));
 
   /* Feine Punktrasterung des Seitenhintergrunds — das Patchfeld hinter allem.
@@ -480,6 +481,9 @@ a { color: var(--accent-solid); text-underline-offset: 2px; }
 /* Eingabefelder: Rahmen direkt an der Kante statt 2px davor. Mit Abstand ragte
    er 4px in die Zeile darunter und lag dort auf Hinweistexten. */
 :where(input, select, textarea):focus-visible { outline-offset: 0; }
+/* Überschrift, die app-shell.js nach einer Navigation fokussiert (AX-07): kein Rahmen bei Mausnavigation,
+   mit Tastatur bleibt der Fokusring (:focus-visible). */
+.is-view-focus:focus:not(:focus-visible) { outline: none; }
 
 /* --- Textwerkzeuge --------------------------------------------------------- */
 
@@ -733,15 +737,6 @@ html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(-
 .view-header .crumb a { color: var(--muted); }
 .view-header .crumb a:hover { color: var(--accent); }
 
-/* Eine Reihe von Bedienelementen, die auf schmalen Schirmen untereinander
-   rutscht statt abgeschnitten zu werden. */
-@media (max-width: 640px) {
-  .responsive-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .responsive-row > select { max-width: none !important; }
-}
 
 
 /* ============================================================================
@@ -1253,9 +1248,20 @@ legend.sr-only {
 .form-sections > :not(.card):not(section),
 .form-sections > .is-full { grid-column: 1 / -1; }
 
-/* Eingabefeld mit Knöpfen daneben (aufdecken, kopieren, erzeugen). */
-.input-with-actions { display: flex; align-items: center; gap: var(--space-1); }
+/* Eingabefeld mit Knöpfen daneben (aufdecken, kopieren, erzeugen):
+   <div class="input-with-actions"><input …><button type="button" class="btn-icon" aria-label="…">…</button></div>.
+   Die Zeichenknöpfe tragen hier den Feldrand (--control-border) und die Feldfläche statt rahmenlos daneben
+   zu stehen, und sind so hoch wie das Feld (Design-Audit WZ-05; ersetzt share .pw-field/.icon-btn-sm).
+   Zwei Klassen Gewicht, weil .btn-icon weiter unten im Blatt steht und seinen Rand sonst durchsetzt. */
+.input-with-actions { display: flex; align-items: stretch; gap: var(--space-1); }
 .input-with-actions > input { flex: 1; min-width: 0; }
+.input-with-actions > .btn-icon {
+  flex: none;
+  min-width: 40px;
+  border-color: var(--control-border);
+  background-color: var(--bg);
+}
+.input-with-actions > .btn-icon:hover { border-color: var(--muted); }
 
 /* --- Dateien ablegen (Drop-Zone) -------------------------------------------
    Seit 2026-09-29 zentral (vorher app-eigene Kopie in share; know braucht sie im
@@ -1281,6 +1287,17 @@ legend.sr-only {
 .drop-zone:has(:focus-visible) { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
 .drop-zone:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }
 .drop-zone-sm { padding: var(--space-3); margin-top: var(--space-2); font-size: var(--fs-sm); }
+/* Große Fläche für ein Werkzeug, dessen einzige Eingabe eine Datei ist (convert, Design-Audit WZ-05; ersetzt
+   die app-eigene .dropzone): Titel, Hinweis und Knopf untereinander. */
+.drop-zone-lg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  padding: var(--space-7) var(--space-4);
+}
+.drop-zone-title { color: var(--text); font-weight: var(--fw-semibold); }
 /* In einem .field ist die Drop-Zone ein <label> — die Feldbeschriftungsregel (.field > label) soll sie
    nicht fett setzen. */
 .field > .drop-zone { font-weight: var(--fw-normal); }
@@ -1416,7 +1433,7 @@ legend.sr-only {
    Jede neue Komponente, die auch als <a> vorkommen kann, gehört in diese Liste. */
 .btn, .icon-btn, .btn-icon, .chip, .badge, .tab-btn, .seg-btn { text-decoration: none; }
 
-.btn-primary { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); }
+.btn-primary { background: var(--accent-solid); color: var(--accent-contrast); border-color: var(--accent-solid); }
 .btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
 
 /* Nebenaktion (Knopf-Runde 2026-12-01): ohne Rahmen und Fläche, erst beim Überfahren hinterlegt.
@@ -1485,6 +1502,9 @@ legend.sr-only {
 }
 .btn-icon:hover { background: var(--accent-wash); color: var(--text); }
 .btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Zeichen aus stackIcon() (shared/icons.js, Design-Audit SY-09/ID-08): EIN Satz, 24er Raster, Strich 1.5,
+   currentColor. Nie gequetscht, in Zeile mit Text mittig. Keine eigenen SVG-Tabellen in Apps; Katalog „Zeichen“. */
+.stack-icon { flex: none; vertical-align: middle; }
 .btn-icon.is-active,
 .btn-icon.active { color: var(--accent-solid); }
 /* Ein Zeichenknopf, der etwas wegnimmt, sagt das schon im Ruhezustand — nicht
@@ -1695,6 +1715,22 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 }
 .tab-group-label:first-child { margin-top: 0; }
 
+/* Gruppen-Layout für viele Pillen-Reiter (Design-Audit WZ-06, Vorbild lookup): je Fachgruppe eine Zeile
+   „Beschriftung | Pillen“, ab 641 px steht die Beschriftung links in fester Spalte, darunter über den Pillen.
+   Die Pillen bleiben Kinder derselben role="tablist" (Hüllen mit role="none"), Pfeiltasten laufen über alle.
+   <div class="tabs is-pills" role="tablist" aria-label="…">
+     <div class="tab-group" role="none"><span class="tab-group-label">Namen</span>
+       <div class="tab-group-tabs" role="none"><button class="tab-btn" role="tab" …>DNS</button>…</div></div>
+   </div>
+   Wenige Pillen ohne Gruppen brauchen das nicht; eine einzelne Beschriftung über der Reihe ist .tab-group-label. */
+.tabs.is-pills:has(> .tab-group) { display: grid; gap: var(--space-2); }
+.tab-group { display: grid; grid-template-columns: 1fr; align-items: center; gap: var(--space-1) var(--space-3); }
+.tab-group > .tab-group-label { margin: 0; }
+.tab-group-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+@media (min-width: 641px) {
+  .tab-group { grid-template-columns: 9.5rem minmax(0, 1fr); row-gap: var(--space-2); }
+}
+
 /* --- Filter-Pillen ---------------------------------------------------------
    Sieht aus wie ein Reiter in Pillenform und ist doch etwas anderes: ein Filter
    schaltet keine Ansicht um, er engt eine Liste ein, und mehrere davon können
@@ -1731,14 +1767,54 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
    das absolut positionierte ::before den Mausklick ab (customers › Kundengruppen). */
 .chip > :where(button, a, input, select) { position: relative; z-index: 1; }
 .chip:hover { border-color: var(--accent); }
-.chip[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+.chip[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
 .chip-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
 .chip[aria-pressed="true"] .chip-count { opacity: 0.85; }
 .chip-group-label { font-size: var(--fs-xs); color: var(--muted); }
 
+/* --- Zustandsleiter (Design-Audit SY-04, Design-Welle 2) -----------------------
+   EINE Leiter für jede Zustandsanzeige, mit genau fünf Stufen:
+
+     .st-ok    läuft          ✓      .st-off   aus / pausiert / veraltet   ○
+     .st-warn  sieh hin       !      .st-none  kein Wert / unbekannt       –
+     .st-crit  kaputt         ✕
+
+   Die Klasse setzt nur zwei Variablen: --st (Fläche, Streifen, Balken, Punkt) und --st-text (lesbare
+   Schriftfarbe). Jeder Baustein liest sie: .badge, .dot, .run-strip-cell, .kpi, .attention-row,
+   .hint-bar, .stripe-row, .health-bar, Zustandstext .st-text … — <span class="badge st-warn">! Läuft ab</span>.
+   Zeichen und Wort stehen immer im Markup, die Farbe kommt nur dazu.
+
+   Alte Namen bleiben eine Runde als Alias wirksam, bis alle Apps umgestellt sind (die CI zählt sie je
+   App, scripts/test/fixtures/ui-ratchet/): .badge-ok/-warn/-danger, .status-ok/-warn/-fail/-unknown,
+   .dot/.run-strip-cell.is-ok/-warn/-fail, .kpi.is-ok/-warn/-danger, .attention-row.is-critical/-warning,
+   .hint-bar.is-warn/-danger. Keine Stufe neben der Leiter: .badge-info, .is-running, .is-stale/.is-never
+   (Form des Punkts) sind keine Zustände, sondern Hinweis bzw. Form. */
+:root {
+  /* Füllfarben für Streifen, Balken und Punkte. Nicht für Schrift: --warn-fill ist heller als
+     jede lesbare Warnschrift, dafür gibt es --ok/--warn/--danger. */
+  --ok-fill: var(--ok);
+  --warn-fill: #d6a21e;
+  --danger-fill: var(--danger-solid);
+  --off-fill: #aeb8c2;
+}
+:root[data-theme="dark"] {
+  --ok-fill: #4f9361;
+  --warn-fill: #caa04a;
+  --danger-fill: var(--danger-solid);
+  --off-fill: #56616d;
+}
+.st-ok { --st: var(--ok-fill); --st-text: var(--ok); }
+.st-warn { --st: var(--warn-fill); --st-text: var(--warn); }
+.st-crit { --st: var(--danger-fill); --st-text: var(--danger); }
+.st-off { --st: var(--off-fill); --st-text: var(--muted); }
+.st-none { --st: var(--border); --st-text: var(--muted); }
+
+/* Zustand als Text ohne Rahmen (Zelle, Satz): <span class="st-text st-ok">✓ aktiv</span>. */
+.st-text { color: var(--st-text, var(--muted)); font-weight: var(--fw-semibold); }
+
 /* --- Etiketten -------------------------------------------------------------
    Ein Zustand in Wortform. Immer mit Zeichen: die Farbe verstärkt die Aussage,
-   sie ersetzt sie nicht.
+   sie ersetzt sie nicht. Stufe aus der Zustandsleiter: .badge.st-ok … .badge.st-none.
 
    Ersetzt fünf getrennte Zustandsvokabulare allein in doku (.status-fail,
    .dev-dot.is-online, .health-bar.is-warn, .sec-row.is-bad, .health-chip)
@@ -1791,9 +1867,10 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
    sie aufhellen und den Kontrast wieder senken. */
 .badge { color: color-mix(in srgb, var(--state) 78%, var(--text)); }
 :root[data-theme="dark"] .badge { color: var(--state); }
-.badge-ok { --state: var(--ok); }
-.badge-warn { --state: var(--warn); }
-.badge-danger { --state: var(--danger); }
+.badge.st-ok, .badge-ok { --state: var(--ok); }
+.badge.st-warn, .badge-warn { --state: var(--warn); }
+.badge.st-crit, .badge-danger { --state: var(--danger); }
+/* .st-off/.st-none: neutral wie das blanke .badge (--neutral). */
 .badge-info { --state: var(--accent-solid); }
 :root[data-theme="dark"] .badge-info { --state: var(--accent); }
 
@@ -1815,8 +1892,30 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 }
 :root[data-theme="dark"] .badge-solid { color: var(--bg); }
 
+/* Schlagwort (Design-Audit SY-05): neutral, Sans, nicht anklickbar — ein Etikett ohne Zustand. Mehrere in
+   .tags. Ein Tag, nach dem man filtern kann, ist kein .tag, sondern ein .chip mit aria-pressed (Filter-Pillen
+   unten); Akzent bekommt nur das gerade aktiv gefilterte. Ersetzt die app-eigenen .tag-chip (speak,
+   tickets) und .tag-badge (doku). Ausnahme nach Nutzerentscheidung: know behält seine Kabel-Optik (Mono,
+   Akzentrahmen) als eigene .tag-Regel — deshalb setzt die Grundregel hier nur, was know dort selbst
+   überschreibt (keine Zeilenhöhe, kein overflow), damit die Wissensseite unverändert bleibt. */
+.tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+}
+
 /* Zustand als Text in einer Zelle, ohne Rahmen. Das Zeichen davor kommt aus dem
-   Markup (✓ ! – ), nicht aus CSS: es soll beim Kopieren der Zeile mitgehen. */
+   Markup (✓ ! – ), nicht aus CSS: es soll beim Kopieren der Zeile mitgehen.
+   Alias: neuer Code schreibt .st-text.st-ok usw. (Zustandsleiter oben). */
 .status-ok { color: var(--ok); font-weight: var(--fw-semibold); }
 .status-warn { color: var(--warn); font-weight: var(--fw-semibold); }
 .status-fail { color: var(--danger); font-weight: var(--fw-semibold); }
@@ -1833,9 +1932,9 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   box-sizing: border-box;
   background: var(--muted);
 }
-.dot.is-ok { background: var(--ok); }
-.dot.is-warn { background: var(--warn); }
-.dot.is-fail { background: var(--danger); }
+.dot.st-ok, .dot.is-ok { background: var(--ok); }
+.dot.st-warn, .dot.is-warn { background: var(--warn); }
+.dot.st-crit, .dot.is-fail { background: var(--danger); }
 .dot.is-stale { background: transparent; border: 2px solid var(--muted); }
 .dot.is-never { background: transparent; border: 1.5px solid var(--border); }
 
@@ -1868,9 +1967,9 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   line-height: 1;
 }
 :root[data-theme="dark"] .run-strip-cell { color: var(--state); }
-.run-strip-cell.is-ok { --state: var(--ok); }
-.run-strip-cell.is-warn { --state: var(--warn); }
-.run-strip-cell.is-fail { --state: var(--danger); }
+.run-strip-cell.st-ok, .run-strip-cell.is-ok { --state: var(--ok); }
+.run-strip-cell.st-warn, .run-strip-cell.is-warn { --state: var(--warn); }
+.run-strip-cell.st-crit, .run-strip-cell.is-fail { --state: var(--danger); }
 .run-strip-cell.is-running { --state: var(--accent); }
 
 /* --- Tabelle ---------------------------------------------------------------
@@ -1921,18 +2020,6 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   white-space: normal;
 }
 
-/* Stehenbleibender Tabellenkopf — ausdrücklich zum Anschalten und nicht als
-   Vorgabe: die Kopfleiste der App klebt selbst schon oben, und ein Tabellenkopf
-   mit top:0 verschwände beim Scrollen einfach dahinter. --stick-top sagt, wie
-   weit unterhalb er stehenbleiben soll (Vorgabe: Höhe der Kopfleiste), oder 0,
-   wenn die Tabelle in einem eigenen Scrollbereich sitzt. */
-.data-table.is-sticky th {
-  position: sticky;
-  top: var(--stick-top, var(--shell-header-h, var(--header-h)));
-  z-index: 1;
-  background: var(--table-head-bg);
-  box-shadow: 0 1px 0 var(--border);
-}
 .data-table tbody tr:hover { background: var(--accent-wash); }
 .data-table td.mono,
 .data-table td .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
@@ -2153,6 +2240,15 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .fold > summary:hover { color: var(--accent); }
 .fold-count { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
 .fold > .fold-body { padding: 0 var(--space-4) var(--space-4); }
+/* Schlichte Form für Hinweise im Textfluss („So funktioniert's", Tipps über einem Formular; Design-Audit SY-10):
+   ohne Rahmen und Fläche, Titel in Normalgröße, Inhalt in Nebentext. Jedes <details> ist entweder .fold oder
+   .fold.is-plain — keine App-Variante (.tips-box o. Ä.); die CI zählt <details> ohne .fold.
+   <details class="fold is-plain"><summary>Tipps</summary><div class="fold-body">…</div></details> */
+.fold.is-plain { border: 0; border-radius: 0; background: none; }
+.fold.is-plain > summary { padding: var(--space-1) 0; font-weight: var(--fw-semibold); color: var(--accent); border-radius: var(--radius-sm); }
+.fold.is-plain > summary::before { border-color: currentColor; }
+.fold.is-plain > .fold-body { padding: var(--space-1) 0 var(--space-2) calc(0.45rem + var(--space-2)); font-size: var(--fs-sm); color: var(--muted); }
+.fold.is-plain > .fold-body > :first-child { margin-top: 0; }
 
 /* Seitenleiste für Verwaltungsbereiche mit vielen Unterseiten (doku RMM-Verwaltung, 2026-09-28).
    Kopf und Reiter bleiben über der vollen Breite; darunter Leiste | Inhalt. Unter 900 px wird die
@@ -2307,6 +2403,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    .sr-only-Text mit der eigentlichen Ansage ("Lädt Geräte …"), weil das
    Flimmern für einen Screenreader nichts bedeutet. */
 .loading-state { padding: var(--space-3) 0; }
+/* Ladezeile als Text (stackText.loading/loadingHtml aus dialog.js, Design-Audit TX-14): ein Wort „Lädt …“
+   (stackText.LOADING) statt fünf Schreibweisen; in <tbody> eine Zeile über alle Spalten. */
+.stack-loading { margin: 0; padding: var(--space-3) 0; }
+.stack-loading-row > td { text-align: center; }
 .skeleton-line,
 .skeleton-block {
   background: linear-gradient(90deg, var(--border) 25%, var(--card) 37%, var(--border) 63%);
@@ -2351,6 +2451,26 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   animation: fade-in var(--dur-1) var(--ease-out);
 }
 .flash-error { color: var(--danger); }
+
+/* Kopieren (copy.js, WZ-03): Häkchen plus Wort. Reine Zeichenknöpfe zeigen „Kopiert" als kleine Marke
+   über dem Knopf, damit nichts daneben verrutscht. Zustand nie nur über Farbe: Zeichen und Wort. */
+.is-copied { position: relative; color: var(--ok); }
+.copy-flag {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--text-primary);
+  color: var(--surface);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 
 /* ============================================================================
@@ -2409,13 +2529,6 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
    Ruhezustand sichtbar ist. */
 .app-header .brand [aria-current="page"] { color: var(--muted); font-weight: var(--fw-normal); }
 .app-header nav { display: flex; align-items: center; gap: var(--space-3); }
-.app-header .ghost-link {
-  color: var(--muted);
-  text-decoration: none;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-.app-header .ghost-link:hover { color: var(--accent); }
 
 .account-menu { position: relative; }
 .account-btn {
@@ -2598,25 +2711,7 @@ html:has(.save-bar:not([hidden])) .toast-region {
   font-size: var(--fs-sm);
   color: var(--text-primary);
 }
-.degraded-banner-icon { display: inline-flex; color: var(--status-warn); flex-shrink: 0; }
 
-/* --- Filterleiste ----------------------------------------------------------
-   Beschriftung, Pillen, Zurücksetzen — in dieser Reihenfolge. Das Zurücksetzen
-   steht rechts außen und ist immer da, auch wenn nichts gefiltert ist: ein
-   Knopf, der auftaucht, sobald man ihn braucht, wird genau dann gesucht. */
-.filterbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--border-default);
-}
-.filterbar-label { font-size: var(--fs-xs); color: var(--text-secondary); }
-.filterbar-reset { margin-left: auto; }
-@media (max-width: 640px) {
-  .filterbar-reset { margin-left: 0; }
-}
 
 /* --- Listen-Werkzeugleiste (Design-Runde 2, 2026-09-28) ----------------------
    EINE Zeile über jeder Arbeitsliste statt drei bis vier Filterreihen übereinander:
@@ -2645,6 +2740,10 @@ html:has(.save-bar:not([hidden])) .toast-region {
 .list-toolbar-search { flex: 1 1 12rem; min-width: min(100%, 9rem); max-width: 28rem; }
 .list-toolbar-search :where(input) { width: 100%; }
 .list-toolbar-actions { margin-left: auto; }
+/* „Inaktive anzeigen (n)“ — der eine Baustein für ausgeblendete/archivierte Einträge (Design-Audit WB-10):
+   Schalter rechts in der Filterzeile, Zahl in Klammern, wirkt sofort.
+   <label class="switch-line"><input type="checkbox" role="switch" id="…"> Inaktive anzeigen (3)</label> */
+:where(.list-toolbar, .toolbar, .filter-bar) > .switch-line { margin-left: auto; white-space: nowrap; }
 .list-toolbar :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 40px; }
 .list-toolbar-filters :where(select) { width: auto; min-width: 8rem; max-width: 16rem; }
 @media (max-width: 640px) {
@@ -2751,14 +2850,20 @@ html:has(.save-bar:not([hidden])) .toast-region {
 .kpi-label { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 :where(a, button).kpi:hover .kpi-label { color: var(--accent); }
 .kpi-meta { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-.kpi.is-danger { --kpi-tone: var(--danger); }
-.kpi.is-warn { --kpi-tone: var(--warn); }
-.kpi.is-ok { --kpi-tone: var(--ok); }
+.kpi.st-crit, .kpi.is-danger { --kpi-tone: var(--danger); }
+.kpi.st-warn, .kpi.is-warn { --kpi-tone: var(--warn); }
+.kpi.st-ok, .kpi.is-ok { --kpi-tone: var(--ok); }
 .kpi.is-info { --kpi-tone: var(--accent); }
+.kpi.st-crit .kpi-label::before,
 .kpi.is-danger .kpi-label::before { content: "✕ "; color: var(--danger); font-weight: var(--fw-semibold); }
+.kpi.st-warn .kpi-label::before,
 .kpi.is-warn .kpi-label::before { content: "! "; color: var(--warn); font-weight: var(--fw-semibold); }
+.kpi.st-crit .kpi-meta,
 .kpi.is-danger .kpi-meta { color: var(--danger); }
+.kpi.st-warn .kpi-meta,
 .kpi.is-warn .kpi-meta { color: var(--warn); }
+.kpi.st-off .kpi-value,
+.kpi.st-none .kpi-value,
 .kpi.is-muted .kpi-value { color: var(--muted); }
 .kpi .skeleton-line { margin-top: var(--space-1); }
 
@@ -2796,15 +2901,6 @@ html:has(.save-bar:not([hidden])) .toast-region {
 }
 .sidepanel-head h2 { margin: 0; font-size: var(--fs-md); }
 .sidepanel-body { padding: var(--space-4); overflow-y: auto; }
-.sidepanel-foot {
-  margin-top: auto;
-  padding: var(--space-4);
-  border-top: 1px solid var(--border-default);
-  display: flex;
-  gap: var(--space-2);
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
 /* Seitenpanel mit Formular im Raster (shared/form-layout.js): breit genug für zwei, drei Spalten. */
 .sidepanel:has(form.form-grid) { width: min(760px, 100vw); }
 @media (max-width: 640px) { .sidepanel { width: 100vw; } }
@@ -2890,8 +2986,8 @@ html:has(.save-bar:not([hidden])) .toast-region {
   background: var(--surface-raised);
 }
 .attention-row + .attention-row { margin-top: var(--space-2); }
-.attention-row.is-critical { border-left-color: var(--status-danger); }
-.attention-row.is-warning { border-left-color: var(--status-warn); }
+.attention-row.st-crit, .attention-row.is-critical { border-left-color: var(--status-danger); }
+.attention-row.st-warn, .attention-row.is-warning { border-left-color: var(--status-warn); }
 .attention-row.is-info { border-left-color: var(--status-info); }
 .attention-severity {
   display: inline-flex;
@@ -2903,7 +2999,9 @@ html:has(.save-bar:not([hidden])) .toast-region {
   font-weight: var(--fw-semibold);
   color: var(--text-secondary);
 }
+.attention-row.st-crit .attention-severity,
 .attention-row.is-critical .attention-severity { color: var(--status-danger); }
+.attention-row.st-warn .attention-severity,
 .attention-row.is-warning .attention-severity { color: var(--status-warn); }
 .attention-row.is-info .attention-severity { color: var(--status-info); }
 .attention-sign { font-size: var(--fs-sm); line-height: 1; }
@@ -3053,33 +3151,6 @@ button.row-link {
 .related-more { display: inline-block; padding: 0.25rem 0.6rem; font-size: var(--fs-xs); }
 .related-degraded { margin: var(--space-2) 0 0; padding: var(--space-2) 0.6rem 0; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--muted); }
 
-/* --- Kartenliste -----------------------------------------------------------
-   Der Ersatz für eine Tabelle auf einem Schirm, auf dem sie nicht lesbar ist.
-   Zwei Wege, je nachdem, was die App ohnehin hat:
-
-     .card-list                  eigenes Markup, wenn die Ansicht sowieso
-                                 clientseitig gebaut wird
-     .data-table.is-cards        dieselbe Tabelle, unter 640px als Karten —
-                                 jede Zelle braucht data-label="Spaltenname",
-                                 sonst steht der Wert ohne Beschriftung da,
-                                 sobald der Tabellenkopf weg ist. */
-.card-list { display: flex; flex-direction: column; gap: var(--space-3); }
-.card-list-item {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  padding: var(--space-3) var(--space-4);
-}
-.card-list-title { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
-.card-list-field {
-  display: flex;
-  gap: var(--space-3);
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 2px 0;
-  font-size: var(--fs-sm);
-}
-.card-list-field > .label { color: var(--text-secondary); font-size: var(--fs-xs); flex: 0 0 auto; }
 
 @media (max-width: 640px) {
   /* :is(td, th) überall, weil die Namensspalte einer Datenzeile ein
@@ -3132,14 +3203,16 @@ button.row-link {
      zoomt danach nicht zurück. Die Basis ist 15px (--fs-base), viele Apps setzen
      in Filterleisten --fs-sm. !important, weil es hier um eine Eigenheit der
      Plattform geht und nicht um Gestaltung: jede spätere App-Regel mit höherem
-     Gewicht brächte den Sprung zurück. */
+     Gewicht brächte den Sprung zurück. Gilt auch für frei bearbeitbare Flächen (contenteditable).
+     Nachgemessen 2026-12-17 (Design-Welle 2, 375 px, 17 Ansichten aller Apps): kein Feld unter 16 px. */
   input:where(
       [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
       [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
       [type="month"], [type="week"], :not([type])
     ),
   textarea,
-  select { font-size: 16px !important; }
+  select,
+  :where([contenteditable]:not([contenteditable="false"])) { font-size: 16px !important; }
 
   /* Ankreuzfelder etwas größer für den Finger. Über --check-size, wie es das
      Playbook verlangt; Apps mit eigener Größe (24px) setzen sie am Feld und
@@ -3886,8 +3959,7 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 /* Regler mit Zahl daneben (Passwortlänge: 20). */
 .range-row { display: flex; align-items: center; gap: var(--space-3); }
 .range-row > input[type="range"] { flex: 1 1 auto; min-width: 0; }
-.range-row > output,
-.range-row > .range-value {
+.range-row > output {
   flex: 0 0 auto;
   min-width: 2.5em;
   text-align: right;
@@ -4013,32 +4085,15 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
    shared/work-shell.js den Abstand zum Fensteroberrand und setzt --work-top.
    Unter 1181 px scrollt alles normal, unter 900 px wird die Seitenleiste eine Schublade.
 
-   Zustand: .st-ok · .st-warn · .st-crit · .st-off · .st-none setzen --st (Fläche/Streifen) und
-   --st-text (lesbare Schriftfarbe). Nie nur Farbe: Zeichen (✓ ! ✕ ○ –) und Wort stehen im Markup.
+   Zustand: die Zustandsleiter .st-ok · .st-warn · .st-crit · .st-off · .st-none aus Abschnitt 5
+   („Zustandsleiter“) setzt --st (Fläche/Streifen) und --st-text (lesbare Schriftfarbe). Nie nur
+   Farbe: Zeichen (✓ ! ✕ ○ –) und Wort stehen im Markup.
    ========================================================================== */
 
 :root {
-  /* Füllfarben für Streifen, Balken und Punkte. Nicht für Schrift: --warn-fill ist heller als
-     jede lesbare Warnschrift, dafür gibt es --ok/--warn/--danger. */
-  --ok-fill: var(--ok);
-  --warn-fill: #d6a21e;
-  --danger-fill: var(--danger-solid);
-  --off-fill: #aeb8c2;
   --work-side-w: 220px;
   --work-side-w-collapsed: 56px;
 }
-:root[data-theme="dark"] {
-  --ok-fill: #4f9361;
-  --warn-fill: #caa04a;
-  --danger-fill: var(--danger-solid);
-  --off-fill: #56616d;
-}
-
-.st-ok { --st: var(--ok-fill); --st-text: var(--ok); }
-.st-warn { --st: var(--warn-fill); --st-text: var(--warn); }
-.st-crit { --st: var(--danger-fill); --st-text: var(--danger); }
-.st-off { --st: var(--off-fill); --st-text: var(--muted); }
-.st-none { --st: var(--border); --st-text: var(--muted); }
 
 /* --- 11.1 Rahmen: Seitenleiste und Hauptbereich ---------------------------------------------- */
 .work-shell {
@@ -4248,6 +4303,20 @@ main.page-work {
 @media (max-width: 640px) {
   .work-drawer-btn { width: 40px; height: 40px; }
 }
+/* Knopf der Bereichsleiste in der Kopfleiste (work-shell.js, DK-11/TK-09/ID-07): eigenes Zeichen
+   „Leiste links" und sichtbares Wort, damit er sich vom App-Menü (☰) unterscheidet. */
+.work-drawer-btn[data-ws-label] {
+  width: auto;
+  gap: 6px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.work-drawer-btn[data-ws-label] > svg { width: 18px; height: 18px; }
+@media (max-width: 640px) {
+  .work-drawer-btn[data-ws-label] { width: auto; padding: 0 var(--space-2); }
+}
 @media (prefers-reduced-motion: reduce) {
   .work-side, .work-nav-group-head > .work-nav-chevron { transition: none; }
 }
@@ -4348,7 +4417,7 @@ main.page-work {
   cursor: pointer;
 }
 .fav-star:hover { background: var(--accent-wash); color: var(--text); }
-.fav-star > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.fav-star > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linejoin: round; }
 .fav-star[aria-pressed="true"] { color: var(--warn); }
 .fav-star[aria-pressed="true"] > svg { fill: var(--warn-fill); }
 
@@ -4606,8 +4675,8 @@ main.page-work {
   background: var(--card);
   font-size: var(--fs-sm);
 }
-.hint-bar.is-warn { border-left-color: var(--warn-fill); }
-.hint-bar.is-danger { border-left-color: var(--danger-fill); }
+.hint-bar.st-warn, .hint-bar.is-warn { border-left-color: var(--warn-fill); }
+.hint-bar.st-crit, .hint-bar.is-danger { border-left-color: var(--danger-fill); }
 .hint-bar-text { flex: 1 1 16rem; min-width: 0; }
 
 /* --- 11.8 Werkzeugleiste einer Arbeitsliste (tickets: Liste, Board, Planung; 2026-09-30) -------
@@ -4651,55 +4720,3 @@ main.page-work {
 @media screen and (min-width: 1181px) {
   .work-shell > main:not(:has(.work-body.is-fit)) { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
 }
-
-/* ============================================================================
-   Design-Welle 2, Paket shared-js: Bausteine der gemeinsamen Helfer
-   (shared/icons.js, copy.js, dialog.js, work-shell.js, app-shell.js; API.md)
-   Nur Ergänzungen — Umbau und Einordnung in die Abschnitte oben macht shared-css.
-   ============================================================================ */
-
-/* Zeichen aus stackIcon(): nie gequetscht, in Zeile mit Text mittig. */
-.stack-icon { flex: none; vertical-align: middle; }
-
-/* Knopf der Bereichsleiste in der Kopfleiste (work-shell.js, DK-11/TK-09/ID-07): eigenes Zeichen
-   „Leiste links" und sichtbares Wort, damit er sich vom App-Menü (☰) unterscheidet. */
-.work-drawer-btn[data-ws-label] {
-  width: auto;
-  gap: 6px;
-  padding: 0 var(--space-3) 0 var(--space-2);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  white-space: nowrap;
-}
-.work-drawer-btn[data-ws-label] > svg { width: 18px; height: 18px; }
-@media (max-width: 640px) {
-  .work-drawer-btn[data-ws-label] { width: auto; padding: 0 var(--space-2); }
-}
-
-/* Kopieren (copy.js, WZ-03): Häkchen plus Wort. Reine Zeichenknöpfe zeigen „Kopiert" als kleine Marke
-   über dem Knopf, damit nichts daneben verrutscht. Zustand nie nur über Farbe: Zeichen und Wort. */
-.is-copied { position: relative; color: var(--ok); }
-.copy-flag {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--text-primary);
-  color: var(--surface);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-medium);
-  line-height: 1.4;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* Ladezeile (stackText.loading, TX-14). */
-.stack-loading { margin: 0; padding: var(--space-3) 0; }
-.stack-loading-row > td { text-align: center; }
-
-/* Überschrift, die app-shell.js nach einer Navigation fokussiert (AX-07): kein Rahmen bei Mausnavigation,
-   mit Tastatur bleibt der Fokusring (:focus-visible). */
-.is-view-focus:focus:not(:focus-visible) { outline: none; }
