@@ -260,6 +260,15 @@ test("invalidMessage: kleinster/größter Wert, Schrittweite, Länge und Format 
   assert.equal(invalidMessage("Menge", { stepMismatch: true }, { type: "number", step: "1" }), "„Menge“ muss eine ganze Zahl sein.");
   assert.equal(invalidMessage("Stunden", { stepMismatch: true }, { type: "number", step: "0.25" }), "„Stunden“ geht nur in Schritten von 0,25.");
   assert.equal(invalidMessage("Takt", { stepMismatch: true }, { type: "number", step: "5", min: "10" }), "„Takt“ geht nur in Schritten von 5 ab 10.");
+  // Review W3 shared: Schrittbasis ist min – bei min="0.5" sind 0,5 / 1,5 … gültig, also keine „ganze Zahl“
+  assert.equal(invalidMessage("Menge", { stepMismatch: true }, { type: "number", step: "1", min: "0.5" }), "„Menge“ geht nur in Schritten von 1 ab 0,5.");
+  assert.equal(invalidMessage("Menge", { stepMismatch: true }, { type: "number", step: "1", min: "2" }), "„Menge“ muss eine ganze Zahl sein.");
+  // Zeitfelder: step in Sekunden → Minuten/Stunden, nie „Schritten von 300“
+  assert.equal(invalidMessage("Von", { stepMismatch: true }, { type: "time", step: "300" }), "„Von“ geht nur in Schritten von 5 Minuten.");
+  assert.equal(invalidMessage("Von", { stepMismatch: true }, { type: "time", step: "3600", min: "08:00" }), "„Von“ geht nur in Schritten von 1 Stunde ab 08:00.");
+  assert.equal(invalidMessage("Beginn", { stepMismatch: true }, { type: "datetime-local", step: "900" }), "„Beginn“ geht nur in Schritten von 15 Minuten.");
+  assert.equal(invalidMessage("Tag", { stepMismatch: true }, { type: "date", step: "7" }), "„Tag“ geht nur in Schritten von 7 Tagen.");
+  assert.equal(invalidMessage("Von", { stepMismatch: true }, { type: "time", step: "abc" }), "„Von“ ist ungültig.");
   assert.equal(invalidMessage("PIN", { tooShort: true }, { minLength: 4, valueLength: 2 }), "„PIN“ braucht mindestens 4 Zeichen (jetzt 2).");
   assert.equal(invalidMessage("Kürzel", { tooLong: true }, { maxLength: 1, valueLength: 3 }), "„Kürzel“ darf höchstens 1 Zeichen lang sein (jetzt 3).");
   assert.equal(invalidMessage("E-Mail", { typeMismatch: true }, { type: "email" }), "„E-Mail“ ist keine gültige E-Mail-Adresse (Form: name@firma.de).");

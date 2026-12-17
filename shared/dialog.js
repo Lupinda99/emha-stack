@@ -909,6 +909,21 @@
     return /^-?\d+(\.\d+)?$/.test(s) ? decimal(s) : s;
   }
   const isTemporal = (type) => /^(date|datetime-local|time|month|week)$/.test(String(type || ""));
+  // Schrittweite eines Zeit-/Datumsfelds in Worten: time/datetime-local in Sekunden (→ Minuten/Stunden),
+  // date in Tagen, week in Wochen, month in Monaten. Unbekannt oder ungültig → "".
+  function stepUnit(n, type) {
+    if (!(n > 0)) return "";
+    const word = (k, one, many) => `${decimal(k)} ${k === 1 ? one : many}`;
+    if (type === "time" || type === "datetime-local") {
+      if (n % 3600 === 0) return word(n / 3600, "Stunde", "Stunden");
+      if (n % 60 === 0) return word(n / 60, "Minute", "Minuten");
+      return word(n, "Sekunde", "Sekunden");
+    }
+    if (type === "date") return word(n, "Tag", "Tagen");
+    if (type === "week") return word(n, "Woche", "Wochen");
+    if (type === "month") return word(n, "Monat", "Monaten");
+    return "";
+  }
   function invalidMessage(name, validity, attrs) {
     const v = validity || {};
     const a = attrs || {};
@@ -926,8 +941,15 @@
       return `${who} darf ${isTemporal(a.type) ? "spätestens" : "höchstens"} ${limitText(a.max, a.type)} sein.`;
     }
     if (v.stepMismatch && a.step != null && a.step !== "" && a.step !== "any") {
-      if (/^1$/.test(String(a.step)) && !isTemporal(a.type)) return `${who} muss eine ganze Zahl sein.`;
-      return `${who} geht nur in Schritten von ${decimal(a.step)}${a.min ? ` ab ${limitText(a.min, a.type)}` : ""}.`;
+      const from = a.min ? ` ab ${limitText(a.min, a.type)}` : "";
+      // Zeit- und Datumsfelder zählen step in Sekunden, Tagen, Wochen bzw. Monaten – nie als bloße Zahl nennen.
+      if (isTemporal(a.type)) {
+        const unit = stepUnit(Number(a.step), a.type);
+        return unit ? `${who} geht nur in Schritten von ${unit}${from}.` : (name ? `„${name}“ ist ungültig.` : "Eine Eingabe ist ungültig.");
+      }
+      // „ganze Zahl“ nur, wenn auch die Schrittbasis (min) ganzzahlig ist; bei min="0.5" sind 0,5 / 1,5 … gültig.
+      if (/^1$/.test(String(a.step)) && (a.min == null || a.min === "" || Number.isInteger(Number(a.min)))) return `${who} muss eine ganze Zahl sein.`;
+      return `${who} geht nur in Schritten von ${decimal(a.step)}${from}.`;
     }
     if (v.tooShort && a.minLength > 0) return `${who} braucht mindestens ${zeichen(a.minLength)}${jetzt}.`;
     if (v.tooLong && a.maxLength > 0) return `${who} darf höchstens ${zeichen(a.maxLength)} lang sein${jetzt}.`;
