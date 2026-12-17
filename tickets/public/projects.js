@@ -172,9 +172,9 @@ function openProjectDialog(existing) {
   }
   wireDialogForm(overlay, "#project-form", async () => {
     const native = formValidityMessage(overlay.querySelector("#project-form"));
-    if (native) { showFormError(overlay, native); return; }
+    if (native) { stackDialog.fieldError(overlay, native); return; }
     const r = read();
-    if (r.error) { showFormError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
     const created = await api("/api/projects", { method: "POST", body: r.body });
     overlay.remove();
     flash("Projekt angelegt.");
@@ -374,7 +374,7 @@ async function openProjectAssignDialog(p) {
   const load = async () => {
     const q = overlay.querySelector("#pj-assign-q").value.trim();
     let data;
-    try { data = await api(`/api/projects/${p.id}/ticket-candidates${q ? `?q=${encodeURIComponent(q)}` : ""}`); } catch (err) { showFormError(overlay, err.message); return; }
+    try { data = await api(`/api/projects/${p.id}/ticket-candidates${q ? `?q=${encodeURIComponent(q)}` : ""}`); } catch (err) { stackDialog.fieldError(overlay, err.message); return; }
     list.innerHTML = data.tickets.length
       ? data.tickets.map((t) => `<label class="check"><input type="checkbox" value="${t.id}" ${chosen.has(t.id) ? "checked" : ""}> <span>${escapeHtml(t.label)} · ${escapeHtml(t.title)} <span class="muted">(${escapeHtml(STATUS_LABELS[t.status] || t.status)})</span></span></label>`).join("")
       : `<p class="muted">Keine passenden Tickets ohne Projekt.</p>`;
@@ -384,7 +384,7 @@ async function openProjectAssignDialog(p) {
   overlay.querySelector("#pj-assign-q").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 300); });
   await load();
   wireDialogForm(overlay, "#pj-assign-form", async () => {
-    if (!chosen.size) { showFormError(overlay, "Bitte mindestens ein Ticket ankreuzen."); return; }
+    if (!chosen.size) { stackDialog.fieldError(overlay, "Bitte mindestens ein Ticket ankreuzen."); return; }
     const go = overlay.querySelector("#pj-assign-go");
     go.disabled = true;
     const failed = [];
@@ -392,7 +392,7 @@ async function openProjectAssignDialog(p) {
       try { await api(`/api/tickets/${id}`, { method: "PATCH", body: { projectId: p.id } }); } catch (err) { failed.push(err.message); }
     }
     go.disabled = false;
-    if (failed.length) { showFormError(overlay, `${failed.length} von ${chosen.size} Tickets konnten nicht zugeordnet werden: ${failed[0]}`); return; }
+    if (failed.length) { stackDialog.fieldError(overlay, `${failed.length} von ${chosen.size} Tickets konnten nicht zugeordnet werden: ${failed[0]}`); return; }
     overlay.remove();
     flash(`${chosen.size} Ticket${chosen.size === 1 ? "" : "s"} zugeordnet.`);
     render();

@@ -59,7 +59,8 @@ function wireProtocolsCard(t, { onSaved }) {
       onSaved();
     } catch (err) {
       const el = document.getElementById("prot-error");
-      if (el) { el.textContent = err.message; el.hidden = false; }
+      if (el) stackDialog.fieldError(el.parentElement, err.message);
+      else stackDialog.error(err.message);
     }
   });
 }
@@ -317,14 +318,14 @@ function openProtocolDialog(t, onSaved) {
 
   wireDialogForm(overlay, "#prot-form", async () => {
     const workDate = dateInput.value;
-    if (!workDate) { showFormError(overlay, "Arbeitsdatum erforderlich"); return; }
+    if (!workDate) { stackDialog.fieldError(overlay, "Arbeitsdatum erforderlich"); return; }
     const signerName = overlay.querySelector("#prot-signer").value.trim();
     let signaturePng = null;
     if (!noSig.checked) {
-      if (pad.isEmpty()) { showFormError(overlay, "Bitte unterschreiben lassen — oder „ohne Unterschrift speichern“ wählen."); return; }
-      if (!signerName) { showFormError(overlay, "Name des Unterzeichners erforderlich"); return; }
+      if (pad.isEmpty()) { stackDialog.fieldError(overlay, "Bitte unterschreiben lassen — oder „ohne Unterschrift speichern“ wählen."); return; }
+      if (!signerName) { stackDialog.fieldError(overlay, "Name des Unterzeichners erforderlich"); return; }
       signaturePng = pad.toPng();
-      if (signaturePng.length > PROTOCOL_SIG_MAX_CHARS) { showFormError(overlay, "Die Unterschrift ist zu groß. Bitte löschen und neu unterschreiben."); return; }
+      if (signaturePng.length > PROTOCOL_SIG_MAX_CHARS) { stackDialog.fieldError(overlay, "Die Unterschrift ist zu groß. Bitte löschen und neu unterschreiben."); return; }
     }
     const body = {
       workDate,

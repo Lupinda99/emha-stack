@@ -377,7 +377,7 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
 
   wireDialogForm(overlay, "#apd-form", async () => {
     const r0 = readAppointment();
-    if (r0.error) { showFormError(overlay, r0.error); return; }
+    if (r0.error) { stackDialog.fieldError(overlay, r0.error); return; }
     const r = await api(`/api/tickets/${ticket.id}/appointments`, { method: "POST", body: r0.body });
     overlay.remove();
     flashAppointmentConflicts(r.conflicts, `Termin ${apptSpan(r.appointment)} geplant.`);

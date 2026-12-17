@@ -449,7 +449,7 @@ async function openApptMoveDialog(a, { onDone = null } = {}) {
   check();
   wireDialogForm(overlay, "#mv-form", async () => {
     const r = read();
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     const body = { startsAt: r.slot.startsAt, endsAt: r.slot.endsAt, username: r.slot.username, teamId: a.teamId, location: a.location, note: a.note || "", status: a.status };
     const res = await api(`/api/appointments/${a.id}`, { method: "PATCH", body });
     overlay.remove();
@@ -856,14 +856,14 @@ async function openFeedDialog() {
       try {
         const k = await api("/api/ical/feed", { method: "POST" });
         paintState({ exists: true, hint: k.hint, createdAt: Date.now(), lastUsedAt: null }, k);
-      } catch (err) { showFormError(overlay, err.message); }
+      } catch (err) { stackDialog.fieldError(overlay, err.message); }
     });
     stateEl.querySelector("#feed-revoke")?.addEventListener("click", async () => {
       if (!(await stackDialog.confirm("Abonnierte Kalender bekommen ab sofort keine Termine mehr.", { title: "Link widerrufen?", confirmLabel: "Widerrufen" }))) return;
       try {
         await api("/api/ical/feed", { method: "DELETE" });
         paintState({ exists: false });
-      } catch (err) { showFormError(overlay, err.message); }
+      } catch (err) { stackDialog.fieldError(overlay, err.message); }
     });
   };
   paintState(st, null);

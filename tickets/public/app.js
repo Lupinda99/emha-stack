@@ -519,10 +519,7 @@ function confirmCloseDialog({ title, primaryLabel, totalMinutes, activityCount, 
     overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
   });
 }
-function showFormError(overlay, message) {
-  const el = overlay.querySelector(".form-error");
-  if (el) { el.textContent = message; el.hidden = !message; }
-}
+// Fehler im Formular melden: stackDialog.fieldError(overlayOderForm, text[, feld]) / stackDialog.clearFieldError(…) (shared/dialog.js, AX-05).
 
 // Native Feldprüfung (required, min, max, step) als Fehlertext für das automatische Speichern:
 // "" = gültig. Ungültige Zwischenstände werden so nie an den Server geschickt.
@@ -551,7 +548,7 @@ function wireDialogForm(overlay, formSelector, onSubmit) {
     try {
       await onSubmit();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -2021,7 +2018,7 @@ function bulkBarHtml() {
     <select id="bulk-customer">${customerOptionsHtml("", { empty: "Kunde unverändert" })}</select>
     <button type="button" class="btn btn-primary btn-sm" id="bulk-apply">Auf Auswahl anwenden</button>
     <button type="button" class="btn btn-ghost btn-sm" id="bulk-clear">Auswahl aufheben</button>
-    <p class="field-error" id="bulk-error" hidden></p>
+    <p class="field-error form-error" id="bulk-error" hidden></p>
   </div>`;
 }
 
@@ -2030,7 +2027,7 @@ function wireBulkBar(scope) {
   const all = scope.querySelector(".bulk-all");
   const boxes = [...scope.querySelectorAll(".bulk-box")];
   const count = scope.querySelector("#bulk-count");
-  const error = scope.querySelector("#bulk-error");
+  const fail = (msg) => stackDialog.fieldError(bar, msg);
   const selected = () => boxes.filter((b) => b.checked).map((b) => Number(b.dataset.id));
   const sync = () => {
     const n = selected().length;
@@ -2045,7 +2042,7 @@ function wireBulkBar(scope) {
   all?.addEventListener("change", () => { boxes.forEach((b) => { b.checked = all.checked; }); sync(); });
   scope.querySelector("#bulk-clear").addEventListener("click", () => { boxes.forEach((b) => { b.checked = false; }); sync(); });
   scope.querySelector("#bulk-apply").addEventListener("click", async () => {
-    error.hidden = true;
+    stackDialog.clearFieldError(bar);
     const ticketIds = selected();
     const body = { ticketIds };
     const status = scope.querySelector("#bulk-status").value;
@@ -2062,9 +2059,9 @@ function wireBulkBar(scope) {
     if (addTagId) body.addTagId = Number(addTagId);
     if (removeTagId) body.removeTagId = Number(removeTagId);
     if (customerId) body.customerId = Number(customerId);
-    if (ticketIds.length === 0) { error.textContent = "Zuerst Tickets auswählen."; error.hidden = false; return; }
+    if (ticketIds.length === 0) { fail("Zuerst Tickets auswählen."); return; }
     const max = (meta.limits && meta.limits.bulkTickets) || 200;
-    if (ticketIds.length > max) { error.textContent = `Höchstens ${max} Tickets auf einmal.`; error.hidden = false; return; }
+    if (ticketIds.length > max) { fail(`Höchstens ${max} Tickets auf einmal.`); return; }
     // Vor jeder Massenaktion steht, WIE VIELE Objekte betroffen sind und WAS sich ändert — das
     // fehlte bisher in jedem Modul (Sicherheitsbericht Abschnitt 4, Muster 4).
     const changes = [
@@ -2076,7 +2073,7 @@ function wireBulkBar(scope) {
       removeTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === removeTagId) || {}).name || removeTagId}“ entfernen` : "",
       customerId ? `Kunde → ${customerName(Number(customerId))}` : "",
     ].filter(Boolean);
-    if (changes.length === 0) { error.textContent = "Nichts zu ändern (Status, Zuständiger, Team, Priorität, Tag oder Kunde angeben)."; error.hidden = false; return; }
+    if (changes.length === 0) { fail("Nichts zu ändern (Status, Zuständiger, Team, Priorität, Tag oder Kunde angeben)."); return; }
     const ok = await confirmDialog(
       `${ticketIds.length === 1 ? "1 Ticket ist betroffen" : `${ticketIds.length} Tickets sind betroffen`}: ${changes.join(", ")}. Die Änderung wird sofort wirksam.`,
       "Jetzt anwenden"
@@ -2095,8 +2092,7 @@ function wireBulkBar(scope) {
       flash(`${r.changed} von ${r.requested} Ticket(s) geändert.`, r.changed === 0 ? "warn" : "ok");
       refreshWorkView(); // Liste neu laden — Filter, Suche, Sortierung und Scrollstand bleiben (F5)
     } catch (err) {
-      error.textContent = err.message;
-      error.hidden = false;
+      fail(err.message);
     }
   });
   sync();
@@ -2668,8 +2664,8 @@ async function openTicketDialog(existing, template, prefill) {
     return;
   }
   wireDialogForm(overlay, "#ticket-form", async () => {
-    if (!customerSel.value) { showFormError(overlay, "Bitte einen Kunden wählen."); customerSel.focus(); return; }
-    if (!overlay.querySelector("#tf-title").value.trim()) { showFormError(overlay, "Titel erforderlich."); overlay.querySelector("#tf-title").focus(); return; }
+    if (!customerSel.value) { stackDialog.fieldError(overlay, "Bitte einen Kunden wählen."); customerSel.focus(); return; }
+    if (!overlay.querySelector("#tf-title").value.trim()) { stackDialog.fieldError(overlay, "Titel erforderlich."); overlay.querySelector("#tf-title").focus(); return; }
     const dueVal = overlay.querySelector("#tf-due").value;
     const body = {
       customerId: customerSel.value,
@@ -2695,7 +2691,7 @@ async function openTicketDialog(existing, template, prefill) {
     }
     if (doneBox && doneBox.checked) {
       const a = readActivity(overlay, "tfa", { withExtras: false });
-      if (a.error) { showFormError(overlay, a.error); return; }
+      if (a.error) { stackDialog.fieldError(overlay, a.error); return; }
       body.activity = a.value;
       lastActivityTypeChoice = a.value.activityType || lastActivityTypeChoice;
     }
@@ -3019,7 +3015,7 @@ async function onActivityRowAction(ev) {
     render();
   } catch (err) {
     const form = document.getElementById("act-form");
-    if (form) showFormError(form, err.message);
+    if (form) stackDialog.fieldError(form, err.message);
   }
 }
 
@@ -3119,6 +3115,10 @@ function startInlineEdit(el) {
       done = false;
       hint.textContent = spec.required && !input.value.trim() ? `${spec.label} darf nicht leer sein.` : "Bitte eine gültige E-Mail-Adresse eingeben.";
       hint.classList.add("field-error");
+      hint.setAttribute("role", "alert"); // Meldung wird angesagt und mit dem Feld verbunden (AX-05)
+      hint.id = hint.id || `inline-hint-${field}`;
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", hint.id);
       input.focus();
       return;
     }
@@ -3128,6 +3128,10 @@ function startInlineEdit(el) {
       done = false;
       hint.textContent = "Nicht gespeichert — bitte erneut versuchen (Enter) oder mit Escape abbrechen.";
       hint.classList.add("field-error");
+      hint.setAttribute("role", "alert"); // Meldung wird angesagt und mit dem Feld verbunden (AX-05)
+      hint.id = hint.id || `inline-hint-${field}`;
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", hint.id);
       input.focus();
       return;
     }
@@ -3903,17 +3907,17 @@ async function renderTicketDetail(id) {
   attachForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("attach-files");
-    if (!input.files || input.files.length === 0) { showFormError(attachForm.parentElement, "Bitte mindestens eine Datei wählen."); return; }
-    showFormError(attachForm.parentElement, "");
+    if (!input.files || input.files.length === 0) { stackDialog.fieldError(attachForm.parentElement, "Bitte mindestens eine Datei wählen."); return; }
+    stackDialog.clearFieldError(attachForm.parentElement);
     try {
       await apiUpload(`/api/tickets/${t.id}/attachments`, [...input.files]);
       render();
     } catch (err) {
-      showFormError(attachForm.parentElement, err.message);
+      stackDialog.fieldError(attachForm.parentElement, err.message);
     }
   });
-  wireAttachmentDeletes(view, () => render(), (msg) => showFormError(attachForm.parentElement, msg));
-  wireAttachmentPortalToggles(view, () => render(), (msg) => showFormError(attachForm.parentElement, msg));
+  wireAttachmentDeletes(view, () => render(), (msg) => stackDialog.fieldError(attachForm.parentElement, msg));
+  wireAttachmentPortalToggles(view, () => render(), (msg) => stackDialog.fieldError(attachForm.parentElement, msg));
 
   const commentForm = document.getElementById("comment-form");
   // Kommentarentwurf je Ticket im lokalen Speicher: ein versehentlich geschlossener Reiter oder
@@ -3957,9 +3961,9 @@ async function renderTicketDetail(id) {
 
   const submitComment = async () => {
     const body = document.getElementById("cf-body").value.trim();
-    if (!body) { showFormError(commentForm, "Kommentartext erforderlich."); return; }
+    if (!body) { stackDialog.fieldError(commentForm, "Kommentartext erforderlich."); return; }
     const files = [...(document.getElementById("cf-files").files || [])];
-    showFormError(commentForm, "");
+    stackDialog.clearFieldError(commentForm);
     try {
       // Erst die Dateien hochladen, dann den Kommentar: so kennt er ihre Kennungen und die
       // Antwortmail kann sie mitnehmen.
@@ -3983,7 +3987,7 @@ async function renderTicketDetail(id) {
       writeDraft("");
       render();
     } catch (err) {
-      showFormError(commentForm, err.message);
+      stackDialog.fieldError(commentForm, err.message);
     }
   };
   commentForm.addEventListener("submit", (e) => { e.preventDefault(); submitComment(); });
@@ -3998,15 +4002,15 @@ async function renderTicketDetail(id) {
     e.preventDefault();
     const raw = document.getElementById("link-other").value.trim().replace(/^t-?/i, "");
     const number = Number(raw);
-    if (!Number.isInteger(number) || number <= 0) { showFormError(linkForm.parentElement, "Bitte eine Ticketnummer angeben, z. B. 1001."); return; }
-    showFormError(linkForm.parentElement, "");
+    if (!Number.isInteger(number) || number <= 0) { stackDialog.fieldError(linkForm.parentElement, "Bitte eine Ticketnummer angeben, z. B. 1001."); return; }
+    stackDialog.clearFieldError(linkForm.parentElement);
     try {
       const other = await findTicketByNumber(number);
-      if (!other) { showFormError(linkForm.parentElement, `Kein Ticket mit der Nummer ${number} gefunden.`); return; }
+      if (!other) { stackDialog.fieldError(linkForm.parentElement, `Kein Ticket mit der Nummer ${number} gefunden.`); return; }
       await api(`/api/tickets/${t.id}/links`, { method: "POST", body: { otherId: other.id, kind: document.getElementById("link-kind").value } });
       render();
     } catch (err) {
-      showFormError(linkForm.parentElement, err.message);
+      stackDialog.fieldError(linkForm.parentElement, err.message);
     }
   });
   view.querySelectorAll(".link-del").forEach((b) => b.addEventListener("click", async () => {
@@ -4015,7 +4019,7 @@ async function renderTicketDetail(id) {
       await api(`/api/tickets/${t.id}/links/${b.dataset.id}`, { method: "DELETE" });
       render();
     } catch (err) {
-      showFormError(linkForm.parentElement, err.message);
+      stackDialog.fieldError(linkForm.parentElement, err.message);
     }
   }));
 
@@ -4162,13 +4166,7 @@ async function loadRunbooks(t) {
         render();
       } catch (err) {
         btn.disabled = false;
-        let errEl = suggestBox.querySelector(".field-error");
-        if (!errEl) {
-          errEl = document.createElement("p");
-          errEl.className = "field-error";
-          suggestBox.appendChild(errEl);
-        }
-        errEl.textContent = err.message;
+        stackDialog.fieldError(suggestBox, err.message);
       }
     })
   );
@@ -4247,7 +4245,7 @@ async function openDevicePicker(t) {
       overlay.remove();
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
       refresh();
     }
   });
@@ -4279,7 +4277,7 @@ function openComplaintDialog(t) {
   overlay.querySelector("#cp-desc").focus();
   wireDialogForm(overlay, "#complaint-form", async () => {
     const description = overlay.querySelector("#cp-desc").value.trim();
-    if (!description) { showFormError(overlay, "Bitte kurz beschreiben, was reklamiert wird."); return; }
+    if (!description) { stackDialog.fieldError(overlay, "Bitte kurz beschreiben, was reklamiert wird."); return; }
     const created = await api(`/api/tickets/${t.id}/complaint`, { method: "POST", body: { description } });
     overlay.remove();
     flash(`${created.label} als Reklamation zu ${t.label} angelegt.`);
@@ -4325,9 +4323,9 @@ function openMergeDialog(t) {
 
   wireDialogForm(overlay, "#merge-form", async () => {
     const number = Number(overlay.querySelector("#mg-target").value.trim().replace(/^t-?/i, ""));
-    if (!Number.isInteger(number) || number <= 0) { showFormError(overlay, "Bitte eine Ticketnummer angeben."); return; }
+    if (!Number.isInteger(number) || number <= 0) { stackDialog.fieldError(overlay, "Bitte eine Ticketnummer angeben."); return; }
     const target = await findTicketByNumber(number);
-    if (!target) { showFormError(overlay, `Kein Ticket mit der Nummer ${number} gefunden.`); return; }
+    if (!target) { stackDialog.fieldError(overlay, `Kein Ticket mit der Nummer ${number} gefunden.`); return; }
     if (!previewData || previewData.target.id !== target.id) await refreshPreview();
     const m = (previewData && previewData.moves) || { comments: 0, times: 0, attachments: 0 };
     const ok = await confirmDialog(
@@ -4485,7 +4483,7 @@ async function openFormTokenDialog(customerId) {
         c = { ...c, ...(await api(`/api/customers/${customerId}/form-token`, { method: "POST", body: { action } })) };
         renderBody();
       } catch (err) {
-        showFormError(overlay, err.message);
+        stackDialog.fieldError(overlay, err.message);
       }
     };
     body.querySelector("#ft-enable")?.addEventListener("click", () => act("enable"));
@@ -4732,7 +4730,7 @@ async function openContractDialog(existing, prefill = null) {
   }
   wireDialogForm(overlay, "#contract-form", async () => {
     const r = readContract(true);
-    if (r.error) { showFormError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); overlay.querySelector(r.focus)?.focus(); return; }
     await saveRecord("/api/contracts", null, r.body);
     overlay.remove();
     if (activeTab === "contracts") render();
@@ -4779,8 +4777,8 @@ async function renderReport({ focusInvoice = false } = {}) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     reportState = { customerId: document.getElementById("rp-customer").value, from: document.getElementById("rp-from").value, to: document.getElementById("rp-to").value };
-    if (!reportState.customerId) { showFormError(form, "Bitte einen Kunden wählen."); return; }
-    showFormError(form, "");
+    if (!reportState.customerId) { stackDialog.fieldError(form, "Bitte einen Kunden wählen."); return; }
+    stackDialog.clearFieldError(form);
     await loadReport({ focusInvoice });
   });
   if (reportState.customerId) {
@@ -4891,8 +4889,8 @@ async function renderMonatsbericht(customerParam) {
     monatsberichtState = { customerId: document.getElementById("mb-customer").value, month: document.getElementById("mb-month").value };
     document.getElementById("mb-zip").href = `/api/reports/monatsberichte.zip?month=${monatsberichtState.month}`;
     document.getElementById("mb-csv").href = `/api/reports/monatsuebersicht.csv?month=${monatsberichtState.month}`;
-    if (!monatsberichtState.customerId) { showFormError(form, "Bitte einen Kunden wählen."); return; }
-    showFormError(form, "");
+    if (!monatsberichtState.customerId) { stackDialog.fieldError(form, "Bitte einen Kunden wählen."); return; }
+    stackDialog.clearFieldError(form);
     await loadMonatsbericht();
   });
   document.getElementById("mb-month").addEventListener("change", (e) => {
@@ -5373,7 +5371,7 @@ async function renderStats() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     statsState = { from: document.getElementById("st-from").value, to: document.getElementById("st-to").value };
-    showFormError(form, "");
+    stackDialog.clearFieldError(form);
     await loadStats();
   });
   await loadStats();
@@ -5742,7 +5740,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     try {
       await api("/api/categories", { method: "POST", body: { name: document.getElementById("cat-name").value, sortOrder: document.getElementById("cat-sort").value } });
       render();
-    } catch (err) { showFormError(catSection, err.message); }
+    } catch (err) { stackDialog.fieldError(catSection, err.message); }
   });
   view.querySelectorAll(".cat-edit").forEach((b) => b.addEventListener("click", () => openCategoryDialog(b.dataset)));
   view.querySelectorAll(".cat-del").forEach((b) => b.addEventListener("click", async () => {
@@ -5754,7 +5752,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     try {
       await api(`/api/categories/${b.dataset.id}${count > 0 ? "?force=1" : ""}`, { method: "DELETE" });
       render();
-    } catch (err) { showFormError(catSection, err.message); }
+    } catch (err) { stackDialog.fieldError(catSection, err.message); }
   }));
 
   const tagSection = view.querySelector("#tag-form").closest("section");
@@ -5763,7 +5761,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     try {
       await api("/api/tags", { method: "POST", body: { name: document.getElementById("tag-name").value, color: document.getElementById("tag-color").value } });
       render();
-    } catch (err) { showFormError(tagSection, err.message); }
+    } catch (err) { stackDialog.fieldError(tagSection, err.message); }
   });
   view.querySelectorAll(".tag-edit").forEach((b) => b.addEventListener("click", () => openTagDialog(b.dataset)));
   view.querySelectorAll(".tag-del").forEach((b) => b.addEventListener("click", async () => {
@@ -5772,7 +5770,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     try {
       await api(`/api/tags/${b.dataset.id}`, { method: "DELETE" });
       render();
-    } catch (err) { showFormError(tagSection, err.message); }
+    } catch (err) { stackDialog.fieldError(tagSection, err.message); }
   }));
 
   view.querySelector("#tpl-new").addEventListener("click", () => openTemplateDialog(null));
@@ -5792,14 +5790,14 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       const r = await api(`/api/recurring/${b.dataset.id}/run`, { method: "POST" });
       flash(`Ticket T-${r.number} aus dem wiederkehrenden Ticket angelegt.`);
       render();
-    } catch (err) { showFormError(recSection, err.message); }
+    } catch (err) { stackDialog.fieldError(recSection, err.message); }
   }));
   view.querySelectorAll(".rec-del").forEach((b) => b.addEventListener("click", async () => {
     if (!(await confirmDialog(`Wiederkehrendes Ticket „${b.dataset.title}“ löschen? Bereits angelegte Tickets bleiben erhalten.`))) return;
     try {
       await api(`/api/recurring/${b.dataset.id}`, { method: "DELETE" });
       render();
-    } catch (err) { showFormError(recSection, err.message); }
+    } catch (err) { stackDialog.fieldError(recSection, err.message); }
   }));
 
   const autSection = view.querySelector("#aut-new").closest("section");
@@ -5810,7 +5808,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     try {
       await api(`/api/automations/${b.dataset.id}`, { method: "DELETE" });
       render();
-    } catch (err) { showFormError(autSection, err.message); }
+    } catch (err) { stackDialog.fieldError(autSection, err.message); }
   }));
 
   const slaForm = view.querySelector("#sla-form");
@@ -5945,8 +5943,7 @@ async function mountTeamsAdmin(afterEl) {
     </form>
     <p class="field-error form-error" hidden></p>`;
   if (afterEl) afterEl.after(sec); else view.prepend(sec);
-  const err = sec.querySelector(".form-error");
-  const fail = (m) => { err.textContent = m; err.hidden = false; };
+  const fail = (m) => stackDialog.fieldError(sec, m);
   sec.querySelector("#team-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = sec.querySelector("#team-name").value.trim();
@@ -6655,7 +6652,7 @@ async function openAutomationDialog(existing) {
   syncTrigger();
   // Eine Fehlermeldung gilt nur für den Stand, in dem sie entstand: jede Änderung im Formular (etwa ein
   // Wechsel der Aktion) räumt sie weg (Welle 3b, B5).
-  const clearFormError = () => showFormError(overlay, "");
+  const clearFormError = () => stackDialog.clearFieldError(overlay);
   $("#aut-form").addEventListener("input", clearFormError);
   $("#aut-form").addEventListener("change", clearFormError);
   if (existing) {

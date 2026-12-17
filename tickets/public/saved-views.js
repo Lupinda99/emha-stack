@@ -305,7 +305,7 @@ function openSaveViewDialog() {
   `);
   wireDialogForm(overlay, "#view-form", async () => {
     const name = overlay.querySelector("#vf-name").value.trim();
-    if (!name) { showFormError(overlay, "Name erforderlich."); return; }
+    if (!name) { stackDialog.fieldError(overlay, "Name erforderlich."); return; }
     const created = await api("/api/views", { method: "POST", body: { name, query } });
     overlay.remove();
     await loadSavedViews({ force: true });
@@ -330,7 +330,7 @@ function openRenameViewDialog(v) {
   input.select();
   wireDialogForm(overlay, "#view-rename-form", async () => {
     const name = input.value.trim();
-    if (!name) { showFormError(overlay, "Name erforderlich."); return; }
+    if (!name) { stackDialog.fieldError(overlay, "Name erforderlich."); return; }
     await api(`/api/views/${v.id}`, { method: "PUT", body: { name, query: v.query } });
     overlay.remove();
     await loadSavedViews({ force: true });

@@ -138,7 +138,7 @@ async function openTravelDialog({ ticketId, ticketLabel: label = "", entry = nul
   }
   wireDialogForm(overlay, "#td-form", async () => {
     const r = readTravelActivity(overlay);
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     overlay.remove();
     if (onSaved) onSaved();

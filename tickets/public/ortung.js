@@ -1,7 +1,7 @@
 // Ortung, Oberfläche: „Besuche“ (#/besuche, eigene Besuche bestätigen und buchen, Handy einrichten) und die
 // Einstellungsseite „Ortung & Besuche“ (#/ortung: Büro, Regeln, Kundenorte, Geräte). Server: lib/ortung-routes.js.
 // Wird VOR app.js geladen; die Helfer aus app.js/activities.js (api, view, field, openDialog, wireDialogForm,
-// escapeHtml, fmtDate, fmtDay, flash, render, can, rowMenuButtonHtml, wireMaskedFields, showFormError, fmtHm,
+// escapeHtml, fmtDate, fmtDay, flash, render, can, rowMenuButtonHtml, wireMaskedFields, fmtHm,
 // parseDuration, PLUS_ICON, EYE_ICON, COPY_ICON) werden erst beim Aufruf gebraucht.
 //
 // Das Gerätepasswort kommt genau einmal vom Server (beim Einrichten) und steht danach nur noch als Hash dort.
@@ -262,7 +262,7 @@ function openOrtDeviceDialog(me) {
       wireMaskedFields($("ort-setup-out"));
       $("ort-link").textContent = "Neuen Einrichtungslink erzeugen";
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
   $("ort-paused")?.addEventListener("change", async (e) => {
@@ -271,7 +271,7 @@ function openOrtDeviceDialog(me) {
       flash(e.target.checked ? "Ortung pausiert." : "Ortung läuft wieder.");
     } catch (err) {
       e.target.checked = !e.target.checked;
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
   $("ort-delete")?.addEventListener("click", async () => {
@@ -283,7 +283,7 @@ function openOrtDeviceDialog(me) {
       flash("Gerät entfernt, offene Besuche gelöscht.");
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -410,7 +410,7 @@ function wireOrtungSettings() {
     } catch (err) {
       btn.disabled = false;
       btn.removeAttribute("aria-busy");
-      showFormError(placesSec, err.message);
+      stackDialog.fieldError(placesSec, err.message);
     }
   });
   view.querySelectorAll(".ort-place").forEach((b) => b.addEventListener("click", () => openOrtPlaceDialog(ortAdmin.places.find((p) => String(p.id) === b.dataset.id))));
@@ -420,7 +420,7 @@ function wireOrtungSettings() {
       flash("Ort wird wieder aus der Adresse bestimmt (beim nächsten Abgleich).");
       render();
     } catch (err) {
-      showFormError(placesSec, err.message);
+      stackDialog.fieldError(placesSec, err.message);
     }
   }));
   view.querySelectorAll(".ort-toggle").forEach((b) => b.addEventListener("click", async () => {
@@ -428,7 +428,7 @@ function wireOrtungSettings() {
       await api(`/api/settings/ortung/places/${b.dataset.id}`, { method: "PATCH", body: { active: b.dataset.active !== "1" } });
       render();
     } catch (err) {
-      showFormError(placesSec, err.message);
+      stackDialog.fieldError(placesSec, err.message);
     }
   }));
   view.querySelectorAll(".ort-dev-del").forEach((b) => b.addEventListener("click", async () => {

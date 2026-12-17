@@ -2,7 +2,7 @@
 // „Telefonate“ in der Ticketakte samt „Als Tätigkeit buchen“ und tel:-Links (Click-to-Call: der
 // 3CX-Client übernimmt tel:). Wird VOR app.js geladen; Helfer aus app.js (api, view, field,
 // openDialog, wireDialogForm, escapeHtml, customerOptionsHtml, loadCustomers, rowMenuButtonHtml,
-// wireMaskedFields, fmtDate, flash, render, PLUS_ICON, EYE_ICON, COPY_ICON, showFormError) werden
+// wireMaskedFields, fmtDate, flash, render, PLUS_ICON, EYE_ICON, COPY_ICON) werden
 // erst beim Aufruf gebraucht. Server: lib/threecx-routes.js. Ein API-Schlüssel kommt genau einmal
 // vom Server (beim Anlegen oder Erneuern) und steht danach nur noch als Hash dort.
 
@@ -181,7 +181,7 @@ function wireTelefonie(d) {
       const r = await api(`/api/settings/threecx/${b.dataset.id}/rotate`, { method: "POST" });
       showTcxKey(r.apiKey, b.dataset.name);
     } catch (err) {
-      showFormError(sec, err.message);
+      stackDialog.fieldError(sec, err.message);
     }
   }));
   view.querySelectorAll(".tcx-del").forEach((b) => b.addEventListener("click", async () => {
@@ -192,7 +192,7 @@ function wireTelefonie(d) {
       flash("Anlage gelöscht.");
       render();
     } catch (err) {
-      showFormError(sec, err.message);
+      stackDialog.fieldError(sec, err.message);
     }
   }));
 }

@@ -226,7 +226,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     ready: () => {
       const msg = validate({ final: closing });
       if (msg) showInvalid(msg);
-      else { saver.lastError = ""; showFormError(overlay, ""); }
+      else { saver.lastError = ""; window.stackDialog.clearFieldError(overlay); }
       return !msg;
     },
     save: async () => {
@@ -235,7 +235,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
         if (closing) deferredDirty = false;
         changed = true;
       } catch (err) {
-        showFormError(overlay, err.message);
+        window.stackDialog.fieldError(overlay, err.message);
         throw err;
       }
     },
@@ -245,7 +245,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
   const statusEl = overlay.querySelector(".autosave-status");
   function showInvalid(msg) {
     saver.lastError = msg;
-    showFormError(overlay, msg);
+    window.stackDialog.fieldError(overlay, msg);
     setAutosaveStatus(statusEl, "error", `! Nicht gespeichert: ${msg}`);
   }
   const onEdit = (ev) => {
@@ -254,7 +254,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     saver.schedule();
     const msg = validate({ final: closing });
     if (msg) showInvalid(msg);
-    else showFormError(overlay, "");
+    else window.stackDialog.clearFieldError(overlay);
   };
   form.addEventListener("input", onEdit);
   form.addEventListener("change", onEdit);
@@ -287,8 +287,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
 // Seitenformular (Einstellungen): dieselbe Mechanik ohne Dialog. Der Speichern-Knopf bleibt als
 // ausdrücklicher Weg (flush), die Statuszeile steht daneben.
 function wireAutosaveForm(form, { validate = () => "", save, statusEl = null, delay = 1200 }) {
-  const errorEl = () => form.querySelector(".form-error");
-  const showError = (msg) => { const el = errorEl(); if (el) { el.textContent = msg || ""; el.hidden = !msg; } };
+  const showError = (msg) => window.stackDialog.fieldError(form, msg || "");
   const saver = createAutosave({
     statusEl,
     delay,

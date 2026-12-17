@@ -130,7 +130,7 @@ async function openQuoteCreateDialog({ customerId = "", ticketId = null, subject
   overlay.querySelector(ticketId ? "#qc-subject" : "#qc-customer").focus();
   wireDialogForm(overlay, "#qc-form", async () => {
     const customer = Number(overlay.querySelector("#qc-customer").value);
-    if (!customer) { showFormError(overlay, "Bitte einen Kunden wählen"); return; }
+    if (!customer) { stackDialog.fieldError(overlay, "Bitte einen Kunden wählen"); return; }
     const body = { customerId: customer, subject: overlay.querySelector("#qc-subject").value.trim() };
     if (ticketId) body.ticketId = ticketId;
     const r = await api("/api/quotes", { method: "POST", body });
@@ -497,15 +497,15 @@ async function openQuoteItemDialog(q, existing, onSave) {
   });
   wireDialogForm(overlay, "#qi-form", async () => {
     const name = nameInput.value.trim();
-    if (!name) { showFormError(overlay, "Bezeichnung erforderlich"); return; }
+    if (!name) { stackDialog.fieldError(overlay, "Bezeichnung erforderlich"); return; }
     const quantity = parseGermanNumber(overlay.querySelector("#qi-qty").value);
-    if (quantity == null || quantity <= 0) { showFormError(overlay, "Menge muss größer als 0 sein"); return; }
+    if (quantity == null || quantity <= 0) { stackDialog.fieldError(overlay, "Menge muss größer als 0 sein"); return; }
     const price = parseEuroToCents(overlay.querySelector("#qi-price").value);
-    if (price.error) { showFormError(overlay, price.error); return; }
-    if (price.value == null) { showFormError(overlay, "Bitte einen Einzelpreis angeben (0,00 für inklusive Leistungen)"); return; }
+    if (price.error) { stackDialog.fieldError(overlay, price.error); return; }
+    if (price.value == null) { stackDialog.fieldError(overlay, "Bitte einen Einzelpreis angeben (0,00 für inklusive Leistungen)"); return; }
     const discountRaw = overlay.querySelector("#qi-discount").value.trim();
     const discount = discountRaw ? parseGermanNumber(discountRaw) : 0;
-    if (discount == null || discount < 0 || discount > 100) { showFormError(overlay, "Rabatt muss zwischen 0 und 100 % liegen"); return; }
+    if (discount == null || discount < 0 || discount > 100) { stackDialog.fieldError(overlay, "Rabatt muss zwischen 0 und 100 % liegen"); return; }
     overlay.remove();
     onSave({
       key: it.key, name, articleNo: overlay.querySelector("#qi-article").value.trim() || null, description: overlay.querySelector("#qi-desc").value.trim(),
@@ -596,13 +596,13 @@ async function openQuoteSendDialog(q, resend) {
   wireTextTemplateButton(overlay.querySelector("#qs-text"), "reply", { buttonLabel: "Angebotstexte", ticket: { customerName: q.customerName, label: q.label || q.number, reporterName: q.version.contactName || "" } });
   wireDialogForm(overlay, "#qs-form", async () => {
     const to = overlay.querySelector("#qs-to").value.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { showFormError(overlay, "Bitte eine gültige E-Mail-Adresse angeben"); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { stackDialog.fieldError(overlay, "Bitte eine gültige E-Mail-Adresse angeben"); return; }
     const subject = overlay.querySelector("#qs-subject").value.trim();
     const text = overlay.querySelector("#qs-text").value.trim();
-    if (!subject || !text) { showFormError(overlay, "Betreff und Text sind erforderlich"); return; }
+    if (!subject || !text) { stackDialog.fieldError(overlay, "Betreff und Text sind erforderlich"); return; }
     const ok = await stackDialog.confirm(`${q.number ? `Angebot ${q.number}` : "Das Angebot"} jetzt an ${to} senden?${resend ? "" : " Version " + prev.version + " wird dabei festgeschrieben."}`, { title: "Angebot senden", confirmLabel: "Jetzt senden" });
     if (!ok) return;
-    showFormError(overlay, "");
+    stackDialog.clearFieldError(overlay);
     try {
       await api(`/api/quotes/${q.id}/send`, { method: "POST", body: { confirm: true, to, subject, text } });
     } catch (err) {
@@ -616,7 +616,7 @@ async function openQuoteSendDialog(q, resend) {
         return;
       }
       // Sonst ist nichts passiert: Fehler steht im Dialog (aktuelle Meldung, Eingaben bleiben).
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
       return;
     }
     overlay.remove();
@@ -642,7 +642,7 @@ function openQuoteDecisionDialog(q, action) {
   overlay.querySelector("#qd-name").focus();
   wireDialogForm(overlay, "#qd-form", async () => {
     const name = overlay.querySelector("#qd-name").value.trim();
-    if (!name) { showFormError(overlay, "Bitte den Namen angeben"); return; }
+    if (!name) { stackDialog.fieldError(overlay, "Bitte den Namen angeben"); return; }
     const optionalKeys = [...overlay.querySelectorAll("[data-qd-optional]")].filter((c) => c.checked).map((c) => c.dataset.qdOptional);
     const r = await api(`/api/quotes/${q.id}/decision`, { method: "POST", body: { action, name, note: overlay.querySelector("#qd-note").value.trim(), optionalKeys, version: q.sentVersion } });
     overlay.remove();

@@ -16,12 +16,12 @@ const sharedTokens = () => {
 test("F1: Versand-Dialog zeigt die aktuelle Fehlermeldung; bei „festgeschrieben, Mail fehlgeschlagen“ schließt er und lädt neu", () => {
   const src = read("public", "quotes.js");
   const block = src.slice(src.indexOf("async function openQuoteSendDialog"));
-  assert.match(block, /showFormError\(overlay, ""\);/, "alte Meldung wird vor dem Senden geleert");
+  assert.match(block, /stackDialog\.clearFieldError\(overlay\);/, "alte Meldung wird vor dem Senden geleert");
   assert.match(block, /err\.data && err\.data\.mailFailed/);
   assert.match(block, /await render\(\)/);
-  assert.match(block, /showFormError\(overlay, err\.message\)/, "sonst bleibt der Dialog offen und zeigt die Meldung des Servers");
+  assert.match(block, /stackDialog\.fieldError\(overlay, err\.message\)/, "sonst bleibt der Dialog offen und zeigt die Meldung des Servers");
   assert.match(src, /hdr-q-resend/, "Erneut senden ist Hauptaktion nach Mailfehler");
-  assert.match(read("public", "app.js"), /status: res\.status, data/, "api() reicht Status und Antwortkörper am Fehler durch");
+  assert.match(read("public", "app.js"), /friendlyFetchError\.httpError\(res, data\)/, "api() reicht Status und Antwortkörper am Fehler durch (httpError setzt .status und .data)");
 });
 
 test("F13: PDF ansehen im neuen Tab; die angezeigte Version sagt es statt eines wirkungslosen Links", () => {

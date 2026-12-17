@@ -1,7 +1,7 @@
 // KI-Einordnung (Paket „KI-Einordnung beim Eingang", 2026-09-30): Karte „KI-Vorschlag" in der
 // Ticketakte und der Verwaltungsabschnitt „KI-Einordnung". Der Server macht den Vorschlag, hier wird
 // nur angezeigt und auf Klick übernommen oder verworfen — nichts ändert sich ohne Zustimmung.
-// Nutzt die Hilfen aus app.js (api, escapeHtml, flash, field, showFormError, wireAutosaveForm).
+// Nutzt die Hilfen aus app.js (api, escapeHtml, flash, field, wireAutosaveForm).
 
 const AI_FIELD_HELP = { category: "Kategorie", priority: "Priorität", team: "Team", customer: "Kunde", device: "Gerät" };
 const AI_PRIORITY_WORDS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
@@ -31,7 +31,7 @@ function aiSuggestionCardHtml(t) {
     <div class="actions ai-actions">
       ${s.fields.length > 1 ? `<button type="button" class="btn btn-primary btn-sm" data-ai-apply="all">Alle übernehmen</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" id="ai-discard">${s.fields.length ? "Verwerfen" : "Ausblenden"}</button>
-      <span class="field-error" id="ai-error" hidden></span>
+      <span class="field-error form-error" id="ai-error" hidden></span>
     </div>
     <p class="hint">Von einer KI (${escapeHtml(s.model || "Claude")}) aus Titel und Beschreibung erstellt${s.demo ? " (Beispiel)" : ""} — bitte prüfen.</p>
   </section>`;
@@ -41,7 +41,7 @@ function aiSuggestionCardHtml(t) {
 function wireAiSuggestionCard(t, reload) {
   const card = document.getElementById("ai-card");
   if (!card) return;
-  const showError = (msg) => { const el = document.getElementById("ai-error"); if (el) { el.textContent = msg; el.hidden = false; } };
+  const showError = (msg) => stackDialog.fieldError(card, msg);
   card.addEventListener("click", async (e) => {
     const apply = e.target.closest("[data-ai-apply]");
     const discard = e.target.closest("#ai-discard");

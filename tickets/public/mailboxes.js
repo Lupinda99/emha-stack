@@ -158,7 +158,7 @@ function wireMailboxes(d) {
       flash("Postfach gelöscht.");
       render();
     } catch (err) {
-      showFormError(boxSec, err.message);
+      stackDialog.fieldError(boxSec, err.message);
     }
   }));
 
@@ -169,7 +169,7 @@ function wireMailboxes(d) {
       await api(`/api/settings/mail-rules/${b.dataset.id}/move`, { method: "POST", body: { direction: b.dataset.dir } });
       render();
     } catch (err) {
-      showFormError(ruleSec, err.message);
+      stackDialog.fieldError(ruleSec, err.message);
     }
   }));
   view.querySelectorAll(".rl-del").forEach((b) => b.addEventListener("click", async () => {
@@ -180,7 +180,7 @@ function wireMailboxes(d) {
       flash("Regel gelöscht.");
       render();
     } catch (err) {
-      showFormError(ruleSec, err.message);
+      stackDialog.fieldError(ruleSec, err.message);
     }
   }));
   ruleSec.querySelector("#rl-try-form").addEventListener("submit", async (e) => {
@@ -190,10 +190,10 @@ function wireMailboxes(d) {
       const r = await api("/api/settings/mail-rules/try", { method: "POST", body: { from: ruleSec.querySelector("#rt-from").value, subject: ruleSec.querySelector("#rt-subject").value, mailboxId: ruleSec.querySelector("#rt-box").value || null } });
       out.textContent = `${r.ruleName ? `Regel „${r.ruleName}“ greift.` : "Keine Regel greift."} Kunde: ${r.customerName ? `${r.customerName} (per Regel)` : "wie bisher über den Absender, sonst „Unzugeordnet“"}. Team: ${r.teamName || "keine"}. Kategorie: ${r.category}. Priorität: ${PRIORITY_LABELS[r.priority] || r.priority}.`;
       out.hidden = false;
-      showFormError(ruleSec, "");
+      stackDialog.clearFieldError(ruleSec);
     } catch (err) {
       out.hidden = true;
-      showFormError(ruleSec, err.message);
+      stackDialog.fieldError(ruleSec, err.message);
     }
   });
 }

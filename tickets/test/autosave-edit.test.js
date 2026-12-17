@@ -27,6 +27,8 @@ function loadAutosave() {
     stackDialog: {
       error: (msg) => { dialogs.error.push(msg); },
       confirm: async (msg) => { dialogs.confirm.push(msg); return false; },
+      fieldError: () => {},
+      clearFieldError: () => {},
     },
   };
   const ctx = vm.createContext({
@@ -34,7 +36,6 @@ function loadAutosave() {
     localStorage: null,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {},
-    showFormError: () => {},
   });
   const src = fs.readFileSync(path.join(__dirname, "..", "public", "autosave.js"), "utf8");
   vm.runInContext(`${src}\nthis.api = { createAutosave, deferredValues, flushAllAutosaves, autosaveFailureReason, wireAutosaveDialog, autosaveActionsHtml };`, ctx);

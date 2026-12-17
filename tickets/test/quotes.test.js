@@ -688,7 +688,7 @@ test("quotes.js: benutzte Hilfen stehen in app.js, autosave.js, text-templates.j
   const pub = (f) => fs.readFileSync(path.join(__dirname, "..", "public", f), "utf8");
   const defined = ["app.js", "autosave.js", "text-templates.js", "materials.js"].map(pub).join("\n");
   const names = ["api", "view", "setHeader", "loadCustomers", "customerOptionsHtml", "resolveCustomerParam", "can", "navigate", "PLUS_ICON", "rowMenuButtonHtml", "fmtDay", "fmtDate",
-    "flash", "openDialog", "field", "wireDialogForm", "showFormError", "loadUsers", "userLabel", "render", "todayIso", "escapeHtml", "wireAutosaveForm", "setAutosaveStatus",
+    "flash", "openDialog", "field", "wireDialogForm", "loadUsers", "userLabel", "render", "todayIso", "escapeHtml", "wireAutosaveForm", "setAutosaveStatus",
     "wireTextTemplateButton", "fmtEuroCents", "fmtQty", "parseGermanNumber", "parseEuroToCents", "centsToEuroInput", "materialUnitOptionsHtml", "loadMaterialSuggestions",
     "materialSuggestOptionsHtml", "materialSuggestCache", "SERVICE_DESK_CRUMB"];
   for (const n of names) assert.match(defined, new RegExp(`(?:function|const|let|var)\\s+${n}\\b`), `${n} ist nirgends definiert`);
@@ -709,10 +709,10 @@ function uiContext(apiFn) {
   const sandbox = {
     console, URLSearchParams, view, document: { getElementById: (id) => { if (!els.has(id)) els.set(id, mk(id)); return els.get(id); }, querySelectorAll: () => [] }, api: apiFn,
     SERVICE_DESK_CRUMB: { label: "Service Desk", href: "#/tickets" }, setHeader: (h) => headers.push(h), can: () => true, navigate() {}, PLUS_ICON: "+", rowMenuButtonHtml: () => "", fmtDay: (d) => d, fmtDate: (t) => String(t), flash() {},
-    openDialog: () => mk("overlay"), field: (l, c, e = "") => `${l}${c}${e}`, wireDialogForm() {}, showFormError() {}, loadUsers: async () => [], userLabel: (u) => u || "—", render() {},
+    openDialog: () => mk("overlay"), field: (l, c, e = "") => `${l}${c}${e}`, wireDialogForm() {}, loadUsers: async () => [], userLabel: (u) => u || "—", render() {},
     todayIso: () => TODAY, escapeHtml: esc, wireAutosaveForm() {}, setAutosaveStatus() {}, autosaveTime: () => "12:00", wireTextTemplateButton() {},
     loadCustomers: async () => [], customerOptionsHtml: () => "<option>Alle</option>", resolveCustomerParam: async (v) => v || "",
-    stackDialog: { confirm: async () => true, prompt: async () => "", error() {}, warn() {}, notice() {} },
+    stackDialog: { confirm: async () => true, prompt: async () => "", error() {}, warn() {}, notice() {}, fieldError() {}, clearFieldError() {} },
   };
   vm.createContext(sandbox);
   for (const f of ["materials.js", "quotes.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "public", f), "utf8"), sandbox, { filename: f });

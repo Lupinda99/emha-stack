@@ -153,12 +153,12 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
       const p = textTemplateProblemsHtml(r);
       problems.innerHTML = p;
       problems.hidden = !p;
-      showFormError(overlay, "");
+      stackDialog.clearFieldError(overlay);
       insertBtn.disabled = false;
     } catch (err) {
       if (mine !== seq || !overlay.isConnected) return;
       preview.innerHTML = `<span class="muted">Keine Vorschau.</span>`;
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   }
   select.addEventListener("change", paint);
@@ -334,7 +334,7 @@ function openTextTemplateDialog(existing, { kind = "reply" } = {}) {
   wireDialogForm(overlay, "#tt-form", async () => {
     const body = readTemplate();
     const problem = templateProblem(body);
-    if (problem) { showFormError(overlay, problem); return; }
+    if (problem) { stackDialog.fieldError(overlay, problem); return; }
     await saveRecord("/api/text-templates", null, body);
     overlay.remove();
     loadTextTemplates({ force: true }).catch(() => {});

@@ -427,8 +427,8 @@ function wireQuickActivityForm(t, { onSaved }) {
   }
   const submit = async () => {
     const r = readActivity(form, "act");
-    if (r.error) { showFormError(form, r.error); return; }
-    showFormError(form, "");
+    if (r.error) { stackDialog.fieldError(form, r.error); return; }
+    stackDialog.clearFieldError(form);
     try {
       await api(`/api/tickets/${t.id}/time`, { method: "POST", body: r.value });
       draft.clear();
@@ -437,7 +437,7 @@ function wireQuickActivityForm(t, { onSaved }) {
       pendingActivityFocus = true;
       onSaved();
     } catch (err) {
-      showFormError(form, err.message);
+      stackDialog.fieldError(form, err.message);
       window.stackDialog.error(`Tätigkeit nicht erfasst: ${err.message}`);
     }
   };
@@ -527,7 +527,7 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   }
   wireDialogForm(overlay, "#actd-form", async () => {
     const r = readActivity(overlay, "actd");
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     // Eine vorbelegte gemessene Zeit dieses Tickets ist damit erfasst (egal über welchen Weg).
     if (typeof clearPendingTimer === "function") clearPendingTimer(ticketId);
@@ -567,10 +567,9 @@ async function renderActivityTypesPage() {
       </tr>`).join("")}</tbody>
     </table></div>
     ${can("stammdaten.verwalten") ? "" : `<p class="muted mt-3">Zeitarten pflegt die Administration.</p>`}
-    <p class="field-error" id="at-error" hidden></p>
+    <p class="field-error form-error" id="at-error" hidden></p>
   `;
-  const error = document.getElementById("at-error");
-  const fail = (msg) => { error.textContent = msg; error.hidden = !msg; };
+  const fail = (msg) => stackDialog.fieldError(document.getElementById("at-error").parentElement, msg);
   view.querySelectorAll(".at-edit").forEach((b) => b.addEventListener("click", () => openActivityTypeDialog(types.find((t) => t.code === b.dataset.code))));
   view.querySelectorAll(".at-toggle").forEach((b) => b.addEventListener("click", async () => {
     if (b.dataset.active === "1" && !(await stackDialog.confirm(`Zeitart „${b.dataset.code}“ deaktivieren? Sie steht dann nicht mehr zur Auswahl; bestehende Tätigkeiten bleiben erhalten.`, { title: "Zeitart deaktivieren", confirmLabel: "Deaktivieren", danger: true }))) return;

@@ -1,7 +1,7 @@
 // Verwaltungsseite „API & Webhooks“ (#/api, Welle 4). Server: lib/api-admin.js, lib/public-api.js,
 // lib/webhooks.js. Wird VOR app.js geladen; Helfer aus app.js (api, view, field, openDialog,
 // wireDialogForm, escapeHtml, rowMenuButtonHtml, wireMaskedFields, fmtDate, flash, render,
-// PLUS_ICON, EYE_ICON, COPY_ICON, showFormError, setPageHeader) werden erst beim Aufruf gebraucht.
+// PLUS_ICON, EYE_ICON, COPY_ICON, setPageHeader) werden erst beim Aufruf gebraucht.
 // Schlüssel und Webhook-Geheimnis kommen genau einmal vom Server (beim Anlegen bzw. Erneuern) und
 // werden maskiert mit Auge und Kopieren-Knopf gezeigt.
 
@@ -230,7 +230,7 @@ function wireApiPage(d) {
       flash("Schlüssel widerrufen.");
       render();
     } catch (err) {
-      showFormError(keySec, err.message);
+      stackDialog.fieldError(keySec, err.message);
     }
   }));
   document.getElementById("apik-hide-revoked")?.addEventListener("change", (e) => { apiHideRevoked = e.target.checked; renderApiPage(); });
@@ -242,7 +242,7 @@ function wireApiPage(d) {
       flash("Schlüssel gelöscht.");
       render();
     } catch (err) {
-      showFormError(keySec, err.message);
+      stackDialog.fieldError(keySec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-new").forEach((b) => b.addEventListener("click", () => openWebhookDialog(null)));
@@ -261,7 +261,7 @@ function wireApiPage(d) {
       render();
     } catch (err) {
       b.disabled = false;
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-rotate").forEach((b) => b.addEventListener("click", async () => {
@@ -271,7 +271,7 @@ function wireApiPage(d) {
       const r = await api(`/api/settings/webhooks/${b.dataset.id}/rotate`, { method: "POST" });
       showApiSecret({ title: `Signatur-Geheimnis für ${b.dataset.name}`, label: "Signatur-Geheimnis", value: r.secret, note: "Trage es beim Empfänger ein, um die Kopfzeile X-Webhook-Signature zu prüfen." });
     } catch (err) {
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-url-reveal").forEach((b) => b.addEventListener("click", () => {
@@ -292,7 +292,7 @@ function wireApiPage(d) {
       flash("Webhook deaktiviert.");
       render();
     } catch (err) {
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-del").forEach((b) => b.addEventListener("click", async () => {
@@ -303,7 +303,7 @@ function wireApiPage(d) {
       flash("Webhook gelöscht.");
       render();
     } catch (err) {
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
 }
@@ -465,7 +465,7 @@ async function openWebhookLog(id) {
       openWebhookLog(id);
     } catch (err) {
       b.disabled = false;
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   }));
 }

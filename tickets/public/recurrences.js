@@ -3,7 +3,7 @@
 // Zwei Teile: reine HTML-Bausteine (ohne DOM, geprüft in test/recurrence-ui.test.js) und die
 // Verdrahtung im Browser (Marker in der Ticketakte, Übersicht #/wiederkehrend). Die Verdrahtung
 // nutzt die globalen Hilfen aus app.js (api, view, can, navigate, flash, openDialog,
-// wireDialogForm, showFormError, loadCustomers, customersCache, customerOptionsHtml,
+// wireDialogForm, loadCustomers, customersCache, customerOptionsHtml,
 // resolveCustomerParam, fmtDate) — erst beim Aufruf, deshalb lädt die Datei vor app.js.
 // Status steht immer als Wort da, nie nur als Farbe.
 (function (root) {

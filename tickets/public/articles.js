@@ -65,8 +65,7 @@ async function renderArticlesPage() {
       <p class="field-error form-error" id="art-error" hidden></p>
     </section>
   `;
-  const error = document.getElementById("art-error");
-  const fail = (msg) => { error.textContent = msg; error.hidden = !msg; };
+  const fail = (msg) => stackDialog.fieldError(document.getElementById("art-error").parentElement, msg);
   const list = document.getElementById("art-list");
   const paint = (q) => {
     list.innerHTML = articleTableHtml(articles, manage, { filtered: !!q });
@@ -152,7 +151,7 @@ function openArticleDialog(existing) {
   }
   wireDialogForm(overlay, "#art-form", async () => {
     const r = readArticle();
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api("/api/articles", { method: "POST", body: r.body });
     overlay.remove();
     flash("Artikel angelegt.");
