@@ -1,0 +1,10 @@
+{
+  "_hinweis": "Erlaubter Stand der Sperrklinken-Zähler (scripts/test/ui-ratchet.test.js, Playbook 8). Nur senken, nie anheben.",
+  "details-ohne-fold": 3,
+  "fehler-nackt": 3,
+  "ladetext": 2,
+  "role-dialog": 1,
+  "stroke-width": 4,
+  "style-roh": 2,
+  "zustand-alt": 19
+}
