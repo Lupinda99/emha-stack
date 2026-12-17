@@ -25,3 +25,8 @@ test("Onboarding-Texte kommen ohne nackten Anzeigenamen nach Verhältniswort aus
   const all = JSON.stringify(STEPS || []);
   assert.doesNotMatch(all, /in Dokumentation|in Wissen|im Wissen|In Dokumentation/);
 });
+
+test("Handy-Pfad: Pfad-Links sind nicht inline-block (rtl-Zeile würde die Reihenfolge umkehren)", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "styles.css"), "utf8");
+  assert.doesNotMatch(css, /\.view-header \.crumb a \{[^}]*inline-block/);
+});

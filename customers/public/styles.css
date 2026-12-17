@@ -224,7 +224,8 @@
    Padding des Pfades selbst liegen; negative Ränder halten die Zeilenhöhe und den Abstand zum Titel unverändert. */
 @media (max-width: 640px) {
   .view-header .crumb { padding-block: 13px; margin-block: -13px -3px; }
-  .view-header .crumb a { display: inline-block; padding-block: 13px; margin-block: -13px; }
+  /* inline statt inline-block: ein atomares Inline-Element dreht in der rtl-Pfadzeile (shared 7c) die Reihenfolge („Abgleich / Kunden“). */
+  .view-header .crumb a { padding-block: 13px; }
 }
 
 /* Einrichtung am Handy (Kartenansicht): Schritt ohne Aktion bekommt keine leere Zeile „Aktionen“. */
