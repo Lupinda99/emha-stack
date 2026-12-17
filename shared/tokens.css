@@ -1140,6 +1140,10 @@ legend.sr-only {
    Raster, damit man kaum scrollt; .is-full spannt über die ganze Breite (Notizen). Unter ~800 px
    stehen sie untereinander. */
 .dialog-card.is-form { max-width: min(1040px, 100%); }
+/* Breiter Dialog: stackDialog.open(…, { wide: true }) setzt .is-wide (Inhalt ohne Formularraster, z. B.
+   Protokoll, Tabelle). Ein Formular mit .form-grid macht den Dialog selbst bis 960 px breit (unten) —
+   das fängt .is-wide nicht wieder ein. Apps mit eigener .is-wide-Regel bleiben unverändert. */
+.dialog-card.is-wide:not(:has(form.form-grid)) { max-width: min(640px, 100%); }
 .field-groups {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
@@ -1194,7 +1198,7 @@ legend.sr-only {
    Feldern (und fasst nackte <label>+<input>-Folgen vorher zu .field zusammen); auf einer Seite
    schreibt man sie selbst. Abschalten: <form data-form-layout="off">. Auf dem Handy bleibt es
    eine Spalte. */
-/* :where(): ausdrückliche Breiten (.dialog-card.is-form, .is-wide) gewinnen. */
+/* :where(): ausdrückliche Breiten (.dialog-card.is-form, app-eigene .is-wide) gewinnen. */
 :where(.dialog-card):has(form.form-grid) { max-width: min(960px, 100%); }
 .form-grid {
   display: grid;
@@ -1896,10 +1900,10 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
    .tags. Ein Tag, nach dem man filtern kann, ist kein .tag, sondern ein .chip mit aria-pressed (Filter-Pillen
    unten); Akzent bekommt nur das gerade aktiv gefilterte. Ersetzt die app-eigenen .tag-chip (speak,
    tickets) und .tag-badge (doku). Ausnahme nach Nutzerentscheidung: know behält seine Kabel-Optik (Mono,
-   Akzentrahmen) als eigene .tag-Regel — deshalb setzt die Grundregel hier nur, was know dort selbst
-   überschreibt (keine Zeilenhöhe, kein overflow), damit die Wissensseite unverändert bleibt. */
+   Akzentrahmen) als eigene .tag-Regel — auch auf der serverseitigen Freigabeseite, die tokens.css lädt.
+   Deshalb gilt die Grundregel nur in .tags (wie im Katalog): eine freistehende .tag bleibt unberührt. */
 .tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.tag {
+.tags > .tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2455,6 +2459,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 /* Kopieren (copy.js, WZ-03): Häkchen plus Wort. Reine Zeichenknöpfe zeigen „Kopiert" als kleine Marke
    über dem Knopf, damit nichts daneben verrutscht. Zustand nie nur über Farbe: Zeichen und Wort. */
 .is-copied { position: relative; color: var(--ok); }
+/* Gefüllte Knöpfe behalten ihre Schrift auf der Fläche (Grün auf Akzent wäre ~1,6:1); Häkchen und Wort
+   tragen den Zustand. Gewicht 0,2,0 schlägt .is-copied. */
+.btn-primary.is-copied { color: var(--accent-contrast); }
+.btn-danger-solid.is-copied { color: #fff; }
 .copy-flag {
   position: absolute;
   bottom: calc(100% + 4px);
@@ -4315,7 +4323,8 @@ main.page-work {
 }
 .work-drawer-btn[data-ws-label] > svg { width: 18px; height: 18px; }
 @media (max-width: 640px) {
-  .work-drawer-btn[data-ws-label] { width: auto; padding: 0 var(--space-2); }
+  /* 44 px hoch wie Glocke, Suche und Avatar (Tippziel). */
+  .work-drawer-btn[data-ws-label] { width: auto; height: 44px; padding: 0 var(--space-2); }
 }
 @media (prefers-reduced-motion: reduce) {
   .work-side, .work-nav-group-head > .work-nav-chevron { transition: none; }
