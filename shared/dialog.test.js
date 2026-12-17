@@ -241,7 +241,7 @@ test("TX-14: ein Ladewort mit echtem Auslassungszeichen", () => {
   assert.doesNotMatch(LOADING, /\.\.\./);
   assert.equal(loadingHtml(), '<p class="stack-loading muted" role="status">Lädt …</p>');
   assert.equal(loadingHtml("Suche <läuft>"), '<p class="stack-loading muted" role="status">Suche &lt;läuft&gt;</p>');
-  assert.match(src, /root\.stackText = Object\.freeze\(\{ LOADING, loadingHtml, loading: setLoading \}\)/);
+  assert.match(src, /root\.stackText = Object\.freeze\(\{ LOADING, loadingHtml, loading: setLoading(?:, duration)? \}\)/);
 });
 
 test("SY-09: icons.js steht als eigenes Tag vor dialog.js – kein document.write-Übergang mehr (Nachzug Punkt 9)", () => {
@@ -273,4 +273,20 @@ test("invalidMessage: kleinster/größter Wert, Schrittweite, Länge und Format 
   assert.equal(invalidMessage("", { patternMismatch: true }, {}), "Eine Eingabe ist ungültig.");
   // Die Pflichtfeld-Behandlung nutzt den Helfer (keine zweite Fassung der Sätze).
   assert.match(src, /window\.stackDialog\.invalidMessage\(labelOf\(field\), field\.validity, attrs\)/);
+});
+
+// Design-Welle 3, Punkt 15 (WB-09): ein Dauer-Formatierer neben dem Ladewort.
+test("stackText.duration: Minuten menschenlesbar, genau, leer bei fehlendem Wert", () => {
+  const { duration } = require("./dialog.js");
+  assert.equal(duration(45), "45 Min.");
+  assert.equal(duration(60), "1 Std.");
+  assert.equal(duration(90), "1 Std. 30 Min.");
+  assert.equal(duration(1440), "1 Tag");
+  assert.equal(duration(4320), "3 Tage");
+  assert.equal(duration(1500), "1 Tag 1 Std.");
+  assert.equal(duration(1441), "1 Tag 1 Min.");
+  assert.equal(duration("30"), "30 Min.");
+  assert.equal(duration(29.6), "30 Min.");
+  for (const leer of [null, undefined, "", 0, -5, "abc", NaN]) assert.equal(duration(leer), "", String(leer));
+  assert.match(src, /root\.stackText = Object\.freeze\(\{[^}]*\bduration\b/);
 });

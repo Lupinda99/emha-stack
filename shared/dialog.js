@@ -620,6 +620,27 @@
     }
   }
 
+  // --- Dauer in Minuten (WB-09, Design-Welle 3) ----------------------------------------------
+  // Ein Formatierer für Dauern statt roher Minuten („4320 min“) und statt app-eigener Fassungen
+  // (runbooks fmtMinutes):
+  //   stackText.duration(45)    → „45 Min.“        stackText.duration(90)   → „1 Std. 30 Min.“
+  //   stackText.duration(4320)  → „3 Tage“         stackText.duration(1500) → „1 Tag 1 Std.“
+  // Alle Teile ungleich null stehen da (die Angabe bleibt genau). Leer, null, ungültig oder ≤ 0 → ""
+  // (die Stelle lässt die Angabe dann weg); Bruchteile werden auf ganze Minuten gerundet.
+  function duration(minutes) {
+    if (minutes == null || minutes === "") return "";
+    const total = Math.round(Number(minutes));
+    if (!Number.isFinite(total) || total <= 0) return "";
+    const days = Math.floor(total / 1440);
+    const hours = Math.floor((total % 1440) / 60);
+    const mins = total % 60;
+    const parts = [];
+    if (days) parts.push(days === 1 ? "1 Tag" : `${days} Tage`);
+    if (hours) parts.push(`${hours} Std.`);
+    if (mins) parts.push(`${mins} Min.`);
+    return parts.join(" ");
+  }
+
   // --- Meldungen (Toasts) ------------------------------------------------------------------
   // DIE eine Toast-Funktion des Stacks (Design-Audit AX-08, 2026-12-16); stackShell.toast leitet
   // hierher weiter. Status nie nur über die Farbe: Fehler tragen „✕", Warnungen „!", Erfolg „✓".
@@ -820,7 +841,7 @@
 
   // In Node (Test shared/dialog.test.js) nur die reinen Helfer, ohne DOM.
   if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
-    module.exports = { labelFor, titleFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc, friendlyFetchError, LOADING, loadingHtml, invalidMessage };
+    module.exports = { labelFor, titleFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc, friendlyFetchError, LOADING, loadingHtml, invalidMessage, duration };
     return;
   }
   // Die Ansage-Regionen stehen schon vor der ersten Meldung im Dokument — eine Live-Region, die erst
@@ -829,7 +850,7 @@
   else document.addEventListener("DOMContentLoaded", toastRegion, { once: true });
 
   root.friendlyFetchError = friendlyFetchError;
-  root.stackText = Object.freeze({ LOADING, loadingHtml, loading: setLoading });
+  root.stackText = Object.freeze({ LOADING, loadingHtml, loading: setLoading, duration });
 
   root.stackDialog = Object.freeze({
     trap, release, getFocusable, isOpen,

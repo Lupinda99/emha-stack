@@ -122,6 +122,8 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 - **Zahlen und Prozent** nach de-DE: `1.234`, `99,9 %` (geschütztes Leerzeichen vor %, wie `Intl.NumberFormat("de-DE")` es setzt).
 - Umgesetzt über **`shared/format.js`** — Datum, Zeit, Zahl und Prozent nie von Hand mit
   `toLocaleString`/Verkettung zusammensetzen.
+- **Dauern** aus Minuten nie roh („4320 min“): `stackText.duration(min)` aus `shared/dialog.js` →
+  „45 Min.“, „1 Std. 30 Min.“, „3 Tage“, „1 Tag 1 Std.“ (leer bei fehlendem Wert oder ≤ 0).
 
 ## 2. Ein- und Ausklappen (überall)
 
