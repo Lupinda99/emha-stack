@@ -3611,6 +3611,9 @@ async function renderTicketDetail(id) {
   // Statuswechsel, Zuständigkeit und Priorität werden sofort gespeichert — die Anzeige sagt das,
   // statt den Nutzer raten zu lassen, ob seine Auswahl angekommen ist.
   const autosave = document.getElementById("autosave");
+  // Der Kopf zeigt die Meldung einzeilig mit Ellipse: der volle Text steht im title (TK-04).
+  const statusLive = document.querySelector("#hdr-status > .status-live");
+  if (statusLive) new MutationObserver(() => { statusLive.title = statusLive.innerText.trim(); }).observe(statusLive, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   function setAutosave(state, text) {
     if (!autosave) return;
     autosave.className = `autosave-status${state ? ` is-${state}` : ""}`;
