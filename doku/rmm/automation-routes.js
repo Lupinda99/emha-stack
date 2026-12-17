@@ -115,7 +115,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!allows(sc, rule.customerId)) return { status: 404, error: "Kunde nicht gefunden." };
     const unlimited = hasPermission(req, "rmm.mass.unlimited");
     if (!rule.customerId && !unlimited) return { status: 403, error: "Regeln für alle Kunden darf nur anlegen, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat — sonst bitte einen Kunden wählen." };
-    if (existing && !existing.customer_id && !unlimited) return { status: 403, error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." };
+    if (existing && !existing.customer_id && !unlimited) return { status: 403, error: "Eine Regel für alle Kunden ändert nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat." };
     if (rule.customerId) {
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [rule.customerId]);
       if (!c.rowCount) return { status: 404, error: "Kunde nicht gefunden." };
@@ -389,7 +389,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     if (!existing.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
-    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden ändert nur, wer das Recht rmm.mass.unlimited hat." });
+    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden ändert nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat." });
     if (typeof (req.body || {}).enabled !== "boolean") return res.status(400).json({ error: "enabled fehlt." });
     // Einschalten setzt die Aktionen in Gang — dieselbe Rechteprüfung wie Ändern (Review rl-w1). Ausschalten geht immer.
     const turningOn = req.body.enabled && !existing.enabled;
@@ -428,7 +428,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     requireUnrestricted(scopeOf(req), "regel-uebernehmen");
-    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden übernimmt nur, wer das Recht rmm.mass.unlimited hat." });
+    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden übernimmt nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat." });
     const gate = await ruleOrphans.adoptGate(session(), existing);
     if (gate) return res.status(gate.status).json({ error: gate.error });
     if (existing.enabled) {
@@ -450,7 +450,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const existing = await loadRule(intId(req.params.id), scopeOf(req));
     if (!existing) return res.status(404).json({ error: "Regel nicht gefunden." });
     if (!existing.customer_id && !unrestricted(scopeOf(req), "global-aendern")) return res.status(403).json({ error: GLOBAL_RULE_LOCKED });
-    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden löscht nur, wer das Recht rmm.mass.unlimited hat." });
+    if (!existing.customer_id && !hasPermission(req, "rmm.mass.unlimited")) return res.status(403).json({ error: "Eine Regel für alle Kunden löscht nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat." });
     if (existing.hold_id) await rmmHold.cancelHold(pool, existing.hold_id, { user: currentUser(req), reason: "Regel gelöscht", logAudit });
     await pool.query(`DELETE FROM rmm_automation_rules WHERE id = $1`, [existing.id]);
     await auditRule(req, "automation-rule-deleted", existing, `${R.triggerLabel(existing.trigger.event)} → ${R.describeActions(existing.actions)}`);

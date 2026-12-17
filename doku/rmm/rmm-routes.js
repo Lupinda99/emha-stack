@@ -405,7 +405,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // Prüflauf hat niemanden, der sie ausfüllt.
   async function checkScriptCheck(req, c) {
     if (c.type !== "script_check") return null;
-    if (!hasPermission(req, "rmm.script.run")) return { error: "Für ein Prüfskript fehlt das Recht rmm.script.run.", status: 403 };
+    if (!hasPermission(req, "rmm.script.run")) return { error: "Für ein Prüfskript fehlt das Recht „Skripte ausführen“.", status: 403 };
     const v = (await pool.query(
       `SELECT v.parameters, s.customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
       [Number(c.params.versionId)])).rows[0];
@@ -562,7 +562,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       || Number(cur.failure_threshold) !== c.failure_threshold || !cur.enabled);
     if (reachChanged && cur.remediation && !remInBody) {
       const def = commandState.commandDef(cur.remediation.type);
-      if (!hasPermission(req, "rmm.automation.edit")) return res.status(403).json({ error: "Der Check hat eine automatische Behebung — diese Änderung braucht das Recht rmm.automation.edit." });
+      if (!hasPermission(req, "rmm.automation.edit")) return res.status(403).json({ error: "Der Check hat eine automatische Behebung — diese Änderung braucht das Recht „Automatisierung bearbeiten“." });
       if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für die Behebung „${def ? def.label : cur.remediation.type}" fehlt das Recht.` });
     }
     const probe = reachChanged ? probePermError(req, c.type) : null;
