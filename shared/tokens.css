@@ -1893,6 +1893,10 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 
 /* Zustand als Text ohne Rahmen (Zelle, Satz): <span class="st-text st-ok">✓ aktiv</span>. */
 .st-text { color: var(--st-text, var(--muted)); font-weight: var(--fw-semibold); }
+/* „ok ist leise“ (W3 ID-04): ein gesunder Zustand in einer Liste, in der Abweichungen auffallen sollen, steht als
+   gedämpfter Text ohne Pille und ohne Farbe – <span class="st-text st-ok is-quiet">✓ ok</span>. Pille (.badge) und
+   Farbe nur für Abweichungen (warn, crit, off). Zeichen und Wort bleiben, nur der Ton geht. */
+.st-text.is-quiet { color: var(--muted); font-weight: var(--fw-normal); }
 
 /* --- Etiketten -------------------------------------------------------------
    Ein Zustand in Wortform. Immer mit Zeichen: die Farbe verstärkt die Aussage,
@@ -2979,6 +2983,13 @@ html:has(.save-bar:not([hidden])) .toast-region {
 .kpi.st-off .kpi-value,
 .kpi.st-none .kpi-value,
 .kpi.is-muted .kpi-value { color: var(--muted); }
+/* Wert 0 ist leise (W3 ID-03): „nichts zu tun“ ist kein grüner Erfolg. .is-quiet nimmt Streifen und Ton weg und graut
+   die Zahl aus – auch wenn eine Stufe daneben steht (steht später, gleiches Gewicht). Nicht .is-muted: das ist der alte
+   Name für .st-none (Wert unbekannt) und wird je App gezählt. Farbe und Streifen nur bei Wert > 0. */
+.kpi.is-quiet { --kpi-tone: var(--border); }
+.kpi.is-quiet .kpi-value { color: var(--muted); }
+.kpi.is-quiet .kpi-label::before { content: none; }
+.kpi.is-quiet .kpi-meta { color: var(--muted); }
 .kpi .skeleton-line { margin-top: var(--space-1); }
 
 /* --- Sidepanel -------------------------------------------------------------

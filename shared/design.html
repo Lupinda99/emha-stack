@@ -766,6 +766,30 @@ Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-c
         <li><span class="st-text st-crit">✕</span> Sicherung seit 3 Tagen fehlgeschlagen</li>
       </ul>
     </div>
+    <h3 id="ok-leise">ok ist leise</h3>
+    <p>Wo Abweichungen auffallen sollen (Monitorliste, Dienste, Agenten), steht der gesunde Zustand als gedämpfter Text
+       ohne Pille: <code>.st-text.st-ok.is-quiet</code>. Pille und Farbe nur für das, was abweicht. Eine Kennzahl mit
+       Wert 0 ist <code>.kpi.is-quiet</code> — graue Zahl, kein Streifen, kein Ton; 0 ist nie grün.</p>
+    <div class="demo block">
+      <table class="data-table is-dense">
+        <caption class="sr-only">Monitore (Beispiel)</caption>
+        <thead><tr><th scope="col">Monitor</th><th scope="col">Zustand</th></tr></thead>
+        <tbody>
+          <tr><td>Webseite Musterbau GmbH</td><td><span class="st-text st-ok is-quiet">✓ ok</span></td></tr>
+          <tr><td>Mailserver Kanzlei Muster &amp; Partner</td><td><span class="badge st-crit">✕ Gestört</span></td></tr>
+          <tr><td>Zertifikat Zahnarztpraxis Dr. Beispiel</td><td><span class="badge st-warn">! läuft in 5 Tagen ab</span></td></tr>
+          <tr><td>VPN Musterbau GmbH</td><td><span class="st-text st-ok is-quiet">✓ ok</span></td></tr>
+        </tbody>
+      </table>
+      <div class="kpi-grid mt-3">
+        <a class="kpi st-crit" href="#ok-leise"><span class="kpi-value">1</span><span class="kpi-label">SLA gefährdet</span><span class="kpi-meta">1 gerissen</span></a>
+        <a class="kpi is-quiet" href="#ok-leise"><span class="kpi-value">0</span><span class="kpi-label">Offene Alarme</span><span class="kpi-meta">Nichts offen</span></a>
+        <a class="kpi is-quiet" href="#ok-leise"><span class="kpi-value">0</span><span class="kpi-label">Geräte offline</span><span class="kpi-meta">Nichts offen</span></a>
+      </div>
+    </div>
+<pre>&lt;span class="st-text st-ok is-quiet"&gt;✓ ok&lt;/span&gt;          gesund: leise, ohne Pille
+&lt;span class="badge st-crit"&gt;✕ Gestört&lt;/span&gt;             Abweichung: Pille + Farbe
+tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein Streifen (statt st-ok)</pre>
     <h3>Etiketten</h3>
     <div class="demo">
       <span class="badge st-ok">✓ meldet sich</span>

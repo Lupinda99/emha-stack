@@ -111,3 +111,20 @@ test("Unterebene .tabs.is-pills.is-sub: rahmenlos, klein, aktiv gefüllt + fett,
   assert.ok(katalog.includes('id="unterreiter"') && katalog.includes('class="tabs is-pills is-sub"'), "Katalog #unterreiter");
   assert.match(playbook, /`\.tabs\.is-pills\.is-sub`/);
 });
+
+// --- Punkt 7: ok ist leise (ID-04/ID-03) ---------------------------------------------------------------------------
+test("ok ist leise: .st-text.is-quiet gedämpft ohne Pille, .kpi.is-quiet ohne Streifen/Ton, nach den Stufen", () => {
+  assert.match(rule(".st-text.is-quiet"), /color: var\(--muted\);/);
+  assert.match(rule(".kpi.is-quiet"), /--kpi-tone: var\(--border\);/);
+  assert.match(rule(".kpi.is-quiet .kpi-value"), /color: var\(--muted\);/);
+  assert.match(rule(".kpi.is-quiet .kpi-label::before"), /content: none;/);
+  // gleiches Gewicht wie .kpi.st-ok / .kpi.st-crit: steht später und gewinnt
+  for (const sel of [".kpi.st-ok, .kpi.is-ok", ".kpi.st-crit .kpi-label::before"]) assert.ok(tokens.indexOf(".kpi.is-quiet {") > tokens.indexOf(sel), sel);
+  assert.ok(tokens.indexOf(".st-text.is-quiet") > tokens.indexOf(".st-text {"));
+  // der neue Name ist kein alter Leiter-Alias (Zähler alte-zustandsnamen zählt is-muted, nicht is-quiet)
+  const L = require("./ui-ratchet-lib.js");
+  assert.equal(L.oldStateCount('<a class="kpi is-quiet">0</a><span class="st-text st-ok is-quiet">✓ ok</span>'), 0);
+  assert.equal(L.oldStateCount('<a class="kpi is-muted">0</a>'), 1, "Gegenprobe: is-muted zählt als alter Name");
+  assert.ok(katalog.includes('id="ok-leise"') && katalog.includes('class="kpi is-quiet"'), "Katalog #ok-leise");
+  assert.match(playbook, /\*\*0 ist nie grün\*\*/);
+});

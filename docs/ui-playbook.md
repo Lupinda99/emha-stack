@@ -285,6 +285,11 @@ kennt, darf `window.stackScroll.settled()` rufen.
   in `--muted`, ein erfüllter `<span class="st-text st-ok">✓</span>`; „✕“ und `.st-crit` nur für echte Fehler
   (Prüfung fehlgeschlagen, Dienst aus). Zehn offene Punkte eines neuen Kunden sind kein roter Alarm; das
   Gesamturteil („lückenhaft“) trägt höchstens `.st-warn`.
+- **ok ist leise** (Design-Welle 3, ID-04/ID-03): wo Abweichungen auffallen sollen (Monitore, Dienste, Agenten,
+  Prüfpunkte), steht der gesunde Zustand als gedämpfter Text `<span class="st-text st-ok is-quiet">✓ ok</span>` —
+  ohne Pille, ohne Farbe; `.badge` und Farbe nur für Abweichungen. Eine Kennzahl mit Wert 0 ist `.kpi.is-quiet`
+  (graue Zahl, kein Streifen, kein Zeichen) statt `.st-ok`: **0 ist nie grün**, Farbe erst bei Wert > 0. Nicht
+  `.is-muted` — das ist der alte Name für `.st-none` (unbekannt) und wird gezählt. Katalog `#ok-leise`.
 - **Zustandsleiter** (seit 2026-12-17, SY-04): fünf Stufen `.st-ok`, `.st-warn`, `.st-crit`, `.st-off`
   (bewusst aus/pausiert), `.st-none` (unbekannt/keine Daten). Dieselbe Klasse an jedem Baustein:
   `.badge.st-*`, `.st-text.st-*` (Zustand als Text), `.dot.st-*`, `.stripe-row.st-*`, `tr.st-*`,
@@ -449,10 +454,10 @@ Eine Liste, in der gearbeitet wird (Tickets, Kunden, Durchläufe, Alarme), hat g
 Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
 
 1. **Kennzahlen** über der Liste: `<div class="kpi-grid">` (oder `<ul>` mit `<li>`), darin
-   `<a class="kpi [is-danger|is-warn|is-ok|is-info|is-muted]">` mit `.kpi-value` (Zahl, zuerst),
+   `<a class="kpi [st-crit|st-warn|st-ok|st-none|is-info|is-quiet]">` mit `.kpi-value` (Zahl, zuerst),
    `.kpi-label` (Wort) und optional `.kpi-meta`. Eine Kachel, die zählt, ist ein Link auf genau den
    Filter, den sie zählt. Das Zeichen vor dem Wort (✕ / !) setzt tokens.css — nicht ins Markup
-   schreiben. Ein Ton nur, wenn er stimmt („Überfällig 0" ist kein Warnton).
+   schreiben. Ein Ton nur, wenn er stimmt („Überfällig 0" ist kein Warnton, sondern `.is-quiet`).
 2. **Eine Werkzeugleiste** statt mehrerer Filterreihen: `<form class="list-toolbar" role="search">`
    mit `.list-toolbar-filters` (Selects, `.segmented`, Chips), `.list-toolbar-search`
    (`<input type="search">`) und `.list-toolbar-actions` (Weitere Filter, Zurücksetzen nur bei
