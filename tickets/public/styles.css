@@ -280,6 +280,8 @@
   /* In der Karte gibt es keine Spaltenbreite mehr, die den Titel kürzen müsste — er darf
      vollständig umbrechen statt mit „…" zu enden. */
   .data-table.is-cards td.title-cell { max-width: none; }
+  /* Langer Fließtext (Wirkung einer Regel): die Beschriftung steht darüber, der Text nutzt die volle Kartenbreite. */
+  .data-table.is-cards tbody td.cell-long[data-label] { flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
   .data-table.is-cards .title-text { white-space: normal; overflow: visible; text-overflow: clip; }
 }
 
