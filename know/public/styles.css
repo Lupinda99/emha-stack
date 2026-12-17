@@ -304,7 +304,9 @@
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
 }
-.interval-label { min-width: 0; overflow-wrap: anywhere; }
+/* Name links, Eingabe rechts; ist der Platz zu schmal (Handy), rutscht die Eingabe unter den Namen. */
+.result-row:has(.interval-edit) { flex-wrap: wrap; align-items: center; }
+.interval-label { flex: 1 1 9rem; min-width: 0; }
 .interval-edit { display: flex; align-items: center; flex: none; gap: var(--space-2); }
 .interval-input { width: 4.5rem; margin: 0; text-align: right; }
 
