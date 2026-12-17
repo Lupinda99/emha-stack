@@ -1593,7 +1593,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`, validityHtml(m.valid_until).trim() || undefined)}
           <div class="field-row">
             ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
-            <div class="justify-end field"><button type="button" class="btn btn-ghost" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></div>
+            <div class="field is-full"><span><button type="button" class="btn btn-ghost btn-sm" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></span></div>
           </div>
           ${fieldFull(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
