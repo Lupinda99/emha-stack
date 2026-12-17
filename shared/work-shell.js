@@ -58,7 +58,7 @@
     if (!iconSet) return "";
     const opts = cls ? { cls } : undefined;
     if (icons[name]) return iconSet.svg(icons[name], 16, opts);
-    return typeof iconSet.has === "function" && iconSet.has(name) ? iconSet(name, 16, opts) : iconSet.svg("", 16, opts);
+    return iconSet.has(name) ? iconSet(name, 16, opts) : iconSet.svg("", 16, opts);
   }
   // Zahl am Eintrag: neutral, mit tone "danger" rot — dann steht ein Zeichen (glyph) davor, nie nur die Farbe. Eine Zahl 0
   // zeigt nur, wer showZero setzt. Der sr-only-Text sagt Vorlesehilfen, was die Zahl ist.

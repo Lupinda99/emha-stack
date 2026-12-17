@@ -51,7 +51,7 @@
   function config(opts) {
     const h = opts && opts.hash;
     if (!h) return null;
-    if (h === true) return { mode: "path", push: false };
+    if (h === true) return { mode: "path", push: false, prefix: "#/" };
     return { mode: h.param ? "param" : "path", param: h.param || null, path: h.path || null, push: !!h.push, prefix: h.prefix || "#/" };
   }
   // Reiter-Schlüssel aus einer Adresse; null = die Adresse sagt nichts über diese Leiste.
@@ -62,10 +62,9 @@
       if (cfg.path && path !== cfg.path) return null;
       return params.get(cfg.param);
     }
-    const prefix = cfg.prefix || "#/";
-    if (!path.startsWith(prefix)) return null;
+    if (!path.startsWith(cfg.prefix)) return null;
     try {
-      return decodeURIComponent(path.slice(prefix.length)) || null;
+      return decodeURIComponent(path.slice(cfg.prefix.length)) || null;
     } catch (_) {
       return null; // kaputte Prozentkodierung („#/%“): die Adresse gehört nicht zu dieser Leiste
     }
@@ -79,7 +78,7 @@
       return `${base}?${params.toString()}`;
     }
     const q = params.toString();
-    return `${cfg.prefix || "#/"}${encodeURIComponent(key)}${q ? `?${q}` : ""}`;
+    return `${cfg.prefix}${encodeURIComponent(key)}${q ? `?${q}` : ""}`;
   }
 
   const registry = new Map(); // Name der Leiste → { find, onActivate, cfg }

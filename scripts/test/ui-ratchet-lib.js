@@ -256,7 +256,7 @@ function katalogBefund(sources) {
     if (apps >= 2) fehltImKatalog.push(c);
   }
   const known = new Set(defined);
-  for (const r of ["shared/app-shell.css"]) for (const c of classesIn(sources.get(r) || "")) known.add(c);
+  for (const c of classesIn(sources.get("shared/app-shell.css") || "")) known.add(c);
   for (const m of design.matchAll(/<style>([\s\S]*?)<\/style>/g)) for (const c of classesIn(m[1])) known.add(c);
   const sharedJs = [...sources].filter(([r]) => isShared(r) && /\.js$/.test(r)).map(([, s]) => s).join("\n");
   const ohneRegel = [...markupClasses(design)].filter((c) => !known.has(c) && !wordRe(c).test(sharedJs));
@@ -347,14 +347,12 @@ const CHECKS = {
   },
   "fehler-nackt": {
     hinweis: "Meldung sagt, was schiefging und was zu tun ist — friendlyFetchError statt nacktem „Fehler“",
-    count: (s, r) =>
-      isCatalog(r)
-        ? 0
-        : /\.m?js$/.test(r)
-        ? fehlerNackt(s)
-        : /\.html$/.test(r)
-          ? count(s, />\s*Fehler\.?\s*</g)
-          : 0,
+    count: (s, r) => {
+      if (isCatalog(r)) return 0;
+      if (/\.m?js$/.test(r)) return fehlerNackt(s);
+      if (/\.html$/.test(r)) return count(s, />\s*Fehler\.?\s*</g);
+      return 0;
+    },
     probe: { ext: /\.js$/, add: '\nthrow new Error("Fehler");\n' },
   },
   ladetext: {
@@ -367,7 +365,7 @@ const CHECKS = {
   },
   "zustand-alt": {
     hinweis: "Zustandsleiter .st-ok/-warn/-crit/-off/-none statt alter Namen (Playbook 5)",
-    count: (s, r) => (r === "shared/tokens.css" || r === "shared/design.html" ? 0 : oldStateCount(s)),
+    count: (s, r) => (r === "shared/tokens.css" || isCatalog(r) ? 0 : oldStateCount(s)),
     probe: { ext: /\.(js|html)$/, add: '\n<span class="badge badge-ok">ok</span>\n' },
   },
   "klassen-alt": {

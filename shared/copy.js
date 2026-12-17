@@ -84,11 +84,8 @@
     const size = Number(opts.iconSize) || 16;
     btn.classList.add("is-copied");
     btn.setAttribute("title", TEXT.copied);
-    if (iconOnly(btn)) {
-      btn.innerHTML = icon("check", size) + `<span class="copy-flag" aria-hidden="true">${TEXT.copied}</span>`;
-    } else {
-      btn.innerHTML = icon("check", size) + `<span aria-hidden="true">${TEXT.copied}</span>`;
-    }
+    const flagClass = iconOnly(btn) ? ' class="copy-flag"' : "";
+    btn.innerHTML = icon("check", size) + `<span${flagClass} aria-hidden="true">${TEXT.copied}</span>`;
     const restore = () => {
       btn.classList.remove("is-copied");
       btn.innerHTML = before.html;
@@ -259,9 +256,12 @@
       timer = null;
       if (!shown) return;
       shown = false;
-      if (isInput) target.type = "password";
-      else target.textContent = mask;
-      if (!isInput) target.setAttribute("data-revealed", "false");
+      if (isInput) {
+        target.type = "password";
+      } else {
+        target.textContent = mask;
+        target.setAttribute("data-revealed", "false");
+      }
       if (opts.forget) cached = null;
       paint();
       if (typeof opts.onHide === "function") opts.onHide();

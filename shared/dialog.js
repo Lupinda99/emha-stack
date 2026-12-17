@@ -163,7 +163,7 @@
     const label = String(confirmLabel || "").trim();
     if (/^in den papierkorb$/i.test(label)) return "In den Papierkorb legen";
     if (/^in quarantäne$/i.test(label)) return "In Quarantäne verschieben";
-    if (!label || /^bestätigen$/i.test(label) || /bestätigen$/i.test(label)) return "Bitte bestätigen";
+    if (!label || /bestätigen$/i.test(label)) return "Bitte bestätigen";
     if (/[,.!?:;]|\b(und|oder|ohne|trotzdem|weiter|ja|nein)\b/i.test(label)) return "Bitte bestätigen";
     const words = label.split(/\s+/);
     if (words.length > 3 || !/(en|ern|eln)$/i.test(words[words.length - 1])) return "Bitte bestätigen";
@@ -320,9 +320,9 @@
       let overlay = null;
       const finish = (value) => {
         if (!overlay) return;
-        const o = overlay;
+        const closing = overlay;
         overlay = null;
-        o.close("done", { force: true });
+        closing.close("done", { force: true });
         resolve(value);
       };
       overlay = openModal(html, () => finish(false));
@@ -340,9 +340,9 @@
       let overlay = null;
       const finish = (value) => {
         if (!overlay) return;
-        const ov = overlay;
+        const closing = overlay;
         overlay = null;
-        ov.close("done", { force: true });
+        closing.close("done", { force: true });
         resolve(value);
       };
       overlay = openModal(
@@ -451,6 +451,13 @@
     line.setAttribute("role", "alert");
     return line;
   }
+  function showFormLine(scope, text) {
+    const line = formLine(scope);
+    line.textContent = text;
+    line.hidden = false;
+    line.setAttribute("data-field-error-active", "");
+    return line;
+  }
   function fieldError(scope, message, field, options) {
     if (!scope) return null;
     const opt = options || {};
@@ -469,10 +476,7 @@
         } else rest.push(String(message[key]));
       });
       if (rest.length) {
-        const line = formLine(scope);
-        line.textContent = rest.join(" ");
-        line.hidden = false;
-        line.setAttribute("data-field-error-active", "");
+        const line = showFormLine(scope, rest.join(" "));
         if (!firstLine) firstLine = line;
       }
     } else {
@@ -481,10 +485,7 @@
         first = f;
         firstLine = markField(scope, f, message);
       } else {
-        firstLine = formLine(scope);
-        firstLine.textContent = String(message);
-        firstLine.hidden = false;
-        firstLine.setAttribute("data-field-error-active", "");
+        firstLine = showFormLine(scope, String(message));
       }
     }
     if (first && opt.focus !== false && typeof first.focus === "function") first.focus();
@@ -542,38 +543,38 @@
     return t && !RAW_ERROR_RE.test(t) ? t : "";
   }
   function friendlyFetchError(err, res, data) {
-    const FETCH_TEXT = fetchTexts();
+    const texts = fetchTexts();
     const e = err || null;
     const r = res || (e && typeof e.status === "number" ? { status: e.status, type: e.type } : null);
     const body = data !== undefined ? data : e && e.data;
     if (r) {
       const status = Number(r.status) || 0;
-      if (r.type === "opaqueredirect" || status === 401) return FETCH_TEXT.session;
+      if (r.type === "opaqueredirect" || status === 401) return texts.session;
       const own = serverMessage(body);
       // 502–504: nur ein Text aus dem gelesenen JSON-Körper gilt (die App hat geantwortet); err.message
       // allein reicht nicht – das kann ein „Bad Gateway“-Satz eines alten Helfers sein.
-      if (status >= 502 && status <= 504) return own || FETCH_TEXT.restart;
+      if (status >= 502 && status <= 504) return own || texts.restart;
       if (own) return own;
       // Error mit .status, aber ohne .data (`throw Object.assign(new Error(data.error), { status })`):
       // der Servertext steckt in err.message und gewinnt ebenso vor den festen Statustexten.
       const msg = e && typeof e.message === "string" ? e.message.trim() : "";
       if (msg && !RAW_ERROR_RE.test(msg)) return msg;
-      if (status === 0) return FETCH_TEXT.network;
-      if (status === 403) return FETCH_TEXT.forbidden;
-      if (status === 404) return FETCH_TEXT.notFound;
-      if (status === 413) return FETCH_TEXT.tooLarge;
-      if (status === 429) return FETCH_TEXT.tooMany;
-      if (status >= 500) return FETCH_TEXT.server(status);
-      return FETCH_TEXT.other(status);
+      if (status === 0) return texts.network;
+      if (status === 403) return texts.forbidden;
+      if (status === 404) return texts.notFound;
+      if (status === 413) return texts.tooLarge;
+      if (status === 429) return texts.tooMany;
+      if (status >= 500) return texts.server(status);
+      return texts.other(status);
     }
-    if (e && e.name === "AbortError") return FETCH_TEXT.aborted;
+    if (e && e.name === "AbortError") return texts.aborted;
     const msg = e && typeof e.message === "string" ? e.message.trim() : typeof e === "string" ? e.trim() : "";
-    if (!msg || RAW_ERROR_RE.test(msg)) return FETCH_TEXT.network;
+    if (!msg || RAW_ERROR_RE.test(msg)) return texts.network;
     // Programmfehler (z. B. „Cannot read properties of undefined“ beim Rendern) sind kein Verbindungsproblem:
     // nicht als Netzfehler tarnen und nicht roh zeigen, sondern in die Konsole schreiben.
     if (e && PROGRAM_ERRORS.some((name) => e.name === name)) {
       if (root.console) root.console.error(e);
-      return FETCH_TEXT.unexpected;
+      return texts.unexpected;
     }
     return msg;
   }
