@@ -337,8 +337,7 @@ function billedRunBadge(row) {
   return row.billingRunId ? `<span class="badge badge-ok" title="In einem festgeschriebenen Abrechnungslauf — Änderung nur nach Storno">✓ festgeschrieben</span>` : "";
 }
 
-const DOTS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+const DOTS_ICON = stackIcon("more", 16);
 
 function activityTableHtml(entries) {
   if (!entries.length) return `<p class="muted act-empty">Noch keine Tätigkeit erfasst.</p>`;

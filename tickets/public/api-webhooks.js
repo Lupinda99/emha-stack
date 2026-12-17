@@ -274,15 +274,13 @@ function wireApiPage(d) {
       stackDialog.fieldError(hookSec, err.message);
     }
   }));
-  view.querySelectorAll(".apiw-url-reveal").forEach((b) => b.addEventListener("click", () => {
+  // Volle Ziel-URL nur für den Besitzer: aufdecken wie ein Geheimnis (aria-pressed, nach 30 s wieder maskiert).
+  view.querySelectorAll(".apiw-url-reveal").forEach((b) => {
     const w = d.webhooks.find((x) => String(x.id) === b.dataset.id);
     const span = document.getElementById(`apiw-url-${b.dataset.id}`);
     if (!w || !span || !w.url) return;
-    const show = b.getAttribute("aria-pressed") !== "true";
-    span.textContent = show ? w.url : w.urlMasked || w.host;
-    b.setAttribute("aria-pressed", show ? "true" : "false");
-    b.title = show ? "Ziel-URL verbergen" : "Ziel-URL anzeigen";
-  }));
+    stackReveal(b, span, { load: () => w.url, mask: w.urlMasked || w.host });
+  });
   const foreignNote = (b) => (b.dataset.own ? "" : ` Er gehört ${b.dataset.owner}; diese Person bekommt eine Meldung, und die Aktion steht im Verlauf.`);
   view.querySelectorAll(".apiw-off").forEach((b) => b.addEventListener("click", async () => {
     const ok = await window.stackDialog.confirm(`Den Webhook „${b.dataset.name}“ deaktivieren? Er stellt dann nichts mehr zu; ausstehende Zustellungen verfallen. Wieder einschalten kann nur der Besitzer.${foreignNote(b)}`, { title: "Webhook deaktivieren", confirmLabel: "Deaktivieren" });

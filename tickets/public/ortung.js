@@ -8,10 +8,8 @@
 
 /* eslint-disable no-unused-vars */
 
-const PHONE_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"></rect><path d="M11 18h2"></path></svg>';
-const PIN_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"></path><circle cx="12" cy="9.5" r="2.5"></circle></svg>';
+const PHONE_ICON = stackIcon.svg('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>', 16);
+const PIN_ICON = stackIcon.svg('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 16);
 const ORT_STATUS = {
   ok: '<span class="status-ok">✓ gefunden</span>',
   pending: '<span class="status-unknown">… wird gesucht</span>',

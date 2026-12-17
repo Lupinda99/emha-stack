@@ -8,7 +8,7 @@ const path = require("path");
 const vm = require("vm");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-const ctx = vm.createContext({ URLSearchParams });
+const ctx = vm.createContext({ URLSearchParams, stackIcon: require("../../shared/icons.js") }); // Zeichen kommen aus shared/icons.js
 vm.runInContext(`${src}\nthis.hashListFilter = hashListFilter;\nthis.scopeFilter = scopeFilter;`, ctx);
 const { hashListFilter, scopeFilter } = ctx;
 const plain = (v) => (v === null ? null : JSON.parse(JSON.stringify(v)));

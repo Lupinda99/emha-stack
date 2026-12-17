@@ -98,34 +98,20 @@ async function apiUpload(path, files) {
   return data;
 }
 
-const EYE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
-const COPY_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
-const CHECK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-const PLUS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
-const PRINT_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>';
-const DOWNLOAD_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
-const X_ICON =
-  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
-const TRASH_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-const CLIP_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
-const MAIL_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22 6 12 13 2 6"></polyline></svg>';
-const CLOCK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>';
-const LINK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>';
-const BOOK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>';
-const SERVER_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="8" rx="2"></rect><rect x="2" y="13" width="20" height="8" rx="2"></rect><line x1="6" y1="7" x2="6.01" y2="7"></line><line x1="6" y1="17" x2="6.01" y2="17"></line></svg>';
+const EYE_ICON = stackIcon("eye", 14);
+const COPY_ICON = stackIcon("copy", 14);
+const CHECK_ICON = stackIcon("check", 14);
+const PLUS_ICON = stackIcon("plus", 16);
+const PRINT_ICON = stackIcon("print", 16);
+const DOWNLOAD_ICON = stackIcon("download", 16);
+const X_ICON = stackIcon("close", 12);
+const TRASH_ICON = stackIcon("trash", 14);
+const CLIP_ICON = stackIcon.svg('<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>', 14);
+const MAIL_ICON = stackIcon("mail", 14);
+const CLOCK_ICON = stackIcon("clock", 14);
+const LINK_ICON = stackIcon("link", 14);
+const BOOK_ICON = stackIcon("book", 14);
+const SERVER_ICON = stackIcon.svg('<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>', 14);
 
 // Masked-by-default field with reveal + copy — standing pattern for anything secret-shaped
 // (form links with token), same markup/behavior as status/doku.
@@ -136,33 +122,17 @@ function maskedFieldHtml(id, value) {
     <button type="button" class="btn-icon copy-btn" data-target="${id}" title="Kopieren" aria-label="Kopieren">${COPY_ICON}</button>
   </div>`;
 }
+// Aufdecken und Kopieren kommen aus shared/copy.js: aria-pressed, Wieder-Maskieren nach 30 s und beim Tab-Wechsel,
+// „Kopiert“ als Wort und Ansage (WZ-03, DK-13).
 function wireMaskedFields(scopeEl) {
   scopeEl.querySelectorAll(".reveal-btn").forEach((btn) => {
-    // Beschriftung im verborgenen Zustand merken ("X anzeigen") und daraus "X verbergen" bilden;
-    // aria-pressed sagt Screenreadern, ob der Klartext gerade sichtbar ist (Bauregel 4).
-    const showLabel = btn.getAttribute("aria-label") || "Anzeigen";
-    const hideLabel = /anzeigen/i.test(showLabel) ? showLabel.replace(/anzeigen/, "verbergen").replace(/Anzeigen/, "Verbergen") : "Verbergen";
-    btn.setAttribute("aria-pressed", "false");
-    btn.addEventListener("click", () => {
-      const input = document.getElementById(btn.dataset.target);
-      const showing = input.type === "text";
-      input.type = showing ? "password" : "text";
-      btn.classList.toggle("active", !showing);
-      btn.setAttribute("aria-pressed", showing ? "false" : "true");
-      btn.setAttribute("aria-label", showing ? showLabel : hideLabel);
-      btn.title = showing ? "Anzeigen" : "Verbergen";
-    });
+    const input = document.getElementById(btn.dataset.target);
+    if (input) stackReveal(btn, input);
   });
   scopeEl.querySelectorAll(".copy-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", () => {
       const input = document.getElementById(btn.dataset.target);
-      try {
-        await navigator.clipboard.writeText(input.value || "");
-        btn.innerHTML = CHECK_ICON;
-        setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
-      } catch {
-        btn.title = "Kopieren fehlgeschlagen";
-      }
+      stackCopy(btn, input ? input.value || "" : "");
     });
   });
 }
@@ -657,8 +627,7 @@ async function resolveCustomerParam(raw) {
 //   })
 // Bestehende Aufrufe (crumb als HTML mit „ / “, title, titleHtml, after, primary, secondary, menuHtml) bleiben
 // gültig: crumb wird zu crumbs, after zur Einleitung.
-const MORE_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+const MORE_ICON = stackIcon("more", 16);
 
 function headerButtonHtml(b, cls) {
   if (!b) return "";
@@ -1485,8 +1454,7 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, sho
 // Spaltenwahl: Symbolknopf „Spalten wählen" rechts in der Werkzeugleiste der Liste (Umbau
 // Arbeitsansichten 2026-09-30 — vorher Symbolknopf über der Tabelle, die jetzt ohne eigene Kopfzeile
 // direkt unter der Werkzeugleiste steht). Gespeichert wird je Benutzer (saveTablePrefs).
-const COLUMNS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>';
+const COLUMNS_ICON = stackIcon.svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/>', 16);
 // Offen bleibt die Wahl über das Neuzeichnen der Liste hinweg (Live-Check 2026-10-01, B3: sie klappte nach
 // jedem Haken zu) — zu geht sie mit dem Knopf, einem Klick daneben oder Escape.
 let colsPanelOpen = false;
@@ -3778,12 +3746,11 @@ async function renderTicketDetail(id) {
     input.focus({ preventScroll: true });
   });
   document.getElementById("m-status-link").addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(t.statusUrl || "");
-      setAutosave("saved", "Statuslink kopiert.");
-    } catch {
-      showStatusError("Kopieren nicht möglich — der Link steht in der Karte „Hilfen“.");
-    }
+    const ok = await stackCopy(null, t.statusUrl || "", {
+      announce: "Statuslink kopiert",
+      onError: () => showStatusError("Kopieren nicht möglich — der Link steht in der Karte „Hilfen“."),
+    });
+    if (ok) setAutosave("saved", "Statuslink kopiert.");
   });
   // "Als Wissensartikel übernehmen" (nur sichtbar an gelösten/geschlossenen Tickets ohne
   // vorhandenen Eintrag, siehe ticketMenuItemsHtml): derselbe Ablauf wie die Karte „Wissen sichern?"

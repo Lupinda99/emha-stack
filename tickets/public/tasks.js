@@ -9,10 +9,8 @@
 // escapeHtml, fmtDate, can, templatesCache, meta …), die zur Laufzeit längst stehen.
 // Aufgaben sind rein intern: das Kundenportal und der Statuslink zeigen sie nie.
 
-const TASK_UP_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg>';
-const TASK_DOWN_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+const TASK_UP_ICON = stackIcon("chevron-up", 14);
+const TASK_DOWN_ICON = stackIcon("chevron-down", 14);
 
 // Fortschritt als Wort — nie nur ein Balken oder eine Farbe.
 function taskProgressWord(total, done) {

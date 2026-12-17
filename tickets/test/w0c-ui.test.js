@@ -8,12 +8,11 @@ const path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
 const tcx = fs.readFileSync(path.join(__dirname, "..", "public", "threecx.js"), "utf8");
 
-test("wireMaskedFields: aria-pressed und wechselnde Beschriftung (anzeigen/verbergen)", () => {
+test("wireMaskedFields: Aufdecken über stackReveal (aria-pressed, Wieder-Maskieren), Kopieren über stackCopy", () => {
   const fn = app.slice(app.indexOf("function wireMaskedFields"), app.indexOf("// --- Beschriftungen und Etiketten"));
-  assert.match(fn, /setAttribute\("aria-pressed", "false"\)/);
-  assert.match(fn, /setAttribute\("aria-pressed", showing \? "false" : "true"\)/);
-  assert.match(fn, /replace\(\/anzeigen\/, "verbergen"\)/);
-  assert.match(fn, /setAttribute\("aria-label", showing \? showLabel : hideLabel\)/);
+  assert.match(fn, /stackReveal\(btn, input\)/);
+  assert.match(fn, /stackCopy\(btn, /);
+  assert.doesNotMatch(fn, /navigator\.clipboard/);
 });
 
 test("Der 3CX-Schlüsseldialog nutzt dieselbe Verdrahtung (Auge mit „anzeigen“ im Namen)", () => {
@@ -21,26 +20,19 @@ test("Der 3CX-Schlüsseldialog nutzt dieselbe Verdrahtung (Auge mit „anzeigen�
   assert.match(tcx, /wireMaskedFields\(overlay\)/);
 });
 
-test("Das Auge schaltet im Ablauf zurück (kleine DOM-Attrappe)", () => {
+test("Das Auge und der Kopierknopf rufen die gemeinsamen Helfer mit dem richtigen Feld", () => {
   const fn = app.slice(app.indexOf("function wireMaskedFields"), app.indexOf("// --- Beschriftungen und Etiketten"));
-  const input = { type: "password" };
-  const attrs = { "aria-label": "API-Schlüssel anzeigen" };
-  let click = null;
-  const btn = {
-    dataset: { target: "k" }, title: "Anzeigen", classList: { toggle() {} },
-    getAttribute: (k) => attrs[k], setAttribute: (k, v) => { attrs[k] = v; },
-    addEventListener: (ev, cb) => { if (ev === "click") click = cb; },
-  };
-  const scope = { querySelectorAll: (sel) => (sel === ".reveal-btn" ? [btn] : []) };
-  const make = new Function("document", "CHECK_ICON", "COPY_ICON", "navigator", `${fn}; return wireMaskedFields;`);
-  make({ getElementById: () => input }, "", "", {})(scope);
-  assert.equal(attrs["aria-pressed"], "false");
-  click();
-  assert.equal(input.type, "text");
-  assert.equal(attrs["aria-pressed"], "true");
-  assert.equal(attrs["aria-label"], "API-Schlüssel verbergen");
-  click();
-  assert.equal(input.type, "password");
-  assert.equal(attrs["aria-pressed"], "false");
-  assert.equal(attrs["aria-label"], "API-Schlüssel anzeigen");
+  const input = { type: "password", value: "geheim" };
+  const clicks = {};
+  const mkBtn = (kind) => ({ dataset: { target: "k" }, addEventListener: (ev, cb) => { if (ev === "click") clicks[kind] = cb; } });
+  const reveal = mkBtn("reveal");
+  const copy = mkBtn("copy");
+  const scope = { querySelectorAll: (sel) => (sel === ".reveal-btn" ? [reveal] : sel === ".copy-btn" ? [copy] : []) };
+  const revealed = [];
+  const copied = [];
+  const make = new Function("document", "stackReveal", "stackCopy", `${fn}; return wireMaskedFields;`);
+  make({ getElementById: () => input }, (btn, target) => revealed.push([btn, target]), (btn, value) => copied.push([btn, value]))(scope);
+  assert.deepEqual(revealed, [[reveal, input]]);
+  clicks.copy();
+  assert.deepEqual(copied, [[copy, "geheim"]]);
 });

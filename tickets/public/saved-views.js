@@ -196,8 +196,7 @@ async function importLegacyViews() {
 // den aktuellen Filter speichern und eine gerade aktive eigene Ansicht umbenennen oder löschen. Die
 // frühere Auswahl „Ansicht" mit Zuständigkeit entfällt: den Umfang wählt die Seitenleiste, Gruppe
 // und Person stehen unter „Weitere Filter".
-const VIEW_CHEVRON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+const VIEW_CHEVRON = stackIcon("chevron-down", 14);
 
 function viewMenuHtml() {
   const active = activeViewKey();

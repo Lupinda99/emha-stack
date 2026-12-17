@@ -10,7 +10,7 @@ const vm = require("vm");
 const { validateTeamMembers } = require("../lib/validate");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-const ctx = vm.createContext({ URLSearchParams });
+const ctx = vm.createContext({ URLSearchParams, stackIcon: require("../../shared/icons.js") }); // Zeichen kommen aus shared/icons.js
 vm.runInContext(`${src}\nthis.teamMemberChoices = teamMemberChoices;`, ctx);
 const choices = (users, members) => JSON.parse(JSON.stringify(ctx.teamMemberChoices(users, members)));
 
