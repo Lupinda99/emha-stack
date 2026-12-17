@@ -114,7 +114,21 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 | **Runbook** (Vorlage) / **Durchlauf** (eine Ausführung) | Playbook, Run |
 | **Gerät** | Device |
 | **anlegen** (Primäraktion, siehe 1b) | Neu, Erstellen, Hinzufügen |
+| **App** / **Apps** (die Anwendungen des Stacks, auch als Sammelwort) | Modul, Module, Werkzeuge (für dasselbe) |
+| **Lösen** → Status **Gelöst** (Melder wird benachrichtigt) | Abschließen, Erledigen (für diesen Schritt) |
+| **Schließen** → Status **Geschlossen** | Abschließen |
+| **in den Papierkorb gelegt** · **wiederhergestellt** · **endgültig gelöscht** | „gelöscht“ für etwas, das im Papierkorb liegt |
 
+- **Status-Verben** (TX-02): ein Wort je Zustand — der Knopf heißt wie der Schritt, der Status wie sein
+  Ergebnis: „Lösen“ → „Gelöst“, „Schließen“ → „Geschlossen“, „Wieder öffnen“ → „Offen“. „Abschließen“
+  entfällt; Dialogtitel und Knopf sagen dasselbe Verb („Ticket lösen?“ / „Lösen“).
+- **Apps** (TX-11): „Apps“ ist das Wort für die Anwendungen des Stacks, auch in Sätzen („in allen Apps“).
+  Im Text steht der Anzeigename der App („Service Desk“, „Dokumentation“), nie das interne Kürzel
+  („in tickets“, „in doku“) — `stack.appName(slug)` im Browser, `appName(slug)` aus `@emha/stack-core/app-names`
+  auf dem Server (Zähler `app-kuerzel`, Abschnitt 8).
+- **Papierkorb** (TX-12): Was wiederherstellbar ist, wurde „in den Papierkorb gelegt“ (Verlauf, Meldung,
+  Protokoll), nicht „gelöscht“; zurück heißt „wiederhergestellt“; „endgültig gelöscht“ nur für das
+  unwiderrufliche Löschen aus dem Papierkorb.
 - **Status-Wörter** groß und immer mit Zeichen: „✓ Aktiv", „✕ Fehler", „! Überfällig", „– Offen"
   (siehe 5).
 - **Umlaute immer echt** (ä, ö, ü, ß) — nie „ae/oe/ue/ss" als Ersatz, auch nicht in Meldungen,
