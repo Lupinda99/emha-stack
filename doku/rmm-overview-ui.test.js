@@ -343,8 +343,10 @@ test("Geräte-Überblick: die Karte Aktivitäten kommt aus dem Feed (deutsche Te
   const overview = dp.slice(dp.indexOf("function dpRenderOverview("), dp.indexOf("function dpAgentShortcutsHtml"));
   assert.ok(overview.includes('renderDeviceActivityCard(activityCard, ctx.customerId, ctx.dev)'));
   // Der Rückfall zeigt nie „command-created“ oder einen Befehlscode.
-  const words = dp.slice(dp.indexOf("const DP_AUDIT_WORDS"), dp.indexOf("function dpFeedHtml"));
-  for (const code of ["command-created", "alert-noted", "alert-ticket", "remote-session"]) assert.ok(words.includes(`"${code}": "`), code);
+  const words = dp.slice(dp.indexOf("// Befehls-Einträge tragen Befehlscode"), dp.indexOf("function dpFeedHtml"));
+  // Die Wörter kommen als `label` vom Server (eine Quelle, TX-12): jeder dieser Codes hat dort eine Überschrift.
+  const heading = require("./lib/rmm-overview-text").auditActionHeading;
+  for (const code of ["command-created", "alert-noted", "alert-ticket", "remote-session"]) assert.notEqual(heading(code), "Geändert", code);
   const detail = new Function(`${words.slice(words.indexOf("function dpFeedDetail"))}; return dpFeedDetail;`)();
   assert.equal(detail({ action: "command-created", detail: 'SERVICE_LIST {"x":1} [check]' }), "");
   assert.equal(detail({ action: "command-created", detail: "RESTART_SERVICE" }), "");

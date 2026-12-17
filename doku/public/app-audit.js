@@ -124,38 +124,11 @@ async function renderDuplicatesScreen(container, customerId, rt) {
 // das Ablauf-Dashboard benutzt dieselbe Abfrage serverseitig weiter.
 
 // --- Änderungsverlauf (audit log) ---
-const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted: "gelöscht", exported: "exportiert",
-  denied: "abgelehnt", error: "fehlgeschlagen", enrolled: "registriert", received: "eingegangen", reviewed: "geprüft",
-  discarded: "verworfen", msi_downloaded: "Installationspaket geladen",
-  // Neu 2026-09-22: der Agent meldet sich bei der Deinstallation selbst ab (AP-5), ein
-  // aufgedecktes Passwort hinterlässt eine Spur (AP-7), und der Massenwiderruf eines
-  // Enrollment-Profils ist eine eigene Handlung (AP-8).
-  deregistered: "abgemeldet", "secret-revealed": "Passwort angesehen", "secret-copied": "Passwort kopiert", "revoke-agents": "Agenten gesperrt",
-  revoked: "widerrufen" };
+// Wörter für Handlung und Gegenstand kommen vom Server (lib/rmm-overview-text.js, GET /api/audit-log: title, filters) – eine Quelle (TX-12).
 // Ergebnis eines Eintrags (seit Migration 006). "ok" wird nicht angezeigt — das ist der Normalfall.
 const AUDIT_RESULT_LABELS = { denied: "abgelehnt", error: "Fehler" };
-const AUDIT_ENTITY_LABELS = {
-  customer: "Kunde",
-  rack: "Schrank",
-  device: "Gerät",
-  connection: "Verbindung",
-  network_overview: "Netzwerk-Übersicht",
-  general_device: "Gerät (allgemein)",
-  user: "Benutzer",
-  provider: "Provider",
-  access_credential: "Zugangsdaten",
-  license: "Lizenz",
-  vlan: "VLAN",
-  location: "Standort",
-  wlan: "WLAN",
-  note: "Notiz",
-  tag: "Tag",
-};
-
 function auditRowHtml(e, showCustomer) {
   const when = window.stackFormat.dateTimeSeconds(e.created_at);
-  const entityLabel = AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type);
-  const actionLabel = AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action);
   // Ergebnis als Text UND Farbe (nicht nur Farbe — Regel aus dem Barrierefreiheits-Durchgang).
   const resultLabel = AUDIT_RESULT_LABELS[e.result];
   const resultHtml = resultLabel ? ` <span class="audit-result audit-result-${escapeHtml(e.result)}">${resultLabel}</span>` : "";
@@ -166,7 +139,7 @@ function auditRowHtml(e, showCustomer) {
   if (e.source_ip) traceParts.push(escapeHtml(e.source_ip));
   return `<div class="list-row">
     <div>
-      <div class="name">${entityLabel} "${escapeHtml(e.entity_name)}" ${actionLabel}${resultHtml}${
+      <div class="name">${escapeHtml(e.title || `${e.entity_name || "Eintrag"} geändert`)}${resultHtml}${
     showCustomer && e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ""
   }</div>
       <div class="meta">${when} · ${escapeHtml(e.actor)}${e.detail ? " · " + escapeHtml(e.detail) : ""}${
@@ -210,7 +183,7 @@ async function renderAuditLog(customerId, query) {
   if (f.requestId) apiQuery.set("request_id", f.requestId);
   for (const k of ["q", "entity", "action", "days"]) if (f[k]) apiQuery.set(k, String(f[k]));
   apiQuery.set("offset", String((page - 1) * AUDIT_LOG_PAGE_SIZE));
-  const [{ entries, hasMore, total }, customer] = await Promise.all([
+  const [{ entries, hasMore, total, filters }, customer] = await Promise.all([
     api(`/api/audit-log?${apiQuery}`),
     customerId ? api(`/api/customers/${customerId}`).then((r) => r.customer) : Promise.resolve(null),
   ]);
@@ -224,9 +197,9 @@ async function renderAuditLog(customerId, query) {
       <label for="audit-q" class="sr-only">Suchtext</label>
       <input id="audit-q" type="search" placeholder="Suche nach Name, Person, Notiz" value="${escapeHtml(f.q)}" maxlength="100">
       <label for="audit-entity" class="sr-only">Gegenstand</label>
-      <select id="audit-entity">${opt("", "Alle Gegenstände", f.entity)}${Object.entries(AUDIT_ENTITY_LABELS).map(([k, l]) => opt(k, l, f.entity)).join("")}</select>
+      <select id="audit-entity">${opt("", "Alle Gegenstände", f.entity)}${((filters && filters.entities) || []).map((o) => opt(o.value, o.label, f.entity)).join("")}</select>
       <label for="audit-action" class="sr-only">Handlung</label>
-      <select id="audit-action">${opt("", "Alle Handlungen", f.action)}${Object.entries(AUDIT_ACTION_LABELS).map(([k, l]) => opt(k, l, f.action)).join("")}</select>
+      <select id="audit-action">${opt("", "Alle Handlungen", f.action)}${((filters && filters.actions) || []).map((o) => opt(o.value, o.label, f.action)).join("")}</select>
       <label for="audit-days" class="sr-only">Zeitraum</label>
       <select id="audit-days">${AUDIT_DAY_RANGES.map(([d, l]) => opt(d, l, f.days)).join("")}</select>
       ${filtered ? `<a class="btn btn-ghost btn-sm" href="${auditHash(customerId, {}, 1)}">Filter zurücksetzen</a>` : ""}

@@ -28,7 +28,6 @@
   const ACTIVITY_LIMIT = 5;
   const SEVERITY_WORDS = { critical: "Kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
   const ALERT_STATE_WORDS = { open: "offen", acknowledged: "bestätigt" };
-  const AUDIT_WORDS = { created: "Angelegt", updated: "Geändert", deleted: "Gelöscht", trashed: "In den Papierkorb gelegt", restored: "Wiederhergestellt", merged: "Zusammengeführt", imported: "Importiert" };
 
   // Adresse der Geräteakte: Doku-Gerät #/kunden/<id>/geraete/<n>, Schrankgerät …/geraete/r<n> (wie
   // device-page-ui.js pageHref und app.js route()).
@@ -147,7 +146,7 @@
   function defaultFeedHtml(items, env) {
     if (!items.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
     return `<ul class="feed-list">${items.map((x) => `<li>
-      <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><strong>${esc(AUDIT_WORDS[x.action] || x.action)}</strong><time datetime="${esc(String(x.created_at))}">${esc(env.time(x.created_at))}</time></div>
+      <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><strong>${esc(x.label || x.action)}</strong><time datetime="${esc(String(x.created_at))}">${esc(env.time(x.created_at))}</time></div>
       <p>${esc([x.detail, x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
     </li>`).join("")}</ul>`;
   }

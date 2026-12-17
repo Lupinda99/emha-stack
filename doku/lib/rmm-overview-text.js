@@ -419,9 +419,17 @@ const AUDIT_ACTION = {
   "signing-key-added": "Signierschlüssel registriert", "signing-key-revoked": "Signierschlüssel widerrufen", "trustlist-uploaded": "Vertrauensliste hochgeladen",
   "command-signed": "signiert", "command-unsigned": "ohne Signatur freigegeben", "signature-rejected": "Signatur abgelehnt", "version-signed": "Version signiert",
 };
+// Was in den Papierkorb wandert (trash.moveToTrash): dort heißt „deleted“ im Verlauf „in den Papierkorb gelegt“, nicht „gelöscht“
+// (TX-12) – wiederherstellbar ist es, endgültig weg erst nach der Frist (purged: „endgültig gelöscht“). Alles andere (Dokumentvorlage,
+// Asset-Typ, Beziehung, Regeln …) ist wirklich weg und heißt weiter „gelöscht“.
+const AUDIT_TRASHED_ENTITIES = new Set([
+  "customer", "rack", "device", "connection", "general_device", "general_devices", "user", "it_user", "it_users", "access_credential",
+  "access_credentials", "license", "vlan", "location", "wlan", "asset", "document",
+]);
 // Aktionen mit Vorsilbe: rejected-<Grund> (abgelehnte Agent-Anfrage).
-function auditActionLabel(action) {
+function auditActionLabel(action, entityType) {
   const a = String(action || "");
+  if ((a === "deleted" || a === "delete") && AUDIT_TRASHED_ENTITIES.has(String(entityType || ""))) return "in den Papierkorb gelegt";
   if (AUDIT_ACTION[a]) return AUDIT_ACTION[a];
   if (a.startsWith("rejected-")) return "abgelehnt";
   return "geändert";
@@ -431,9 +439,36 @@ function auditActionLabel(action) {
 // device-page-ui.js dpFeedHtml): dieselbe Quelle wie der Feed der Aktivitäten (AUDIT_ACTION), mit großem Anfangs-
 // buchstaben. Was dort nicht steht, heißt „Geändert“ — nie der rohe Schlüssel („maintenance-started“, Nachbesserung
 // Welle G; der Browser hat keine zweite Wörterliste für neue Aktionen).
-function auditActionHeading(action) {
-  const word = auditActionLabel(action);
+// Ohne den Gegenstand daneben braucht ein Wort mehr Zusammenhang („angelegt“ allein sagt bei einem Befehl nichts): diese
+// Überschriften ersetzen das Einzelwort. Die einzige Quelle für Geräteseite, Scan-Seite und Verlauf (TX-12) – im Browser gibt es
+// keine zweite Wörterliste.
+const AUDIT_HEADING = {
+  command: "Befehl", "command-created": "Befehl angelegt", "command-cancelled": "Befehl abgebrochen", "command-success": "Befehl erledigt",
+  "command-failed": "Befehl fehlgeschlagen", "command-warning": "Befehl mit Warnung erledigt", "command-expired": "Befehl abgelaufen",
+  "alert-noted": "Alarm: Notiz ergänzt", "alert-ticket": "Alarm: Ticket angelegt", "alert-opened": "Alarm geöffnet",
+  "alert-acknowledged": "Alarm bestätigt", "alert-resolved": "Alarm aufgelöst", "remote-session": "Fernsteuerung",
+};
+function auditActionHeading(action, entityType) {
+  if (AUDIT_HEADING[String(action || "")]) return AUDIT_HEADING[String(action)];
+  const word = auditActionLabel(action, entityType);
   return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+// Auswahl der Filter auf der Verlaufsseite: Gegenstände und Handlungen mit denselben Wörtern wie im Feed (eine Quelle, kein
+// Abbild im Browser). „deleted“ steht hier für beides, weil der Filter nach dem Schlüssel sucht.
+const AUDIT_FILTER_ENTITIES = ["customer", "rack", "device", "connection", "general_device", "user", "provider", "access_credential", "license", "vlan",
+  "location", "wlan", "note", "tag", "document", "asset"];
+const AUDIT_FILTER_ACTIONS = ["created", "updated", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
+  "reviewed", "discarded", "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoked"];
+function auditFilterOptions() {
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  return {
+    entities: AUDIT_FILTER_ENTITIES.map((value) => ({ value, label: AUDIT_ENTITY[value] || value })),
+    actions: AUDIT_FILTER_ACTIONS.map((value) => ({
+      value,
+      label: value === "deleted" ? "Gelöscht oder in den Papierkorb gelegt" : value === "denied" ? "Abgelehnt" : cap(AUDIT_ACTION[value] || value),
+    })),
+  };
 }
 
 // --- Details der Verlaufseinträge eines Geräts (Nachbesserung Welle J, Befund 5) ---------------------------------------------
@@ -612,7 +647,7 @@ function deviceEventActivity(r) {
 function auditActivity(r) {
   if (r.entity_type === "rmm_commands" && (r.action === "command-created" || r.action === "command-cancelled")) return commandAuditActivity(r);
   const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
-  const action = auditActionLabel(r.action);
+  const action = auditActionLabel(r.action, r.entity_type);
   const name = clean(r.entity_name, 120);
   const title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   const failed = r.result === "error";
@@ -632,5 +667,5 @@ module.exports = {
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity, deviceEventActivity, DEVICE_EVENT_TITLE,
   AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
-  auditActionLabel, auditActionHeading, auditDetailText, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  auditActionLabel, auditActionHeading, auditFilterOptions, AUDIT_TRASHED_ENTITIES, auditDetailText, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };

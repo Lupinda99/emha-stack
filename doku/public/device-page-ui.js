@@ -1284,15 +1284,7 @@ function dpAlarmsCardHtml(ctx) {
   </section>`;
 }
 
-const DP_AUDIT_WORDS = {
-  created: "Angelegt", updated: "Geändert", deleted: "Gelöscht", trashed: "In den Papierkorb gelegt", restored: "Wiederhergestellt",
-  merged: "Zusammengeführt", linked: "Verknüpft", unlinked: "Verknüpfung gelöst", imported: "Importiert",
-  "secret-revealed": "Kennwort angezeigt", "secret-copied": "Kennwort kopiert", command: "Befehl", "command-cancelled": "Befehl abgebrochen",
-  approved: "Freigegeben", quarantined: "In Quarantäne", revoked: "Gesperrt",
-  "command-created": "Befehl angelegt", "alert-noted": "Alarm: Notiz ergänzt", "alert-ticket": "Alarm: Ticket angelegt",
-  "alert-opened": "Alarm geöffnet", "alert-acknowledged": "Alarm bestätigt", "alert-resolved": "Alarm behoben", "remote-session": "Fernsteuerung",
-  "command-success": "Befehl erledigt", "command-failed": "Befehl fehlgeschlagen", "command-warning": "Befehl mit Warnung erledigt", "command-expired": "Befehl abgelaufen",
-};
+// Die Überschrift je Eintrag liefert der Server als `label` (lib/rmm-overview-text.js auditActionHeading) – eine Quelle, keine Tabelle hier (TX-12).
 // Befehls-Einträge tragen Befehlscode und Parameter als Rohtext („SERVICE_LIST {…} [check]“): ohne rmm.view nur der Rest.
 function dpFeedDetail(x) {
   const d = String(x.detail || "");
@@ -1304,7 +1296,7 @@ function dpFeedHtml(audit, limit) {
   if (!items.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
   const P = window.dokuDevicePage;
   return `<ul class="feed-list">${items.map((x) => `<li>
-    <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(DP_AUDIT_WORDS[x.action] || x.label || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
+    <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(x.label || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
     <p>${escapeHtml([dpFeedDetail(x), x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
   </li>`).join("")}</ul>`;
 }

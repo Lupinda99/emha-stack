@@ -21,6 +21,31 @@ test("auditActionHeading: die vier Wartungsaktionen heißen wie im Feed, groß g
   assert.equal(text.auditActionHeading("maintenance-series-ended"), "Wartungsserie beendet");
 });
 
+test("Papierkorb-Wörter (TX-12): deleted heißt „in den Papierkorb gelegt“, wo es einen Papierkorb gibt – sonst „gelöscht“", () => {
+  for (const e of ["customer", "general_device", "asset", "document", "vlan", "connection"]) assert.equal(text.auditActionLabel("deleted", e), "in den Papierkorb gelegt", e);
+  for (const e of ["document_template", "asset_type", "relation", "rmm_sync_field_rules", undefined]) assert.equal(text.auditActionLabel("deleted", e), "gelöscht", String(e));
+  assert.equal(text.auditActionHeading("deleted", "customer"), "In den Papierkorb gelegt");
+  assert.equal(text.auditActionLabel("purged", "customer"), "endgültig gelöscht");
+  assert.equal(text.auditActionLabel("restored", "asset"), "wiederhergestellt");
+  assert.equal(text.auditActivity({ entity_type: "general_device", entity_name: "PC-01", action: "deleted" }).title, "Gerät „PC-01“ in den Papierkorb gelegt");
+  assert.equal(text.auditActivity({ entity_type: "asset_type", entity_name: "Switch", action: "deleted" }).title, "Asset-Typ „Switch“ gelöscht");
+});
+
+test("Geräteüberschriften: Befehle und Alarme tragen ihren Gegenstand im Wort", () => {
+  for (const [a, w] of [["command-created", "Befehl angelegt"], ["command-success", "Befehl erledigt"], ["alert-noted", "Alarm: Notiz ergänzt"], ["alert-opened", "Alarm geöffnet"], ["remote-session", "Fernsteuerung"]]) assert.equal(text.auditActionHeading(a), w, a);
+});
+
+test("Verlauf: die Filterwörter kommen vom Server und sind dieselben wie im Feed", () => {
+  const f = text.auditFilterOptions();
+  assert.ok(f.entities.length >= 10 && f.actions.length >= 10);
+  assert.ok(f.entities.every((o) => o.label && o.label !== o.value), "jeder Gegenstand hat ein deutsches Wort");
+  assert.ok(f.actions.every((o) => o.label && o.label !== o.value), "jede Handlung hat ein deutsches Wort");
+  assert.equal(f.actions.find((o) => o.value === "deleted").label, "Gelöscht oder in den Papierkorb gelegt");
+  const src = read("public", "app-audit.js");
+  assert.ok(!/AUDIT_ACTION_LABELS|AUDIT_ENTITY_LABELS/.test(src), "keine zweite Wörterliste im Browser");
+  assert.ok(!/AUDIT_WORDS/.test(read("public", "scan-ui.js")), "auch die Scan-Seite hat keine eigene Liste");
+});
+
 test("auditActionHeading: unbekannt heißt „Geändert“, abgelehnte Anfragen „Abgelehnt“ — nie der rohe Schlüssel", () => {
   assert.equal(text.auditActionHeading("irgendwas-neues"), "Geändert");
   assert.equal(text.auditActionHeading(undefined), "Geändert");
@@ -40,31 +65,32 @@ test("jede Wartungsaktion, die der Server in den Verlauf schreibt, hat ein Wort 
 // dpFeedHtml und die Tabelle der Seite aus dem Quelltext, mit Ersatz für Browser-Dinge.
 function loadFeed() {
   const src = read("public", "device-page-ui.js");
-  const words = src.slice(src.indexOf("const DP_AUDIT_WORDS"), src.indexOf("function dpFeedHtml"));
+  const words = src.slice(src.indexOf("function dpFeedDetail"), src.indexOf("function dpFeedHtml"));
   const feed = src.slice(src.indexOf("function dpFeedHtml"), src.indexOf("// Mit rmm.view speist der Feed"));
   const escapeHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const window = { dokuDevicePage: { feedTime: () => "gerade eben" }, stackFormat: { dateTimeSeconds: (v) => String(v) } };
   return new Function("escapeHtml", "window", `${words}\n${feed}\nreturn dpFeedHtml;`)(escapeHtml, window);
 }
 
-test("Seite: dpFeedHtml zeigt das Wort des Servers statt des Schlüssels; die eigene Tabelle der Seite hat Vorrang", () => {
+test("Seite: dpFeedHtml zeigt das Wort des Servers statt des Schlüssels; die Seite hat keine eigene Tabelle mehr (TX-12)", () => {
   const dpFeedHtml = loadFeed();
   const html = dpFeedHtml([
     { action: "maintenance-started", label: "Wartung gestartet", detail: "Wartung (Gerät) bis 02.10.2026, 12:00:00", actor: "anna", created_at: "2026-10-02T10:00:00Z" },
     { action: "maintenance-series-deleted", label: "Wartungsserie gelöscht", detail: "Serie gelöscht", actor: "anna", created_at: "2026-10-02T09:00:00Z" },
-    { action: "command-created", label: "Angelegt", detail: "RESTART_SERVICE", actor: "anna", created_at: "2026-10-02T08:00:00Z" },
+    { action: "command-created", label: "Befehl angelegt", detail: "RESTART_SERVICE", actor: "anna", created_at: "2026-10-02T08:00:00Z" },
     { action: "updated", label: "Geändert", detail: "IP geändert", actor: "anna", created_at: "2026-10-02T07:00:00Z" },
   ], 15);
   assert.match(html, /<b>Wartung gestartet<\/b>/);
   assert.match(html, /<b>Wartungsserie gelöscht<\/b>/);
-  assert.match(html, /<b>Befehl angelegt<\/b>/, "die Tabelle der Seite hat Vorrang vor dem Wort „Angelegt“");
+  assert.match(html, /<b>Befehl angelegt<\/b>/, "die Seite zeigt genau das Wort des Servers");
+  assert.ok(!/DP_AUDIT_WORDS/.test(read("public", "device-page-ui.js")), "keine zweite Wörterliste im Browser");
   assert.match(html, /<b>Geändert<\/b>/);
   assert.ok(!/maintenance-/.test(html), "kein roher Schlüssel");
 });
 
-test("Seite: ein älterer Server ohne label verhält sich wie vorher", () => {
+test("Seite: ein älterer Server ohne label zeigt den Schlüssel", () => {
   const dpFeedHtml = loadFeed();
-  assert.match(dpFeedHtml([{ action: "created", detail: "x", actor: "a", created_at: "2026-10-02T10:00:00Z" }], 5), /<b>Angelegt<\/b>/);
+  assert.match(dpFeedHtml([{ action: "created", detail: "x", actor: "a", created_at: "2026-10-02T10:00:00Z" }], 5), /<b>created<\/b>/);
   assert.match(dpFeedHtml([{ action: "maintenance-ended", detail: "x", actor: "a", created_at: "2026-10-02T10:00:00Z" }], 5), /<b>maintenance-ended<\/b>/);
 });
 
@@ -72,6 +98,6 @@ test("Server: Geräte-Detail und Scan-Seite schicken die Überschrift aus dersel
   // Die Detailroute steht seit der Nachbesserung Welle H in lib/device-detail-routes.js (routes/devices-overview.js
   // registriert sie nur, seit Welle 3 M7 an der Stelle, an der sie vorher in server.js stand).
   assert.match(read("routes", "devices-overview.js"), /require\("\.\.\/lib\/device-detail-routes"\)\.register\(app,/);
-  assert.match(read("lib", "device-detail-routes.js"), /audit: audit\.map\(\(r\) => \(\{ \.\.\.r, label: auditActionHeading\(r\.action\), detail: auditDetailText\(r\) \}\)\)/);
-  assert.match(read("lib", "scan-routes.js"), /label: auditActionHeading\(r\.action\)/);
+  assert.match(read("lib", "device-detail-routes.js"), /audit: audit\.map\(\(r\) => \(\{ \.\.\.r, label: auditActionHeading\(r\.action, r\.entity_type\), detail: auditDetailText\(r\) \}\)\)/);
+  assert.match(read("lib", "scan-routes.js"), /label: auditActionHeading\(r\.action, r\.entity_type\)/);
 });

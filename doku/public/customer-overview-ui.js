@@ -284,7 +284,7 @@ function coLicensesCardHtml(customerId, licenses) {
 // Ein Eintrag des Verlaufs als deutscher Satz (Text vom Server, derselbe wie im Feed der Aktivitäten). Ein Befehl ohne eigenen
 // Namen („Befehl angelegt: Befehl") nennt stattdessen sein Ziel und seinen Anlass.
 function coRecentText(e) {
-  if (!e.title) return `${AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type)} „${escapeHtml(e.entity_name)}" ${AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action)}`;
+  if (!e.title) return `Eintrag „${escapeHtml(e.entity_name)}“ geändert`;
   const generic = /: Befehl$/.test(e.title);
   const title = generic ? e.title.replace(/: Befehl$/, "") : e.title;
   const who = e.entity_name && !title.includes(e.entity_name) ? ` · ${e.entity_name}` : "";

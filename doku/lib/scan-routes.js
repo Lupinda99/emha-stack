@@ -68,7 +68,7 @@ const SECRET_COUNT_SQL = `
 
 // Verlauf der Doku-Geräte: lib/device-audit.js (dieselbe Abfrage wie die Geräteseite), nur die letzten fünf.
 const RACK_ACTIVITY_SQL = `
-  SELECT action, detail, actor, created_at FROM audit_log
+  SELECT action, entity_type, detail, actor, created_at FROM audit_log
    WHERE customer_id = $1 AND entity_type = 'device' AND entity_name = $2
    ORDER BY created_at DESC LIMIT ${ACTIVITY_LIMIT}`;
 
@@ -110,7 +110,7 @@ async function loadScan(pool, token, { rmm = false } = {}) {
   };
 
   if (isGeneral) {
-    const tasks = [deviceAudit.rows(pool, { customerId: row.customer_id, name: row.name, deviceId: row.id, rmm, limit: ACTIVITY_LIMIT })];
+    const tasks = [deviceAudit.rows(pool, { customerId: row.customer_id, name: row.name, deviceId: row.id, rmm, limit: ACTIVITY_LIMIT, columns: "action, detail, actor, created_at, entity_type" })];
     if (rmm) tasks.push(pool.query(AGENT_SQL, [row.id]), pool.query(ALERTS_SQL, [row.id]), pool.query(SECRET_COUNT_SQL, [row.id]));
     const [activity, agent, alerts, secrets] = await Promise.all(tasks);
     out.activity = activity.map(activityOf);
@@ -132,7 +132,7 @@ async function loadScan(pool, token, { rmm = false } = {}) {
 }
 
 // `label`: deutsche Überschrift aus derselben Quelle wie der Feed der Aktivitäten (lib/rmm-overview-text.js).
-const activityOf = (r) => ({ action: r.action, label: auditActionHeading(r.action), detail: auditDetailText(r), actor: r.actor, created_at: r.created_at });
+const activityOf = (r) => ({ action: r.action, label: auditActionHeading(r.action, r.entity_type), detail: auditDetailText(r), actor: r.actor, created_at: r.created_at });
 const alertOf = (r) => ({ id: r.id, title: r.title, severity: r.severity, status: r.status, opened_at: r.opened_at });
 
 function register(app, { pool, hasPermission, rateLimit, currentUser }) {

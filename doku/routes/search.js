@@ -8,6 +8,7 @@ const documentsRoutes = require("../documents-routes");
 const assetsRoutes = require("../assets-routes");
 const searchLinks = require("../lib/search-links");
 const { unrestricted } = require("../lib/rmm-scope");
+const overviewText = require("../lib/rmm-overview-text");
 
 module.exports = function register(app, deps) {
   const { RECORD_TYPE_REGISTRY, getPermissions, hasPermission, headerUtf8, isAdminReq, pool, serviceAuth,
@@ -311,7 +312,9 @@ module.exports = function register(app, deps) {
     );
     // source_ip nur fuer Admins (Kap. 163: Herkunftsdaten sind personenbeziehbar).
     if (!isAdminReq(req)) for (const r of rows) r.source_ip = "";
-    res.json({ entries: rows, hasMore: offset + rows.length < total, total, pageSize: AUDIT_LOG_PAGE_SIZE, offset });
+    // Zeilentext und Filterwörter kommen vom Server (lib/rmm-overview-text.js, eine Quelle): „in den Papierkorb gelegt“ statt „gelöscht“ (TX-12).
+    const entries = rows.map((r) => ({ ...r, title: overviewText.auditActivity({ ...r, result: "ok" }).title }));
+    res.json({ entries, hasMore: offset + rows.length < total, total, pageSize: AUDIT_LOG_PAGE_SIZE, offset, filters: overviewText.auditFilterOptions() });
   });
 
 
