@@ -69,7 +69,10 @@ test("Trefferfläche: --hit-min 24 px, unter 640 px/Finger 44 px; ::after mittig
   const lists = [...b.matchAll(/:where\(([^{]*?)\)(::after)? \{/g)].filter((m) => m[1].includes("summary"));
   assert.equal(lists.length, 2);
   assert.equal(lists[0][1], lists[1][1], "Bezugsrahmen und Fläche haben dieselbe Liste");
-  for (const sel of ["summary:not(.fold:not(.is-plain) > summary)", ".card-head a", ".page-crumbs a", ".crumb a", ".hit-area"]) assert.ok(lists[0][1].includes(sel), sel);
+  for (const sel of ["summary:not(.fold:not(.is-plain) > summary)", ".card-head a", ".crumb a", ".hit-area"]) assert.ok(lists[0][1].includes(sel), sel);
+  // .page-crumbs schneidet mit overflow: hidden (Ellipse) jede Fläche ab, und das ::after kostete dort am Desktop die
+  // Subpixel-Kantenglättung (doku 1440 nicht mehr pixelgleich) – deshalb nicht in der Liste.
+  assert.doesNotMatch(lists[0][1], /page-crumbs/);
   // .row-link nie: sein ::after spannt die Zeile auf, position: relative am Link würde die Fläche auf den Link schrumpfen
   assert.doesNotMatch(lists[0][1], /row-link/);
   assert.match(b, /inset-block: min\(0px, calc\(\(100% - var\(--hit-min\)\) \/ 2\)\);/);

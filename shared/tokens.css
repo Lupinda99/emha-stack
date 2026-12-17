@@ -1544,10 +1544,10 @@ legend.sr-only {
    überall ≥ 44 px. Pfad-Links (.page-crumbs, .crumb) gehören dazu: 15–19 px hoch. Eigene kleine Links in Apps: Klasse `.hit-area` statt eigener Regel. */
 :root { --hit-min: 24px; }
 @media (max-width: 640px), (pointer: coarse) { :root { --hit-min: 44px; } }
-:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area) {
+:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .crumb a, .hit-area) {
   position: relative;
 }
-:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .page-crumbs a, .crumb a, .hit-area)::after {
+:where(summary:not(.fold:not(.is-plain) > summary), .card-head a, .crumb a, .hit-area)::after {
   content: "";
   position: absolute;
   inset-block: min(0px, calc((100% - var(--hit-min)) / 2));
