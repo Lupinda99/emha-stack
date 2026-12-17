@@ -61,7 +61,7 @@ async function renderFeatureFlags() {
     const { defaultOn, on } = stateOf(key, def);
     if (key === "patch_rollout") {
       // Die Patch-Notbremse schaltet man global in Windows Update, je Kunde beim Kunden — hier nur der Zustand mit Link.
-      return `${on ? `<span class="st-text st-ok"><span aria-hidden="true">✓</span> an</span>` : `<span class="st-text st-crit"><span aria-hidden="true">✕</span> Notbremse gezogen</span>`}
+      return `${on ? `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> an</span>` : `<span class="st-text st-crit"><span aria-hidden="true">✕</span> Notbremse gezogen</span>`}
         <a class="text-sm" href="#/rmm/updates">In Windows Update ändern</a>`;
     }
     const mayChange = editable && !(def.killSwitch && !on && !can("rmm.notaus.loesen"));

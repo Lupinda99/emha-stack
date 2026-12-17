@@ -43,7 +43,7 @@ test("Zustände mit Zeichen und Wort", () => {
   assert.deepEqual(U.batteryView(hw({ battery: { present: true, healthPercent: 41 } })), { kind: "fail", word: "41 % — verbraucht" });
   assert.equal(U.batteryView(hw({ battery: { present: true, healthPercent: 87 } })).kind, "ok");
   assert.equal(U.batteryView(hw({ battery: { present: false } })).word, "kein Akku");
-  assert.match(U.stateHtml("ok", "an"), /^<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> an<\/span>$/);
+  assert.match(U.stateHtml("ok", "an"), /^<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓<\/span> an<\/span>$/);
   assert.match(U.stateHtml("quatsch", "x"), /st-none/);
 });
 
@@ -86,7 +86,7 @@ test("Laufwerke und Adapter: Typ, Anschluss, Firmware; verbunden/getrennt mit Wo
   const d = U.disksHtml(resp());
   for (const s of ["KIOXIA KXG80ZNV512G", "NVMe", "AEGA0102", "DEMO-NVME1", "477 GB"]) assert.ok(d.includes(s), s);
   const n = U.nicsHtml(resp());
-  assert.match(n, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> verbunden, 1,2 Gbit\/s<\/span>/);
+  assert.match(n, /<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓<\/span> verbunden, 1,2 Gbit\/s<\/span>/);
   assert.match(n, /<span class="st-text st-none"><span aria-hidden="true">–<\/span> getrennt<\/span>/);
   assert.match(n, /02:AA:BB:CC:DD:EE/);
   assert.match(n, /23\.60\.0\.10/);

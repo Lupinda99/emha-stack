@@ -58,7 +58,7 @@
   function alertsSummary(data) {
     const alerts = data.rmm && data.rmm.alerts;
     if (!alerts) return "";
-    if (!alerts.total) return `<span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme</span>`;
+    if (!alerts.total) return `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> Keine offenen Alarme</span>`;
     const severe = alerts.items.some((a) => a.severity === "critical" || a.severity === "error");
     const word = alerts.total === 1 ? "1 offener Alarm" : `${alerts.total} offene Alarme`;
     return `<span class="${severe ? "st-text st-crit" : "st-text st-warn"}"><span aria-hidden="true">${severe ? "✕" : "!"}</span> ${word}</span>`;

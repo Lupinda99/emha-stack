@@ -358,7 +358,7 @@ function rmmCustomerStopState(flag, own, stops) {
   const ownOff = own && own.enabled === false;
   const text = ownOff
     ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> beim Kunden ausgelöst</span>`
-    : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> beim Kunden nicht ausgelöst</span>`;
+    : `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> beim Kunden nicht ausgelöst</span>`;
   const extra = other.length
     ? `<div class="text-xs muted">Außerdem aus: ${escapeHtml(other.map((x) => (x.scope === "global" ? "für alle Kunden" : x.where || x.scope)).join(", "))}</div>`
     : "";
