@@ -60,7 +60,7 @@ function createHibpHandler({ lookup, log = console } = {}) {
       res.set("Cache-Control", "private, no-store");
       res.json({ prefix: prefix.toUpperCase(), suffixes });
     } catch (err) {
-      log.warn(`hibp: Abfrage fehlgeschlagen (${err && err.name === "AbortError" ? "Timeout" : (err && err.message) || "Fehler"})`);
+      log.warn(`hibp: Abfrage fehlgeschlagen (${err && err.name === "AbortError" ? "Timeout" : (err && err.message) || "unbekannt"})`);
       res.status(503).json({ error: UNAVAILABLE });
     }
   };

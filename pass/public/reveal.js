@@ -32,7 +32,7 @@
   btn.addEventListener("click", async () => {
     errorEl.hidden = true;
     btn.disabled = true;
-    btn.textContent = "Wird geladen …";
+    btn.textContent = stackText.LOADING;
     try {
       const res = await fetch(`/s/${id}/reveal`, {
         method: "POST",
@@ -57,22 +57,11 @@
       valueInput.value = plain;
       metaEl.textContent = "Dieses Geheimnis wurde soeben angezeigt.";
 
-      eyeBtn.addEventListener("click", () => {
-        const showing = valueInput.type === "text";
-        valueInput.type = showing ? "password" : "text";
-        eyeBtn.title = showing ? "Anzeigen" : "Verbergen";
-      });
-      copyBtn.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(plain);
-          const original = copyBtn.innerHTML;
-          copyBtn.innerHTML =
-            '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-          setTimeout(() => (copyBtn.innerHTML = original), 1200);
-        } catch (e) {
-          copyBtn.title = "Kopieren fehlgeschlagen";
-        }
-      });
+      eyeBtn.innerHTML = stackIcon("eye");
+      copyBtn.innerHTML = stackIcon("copy");
+      // Aufdecken und Kopieren über shared/copy.js: aria-pressed, Ansage, nach 30 s wieder maskiert.
+      stackReveal(eyeBtn, valueInput);
+      copyBtn.addEventListener("click", () => stackCopy(copyBtn, plain, { announce: "Geheimnis kopiert" }));
     } catch (e) {
       // Decryption itself failed (falscher Schlüssel/Fragment beschädigt) — die Antwort vom
       // Server war gültig, aber der lokale Entschlüsselungsschritt ist gescheitert.

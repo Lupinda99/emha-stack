@@ -2,19 +2,15 @@
 // siehe lib/generators.js): kein fetch mit dem erzeugten Wert. Der optionale Verlauf (lib/history.js)
 // ist opt-in, standardmäßig aus, lokal verschlüsselt und jederzeit löschbar — siehe dortiger Kommentar.
 const view = document.getElementById("view");
-const dialogOverlay = document.getElementById("dialog-overlay");
-const dialogContent = document.getElementById("dialog-content");
+// Ladewort der Startansicht (im HTML leer, das Wort kommt aus der gemeinsamen Konstante).
+const bootLoading = document.getElementById("boot-loading");
+if (bootLoading) bootLoading.textContent = stackText.LOADING;
 
-const COPY_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
-const CHECK_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-const QR_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"></path></svg>';
-const TRASH_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-const EYE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+// Zeichen aus dem gemeinsamen Satz (shared/icons.js). Ein QR-Zeichen gibt es dort nicht: eigenes Zeichen im selben Rahmen.
+const COPY_ICON = stackIcon("copy");
+const QR_ICON = stackIcon.svg('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h3M20 20v.01"/>');
+const TRASH_ICON = stackIcon("trash", 14);
+const EYE_ICON = stackIcon("eye");
 
 function escapeHtml(str) {
   const d = document.createElement("div");
@@ -22,17 +18,10 @@ function escapeHtml(str) {
   return d.innerHTML;
 }
 
-async function copyToClipboard(btn, text) {
-  if (!text) return;
-  try {
-    await navigator.clipboard.writeText(text);
-    const original = btn.innerHTML;
-    btn.innerHTML = CHECK_ICON;
-    setTimeout(() => (btn.innerHTML = original), 1200);
-    scheduleClipboardClear(text);
-  } catch (e) {
-    btn.title = "Kopieren fehlgeschlagen";
-  }
+// Kopieren über stackCopy (Häkchen + „Kopiert“, Ansage, Fehlerdialog); danach optional die
+// Zwischenablage nach 30 s leeren.
+async function copyToClipboard(btn, text, announce) {
+  if (await stackCopy(btn, text, { announce })) scheduleClipboardClear(text);
 }
 
 // --- Zwischenablage automatisch leeren (Komfort-Einstellung, per-Gerät in localStorage) ---
@@ -66,31 +55,17 @@ function scheduleClipboardClear(justCopied) {
   }, 30000);
 }
 
-// --- Dialog (Fokus-Falle + Escape ueber /shared/dialog.js, Review-Befund B10 2026-09-22: vorher
-// eine lokale Kopie wie in know/customers/tickets/runbooks/emergency — jetzt die gemeinsame
-// Bibliothek, damit z. B. Strg+K in der Shell die Falle sauber ablösen/zurückgeben kann.) ---
+// --- Dialog: stackDialog.open (shared/dialog.js) — Fokusfalle, Escape, Hintergrundklick, Fokusrückgabe. ---
+let activeDialog = null;
 function openDialog(html) {
-  dialogContent.innerHTML = html;
-  dialogOverlay.classList.remove("hidden");
-  if (window.stackDialog) {
-    window.stackDialog.trap(dialogContent, { onClose: closeDialog });
-    const focusable = window.stackDialog.getFocusable(dialogContent);
-    (focusable[0] || dialogContent).focus();
-  } else {
-    dialogContent.focus();
-  }
+  if (activeDialog) activeDialog.close("replace");
+  const dlg = stackDialog.open(html, { onClose: () => { if (activeDialog === dlg) activeDialog = null; } });
+  activeDialog = dlg;
+  return dlg;
 }
 function closeDialog() {
-  dialogOverlay.classList.add("hidden");
-  dialogContent.innerHTML = "";
-  if (window.stackDialog) window.stackDialog.release();
+  if (activeDialog) activeDialog.close();
 }
-let dialogMouseDownOnBackdrop = false;
-dialogOverlay.addEventListener("mousedown", (ev) => (dialogMouseDownOnBackdrop = ev.target === dialogOverlay));
-dialogOverlay.addEventListener("click", (ev) => {
-  if (dialogMouseDownOnBackdrop && ev.target === dialogOverlay) closeDialog();
-  dialogMouseDownOnBackdrop = false;
-});
 
 // --- QR-Code-Anzeige (rein clientseitig, siehe lib/qrcode.js) ---
 function qrSvg(text) {
@@ -109,13 +84,13 @@ function qrSvg(text) {
 function showQrModal(text) {
   if (!text) return;
   const svg = qrSvg(text);
-  openDialog(`
+  const dlg = openDialog(`
     <h2>QR-Code</h2>
     <div class="qr-wrap">${svg || '<p class="empty-state">QR-Code konnte nicht erzeugt werden.</p>'}</div>
     <p class="hint">Enthält den erzeugten Wert im Klartext — nur auf einem vertrauenswürdigen Bildschirm zeigen.</p>
     <div class="actions"><button type="button" class="btn btn-primary" id="qr-close-btn">Schließen</button></div>
   `);
-  document.getElementById("qr-close-btn").addEventListener("click", closeDialog);
+  document.getElementById("qr-close-btn").addEventListener("click", () => dlg.close());
 }
 
 // --- Werkzeug-Umschalter (oberste Ebene) ---
@@ -123,12 +98,12 @@ const TOOL_LABELS = { generator: "Generator", checker: "Prüfer", secret: "Einma
 let tool = "generator";
 function toolTabsHtml() {
   return `
-    <div class="tabs" role="tablist" aria-label="Werkzeug">
+    <div class="tabs" role="tablist" aria-label="Werkzeug" id="tool-tabs">
       ${Object.entries(TOOL_LABELS)
         .map(
           ([id, label]) => `
         <button type="button" role="tab" id="tool-tab-${id}" aria-selected="${tool === id}" aria-controls="tool-panel"
-          class="tab-btn ${tool === id ? "active" : ""}" data-tool="${id}">${label}</button>`
+          class="tab-btn ${tool === id ? "active" : ""}" data-tool="${id}" data-hash="${id}">${label}</button>`
         )
         .join("")}
     </div>`;
@@ -194,7 +169,7 @@ function presetsPanelHtml() {
           <label class="btn btn-ghost file-btn">Eigene Presets importieren<input type="file" id="import-presets-input" accept="application/json" hidden></label>
         </div>
         <p class="hint" id="preset-status"></p>
-        ${custom.length ? `<ul class="custom-preset-list">${custom.map((p) => `<li>${escapeHtml(p.name)} <button type="button" class="btn-icon" data-remove-preset="${p.id}" title="Löschen">${TRASH_ICON}</button></li>`).join("")}</ul>` : ""}
+        ${custom.length ? `<ul class="custom-preset-list">${custom.map((p) => `<li>${escapeHtml(p.name)} <button type="button" class="btn-icon" data-remove-preset="${p.id}" title="Löschen" aria-label="Preset „${escapeHtml(p.name)}“ löschen">${TRASH_ICON}</button></li>`).join("")}</ul>` : ""}
       </div>
     </details>`;
 }
@@ -204,7 +179,6 @@ function presetSaveDialogHtml() {
     <h2>Preset speichern</h2>
     <div class="field"><label for="preset-name">Name</label><input id="preset-name" type="text" required autofocus></div>
     <div class="field"><label for="preset-why">Begründung (ein Satz, optional)</label><input id="preset-why" type="text" placeholder="Eigenes Preset."></div>
-    <p class="field-error" id="preset-save-error"></p>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="preset-save-cancel">Abbrechen</button>
       <button type="button" class="btn btn-primary" id="preset-save-confirm">Speichern</button>
@@ -231,17 +205,17 @@ function wirePresetsPanel() {
         document.getElementById("preset-status").textContent = `Für „${MODE_LABELS[mode]}“ können aktuell keine Presets gespeichert werden.`;
         return;
       }
-      openDialog(presetSaveDialogHtml());
-      document.getElementById("preset-save-cancel").addEventListener("click", closeDialog);
+      const dlg = openDialog(presetSaveDialogHtml());
+      document.getElementById("preset-save-cancel").addEventListener("click", () => dlg.close());
       document.getElementById("preset-save-confirm").addEventListener("click", () => {
         const name = document.getElementById("preset-name").value.trim();
         if (!name) {
-          document.getElementById("preset-save-error").textContent = "Name fehlt.";
+          stackDialog.fieldError(dlg, "Name fehlt.", "preset-name");
           return;
         }
         const why = document.getElementById("preset-why").value.trim() || "Eigenes Preset.";
         PassPresets.addCustomPreset({ id: `custom-${Date.now()}`, category: "Eigene", name, why, mode, options: { ...options } });
-        closeDialog();
+        dlg.close();
         renderGenerator();
       });
     });
@@ -306,9 +280,9 @@ function historyPanelHtml() {
                 <li class="history-row" data-id="${e.id}">
                   <span class="history-meta muted">${new Date(e.ts).toLocaleString("de-DE")} · ${MODE_LABELS[e.mode] || e.mode} · ~${Math.round(e.entropyBits)} Bit</span>
                   <span class="history-value mono" data-revealed="false">••••••••</span>
-                  <button type="button" class="btn-icon history-reveal" data-id="${e.id}" title="Anzeigen">${EYE_ICON}</button>
-                  <button type="button" class="btn-icon history-copy" data-id="${e.id}" title="Kopieren">${COPY_ICON}</button>
-                  <button type="button" class="btn-icon history-remove" data-id="${e.id}" title="Löschen">${TRASH_ICON}</button>
+                  <button type="button" class="btn-icon history-reveal" data-id="${e.id}" title="Anzeigen" aria-label="Eintrag anzeigen">${EYE_ICON}</button>
+                  <button type="button" class="btn-icon history-copy" data-id="${e.id}" title="Kopieren" aria-label="Eintrag kopieren">${COPY_ICON}</button>
+                  <button type="button" class="btn-icon history-remove" data-id="${e.id}" title="Löschen" aria-label="Eintrag löschen">${TRASH_ICON}</button>
                 </li>`
                   )
                   .join("")}</ul><button type="button" class="btn btn-ghost" id="history-clear-btn">Verlauf löschen</button>`
@@ -331,19 +305,11 @@ function wireHistoryPanel() {
       renderGenerator();
     });
   }
+  // Aufdecken über stackReveal: aria-pressed, nach 30 s und beim Tab-Wechsel wieder maskiert; der
+  // entschlüsselte Wert wird danach vergessen (forget) und bei jedem Aufdecken neu entschlüsselt.
   view.querySelectorAll(".history-reveal").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const row = btn.closest(".history-row");
-      const valueEl = row.querySelector(".history-value");
-      const revealed = valueEl.dataset.revealed === "true";
-      if (revealed) {
-        valueEl.textContent = "••••••••";
-        valueEl.dataset.revealed = "false";
-      } else {
-        valueEl.textContent = (await PassHistory.decryptEntry(localStorage, btn.dataset.id)) || "(nicht verfügbar)";
-        valueEl.dataset.revealed = "true";
-      }
-    });
+    const valueEl = btn.closest(".history-row").querySelector(".history-value");
+    stackReveal(btn, valueEl, { forget: true, load: async () => (await PassHistory.decryptEntry(localStorage, btn.dataset.id)) || "(nicht verfügbar)" });
   });
   view.querySelectorAll(".history-copy").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -415,7 +381,7 @@ function regenerate() {
     if (batchWrap) {
       batchWrap.classList.remove("hidden");
       batchWrap.innerHTML = currentBatch
-        .map((r, i) => `<div class="batch-row"><span class="batch-value">${escapeHtml(r.value) || "—"}</span><button type="button" class="btn-icon batch-copy" data-i="${i}" title="Kopieren">${COPY_ICON}</button></div>`)
+        .map((r, i) => `<div class="batch-row"><span class="batch-value">${escapeHtml(r.value) || "—"}</span><button type="button" class="btn-icon batch-copy" data-i="${i}" title="Kopieren" aria-label="Kopieren">${COPY_ICON}</button></div>`)
         .join("");
       batchWrap.querySelectorAll(".batch-copy").forEach((btn) => btn.addEventListener("click", () => copyToClipboard(btn, currentBatch[Number(btn.dataset.i)].value)));
       for (const r of currentBatch) if (r.value) recordHistory(r.value, r.entropyBits);
@@ -488,7 +454,7 @@ function renderUsernameResults() {
     return;
   }
   wrap.innerHTML = suggestions
-    .map((s, i) => `<div class="batch-row"><span class="batch-value">${escapeHtml(s.value)} <span class="muted">(${escapeHtml(s.pattern)})</span></span><button type="button" class="btn-icon username-copy" data-i="${i}" title="Kopieren">${COPY_ICON}</button></div>`)
+    .map((s, i) => `<div class="batch-row"><span class="batch-value">${escapeHtml(s.value)} <span class="muted">(${escapeHtml(s.pattern)})</span></span><button type="button" class="btn-icon username-copy" data-i="${i}" title="Kopieren" aria-label="Kopieren">${COPY_ICON}</button></div>`)
     .join("");
   wrap.querySelectorAll(".username-copy").forEach((btn) => btn.addEventListener("click", () => copyToClipboard(btn, suggestions[Number(btn.dataset.i)].value)));
 }
@@ -498,7 +464,7 @@ const MODE_LABELS = { random: "Zufällig", passphrase: "Passphrase", template: "
 function renderGenerator() {
   const panel = document.getElementById("tool-panel");
   panel.innerHTML = `
-    <div class="tabs is-pills" role="tablist" aria-label="Generator-Art">
+    <div class="tabs is-pills" role="tablist" aria-label="Generator-Art" id="mode-tabs">
       ${Object.entries(MODE_LABELS)
         .map(([id, label]) => `<button type="button" role="tab" id="mode-tab-${id}" aria-selected="${mode === id}" aria-controls="pass-panel" class="tab-btn ${mode === id ? "active" : ""}" data-mode="${id}">${label}</button>`)
         .join("")}
@@ -519,7 +485,7 @@ function renderGenerator() {
             <div class="pass-actions tool-result-actions">
               <button type="button" class="btn btn-primary" id="copy-btn">Kopieren</button>
               <button type="button" class="btn btn-ghost" id="regen-btn">Neu erzeugen</button>
-              <button type="button" class="btn-icon" id="qr-btn" title="Als QR-Code anzeigen">${QR_ICON}</button>
+              <button type="button" class="btn-icon" id="qr-btn" title="Als QR-Code anzeigen" aria-label="Als QR-Code anzeigen">${QR_ICON}</button>
             </div>
             <p class="hint">Kürzel: Leertaste = neu erzeugen, Eingabetaste = kopieren (wenn kein Eingabefeld fokussiert ist).</p>
           </div>
@@ -537,7 +503,7 @@ function renderGenerator() {
            Generator-Art. Zugeklappt sind nur Vorlagen und Verlauf darunter. -->
       <div class="pass-options" role="tabpanel" id="pass-panel" aria-labelledby="mode-tab-${mode}">
         ${optionsHtml()}
-        ${mode !== "username" ? `<label for="opt-count">Anzahl <span class="muted" id="count-val">${batchCount}</span></label><input id="opt-count" type="range" min="1" max="50" step="1" value="${batchCount}">` : ""}
+        ${mode !== "username" ? `<label for="opt-count" class="range-label">Anzahl <span class="muted" id="count-val">${batchCount}</span></label><input id="opt-count" type="range" min="1" max="50" step="1" value="${batchCount}">` : ""}
         <label class="switch-line"><input type="checkbox" role="switch" id="clipboard-autoclear-toggle" ${clipboardAutoClearEnabled() ? "checked" : ""}> Zwischenablage nach 30 Sekunden automatisch leeren</label>
       </div>
 
@@ -548,13 +514,18 @@ function renderGenerator() {
   wirePresetsPanel();
   wireHistoryPanel();
 
-  wireTablist(panel.querySelector('[role="tablist"]'), (tab) => {
-    mode = tab.dataset.mode;
-    clearActivePreset();
-    const targetId = tab.id;
-    renderGenerator();
-    document.getElementById(targetId)?.focus();
-  });
+  // Adresse: #/?modus=… (WZ-04).
+  wireTablist(
+    panel.querySelector('[role="tablist"]'),
+    (tab, { source } = {}) => {
+      mode = tab.dataset.mode;
+      clearActivePreset();
+      const targetId = tab.id;
+      renderGenerator();
+      if (source !== "hash") document.getElementById(targetId)?.focus();
+    },
+    { hash: { param: "modus" } }
+  );
 
   document.getElementById("clipboard-autoclear-toggle").addEventListener("change", (ev) => setClipboardAutoClear(ev.target.checked));
 
@@ -643,7 +614,7 @@ function renderGenerator() {
 // tippen), und nicht während ein Dialog offen ist (dort haben Enter/Escape eigene Bedeutung).
 document.addEventListener("keydown", (ev) => {
   if (tool !== "generator" || mode === "username") return;
-  if (!dialogOverlay.classList.contains("hidden")) return;
+  if (activeDialog || document.querySelector(".overlay")) return;
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if (ev.key === " ") {
@@ -658,12 +629,17 @@ document.addEventListener("keydown", (ev) => {
 // --- Router ---
 function renderTool() {
   view.innerHTML = `<div class="view-header"><div><h1>Passwörter</h1><p>Erzeugen, prüfen und sicher übergeben — erzeugt wird im Browser, nichts davon wird gespeichert.</p></div></div>${toolTabsHtml()}<div role="tabpanel" id="tool-panel" aria-labelledby="tool-tab-${tool}"></div>`;
-  wireTablist(view.querySelector('[role="tablist"]'), (tab) => {
-    tool = tab.dataset.tool;
-    const targetId = tab.id;
-    renderTool();
-    document.getElementById(targetId)?.focus();
-  });
+  // Adresse: #/?werkzeug=… (WZ-04); aus der Adresse (Laden, Zurück) kein Fokus auf den Reiter.
+  wireTablist(
+    view.querySelector('[role="tablist"]'),
+    (tab, { source } = {}) => {
+      tool = tab.dataset.tool;
+      const targetId = tab.id;
+      renderTool();
+      if (source !== "hash") document.getElementById(targetId)?.focus();
+    },
+    { hash: { param: "werkzeug" } }
+  );
   if (tool === "generator") renderGenerator();
   else if (tool === "checker") renderChecker();
   else if (tool === "secret") renderSecret();

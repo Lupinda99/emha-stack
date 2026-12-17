@@ -169,10 +169,6 @@ app.delete("/api/secrets/:id", async (req, res) => {
   res.status(204).end();
 });
 
-const EYE_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
-const COPY_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -187,13 +183,13 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
   const body = invalid
     ? `
       <div class="center">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
+        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
         <h1>Link nicht mehr gültig</h1>
         <p class="sub">Dieses Geheimnis wurde bereits vollständig abgerufen, ist abgelaufen oder wurde zurückgezogen.</p>
       </div>`
     : `
       <div class="center" id="reveal-start">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
+        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
         <h1>Jemand hat Ihnen ein Geheimnis geschickt</h1>
         <p class="sub">Es wird erst hier in Ihrem Browser entschlüsselt — der Server sieht den Inhalt nie.<br>Gültig bis ${escapeHtml(new Date(expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }))} Uhr (deutsche Zeit).</p>
         ${hasPassphrase ? `<input type="password" id="reveal-passphrase" placeholder="Zusätzliche Passphrase" class="pw-input" autofocus>` : ""}
@@ -204,8 +200,8 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
         <p class="sub" id="reveal-meta"></p>
         <div class="input-with-actions">
           <input type="password" id="reveal-value" class="mono" readonly>
-          <button type="button" class="btn-icon" id="reveal-eye-btn" title="Anzeigen">${EYE_ICON}</button>
-          <button type="button" class="btn-icon" id="reveal-copy-btn" title="Kopieren">${COPY_ICON}</button>
+          <button type="button" class="btn-icon" id="reveal-eye-btn" title="Anzeigen" aria-label="Geheimnis anzeigen"></button>
+          <button type="button" class="btn-icon" id="reveal-copy-btn" title="Kopieren" aria-label="Geheimnis kopieren"></button>
         </div>
       </div>
       <div id="reveal-root" data-id="${escapeHtml(id)}" hidden></div>`;
@@ -231,9 +227,7 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
   .pw-input { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 0.8rem; }
   .pw-error { color: var(--danger); font-size: 0.82rem; margin: 0 0 0.6rem; }
   .pw-error:empty { display: none; }
-  .input-with-actions { display: flex; align-items: center; gap: 6px; }
-  .input-with-actions input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 1rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); }
-  .btn-icon { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text); flex: none; }
+  .input-with-actions input { font-family: var(--font-mono); font-size: 1rem; }
   .hidden { display: none; }
   footer { text-align: center; margin-top: var(--space-5); color: var(--muted); font-size: 0.75rem; }
 </style>
@@ -243,7 +237,7 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
     ${body}
     <footer>${escapeHtml(BRAND_NAME)}</footer>
   </div>
-  ${invalid ? "" : `<script src="/lib/crypto-envelope.js"></script><script src="/reveal.js"></script>`}
+  ${invalid ? "" : `<script src="/shared/icons.js"></script><script src="/shared/dialog.js"></script><script src="/shared/copy.js"></script><script src="/lib/crypto-envelope.js"></script><script src="/reveal.js"></script>`}
 </body>
 </html>`;
 }

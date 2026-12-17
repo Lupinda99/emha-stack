@@ -50,7 +50,7 @@ function renderHandoutForm() {
     .map(
       (s, i) => `
     <fieldset class="field-group">
-      <legend>Zettel ${i + 1}${handoutSheets.length > 1 ? ` <button type="button" class="btn-icon handout-remove-btn" data-i="${i}" title="Entfernen">${TRASH_ICON}</button>` : ""}</legend>
+      <legend>Zettel ${i + 1}${handoutSheets.length > 1 ? ` <button type="button" class="btn-icon handout-remove-btn" data-i="${i}" title="Entfernen" aria-label="Zettel ${i + 1} entfernen">${TRASH_ICON}</button>` : ""}</legend>
       <div class="field-row">
         <div class="field"><label>Kunde / Firma</label><input type="text" class="handout-input" data-i="${i}" data-key="kunde" value="${escapeHtml(s.kunde)}"></div>
         <div class="field"><label>Benutzername</label><input type="text" class="handout-input" data-i="${i}" data-key="benutzername" value="${escapeHtml(s.benutzername)}"></div>

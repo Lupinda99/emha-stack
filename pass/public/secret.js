@@ -21,13 +21,17 @@ const TTL_LABELS = { "1h": "1 Stunde", "1d": "1 Tag", "7d": "7 Tage" };
 // Bezeichnung statt einer Liste von IDs. Reihenfolge wie lib/secrets.js#statusOf.
 const STATUS_LABELS = { aktiv: "Aktiv", abgerufen: "Abgerufen", abgelaufen: "Abgelaufen", widerrufen: "Widerrufen", zerstoert: "Zerstört" };
 
-function secretsApi(path, opts) {
-  return fetch(path, { ...opts, headers: opts && opts.body ? { "Content-Type": "application/json" } : undefined }).then(async (res) => {
-    if (res.status === 204) return null;
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
-    return data;
-  });
+async function secretsApi(path, opts) {
+  let res;
+  try {
+    res = await fetch(path, { ...opts, headers: opts && opts.body ? { "Content-Type": "application/json" } : undefined });
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
+  return data;
 }
 
 function renderSecret() {
@@ -48,7 +52,7 @@ function renderSecret() {
           </select>
         </div>
       </div>
-      <div id="secret-list"><p class="muted">Lädt …</p></div>
+      <div id="secret-list">${stackText.loadingHtml()}</div>
     </div>`;
   document.getElementById("secret-list-filter").addEventListener("change", (ev) => {
     secretListFilter = ev.target.value;
@@ -73,7 +77,6 @@ function renderSecretForm() {
       </div>
       <button type="button" class="btn btn-primary" id="secret-create-btn" data-perm="pass.anlegen">Link erzeugen</button>
     </div>
-    <p class="field-error" id="secret-error"></p>
     <details class="fold">
       <summary>Erweitert</summary>
       <div class="fold-body">
@@ -95,7 +98,7 @@ function renderSecretForm() {
           <label for="secret-passphrase">Zusätzliche Passphrase (optional)</label>
           <div class="input-with-actions">
             <input id="secret-passphrase" type="password" autocomplete="off" value="${escapeHtml(secretPassphrase)}">
-            <button type="button" class="btn-icon" id="secret-pw-reveal" title="Anzeigen">${EYE_ICON}</button>
+            <button type="button" class="btn-icon" id="secret-pw-reveal" title="Anzeigen" aria-label="Passphrase anzeigen">${EYE_ICON}</button>
           </div>
           <p class="hint">Wird dem Empfänger auf einem anderen Weg mitgeteilt (Telefon, separate Nachricht) — steht nirgendwo neben dem Link.</p>
         </div>
@@ -113,28 +116,27 @@ function renderSecretForm() {
   if (readsN) readsN.addEventListener("input", (ev) => (secretMaxReadsN = Number(ev.target.value)));
   const pwInput = document.getElementById("secret-passphrase");
   pwInput.addEventListener("input", (ev) => (secretPassphrase = ev.target.value));
-  document.getElementById("secret-pw-reveal").addEventListener("click", () => {
-    const showing = pwInput.type === "text";
-    pwInput.type = showing ? "password" : "text";
-  });
+  stackReveal(document.getElementById("secret-pw-reveal"), pwInput);
   document.getElementById("secret-create-btn").addEventListener("click", createSecretLink);
 }
 
 async function createSecretLink() {
-  const errorEl = document.getElementById("secret-error");
-  errorEl.textContent = "";
+  // Meldungen über stackDialog.fieldError (role=alert, aria-invalid, Fokus am Feld); der Bereich ist das
+  // Eingabeblock samt Knopf, damit eine Serverfehlermeldung direkt unter dem Knopf steht.
+  const scope = document.querySelector("#secret-create .tool-input");
+  stackDialog.clearFieldError(scope);
   // Eigener, ablehnender Schritt vor dem Absenden (Bauregel 16) — dieselbe Regel wie server.js,
   // hier nur, damit der Fehler ohne Umweg über den Server erscheint.
   if (!secretLabel.trim()) {
-    errorEl.textContent = "Bitte eine Bezeichnung eingeben.";
+    stackDialog.fieldError(scope, "Bitte eine Bezeichnung eingeben.", "secret-label");
     return;
   }
   if (secretLabel.trim().length > PASS_LABEL_MAX) {
-    errorEl.textContent = `Bezeichnung ist zu lang (höchstens ${PASS_LABEL_MAX} Zeichen).`;
+    stackDialog.fieldError(scope, `Bezeichnung ist zu lang (höchstens ${PASS_LABEL_MAX} Zeichen).`, "secret-label");
     return;
   }
   if (!secretText.trim()) {
-    errorEl.textContent = "Bitte einen Text eingeben.";
+    stackDialog.fieldError(scope, "Bitte einen Text eingeben.", "secret-text");
     return;
   }
   const btn = document.getElementById("secret-create-btn");
@@ -155,7 +157,7 @@ async function createSecretLink() {
     renderSecretResult();
     loadSecretList();
   } catch (e) {
-    errorEl.textContent = e.message || "Fehler beim Erzeugen.";
+    stackDialog.fieldError(scope, e.message || "Der Link konnte nicht erzeugt werden. Bitte noch einmal versuchen.");
   } finally {
     btn.disabled = false;
     btn.textContent = "Link erzeugen";
@@ -174,8 +176,8 @@ function renderSecretResult() {
       <div class="tool-result-head">
         <h2>Link erzeugt</h2>
         <div class="tool-result-actions">
-          <button type="button" class="btn-icon" id="secret-link-copy" title="Kopieren">${COPY_ICON}</button>
-          <button type="button" class="btn-icon" id="secret-link-qr" title="Als QR-Code anzeigen">${QR_ICON}</button>
+          <button type="button" class="btn-icon" id="secret-link-copy" title="Kopieren" aria-label="Link kopieren">${COPY_ICON}</button>
+          <button type="button" class="btn-icon" id="secret-link-qr" title="Als QR-Code anzeigen" aria-label="Als QR-Code anzeigen">${QR_ICON}</button>
         </div>
       </div>
       <p class="checker-label"><strong>Nur jetzt sichtbar</strong>, wird nirgendwo gespeichert:</p>
@@ -184,7 +186,7 @@ function renderSecretResult() {
       </div>
       <p class="muted">Gültig bis ${new Date(r.expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })} Uhr (deutsche Zeit) · ${r.maxReads === 1 ? "einmal lesbar" : `bis zu ${r.maxReads}× lesbar`}${r.hasPassphrase ? " · mit Passphrase" : ""}</p>
     </div>`;
-  document.getElementById("secret-link-copy").addEventListener("click", (ev) => copyToClipboard(ev.currentTarget, r.fullUrl));
+  document.getElementById("secret-link-copy").addEventListener("click", (ev) => copyToClipboard(ev.currentTarget, r.fullUrl, "Link kopiert"));
   document.getElementById("secret-link-qr").addEventListener("click", () => showQrModal(r.fullUrl));
 }
 
