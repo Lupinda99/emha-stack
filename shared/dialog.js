@@ -809,8 +809,15 @@
   var autoSeq = 0;
   function labelOf(field) {
     var label = (field.labels && field.labels[0]) || (field.closest && field.closest("label"));
-    var text = label ? label.textContent : field.getAttribute("aria-label") || field.placeholder || "";
-    return text.replace(/\s+/g, " ").replace(/[*:]\s*$/, "").trim();
+    var text = "";
+    if (label) {
+      // Pflicht-Sternchen (aria-hidden) und „(Pflichtfeld)" für Vorlesehilfen (sr-only) gehören nicht in
+      // die Meldung („„Rolle * (Pflichtfeld)“ fehlt.").
+      var copy = label.cloneNode(true);
+      copy.querySelectorAll('[aria-hidden="true"], .sr-only, input, select, textarea').forEach(function (n) { n.remove(); });
+      text = copy.textContent;
+    } else text = field.getAttribute("aria-label") || field.placeholder || "";
+    return text.replace(/\s+/g, " ").replace(/\(Pflichtfeld\)/, "").replace(/[*:\s]+$/, "").trim();
   }
   function messageFor(field) {
     var name = labelOf(field);
