@@ -84,7 +84,8 @@ function customerHeaderHtml(customer) {
     { label: "Änderungsverlauf", href: `#/verlauf/${id}` },
     ...notfallblattMenuItems(id),
     ...customerModuleItems(customer.central_id, { tickets: false }),
-    ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
+    // Abbauen und Löschen gehören zur Dokumentation, nicht in die Gruppe „In anderen Apps“ darüber: eigener Abschnitt.
+    ...(meState.isAdmin ? [{ sep: true }, { label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
   ];
   const page = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
