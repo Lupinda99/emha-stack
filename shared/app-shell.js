@@ -171,9 +171,9 @@
 
   // --- Zeichen -------------------------------------------------------------
   // Aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08): eine Strichstärke, 24er Raster,
-  // currentColor. dialog.js lädt icons.js mit, falls das Script-Tag in einer App noch fehlt. Ein
-  // unbekanntes Zeichen (Modul vom Server ohne eigenes Zeichen) bleibt ein leerer Rahmen, damit die
-  // Zeile nicht springt.
+  // currentColor. icons.js steht als eigenes Tag vor dialog.js (Pflicht, ui-conventions.test.js prüft
+  // es); fehlt dialog.js, lädt ensureDialog icons.js zuerst. Ein unbekanntes Zeichen (Modul vom
+  // Server ohne eigenes Zeichen) bleibt ein leerer Rahmen, damit die Zeile nicht springt.
   function icon(name, size, filled) {
     const set = window.stackIcon;
     if (!set) return "";
