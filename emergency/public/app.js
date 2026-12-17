@@ -1655,7 +1655,8 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
     } catch (err) {
       stackDialog.fieldError(form, err.message);
     }
-  });  const dokuBtn = panel.querySelector("#doku-import-btn");
+  });
+  const dokuBtn = panel.querySelector("#doku-import-btn");
   if (dokuBtn) {
     dokuBtn.addEventListener("click", () => openDokuImportDialog(customer.id));
     checkDokuFreshness(customer.id, panel);
