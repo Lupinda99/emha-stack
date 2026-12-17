@@ -1022,7 +1022,7 @@ steht bei diesem Kunden. Dafür brauchst du das Recht „RMM ansehen“.
 
 Das **Dashboard** zeigt den Zustand aller Kunden auf einen Blick. **Jede Zahl ist ein Link** auf die
 Liste, aus der sie stammt, mit demselben Filter; die Zahl und die Zeilen der Liste stimmen überein. Im
-Kopf stehen der Pfad (RMM › Dashboard) und rechts der Knopf **RMM-Einstellungen**, darunter die Reiter.
+Kopf steht der Pfad (RMM › Dashboard), darunter die Reiter; die RMM-Einstellungen öffnest du über die Seitenleiste.
 Über den Spalten erscheinen bei Bedarf Hinweise: ein gezogener Notaus, die „Schonfrist nach
 Wiederanlauf“ oder ein gestörter Agent-Eingang (siehe „Wenn wir selbst weg waren oder ein ganzer
 Standort ausfällt“). Drei Spalten, jede scrollt für sich:
