@@ -10,7 +10,7 @@ const vm = require("vm");
 const { validateTeamMembers } = require("../lib/validate");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-const ctx = vm.createContext({ URLSearchParams, stackIcon: require("../../shared/icons.js") }); // Zeichen kommen aus shared/icons.js
+const ctx = vm.createContext({ URLSearchParams, stackIcon: Object.assign((n) => `<svg data-icon="${n}"></svg>`, { svg: () => "<svg></svg>" }) }); // Zeichen: shared/icons.js liegt in der App-CI nicht im Container, daher eine Attrappe
 vm.runInContext(`${src}\nthis.teamMemberChoices = teamMemberChoices;`, ctx);
 const choices = (users, members) => JSON.parse(JSON.stringify(ctx.teamMemberChoices(users, members)));
 

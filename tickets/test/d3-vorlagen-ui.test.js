@@ -15,7 +15,7 @@ function load(file, extra = {}, exportNames = []) {
   const sandbox = {
     escapeHtml,
     fmtDate: (ts) => `D${ts}`,
-    stackIcon: require("../../shared/icons.js"),
+    stackIcon: Object.assign((n) => `<svg data-icon="${n}"></svg>`, { svg: () => "<svg></svg>" }),
     TRASH_ICON: "<svg>trash</svg>",
     PLUS_ICON: "<svg>plus</svg>",
     field: (label, control, more = "") => `<div class="field">${label}${control}${more}</div>`,
