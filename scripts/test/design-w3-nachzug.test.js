@@ -149,7 +149,7 @@ test("Tippziele go/sites: Live-Einträge und der Papierkorb-Knopf der Websites-L
   const go = read("go", "public", "styles.css");
   assert.match(go, /@media \(max-width: 640px\), \(pointer: coarse\) \{ \.live-item\[href\] \{ min-height: 44px; \} \}/);
   const sites = read("sites-admin", "public", "styles.css");
-  assert.match(sites, /@media \(max-width: 640px\), \(pointer: coarse\) \{\n  \.sites-list td\.row-menu-cell \.btn-icon \{ min-width: 44px; min-height: 44px; \}\n\}/);
+  assert.match(sites, /@media \(max-width: 640px\), \(pointer: coarse\) \{\n[^}]*\n  \.sites-list tbody td\.row-menu-cell > \.btn-icon\.delete-btn \{ min-width: 44px; min-height: 44px; \}\n\}/);
   assert.ok(read("sites-admin", "public", "app.js").includes('<td class="row-menu-cell"><button type="button" class="btn-icon is-danger delete-btn"'));
 });
 

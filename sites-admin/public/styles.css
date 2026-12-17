@@ -72,5 +72,6 @@
    Darum wird der Knopf selbst 44 px groß – wie das zentrale „⋯“ (.row-menu-btn) an derselben Stelle. Desktop mit Maus
    unverändert. */
 @media (max-width: 640px), (pointer: coarse) {
-  .sites-list td.row-menu-cell .btn-icon { min-width: 44px; min-height: 44px; }
+  /* Gewicht 0,4,2: die Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c) würde die Breite sonst zurücksetzen. */
+  .sites-list tbody td.row-menu-cell > .btn-icon.delete-btn { min-width: 44px; min-height: 44px; }
 }
