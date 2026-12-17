@@ -750,7 +750,7 @@ function portalSectionsFieldHtml(c) {
       ${can("customers.portal")
         ? keys.map((key) => `<div class="cluster"><label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>${state(key)}</div>`).join("")
         : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span>${state(key)}</li>`).join("")}</ul>`}
-      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich im ${window.stack.appName("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugangsdaten, Notizen, IP oder Seriennummer).</p>
+      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich ${window.appPhrases.inApp("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugangsdaten, Notizen, IP oder Seriennummer).</p>
     </div>`;
 }
 
@@ -887,7 +887,7 @@ async function renderCustomerDetail(id) {
     ["Website", c.website ? `<a href="${escapeHtml(c.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.website)} ${EXTERNAL_ICON}</a>` : '<span class="is-empty">—</span>'],
     ["USt-ID", c.vatId ? `<span class="mono">${escapeHtml(c.vatId)}</span>` : '<span class="is-empty">—</span>'],
     ["Zuständig", c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'],
-    ["Angelegt", `${fmtDate(c.createdAt)}${c.originApp ? ` <span class="muted">über ${escapeHtml(window.stack.appName(c.originApp))}</span>` : ""}`],
+    ["Angelegt", `${fmtDate(c.createdAt)}${c.originApp ? ` <span class="muted">über ${escapeHtml(window.appPhrases.theApp(c.originApp))}</span>` : ""}`],
     ["Geändert", fmtDate(c.updatedAt)],
   ];
 
@@ -1895,7 +1895,7 @@ function renderFindingRow(f) {
     <span class="spacer"></span>
     ${findingActionsHtml([
       cand.length === 2 && me.isAdmin ? { btn: true, html: (c) => `<button type="button" class="${c}rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${c ? MERGE_ICON + " " : ""}Zusammenführen</button>` } : null,
-      target ? { html: (c) => (f.kind === "merge-nicht-nachgezogen" ? `<a class="${c}" href="${escapeHtml(target)}/#/uebernahme">Datensätze übernehmen</a>` : `<a class="${c}" href="${escapeHtml(target)}">In ${escapeHtml(window.stack.appName(f.app))} öffnen</a>`) } : null,
+      target ? { html: (c) => (f.kind === "merge-nicht-nachgezogen" ? `<a class="${c}" href="${escapeHtml(target)}/#/uebernahme">Datensätze übernehmen</a>` : `<a class="${c}" href="${escapeHtml(target)}">${escapeHtml(window.appPhrases.inApp(f.app, true))} öffnen</a>`) } : null,
       cand.length >= 1 ? { html: (c) => `<a class="${c}" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` } : null,
       me.isAdmin ? { last: true, html: (c) => `<button type="button" class="${c}rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` } : null,
     ], f.subjectLabel || f.kindLabel)}

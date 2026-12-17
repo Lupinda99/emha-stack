@@ -108,7 +108,7 @@ async function openGroupsManager(onChange) {
   const body = overlay.querySelector("#gm-body");
   const draw = () => {
     body.innerHTML = `
-      <p class="muted m-0">Gruppen bündeln Kunden, zum Beispiel nach Vertrag oder Region. In ${window.stack.appName("doku")} lässt sich danach filtern. Ein Kunde kann in mehreren Gruppen sein.</p>
+      <p class="muted m-0">Gruppen bündeln Kunden, zum Beispiel nach Vertrag oder Region. ${window.appPhrases.inApp("doku", true)} lässt sich danach filtern. Ein Kunde kann in mehreren Gruppen sein.</p>
       ${groupsCache.length ? `<div class="table-wrap"><table class="data-table is-compact">
         <caption class="sr-only">Kundengruppen</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Farbe</th><th scope="col">Kunden</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
