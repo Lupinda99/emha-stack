@@ -71,15 +71,19 @@ function fmtBytes(bytes) {
   return `${(bytes / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`;
 }
 
+// Fehlertexte: Netz, abgelaufene Sitzung, 502–504 und Sonstiges kommen aus friendlyFetchError (shared/dialog.js, TX-03).
 async function api(path, opts) {
-  const res = await fetch(path, {
-    method: opts?.method || "GET",
-    // opts.headers: z. B. { "X-Autosave": "1" } — der Server fasst Verlaufseinträge nur dann zusammen.
-    headers: opts?.body || opts?.headers ? { ...(opts?.body ? { "content-type": "application/json" } : {}), ...(opts?.headers || {}) } : undefined,
-    body: opts?.body ? JSON.stringify(opts.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts?.method || "GET",
+      // opts.headers: z. B. { "X-Autosave": "1" } — der Server fasst Verlaufseinträge nur dann zusammen.
+      headers: opts?.body || opts?.headers ? { ...(opts?.body ? { "content-type": "application/json" } : {}), ...(opts?.headers || {}) } : undefined,
+      body: opts?.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) { throw new Error(friendlyFetchError(e)); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler (${res.status})`), { status: res.status, data });
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
@@ -87,9 +91,10 @@ async function api(path, opts) {
 async function apiUpload(path, files) {
   const form = new FormData();
   for (const f of files) form.append("files", f, f.name);
-  const res = await fetch(path, { method: "POST", body: form });
+  let res;
+  try { res = await fetch(path, { method: "POST", body: form }); } catch (e) { throw new Error(friendlyFetchError(e)); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
