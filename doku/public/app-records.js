@@ -609,7 +609,7 @@ async function trashRecordsBulk(rt, ids, items) {
   if (!ids.length) return false;
   // Seit Runde 3 ist Löschen nicht mehr endgültig: die Zeile landet samt Tags, Verknüpfungen
   // und Anhängen 30 Tage lang im Papierkorb (Spec §4.2).
-  if (!await stackDialog.confirm(`${ids.length === 1 ? "1 Eintrag" : `${ids.length} Einträge`} in den Papierkorb legen? Wiederherstellen geht 30 Tage lang.`)) return false;
+  if (!await stackDialog.confirm(`${ids.length === 1 ? "1 Eintrag" : `${ids.length} Einträge`} in den Papierkorb legen? Wiederherstellen geht 30 Tage lang.`, { confirmLabel: "In den Papierkorb" })) return false;
   const results = await Promise.allSettled(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
   const failed = results.map((r, i) => ({ r, id: ids[i] })).filter(({ r }) => r.status === "rejected");
   const done = ids.length - failed.length;
