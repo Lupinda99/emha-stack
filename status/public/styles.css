@@ -180,3 +180,8 @@
   }
   .data-table.is-cards th[scope="row"] { font-weight: var(--fw-semibold); }
 }
+
+/* Kunden verwalten (Dialog): Name samt Link nimmt die Breite, die Knöpfe bleiben rechts in einer Zeile. */
+.customers-manage-list { margin: 0; padding: 0; list-style: none; }
+.customers-manage-list > .list-row { flex-wrap: wrap; }
+.customers-manage-list > .list-row > :first-child { flex: 1 1 10rem; min-width: 0; }

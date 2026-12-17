@@ -988,20 +988,21 @@ async function openCustomersDialog() {
     listEl.innerHTML =
       visible.length === 0
         ? `<p class="muted">${showInactive ? "Keine Kunden." : "Noch keine Kunden."}</p>`
-        : `<ul class="list">${visible
+        : `<ul class="list customers-manage-list">${visible
             .map((c) => {
               const openLink = customersAppLink(c.centralId);
-              const linkHtml = openLink ? ` <a href="${escapeHtml(openLink)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : "";
+              // Aufbau der Listenzeile aus tokens.css (.name, .meta, .actions): Name und Link untereinander,
+              // Knöpfe rechts in einer Zeile — vorher drückten sich alle drei in schmale Spalten.
+              const linkHtml = openLink ? `<div class="meta"><a href="${escapeHtml(openLink)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a></div>` : "";
               if (!c.active) {
                 return `<li class="list-row">
-                  ${escapeHtml(customerLabel(c))} <span class="badge">im Papierkorb</span>${linkHtml}
+                  <div><div class="name">${escapeHtml(customerLabel(c))} <span class="badge">im Papierkorb</span></div>${linkHtml}</div>
                 </li>`;
               }
               return `<li class="list-row">
-                ${escapeHtml(customerLabel(c))}
-                ${linkHtml}
-                <span style="float:right;">
-                  <button type="button" class="btn btn-sm customer-edit-btn" data-id="${c.id}">Umbenennen</button>
+                <div><div class="name">${escapeHtml(customerLabel(c))}</div>${linkHtml}</div>
+                <span class="actions">
+                  <button type="button" class="btn btn-secondary btn-sm customer-edit-btn" data-id="${c.id}">Umbenennen</button>
                   <button type="button" class="btn btn-sm btn-danger customer-delete-btn" data-id="${c.id}">Löschen</button>
                 </span>
               </li>`;
