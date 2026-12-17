@@ -152,7 +152,7 @@ test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Statuszeile, Aktionen)", (
   // Kein Knopf löst einen anderen per .click() aus, der gerade nicht da sein könnte (Kopf nur ab 1181 px sichtbar, Leiste nur darunter).
   assert.ok(!body.includes('getElementById("hdr-timer").click()'));
   // Alle Wege des früheren Mehr-Menüs sind verdrahtet.
-  for (const id of ["m-watch", "m-edit", "m-plan", "m-travel", "m-material", "m-protocol", "m-link", "m-merge", "m-quote", "m-complaint", "m-status-link", "m-know-entry"]) {
+  for (const id of ["m-watch", "m-plan", "m-travel", "m-material", "m-protocol", "m-link", "m-merge", "m-quote", "m-complaint", "m-status-link", "m-know-entry"]) {
     assert.ok(body.includes(`getElementById("${id}")`), `${id} ohne Zuhörer`);
     assert.ok(fn("ticketMenuItemsHtml").includes(`id="${id}"`), `${id} fehlt im Menü`);
   }

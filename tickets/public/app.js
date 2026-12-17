@@ -102,6 +102,7 @@ const EYE_ICON = stackIcon("eye", 14);
 const COPY_ICON = stackIcon("copy", 14);
 const CHECK_ICON = stackIcon("check", 14);
 const PLUS_ICON = stackIcon("plus", 16);
+const EDIT_ICON = stackIcon("edit", 14);
 const PRINT_ICON = stackIcon("print", 16);
 const DOWNLOAD_ICON = stackIcon("download", 16);
 const X_ICON = stackIcon("close", 12);
@@ -715,7 +716,7 @@ function setHeader(o = {}) {
             <h1>${titleHtml || escapeHtml(title)}</h1>${fav ? `<button type="button" class="fav-star" data-fav="${escapeHtml(fav)}" aria-pressed="false" title="Zu Favoriten" aria-label="Favorit"></button>` : ""}${Array.isArray(quick) && quick.length ? quickButtonsHtml(quick) : ""}
           </div>
           ${introParts ? `<p class="page-intro">${introParts}</p>` : ""}
-          ${Array.isArray(status) ? `<p class="page-status" id="hdr-status"${status.length ? "" : " hidden"}>${status.map((s) => `<span>${s}</span>`).join("")}</p>` : ""}
+          ${Array.isArray(status) ? `<p class="page-status" id="hdr-status"${status.length ? "" : " hidden"}>${status.map((s) => (s && typeof s === "object" ? `<span class="${s.cls}">${s.html}</span>` : `<span>${s}</span>`)).join("")}</p>` : ""}
           ${related ? `<div class="page-related no-print">${related}</div>` : ""}
         </div>
       </div>
@@ -768,8 +769,8 @@ function moduleStatusParts() {
   const c = window.ticketsCounts && window.ticketsCounts.get();
   if (!c || !Number.isFinite(Number(c.todayPlannedCount))) return [];
   return [
-    `<a href="#/planung?umfang=alle">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
-    `<a href="#/tickets?umfang=alle&timeDay=${encodeURIComponent(c.today || todayIso())}&timeAuthor=me">Heute erfasst <b>${fmtHm(c.todayMinutes)} h</b></a>`,
+    `<a class="hit-area" href="#/planung?umfang=alle">Heute geplant <b>${Number(c.todayPlannedCount)}</b></a>`,
+    `<a class="hit-area" href="#/tickets?umfang=alle&timeDay=${encodeURIComponent(c.today || todayIso())}&timeAuthor=me">Heute erfasst <b>${fmtHm(c.todayMinutes)} h</b></a>`,
   ];
 }
 function refreshModuleStatus() {
@@ -2146,6 +2147,9 @@ async function renderBoard() {
   const facetQs = new URLSearchParams(params);
   // Begrenzt die Auswahl die Spalten (Status einer Ansicht), zählen die Chips nur diese (Live-Check B2).
   if (sel.statuses) facetQs.set("status", sel.statuses.join(","));
+  // Ohne ausdrücklichen Status zählen die Zuständigkeits-Chips die aktiven Tickets — dieselbe Menge wie die Zahl der Seitenleiste
+  // (sonst steht bei „Mir zugewiesen 0“ ein Chip „Meine 28“, weil das Archiv mitzählt).
+  else facetQs.set("open", "1");
   facetQs.set("facets", "1");
   const facetsPromise = api(`/api/tickets?${facetQs}`).then((d) => d.facets).catch(() => null);
   // Eine Abfrage je Spalte: so stimmt der Zähler je Status auch dann, wenn eine Spalte länger ist
@@ -2830,6 +2834,25 @@ if (window.stackRowMenu) {
 // Hinweis der Auto-Speicherung, der eine Neuzeichnung der Ticketakte überlebt (patch() ruft
 // render(), das die Ansicht neu baut — sonst wäre die Rückmeldung sofort wieder weg).
 let pendingAutosave = null;
+// Rückmeldung am Feld (TK-04): nach dem Speichern steht „✓ gespeichert“ hinter dem geänderten Feld, bei einem Fehler
+// „✕ nicht gespeichert“ — immer Zeichen und Wort. { selector, ok } wartet auf das neu gezeichnete Feld.
+let pendingFieldMark = null;
+const PATCH_FIELD_SELECTORS = { status: "#td-status", assignee: "#td-assignee", teamId: "#td-team", priority: "#td-priority", projectId: "#td-project", contactCentralId: "#td-contact", portalMode: "#td-portal-mode" };
+function patchFieldSelector(body) {
+  const key = Object.keys(body || {}).find((k) => PATCH_FIELD_SELECTORS[k]);
+  return key ? PATCH_FIELD_SELECTORS[key] : "";
+}
+function markField(selector, ok) {
+  const el = selector && document.querySelector(selector);
+  if (!el) return;
+  document.querySelectorAll(".field-state").forEach((n) => n.remove());
+  const mark = document.createElement("span");
+  mark.className = `autosave-status field-state is-${ok ? "saved" : "error"} no-print`;
+  mark.setAttribute("role", "status");
+  mark.textContent = ok ? "✓ gespeichert" : "✕ nicht gespeichert";
+  el.insertAdjacentElement("afterend", mark);
+  if (ok) setTimeout(() => mark.remove(), 5000);
+}
 
 // Welche Verlaufseinträge zur Kundenkommunikation gehören und welche zur technischen Arbeit.
 // Alles, was der Melder sieht oder schickt, ist Kommunikation — der Rest ist Technik.
@@ -3025,7 +3048,7 @@ const INLINE_FIELDS = {
   dueAt: { label: "Fälligkeit", kind: "date" },
 };
 function inlineAttrs(field) {
-  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten" aria-describedby="inline-help"`;
+  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten (am Handy: antippen)" aria-describedby="inline-help"`;
 }
 function startInlineEdit(el) {
   const t = currentDetailTicket;
@@ -3094,7 +3117,12 @@ function startInlineEdit(el) {
     done = true;
     if (!save) {
       saver.cancel();
-      if (savedAny) { pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`; saver.dispose(); render(); } else close();
+      if (savedAny) {
+        pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`;
+        pendingFieldMark = { selector: `[data-inline="${field}"]`, ok: true };
+        saver.dispose();
+        render();
+      } else close();
       return;
     }
     if (!valid()) {
@@ -3123,6 +3151,7 @@ function startInlineEdit(el) {
     }
     if (!savedAny) { close(); return; }
     pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`;
+      pendingFieldMark = { selector: `[data-inline="${field}"]`, ok: true };
     saver.dispose();
     render();
   };
@@ -3136,7 +3165,9 @@ function startInlineEdit(el) {
 function wireInlineEditing() {
   const inAkte = () => !!(activeTicketId && currentDetailTicket);
   document.addEventListener("click", (e) => {
-    if (!(e.ctrlKey || e.metaKey) || !inAkte()) return;
+    // Ohne Strg-Taste (Handy, Tablet): Antippen genügt; ein Link im Feld (E-Mail) bleibt ein Link.
+    const touch = window.matchMedia("(pointer: coarse), (max-width: 640px)").matches;
+    if (!((e.ctrlKey || e.metaKey) || (touch && !e.target.closest("a, button"))) || !inAkte()) return;
     const el = e.target.closest("[data-inline]");
     if (!el) return;
     e.preventDefault();
@@ -3218,7 +3249,6 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning = false }) 
     <button type="button" class="menu-item" role="menuitem" id="hdr-comment">Kommentar schreiben</button>
     <div class="menu-sep" role="separator"></div>
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
-    <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
     <button type="button" class="menu-item" role="menuitem" id="m-plan">Termin planen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-travel">Reisezeit erfassen</button>
     <button type="button" class="menu-item" role="menuitem" id="m-material">Material hinzufügen</button>
@@ -3261,6 +3291,9 @@ function ticketStatusLineHtml(t) {
     `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Team ${escapeHtml(team)}` : ""}</span>`,
     `<span>SLA ${t.sla && t.sla.worst ? slaCell(t) : '<span class="muted">keins</span>'}</span>`,
     `<span>${t.contract ? `Vertrag ${escapeHtml(t.contract.name)}` : '<span class="muted">kein Vertrag</span>'}</span>`,
+    // Gesamtstand des Speicherns und Fehler der sofort speichernden Felder: im festen Kopf, nicht in einer scrollenden Spalte
+    // (TK-04). Der Eintrag erscheint erst mit Text (styles.css .status-live); die Rückmeldung je Feld steht am Feld selbst.
+    { cls: "status-live no-print", html: `<span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span>` },
   ];
 }
 
@@ -3373,11 +3406,10 @@ async function renderTicketDetail(id) {
   // in derselben Reihenfolge.
   view.innerHTML = `
     <div class="work-body is-fit ticket-body">
-    <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
+    <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten, am Handy antippen.</span>
     <datalist id="inline-categories">${categoryOptionsHtml()}</datalist>
     <div class="work-cols cols-121 ticket-cols">
       <div class="work-col is-scroll ticket-col" role="region" aria-label="Eigenschaften und Details">
-        <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder Details ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
         <section class="card ticket-props-card" aria-labelledby="h-props">
           <div class="card-head"><h2 class="card-title" id="h-props">Eigenschaften</h2></div>
           <!-- Status, Zuständig, Gruppe, Priorität, Ansprechpartner, Projekt und Tags speichern sofort. -->
@@ -3411,7 +3443,7 @@ async function renderTicketDetail(id) {
         <!-- „Melder & Details" und „SLA" in einer Karte (Nutzerwunsch 2026-09-23), seit dem Umbau als
              .kv-list wie die Geräteseite. -->
         <section class="card side-card" data-fold="side-details"${handyFold} aria-labelledby="h-details">
-          <div class="card-head"><h2 class="card-title" id="h-details">Details</h2></div>
+          <div class="card-head"><h2 class="card-title" id="h-details">Details</h2>${can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="m-edit" title="Titel, Melder, Kategorie, Fälligkeit und mehr bearbeiten">${EDIT_ICON} Bearbeiten</button>` : ""}</div>
           <dl class="kv-list">
             <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd>
             <dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd>
@@ -3440,7 +3472,7 @@ async function renderTicketDetail(id) {
         ${aiSuggestionCardHtml(t)}
         ${knowPromptCardHtml(t)}
         <section class="card" data-fold="desc" aria-labelledby="h-desc">
-          <h2 class="card-title" id="h-desc">Beschreibung</h2>
+          <div class="card-head"><h2 class="card-title" id="h-desc">Beschreibung</h2>${can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="desc-edit" title="Beschreibung bearbeiten (Strg+Klick oder F2)">${EDIT_ICON} Bearbeiten</button>` : ""}</div>
           ${t.description
             ? `<div class="ticket-description desc-clamp inline-field" id="desc-text" ${inlineAttrs("description")}>${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
             : `<p class="muted inline-field" ${inlineAttrs("description")}>Keine Beschreibung.</p>`}
@@ -3593,9 +3625,11 @@ async function renderTicketDetail(id) {
         return true;
       }
       pendingAutosave = `Gespeichert ✓ ${autosaveTime()}`;
+      pendingFieldMark = { selector: patchFieldSelector(body), ok: true };
       render();
       return true;
     } catch (err) {
+      markField(patchFieldSelector(body), false);
       setAutosave("error", "Speichern fehlgeschlagen ✕");
       showStatusError(err.message);
       window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
@@ -3603,6 +3637,7 @@ async function renderTicketDetail(id) {
     }
   }
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
+  if (pendingFieldMark) { markField(pendingFieldMark.selector, pendingFieldMark.ok); pendingFieldMark = null; }
   // Rückfrage vorm Lösen/Schließen (Nutzerwunsch 2026-09-23): jeder Weg zu „geloest"/„geschlossen"
   // läuft hier durch — Status-Select, Aktionsleisten-Knopf. Bricht der Nutzer ab, ändert sich nichts.
   // Liefert false (abgebrochen, oder die Zeit wird gerade erfasst und der Abschluss danach wiederholt)
@@ -3813,7 +3848,8 @@ async function renderTicketDetail(id) {
       showStatusError(err.message);
     }
   });
-  document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
+  document.getElementById("m-edit")?.addEventListener("click", () => openTicketDialog(t));
+  document.getElementById("desc-edit")?.addEventListener("click", () => { const el = document.querySelector("[data-inline=description]"); if (el) startInlineEdit(el); });
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
   document.getElementById("m-protocol").addEventListener("click", () => openProtocolDialog(t, render));
@@ -4816,8 +4852,8 @@ async function loadReport({ focusInvoice = false } = {}) {
     </div>
     <ul class="kpi-grid" aria-label="Summen">
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.minutes)} h</span><span class="kpi-label">Erfasst (${r.totals.entries} Tätigkeiten)</span></div></li>
-      <li><div class="kpi st-ok"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
-      <li><div class="kpi st-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
+      <li><div class="kpi ${r.totals.billableMinutes ? "st-ok" : "is-quiet"}"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
+      <li><div class="kpi ${r.totals.billedMinutes ? "st-ok" : "is-quiet"}"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
     </ul>
     ${r.contracts.length > 0 ? `<section class="card mt-4"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
@@ -5063,7 +5099,7 @@ async function loadMonatsbericht() {
     </div>` : ""}
     <ul class="kpi-grid" aria-label="Tickets im Monat">
       <li><div class="kpi"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
-      <li><div class="kpi st-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
+      <li><div class="kpi ${t.closed ? "st-ok" : "is-quiet"}"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
     </ul>
     <section class="card mt-4">
@@ -5329,7 +5365,10 @@ function pct(value) {
   return value == null ? "—" : `${value.toLocaleString("de-DE")} %`;
 }
 // Jede Zahl bekommt ihr Wort: „3 Tickets", „66,7 % eingehalten" — nie eine nackte Ziffer.
+// Eine Kennzahl mit Wert 0 (oder ohne Wert) ist nie grün: „is-quiet“ statt der Stufe (ID-03, Playbook „ok ist leise“).
+const kpiClass = (value, cls = "") => (value == null || value === "—" || Number(value) === 0 ? "is-quiet" : cls);
 function statTile(label, value, word, cls = "") {
+  if (cls === "st-ok") cls = kpiClass(value, cls);
   return `<li><div class="kpi${cls ? ` ${cls}` : ""}"><span class="kpi-value">${value}</span><span class="kpi-label">${escapeHtml(label)}</span>${word ? `<span class="kpi-meta">${escapeHtml(word)}</span>` : ""}</div></li>`;
 }
 

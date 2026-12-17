@@ -110,3 +110,53 @@ test("TK-08: die Einstellungs-Unterseiten sind die leise Unterebene .is-sub, ohn
   const m = src.match(/introTextHtml\("(Eine Regel prüft[^"]*)"/);
   assert.ok(m && (m[1].match(/[.!?](\s|$)/g) || []).length <= 2, "Regeln: zwei Sätze sichtbar");
 });
+
+test("TK-03: ohne ausdrücklichen Status zählen die Chips des Boards die aktiven Tickets (wie die Leiste)", () => {
+  const body = fn("renderBoard");
+  const at = body.indexOf("if (sel.statuses) facetQs.set(");
+  assert.ok(at > 0 && body.slice(at, body.indexOf('facetQs.set("facets", "1")')).includes('else facetQs.set("open", "1");'));
+});
+
+test("ID-03: Kennzahl mit Wert 0 ist grau (is-quiet), nie grün; Kopf-Links tragen die Trefferfläche", () => {
+  const ctx = vm.createContext({ escapeHtml: (s) => String(s) });
+  vm.runInContext(src.slice(src.indexOf("const kpiClass"), src.indexOf("\n", src.indexOf("const kpiClass"))) + fn("statTile") + "\nglobalThis.kpiClass = kpiClass;", ctx);
+  assert.equal(ctx.kpiClass(0, "st-ok"), "is-quiet");
+  assert.equal(ctx.kpiClass("0", "st-ok"), "is-quiet");
+  assert.equal(ctx.kpiClass("—", "st-ok"), "is-quiet");
+  assert.equal(ctx.kpiClass(3, "st-ok"), "st-ok");
+  assert.match(ctx.statTile("Tickets gelöst", 0, "im Zeitraum", "st-ok"), /class="kpi is-quiet"/);
+  assert.match(ctx.statTile("Tickets gelöst", 4, "im Zeitraum", "st-ok"), /class="kpi st-ok"/);
+  assert.match(ctx.statTile("SLA Reaktion", "50 %", "x", "st-warn"), /class="kpi st-warn"/, "Abweichungen behalten ihre Stufe");
+  assert.ok(!/class="kpi st-ok"><span class="kpi-value">\$\{t\.closed\}/.test(src), "gelöst 0 nicht grün");
+  const parts = fn("moduleStatusParts");
+  assert.equal((parts.match(/<a class="hit-area" /g) || []).length, 2, "beide Kopf-Links tragen .hit-area");
+});
+
+test("TK-04: Gesamtstand im festen Kopf, Rückmeldung am Feld, keine Hinweiszeile in der scrollenden Spalte", () => {
+  assert.ok(!src.includes('class="autosave-line"') && !pub("styles.css").includes(".autosave-line") && !pub("styles.css").includes(".inline-tip"), "die Zeile, die die Spalten verschob, ist weg");
+  const status = fn("ticketStatusLineHtml");
+  assert.ok(status.includes('id=\\"autosave\\"') || status.includes('id="autosave"'), "#autosave steht in der Kopf-Statuszeile");
+  assert.ok(status.includes('id="status-error"') && status.includes('id="tag-error"') && status.includes('id="device-error"'), "Fehlerplätze bleiben erhalten");
+  assert.ok(pub("styles.css").includes(".page-status > .status-live:not(:has(> :not(:empty)))"), "der Eintrag erscheint erst mit Text (kein Trennstrich ohne Inhalt)");
+  // Rückmeldung am Feld mit Zeichen und Wort
+  const ctx = vm.createContext({});
+  vm.runInContext(src.slice(src.indexOf("const PATCH_FIELD_SELECTORS"), src.indexOf("\n", src.indexOf("const PATCH_FIELD_SELECTORS"))) + fn("patchFieldSelector") + "\nglobalThis.patchFieldSelector = patchFieldSelector;", ctx);
+  assert.equal(ctx.patchFieldSelector({ priority: "hoch" }), "#td-priority");
+  assert.equal(ctx.patchFieldSelector({ assignee: "anna" }), "#td-assignee");
+  assert.equal(ctx.patchFieldSelector({ status: "geloest", appointmentsOnClose: "absagen" }), "#td-status");
+  assert.equal(ctx.patchFieldSelector({ unbekannt: 1 }), "");
+  const mark = fn("markField");
+  assert.ok(mark.includes("✓ gespeichert") && mark.includes("✕ nicht gespeichert"));
+  const patch = src.slice(src.indexOf("async function patch(body) {"), src.indexOf("if (pendingAutosave) { setAutosave"));
+  assert.ok(patch.includes("markField(patchFieldSelector(body), false)") && patch.includes("pendingFieldMark = { selector: patchFieldSelector(body), ok: true }"));
+});
+
+test("TK-05: sichtbarer Einstieg ins Bearbeiten (Beschreibung, Details), am Handy genügt Antippen, Kürzel bleiben", () => {
+  const body = fn("renderTicketDetail");
+  assert.ok(body.includes('id="desc-edit"') && body.includes('id="m-edit"'));
+  assert.ok(body.includes('can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="m-edit"'), "Details-Knopf nur mit Recht");
+  assert.ok(!fn("ticketMenuItemsHtml").includes('id="m-edit"'), "genau ein Ort: nicht noch einmal im Menü");
+  const wire = fn("wireInlineEditing");
+  assert.ok(wire.includes("(pointer: coarse), (max-width: 640px)") && wire.includes('e.target.closest("a, button")'), "Tippen nur am Handy, Links bleiben Links");
+  assert.ok(wire.includes('e.key === "F2"') && wire.includes("e.ctrlKey || e.metaKey"), "Strg+Klick und F2 bleiben");
+});
