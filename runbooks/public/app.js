@@ -1973,7 +1973,7 @@ async function renderCustomers() {
       await api("/api/customers", { method: "POST", body: { name: document.getElementById("customer-name").value } });
       renderCustomers();
     } catch (err) {
-      stackDialog.fieldError(view, err.message, document.getElementById("customer-name"));
+      stackDialog.fieldError(view, err.message);
     }
   });
   document.getElementById("customer-show-inactive")?.addEventListener("change", (ev) => {
