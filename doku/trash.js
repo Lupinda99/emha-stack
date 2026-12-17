@@ -812,7 +812,7 @@ async function purgeTrash(pool, days = 30, uploadsDir) {
         // ohne Ablauf ein Datenschutz-Problem. Geloggt wird der Fehlercode und der Eintrag, nie
         // der Dateiname und nie ein Feldwert.
         if (err.code !== "ENOENT") {
-          console.warn(`Papierkorb aufräumen: Anhang von Eintrag ${r.id} nicht löschbar (${err.code || "Fehler"}).`);
+          console.warn(`Papierkorb aufräumen: Anhang von Eintrag ${r.id} nicht löschbar (${err.code || "unbekannt"}).`);
         }
       }
     }

@@ -81,7 +81,7 @@ function openBulkTagDialogGroups(rt, groups, onDone) {
     <form id="bulk-tag-form">
       ${tagInputHtml([], { label: "Tags hinzufügen" })}
       ${tagInputHtml([], { id: "bulk-tag-remove", label: "Tags entfernen (optional)", placeholder: "Tag-Name, Enter übernimmt" })}
-      <div class="field-error" id="bulk-tag-error"></div>
+      <div class="form-error field-error" id="bulk-tag-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="bulk-tag-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Übernehmen</button>
@@ -95,7 +95,7 @@ function openBulkTagDialogGroups(rt, groups, onDone) {
     const add = tagField ? tagField.values() : [];
     const remove = wireTagInput(dialogContent, "bulk-tag-remove").values();
     if (add.length === 0 && remove.length === 0) {
-      document.getElementById("bulk-tag-error").textContent = "Kein Tag angegeben.";
+      stackDialog.fieldError(errorScope(document.getElementById("bulk-tag-error")), "Kein Tag angegeben.");
       return;
     }
     try {
@@ -109,7 +109,7 @@ function openBulkTagDialogGroups(rt, groups, onDone) {
       closeDialog();
       onDone();
     } catch (err) {
-      document.getElementById("bulk-tag-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("bulk-tag-error")), err.message);
     }
   });
 }
@@ -141,7 +141,7 @@ async function openBulkLocationDialog(customerId, ids, onDone) {
         <option value="__none">Standortzuordnung entfernen</option>
       </select>
       ${locations.length ? "" : `<p class="muted">Für diesen Kunden ist noch kein Standort angelegt (IT-Doku › Standorte &amp; Schränke).</p>`}
-      <div class="field-error" id="bulk-loc-error"></div>
+      <div class="form-error field-error" id="bulk-loc-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="bulk-loc-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Zuweisen</button>
@@ -152,7 +152,7 @@ async function openBulkLocationDialog(customerId, ids, onDone) {
   document.getElementById("bulk-loc-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const value = document.getElementById("bulk-loc-select").value;
-    if (!value) { document.getElementById("bulk-loc-error").textContent = "Bitte einen Standort wählen."; return; }
+    if (!value) { stackDialog.fieldError(errorScope(document.getElementById("bulk-loc-error")), "Bitte einen Standort wählen."); return; }
     const clear = value === "__none";
     if (clear && !(await stackDialog.confirm(`Bei ${ids.length} ${ids.length === 1 ? "Gerät" : "Geräten"} die Standortzuordnung entfernen?`, { title: "Standort zuweisen", confirmLabel: "Entfernen" }))) return;
     try {
@@ -163,7 +163,7 @@ async function openBulkLocationDialog(customerId, ids, onDone) {
       closeDialog();
       onDone();
     } catch (err) {
-      document.getElementById("bulk-loc-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("bulk-loc-error")), err.message);
     }
   });
 }
@@ -218,7 +218,7 @@ async function renderDeviceRelations(containerEl, device, customerId) {
               .join("")}</select>
             <button type="button" class="btn btn-ghost btn-sm" id="rel-add-btn">Hinzufügen</button>
           </div>
-          <div class="field-error" id="rel-error"></div>`
+          <div class="form-error field-error" id="rel-error"></div>`
     }
   `;
   containerEl.querySelectorAll(".relation-delete-btn").forEach((btn) => {
@@ -236,9 +236,9 @@ async function renderDeviceRelations(containerEl, device, customerId) {
   document.getElementById("rel-add-btn")?.addEventListener("click", async () => {
     const target = document.getElementById("rel-target").value;
     const errEl = document.getElementById("rel-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(errorScope(errEl));
     if (!target) {
-      errEl.textContent = "Bitte ein Gerät auswählen.";
+      stackDialog.fieldError(errorScope(errEl), "Bitte ein Gerät auswählen.");
       return;
     }
     try {
@@ -248,7 +248,7 @@ async function renderDeviceRelations(containerEl, device, customerId) {
       });
       renderDeviceRelations(containerEl, device, customerId);
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errEl), err.message);
     }
   });
 }
@@ -531,7 +531,7 @@ function openRecordEditDialog(rt, customerId, item, onSaved) {
              </fieldset>`
           : ""
       }
-      <div class="field-error" id="rt-error"></div>
+      <div class="form-error field-error" id="rt-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rt-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
@@ -597,7 +597,7 @@ function openRecordEditDialog(rt, customerId, item, onSaved) {
       closeDialog();
       if (onSaved) onSaved();
     } catch (err) {
-      document.getElementById("rt-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("rt-error")), err.message);
     }
   });
 }
@@ -619,7 +619,7 @@ async function trashRecordsBulk(rt, ids, items) {
     const parts = failed.slice(0, 3).map(({ r, id }) => {
       const it = byId.get(String(id));
       const name = (it && it[rt.nameField]) || `${rt.entityLabel} ${id}`;
-      return `„${name}": ${(r.reason && r.reason.message) || "Fehler"}`;
+      return `„${name}": ${friendlyFetchError(r.reason)}`;
     });
     if (failed.length > 3) parts.push(`und ${failed.length - 3} weitere`);
     stackDialog.error(`${failed.length} von ${ids.length} Einträgen nicht in den Papierkorb gelegt — ${parts.join("; ")}`);
@@ -838,8 +838,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         ? ""
         : `<div class="rt-toolbar">
       <div class="kunden-search-wrap is-narrow">
-        <svg class="kunden-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-        <input id="rt-filter" class="kunden-search-input" type="text" placeholder="${escapeHtml(rt.tabLabel)} durchsuchen..." value="${escapeHtml(state.query)}">
+        ${stackIcon("search", 16, { cls: "kunden-search-icon" })}
+        <label class="sr-only" for="rt-filter">${escapeHtml(rt.tabLabel)} durchsuchen</label>
+        <input id="rt-filter" class="kunden-search-input" type="text" placeholder="${escapeHtml(rt.tabLabel)} durchsuchen …" value="${escapeHtml(state.query)}">
       </div>
       ${chipFilters
         .map(
@@ -1141,7 +1142,7 @@ const USER_DETAIL_DEVICE_FIELDS = [
 ];
 
 async function openUserDetail(item, customerId, onEdit) {
-  openDialog(loadingTextHtml("Lädt..."));
+  openDialog(loadingTextHtml());
   let device = null;
   if (item.linked_general_device_id) {
     try {

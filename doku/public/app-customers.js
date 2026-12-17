@@ -110,7 +110,7 @@ async function renderCustomerList() {
     ${
       customers.length === 0 && inactiveCount === 0
         ? `<div class="empty-state">
-            <svg class="icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
+            ${stackIcon.svg('<rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line>', 32, { cls: "icon" })}
             <h2>Noch kein Kunde angebunden</h2>
             <p>Kunden werden im Kundenstamm gepflegt und hier angebunden — so gibt es sie im ganzen Stack genau einmal.</p>
             ${meState.canWrite ? `<button class="btn btn-primary" id="empty-link-customer-btn">Kunde anbinden</button>` : ""}
@@ -319,7 +319,7 @@ function openLinkCustomerDialog() {
     <div id="link-customer-list">
       ${loadingTextHtml("Lädt Kundenstamm …")}
     </div>
-    <div id="link-customer-error" class="field-error"></div>
+    <div id="link-customer-error" class="form-error field-error"></div>
     <div class="actions">
       <a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="link-customer-starter">Neuen Kunden einrichten</a>
       <button type="button" class="btn btn-ghost" id="link-customer-cancel">Abbrechen</button>
@@ -354,7 +354,7 @@ function openLinkCustomerDialog() {
       .join("")}</ul>`;
     listEl.querySelectorAll(".link-customer-pick").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        errEl.textContent = "";
+        stackDialog.clearFieldError(errorScope(errEl));
         btn.disabled = true;
         try {
           const { customer } = await api("/api/customers/anbinden", {
@@ -371,7 +371,7 @@ function openLinkCustomerDialog() {
           }
         } catch (err) {
           btn.disabled = false;
-          errEl.textContent = err.message;
+          stackDialog.fieldError(errorScope(errEl), err.message);
         }
       })
     );
@@ -407,7 +407,7 @@ function openCustomerDialog(customer, onSaved) {
       </p>
       <label for="c-notes">Notizen (nur in der Dokumentation) <span class="muted">(optional)</span></label>
       <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer.notes || "")}</textarea>
-      <div id="c-error" class="field-error"></div>
+      <div id="c-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="c-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -427,7 +427,7 @@ function openCustomerDialog(customer, onSaved) {
       if (onSaved) onSaved();
       else route();
     } catch (err) {
-      document.getElementById("c-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("c-error")), err.message);
     }
   });
 }
@@ -528,7 +528,7 @@ async function openTakeoverDialog(sourceId, targetId) {
     }
     <label for="to-confirm">Zum Bestätigen den Namen des Quellkunden eintippen</label>
     <input id="to-confirm" type="text" autocomplete="off" placeholder="${escapeHtml(data.source.name)}">
-    <div class="field-error" id="to-error"></div>
+    <div class="form-error field-error" id="to-error"></div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="to-cancel">Abbrechen</button>
       <button type="button" class="btn btn-danger" id="to-go"${data.total === 0 ? " disabled" : ""}>Übernehmen</button>
@@ -537,7 +537,7 @@ async function openTakeoverDialog(sourceId, targetId) {
   document.getElementById("to-cancel").addEventListener("click", closeDialog);
   document.getElementById("to-go").addEventListener("click", async () => {
     const errEl = document.getElementById("to-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(errorScope(errEl));
     try {
       const result = await api(`/api/customers/${sourceId}/uebernehmen`, {
         method: "POST",
@@ -547,7 +547,7 @@ async function openTakeoverDialog(sourceId, targetId) {
       stackDialog.notice(`${result.moved} Datensätze übernommen, ${result.rekeyed} verschlüsselte Felder umgeschlüsselt.`);
       renderReconcileView();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errEl), err.message);
     }
   });
 }
@@ -633,8 +633,8 @@ function wireExportAllButton(btnId, customerId, customerName) {
     if (running) return;
     running = true;
     try {
-      const res = await fetch(`/api/customers/${customerId}/export-all`);
-      if (!res.ok) throw new Error(`Export fehlgeschlagen (${res.status})`);
+      const res = await fetchRaw(`/api/customers/${customerId}/export-all`);
+      if (!res.ok) throw new Error(`Der Export ist fehlgeschlagen. ${friendlyFetchError(null, res, await res.json().catch(() => null))}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

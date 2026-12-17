@@ -182,14 +182,14 @@ function luCreateDialog(groups) {
       ${luPasswordFieldHtml("lu-pw")}
       <label class="check"><input type="checkbox" id="lu-must" checked> Kennwort bei der ersten Anmeldung ändern</label>
       <fieldset class="stack"><legend>Zusätzliche Gruppen <span class="muted">(„Benutzer“ setzt Windows selbst)</span></legend>${groupChecks || '<p class="muted">Keine Gruppen gemeldet.</p>'}</fieldset>
-      <p class="field-error" id="lu-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="lu-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Weiter</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
       </div>
     </form>`, "lu-create-form", (form) => {
     const err = form.querySelector("#lu-error");
-    const fail = (text) => { err.textContent = text; err.hidden = false; return undefined; };
+    const fail = (text) => { stackDialog.fieldError(errorScope(err), text); return undefined; };
     const name = form.querySelector("#lu-name").value.trim();
     if (!/^[A-Za-z0-9ÄÖÜäöüß](?:[A-Za-z0-9ÄÖÜäöüß._-]{0,18}[A-Za-z0-9ÄÖÜäöüß_-])?$/.test(name)) return fail("Anmeldename: bis 20 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich, Bindestrich; nicht mit Punkt enden.");
     const password = form.querySelector("#lu-pw").value;
@@ -213,7 +213,7 @@ function luPasswordDialog(user) {
     <form id="lu-pw-form" class="stack" novalidate>
       ${luPasswordFieldHtml("lu-pw-new")}
       <label class="check"><input type="checkbox" id="lu-pw-must"> Kennwort bei der nächsten Anmeldung ändern</label>
-      <p class="field-error" id="lu-pw-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="lu-pw-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Kennwort setzen</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
@@ -222,7 +222,7 @@ function luPasswordDialog(user) {
     const err = form.querySelector("#lu-pw-error");
     const password = form.querySelector("#lu-pw-new").value;
     const bad = luPasswordError(password);
-    if (bad) { err.textContent = bad; err.hidden = false; return undefined; }
+    if (bad) { stackDialog.fieldError(errorScope(err), bad); return undefined; }
     return { password, ...(form.querySelector("#lu-pw-must").checked ? { mustChange: true } : {}) };
   }, (form) => wirePasswordInputs(form));
 }

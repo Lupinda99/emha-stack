@@ -24,7 +24,7 @@
   };
   const ORDER = ["gut", "beobachten", "kritisch"];
   // Inline-SVG im Strichstil der übrigen Symbole (keine Emojis).
-  const DEVICE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>';
+  const DEVICE_ICON = stackIcon.svg('<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>', 16);
   const sign = (s) => `<span aria-hidden="true">${esc(s)}</span>`;
   // "2026-10-01" → "01.10.2026" (Glossar: Datum TT.MM.JJJJ).
   const deDate = (day) => {

@@ -140,7 +140,7 @@ function openLocationDialog(customerId, loc, onSaved) {
       </div>
       <label for="loc-notes">Notizen</label>
       <textarea id="loc-notes" name="notes" rows="2">${escapeHtml(loc?.notes || "")}</textarea>
-      <div id="loc-error" class="field-error"></div>
+      <div id="loc-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="loc-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
@@ -159,7 +159,7 @@ function openLocationDialog(customerId, loc, onSaved) {
       if (onSaved) onSaved();
       else route();
     } catch (err) {
-      document.getElementById("loc-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("loc-error")), err.message);
     }
   });
 }
@@ -178,7 +178,7 @@ function openEditRackDialog(rack) {
       <div id="re-location-slot"><p class="hint" role="status">Standorte werden geladen…</p></div>
       <label for="re-height">Höhe (HE)</label>
       <input id="re-height" name="height_u" type="number" min="1" max="60" value="${rack.height_u}" required>
-      <div id="re-error" class="field-error"></div>
+      <div id="re-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="re-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -199,7 +199,7 @@ function openEditRackDialog(rack) {
       closeDialog();
       renderRackEditor(rack.id);
     } catch (err) {
-      document.getElementById("re-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("re-error")), err.message);
     }
   });
 }
@@ -711,7 +711,7 @@ async function openEditDeviceDialog(device, rack) {
       <input id="rn-power" name="power_source" type="text" placeholder="z.B. USV, Steckdosenleiste A Port 3" value="${escapeHtml(
         device.power_source || ""
       )}">
-      <div id="rn-error" class="field-error"></div>
+      <div id="rn-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rn-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -748,7 +748,7 @@ async function openEditDeviceDialog(device, rack) {
         }),
       });
     } catch (err) {
-      errorEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errorEl), err.message);
       return;
     }
     // Die Inventar-Verknüpfung ist ein eigener Endpunkt, kein Feld des Geräts: sie steht in
@@ -763,7 +763,7 @@ async function openEditDeviceDialog(device, rack) {
             body: JSON.stringify({ general_device_id: wanted === "" ? null : Number(wanted) }),
           });
         } catch (err) {
-          errorEl.textContent = `Stammdaten gespeichert, aber die Inventar-Verknüpfung nicht: ${err.message}`;
+          stackDialog.fieldError(errorScope(errorEl), `Stammdaten gespeichert, aber die Inventar-Verknüpfung nicht: ${err.message}`);
           return;
         }
       }
@@ -963,7 +963,7 @@ function renderDevice(device, connections, rack, showPortLabels) {
         }
         <button type="button" class="device-more-btn no-print" data-device-id="${
           device.id
-        }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+        }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen">${stackIcon("more", 13)}</button>
       </div>
       ${
         device.ports.length > 0
@@ -1129,7 +1129,7 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
       <select id="conn-cable" name="cable_type">${selectOptions(CABLE_TYPES, "Cat7")}</select>
       <label for="conn-note">Notiz <span class="muted">(optional)</span></label>
       <input id="conn-note" name="note" type="text" placeholder="z.B. Access Point Flur 2">
-      <div id="conn-error" class="field-error"></div>
+      <div id="conn-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="conn-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Verbinden</button>
@@ -1199,7 +1199,7 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
       closeDialog();
       renderRackEditor(rack.id);
     } catch (err) {
-      document.getElementById("conn-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("conn-error")), err.message);
     }
   });
 }
@@ -1242,7 +1242,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       <label for="d-position">Position (HE, von oben gezählt)</label>
       <input id="d-position" name="position_u" type="number" min="1" max="${rack.height_u}" required>
       <div class="hint">Vorschlag: erster freier Platz wird automatisch vorbelegt.</div>
-      <div id="d-error" class="field-error"></div>
+      <div id="d-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="d-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Hinzufügen</button>
@@ -1316,7 +1316,7 @@ function openAddDeviceDialog(rack, devices, templates) {
       closeDialog();
       renderRackEditor(rack.id);
     } catch (err) {
-      document.getElementById("d-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("d-error")), err.message);
     }
   });
 }

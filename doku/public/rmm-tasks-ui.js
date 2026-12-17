@@ -176,7 +176,7 @@ function rmmTaskCreateDialog(agent) {
       </div>
       ${rmmRunAsFieldHtml("task-runas", agent, { hint: "Als angemeldeter Benutzer läuft die Aufgabe für den, der gerade angemeldet ist; ohne Anmeldung gar nicht." })}
       <label class="check"><input type="checkbox" id="task-highest"> Mit höchsten Rechten (nur als Benutzer; ein Administrator bekommt dann seine vollen Rechte)</label>
-      <p class="field-error" id="task-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="task-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Anlegen</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
@@ -184,7 +184,7 @@ function rmmTaskCreateDialog(agent) {
     </form>`, "task-form", (form) => {
     const v = (id) => form.querySelector(id).value.trim();
     const err = form.querySelector("#task-error");
-    const fail = (text) => { err.textContent = text; err.hidden = false; return undefined; };
+    const fail = (text) => { stackDialog.fieldError(errorScope(err), text); return undefined; };
     const trigger = v("#task-trigger");
     const runAs = v("#task-runas");
     const p = { name: v("#task-name"), trigger, command: v("#task-command"), runAs };

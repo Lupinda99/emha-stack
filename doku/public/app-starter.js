@@ -259,7 +259,7 @@
     return `<div class="field"><label for="${idOf(path)}">${esc(f.label)}${f.required ? ` <span aria-hidden="true">*</span><span class="sr-only">(Pflicht)</span>` : ""}</label>${control}</div>`;
   }
 
-  const removeIcon = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+  const removeIcon = stackIcon("close", 16);
 
   function tableHtml({ arrPath, fields, key, group, caption, lockSecrets }) {
     const rows = arr(arrPath);
@@ -659,9 +659,9 @@
     const form = new FormData();
     form.append("file", file);
     try {
-      const res = await fetch(`/api/starter/drafts/${S.id}/import-workbook`, { method: "POST", body: form });
+      const res = await fetchRaw(`/api/starter/drafts/${S.id}/import-workbook`, { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw apiError(res, data);
       S.payload = obj(data.payload);
       S.secrets = obj(data.secrets);
       S.version = data.version;

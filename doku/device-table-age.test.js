@@ -4,6 +4,7 @@
 // mit public/device-age.js aus dem Anschaffungsdatum.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
 const T = require("./public/device-table-ui.js");
 
 const row = (o) => ({ name: "X", health: { st: "st-ok", sign: "✓", word: "In Ordnung" }, agentId: 1, ...o });

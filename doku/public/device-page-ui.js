@@ -238,7 +238,7 @@ const DP_ICON_PATHS = {
   ticket: '<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M13 5v12" stroke-dasharray="2 2"/>',
 };
 function dpIcon(name, size = 16) {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DP_ICON_PATHS[name] || DP_ICON_PATHS.device}</svg>`;
+  return stackIcon.svg(DP_ICON_PATHS[name] || DP_ICON_PATHS.device, size);
 }
 const DP_KIND_LABEL = { server: "Server", pc: "PC", notebook: "Notebook", printer: "Drucker", network: "Netzwerkgerät", ups: "USV", mobile: "Mobilgerät", device: "Gerät" };
 
@@ -1241,7 +1241,7 @@ function dpInfoCardHtml(ctx) {
   const net = inv.domain || (Array.isArray(inv.ipAddresses) && inv.ipAddresses.length) ? `<h3 class="kv-heading">Netzwerk</h3><dl class="kv-list">
       ${dpKv("Domäne", inv.domain)}${dpKv("IP-Adressen", (inv.ipAddresses || []).join(", "), { mono: true })}${dpKv("MAC-Adressen", (inv.macAddresses || []).join(", "), { mono: true })}
     </dl>` : "";
-  const backup = d && a && ctx.rmm ? `<h3 class="kv-heading">Datensicherung</h3><div id="dp-ov-backup" class="text-sm">${loadingTextHtml("Lädt …")}</div>` : "";
+  const backup = d && a && ctx.rmm ? `<h3 class="kv-heading">Datensicherung</h3><div id="dp-ov-backup" class="text-sm">${loadingTextHtml()}</div>` : "";
   const rel = d ? ctx.data.relations || [] : [];
   const doc = d ? `<h3 class="kv-heading">Aus der Dokumentation</h3><dl class="kv-list">
       ${dpKv("Bemerkungen", d.bemerkungen)}
@@ -1441,7 +1441,7 @@ function dpRenderDetail(ctx, sub, el) {
   }
   if (sub === "virenschutz" || sub === "datensicherung") {
     const av = sub === "virenschutz";
-    el.innerHTML = `<section class="dash-card" id="dp-sec-card">${loadingTextHtml("Lädt …")}</section>
+    el.innerHTML = `<section class="dash-card" id="dp-sec-card">${loadingTextHtml()}</section>
       <div class="empty-state" id="dp-sec-empty" hidden><h2>${av ? "Kein Virenschutz ausgewertet" : "Keine Datensicherung gefunden"}</h2>
         <p>${av ? "Die Überwachung fragt das Gerät ab, sobald es erreichbar ist und die Richtlinie sie einschaltet." : "Am Gerät wurde weder ein Sicherungsjob noch ein bekanntes Sicherungsprogramm gefunden."}</p></div>`;
     const box = el.querySelector("#dp-sec-card");

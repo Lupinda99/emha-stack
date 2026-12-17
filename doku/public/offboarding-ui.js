@@ -278,7 +278,7 @@ function dcExportExtra(s) {
 }
 
 async function renderDecommission(customerId) {
-  view.innerHTML = loadingHtml("Lädt …");
+  view.innerHTML = loadingHtml();
   if (!meState.isAdmin) {
     view.innerHTML = `<div class="view-header"><div><h1>Kunde abbauen</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2></div>`;
     return;

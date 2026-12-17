@@ -127,9 +127,8 @@ function enrollTokenFormHtml(locations) {
         <div class="field">
           <label for="enroll-days">Gültig für (Tage)</label>
           <input id="enroll-days" type="number" inputmode="numeric" min="${ENROLL_MIN_DAYS}" max="${ENROLL_MAX_DAYS}" step="1"
-                 value="${ENROLL_DEFAULT_DAYS}" required aria-describedby="enroll-days-hint enroll-days-err">
+                 value="${ENROLL_DEFAULT_DAYS}" required aria-describedby="enroll-days-hint">
           <p class="hint" id="enroll-days-hint">${ENROLL_MIN_DAYS} bis ${ENROLL_MAX_DAYS} Tage, Vorgabe ${ENROLL_DEFAULT_DAYS}. Danach lehnt der Server neue Installationen mit diesem Zugang ab.</p>
-          <p class="field-error" id="enroll-days-err" role="alert"></p>
         </div>
         <div class="field">
           <label for="enroll-name">Bezeichnung (freiwillig)</label>
@@ -159,15 +158,10 @@ function wireAgentCard(customerId, locations, reload) {
     enrollForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const daysEl = enrollForm.querySelector("#enroll-days");
-      const errEl = enrollForm.querySelector("#enroll-days-err");
       const problem = enrollDaysError(daysEl.value);
-      errEl.textContent = problem;
-      if (problem) {
-        daysEl.setAttribute("aria-invalid", "true");
-        daysEl.focus();
-        return;
-      }
-      daysEl.removeAttribute("aria-invalid");
+      // Meldung am Feld: angesagt, mit aria-invalid und aria-describedby verbunden, Fokus im Feld (AX-05).
+      if (problem) { stackDialog.fieldError(enrollForm, problem, daysEl); return; }
+      stackDialog.clearFieldError(enrollForm);
       const loc = enrollForm.querySelector("#enroll-loc").value;
       const name = enrollForm.querySelector("#enroll-name").value.trim();
       const submit = enrollForm.querySelector('button[type="submit"]');
@@ -180,7 +174,7 @@ function wireAgentCard(customerId, locations, reload) {
         stackDialog.notice(`Zugang ausgestellt, gültig bis ${window.stackFormat.date(out.expiresAt)}. Paket und Skript stehen jetzt in der Liste.`);
         if (reload) await reload();
       } catch (err) {
-        errEl.textContent = err.message || "Der Zugang ließ sich nicht ausstellen.";
+        stackDialog.fieldError(enrollForm, err.message || "Der Zugang ließ sich nicht ausstellen.");
       } finally {
         submit.disabled = false;
       }
@@ -264,7 +258,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
         }
         <label for="ra-reason">Begründung (steht im Änderungsverlauf)</label>
         <input id="ra-reason" type="text" maxlength="300" placeholder="z. B. Token war auf einer öffentlichen Freigabe">
-        <div class="field-error" id="ra-error"></div>
+        <div class="form-error field-error" id="ra-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="ra-cancel">Abbrechen</button>
           <button type="button" class="btn btn-danger" id="ra-go"${preview.agents === 0 ? " disabled" : ""}>${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} sperren</button>
@@ -280,7 +274,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
           stackDialog.notice(`${result.revoked} Agent(en) gesperrt, ${result.cancelledCommands} Befehl(e) abgebrochen.`);
           if (reload) await reload();
         } catch (err) {
-          document.getElementById("ra-error").textContent = err.message;
+          stackDialog.fieldError(errorScope(document.getElementById("ra-error")), err.message);
         }
       });
     });
@@ -683,7 +677,7 @@ async function renderRmmGroups(groupId) {
 // Kompatibilitätsmatrix (Kap. 153): drei Versionen, vom Betreiber gepflegt. Aus ihr entsteht
 // der Versionsstatus in der Agentenliste und in der Heartbeat-Antwort.
 async function renderAgentVersions() {
-  view.innerHTML = loadingHtml("Lädt...");
+  view.innerHTML = loadingHtml();
   const m = await api("/api/rmm/agent-versions");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Versionen");
   const mayEdit = can("rmm.versions.edit");

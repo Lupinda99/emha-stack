@@ -506,7 +506,7 @@
 // Oberfläche (nur im Browser)
 // ================================================================================================
 
-const OV_ICON_CSV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>';
+const OV_ICON_CSV = stackIcon("download", 16);
 
 // Zeilenmenü der drei Listen: die Einträge stehen im Attribut data-menu (rmm-overview-ui.js baut sie je Zeile).
 if (typeof window !== "undefined" && window.stackRowMenu) {
@@ -994,7 +994,7 @@ async function ovRenderGlobal(kind, title, introKey, query, mount) {
 async function ovRenderCustomer(kind, title, customerId, query, mount) {
   dpEnterPlace(`${customerId}:${kind}`);
   const token = dpRouteToken();
-  view.innerHTML = `<div class="work-body ov-body" id="ov-host">${loadingHtml("Lädt …")}</div>`;
+  view.innerHTML = `<div class="work-body ov-body" id="ov-host">${loadingHtml()}</div>`;
   const host = document.getElementById("ov-host");
   const name = await ovCustomerName(customerId);
   // Inzwischen auf einer anderen Seite (auch einem anderen Kunden derselben Art): nichts mehr zeichnen.
@@ -1044,7 +1044,7 @@ async function renderDeviceActivityCard(host, customerId, deviceKey, limit = 15)
 async function renderDeviceRecentCard(host, customerId, deviceKey, limit = 5) {
   const O = window.dokuOverview;
   const scope = O.scopeOf(customerId, deviceKey);
-  host.innerHTML = `<p class="m-0 text-sm muted" role="status">Lädt …</p>`;
+  host.innerHTML = `<p class="m-0 text-sm muted" role="status">${stackText.LOADING}</p>`;
   try {
     const data = await api(O.activityUrl(scope, { kind: "device", days: null }, null, limit));
     if (!host.isConnected) return;

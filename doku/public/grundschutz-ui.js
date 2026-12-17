@@ -27,7 +27,7 @@
   const deDate = (v) => (valid(v) ? DATE.format(new Date(v)) : "");
   const deDateTime = (v) => (valid(v) ? DATE_TIME.format(new Date(v)) : "");
   // Inline-SVG im Strichstil der übrigen Symbole (Schild) — keine Emojis.
-  const SHIELD_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/></svg>';
+  const SHIELD_ICON = stackIcon.svg('<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>', 16);
   const AGENT28 = "Liefert der Agent ab Version 2.8.";
   const AGENT29 = "Liefert der Agent ab Version 2.9.";
   const STATE = {
@@ -393,7 +393,7 @@
 // ================================================================================================
 
 function gsDevicePlaceholderHtml() {
-  return `<section class="card" id="dp-grundschutz"><div class="card-head"><h2>Grundschutz</h2></div>${loadingTextHtml("Lädt …")}</section>`;
+  return `<section class="card" id="dp-grundschutz"><div class="card-head"><h2>Grundschutz</h2></div>${loadingTextHtml()}</section>`;
 }
 
 async function gsFillDeviceCard(ctx) {
@@ -414,7 +414,7 @@ async function gsFillDeviceCard(ctx) {
 // „Soll-Vorgaben“ (rmm-admin-ui.js).
 async function mountGrundschutz(el, customerId, { onEdit = null } = {}) {
   if (!el) return;
-  el.innerHTML = `<header class="dash-card-head"><h2>Grundschutz</h2></header>${loadingTextHtml("Lädt …")}`;
+  el.innerHTML = `<header class="dash-card-head"><h2>Grundschutz</h2></header>${loadingTextHtml()}`;
   let data;
   try {
     data = await api(`/api/rmm/customers/${encodeURIComponent(customerId)}/grundschutz`);

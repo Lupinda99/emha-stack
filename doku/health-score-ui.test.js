@@ -4,6 +4,7 @@
 // UND Wort, Zahlen des Verlaufs als Titel, Namen maskiert.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/health-score-ui.js");
 
 const days = (n, from = "2026-09-02") => {

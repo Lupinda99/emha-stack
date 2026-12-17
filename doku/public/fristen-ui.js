@@ -15,7 +15,7 @@ const FRISTEN_DAYS = 30;
 
 // Uhr-Symbol im Stil der übrigen Icons dieser App (Inline-SVG, keine Emojis — Hausregel 21).
 const FRISTEN_ICON =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>';
+  stackIcon("clock", 15);
 
 // `el` darf fehlen (eine Ansicht ohne Leiste), der Aufruf ist dann folgenlos. Fehler beim Laden
 // werden geschluckt: die Leiste ist Beiwerk, sie darf die Seite darunter nicht mitnehmen.

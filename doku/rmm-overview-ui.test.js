@@ -7,6 +7,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
+globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
 const O = require("./public/rmm-overview-ui.js");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "public", f), "utf8");

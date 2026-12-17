@@ -35,8 +35,7 @@ const ASSET_ICON_PATHS = {
 function assetIconHtml(name, size) {
   const paths = ASSET_ICON_PATHS[name] || ASSET_ICON_PATHS.box;
   const s = size || 16;
-  return `<svg class="asset-icon" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor"
-    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  return stackIcon.svg(paths, s, { cls: "asset-icon" });
 }
 
 const ASSET_FIELD_TYPE_LABELS = {
@@ -574,7 +573,7 @@ async function openAssetDialog(customerId, types, presetType, asset, onDone) {
       <label for="asset-notes">Bemerkung</label>
       <textarea id="asset-notes" rows="3"></textarea>
       <p class="hint">${escapeHtml(ASSET_SECRET_HINT)}</p>
-      <div class="field-error" id="asset-error"></div>
+      <div class="form-error field-error" id="asset-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="asset-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
@@ -662,7 +661,7 @@ async function openAssetDialog(customerId, types, presetType, asset, onDone) {
       closeDialog();
       if (onDone) onDone();
     } catch (err) {
-      document.getElementById("asset-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("asset-error")), err.message);
     }
   });
 }
@@ -695,7 +694,7 @@ function assetFieldInputHtml(field) {
       return `${label}<input id="${id}" type="email"${req}>`;
     case "device_ref":
     case "document_ref":
-      return `${label}<select id="${id}"${req}><option value="">Lädt...</option></select>`;
+      return `${label}<select id="${id}"${req}><option value="">${stackText.LOADING}</option></select>`;
     default:
       return `${label}<input id="${id}" type="text" maxlength="500"${req}>`;
   }
@@ -782,10 +781,10 @@ function openRelationDialog(anchor, onDone) {
     <label for="rel-search">Suchen</label>
     <input id="rel-search" type="search" autocomplete="off" placeholder="Name eingeben, um die Liste zu kürzen">
     <label for="rel-target">Ziel</label>
-    <select id="rel-target" size="6"><option value="">Lädt...</option></select>
+    <select id="rel-target" size="6"><option value="">${stackText.LOADING}</option></select>
     <label for="rel-label">Beschreibung (freiwillig)</label>
     <input id="rel-label" type="text" maxlength="60" placeholder="z.B. gehört zu, sichert, hängt an">
-    <div class="field-error" id="rel-error"></div>
+    <div class="form-error field-error" id="rel-error"></div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="rel-cancel">Abbrechen</button>
       <button type="button" class="btn btn-primary" id="rel-save">Verknüpfen</button>
@@ -812,8 +811,8 @@ function openRelationDialog(anchor, onDone) {
   }
 
   async function loadTargets() {
-    targetSelect.innerHTML = `<option value="">Lädt...</option>`;
-    errorEl.textContent = "";
+    targetSelect.innerHTML = `<option value="">${stackText.LOADING}</option>`;
+    stackDialog.clearFieldError(errorScope(errorEl));
     try {
       const data = await api(RELATION_SOURCES[typeSelect.value].path(anchor.customerId));
       rows = data.items || data.locations || [];
@@ -821,7 +820,7 @@ function openRelationDialog(anchor, onDone) {
     } catch (err) {
       rows = [];
       targetSelect.innerHTML = `<option value="">Fehler beim Laden</option>`;
-      errorEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errorEl), err.message);
     }
   }
 
@@ -832,7 +831,7 @@ function openRelationDialog(anchor, onDone) {
   document.getElementById("rel-cancel").addEventListener("click", closeDialog);
   document.getElementById("rel-save").addEventListener("click", async () => {
     if (!targetSelect.value) {
-      errorEl.textContent = "Bitte ein Ziel auswählen.";
+      stackDialog.fieldError(errorScope(errorEl), "Bitte ein Ziel auswählen.");
       return;
     }
     try {
@@ -849,7 +848,7 @@ function openRelationDialog(anchor, onDone) {
       closeDialog();
       if (onDone) onDone();
     } catch (err) {
-      errorEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errorEl), err.message);
     }
   });
 }
@@ -1065,7 +1064,7 @@ function openAssetTypeDialog(type, meta) {
         <button type="button" class="btn btn-ghost btn-sm" id="at-add-field">+ Feld hinzufügen</button>
       </fieldset>
 
-      <div class="field-error" id="at-error"></div>
+      <div class="form-error field-error" id="at-error"></div>
       <div class="actions">
         ${isEdit ? `<button type="button" class="btn btn-danger" id="at-delete">Löschen</button>` : ""}
         <button type="button" class="btn btn-ghost" id="at-cancel">Abbrechen</button>
@@ -1177,7 +1176,7 @@ function openAssetTypeDialog(type, meta) {
       closeDialog();
       dispatchRoute(renderAssetTypesView());
     } catch (err) {
-      document.getElementById("at-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("at-error")), err.message);
     }
   });
   document.getElementById("at-form").addEventListener("submit", async (ev) => {
@@ -1204,7 +1203,7 @@ function openAssetTypeDialog(type, meta) {
       closeDialog();
       dispatchRoute(renderAssetTypesView());
     } catch (err) {
-      document.getElementById("at-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("at-error")), err.message);
     }
   });
 }

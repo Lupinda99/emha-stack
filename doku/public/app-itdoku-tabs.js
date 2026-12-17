@@ -181,7 +181,7 @@ function drawItDoku(customerId, locations) {
   } else {
     locationBarEl.innerHTML = "";
   }
-  contentEl.innerHTML = loadingTextHtml("Lädt...");
+  contentEl.innerHTML = loadingTextHtml();
   // Einmal abgeholt, egal welcher Reiter: sonst bliebe ein `?open=` an einem Reiter ohne
   // Datensatzliste liegen und ginge beim nächsten Reiterwechsel unerwartet auf.
   const openId = takeItDokuOpenId();
@@ -490,7 +490,7 @@ function openNewRackDialog(customerId, locations) {
       }
       <label for="r-height">Höhe (HE)</label>
       <input id="r-height" name="height_u" type="number" min="1" max="60" value="42" required>
-      <div id="r-error" class="field-error"></div>
+      <div id="r-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="r-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -512,7 +512,7 @@ function openNewRackDialog(customerId, locations) {
       autoOpenAddDeviceForRack = rack.id;
       window.location.hash = `#/schrank/${rack.id}`;
     } catch (err) {
-      document.getElementById("r-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("r-error")), err.message);
     }
   });
 }
@@ -593,8 +593,8 @@ async function renderWlanSection(container, locationId) {
             ${meState.canViewSecrets ? `<button type="button" class="btn btn-ghost btn-sm wlan-qr-btn" data-id="${w.id}" data-ssid="${escapeHtml(w.ssid)}" title="QR-Code zum Verbinden">QR-Code</button>` : ""}
             ${
               meState.canWrite
-                ? `<button type="button" class="btn-icon wlan-edit-btn" data-id="${w.id}" title="Bearbeiten" aria-label="WLAN ${escapeHtml(w.ssid)} bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
-                   <button type="button" class="btn-icon is-danger wlan-delete-btn" data-id="${w.id}" title="Löschen" aria-label="WLAN ${escapeHtml(w.ssid)} löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+                ? `<button type="button" class="btn-icon wlan-edit-btn" data-id="${w.id}" title="Bearbeiten" aria-label="WLAN ${escapeHtml(w.ssid)} bearbeiten">${stackIcon("edit", 16)}</button>
+                   <button type="button" class="btn-icon is-danger wlan-delete-btn" data-id="${w.id}" title="Löschen" aria-label="WLAN ${escapeHtml(w.ssid)} löschen">${stackIcon("close", 16)}</button>`
                 : ""
             }
           </div>
@@ -624,7 +624,7 @@ async function renderWlanSection(container, locationId) {
         <select id="wlan-verschluesselung" name="verschluesselung">
           ${selectOptions(["WPA2", "WPA3", "WEP", "Offen"], wlan?.verschluesselung || "")}
         </select>
-        <div id="wlan-error" class="field-error"></div>
+        <div id="wlan-error" class="form-error field-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="wlan-cancel">Abbrechen</button>
           <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Hinzufügen"}</button>
@@ -645,7 +645,7 @@ async function renderWlanSection(container, locationId) {
         closeDialog();
         renderWlanSection(container, locationId);
       } catch (err) {
-        document.getElementById("wlan-error").textContent = err.message;
+        stackDialog.fieldError(errorScope(document.getElementById("wlan-error")), err.message);
       }
     });
   }
@@ -802,7 +802,7 @@ function drawNetworkOverviewForm(container, locationId, overview) {
           </div>
         </fieldset>`
       ).join("")}
-      <div id="no-error" class="field-error"></div>
+      <div id="no-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="no-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -825,7 +825,7 @@ function drawNetworkOverviewForm(container, locationId, overview) {
     try {
       await api(`/api/locations/${locationId}/network-overview`, { method: "PUT", body: JSON.stringify(body) });
     } catch (err) {
-      container.querySelector("#no-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(container.querySelector("#no-error")), err.message);
       return;
     }
     renderNetworkOverviewSection(container, locationId, { saved: true });

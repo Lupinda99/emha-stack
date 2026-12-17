@@ -190,7 +190,7 @@ function renderNetworkTool(panel, agent) {
   const state = { onlyUnknown: false, busy: false, message: "" };
 
   async function load() {
-    panel.innerHTML = loadingHtml("Lädt …");
+    panel.innerHTML = loadingHtml();
     let wake, scan;
     try {
       [wake, scan] = await Promise.all([api(`/api/agents/${agent.id}/wake`), api(`/api/agents/${agent.id}/network-scan`)]);
@@ -354,8 +354,7 @@ async function renderRmmSoftwareCatalog() {
         return true;
       } catch (err) {
         const el = form.querySelector(".form-error");
-        el.textContent = err.message;
-        el.hidden = false;
+        stackDialog.fieldError(errorScope(el), err.message);
         return undefined;
       }
     });
@@ -455,8 +454,7 @@ async function adoptScannedDevice(agent, d, scan) {
       return true;
     } catch (err) {
       const el = form.querySelector(".form-error");
-      el.textContent = err.message;
-      el.hidden = false;
+      stackDialog.fieldError(errorScope(el), err.message);
       return undefined;
     }
   });

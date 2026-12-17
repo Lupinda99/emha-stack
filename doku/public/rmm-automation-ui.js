@@ -71,17 +71,9 @@ function scriptArgsFieldsHtml(parameters, prefix, values = {}, stored = []) {
 }
 
 function wireSecretButtons(root) {
-  root.querySelectorAll("[data-reveal]").forEach((b) => b.addEventListener("click", () => {
-    const input = document.getElementById(b.dataset.reveal);
-    const show = input.type === "password";
-    input.type = show ? "text" : "password";
-    b.setAttribute("aria-pressed", String(show));
-    b.setAttribute("aria-label", show ? "Wert verbergen" : "Wert anzeigen");
-  }));
-  root.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-    const input = document.getElementById(b.dataset.copy);
-    try { await navigator.clipboard.writeText(input.value); b.setAttribute("aria-label", "Kopiert"); } catch { /* kein Zugriff aufs Clipboard */ }
-  }));
+  // stackReveal/stackCopy (shared/copy.js): aria-pressed, Wieder-Maskieren nach 30 s, „Kopiert“ mit Ansage.
+  root.querySelectorAll("[data-reveal]").forEach((b) => stackReveal(b, document.getElementById(b.dataset.reveal), { iconSize: 14 }));
+  root.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => stackCopy(b, document.getElementById(b.dataset.copy).value, { announce: "Wert kopiert", iconSize: 14 })));
 }
 
 function collectArgs(root) {
@@ -141,7 +133,7 @@ function renderScriptsTool(panel, agent) {
             <select id="run-script">${scriptOptions()}</select></div>
           <div id="run-args" class="stack"></div>
           ${rmmRunAsFieldHtml("run-runas", agent, { hint: "Als angemeldeter Benutzer läuft das Skript in dessen Sitzung mit seinen Rechten. Skripte mit geheimen Parametern laufen nur als SYSTEM." })}
-          <p class="field-error" id="run-error" role="alert" hidden></p>
+          <p class="form-error field-error" id="run-error" role="alert" hidden></p>
           <div class="cluster"><button type="submit" class="btn btn-primary" id="run-go" disabled>Ausführen</button>
             <span class="text-sm muted">Nur wo die Richtlinie Skripte erlaubt.</span></div>
         </form>`}
@@ -175,7 +167,7 @@ function renderScriptsTool(panel, agent) {
       e.preventDefault();
       if (!selected) return;
       const err = panel.querySelector("#run-error");
-      err.hidden = true;
+      stackDialog.clearFieldError(errorScope(err));
       if (!await stackDialog.confirm(`„${selected.name}" v${selected.version} auf diesem Gerät ausführen?`)) return;
       go.disabled = true;
       go.textContent = "Läuft …";
@@ -189,8 +181,7 @@ function renderScriptsTool(panel, agent) {
         const runs = await api(`/api/agents/${agent.id}/script-runs`);
         draw(runs.items);
       } catch (ex) {
-        err.textContent = ex.message;
-        err.hidden = false;
+        stackDialog.fieldError(errorScope(err), ex.message);
         go.disabled = false;
         go.textContent = "Ausführen";
       }
@@ -236,11 +227,11 @@ function renderCommandTool(panel, agent) {
         <div class="field"><label for="cmd-text">Befehl</label>
           <textarea id="cmd-text" rows="5" class="mono" spellcheck="false" placeholder="Get-Service | Where-Object Status -eq 'Stopped'"></textarea>
           <p class="hint">Läuft ohne Fenster und ohne Eingabe. Strg+Enter führt aus.</p></div>
-        <p class="field-error" id="cmd-error" role="alert" hidden></p>
+        <p class="form-error field-error" id="cmd-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary" id="cmd-go">Ausführen</button></div>
       </form>
     </section>
-    <section class="mt-4 card"><h2 class="mt-0">Verlauf</h2><div id="cmd-runs">${loadingHtml("Lädt …")}</div></section>`;
+    <section class="mt-4 card"><h2 class="mt-0">Verlauf</h2><div id="cmd-runs">${loadingHtml()}</div></section>`;
   const runsBox = panel.querySelector("#cmd-runs");
   const loadRuns = async () => {
     try { runsBox.innerHTML = runsListHtml((await api(`/api/agents/${agent.id}/script-runs`)).items.filter((r) => r.type !== "RUN_SCRIPT")); }
@@ -253,7 +244,7 @@ function renderCommandTool(panel, agent) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = panel.querySelector("#cmd-error");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     if (!text.value.trim()) return;
     const go = panel.querySelector("#cmd-go");
     go.disabled = true;
@@ -265,11 +256,10 @@ function renderCommandTool(panel, agent) {
         command: text.value, timeoutSeconds: Number(panel.querySelector("#cmd-timeout").value) || 120,
         ...(runAs === "user" ? { runAs } : {}),
       }, { rounds: 4 });
-      if (!c.done) { err.textContent = rmmFailureText(c); err.hidden = false; }
+      if (!c.done) { stackDialog.fieldError(errorScope(err), rmmFailureText(c)); }
       await loadRuns();
     } catch (ex) {
-      err.textContent = ex.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), ex.message);
     } finally {
       go.disabled = false;
       go.textContent = "Ausführen";
@@ -461,7 +451,7 @@ async function renderScriptEditor(view, script, base) {
         <div id="sc-params" class="stack"></div>
         <div><button type="button" class="btn btn-ghost btn-sm" data-add-param>Parameter hinzufügen</button></div>
       </fieldset>
-      <p class="field-error" id="sc-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="sc-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">${isNew ? "Anlegen und veröffentlichen" : "Version veröffentlichen"}</button>
         <a class="btn btn-ghost" href="#/rmm/skripte${script ? "/" + script.id : ""}">Abbrechen</a></div>
     </form>`;
@@ -500,7 +490,7 @@ async function renderScriptEditor(view, script, base) {
   view.querySelector("#script-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = view.querySelector("#sc-error");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     const clean = params.map((p) => {
       const o = { name: p.name.trim(), label: (p.label || p.name).trim(), type: p.type, required: !!p.required };
       if (p.type === "choice") o.choices = p.choices || [];
@@ -528,8 +518,7 @@ async function renderScriptEditor(view, script, base) {
         renderRmmScripts(String(script.id));
       }
     } catch (ex) {
-      err.textContent = ex.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), ex.message);
     }
   });
 }
@@ -724,7 +713,7 @@ async function renderJobEditor(view, id) {
         </div>
       </fieldset>
       </div>
-      <p class="field-error" id="jb-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="jb-error" role="alert" hidden></p>
       ${mayEdit ? `<div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><a class="btn btn-ghost" href="#/rmm/jobs">Abbrechen</a></div>` : ""}
     </form>
     ${job && job.runs && job.runs.length ? `<section class="mt-4 card"><h2 class="mt-0">Läufe</h2>
@@ -813,9 +802,9 @@ async function renderJobEditor(view, id) {
     e.preventDefault();
     readSteps();
     const err = view.querySelector("#jb-error");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     let schedule;
-    try { schedule = readSchedule(); } catch { err.textContent = "Zeitpunkt ungültig."; err.hidden = false; return; }
+    try { schedule = readSchedule(); } catch { stackDialog.fieldError(errorScope(err), "Zeitpunkt ungültig."); return; }
     const body = {
       name: view.querySelector("#jb-name").value, description: view.querySelector("#jb-desc").value,
       customerId: view.querySelector("#jb-cust").value || null,
@@ -838,8 +827,7 @@ async function renderJobEditor(view, id) {
         location.hash = `#/rmm/jobs/${r.id}`;
       }
     } catch (ex) {
-      err.textContent = ex.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), ex.message);
     }
   });
   view.querySelector("[data-run]")?.addEventListener("click", async () => {
@@ -930,7 +918,7 @@ async function renderRmmJobRun(id) {
   // Auto-Aktualisierung, solange der Lauf offen ist und die Ansicht noch dieselbe ist.
   if (open) {
     const here = location.hash;
-    setTimeout(() => { if (location.hash === here && !document.querySelector("#dialog-overlay:not(.hidden)")) renderRmmJobRun(id); }, 15000);
+    setTimeout(() => { if (location.hash === here && !document.querySelector(".overlay")) renderRmmJobRun(id); }, 15000);
   }
 }
 
@@ -983,7 +971,7 @@ async function openMassAction(catalog, preset = null) {
         ${customers.map((c) => `<option value="c${c.id}">Kunde: ${escapeHtml(c.name)}</option>`).join("")}</select></div>`}
       ${rolloutFieldsHtml("ma")}
       <p class="m-0 muted" id="ma-count" role="status"></p>
-      <p class="field-error" id="ma-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="ma-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Ausführen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "mass-form", async (form) => {
     const target = preset ? { agentIds: preset.agentIds } : readMassTarget(form);
@@ -994,7 +982,7 @@ async function openMassAction(catalog, preset = null) {
     const extra = {};
     if (type === "RUN_SCRIPT") {
       const sv = Number(form.querySelector("[data-script]")?.value);
-      if (!sv) { err.textContent = "Bitte ein Skript wählen."; err.hidden = false; return undefined; }
+      if (!sv) { stackDialog.fieldError(errorScope(err), "Bitte ein Skript wählen."); return undefined; }
       extra.scriptVersionId = sv;
       extra.args = collectArgs(form.querySelector("[data-args]") || form);
     }
@@ -1013,13 +1001,12 @@ async function openMassAction(catalog, preset = null) {
       if (ex.status === 409 && ex.data && ex.data.code === "power-confirm") {
         const count = await rmmPowerConfirm(ex.data, ex.message);
         if (count === null) return undefined;
-        try { return await send(true, { confirmCount: count }); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
+        try { return await send(true, { confirmCount: count }); } catch (ex2) { stackDialog.fieldError(errorScope(err), ex2.message); return undefined; }
       }
       if (/bestätigen/.test(ex.message) && await stackDialog.confirm(`${ex.message}\n\nWirklich ausführen?`)) {
-        try { return await send(true); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
+        try { return await send(true); } catch (ex2) { stackDialog.fieldError(errorScope(err), ex2.message); return undefined; }
       }
-      err.textContent = ex.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), ex.message);
       return undefined;
     }
   }, (form) => {

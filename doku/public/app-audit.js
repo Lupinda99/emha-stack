@@ -90,7 +90,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
         )
         .join("")}`
     }
-    <div class="field-error" id="dup-error"></div>
+    <div class="form-error field-error" id="dup-error"></div>
   `;
   document.getElementById("dup-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -113,7 +113,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
         });
         renderDuplicatesScreen(container, customerId, rt);
       } catch (err) {
-        document.getElementById("dup-error").textContent = err.message;
+        stackDialog.fieldError(errorScope(document.getElementById("dup-error")), err.message);
         btn.disabled = false;
       }
     });

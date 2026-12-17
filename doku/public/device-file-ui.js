@@ -98,7 +98,7 @@ function moreMenuHtml(items, { small = false } = {}) {
   return `
     <div class="more-menu">
       <button type="button" class="btn btn-secondary${small ? " btn-sm" : ""}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle></svg>
+        ${stackIcon.svg('<circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle>', 16)}
         Mehr
       </button>
       <div class="menu more-menu-list" id="${id}" role="menu" hidden>

@@ -70,7 +70,7 @@ async function renderTemplates() {
             <label for="t-poe">PoE</label>
           </div>
         </fieldset>
-        <div id="t-error" class="field-error"></div>
+        <div id="t-error" class="form-error field-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="t-cancel">Abbrechen</button>
           <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -110,7 +110,7 @@ async function renderTemplates() {
         closeDialog();
         renderTemplates();
       } catch (err) {
-        document.getElementById("t-error").textContent = err.message;
+        stackDialog.fieldError(errorScope(document.getElementById("t-error")), err.message);
       }
     });
   });
@@ -134,7 +134,8 @@ async function renderConnections(customerId, opts = {}) {
       <button type="button" class="btn btn-ghost btn-sm" id="conn-csv-btn">CSV herunterladen</button>
       <button type="button" class="btn btn-ghost btn-sm" id="conn-print-btn">Drucken</button>
     </div>
-    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
+    <label class="sr-only" for="conn-search">Kabelliste durchsuchen</label>
+    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz …">
     <div class="print-only-head">${escapeHtml(customer.name)} · Kabelliste · Stand ${new Date().toLocaleDateString(
     "de-DE"
   )}</div>
@@ -609,7 +610,7 @@ function itDokuTabToken() {
   return itDokuTabGeneration;
 }
 const PLUS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+  stackIcon("plus", 16);
 
 function setItDokuTabActions(actions) {
   const primarySlot = document.getElementById("itdoku-primary");

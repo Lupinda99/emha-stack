@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/rmm-signing-ui.js");
 const V = require("./lib/webauthn-verify");
 
@@ -163,7 +164,7 @@ function signingPage({ allowed, apiAnswer }) {
   const view = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
   const paths = [];
   const win = { stackFormat: { dateTime: (d) => String(d) } };
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ stackIcon: require("../shared/icons.js"),
     window: win, console, view,
     can: (p) => allowed.includes(p),
     api: async (url) => { calls.push(url); if (apiAnswer instanceof Error) throw apiAnswer; return apiAnswer; },
@@ -203,7 +204,7 @@ test("renderSigningKeys mit rmm.script.run: wie bisher – Schlüssel laden und 
 
 test("Navigation: der Eintrag Signierschlüssel steht nur mit dem Recht Skripte ausführen in der Seitenleiste", () => {
   const sections = (allowed) => {
-    const ctx = vm.createContext({ window: {}, console, can: (p) => allowed.includes(p), escapeHtml: (s) => String(s), document: {} });
+    const ctx = vm.createContext({ stackIcon: require("../shared/icons.js"), window: {}, console, can: (p) => allowed.includes(p), escapeHtml: (s) => String(s), document: {} });
     vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "rmm-admin-ui.js"), "utf8"), ctx, { filename: "rmm-admin-ui.js" });
     return vm.runInContext("RMM_ADMIN_SECTIONS()", ctx).flatMap((g) => g.items).map((i) => i.key);
   };

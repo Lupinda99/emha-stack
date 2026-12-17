@@ -21,7 +21,7 @@ function fmtUptime(sec) {
 function renderHardwareTool(panel, agent, opts = {}) {
   const part = opts.part || "all";
   async function load() {
-    panel.innerHTML = loadingHtml("Lädt …");
+    panel.innerHTML = loadingHtml();
     let h;
     try { h = await api(`/api/agents/${agent.id}/health`); } catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
     const disks = Array.isArray(h.disks) ? h.disks : null;
@@ -81,7 +81,7 @@ function commandVersionHint(version) {
 function renderUserTool(panel, agent) {
   const state = { message: "" };
   async function load() {
-    panel.innerHTML = loadingHtml("Lädt …");
+    panel.innerHTML = loadingHtml();
     let r;
     try { r = await api(`/api/agents/${agent.id}/reboot-request`); } catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
     const open = r.items.find((x) => ["pending", "prompting", "rebooting"].includes(x.status));
@@ -157,9 +157,9 @@ Der Benutzer wird gefragt „Jetzt neu starten?". Grund: ${reason}`, { title: "N
 // --- Schlüssel: BitLocker und LAPS ----------------------------------------------------------------------
 
 function renderKeysTool(panel, agent) {
-  const state = { message: "", revealed: {} };
+  const state = { message: "" };
   async function load() {
-    panel.innerHTML = loadingHtml("Lädt …");
+    panel.innerHTML = loadingHtml();
     let r;
     try { r = await api(`/api/agents/${agent.id}/secrets`); } catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
     const mayReveal = can("doku.secrets");
@@ -168,9 +168,9 @@ function renderKeysTool(panel, agent) {
       <th scope="row" data-label="${s.kind === "bitlocker" ? "Laufwerk" : "Konto"}">${escapeHtml(s.label || "–")}${s.key_id ? `<div class="text-xs fw-normal muted mono">${escapeHtml(s.key_id)}</div>` : ""}</th>
       <td data-label="Status">${rmmStatusBadge(...(STATE[s.state] || ["info", s.state]))}</td>
       <td data-label="Seit">${escapeHtml(window.stackFormat.dateTime(s.confirmed_at || s.created_at))}</td>
-      <td data-label="Wert">${mayReveal ? `<div class="input-with-actions"><input id="sec-${s.id}" type="${state.revealed[s.id] ? "text" : "password"}" class="mono" readonly value="${escapeHtml(state.revealed[s.id] || "••••••••••••")}" aria-label="Geheimnis">
-        <button type="button" class="btn-icon${state.revealed[s.id] ? " active" : ""}" data-reveal="${s.id}" title="${state.revealed[s.id] ? "Verbergen" : "Anzeigen"}" aria-label="Geheimnis anzeigen" aria-pressed="${state.revealed[s.id] ? "true" : "false"}">${EYE_ICON}</button>
-        <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren" aria-label="Geheimnis kopieren">${COPY_ICON}</button></div>` : '<span class="muted">nur mit Recht auf Kennwörter</span>'}</td>
+      <td data-label="Wert">${mayReveal ? `<span class="sensitive-wrap" data-field="sec-${s.id}"><span class="mono sensitive-value" id="sec-${s.id}" data-revealed="false">••••••••••••</span>
+        <button type="button" class="btn-icon" data-reveal="${s.id}" title="Anzeigen" aria-label="Geheimnis anzeigen" aria-pressed="false">${EYE_ICON}</button>
+        <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren" aria-label="Geheimnis kopieren">${COPY_ICON}</button></span>` : '<span class="muted">nur mit Recht auf Kennwörter</span>'}</td>
     </tr>`;
     const table = (kind, caption, rows) => rows.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
       <caption class="sr-only">${caption}</caption>
@@ -191,19 +191,18 @@ function renderKeysTool(panel, agent) {
         ${table("laps", "LAPS-Kennwörter", laps) || `<p class="m-0 muted">Nicht eingerichtet. In der Richtlinie „Lokales Admin-Kennwort verwalten (LAPS)“ einschalten.</p>`}
       </section>
       <p class="hint">Jedes Anzeigen steht mit Name und Zeit im Verlauf des Geräts.</p>`;
-    panel.querySelectorAll("[data-reveal]").forEach((b) => b.addEventListener("click", async () => {
+    // Jedes Aufdecken und Kopieren ist ein eigener, protokollierter Abruf; aufgedeckte Werte werden nach
+    // 30 s und beim Verlassen des Tabs wieder maskiert und vergessen (stackReveal, shared/copy.js).
+    const fetchSecret = async (id) => (await api(`/api/device-secrets/${id}/reveal`, { method: "POST" })).secret;
+    const reveals = new Map();
+    panel.querySelectorAll("[data-reveal]").forEach((b) => {
       const id = b.dataset.reveal;
-      if (state.revealed[id]) { delete state.revealed[id]; return load(); }
-      try { state.revealed[id] = (await api(`/api/device-secrets/${id}/reveal`, { method: "POST" })).secret; } catch (err) { state.message = err.message; }
-      load();
-    }));
-    panel.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+      reveals.set(id, stackReveal(b, panel.querySelector(`#sec-${id}`), { load: () => fetchSecret(id), forget: true, iconSize: 14 }));
+    });
+    panel.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => {
       const id = b.dataset.copy;
-      try {
-        const secret = state.revealed[id] || (await api(`/api/device-secrets/${id}/reveal`, { method: "POST" })).secret;
-        await navigator.clipboard.writeText(secret);
-        b.title = "Kopiert";
-      } catch (err) { state.message = err.message; load(); }
+      const known = reveals.get(id);
+      stackCopy(b, () => (known && known.value !== null ? known.value : fetchSecret(id)), { announce: "Kennwort kopiert", iconSize: 14 });
     }));
     panel.querySelector("[data-bl]")?.addEventListener("click", async () => {
       try { const c = await rmmRun(agent.id, "BITLOCKER_BACKUP", {}); state.message = c.status === "success" ? c.output : rmmFailureText(c); } catch (err) { state.message = err.message; }
@@ -212,7 +211,6 @@ function renderKeysTool(panel, agent) {
     panel.querySelector("[data-laps]")?.addEventListener("click", async () => {
       if (!await stackDialog.confirm("Das lokale Admin-Kennwort jetzt neu setzen? Das bisherige gilt danach nicht mehr.")) return;
       try { const c = await rmmRun(agent.id, "LAPS_ROTATE", {}, { rounds: 4 }); state.message = c.status === "success" ? c.output : rmmFailureText(c); } catch (err) { state.message = err.message; }
-      state.revealed = {};
       load();
     });
   }
@@ -301,8 +299,7 @@ async function mountDeviceSnmp(el, device) {
         return true;
       } catch (err) {
         const e = form.querySelector(".form-error");
-        e.textContent = err.message;
-        e.hidden = false;
+        stackDialog.fieldError(errorScope(e), err.message);
         return undefined;
       }
     }, (form) => {

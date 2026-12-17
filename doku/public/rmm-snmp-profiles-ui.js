@@ -103,8 +103,7 @@ async function snmpProfileDialog(el, p) {
       return true;
     } catch (err) {
       const e = form.querySelector(".form-error");
-      e.textContent = err.message;
-      e.hidden = false;
+      stackDialog.fieldError(errorScope(e), err.message);
       return undefined;
     }
   }, (form) => {

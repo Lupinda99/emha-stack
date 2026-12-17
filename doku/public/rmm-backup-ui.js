@@ -264,8 +264,7 @@ async function openBackupJob(jobId, onChange) {
     const err = form.querySelector(".form-error");
     const raw = form.querySelector("#bk-maxage").value.trim();
     if (raw && !(/^\d+$/.test(raw) && Number(raw) >= 1 && Number(raw) <= 720)) {
-      err.textContent = "Bitte ganze Stunden von 1 bis 720 eingeben — oder leer lassen.";
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), "Bitte ganze Stunden von 1 bis 720 eingeben — oder leer lassen.");
       return undefined;
     }
     try {
@@ -273,8 +272,7 @@ async function openBackupJob(jobId, onChange) {
         maxAgeHours: raw ? Number(raw) : null, monitored: form.querySelector("#bk-monitored").checked,
       }) });
     } catch (e) {
-      err.textContent = e.message || "Konnte nicht gespeichert werden.";
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), e.message || "Konnte nicht gespeichert werden.");
       return undefined;
     }
     if (onChange) onChange();

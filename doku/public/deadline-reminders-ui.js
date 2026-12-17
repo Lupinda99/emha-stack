@@ -75,7 +75,7 @@ function openFristUeberschreibungDialog(item, onSaved) {
         <label for="fo-stages">Tage vor Ablauf, mit Komma getrennt</label>
         <input id="fo-stages" type="text" maxlength="60" placeholder="z. B. 60, 30, 7">
       </div>
-      <div class="field-error" id="fo-error"></div>
+      <div class="form-error field-error" id="fo-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="fo-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -103,7 +103,7 @@ function openFristUeberschreibungDialog(item, onSaved) {
     } else {
       stages = parseStagesInput(stagesInput.value);
       if (!stagesAreValid(stages)) {
-        document.getElementById("fo-error").textContent = "Bitte höchstens 6 ganze Tage (1–365), mit Komma getrennt.";
+        stackDialog.fieldError(errorScope(document.getElementById("fo-error")), "Bitte höchstens 6 ganze Tage (1–365), mit Komma getrennt.");
         return;
       }
     }
@@ -115,7 +115,7 @@ function openFristUeberschreibungDialog(item, onSaved) {
       closeDialog();
       if (onSaved) onSaved();
     } catch (err) {
-      document.getElementById("fo-error").textContent = err.message || "Konnte nicht gespeichert werden.";
+      stackDialog.fieldError(errorScope(document.getElementById("fo-error")), err.message || "Konnte nicht gespeichert werden.");
     }
   });
 }
@@ -190,7 +190,7 @@ function openFristartDialog(item) {
       <label class="switch-line"><input id="fa-enabled" type="checkbox" role="switch"> Erinnerungen für diese Fristart aktiv</label>
       <label for="fa-stages">Vorlaufstufen (Tage vor Ablauf), mit Komma getrennt</label>
       <input id="fa-stages" type="text" maxlength="60" placeholder="z. B. 60, 30, 7">
-      <div class="field-error" id="fa-error"></div>
+      <div class="form-error field-error" id="fa-error"></div>
       <div class="actions">
         ${item.custom ? `<button type="button" class="btn btn-ghost" id="fa-reset">Auf Standard zurücksetzen</button>` : ""}
         <button type="button" class="btn btn-ghost" id="fa-cancel">Abbrechen</button>
@@ -208,14 +208,14 @@ function openFristartDialog(item) {
       closeDialog();
       mountFristenEinstellungenCard(fristenCardEl);
     } catch (err) {
-      document.getElementById("fa-error").textContent = err.message || "Konnte nicht zurückgesetzt werden.";
+      stackDialog.fieldError(errorScope(document.getElementById("fa-error")), err.message || "Konnte nicht zurückgesetzt werden.");
     }
   });
   document.getElementById("fa-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const stages = parseStagesInput(document.getElementById("fa-stages").value);
     if (!stagesAreValid(stages)) {
-      document.getElementById("fa-error").textContent = "Bitte höchstens 6 ganze Tage (1–365), mit Komma getrennt.";
+      stackDialog.fieldError(errorScope(document.getElementById("fa-error")), "Bitte höchstens 6 ganze Tage (1–365), mit Komma getrennt.");
       return;
     }
     try {
@@ -226,7 +226,7 @@ function openFristartDialog(item) {
       closeDialog();
       mountFristenEinstellungenCard(fristenCardEl);
     } catch (err) {
-      document.getElementById("fa-error").textContent = err.message || "Konnte nicht gespeichert werden.";
+      stackDialog.fieldError(errorScope(document.getElementById("fa-error")), err.message || "Konnte nicht gespeichert werden.");
     }
   });
 }

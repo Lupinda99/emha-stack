@@ -564,6 +564,6 @@ async function amDryRunDialogInline(form, body) {
     box.innerHTML = `<p class="m-0">${out.total ? `Von den letzten ${out.total} Ereignissen hätten <strong>${out.matched}</strong> gepasst (heutiger Gerätestand, nichts ausgeführt).` : "Noch keine Ereignisse dieser Art gemerkt."}</p>
       ${out.items.filter((i) => i.matched).slice(0, 10).map((i) => `<p class="m-0 text-sm">${rmmStatusBadge("ok", "passt")} ${escapeHtml(fmtTime(i.at))} · ${escapeHtml(i.device || i.customer)}${i.title ? ` · ${escapeHtml(i.title)}` : ""}</p>`).join("")}`;
   } catch (err) {
-    box.innerHTML = `<p class="m-0">${rmmStatusBadge("danger", "Fehler")} ${escapeHtml(err.message)}</p>`;
+    box.innerHTML = `<p class="m-0">${rmmStatusBadge("danger", "Prüfung fehlgeschlagen")} ${escapeHtml(err.message)}</p>`;
   }
 }

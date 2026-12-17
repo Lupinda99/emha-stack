@@ -103,7 +103,13 @@ function load(names, { api, form }) {
   const ctx = vm.createContext({
     window: { dokuMaintenance: U },
     api,
-    stackDialog: { notice: (t) => log.notices.push(t), error: (t) => log.errors.push(t) },
+    // Die Fehlerzeile ist hier ihr eigener Bereich (errorScope); fieldError/clearFieldError setzen Text und hidden wie die echten.
+    errorScope: (slot) => slot,
+    stackDialog: {
+      notice: (t) => log.notices.push(t), error: (t) => log.errors.push(t),
+      fieldError: (slot, msg) => { slot.textContent = msg; slot.hidden = false; },
+      clearFieldError: (slot) => { slot.textContent = ""; slot.hidden = true; },
+    },
     escapeHtml: (s) => String(s ?? ""),
     wlLocalInput: () => "2026-10-02T12:00",
     maintenanceScopeText: () => "Gerät SRV-01",

@@ -264,7 +264,7 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
 // Statt einer erfundenen Liste steht hier deshalb ein Link ins Modul; central_id kommt aus dem
 // ohnehin geladenen Kundensatz.
 async function renderCustomerTickets(customerId) {
-  view.innerHTML = loadingHtml("Lädt...");
+  view.innerHTML = loadingHtml();
   const { customer } = await api(`/api/customers/${customerId}`);
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Tickets");
   const centralId = customer.central_id;

@@ -20,7 +20,7 @@ const RMM_ICONS = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
 };
 function rmmIcon(name, size = 18) {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${RMM_ICONS[name] || ""}</svg>`;
+  return stackIcon.svg(RMM_ICONS[name] || "", size);
 }
 
 // --- Zahlen (eine Anfrage je Seite, 20 s im Browser, 30 s auf dem Server) -----------------------------

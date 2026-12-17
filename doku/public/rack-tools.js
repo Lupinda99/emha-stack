@@ -144,7 +144,6 @@ function openRackPopover(anchorEl, html, extraClass) {
   closeRackPopover();
   const el = document.createElement("div");
   el.className = `port-popover${extraClass ? " " + extraClass : ""}`;
-  el.setAttribute("role", "dialog");
   el.innerHTML = html;
   document.body.appendChild(el);
   openRackPopoverEl = el;

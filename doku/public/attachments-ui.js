@@ -114,7 +114,7 @@ function mountAttachments(el, options) {
           canWrite
             ? `<button type="button" class="btn-icon attachment-delete" data-id="${a.id}" data-name="${escapeHtml(
                 name
-              )}" aria-label="Anhang ${escapeHtml(name)} löschen" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+              )}" aria-label="Anhang ${escapeHtml(name)} löschen" title="Löschen">${stackIcon("close", 16)}</button>`
             : ""
         }
       </li>`;
@@ -170,11 +170,8 @@ function mountAttachments(el, options) {
       try {
         const fd = new FormData();
         fd.append("file", file);
-        const res = await fetch(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error || `Hochladen fehlgeschlagen (${res.status})`);
-        }
+        const res = await fetchRaw(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
+        if (!res.ok) throw apiError(res, await res.json().catch(() => ({})));
         setStatus(`„${file.name}" hinzugefügt.`, false);
         await reload();
       } catch (err) {

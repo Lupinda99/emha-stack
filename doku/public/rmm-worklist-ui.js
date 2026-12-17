@@ -315,7 +315,7 @@ function wlActionDialog(action, count) {
         </div>` : ""}
       ${action === "resolve" ? `<p class="m-0">Besteht das Problem weiter, öffnet die nächste Messung einen neuen Alarm.</p>` : ""}
       <div class="field"><label for="wl-note">Notiz (optional)</label><textarea id="wl-note" rows="3" maxlength="1000" placeholder="z. B. Kunde informiert, Ticket folgt"></textarea></div>
-      <p class="field-error" id="wl-act-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="wl-act-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">${title[0].toUpperCase()}${title.slice(1)}</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "wl-act-form", (form) => {
     const body = { note: form.querySelector("#wl-note").value.trim() };
@@ -325,7 +325,7 @@ function wlActionDialog(action, count) {
         const v = form.querySelector("#wl-until").value;
         const until = v ? new Date(v) : null;
         const err = form.querySelector("#wl-act-error");
-        if (!until || Number.isNaN(until.getTime()) || until <= new Date()) { err.textContent = "Bitte einen Zeitpunkt in der Zukunft wählen."; err.hidden = false; return undefined; }
+        if (!until || Number.isNaN(until.getTime()) || until <= new Date()) { stackDialog.fieldError(errorScope(err), "Bitte einen Zeitpunkt in der Zukunft wählen."); return undefined; }
         body.until = until.toISOString();
       } else body.hours = Number(dur);
     }
@@ -426,7 +426,8 @@ async function wlOpenAlarm(id) {
   document.getElementById("wl-dlg-link").addEventListener("click", async (e) => {
     e.preventDefault();
     const url = `${location.origin}${location.pathname}#/rmm/alarme?alarm=${a.id}`;
-    try { await navigator.clipboard.writeText(url); stackDialog.notice("Link kopiert."); } catch { stackDialog.notice(url); }
+    // Geht das Kopieren nicht (kein Zugriff aufs Clipboard), steht die Adresse zum Markieren im Hinweis.
+    stackCopy(e.currentTarget, url, { announce: "Link kopiert", onError: () => stackDialog.notice(url) });
   });
   document.getElementById("wl-dlg-note")?.addEventListener("click", () => { closeDialog(); wlNoteDialog(a.id); });
 }
@@ -481,13 +482,13 @@ async function openMaintenanceDialog(target) {
       <div class="field"><label for="mw-reason">Grund</label><input id="mw-reason" maxlength="300" placeholder="z. B. Serverumzug, Updates"></div>
       <label class="switch-line"><input type="checkbox" role="switch" id="mw-prefer" aria-describedby="mw-prefer-hint"> Patches bevorzugt in dieses Fenster</label>
       <p class="hint m-0" id="mw-prefer-hint">${MW_PREFER_HINT}</p>
-      <p class="field-error" id="mw-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="mw-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary" id="mw-submit">Wartung starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "mw-form", async (form) => {
     const weekly = form.querySelector("#mw-kind").value === "weekly";
     const err = form.querySelector("#mw-error");
     const submit = form.querySelector("#mw-submit");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     const built = dm.payloadFromForm({
       kind: weekly ? "weekly" : "once",
       reason: form.querySelector("#mw-reason").value,
@@ -500,8 +501,7 @@ async function openMaintenanceDialog(target) {
       untilDate: form.querySelector("#mw-until-day").value,
     });
     if (built.error) {
-      err.textContent = built.error;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), built.error);
       return undefined;
     }
     const body = target.deviceIds
@@ -513,8 +513,7 @@ async function openMaintenanceDialog(target) {
     try {
       return { out: await api("/api/rmm/maintenance", { method: "POST", body: JSON.stringify(body) }) };
     } catch (e) {
-      err.textContent = e.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), e.message);
       return undefined;
     } finally {
       submit.disabled = false;
@@ -583,26 +582,25 @@ async function openSeriesEditDialog(m) {
       </div>
       <label class="switch-line"><input type="checkbox" role="switch" id="mwe-prefer"${m.prefer_patching ? " checked" : ""} aria-describedby="mwe-prefer-hint"> Patches bevorzugt in diese Fenster</label>
       <p class="hint m-0" id="mwe-prefer-hint">${MW_PREFER_HINT}</p>
-      <p class="field-error" id="mwe-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="mwe-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary" id="mwe-submit">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "mw-edit", async (form) => {
     const err = form.querySelector("#mwe-error");
     const submit = form.querySelector("#mwe-submit");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     const built = window.dokuMaintenance.seriesPatchFromForm({
       until: form.querySelector("#mwe-until").value,
       reason: form.querySelector("#mwe-reason").value,
       preferPatching: form.querySelector("#mwe-prefer").checked,
     });
-    if (built.error) { err.textContent = built.error; err.hidden = false; return undefined; }
+    if (built.error) { stackDialog.fieldError(errorScope(err), built.error); return undefined; }
     // Wie beim Anlegen: lehnt der Server ab, bleibt der Dialog offen, die Eingaben bleiben, der Grund steht darin.
     submit.disabled = true;
     try {
       await api(`/api/rmm/maintenance/${m.id}`, { method: "PATCH", body: JSON.stringify(built.payload) });
       return true;
     } catch (e) {
-      err.textContent = e.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), e.message);
       return undefined;
     } finally {
       submit.disabled = false;
@@ -982,16 +980,8 @@ function lcShowRecoveryScripts(out) {
       ${out.skipped ? `<p class="text-sm muted">${out.skipped} gewählte Agenten sind nicht mehr aktiv und wurden übersprungen.</p>` : ""}
       <div class="dialog-actions"><button type="button" class="btn btn-primary" id="rc-done">Fertig</button></div>
     </div>`);
-  dialogContent.querySelectorAll(".copy-cmd").forEach((btn) => btn.addEventListener("click", async () => {
-    const text = document.getElementById(btn.dataset.target)?.textContent || "";
-    try {
-      await navigator.clipboard.writeText(text);
-      const before = btn.textContent;
-      btn.textContent = "Kopiert";
-      setTimeout(() => (btn.textContent = before), 1500);
-    } catch {
-      btn.title = "Kopieren fehlgeschlagen — bitte von Hand markieren";
-    }
+  dialogContent.querySelectorAll(".copy-cmd").forEach((btn) => btn.addEventListener("click", () => {
+    stackCopy(btn, document.getElementById(btn.dataset.target)?.textContent || "", { announce: "Skript kopiert" });
   }));
   document.getElementById("rc-done").addEventListener("click", closeDialog);
 }

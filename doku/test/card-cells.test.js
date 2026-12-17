@@ -24,7 +24,7 @@ function load(files) {
     stackFormat: { dateTime: String, dateTimeSeconds: String, number: String, date: String },
     stack: { appName: (slug) => slug },
   };
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ stackIcon: require("../../shared/icons.js"),
     window: win, console, escapeHtml: esc, can: () => true,
     document: { addEventListener() {}, getElementById() { return null; } }, location: { hash: "" },
     localStorage: { getItem() { return null; } }, setTimeout, clearTimeout,

@@ -258,7 +258,7 @@
       const r = await load(customerId, agentId);
       if (el.isConnected) el.innerHTML = (RENDER[part] || hardwareHtml)(r);
     } catch (err) {
-      if (el.isConnected) el.innerHTML = card("Hardware-Inventar", `<p class="m-0 text-sm">${stateHtml("fail", `nicht geladen: ${err.message || "Fehler"}`)}</p>`);
+      if (el.isConnected) el.innerHTML = card("Hardware-Inventar", `<p class="m-0 text-sm">${stateHtml("fail", `nicht geladen: ${friendlyFetchError(err)}`)}</p>`);
     }
   }
 
