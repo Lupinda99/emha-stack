@@ -467,7 +467,7 @@ test("sessionRefusal: Agent außer Betrieb oder wartet auf Freigabe — gar nich
 test("sessionRefusal: Quarantäne und Notaus „alles“ — nur Bildschirm und nur mit rmm.incident", () => {
   for (const o of [{ agent: { ...AGENT, status: "quarantined" } }, { halt: { all: true } }]) {
     assert.equal(refuse(o).status, 403, "ohne rmm.incident");
-    assert.match(refuse(o).error, /rmm\.incident/);
+    assert.match(refuse(o).error, /Vorfall-Modus/);
     const withIncident = { ...o, may: may(...ALL_TOOLS, "rmm.incident") };
     assert.equal(refuse(withIncident), null, "Bildschirm mit rmm.incident");
     for (const mode of ["terminal", "files"]) {
@@ -485,7 +485,7 @@ test("sessionRefusal: offener Vorfall — Fernsteuerung nur mit rmm.incident, da
 
 test("sessionRefusal: Konsole braucht PowerShell-Recht, Skripte UND Live-Terminal in der Richtlinie, keinen Notaus „Skripte“", () => {
   assert.equal(refuse({ mode: "terminal" }), null);
-  assert.match(refuse({ mode: "terminal", may: may("rmm.remote.desktop") }).error, /rmm\.terminal\.powershell/);
+  assert.match(refuse({ mode: "terminal", may: may("rmm.remote.desktop") }).error, /PowerShell/);
   assert.equal(refuse({ mode: "terminal", values: { ...OPEN_POLICY, scriptsEnabled: false } }).status, 403);
   assert.equal(refuse({ mode: "terminal", values: { ...OPEN_POLICY, terminalEnabled: false } }).status, 403);
   assert.equal(refuse({ mode: "terminal", halt: { scripts: true } }).status, 409);
@@ -495,7 +495,7 @@ test("sessionRefusal: Konsole braucht PowerShell-Recht, Skripte UND Live-Termina
 
 test("sessionRefusal: Dateien brauchen rmm.files.write, vollen Dateizugriff und keinen Notaus „Skripte“", () => {
   assert.equal(refuse({ mode: "files" }), null);
-  assert.match(refuse({ mode: "files", may: may("rmm.remote.desktop") }).error, /rmm\.files\.write/);
+  assert.match(refuse({ mode: "files", may: may("rmm.remote.desktop") }).error, /Dateien/);
   assert.equal(refuse({ mode: "files", values: { ...OPEN_POLICY, filesAccess: "read" } }).status, 403);
   assert.equal(refuse({ mode: "files", halt: { scripts: true } }).status, 409);
 });

@@ -10,6 +10,7 @@ const vm = require("node:vm");
 
 const SRC = fs.readFileSync(path.join(__dirname, "public", "rmm-automation-rules-ui.js"), "utf8");
 const R = require("./lib/automation-rules");
+const { withPageHead, loadAdminHead } = require("./test/head-env");
 
 function sandbox({ responses = {} } = {}) {
   const escapeHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -31,7 +32,9 @@ function sandbox({ responses = {} } = {}) {
       return { items: [], customers: [] };
     },
   };
+  withPageHead(ctx);
   vm.createContext(ctx);
+  loadAdminHead(ctx);
   vm.runInContext(SRC, ctx);
   ctx.view = view;
   return ctx;
@@ -49,8 +52,9 @@ test("Liste: Auslöser und Aktionen als Wörter, Stand mit Zeichen und Wort, Lä
   const ui = sandbox({ responses: { "/api/rmm/automation/rules": { items, flagHint: "Die Notaus-Stufe „Skripte und Automatik“ ist aktiv" }, "/api/rmm/automation/meta": meta() } });
   await ui.renderRmmAutomation();
   const html = ui.view.innerHTML;
-  assert.match(html, /<h1>Automatik<\/h1>/);
-  assert.match(html, /class="view-header"/);
+  assert.match(html, /<h1[^>]*>Automatik<\/h1>/);
+  assert.match(html, /class="view-header page-head"/);
+  assert.match(html, /<nav class="page-crumbs"[^>]*><a href="#\/rmm">RMM<\/a>[^]*<a href="#\/rmm\/konfiguration">RMM-Einstellungen<\/a>[^]*<span aria-current="page">Automatik<\/span>/);
   assert.match(html, /Alarm ausgelöst/);
   assert.match(html, /Dienst starten → Ticket anlegen \(bei Fehler\)/);
   assert.match(html, /✓ aktiv/);
@@ -120,7 +124,8 @@ test("Aktionszeilen: ▲▼ in Reihenfolge, erste ohne „Wann“, Geheimes mask
   assert.match(html, /pw-reveal-btn/);
   assert.match(html, /pw-copy-btn/);
   assert.match(html, /gespeichert, leer lassen zum Behalten/);
-  assert.match(html, /leer = Dienst aus dem Check des Alarms/);
+  assert.match(html, /placeholder="z\. B\. Spooler"[^>]*aria-describedby="[^"]*svc-hint"/);
+  assert.match(html, /Leer lassen bei einem Alarm „Dienst läuft“/);
   assert.match(html, /<option value="ch:teams" selected>Microsoft Teams/);
   assert.match(html, /Bereitschaft \(E-Mail\)/);
 });

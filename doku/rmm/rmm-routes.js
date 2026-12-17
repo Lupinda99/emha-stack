@@ -405,7 +405,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // Prüflauf hat niemanden, der sie ausfüllt.
   async function checkScriptCheck(req, c) {
     if (c.type !== "script_check") return null;
-    if (!hasPermission(req, "rmm.script.run")) return { error: "Für ein Prüfskript fehlt das Recht rmm.script.run.", status: 403 };
+    if (!hasPermission(req, "rmm.script.run")) return { error: "Für ein Prüfskript fehlt das Recht „Skripte ausführen“.", status: 403 };
     const v = (await pool.query(
       `SELECT v.parameters, s.customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
       [Number(c.params.versionId)])).rows[0];
@@ -430,13 +430,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // Checks für ALLE Kunden (customer_id NULL) laufen auf jedem Gerät jedes Kunden — anlegen und
   // ändern darf sie nur, wer das Massenrecht hat (Audit K5, Nutzerentscheidung 2026-12-03), wie bei
   // Automatik-Regeln (automation-routes.js). Ausschalten bleibt frei.
-  const GLOBAL_CHECK_DENIED = "Checks für alle Kunden darf nur anlegen und ändern, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat — sonst bitte einen Kunden wählen.";
+  const GLOBAL_CHECK_DENIED = "Checks für alle Kunden darf nur anlegen und ändern, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat — sonst bitte einen Kunden wählen.";
   const globalCheckError = (req, ...customerIds) => (customerIds.some((id) => id === null || id === undefined) && !hasPermission(req, "rmm.mass.unlimited")
     ? { status: 403, error: GLOBAL_CHECK_DENIED } : null);
 
   async function prepareRemediation(req, raw, customerId) {
     if (!raw) return { remediation: null };
-    if (!hasPermission(req, "rmm.automation.edit")) return { error: "Für eine automatische Behebung fehlt das Recht (rmm.automation.edit).", status: 403 };
+    if (!hasPermission(req, "rmm.automation.edit")) return { error: "Für eine automatische Behebung fehlt das Recht „Automatisierung bearbeiten“.", status: 403 };
     const versionLookup = async (id) => (id ? (await pool.query(
       `SELECT v.*, s.customer_id AS script_customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
       [id])).rows[0] || null : null);
@@ -562,7 +562,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       || Number(cur.failure_threshold) !== c.failure_threshold || !cur.enabled);
     if (reachChanged && cur.remediation && !remInBody) {
       const def = commandState.commandDef(cur.remediation.type);
-      if (!hasPermission(req, "rmm.automation.edit")) return res.status(403).json({ error: "Der Check hat eine automatische Behebung — diese Änderung braucht das Recht rmm.automation.edit." });
+      if (!hasPermission(req, "rmm.automation.edit")) return res.status(403).json({ error: "Der Check hat eine automatische Behebung — diese Änderung braucht das Recht „Automatisierung bearbeiten“." });
       if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für die Behebung „${def ? def.label : cur.remediation.type}" fehlt das Recht.` });
     }
     const probe = reachChanged ? probePermError(req, c.type) : null;
@@ -1365,7 +1365,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         `SELECT name, steps FROM rmm_jobs WHERE enabled AND target->>'groupId' = $1::text
             AND COALESCE(schedule->>'kind', 'manual') <> 'manual'`, [String(cur.id)])).rows;
       for (const j of jobs) {
-        if (!hasPermission(req, "rmm.jobs.edit")) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — ihre Regeln ändert nur, wer Jobs bearbeiten darf (rmm.jobs.edit).` });
+        if (!hasPermission(req, "rmm.jobs.edit")) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — ihre Regeln ändert nur, wer Jobs bearbeiten darf.` });
         for (const s of (Array.isArray(j.steps) ? j.steps : [])) {
           const def = commandState.commandDef(s && s.type);
           if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Der Job „${j.name}" läuft per Zeitplan auf dieser Gruppe — für seinen Schritt „${def ? def.label : (s && s.type)}" fehlt das Recht.` });

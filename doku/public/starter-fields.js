@@ -93,7 +93,7 @@
           { key: "anschluss", label: "Anschluss", type: "select", options: [
             { value: "", label: "–" }, { value: "Glasfaser", label: "Glasfaser" }, { value: "VDSL", label: "VDSL" }, { value: "Kabel", label: "Kabel" }] },
           { key: "bandbreite", label: "Bandbreite", type: "text", placeholder: "500/100" },
-          { key: "oeffentliche_ip", label: "Öffentliche IP", type: "text", placeholder: "leer = dynamisch" },
+          { key: "oeffentliche_ip", label: "Öffentliche IP", type: "text", placeholder: "203.0.113.7", hint: "Leer lassen, wenn die Adresse dynamisch ist." },
           { key: "kundennummer", label: "Kundennummer Provider", type: "text", placeholder: "optional" },
         ] },
         { key: "lan", title: "LAN", kind: "form", fields: [

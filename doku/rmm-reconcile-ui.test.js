@@ -127,7 +127,10 @@ test("Seite: Kopf mit H1 und Einleitung über den Reitern, Kundenfilter, Abdecku
     coverageText: "12/15 Geräte · 3 ohne Agent", customers: [{ id: 7, name: "Muster GmbH" }], rights: { edit: false },
   };
   const html = U.pageHtml({ tab: "agenten", customerId: 7 }, data, { dateTime: fmt });
-  assert.match(html, /^<div class="view-header">\s*<div><h1>Agent-Zuordnung<\/h1><p>/);
+  assert.match(html, /^<div class="view-header page-head">/);
+  assert.match(html, /<nav class="page-crumbs"[^>]*><a href="#\/rmm">RMM<\/a><span aria-hidden="true">›<\/span><span aria-current="page">Agent-Zuordnung<\/span><\/nav>/);
+  assert.match(html, /<h1 data-view-title="Unverknüpfte Agenten · Agent-Zuordnung">Agent-Zuordnung<\/h1>/, "Titel je Reiter");
+  assert.match(html, /<p class="page-intro">/);
   assert.ok(html.indexOf("view-header") < html.indexOf('class="tabs'), "Reiter direkt unter dem Kopf");
   assert.match(html, /<option value="7" selected>Muster GmbH<\/option>/);
   assert.ok(html.includes("RMM-Abdeckung:</strong> 12/15 Geräte · 3 ohne Agent"));

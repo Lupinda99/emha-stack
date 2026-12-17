@@ -30,10 +30,10 @@ function obPicked(key) {
   return [...view.querySelectorAll(`[data-ob-pick="${key}"]:checked`)].map((i) => i.value);
 }
 
-// Krümel zurück zu den Benutzern in den Einstellungen (Host aus links.js, nie im Code).
+// Pfadeintrag zurück zu den Benutzern in den Einstellungen (Host aus links.js, nie im Code); ohne Adresse nur das Wort.
 function obUsersCrumb() {
   const url = window.stack && window.stack.url ? `${window.stack.url("settings")}/#/benutzer` : "";
-  return url ? `<a href="${escapeHtml(url)}">Benutzer</a>` : "Benutzer";
+  return url ? ["Benutzer", url] : "Benutzer";
 }
 
 // --- Techniker scheidet aus ------------------------------------------------------------------------
@@ -41,7 +41,7 @@ function obUsersCrumb() {
 async function renderOffboarding(query) {
   setHeaderPath("Ausscheiden");
   if (!meState.isAdmin) {
-    view.innerHTML = `<div class="view-header"><div><h1>Ausscheiden</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2><p>Das Offboarding greift in fremde Zuständigkeiten ein.</p></div>`;
+    view.innerHTML = `${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Ausscheiden"], title: "Ausscheiden" })}<div class="empty-state"><h2>Nur für Admins</h2><p>Das Offboarding greift in fremde Zuständigkeiten ein.</p></div>`;
     return;
   }
   const user = (query && query.get("user")) || "";
@@ -66,11 +66,7 @@ async function renderOffboarding(query) {
       : `<p class="m-0">${obBadge("ok", "nichts offen")}</p>`;
 
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb">${obUsersCrumb()} / <a href="#/ausscheiden">Ausscheiden</a></div><h1>${escapeHtml(who)} scheidet aus</h1>
-        <p>Alles, was in doku an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.</p></div>
-      <div class="cluster"><a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a></div>
-    </div>
+    ${pageHeadHtml({ crumbs: [obUsersCrumb(), ["Ausscheiden", "#/ausscheiden"], `${who} scheidet aus`], title: `${who} scheidet aus`, introHtml: `Alles, was in der ${window.stack.appName("doku")} an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.`, actions: `<a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a>`, })}
     <section class="card" data-fold="ob-account">
       <h2>1. Anmeldung sperren</h2>
       <p>${account} <span class="muted">${escapeHtml([p.username, p.email].filter(Boolean).join(" · "))}</span></p>
@@ -234,10 +230,7 @@ async function renderOffboardingPick() {
   view.innerHTML = loadingHtml("Lädt Benutzer …");
   const d = await api("/api/offboarding/people");
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb">${obUsersCrumb()}</div><h1>Ausscheiden</h1>
-        <p>Scheidet jemand aus, zeigt diese Seite alles, was in doku an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.</p></div>
-    </div>
+    ${pageHeadHtml({ crumbs: [obUsersCrumb(), "Ausscheiden"], title: "Ausscheiden", introHtml: `Scheidet jemand aus, zeigt diese Seite alles, was in der ${window.stack.appName("doku")} an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.`, })}
     <section class="card">
       ${d.directoryAvailable ? (d.people.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Benutzer</caption>
@@ -280,7 +273,7 @@ function dcExportExtra(s) {
 async function renderDecommission(customerId) {
   view.innerHTML = loadingHtml();
   if (!meState.isAdmin) {
-    view.innerHTML = `<div class="view-header"><div><h1>Kunde abbauen</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2></div>`;
+    view.innerHTML = `${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], "Kunde abbauen"], title: "Kunde abbauen" })}<div class="empty-state"><h2>Nur für Admins</h2></div>`;
     return;
   }
   const d = await api(`/api/customers/${customerId}/decommission`);
@@ -294,7 +287,7 @@ async function renderDecommission(customerId) {
     const extra = {
       export: dcExportExtra(s),
       handover: `<span class="muted">Kennwörter, LAPS- und BitLocker-Werte übergibt ihr von Hand (Übergabeprotokoll) — ein Schlüsselpaket gibt es noch nicht.</span>`,
-      billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird in tickets (Abrechnung).</span>`,
+      billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird im ${escapeHtml(window.stack.appName("tickets"))} (Abrechnung).</span>`,
       agents: `<span class="muted">${active.length} aktive Agenten, ${withMesh} mit Fernsteuerung.</span>`,
       profiles: d.openProfiles ? `<button type="button" class="btn btn-secondary btn-sm" id="dc-profiles">${d.openProfiles} Profil(e) widerrufen</button>` : `<span class="muted">Keine offenen Profile.</span>`,
       trash: c.deleted_at ? `<span class="muted">Liegt seit ${escapeHtml(obDate(c.deleted_at))} im Papierkorb.</span>` : `<button type="button" class="btn btn-danger btn-sm" id="dc-trash">Kunde in den Papierkorb …</button>`,
@@ -306,10 +299,7 @@ async function renderDecommission(customerId) {
       ${s.note ? `<p class="muted ob-indent">${escapeHtml(s.note)}</p>` : ""}</li>`;
   };
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden/${customerId}">${escapeHtml(c.name)}</a></div><h1>Kunde abbauen</h1>
-        <p>Der Kunde kündigt: Daten übergeben, Abrechnung abschließen, Agenten und Fernsteuerung entfernen, dann in den Papierkorb (30 Tage wiederherstellbar). Jeder Schritt steht im Änderungsverlauf.</p></div>
-    </div>
+    ${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], [c.name, `#/kunden/${customerId}`], "Kunde abbauen"], title: "Kunde abbauen", introHtml: `Der Kunde kündigt: Daten übergeben, Abrechnung abschließen, Agenten und Fernsteuerung entfernen, dann in den Papierkorb (30 Tage wiederherstellbar). Jeder Schritt steht im Änderungsverlauf.`, })}
     <section class="card">
       <h2>Checkliste</h2>
       ${d.completed ? `<p>${obBadge("ok", "Checkliste vollständig — Abbau abgeschlossen")}</p>` : ""}

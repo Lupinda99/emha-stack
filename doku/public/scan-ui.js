@@ -20,13 +20,14 @@
 "use strict";
 
 (function (root) {
+  // Der Kopf der „Nicht gefunden“-Seite kommt aus page-head.js: im Browser global, im Test per require.
+  const pageHeadHtml = root.pageHeadHtml || (typeof require === "function" ? require("./page-head.js").pageHeadHtml : null);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
   const ACTIVITY_LIMIT = 5;
   const SEVERITY_WORDS = { critical: "Kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
   const ALERT_STATE_WORDS = { open: "offen", acknowledged: "bestätigt" };
-  const AUDIT_WORDS = { created: "Angelegt", updated: "Geändert", deleted: "Gelöscht", trashed: "In den Papierkorb gelegt", restored: "Wiederhergestellt", merged: "Zusammengeführt", imported: "Importiert" };
 
   // Adresse der Geräteakte: Doku-Gerät #/kunden/<id>/geraete/<n>, Schrankgerät …/geraete/r<n> (wie
   // device-page-ui.js pageHref und app.js route()).
@@ -145,7 +146,7 @@
   function defaultFeedHtml(items, env) {
     if (!items.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
     return `<ul class="feed-list">${items.map((x) => `<li>
-      <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><strong>${esc(AUDIT_WORDS[x.action] || x.action)}</strong><time datetime="${esc(String(x.created_at))}">${esc(env.time(x.created_at))}</time></div>
+      <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><strong>${esc(x.label || x.action)}</strong><time datetime="${esc(String(x.created_at))}">${esc(env.time(x.created_at))}</time></div>
       <p>${esc([x.detail, x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
     </li>`).join("")}</ul>`;
   }
@@ -202,7 +203,7 @@
   // Kein Gerät zum Token (unbekannt, Kunde im Papierkorb, kein Recht): immer dieselbe Seite, nie „Kein Zugriff“.
   function notFoundHtml() {
     return `
-    <div class="view-header"><div><h1>Nicht gefunden</h1><p>Zu diesem Etikett gibt es kein Gerät (mehr).</p></div></div>
+    ${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], "Nicht gefunden"], title: "Nicht gefunden", intro: "Zu diesem Etikett gibt es kein Gerät (mehr)." })}
     <div class="empty-state" id="route-error-state" data-status="404">
       <h2>Wie geht es weiter?</h2>
       <p>Das Gerät wurde vielleicht gelöscht oder mit einem anderen zusammengeführt. Über die Kundenliste findest du es wieder.</p>

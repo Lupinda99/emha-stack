@@ -101,10 +101,7 @@ async function renderFeatureFlags() {
       ${can("rmm.notaus.loesen") ? "" : "Aufheben darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins)."}</p></div>`).join("");
 
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Funktionsschalter und Notaus</h1>
-        <p class="measure muted">Riskante Funktionen sind aus, bis jemand sie freischaltet — für alle oder nur für einen Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.</p></div>
-    </div>
+    ${rmmAdminHead("flags", { introHtml: `Riskante Funktionen sind aus, bis jemand sie freischaltet — für alle oder nur für einen Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.`, })}
     <div class="stack">
       ${stoppedHtml}
       ${table("Notaus und Notbremse", "Halten Befehle oder Updates sofort an. Ausgelöst wird für alle hier, je Kunde bei dessen RMM-Einstellungen unter Notaus.", stops)}

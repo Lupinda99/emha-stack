@@ -919,30 +919,13 @@
 .dev-hint-more[open] { order: 3; flex: 1 0 100%; padding-bottom: var(--space-2); }
 .dev-hint-more[open] > summary { margin-bottom: var(--space-2); }
 
-/* Schrankgerät ohne Doku-Datensatz (device-file-ui.js renderRackDeviceFile, im Kundenrahmen) und
+/* Schrankgerät ohne Doku-Datensatz (device-file-ui.js renderRackDeviceFile, eigene Seite mit page-head) und
    Block „Agent" (Einstellungen › Agent). */
 .dev-detail { min-width: 0; display: flex; flex-direction: column; gap: var(--space-5); }
 .agent-panel + .agent-panel { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .agent-facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-.dev-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-/* H2 (die H1 der Seite ist der Kundenname im Kundenkopf), aussehen wie eine Seitenüberschrift */
-.dev-title { margin: 0; font-size: var(--fs-xl); letter-spacing: -0.012em; }
-.dev-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.dev-meta .sep { opacity: 0.5; }
 .dev-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .dev-status.is-online { color: var(--ok); font-weight: var(--fw-semibold); }
-.dev-back { display: none; }
-@media (max-width: 899px) {
-  .dev-back { display: inline-flex; }
-}
 
 /* Beziehungen: "hostet DC" ist ein Satz und gehört zusammen — deshalb keine
    space-between-Zeile, die das Gegenstück an den rechten Rand schöbe. */
@@ -1465,7 +1448,7 @@
   font-size: var(--fs-sm);
 }
 .reifegrad-item:first-child { border-top: 0; }
-.reifegrad-mark { flex: 0 0 auto; font-weight: var(--fw-semibold); }
+.reifegrad-mark { flex: 0 0 auto; min-width: 3.5em; font-weight: var(--fw-semibold); }
 .reifegrad-text { min-width: 0; }
 .reifegrad-hint { display: block; font-size: var(--fs-xs); margin-top: 1px; }
 
@@ -1855,4 +1838,10 @@
 /* Handy (Durchklick 2026-12-07): Suchfeld der Alarmliste in voller Breite. */
 @media (max-width: 640px) {
   #wl-q { flex: 1 1 100%; min-width: 0; }
+}
+
+/* Handy (Design-Welle 3, Tippziele): das Zeilenmenü am rechten Tabellenrand bekommt 2 px Polster, damit seine 44-px-Fläche
+   nicht an der Rand der Tabellenhülle (overflow-x: auto) abgeschnitten wird. Kartenansicht (.is-cards) hat ihr eigenes Layout. */
+@media (max-width: 640px) {
+  .data-table:not(.is-cards) td.row-menu-cell { padding-right: 2px; }
 }

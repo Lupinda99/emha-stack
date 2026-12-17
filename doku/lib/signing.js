@@ -28,6 +28,7 @@ const path = require("path");
 const verify = require("./webauthn-verify");
 const register = require("./webauthn-register");
 const commandState = require("../rmm/command-state");
+const { appName } = require("@emha/stack-core/app-names");
 
 const MODES = ["off", "warn", "enforce"];
 const MODE_RANK = { off: 0, warn: 1, enforce: 2 };
@@ -183,7 +184,7 @@ function decideCommand({ mode, agentVersion, machineGuid, human, capable, usable
   }
   if (!capable) {
     return enforce
-      ? refuse("Signatur nötig — dieser Weg kann nicht signieren. Bitte am Gerät in doku ausführen (Windows Hello oder Sicherheitsschlüssel).")
+      ? refuse(`Signatur nötig — dieser Weg kann nicht signieren. Bitte am Gerät in der ${appName("doku")} ausführen (Windows Hello oder Sicherheitsschlüssel).`)
       : unsigned("Unsigniert gesendet: dieser Weg kann nicht signieren (Richtlinie „Signierte Befehle: warnen“).");
   }
   if (!usableKeys.length) {

@@ -7,7 +7,7 @@ kurz: Die Kundenseite mit ihren Reitern, verschlüsselte Zugänge, Gerätetabell
 
 Die [Dokumentation](app:doku) ist das Gedächtnis zu jedem Kunden: was steht wo, wie ist es
 verbunden, wie kommt man drauf. Die Kundenliste ist eine Tabelle: je Kunde Kundennummer,
-Doku-Stand, Geräte (wie viele offline), offene Alarme und letzte Änderung; bald ablaufende
+Doku-Stand (in Worten: „gut gepflegt“, „brauchbar“, „lückenhaft“), Geräte (wie viele, davon wie viele Agenten offline; ohne Agent steht „kein Agent“), offene Alarme und letzte Änderung; bald ablaufende
 Lizenzen und offene Vorschläge stehen klein unter dem Namen. Standardmäßig stehen die dringenden
 Kunden oben (Alarme und nicht erreichbare Agenten zuerst); ein Klick auf einen Spaltenkopf oder
 die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Kunden.
@@ -24,10 +24,9 @@ Kundennummer und dem **Stern** (macht den Kunden zum Favoriten, siehe
 [Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)) und darunter die
 Notiz zum Kunden. Rechts im Kopf:
 
-- **RMM-Einstellungen** (mit dem Recht „RMM ansehen“): alles, was nur für diesen Kunden gilt, siehe
-  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien).
 - **Bearbeiten** (mit Schreibrecht): Stammdaten des Kunden.
-- **Mehr**: Daten importieren, Alles exportieren, Änderungsverlauf, Notfallblatt, der Sprung in die
+- **Mehr**: **RMM-Einstellungen** (mit dem Recht „RMM ansehen“; alles, was nur für diesen Kunden gilt, siehe
+  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien)), Daten importieren, Alles exportieren, Änderungsverlauf, Notfallblatt, der Sprung in die
   Kundenakte sowie Kunde abbauen (Kündigung) und Kunde löschen (nur Administratoren).
 
 Darunter stehen die Reiter:
@@ -64,7 +63,7 @@ Der Überblick hat drei Spalten, die einzeln scrollen:
   führt in die Liste), die Karte **Dokumentation**, **Standorte** (mit **Importieren** je Standort),
   **Ablaufende Lizenzen** und **Letzte Änderungen**. Die Karte Dokumentation zeigt oben den
   **Doku-Reifegrad**: die Lücken stehen offen da, jede führt zu dem Bereich, der sie schließt;
-  „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Darunter stehen die Zahlen zu Geräten,
+  höchstens drei stehen offen da („○ offen“), „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Darunter stehen die Zahlen zu Geräten,
   erkannten Änderungen (Vorschläge des Agenten), Benutzern, MFA, Lizenzen, Schränken und Abläufen in
   90 Tagen, jede mit Link. Jede Zahl führt auf eine Liste mit genau so vielen Einträgen oder nennt
   daneben ihre Einheit: **Geräte** ist die Länge der Geräteliste (dokumentierte Geräte, dazu Geräte
@@ -101,7 +100,7 @@ Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindun
 Werkzeuge → **Papierkorb**. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
 dem Standort zurück; der Papierkorb sagt dann, was zuerst dran ist.
 
-**Doppelte Geräte zusammenführen** (Kunde › Geräte › Importieren → Doppel-Einträge finden): der behaltene Eintrag übernimmt
+**Doppelte Geräte zusammenführen** (Kunde › Geräte › Werkzeuge → Doppel-Einträge finden): der behaltene Eintrag übernimmt
 fehlende Felder, Verknüpfungen, Dokumente, Anhänge, Tags und einen RMM-Agenten der anderen. Die
 anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteseite (etwa aus einem
 Ticket) führen automatisch zum behaltenen Gerät. Haben zwei Geräte je einen eigenen Agenten, lässt
@@ -187,9 +186,9 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
 - **Hinweisleisten** (beim Kunden, über der Tabelle): Schrankgeräte mit möglichem Gegenstück
   (**Prüfen und verknüpfen**), Agenten, die auf **Freigabe** warten (**Freigeben …**, auch gesammelt),
   **Neuanmeldungen** (Freigeben oder Ablehnen) und eingegangenes **Inventar** (Prüfen oder Verwerfen).
-- **Werkzeugleiste** (beim Kunden): **Compliance-Bericht**, **Importieren** (Netzwerk-Scan / Re-Scan,
-  Excel-Import, Excel-Mappe; Werkzeuge Doppel-Einträge finden und Gerätetypen aus MAC nachtragen),
-  **Gerät anlegen** und **Agent installieren**. Den kombinierten Geräte-Import (Windows/Scan/RMM)
+- **Werkzeugleiste** (beim Kunden): **Gerät anlegen** als Hauptknopf und das Menü **Werkzeuge** mit
+  **Agent installieren**, **Compliance-Bericht**, **Importieren** (Netzwerk-Scan / Re-Scan, Excel-Import,
+  Excel-Mappe) und **Aufräumen** (Doppel-Einträge finden, Gerätetypen aus MAC nachtragen). Den kombinierten Geräte-Import (Windows/Scan/RMM)
   startest du im Kundenkopf unter **Mehr → Daten importieren**.
 - **Auswahlleiste**: Zeilen ankreuzen, dann steht oben „n Geräte ausgewählt“ mit den Sammelaktionen:
   **Skript oder Befehl starten …**, **Richtlinie (Geräterolle) zuweisen …**, **Tags vergeben …**,
@@ -203,7 +202,7 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   Kunden“ und „Kundenseite“. Was dir nicht zusteht oder nicht zutrifft (etwa Werkzeuge ohne Agent),
   steht nicht im Menü.
 
-**Excel-Mappe (alle Blätter)** (unter Importieren, in jeder IT-Doku-Liste und im Dialog **Daten
+**Excel-Mappe (alle Blätter)** (unter Werkzeuge → Importieren, in jeder IT-Doku-Liste und im Dialog **Daten
 importieren**) liest eine ganze Excel-Dokumentation auf einmal: Geräte, Benutzer, Provider,
 Zugangsdaten, Lizenzen und die Netzwerkangaben oben im Geräteblatt (Gateway, DNS, Domäne, Backup …).
 Jedes Blatt wird nach Name oder Spalten zugeordnet, die Überschriftenzeile gesucht; vorbereitete

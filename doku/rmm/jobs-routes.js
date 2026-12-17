@@ -158,7 +158,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     await targetsInScope(sc, pool, target.target);
     if (target.target.includeServers && prepared.steps.some((s) => commandGuard.isPowerCommand(s.type, s.params))
         && !hasPermission(req, "rmm.mass.unlimited")) {
-      return { error: "Neustart-Schritte auf Servern und Domänencontrollern erlaubt nur das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited).", status: 403 };
+      return { error: "Neustart-Schritte auf Servern und Domänencontrollern erlaubt nur das Recht „Massen-Neustarts ohne Obergrenze“.", status: 403 };
     }
     const sched = schedule.validateSchedule(b.schedule || { kind: "manual" });
     if (sched.error) return sched;

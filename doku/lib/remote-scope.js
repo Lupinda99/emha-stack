@@ -25,6 +25,7 @@
 const { unrestricted } = require("./rmm-scope");
 const { meshNodeId, SHARE_SITE_RIGHTS } = require("./mesh-control");
 const { GrantError, LIVE_SQL, shareHash } = require("./mesh-users");
+const { appName } = require("@emha/stack-core/app-names");
 
 // Zwischenspeicher für den Zustand bei MeshCentral und die Knoten→Kunden-Zuordnung. Gespeichert wird nur
 // der rohe Zustand; bewertet wird bei jeder Anfrage neu gegen den heutigen Kreis. Fehler werden nicht
@@ -52,8 +53,8 @@ const WHY = {
   admin: "der Freigabe-Benutzer in MeshCentral hat dort Verwaltungsrechte — ein Admin muss sie in MeshCentral entfernen",
   group: "der Freigabe-Benutzer in MeshCentral hat dort Rechte an einer Gerätegruppe oder Benutzergruppe — ein Admin muss sie in MeshCentral entfernen",
   outside: "es gibt noch Rechte an Geräten außerhalb deines Kundenkreises — doku entzieht sie binnen einer Minute, Rechte, die doku nicht vergeben hat, entfernt ein Admin",
-  noShare: "Starte die Sitzung am Gerät in doku (Knopf „Fernsteuerung“) — geöffnet wird nur die Freigabe aus doku, und nur solange sie gilt",
-  onlyShare: "für Konten mit Kundenbeschränkung öffnet sich nur die Freigabe eines Geräts, nicht die Oberfläche von MeshCentral — starte die Sitzung am Gerät in doku",
+  noShare: `Starte die Sitzung am Gerät in der ${appName("doku")} (Knopf „Fernsteuerung“) — geöffnet wird nur die Freigabe aus der ${appName("doku")}, und nur solange sie gilt`,
+  onlyShare: `für Konten mit Kundenbeschränkung öffnet sich nur die Freigabe eines Geräts, nicht die Oberfläche von MeshCentral — starte die Sitzung am Gerät in der ${appName("doku")}`,
   noUid: "keine Authentik-Kennung in der Anfrage",
 };
 

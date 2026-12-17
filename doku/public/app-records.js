@@ -826,8 +826,8 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // Ein Wort je Aktion (Nachlauf W2): Knopf, Leerzustand und Dialogtitel sagen dasselbe „<Art> anlegen“.
   const addLabel = ITDOKU_ADD_LABELS[rt.key] || (rt.entityLabel ? `${rt.entityLabel} anlegen` : "Eintrag anlegen");
   container.innerHTML = `
-    <div class="mt-0 view-header rt-section-head">
-      <div></div>
+    <div class="toolbar mt-0 mb-3 rt-section-head">
+      <span class="spacer"></span>
       <div class="cluster">
         ${
           !meState.canWrite

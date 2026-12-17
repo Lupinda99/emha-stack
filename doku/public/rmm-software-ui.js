@@ -306,10 +306,7 @@ async function renderRmmSoftwareCatalog() {
   setHeaderPath("Softwarekatalog");
   const mayEdit = can("rmm.software.catalog");
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Softwarekatalog</h1></div>
-      ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button></div>` : ""}
-    </div>
+    ${rmmAdminHead("software", { actions: `${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button>` : ""}`, })}
     <section class="card stack">
       <p class="m-0">Welche Programme sich mit einem Klick auf Geräte verteilen lassen (über WinGet). Nur was hier steht, kann installiert werden;
         Aktualisieren und Entfernen gehen für alles, was WinGet auf dem Gerät kennt. Zusätzlich muss die <a href="#/rmm/richtlinien">Richtlinie</a>
@@ -388,16 +385,9 @@ async function renderRmmReport(customerId) {
     return rmmStatusBadge(kind, text);
   };
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden/${r.customer.id}">${escapeHtml(r.customer.name)}</a> / <a href="#/kunden/${r.customer.id}/geraete">Geräte</a></div>
-        <h1>Compliance-Bericht</h1>
-        <p class="m-0 muted">Stand ${escapeHtml(window.stackFormat.dateTime(r.generatedAt))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}</p></div>
-      <div class="cluster no-print">
-        <a class="btn btn-ghost" href="/api/customers/${r.customer.id}/rmm-report?format=csv" download>CSV</a>
+    ${customerSlotHtml({ title: "Compliance-Bericht", introHtml: `Stand ${escapeHtml(window.stackFormat.dateTime(r.generatedAt))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}`, actions: `<a class="btn btn-ghost" href="/api/customers/${r.customer.id}/rmm-report?format=csv" download>CSV</a>
         <button type="button" class="btn btn-ghost" data-print>Drucken</button>
-        ${toolsMenuHtml([{ label: "Monatsbericht", id: "rmm-monthly-report-btn" }], { id: "rmm-report-more" })}
-      </div>
-    </div>
+        ${toolsMenuHtml([{ label: "Monatsbericht", id: "rmm-monthly-report-btn" }], { id: "rmm-report-more" })}`, })}
     ${r.total === 0 ? `<div class="empty-state"><h2>Keine Agenten</h2><p>Für diesen Kunden meldet noch kein Gerät.</p></div>` : `
     <section class="kpi-grid">
       ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/geraete?filter=agent`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, tone: pct < 100 ? "st-warn" : "" })}

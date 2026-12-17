@@ -136,7 +136,7 @@ async function loadDetail(pool, id, { rmm, canViewSecrets, maskSecret, documents
     tags: tags.rows,
     // `label`: deutsche Überschrift aus derselben Quelle wie der Feed der Aktivitäten (lib/rmm-overview-text.js); `detail` ohne Feld-,
     // Spalten- und Tabellennamen, Zugangsdaten nie mit Wert (auditDetailText, Nachbesserung Welle J).
-    audit: audit.map((r) => ({ ...r, label: auditActionHeading(r.action), detail: auditDetailText(r) })),
+    audit: audit.map((r) => ({ ...r, label: auditActionHeading(r.action, r.entity_type), detail: auditDetailText(r) })),
     metrics: lastMetrics,
     suggestions: suggestions.rows,
     liveInventory: liveInventory.rows[0] || null,

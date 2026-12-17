@@ -60,16 +60,12 @@ async function renderRmmAutomation(id) {
   const mayEdit = can("rmm.automation.edit");
   const items = data.items;
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Automatik</h1>
-        <p class="measure">Eine Regel reagiert auf ein Ereignis (Alarm, Gerät offline, Update fehlgeschlagen …), prüft Bedingungen und führt dann
+    ${rmmAdminHead("automatik", { introHtml: `Eine Regel reagiert auf ein Ereignis (Alarm, Gerät offline, Update fehlgeschlagen …), prüft Bedingungen und führt dann
           Aktionen nacheinander aus — etwa einen Dienst starten, ein Bibliotheksskript ausführen, ein Ticket anlegen oder benachrichtigen.
           Je Gerät gilt ein Mindestabstand, je Regel ein Stundendeckel; in einer Wartung und im Vorfall-Modus läuft nichts, beim Notaus nur
           noch Regeln ohne Geräte-Aktion (Ticket, Benachrichtigung, Webhook). Regeln mit Geräte-Aktion warten beim Anlegen und Ändern die
-          Bedenkzeit ab, wenn der Kunde sie eingeschaltet hat.</p></div>
-      ${mayEdit ? `<div class="view-header-actions"><button type="button" class="btn btn-secondary" data-am-templates>Aus Vorlage …</button>
-        <button type="button" class="btn btn-primary" data-am-new data-shortcut="new">Regel anlegen</button></div>` : ""}
-    </div>
+          Bedenkzeit ab, wenn der Kunde sie eingeschaltet hat.`, actions: `${mayEdit ? `<button type="button" class="btn btn-secondary" data-am-templates>Aus Vorlage …</button>
+        <button type="button" class="btn btn-primary" data-am-new data-shortcut="new">Regel anlegen</button>` : ""}`, })}
     ${data.flagHint ? `<div class="callout callout-warn mb-4" role="status"><p class="m-0"><span aria-hidden="true">!</span> ${escapeHtml(data.flagHint)} <a href="#/rmm/flags">Funktionsschalter und Notaus</a></p></div>` : ""}
     <section class="card">
       ${items.length ? `<div class="table-scroll"><table class="data-table is-cards" id="am-table">
@@ -91,8 +87,7 @@ async function renderRmmAutomation(id) {
             <button type="button" class="btn btn-ghost btn-sm" data-am-toggle="${r.id}" data-enabled="${r.enabled ? 0 : 1}">${r.enabled ? "Ausschalten" : "Einschalten"}</button>
             <button type="button" class="btn btn-danger btn-sm" data-am-del="${r.id}">Löschen</button></div>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>`
-        : `<div class="empty-state"><h2>Noch keine Regel</h2><p>Am schnellsten geht es mit einer Vorlage, z. B. „Dienst gestoppt → Dienst starten, nach zweitem Fehlschlag Ticket“.</p>
-          ${mayEdit ? `<button type="button" class="btn btn-primary" data-am-templates>Aus Vorlage …</button>` : ""}</div>`}
+        : `<div class="empty-state"><h2>Noch keine Regel</h2><p>Am schnellsten geht es mit einer Vorlage${mayEdit ? " (oben „Aus Vorlage …“)" : ""}, z. B. „Dienst gestoppt → Dienst starten, nach zweitem Fehlschlag Ticket“.</p></div>`}
     </section>`;
   if (!mayEdit) return;
   view.querySelectorAll("[data-am-new]").forEach((b) => b.addEventListener("click", async () => { if (await amOpenDialog(null)) renderRmmAutomation(); }));
@@ -144,16 +139,9 @@ async function renderAutomationRule(view, id, page = 1) {
   const mayEdit = can("rmm.automation.edit");
   const fieldLabel = (f) => (meta.fields[f] ? meta.fields[f].label : f);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a> / <a href="#/rmm/automatik">Automatik</a></div>
-        <h1>${escapeHtml(rule.name)}</h1>
-        <p class="measure">${amStandBadge(rule)} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
-          ${rule.description ? ` · ${escapeHtml(rule.description)}` : ""}</p></div>
-      <div class="view-header-actions">
-        <button type="button" class="btn btn-secondary" data-am-dry>Gegen die letzten 100 Ereignisse prüfen</button>
-        ${mayEdit ? `<button type="button" class="btn btn-primary" data-am-edit>Bearbeiten</button>` : ""}
-      </div>
-    </div>
+    ${rmmAdminHead("automatik", { title: rule.name, tail: [rule.name], introHtml: `${amStandBadge(rule)} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
+          ${rule.description ? ` · ${escapeHtml(rule.description)}` : ""}`, actions: `<button type="button" class="btn btn-secondary" data-am-dry>Gegen die letzten 100 Ereignisse prüfen</button>
+        ${mayEdit ? `<button type="button" class="btn btn-primary" data-am-edit>Bearbeiten</button>` : ""}`, })}
     <section class="card">
       <dl class="facts">
         <div><dt>Auslöser</dt><dd>${escapeHtml(rule.triggerLabel)}</dd></div>
@@ -258,8 +246,8 @@ function amActionParamsHtml(a, i, customerId) {
     }
     case "restart_service":
       return `<div class="field-row">
-        <div class="field"><label for="${id("svc")}">Dienstname</label><input id="${id("svc")}" data-p="service" value="${escapeHtml(p.service || "")}" placeholder="leer = Dienst aus dem Check des Alarms">
-          <span class="hint">Leer lassen bei einem Alarm „Dienst läuft“: dann der Dienst dieses Checks.</span></div>
+        <div class="field"><label for="${id("svc")}">Dienstname</label><input id="${id("svc")}" data-p="service" value="${escapeHtml(p.service || "")}" placeholder="z. B. Spooler" aria-describedby="${id("svc")}-hint">
+          <span class="hint" id="${id("svc")}-hint">Leer lassen bei einem Alarm „Dienst läuft“: dann der Dienst dieses Checks.</span></div>
         <div class="field"><label for="${id("mode")}">Wie</label><select id="${id("mode")}" data-p="mode">
           <option value="start"${amSel(p.mode, "start")}>starten</option><option value="restart"${amSel(p.mode, "restart")}>neu starten</option></select></div></div>`;
     case "run_job": {
@@ -270,7 +258,8 @@ function amActionParamsHtml(a, i, customerId) {
     }
     case "create_ticket":
       return `<div class="field-row">
-        <div class="field"><label for="${id("title")}">Titel <span class="muted">(optional)</span></label><input id="${id("title")}" data-p="title" maxlength="160" value="${escapeHtml(p.title || "")}" placeholder="leer = Regelname und Ereignis"></div>
+        <div class="field"><label for="${id("title")}">Titel <span class="muted">(optional)</span></label><input id="${id("title")}" data-p="title" maxlength="160" value="${escapeHtml(p.title || "")}" placeholder="z. B. Dienst auf Server gestört" aria-describedby="${id("title")}-hint">
+          <span class="hint" id="${id("title")}-hint">Leer lassen: Regelname und Ereignis.</span></div>
         <div class="field"><label for="${id("sev")}">Schwere</label><select id="${id("sev")}" data-p="severity">${Object.entries(AM_SEVERITY).map(([k, l]) => `<option value="${k}"${amSel(k, p.severity || "warning")}>${l}</option>`).join("")}</select></div></div>
         <span class="hint">Ein Ticket je Regel und Gerät: weitere Läufe landen im offenen Ticket.</span>`;
     case "notify": {

@@ -260,10 +260,7 @@ async function renderRmmUpdates() {
   ]);
   const mayApprove = can("rmm.patch.approve");
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Windows Update</h1>
-        <p>Ausstehende Updates über alle Geräte, Freigaben, Notbremse und zurückgehaltene Updates. Rollout-Ringe: Ring 0 sofort, Ring 1 nach 2, Ring 2 nach 5, Ring 3 nach 7 Tagen — und erst, wenn der Ring darunter das Update seit der Beobachtungszeit der Richtlinie hat (Gesundheits-Tor).</p></div>
-    </div>
+    ${rmmAdminHead("updates", { introHtml: `Ausstehende Updates über alle Geräte, Freigaben, Notbremse und zurückgehaltene Updates. Rollout-Ringe: Ring 0 sofort, Ring 1 nach 2, Ring 2 nach 5, Ring 3 nach 7 Tagen — und erst, wenn der Ring darunter das Update seit der Beobachtungszeit der Richtlinie hat (Gesundheits-Tor).`, })}
     ${patchBrakeHtml(brake, mayApprove)}
     ${mayApprove ? `<div class="mt-4 toolbar">
       <button type="button" class="btn btn-secondary" data-quick>Sicherheits- und kritische Updates des Monats freigeben …</button>

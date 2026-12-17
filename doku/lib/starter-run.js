@@ -23,6 +23,7 @@ const { commitDokuPart } = require("./starter-commit");
 const { createCentralPermission } = require("./central-permission");
 const enrollmentRoutes = require("./enrollment-routes");
 const { STARTER_FIELDS } = require("../public/starter-fields");
+const { appName } = require("@emha/stack-core/app-names");
 
 const DETAIL = "Kunden-Starter";
 const CENTRAL_UNAVAILABLE = "Kundenstamm nicht erreichbar — bitte gleich erneut versuchen.";
@@ -131,7 +132,7 @@ const SIDE_SERVICES = {
     done: (ctx) => ({ message: "zugeordnet", link: ctx.links.customer }),
   },
   vertrag: {
-    label: "Vertrag in tickets",
+    label: `Vertrag im ${appName("tickets")}`,
     plan: (ctx) => {
       const v = obj(ctx.payload.vertrag);
       const option = optionOf("vertrag", str(v.vertrag));
@@ -146,7 +147,7 @@ const SIDE_SERVICES = {
     done: (ctx, [data]) => ({ message: "angelegt", link: ctx.links.tickets, data: { id: data.id ?? null } }),
   },
   monitore: {
-    label: "Überwachung in status",
+    label: `Überwachung im ${appName("status")}`,
     plan: (ctx) => {
       if (obj(ctx.payload.vertrag).monitore !== true) return null;
       const website = hostOf(obj(ctx.payload.kunde).website);

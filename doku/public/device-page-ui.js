@@ -309,11 +309,7 @@ async function dpNotFound(customerId, title, text, token) {
   setHeaderPath(...(customer ? [[customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`]] : [["Kunden", "#/kunden"]]), title);
   if (customer) setShellCustomer(customer);
   view.innerHTML = `
-    <div class="view-header page-head">
-      <nav class="page-crumbs" aria-label="Pfad"><a href="#/kunden">Kunden</a><span aria-hidden="true">›</span>${customer
-        ? `<a href="#/kunden/${escapeHtml(customerId)}">${escapeHtml(customer.name)}</a><span aria-hidden="true">›</span><a href="#/kunden/${escapeHtml(customerId)}/geraete">Geräte</a><span aria-hidden="true">›</span>` : ""}<span aria-current="page">${escapeHtml(title)}</span></nav>
-      <div class="page-title-row"><div class="page-title"><h1>${escapeHtml(title)}</h1></div></div>
-    </div>
+    ${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], ...(customer ? [[customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`]] : []), title], title })}
     <div class="empty-state" id="route-error-state" data-status="404">
       <h2>${escapeHtml(title)}</h2>
       <p>${escapeHtml(text)}</p>
@@ -492,13 +488,12 @@ function dpHeadHtml(ctx, tab, sub) {
   const health = dpHealth(ctx);
   const kind = d ? window.dokuDevicePage.kindOf(d.geraetetyp, d.os) : "agent";
   const kindLabel = d ? d.geraetetyp || DP_KIND_LABEL[kind] : "Agent ohne Doku-Gerät";
-  const sep = '<span aria-hidden="true">›</span>';
   const crumbs = [
-    `<a href="#/kunden">Kunden</a>`,
-    `<a href="#/kunden/${cid}">${escapeHtml(ctx.customer.name)}</a>`,
-    loc ? `<a href="#/kunden/${cid}/geraete?standort=${encodeURIComponent(loc)}">${escapeHtml(loc)}</a>` : `<a href="#/kunden/${cid}/geraete">Geräte</a>`,
-    `<a href="${dpHref(ctx)}">${escapeHtml(name)}</a>`,
-    `<span aria-current="page">${escapeHtml(tab.label)}${sub ? ` › ${escapeHtml(sub.label)}` : ""}</span>`,
+    ["Kunden", "#/kunden"],
+    [ctx.customer.name, `#/kunden/${cid}`],
+    loc ? [loc, `#/kunden/${cid}/geraete?standort=${encodeURIComponent(loc)}`] : ["Geräte", `#/kunden/${cid}/geraete`],
+    [name, dpHref(ctx)],
+    `${tab.label}${sub ? ` › ${sub.label}` : ""}`,
   ];
   // Statuszeile: Zustand (Zeichen + Wort) | Verbindung | Typ · Standort · IP · Agent/Kontakt/Quarantäne.
   // Ohne rmm.view kennt die Seite weder Agent noch Kontakt: der Kopf nennt nur den Grund („Zustand nur mit RMM-Recht“, dpHealth).
@@ -524,28 +519,16 @@ function dpHeadHtml(ctx, tab, sub) {
     inMaint ? `<span class="badge badge-info">‖ Wartung</span>` : "",
     `<span class="muted">${escapeHtml(facts.join(" · "))}</span>`,
   ].filter(Boolean);
-  return `
-    <div class="view-header page-head dp-head" data-dp-key="${escapeHtml(ctx.key)}">
-      <nav class="page-crumbs" aria-label="Pfad">${crumbs.join(sep)}</nav>
-      <div class="page-title-row">
-        <div class="page-title has-stripe ${health.st}">
-          <span class="page-icon" title="${escapeHtml(kindLabel)}">${dpIcon(kind, 20)}</span>
-          <div>
-            <div class="page-title-line">
-              <h1>${escapeHtml(name)}</h1>
-              <button type="button" class="fav-star" data-fav="device:${escapeHtml(cid)}:${escapeHtml(ctx.dev)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
-              ${dpQuickHtml(ctx)}
-            </div>
-            <p class="page-status">${status.join("")}</p>
-            ${dpRelatedHtml(ctx)}
-          </div>
-        </div>
-        <div class="page-actions">
+  return pageHeadHtml({
+    crumbs, title: name, cls: "dp-head", attrs: `data-dp-key="${escapeHtml(ctx.key)}"`, stripe: health.st,
+    icon: dpIcon(kind, 20), iconTitle: kindLabel,
+    lineHtml: `<button type="button" class="fav-star" data-fav="device:${escapeHtml(cid)}:${escapeHtml(ctx.dev)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
+              ${dpQuickHtml(ctx)}`,
+    statusHtml: status.join(""), belowHtml: dpRelatedHtml(ctx),
+    actions: `
           ${ctx.kind === "device" && dpTicketHref(ctx) ? `<span id="dp-ticket-new"></span>` : ""}
-          ${dpActionsMenuHtml(ctx)}
-        </div>
-      </div>
-    </div>`;
+          ${dpActionsMenuHtml(ctx)}`,
+  });
 }
 
 // Chip „Verknüpft" (Paket objektref, shared/related-chip.js): Tickets, Durchläufe, Wissen, Agent,
@@ -1301,15 +1284,7 @@ function dpAlarmsCardHtml(ctx) {
   </section>`;
 }
 
-const DP_AUDIT_WORDS = {
-  created: "Angelegt", updated: "Geändert", deleted: "Gelöscht", trashed: "In den Papierkorb gelegt", restored: "Wiederhergestellt",
-  merged: "Zusammengeführt", linked: "Verknüpft", unlinked: "Verknüpfung gelöst", imported: "Importiert",
-  "secret-revealed": "Kennwort angezeigt", "secret-copied": "Kennwort kopiert", command: "Befehl", "command-cancelled": "Befehl abgebrochen",
-  approved: "Freigegeben", quarantined: "In Quarantäne", revoked: "Gesperrt",
-  "command-created": "Befehl angelegt", "alert-noted": "Alarm: Notiz ergänzt", "alert-ticket": "Alarm: Ticket angelegt",
-  "alert-opened": "Alarm geöffnet", "alert-acknowledged": "Alarm bestätigt", "alert-resolved": "Alarm behoben", "remote-session": "Fernsteuerung",
-  "command-success": "Befehl erledigt", "command-failed": "Befehl fehlgeschlagen", "command-warning": "Befehl mit Warnung erledigt", "command-expired": "Befehl abgelaufen",
-};
+// Die Überschrift je Eintrag liefert der Server als `label` (lib/rmm-overview-text.js auditActionHeading) – eine Quelle, keine Tabelle hier (TX-12).
 // Befehls-Einträge tragen Befehlscode und Parameter als Rohtext („SERVICE_LIST {…} [check]“): ohne rmm.view nur der Rest.
 function dpFeedDetail(x) {
   const d = String(x.detail || "");
@@ -1321,7 +1296,7 @@ function dpFeedHtml(audit, limit) {
   if (!items.length) return `<p class="m-0 text-sm muted">Für dieses Gerät wurde noch nichts aufgezeichnet.</p>`;
   const P = window.dokuDevicePage;
   return `<ul class="feed-list">${items.map((x) => `<li>
-    <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(DP_AUDIT_WORDS[x.action] || x.label || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
+    <div class="feed-head"><span class="feed-glyph" aria-hidden="true">·</span><b>${escapeHtml(x.label || x.action)}</b><time datetime="${escapeHtml(String(x.created_at))}" title="${escapeHtml(window.stackFormat.dateTimeSeconds(x.created_at))}">${escapeHtml(P.feedTime(x.created_at))}</time></div>
     <p>${escapeHtml([dpFeedDetail(x), x.actor || "unbekannt"].filter(Boolean).join(" · "))}</p>
   </li>`).join("")}</ul>`;
 }
@@ -1650,7 +1625,7 @@ function deviceAgentBlockHtml(customerId, agents) {
   </section>`;
 }
 
-// --- Schrankgerät ohne Doku-Datensatz (r<id>): wie heute im Kundenrahmen ----------------------------
+// --- Schrankgerät ohne Doku-Datensatz (r<id>): eigene Seite mit eigenem Kopf, wie die Agent-Geräteseite ----------
 
 async function renderRackDevicePage(customerId, rackDeviceId) {
   dpEnterPlace(`${customerId}:r${rackDeviceId}`);
@@ -1678,6 +1653,7 @@ async function renderRackDevicePage(customerId, rackDeviceId) {
   const { customer } = await api(`/api/customers/${customerId}`);
   if (dpRouteMoved(token)) return;
   setHeaderPath([customer.name, `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`], detail.device ? detail.device.name : "Schrankgerät");
+  setShellCustomer(customer);
   view.innerHTML = `<div class="dev-detail" id="dp-rack"></div>`;
   await renderRackDeviceFile(customerId, customer, `r${rackDeviceId}`, detail, { container: document.getElementById("dp-rack") });
 }

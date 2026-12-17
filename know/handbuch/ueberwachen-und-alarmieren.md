@@ -1022,12 +1022,12 @@ steht bei diesem Kunden. Dafür brauchst du das Recht „RMM ansehen“.
 
 Das **Dashboard** zeigt den Zustand aller Kunden auf einen Blick. **Jede Zahl ist ein Link** auf die
 Liste, aus der sie stammt, mit demselben Filter; die Zahl und die Zeilen der Liste stimmen überein. Im
-Kopf stehen der Pfad (RMM › Dashboard) und rechts der Knopf **RMM-Einstellungen**, darunter die Reiter.
+Kopf steht der Pfad (RMM › Dashboard), darunter die Reiter; die RMM-Einstellungen öffnest du über die Seitenleiste.
 Über den Spalten erscheinen bei Bedarf Hinweise: ein gezogener Notaus, die „Schonfrist nach
 Wiederanlauf“ oder ein gestörter Agent-Eingang (siehe „Wenn wir selbst weg waren oder ein ganzer
-Standort ausfällt“). Drei Spalten, jede scrollt für sich:
+Standort ausfällt“). Solange noch kein Gerät einen Agenten hat, zeigt das Dashboard stattdessen die Karte „Noch kein Gerät mit Agent“ mit den drei Schritten bis zum ersten Agenten. Drei Spalten, jede scrollt für sich:
 
-- **Links, Kunden**: alle Kunden mit Agent, die mit den meisten Problemen zuerst, dazu das Suchfeld
+- **Links, Kunden**: alle Kunden mit Agent, die mit den meisten Problemen zuerst, dazu ab sechs Kunden das Suchfeld
   „Nach Kunden suchen“. Jede Zeile nennt die Geräte, davon mit Agent und online, und die Zähler
   ✕ kritisch, ! Aufmerksamkeit und ○ offline; jeder Zähler öffnet die so gefilterte Gerätetabelle
   dieses Kunden, ✓ heißt „alle in Ordnung“. Der Name öffnet die Kundenseite.
@@ -1055,7 +1055,7 @@ Standort ausfällt“). Drei Spalten, jede scrollt für sich:
   weitere in der Agentenliste“ in die RMM-Einstellungen. Wartet keiner: „✓ Kein Agent wartet auf
   Freigabe.“
 
-**Gerätegesundheit**, die Zeilen im Einzelnen:
+**Gerätegesundheit**, die Zeilen im Einzelnen. Die Karte zeigt nur Zeilen mit einem Wert über 0 unter ihrer Gruppe; Prüfungen ohne Befund stehen eingeklappt unter „N Prüfungen ohne Befund“, und ist nichts auffällig, steht dort „Nichts auffällig“ (nie als grüner Erfolg).
 
 | Gruppe | Zeilen |
 |---|---|
@@ -1166,7 +1166,7 @@ darf (auch mit Nur-Lesen-Recht).
 
 - **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet die
   Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
-- **RMM-Einstellungen** (Seitenleiste oder der Knopf im Kopf des Dashboards) enthalten alles, was für alle
+- **RMM-Einstellungen** (Seitenleiste, Eintrag „RMM-Einstellungen“) enthalten alles, was für alle
   Kunden gilt, in sechs Reitern unter dem Kopf — **Überblick**; **Regeln** (Richtlinien, Checks,
   Benachrichtigungen, Wartungsfenster); **Software** (Softwarekatalog, Windows Update);
   **Automatisierung** (Skriptbibliothek, Jobs, Automatik); **Geräte** (Dynamische Gruppen,
@@ -1179,8 +1179,8 @@ darf (auch mit Nur-Lesen-Recht).
   Stufe der Fernwartung, ob ein Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet,
   laufende Wartungsfenster.
 
-Was nur für einen Kunden gilt, steht **beim Kunden hinter dem Knopf RMM-Einstellungen** (oben rechts
-im Kundenkopf): seine Richtlinie
+Was nur für einen Kunden gilt, steht **beim Kunden unter Mehr → RMM-Einstellungen** (erster Eintrag
+im Mehr-Menü des Kundenkopfs): seine Richtlinie
 mit der Spalte **Woher** je Einstellung (dort **Richtlinie anlegen …** bzw. **Richtlinie bearbeiten
 …**), die Richtlinien seiner Standorte und Geräte, **Agent installieren** (Installationsdatei je
 Standort, Zugänge verwalten), die Zahl der Agenten (Link auf Geräte › Mit Agent), Windows Update

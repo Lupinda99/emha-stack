@@ -46,11 +46,19 @@ function loadingTextHtml(label) {
 // Every route below is dispatched through this so a failed fetch (offline, 500, timeout — anything
 // api() throws on) lands on a real error state with a retry action instead of leaving the view
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
-// 403/404 einer Route: Seitenkopf (.view-header mit H1) wie jede Ansicht, darunter der Weg zurück
-// (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel).
+// 403/404 einer Route: Seitenkopf (pageHeadHtml mit H1) wie jede Ansicht, darunter der Weg zurück
+// (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel). title und intro sind fertiges, maskiertes Markup.
+// Weg zum Recht (DK-12, TX-13): im Text steht nie ein Rechteschlüssel. Administratoren bekommen den Link auf Benutzer in den
+// Einstellungen, alle anderen den Hinweis, wen sie fragen. Der Schlüssel selbst bleibt als data-permission am Element.
+function askAdminHtml() {
+  const url = window.stack && window.stack.url ? `${window.stack.url("settings")}/#/benutzer` : "";
+  return meState && meState.isAdmin && url
+    ? `Rechte vergibst du unter <a href="${escapeHtml(url)}">Einstellungen › Benutzer</a>.`
+    : "Frag einen Administrator danach.";
+}
 function routeNoticeHtml(status, title, intro, next, action, permission = "") {
   return `
-    <div class="view-header"><div><h1>${title}</h1><p>${intro}</p></div></div>
+    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], status === 403 ? "Kein Zugriff" : "Nicht gefunden"], titleHtml: title, introHtml: intro })}
     <div class="empty-state" id="route-error-state" data-status="${status}"${permission ? ` data-permission="${permission}"` : ""}>
       <h2>Wie geht es weiter?</h2>
       <p>${next}</p>
@@ -87,7 +95,7 @@ function accessOrMissingHtml(err) {
     const label = err.data && typeof err.data.permissionLabel === "string" ? err.data.permissionLabel : "";
     // Im Text steht nur der Klartext; der Schlüssel bleibt als data-permission am Leerzustand (maschinenlesbar).
     const right = key ? `Dafür fehlt dir das Recht „${escapeHtml(label && label !== key ? label : key)}“.` : "Für diese Ansicht fehlt dir das Recht.";
-    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back, escapeHtml(key));
+    return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, `${askAdminHtml()} Oder geh zurück zur Kundenliste.`, back, escapeHtml(key));
   }
   // Nur ein Text des Servers wird gezeigt; die allgemeine Antwort für 404 sagt hier weniger als dieser Satz.
   const why = escapeHtml(err.data && err.data.error && err.message ? err.message : "Das gibt es hier nicht (mehr).");
@@ -954,7 +962,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "automatik") return dispatchRoute(withRmmAdmin("automatik", renderRmmAutomation(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates(), query));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
-  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(), query));
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(query), query));
   // rmm-notify-ui.js: Alarm-Benachrichtigungen
   if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmAdmin("benachrichtigungen", renderRmmNotifications(), query));
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
@@ -1010,9 +1018,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // den Text "bericht" als Geräte-ID und zeigt „nicht gefunden".
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete" && parts[3] === "bericht")
     return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderRmmReport(parts[1])));
-  // Schrankgerät ohne Doku-Datensatz (r<id>): wie bisher im Kundenrahmen.
+  // Schrankgerät ohne Doku-Datensatz (r<id>): eigene Seite mit eigenem Kopf (DK-03), nicht im Kundenrahmen — wie die Geräteseite.
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete" && /^r\d+$/.test(parts[3]))
-    return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderRackDevicePage(parts[1], parts[3].slice(1))));
+    return dispatchRoute(renderRackDevicePage(parts[1], parts[3].slice(1)));
   // Geräteseite (device-page-ui.js): eigene Seite in voller Breite, Reiter und Unterpunkt im Pfad
   // (#/kunden/:id/geraete/:dev/:reiter/:unter). Die Geräte-ID steckt im Pfad, damit ein Gerät
   // verlinkbar bleibt — „schau dir mal DC01 an" ist der häufigste Grund, sie zu öffnen. :dev ist
@@ -1108,7 +1116,7 @@ function moreMenuItemHtml(it) {
   if (it.group) return `<div class="menu-label" role="presentation">${escapeHtml(it.group)}</div>`;
   const cls = `menu-item${it.danger ? " is-danger" : ""}`;
   if (it.href) {
-    return `<a class="${cls}" role="menuitem" href="${escapeHtml(it.href)}"${it.id ? ` id="${it.id}"` : ""}${
+    return `<a class="${cls}" role="menuitem" href="${escapeHtml(it.href)}"${it.id ? ` id="${it.id}"` : ""}${it.current ? ` aria-current="page"` : ""}${
       it.newTab ? ` target="_blank" rel="noopener"` : ""
     }>${escapeHtml(it.label)}</a>`;
   }
@@ -1127,7 +1135,7 @@ function stackModuleUrl(slug, path, centralId) {
 function customerModuleItems(centralId, { tickets = true } = {}) {
   if (!centralId) return [];
   return [
-    { group: "In anderen Modulen" },
+    { group: "In anderen Apps" },
     { label: "Kundenakte (Kundenstamm)", href: stackModuleUrl("customers", `/#/kunden/${encodeURIComponent(centralId)}`) },
     tickets && { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
     tickets && { label: "Neues Ticket", href: stackModuleUrl("tickets", "/#/new", centralId) },

@@ -11,12 +11,19 @@ let kundenShowInactive = false;
 // oder ihre Einheit, und die Zeichen ✕ / ! / i stehen zusätzlich davor (Bauregel 21). Solange
 // die Zahlen nachladen, steht ein Gedankenstrich mit Klartext für Screenreader.
 const KUNDEN_PENDING = `<span class="muted" aria-hidden="true">…</span><span class="sr-only">${stackText.LOADING}</span>`;
+// Geräte = dokumentierte Geräte; davor steht die Zahl, dahinter, wie es den Agenten geht (DK-05): ein Kunde mit 40 dokumentierten
+// Geräten ohne Agent sieht sonst aus wie einer ohne Geräte. Gesund ist leise, nur Offline-Agenten bekommen Farbe.
 function kundenDevicesCell(risk) {
   if (!risk) return KUNDEN_PENDING;
-  if (!risk.agentsTotal) return `<span class="muted">kein Agent</span>`;
-  return risk.agentsOffline > 0
-    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
-    : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
+  const docs = Number(risk.devicesTotal) || 0;
+  const agents = Number(risk.agentsTotal) || 0;
+  if (!docs && !agents) return `<span class="muted">keine Geräte</span>`;
+  const head = `${docs} ${docs === 1 ? "Gerät" : "Geräte"}`;
+  if (!agents) return `${head} <span class="muted">· kein Agent</span>`;
+  const state = risk.agentsOffline > 0
+    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${agents} Agenten offline</span>`
+    : `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${agents} ${agents === 1 ? "Agent" : "Agenten"} erreichbar</span>`;
+  return `${head} <span class="muted" aria-hidden="true">·</span> ${state}`;
 }
 function kundenAlertsCell(risk) {
   if (!risk) return KUNDEN_PENDING;
@@ -97,16 +104,8 @@ async function renderCustomerList() {
     .join("");
 
   view.innerHTML = `
-    <div class="view-header">
-      <div class="view-title">
-        <h1>Dokumentation</h1>
-        <p class="muted">IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.</p>
-      </div>
-      <div class="view-header-actions">
-        ${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>` : ""}
-        ${dokuStartMoreMenuHtml()}
-      </div>
-    </div>
+    ${pageHeadHtml({ crumbs: ["Kunden"], title: "Kunden", viewTitle: "Kunden", introHtml: `IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.`, actions: `${meState.canWrite ? `<a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="new-customer-starter" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>` : ""}
+        ${dokuStartMoreMenuHtml()}`, })}
     ${
       customers.length === 0 && inactiveCount === 0
         ? `<div class="empty-state">
@@ -444,10 +443,7 @@ async function renderTakeoverView() {
   const findings = data.mergedSourcesWithData || [];
   const customersUrl = window.stack && window.stack.url ? `${window.stack.url("customers")}/#/abgleich` : "";
   view.innerHTML = `
-    <div class="view-header"><div><h1>Datensätze übernehmen</h1>
-      <p class="measure muted">Führt der Kundenstamm zwei Kunden zusammen, bleiben Geräte, Dokumente und Zugangsdaten in der Dokumentation beim bisherigen Kunden stehen. Das ist Absicht: ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was nachzuziehen ist.</p></div>
-      ${customersUrl ? `<div class="view-header-actions"><a class="btn btn-ghost" href="${escapeHtml(customersUrl)}">Zum Abgleich im Kundenstamm</a></div>` : ""}
-    </div>
+    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Datensätze übernehmen"], title: "Datensätze übernehmen", introHtml: `Führt der Kundenstamm zwei Kunden zusammen, bleiben Geräte, Dokumente und Zugangsdaten in der Dokumentation beim bisherigen Kunden stehen. Das ist Absicht: ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was nachzuziehen ist.`, actions: `${customersUrl ? `<a class="btn btn-ghost" href="${escapeHtml(customersUrl)}">Zum Abgleich im Kundenstamm</a>` : ""}`, })}
     <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
         <span class="${findings.length > 0 ? "st-text st-warn" : "st-text st-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
@@ -653,7 +649,7 @@ function wireExportAllButton(btnId, customerId, customerName) {
 }
 
 // Kennzahl im gemeinsamen Baustein `.kpi-grid > .kpi` (shared/tokens.css, Design-Runde 2): Zahl
-// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("st-crit" | "st-warn" | "st-ok" | "is-info")
+// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("st-crit" | "st-warn" | "is-quiet" | "is-info"; gesund ist leise, nie grün)
 // färbt die linke Kante; Zeichen vor der Bezeichnung setzt tokens.css (Status nie nur Farbe).
 function kpiTileHtml({ label, value, sub, tone, href }) {
   return `<a class="kpi${tone ? ` ${tone}` : ""}" href="${href}">

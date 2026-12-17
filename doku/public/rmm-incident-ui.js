@@ -110,10 +110,7 @@ async function renderRmmIncidents(query, opts = {}) {
   const customer = opts.fixedCustomer || "";
   const data = await api(`/api/rmm/incidents?${new URLSearchParams({ ...(status ? { status } : {}), ...(customer ? { customer_id: customer } : {}) })}`);
   view.innerHTML = `
-    ${opts.embedded ? "" : `<div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Vorfälle</h1>
-        <p>Sicherheitsvorfälle je Gerät: Isolierung, Beweise, Ticket und Zeitleiste. Einen Vorfall meldet man in der Geräteakte („Vorfall melden …“).</p></div>
-    </div>`}
+    ${opts.embedded ? "" : `${rmmDashHead("alarme", { title: "Vorfälle", tail: ["Vorfälle"], introHtml: `Sicherheitsvorfälle je Gerät: Isolierung, Beweise, Ticket und Zeitleiste. Einen Vorfall meldet man in der Geräteakte („Vorfall melden …“).`, })}`}
     <div class="toolbar">
       <div class="field"><label for="inc-f-status" class="sr-only">Status</label><select id="inc-f-status">
         <option value=""${!status ? " selected" : ""}>Alle</option><option value="open"${status === "open" ? " selected" : ""}>Offen</option><option value="closed"${status === "closed" ? " selected" : ""}>Abgeschlossen</option></select></div>
@@ -166,17 +163,10 @@ async function renderRmmIncident(id) {
   // Aufheben geht, solange etwas isoliert sein kann; nach einem Fehlschlag wird Isolieren wieder angeboten.
   const isolated = ["isolated", "requested", "release-requested"].includes(inc.isolation);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/alarme?ansicht=vorfaelle">Vorfälle</a></div>
-        <h1>Vorfall #${inc.id}: ${escapeHtml(inc.device_name)}</h1>
-        <p>${escapeHtml(inc.kindLabel)} bei ${escapeHtml(inc.customer_name)}, geöffnet ${escapeHtml(wlDateTime(inc.opened_at))} von ${escapeHtml(inc.opened_by)}. ${open ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(inc.closed_at)}`)}</p></div>
-      <div class="cluster">
-        ${may && isolated && inc.isolation !== "release-requested" ? `<button type="button" class="btn btn-secondary" data-inc="release">Isolierung aufheben …</button>` : ""}
+    ${rmmDashHead("alarme", { title: `Vorfall #${inc.id}: ${inc.device_name}`, tail: [["Vorfälle", "#/rmm/alarme?ansicht=vorfaelle"], `Vorfall #${inc.id}`], introHtml: `${escapeHtml(inc.kindLabel)} bei ${escapeHtml(inc.customer_name)}, geöffnet ${escapeHtml(wlDateTime(inc.opened_at))} von ${escapeHtml(inc.opened_by)}. ${open ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(inc.closed_at)}`)}`, actions: `${may && isolated && inc.isolation !== "release-requested" ? `<button type="button" class="btn btn-secondary" data-inc="release">Isolierung aufheben …</button>` : ""}
         ${may && inc.isolation === "isolated" ? `<button type="button" class="btn btn-ghost" data-inc="verify">Stand vor Ort prüfen</button>` : ""}
         ${may && !isolated ? `<button type="button" class="btn btn-danger" data-inc="isolate">Isolieren …</button>` : ""}
-        <button type="button" class="btn btn-ghost" data-inc="refresh">Aktualisieren</button>
-      </div>
-    </div>
+        <button type="button" class="btn btn-ghost" data-inc="refresh">Aktualisieren</button>`, })}
     ${isolated && may ? INC_ROLLBACK_HTML : ""}
     ${inc.isolation === "isolated" && open ? `<p class="mt-2 mb-0 mx-0 hint"><span aria-hidden="true">!</span> „isoliert“ ist der zuletzt gemeldete Stand. Hat der Totmannschalter die Isolierung inzwischen selbst aufgehoben, erfährt doku das erst mit „Stand vor Ort prüfen“ (liest den Zustand am Gerät, ändert nichts).</p>` : ""}
     <div class="device-file-grid">
@@ -422,7 +412,7 @@ function renderIncidentDuties(container, incidentId, data) {
         <div class="field"><label for="duty-log-channel">Meldeweg</label><input id="duty-log-channel" maxlength="200" value="${escapeHtml(r.channel)}"></div>
         <div class="field"><label for="duty-log-ref">Aktenzeichen / Referenz</label><input id="duty-log-ref" maxlength="200" placeholder="z. B. Vorgangsnummer der Behörde"></div>
         <div class="field"><label for="duty-log-at">Gemeldet am</label><input type="datetime-local" id="duty-log-at" required value="${escapeHtml(wlLocalInput(new Date()))}"></div>
-        <div class="field"><label for="duty-log-by">Gemeldet von</label><input id="duty-log-by" maxlength="120" placeholder="leer = ich; z. B. Geschäftsführung des Kunden"></div>
+        <div class="field"><label for="duty-log-by">Gemeldet von</label><input id="duty-log-by" maxlength="120" placeholder="z. B. Geschäftsführung des Kunden" aria-describedby="duty-log-by-hint"><span class="hint" id="duty-log-by-hint">Leer lassen: du selbst.</span></div>
         <div class="field"><label for="duty-log-note">Bemerkung / Begründung</label><textarea id="duty-log-note" rows="2" maxlength="2000"></textarea></div>
         <p class="form-error field-error" id="duty-log-error" role="alert"></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Protokollieren</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>

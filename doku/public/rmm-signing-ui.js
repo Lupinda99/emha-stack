@@ -179,15 +179,12 @@
   // Die Seite ohne das Recht Skripte ausführen (rmm.script.run, das verlangt die Schlüssel-API): ein Leerzustand mit Wort
   // statt einer Anfrage, die mit 403 endet (Nachbesserung Welle H, Befund 4). Der Eintrag in der Seitenleiste fehlt ohne das
   // Recht ohnehin (rmm-admin-ui.js); hierher kommt man nur über ein Lesezeichen oder einen Link.
-  function noRightHtml() {
-    return `<div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">RMM-Einstellungen</a></div>
-        <h1>Signierschlüssel</h1>
-        <p>Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.</p></div>
-    </div>
+  // head = der Kopf der Seite (rmmAdminHead, vom Aufrufer): der reine Teil kennt die Seitenrahmen nicht.
+  function noRightHtml(head = "") {
+    return `${head}
     <div class="empty-state" id="sig-no-right" data-permission="rmm.script.run">
       <h2>Kein Zugriff</h2>
-      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“. Frag bei Bedarf einen Administrator.</p>
+      <p>Signierschlüssel brauchen das Recht „Skripte ausführen“. ${askAdminHtml()}</p>
       <a class="btn btn-primary" href="#/rmm/konfiguration">Zu den RMM-Einstellungen</a>
     </div>`;
   }
@@ -312,7 +309,7 @@ async function renderSigningKeys() {
   // und Netzwerk, kein ungefangener Fehler, statt der allgemeinen „Kein Zugriff"-Seite ein Leerzustand, der sagt, was fehlt.
   if (!can("rmm.script.run")) {
     setHeaderPath(["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], "Signierschlüssel");
-    view.innerHTML = SIGN_KIT.noRightHtml();
+    view.innerHTML = SIGN_KIT.noRightHtml(rmmAdminHead("signierschluessel", { title: "Signierschlüssel", introHtml: "Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle." }));
     return;
   }
   view.innerHTML = loadingHtml("Lädt Signierschlüssel …");
@@ -323,14 +320,9 @@ async function renderSigningKeys() {
   const mine = data.keys.filter((k) => k.own);
   const others = data.keys.filter((k) => !k.own);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">RMM-Einstellungen</a></div>
-        <h1>Signierschlüssel</h1>
-        <p>Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.
+    ${rmmAdminHead("signierschluessel", { introHtml: `Mit deinem Schlüssel (Windows Hello oder Sicherheitsschlüssel) unterschreibst du Skriptversionen und heikle Befehle.
           Ein Agent ab 2.8 führt in „erzwingen“ nur aus, was ein Schlüssel aus der offline signierten Vertrauensliste unterschrieben hat —
-          ein übernommener Server oder eine gestohlene Sitzung reicht dafür nicht.</p></div>
-      ${capable ? `<div class="view-header-actions"><button type="button" class="btn btn-primary" id="sig-add">${SIGN_ICON_KEY} Schlüssel anlegen</button></div>` : ""}
-    </div>
+          ein übernommener Server oder eine gestohlene Sitzung reicht dafür nicht.`, actions: `${capable ? `<button type="button" class="btn btn-primary" id="sig-add">${SIGN_ICON_KEY} Schlüssel anlegen</button>` : ""}`, })}
     ${capable ? "" : `<div class="callout callout-warn" role="status"><p class="m-0"><span aria-hidden="true">!</span>
       Dieser Browser kann nicht signieren (WebAuthn fehlt oder die Seite läuft nicht über HTTPS). Schlüssel anlegen und signieren geht nur in einem aktuellen Edge, Chrome oder Firefox.</p></div>`}
     <section class="card" id="sig-mine">

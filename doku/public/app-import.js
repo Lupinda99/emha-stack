@@ -75,11 +75,12 @@ async function printImportSummary(customerId, title, sections) {
 function renderImportSummaryScreen(container, customerId, rt, { title, sections }) {
   const totalCount = sections.reduce((sum, sec) => sum + sec.rows.length, 0);
   container.innerHTML = `
-    <div class="mt-0 view-header">
+    <div class="toolbar mt-0 mb-3">
       <div>
         <h2 class="m-0">${escapeHtml(title)}</h2>
         <p class="muted">${totalCount} ${totalCount === 1 ? "Eintrag" : "Einträge"} importiert.</p>
       </div>
+      <span class="spacer"></span>
       <div class="cluster">
         <button type="button" class="btn btn-ghost" id="import-summary-print-btn">Drucken / Exportieren</button>
         <button type="button" class="btn btn-primary" id="import-summary-done-btn">Fertig</button>
@@ -130,8 +131,8 @@ function wireXlsxDropZone(scope) {
 // upload → server does fuzzy header matching → editable preview table → explicit commit.
 async function renderExcelImportStep1(container, customerId, rt) {
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="excel-import-back">← Zurück zur Liste</a>
     </div>
     <h2>Excel-Import: ${escapeHtml(rt.tabLabel)}</h2>
     <p class="muted">Sucht in der Excel-Datei das Blatt für ${escapeHtml(rt.tabLabel)} (nach Name oder Spalten),
@@ -204,9 +205,10 @@ function excelSelectCellHtml(f, rawValue) {
 
 function renderExcelImportStep2(container, customerId, rt, data) {
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
-      <div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="excel-import-back">← Zurück zur Liste</a>
+      <span class="spacer"></span>
+      <div class="cluster">
         <button type="button" class="btn btn-ghost" id="excel-import-cancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="excel-import-commit">Ausgewählte übernehmen</button>
       </div>
@@ -310,8 +312,8 @@ const WORKBOOK_OVERVIEW_LABELS = {
 
 function renderWorkbookImportStep1(container, customerId, rt) {
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div><a href="#" id="wb-import-back">← Zurück zur Liste</a></div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="wb-import-back">← Zurück zur Liste</a>
     </div>
     <h2>Excel-Mappe importieren</h2>
     <p class="muted">Liest alle Blätter der Datei auf einmal: Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen
@@ -371,8 +373,9 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
   const isEmpty = (k) => (k === "domaenen_admin_passwort" ? !current.has_secret : !String(current[k] || "").trim());
 
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div><a href="#" id="wb-import-back">← Zurück zur Liste</a></div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="wb-import-back">← Zurück zur Liste</a>
+      <span class="spacer"></span>
       <div class="cluster">
         <button type="button" class="btn btn-ghost" id="wb-import-cancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="wb-import-commit">Ausgewählte übernehmen</button>
@@ -533,12 +536,10 @@ const ALIVE_STATUS_VALUES = new Set(["on", "alive", "up", "1", "true", "ja", "ei
 async function renderScanImportStep1(container, customerId, rt) {
   const { locations } = await api(`/api/customers/${customerId}/locations`);
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div>
-        <div class="crumb"><a href="#" id="scan-import-back">← Zurück zur Liste</a></div>
-        <h1>Import / Re-Scan aus Netzwerk-Scan</h1>
-      </div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="scan-import-back">← Zurück zur Liste</a>
     </div>
+    <h2 class="mt-0">Import / Re-Scan aus Netzwerk-Scan</h2>
     <p class="muted">
       In Advanced IP Scanner: <strong>Datei → Speichern unter...</strong>, als CSV, XML oder HTML exportieren
       und hier hochladen. Neue Geräte werden vorgeschlagen (Gerätetyp anhand des MAC-Herstellers,
@@ -602,11 +603,12 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
   if (unchangedCount) summaryParts.push(`${unchangedCount} unverändert`);
 
   container.innerHTML = `
-    <div class="mt-0 view-header">
+    <div class="toolbar mt-0 mb-3">
       <div>
-        <h1>Import-Vorschau (${summaryParts.join(", ")})</h1>
+        <h2 class="m-0">Import-Vorschau (${summaryParts.join(", ")})</h2>
         <p class="muted">Gerätetyp ist ein Vorschlag anhand des MAC-Herstellers — bitte prüfen.</p>
       </div>
+      <span class="spacer"></span>
       <div class="cluster">
         <button type="button" class="btn btn-ghost" id="scan-import-cancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="scan-import-commit">Ausgewählte übernehmen</button>
@@ -761,12 +763,10 @@ function diffCellHtml(change, currentValue) {
 async function renderCombinedImportStep1(container, customerId, rt, preselectLocationId) {
   const { locations } = await api(`/api/customers/${customerId}/locations`);
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div>
-        <div class="crumb"><a href="#" id="ci-back">← Zurück zur Liste</a></div>
-        <h1>Geräte-Import</h1>
-      </div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="ci-back">← Zurück zur Liste</a>
     </div>
+    <h2 class="mt-0">Geräte-Import</h2>
     <p class="muted">
       Bis zu drei Quellen gleichzeitig hochladen — werden zu einer gemeinsamen Übersicht
       zusammengeführt (Duplikate über MAC-Adresse/Name erkannt), bevor irgendetwas gespeichert wird.
@@ -891,11 +891,12 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
   const conflictCount = devices.reduce((n, d) => n + (d.defaultMode === "update" ? d.conflicts.length : 0), 0);
   const skippedCount = devices.filter((d) => d.skipReason).length;
   container.innerHTML = `
-    <div class="mt-0 view-header">
+    <div class="toolbar mt-0 mb-3">
       <div>
-        <h1>Import-Vorschau</h1>
+        <h2 class="m-0">Import-Vorschau</h2>
         <p class="muted">${devices.length} Gerät(e)${users.length ? `, ${users.length} Benutzer` : ""} gefunden.</p>
       </div>
+      <span class="spacer"></span>
       <div class="cluster">
         <button type="button" class="btn btn-ghost" id="ci-cancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="ci-commit">Übernehmen</button>

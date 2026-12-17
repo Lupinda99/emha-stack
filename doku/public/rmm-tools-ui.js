@@ -1347,13 +1347,9 @@ async function renderRmmPolicies() {
   const changed = (p) => `${escapeHtml(rmmAuthorName(p.updated_by) || "–")} · ${escapeHtml(window.stackFormat.date(p.updated_at))}`;
 
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Richtlinien</h1>
-        <p class="measure">Eine Richtlinie legt fest, was der Agent auf den Geräten darf und wie Windows-Updates laufen.
+    ${rmmAdminHead("richtlinien", { introHtml: `Eine Richtlinie legt fest, was der Agent auf den Geräten darf und wie Windows-Updates laufen.
           Die <strong>Globalen Einstellungen</strong> gelten für alle Geräte. Eine Richtlinie für eine Geräterolle, einen Kunden,
-          einen Standort oder ein einzelnes Gerät ändert davon nur einzelne Werte — alles andere wird <strong>geerbt</strong>.</p></div>
-      ${mayEdit ? `<div class="view-header-actions"><button type="button" class="btn btn-primary" data-new data-shortcut="new">${RMM_ICON_PLUS}Richtlinie anlegen</button></div>` : ""}
-    </div>
+          einen Standort oder ein einzelnes Gerät ändert davon nur einzelne Werte — alles andere wird <strong>geerbt</strong>.`, actions: `${mayEdit ? `<button type="button" class="btn btn-primary" data-new data-shortcut="new">${RMM_ICON_PLUS}Richtlinie anlegen</button>` : ""}`, })}
     <section class="card stack">
       <div class="card-head"><h2 class="m-0">Globale Einstellungen</h2>
         ${mayEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-global>Bearbeiten …</button>` : ""}</div>

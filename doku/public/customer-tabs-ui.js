@@ -3,7 +3,7 @@
 //
 // Jede Kundenseite (Überblick, Geräte, Patching, Software, Alarme, Aktivitäten, IT-Doku, Tickets und die
 // RMM-Einstellungen) bekommt denselben Rahmen: EIN .page-head mit Symbol, Kundenname, Nummer, Stern,
-// Einleitung und den Knöpfen RMM-Einstellungen · Bearbeiten · ⋯ Mehr, darunter <nav class="tabs">
+// Einleitung und den Knöpfen Bearbeiten · ⋯ Mehr (darin RMM-Einstellungen), darunter <nav class="tabs">
 // aus dokuNav.CUSTOMER_TABS (mit Zahlen an Geräte und Alarme), darunter der Inhalt der jeweiligen Ansicht — die eingebettete Seite
 // baut ihren eigenen Kopf nicht mehr selbst (Vorbild withRmmTabs in rmm-fleet-ui.js, das dieselbe
 // Trennung für die RMM-Seiten schon macht; hier zusätzlich der Kundenkopf selbst, weil er für
@@ -68,46 +68,37 @@ function customerRelatedHtml(customer) {
 }
 
 // Kopf der Kundenseite (.page-head): Pfad, Symbol, Name mit Nummer und Stern, Einleitung (die Notiz),
-// rechts RMM-Einstellungen (Adresse #/kunden/:id/rmm, kein Reiter mehr), Bearbeiten und das Mehr-Menü
+// rechts Bearbeiten und das Mehr-Menü, in dem als erster Eintrag RMM-Einstellungen steht (Adresse #/kunden/:id/rmm, kein Reiter)
 // (Vertrag Punkt 3 der Welle-1-Entscheidungen: Daten importieren, Alles exportieren, Änderungsverlauf,
 // Notfallblatt, Kunde abbauen, Kunde löschen). Bereichs-Knöpfe (Geräte, Assets, Dokumente, VLANs …)
 // stehen nicht hier — das sind die Reiter selbst.
 function customerHeaderHtml(customer) {
   const id = customer.id;
+  const rmmActive = customerTabsActive === "rmm";
   const items = [
+    // Selten gebraucht, aber nur hier erreichbar (kein Reiter): Knopf-Inventar W3 – aus dem Kopf ins Mehr-Menü.
+    ...(can("rmm.view") ? [{ label: "RMM-Einstellungen", href: `#/kunden/${id}/rmm`, current: rmmActive }, { sep: true }] : []),
     // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
     ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
     { label: "Änderungsverlauf", href: `#/verlauf/${id}` },
     ...notfallblattMenuItems(id),
     ...customerModuleItems(customer.central_id, { tickets: false }),
-    ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
+    // Abbauen und Löschen gehören zur Dokumentation, nicht in die Gruppe „In anderen Apps“ darüber: eigener Abschnitt.
+    ...(meState.isAdmin ? [{ sep: true }, { label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
   ];
   const page = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
-  const sep = '<span aria-hidden="true">›</span>';
-  const rmmActive = customerTabsActive === "rmm";
-  return `<div class="view-header page-head customer-view-header">
-    <nav class="page-crumbs" aria-label="Pfad"><a href="#/kunden">Kunden</a>${sep}<a href="#/kunden/${id}">${escapeHtml(customer.name)}</a>${sep}<span aria-current="page">${escapeHtml(page ? page.label : "Kunde")}</span></nav>
-    <div class="page-title-row">
-      <div class="page-title">
-        <span class="page-icon">${rmmIcon("building", 20)}</span>
-        <div>
-          <div class="page-title-line">
-            <h1>${escapeHtml(customer.name)}</h1>${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
-            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
-          </div>
-          ${customer.notes ? `<p class="page-intro">${escapeHtml(customer.notes)}</p>` : ""}
-          ${customerRelatedHtml(customer)}
-        </div>
-      </div>
-      <div class="page-actions">
-        ${can("rmm.view") ? `<a class="btn btn-ghost" href="#/kunden/${id}/rmm"${rmmActive ? ' aria-current="page"' : ""}>${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : ""}
+  return pageHeadHtml({
+    crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${id}`], page ? page.label : "Kunde"],
+    title: customer.name, cls: "customer-view-header", icon: rmmIcon("building", 20),
+    lineHtml: `${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>`,
+    intro: customer.notes || undefined, belowHtml: customerRelatedHtml(customer),
+    actions: `
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
-        ${toolsMenuHtml(items, { id: "ctabs" })}
-      </div>
-    </div>
-  </div>`;
+        ${toolsMenuHtml(items, { id: "ctabs" })}`,
+  });
 }
 
 function wireCustomerHeader(customer) {
@@ -202,7 +193,7 @@ function renderCustomerHeaderAndTabs() {
     const tab = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
     const title = h1 ? h1.textContent.trim() : "";
     if (title && title !== customerTabsCustomer.name && !title.startsWith(customerTabsCustomer.name) && (!tab || tab.label !== title)) {
-      const intro = h1.parentElement.querySelector(":scope > p");
+      const intro = existing.querySelector(".page-intro");
       subTitleText = title;
       subTitle = `<div class="mb-3" data-embedded-title><h2 class="mt-0 mb-1">${escapeHtml(title)}</h2>${intro ? `<p class="m-0 muted">${intro.innerHTML}</p>` : ""}</div>`;
     }
@@ -214,15 +205,14 @@ function renderCustomerHeaderAndTabs() {
   head.classList.add("customer-view-header");
   if (rescued.length) {
     const actions = head.querySelector(".page-actions");
-    // Vor den Rahmen-eigenen Aktionen (RMM-Einstellungen/Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
+    // Vor den Rahmen-eigenen Aktionen (Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
     // (Schrank/Datensatz anlegen, Richtlinie bearbeiten …) bleibt die auffälligste.
     for (let i = rescued.length - 1; i >= 0; i--) actions.prepend(rescued[i]);
   }
   const tabLabel = (window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
   // Seitentitel je Reiter bzw. eingebetteter Seite (AX-07): die H1 ist überall der Kundenname, der Titel
-  // nennt davor den Reiter oder das Gerät („Alarme · MoLe GmbH · Dokumentation · …").
-  const devTitle = view.querySelector(".dev-title");
-  syncCustomerViewTitle(subTitleText || (devTitle && devTitle.textContent.trim()) || tabLabel);
+  // nennt davor den Reiter oder den Titel der eingebetteten Seite („Alarme · MoLe GmbH · Dokumentation · …").
+  syncCustomerViewTitle(subTitleText || tabLabel);
   for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
 }

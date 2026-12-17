@@ -81,13 +81,9 @@ async function renderRmmChecks() {
   const items = meta.items;
   ckState = { meta, customers, groups, scripts, editing: null, byId: (id) => items.find((c) => c.id === Number(id)) };
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Checks</h1>
-        <p class="measure">Ein Check prüft regelmäßig etwas auf den Geräten — etwa, ob genug Platz auf der Festplatte ist oder ein Dienst läuft.
+    ${rmmAdminHead("checks", { introHtml: `Ein Check prüft regelmäßig etwas auf den Geräten — etwa, ob genug Platz auf der Festplatte ist oder ein Dienst läuft.
           Schlägt er mehrmals hintereinander fehl, entsteht ein Alarm; ist wieder alles gut, löst sich der Alarm von selbst.
-          Am schnellsten geht es mit einer Vorlage (Grundschutz für Server und Arbeitsplätze).</p></div>
-      ${editable ? `<div class="view-header-actions"><button type="button" class="btn btn-secondary" id="ck-templates">Vorlage anwenden …</button><button type="button" class="btn btn-primary" id="ck-new" data-shortcut="new">${CK_ICON_PLUS}Check anlegen</button></div>` : ""}
-    </div>
+          Am schnellsten geht es mit einer Vorlage (Grundschutz für Server und Arbeitsplätze).`, actions: `${editable ? `<button type="button" class="btn btn-secondary" id="ck-templates">Vorlage anwenden …</button><button type="button" class="btn btn-primary" id="ck-new" data-shortcut="new">${CK_ICON_PLUS}Check anlegen</button>` : ""}`, })}
     <section class="card">
       ${items.length ? `<div class="table-scroll"><table class="data-table is-cards" id="ck-table">
         <caption class="sr-only">Checks</caption>

@@ -226,6 +226,8 @@
     const dis = locked ? " disabled" : "";
     const aria = opts.table ? ` aria-label="${esc(label)}"` : "";
     const invalid = S.errorPaths.has(path) ? ` aria-invalid="true"` : "";
+    // Bedeutung eines leeren Feldes steht als Hinweis unter dem Feld (f.hint), nicht im Platzhalter (AX-02).
+    const desc = f.hint && !opts.table ? ` aria-describedby="${id}-hint"` : "";
     if (f.type === "secret") {
       const v = S.secrets[path] === undefined ? "" : S.secrets[path];
       if (locked) return `<input id="${id}" type="password" class="mono" value="" disabled${aria} placeholder="gesperrt">`;
@@ -243,20 +245,20 @@
       return `<select id="${id}" data-p="${esc(path)}"${ref}${aria}${dis}${invalid}>${emptyOpt}${body}</select>`;
     }
     if (f.type === "textarea") {
-      return `<textarea id="${id}" data-p="${esc(path)}" rows="3" placeholder="${esc(f.placeholder || "")}"${aria}${dis}>${esc(value)}</textarea>`;
+      return `<textarea id="${id}" data-p="${esc(path)}" rows="3" placeholder="${esc(f.placeholder || "")}"${aria}${desc}${dis}>${esc(value)}</textarea>`;
     }
     const type = ["email", "tel", "number"].includes(f.type) ? f.type : "text";
     const extra = f.type === "number" ? ` inputmode="numeric" min="0"` : "";
     const listAttr = f.suggest ? ` list="${id}-list"` : "";
     const dl = f.suggest ? `<datalist id="${id}-list">${f.suggest.map((s) => `<option value="${esc(s)}">`).join("")}</datalist>` : "";
-    return `<input id="${id}" type="${type}" data-p="${esc(path)}" value="${esc(value)}" placeholder="${esc(f.placeholder || "")}" autocomplete="off"${extra}${aria}${dis}${invalid}>${dl}`;
+    return `<input id="${id}" type="${type}" data-p="${esc(path)}" value="${esc(value)}" placeholder="${esc(f.placeholder || "")}" autocomplete="off"${extra}${aria}${desc}${dis}${invalid}>${dl}`;
   }
 
   function fieldHtml(path, f, row, opts = {}) {
     if (f.showIf && Object.entries(f.showIf).some(([k, v]) => str(obj(S.payload[opts.section])[k]) !== v)) return "";
     const control = controlHtml(path, f, row, opts);
     if (f.type === "checkbox") return `<div class="field">${control}</div>`;
-    return `<div class="field"><label for="${idOf(path)}">${esc(f.label)}${f.required ? ` <span aria-hidden="true">*</span><span class="sr-only">(Pflicht)</span>` : ""}</label>${control}</div>`;
+    return `<div class="field"><label for="${idOf(path)}">${esc(f.label)}${f.required ? ` <span aria-hidden="true">*</span><span class="sr-only">(Pflicht)</span>` : ""}</label>${control}${f.hint ? `<span class="hint" id="${idOf(path)}-hint">${esc(f.hint)}</span>` : ""}</div>`;
   }
 
   const removeIcon = stackIcon("close", 16);
@@ -285,7 +287,7 @@
       <div class="actions"><button type="button" class="btn btn-ghost btn-sm" data-add="${esc(arrPath)}">+ ${esc(ADD_LABEL[group || key])}</button></div>`;
   }
 
-  const lockNote = (text) => `<div class="callout callout-warn" role="note"><strong>Gesperrt.</strong> ${text}</div>`;
+  const lockNote = (text, perm) => `<div class="callout callout-warn" role="note"${perm ? ` data-permission="${perm}"` : ""}><strong>Gesperrt.</strong> ${text}</div>`;
 
   function sectionBody(s) {
     const p = S.payload;
@@ -317,7 +319,7 @@
     if (s.key === "netzwerk") return netzwerkBody(s);
     if (s.key === "zugaenge") {
       const locked = secretsLocked();
-      return `${locked ? lockNote("Dir fehlt das Recht „Passwörter ändern“ (doku.secrets-edit). Zugangsdaten lassen sich hier nicht eintragen; sie ergänzt jemand mit dem Recht.") : ""}
+      return `${locked ? lockNote(`Dir fehlt das Recht „Passwörter ändern“. Zugangsdaten lassen sich hier nicht eintragen; sie ergänzt jemand mit dem Recht. ${askAdminHtml()}`, "doku.secrets-edit") : ""}
         <fieldset class="fieldset-plain"${locked ? " disabled" : ""}>${tableHtml({ arrPath: "zugaenge", fields: s.fields, key: "zugaenge", caption: "Zugang", lockSecrets: locked })}</fieldset>`;
     }
     if (s.key === "schraenke") return tableHtml({ arrPath: "schraenke", fields: s.fields, key: "schraenke", caption: "Schrank" });
@@ -868,11 +870,9 @@
         return resultRowHtml(i.label || i.key, i.state, i.message, link(href, text), actions);
       }),
     ].join("");
-    return `<div class="view-header"><div>
-        <h1>${open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt"}</h1>
-        <p class="measure muted">${open
+    return `${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], ["Neuen Kunden einrichten", nav().starterHref()], open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt"], title: open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt", introHtml: `${open
           ? `${open} Punkt${open === 1 ? " ist" : "e sind"} noch nicht erledigt. Der Entwurf bleibt in der Liste, bis alles erledigt oder bewusst verworfen ist.`
-          : "Alles ist angelegt. Der Entwurf ist gelöscht."}</p></div></div>
+          : "Alles ist angelegt. Der Entwurf ist gelöscht."}`, })}
       <section class="card" id="starter-result">
         <h2>Ergebnis</h2>
         <div class="table-wrap"><table class="data-table is-cards starter-table"><caption class="sr-only">Ergebnis je Punkt</caption>
@@ -934,13 +934,8 @@
   // canCreate=false: kein Recht „Kunden anlegen“ — dann führt auch „Nur Stammdaten anlegen“ ins Leere.
   function headerHtml(withImport, canCreate = true) {
     const customersUrl = canCreate && window.stack && window.stack.url ? window.stack.url("customers") : "";
-    return `<div class="view-header"><div>
-        <h1>Neuen Kunden einrichten</h1>
-        <p class="measure muted">Alles, was du beim Kunden gesammelt hast, an einer Stelle eintragen. Pflicht ist nur der Firmenname — leere Abschnitte werden übersprungen. Erst „Alles anlegen“ schreibt in Kundenstamm, Dokumentation, Tickets und Status; bis dahin speichert sich der Entwurf von selbst.</p></div>
-      <div class="view-header-actions">
-        ${withImport ? `<button type="button" class="btn btn-ghost" id="starter-import">Aus Excel-Mappe vorbefüllen</button><input type="file" id="starter-file" accept=".xlsx" hidden aria-label="Excel-Mappe wählen">` : ""}
-        ${customersUrl ? `<a class="btn btn-ghost" href="${esc(customersUrl)}/#/kunden/neu">Nur Stammdaten anlegen</a>` : ""}
-      </div></div>`;
+    return `${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], "Neuen Kunden einrichten"], title: "Neuen Kunden einrichten", introHtml: `Alles, was du beim Kunden gesammelt hast, an einer Stelle eintragen. Pflicht ist nur der Firmenname — leere Abschnitte werden übersprungen. Erst „Alles anlegen“ schreibt in Kundenstamm, Dokumentation, Tickets und Status; bis dahin speichert sich der Entwurf von selbst.`, actions: `${withImport ? `<button type="button" class="btn btn-ghost" id="starter-import">Aus Excel-Mappe vorbefüllen</button><input type="file" id="starter-file" accept=".xlsx" hidden aria-label="Excel-Mappe wählen">` : ""}
+        ${customersUrl ? `<a class="btn btn-ghost" href="${esc(customersUrl)}/#/kunden/neu">Nur Stammdaten anlegen</a>` : ""}`, })}`;
   }
 
   function lockedPageHtml(caps) {
@@ -948,7 +943,7 @@
     const missingKey = !caps.write ? "doku.write" : "customers.anlegen";
     const alt = caps.anlegen ? " Die Stammdaten allein kannst du im Kundenstamm anlegen." : "";
     return `<div class="starter-page">${headerHtml(false, !!caps.anlegen)}<div class="callout callout-warn" role="note" data-permission="${missingKey}"><strong>Der Starter ist für dich gesperrt.</strong>
-      Dafür fehlt dir das Recht ${missing}. Frag einen Administrator.${alt}</div>
+      Dafür fehlt dir das Recht ${missing}. ${askAdminHtml()}${alt}</div>
       <div class="actions"><a class="btn btn-ghost" href="#/kunden">Zur Kundenliste</a></div></div>`;
   }
 

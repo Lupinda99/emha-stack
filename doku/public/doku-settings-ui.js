@@ -6,8 +6,8 @@
 // brauchen dafür keine eigene Änderung. Adressen: #/einstellungen/asset-typen · /vorlagen · /fristen
 // (alt: #/datenpflege/…, #/verwaltung/… — nav-map.js leitet um).
 //
-// Der Kopf ist immer: Krümel „Dokumentations-Einstellungen“, H1, Einleitung — alles in EINEM Innen-<div>, damit
-// der Flex-Kopf (.view-header) den Krümel nicht neben die H1 stellt (Audit B, P1).
+// Der Kopf kommt aus dokuSettingsHead (DK-06): Pfad „Dokumentations-Einstellungen › Bereich“, H1 = Name des Bereichs,
+// Einleitung; vorher bog ensureDokuSettings ihn nach dem Rendern per DOM zurecht.
 
 const DOKU_SETTINGS_ITEMS = [
   { key: "asset-typen", label: "Asset-Typen", intro: "Arten von Dokumentationseinträgen, ihre Felder und Ablaufdaten — ein Typ gilt für alle Kunden.", render: () => renderAssetTypesView() },
@@ -25,26 +25,23 @@ function dokuSettingsNavHtml(key) {
   return `<nav class="tabs mb-4" aria-label="Dokumentations-Einstellungen">${DOKU_SETTINGS_ITEMS.map(tab).join("")}</nav>`;
 }
 
-// Kopf vereinheitlichen und die Reiterzeile direkt unter den Kopf setzen; läuft nach jedem Neuzeichnen der Seite.
+// Kopf einer Einstellungsseite: Pfad, H1 (= Name des Bereichs, so heißt auch der Reiter), Einleitung des Bereichs,
+// wenn die Seite keine eigene mitbringt. Der Tab-Titel nennt den Bereich: „Asset-Typen · Dokumentations-Einstellungen“.
+function dokuSettingsHead(key, { intro, introHtml, actions = "" } = {}) {
+  const item = DOKU_SETTINGS_ITEMS.find((i) => i.key === key);
+  const label = item ? item.label : key;
+  return pageHeadHtml({
+    crumbs: [["Dokumentations-Einstellungen", "#/einstellungen"], label], title: label, viewTitle: `${label} · Dokumentations-Einstellungen`,
+    intro: introHtml == null && intro == null ? item && item.intro : intro, introHtml, actions,
+  });
+}
+
+// Die Reiterzeile direkt unter den Kopf setzen; läuft nach jedem Neuzeichnen der Seite.
 function ensureDokuSettings() {
   if (!dokuSettingsActive || !window.location.hash.startsWith("#/einstellungen")) return;
   const item = DOKU_SETTINGS_ITEMS.find((i) => i.key === dokuSettingsActive);
   const head = view.querySelector(":scope > .view-header");
   if (!item) return;
-  if (head && !head.querySelector("[data-doku-settings-crumb]")) {
-    const h1 = head.querySelector("h1");
-    if (h1) {
-      head.querySelectorAll(".crumb").forEach((c) => c.remove());
-      // Der Befund P1: Krümel und H1 gehören in dasselbe Innen-<div>, nicht einzeln in den Flex-Kopf.
-      if (h1.parentElement === head) {
-        const wrap = document.createElement("div");
-        h1.before(wrap);
-        wrap.append(h1, ...[...head.children].filter((el) => el !== wrap && el.matches("p")));
-      }
-      h1.insertAdjacentHTML("beforebegin", `<div class="crumb" data-doku-settings-crumb><a href="#/einstellungen">Dokumentations-Einstellungen</a></div>`);
-      if (!h1.parentElement.querySelector("h1 ~ p")) h1.insertAdjacentHTML("afterend", `<p class="measure muted">${escapeHtml(item.intro)}</p>`);
-    }
-  }
   if (view.querySelector(":scope > nav[aria-label='Dokumentations-Einstellungen']")) return;
   if (!dokuSettingsNavEl || dokuSettingsNavKey !== dokuSettingsActive) {
     const holder = document.createElement("div");
@@ -71,8 +68,7 @@ function withDokuSettings(key, rendering) {
 
 // Fristen-Erinnerungen: die Karte aus deadline-reminders-ui.js (vorher unter den Abläufen, nur für Admins).
 async function renderFristenEinstellungen() {
-  view.innerHTML = `<div class="view-header"><div><h1>Fristen-Erinnerungen</h1></div>
-      <div class="view-header-actions"><a class="btn btn-ghost" href="#/fristen">Zur Fristenliste</a></div></div>
+  view.innerHTML = `${dokuSettingsHead("fristen", {})}
     ${meState.isAdmin ? `<div id="fristen-einstellungen"></div>` : `<div class="callout" role="status">Ansehen und ändern dürfen nur Administratoren.</div>`}`;
   if (meState.isAdmin) await mountFristenEinstellungenCard(document.getElementById("fristen-einstellungen"));
 }

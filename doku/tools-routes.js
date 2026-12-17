@@ -23,6 +23,7 @@
 const { buildIpPlan } = require("./lib/ip-plan");
 const completeness = require("./lib/completeness");
 const docs = require("./documents");
+const { appName } = require("@emha/stack-core/app-names");
 const assets = require("./assets");
 const assetsRoutes = require("./assets-routes");
 // Dasselbe Modul, das server.js benutzt — ein `require` liefert dieselbe Instanz und damit
@@ -534,7 +535,7 @@ table.liste thead th { background: var(--head); }
   <p class="hinweis">${withPasswords
     ? "Diese Fassung enthält Passwörter im Klartext. Ausdruck verschlossen aufbewahren und nach Gebrauch vernichten."
     : `Passwörter sind ausgeblendet (${escapeHtml(MASK)}). Eine Fassung mit Passwörtern gibt es nur für Berechtigte über „Notfallblatt mit Passwörtern".`}</p>
-  ${emergencyUrl ? `<p class="hinweis">Ausführlicher Notfallplan (Anrufliste, Wiederanlaufplan, Szenarien, druckfertiges PDF) in emergency: <a href="${escapeHtml(emergencyUrl)}">Notfallplan in emergency öffnen</a></p>` : ""}
+  ${emergencyUrl ? `<p class="hinweis">Ausführlicher Notfallplan (Anrufliste, Wiederanlaufplan, Szenarien, druckfertiges PDF) im ${escapeHtml(appName("emergency"))}: <a href="${escapeHtml(emergencyUrl)}">Notfallplan im ${escapeHtml(appName("emergency"))} öffnen</a></p>` : ""}
 
   <h2>Standorte und Netzwerk</h2>
   ${standorte}

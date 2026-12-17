@@ -425,16 +425,7 @@ function drawAssetPage(data) {
   const backHref = `#/kunden/${asset.customer_id}/it-doku?tab=assets`;
 
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${asset.customer_id}">${escapeHtml(asset.customer_name)}</a> / <a href="${backHref}">Assets</a></div>
-        <h1>${assetIconHtml(type.icon, 20)} ${escapeHtml(asset.name || "(ohne Namen)")}</h1>
-        <p class="mt-1 mb-0 mx-0 muted">
-          ${escapeHtml(type.name)} · zuletzt geändert ${escapeHtml(assetDateTime(asset.updated_at))}${asset.updated_by ? ` von ${escapeHtml(asset.updated_by)}` : ""}
-        </p>
-      </div>
-      <div class="cluster" id="asset-page-actions"></div>
-    </div>
+    ${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], [asset.customer_name, `#/kunden/${asset.customer_id}`], ["Assets", backHref], asset.name || "(ohne Namen)"], title: asset.name || "(ohne Namen)", icon: assetIconHtml(type.icon, 20), introHtml: `${escapeHtml(type.name)} · zuletzt geändert ${escapeHtml(assetDateTime(asset.updated_at))}${asset.updated_by ? ` von ${escapeHtml(asset.updated_by)}` : ""}`, actionsId: "asset-page-actions"})}
     ${
       asset.deleted_at
         ? `<div class="callout callout-warn" role="status"><strong>Gelöscht</strong> — dieses Asset liegt im Papierkorb (seit ${escapeHtml(assetDateTime(asset.deleted_at))}).</div>`
@@ -883,16 +874,8 @@ async function renderAblaufView(query) {
   const soon = data.items.filter((i) => i.daysLeft >= 0 && i.daysLeft <= 30).length;
 
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <h1>Fristen</h1>
-        <p class="mt-1 mb-0 mx-0 muted">
-          Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
-          Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugangsdaten und das Garantieende der Geräte, über alle Kunden.
-        </p>
-      </div>
-      ${meState.isAdmin ? `<div class="view-header-actions"><a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a></div>` : ""}
-    </div>
+    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Fristen"], title: "Fristen", introHtml: `Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
+          Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugangsdaten und das Garantieende der Geräte, über alle Kunden.`, actions: `${meState.isAdmin ? `<a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a>` : ""}`, })}
 
     <form class="toolbar ablauf-filter" id="ablauf-filter">
       <label for="ablauf-tage">Zeitraum</label>
@@ -996,20 +979,9 @@ async function renderAssetTypesView() {
   const data = await api("/api/asset-types?archived=1");
 
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a></div>
-        <h1>Asset-Typen</h1>
-        <p class="mt-1 mb-0 mx-0 muted">
-          Ein Typ gilt für ALLE Kunden. Wer hier ein Feld ändert, ändert es überall
-          — bestehende Werte bleiben erhalten, auch wenn ihr Feld verschwindet.
-        </p>
-      </div>
-      <div class="cluster">
-        <a class="btn btn-ghost" href="#/fristen">Fristen</a>
-        ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">+ Neuer Typ</button>` : ""}
-      </div>
-    </div>
+    ${dokuSettingsHead("asset-typen", { introHtml: `Ein Typ gilt für ALLE Kunden. Wer hier ein Feld ändert, ändert es überall
+          — bestehende Werte bleiben erhalten, auch wenn ihr Feld verschwindet.`, actions: `
+        ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">+ Neuer Typ</button>` : ""}`, })}
     ${data.canEdit ? "" : `<div class="callout" role="status">Ansehen darf jeder, ändern nur Administratoren.</div>`}
     <div class="list">
       ${data.items
