@@ -380,6 +380,8 @@ function wireSensitiveDisplays(scopeEl, resolveValue) {
     const valueEl = wrap.querySelector(".sensitive-value");
     const revealBtn = wrap.querySelector(".reveal-btn");
     const copyBtn = wrap.querySelector(".copy-btn");
+    // Fremde .sensitive-wrap ohne Auge/Kopieren-Knöpfe (rmm-device-ui: [data-reveal]/[data-copy]) verdrahtet ihr eigener Code.
+    if (!revealBtn || !copyBtn) return;
     const load = async (purpose) => {
       if (!url) return String((resolveValue && resolveValue(field, wrap)) || "");
       return revealSecret(url, purpose);
