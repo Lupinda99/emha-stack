@@ -622,9 +622,9 @@ async function pollCentralCustomers(reason) {
     if (result && result.merges > 0) {
       console.warn(
         `customers-sync (doku): ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
-          `Fremdschlüssel in doku bleiben unverändert (refs: []), die Quellzeile ist jetzt inaktiv. ` +
+          `Fremdschlüssel bleiben unverändert (refs: []), die Quellzeile ist jetzt inaktiv. ` +
           `Der Befund steht ab jetzt zusätzlich in customers.merged_into_central_id (Migration 019): ` +
-          `in doku unter "Verwaltung → Abgleich" nachziehen, GET /api/internal/reconcile meldet ihn.`
+          `unter "Verwaltung → Abgleich" nachziehen, GET /api/internal/reconcile meldet ihn.`
       );
     }
   } catch (err) {

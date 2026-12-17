@@ -6,6 +6,7 @@ const fs = require("fs");
 const { encryptField, decryptField, fieldAad } = require("../crypto-fields");
 const agentApi = require("./agent-api");
 const archiver = require("archiver");
+const { appName } = require("@emha/stack-core/app-names");
 
 module.exports = function register(app, deps) {
   const { agentFileInfo, currentUser, hasPermission, logAudit, pool, publicBaseUrl, requirePermission } = deps;
@@ -378,7 +379,7 @@ module.exports = function register(app, deps) {
       "    msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=<Token aus Installieren.ps1>",
       "",
       "Der Token in Installieren.ps1 gilt nur fuer diesen Kunden und Standort und laesst sich",
-      "in doku jederzeit widerrufen.",
+      `in der ${appName("doku")} jederzeit widerrufen.`,
       "",
     ].join("\r\n");
   }
@@ -532,7 +533,7 @@ Write-Host ''
 Write-Host 'Fertig. Status:'
 & $exe --status
 Write-Host ''
-Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
+Write-Host 'Der Rechner sollte jetzt in der ${appName("doku")} unter diesem Standort auftauchen.'
 `;
   }
 

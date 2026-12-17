@@ -912,7 +912,7 @@ function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
   const status = rec.intake && rec.intake.gap
     ? `${rmmStatusBadge("danger", "Eingang gestört")} seit ${escapeHtml(lcTime(rec.intake.gap.since))} — die Liste ist erst nach dem Ende der Störung aussagekräftig.`
     : o ? `Letzte Unterbrechung: ${escapeHtml(lcTime(o.from))} bis ${escapeHtml(lcTime(o.to))} (${escapeHtml(kind)}).`
-      : `Seit dem Start von doku (${escapeHtml(lcTime(rec.intake && rec.intake.processStartedAt))}) keine Unterbrechung erkannt.`;
+      : `Seit dem Start der ${escapeHtml(window.stack.appName("doku"))} (${escapeHtml(lcTime(rec.intake && rec.intake.processStartedAt))}) keine Unterbrechung erkannt.`;
   const sinceValue = rec.since ? new Date(new Date(rec.since).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
   const rows = rec.agents.map((a) => `<tr data-row-menu="">
       ${mayEnroll ? `<td class="select-cell"><input type="checkbox" class="rc-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}

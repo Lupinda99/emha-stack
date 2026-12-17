@@ -601,7 +601,7 @@ module.exports = function register(app, deps) {
           "Verfügbare Aktionen und ihre params:\n" +
           [...allowed].map((key) => ACTION_PROMPTS[key]).join("") + "\n" +
           (perms.canWrite ? "" :
-            "Der Nutzer darf in doku NUR LESEN. Bittet er um eine Änderung (anlegen, umbenennen, verbinden, " +
+            "Der Nutzer darf hier NUR LESEN. Bittet er um eine Änderung (anlegen, umbenennen, verbinden, " +
             "löschen, neu starten): " + JSON.stringify({ understood: false, message: READ_ONLY_MESSAGE }) + "\n\n") +
           // Aktionen anderer Apps (Paket P5): nur, wenn das Widget den Sammel-Katalog mitgeschickt hat.
           assistantForeign.promptSection(assistantEntries) +

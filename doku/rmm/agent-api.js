@@ -39,6 +39,7 @@ const agentReleases = require("./agent-releases");
 const remoteRoutes = require("./remote-routes");
 const networkRoutes = require("../network-routes");
 const agentExtras = require("./agent-extras");
+const { appName } = require("@emha/stack-core/app-names");
 // Tiefen-Audit A8: Wiederanlauf nach Restore (P1-7) und Uhrzeit-Abweichung (P1-5).
 const agentRecovery = require("../lib/agent-recovery");
 const clockSkew = require("../lib/clock-skew");
@@ -545,7 +546,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           `SELECT 1 FROM rmm_agent_reenrollments WHERE credential_hash = $1 AND status = 'pending' LIMIT 1`, [hash]);
         if (pending.rowCount > 0) {
           res.set("Retry-After", "60");
-          res.status(429).json({ error: "Die Wiederanmeldung dieses Rechners wartet auf Freigabe in doku." });
+          res.status(429).json({ error: `Die Wiederanmeldung dieses Rechners wartet auf Freigabe in der ${appName("doku")}.` });
           return null;
         }
       }
@@ -739,7 +740,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           actor: "agent",
         });
         return res.status(403).json({
-          error: "Für dieses Gerät ist der Zugang gesperrt. Er muss erst in doku wieder freigegeben werden.",
+          error: `Für dieses Gerät ist der Zugang gesperrt. Er muss erst in der ${appName("doku")} wieder freigegeben werden.`,
         });
       }
 
@@ -791,7 +792,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           pendingApproval: true,
           deviceLinked: prev.general_device_id !== null,
           metricsIntervalSeconds: 300,
-          message: "Dieser Rechner ist bereits registriert und meldet sich noch. Die Neuanmeldung wartet auf Freigabe in doku.",
+          message: `Dieser Rechner ist bereits registriert und meldet sich noch. Die Neuanmeldung wartet auf Freigabe in der ${appName("doku")}.`,
         });
       }
     }

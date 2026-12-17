@@ -66,7 +66,7 @@ async function renderOffboarding(query) {
       : `<p class="m-0">${obBadge("ok", "nichts offen")}</p>`;
 
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: [obUsersCrumb(), ["Ausscheiden", "#/ausscheiden"], `${who} scheidet aus`], title: `${who} scheidet aus`, introHtml: `Alles, was in doku an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.`, actions: `<a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a>`, })}
+    ${pageHeadHtml({ crumbs: [obUsersCrumb(), ["Ausscheiden", "#/ausscheiden"], `${who} scheidet aus`], title: `${who} scheidet aus`, introHtml: `Alles, was in der ${window.stack.appName("doku")} an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.`, actions: `<a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a>`, })}
     <section class="card" data-fold="ob-account">
       <h2>1. Anmeldung sperren</h2>
       <p>${account} <span class="muted">${escapeHtml([p.username, p.email].filter(Boolean).join(" · "))}</span></p>
@@ -230,7 +230,7 @@ async function renderOffboardingPick() {
   view.innerHTML = loadingHtml("Lädt Benutzer …");
   const d = await api("/api/offboarding/people");
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: [obUsersCrumb(), "Ausscheiden"], title: "Ausscheiden", introHtml: `Scheidet jemand aus, zeigt diese Seite alles, was in doku an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.`, })}
+    ${pageHeadHtml({ crumbs: [obUsersCrumb(), "Ausscheiden"], title: "Ausscheiden", introHtml: `Scheidet jemand aus, zeigt diese Seite alles, was in der ${window.stack.appName("doku")} an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.`, })}
     <section class="card">
       ${d.directoryAvailable ? (d.people.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Benutzer</caption>
@@ -287,7 +287,7 @@ async function renderDecommission(customerId) {
     const extra = {
       export: dcExportExtra(s),
       handover: `<span class="muted">Kennwörter, LAPS- und BitLocker-Werte übergibt ihr von Hand (Übergabeprotokoll) — ein Schlüsselpaket gibt es noch nicht.</span>`,
-      billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird in tickets (Abrechnung).</span>`,
+      billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird im ${escapeHtml(window.stack.appName("tickets"))} (Abrechnung).</span>`,
       agents: `<span class="muted">${active.length} aktive Agenten, ${withMesh} mit Fernsteuerung.</span>`,
       profiles: d.openProfiles ? `<button type="button" class="btn btn-secondary btn-sm" id="dc-profiles">${d.openProfiles} Profil(e) widerrufen</button>` : `<span class="muted">Keine offenen Profile.</span>`,
       trash: c.deleted_at ? `<span class="muted">Liegt seit ${escapeHtml(obDate(c.deleted_at))} im Papierkorb.</span>` : `<button type="button" class="btn btn-danger btn-sm" id="dc-trash">Kunde in den Papierkorb …</button>`,
