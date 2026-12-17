@@ -5,7 +5,7 @@ function escapeHtml(str) {
 }
 
 const STATE_LABELS = { up: "Betriebsbereit", down: "Gestört", flapping: "Instabil", unknown: "Unbekannt" };
-const STATE_BADGE = { up: "badge-ok", down: "badge-danger", flapping: "badge-warn", unknown: "" };
+const STATE_BADGE = { up: "st-ok", down: "st-crit", flapping: "st-warn", unknown: "" };
 
 function barColor(percent) {
   if (percent == null) return "var(--border)";
@@ -38,12 +38,27 @@ function wireLogo(img, url, alt, shown) {
   img.src = url;
 }
 
+// Die öffentliche Seite lädt dialog.js nicht (kein Konto, kein Dialog): eigene kurze Fassung der Texte aus
+// friendlyFetchError, in „Sie“-Form für Endkunden.
+function friendlyPublicError(err, status) {
+  if (status >= 502 && status <= 504) return "Der Dienst ist gerade kurz nicht erreichbar. Bitte versuchen Sie es in einigen Sekunden noch einmal.";
+  if (status === 429) return "Zu viele Aufrufe in kurzer Zeit. Bitte warten Sie einen Moment und laden Sie die Seite dann neu.";
+  if (status >= 500) return "Die Statusseite ist gerade nicht verfügbar. Bitte versuchen Sie es später noch einmal.";
+  if (status) return "Die Statusseite konnte nicht geladen werden. Bitte laden Sie die Seite neu und versuchen Sie es später noch einmal.";
+  return "Die Statusseite konnte nicht geladen werden. Bitte prüfen Sie Ihre Verbindung und laden Sie die Seite neu.";
+}
+
 async function init() {
   const token = location.pathname.split("/").filter(Boolean).pop();
   const main = document.getElementById("public-main");
   try {
-    const res = await fetch(`/api/public/${token}`);
-    if (!res.ok) throw new Error(res.status === 404 ? "Diese Statusseite gibt es nicht (mehr)." : `Fehler (${res.status})`);
+    let res;
+    try {
+      res = await fetch(`/api/public/${token}`);
+    } catch (e) {
+      throw new Error(friendlyPublicError(e));
+    }
+    if (!res.ok) throw new Error(res.status === 404 ? "Diese Statusseite gibt es nicht (mehr)." : friendlyPublicError(null, res.status));
     const data = await res.json();
     document.title = data.title;
     document.getElementById("page-title").textContent = data.title;

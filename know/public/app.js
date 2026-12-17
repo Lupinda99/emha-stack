@@ -1,14 +1,15 @@
 const rawInput = document.getElementById("raw-input");
 const structureBtn = document.getElementById("structure-btn");
 const structureStatus = document.getElementById("structure-status");
+let structureFailed = false; // Meldung aus friendlyFetchError: im Fehlerstil zeigen (Beobachter unten)
 // Fehlermeldungen („Bitte mindestens …“, „Fehler: …“) im gemeinsamen Fehlerstil statt im grauen Hinweisstil (Durchklick 2026-12-08).
 new MutationObserver(() => {
-  const isError = /^(Bitte |Fehler)/.test(structureStatus.textContent);
+  const isError = structureFailed || /^Bitte /.test(structureStatus.textContent);
   structureStatus.classList.toggle("field-error", isError);
   structureStatus.classList.toggle("muted", !isError);
 }).observe(structureStatus, { childList: true, characterData: true, subtree: true });
 const charCount = document.getElementById("char-count");
-const preview = document.getElementById("preview");
+const previewHolder = document.getElementById("preview-holder");
 const pTitle = document.getElementById("p-title");
 const pCategory = document.getElementById("p-category");
 const pTags = document.getElementById("p-tags");
@@ -26,9 +27,13 @@ const filterCategory = document.getElementById("filter-category");
 const filterCustomer = document.getElementById("filter-customer");
 const customerDatalist = document.getElementById("customer-datalist");
 const resultsEl = document.getElementById("results");
-const overlay = document.getElementById("detail-overlay");
+// Detail-Dialog (Eintrag, Verlauf, Freigabe, Prüf- und Importlisten): Inhalt und Schließen-Knopf liegen in
+// einem verborgenen Halter (#detail-holder) und werden von stackDialog.open (showDetailOverlay) in den
+// Dialog gesetzt und beim Schließen zurückgelegt. Alle Ansichten schreiben weiter in #detail-content.
+const detailHolder = document.getElementById("detail-holder");
 const detailContent = document.getElementById("detail-content");
 const detailClose = document.getElementById("detail-close");
+let detailDlg = null;
 const importFile = document.getElementById("import-file");
 const liveStatus = document.getElementById("live-status");
 
@@ -41,10 +46,9 @@ const composerSensitiveNote = document.getElementById("composer-sensitive-note")
 // --- Filter/Tags/Gespeicherte Suchen ---
 const activeFiltersEl = document.getElementById("active-filters");
 const moreTagsBtn = document.getElementById("more-tags-btn");
-const tagsPopover = document.getElementById("tags-popover");
-const tagsPopoverClose = document.getElementById("tags-popover-close");
-const tagsPopoverSearch = document.getElementById("tags-popover-search");
-const tagsPopoverList = document.getElementById("tags-popover-list");
+// „Weitere Tags“: kleiner Dialog (stackDialog.open); Suchfeld und Liste entstehen beim Öffnen.
+let tagsPopoverDlg = null;
+let tagsPopoverList = null;
 const savedSearchSelect = document.getElementById("saved-search-select");
 
 // Einzige aria-live-Region der Seite (index.html): Fehler, die nur als Inline-Text erscheinen,
@@ -346,14 +350,7 @@ document.addEventListener("click", (ev) => {
   if (!btn) return;
   const code = btn.parentElement.querySelector("code");
   if (!code) return;
-  navigator.clipboard
-    .writeText(code.textContent)
-    .then(() => {
-      const original = btn.textContent;
-      btn.textContent = "Kopiert!";
-      setTimeout(() => (btn.textContent = original), 1200);
-    })
-    .catch(() => {});
+  stackCopy(btn, code.textContent);
 });
 
 // Bild aus der Zwischenablage direkt als Anhang hochladen und als Markdown-Bildreferenz einfügen --
@@ -415,7 +412,7 @@ function renderFileQueue(listEl, queue, { removable = false } = {}) {
     .map((item, i) => {
       const tone = queueStatusTone(item);
       const remove = removable && item.status !== "laeuft" && item.status !== "fertig"
-        ? `<button type="button" class="btn-icon" data-remove-file="${i}" aria-label="${escapeHtml(item.file.name)} aus der Liste nehmen" title="Aus der Liste nehmen">×</button>`
+        ? `<button type="button" class="btn-icon" data-remove-file="${i}" aria-label="${escapeHtml(item.file.name)} aus der Liste nehmen" title="Aus der Liste nehmen">${stackIcon("close", 16)}</button>`
         : "";
       return `<li>${CLIP_ICON}<span class="file-queue-name" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</span>
         <span class="file-queue-size">${formatFileSize(item.file.size)}</span>
@@ -605,36 +602,36 @@ function renderTagPopoverList(filterText) {
   }
 }
 
-let tagsPopoverKeydownHandler = null;
-let tagsPopoverPreviouslyFocused = null;
 function openTagsPopover() {
-  tagsPopoverPreviouslyFocused = document.activeElement;
-  tagsPopoverSearch.value = "";
+  tagsPopoverDlg = stackDialog.open(
+    `<button type="button" class="close" data-close aria-label="Schließen">${stackIcon("close", 18)}</button>
+    <label for="tags-popover-search">Tag suchen</label>
+    <input type="text" id="tags-popover-search" placeholder="Tag eingeben...">
+    <div id="tags-popover-list" class="tag-cloud"></div>`,
+    {
+      label: "Weitere Tags",
+      className: "popover-inner",
+      initialFocus: "#tags-popover-search",
+      onClose: () => {
+        tagsPopoverDlg = null;
+        tagsPopoverList = null;
+        moreTagsBtn.setAttribute("aria-expanded", "false");
+      },
+    }
+  );
+  tagsPopoverList = tagsPopoverDlg.card.querySelector("#tags-popover-list");
+  const search = tagsPopoverDlg.card.querySelector("#tags-popover-search");
   renderTagPopoverList("");
-  tagsPopover.classList.remove("hidden");
   moreTagsBtn.setAttribute("aria-expanded", "true");
-  tagsPopoverSearch.focus();
-  tagsPopoverKeydownHandler = makeDialogKeydownHandler(tagsPopover, closeTagsPopover);
-  tagsPopover.addEventListener("keydown", tagsPopoverKeydownHandler);
+  search.addEventListener("input", () => renderTagPopoverList(search.value));
+  tagsPopoverDlg.card.querySelector("[data-close]").addEventListener("click", closeTagsPopover);
 }
 function closeTagsPopover() {
-  tagsPopover.classList.add("hidden");
-  moreTagsBtn.setAttribute("aria-expanded", "false");
-  if (tagsPopoverKeydownHandler) {
-    tagsPopover.removeEventListener("keydown", tagsPopoverKeydownHandler);
-    tagsPopoverKeydownHandler = null;
-  }
-  if (tagsPopoverPreviouslyFocused && tagsPopoverPreviouslyFocused.focus) tagsPopoverPreviouslyFocused.focus();
-  tagsPopoverPreviouslyFocused = null;
+  if (tagsPopoverDlg) tagsPopoverDlg.close();
 }
 moreTagsBtn.addEventListener("click", () => {
-  if (tagsPopover.classList.contains("hidden")) openTagsPopover();
-  else closeTagsPopover();
-});
-tagsPopoverClose.addEventListener("click", closeTagsPopover);
-tagsPopoverSearch.addEventListener("input", () => renderTagPopoverList(tagsPopoverSearch.value));
-tagsPopover.addEventListener("click", (ev) => {
-  if (ev.target === tagsPopover) closeTagsPopover();
+  if (tagsPopoverDlg) closeTagsPopover();
+  else openTagsPopover();
 });
 
 // --- Aktive Filter als entfernbare Chips (UX-Konzept Abschnitt 5) -----------------------------
@@ -812,6 +809,7 @@ structureBtn.addEventListener("click", async () => {
   }
 
   structureBtn.disabled = true;
+  structureFailed = false;
   structureStatus.textContent = "Strukturiere mit KI...";
   const templateKey = document.getElementById("template-select").value;
   try {
@@ -820,8 +818,8 @@ structureBtn.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: sendText, template: templateKey }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Fehler");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw friendlyFetchError.httpError(res, data);
 
     pTitle.value = data.structured.title || "";
     pCategory.value = data.structured.category || "Sonstiges";
@@ -862,7 +860,7 @@ structureBtn.addEventListener("click", async () => {
         const li = document.createElement("li");
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "link-btn";
+        btn.className = "btn btn-ghost btn-sm know-title-btn";
         btn.textContent = `${d.title} (${d.category})`;
         btn.onclick = () => openDetail(d.id);
         li.appendChild(btn);
@@ -894,22 +892,21 @@ structureBtn.addEventListener("click", async () => {
     structureStatus.textContent = "";
     showPreview(categoryNote);
   } catch (err) {
-    structureStatus.textContent = "Fehler: " + err.message;
-    announce("Fehler: " + err.message);
+    structureFailed = true;
+    structureStatus.textContent = friendlyFetchError(err);
+    announce(friendlyFetchError(err));
   } finally {
     structureBtn.disabled = false;
   }
 });
 
 // --- Vorschau-Dialog (Nutzerwunsch 2026-09-25): nach dem Strukturieren als eigener Dialog über der
-// Seite, nicht mehr unten im Erfassen-Bereich. Eigene Tastaturbehandlung am Element (wie beim
-// Detail-Dialog) statt stackDialog.trap: aus der Vorschau heraus öffnet „Ähnliche Einträge“ den
-// Detail-Dialog darüber, und dessen Escape soll nur ihn schließen, nicht die Vorschau.
-const previewCard = preview.querySelector(".preview-card");
+// Seite, nicht mehr unten im Erfassen-Bereich. stackDialog.open (verschachtelt): aus der Vorschau
+// heraus öffnet „Ähnliche Einträge“ den Detail-Dialog darüber, und dessen Escape schließt nur ihn.
+// Der Inhalt liegt in #preview-holder und wandert beim Öffnen in den Dialog (Eingaben bleiben erhalten).
 const previewNote = document.getElementById("preview-note");
 const reopenPreviewBtn = document.getElementById("reopen-preview-btn");
-let previewKeydownHandler = null;
-let previewPreviouslyFocused = null;
+let previewDlg = null;
 
 // Die gerenderten Vorschauen unter Problem/Lösung hören nur auf "input" — nach dem Befüllen per
 // Skript (Strukturieren, Verwerfen) sonst stehen sie auf "(leer)".
@@ -923,33 +920,37 @@ function showPreview(note) {
   previewNote.textContent = note || "";
   previewNote.classList.toggle("hidden", !note);
   reopenPreviewBtn.classList.add("hidden");
-  if (preview.classList.contains("hidden")) previewPreviouslyFocused = document.activeElement;
-  preview.classList.remove("hidden");
-  preview.scrollTop = 0;
-  if (!previewKeydownHandler) {
-    previewKeydownHandler = makeDialogKeydownHandler(previewCard, () => hidePreview());
-    preview.addEventListener("keydown", previewKeydownHandler);
+  if (!previewDlg) {
+    previewDlg = openFromHolder(previewHolder, {
+      className: "preview-card",
+      describedBy: "preview-intro",
+      backdropClose: false, // in der Vorschau wird editiert: ein Fehlklick neben den Dialog soll nichts verstecken
+      initialFocus: pTitle,
+      onClose: () => {
+        previewDlg = null;
+        finishHidePreview();
+      },
+    });
   }
   pTitle.focus();
   announce("Vorschau geöffnet. Bitte prüfen und speichern.");
 }
 
 // Schließt nur den Dialog — Text und Vorschau bleiben, „Vorschau wieder öffnen“ holt sie zurück.
+let previewKeep = true;
 function hidePreview({ keep = true } = {}) {
-  const wasOpen = !preview.classList.contains("hidden");
-  preview.classList.add("hidden");
-  if (previewKeydownHandler) {
-    preview.removeEventListener("keydown", previewKeydownHandler);
-    previewKeydownHandler = null;
-  }
+  previewKeep = keep;
+  if (previewDlg) previewDlg.close();
+  else finishHidePreview();
+}
+// Läuft nach jedem Schließen (Knopf, Escape): „Vorschau wieder öffnen“ zeigen und den Fokus zurückgeben.
+function finishHidePreview() {
+  const keep = previewKeep;
+  previewKeep = true;
   reopenPreviewBtn.classList.toggle("hidden", !keep || !pTitle.value);
-  if (wasOpen) {
-    let back = previewPreviouslyFocused;
-    if (keep) back = reopenPreviewBtn.classList.contains("hidden") ? rawInput : reopenPreviewBtn;
-    if (back && document.contains(back) && back.offsetParent !== null) back.focus();
-    else rawInput.focus();
-  }
-  previewPreviouslyFocused = null;
+  const back = keep && !reopenPreviewBtn.classList.contains("hidden") ? reopenPreviewBtn : rawInput;
+  if (back && document.contains(back) && back.offsetParent !== null) back.focus();
+  else rawInput.focus();
 }
 
 // Verwerfen: Vorschau leeren, damit „Vorschau wieder öffnen“ nichts Altes zurückbringt.
@@ -1156,7 +1157,7 @@ async function runSearch(reset = true) {
   params.set("offset", String(searchOffset));
   try {
     const res = await fetch("/api/entries?" + params.toString());
-    if (!res.ok) throw new Error(`Fehler (${res.status})`);
+    if (!res.ok) throw friendlyFetchError.httpError(res, null);
     const data = await res.json();
     currentEntries = reset ? data.entries || [] : currentEntries.concat(data.entries || []);
     resultsHasMore = !!data.hasMore;
@@ -1164,7 +1165,7 @@ async function runSearch(reset = true) {
   } catch (err) {
     resultsEl.innerHTML = `
       <div class="empty">
-        <p>Suche fehlgeschlagen. Möglicherweise ist die Verbindung unterbrochen.</p>
+        <p>${escapeHtml(friendlyFetchError(err))}</p>
         <button type="button" class="btn btn-primary" id="retry-search-btn">Erneut versuchen</button>
       </div>`;
     document.getElementById("retry-search-btn").addEventListener("click", () => runSearch(reset));
@@ -1184,18 +1185,13 @@ async function loadMoreResults() {
 }
 
 
-const PIN_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.25rem"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
-const CLIP_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.3rem"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
-const THUMBS_UP_ICON =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>';
-const THUMBS_DOWN_ICON =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>';
-const CHECKBOX_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.4rem"><rect x="3" y="3" width="18" height="18" rx="3"></rect></svg>';
-const WARN_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.4rem"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
+// Zeichen aus dem gemeinsamen Satz (shared/icons.js); was dort fehlt, im selben Rahmen (Strich 1.5).
+const PIN_ICON = stackIcon.svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>', 14, { cls: "know-ico" });
+const CLIP_ICON = stackIcon.svg('<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>', 14, { cls: "know-ico" });
+const THUMBS_UP_ICON = stackIcon.svg('<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>', 15);
+const THUMBS_DOWN_ICON = stackIcon.svg('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>', 15);
+const CHECKBOX_ICON = stackIcon.svg('<rect x="3" y="3" width="18" height="18" rx="3"/>', 14, { cls: "know-ico" });
+const WARN_ICON = stackIcon("warn", 16, { cls: "know-ico" });
 
 // ts_headline liefert \x01/\x02 statt HTML rund um Treffer (siehe server.js) -- erst als Text
 // escapen, dann die Marker durch echte <mark>-Tags ersetzen, statt dem Server-Snippet blind zu
@@ -1214,8 +1210,8 @@ function renderLinkRows(links, removable) {
     .map(
       (l) => `
       <div class="link-row">
-        <button type="button" class="link-btn link-open" data-id="${l.id}">${escapeHtml(l.title)}</button>
-        ${removable ? `<button type="button" class="link-btn link-remove" data-id="${l.id}" aria-label="Verknüpfung entfernen">×</button>` : ""}
+        <button type="button" class="btn btn-ghost btn-sm know-title-btn link-open" data-id="${l.id}">${escapeHtml(l.title)}</button>
+        ${removable ? `<button type="button" class="btn-icon is-danger link-remove" data-id="${l.id}" aria-label="Verknüpfung entfernen">${stackIcon("close", 16)}</button>` : ""}
       </div>`
     )
     .join("");
@@ -1298,6 +1294,7 @@ function renderResultsSkeleton() {
 
 // Kompakte Trefferzeilen (Design-Runde 2): Zeile 1 Titel, Kategorie, Kunde/Tags/Prüfung fällig
 // und rechts Datum · Autor; Zeile 2 der Auszug, höchstens eine Zeile.
+const RESULT_TAG_MAX = 3;
 function renderResults(entries, hasMore) {
   resultsEl.innerHTML = "";
   const suffix = hasMore ? "+" : "";
@@ -1313,7 +1310,12 @@ function renderResults(entries, hasMore) {
     item.type = "button";
     item.className = "result-item";
     item.addEventListener("click", () => openDetail(e.id));
-    const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+    // Höchstens drei Tags je Treffer, der Rest als „+n“ (Titel nennt sie): sonst überlagern bis zu sechs Rahmen den Titel (WB-06).
+    const allTags = e.tags || [];
+    const rest = allTags.slice(RESULT_TAG_MAX);
+    const tags =
+      allTags.slice(0, RESULT_TAG_MAX).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("") +
+      (rest.length ? `<span class="tag-more muted" title="${escapeHtml(rest.join(", "))}">+${rest.length}<span class="sr-only"> weitere Tags: ${escapeHtml(rest.join(", "))}</span></span>` : "");
     const customerBadge =
       e.visibility === "kunde" ? `<span class="tag customer-tag">${escapeHtml(e.customer)}${e.customer_inactive ? " · inaktiv" : ""}</span>` : "";
     // Verknüpfungen, soweit know sie kennt: nur Kunde (Badge) + "Siehe auch"-Verlinkungen zu
@@ -1325,7 +1327,7 @@ function renderResults(entries, hasMore) {
     const feedbackLabel = feedbackSummaryLabel(e.helpful_count);
     if (feedbackLabel) metaParts.push(escapeHtml(feedbackLabel));
     const reviewOverdue = isEntryReviewDue(e, reviewIntervalMonthsFor(e.category));
-    const overdueBadge = reviewOverdue ? `<span class="badge badge-warn">${WARN_ICON}Prüfung fällig</span>` : "";
+    const overdueBadge = reviewOverdue ? `<span class="badge st-warn">${WARN_ICON}Prüfung fällig</span>` : "";
     item.innerHTML = `
       <span class="result-line">
         <span class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</span>
@@ -1378,8 +1380,6 @@ function makeDialogKeydownHandler(container, onEscape) {
   };
 }
 
-let detailKeydownHandler = null;
-let detailPreviouslyFocused = null;
 
 // "Verwendet in Tickets" (Ausbau-Runde 2026-09-24 "Rückverweise"): eigener, nachgelagerter
 // Ladeaufruf wie "Ähnliche Lösungen" -- ein Fehlschlag (tickets nicht erreichbar, Zeitlimit)
@@ -1399,7 +1399,7 @@ async function loadUsedInTicketsCard(entryId) {
     container.innerHTML = tickets
       .map(
         (t) =>
-          `<div class="link-row"><a class="link-btn" href="${escapeHtml(t.url || "#")}">${escapeHtml(t.label || t.number || "Ticket")}</a> ${escapeHtml(t.title || "")}${t.statusWord ? ` <span class="muted">— ${escapeHtml(t.statusWord)}</span>` : ""}</div>`
+          `<div class="link-row"><a class="btn btn-ghost btn-sm" href="${escapeHtml(t.url || "#")}">${escapeHtml(t.label || t.number || "Ticket")}</a> ${escapeHtml(t.title || "")}${t.statusWord ? ` <span class="muted">— ${escapeHtml(t.statusWord)}</span>` : ""}</div>`
       )
       .join("");
     section.hidden = false;
@@ -1416,7 +1416,7 @@ async function loadSimilarEntries(entryId) {
   if (!container) return;
   try {
     const res = await fetch(`/api/entries/${entryId}/similar`);
-    if (!res.ok) throw new Error(`Fehler (${res.status})`);
+    if (!res.ok) throw friendlyFetchError.httpError(res, null);
     const data = await res.json();
     container.innerHTML = renderLinkRows(data.items, false);
     container.querySelectorAll(".link-open").forEach((btn) => {
@@ -1442,7 +1442,7 @@ function entryRelatedHtml(e) {
 }
 
 async function openDetail(id) {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch(`/api/entries/${id}`);
   const e = await res.json().catch(() => ({}));
   // Kein Eintrag (gelöscht) oder Kunde im zentralen Papierkorb: Hinweis statt Daten.
@@ -1468,7 +1468,7 @@ async function openDetail(id) {
       <div class="attachment-row">
         <a href="/api/attachments/${a.id}/download" target="_blank">${CLIP_ICON}${escapeHtml(a.original_name)}</a>
         ${canPortal && e.portal_visible ? `<label class="check"><input type="checkbox" class="attachment-portal" data-id="${a.id}"${a.portal_visible ? " checked" : ""}> für Kunden</label>` : ""}
-        ${can("know.anhaenge-loeschen") ? `<button type="button" class="link-btn attachment-delete" data-id="${a.id}" aria-label="Anhang entfernen">×</button>` : ""}
+        ${can("know.anhaenge-loeschen") ? `<button type="button" class="btn-icon is-danger attachment-delete" data-id="${a.id}" aria-label="Anhang entfernen">${stackIcon("close", 16)}</button>` : ""}
       </div>`
     )
     .join("");
@@ -1505,7 +1505,7 @@ async function openDetail(id) {
     }
     <div class="meta verify-row">
       <span>${verifiedLine}</span>
-      ${canWrite ? `<button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>` : ""}
+      ${canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="verify-btn">Als geprüft markieren</button>` : ""}
     </div>
     <div>${tags}</div>
     ${e.context ? `<p><strong>${escapeHtml(tInfo.contextLabel)}:</strong></p>${renderMarkdown(e.context)}` : ""}
@@ -1529,7 +1529,7 @@ async function openDetail(id) {
     </div>
     <div class="links-section" id="similar-section">
       <label>Ähnliche Lösungen</label>
-      <div id="similar-list" class="links-list"><p class="muted">Wird geladen…</p></div>
+      <div id="similar-list" class="links-list">${stackText.loadingHtml()}</div>
     </div>
     <div class="links-section" id="used-in-tickets-section" hidden>
       <label>Verwendet in Tickets</label>
@@ -1668,14 +1668,45 @@ async function openDetail(id) {
   showDetailOverlay(wasOpen);
 }
 
-function showDetailOverlay(wasOpen) {
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
+// Inhalte eines festen Halters (Detail, Vorschau) in einen stackDialog.open setzen und beim Schließen
+// zurücklegen: die Elemente (ids, Eingaben, Verlauf) bleiben dieselben, nur der Rahmen kommt aus shared.
+function openFromHolder(holder, options) {
+  const frag = document.createDocumentFragment();
+  while (holder.firstChild) frag.appendChild(holder.firstChild);
+  const dlg = stackDialog.open(frag, {
+    ...options,
+    onClose(reason) {
+      while (dlg.card.firstChild) holder.appendChild(dlg.card.firstChild);
+      if (options.onClose) options.onClose(reason);
+    },
+  });
+  return dlg;
+}
+
+// Name des Dialogs folgt der Überschrift der gerade gezeigten Ansicht (Inhalt wird bei offenem Dialog getauscht).
+function labelDetailDialog() {
+  const card = detailDlg.card;
+  const h = detailContent.querySelector("h2, h1");
+  if (h) {
+    if (!h.id) h.id = "detail-title";
+    card.setAttribute("aria-labelledby", h.id);
+    card.removeAttribute("aria-label");
+  } else {
+    card.removeAttribute("aria-labelledby");
+    card.setAttribute("aria-label", "Eintrag-Details");
   }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
+}
+
+function showDetailOverlay(wasOpen) {
+  if (!detailDlg) {
+    detailDlg = openFromHolder(detailHolder, {
+      label: "Eintrag-Details",
+      className: "detail-card",
+      initialFocus: detailClose,
+      onClose: () => { detailDlg = null; },
+    });
+  }
+  labelDetailDialog();
   detailClose.focus();
 }
 
@@ -1699,7 +1730,7 @@ function renderDiffHtml(tokens) {
 // zuerst; jede Zeile speichert den Stand VOR der jeweiligen Bearbeitung (siehe snapshotVersion in
 // server.js), darum ist der Diff pro Zeile immer (diese Zeile → die davor/darüber in der Liste).
 async function openHistory(entry) {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch(`/api/entries/${entry.id}/versions`);
   const data = await res.json();
   const versions = data.versions || [];
@@ -1752,14 +1783,7 @@ async function openHistory(entry) {
       }
     });
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 
 const SHARE_STATUS_LABELS = { aktiv: "Aktiv", abgelaufen: "Abgelaufen", widerrufen: "Widerrufen" };
@@ -1767,7 +1791,7 @@ const SHARE_STATUS_LABELS = { aktiv: "Aktiv", abgelaufen: "Abgelaufen", widerruf
 // Freigabelinks: Verwaltung (erstellen/widerrufen) für den Ersteller -- die eigentliche, oeffentliche
 // Leseseite ist server.js' /share/:token, kein Teil dieser (SSO-geschuetzten) SPA.
 async function openSharePanel(entry) {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch(`/api/entries/${entry.id}/share`);
   const data = await res.json();
   const links = data.links || [];
@@ -1806,16 +1830,7 @@ async function openSharePanel(entry) {
   `;
   document.getElementById("share-back-btn").addEventListener("click", () => openDetail(entry.id));
   detailContent.querySelectorAll(".share-copy").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      navigator.clipboard
-        .writeText(btn.dataset.url)
-        .then(() => {
-          const original = btn.textContent;
-          btn.textContent = "Kopiert!";
-          setTimeout(() => (btn.textContent = original), 1200);
-        })
-        .catch(() => {});
-    });
+    btn.addEventListener("click", () => stackCopy(btn, btn.dataset.url));
   });
   detailContent.querySelectorAll(".share-revoke").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1848,14 +1863,7 @@ async function openSharePanel(entry) {
       showError(errData.error || "Erstellen fehlgeschlagen");
     }
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 
 // Reuses the detail overlay's own content area rather than a separate modal, matching the
@@ -1984,13 +1992,7 @@ function editEntry(e) {
 }
 
 function closeDetailOverlay() {
-  overlay.classList.add("hidden");
-  if (detailKeydownHandler) {
-    overlay.removeEventListener("keydown", detailKeydownHandler);
-    detailKeydownHandler = null;
-  }
-  if (detailPreviouslyFocused && detailPreviouslyFocused.focus) detailPreviouslyFocused.focus();
-  detailPreviouslyFocused = null;
+  if (detailDlg) detailDlg.close();
 }
 
 window.togglePin = async (id, pinned) => {
@@ -2019,24 +2021,12 @@ window.deleteEntry = async (id, { portalVisible = false } = {}) => {
 };
 
 detailClose.addEventListener("click", closeDetailOverlay);
-// Close only on a genuine click on the backdrop — mousedown AND the resulting click both landing
-// on the backdrop itself. Checking the click target alone is wrong: selecting text inside the
-// dialog and releasing the mouse outside it also fires a click whose target is the backdrop,
-// which closes the dialog even though the user only meant to select text (same bug fixed in
-// doku.emha.app's dialog — see its openDialog/closeDialog for the identical pattern).
-let overlayMouseDownOnBackdrop = false;
-overlay.addEventListener("mousedown", (ev) => {
-  overlayMouseDownOnBackdrop = ev.target === overlay;
-});
-overlay.addEventListener("click", (ev) => {
-  if (overlayMouseDownOnBackdrop && ev.target === overlay) closeDetailOverlay();
-  overlayMouseDownOnBackdrop = false;
-});
+// Klick auf den Hintergrund schließt (nur wenn er dort begann) – das macht stackDialog.open.
 
 // Reuses the same detail overlay (focus trap, Escape-to-close, etc. already wired for entries) to
 // show the assistant's own unanswered-question log — a direct list of real KB gaps, not a guess.
 async function openGapsPanel() {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch("/api/assistant-log/gaps");
   const data = await res.json();
   const rows = (data.items || [])
@@ -2053,14 +2043,7 @@ async function openGapsPanel() {
     <p class="muted">Fragen, auf die der KI-Assistent keine passende Antwort in euren Einträgen gefunden hat — zeigt, was in den Einträgen noch fehlt.</p>
     ${rows || `<p class="muted">Keine offenen Lücken — der Assistent fand bisher zu jeder Frage etwas Passendes.</p>`}
   `;
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 document.getElementById("gaps-btn").addEventListener("click", () => {
   closeToolsMenu();
@@ -2070,14 +2053,14 @@ document.getElementById("gaps-btn").addEventListener("click", () => {
 // Same overlay-reuse pattern as openGapsPanel — a triage queue for entries with at least one 👎,
 // worst ratio first, so feedback collected on the detail view actually gets looked at somewhere.
 async function openLowFeedbackPanel() {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch("/api/entries-low-feedback");
   const data = await res.json();
   const rows = (data.items || [])
     .map(
       (e) => `
       <div class="result-row">
-        <button type="button" class="link-btn low-feedback-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
+        <button type="button" class="btn btn-ghost btn-sm know-title-btn low-feedback-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
         <span class="muted">${THUMBS_UP_ICON} ${e.helpful_count} · ${THUMBS_DOWN_ICON} ${e.not_helpful_count}</span>
       </div>`
     )
@@ -2090,14 +2073,7 @@ async function openLowFeedbackPanel() {
   detailContent.querySelectorAll(".low-feedback-open").forEach((btn) => {
     btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 document.getElementById("low-feedback-btn").addEventListener("click", () => {
   closeToolsMenu();
@@ -2107,7 +2083,7 @@ document.getElementById("low-feedback-btn").addEventListener("click", () => {
 // Triage-Liste für den Review-Zyklus: (zuletzt geprüft, sonst erstellt) + Kategorie-Intervall
 // liegt in der Vergangenheit. "Bestätigen" direkt in der Zeile, kein Umweg über den Eintrag.
 async function openReviewDuePanel() {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch("/api/entries-review-due");
   const data = await res.json();
   const rows = (data.items || [])
@@ -2115,7 +2091,7 @@ async function openReviewDuePanel() {
       (e) => `
       <div class="result-row">
         <span>
-          <button type="button" class="link-btn review-due-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
+          <button type="button" class="btn btn-ghost btn-sm know-title-btn review-due-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
           <span class="muted"> · ${escapeHtml(e.category)} · ${e.last_verified_at ? `zuletzt geprüft ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "noch nie geprüft"}${e.ticket_number ? ` · aus Ticket ${escapeHtml(e.ticket_number)}` : ""}</span>
         </span>
         <button type="button" class="btn btn-ghost review-due-confirm" data-id="${e.id}">Bestätigen</button>
@@ -2137,14 +2113,7 @@ async function openReviewDuePanel() {
       openReviewDuePanel();
     });
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 document.getElementById("review-due-btn").addEventListener("click", () => {
   closeToolsMenu();
@@ -2156,7 +2125,7 @@ document.getElementById("review-due-btn").addEventListener("click", () => {
 // Eintrag den Kunden aus der Liste wählen und speichern).
 const LINK_REASON_LABELS = { mehrdeutig: "! mehrdeutig", unbekannt: "? unbekannt" };
 async function openCustomerLinksPanel() {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch("/api/customer-links");
   const data = await res.json().catch(() => ({ issues: [] }));
   const rows = (data.issues || [])
@@ -2164,7 +2133,7 @@ async function openCustomerLinksPanel() {
       (i) => `
       <div class="result-row">
         <span>
-          <button type="button" class="link-btn customer-link-open" data-id="${i.entry_id}">${escapeHtml(i.title)}</button>
+          <button type="button" class="btn btn-ghost btn-sm know-title-btn customer-link-open" data-id="${i.entry_id}">${escapeHtml(i.title)}</button>
           <span class="muted"> · Kunde „${escapeHtml(i.customer)}“ · ${escapeHtml(LINK_REASON_LABELS[i.reason] || i.reason)}${
             i.reason === "mehrdeutig" && Array.isArray(i.candidates) && i.candidates.length
               ? ` (${i.candidates.map((c) => escapeHtml(c.name || c.id)).join(", ")})`
@@ -2193,14 +2162,7 @@ async function openCustomerLinksPanel() {
     openCustomerLinksPanel();
     runSearch();
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 document.getElementById("customer-links-btn").addEventListener("click", () => {
   closeToolsMenu();
@@ -2210,7 +2172,7 @@ document.getElementById("customer-links-btn").addEventListener("click", () => {
 // Prüfintervalle je Kategorie -- fehlt eine Zeile serverseitig, kommt "12" als Vorgabe zurück
 // (siehe /api/review-intervals in server.js), kein separater "noch nicht konfiguriert"-Zustand hier.
 async function openReviewIntervalsPanel() {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const res = await fetch("/api/review-intervals");
   const data = await res.json();
   const rows = (data.intervals || [])
@@ -2249,14 +2211,7 @@ async function openReviewIntervalsPanel() {
       }
     });
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 document.getElementById("review-intervals-btn").addEventListener("click", () => {
   closeToolsMenu();
@@ -2313,7 +2268,7 @@ importFile.addEventListener("change", async () => {
 // AI-parsed candidates from a non-CSV import (Excel/PDF/Text) — nothing here is written yet, this
 // is purely the review step. Reuses the detail overlay like the gaps/low-feedback panels.
 function openImportPreview(candidates, truncated, cached) {
-  const wasOpen = !overlay.classList.contains("hidden");
+  const wasOpen = detailDlg !== null;
   const rows = candidates
     .map(
       (c, i) => `
@@ -2362,14 +2317,7 @@ function openImportPreview(candidates, truncated, cached) {
       ev.target.disabled = false;
     }
   });
-  if (!wasOpen) {
-    detailPreviouslyFocused = document.activeElement;
-    overlay.classList.remove("hidden");
-  }
-  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
-  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
-  overlay.addEventListener("keydown", detailKeydownHandler);
-  detailClose.focus();
+  showDetailOverlay(wasOpen);
 }
 
 let searchTimeout;
@@ -2418,12 +2366,12 @@ aiSearchBtn.addEventListener("click", async () => {
     const sourcesHtml =
       data.sources && data.sources.length > 0
         ? `<div class="ai-sources">${data.sources
-            .map((s) => `<button type="button" class="link-btn" data-id="${s.id}">${escapeHtml(s.title)}</button>`)
+            .map((s) => `<button type="button" class="btn btn-ghost btn-sm ai-source" data-id="${s.id}">${escapeHtml(s.title)}</button>`)
             .join("")}${data.confidence ? `<span class="ai-confidence muted">${escapeHtml(data.confidence)}</span>` : ""}</div>`
         : "";
     aiAnswerBox.innerHTML =
       '<span class="ai-label">KI-Antwort</span>' + escapeHtml(data.answer).replace(/\n/g, "<br>") + sourcesHtml;
-    aiAnswerBox.querySelectorAll(".ai-sources .link-btn").forEach((btn) => {
+    aiAnswerBox.querySelectorAll(".ai-sources .ai-source").forEach((btn) => {
       btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
     });
   } catch (err) {
@@ -2522,7 +2470,7 @@ function addAssistantMessage(text, role, sources, confidence) {
     for (const s of sources) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "link-btn";
+      btn.className = "btn btn-ghost btn-sm ai-source";
       btn.textContent = s.title;
       btn.onclick = () => {
         closeAssistantPanel();

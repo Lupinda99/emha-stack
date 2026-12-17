@@ -42,8 +42,7 @@ function escapeHtml(str) {
   d.textContent = str ?? "";
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-const PLUS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+const PLUS_ICON = stackIcon("plus", 16);
 
 // Primäraktion im Kopf je aktivem Reiter (Monitor/Heartbeat/Alarmregel anlegen) -- Bauregel: SVG-
 // Plus + "<Objekt> anlegen", rechts im .view-header, statt "+ X" in der Werkzeugleiste darunter.
@@ -70,61 +69,44 @@ function fmtPct(v) {
 }
 
 async function api(path, opts) {
-  const res = await fetch(path, {
-    method: opts?.method || "GET",
-    headers: opts?.body ? { "content-type": "application/json" } : undefined,
-    body: opts?.body ? JSON.stringify(opts.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts?.method || "GET",
+      headers: opts?.body ? { "content-type": "application/json" } : undefined,
+      body: opts?.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
-const EYE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
-const COPY_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
-const CHECK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-
-// Masked-by-default field with reveal + copy — standing pattern for anything secret-shaped
-// (heartbeat URLs, webhook URLs) across the stack, same markup/behavior as doku's password fields.
-// `label` ist keine Kür: das Feld hat keine sichtbare Beschriftung (es steht in einer
-// Tabellenzelle oder unter einer Überschrift), und ohne Namen liest ein Screenreader nur
-// „Eingabefeld" vor — axe meldet das als kritischen Verstoß („label").
+// Maskiertes Feld mit Aufdecken + Kopieren — das Muster für alles Geheime (Heartbeat-, Webhook-Adressen) im Stack:
+// Aufdecken und Kopieren kommen aus shared/copy.js (stackReveal: aria-pressed, Wieder-Maskieren nach 30 s;
+// stackCopy: Häkchen + „Kopiert“, Ansage). `label` ist keine Kür: das Feld hat keine sichtbare Beschriftung
+// (es steht in einer Tabellenzelle oder unter einer Überschrift), ohne Namen liest ein Screenreader nur
+// „Eingabefeld“ vor.
 function maskedFieldHtml(id, value, label = "Verborgener Wert") {
   return `<div class="input-with-actions">
     <input id="${id}" type="password" class="mono" readonly aria-label="${escapeHtml(label)}" value="${escapeHtml(value || "")}">
-    <button type="button" class="btn-icon reveal-btn" data-target="${id}" title="Anzeigen">${EYE_ICON}</button>
-    <button type="button" class="btn-icon copy-btn" data-target="${id}" title="Kopieren">${COPY_ICON}</button>
+    <button type="button" class="btn-icon reveal-btn" data-target="${id}" aria-label="${escapeHtml(label)} anzeigen" title="Anzeigen">${stackIcon("eye", 14)}</button>
+    <button type="button" class="btn-icon copy-btn" data-target="${id}" aria-label="${escapeHtml(label)} kopieren" title="Kopieren">${stackIcon("copy", 14)}</button>
   </div>`;
 }
 function wireMaskedFields(scopeEl) {
   scopeEl.querySelectorAll(".reveal-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const input = document.getElementById(btn.dataset.target);
-      const showing = input.type === "text";
-      input.type = showing ? "password" : "text";
-      btn.classList.toggle("active", !showing);
-      btn.title = showing ? "Anzeigen" : "Verbergen";
-    });
+    stackReveal(btn, document.getElementById(btn.dataset.target));
   });
   scopeEl.querySelectorAll(".copy-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const input = document.getElementById(btn.dataset.target);
-      try {
-        await navigator.clipboard.writeText(input.value || "");
-        btn.innerHTML = CHECK_ICON;
-        setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
-      } catch {
-        btn.title = "Kopieren fehlgeschlagen";
-      }
-    });
+    btn.addEventListener("click", () => stackCopy(btn, () => document.getElementById(btn.dataset.target).value || ""));
   });
 }
 
 const STATE_LABELS = { up: "Betriebsbereit", down: "Gestört", flapping: "Instabil", unknown: "Unbekannt", paused: "Pausiert" };
-const STATE_BADGE = { up: "badge-ok", down: "badge-danger", flapping: "badge-warn", unknown: "", paused: "" };
+const STATE_BADGE = { up: "st-ok", down: "st-crit", flapping: "st-warn", unknown: "", paused: "" };
 // Zeichen vor dem Wort: der Zustand darf nie allein an der Farbe hängen (Bauregel „Status nie nur
 // per Farbe"). ✓ / ✕ / ! / – sind Schriftzeichen, keine Emojis, und werden vom Screenreader
 // übersprungen (aria-hidden) — der liest das Wort daneben.
@@ -133,7 +115,7 @@ const SEVERITY_SIGN = { critical: "✕", warning: "!", info: "i" };
 // „Kritisch" statt „Störung": derselbe Schweregrad trägt hier sowohl einen Ausfall als auch ein
 // Zertifikat, das in zwei Tagen abläuft — „Störung" wäre für das zweite schlicht falsch.
 const SEVERITY_WORDS = { critical: "Kritisch", warning: "Warnung", info: "Hinweis" };
-const SEVERITY_BADGE = { critical: "badge-danger", warning: "badge-warn", info: "badge-info" };
+const SEVERITY_BADGE = { critical: "st-crit", warning: "st-warn", info: "badge-info" };
 function signed(sign, word, badgeClass) {
   return `<span class="badge ${badgeClass || ""}"><span aria-hidden="true">${sign}</span> ${escapeHtml(word)}</span>`;
 }
@@ -477,7 +459,7 @@ async function renderOverview() {
 
   const disk = extra.disk;
   const diskHtml = disk
-    ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "status-fail" : disk.usedPercent >= 75 ? "status-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${fmtPct(disk.usedPercent)} belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
+    ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "st-text st-crit" : disk.usedPercent >= 75 ? "st-text st-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${fmtPct(disk.usedPercent)} belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
     : `<div><dt>Festplatte (Host)</dt><dd class="is-empty">nicht verfügbar (kein Host-Mount konfiguriert)</dd></div>`;
 
   const criticalCount = groups.filter((g) => g.severity === "critical").length;
@@ -548,7 +530,7 @@ async function renderOverview() {
                 const badge = m.state.state !== "up"
                   ? monitorStateBadge(m)
                   : warn
-                    ? signed("!", days != null && days <= 3 ? "Läuft sehr bald ab" : "Läuft bald ab", days != null && days <= 3 ? "badge-danger" : "badge-warn")
+                    ? signed("!", days != null && days <= 3 ? "Läuft sehr bald ab" : "Läuft bald ab", days != null && days <= 3 ? "st-crit" : "st-warn")
                     : stateBadge("up");
                 return `<tr>
                   <th scope="row" data-label="Host">${escapeHtml(m.name.replace("Zertifikat ", ""))}</th>
@@ -564,11 +546,13 @@ async function renderOverview() {
 
     <section class="card mt-5" aria-labelledby="ov-healthy">
       <h2 id="ov-healthy">Ohne Befund</h2>
-      <details class="healthy-details">
+      <details class="fold healthy-details">
         <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`}</summary>
-        <ul class="healthy-list">
-          ${healthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
-        </ul>
+        <div class="fold-body">
+          <ul class="healthy-list">
+            ${healthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
+          </ul>
+        </div>
       </details>
     </section>
 
@@ -579,7 +563,7 @@ async function renderOverview() {
         ${internal
           .map(
             (m) => `<li class="status-tile ${m.state.state === "up" ? "status-up" : "status-down"}">
-          <span class="dot ${m.state.state === "up" ? "is-ok" : "is-fail"}" aria-hidden="true"></span>
+          <span class="dot ${m.state.state === "up" ? "st-ok" : "st-crit"}" aria-hidden="true"></span>
           <span class="status-name">${escapeHtml(m.name)}</span>
           <span class="status-state"><span aria-hidden="true">${STATE_SIGN[m.state.state] || "–"}</span> ${escapeHtml(STATE_LABELS[m.state.state] || m.state.state)}</span>
           <span class="status-detail">${escapeHtml(m.state.lastDetail || "")}</span>
@@ -655,7 +639,6 @@ function openAckDialog(monitorId) {
         <option value="1440"${me.isAdmin ? "" : " selected"}>24 Stunden</option>
         <option value="10080">7 Tage</option>
       </select>${me.isAdmin ? "" : `<span class="hint">Ohne Frist quittieren dürfen nur Administratoren.</span>`}`)}
-      <p id="ack-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="ack-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Quittieren</button>
@@ -674,8 +657,7 @@ function openAckDialog(monitorId) {
       overlay.remove();
       render();
     } catch (err) {
-      overlay.querySelector("#ack-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -685,7 +667,6 @@ function openEscalateDialog(monitorId) {
     <h2>Alarm eskalieren</h2>
     <form id="escalate-form" class="field-group">
       ${field(`<label for="escalate-to">An wen</label>`, `<input id="escalate-to" required maxlength="120" placeholder="Rufbereitschaft / Name">`)}
-      <p id="escalate-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="escalate-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Eskalieren</button>
@@ -700,8 +681,7 @@ function openEscalateDialog(monitorId) {
       overlay.remove();
       render();
     } catch (err) {
-      overlay.querySelector("#escalate-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -745,7 +725,7 @@ async function renderMonitors() {
     const isFiltered = !!monitorsFilter.customerId;
     body.innerHTML = isFiltered
       ? `<div class="empty-state"><h2>Keine Monitore für diesen Kunden</h2><p>Anderen Kunden wählen oder den Filter zurücksetzen.</p><button type="button" class="btn btn-ghost" id="monitors-filter-reset">Filter zurücksetzen</button></div>`
-      : `<div class="empty-state"><h2>Keine Monitore</h2><p>Noch kein externer Monitor angelegt.</p>${can("status.monitore") ? `<button type="button" class="btn btn-primary" id="monitor-new-empty">Monitor anlegen</button>` : ""}</div>`;
+      : `<div class="empty-state"><h2>Keine Monitore</h2><p>Noch kein externer Monitor angelegt.</p>${can("status.monitore") ? `<button type="button" class="btn btn-secondary" id="monitor-new-empty">Monitor anlegen</button>` : ""}</div>`;
     document.getElementById("monitors-filter-reset")?.addEventListener("click", () => { monitorsFilter.customerId = ""; renderMonitors(); });
     document.getElementById("monitor-new-empty")?.addEventListener("click", () => openMonitorDialog(null));
     return;
@@ -763,7 +743,7 @@ async function renderMonitors() {
       <th scope="row" data-label="Name"><a class="row-link" href="#/monitors?monitor=${m.id}">${escapeHtml(m.name)}</a>${m.active ? "" : ` <span class="badge">Pausiert</span>`}</th>
       <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
       <td data-label="Typ">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
-      <td data-label="Zustand">${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "badge-warn")}` : ""}</td>
+      <td data-label="Zustand">${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "st-warn")}` : ""}</td>
       <td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td>
       <td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td>
       <td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td>
@@ -956,86 +936,14 @@ function collectMonitorConfig(kind) {
   return {};
 }
 
-// Jeder Dialog dieser App geht durch diese eine Funktion — Monitor, Heartbeat, Kunden,
-// Wartungsfenster, Störung, Kunden-Seite, Bestätigung. Deshalb reicht es, ARIA und Fokusfalle
-// genau hier zu ergänzen, statt an vierzehn Aufrufstellen.
-//
-// Die Fokusfalle selbst kommt aus /shared/dialog.js (`window.stackDialog.trap/release`). Fehlt
-// die Datei — etwa weil die Seite älter ausgeliefert wird —, greift die eigene Fassung darunter,
-// damit ein Dialog nie ohne Falle auskommt. Zurück kommt in beiden Fällen das Overlay-Element;
-// sein `.remove()` schließt den Dialog und gibt den Fokus an den Öffner zurück.
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-let dialogCounter = 0;
-
+// Jeder Dialog dieser App geht durch diese eine Funktion — Monitor, Heartbeat, Kunden, Wartungsfenster,
+// Störung, Kunden-Seite. Rahmen, ARIA, Fokusfalle, Esc, Klick daneben und Fokusrückgabe kommen aus
+// stackDialog.open (shared/dialog.js). Zurück kommt das Overlay-Element: `.querySelector` sucht im Dialog,
+// `.remove()` / `.close()` schließt ihn und gibt den Fokus an den Öffner zurück.
 function openDialog(html, options = {}) {
-  const labelId = `dialog-title-${++dialogCounter}`;
-  const overlay = document.createElement("div");
-  overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
-  const card = overlay.firstElementChild;
-  const heading = card.querySelector("h2, h3");
-  if (heading) {
-    heading.id = labelId;
-    card.setAttribute("aria-labelledby", labelId);
-  } else {
-    card.setAttribute("aria-label", options.label || "Dialog");
-  }
-
-  const previouslyFocused = document.activeElement;
-  const shared = window.stackDialog;
-  const focusables = () => Array.from(card.querySelectorAll(FOCUSABLE));
-
-  // Eigene Falle nur, wenn /shared/dialog.js fehlt.
-  function ownKeydown(e) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      overlay.remove();
-      return;
-    }
-    if (e.key !== "Tab") return;
-    const items = focusables();
-    if (items.length === 0) {
-      e.preventDefault();
-      card.focus();
-      return;
-    }
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && (document.activeElement === first || document.activeElement === card)) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }
-  if (!shared) overlay.addEventListener("keydown", ownKeydown);
-  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-  let downOnBackdrop = false;
-  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.remove(); });
-
-  // Die Aufrufer schließen mit overlay.remove() — deshalb hängt das Aufräumen genau daran und
-  // nicht an einem eigenen close(), das niemand riefe.
-  const nativeRemove = Element.prototype.remove.bind(overlay);
-  overlay.remove = () => {
-    if (shared) shared.release();
-    else {
-      overlay.removeEventListener("keydown", ownKeydown);
-      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
-    }
-    nativeRemove();
-  };
-
-  document.body.appendChild(overlay);
-  wireTableRegions(card);
-  // Fokus ins Panel setzt der Aufrufer (also hier), nicht die Bibliothek: nur hier ist bekannt,
-  // was das sinnvolle erste Element ist. `returnFocusTo` ist deshalb Pflicht — ohne die Angabe
-  // merkte sich die Falle ein Element IM Dialog.
-  (focusables()[0] || card).focus();
-  if (shared) shared.trap(card, { onClose: () => overlay.remove(), returnFocusTo: previouslyFocused });
-  return overlay;
+  const dlg = stackDialog.open(html, { label: options.label || "Dialog" });
+  wireTableRegions(dlg.card);
+  return dlg;
 }
 
 // Rückfragen laufen über den zentralen Baustein /shared/dialog.js (Bauregel 22) — keine
@@ -1054,14 +962,13 @@ async function openCustomersDialog() {
   let showInactive = false;
   const overlay = openDialog(`
     <h2>Kunden verwalten</h2>
-    <label class="chip mb-2">
-      <input type="checkbox" id="customers-show-inactive" class="mr-1">Inaktive anzeigen
-    </label>
+    <div class="toolbar">
+      <label class="switch-line"><input type="checkbox" role="switch" id="customers-show-inactive"> <span>Inaktive anzeigen (<span id="customers-inactive-count">0</span>)</span></label>
+    </div>
     <div id="customers-list"></div>
     <form id="customer-add-form" class="field-group mt-4">
       ${field(`<label for="customer-name">Neuer Kunde</label>`, `<input id="customer-name" required placeholder="Kunde Beispiel GmbH">`)}
       <p class="muted m-0">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
-      <p id="customer-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="customers-close">Schließen</button>
         <button type="submit" class="btn btn-primary" id="customer-submit-btn">Anlegen</button>
@@ -1077,6 +984,7 @@ async function openCustomersDialog() {
   function renderList() {
     const listEl = overlay.querySelector("#customers-list");
     const visible = customersCache.filter((c) => c.active || showInactive);
+    overlay.querySelector("#customers-inactive-count").textContent = String(customersCache.filter((c) => !c.active).length);
     listEl.innerHTML =
       visible.length === 0
         ? `<p class="muted">${showInactive ? "Keine Kunden." : "Noch keine Kunden."}</p>`
@@ -1117,8 +1025,7 @@ async function openCustomersDialog() {
           await loadCustomers();
           renderList();
         } catch (err) {
-          overlay.querySelector("#customer-error").textContent = err.message;
-          announceError(err.message);
+          stackDialog.fieldError(overlay, err.message);
         }
       })
     );
@@ -1143,8 +1050,7 @@ async function openCustomersDialog() {
       await loadCustomers();
       renderList();
     } catch (err) {
-      overlay.querySelector("#customer-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1296,9 +1202,7 @@ async function openMonitorDialog(monitor) {
       overlay.remove();
       render();
     } catch (err) {
-      overlay.querySelector("#mf-test-result").textContent = err.message;
-      overlay.querySelector("#mf-test-result").className = "flash-error";
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1311,12 +1215,12 @@ function factRow(label, value) {
   return `<div class="fact"><span>${escapeHtml(label)}</span><span>${value}</span></div>`;
 }
 const ISSUE_SEVERITY_WORDS = { fail: "Fehler", warn: "Warnung", info: "Hinweis" };
-const ISSUE_SEVERITY_BADGES = { fail: "badge-danger", warn: "badge-warn", info: "badge-info" };
+const ISSUE_SEVERITY_BADGES = { fail: "st-crit", warn: "st-warn", info: "badge-info" };
 
 function blacklistMetaHtml(meta) {
   const rows = [
-    ...meta.listed.map((l) => ({ label: l.label || l.zone, badge: "badge-danger", word: "Gelistet", note: l.code || "" })),
-    ...(meta.errors || []).map((e) => ({ label: e.label || e.zone, badge: "badge-warn", word: "Ohne Antwort", note: e.error || "" })),
+    ...meta.listed.map((l) => ({ label: l.label || l.zone, badge: "st-crit", word: "Gelistet", note: l.code || "" })),
+    ...(meta.errors || []).map((e) => ({ label: e.label || e.zone, badge: "st-warn", word: "Ohne Antwort", note: e.error || "" })),
     ...(meta.skipped || []).map((s) => ({ label: s.label || s.zone, badge: "", word: "Nicht abfragbar", note: s.reason || "" })),
   ];
   return `<div class="facts">${factRow("Geprüfte IP", `<span class="mono">${escapeHtml(meta.ip || "—")}</span>`)}${factRow("Listen mit Antwort", String(meta.checked ?? "—"))}</div>
@@ -1389,7 +1293,7 @@ function smtpMetaHtml(meta) {
 
 const DMARC_RESULT_WORDS = { pass: "bestanden", fail: "durchgefallen", none: "fehlt", softfail: "softfail", neutral: "neutral", temperror: "Fehler", permerror: "Fehler", policy: "Richtlinie", other: "sonstiges" };
 function dmarcResultBadge(result) {
-  return result === "pass" ? signed("✓", "bestanden", "badge-ok") : signed("✕", DMARC_RESULT_WORDS[result] || result, "badge-danger");
+  return result === "pass" ? signed("✓", "bestanden", "st-ok") : signed("✕", DMARC_RESULT_WORDS[result] || result, "st-crit");
 }
 function dmarcMetaHtml(meta) {
   const pol = meta.policy || {};
@@ -1435,7 +1339,7 @@ async function openMonitorDetail(id) {
   const m = await api(`/api/monitors/${id}`);
   const overlay = openDialog(`
     <h2>${escapeHtml(m.name)}</h2>
-    <p>${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
+    <p>${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` <span class="badge st-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
     <div class="table-wrap mt-3 mb-3 mx-0">${sparklineSvg(m.recentChecks)}</div>
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
@@ -1513,7 +1417,6 @@ function openTicketRefDialog(m) {
     <p class="muted">Nummer oder Adresse des Tickets zu „${escapeHtml(m.name)}".${m.ticketRef ? " Leer speichern entfernt die Verknüpfung." : ""}</p>
     <form id="ticket-form" class="field-group">
       ${field(`<label for="ticket-ref">Ticket</label>`, `<input id="ticket-ref" maxlength="200" value="${escapeHtml(m.ticketRef || "")}" placeholder="T-1042">`)}
-      <p id="ticket-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="ticket-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -1526,9 +1429,7 @@ function openTicketRefDialog(m) {
     const ref = overlay.querySelector("#ticket-ref");
     // Ohne bestehende Verknüpfung gibt es nichts zu entfernen: ein leeres Feld ist dann ein Fehler, kein stilles Speichern.
     if (!ref.value.trim() && !m.ticketRef) {
-      overlay.querySelector("#ticket-error").textContent = "Bitte eine Ticketnummer oder -adresse eintragen.";
-      ref.setAttribute("aria-invalid", "true");
-      ref.focus();
+      stackDialog.fieldError(overlay, "Bitte eine Ticketnummer oder -adresse eintragen.", ref);
       return;
     }
     try {
@@ -1536,8 +1437,7 @@ function openTicketRefDialog(m) {
       overlay.remove();
       render();
     } catch (err) {
-      overlay.querySelector("#ticket-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1552,7 +1452,7 @@ async function renderHeartbeats() {
   if (activeTab === "heartbeats") setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
   const body = document.getElementById("hb-body");
   if (data.monitors.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p>${can("status.monitore") ? `<button type="button" class="btn btn-primary" id="heartbeat-new-empty">Heartbeat anlegen</button>` : ""}</div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p>${can("status.monitore") ? `<button type="button" class="btn btn-secondary" id="heartbeat-new-empty">Heartbeat anlegen</button>` : ""}</div>`;
     document.getElementById("heartbeat-new-empty")?.addEventListener("click", () => openHeartbeatDialog(null));
     return;
   }
@@ -1631,15 +1531,7 @@ async function openHeartbeatUrlDialog(id) {
   `);
   wireMaskedFields(overlay);
   overlay.querySelectorAll("[data-snippet]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(data.snippets[btn.dataset.snippet] || "");
-        btn.textContent = "Kopiert";
-        setTimeout(() => (btn.textContent = "Mit Adresse kopieren"), 1200);
-      } catch {
-        btn.textContent = "Kopieren fehlgeschlagen";
-      }
-    });
+    btn.addEventListener("click", () => stackCopy(btn, data.snippets[btn.dataset.snippet] || ""));
   });
   overlay.querySelector("#hb-url-close").addEventListener("click", () => overlay.remove());
 }
@@ -1689,7 +1581,7 @@ async function renderAlerts() {
             (c) => `<tr>
           <td>${escapeHtml(c.name)}${c.hint ? `<div class="small muted">${escapeHtml(c.hint)}</div>` : ""}</td>
           <td>${escapeHtml(c.typeLabel || c.type)}</td>
-          <td>${c.active ? signed("✓", "aktiv", "badge-ok") : signed("–", "abgeschaltet", "badge")}</td>
+          <td>${c.active ? signed("✓", "aktiv", "st-ok") : signed("–", "abgeschaltet", "")}</td>
           <td><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
         </tr>`
           )
@@ -1723,7 +1615,7 @@ async function renderAlerts() {
         ${log.log
           .slice(0, 50)
           .map(
-            (l) => `<tr><td class="mono">${fmtDate(l.ts)}</td><td>${escapeHtml(LOG_KIND_LABELS[l.kind] || l.kind)}</td><td>${l.success ? signed("✓", "erfolgreich", "badge-ok") : signed("✕", "fehlgeschlagen", "badge-danger")}</td><td>${escapeHtml(l.detail || "")}</td></tr>`
+            (l) => `<tr><td class="mono">${fmtDate(l.ts)}</td><td>${escapeHtml(LOG_KIND_LABELS[l.kind] || l.kind)}</td><td>${l.success ? signed("✓", "erfolgreich", "st-ok") : signed("✕", "fehlgeschlagen", "st-crit")}</td><td>${escapeHtml(l.detail || "")}</td></tr>`
           )
           .join("")}
       </tbody></table></div>`
@@ -1784,7 +1676,6 @@ function openRuleDialog(monitors, channels, rule = null) {
       ${field(`<label for="rule-escalate">Eskalation nach (Minuten, optional)</label>`, `<input id="rule-escalate" type="number" min="1" max="10080" step="1" value="${rule && rule.escalateAfterMinutes ? rule.escalateAfterMinutes : ""}">`)}
       ${field(`<label for="rule-repeat">Wiederholung alle (Minuten, optional)</label>`, `<input id="rule-repeat" type="number" min="1" max="10080" step="1" value="${rule && rule.repeatMinutes ? rule.repeatMinutes : ""}">`)}
       <p class="muted">Quittierte Alarme und Alarme im Wartungsfenster werden weder wiederholt noch eskaliert.</p>
-      <p id="rule-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rule-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${rule ? "Speichern" : "Anlegen"}</button>
@@ -1806,8 +1697,7 @@ function openRuleDialog(monitors, channels, rule = null) {
       overlay.remove();
       renderAlerts();
     } catch (err) {
-      overlay.querySelector("#rule-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1852,7 +1742,7 @@ async function renderMaintenance() {
           : incidents.incidents
               .map(
                 (i) => `<div class="card card-sm mb-3">
-          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "badge-ok" : "badge-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${can("status.wartung") && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
+          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "st-ok" : "st-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${can("status.wartung") && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
           <div class="stack-sm mt-2">${i.updates.map((u) => `<div class="muted mono text-xs">${fmtDate(u.ts)} — ${escapeHtml(INCIDENT_STATUS_LABELS[u.status] || u.status)}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
         </div>`
               )
@@ -1901,7 +1791,6 @@ function openWindowDialog(monitors) {
       )}
       ${field(`<label for="win-kind">Art</label>`, `<select id="win-kind"><option value="once">Einmalig</option><option value="weekly">Wöchentlich</option></select>`)}
       <div id="win-kind-fields" class="field-row"></div>
-      <p id="win-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="win-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -1945,8 +1834,7 @@ function openWindowDialog(monitors) {
       overlay.remove();
       renderMaintenance();
     } catch (err) {
-      overlay.querySelector("#win-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -2001,25 +1889,23 @@ function openIncidentUpdateDialog(id) {
 async function renderPublicPages() {
   await loadCustomers();
   const [pages, monitorsData] = await Promise.all([api("/api/public-pages"), api("/api/monitors?summary=0")]);
-  view.innerHTML = `
-    <div class="toolbar mb-4"><span class="spacer"></span>${can("status.statusseiten") ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
-    <div id="pages-body"></div>
-  `;
+  view.innerHTML = `<div id="pages-body"></div>`;
   // Locked monitors (this stack's own internal services, TLS-cert watches, the backup heartbeat)
   // never belong on a customer-facing page — offering them here would make it one accidental
   // checkbox away from exposing internal infrastructure to a customer.
   const selectableMonitors = monitorsData.monitors.filter((m) => !m.locked);
-  if (can("status.statusseiten")) document.getElementById("add-page-btn").addEventListener("click", () => openPageDialog(selectableMonitors));
+  // Die Anlegen-Aktion steht im Kopf (wie bei Monitoren und Heartbeats); der Leerzustand führt sie als Sekundärknopf.
+  if (activeTab === "public") setHeaderAction(can("status.statusseiten") ? { label: "Kunden-Statusseite anlegen", onClick: () => openPageDialog(selectableMonitors) } : null);
   const body = document.getElementById("pages-body");
   if (pages.pages.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Keine Kunden-Statusseiten</h2><p>Eine öffentliche Seite zeigt nur freigegebene Monitore mit freundlichen Namen — ohne Anmeldung.</p>${can("status.statusseiten") ? `<button type="button" class="btn btn-primary" id="page-new-empty">Kunden-Statusseite anlegen</button>` : ""}</div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Keine Kunden-Statusseiten</h2><p>Eine öffentliche Seite zeigt nur freigegebene Monitore mit freundlichen Namen — ohne Anmeldung.</p>${can("status.statusseiten") ? `<button type="button" class="btn btn-secondary" id="page-new-empty">Kunden-Statusseite anlegen</button>` : ""}</div>`;
     document.getElementById("page-new-empty")?.addEventListener("click", () => openPageDialog(selectableMonitors));
     return;
   }
   body.innerHTML = pages.pages
     .map(
       (p) => `<div class="card card-sm mb-3">
-      <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge badge-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
+      <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge st-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
         ${can("status.statusseiten") ? `<button class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
       </div>
       <div class="mt-2 mw-420">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
@@ -2070,7 +1956,6 @@ function openPageDialog(monitors) {
       )}
       <label class="check"><input type="checkbox" id="page-operator-logo" checked> Logo des IT-Betriebs zeigen („betreut von …“)</label>
       <p class="muted">Nur Monitore dieses Kunden oder ohne Kunde (gemeinsame Infrastruktur) lassen sich zeigen.</p>
-      <p id="page-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="page-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -2093,8 +1978,7 @@ function openPageDialog(monitors) {
       renderPublicPages();
     } catch (err) {
       // z. B. „Monitor gehört zu einem anderen Kunden als die Statusseite"
-      overlay.querySelector("#page-error").textContent = err.message;
-      announceError(err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -2154,7 +2038,6 @@ async function renderReports() {
           ${field(`<label for="sla-from">Von</label>`, `<input id="sla-from" type="date">`)}
           ${field(`<label for="sla-to">Bis</label>`, `<input id="sla-to" type="date">`)}
         </div>
-        <p id="sla-error" class="field-error"></p>
         <div class="actions mt-3">
           <button type="submit" class="btn btn-primary">Als PDF herunterladen</button>
           <button type="button" class="btn btn-secondary" id="sla-preview-btn">Vorschau anzeigen</button>
@@ -2178,30 +2061,30 @@ async function renderReports() {
       const fromValue = document.getElementById("sla-from").value;
       const toValue = document.getElementById("sla-to").value;
       // Ohne beide Tage oder mit Ende vor Beginn gibt es keinen Zeitraum — vorab melden statt NaN an den Server zu schicken.
-      if (!fromValue || !toValue) return { error: "Bitte „Von“ und „Bis“ wählen." };
-      if (toValue < fromValue) return { error: "„Bis“ liegt vor „Von“." };
+      if (!fromValue || !toValue) return { error: "Bitte „Von“ und „Bis“ wählen.", field: fromValue ? "sla-to" : "sla-from" };
+      if (toValue < fromValue) return { error: "„Bis“ liegt vor „Von“.", field: "sla-to" };
       const toDay = local(toValue);
       return { from: local(document.getElementById("sla-from").value).getTime(), to: new Date(toDay.getFullYear(), toDay.getMonth(), toDay.getDate() + 1).getTime() };
     }
     return slaPresetRange(presetSelect.value);
   }
 
-  const slaError = document.getElementById("sla-error");
-  document.getElementById("sla-form").addEventListener("submit", (ev) => {
+  const slaForm = document.getElementById("sla-form");
+  slaForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const customerId = document.getElementById("sla-customer").value;
-    if (!customerId) { slaError.textContent = "Bitte Kunden wählen."; return; }
-    slaError.textContent = "";
-    const { from, to, error } = computeRange();
-    if (error) { slaError.textContent = error; return; }
+    if (!customerId) { stackDialog.fieldError(slaForm, "Bitte Kunden wählen.", "sla-customer"); return; }
+    stackDialog.clearFieldError(slaForm);
+    const { from, to, error, field } = computeRange();
+    if (error) { stackDialog.fieldError(slaForm, error, field); return; }
     window.open(`/api/sla?customerId=${customerId}&from=${from}&to=${to}&format=pdf`, "_blank");
   });
   document.getElementById("sla-preview-btn").addEventListener("click", async () => {
     const customerId = document.getElementById("sla-customer").value;
-    if (!customerId) { slaError.textContent = "Bitte Kunden wählen."; return; }
-    slaError.textContent = "";
-    const { from, to, error } = computeRange();
-    if (error) { slaError.textContent = error; return; }
+    if (!customerId) { stackDialog.fieldError(slaForm, "Bitte Kunden wählen.", "sla-customer"); return; }
+    stackDialog.clearFieldError(slaForm);
+    const { from, to, error, field } = computeRange();
+    if (error) { stackDialog.fieldError(slaForm, error, field); return; }
     const previewEl = document.getElementById("sla-preview");
     previewEl.innerHTML = `<div class="skeleton-line"></div>`;
     try {
@@ -2251,9 +2134,18 @@ function resolveCustomerParam(raw) {
 let pendingCustomerParam = "";
 let pendingMonitorId = null;
 
+// Adresse der Form #/xyz, die keine Ansicht dieser App ist (Tippfehler, altes Lesezeichen): Hinweis und
+// Rückfall auf die Übersicht (RA-01). Sprungmarken wie #main (Skip-Link) sind keine Routen.
+function isUnknownRoute(path) {
+  if (!/^#\//.test(location.hash || "")) return false;
+  const tab = path.split("/")[0];
+  return tab !== "" && !TABS.includes(tab) && tab !== "kunden" && tab !== "monitore";
+}
+
 function applyDeepLink() {
   const { path, params } = deepLinkParams();
   const tab = path.split("/")[0];
+  if (isUnknownRoute(path) && window.stackShell) { window.stackShell.unknownRoute({ home: "#/overview" }); return; }
   if (TABS.includes(tab)) activeTab = tabAllowed(tab) ? tab : "overview";
   else if (tab === "kunden" || tab === "monitore") activeTab = "monitors";
   pendingCustomerParam = params.get("customer") || "";
@@ -2283,6 +2175,7 @@ function handleHashNavigation() {
   const { path, params } = deepLinkParams();
   const monitor = params.get("monitor");
   const customer = params.get("customer");
+  if (isUnknownRoute(path) && window.stackShell) { window.stackShell.unknownRoute({ home: "#/overview" }); return; }
   if (customer) pendingCustomerParam = customer;
   const targetTab = TABS.includes(path) ? path : (path === "" ? "overview" : activeTab);
   if (monitor && /^\d+$/.test(monitor)) {

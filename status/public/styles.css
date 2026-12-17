@@ -111,12 +111,7 @@
   flex-wrap: wrap;
 }
 
-/* „n Dienste ohne Befund" — zugeklappt eine Zeile, aufgeklappt die Liste. */
-.healthy-details > summary {
-  cursor: pointer;
-  font-weight: var(--fw-semibold);
-  padding: var(--space-2) 0;
-}
+/* „n Dienste ohne Befund" — zugeklappt eine Zeile (details.fold), aufgeklappt die Liste. */
 .healthy-list {
   list-style: none;
   margin: var(--space-2) 0 0;
@@ -140,7 +135,8 @@
    `<th scope="row">` — er IST die Zeilenüberschrift, und ein Screenreader
    benennt damit jede Zelle der Zeile. Diese Regel deckt beide Zellarten ab und
    macht status unabhängig davon, wann die Korrektur in tokens.css landet. */
-.data-table tbody tr:has(> :is(td, th) > .row-link) { position: relative; }
+.data-table tbody tr:has(> td > .row-link),
+.data-table tbody tr:has(> th > .row-link) { position: relative; }
 
 /* --- Tabellen auf dem Telefon ----------------------------------------------
    Waagerechtes Schieben ist auf 390 px keine Lesehilfe. Tabellen mit
@@ -165,7 +161,8 @@
     padding: var(--space-3);
     margin-bottom: var(--space-3);
   }
-  .data-table.is-cards :is(td, th) {
+  .data-table.is-cards td,
+  .data-table.is-cards th {
     display: flex;
     gap: var(--space-3);
     align-items: baseline;
@@ -174,7 +171,8 @@
     padding: 2px 0;
     text-align: left;
   }
-  .data-table.is-cards :is(td, th)::before {
+  .data-table.is-cards td::before,
+  .data-table.is-cards th::before {
     content: attr(data-label);
     color: var(--muted);
     font-size: var(--fs-xs);

@@ -36,14 +36,14 @@ function queueStatusLabel(item) {
     case "zu-gross": return `✕ zu groß (max. ${formatFileSize(ATTACHMENT_MAX_BYTES)})`;
     case "laeuft": return "… lädt hoch";
     case "fertig": return "✓ hochgeladen";
-    case "fehler": return `✕ ${item.error || "Fehler"}`;
+    case "fehler": return `✕ ${item.error || "Hochladen fehlgeschlagen"}`;
     default: return "– wartet";
   }
 }
 
 function queueStatusTone(item) {
-  if (item.status === "fertig") return "badge-ok";
-  if (item.status === "zu-gross" || item.status === "fehler") return "badge-danger";
+  if (item.status === "fertig") return "st-ok";
+  if (item.status === "zu-gross" || item.status === "fehler") return "st-crit";
   return "";
 }
 

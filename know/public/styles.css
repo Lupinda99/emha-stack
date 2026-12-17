@@ -3,7 +3,7 @@
    .btn-icon, .muted, .tag und die Schaltflächen kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-main { display: flex; flex-direction: column; gap: var(--space-5); }
+#main { display: flex; flex-direction: column; gap: var(--space-5); }
 
 /* --- Ansichtskopf -----------------------------------------------------------
    .view-header selbst kommt aus shared/tokens.css. H1 „Wissen" links,
@@ -39,25 +39,11 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   font-size: var(--fs-sm);
 }
 
-textarea, input, select { width: 100%; margin-top: 5px; }
-label { display: block; margin-top: var(--space-3); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
-
-/* Der native Auswahlknopf im Dateifeld übernimmt die Feldgestaltung nicht —
-   also ausdrücklich, damit er nicht als OS-Fremdkörper dasteht. */
-input[type="file"] { padding: var(--space-1); cursor: pointer; }
-input[type="file"]::file-selector-button {
-  font-family: inherit;
-  font-size: var(--fs-sm);
-  padding: 0.45rem 0.9rem;
-  margin-right: 0.7rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out);
-}
-input[type="file"]::file-selector-button:hover { border-color: var(--accent-solid); }
+/* Felder und Beschriftungen im Erfassen-Bereich, in Dialogen und im Assistenten (Rohelemente nur über :where, Playbook). */
+:where(.composer-body, .dialog-card, .assistant-panel) :where(textarea),
+:where(.composer-body, .dialog-card, .assistant-panel) :where(input),
+:where(.composer-body, .dialog-card, .assistant-panel) :where(select) { width: 100%; margin-top: 5px; }
+:where(.composer-body, .dialog-card, .assistant-panel) :where(label) { display: block; margin-top: var(--space-3); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
 
 .actions { margin-top: var(--space-4); display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 
@@ -84,20 +70,12 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
   font-size: var(--fs-sm);
 }
 .duplicates ul { margin: var(--space-1) 0 0; padding-left: 1.2rem; }
-.duplicates .link-btn { color: var(--accent); }
 
-/* Text, der eine Schaltfläche ist (öffnet etwas auf der Seite), aber kein Link
-   sein soll — bleibt mit der Tastatur erreichbar, ohne Navigation vorzutäuschen. */
-.link-btn {
-  appearance: none;
-  -webkit-appearance: none;
-  border: none;
-  background: none;
-  margin: 0;
-  padding: 0;
-  font: inherit;
-  cursor: pointer;
-}
+/* Titel-Knöpfe in Listen (.btn.btn-ghost): lange Titel brechen um und stehen linksbündig. Nur Anordnung, kein Aussehen. */
+.know-title-btn { white-space: normal; text-align: left; justify-content: flex-start; height: auto; }
+.know-ico { vertical-align: -0.15em; margin-right: 0.3rem; }
+/* „+n“ hinter den ersten drei Tags eines Treffers (Titel nennt den Rest). */
+.tag-more { font-size: var(--fs-2xs); font-family: var(--font-mono); margin: var(--space-1) var(--space-1) 0 0; }
 
 /* --- Suchen: Werkzeugleiste (Regel 3) --------------------------------------
    Suche zuerst und am breitesten (bis ~480 px), dann „Mit KI fragen", zwei
@@ -155,22 +133,9 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 }
 .chip-remove:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
 
-/* "Weitere Tags"-Popover: eigenständiges kleines Dialogfenster (kein <dialog>-Element, damit der
-   bestehende Fokusfallen-Mechanismus wie beim Detail-Overlay wiederverwendet werden kann), zentriert
-   unter der Filterleiste statt als Vollbild-Overlay -- ist keine große Eingabemaske wie die Detail-/
-   Bearbeiten-Ansicht, sondern eine schnelle Nachschlageliste. */
-.popover {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 12vh;
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
-}
+/* "Weitere Tags": kleiner Dialog (stackDialog.open, className popover-inner) mit eigener Suche, eine schnelle Nachschlageliste. */
 .popover-inner {
-  width: min(360px, calc(100vw - 2rem));
+  max-width: min(360px, calc(100vw - 2rem));
   max-height: 60vh;
   overflow-y: auto;
 }
@@ -229,8 +194,8 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
   color: var(--accent);
 }
 .ai-answer .ai-sources { margin-top: var(--space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-.ai-answer .ai-sources .link-btn,
-.assistant-msg-sources .link-btn {
+.ai-answer .ai-sources .ai-source,
+.assistant-msg-sources .ai-source {
   font-size: var(--fs-xs);
   color: var(--accent);
   background: var(--accent-wash-strong);
@@ -390,7 +355,7 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 }
 
 /* Wörtliche Befehle, Pfade und Werte in den Lösungsschritten. */
-code {
+:where(.detail-card, .md-preview, .preview-card, .ai-answer, .assistant-panel, .portal-section) code {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -401,8 +366,6 @@ code {
 .links-list { margin: var(--space-1) 0 var(--space-3); }
 .link-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0.3rem 0; }
 .link-row .link-open { color: var(--accent); text-align: left; }
-.link-row .link-remove { color: var(--muted); font-size: var(--fs-md); }
-.link-row .link-remove:hover { color: var(--danger); }
 .link-add-row { display: flex; gap: var(--space-2); }
 .link-add-row input { flex: 1; margin: 0; }
 
@@ -464,8 +427,6 @@ code {
 .attachment-row { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
 .attachment-row a { color: var(--accent); text-decoration: none; }
 .attachment-row a:hover { text-decoration: underline; }
-.attachment-row .attachment-delete { font-size: var(--fs-md); }
-.attachment-row .attachment-delete:hover { color: var(--danger); background: none; }
 
 .import-preview-list {
   margin-top: var(--space-4);
@@ -592,9 +553,8 @@ code {
 .portal-note { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .portal-note p { margin: 0 0 var(--space-1); }
 .portal-search-results { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: 2px; }
-.portal-search-results .link-btn { text-align: left; }
 .portal-pick { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; display: grid; gap: var(--space-1); }
 .portal-hidden { margin-top: var(--space-4); }
-.portal-hidden .link-btn { margin: 0 var(--space-1); }
+.portal-hidden .btn { margin: 0 var(--space-1); }
 .portal-section .small, .portal-grid .small, .portal-pick .small { font-size: var(--fs-xs); }
 #know-tabs { margin-bottom: var(--space-3); }
