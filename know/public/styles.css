@@ -345,6 +345,9 @@
   margin: var(--space-1) var(--space-1) 0 0;
 }
 
+/* Tag-Zeile im Eintrag: Abstand zum Text darunter (die Tags tragen nur einen Abstand nach oben). */
+.entry-tags { margin-bottom: var(--space-4); }
+
 /* Kundenbindung liest als Herkunft, nicht als Stichwort -- deshalb gefüllt statt umrandet wie
    die technischen Tags, mit denen sie sonst optisch verschmelzen würde. */
 .customer-tag {

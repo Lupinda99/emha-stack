@@ -1507,7 +1507,7 @@ async function openDetail(id) {
       <span>${verifiedLine}</span>
       ${canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="verify-btn">Als geprüft markieren</button>` : ""}
     </div>
-    <div>${tags}</div>
+    ${tags ? `<div class="entry-tags">${tags}</div>` : ""}
     ${e.context ? `<p><strong>${escapeHtml(tInfo.contextLabel)}:</strong></p>${renderMarkdown(e.context)}` : ""}
     <p><strong>${escapeHtml(tInfo.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong></p>
     <ol class="${isChecklist ? "checklist" : ""}">${steps}</ol>
