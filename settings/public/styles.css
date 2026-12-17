@@ -76,6 +76,7 @@
 /* Werkzeuge: Kundenstamm (Einstellungen links, Tags rechts; schmal untereinander) und darunter
    die Karten der übrigen Apps. */
 .tool-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
+.sys-zweck { max-width: 44ch; }  /* Schlüsselrotation: lange Zweck-Texte brechen früh um, die Zustandsspalte bleibt im Bild (W3 RA-11) */
 .tool-columns h3, .tool-card h3 { margin: 0; font-size: var(--fs-md); }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); align-items: stretch; }
 .tool-card { display: flex; flex-direction: column; }

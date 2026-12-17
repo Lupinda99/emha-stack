@@ -24,7 +24,9 @@ const ROWS = [
 test("Zeilen: Zustand immer mit Zeichen und Wort, Daten deutsch, Zweck maskiert", () => {
   const html = UI.rowsHtml(ROWS, escapeHtml);
   assert.match(html, /badge st-warn">! fällig</);
-  assert.match(html, /badge st-ok">✓ aktuell</);
+  // „ok ist leise“: gesund = gedämpfter Text ohne Pille, Pillen nur für Abweichungen.
+  assert.match(html, /st-text st-ok is-quiet">✓ aktuell</);
+  assert.doesNotMatch(html, /badge st-ok/);
   assert.match(html, />– nur bei Verdacht</);
   assert.match(html, />– nicht protokolliert</);
   assert.match(html, /01\.09\.2025/);
@@ -43,6 +45,10 @@ test("Zusammenfassung, Filter, Tabelle mit data-table, leere Auswahl", () => {
   assert.match(s, /✓ 1 aktuell/);
   assert.match(s, /– 1 nicht protokolliert/);
   assert.match(UI.summaryHtml({ total: 2, faellig: 0, ok: 2, ohneIntervall: 0, offen: 0 }), /✓ nichts fällig/);
+  // RA-11: die Zusammenfassung und die vorgewählte Auswahl sagen dasselbe, Zahl in der Auswahl.
+  assert.equal(UI.filterLabel(ROWS, UI.FILTERS[0]), "Fällig oder nicht protokolliert (2)");
+  assert.equal(UI.filterLabel(ROWS, UI.FILTERS[1]), "Alle (4)");
+  assert.doesNotMatch(UI.FILTERS.map((f) => f[1]).join(" "), /Aufmerksamkeit/);
   assert.deepEqual(UI.filterRows(ROWS, "faellig").map((r) => r.name), ["TICKETS_ALERTS_SECRET"]);
   assert.equal(UI.filterRows(ROWS, "").length, 4);
   assert.match(UI.tableHtml(ROWS, escapeHtml), /<table class="data-table">/);
