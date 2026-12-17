@@ -787,6 +787,8 @@ function setModuleHeader() {
   setHeader({
     crumbs: [SERVICE_DESK_CRUMB, { label: TAB_WORD[tab] }],
     title: info.label,
+    // Board und Planung im Tab-Titel nennen („Board · Alle Tickets · Service Desk"); die Liste bleibt beim Umfang.
+    docTitle: tab === "tickets" ? "" : `${TAB_WORD[tab]} · ${info.label}`,
     status: moduleStatusParts(),
     primary: can("tickets.anlegen") ? { id: "hdr-new-ticket", label: "Ticket anlegen", icon: PLUS_ICON } : null,
     tabs: window.ticketsWorkShell.listTabs(tab, currentQuery),
@@ -3307,7 +3309,7 @@ async function renderTicketDetail(id) {
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning }),
     menuLabel: "Aktionen",
   });
-  document.title = `${t.label} ${t.title} · ${APP_TITLE}`;
+  document.title = [`${t.label} ${t.title}`, APP_TITLE, (window.stack && window.stack.name) || ""].filter(Boolean).join(" · ");
 
   const slaRow = (label, s) => {
     if (!s || !s.dueAt) return "";
