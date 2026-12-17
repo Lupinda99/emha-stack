@@ -288,6 +288,9 @@
     stampEntry();
     if (location.hash && location.hash !== canonical) history.replaceState(history.state, "", canonical);
     renderNav(section);
+    // Tab-Titel je Unterreiter: das Protokoll hat zwei Ansichten unter einer H1.
+    if (section.id === "protokoll" && location.hash.replace(/^#\/?/, "").split("/")[1] === "alle") titleEl.setAttribute("data-view-title", "Protokoll aller Apps");
+    else titleEl.removeAttribute("data-view-title");
     titleEl.textContent = section.title;
     introEl.textContent = section.intro;
     actionsEl.innerHTML = "";
@@ -324,10 +327,10 @@
   // eine persönliche Seite gibt. Hier bleibt, was nur settings weiß: die eigenen Rechte aus den Rollen.
   async function renderKonto() {
     view.innerHTML =
-      '<section class="card stack"><h2>Persönliche Angaben und Benachrichtigungen</h2>' +
+      '<div class="stack-lg"><section class="card stack"><h2>Persönliche Angaben und Benachrichtigungen</h2>' +
       '<p class="muted">Name, E-Mail-Adresse, Passwort, Abwesenheit und die Wahl, welche Ereignisse dich per E-Mail oder in der App erreichen, pflegst du in deinem Profil.</p>' +
       '<div class="form-actions"><a class="btn btn-primary" href="#" data-link="profile">Profil bearbeiten</a></div></section>' +
-      '<section class="card stack" id="my-perms"><h2>Rechte in den Apps</h2><p class="muted">' + stackText.LOADING + "</p></section>";
+      '<section class="card stack" id="my-perms"><h2>Rechte in den Apps</h2><p class="muted">' + stackText.LOADING + "</p></section></div>";
     if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
     await renderMyPermissions();
   }
@@ -572,8 +575,8 @@
     const inv = e.inventory || {};
     const last = e.lastRekey;
     return (
-      '<details class="fold card" id="encryption-card"' + (e.level === "ok" ? "" : " open") + '><summary>Verschlüsselung der Geheimnisse <span class="fold-count">' + encryptionBadge(e) + "</span></summary>" +
-      '<p class="muted small">Passwörter und Schlüssel werden mit AES-256-GCM verschlüsselt gespeichert. Nach einem Schlüsseltausch (Anleitung: Betriebshandbuch „Schlüsselrotation“) werden alle Werte beim Neustart automatisch unter den neuen Schlüssel gebracht — oder hier von Hand.</p>' +
+      '<details class="fold" id="encryption-card"' + (e.level === "ok" ? "" : " open") + '><summary>Verschlüsselung der Geheimnisse <span class="fold-count">' + encryptionBadge(e) + "</span></summary>" +
+      '<div class="fold-body stack"><p class="muted small">Passwörter und Schlüssel werden mit AES-256-GCM verschlüsselt gespeichert. Nach einem Schlüsseltausch (Anleitung: Betriebshandbuch „Schlüsselrotation“) werden alle Werte beim Neustart automatisch unter den neuen Schlüssel gebracht — oder hier von Hand.</p>' +
       '<dl class="facts">' +
       '<div class="fact"><dt>Aktiver Schlüssel</dt><dd>' + (e.activeKid ? "<code>" + escapeHtml(e.activeKid) + "</code>" : '<span class="badge st-crit">! fehlt</span>') + "</dd></div>" +
       '<div class="fact"><dt>Frühere Schlüssel</dt><dd>' + (e.retiredKids.length ? e.retiredKids.map((k) => "<code>" + escapeHtml(k) + "</code>").join(" ") : "keine") + "</dd></div>" +
@@ -582,7 +585,7 @@
       "</dl>" +
       (e.level === "ok" && e.messages.length ? '<p class="muted small">• ' + e.messages.map(escapeHtml).join("<br>• ") + "</p>" : "") +
       '<div class="form-actions"><button type="button" class="btn btn-secondary" id="btn-rekey"' + (e.keyAvailable && e.pending ? "" : " disabled") + ">Jetzt umschlüsseln</button></div>" +
-      "</details>"
+      "</div></details>"
     );
   }
   function skippedCard(list) {

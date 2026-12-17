@@ -213,10 +213,10 @@
         '<div class="more-menu-list menu is-left" id="central-more-list" role="menu" hidden><button type="button" class="menu-item" role="menuitem" id="central-collect">Jetzt abholen</button></div></div></div>' +
         chainFactsHtml(meta) +
         "</section>" +
-        '<details class="fold card" id="central-sources"><summary>Stand je App <span class="fold-count">' + (meta.sources || []).filter((x) => x.lastError || x.rejected).length + ' mit Hinweis</span></summary>' +
+        '<details class="fold" id="central-sources"><summary>Stand je App <span class="fold-count">' + (meta.sources || []).filter((x) => x.lastError || x.rejected).length + ' mit Hinweis</span></summary><div class="fold-body">' +
         '<p class="muted">Abgeholt wird jede Minute. „Abgelehnt“ zählt Zeilen, die die Prüfung beim Übernehmen nicht bestanden haben.</p>' +
         sourcesHtml(meta, fmt) +
-        "</details>" +
+        "</div></details>" +
         '<section class="card stack" aria-labelledby="central-list-h"><h2 id="central-list-h">Einträge</h2>' +
         filterFormHtml(meta, filters) +
         '<p class="muted small" id="central-count" role="status"></p><div id="central-list"></div>' +
