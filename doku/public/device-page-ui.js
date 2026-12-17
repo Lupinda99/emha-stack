@@ -238,7 +238,7 @@ const DP_ICON_PATHS = {
   ticket: '<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M13 5v12" stroke-dasharray="2 2"/>',
 };
 function dpIcon(name, size = 16) {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DP_ICON_PATHS[name] || DP_ICON_PATHS.device}</svg>`;
+  return stackIcon.svg(DP_ICON_PATHS[name] || DP_ICON_PATHS.device, size);
 }
 const DP_KIND_LABEL = { server: "Server", pc: "PC", notebook: "Notebook", printer: "Drucker", network: "Netzwerkgerät", ups: "USV", mobile: "Mobilgerät", device: "Gerät" };
 
@@ -291,7 +291,7 @@ async function renderDevicePage(customerId, dev, tabKey, subKey) {
     && document.getElementById("dp-body");
   if (!reuse) {
     const token = dpRouteToken();
-    view.innerHTML = loadingHtml("Lädt Gerät...");
+    view.innerHTML = loadingHtml("Lädt Gerät …");
     const agentKey = /^agent-(\d+)$/.exec(String(dev));
     const ctx = agentKey ? await dpLoadAgent(customerId, agentKey[1], token) : await dpLoadDevice(customerId, dev, token);
     // Umgeleitet, Leerzustand gezeichnet oder inzwischen woanders: nichts zeichnen, nichts merken.
@@ -436,7 +436,7 @@ function dpHref(ctx, tab, sub) {
 function dpContact(agent) {
   if (!agent) return null;
   const c = agentContact(agent);
-  return c.dot === "is-ok" ? "online" : c.dot === "is-stale" ? "stale" : /noch nie/.test(c.label) ? "never" : "offline";
+  return c.dot === "st-ok" ? "online" : c.dot === "is-stale" ? "stale" : /noch nie/.test(c.label) ? "never" : "offline";
 }
 function dpHealth(ctx) {
   // Ohne rmm.view kennt die Seite weder Agent noch Alarme: kein Zustand und kein „ohne Agent“, das nur das fehlende Recht
@@ -774,7 +774,7 @@ function dpNoticesHtml(ctx) {
   const a = ctx.agent;
   const inc = ctx.incident && ctx.incident.incident;
   if (inc) {
-    out.push(`<div class="hint-bar is-danger" role="status">
+    out.push(`<div class="hint-bar st-crit" role="status">
       <span class="hint-bar-text"><strong><span aria-hidden="true">✕</span> Vorfall offen seit ${escapeHtml(wlDateTime(inc.opened_at))}</strong> — ${escapeHtml(inc.kindLabel || "")}, gemeldet von ${escapeHtml(inc.opened_by || "")}. ${incIsolationText(inc)}${inc.automation_paused ? ` ${rmmStatusBadge("warn", "Automatik angehalten")}` : ""}</span>
       ${inc.ticket_url ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(inc.ticket_url)}" target="_blank" rel="noopener">Ticket ${escapeHtml(inc.ticket_label || "")}</a>` : ""}
       <a class="btn btn-secondary btn-sm" href="#/rmm/vorfaelle/${inc.id}">Vorfall öffnen</a>
@@ -784,19 +784,19 @@ function dpNoticesHtml(ctx) {
   if (active.length) {
     const m = active[0];
     const may = can("rmm.alerts.ack");
-    out.push(`<div class="hint-bar is-warn" role="status">
+    out.push(`<div class="hint-bar st-warn" role="status">
       <span class="hint-bar-text"><strong><span aria-hidden="true">‖</span> In Wartung</strong> bis ${escapeHtml(wlDateTime(m.ends_at))} (${escapeHtml(maintenanceScopeText(m))}${m.reason ? ` — ${escapeHtml(m.reason)}` : ""}). Alarme und Benachrichtigungen ruhen — außer Sicherheits- und Backup-Prüfungen, Vorfällen und Hilfe-Anfragen.</span>
       ${may ? active.filter((x) => x.scope === "device").map((x) => `<button type="button" class="btn btn-secondary btn-sm" data-dp-mw-end="${x.id}">Wartung beenden</button>`).join("") : ""}
     </div>`);
   }
   if (a && a.approval_pending_at) {
     const may = can("rmm.agent.quarantine");
-    out.push(`<div class="hint-bar is-warn" role="status">
+    out.push(`<div class="hint-bar st-warn" role="status">
       <span class="hint-bar-text"><strong><span aria-hidden="true">!</span> Agent wartet auf Freigabe:</strong> er meldet schon, bekommt aber keine Befehle, keine Onboarding-Jobs und keine geheimen Parameter. Nur freigeben, was wirklich zu diesem Kunden gehört.</span>
       ${may ? `<button type="button" class="btn btn-primary btn-sm" data-dp-approve="${a.id}">Freigeben …</button>` : `<span class="text-xs muted">Zum Freigeben fehlt das Recht.</span>`}
     </div>`);
   } else if (a && a.status === "quarantined") {
-    out.push(`<div class="hint-bar is-warn" role="status">
+    out.push(`<div class="hint-bar st-warn" role="status">
       <span class="hint-bar-text"><strong><span aria-hidden="true">!</span> In Quarantäne:</strong> das Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle aus.</span>
       ${ctx.rmm ? `<a class="btn btn-secondary btn-sm" href="${dpHref(ctx, "einstellungen", "agent")}">Einstellungen › Agent</a>` : ""}
     </div>`);
@@ -946,7 +946,7 @@ const DP_QUICK_OF_SUB = { fernsteuerung: "remote", terminal: "terminal", skripte
 function dpBlockedHtml(ctx, sub) {
   const q = DP_QUICK_OF_SUB[sub] ? dpQuickItem(ctx, DP_QUICK_OF_SUB[sub]) : null;
   if (!q || q.ok) return "";
-  return `<div class="hint-bar is-warn" role="status"><span class="hint-bar-text"><strong><span aria-hidden="true">!</span> ${escapeHtml(q.label || "Diese Aktion")} gerade nicht verfügbar:</strong> ${escapeHtml(q.reason || "")}</span></div>`;
+  return `<div class="hint-bar st-warn" role="status"><span class="hint-bar-text"><strong><span aria-hidden="true">!</span> ${escapeHtml(q.label || "Diese Aktion")} gerade nicht verfügbar:</strong> ${escapeHtml(q.reason || "")}</span></div>`;
 }
 
 function dpRenderTool(ctx, sub, el) {
@@ -992,7 +992,7 @@ async function dpRenderSwUpdates(ctx, el) {
   const mine = { ...data, devices, history };
   box.innerHTML = `
     <p class="mt-0 text-sm muted measure">Was die Richtlinie über WinGet aktuell hält (einmal am Tag vom Gerät gemeldet). Sofort nachsehen und einzeln aktualisieren: Reiter <a href="${dpHref(ctx, "software")}">Software</a> › Aktualisierungen prüfen.</p>
-    ${devices.length ? swuDevicesHtml(mine, ctx.customerId) : `<p class="text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> Keine ausstehenden Software-Updates.</span></p>`}
+    ${devices.length ? swuDevicesHtml(mine, ctx.customerId) : `<p class="text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine ausstehenden Software-Updates.</span></p>`}
     <h3 class="kv-heading">Verlauf</h3>
     ${swuHistoryHtml(mine, ctx.customerId)}`;
 }
@@ -1117,9 +1117,9 @@ function dpSmartText(m) {
   if (!h || !h.length) return "";
   const bad = h.filter((x) => x && x.health === "Unhealthy").length;
   const warn = h.filter((x) => x && x.health === "Warning").length;
-  if (bad) return `<span class="status-fail"><span aria-hidden="true">✕</span> SMART: ${bad} defekt</span>`;
-  if (warn) return `<span class="status-warn"><span aria-hidden="true">!</span> SMART: ${warn} Warnung</span>`;
-  return `<span class="status-ok"><span aria-hidden="true">✓</span> SMART in Ordnung</span>`;
+  if (bad) return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> SMART: ${bad} defekt</span>`;
+  if (warn) return `<span class="st-text st-warn"><span aria-hidden="true">!</span> SMART: ${warn} Warnung</span>`;
+  return `<span class="st-text st-ok"><span aria-hidden="true">✓</span> SMART in Ordnung</span>`;
 }
 
 function dpDisksCardHtml(ctx) {
@@ -1190,7 +1190,7 @@ function dpKv(label, value, { html = false, mono = false } = {}) {
 function dpSec(ok, text) {
   const state = ok === null || ok === undefined ? "unknown" : ok ? "ok" : "bad";
   const mark = state === "ok" ? "✓" : state === "bad" ? "!" : "–";
-  const cls = state === "ok" ? "status-ok" : state === "bad" ? "status-warn" : "muted";
+  const cls = state === "ok" ? "st-text st-ok" : state === "bad" ? "st-text st-warn" : "muted";
   return `<span class="${cls}"><span aria-hidden="true">${mark}</span></span> ${escapeHtml(text || (state === "ok" ? "aktiv" : state === "bad" ? "nicht aktiv" : "unbekannt"))}`;
 }
 
@@ -1236,20 +1236,20 @@ function dpInfoCardHtml(ctx) {
       ${dpKv("Firewall", dpSec(m.firewall_ok), { html: true })}
       ${dpKv("BitLocker", dpSec(m.bitlocker ? /^(aktiv|on\b|an\b|ein\b)/i.test(m.bitlocker) : null, m.bitlocker), { html: true })}
       ${dpKv("Neustart erforderlich", dpSec(m.pending_reboot === true ? false : m.pending_reboot === false ? true : null, m.pending_reboot === true ? "ja" : m.pending_reboot === false ? "nein" : ""), { html: true })}
-      ${fleet ? dpKv("Windows-Updates offen", ctx.rmm && a ? `<a href="${dpHref(ctx, "patching", "windows-updates")}">${fleet.patchesOpen ? `<span class="status-warn"><span aria-hidden="true">!</span> ${fleet.patchesOpen}</span>` : "keine"}</a>` : String(fleet.patchesOpen || 0), { html: true }) : ""}
+      ${fleet ? dpKv("Windows-Updates offen", ctx.rmm && a ? `<a href="${dpHref(ctx, "patching", "windows-updates")}">${fleet.patchesOpen ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fleet.patchesOpen}</span>` : "keine"}</a>` : String(fleet.patchesOpen || 0), { html: true }) : ""}
     </dl>` : "";
   const net = inv.domain || (Array.isArray(inv.ipAddresses) && inv.ipAddresses.length) ? `<h3 class="kv-heading">Netzwerk</h3><dl class="kv-list">
       ${dpKv("Domäne", inv.domain)}${dpKv("IP-Adressen", (inv.ipAddresses || []).join(", "), { mono: true })}${dpKv("MAC-Adressen", (inv.macAddresses || []).join(", "), { mono: true })}
     </dl>` : "";
-  const backup = d && a && ctx.rmm ? `<h3 class="kv-heading">Datensicherung</h3><div id="dp-ov-backup" class="text-sm">${loadingTextHtml("Lädt …")}</div>` : "";
+  const backup = d && a && ctx.rmm ? `<h3 class="kv-heading">Datensicherung</h3><div id="dp-ov-backup" class="text-sm">${loadingTextHtml()}</div>` : "";
   const rel = d ? ctx.data.relations || [] : [];
   const doc = d ? `<h3 class="kv-heading">Aus der Dokumentation</h3><dl class="kv-list">
       ${dpKv("Bemerkungen", d.bemerkungen)}
       ${d.username || d.has_secret ? dpKv("Zugang", `<a href="${dpHref(ctx, "doku")}">${d.has_secret ? "Benutzername und Passwort hinterlegt" : "Benutzername hinterlegt"}</a>`, { html: true }) : ""}
-      ${(ctx.data.tags || []).length ? dpKv("Tags", `<span class="cluster">${ctx.data.tags.map((t) => `<span class="tag-badge">${escapeHtml(t.name)}</span>`).join("")}</span>`, { html: true }) : ""}
+      ${(ctx.data.tags || []).length ? dpKv("Tags", `<span class="tags">${ctx.data.tags.map((t) => `<span class="tag">${escapeHtml(t.name)}</span>`).join("")}</span>`, { html: true }) : ""}
       ${rel.length ? dpKv("Abhängigkeiten", `<ul class="rel-list">${rel.map((x) => `<li class="rel-item"><span class="rel-verb">${x.direction === "in" ? "hängt ab von" : "versorgt"}</span> <a href="#/kunden/${cid}/geraete/${x.related_device_id}">${escapeHtml(x.related_name)}</a>${x.label ? ` <span class="muted">(${escapeHtml(x.label)})</span>` : ""}</li>`).join("")}</ul>`, { html: true }) : ""}
     </dl>
-    <div class="dp-ov-tickets"><p class="kv-subhead text-xs muted mb-1 mt-2">Tickets</p><div id="dp-ov-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>` : "";
+    <div class="dp-ov-tickets"><p class="kv-subhead text-xs muted mb-1 mt-2">Tickets</p><div id="dp-ov-tickets">${loadingTextHtml("Lädt Tickets …")}</div></div>` : "";
   return `<section class="card is-fill dp-info">
     <div class="card-head"><h2>Informationen zum Gerät</h2>${seen ? `<span class="card-meta">Stand ${escapeHtml(window.stackFormat.dateTime(seen))}</span>` : ""}</div>
     <div class="card-scroll">
@@ -1292,7 +1292,7 @@ function dpAlarmsCardHtml(ctx) {
   if (!alerts.length) {
     return `<section class="card dp-alarms">
       <div class="card-head"><h2>Offene Alarme</h2><span class="card-meta"><a href="${dpHref(ctx, "alarme")}">alle</a></span></div>
-      <p class="m-0 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span></p>
+      <p class="m-0 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span></p>
     </section>`;
   }
   return `<section class="card is-fill dp-alarms">
@@ -1396,9 +1396,9 @@ function dpRenderDetail(ctx, sub, el) {
         <tbody>${disks.map((dk) => {
           const total = Number(dk.totalGb) || 0;
           const used = total ? Math.round(((total - (Number(dk.freeGb) || 0)) / total) * 100) : 0;
-          const t = used >= 92 ? "status-fail" : used >= 85 ? "status-warn" : "";
+          const t = used >= 92 ? "st-crit" : used >= 85 ? "st-warn" : "";
           return `<tr><th scope="row" data-label="Laufwerk">${escapeHtml(dk.drive || "")}</th><td data-label="Größe" class="num">${dpNum(total)} GB</td><td data-label="Frei" class="num">${dpNum(Number(dk.freeGb) || 0)} GB</td>
-            <td data-label="Belegt"><span class="${t}">${t === "status-fail" ? "✕ " : t === "status-warn" ? "! " : ""}${used} %</span></td></tr>`;
+            <td data-label="Belegt"><span class="${t ? `st-text ${t}` : ""}">${t === "st-crit" ? "✕ " : t === "st-warn" ? "! " : ""}${used} %</span></td></tr>`;
         }).join("")}</tbody></table></div>` : `<p class="m-0 text-sm muted">${a ? "Noch keine Laufwerke gemeldet." : "Laufwerke meldet der Agent — dieses Gerät hat keinen."}</p>`, m ? `Stand ${escapeHtml(window.stackFormat.dateTime(m.collected_at))}` : "")}
       ${a && ctx.rmm ? card("Zustand der Festplatten (SMART)", `<div id="dp-smart"></div>`) : ""}
       ${a && ctx.rmm ? `<div id="dp-pdisks"></div>` : ""}`;
@@ -1441,7 +1441,7 @@ function dpRenderDetail(ctx, sub, el) {
   }
   if (sub === "virenschutz" || sub === "datensicherung") {
     const av = sub === "virenschutz";
-    el.innerHTML = `<section class="dash-card" id="dp-sec-card">${loadingTextHtml("Lädt …")}</section>
+    el.innerHTML = `<section class="dash-card" id="dp-sec-card">${loadingTextHtml()}</section>
       <div class="empty-state" id="dp-sec-empty" hidden><h2>${av ? "Kein Virenschutz ausgewertet" : "Keine Datensicherung gefunden"}</h2>
         <p>${av ? "Die Überwachung fragt das Gerät ab, sobald es erreichbar ist und die Richtlinie sie einschaltet." : "Am Gerät wurde weder ein Sicherungsjob noch ein bekanntes Sicherungsprogramm gefunden."}</p></div>`;
     const box = el.querySelector("#dp-sec-card");
@@ -1503,7 +1503,7 @@ async function dpRenderVulns(ctx, el) {
         <td data-label="Programm">${escapeHtml(v.name)} <span class="text-xs mono muted">${escapeHtml(v.version)}</span></td>
         <td data-label="CVSS" class="num">${v.cvss ?? "–"}</td>
         <td data-label="Lage">${v.kev ? rmmStatusBadge("danger", "wird ausgenutzt") : v.cvss >= 9 ? rmmStatusBadge("danger", "kritisch") : v.cvss >= 7 ? rmmStatusBadge("warn", "hoch") : rmmStatusBadge("info", "mittel/niedrig")}</td>
-      </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> Keine bekannten Schwachstellen.</span></p>`}`;
+      </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine bekannten Schwachstellen.</span></p>`}`;
 }
 
 // --- Alarme, Aktivitäten, Dokumentation --------------------------------------------------------
@@ -1515,7 +1515,7 @@ function dpRenderAlarms(ctx, body) {
   body.innerHTML = `<div class="work-body"><section class="card">
     <div class="card-head"><h2>Alarme dieses Geräts</h2>${ctx.rmm ? `<span class="card-meta"><a href="#/kunden/${ctx.customerId}/alarme${resolved ? `?status=${encodeURIComponent(resolved)}` : ""}">Erledigte Alarme des Kunden</a></span>` : ""}</div>
     ${alerts.length ? `<ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: d.customer_id, general_device_id: d.id, device_name: d.name }, { showCustomer: false, showDevice: false })).join("")}</ul>`
-      : `<p class="m-0 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span> <span class="muted">Erledigte stehen unter Aktivitäten und beim Kunden.</span></p>`}
+      : `<p class="m-0 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme.</span> <span class="muted">Erledigte stehen unter Aktivitäten und beim Kunden.</span></p>`}
   </section></div>`;
   dpWireAlerts(ctx, body);
 }
@@ -1545,12 +1545,12 @@ function dpRenderDoku(ctx, body) {
   const ip = String(d.ip_adresse || "").trim();
   body.innerHTML = `<div class="work-body"><div class="device-file-grid">
     <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(d)}</section>
-    <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung...")}</div></section>
-    <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
-    <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe...")}</div></section>
+    <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung …")}</div></section>
+    <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets …")}</div></section>
+    <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe …")}</div></section>
     <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
-    <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
-    <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+    <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung …")}</div></section>
+    <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
     <section class="card" data-fold="verknuepfungen"><h2>Dokumente und Verknüpfungen</h2>${deviceDocumentsHtml(ctx.data.documents, cid) || ""}<div id="dp-relations"></div></section>
     ${ctx.rmm ? `<section class="card" data-fold="snmp"><div id="dp-snmp"></div></section>` : ""}
   </div></div>`;
@@ -1620,7 +1620,7 @@ function dpRenderSettings(ctx, sub, el) {
       ${fieldHtml("Bemerkungen", d.bemerkungen)}
     </dl>
     <h3 class="kv-heading">Tags</h3>
-    ${tags.length ? `<div class="tag-badges">${tags.map((t) => `<span class="tag-badge">${escapeHtml(t.name)}</span>`).join("")}</div>` : `<p class="m-0 text-sm muted">Keine Tags${meState.canWrite ? " — vergeben über „Bearbeiten“ oder die Sammelaktion der Geräteliste" : ""}.</p>`}
+    ${tags.length ? `<div class="tags">${tags.map((t) => `<span class="tag">${escapeHtml(t.name)}</span>`).join("")}</div>` : `<p class="m-0 text-sm muted">Keine Tags${meState.canWrite ? " — vergeben über „Bearbeiten“ oder die Sammelaktion der Geräteliste" : ""}.</p>`}
   </section>`;
   el.querySelector("#dp-edit-btn")?.addEventListener("click", () => openDeviceEditDialog(cid, d.id));
   el.querySelector("#dp-location-btn")?.addEventListener("click", () => openBulkLocationDialog(cid, [d.id], dpReload));
@@ -1655,7 +1655,7 @@ function deviceAgentBlockHtml(customerId, agents) {
 async function renderRackDevicePage(customerId, rackDeviceId) {
   dpEnterPlace(`${customerId}:r${rackDeviceId}`);
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Schrankgerät...");
+  view.innerHTML = loadingHtml("Lädt Schrankgerät …");
   let detail;
   try {
     detail = await api(`/api/devices/${rackDeviceId}/detail`);

@@ -94,7 +94,7 @@ function customerHeaderHtml(customer) {
         <span class="page-icon">${rmmIcon("building", 20)}</span>
         <div>
           <div class="page-title-line">
-            <h1>${escapeHtml(customer.name)}</h1>${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="status-fail page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+            <h1>${escapeHtml(customer.name)}</h1>${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
             <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
           </div>
           ${customer.notes ? `<p class="page-intro">${escapeHtml(customer.notes)}</p>` : ""}
@@ -264,7 +264,7 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
 // Statt einer erfundenen Liste steht hier deshalb ein Link ins Modul; central_id kommt aus dem
 // ohnehin geladenen Kundensatz.
 async function renderCustomerTickets(customerId) {
-  view.innerHTML = loadingHtml("Lädt...");
+  view.innerHTML = loadingHtml();
   const { customer } = await api(`/api/customers/${customerId}`);
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Tickets");
   const centralId = customer.central_id;

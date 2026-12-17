@@ -16,9 +16,9 @@
 const DOC_SECRET_HINT = "Keine Passwörter in Dokumente — dafür Zugangsdaten verwenden.";
 
 const DOC_ICON_PIN =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"></path><path d="M9 10.76V5h6v5.76l2.5 3.24H6.5z"></path></svg>';
+  stackIcon.svg('<path d="M12 17v5"></path><path d="M9 10.76V5h6v5.76l2.5 3.24H6.5z"></path>', 14);
 const DOC_ICON_FOLDER =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>';
+  stackIcon.svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>', 14);
 
 // Filterzustand der Liste. Bewusst außerhalb der Render-Funktion: wer aus einem Dokument
 // zurückkommt, soll seinen Ordner und seine Suche wiederfinden.
@@ -148,7 +148,7 @@ async function renderDocumentsSection(container, customerId) {
   const state = docListStateFor(customerId);
   // Auf der Kundenseite (Übersicht-Runde 2026-09-22) wandern die Knöpfe in den Seitenkopf.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
-  container.innerHTML = loadingTextHtml("Lädt Dokumente...");
+  container.innerHTML = loadingTextHtml("Lädt Dokumente …");
   const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   const data = await api(`/api/customers/${customerId}/documents${docQuery(state)}`);
   // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
@@ -159,7 +159,7 @@ async function renderDocumentsSection(container, customerId) {
     <div class="doc-layout">
       <aside class="doc-side" aria-label="Ordner und Schlagworte">
         <label class="sr-only" for="doc-search">Dokumente durchsuchen</label>
-        <input id="doc-search" class="page-search-input" type="search" placeholder="Dokumente durchsuchen..."
+        <input id="doc-search" class="page-search-input" type="search" placeholder="Dokumente durchsuchen …"
                autocomplete="off" value="${escapeHtml(state.q)}">
         ${docFolderTreeHtml(data.folders, state)}
         ${docTagsHtml(data.tags, state)}
@@ -322,7 +322,7 @@ function docListHtml(items, customerId, state) {
           }
           ${d.pinned ? `<span class="badge doc-pin" title="Angepinnt">${DOC_ICON_PIN} angepinnt</span>` : ""}
           ${d.folder ? `<span class="badge">${escapeHtml(d.folder)}</span>` : ""}
-          ${(d.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}
+          ${(d.tags_json || []).length ? `<span class="tags">${d.tags_json.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</span>` : ""}
         </div>
         ${d.excerpt ? `<p class="doc-item-excerpt muted">${escapeHtml(d.excerpt)}</p>` : ""}
         <p class="doc-item-meta muted">
@@ -363,7 +363,7 @@ async function openNewDocumentDialog(customerId, presetFolder) {
       <input id="doc-new-folder" type="text" maxlength="120" placeholder="z.B. Betrieb oder Standorte/Ulm"
              value="${escapeHtml(presetFolder || "")}">
       <p class="hint">${escapeHtml(DOC_SECRET_HINT)}</p>
-      <div class="field-error" id="doc-new-error"></div>
+      <div class="form-error field-error" id="doc-new-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="doc-new-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -400,7 +400,7 @@ async function openNewDocumentDialog(customerId, presetFolder) {
       closeDialog();
       window.location.hash = `/kunden/${customerId}/dokumente/${created.id}?bearbeiten=1`;
     } catch (err) {
-      document.getElementById("doc-new-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("doc-new-error")), err.message);
     }
   });
 }
@@ -456,7 +456,7 @@ function openTemplateEditDialog(template) {
       <input id="tpl-folder" type="text" maxlength="120">
       <label for="tpl-body">Text (Markdown)</label>
       <textarea id="tpl-body" rows="14" class="mono"></textarea>
-      <div class="field-error" id="doc-tpl-error"></div>
+      <div class="form-error field-error" id="doc-tpl-error"></div>
       <div class="actions">
         ${isEdit ? `<button type="button" class="btn btn-danger" id="tpl-delete">Löschen</button>` : ""}
         <button type="button" class="btn btn-ghost" id="tpl-cancel">Abbrechen</button>
@@ -489,7 +489,7 @@ function openTemplateEditDialog(template) {
       else await api("/api/document-templates", { method: "POST", body });
       openDocumentTemplatesDialog();
     } catch (err) {
-      document.getElementById("doc-tpl-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("doc-tpl-error")), err.message);
     }
   });
 }
@@ -505,7 +505,7 @@ let docPageMode = "ansicht";
 
 async function renderDocumentPage(customerId, documentId, opts) {
   docPageMode = opts && opts.edit ? "bearbeiten" : "ansicht";
-  view.innerHTML = loadingHtml("Lädt Dokument...");
+  view.innerHTML = loadingHtml("Lädt Dokument …");
   const data = await api(`/api/documents/${documentId}`);
   const doc = data.document;
   if (String(doc.customer_id) !== String(customerId)) {
@@ -671,7 +671,7 @@ function openDocumentMetaDialog(doc) {
       <input id="doc-meta-folder" type="text" maxlength="120" placeholder="z.B. Betrieb oder Standorte/Ulm">
       <label for="doc-meta-tags">Schlagworte</label>
       <input id="doc-meta-tags" type="text" data-tag-input placeholder="z.B. Backup, Enter übernimmt">
-      <div class="field-error" id="doc-meta-error"></div>
+      <div class="form-error field-error" id="doc-meta-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="doc-meta-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -695,7 +695,7 @@ function openDocumentMetaDialog(doc) {
       closeDialog();
       reloadDocumentPage(doc.id, doc.customer_id);
     } catch (err) {
-      document.getElementById("doc-meta-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("doc-meta-error")), err.message);
     }
   });
 }
@@ -789,7 +789,7 @@ const DOC_TOOLBAR = [
   { cmd: "heading", label: "Überschrift", key: "", text: "H2" },
   { cmd: "ul", label: "Aufzählung", key: "", text: "•—" },
   { cmd: "ol", label: "Nummerierung", key: "", text: "1." },
-  { cmd: "link", label: "Link", key: "", text: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>' },
+  { cmd: "link", label: "Link", key: "", text: stackIcon("link", 14) },
   { cmd: "code", label: "Codeblock", key: "", text: "&lt;/&gt;" },
 ];
 
@@ -826,7 +826,7 @@ function drawDocumentEditor(container, doc, links, versionCount) {
           <button type="button" class="btn btn-primary" id="doc-save-btn">Speichern (Strg+S)</button>
         </div>
       </div>
-      <div class="field-error" id="doc-editor-error"></div>
+      <div class="form-error field-error" id="doc-editor-error"></div>
     </div>`;
 
   const textarea = document.getElementById("doc-editor");
@@ -902,8 +902,8 @@ function drawDocumentEditor(container, doc, links, versionCount) {
   });
 
   async function save() {
-    errorEl.textContent = "";
-    saveState.textContent = "Speichert...";
+    stackDialog.clearFieldError(errorScope(errorEl));
+    saveState.textContent = "Speichert …";
     try {
       await api(`/api/documents/${doc.id}`, {
         method: "PATCH",
@@ -914,7 +914,7 @@ function drawDocumentEditor(container, doc, links, versionCount) {
       reloadDocumentPage(doc.id, doc.customer_id);
     } catch (err) {
       saveState.textContent = "";
-      errorEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errorEl), err.message);
     }
   }
 
@@ -1018,7 +1018,7 @@ function applyMarkdownCommand(textarea, cmd) {
 // --- Versionshistorie mit Vergleich ------------------------------------------------------------
 
 async function drawDocumentHistory(container, doc) {
-  container.innerHTML = loadingTextHtml("Lädt Versionen...");
+  container.innerHTML = loadingTextHtml("Lädt Versionen …");
   const { items, current } = await api(`/api/documents/${doc.id}/versions`);
   if (items.length === 0) {
     container.innerHTML = `<div class="empty-state"><h2>Keine Fassungen</h2><p>Sobald das Dokument gespeichert wird, entsteht hier die Historie.</p></div>`;
@@ -1045,7 +1045,7 @@ async function drawDocumentHistory(container, doc) {
             (v) => `
           <div class="list-row doc-version-row">
             <div>
-              <strong>Fassung ${v.version}</strong>${v.version === current ? ` <span class="badge badge-ok">aktuell</span>` : ""}
+              <strong>Fassung ${v.version}</strong>${v.version === current ? ` <span class="badge st-ok">aktuell</span>` : ""}
               <p class="mt-1 mb-0 mx-0 muted">
                 ${docDateTime(v.saved_at)}${v.saved_by ? ` · ${escapeHtml(v.saved_by)}` : ""}${v.summary ? ` · ${escapeHtml(v.summary)}` : ""}
               </p>
@@ -1077,7 +1077,7 @@ async function drawDocumentHistory(container, doc) {
 
   async function renderDiff() {
     const out = document.getElementById("doc-diff-out");
-    out.innerHTML = loadingTextHtml("Vergleicht...");
+    out.innerHTML = loadingTextHtml("Vergleicht …");
     const [a, b] = await Promise.all([bodyOf(selA.value), bodyOf(selB.value)]);
     const result = window.DokuDiff.diffLines(a, b);
     const stats = document.getElementById("doc-diff-stats");

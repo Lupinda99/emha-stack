@@ -49,24 +49,23 @@
     if (!agent) return { st: "st-none", sign: "–", word: "Kein RMM-Agent" };
     if (agent.approval_pending_at) return { st: "st-warn", sign: "!", word: "Wartet auf Freigabe" };
     const c = env.agentContact(agent);
-    if (c.dot === "is-ok") return { st: "st-ok", sign: "✓", word: "Online" };
+    if (c.dot === "st-ok") return { st: "st-ok", sign: "✓", word: "Online" };
     if (c.dot === "is-stale") return { st: "st-warn", sign: "!", word: cap(c.label) };
     return { st: "st-off", sign: "○", word: cap(c.label) };
   }
-  const STATUS_CLASS = { "st-ok": "status-ok", "st-warn": "status-warn", "st-crit": "status-fail", "st-off": "status-unknown", "st-none": "status-unknown" };
 
   function alertsSummary(data) {
     const alerts = data.rmm && data.rmm.alerts;
     if (!alerts) return "";
-    if (!alerts.total) return `<span class="status-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme</span>`;
+    if (!alerts.total) return `<span class="st-text st-ok"><span aria-hidden="true">✓</span> Keine offenen Alarme</span>`;
     const severe = alerts.items.some((a) => a.severity === "critical" || a.severity === "error");
     const word = alerts.total === 1 ? "1 offener Alarm" : `${alerts.total} offene Alarme`;
-    return `<span class="${severe ? "status-fail" : "status-warn"}"><span aria-hidden="true">${severe ? "✕" : "!"}</span> ${word}</span>`;
+    return `<span class="${severe ? "st-text st-crit" : "st-text st-warn"}"><span aria-hidden="true">${severe ? "✕" : "!"}</span> ${word}</span>`;
   }
 
   function isOnline(data, env) {
     const agent = data.rmm && data.rmm.agent;
-    return Boolean(agent) && !agent.approval_pending_at && env.agentContact(agent).dot === "is-ok";
+    return Boolean(agent) && !agent.approval_pending_at && env.agentContact(agent).dot === "st-ok";
   }
 
   // Grund, warum „Ticket anlegen“ nicht geht — als sichtbarer Text unter der Knopfleiste (ein Tooltip
@@ -185,7 +184,7 @@
             <div class="page-title-line"><h1>${esc(data.device.name)}</h1></div>
             <p class="page-intro"><a href="#/kunden/${esc(data.customer.id)}">${esc(data.customer.name)}</a>${place ? ` · ${place}` : ""}</p>
             ${facts ? `<p class="page-intro">${facts}</p>` : ""}
-            <p class="page-status"><span class="${STATUS_CLASS[m.status.st]}"><span aria-hidden="true">${m.status.sign}</span> ${esc(m.status.word)}</span>${stamp ? `<span>Letzter Kontakt <time datetime="${esc(stamp)}">${esc(env.time(stamp))}</time></span>` : ""}${alertsSummary(data)}</p>
+            <p class="page-status"><span class="st-text ${m.status.st}"><span aria-hidden="true">${m.status.sign}</span> ${esc(m.status.word)}</span>${stamp ? `<span>Letzter Kontakt <time datetime="${esc(stamp)}">${esc(env.time(stamp))}</time></span>` : ""}${alertsSummary(data)}</p>
           </div>
         </div>
       </div>
@@ -240,7 +239,7 @@
 
   async function renderScanPage(token) {
     const here = () => String(window.location.hash).split("?")[0] === `#/scan/${token}`;
-    view.innerHTML = loadingHtml("Lädt Gerät...");
+    view.innerHTML = loadingHtml("Lädt Gerät …");
     let data;
     try {
       data = await api(`/api/scan/${encodeURIComponent(token)}`);

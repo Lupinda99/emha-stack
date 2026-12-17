@@ -62,7 +62,7 @@ function mountAttachments(el, options) {
 
   el.classList.add("attachments");
   el.innerHTML = `
-    <div id="${uid}-list">${loadingTextHtml("Lädt Anhänge...")}</div>
+    <div id="${uid}-list">${loadingTextHtml("Lädt Anhänge …")}</div>
     <p class="attachments-status" id="${uid}-status" role="status"></p>
     ${
       canWrite
@@ -77,7 +77,7 @@ function mountAttachments(el, options) {
   const addBtn = document.getElementById(`${uid}-add`);
   let busy = false;
 
-  // Zustand immer als Wort, nie nur als Farbe (Hausregel): „Lädt hoch...", „… hinzugefügt.",
+  // Zustand immer als Wort, nie nur als Farbe (Hausregel): „Lädt hoch …", „… hinzugefügt.",
   // „… gelöscht." oder der Fehlertext des Servers. `.field-error` blendet sich bei leerem Inhalt
   // selbst aus, deshalb wird zum Zurücksetzen textContent geleert, nicht ein Leerzeichen gesetzt.
   function setStatus(text, isError) {
@@ -89,7 +89,7 @@ function mountAttachments(el, options) {
     busy = state;
     if (addBtn) {
       addBtn.disabled = state;
-      addBtn.textContent = state ? "Lädt hoch..." : "Datei hinzufügen";
+      addBtn.textContent = state ? "Lädt hoch …" : "Datei hinzufügen";
     }
   }
 
@@ -114,7 +114,7 @@ function mountAttachments(el, options) {
           canWrite
             ? `<button type="button" class="btn-icon attachment-delete" data-id="${a.id}" data-name="${escapeHtml(
                 name
-              )}" aria-label="Anhang ${escapeHtml(name)} löschen" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+              )}" aria-label="Anhang ${escapeHtml(name)} löschen" title="Löschen">${stackIcon("close", 16)}</button>`
             : ""
         }
       </li>`;
@@ -166,15 +166,12 @@ function mountAttachments(el, options) {
       fileInput.value = "";
       if (!file) return;
       setBusy(true);
-      setStatus(`„${file.name}" wird hochgeladen...`, false);
+      setStatus(`„${file.name}" wird hochgeladen …`, false);
       try {
         const fd = new FormData();
         fd.append("file", file);
-        const res = await fetch(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error || `Hochladen fehlgeschlagen (${res.status})`);
-        }
+        const res = await fetchRaw(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
+        if (!res.ok) throw apiError(res, await res.json().catch(() => ({})));
         setStatus(`„${file.name}" hinzugefügt.`, false);
         await reload();
       } catch (err) {

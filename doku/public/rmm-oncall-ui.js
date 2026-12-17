@@ -232,8 +232,7 @@ async function editOncallPlan(plan) {
       return true;
     } catch (err) {
       const el = form.querySelector(".form-error");
-      el.textContent = err.message;
-      el.hidden = false;
+      stackDialog.fieldError(errorScope(el), err.message);
       return undefined;
     }
   }, (form) => {

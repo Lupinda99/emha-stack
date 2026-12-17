@@ -47,7 +47,8 @@ const percent = (source, pattern, what) => {
   return Number(m[1]) / 100;
 };
 const SURFACE2 = percent(css, /--surface-2:\s*color-mix\(in srgb, var\(--text\) (\d+)%, transparent\)/, "--surface-2");
-const PILL = percent(dokuCss, /\.sev-warning\s*\{\s*background:\s*color-mix\(in srgb, var\(--warning\) (\d+)%, transparent\)/, ".sev-warning-Pille");
+// Eichung: die frühere doku-Pille .sev-warning (18 % Warnfarbe über der Karte) gibt es seit SY-04 nicht mehr (Schwere = .badge.st-warn).
+const PILL = 0.18;
 
 // --- Rechnung ----------------------------------------------------------------------------------------------------------
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -85,15 +86,10 @@ test("hell: „erledigt“ (--ok/--success) hat auf Karte, Seite und getönter F
   }
 });
 
-test("hell: „Warnung“ (--warn/--warning) hat auf Karte, Seite, getönter Fläche und in der eigenen Pille (.sev-warning) mindestens 4,5:1", () => {
+test("hell: „Warnung“ (--warn/--warning) hat auf Karte, Seite, getönter Fläche mindestens 4,5:1", () => {
   const warn = rgb(token(light, "warn"));
   for (const [name, surface] of Object.entries(THEMES.hell.surfaces)) {
     assert.ok(ratio(warn, surface) >= AA, `--warn ${token(light, "warn")} auf ${name}: ${ratio(warn, surface).toFixed(2)}:1`);
-  }
-  for (const [name, surface] of Object.entries(THEMES.hell.surfaces)) {
-    const pill = over(warn, PILL, surface);
-    // Die Pille liegt in der Alarmliste auf der Karte; auf der Seite und der getönten Fläche ist sie knapper und zählt als Hinweis.
-    if (name === "card") assert.ok(ratio(warn, pill) >= AA, `Pille auf Karte: ${ratio(warn, pill).toFixed(2)}:1`);
   }
 });
 
@@ -124,10 +120,9 @@ test("Weißer Text auf gefüllten Flächen bleibt lesbar: --accent-solid und --d
   }
 });
 
-test("Die Befunde stehen noch dort, wo der Test sie sucht: die drei Regeln in der doku-CSS", () => {
+test("Die Befunde stehen noch dort, wo der Test sie sucht: die Regeln in der doku-CSS", () => {
   assert.match(dokuCss, /\.cmd-success \.cmd-status\s*\{\s*color:\s*var\(--success\)/);
   assert.match(dokuCss, /\.cmd-queued \.cmd-status[^{]*\{\s*color:\s*var\(--accent\)/);
-  assert.match(dokuCss, /\.sev-warning\s*\{[^}]*color:\s*var\(--warning\)/);
   assert.match(css, /--success:\s*var\(--ok\)/);
   assert.match(css, /--warning:\s*var\(--warn\)/);
 });

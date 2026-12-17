@@ -144,7 +144,6 @@ function openRackPopover(anchorEl, html, extraClass) {
   closeRackPopover();
   const el = document.createElement("div");
   el.className = `port-popover${extraClass ? " " + extraClass : ""}`;
-  el.setAttribute("role", "dialog");
   el.innerHTML = html;
   document.body.appendChild(el);
   openRackPopoverEl = el;
@@ -234,13 +233,13 @@ function rackPortLabelFieldHtml(idPrefix, legend, label, canWrite) {
 }
 
 // Rückmeldung unter dem Feld. Gelungen und schiefgegangen sehen verschieden aus UND tragen
-// verschiedene Zeichen: `.status-ok` mit „✓" aus dem Markup (so hält es tokens.css überall),
+// verschiedene Zeichen: `.st-text.st-ok` mit „✓" aus dem Markup (so hält es tokens.css überall),
 // `.field-error` mit dem „! ", das die Marke selbst davorsetzt. Bis Runde 3 hing hier
 // durchgehend `.field-error` — ein geglücktes Speichern stand damit rot und mit Ausrufezeichen
 // da („! Gespeichert.").
 function setRackFieldStatus(el, text, ok) {
   if (!el) return;
-  el.className = `rack-field-status ${ok ? "status-ok" : "field-error"}`;
+  el.className = `rack-field-status ${ok ? "st-text st-ok" : "field-error"}`;
   el.textContent = ok ? `✓ ${text}` : text;
 }
 

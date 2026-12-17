@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/canary-ui.js");
 const policies = require("./rmm/policies");
 const canary = require("./lib/canary");
@@ -28,13 +29,13 @@ test("Karte: Zeichen UND Wort je Treffer, Datei, Prozess, Benutzer, Pfad — mas
   });
   assert.match(html, /^<section class="card" id="dp-canary">/);
   assert.match(html, /<h2>Köderdateien<\/h2>/);
-  assert.match(html, /<span class="status-ok"><span aria-hidden="true">✓<\/span> an<\/span> — melden und Gerät isolieren \(ab dem zweiten Köder\)/);
+  assert.match(html, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> an<\/span> — melden und Gerät isolieren \(ab dem zweiten Köder\)/);
   assert.match(html, /Richtlinie Kunde Muster &lt;GmbH&gt;/, "Herkunft maskiert");
-  assert.match(html, /<span class="status-fail"><span aria-hidden="true">✕<\/span> Vorfall #7 offen<\/span> — isoliert seit/);
+  assert.match(html, /<span class="st-text st-crit"><span aria-hidden="true">✕<\/span> Vorfall #7 offen<\/span> — isoliert seit/);
   assert.match(html, /<a href="#\/rmm\/vorfaelle\/7">Vorfall öffnen<\/a>/);
   assert.match(html, /<li class="st-warn">\s*<div class="feed-head"><span class="feed-glyph" aria-hidden="true">!<\/span><b>!Archiv_Rechnungen_2023\.xlsx geändert<\/b><time datetime="2026-10-02T07:12:01\.000Z" title="02\.10\.2026, 09:12">02\.10\., 09:12<\/time>/,
     "kurze Zeit in der schmalen Spalte, die volle im Titel (Berlin)");
-  assert.match(html, /<span class="status-warn">Isolierung wartet auf einen zweiten Köder<\/span> — WINWORD\.EXE \(PID 4711\) · Benutzer MUSTER\\anna · 2 Treffer/);
+  assert.match(html, /<span class="st-text st-warn">Isolierung wartet auf einen zweiten Köder<\/span> — WINWORD\.EXE \(PID 4711\) · Benutzer MUSTER\\anna · 2 Treffer/);
   assert.match(html, /<li class="st-crit">\s*<div class="feed-head"><span class="feed-glyph" aria-hidden="true">✕<\/span><b>Isolierung<\/b>/);
   assert.match(html, /<p>Agent: ERGEBNIS: isoliert<\/p>/);
   const evil = U.cardHtml({ policy: { enabled: true }, hits: [{ ...HIT, file: "<script>x</script>", user: "a\"b", path: "<img>" }] });
@@ -46,11 +47,11 @@ test("Karte: ohne Köder und ohne Treffer bleibt sie weg; an ohne Treffer sagt �
   assert.equal(U.cardHtml({ policy: { enabled: false, source: "Werkseinstellung" }, agent: { supported: true }, hits: [], incident: null }), "");
   const quiet = U.cardHtml({ policy: { enabled: true, action: "alert", source: "Globale Einstellungen" }, agent: { version: "2.8.1", supported: true }, hits: [], incident: null });
   assert.match(quiet, /an<\/span> — nur melden/);
-  assert.match(quiet, /<span class="status-ok"><span aria-hidden="true">✓<\/span> keine Auslösung<\/span>/);
+  assert.match(quiet, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> keine Auslösung<\/span>/);
   const old = U.cardHtml({ policy: { enabled: true, action: "alert", source: "x" }, agent: { version: "2.7.4", supported: false }, hits: [] });
-  assert.match(old, /<span class="status-warn"><span aria-hidden="true">!<\/span> Agent 2\.7\.4:<\/span> Köderdateien gibt es erst ab Agent 2\.8/);
+  assert.match(old, /<span class="st-text st-warn"><span aria-hidden="true">!<\/span> Agent 2\.7\.4:<\/span> Köderdateien gibt es erst ab Agent 2\.8/);
   const off = U.cardHtml({ policy: { enabled: false, source: "Werkseinstellung" }, agent: { supported: true }, hits: [HIT] });
-  assert.match(off, /<span class="status-unknown"><span aria-hidden="true">–<\/span> aus<\/span>/, "Treffer zeigen die Karte auch, wenn die Köder inzwischen aus sind");
+  assert.match(off, /<span class="st-text st-none"><span aria-hidden="true">–<\/span> aus<\/span>/, "Treffer zeigen die Karte auch, wenn die Köder inzwischen aus sind");
   assert.match(U.cardHtml(null), /gerade nicht abrufbar/);
 });
 
@@ -58,18 +59,18 @@ test("Karte: ohne Köder und ohne Treffer bleibt sie weg; an ohne Treffer sagt �
 // grünes „✓ keine Auslösung“ – es suggerierte Schutz, den das Gerät nicht hat. Ohne Köder-Fähigkeit steht dort neutral „–“.
 test("Karte: Agent vor 2.8 – statt „✓ keine Auslösung“ neutral „– Köder erst ab Agent 2.8“ (kein Schutz vortäuschen)", () => {
   const old = U.cardHtml({ policy: { enabled: true, action: "alert", source: "Richtlinie Kunde Musterbau GmbH" }, agent: { version: "2.7.0", supported: false }, hits: [], incident: null });
-  assert.match(old, /<p class="m-0 mt-2 text-sm"><span class="status-unknown"><span aria-hidden="true">–<\/span> Köder erst ab Agent 2\.8<\/span><\/p>/);
+  assert.match(old, /<p class="m-0 mt-2 text-sm"><span class="st-text st-none"><span aria-hidden="true">–<\/span> Köder erst ab Agent 2\.8<\/span><\/p>/);
   assert.doesNotMatch(old, /keine Auslösung/);
   // Browser-Check Welle H/I (Hinweis 8): auch die Richtlinienzeile ist dann nicht grün – „an“ ist nur die Einstellung.
-  assert.match(old, /<span class="status-unknown"><span aria-hidden="true">–<\/span> an<\/span> — nur melden/);
-  assert.doesNotMatch(old, /status-ok|✓/, "kein grünes Häkchen auf der ganzen Karte");
+  assert.match(old, /<span class="st-text st-none"><span aria-hidden="true">–<\/span> an<\/span> — nur melden/);
+  assert.doesNotMatch(old, /st-ok|✓/, "kein grünes Häkchen auf der ganzen Karte");
   assert.doesNotMatch(old, /letzten 30 Tagen<\/span><\/p>/, "kein „in den letzten 30 Tagen“ hinter einer Prüfung, die es nie gab");
   assert.match(old, /Agent 2\.7\.0:<\/span> Köderdateien gibt es erst ab Agent 2\.8/, "der Hinweis darüber bleibt");
   // Version unbekannt (noch kein Heartbeat mit Version): ebenso.
   assert.match(U.cardHtml({ policy: { enabled: true, source: "x" }, agent: { version: "", supported: false }, hits: [] }), /Köder erst ab Agent 2\.8/);
   // Agent ab 2.8: weiter das grüne „keine Auslösung“ – dort wird wirklich überwacht.
   const ok = U.cardHtml({ policy: { enabled: true, action: "alert", source: "x" }, agent: { version: "2.8.0", supported: true }, hits: [], incident: null });
-  assert.match(ok, /<span class="status-ok"><span aria-hidden="true">✓<\/span> keine Auslösung<\/span> <span class="muted">in den letzten 30 Tagen<\/span>/);
+  assert.match(ok, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> keine Auslösung<\/span> <span class="muted">in den letzten 30 Tagen<\/span>/);
   assert.doesNotMatch(ok, /Köder erst ab Agent 2\.8/);
   // Mit Treffern (kann nur ein Agent ab 2.8 gemeldet haben) bleibt die Liste, nie die neutrale Zeile.
   const hit = U.cardHtml({ policy: { enabled: true, source: "x" }, agent: { version: "2.7.0", supported: false }, hits: [HIT] });
@@ -84,7 +85,7 @@ test("Karte: Agent vor 2.8 – statt „✓ keine Auslösung“ neutral „– K
 
 // Editor: rmm-tools-ui.js ist ein klassisches Skript; die reinen Helfer laufen hier in einem eigenen Kontext.
 function editor() {
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ stackIcon: require("./test/stack-icon-stub.js"),
     escapeHtml: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])),
     console,
   });

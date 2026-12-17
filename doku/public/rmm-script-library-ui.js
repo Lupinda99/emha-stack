@@ -213,14 +213,14 @@ async function renderScriptLibraryAdoptForm(view, id) {
       <div class="field"><label for="la-desc">Beschreibung</label><textarea id="la-desc" rows="3" maxlength="2000">${escapeHtml(entry.description)}</textarea></div>
       <p class="m-0 muted">Code, Parameter und Zeitlimit kommen unverändert aus der Bibliothek (Version ${entry.version}).
         Nach dem Anlegen lässt sich wie bei jedem eigenen Skript eine neue Version veröffentlichen.</p>
-      <p class="field-error" id="la-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="la-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Übernehmen</button>
         <a class="btn btn-ghost" href="#/rmm/skripte/bibliothek/${encodeURIComponent(id)}">Abbrechen</a></div>
     </form>`;
   view.querySelector("#lib-adopt-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = view.querySelector("#la-error");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     const custVal = view.querySelector("#la-cust").value;
     const body = {
       name: view.querySelector("#la-name").value.trim(),
@@ -233,8 +233,7 @@ async function renderScriptLibraryAdoptForm(view, id) {
       stackDialog.notice("Skript übernommen.");
       window.location.hash = `#/rmm/skripte/${res.id}`;
     } catch (ex) {
-      err.textContent = ex.message;
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), ex.message);
     }
   });
 }

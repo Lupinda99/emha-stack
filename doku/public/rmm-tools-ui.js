@@ -43,7 +43,7 @@ function rmmFailureText(c) {
 
 // Inline-SVG im Stil der übrigen Icons (Hausregel 21: keine Emojis).
 const RMM_ICON_REFRESH =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><path d="M21 4v5h-5"></path></svg>';
+  stackIcon("refresh", 15);
 
 // Wer eine Einstellung zuletzt geändert hat: die Einträge der ersten Datenbank-Einrichtung heißen intern „migration NNN“ — für Menschen „Grundeinstellung“.
 function rmmAuthorName(name) {
@@ -52,7 +52,7 @@ function rmmAuthorName(name) {
 
 function rmmStatusBadge(kind, text) {
   const sign = { ok: "✓", warn: "!", danger: "✕", info: "–" }[kind] || "–";
-  const cls = { ok: "badge-ok", warn: "badge-warn", danger: "badge-danger", info: "" }[kind] || "";
+  const cls = { ok: "st-ok", warn: "st-warn", danger: "st-crit", info: "" }[kind] || "";
   return `<span class="badge ${cls}">${sign} ${escapeHtml(text)}</span>`;
 }
 
@@ -292,7 +292,7 @@ function rmmWizard({ id = "wiz-form", title, intro = "", steps, submitLabel, onS
         <h3 class="m-0">${linear ? "" : `${i + 1}. `}${escapeHtml(st.title)}</h3>
         ${st.hint ? `<p class="m-0 text-sm muted measure">${st.hint}</p>` : ""}
         <div class="stack" data-step-body>${st.html || ""}</div></section>`).join("")}
-      <p class="field-error" data-wiz-error role="alert" hidden></p>
+      <p class="form-error field-error" data-wiz-error role="alert" hidden></p>
       <div class="cluster">
         ${linear ? `<button type="button" class="btn btn-ghost" data-wiz-back hidden>Zurück</button>` : ""}
         <button type="submit" class="btn btn-primary" data-wiz-next>${escapeHtml(linear && at < steps.length - 1 ? "Weiter" : submitLabel)}</button>
@@ -302,9 +302,8 @@ function rmmWizard({ id = "wiz-form", title, intro = "", steps, submitLabel, onS
   let form = null;
   const section = (i) => form.querySelector(`[data-step="${i}"]`);
   const showErrors = (errors) => {
-    const el = form.querySelector("[data-wiz-error]");
-    el.textContent = errors.join(" ");
-    el.hidden = !errors.length;
+    if (errors.length) stackDialog.fieldError(form, errors.join(" "));
+    else stackDialog.clearFieldError(form);
   };
   async function go(i) {
     at = i;
@@ -488,7 +487,7 @@ function rmmStartProcessDialog(agent) {
       <div class="field"><label for="pstart-args">Argumente <span class="muted">(optional)</span></label>
         <input id="pstart-args" class="mono" autocomplete="off" spellcheck="false" maxlength="2000"></div>
       ${rmmRunAsFieldHtml("pstart-runas", agent, { hint: "Als angemeldeter Benutzer öffnet sich das Programm sichtbar auf dessen Bildschirm; als SYSTEM läuft es unsichtbar im Hintergrund." })}
-      <p class="field-error" id="pstart-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="pstart-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Starten</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
@@ -498,8 +497,7 @@ function rmmStartProcessDialog(agent) {
     const args = form.querySelector("#pstart-args").value;
     const err = form.querySelector("#pstart-error");
     if (!RMM_EXE_PATH.test(path)) {
-      err.textContent = "Vollständigen Pfad zu einer .exe angeben, z. B. C:\\Windows\\System32\\notepad.exe.";
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), "Vollständigen Pfad zu einer .exe angeben, z. B. C:\\Windows\\System32\\notepad.exe.");
       return undefined;
     }
     return { path, ...(args.trim() ? { args } : {}), ...(form.querySelector("#pstart-runas").value === "user" ? { asUser: true } : {}) };
@@ -1063,7 +1061,7 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
         ${body}
         ${removable ? `<div class="cluster"><button type="button" class="btn btn-danger ml-auto" data-pol-remove>Richtlinie entfernen …</button></div>` : ""}
         <div class="dialog-foot">
-          <p class="field-error" id="pol-error" role="alert" hidden></p>
+          <p class="form-error field-error" id="pol-error" role="alert" hidden></p>
           <div class="cluster">
             <button type="submit" class="btn btn-primary">Speichern</button>
             <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
@@ -1073,14 +1071,13 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, setti
     </form>`, "pol-form", async (form) => {
     const errEl = form.querySelector("#pol-error");
     const errors = [...policyFieldsCheck(form, ctx), ...(gs ? gsRulesCheck(form, gs) : [])];
-    if (errors.length) { errEl.textContent = errors.join(" "); errEl.hidden = false; return undefined; }
+    if (errors.length) { stackDialog.fieldError(errorScope(errEl), errors.join(" ")); return undefined; }
     try {
       const payload = { scope, ...ref, settings: policyFieldsCollect(form, ctx), ...(gs ? { rules: gsRulesCollect(form, gs) } : {}) };
       await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify(payload) });
       return true;
     } catch (err) {
-      errEl.textContent = err.message;
-      errEl.hidden = false;
+      stackDialog.fieldError(errorScope(errEl), err.message);
       return undefined;
     }
   }, (form, finish) => {
@@ -1196,7 +1193,7 @@ async function rmmPolicyWizard({ catalog, rows, preset = null }) {
         <select id="pw-role">${Object.entries(roles).map(([k, l]) => opt(k, l, false)).join("")}</select>
         <span class="hint">Die Rolle erkennt der Agent selbst (Server, Arbeitsplatz, Domain Controller …); ändern lässt sie sich auf der Geräteseite unter Einstellungen › Richtlinie.</span></div>
       <div class="field" data-pw-for="customer location device"><label for="pw-cust">Kunde</label>
-        <select id="pw-cust" data-search><option value="">Lädt …</option></select></div>
+        <select id="pw-cust" data-search><option value="">${stackText.LOADING}</option></select></div>
       <div class="field" data-pw-for="location"><label for="pw-loc">Standort</label><select id="pw-loc"></select></div>
       <div class="field" data-pw-for="device"><label for="pw-dev-q">Gerät suchen</label>
         <input id="pw-dev-q" type="search" placeholder="Name, IP, Seriennummer" autocomplete="off"></div>
@@ -1330,7 +1327,7 @@ async function rmmPolicyWizard({ catalog, rows, preset = null }) {
 
 // --- Übersicht aller Richtlinien (#/rmm/richtlinien) ---------------------------------------------
 
-const RMM_ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const RMM_ICON_PLUS = stackIcon("plus", 16);
 
 async function renderRmmPolicies() {
   const view = document.getElementById("view");

@@ -15,13 +15,13 @@ function kundenDevicesCell(risk) {
   if (!risk) return KUNDEN_PENDING;
   if (!risk.agentsTotal) return `<span class="muted">kein Agent</span>`;
   return risk.agentsOffline > 0
-    ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
-    : `<span class="status-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
+    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
+    : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
 }
 function kundenAlertsCell(risk) {
   if (!risk) return KUNDEN_PENDING;
   return risk.openAlerts > 0
-    ? `<span class="status-warn"><span aria-hidden="true">!</span> ${risk.openAlerts} ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}</span>`
+    ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${risk.openAlerts} ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}</span>`
     : `<span class="muted">keine</span>`;
 }
 // Notiz und Schrankzahl klein unter dem Namen (Nachbesserung d2-fix: bei der Umstellung auf die
@@ -44,10 +44,10 @@ function kundenNoteHtml(r) {
 function kundenHintsHtml(risk) {
   if (!risk) return "";
   const parts = [];
-  if (risk.expiring > 0) parts.push(`<span class="status-warn"><span aria-hidden="true">!</span> ${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen</span>`);
+  if (risk.expiring > 0) parts.push(`<span class="st-text st-warn"><span aria-hidden="true">!</span> ${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen</span>`);
   if (risk.pendingSuggestions > 0)
     parts.push(`<span><span aria-hidden="true">i</span> ${risk.pendingSuggestions} ${risk.pendingSuggestions === 1 ? "Vorschlag" : "Vorschläge"} offen</span>`);
-  if (risk.mergePending) parts.push(`<span class="status-warn"><span aria-hidden="true">!</span> Zusammenführung nicht nachgezogen</span>`);
+  if (risk.mergePending) parts.push(`<span class="st-text st-warn"><span aria-hidden="true">!</span> Zusammenführung nicht nachgezogen</span>`);
   return parts.length ? `<span class="kunden-hinweise">${parts.join('<span aria-hidden="true"> · </span>')}</span>` : "";
 }
 
@@ -80,7 +80,7 @@ let kundenGroupSel = [];
 // Doku-Stand laden danach mit je EINER Sammelanfrage nach und sortieren die Zeilen dann neu.
 async function renderCustomerList() {
   setHeaderPath();
-  view.innerHTML = loadingHtml("Lädt Kundenliste...");
+  view.innerHTML = loadingHtml("Lädt Kundenliste …");
   const [{ customers: allCustomers }, groupData] = await Promise.all([api("/api/customers"), window.dokuCustomerGroups.load(api)]);
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
@@ -110,7 +110,7 @@ async function renderCustomerList() {
     ${
       customers.length === 0 && inactiveCount === 0
         ? `<div class="empty-state">
-            <svg class="icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
+            ${stackIcon.svg('<rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line>', 32, { cls: "icon" })}
             <h2>Noch kein Kunde angebunden</h2>
             <p>Kunden werden im Kundenstamm gepflegt und hier angebunden — so gibt es sie im ganzen Stack genau einmal.</p>
             ${meState.canWrite ? `<button class="btn btn-primary" id="empty-link-customer-btn">Kunde anbinden</button>` : ""}
@@ -163,7 +163,7 @@ async function renderCustomerList() {
     return `<tr data-row-menu="doku-customer" data-customer-id="${r.id}" data-central="${escapeHtml(r.central || "")}">
       <td data-card="title" class="kunden-name-cell">
         <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
-        ${r.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+        ${r.active === false ? `<span class="st-text st-crit"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
         ${kundenNoteHtml(r)}
         ${kundenHintsHtml(risk)}
       </td>
@@ -319,7 +319,7 @@ function openLinkCustomerDialog() {
     <div id="link-customer-list">
       ${loadingTextHtml("Lädt Kundenstamm …")}
     </div>
-    <div id="link-customer-error" class="field-error"></div>
+    <div id="link-customer-error" class="form-error field-error"></div>
     <div class="actions">
       <a class="btn btn-primary" href="${window.dokuNav.starterHref()}" id="link-customer-starter">Neuen Kunden einrichten</a>
       <button type="button" class="btn btn-ghost" id="link-customer-cancel">Abbrechen</button>
@@ -354,7 +354,7 @@ function openLinkCustomerDialog() {
       .join("")}</ul>`;
     listEl.querySelectorAll(".link-customer-pick").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        errEl.textContent = "";
+        stackDialog.clearFieldError(errorScope(errEl));
         btn.disabled = true;
         try {
           const { customer } = await api("/api/customers/anbinden", {
@@ -371,7 +371,7 @@ function openLinkCustomerDialog() {
           }
         } catch (err) {
           btn.disabled = false;
-          errEl.textContent = err.message;
+          stackDialog.fieldError(errorScope(errEl), err.message);
         }
       })
     );
@@ -407,7 +407,7 @@ function openCustomerDialog(customer, onSaved) {
       </p>
       <label for="c-notes">Notizen (nur in der Dokumentation) <span class="muted">(optional)</span></label>
       <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer.notes || "")}</textarea>
-      <div id="c-error" class="field-error"></div>
+      <div id="c-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="c-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -427,7 +427,7 @@ function openCustomerDialog(customer, onSaved) {
       if (onSaved) onSaved();
       else route();
     } catch (err) {
-      document.getElementById("c-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("c-error")), err.message);
     }
   });
 }
@@ -450,7 +450,7 @@ async function renderTakeoverView() {
     </div>
     <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
-        <span class="${findings.length > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
+        <span class="${findings.length > 0 ? "st-text st-warn" : "st-text st-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
       </header>
       ${
         findings.length === 0
@@ -461,7 +461,7 @@ async function renderTakeoverView() {
                 .map(
                   (f) => `<tr>
                     <td>${escapeHtml(f.name)}</td>
-                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="status-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
+                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="st-text st-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
                     <td>${f.rows}</td>
                     <td>${f.seenAt ? escapeHtml(new Date(f.seenAt).toLocaleDateString("de-DE")) : "—"}</td>
                     <td>${
@@ -528,7 +528,7 @@ async function openTakeoverDialog(sourceId, targetId) {
     }
     <label for="to-confirm">Zum Bestätigen den Namen des Quellkunden eintippen</label>
     <input id="to-confirm" type="text" autocomplete="off" placeholder="${escapeHtml(data.source.name)}">
-    <div class="field-error" id="to-error"></div>
+    <div class="form-error field-error" id="to-error"></div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="to-cancel">Abbrechen</button>
       <button type="button" class="btn btn-danger" id="to-go"${data.total === 0 ? " disabled" : ""}>Übernehmen</button>
@@ -537,7 +537,7 @@ async function openTakeoverDialog(sourceId, targetId) {
   document.getElementById("to-cancel").addEventListener("click", closeDialog);
   document.getElementById("to-go").addEventListener("click", async () => {
     const errEl = document.getElementById("to-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(errorScope(errEl));
     try {
       const result = await api(`/api/customers/${sourceId}/uebernehmen`, {
         method: "POST",
@@ -547,7 +547,7 @@ async function openTakeoverDialog(sourceId, targetId) {
       stackDialog.notice(`${result.moved} Datensätze übernommen, ${result.rekeyed} verschlüsselte Felder umgeschlüsselt.`);
       renderReconcileView();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errEl), err.message);
     }
   });
 }
@@ -633,8 +633,8 @@ function wireExportAllButton(btnId, customerId, customerName) {
     if (running) return;
     running = true;
     try {
-      const res = await fetch(`/api/customers/${customerId}/export-all`);
-      if (!res.ok) throw new Error(`Export fehlgeschlagen (${res.status})`);
+      const res = await fetchRaw(`/api/customers/${customerId}/export-all`);
+      if (!res.ok) throw new Error(`Der Export ist fehlgeschlagen. ${friendlyFetchError(null, res, await res.json().catch(() => null))}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -653,10 +653,10 @@ function wireExportAllButton(btnId, customerId, customerName) {
 }
 
 // Kennzahl im gemeinsamen Baustein `.kpi-grid > .kpi` (shared/tokens.css, Design-Runde 2): Zahl
-// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("danger" | "warn" | "ok" | "info")
+// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("st-crit" | "st-warn" | "st-ok" | "is-info")
 // färbt die linke Kante; Zeichen vor der Bezeichnung setzt tokens.css (Status nie nur Farbe).
 function kpiTileHtml({ label, value, sub, tone, href }) {
-  return `<a class="kpi${tone ? ` is-${tone}` : ""}" href="${href}">
+  return `<a class="kpi${tone ? ` ${tone}` : ""}" href="${href}">
     <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
     <span class="kpi-label">${escapeHtml(label)}</span>
     ${sub ? `<span class="kpi-meta">${escapeHtml(sub)}</span>` : ""}

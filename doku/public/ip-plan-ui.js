@@ -9,8 +9,8 @@
 // Hinweise am Eintrag: Wort UND Zeichen, nie nur Farbe (Hausregel 21/§7). Die Reihenfolge ist die
 // Reihenfolge der Dringlichkeit — was eine Handlung verlangt (doppelt, außerhalb) steht vorn.
 const IP_PLAN_FLAGS = {
-  doppelt: { sign: "!", word: "doppelt", cls: "badge-danger", title: "Diese Adresse ist mehrfach vergeben." },
-  ausserhalb: { sign: "↗", word: "außerhalb", cls: "badge-warn", title: "Diese Adresse liegt außerhalb des hinterlegten Netzes." },
+  doppelt: { sign: "!", word: "doppelt", cls: "st-crit", title: "Diese Adresse ist mehrfach vergeben." },
+  ausserhalb: { sign: "↗", word: "außerhalb", cls: "st-warn", title: "Diese Adresse liegt außerhalb des hinterlegten Netzes." },
   gateway: { sign: "", word: "Gateway", cls: "badge-info", title: "Als Gateway hinterlegt." },
   dns: { sign: "", word: "DNS", cls: "badge-info", title: "Als DNS-Server hinterlegt." },
   // Ohne Zusatzklasse: DHCP ist eine Einordnung, keine Bewertung — das neutrale `.badge` genügt.
@@ -59,7 +59,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
   const head = opts.fold ? "" : `<h2 class="doku-subsection-title">IP-Plan</h2>`;
   const count = (text) => { if (opts.fold && typeof setNetzFoldCount === "function") setNetzFoldCount(opts.fold, text); };
   if (!opts.fold) el.classList.add("doku-subsection");
-  el.innerHTML = `${head}${loadingTextHtml("Lädt IP-Plan...")}`;
+  el.innerHTML = `${head}${loadingTextHtml("Lädt IP-Plan …")}`;
 
   let data;
   try {
@@ -77,7 +77,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
   if (!plan.ok) {
     count("nicht berechenbar");
     el.innerHTML = `${head}
-      <p class="ip-plan-unavailable"><span class="status-warn"><span aria-hidden="true">!</span> nicht berechenbar</span>
+      <p class="ip-plan-unavailable"><span class="st-text st-warn"><span aria-hidden="true">!</span> nicht berechenbar</span>
         — ${escapeHtml(plan.reason || "Kein gültiges Netz hinterlegt.")}</p>
       <p class="muted doku-subsection-hint">Der IP-Bereich steht in der Netzwerkübersicht dieses Standorts (Feld „IP-Adressbereich", z.&nbsp;B. <code>10.30.0.0/24</code>).</p>`;
     return;
@@ -162,7 +162,7 @@ async function mountIpPlan(el, locationId, opts = {}) {
            <ul class="ip-plan-invalid">${invalid
              .map(
                (iv) => `<li>
-                 <span class="status-warn"><span aria-hidden="true">!</span> unlesbar</span>
+                 <span class="st-text st-warn"><span aria-hidden="true">!</span> unlesbar</span>
                  <code>${escapeHtml(iv.ip_adresse || "(leer)")}</code>
                  ${ipPlanDeviceLinkHtml(customerId, iv.device)}
                </li>`

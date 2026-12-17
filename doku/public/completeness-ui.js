@@ -10,9 +10,9 @@
 // Der Reifegrad ist eine Zahl mit einer Meinung dahinter — deshalb steht neben dem Prozentwert
 // immer ein Wort (Hausregel: Status nie nur über die Farbe).
 function completenessLevel(score) {
-  if (score >= 85) return { word: "gut gepflegt", sign: "✓", cls: "status-ok" };
-  if (score >= 60) return { word: "brauchbar", sign: "~", cls: "status-warn" };
-  return { word: "lückenhaft", sign: "!", cls: "status-fail" };
+  if (score >= 85) return { word: "gut gepflegt", sign: "✓", cls: "st-text st-ok" };
+  if (score >= 60) return { word: "brauchbar", sign: "~", cls: "st-text st-warn" };
+  return { word: "lückenhaft", sign: "!", cls: "st-text st-crit" };
 }
 
 // Bewusst ohne Zwischenspeicher: der Reifegrad ist genau die Zahl, die sich ändert, während man

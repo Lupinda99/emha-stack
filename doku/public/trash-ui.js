@@ -59,7 +59,7 @@ async function openTrashDialog(customerId, options) {
     <p class="muted">Gelöschte Geräte, Benutzer, Zugänge, Lizenzen, VLANs, Standorte (mit Netzwerkdaten
        und WLANs), WLANs, Schränke, Schrankgeräte und Verbindungen dieses Kunden.
        Einträge werden nach 30 Tagen endgültig gelöscht.</p>
-    <div id="trash-body">${loadingTextHtml("Lädt Papierkorb...")}</div>
+    <div id="trash-body">${loadingTextHtml("Lädt Papierkorb …")}</div>
     <div class="actions"><button type="button" class="btn btn-ghost" id="trash-close">Schließen</button></div>`);
   document.getElementById("trash-close").addEventListener("click", closeDialog);
   await drawTrashList(customerId, onRestored);
@@ -114,7 +114,7 @@ async function drawTrashList(customerId, onRestored) {
       // lassen sich weiter zurückholen.
       if (errorEl) errorEl.textContent = "";
       btn.disabled = true;
-      btn.textContent = "Stellt wieder her...";
+      btn.textContent = "Stellt wieder her …";
       try {
         const result = await api(`/api/trash/${id}/restore`, { method: "POST" });
         // Schrank/Rack-Gerät/Standort: was sich nicht mehr zurückholen ließ (z. B. eine Verbindung,

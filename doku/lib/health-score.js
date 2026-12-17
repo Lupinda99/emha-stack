@@ -57,9 +57,9 @@ const THRESHOLD = 60;
 
 // Stufen als Wort UND Zeichen (Status nie nur als Farbe); st/badge sind die zentralen Klassen.
 const LEVELS = Object.freeze([
-  Object.freeze({ key: "gut", min: 85, word: "gut", sign: "✓", st: "st-ok", badge: "badge-ok" }),
-  Object.freeze({ key: "beobachten", min: THRESHOLD, word: "beobachten", sign: "!", st: "st-warn", badge: "badge-warn" }),
-  Object.freeze({ key: "kritisch", min: 0, word: "kritisch", sign: "✕", st: "st-crit", badge: "badge-danger" }),
+  Object.freeze({ key: "gut", min: 85, word: "gut", sign: "✓", st: "st-ok" }),
+  Object.freeze({ key: "beobachten", min: THRESHOLD, word: "beobachten", sign: "!", st: "st-warn" }),
+  Object.freeze({ key: "kritisch", min: 0, word: "kritisch", sign: "✕", st: "st-crit" }),
 ]);
 
 function levelOf(score) {

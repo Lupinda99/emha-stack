@@ -68,14 +68,13 @@ async function openIncidentDialog(deviceId, deviceName, p) {
       </details>
       ${p.handbook ? `<p class="m-0 muted">Notfallhandbuch des Kunden: <a href="${escapeHtml(p.handbook)}" target="_blank" rel="noopener">öffnen</a></p>` : ""}
       <div class="field"><label for="inc-confirm">Zur Bestätigung den Gerätenamen eintippen: <strong>${escapeHtml(deviceName)}</strong></label><input id="inc-confirm" autocomplete="off" required></div>
-      <p class="field-error" id="inc-error" role="alert" hidden></p>
+      <p class="form-error field-error" id="inc-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-danger">Vorfall starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "inc-form", (form) => {
     const err = form.querySelector("#inc-error");
     const confirmName = form.querySelector("#inc-confirm").value.trim();
     if (confirmName.toLowerCase() !== String(deviceName).trim().toLowerCase()) {
-      err.textContent = "Der Gerätename stimmt nicht.";
-      err.hidden = false;
+      stackDialog.fieldError(errorScope(err), "Der Gerätename stimmt nicht.");
       return undefined;
     }
     return {
@@ -425,7 +424,7 @@ function renderIncidentDuties(container, incidentId, data) {
         <div class="field"><label for="duty-log-at">Gemeldet am</label><input type="datetime-local" id="duty-log-at" required value="${escapeHtml(wlLocalInput(new Date()))}"></div>
         <div class="field"><label for="duty-log-by">Gemeldet von</label><input id="duty-log-by" maxlength="120" placeholder="leer = ich; z. B. Geschäftsführung des Kunden"></div>
         <div class="field"><label for="duty-log-note">Bemerkung / Begründung</label><textarea id="duty-log-note" rows="2" maxlength="2000"></textarea></div>
-        <p class="field-error" id="duty-log-error" role="alert"></p>
+        <p class="form-error field-error" id="duty-log-error" role="alert"></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Protokollieren</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "duty-log", async (form) => {
       const body = {
@@ -441,7 +440,7 @@ function renderIncidentDuties(container, incidentId, data) {
       try {
         return await api(`/api/rmm/incidents/${incidentId}/duties/notifications`, { method: "POST", body: JSON.stringify(body) });
       } catch (err) {
-        form.querySelector("#duty-log-error").textContent = err.message;
+        stackDialog.fieldError(errorScope(form.querySelector("#duty-log-error")), err.message);
         return undefined; // Dialog bleibt offen
       }
     });

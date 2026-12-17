@@ -37,9 +37,9 @@
     kontakte: "Ansprechpartner", standorte: "Standorte", vlans: "VLANs", wlans: "WLANs", zugaenge: "Zugangsdaten", schraenke: "Schränke", geraete: "Geräte", monitore: "Überwachungen",
   };
   const ITEM_STATE = {
-    ok: { cls: "badge-ok", text: "✓ erledigt" },
-    fehler: { cls: "badge-danger", text: "✕ fehlgeschlagen" },
-    offen: { cls: "badge-warn", text: "! offen" },
+    ok: { cls: "st-ok", text: "✓ erledigt" },
+    fehler: { cls: "st-crit", text: "✕ fehlgeschlagen" },
+    offen: { cls: "st-warn", text: "! offen" },
     verworfen: { cls: "", text: "verworfen" },
   };
 
@@ -259,7 +259,7 @@
     return `<div class="field"><label for="${idOf(path)}">${esc(f.label)}${f.required ? ` <span aria-hidden="true">*</span><span class="sr-only">(Pflicht)</span>` : ""}</label>${control}</div>`;
   }
 
-  const removeIcon = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+  const removeIcon = stackIcon("close", 16);
 
   function tableHtml({ arrPath, fields, key, group, caption, lockSecrets }) {
     const rows = arr(arrPath);
@@ -659,9 +659,9 @@
     const form = new FormData();
     form.append("file", file);
     try {
-      const res = await fetch(`/api/starter/drafts/${S.id}/import-workbook`, { method: "POST", body: form });
+      const res = await fetchRaw(`/api/starter/drafts/${S.id}/import-workbook`, { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw apiError(res, data);
       S.payload = obj(data.payload);
       S.secrets = obj(data.secrets);
       S.version = data.version;
@@ -725,7 +725,7 @@
   }
   function issueRow(kind, i) {
     const glyph = kind === "error" ? "✕" : "!";
-    const cls = kind === "error" ? "status-fail" : "status-warn";
+    const cls = kind === "error" ? "st-text st-crit" : "st-text st-warn";
     const word = kind === "error" ? "Fehler" : "Hinweis";
     return `<li><span class="${cls}"><span aria-hidden="true">${glyph}</span> ${word}:</span> ${esc(i.message)}
       <button type="button" class="btn btn-ghost btn-sm" data-fix-section="${esc(sectionOfPath(i.path))}">Zum Abschnitt</button></li>`;
@@ -919,7 +919,7 @@
     const when = (iso) => (window.stackFormat && window.stackFormat.dateTime ? window.stackFormat.dateTime(iso) : new Date(iso).toLocaleString("de-DE"));
     const rows = S.drafts
       .map((d) => `<tr><th scope="row" data-label="Entwurf"><a class="row-link" href="${nav().starterHref(d.id)}">${esc(d.title || "Ohne Namen")}</a></th>
-        <td data-label="Stand">${d.status === "nacharbeit" ? `<span class="badge badge-warn">! Nacharbeit offen</span>` : `<span class="badge">Entwurf</span>`}</td>
+        <td data-label="Stand">${d.status === "nacharbeit" ? `<span class="badge st-warn">! Nacharbeit offen</span>` : `<span class="badge">Entwurf</span>`}</td>
         <td data-label="Zuletzt">${esc(when(d.updated_at))}</td>
         <td data-label="Aktion">${d.status === "entwurf" ? `<button type="button" class="btn btn-ghost btn-sm" data-discard="${d.id}" aria-label="Entwurf ${esc(d.title || "ohne Namen")} verwerfen">Verwerfen</button>` : ""}</td></tr>`)
       .join("");

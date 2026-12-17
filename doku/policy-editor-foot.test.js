@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/grundschutz-ui.js");
 const C = require("./lib/compliance");
 
@@ -31,7 +32,7 @@ function editorFunction() {
 // Liefert das Dialogmarkup, das rmmEditPolicyLayer an rmmDialog gibt.
 async function dialogMarkup(args) {
   let captured = "";
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ stackIcon: require("./test/stack-icon-stub.js"),
     escapeHtml: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
     rmmDialog: (html) => { captured = html; return Promise.resolve(null); },
     policyInheritFoldHtml: () => "", policyFieldsHtml: () => '<div class="field-groups"></div>',
@@ -50,7 +51,7 @@ test("Fuß: Fehlermeldung, Speichern und Abbrechen stehen zusammen im klebenden 
   const foot = html.indexOf('<div class="dialog-foot">');
   assert.ok(foot > 0, "Fuß fehlt");
   const tail = html.slice(foot);
-  assert.match(tail, /^<div class="dialog-foot">\s*<p class="field-error" id="pol-error" role="alert" hidden><\/p>\s*<div class="cluster">\s*<button type="submit" class="btn btn-primary">Speichern<\/button>\s*<button type="button" class="btn btn-ghost" data-cancel>Abbrechen<\/button>\s*<\/div>\s*<\/div>\s*<\/div>\s*<\/form>\s*$/);
+  assert.match(tail, /^<div class="dialog-foot">\s*<p class="form-error field-error" id="pol-error" role="alert" hidden><\/p>\s*<div class="cluster">\s*<button type="submit" class="btn btn-primary">Speichern<\/button>\s*<button type="button" class="btn btn-ghost" data-cancel>Abbrechen<\/button>\s*<\/div>\s*<\/div>\s*<\/div>\s*<\/form>\s*$/);
   // Der Fuß ist nicht Kind des Formulars selbst: shared/form-layout.js macht das Formular zum Raster, und ein klebendes
   // Rasterkind klebt nur innerhalb seiner eigenen Zeile (= gar nicht).
   assert.match(html, /<form id="pol-form" novalidate>\s*<div class="stack">/);

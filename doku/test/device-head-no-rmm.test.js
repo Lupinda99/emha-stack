@@ -18,12 +18,12 @@ function page({ allowed = [] } = {}) {
     stackFormat: { dateTime: (d) => String(d), dateTimeSeconds: (d) => String(d), number: (v) => String(v) },
     stack: { appName: (slug) => slug },
   };
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ stackIcon: require("./stack-icon-stub.js"),
     window: win, console, escapeHtml: esc,
     can: (p) => allowed.includes(p),
     meState: { canWrite: true },
     // Wie app.js: die Kontaktangabe eines Agenten bzw. eines Doku-Geräts ohne Agent.
-    agentContact: () => ({ dot: "is-ok", label: "Online" }),
+    agentContact: () => ({ dot: "st-ok", label: "Online" }),
     deviceStatus: (d) => (d.last_seen_at ? { dot: "is-stale", label: "Zuletzt vor 7 Stunden" } : { dot: "is-never", label: "Noch nie gemeldet" }),
     moduleUrlDF: () => "#/tickets",
     setHeaderPath: () => {},

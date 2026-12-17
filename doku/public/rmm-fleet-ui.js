@@ -20,7 +20,7 @@ const RMM_ICONS = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
 };
 function rmmIcon(name, size = 18) {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${RMM_ICONS[name] || ""}</svg>`;
+  return stackIcon.svg(RMM_ICONS[name] || "", size);
 }
 
 // --- Zahlen (eine Anfrage je Seite, 20 s im Browser, 30 s auf dem Server) -----------------------------
@@ -297,8 +297,8 @@ function rmmCountLinksHtml(c) {
   // Die Vorlesehilfe nennt Zahl und Gerät im richtigen Numerus („1 Gerät kritisch", „8 Geräte offline").
   const link = (n, cls, glyph, key, tail) => (n
     ? `<a class="${cls}" href="${H.hrefFor("customer", key, { customerId: c.id })}"><span aria-hidden="true">${glyph}</span> ${n}<span class="sr-only"> ${n === 1 ? "Gerät" : "Geräte"} ${tail}</span></a>` : "");
-  const parts = [link(b.critical, "status-fail", "✕", "kritisch", "kritisch"), link(b.warning, "status-warn", "!", "aufmerksamkeit", "mit Warnung"), link(b.offline, "status-unknown", "○", "offline", "offline")].filter(Boolean);
+  const parts = [link(b.critical, "st-text st-crit", "✕", "kritisch", "kritisch"), link(b.warning, "st-text st-warn", "!", "aufmerksamkeit", "mit Warnung"), link(b.offline, "st-text st-none", "○", "offline", "offline")].filter(Boolean);
   if (parts.length) return parts.join("");
-  return c.agentDevices ? `<span class="status-ok"><span aria-hidden="true">✓</span><span class="sr-only"> alle Geräte in Ordnung</span></span>` : "";
+  return c.agentDevices ? `<span class="st-text st-ok"><span aria-hidden="true">✓</span><span class="sr-only"> alle Geräte in Ordnung</span></span>` : "";
 }
 const rmmCustomerStripe = (c) => (c.buckets.critical ? "st-crit" : c.buckets.warning ? "st-warn" : c.buckets.offline ? "st-off" : c.agentDevices ? "st-ok" : "st-none");

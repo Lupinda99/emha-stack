@@ -1,7 +1,7 @@
 "use strict";
 // AX-11 (Design-Audit 2026-12-16): Icon-Knöpfe (.btn-icon) tragen einen Namen (aria-label, zusätzlich
-// zum Tooltip title), und das Aufdecken (Auge) setzt seinen Zustand an einer Stelle: setRevealState()
-// in public/app.js setzt aria-pressed, Tooltip und .active. Der Name bleibt dabei gleich.
+// zum Tooltip title), und das Aufdecken (Auge) setzt seinen Zustand an einer Stelle: stackReveal()
+// aus shared/copy.js setzt aria-pressed, Tooltip und .active. Der Name bleibt dabei gleich.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -55,33 +55,24 @@ test("jeder Aufdecken-Knopf (Auge) startet mit aria-pressed", () => {
   assert.deepEqual(missing, [], `Aufdecken-Knöpfe ohne aria-pressed: ${missing.join(", ")}`);
 });
 
-test("setRevealState: aria-pressed, Tooltip und .active folgen dem Zustand, der Name bleibt", () => {
-  const m = read("app.js").match(/function setRevealState\(btn, shown\) \{[\s\S]*?\n\}/);
-  assert.ok(m, "setRevealState fehlt in doku/public/app.js");
-  const setRevealState = new Function(`${m[0]}\nreturn setRevealState;`)();
-  const btn = {
-    attrs: { "aria-label": "Passwort anzeigen", "aria-pressed": "false" },
-    title: "Anzeigen",
-    on: new Set(),
-    classList: { toggle(c, force) { force ? btn.on.add(c) : btn.on.delete(c); } },
-    setAttribute(k, v) { this.attrs[k] = v; },
-  };
-  setRevealState(btn, true);
-  assert.equal(btn.attrs["aria-pressed"], "true");
-  assert.equal(btn.title, "Verbergen");
-  assert.ok(btn.on.has("active"));
-  setRevealState(btn, false);
-  assert.equal(btn.attrs["aria-pressed"], "false");
-  assert.equal(btn.title, "Anzeigen");
-  assert.ok(!btn.on.has("active"));
-  assert.equal(btn.attrs["aria-label"], "Passwort anzeigen", "der Name ändert sich nicht (der Zustand steht in aria-pressed)");
+test("Aufdecken läuft über stackReveal (aria-pressed, Wieder-Maskieren), Kopieren über stackCopy – keine eigene Fassung", () => {
+  const src = [...files.map(read)].join("\n");
+  assert.ok(!/function setRevealState|function flashCopied|function copyLazyValue/.test(src), "alte Aufdecken-/Kopier-Helfer sind gelöscht");
+  assert.ok(!/navigator\.clipboard/.test(src), "kein direkter Clipboard-Aufruf in doku (stackCopy aus shared/copy.js)");
+  const app = read("app.js");
+  assert.ok((app.match(/stackReveal\(/g) || []).length >= 2, "wireSensitiveDisplays und wirePasswordInputs nutzen stackReveal");
+  assert.ok((app.match(/stackCopy\(/g) || []).length >= 2, "beide Kopierknöpfe nutzen stackCopy");
+  assert.ok(!/revealBtn\.setAttribute\("aria-label"/.test(app), "wireSensitiveDisplays darf den Namen nicht umschreiben");
+  assert.ok(/forget: true/.test(app), "aufgedeckte Werte werden beim Maskieren aus dem Speicher genommen");
+  assert.ok(!/setAttribute\("aria-label", show/.test(read("rmm-automation-ui.js")), "Geheimnisfelder der Automatik schreiben den Namen nicht um");
 });
 
-test("die Aufdecken-Handler setzen den Zustand nur über setRevealState", () => {
-  const src = read("app.js");
-  assert.ok(!/revealBtn\.setAttribute\("aria-label"/.test(src), "wireSensitiveDisplays darf den Namen nicht mehr umschreiben");
-  assert.ok(!/btn\.setAttribute\("aria-label", showing/.test(src), "pw-reveal-Handler darf den Namen nicht mehr umschreiben");
-  assert.ok((src.match(/setRevealState\(/g) || []).length >= 4, "Definition plus drei Aufrufer erwartet");
+test("index.html: icons.js direkt vor dialog.js, copy.js danach (Reihenfolge nach API.md)", () => {
+  const html = read("index.html");
+  const at = (n) => html.indexOf(`<script src="/shared/${n}"></script>`);
+  assert.ok(at("icons.js") > 0 && at("icons.js") < at("dialog.js"), "icons.js steht vor dialog.js");
+  assert.ok(at("copy.js") > at("dialog.js") && at("copy.js") < at("app-shell.js"), "copy.js steht nach dialog.js, vor app-shell.js");
+  assert.ok(!/id="dialog-overlay"|role="dialog"/.test(html), "kein statisches Dialog-Overlay: stackDialog.open baut es");
 });
 
 test("Entfernen-Knöpfe (.btn-icon) zeigen das gemeinsame Schließen-Icon, kein Textzeichen „×“", () => {

@@ -35,8 +35,7 @@ const ASSET_ICON_PATHS = {
 function assetIconHtml(name, size) {
   const paths = ASSET_ICON_PATHS[name] || ASSET_ICON_PATHS.box;
   const s = size || 16;
-  return `<svg class="asset-icon" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor"
-    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  return stackIcon.svg(paths, s, { cls: "asset-icon" });
 }
 
 const ASSET_FIELD_TYPE_LABELS = {
@@ -110,8 +109,8 @@ function assetDateTime(value) {
 
 // Zustand immer als WORT, die Farbe kommt nur dazu (Barrierefreiheits-Regel: nie nur Farbe).
 function expiryLevelClass(level) {
-  if (level === "abgelaufen" || level === "kritisch") return "status-fail";
-  if (level === "bald") return "status-warn";
+  if (level === "abgelaufen" || level === "kritisch") return "st-text st-crit";
+  if (level === "bald") return "st-text st-warn";
   return "muted";
 }
 
@@ -129,7 +128,7 @@ async function renderAssetsSection(container, customerId) {
   // Auf der Kundenseite (Reiter „Lizenzen & Verträge") stehen Anlegen, CSV und Asset-Typen im
   // Mehr-Menü des Seitenkopfs (Gruppe „Verträge & Dienste") — ein Menümuster für ganz doku.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
-  container.innerHTML = loadingTextHtml("Lädt Assets...");
+  container.innerHTML = loadingTextHtml("Lädt Assets …");
   const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   const data = await api(`/api/customers/${customerId}/assets${assetQuery(state)}`);
   // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
@@ -144,7 +143,7 @@ async function renderAssetsSection(container, customerId) {
     <div class="doc-layout">
       <aside class="doc-side" aria-label="Asset-Typen und Schlagworte">
         <label class="sr-only" for="asset-search">Assets durchsuchen</label>
-        <input id="asset-search" class="page-search-input" type="search" placeholder="Assets durchsuchen..."
+        <input id="asset-search" class="page-search-input" type="search" placeholder="Assets durchsuchen …"
                autocomplete="off" value="${escapeHtml(state.q)}">
         ${assetTypeNavHtml(data.types, state)}
         ${assetTagsHtml(data.tags, state)}
@@ -340,7 +339,7 @@ function assetListHtml(data, customerId, state, activeType) {
         <div class="doc-item-main">
           ${assetNameCellHtml(a, customerId, state)}
           <span class="badge">${assetIconHtml(a.icon, 13)} ${escapeHtml(a.type_name)}</span>
-          ${(a.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}
+          ${(a.tags_json || []).length ? `<span class="tags">${a.tags_json.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</span>` : ""}
           ${a.expiries.map((e) => expiryBadgeHtml(e)).join(" ")}
         </div>
         <p class="doc-item-meta muted">
@@ -403,7 +402,7 @@ function assetCellHtml(field, value, refs) {
 // ============================================================================
 
 async function renderAssetPage(customerId, assetId) {
-  view.innerHTML = loadingHtml("Lädt Asset...");
+  view.innerHTML = loadingHtml("Lädt Asset …");
   const data = await api(`/api/assets/${assetId}`);
   const asset = data.asset;
   if (String(asset.customer_id) !== String(customerId)) {
@@ -455,7 +454,7 @@ function drawAssetPage(data) {
           ${
             (asset.tags_json || []).length === 0
               ? `<p class="muted doc-side-empty">Keine.</p>`
-              : `<div class="chips">${(asset.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</div>`
+              : `<div class="tags">${asset.tags_json.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</div>`
           }
         </section>
         <section class="doc-links" id="asset-relations"></section>
@@ -574,7 +573,7 @@ async function openAssetDialog(customerId, types, presetType, asset, onDone) {
       <label for="asset-notes">Bemerkung</label>
       <textarea id="asset-notes" rows="3"></textarea>
       <p class="hint">${escapeHtml(ASSET_SECRET_HINT)}</p>
-      <div class="field-error" id="asset-error"></div>
+      <div class="form-error field-error" id="asset-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="asset-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
@@ -662,7 +661,7 @@ async function openAssetDialog(customerId, types, presetType, asset, onDone) {
       closeDialog();
       if (onDone) onDone();
     } catch (err) {
-      document.getElementById("asset-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("asset-error")), err.message);
     }
   });
 }
@@ -695,7 +694,7 @@ function assetFieldInputHtml(field) {
       return `${label}<input id="${id}" type="email"${req}>`;
     case "device_ref":
     case "document_ref":
-      return `${label}<select id="${id}"${req}><option value="">Lädt...</option></select>`;
+      return `${label}<select id="${id}"${req}><option value="">${stackText.LOADING}</option></select>`;
     default:
       return `${label}<input id="${id}" type="text" maxlength="500"${req}>`;
   }
@@ -712,7 +711,7 @@ async function mountRelations(container, opts) {
   const { customerId, type, id, canEdit } = opts;
   let items = opts.preloaded;
   if (!items) {
-    container.innerHTML = loadingTextHtml("Lädt Verknüpfungen...");
+    container.innerHTML = loadingTextHtml("Lädt Verknüpfungen …");
     try {
       items = (await api(`/api/related?type=${encodeURIComponent(type)}&id=${id}`)).items;
     } catch {
@@ -782,10 +781,10 @@ function openRelationDialog(anchor, onDone) {
     <label for="rel-search">Suchen</label>
     <input id="rel-search" type="search" autocomplete="off" placeholder="Name eingeben, um die Liste zu kürzen">
     <label for="rel-target">Ziel</label>
-    <select id="rel-target" size="6"><option value="">Lädt...</option></select>
+    <select id="rel-target" size="6"><option value="">${stackText.LOADING}</option></select>
     <label for="rel-label">Beschreibung (freiwillig)</label>
     <input id="rel-label" type="text" maxlength="60" placeholder="z.B. gehört zu, sichert, hängt an">
-    <div class="field-error" id="rel-error"></div>
+    <div class="form-error field-error" id="rel-error"></div>
     <div class="actions">
       <button type="button" class="btn btn-ghost" id="rel-cancel">Abbrechen</button>
       <button type="button" class="btn btn-primary" id="rel-save">Verknüpfen</button>
@@ -812,8 +811,8 @@ function openRelationDialog(anchor, onDone) {
   }
 
   async function loadTargets() {
-    targetSelect.innerHTML = `<option value="">Lädt...</option>`;
-    errorEl.textContent = "";
+    targetSelect.innerHTML = `<option value="">${stackText.LOADING}</option>`;
+    stackDialog.clearFieldError(errorScope(errorEl));
     try {
       const data = await api(RELATION_SOURCES[typeSelect.value].path(anchor.customerId));
       rows = data.items || data.locations || [];
@@ -821,7 +820,7 @@ function openRelationDialog(anchor, onDone) {
     } catch (err) {
       rows = [];
       targetSelect.innerHTML = `<option value="">Fehler beim Laden</option>`;
-      errorEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errorEl), err.message);
     }
   }
 
@@ -832,7 +831,7 @@ function openRelationDialog(anchor, onDone) {
   document.getElementById("rel-cancel").addEventListener("click", closeDialog);
   document.getElementById("rel-save").addEventListener("click", async () => {
     if (!targetSelect.value) {
-      errorEl.textContent = "Bitte ein Ziel auswählen.";
+      stackDialog.fieldError(errorScope(errorEl), "Bitte ein Ziel auswählen.");
       return;
     }
     try {
@@ -849,7 +848,7 @@ function openRelationDialog(anchor, onDone) {
       closeDialog();
       if (onDone) onDone();
     } catch (err) {
-      errorEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errorEl), err.message);
     }
   });
 }
@@ -862,7 +861,7 @@ const ABLAUF_RANGES = [30, 60, 90, 180, 365];
 
 async function renderAblaufView(query) {
   setHeaderPath("Fristen");
-  view.innerHTML = loadingHtml("Lädt Abläufe...");
+  view.innerHTML = loadingHtml("Lädt Abläufe …");
 
   const days = ABLAUF_RANGES.includes(Number(query.get("tage"))) ? Number(query.get("tage")) : 90;
   // `kunde` ist der Parameter dieser Ansicht; `customerId` heißt er in der API und steht so in
@@ -925,14 +924,14 @@ async function renderAblaufView(query) {
         value: overdue,
         href: "#/fristen",
         sub: overdue > 0 ? "sofort ansehen" : "nichts überfällig",
-        tone: overdue > 0 ? "danger" : "",
+        tone: overdue > 0 ? "st-crit" : "",
       })}
       ${kpiTileHtml({
         label: "Nächste 30 Tage",
         value: soon,
         href: "#/fristen?tage=30",
         sub: soon > 0 ? "läuft demnächst ab" : "nichts in Sicht",
-        tone: soon > 0 ? "warn" : "",
+        tone: soon > 0 ? "st-warn" : "",
       })}
     </div>
 
@@ -993,7 +992,7 @@ async function renderAblaufView(query) {
 
 async function renderAssetTypesView() {
   setHeaderPath("Asset-Typen");
-  view.innerHTML = loadingHtml("Lädt Asset-Typen...");
+  view.innerHTML = loadingHtml("Lädt Asset-Typen …");
   const data = await api("/api/asset-types?archived=1");
 
   view.innerHTML = `
@@ -1065,7 +1064,7 @@ function openAssetTypeDialog(type, meta) {
         <button type="button" class="btn btn-ghost btn-sm" id="at-add-field">+ Feld hinzufügen</button>
       </fieldset>
 
-      <div class="field-error" id="at-error"></div>
+      <div class="form-error field-error" id="at-error"></div>
       <div class="actions">
         ${isEdit ? `<button type="button" class="btn btn-danger" id="at-delete">Löschen</button>` : ""}
         <button type="button" class="btn btn-ghost" id="at-cancel">Abbrechen</button>
@@ -1177,7 +1176,7 @@ function openAssetTypeDialog(type, meta) {
       closeDialog();
       dispatchRoute(renderAssetTypesView());
     } catch (err) {
-      document.getElementById("at-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("at-error")), err.message);
     }
   });
   document.getElementById("at-form").addEventListener("submit", async (ev) => {
@@ -1204,7 +1203,7 @@ function openAssetTypeDialog(type, meta) {
       closeDialog();
       dispatchRoute(renderAssetTypesView());
     } catch (err) {
-      document.getElementById("at-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("at-error")), err.message);
     }
   });
 }

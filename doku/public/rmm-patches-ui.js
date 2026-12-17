@@ -146,7 +146,7 @@ async function mountAgentReleases(container) {
           ${relFileFieldHtml("rel-sig", "Signatur (.sig)", ".sig")}
           <div class="field"><label for="rel-ring">Zunächst bis Ring</label><select id="rel-ring"><option value="0">0 (intern)</option><option value="1">1 (Pilot)</option><option value="2">2</option><option value="3">3 (alle)</option></select></div>
         </div>
-        <p class="field-error" id="rel-error" role="alert" hidden></p>
+        <p class="form-error field-error" id="rel-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Hochladen und prüfen</button></div>
       </form>` : ""}
     </section>`;
@@ -164,15 +164,16 @@ async function mountAgentReleases(container) {
   container.querySelector("#rel-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = container.querySelector("#rel-error");
-    err.hidden = true;
+    stackDialog.clearFieldError(errorScope(err));
     const fd = new FormData();
     fd.append("msi", container.querySelector("#rel-msi").files[0]);
     fd.append("manifest", (await container.querySelector("#rel-manifest").files[0].text()).trim());
     fd.append("signature", (await container.querySelector("#rel-sig").files[0].text()).trim());
     fd.append("rolloutRing", container.querySelector("#rel-ring").value);
-    const res = await fetch("/api/rmm/agent-releases", { method: "POST", body: fd });
+    let res;
+    try { res = await fetchRaw("/api/rmm/agent-releases", { method: "POST", body: fd }); } catch (e) { stackDialog.fieldError(errorScope(err), e.message); return; }
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) { err.textContent = body.error || `Fehler ${res.status}`; err.hidden = false; return; }
+    if (!res.ok) { stackDialog.fieldError(errorScope(err), apiError(res, body).message); return; }
     mountAgentReleases(container);
   });
 }

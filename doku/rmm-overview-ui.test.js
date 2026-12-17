@@ -7,6 +7,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const O = require("./public/rmm-overview-ui.js");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "public", f), "utf8");
@@ -208,7 +209,7 @@ test("Aktivitäten: Zeichen und Wort je Stufe, Links je Ebene, Zeit mit Titel", 
   const now = new Date("2026-09-30T14:00:00Z");
   const ok = O.activityItemHtml(row(), G, now);
   assert.match(ok, /^<li class="st-ok" data-kind="commands">/);
-  assert.ok(ok.includes('<span class="feed-glyph" aria-hidden="true">✓</span>') && ok.includes('<span class="status-ok">Erfolgreich</span>'));
+  assert.ok(ok.includes('<span class="feed-glyph" aria-hidden="true">✓</span>') && ok.includes('<span class="st-text st-ok">Erfolgreich</span>'));
   assert.ok(ok.includes('datetime="2026-09-30T12:16:00Z" title="30.09.2026 14:16">heute 14:16</time>'));
   assert.ok(ok.includes('<a class="row-sublink" href="#/kunden/33/geraete/513">PC-1</a>') && ok.includes('<a class="row-sublink" href="#/kunden/33">Muster GmbH</a>'));
   const cust = O.activityItemHtml(row(), C, now);
@@ -222,7 +223,7 @@ test("Aktivitäten: Zeichen und Wort je Stufe, Links je Ebene, Zeit mit Titel", 
   }
   const info = O.activityItemHtml(row({ level: "info", kind: "changes" }), G, now);
   assert.ok(info.includes('>·</span>') && info.includes('<span class="sr-only">Hinweis</span>'), "Hinweis ohne Wort sichtbar, aber für Screenreader");
-  assert.ok(O.activityItemHtml(row({ kind: "alerts", level: "ok" }), G, now).includes('<span class="status-ok">Behoben</span>'));
+  assert.ok(O.activityItemHtml(row({ kind: "alerts", level: "ok" }), G, now).includes('<span class="st-text st-ok">Behoben</span>'));
   const alarm = O.activityItemHtml(row({ kind: "alerts", href: "#/rmm/alarme?alarm=5", device: null, deviceName: "SRV-1" }), G, now);
   assert.ok(alarm.includes('data-alarm="1"') && alarm.includes('href="#/rmm/alarme?alarm=5"') && alarm.includes("SRV-1"));
   const dup = O.activityItemHtml(row({ detail: "nicht rechtzeitig ausgeführt · Patchverwaltung", actor: "Patchverwaltung" }), G, now);

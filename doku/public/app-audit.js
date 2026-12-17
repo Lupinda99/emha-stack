@@ -22,7 +22,7 @@ function dupCarriesText(c) {
 }
 
 async function renderDuplicatesScreen(container, customerId, rt) {
-  container.innerHTML = loadingHtml("Suche Doppel-Einträge...");
+  container.innerHTML = loadingHtml("Suche Doppel-Einträge …");
   const { groups } = await api(`/api/customers/${customerId}/general-devices/duplicates`);
   container.innerHTML = `
     <div class="mt-0 view-header">
@@ -90,7 +90,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
         )
         .join("")}`
     }
-    <div class="field-error" id="dup-error"></div>
+    <div class="form-error field-error" id="dup-error"></div>
   `;
   document.getElementById("dup-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -113,7 +113,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
         });
         renderDuplicatesScreen(container, customerId, rt);
       } catch (err) {
-        document.getElementById("dup-error").textContent = err.message;
+        stackDialog.fieldError(errorScope(document.getElementById("dup-error")), err.message);
         btn.disabled = false;
       }
     });
@@ -206,7 +206,7 @@ async function renderAuditLog(customerId, query) {
     requestId: (q.get("request") || "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64),
   };
   const page = Math.max(1, parseInt(q.get("seite"), 10) || 1);
-  view.innerHTML = loadingHtml("Lädt Verlauf...");
+  view.innerHTML = loadingHtml("Lädt Verlauf …");
   const apiQuery = new URLSearchParams();
   if (customerId) apiQuery.set("customer_id", customerId);
   if (f.requestId) apiQuery.set("request_id", f.requestId);

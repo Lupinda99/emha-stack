@@ -4,9 +4,9 @@
 // rmmErrorHtml, rmmFailureText, RMM_TOOLS).
 "use strict";
 
-const FOLDER_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>';
+const FOLDER_ICON = stackIcon.svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>', 16);
 // FILE_ICON kommt aus app.js.
-const DRIVE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"></rect><path d="M5 13l2-8h10l2 8"></path><path d="M17 17h.01"></path></svg>';
+const DRIVE_ICON = stackIcon.svg('<rect x="3" y="13" width="18" height="7" rx="2"></rect><path d="M5 13l2-8h10l2 8"></path><path d="M17 17h.01"></path>', 16);
 
 function fmtBytes(n) {
   if (n == null) return "–";
@@ -155,11 +155,11 @@ function renderFilesTool(panel, agent) {
       // Signierte Befehle (Paket H2): Datei aufs Gerät ist signaturpflichtig — der Kopf sagt dem Server, dass
       // dieser Browser signieren kann; eine Antwort „wartet auf Signatur“ führt dokuSign zu Ende.
       const sign = window.dokuSign && window.dokuSign.capable() ? { "X-Doku-Sign": "1" } : {};
-      const res = await fetch(`/api/agents/${agent.id}/files/push?path=${encodeURIComponent(target)}&overwrite=1`, {
+      const res = await fetchRaw(`/api/agents/${agent.id}/files/push?path=${encodeURIComponent(target)}&overwrite=1`, {
         method: "POST", headers: { "Content-Type": "application/octet-stream", ...sign }, body: file,
       });
       let body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Fehler ${res.status}`);
+      if (!res.ok) throw apiError(res, body);
       if (res.status === 202 && body.status === "awaiting_signature" && body.signing && window.dokuSign) {
         status.textContent = "Bitte mit Windows Hello oder dem Sicherheitsschlüssel signieren …";
         body = await window.dokuSign.complete(body);
@@ -214,13 +214,13 @@ function renderRegistryTool(panel, agent) {
           <label class="check"><input type="checkbox" name="rs-in" value="values" checked> Wertnamen</label>
           <label class="check"><input type="checkbox" name="rs-in" value="data" checked> Daten</label>
         </fieldset>
-        <p class="field-error" id="rs-error" role="alert" hidden></p>
+        <p class="form-error field-error" id="rs-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Suchen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "rs-form", (form) => {
       const pattern = form.querySelector("#rs-pattern").value.trim();
       const where = [...form.querySelectorAll("[name=rs-in]:checked")].map((x) => x.value);
       const err = form.querySelector("#rs-error");
-      if (!pattern || !where.length) { err.textContent = !pattern ? "Suchtext fehlt." : "Mindestens eine Fundstelle wählen."; err.hidden = false; return undefined; }
+      if (!pattern || !where.length) { stackDialog.fieldError(errorScope(err), !pattern ? "Suchtext fehlt." : "Mindestens eine Fundstelle wählen."); return undefined; }
       return { pattern, in: where };
     });
     if (!answer) return;
@@ -493,7 +493,7 @@ const CONSENT_TEXT = {
 
 function renderRemoteTool(panel, agent) {
   async function load() {
-    panel.innerHTML = loadingHtml("Lädt …");
+    panel.innerHTML = loadingHtml();
     let r;
     try { r = await api(`/api/agents/${agent.id}/remote`); } catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
     const may = can("rmm.remote.desktop");

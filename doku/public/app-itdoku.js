@@ -5,7 +5,7 @@
 // --- Geräte-Vorlagen ---
 async function renderTemplates() {
   setHeaderPath("Geräte-Vorlagen");
-  view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen...");
+  view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen …");
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
     <div class="view-header">
@@ -70,7 +70,7 @@ async function renderTemplates() {
             <label for="t-poe">PoE</label>
           </div>
         </fieldset>
-        <div id="t-error" class="field-error"></div>
+        <div id="t-error" class="form-error field-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="t-cancel">Abbrechen</button>
           <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -110,7 +110,7 @@ async function renderTemplates() {
         closeDialog();
         renderTemplates();
       } catch (err) {
-        document.getElementById("t-error").textContent = err.message;
+        stackDialog.fieldError(errorScope(document.getElementById("t-error")), err.message);
       }
     });
   });
@@ -134,7 +134,8 @@ async function renderConnections(customerId, opts = {}) {
       <button type="button" class="btn btn-ghost btn-sm" id="conn-csv-btn">CSV herunterladen</button>
       <button type="button" class="btn btn-ghost btn-sm" id="conn-print-btn">Drucken</button>
     </div>
-    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
+    <label class="sr-only" for="conn-search">Kabelliste durchsuchen</label>
+    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz …">
     <div class="print-only-head">${escapeHtml(customer.name)} · Kabelliste · Stand ${new Date().toLocaleDateString(
     "de-DE"
   )}</div>
@@ -421,8 +422,8 @@ function formatDateDe(dateStr) {
 function expiryClass(dateStr) {
   if (!dateStr) return "";
   const days = Math.round((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-  if (days <= 14) return "status-fail";
-  if (days <= 30) return "status-warn";
+  if (days <= 14) return "st-text st-crit";
+  if (days <= 30) return "st-text st-warn";
   return "";
 }
 
@@ -469,7 +470,7 @@ function itDokuTabKeys() {
 }
 
 async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet, initialFilter) {
-  view.innerHTML = loadingHtml("Lädt IT-Dokumentation...");
+  view.innerHTML = loadingHtml("Lädt IT-Dokumentation …");
   const { customer, locations } = await api(`/api/customers/${customerId}`);
   // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
   // for — e.g. a search result landing straight on "Zugänge" instead of Netzwerk-Übersicht.
@@ -509,7 +510,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <span aria-current="page">${escapeHtml(customer.name)}</span></div>
         <h1>${escapeHtml(customer.name)}${customer.number ? `<span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${
-          customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""
+          customer.active === false ? ` <span class="st-text st-crit kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""
         }</h1>
       </div>
       <div class="cluster">
@@ -609,7 +610,7 @@ function itDokuTabToken() {
   return itDokuTabGeneration;
 }
 const PLUS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+  stackIcon("plus", 16);
 
 function setItDokuTabActions(actions) {
   const primarySlot = document.getElementById("itdoku-primary");

@@ -278,7 +278,7 @@ function dcExportExtra(s) {
 }
 
 async function renderDecommission(customerId) {
-  view.innerHTML = loadingHtml("Lädt …");
+  view.innerHTML = loadingHtml();
   if (!meState.isAdmin) {
     view.innerHTML = `<div class="view-header"><div><h1>Kunde abbauen</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2></div>`;
     return;
@@ -391,7 +391,7 @@ async function decorateRotationFlags(scopeEl) {
     wraps.filter((w) => w.dataset.revealUrl === f.path).forEach((w) => {
       if (w.nextElementSibling && w.nextElementSibling.classList.contains("rotation-flag")) return;
       const b = document.createElement("span");
-      b.className = "badge badge-warn rotation-flag";
+      b.className = "badge st-warn rotation-flag";
       b.title = f.reason || "";
       b.textContent = "! Rotieren empfohlen";
       w.insertAdjacentElement("afterend", b);

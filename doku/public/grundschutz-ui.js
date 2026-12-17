@@ -1,7 +1,7 @@
 // grundschutz-ui.js — Grundschutz in der Oberfläche (Paket G2, 2026-10-02).
 //
 // Vier Stellen mit denselben Bausteinen (tokens.css: .stripe-list/.stripe-row, .health-legend, .kpi,
-// .data-table, .badge, .status-*, .field-groups/.field-group):
+// .data-table, .badge, .st-text, .field-groups/.field-group):
 //   - Geräteseite › Überblick: Karte „Grundschutz“ — je wirksame Regel ✓ erfüllt / ! Abweichung /
 //     – unbekannt mit Befund, seit, Herkunft (Link zur Richtlinie) und bei einer Abweichung der Übergabe
 //     „Skript ausführen“ in die Skripte des Geräts (Bedenkzeit und Rechte bleiben dort);
@@ -27,20 +27,20 @@
   const deDate = (v) => (valid(v) ? DATE.format(new Date(v)) : "");
   const deDateTime = (v) => (valid(v) ? DATE_TIME.format(new Date(v)) : "");
   // Inline-SVG im Strichstil der übrigen Symbole (Schild) — keine Emojis.
-  const SHIELD_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/></svg>';
+  const SHIELD_ICON = stackIcon.svg('<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/>', 16);
   const AGENT28 = "Liefert der Agent ab Version 2.8.";
   const AGENT29 = "Liefert der Agent ab Version 2.9.";
   const STATE = {
-    ok: { sign: "✓", word: "erfüllt", cls: "status-ok", st: "st-ok" },
-    deviation: { sign: "!", word: "Abweichung", cls: "status-warn", st: "st-warn" },
-    unknown: { sign: "–", word: "unbekannt", cls: "status-unknown", st: "st-off" },
-    pending: { sign: "–", word: "noch nicht geprüft", cls: "status-unknown", st: "st-off" },
+    ok: { sign: "✓", word: "erfüllt", cls: "st-text st-ok", st: "st-ok" },
+    deviation: { sign: "!", word: "Abweichung", cls: "st-text st-warn", st: "st-warn" },
+    unknown: { sign: "–", word: "unbekannt", cls: "st-text st-none", st: "st-off" },
+    pending: { sign: "–", word: "noch nicht geprüft", cls: "st-text st-none", st: "st-off" },
   };
-  const SEVERITY = { high: { word: "hoch", badge: "badge-danger" }, medium: { word: "mittel", badge: "badge-warn" }, low: { word: "niedrig", badge: "badge-info" } };
+  const SEVERITY = { high: { word: "hoch", badge: "st-crit" }, medium: { word: "mittel", badge: "st-warn" }, low: { word: "niedrig", badge: "badge-info" } };
 
   function stateView(item) {
     const s = STATE[item && item.state] || STATE.unknown;
-    if (item && item.state === "deviation" && item.severity === "high") return { ...s, cls: "status-fail", st: "st-crit" };
+    if (item && item.state === "deviation" && item.severity === "high") return { ...s, cls: "st-text st-crit", st: "st-crit" };
     return s;
   }
   function stateHtml(item) {
@@ -134,7 +134,7 @@
   // --- Kunde › RMM-Einstellungen › Grundschutz -------------------------------------------------------
   // c = Antwort von /api/rmm/customers/:id/grundschutz. Inhalt der .dash-card (Kopf + Körper).
   function kpiHtml({ value, label, meta = "", tone = "" }) {
-    return `<div class="kpi${tone ? ` is-${tone}` : ""}"><span class="kpi-value">${esc(value)}</span><span class="kpi-label">${esc(label)}</span>${meta ? `<span class="kpi-meta">${esc(meta)}</span>` : ""}</div>`;
+    return `<div class="kpi${tone ? ` ${tone}` : ""}"><span class="kpi-value">${esc(value)}</span><span class="kpi-label">${esc(label)}</span>${meta ? `<span class="kpi-meta">${esc(meta)}</span>` : ""}</div>`;
   }
   // menuButton(label): der „⋯“-Knopf des gemeinsamen Zeilenmenüs (shared/row-menu.js), im Browser
   // window.stackRowMenu.buttonHtml — ohne ihn öffnet das Menü weiter per Rechtsklick.
@@ -148,9 +148,9 @@
           ${canEdit ? '<button type="button" class="btn btn-primary" data-gs-edit>Soll-Vorgaben festlegen …</button>' : ""}</div>`;
     }
     const kpis = `<div class="kpi-grid">
-      ${kpiHtml({ value: c.percent === null || c.percent === undefined ? "–" : `${c.percent} %`, label: "Grundschutz", meta: `${c.ok} erfüllt, ${c.deviation} abweichend`, tone: c.percent === null ? "muted" : c.deviation ? "warn" : "ok" })}
-      ${kpiHtml({ value: String(c.high || 0), label: "Abweichungen hoch", meta: c.devicesWithDeviation ? `${plural(c.devicesWithDeviation, "Gerät", "Geräte")} mit Abweichungen` : "kein Gerät mit Abweichungen", tone: c.high ? "danger" : "ok" })}
-      ${kpiHtml({ value: String(c.unknown || 0), label: "Unbekannt", meta: c.unknownAgent28 || c.unknownAgent29 ? [c.unknownAgent28 ? `${c.unknownAgent28} ab Agent 2.8` : "", c.unknownAgent29 ? `${c.unknownAgent29} ab Agent 2.9` : ""].filter(Boolean).join(", ") : "zählt nicht", tone: c.unknown ? "muted" : "" })}
+      ${kpiHtml({ value: c.percent === null || c.percent === undefined ? "–" : `${c.percent} %`, label: "Grundschutz", meta: `${c.ok} erfüllt, ${c.deviation} abweichend`, tone: c.percent === null ? "st-none" : c.deviation ? "st-warn" : "st-ok" })}
+      ${kpiHtml({ value: String(c.high || 0), label: "Abweichungen hoch", meta: c.devicesWithDeviation ? `${plural(c.devicesWithDeviation, "Gerät", "Geräte")} mit Abweichungen` : "kein Gerät mit Abweichungen", tone: c.high ? "st-crit" : "st-ok" })}
+      ${kpiHtml({ value: String(c.unknown || 0), label: "Unbekannt", meta: c.unknownAgent28 || c.unknownAgent29 ? [c.unknownAgent28 ? `${c.unknownAgent28} ab Agent 2.8` : "", c.unknownAgent29 ? `${c.unknownAgent29} ab Agent 2.9` : ""].filter(Boolean).join(", ") : "zählt nicht", tone: c.unknown ? "st-none" : "" })}
     </div>`;
     const deviations = (c.deviations || []).length
       ? `<div class="table-scroll mt-3"><table class="data-table is-cards">
@@ -164,7 +164,7 @@
             <td data-label="Befund" class="text-sm">${esc(r.detail)}</td>
             <td class="row-menu-cell">${menuButton ? menuButton(`Aktionen für ${r.name}`) : ""}<div data-row-actions hidden>${canScript ? `<a class="btn btn-ghost btn-sm" href="${scriptHref(cid, r)}">Skript ausführen</a>` : ""}</div></td>
           </tr>`).join("")}</tbody></table></div>`
-      : `<p class="mt-3 mb-0"><span class="status-ok">${sign("✓")} Keine Abweichungen</span> — alle geprüften Vorgaben sind erfüllt.</p>`;
+      : `<p class="mt-3 mb-0"><span class="st-text st-ok">${sign("✓")} Keine Abweichungen</span> — alle geprüften Vorgaben sind erfüllt.</p>`;
     const rules = `<h3 class="mt-4">Vorgaben</h3>
       <div class="table-scroll"><table class="data-table is-compact is-cards">
         <caption class="sr-only">Vorgaben mit Zahl der Geräte</caption>
@@ -192,8 +192,8 @@
     if (!o || !o.total) return `${open}${head}<p class="m-0 muted">Noch keine Soll-Vorgabe — festlegen unter <a href="#/rmm/richtlinien">Richtlinien</a> (Reiter „Soll-Vorgaben“).</p></section>`;
     const high = Number(o.high || 0);
     const line = high
-      ? `<p class="health-figure m-0"><span class="status-fail">${sign("!")} ${plural(high, "Abweichung", "Abweichungen")} hoch</span> <span class="muted text-xs fw-normal">· bei ${plural(Number(o.highDevices || 0), "Gerät", "Geräten")} von ${Number(o.highCustomers || 0)} Kunden</span></p>`
-      : `<p class="health-figure m-0"><span class="status-ok">${sign("✓")} Keine Abweichung mit Schwere hoch</span></p>`;
+      ? `<p class="health-figure m-0"><span class="st-text st-crit">${sign("!")} ${plural(high, "Abweichung", "Abweichungen")} hoch</span> <span class="muted text-xs fw-normal">· bei ${plural(Number(o.highDevices || 0), "Gerät", "Geräten")} von ${Number(o.highCustomers || 0)} Kunden</span></p>`
+      : `<p class="health-figure m-0"><span class="st-text st-ok">${sign("✓")} Keine Abweichung mit Schwere hoch</span></p>`;
     const pct = o.percent === null || o.percent === undefined ? "noch kein Befund" : `${Number(o.percent)}&nbsp;% der geprüften Vorgaben erfüllt`;
     const top = (o.top || []).map((r) => {
       // Kunde · Vorgabe · seit: umbrechen statt abschneiden (is-wrap, tokens.css); title trägt den vollen Text auch dort,
@@ -393,7 +393,7 @@
 // ================================================================================================
 
 function gsDevicePlaceholderHtml() {
-  return `<section class="card" id="dp-grundschutz"><div class="card-head"><h2>Grundschutz</h2></div>${loadingTextHtml("Lädt …")}</section>`;
+  return `<section class="card" id="dp-grundschutz"><div class="card-head"><h2>Grundschutz</h2></div>${loadingTextHtml()}</section>`;
 }
 
 async function gsFillDeviceCard(ctx) {
@@ -414,7 +414,7 @@ async function gsFillDeviceCard(ctx) {
 // „Soll-Vorgaben“ (rmm-admin-ui.js).
 async function mountGrundschutz(el, customerId, { onEdit = null } = {}) {
   if (!el) return;
-  el.innerHTML = `<header class="dash-card-head"><h2>Grundschutz</h2></header>${loadingTextHtml("Lädt …")}`;
+  el.innerHTML = `<header class="dash-card-head"><h2>Grundschutz</h2></header>${loadingTextHtml()}`;
   let data;
   try {
     data = await api(`/api/rmm/customers/${encodeURIComponent(customerId)}/grundschutz`);

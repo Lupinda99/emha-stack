@@ -39,7 +39,7 @@ function ckScopeText(meta, c) {
   return parts.map(escapeHtml).join(" · ");
 }
 
-const CK_ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const CK_ICON_PLUS = stackIcon("plus", 16);
 
 // Ticket bei Alarm als Dreistufe (Paket P7 auto-vorgaenge; Server: lib/alert-tickets.js modeFor).
 // customerAuto: Kundenschalter „Automatische Vorgänge“ — true/false, null = Check für alle Kunden,
@@ -54,7 +54,7 @@ function ckTicketModeOptionsHtml(mode, customerAuto) {
 // Tabellenzelle: Zustand mit Zeichen UND Wort.
 function ckTicketCellHtml(c) {
   const mode = CK_TICKET_MODES[c.ticket_mode] ? c.ticket_mode : "inherit";
-  if (mode === "always") return '<span class="status-ok">✓ immer</span>';
+  if (mode === "always") return '<span class="st-text st-ok">✓ immer</span>';
   if (mode === "never") return '<span class="muted">– nie</span>';
   return '<span>Kundenvorgabe</span>';
 }
@@ -452,7 +452,7 @@ async function ckOverridesDialog(c) {
             <div class="field"><label for="ovr-fth">Fehl-Messungen bis Alarm</label><input id="ovr-fth" type="number" min="1" max="100" placeholder="${c.failure_threshold}"></div>
           </div>
           <div class="field"><label for="ovr-note">Grund</label><input id="ovr-note" maxlength="300" placeholder="z. B. Rendermaschine, immer voll ausgelastet"></div>
-          <p class="field-error" id="ovr-error" role="alert" hidden></p>
+          <p class="form-error field-error" id="ovr-error" role="alert" hidden></p>
           <div class="cluster"><button type="submit" class="btn btn-primary">Hinzufügen</button><button type="button" class="btn btn-ghost" id="ovr-close">Schließen</button></div>
         </form>
       </div>`);
@@ -485,19 +485,19 @@ async function ckOverridesDialog(c) {
       e.preventDefault();
       const err = document.getElementById("ovr-error");
       const deviceId = document.getElementById("ovr-device").value;
-      if (!deviceId) { err.textContent = "Bitte ein Gerät suchen und wählen."; err.hidden = false; return; }
+      if (!deviceId) { stackDialog.fieldError(errorScope(err), "Bitte ein Gerät suchen und wählen."); return; }
       const mode = form.querySelector("input[name=ovr-mode]:checked").value;
       const params = {};
       form.querySelectorAll("[data-ovr-param]").forEach((el) => { if (el.value !== "") params[el.dataset.ovrParam] = Number(el.value); });
       const fth = document.getElementById("ovr-fth").value;
-      if (mode === "threshold" && !Object.keys(params).length && !fth) { err.textContent = "Eigene Schwelle: mindestens einen Wert angeben."; err.hidden = false; return; }
+      if (mode === "threshold" && !Object.keys(params).length && !fth) { stackDialog.fieldError(errorScope(err), "Eigene Schwelle: mindestens einen Wert angeben."); return; }
       try {
         await api(`/api/rmm/checks/${c.id}/overrides/${deviceId}`, {
           method: "PUT", body: JSON.stringify({ mode, params, failure_threshold: fth ? Number(fth) : null, note: document.getElementById("ovr-note").value }),
         });
         items = await load();
         render();
-      } catch (e2) { err.textContent = e2.message; err.hidden = false; }
+      } catch (e2) { stackDialog.fieldError(errorScope(err), e2.message); }
     });
   };
   render();

@@ -19,17 +19,17 @@ async function loadMe() {
 }
 
 const view = document.getElementById("view");
-const dialogOverlay = document.getElementById("dialog-overlay");
-const dialogContent = document.getElementById("dialog-content");
 const brandEl = document.querySelector(".app-header .brand");
+// Das Ladewort des Gerüsts in index.html kommt aus der gemeinsamen Konstante (TX-14), nicht aus dem Markup.
+document.querySelectorAll("[data-loading-label]").forEach((el) => { el.textContent = stackText.LOADING; });
 
-// Shared loading placeholder for a top-level view — replaces the old bare "Lade..." text, which on
+// Shared loading placeholder for a top-level view — replaces the old bare loading text, which on
 // a slow connection just reads as an empty page for several seconds with no indication anything is
 // happening. `label` is the sr-only status text; the shimmer bars themselves are decorative.
 function loadingHtml(label) {
   return `
     <div class="loading-state" role="status" aria-busy="true">
-      <span class="sr-only">${escapeHtml(label || "Lädt...")}</span>
+      <span class="sr-only">${escapeHtml(label || stackText.LOADING)}</span>
       <div class="skeleton-line w-35"></div>
       <div class="skeleton-block"></div>
       <div class="skeleton-line w-55"></div>
@@ -40,7 +40,7 @@ function loadingHtml(label) {
 // already-rendered page, a dialog's body) where a full skeleton block would be disproportionate to
 // the space — still properly announced, just not a structural placeholder.
 function loadingTextHtml(label) {
-  return `<p class="muted" role="status" aria-busy="true">${escapeHtml(label || "Lädt...")}</p>`;
+  return `<p class="muted" role="status" aria-busy="true">${escapeHtml(label || stackText.LOADING)}</p>`;
 }
 
 // Every route below is dispatched through this so a failed fetch (offline, 500, timeout — anything
@@ -89,7 +89,8 @@ function accessOrMissingHtml(err) {
     const right = key ? `Dafür fehlt dir das Recht „${escapeHtml(label && label !== key ? label : key)}“.` : "Für diese Ansicht fehlt dir das Recht.";
     return routeNoticeHtml(403, `Kein Zugriff auf ${escapeHtml(routeAreaName(window.location.hash))}`, right, "Frag bei Bedarf einen Administrator nach dem Recht — oder geh zurück zur Kundenliste.", back, escapeHtml(key));
   }
-  const why = escapeHtml(err.message && err.message !== `Fehler (404)` ? err.message : "Das gibt es hier nicht (mehr).");
+  // Nur ein Text des Servers wird gezeigt; die allgemeine Antwort für 404 sagt hier weniger als dieser Satz.
+  const why = escapeHtml(err.data && err.data.error && err.message ? err.message : "Das gibt es hier nicht (mehr).");
   return routeNoticeHtml(404, "Nicht gefunden", why, "Die Adresse ist veraltet oder der Eintrag wurde entfernt. Über die Kundenliste findest du weiter.", back);
 }
 // Kein Zugriff auf die App selbst (Authentik-Gruppe fehlt, Sitzung abgelaufen): die Anfragen scheitern
@@ -295,19 +296,19 @@ const SPEED_OPTIONS = ["100 Mbit/s", "1 Gbit/s", "2.5 Gbit/s", "5 Gbit/s", "10 G
 // `.rack-body`/`.rack-body.compact` in styles.css tragen dieselben zwei Zahlen für die Lochreihe.
 
 const EYE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+  stackIcon("eye", 14);
 const COPY_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+  stackIcon("copy", 14);
 const CLOSE_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+  stackIcon("close", 14);
 const CHECK_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+  stackIcon("check", 14);
 // Same key glyph as pass.emha.app's own dashboard tile — reusing it here (instead of a generic
 // "external link" icon) makes the visual association to that specific tool obvious at a glance.
 const KEY_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path></svg>';
+  stackIcon.svg('<circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path>', 14);
 const FILE_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+  stackIcon("file", 16);
 
 function escapeHtml(str) {
   const d = document.createElement("div");
@@ -341,7 +342,7 @@ function sensitiveWrapHtml(fieldName, hasValue, revealUrl) {
   // pretending there's something to unlock, so it renders as a plain locked indicator instead.
   if (!meState.canViewSecrets) {
     return `<span class="sensitive-wrap sensitive-locked" data-field="${escapeHtml(fieldName)}" title="Keine Berechtigung, Passwörter einzusehen">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> kein Zugriff
+      ${stackIcon("lock", 14)} kein Zugriff
     </span>`;
   }
   if (hasValue === false) {
@@ -362,40 +363,11 @@ async function revealSecret(url, purpose) {
   return value == null ? "" : String(value);
 }
 
-// Kopieren eines Werts, der erst noch geladen wird. ClipboardItem mit Promise hält die
-// Nutzergeste über den Abruf hinweg (Safari verlangt das); ohne ClipboardItem der einfache Weg.
-async function copyLazyValue(loadValue) {
-  if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
-    const blob = loadValue().then((v) => new Blob([v], { type: "text/plain" }));
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
-    return;
-  }
-  await navigator.clipboard.writeText(await loadValue());
-}
-
-// Aufdecken-Knopf (Auge): der Zustand wird an EINER Stelle gesetzt. Der Name (aria-label, z. B.
-// „Passwort anzeigen“) bleibt gleich, aria-pressed sagt, ob der Wert gerade offen steht; Tooltip und
-// .active zeigen es dem Auge. Der Ausgangszustand steht im Markup (aria-pressed="false").
-function setRevealState(btn, shown) {
-  btn.setAttribute("aria-pressed", String(!!shown));
-  btn.title = shown ? "Verbergen" : "Anzeigen";
-  btn.classList.toggle("active", !!shown);
-}
-
-function flashCopied(btn) {
-  btn.innerHTML = CHECK_ICON;
-  btn.title = "Kopiert";
-  setTimeout(() => {
-    btn.innerHTML = COPY_ICON;
-    btn.title = "Kopieren";
-  }, 1200);
-}
-
-// Auge/Kopieren an allen .sensitive-wrap eines Bereichs. Mit data-reveal-url holt ein Klick den Wert
-// vom Server (Auge: "reveal", Kopieren ohne vorheriges Aufdecken: "copy" — beides protokolliert);
-// ein einmal aufgedeckter Wert bleibt bis zum Neuzeichnen im Speicher dieses einen Elements, damit
-// Verbergen/Anzeigen nicht jedes Mal einen neuen Abruf auslöst. Ohne URL (Altaufrufer) liefert
-// resolveValue(field, wrapEl) den Wert.
+// Auge/Kopieren an allen .sensitive-wrap eines Bereichs (shared/copy.js: stackReveal, stackCopy). Mit
+// data-reveal-url holt ein Klick den Wert vom Server (Auge: "reveal", Kopieren ohne vorheriges Aufdecken:
+// "copy" — beides protokolliert). Ein aufgedeckter Wert wird nach 30 s und beim Verlassen des Tabs wieder
+// maskiert und aus dem Speicher genommen: ein erneutes Aufdecken holt ihn neu (und steht neu im Verlauf).
+// Ohne URL (Altaufrufer) liefert resolveValue(field, wrapEl) den Wert.
 function wireSensitiveDisplays(scopeEl, resolveValue) {
   // „Rotieren empfohlen" (offboarding-ui.js, Paket rmm-p1-offboarding): ein Abruf je Bereich.
   if (typeof decorateRotationFlags === "function") decorateRotationFlags(scopeEl);
@@ -408,41 +380,14 @@ function wireSensitiveDisplays(scopeEl, resolveValue) {
     const valueEl = wrap.querySelector(".sensitive-value");
     const revealBtn = wrap.querySelector(".reveal-btn");
     const copyBtn = wrap.querySelector(".copy-btn");
-    let cached = null;
+    // Fremde .sensitive-wrap ohne Auge/Kopieren-Knöpfe (rmm-device-ui: [data-reveal]/[data-copy]) verdrahtet ihr eigener Code.
+    if (!revealBtn || !copyBtn) return;
     const load = async (purpose) => {
-      if (cached !== null) return cached;
       if (!url) return String((resolveValue && resolveValue(field, wrap)) || "");
-      const value = await revealSecret(url, purpose);
-      if (purpose === "reveal") cached = value;
-      return value;
+      return revealSecret(url, purpose);
     };
-    revealBtn.addEventListener("click", async () => {
-      const revealed = valueEl.dataset.revealed === "true";
-      if (revealed) {
-        valueEl.textContent = "••••••••";
-      } else {
-        revealBtn.disabled = true;
-        try {
-          valueEl.textContent = (await load("reveal")) || "(leer)";
-        } catch (err) {
-          stackDialog.error(err.message);
-          return;
-        } finally {
-          revealBtn.disabled = false;
-        }
-      }
-      valueEl.dataset.revealed = String(!revealed);
-      setRevealState(revealBtn, !revealed);
-    });
-    copyBtn.addEventListener("click", async () => {
-      try {
-        await copyLazyValue(() => load("copy"));
-        flashCopied(copyBtn);
-      } catch (err) {
-        copyBtn.title = "Kopieren fehlgeschlagen";
-        if (err && err.message && !/clipboard|Document is not focused/i.test(err.message)) stackDialog.error(err.message);
-      }
-    });
+    const reveal = stackReveal(revealBtn, valueEl, { load: () => load("reveal"), forget: true, iconSize: 14 });
+    copyBtn.addEventListener("click", () => stackCopy(copyBtn, () => (reveal.value !== null ? reveal.value : load("copy")), { announce: "Passwort kopiert", iconSize: 14 }));
   });
 }
 
@@ -562,6 +507,9 @@ async function loadPristineSecret(input, purpose) {
   return value;
 }
 
+// Aufdecker je Passwortfeld (stackReveal), damit „Erzeugen" das Feld aufdecken und Neuverdrahten es nicht doppeln kann.
+const secretReveals = new WeakMap();
+
 function wirePasswordInputs(scopeEl) {
   // Tippen, Einfügen oder Leeren eines unberührten Felds ist eine Änderung — ab dann geht es mit.
   scopeEl.querySelectorAll("input[data-pristine]").forEach((input) => {
@@ -586,38 +534,36 @@ function wirePasswordInputs(scopeEl) {
     });
   });
   scopeEl.querySelectorAll(".pw-reveal-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const input = document.getElementById(btn.dataset.target);
-      const showing = input.type === "text";
-      if (!showing && isPristineSecret(input)) {
-        btn.disabled = true;
-        try {
-          await loadPristineSecret(input, "edit");
-        } catch (err) {
-          stackDialog.error(err.message);
-          return;
-        } finally {
-          btn.disabled = false;
-        }
+    const input = document.getElementById(btn.dataset.target);
+    if (!input || secretReveals.has(input)) return;
+    // Ein unberührtes gespeichertes Passwort steht noch nicht im Feld: Der erste Klick holt es (Zweck "edit",
+    // protokolliert) und deckt dann erst auf. Dieser Zuhörer steht VOR dem von stackReveal und hält dessen
+    // Klick in diesem einen Fall an.
+    btn.addEventListener("click", async (ev) => {
+      if (!isPristineSecret(input) || reveal.shown) return;
+      ev.stopImmediatePropagation();
+      btn.setAttribute("aria-disabled", "true");
+      btn.setAttribute("aria-busy", "true");
+      try {
+        await loadPristineSecret(input, "edit");
+      } catch (err) {
+        stackDialog.error(friendlyFetchError(err));
+        return;
+      } finally {
+        btn.removeAttribute("aria-disabled");
+        btn.removeAttribute("aria-busy");
       }
-      input.type = showing ? "password" : "text";
-      setRevealState(btn, !showing);
+      reveal.show();
     });
+    // Nach 30 s oder beim Verlassen des Tabs wieder maskiert; der Wert bleibt im Feld (er gehört dem Formular).
+    const reveal = stackReveal(btn, input, { iconSize: 14 });
+    secretReveals.set(input, reveal);
   });
   scopeEl.querySelectorAll(".pw-copy-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const input = document.getElementById(btn.dataset.target);
-      try {
-        // Kopieren ohne Aufdecken: der Wert kommt per Einzelabruf ("copy", protokolliert), das Feld
-        // bleibt dabei „unverändert" und zeigt nichts an.
-        if (isPristineSecret(input)) await copyLazyValue(() => revealSecret(input.dataset.revealUrl, "copy"));
-        else await navigator.clipboard.writeText(input.value || "");
-        flashCopied(btn);
-      } catch (err) {
-        btn.title = "Kopieren fehlgeschlagen";
-        if (err && err.message && !/clipboard|Document is not focused/i.test(err.message)) stackDialog.error(err.message);
-      }
-    });
+    const input = document.getElementById(btn.dataset.target);
+    // Kopieren ohne Aufdecken: der Wert kommt per Einzelabruf ("copy", protokolliert), das Feld bleibt dabei
+    // „unverändert" und zeigt nichts an.
+    btn.addEventListener("click", () => stackCopy(btn, () => (isPristineSecret(input) ? revealSecret(input.dataset.revealUrl, "copy") : input.value || ""), { announce: (btn.getAttribute("aria-label") || "Passwort kopieren").replace(/ kopieren$/, " kopiert"), iconSize: 14 }));
   });
   scopeEl.querySelectorAll(".pw-generate-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -629,9 +575,9 @@ function wirePasswordInputs(scopeEl) {
       }
       // Reveal it immediately — a freshly generated value is exactly the one moment seeing it
       // plainly is actually useful, unlike an existing stored password.
-      input.type = "text";
-      const revealBtn = scopeEl.querySelector(`.pw-reveal-btn[data-target="${btn.dataset.target}"]`);
-      if (revealBtn) setRevealState(revealBtn, true);
+      const reveal = secretReveals.get(input);
+      if (reveal) reveal.show();
+      else input.type = "text";
       input.focus();
     });
   });
@@ -674,7 +620,7 @@ function wireSecretHistory(scopeEl) {
         wireSensitiveDisplays(body);
       } catch (err) {
         details.dataset.loaded = "false";
-        body.innerHTML = `<p class="field-error" role="alert">${escapeHtml(err.message)}</p>`;
+        body.innerHTML = `<p class="form-error field-error" role="alert">${escapeHtml(err.message)}</p>`;
       }
     });
   });
@@ -716,6 +662,32 @@ function knowUrlPlaceholder() {
   return "https://…/#/...";
 }
 
+// Formularfehler (AX-05): Serverfehler und eigene Prüfungen gehen über stackDialog.fieldError(bereich, text[, feld]).
+// Die Fehlerzeile jedes Formulars trägt class="form-error field-error"; errorScope(zeile) nennt den Bereich, in dem
+// sie steht (Formular, sonst Dialogkarte/Karte), damit fieldError genau diese Zeile ansagt (role="alert").
+function errorScope(slot) {
+  const el = typeof slot === "string" ? document.getElementById(slot) : slot;
+  return (el && (el.closest("form") || el.closest(".dialog-card, .card, section") || el.parentElement)) || document;
+}
+
+// Fehlerobjekt zu einer Antwort mit !res.ok (TX-03): verständlicher Satz, status/data bleiben dran.
+// 502–504 mit JSON-Körper stammen von doku selbst (z. B. „Versand fehlgeschlagen: …“, Fernsteuerung nicht
+// eingerichtet), nicht vom Proxy: dieser Satz sagt mehr als der allgemeine Neustart-Hinweis.
+function apiError(res, data) {
+  const err = friendlyFetchError.httpError(res, data);
+  if (res.status >= 502 && res.status <= 504 && data && typeof data.error === "string" && data.error.trim()) err.message = data.error.trim();
+  return err;
+}
+
+// fetch für Uploads/Downloads, die nicht über api() laufen: ein Netzfehler wird zum verständlichen Satz.
+async function fetchRaw(url, opts) {
+  try {
+    return await fetch(url, opts);
+  } catch (err) {
+    throw new Error(friendlyFetchError(err));
+  }
+}
+
 async function api(path, opts) {
   // Handlung aus einer Ticket-Übergabe: der Kopf X-Via-Ticket lässt doku nach dem Erfolg eine Notiz ins
   // Ticket schreiben (nur für Neustart, Skript, Fernzugriff; ticket-handoff.js headersFor).
@@ -724,19 +696,15 @@ async function api(path, opts) {
   // signaturpflichtigen Befehl als „wartet auf Signatur“ an (rmm-signing-ui.js, lib/signing.js contextFrom).
   const sign = opts && opts.method && opts.method !== "GET" && window.dokuSign && window.dokuSign.capable() ? { "X-Doku-Sign": "1" } : {};
   const headers = { ...(opts && opts.body ? { "Content-Type": "application/json" } : {}), ...via, ...sign };
-  const res = await fetch(path, {
+  // Netzfehler/Abbruch: ein Satz mit Ursache und Ausweg statt „Failed to fetch“ (TX-03).
+  const res = await fetchRaw(path, {
     ...opts,
     headers: Object.keys(headers).length ? headers : undefined,
   });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    // status/data mitgeben: manche 409 tragen ein Angebot (z. B. „Agent ersetzen?", P0-4).
-    const err = new Error(data.error || `Fehler (${res.status})`);
-    err.status = res.status;
-    err.data = data;
-    throw err;
-  }
+  // status/data bleiben am Error: manche 409 tragen ein Angebot (z. B. „Agent ersetzen?", P0-4).
+  if (!res.ok) throw apiError(res, data);
   // Wartet auf die Signatur des Technikers: hier signieren (WebAuthn) und dem Aufrufer die Antwort geben,
   // die die Route ohne Signatur geliefert hätte — jede Ansicht bekommt den Signierfluss ohne eigenen Code.
   if (res.status === 202 && data && data.status === "awaiting_signature" && data.signing && window.dokuSign) {
@@ -773,111 +741,58 @@ async function linkAgentToDevice(agentId, deviceId) {
   }
 }
 
-// --- Dialog (focus trap + Escape, same pattern as know.emha.app) ---
-let dialogKeydownHandler = null;
-let dialogPreviouslyFocused = null;
-let dialogReleaseTrap = null;
-
-function getFocusable(container) {
-  return Array.from(
-    container.querySelectorAll(
-      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
-  ).filter((el) => el.offsetParent !== null);
-}
+// --- Dialog: stackDialog.open (shared/dialog.js) -----------------------------------------------
+// Fokusfalle, Escape, Klick daneben (nur wenn er dort begann), Name aus der Überschrift und Fokusrückgabe
+// kommen aus der gemeinsamen Fassung (AX-06). Es gibt genau einen Dokumentations-Dialog zugleich: ein neuer
+// ersetzt den offenen (Ladezustand → Inhalt, Schritt → Schritt). Rückfragen (stackDialog.confirm) liegen
+// als eigene Schicht darüber. dialogOverlay/dialogContent zeigen auf das offene Overlay und seine Karte,
+// damit die Aufrufer nach openDialog() im Inhalt suchen können.
+let dialogOverlay = null;
+let dialogContent = null;
+let dialogOpener = null;
 
 // wide: breiter Formulardialog (.dialog-card.is-form aus tokens.css) — Checks und Richtlinien.
 function openDialog(html, { wide = false } = {}) {
-  dialogContent.classList.toggle("is-form", Boolean(wide));
-  dialogContent.innerHTML = html;
-  // Einige Dialoge bringen eine eigene .dialog-card im Inhalt mit (Enrollment-Token). Ohne
-  // role/aria-modal bekommt ein Screenreader keinen Hinweis, dass der Rest der Seite gerade
-  // nicht gemeint ist (Frontend-Befund 6). Die äußere Karte in index.html hat beides schon;
-  // hier werden die inneren mechanisch nachgezogen.
-  dialogContent.querySelectorAll(".dialog-card").forEach((card) => {
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-modal", "true");
+  const opener = dialogOverlay ? dialogOpener : document.activeElement;
+  if (dialogOverlay) dialogOverlay.close("replace", { force: true });
+  // Einige Dialoge bringen ihre eigene .dialog-card mit (Wiederherstellungs-Skripte): deren Inhalt und
+  // Klassen wandern in die Karte von stackDialog.open, damit keine Karte in der Karte liegt.
+  let content = html;
+  let className = wide ? "is-form" : "";
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const own = tpl.content.children.length === 1 && tpl.content.firstElementChild.classList.contains("dialog-card") ? tpl.content.firstElementChild : null;
+  if (own) {
+    content = own.innerHTML;
+    className = `${className} ${[...own.classList].filter((c) => c !== "dialog-card").join(" ")}`.trim();
+  }
+  const dlg = stackDialog.open(content, {
+    className,
+    returnFocusTo: opener,
+    onClose: () => {
+      if (dialogOverlay !== dlg) return;
+      dialogOverlay = null;
+      dialogContent = null;
+      dialogOpener = null;
+    },
   });
-  // Eine Überschrift im Dialog ist sein Name — ohne aria-labelledby liest ein Screenreader nur
-  // „Dialog".
-  const heading = dialogContent.querySelector("h2, h3");
-  if (heading) {
-    if (!heading.id) heading.id = `dialog-title-${Math.random().toString(36).slice(2, 9)}`;
-    dialogContent.setAttribute("aria-labelledby", heading.id);
-  } else {
-    dialogContent.removeAttribute("aria-labelledby");
-  }
-  dialogOverlay.classList.remove("hidden");
-  // Das Overlay behält seine Scrollposition vom vorigen Dialog; ein neuer Dialog beginnt immer oben (Überschrift sichtbar).
-  dialogOverlay.scrollTop = 0;
-  dialogPreviouslyFocused = document.activeElement;
-  // Gemeinsame Fokusfalle, wenn die Shell sie mitbringt (Vertrag 2.5) — sonst die eigene unten.
-  // Sie darf nur EINE von beiden sein, sonst springt der Fokus bei Tab doppelt.
-  // shared/dialog.js: trap(el, { onClose }) registriert die Falle (kein Rückgabewert), release()
-  // gibt den Fokus an den Öffner zurück. onClose wird bei Escape gerufen und schließt hier.
-  if (window.stackDialog && typeof window.stackDialog.trap === "function") {
-    try {
-      window.stackDialog.trap(dialogContent, { onClose: closeDialog, returnFocusTo: dialogPreviouslyFocused });
-      dialogReleaseTrap = () => window.stackDialog.release();
-      const focusableShared = getFocusable(dialogContent);
-      (focusableShared[0] || dialogContent).focus();
-      return;
-    } catch {
-      // Gemeinsame Falle nicht nutzbar (andere Signatur) — die eigene unten übernimmt.
-      dialogReleaseTrap = null;
+  dialogOverlay = dlg;
+  dialogContent = dlg.card;
+  dialogOpener = opener;
+  // Ohne <h2> (nur <h3>) nennt die Überschrift den Dialog trotzdem.
+  if (!dlg.card.getAttribute("aria-labelledby")) {
+    const heading = dlg.card.querySelector("h3");
+    if (heading) {
+      if (!heading.id) heading.id = `dialog-title-${Math.random().toString(36).slice(2, 9)}`;
+      dlg.card.setAttribute("aria-labelledby", heading.id);
     }
   }
-  const focusable = getFocusable(dialogContent);
-  (focusable[0] || dialogContent).focus();
-  dialogKeydownHandler = (ev) => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      closeDialog();
-      return;
-    }
-    if (ev.key !== "Tab") return;
-    const f = getFocusable(dialogContent);
-    if (f.length === 0) return;
-    const first = f[0];
-    const last = f[f.length - 1];
-    if (ev.shiftKey && document.activeElement === first) {
-      ev.preventDefault();
-      last.focus();
-    } else if (!ev.shiftKey && document.activeElement === last) {
-      ev.preventDefault();
-      first.focus();
-    }
-  };
-  dialogOverlay.addEventListener("keydown", dialogKeydownHandler);
+  return dlg;
 }
 
 function closeDialog() {
-  dialogOverlay.classList.add("hidden");
-  dialogContent.innerHTML = "";
-  if (dialogReleaseTrap) {
-    dialogReleaseTrap();
-    dialogReleaseTrap = null;
-  }
-  if (dialogKeydownHandler) {
-    dialogOverlay.removeEventListener("keydown", dialogKeydownHandler);
-    dialogKeydownHandler = null;
-  }
-  if (dialogPreviouslyFocused && dialogPreviouslyFocused.focus) dialogPreviouslyFocused.focus();
-  dialogPreviouslyFocused = null;
+  if (dialogOverlay) dialogOverlay.close();
 }
-
-// Close only on a genuine click on the backdrop — i.e. mousedown AND the resulting click both
-// land on the backdrop itself. Checking the click target alone was wrong: selecting text inside
-// a field (e.g. the HE input) and releasing the mouse outside the dialog card also fires a click
-// whose target is the backdrop, which closed the dialog and looked like it "just disappeared".
-let dialogMouseDownOnBackdrop = false;
-dialogOverlay.addEventListener("mousedown", (ev) => {
-  dialogMouseDownOnBackdrop = ev.target === dialogOverlay;
-});
-dialogOverlay.addEventListener("click", (ev) => {
-  if (dialogMouseDownOnBackdrop && ev.target === dialogOverlay) closeDialog();
-  dialogMouseDownOnBackdrop = false;
-});
 
 function typeOptions(selected) {
   return Object.entries(TYPE_LABELS)
@@ -1148,14 +1063,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     pendingPortId = null;
     return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet") }));
   }
-  setHeaderPath();
-  view.innerHTML = `
-    <div class="empty-state">
-      <h2>Seite nicht gefunden</h2>
-      <p>Diese Adresse gibt es hier nicht (mehr).</p>
-      <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
-    </div>
-  `;
+  // Unbekannte Adresse (RA-01): Hinweis „Diese Ansicht gibt es nicht“ und zurück zur Startansicht (Kundenliste).
+  stackShell.unknownRoute({ home: "#/" });
 }
 window.addEventListener("hashchange", route);
 
@@ -1176,14 +1085,14 @@ async function downloadFile(url) {
   let res;
   try {
     res = await fetch(url, { credentials: "same-origin" });
-  } catch {
-    await stackDialog.error("Der Download ist fehlgeschlagen: keine Verbindung zum Server. Ist die Anmeldung abgelaufen, bitte die Seite neu laden und erneut anmelden.");
+  } catch (err) {
+    await stackDialog.error(`Der Download ist fehlgeschlagen. ${friendlyFetchError(err)}`);
     return false;
   }
   if (!res.ok) {
-    let msg = "";
-    try { msg = (await res.json()).error || ""; } catch { /* kein JSON */ }
-    await stackDialog.error(msg || `Der Download ist fehlgeschlagen (Fehler ${res.status}).`);
+    let data = null;
+    try { data = await res.json(); } catch { /* kein JSON */ }
+    await stackDialog.error((data && typeof data.error === "string" && data.error) || `Der Download ist fehlgeschlagen. ${friendlyFetchError(null, res, data)}`);
     return false;
   }
   const blob = await res.blob();
@@ -1221,7 +1130,7 @@ document.addEventListener("click", (ev) => {
 // Knopfbeschriftung (Vorgabe „Mehr"), `options.slotId` einen leeren Bereich am Anfang der Liste, den
 // eine Ansicht später selbst füllt (Reiter-Aktionen der Kundenseite).
 const MORE_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg>';
+  stackIcon("more", 16);
 function moreMenuItemHtml(it) {
   if (it.sep) return '<div class="menu-sep" role="separator"></div>';
   if (it.group) return `<div class="menu-label" role="presentation">${escapeHtml(it.group)}</div>`;

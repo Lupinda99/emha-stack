@@ -179,8 +179,7 @@ async function editNotifyRule(rule, customers, channels = [], oncallPlans = []) 
       return true;
     } catch (err) {
       const el = form.querySelector(".form-error");
-      el.textContent = err.message;
-      el.hidden = false;
+      stackDialog.fieldError(errorScope(el), err.message);
       return undefined;
     }
   }, (form) => {

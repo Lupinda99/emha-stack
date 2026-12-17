@@ -62,9 +62,9 @@
   // --- Unverknüpfte Agenten ------------------------------------------------------------------------
 
   function suggestionHtml(a, s, edit) {
-    const reasons = s.reasons.map((r) => `<span class="badge badge-ok">✓ ${esc(r.word)}</span>`).join("");
+    const reasons = s.reasons.map((r) => `<span class="badge st-ok">✓ ${esc(r.word)}</span>`).join("");
     const strength = `<span class="badge${s.strength === "hoch" ? " badge-info" : ""}">Treffer ${esc(s.strength)}</span>`;
-    const taken = s.takenBy ? `<span class="badge badge-warn">! belegt von ${esc(s.takenBy.hostname)}</span>` : "";
+    const taken = s.takenBy ? `<span class="badge st-warn">! belegt von ${esc(s.takenBy.hostname)}</span>` : "";
     const btn = edit && !s.takenBy
       ? `<button type="button" class="btn btn-secondary btn-sm" data-rc-link="${a.id}" data-device-key="${esc(s.deviceKey)}" data-device-name="${esc(s.name)}">Verknüpfen</button>`
       : "";
@@ -117,7 +117,7 @@
         <td>${esc(d.kind)}</td>
         <td>${customerLink(d.customer_id, d.customer_name)}</td>
         <td>${esc(d.location_name || "—")}</td>
-        <td><span class="badge badge-warn">– ohne Agent</span></td>
+        <td><span class="badge st-warn">– ohne Agent</span></td>
         <td>${when(d.last_seen_at, dateTime)}</td>
         ${edit ? `<td><div class="cluster">${enrollHtml(d, enroll)}</div></td>` : ""}
         ${edit ? menuCell(`Aktionen für ${d.name}`, `<button type="button" data-rc-exempt="${esc(d.key)}" data-name="${esc(d.name)}">Ohne Agent (begründet) …</button>`, rowMenu) : ""}
@@ -182,7 +182,7 @@
     const table = `<div class="table-wrap"><table class="data-table is-dense"><thead><tr>
         <th>Feld</th><th>${esc(curHead)}</th><th>${esc(`Neu gemeldet: Agent „${a.hostname}“`)}</th><th>Vergleich</th>
       </tr></thead><tbody>${rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th><td>${esc(r.current || "—")}</td><td>${esc(r.incoming || "—")}</td>
-        <td>${r.differs ? '<span class="badge badge-warn">≠ abweichend</span>' : r.current && r.incoming && r.label !== "Zuletzt gemeldet" && r.label !== "Zustand" ? '<span class="muted">= gleich</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`;
+        <td>${r.differs ? '<span class="badge st-warn">≠ abweichend</span>' : r.current && r.incoming && r.label !== "Zuletzt gemeldet" && r.label !== "Zustand" ? '<span class="muted">= gleich</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`;
     const free = c.current ? "" : `<p class="m-0">Das Gerät ist inzwischen frei — der bisherige Agent hängt nicht mehr daran.</p>`;
     const quarantined = a.status === "quarantined";
     const buttons = [];
@@ -197,7 +197,7 @@
       if (merge) buttons.push(`<a class="btn btn-ghost btn-sm" href="#/kunden/${esc(a.customer_id)}/geraete?werkzeug=dubletten">Geräte zusammenführen</a>`);
     }
     const qNote = quarantined
-      ? `<p class="m-0"><span class="badge badge-warn">! in Quarantäne</span> Umhängen geht erst nach der Freigabe (<a href="#/rmm/agenten">Agent-Freigaben</a>).</p>`
+      ? `<p class="m-0"><span class="badge st-warn">! in Quarantäne</span> Umhängen geht erst nach der Freigabe (<a href="#/rmm/agenten">Agent-Freigaben</a>).</p>`
       : "";
     return `<section class="card rc-conflict">
       <h2 class="mt-0">${esc(a.hostname)} → ${esc(d.name)}</h2>

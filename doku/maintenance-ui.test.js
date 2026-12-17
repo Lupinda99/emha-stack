@@ -17,10 +17,10 @@ const base = { id: 7, scope: "device", customer_id: 3, customer_name: "Muster Gm
 const withState = (m, key) => ({ ...m, state: STATES[key] });
 
 test("Zustand als Abzeichen: Zeichen UND Wort, zentrale Klassen, nichts ohne Zustand", () => {
-  assert.equal(U.stateBadgeHtml(STATES.active), '<span class="badge badge-warn"><span aria-hidden="true">‖</span> aktiv</span>');
+  assert.equal(U.stateBadgeHtml(STATES.active), '<span class="badge st-warn"><span aria-hidden="true">‖</span> aktiv</span>');
   assert.match(U.stateBadgeHtml(STATES.planned), /badge-info.*○.*geplant/);
   assert.match(U.stateBadgeHtml(STATES.series), /badge-info.*↻.*Serie/);
-  assert.match(U.stateBadgeHtml(STATES.ended), /badge-ok.*✓.*beendet/);
+  assert.match(U.stateBadgeHtml(STATES.ended), /st-ok.*✓.*beendet/);
   assert.equal(U.stateBadgeHtml(null), "");
   assert.equal(U.stateBadgeHtml({}), "");
   for (const s of Object.values(STATES)) assert.match(U.stateBadgeHtml(s), new RegExp(`> ${s.word}</span>$`));

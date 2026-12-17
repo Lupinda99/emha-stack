@@ -31,7 +31,7 @@ const LOCATIONS = [{ id: 3, name: "Büro" }];
 
 test("mit rmm.enrollment.manage: Abschnitt „Zugänge verwalten“ samt Formular und Liste — auch ohne Admin-Gruppe", () => {
   const html = load({ perms: ["rmm.view", "rmm.enrollment.manage"], isAdmin: false })(7, INFO, [{ id: 1 }, { id: 2 }], LOCATIONS);
-  assert.match(html, /<details class="agent-advanced">\s*<summary>Zugänge verwalten<\/summary>/);
+  assert.match(html, /<details class="fold is-plain agent-advanced">\s*<summary>Zugänge verwalten<\/summary>/);
   assert.match(html, /<form class="mt-4 stack" id="enroll-form" novalidate>/);
   assert.match(html, /<button type="submit" class="btn btn-primary btn-sm">Zugang ausstellen<\/button>/);
   assert.match(html, /<ul id="tokens">2<\/ul>/);
@@ -55,5 +55,5 @@ test("Administratoren mit allen Rechten sehen den Abschnitt wie bisher; die Grup
 test("Quelltext: keine Admin-Prüfung mehr im Abschnitt (die Seite folgt dem Recht des Servers)", () => {
   const card = app.slice(app.indexOf("function agentCardHtml("), app.indexOf("// Gültigkeit eines Enrollment-Tokens (Paket H1)"));
   assert.doesNotMatch(card, /meState\.isAdmin/);
-  assert.match(card, /\$\{[^`]{0,500}?mayDownload\s*\?\s*`<details class="agent-advanced">/);
+  assert.match(card, /\$\{[^`]{0,500}?mayDownload\s*\?\s*`<details class="fold is-plain agent-advanced">/);
 });

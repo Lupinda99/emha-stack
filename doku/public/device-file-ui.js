@@ -12,7 +12,7 @@
 
 // Status nie nur über Farbe (Bauregel 20/21): Zeichen + Wort, die Punktfarbe ist nur Zusatz.
 function stateBadge(kind, label) {
-  const dot = kind === "ok" ? "is-ok" : kind === "bad" ? "is-fail" : "is-stale";
+  const dot = kind === "ok" ? "st-ok" : kind === "bad" ? "st-crit" : "is-stale";
   const sign = kind === "ok" ? "✓" : kind === "bad" ? "✕" : "—";
   return `<span class="dot ${dot}" aria-hidden="true"></span>${sign} ${escapeHtml(label)}`;
 }
@@ -98,7 +98,7 @@ function moreMenuHtml(items, { small = false } = {}) {
   return `
     <div class="more-menu">
       <button type="button" class="btn btn-secondary${small ? " btn-sm" : ""}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle></svg>
+        ${stackIcon.svg('<circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle>', 16)}
         Mehr
       </button>
       <div class="menu more-menu-list" id="${id}" role="menu" hidden>
@@ -229,10 +229,10 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         <p>Dieses Schrankgerät ist noch nicht mit einem Gerät aus der Geräteliste verknüpft.
            Verknüpft laufen Zugänge, Wissen, Tickets und Überwachung in einer gemeinsamen Akte
            zusammen.</p>
-        <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste...")}</div>
+        <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste …")}</div>
       </section>
 
-      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge …")}</div></section>
 
       ${renderDocumentsCard(detail.documents)}
       ${renderAuditCard(detail.audit)}

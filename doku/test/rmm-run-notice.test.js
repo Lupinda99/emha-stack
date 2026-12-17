@@ -20,7 +20,7 @@ function run(answers) {
   const events = [];
   const calls = [];
   let n = 0;
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ stackIcon: require("./stack-icon-stub.js"),
     console,
     escapeHtml: (s) => String(s ?? ""),
     rmmHoldNotice: (r) => { if (!r || !r.held) return false; events.push("hold"); return true; },

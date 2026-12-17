@@ -319,8 +319,8 @@ async function renderRmmAdmin() {
       <h2 class="mt-0">Zustand</h2>
       <div class="kpi-grid">
         ${kpiTileHtml({ label: "Fernwartung (global)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde hat", "Kunden haben")} eine eigene Richtlinie` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
-        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: rmmAdminStopHref(s.stops) })}
-        ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "warn" : "", href: "#/rmm/agenten" })}
+        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "st-ok", href: rmmAdminStopHref(s.stops) })}
+        ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "st-warn" : "", href: "#/rmm/agenten" })}
         ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? `Alarme ruhen dort${s.maintenanceSeries ? ` · ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}` : s.maintenanceSeries ? plural(s.maintenanceSeries, "Serie geplant", "Serien geplant") : "keins", href: "#/rmm/wartung" })}
       </div>
     </section>`;
@@ -374,8 +374,8 @@ function rmmCustomerStopState(flag, own, stops) {
   const other = stops.filter((x) => x.flag === flag && x.scope !== "customer");
   const ownOff = own && own.enabled === false;
   const text = ownOff
-    ? `<span class="status-fail"><span aria-hidden="true">✕</span> beim Kunden ausgelöst</span>`
-    : `<span class="status-ok"><span aria-hidden="true">✓</span> beim Kunden nicht ausgelöst</span>`;
+    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> beim Kunden ausgelöst</span>`
+    : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> beim Kunden nicht ausgelöst</span>`;
   const extra = other.length
     ? `<div class="text-xs muted">Außerdem aus: ${escapeHtml(other.map((x) => (x.scope === "global" ? "für alle Kunden" : x.where || x.scope)).join(", "))}</div>`
     : "";
@@ -391,7 +391,7 @@ function rmmPartStopsHtml(stops, { mayFlags, mayRelease, locations, devices }) {
     const def = RMM_KILL_SWITCH_LABELS[f.flag];
     const label = `${def.label} · ${scopeWord[f.scope]} ${f.scope_name || f.scope_id}`;
     return `<li class="gap-3 flex-wrap rel-item">
-      <span class="status-fail"><span aria-hidden="true">✕</span> ausgelöst</span>
+      <span class="st-text st-crit"><span aria-hidden="true">✕</span> ausgelöst</span>
       <span>${escapeHtml(label)}</span>
       <span class="ml-auto">${!pullable.includes(f.flag) ? "" : mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-part-release="${f.id}" data-label="${escapeHtml(label)}">Lösen …</button>` : `<span class="text-xs muted">Lösen darf nur, wer „Notaus lösen“ hat.</span>`}</span></li>`;
   }).join("")}</ul>` : "";
@@ -513,9 +513,9 @@ async function renderCustomerRmmSettings(customerId) {
       <h2 class="mt-0">Zustand</h2>
       <div class="kpi-grid">
         ${kpiTileHtml({ label: "Fernwartung", value: rmmAdminLevelText(s.policy.level), sub: ownCount ? `${ownCount} eigene ${ownCount === 1 ? "Einstellung" : "Einstellungen"}` : "wie die Vorgabe", href: `${base}?abschnitt=richtlinie` })}
-        ${kpiTileHtml({ label: "Agenten", value: String(s.agents.active), sub: s.agents.pending ? `${s.agents.pending} warten auf Freigabe` : "keiner wartet", tone: s.agents.pending ? "warn" : "", href: `#/kunden/${cid}/geraete?filter=agent` })}
-        ${kpiTileHtml({ label: "Installationspakete", value: String(s.profiles.active), sub: s.profiles.active ? "gültig" : "keins gültig — für neue Geräte eins anlegen", tone: s.profiles.active ? "" : "warn", href: `${base}?abschnitt=installation` })}
-        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: `${base}?abschnitt=notaus` })}
+        ${kpiTileHtml({ label: "Agenten", value: String(s.agents.active), sub: s.agents.pending ? `${s.agents.pending} warten auf Freigabe` : "keiner wartet", tone: s.agents.pending ? "st-warn" : "", href: `#/kunden/${cid}/geraete?filter=agent` })}
+        ${kpiTileHtml({ label: "Installationspakete", value: String(s.profiles.active), sub: s.profiles.active ? "gültig" : "keins gültig — für neue Geräte eins anlegen", tone: s.profiles.active ? "" : "st-warn", href: `${base}?abschnitt=installation` })}
+        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "st-ok", href: `${base}?abschnitt=notaus` })}
       </div>
     </section>
     <section class="dash-card mt-4" id="rmm-sec-grundschutz"></section>
@@ -556,14 +556,14 @@ async function renderCustomerRmmSettings(customerId) {
         <header class="dash-card-head"><h2>Windows Update</h2>${can("rmm.patch.approve") ? `<a class="btn btn-ghost btn-sm" href="#/rmm/updates?kunde=${cid}">Updates dieses Kunden</a>` : ""}</header>
         <dl class="facts">
           <div><dt>Modus</dt><dd>${escapeHtml(policyValueText(settings.patchMode, forCustomer.patchMode))}</dd></div>
-          <div><dt>Notbremse</dt><dd>${brake ? `<span class="status-fail"><span aria-hidden="true">✕</span> gezogen${brake.scope === "global" ? " (für alle Kunden)" : brake.where ? ` (${escapeHtml(brake.where)})` : ""}</span>` : `<span class="status-ok"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
+          <div><dt>Notbremse</dt><dd>${brake ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> gezogen${brake.scope === "global" ? " (für alle Kunden)" : brake.where ? ` (${escapeHtml(brake.where)})` : ""}</span>` : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
           <div><dt>Ausstehend</dt><dd>${s.patchPending ? plural(s.patchPending, "Update", "Updates") + " (Gerät × Update)" : "keine"}</dd></div>
           <div><dt>Zurückgehalten</dt><dd>${s.patchHolds ? plural(s.patchHolds, "Update", "Updates") : "keins"}</dd></div>
         </dl>
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>Wartungsfenster</h2><a class="btn btn-ghost btn-sm" href="#/rmm/wartung?kunde=${cid}">Wartungsfenster dieses Kunden</a></header>
-        <p class="m-0">${s.maintenanceActive ? `<span class="status-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}${s.maintenanceSeries ? ` ${plural(s.maintenanceSeries, "Serie läuft", "Serien laufen")}.` : ""}</p>
+        <p class="m-0">${s.maintenanceActive ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${plural(s.maintenanceActive, "Fenster aktiv", "Fenster aktiv")} — Alarme ruhen dort</span>` : "Keins aktiv."}${s.maintenanceSeries ? ` ${plural(s.maintenanceSeries, "Serie läuft", "Serien laufen")}.` : ""}</p>
       </section>
     </div>
     <section class="dash-card mt-4" id="rmm-sec-swupdates"></section>

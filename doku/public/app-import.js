@@ -141,7 +141,7 @@ async function renderExcelImportStep1(container, customerId, rt) {
     <p class="muted">Mehrere Blätter auf einmal (Geräte, Benutzer, Zugänge …)?
       <button type="button" class="btn btn-ghost btn-sm" id="excel-import-all">Ganze Excel-Mappe importieren</button></p>
     ${xlsxDropZoneHtml("excel-import-file")}
-    <div class="field-error" id="excel-import-error" role="alert"></div>
+    <div class="form-error field-error" id="excel-import-error" role="alert"></div>
   `;
   document.getElementById("excel-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -158,7 +158,7 @@ async function renderExcelImportStep1(container, customerId, rt) {
       const data = await uploadExcelFile(`/api/customers/${customerId}/bulk-import/${rt.key}/preview`, file);
       renderExcelImportStep2(container, customerId, rt, data);
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errEl), err.message);
       ev.target.value = "";
     }
   });
@@ -177,16 +177,11 @@ async function uploadExcelFile(url, file) {
   }
   const fd = new FormData();
   fd.append("file", new Blob([bytes], { type: file.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), file.name);
-  let res;
-  try {
-    res = await fetch(url, { method: "POST", body: fd });
-  } catch {
-    throw new Error("Keine Verbindung zum Server. Bitte Seite neu laden und noch einmal versuchen.");
-  }
+  const res = await fetchRaw(url, { method: "POST", body: fd });
   let data = null;
   try { data = await res.json(); } catch { /* z. B. HTML-Fehlerseite des Proxys */ }
   if (res.status === 413) throw new Error("Die Datei ist zu groß.");
-  if (!res.ok || !data) throw new Error((data && data.error) || `Die Vorschau ist fehlgeschlagen (${res.status}).`);
+  if (!res.ok || !data) throw apiError(res, data);
   return data;
 }
 
@@ -260,7 +255,7 @@ function renderExcelImportStep2(container, customerId, rt, data) {
       </tbody>
     </table></div>`
     }
-    <div class="field-error" id="excel-import-error"></div>
+    <div class="form-error field-error" id="excel-import-error"></div>
   `;
   document.getElementById("excel-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -276,7 +271,7 @@ function renderExcelImportStep2(container, customerId, rt, data) {
       rows.push(obj);
     });
     if (rows.length === 0) {
-      document.getElementById("excel-import-error").textContent = "Nichts ausgewählt.";
+      stackDialog.fieldError(errorScope(document.getElementById("excel-import-error")), "Nichts ausgewählt.");
       return;
     }
     try {
@@ -289,7 +284,7 @@ function renderExcelImportStep2(container, customerId, rt, data) {
         sections: [{ heading: rt.tabLabel, rows: items, columns: recordTypeColumns(rt) }],
       });
     } catch (err) {
-      document.getElementById("excel-import-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("excel-import-error")), err.message);
     }
   });
 }
@@ -324,7 +319,7 @@ function renderWorkbookImportStep1(container, customerId, rt) {
       übersprungen. Die Datei wird nur auf diesem Server gelesen, nichts geht an externe Dienste.
       Gespeichert wird erst nach deiner Bestätigung in der Vorschau.</p>
     ${xlsxDropZoneHtml("wb-import-file")}
-    <div class="field-error" id="wb-import-error" role="alert"></div>
+    <div class="form-error field-error" id="wb-import-error" role="alert"></div>
   `;
   document.getElementById("wb-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -340,7 +335,7 @@ function renderWorkbookImportStep1(container, customerId, rt) {
       const data = await uploadExcelFile(`/api/customers/${customerId}/bulk-import-all/preview`, file);
       await renderWorkbookImportStep2(container, customerId, rt, data);
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errEl), err.message);
       ev.target.value = "";
     }
   });
@@ -448,7 +443,7 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
       )
       .join("")}
     ${total === 0 && !overviewKeys.length ? `<p class="muted">In der Datei steht nichts, was sich übernehmen ließe.</p>` : ""}
-    <div class="field-error" id="wb-import-error" role="alert"></div>
+    <div class="form-error field-error" id="wb-import-error" role="alert"></div>
   `;
   wirePasswordInputs(container);
   // Anderer Standort: „Bisher" und die Vorauswahl der Haken folgen dessen Netzwerkangaben.
@@ -488,11 +483,11 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
     let locationId = locSel ? locSel.value : locations[0] && locations[0].id;
     const withOverview = Object.keys(overview).length > 0;
     if (!payload.length && !withOverview) {
-      errEl.textContent = "Nichts ausgewählt.";
+      stackDialog.fieldError(errorScope(errEl), "Nichts ausgewählt.");
       return;
     }
     commitBtn.disabled = true;
-    errEl.textContent = "";
+    stackDialog.clearFieldError(errorScope(errEl));
     try {
       let items = {};
       if (payload.length) {
@@ -518,7 +513,7 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
           .map((s) => ({ heading: s.def.label, rows: items[s.key], columns: recordTypeColumns(s.rt) })),
       });
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(errorScope(errEl), err.message);
       commitBtn.disabled = false;
     }
   });
@@ -564,7 +559,7 @@ async function renderScanImportStep1(container, customerId, rt) {
       <button type="button" class="btn btn-primary" id="scan-choose-btn">Datei auswählen</button>
       <span id="scan-filename" class="muted"></span>
     </div>
-    <div class="field-error" id="scan-error"></div>
+    <div class="form-error field-error" id="scan-error"></div>
   `;
   document.getElementById("scan-import-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -575,27 +570,27 @@ async function renderScanImportStep1(container, customerId, rt) {
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files[0];
     if (!file) return;
-    document.getElementById("scan-filename").textContent = `${file.name} — lade...`;
-    document.getElementById("scan-error").textContent = "";
+    document.getElementById("scan-filename").textContent = `${file.name} — ${stackText.LOADING}`;
+    stackDialog.clearFieldError(errorScope(document.getElementById("scan-error")));
     const fd = new FormData();
     fd.append("file", file);
     const locationSelect = document.getElementById("scan-location");
     if (locationSelect) fd.append("location_id", locationSelect.value);
     try {
-      const res = await fetch(`/api/customers/${customerId}/general-devices/import-preview`, { method: "POST", body: fd });
+      const res = await fetchRaw(`/api/customers/${customerId}/general-devices/import-preview`, { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.needsLocation) throw new Error("Bitte zuerst einen Standort auswählen.");
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw apiError(res, data);
       const total = (data.newRows || []).length + (data.changedRows || []).length + (data.unchangedCount || 0);
       if (total === 0) {
         document.getElementById("scan-filename").textContent = file.name;
-        document.getElementById("scan-error").textContent = "Keine Geräte in der Datei gefunden.";
+        stackDialog.fieldError(errorScope(document.getElementById("scan-error")), "Keine Geräte in der Datei gefunden.");
         return;
       }
       renderScanImportStep2(container, customerId, rt, data.newRows || [], data.changedRows || [], data.unchangedCount || 0);
     } catch (err) {
       document.getElementById("scan-filename").textContent = file.name;
-      document.getElementById("scan-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("scan-error")), err.message);
     }
   });
 }
@@ -671,7 +666,7 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
       </tbody>
     </table></div>`
     }
-    <div class="field-error" id="scan-import-error"></div>
+    <div class="form-error field-error" id="scan-import-error"></div>
   `;
   wirePasswordInputs(container);
   document
@@ -711,7 +706,7 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
       });
     }
     if (creates.length === 0 && updates.length === 0) {
-      document.getElementById("scan-import-error").textContent = "Nichts ausgewählt.";
+      stackDialog.fieldError(errorScope(document.getElementById("scan-import-error")), "Nichts ausgewählt.");
       return;
     }
     try {
@@ -741,7 +736,7 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
         ],
       });
     } catch (err) {
-      document.getElementById("scan-import-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("scan-import-error")), err.message);
     }
   });
 }
@@ -823,7 +818,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
     <div class="mt-5">
       <button type="button" class="btn btn-primary" id="ci-continue" disabled>Weiter</button>
     </div>
-    <div class="field-error" id="ci-error"></div>
+    <div class="form-error field-error" id="ci-error"></div>
   `;
   document.getElementById("ci-back").addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -847,8 +842,8 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
 
   continueBtn.addEventListener("click", async () => {
     continueBtn.disabled = true;
-    continueBtn.textContent = "Lade...";
-    document.getElementById("ci-error").textContent = "";
+    continueBtn.textContent = stackText.LOADING;
+    stackDialog.clearFieldError(errorScope(document.getElementById("ci-error")));
     const fd = new FormData();
     if (files.windows) fd.append("windowsFile", files.windows);
     if (files.scan) fd.append("scanFile", files.scan);
@@ -856,13 +851,13 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
     const locationSelect = document.getElementById("ci-location");
     if (locationSelect) fd.append("location_id", locationSelect.value);
     try {
-      const res = await fetch(`/api/customers/${customerId}/combined-import/preview`, { method: "POST", body: fd });
+      const res = await fetchRaw(`/api/customers/${customerId}/combined-import/preview`, { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.needsLocation) throw new Error("Bitte zuerst einen Standort auswählen.");
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw apiError(res, data);
       renderCombinedImportStep2(container, customerId, rt, data);
     } catch (err) {
-      document.getElementById("ci-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("ci-error")), err.message);
       continueBtn.disabled = false;
       continueBtn.textContent = "Weiter";
     }
@@ -1122,7 +1117,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
       </tbody>
     </table></div>`
     }
-    <div class="field-error" id="ci-import-error"></div>
+    <div class="form-error field-error" id="ci-import-error"></div>
   `;
   wirePasswordInputs(container);
   document.getElementById("ci-cancel").addEventListener("click", () => renderRecordListSection(container, customerId, rt));
@@ -1231,7 +1226,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
       mergesPayload.length === 0 &&
       !networkPayload.include
     ) {
-      document.getElementById("ci-import-error").textContent = "Nichts ausgewählt.";
+      stackDialog.fieldError(errorScope(document.getElementById("ci-import-error")), "Nichts ausgewählt.");
       return;
     }
     try {
@@ -1275,7 +1270,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         sections,
       });
     } catch (err) {
-      document.getElementById("ci-import-error").textContent = err.message;
+      stackDialog.fieldError(errorScope(document.getElementById("ci-import-error")), err.message);
     }
   });
 }

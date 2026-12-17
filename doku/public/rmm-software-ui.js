@@ -190,7 +190,7 @@ function renderNetworkTool(panel, agent) {
   const state = { onlyUnknown: false, busy: false, message: "" };
 
   async function load() {
-    panel.innerHTML = loadingHtml("Lädt …");
+    panel.innerHTML = loadingHtml();
     let wake, scan;
     try {
       [wake, scan] = await Promise.all([api(`/api/agents/${agent.id}/wake`), api(`/api/agents/${agent.id}/network-scan`)]);
@@ -354,8 +354,7 @@ async function renderRmmSoftwareCatalog() {
         return true;
       } catch (err) {
         const el = form.querySelector(".form-error");
-        el.textContent = err.message;
-        el.hidden = false;
+        stackDialog.fieldError(errorScope(el), err.message);
         return undefined;
       }
     });
@@ -401,11 +400,11 @@ async function renderRmmReport(customerId) {
     </div>
     ${r.total === 0 ? `<div class="empty-state"><h2>Keine Agenten</h2><p>Für diesen Kunden meldet noch kein Gerät.</p></div>` : `
     <section class="kpi-grid">
-      ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/geraete?filter=agent`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, tone: pct < 100 ? "warn" : "" })}
+      ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/geraete?filter=agent`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, tone: pct < 100 ? "st-warn" : "" })}
       ${r.criteria.map((c) => {
         const s = r.summary[c.key];
         return kpiTileHtml({ label: c.label, href: `#/kunden/${r.customer.id}/geraete?filter=agent`, value: `${s.ok}/${r.total}`, sub: [s.fail ? `${s.fail} Verstoß` : "", s.warn ? `${s.warn} prüfen` : "", s.unknown ? `${s.unknown} ohne Daten` : ""].filter(Boolean).join(" · ") || "alles in Ordnung",
-          tone: s.fail ? "danger" : s.warn ? "warn" : "" });
+          tone: s.fail ? "st-crit" : s.warn ? "st-warn" : "" });
       }).join("")}
     </section>
     <section class="mt-4 card"><div class="table-scroll">
@@ -455,8 +454,7 @@ async function adoptScannedDevice(agent, d, scan) {
       return true;
     } catch (err) {
       const el = form.querySelector(".form-error");
-      el.textContent = err.message;
-      el.hidden = false;
+      stackDialog.fieldError(errorScope(el), err.message);
       return undefined;
     }
   });

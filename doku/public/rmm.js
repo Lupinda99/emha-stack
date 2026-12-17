@@ -87,7 +87,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
         // Wer Zugänge ausstellen DARF (Recht des Servers, lib/enrollment-routes.js POST), sieht den Abschnitt — nicht nur die
         // Administratorgruppe (Nachbesserung Welle G); ohne das Recht bliebe das Formular ein Knopf, der 403 liefert.
         mayDownload
-          ? `<details class="agent-advanced">
+          ? `<details class="fold is-plain agent-advanced">
                <summary>Zugänge verwalten</summary>
                <p class="mt-3 mb-3 mx-0 text-sm measure muted">
                  Je Standort gibt es genau einen Zugang; er entsteht beim ersten Download (${ENROLL_DEFAULT_DAYS} Tage
@@ -127,9 +127,8 @@ function enrollTokenFormHtml(locations) {
         <div class="field">
           <label for="enroll-days">Gültig für (Tage)</label>
           <input id="enroll-days" type="number" inputmode="numeric" min="${ENROLL_MIN_DAYS}" max="${ENROLL_MAX_DAYS}" step="1"
-                 value="${ENROLL_DEFAULT_DAYS}" required aria-describedby="enroll-days-hint enroll-days-err">
+                 value="${ENROLL_DEFAULT_DAYS}" required aria-describedby="enroll-days-hint">
           <p class="hint" id="enroll-days-hint">${ENROLL_MIN_DAYS} bis ${ENROLL_MAX_DAYS} Tage, Vorgabe ${ENROLL_DEFAULT_DAYS}. Danach lehnt der Server neue Installationen mit diesem Zugang ab.</p>
-          <p class="field-error" id="enroll-days-err" role="alert"></p>
         </div>
         <div class="field">
           <label for="enroll-name">Bezeichnung (freiwillig)</label>
@@ -159,15 +158,10 @@ function wireAgentCard(customerId, locations, reload) {
     enrollForm.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const daysEl = enrollForm.querySelector("#enroll-days");
-      const errEl = enrollForm.querySelector("#enroll-days-err");
       const problem = enrollDaysError(daysEl.value);
-      errEl.textContent = problem;
-      if (problem) {
-        daysEl.setAttribute("aria-invalid", "true");
-        daysEl.focus();
-        return;
-      }
-      daysEl.removeAttribute("aria-invalid");
+      // Meldung am Feld: angesagt, mit aria-invalid und aria-describedby verbunden, Fokus im Feld (AX-05).
+      if (problem) { stackDialog.fieldError(enrollForm, problem, daysEl); return; }
+      stackDialog.clearFieldError(enrollForm);
       const loc = enrollForm.querySelector("#enroll-loc").value;
       const name = enrollForm.querySelector("#enroll-name").value.trim();
       const submit = enrollForm.querySelector('button[type="submit"]');
@@ -180,7 +174,7 @@ function wireAgentCard(customerId, locations, reload) {
         stackDialog.notice(`Zugang ausgestellt, gültig bis ${window.stackFormat.date(out.expiresAt)}. Paket und Skript stehen jetzt in der Liste.`);
         if (reload) await reload();
       } catch (err) {
-        errEl.textContent = err.message || "Der Zugang ließ sich nicht ausstellen.";
+        stackDialog.fieldError(enrollForm, err.message || "Der Zugang ließ sich nicht ausstellen.");
       } finally {
         submit.disabled = false;
       }
@@ -264,7 +258,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
         }
         <label for="ra-reason">Begründung (steht im Änderungsverlauf)</label>
         <input id="ra-reason" type="text" maxlength="300" placeholder="z. B. Token war auf einer öffentlichen Freigabe">
-        <div class="field-error" id="ra-error"></div>
+        <div class="form-error field-error" id="ra-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="ra-cancel">Abbrechen</button>
           <button type="button" class="btn btn-danger" id="ra-go"${preview.agents === 0 ? " disabled" : ""}>${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} sperren</button>
@@ -280,7 +274,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
           stackDialog.notice(`${result.revoked} Agent(en) gesperrt, ${result.cancelledCommands} Befehl(e) abgebrochen.`);
           if (reload) await reload();
         } catch (err) {
-          document.getElementById("ra-error").textContent = err.message;
+          stackDialog.fieldError(errorScope(document.getElementById("ra-error")), err.message);
         }
       });
     });
@@ -295,7 +289,7 @@ function killSwitchOverridesHtml(overrides) {
   const active = overrides.filter((o) => !o.enabled);
   if (!active.length) return `<p class="text-sm muted">Bei keinem Kunden, Standort oder Gerät ausgelöst. Auslösen je Kunde: Kunde › RMM-Einstellungen › Notaus des Kunden.</p>`;
   return `<ul class="rel-list">${active.map((o) => `<li class="gap-3 rel-item">
-    <span class="status-fail"><span aria-hidden="true">✕</span> aus</span>
+    <span class="st-text st-crit"><span aria-hidden="true">✕</span> aus</span>
     <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong></span>
     ${o.owner_customer_id ? `<a class="ml-auto btn btn-ghost btn-sm" href="#/kunden/${o.owner_customer_id}/rmm?abschnitt=notaus">Beim Kunden öffnen</a>` : ""}
   </li>`).join("")}</ul>`;
@@ -312,7 +306,8 @@ const SEVERITY_LABELS = { info: "Hinweis", warning: "Warnung", error: "Fehler", 
 const ALERT_STATUS_LABELS = { open: "offen", acknowledged: "bestätigt", suppressed: "unterdrückt", resolved: "aufgelöst" };
 
 function severityBadgeHtml(sev) {
-  return `<span class="sev-badge sev-${escapeHtml(sev)}">${SEVERITY_LABELS[sev] || escapeHtml(sev)}</span>`;
+  const st = { warning: " st-warn", error: " st-crit", critical: " st-crit" }[sev] || "";
+  return `<span class="badge${st}">${SEVERITY_LABELS[sev] || escapeHtml(sev)}</span>`;
 }
 
 // Sonderalarme (lib/alert-kinds.js) schließen nicht von Hand — kein „Auflösen" für sie.
@@ -485,11 +480,11 @@ function intakeBannerHtml(intake) {
   } else if (intake.graceUntil) {
     // Eingeklappt (Design-Prüfung 09-28): der Hinweis ist wichtig, aber kein Alarm — eine Zeile
     // reicht, die Einzelheiten liegen hinter dem Aufklapper.
-    parts.push(`<details class="mb-4 callout callout-warn" role="status">
+    parts.push(`<div class="mb-4 callout callout-warn" role="status"><details class="fold is-plain">
       <summary><span aria-hidden="true">!</span> <strong>Schonfrist nach Wiederanlauf</strong> bis ${escapeHtml(time(intake.graceUntil))} — keine Offline-Alarme</summary>
       <p>Die Agenten melden sich gerade zurück, bis dahin öffnen sich keine Offline-Alarme.
       ${intake.lastOutage ? `Unterbrechung ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.` : ""} ${link}</p>
-    </details>`);
+    </details></div>`);
   } else if (intake.lastOutage && Date.now() - new Date(intake.lastOutage.to).getTime() < 24 * 3600000) {
     parts.push(`<div class="mb-4 callout" role="status">
       <p><span aria-hidden="true">i</span> Letzte Unterbrechung des Agent-Eingangs: ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.
@@ -570,7 +565,7 @@ function rulesFromForm(form) {
 }
 
 async function renderRmmGroups(groupId) {
-  view.innerHTML = loadingHtml("Lädt Gruppen...");
+  view.innerHTML = loadingHtml("Lädt Gruppen …");
   const [{ items, fields, operators, booleanOperators = [] }, { customers }] = await Promise.all([api("/api/rmm/groups"), api("/api/customers")]);
   setHeaderPath("Gruppen");
   const editable = can("rmm.checks.edit");
@@ -683,7 +678,7 @@ async function renderRmmGroups(groupId) {
 // Kompatibilitätsmatrix (Kap. 153): drei Versionen, vom Betreiber gepflegt. Aus ihr entsteht
 // der Versionsstatus in der Agentenliste und in der Heartbeat-Antwort.
 async function renderAgentVersions() {
-  view.innerHTML = loadingHtml("Lädt...");
+  view.innerHTML = loadingHtml();
   const m = await api("/api/rmm/agent-versions");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Versionen");
   const mayEdit = can("rmm.versions.edit");
@@ -837,15 +832,15 @@ function agentContact(agent) {
   const onlineLimit = agent.service_mode ? 3 : DEVICE_ONLINE_MINUTES;
   // P0-5: ein neuer Agent, der auf Freigabe wartet, steht mit genau diesem Wort in der Liste.
   const held = agent.approval_pending_at ? " (wartet auf Freigabe)" : agent.status === "quarantined" ? " (Quarantäne)" : "";
-  if (ageMin <= onlineLimit) return { dot: "is-ok", label: `Online${held}` };
+  if (ageMin <= onlineLimit) return { dot: "st-ok", label: `Online${held}` };
   if (ageMin <= 24 * 60) return { dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMin * 60000)}${held}` };
   return { dot: "is-never", label: `Offline seit ${relativeTimeDe(ageMin * 60000).replace(/^vor /, "")}` };
 }
 
 const VERSION_STATUS_LABELS = {
   update_available: { text: "Update verfügbar", cls: "" },
-  outdated: { text: "veraltet", cls: "-warn" },
-  unsupported: { text: "nicht unterstützt", cls: "-danger" },
+  outdated: { text: "veraltet", cls: "st-warn" },
+  unsupported: { text: "nicht unterstützt", cls: "st-crit" },
 };
 // Seit Agent 2.7: was der Agent dieser Version kann (Server: command-state.js agentFeatures). Nur
 // ein kurzer Satz unter der Version; die volle Liste steht im Tooltip.
@@ -859,7 +854,7 @@ function agentFeaturesHtml(agent) {
 }
 function versionBadgeHtml(agent) {
   const v = VERSION_STATUS_LABELS[agent.version_status];
-  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="ver-badge ${v.cls}">${v.text}</span>` : ""}${agentFeaturesHtml(agent)}`;
+  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="badge ${v.cls}">${v.text}</span>` : ""}${agentFeaturesHtml(agent)}`;
 }
 
 // Die Knöpfe je Agent — nur, was der Server auch erlauben würde (can() ist Kosmetik, entscheiden
@@ -1074,7 +1069,7 @@ function wireAgentsView(customerId, reload, root = view) {
       if (open) { row.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); return; }
       row.classList.remove("hidden");
       btn.setAttribute("aria-expanded", "true");
-      row.firstElementChild.innerHTML = loadingHtml("Lädt Befehle...");
+      row.firstElementChild.innerHTML = loadingHtml("Lädt Befehle …");
       const { items, types, features } = await api(`/api/agents/${id}/commands?limit=10`);
       row.firstElementChild.innerHTML = commandHistoryHtml(items, types, features);
       row.querySelectorAll(".cmd-cancel-btn").forEach((c) =>
@@ -1198,8 +1193,8 @@ function enrollTokenListHtml(tokens) {
       return `<li class="token-row${dead ? " is-dead" : ""}">
         <span class="token-name">${escapeHtml(t.name)}</span>
         ${place ? `<span class="badge">${escapeHtml(place)}</span>` : ""}
-        ${noExpiry ? `<span class="ver-badge -warn" title="Dieser Zugang läuft nie ab">ohne Ablauf</span>` : ""}
-        ${endingSoon ? `<span class="ver-badge -warn" title="Danach lehnt der Server neue Installationen mit diesem Zugang ab">! ${escapeHtml(t.expiry_word)}</span>` : ""}
+        ${noExpiry ? `<span class="badge st-warn" title="Dieser Zugang läuft nie ab">ohne Ablauf</span>` : ""}
+        ${endingSoon ? `<span class="badge st-warn" title="Danach lehnt der Server neue Installationen mit diesem Zugang ab">! ${escapeHtml(t.expiry_word)}</span>` : ""}
         ${
           dead
             ? ""
@@ -1225,7 +1220,7 @@ function enrollTokenListHtml(tokens) {
                </span>`
         }
         ${t.purpose === "recovery" ? "" : `<button type="button" class="btn btn-ghost btn-sm token-leaked-btn" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Token geleakt …</button>`}
-        ${!dead && t.auto_approve && t.purpose !== "recovery" ? `<span class="ver-badge -warn" title="Jedes Gerät mit diesem Token ist sofort aktiv">! Neue Agents sofort aktiv — Freigabe empfohlen</span>` : ""}
+        ${!dead && t.auto_approve && t.purpose !== "recovery" ? `<span class="badge st-warn" title="Jedes Gerät mit diesem Token ist sofort aktiv">! Neue Agents sofort aktiv — Freigabe empfohlen</span>` : ""}
         <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)
           · neue Agenten: ${t.auto_approve ? "sofort aktiv" : "<strong>warten auf Freigabe</strong>"}
           · ${t.enrolled_24h || 0} in 24 h${t.pending ? ` · <strong>${t.pending} wartend</strong>` : ""}${t.rejected_429 ? ` · ${t.rejected_429}× abgewiesen (Ratengrenze)` : ""}</span>
