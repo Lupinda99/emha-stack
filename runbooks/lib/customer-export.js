@@ -3,6 +3,7 @@
 // Vertrag in lib/customer-export-kit.js. Freitexte und Feldwerte laufen durch scrubDeep().
 "use strict";
 const KIT = require("@emha/stack-core/customer-export-kit");
+const { appName } = require("@emha/stack-core/app-names");
 
 const iso = (ts) => (ts ? new Date(Number(ts)).toISOString() : null);
 function parseJson(text, fallback) {
@@ -70,7 +71,7 @@ function buildRunbooksExport(db, centralId, envelope) {
     ["faellig", "Fällig"], ["angelegt", "Angelegt"], ["abgeschlossen", "Abgeschlossen"],
     [(r) => `${r.schritte.filter((s) => s.erledigt).length}/${r.schritte.length}`, "Schritte erledigt"],
   ]);
-  if (runs.some((r) => r.dateien.length)) envelope.note("Nachweis-Dateien der Schritte sind nur aufgelistet; die Dateien selbst liegen in runbooks.");
+  if (runs.some((r) => r.dateien.length)) envelope.note(`Nachweis-Dateien der Schritte sind nur aufgelistet; die Dateien selbst liegen in ${appName("runbooks")}.`);
   if (counter.count) envelope.note(`${counter.count} Stelle(n) mit Zugangsdaten durch „[entfernt]“ ersetzt.`);
 }
 

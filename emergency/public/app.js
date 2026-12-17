@@ -67,7 +67,7 @@ function validityHtml(iso) {
 }
 // Freigabestatus (E1) als Text mit Zeichen — nie nur Farbe.
 function releaseStatusHtml(release) {
-  if (!release || !release.released) return `<span class="st-text st-warn">– noch nicht freigegeben</span>`;
+  if (!release || !release.released) return `<span class="st-text st-warn">! noch nicht freigegeben</span>`;
   const label = release.latest ? release.latest.versionLabel : release.versionLabel;
   // Re-Audit R3 E-R1: Alt-Freigabe aus der Umstellung — hat niemand geprüft.
   if (release.legacy || (release.latest && release.latest.legacy)) {
@@ -166,8 +166,8 @@ function dokuSourceLinkHtml(row) {
 // Alle Dialoge laufen über shared/dialog.js: stackDialog.open (Fokusfalle, Escape, Klick auf den
 // Hintergrund, Fokusrückgabe), stackDialog.confirm für Rückfragen. Schließen immer über overlay.close().
 
-function field(labelHtml, controlHtml, hint) {
-  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
+function field(labelHtml, controlHtml, hint, hintId) {
+  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint"${hintId ? ` id="${hintId}"` : ""}>${hint}</span>` : ""}</div>`;
 }
 function required(label) {
   return `${label} <span aria-hidden="true">*</span><span class="sr-only"> (Pflichtfeld)</span>`;
@@ -212,6 +212,8 @@ function val(overlay, id) {
 // --- Router ------------------------------------------------------------------------------------
 // #/                          Kundenliste
 // #/kunden/:id                Kundenansicht mit Reitern
+// #/kunden/:id?tab=<reiter>   Kundenansicht, Reiter mit eigener Adresse (kontakte ist die Vorgabe und
+//                             steht nicht in der Adresse; unbekannter Wert → Hinweis, Vorgabe)
 // #/kunden/:id/karte[/dl]     Notfallkarte (A4, mit /dl DIN lang)
 // #/kunden/:id/handbuch       Handbuch (Druck)
 let activeTab = "kontakte";
@@ -221,7 +223,16 @@ function parseRoute() {
   const hash = location.hash.replace(/^#/, "") || "/";
   const [pathPart, queryPart] = hash.split("?");
   const m = /^\/kunden\/(\d+)(?:\/(karte|handbuch))?(?:\/(dl))?\/?$/.exec(pathPart);
-  if (m) return { page: m[2] || "customer", id: Number(m[1]), format: m[3] || "a4" };
+  if (m) {
+    const route = { page: m[2] || "customer", id: Number(m[1]), format: m[3] || "a4" };
+    if (route.page === "customer") {
+      // Reiter aus der Adresse (WB-Reiteradressen): ohne Angabe die Vorgabe, bei Unsinn merkt route() es.
+      const wanted = new URLSearchParams(queryPart || "").get("tab");
+      route.tab = wanted === null || wanted === "" ? DEFAULT_TAB : TABS.some((t) => t.key === wanted) ? wanted : DEFAULT_TAB;
+      if (wanted && route.tab === DEFAULT_TAB && wanted !== DEFAULT_TAB) route.badTab = wanted;
+    }
+    return route;
+  }
   // Console-Deep-Link (Z5, verbindliche Konvention): ?customer=<centralId> statt der lokalen ID —
   // neben #/kunden/:id, sowohl auf #/kunden als auch auf der Wurzel #/.
   const params = new URLSearchParams(queryPart || "");
@@ -248,7 +259,13 @@ async function route() {
     await loadKinds();
     if (seq !== routeSeq) return;
     if (r.page === "list") await renderList();
-    else if (r.page === "customer") await renderCustomer(r.id);
+    else if (r.page === "customer") {
+      await renderCustomer(r.id, r.tab);
+      if (r.badTab && seq === routeSeq) {
+        history.replaceState(history.state, "", tabHash(r.id, r.tab));
+        stackDialog.notice(`Diesen Reiter gibt es nicht. Du siehst jetzt „${TABS.find((t) => t.key === r.tab).label}“.`);
+      }
+    }
     else if (r.page === "karte") await renderCard(r.id, r.format);
     else if (r.page === "handbuch") await renderHandbook(r.id);
     else if (r.page === "customer-uuid") await renderCustomerByUuid(r.uuid);
@@ -309,7 +326,7 @@ async function renderList() {
              <span class="icon">${ICON_BOOK}</span>
              <h2>${customers.length === 0 ? "Noch kein Kunde" : "Kein aktiver Kunde"}</h2>
              <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
-             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Erstes Notfallhandbuch anlegen</button>` : ""}
+             ${customers.length === 0 ? `<button type="button" class="btn btn-secondary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Erstes Notfallhandbuch anlegen</button>` : ""}
            </div>`
         : `<div class="table-wrap"><table class="data-table customer-table">
              <caption class="sr-only">Notfallhandbücher je Kunde</caption>
@@ -344,7 +361,7 @@ function trashedCustomerRowHtml(c) {
   const centralLink = c.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}` : null;
   return `<tr class="is-trashed">
     <td data-card="title">${escapeHtml(c.name)}</td>
-    <td data-card="meta">${escapeHtml(c.number || "–")}</td>
+    <td data-card="${cardRole(c.number)}">${escapeHtml(c.number || "–")}</td>
     <td data-card="hide"></td>
     <td data-card="status"><span class="st-text st-warn">! im Papierkorb</span></td>
     <td colspan="3" data-card="${centralLink ? "meta" : "hide"}">${centralLink ? `<a href="${centralLink}">Im Kundenstamm öffnen</a>` : ""}</td>
@@ -360,6 +377,10 @@ function contentCountsHtml(counts) {
   return `<span class="muted">${counts.contacts} ${counts.contacts === 1 ? "Kontakt" : "Kontakte"} · ${counts.systems} ${counts.systems === 1 ? "System" : "Systeme"} · ${counts.scenarios} ${counts.scenarios === 1 ? "Szenario" : "Szenarien"}</span>`;
 }
 
+// Handy-Karte (WB-14): eine leere Zelle (keine Kundennummer, kein Ablaufdatum, nie geprüft) bleibt auf dem
+// Desktop als „—“ in der Spalte, fehlt aber auf der Karte (data-card="hide") statt als „· — · —“ in der Meta-Zeile.
+const cardRole = (filled) => (filled ? "meta" : "hide");
+
 function customerRowHtml(c) {
   if (!c.active) return trashedCustomerRowHtml(c);
   const pct = c.completeness.percent;
@@ -369,12 +390,12 @@ function customerRowHtml(c) {
       <a class="row-link" href="#/kunden/${c.id}">${escapeHtml(c.name)}</a>
       ${c.address ? `<span class="customer-hint">${escapeHtml(c.address)}</span>` : ""}
     </td>
-    <td data-card="meta">${escapeHtml(c.number || "–")}</td>
-    <td data-card="meta">${contentCountsHtml(c.counts)}</td>
+    <td data-card="${cardRole(c.number)}">${escapeHtml(c.number || "–")}</td>
+    <td class="cell-counts" data-card="${cardRole(c.counts)}">${contentCountsHtml(c.counts)}</td>
     <td data-card="meta">${releaseStatusHtml(c.release)}</td>
     <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "st-text st-ok" : "st-text st-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
-    <td data-card="meta">${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
-    <td data-card="meta">${fmtDay(c.last_reviewed_at)}</td>
+    <td data-card="${cardRole(c.valid_until)}">${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
+    <td data-card="${cardRole(c.last_reviewed_at)}">${fmtDay(c.last_reviewed_at)}</td>
     ${rowMenuCellHtml(`Aktionen für ${c.name}`)}
   </tr>`;
 }
@@ -409,6 +430,7 @@ function openCustomerDialog(customer) {
 
 // --- Kundenansicht -----------------------------------------------------------------------------
 // emergency-tiefe (BSI 200-4/NIS2): Geschäftsprozesse, Alarmierung, Meldepflichten, Übungen.
+const DEFAULT_TAB = "kontakte";
 const TABS = [
   { key: "kontakte", label: "Kontakte" },
   { key: "systeme", label: "Systeme" },
@@ -420,6 +442,11 @@ const TABS = [
   { key: "handbuch", label: "Handbuch" },
 ];
 
+// Adresse eines Reiters: die Vorgabe bleibt ohne Parameter, jeder andere Reiter steht als ?tab=… im Hash.
+function tabHash(customerId, tab) {
+  return `#/kunden/${customerId}${tab === DEFAULT_TAB ? "" : `?tab=${encodeURIComponent(tab)}`}`;
+}
+
 // Wer ich bin, ändert sich innerhalb einer Sitzung nicht — einmal laden reicht.
 let mePromise = null;
 function loadMe() {
@@ -427,8 +454,9 @@ function loadMe() {
   return mePromise;
 }
 
-async function renderCustomer(id) {
-  if (activeCustomerId !== id) activeTab = "kontakte";
+async function renderCustomer(id, tab) {
+  if (tab) activeTab = tab;
+  else if (activeCustomerId !== id) activeTab = DEFAULT_TAB;
   activeCustomerId = id;
   const [customer, me] = await Promise.all([api(`/api/customers/${id}`), loadMe()]);
   const [revisions, releaseData] = activeTab === "handbuch"
@@ -441,15 +469,15 @@ async function renderCustomer(id) {
     <div class="view-header">
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
-        <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
+        <h1 data-view-title="${escapeHtml(TABS.find((t) => t.key === activeTab).label)} · ${escapeHtml(customer.name)}">${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
         <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
-        <a class="btn btn-secondary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
-        <button type="button" class="btn btn-secondary" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
+        <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
         <div class="more-menu">
           <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="customer-more-list">${MORE_ICON} Mehr</button>
           <div class="menu more-menu-list" id="customer-more-list" role="menu" hidden>
+            <button type="button" class="menu-item" role="menuitem" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
             <a class="menu-item" role="menuitem" data-perm="emergency.exportieren" href="#/kunden/${id}/handbuch">Handbuch drucken</a>
             ${centralLink ? `<a class="menu-item" role="menuitem" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
             ${me.isAdmin ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="customer-delete">${deleteLabel}</button>` : ""}
@@ -473,6 +501,8 @@ async function renderCustomer(id) {
   });
   wireTablist(view.querySelector('[role="tablist"]'), async (tab) => {
     activeTab = tab.dataset.tab;
+    // Der Reiter steht in der Adresse (Lesezeichen, Link kopieren, Neuladen); replaceState legt keinen Verlaufseintrag an.
+    history.replaceState(history.state, "", tabHash(id, activeTab));
     await renderCustomer(id);
     document.getElementById(tab.id)?.focus();
   });
@@ -498,11 +528,22 @@ async function moveItem(customerId, kind, items, index, delta) {
   await api(`/api/customers/${customerId}/${kind}/order`, { method: "PATCH", body: { ids } });
   await renderCustomer(customerId);
 }
-function orderButtons(kindLabel, index, total) {
+// Zeilenaktionen (Design-Welle 3, Knopf-Inventar): „Bearbeiten“ bleibt sichtbar, Seltenes (Reihenfolge,
+// weitere Aktionen, Löschen als roter letzter Eintrag) liegt im gemeinsamen Zeilenmenü (row-menu.js). Die
+// Knöpfe im verborgenen Block behalten Klassen und data-*; ihre Handler hängen weiter am Panel, das
+// Menü löst sie per Klick aus. editAttrs/deleteAttrs: komplette Attribute (class, data-id …) ohne data-perm.
+function rowActionsHtml({ what, name, editAttrs, deleteAttrs, order = null, extra = "" }) {
+  const label = `${what} ${escapeHtml(name)}`;
+  const perm = 'data-perm="emergency.bearbeiten"';
+  const move = order
+    ? `<button type="button" class="move-up" ${perm} data-index="${order.index}" ${order.index === 0 ? 'disabled title="Steht schon ganz oben."' : ""}>Nach oben</button>
+       <button type="button" class="move-down" ${perm} data-index="${order.index}" ${order.index === order.total - 1 ? 'disabled title="Steht schon ganz unten."' : ""}>Nach unten</button>`
+    : "";
   return `<span class="row-actions">
-    <button type="button" class="btn-icon move-up" data-perm="emergency.bearbeiten" data-index="${index}" aria-label="${kindLabel} nach oben" ${index === 0 ? "disabled" : ""}>${ICON_UP}</button>
-    <button type="button" class="btn-icon move-down" data-perm="emergency.bearbeiten" data-index="${index}" aria-label="${kindLabel} nach unten" ${index === total - 1 ? "disabled" : ""}>${ICON_DOWN}</button>
-  </span>`;
+    <button type="button" ${editAttrs} ${perm} aria-label="${label} bearbeiten">${ICON_EDIT}</button>
+    ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Weitere Aktionen für ${label}`) : ""}
+  </span>
+  <div data-row-actions hidden>${extra}${move}<button type="button" ${deleteAttrs} ${perm}>Löschen</button></div>`;
 }
 function wireOrder(panel, customerId, kind, items) {
   panel.querySelectorAll(".move-up").forEach((b) => b.addEventListener("click", () => moveItem(customerId, kind, items, Number(b.dataset.index), -1)));
@@ -522,14 +563,14 @@ function renderContacts(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="contact-new" data-shortcut="new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
+      <button type="button" class="btn btn-secondary" id="contact-new" data-shortcut="new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
     </div>
     ${
       contacts.length === 0
         ? `<div class="mt-4 empty-state"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-secondary" id="contact-new-empty" data-perm="emergency.bearbeiten">Ersten Kontakt anlegen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Kontakte</caption>
-            <thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+            <thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${contacts
               .map(
                 (c, i) => `<tr>
@@ -539,11 +580,7 @@ function renderContacts(panel, customer) {
                   <td class="mono phone-cell">${telLinkHtml(c.phone || "—")}${c.phone_alt ? `<br>${telLinkHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="text-xs muted">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
-                  <td>${orderButtons("Kontakt", i, contacts.length)}</td>
-                  <td><span class="row-actions">
-                    <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} bearbeiten">${ICON_EDIT}</button>
-                    <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} löschen">${ICON_TRASH}</button>
-                  </span></td>
+                  <td class="cell-actions">${rowActionsHtml({ what: "Kontakt", name: c.name, editAttrs: `class="btn-icon edit-btn" data-id="${c.id}"`, deleteAttrs: `class="is-danger delete-btn" data-id="${c.id}"`, order: { index: i, total: contacts.length } })}</td>
                 </tr>`
               )
               .join("")}</tbody>
@@ -652,30 +689,26 @@ function renderSystems(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="system-new" data-shortcut="new" data-perm="emergency.bearbeiten">System anlegen</button>
+      <button type="button" class="btn btn-secondary" id="system-new" data-shortcut="new" data-perm="emergency.bearbeiten">System anlegen</button>
     </div>
     ${
       systems.length === 0
         ? `<div class="mt-4 empty-state"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-secondary" id="system-new-empty" data-perm="emergency.bearbeiten">Erstes System anlegen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Systeme</caption>
-            <thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th><th scope="col">Wiederanlauf</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+            <thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th><th scope="col">Wiederanlauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${systems
               .map(
                 (s, i) => `<tr>
                   <td class="num">${i + 1}</td>
-                  <td><strong>${escapeHtml(s.name)}</strong>${dokuSourceLinkHtml(s)}${s.depends_on ? `<br><span class="text-xs muted">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</td>
+                  <td><div><strong>${escapeHtml(s.name)}</strong>${dokuSourceLinkHtml(s)}${s.depends_on ? `<br><span class="text-xs muted">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</div></td>
                   <td>${escapeHtml(s.kind)}</td>
                   <td>${criticalityBadge(s.criticality)}</td>
                   <td>${escapeHtml(s.location || "—")}</td>
                   <td class="num">${fmtHours(s.rto_hours)}</td>
                   <td class="num">${fmtHours(s.rpo_hours)}</td>
                   <td>${lines(s.recovery_steps).length > 0 ? `<span class="st-text st-ok">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="st-text st-warn">! fehlt</span>`}</td>
-                  <td>${orderButtons("System", i, systems.length)}</td>
-                  <td><span class="row-actions">
-                    <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} bearbeiten">${ICON_EDIT}</button>
-                    <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} löschen">${ICON_TRASH}</button>
-                  </span></td>
+                  <td class="cell-actions">${rowActionsHtml({ what: "System", name: s.name, editAttrs: `class="btn-icon edit-btn" data-id="${s.id}"`, deleteAttrs: `class="is-danger delete-btn" data-id="${s.id}"`, order: { index: i, total: systems.length } })}</td>
                 </tr>`
               )
               .join("")}</tbody>
@@ -754,7 +787,7 @@ function renderScenarios(panel, customer) {
       <p class="m-0 muted">Sofortmaßnahmen je Notfall — geschrieben für Menschen ohne IT-Kenntnisse.</p>
       <span class="spacer"></span>
       ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template" data-perm="emergency.bearbeiten">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
-      <button type="button" class="btn btn-primary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
+      <button type="button" class="btn btn-secondary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
     </div>
     <p class="form-error field-error" hidden></p>
     ${
@@ -780,16 +813,10 @@ function renderScenarios(panel, customer) {
 }
 
 function scenarioCardHtml(s, i, total) {
-  return `<section class="card scenario-card">
+  return `<section class="card scenario-card" data-row-menu="">
     <div class="card-head">
       <h3><span class="badge">${escapeHtml(scenarioKindLabel(s.kind))}</span> ${escapeHtml(s.title)}</h3>
-      <span class="cluster">
-        ${orderButtons("Szenario", i, total)}
-        <span class="row-actions">
-          <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} bearbeiten">${ICON_EDIT}</button>
-          <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} löschen">${ICON_TRASH}</button>
-        </span>
-      </span>
+      ${rowActionsHtml({ what: "Szenario", name: s.title, editAttrs: `class="btn-icon edit-btn" data-id="${s.id}"`, deleteAttrs: `class="is-danger delete-btn" data-id="${s.id}"`, order: { index: i, total } })}
     </div>
     <p class="mt-3 mb-0 mx-0 section-label">Sofortmaßnahmen</p>
     ${listHtml(s.immediate_steps, "ol")}
@@ -888,7 +915,7 @@ async function renderProcesses(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Welche Abläufe des Kunden sind zeitkritisch, wie lange dürfen sie höchstens ausfallen (MTPD) — und schaffen die Systeme das?</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
+      <button type="button" class="btn btn-secondary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
     </div>
     ${warns.length ? `<div class="mt-4 callout callout-warn"><p class="mt-0 mb-2 mx-0"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p class="mt-4 mb-0 mx-0"><span class="st-text st-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
     ${
@@ -896,21 +923,17 @@ async function renderProcesses(panel, customer) {
         ? `<div class="mt-4 empty-state"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-secondary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
         : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Geschäftsprozesse</caption>
-            <thead><tr><th scope="col">Prozess</th><th scope="col">Kritikalität</th><th scope="col" class="num">MTPD</th><th scope="col" class="num">RTO-/RPO-Ziel</th><th scope="col">Systeme</th><th scope="col">Schaden</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+            <thead><tr><th scope="col">Prozess</th><th scope="col">Kritikalität</th><th scope="col" class="num">MTPD</th><th scope="col" class="num">RTO-/RPO-Ziel</th><th scope="col">Systeme</th><th scope="col">Schaden</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${processes
               .map(
                 (p, i) => `<tr>
-                  <td><strong>${escapeHtml(p.name)}</strong>${p.owner_contact_id && contactName.has(p.owner_contact_id) ? `<br><span class="text-xs muted">verantwortlich: ${escapeHtml(contactName.get(p.owner_contact_id))}</span>` : ""}${p.emergency_operation ? `<br><span class="text-xs muted">Notbetrieb beschrieben</span>` : ""}</td>
+                  <td><div><strong>${escapeHtml(p.name)}</strong>${p.owner_contact_id && contactName.has(p.owner_contact_id) ? `<br><span class="text-xs muted">verantwortlich: ${escapeHtml(contactName.get(p.owner_contact_id))}</span>` : ""}${p.emergency_operation ? `<br><span class="text-xs muted">Notbetrieb beschrieben</span>` : ""}</div></td>
                   <td>${criticalityBadge(p.criticality)}</td>
                   <td class="num">${fmtHours(p.mtpd_hours)}</td>
                   <td class="num">${fmtHours(p.rto_target_hours)} / ${fmtHours(p.rpo_target_hours)}</td>
                   <td>${p.systemIds.length ? escapeHtml(p.systemIds.map((id) => sysName.get(id)).filter(Boolean).join(", ")) : `<span class="st-text st-warn">! keine</span>`}</td>
                   <td>${maxImpact(p) ? escapeHtml(`${maxImpact(p)} – ${bia.impactLevels[maxImpact(p)]}`) : "—"}</td>
-                  <td>${orderButtons("Prozess", i, processes.length)}</td>
-                  <td><span class="row-actions">
-                    <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${p.id}" aria-label="Prozess ${escapeHtml(p.name)} bearbeiten">${ICON_EDIT}</button>
-                    <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${p.id}" aria-label="Prozess ${escapeHtml(p.name)} löschen">${ICON_TRASH}</button>
-                  </span></td>
+                  <td class="cell-actions">${rowActionsHtml({ what: "Prozess", name: p.name, editAttrs: `class="btn-icon edit-btn" data-id="${p.id}"`, deleteAttrs: `class="is-danger delete-btn" data-id="${p.id}"`, order: { index: i, total: processes.length } })}</td>
                 </tr>`
               )
               .join("")}</tbody>
@@ -1137,7 +1160,7 @@ async function renderDuties(panel, customer) {
           </div>
           ${field(`<label for="pr-notes">Hinweise</label>`, `<textarea id="pr-notes" rows="2" maxlength="2000">${escapeHtml(p.notes || "")}</textarea>`)}
           <p id="profile-error" class="form-error field-error" hidden></p>
-          <div class="cluster"><button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button></div>
+          <div class="cluster"><button type="submit" class="btn btn-secondary" data-perm="emergency.bearbeiten">Speichern</button></div>
         </form>
       </section>
       <section class="card">
@@ -1153,7 +1176,7 @@ async function renderDuties(panel, customer) {
     <section class="mt-5 card">
       <div class="card-head"><h2>Meldepflicht-Matrix</h2>
         <span class="cluster">
-          ${d.customMatrix ? `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Fehlende Standardpflichten ergänzen</button><button type="button" class="btn btn-primary btn-sm" id="duty-new" data-perm="emergency.bearbeiten">Eigene Meldepflicht</button>`
+          ${d.customMatrix ? `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Fehlende Standardpflichten ergänzen</button><button type="button" class="btn btn-secondary btn-sm" id="duty-new" data-perm="emergency.bearbeiten">Eigene Meldepflicht</button>`
             : `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Standard übernehmen und anpassen</button>`}
         </span>
       </div>
@@ -1167,11 +1190,8 @@ async function renderDuties(panel, customer) {
           <td>${escapeHtml(m.deadlineText)}</td>
           <td>${escapeHtml(m.triggerLabel)}</td>
           <td>${m.applies ? (m.check ? `<span class="st-text st-warn">? prüfen</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>` : `<span class="st-text st-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>`}</td>
-          ${d.customMatrix ? `<td><span class="row-actions">
-            <button type="button" class="btn-icon" data-duty-edit="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} bearbeiten">${ICON_EDIT}</button>
-            <button type="button" class="btn-icon is-danger" data-duty-delete="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} löschen">${ICON_TRASH}</button>
-          </span></td>` : ""}
-        </tr>`).join("")}${d.customMatrix ? d.duties.filter((x) => !x.active).map((x) => `<tr><td><span class="muted">${escapeHtml(x.label)}</span></td><td colspan="3"><span class="muted">– deaktiviert</span></td><td></td><td><span class="row-actions"><button type="button" class="btn-icon" data-duty-edit="${x.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(x.label)} bearbeiten">${ICON_EDIT}</button></span></td></tr>`).join("") : ""}</tbody>
+          ${d.customMatrix ? `<td class="cell-actions">${rowActionsHtml({ what: "Meldepflicht", name: m.label, editAttrs: `class="btn-icon" data-duty-edit="${m.id}"`, deleteAttrs: `class="is-danger" data-duty-delete="${m.id}"` })}</td>` : ""}
+        </tr>`).join("")}${d.customMatrix ? d.duties.filter((x) => !x.active).map((x) => `<tr><td><span class="muted">${escapeHtml(x.label)}</span></td><td colspan="3"><span class="muted">– deaktiviert</span></td><td></td><td class="cell-actions"><span class="row-actions"><button type="button" class="btn-icon" data-duty-edit="${x.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(x.label)} bearbeiten">${ICON_EDIT}</button></span></td></tr>`).join("") : ""}</tbody>
       </table></div>
     </section>
   `;
@@ -1332,7 +1352,7 @@ async function openIncidentDialog(customer, incidentId) {
           ${field(`<label for="nl-channel">Meldeweg</label>`, `<input id="nl-channel" maxlength="200" value="${escapeHtml(r.channel)}">`)}
           ${field(`<label for="nl-ref">Aktenzeichen / Referenz</label>`, `<input id="nl-ref" maxlength="200">`)}
           ${field(`<label for="nl-at">Gemeldet am</label>`, `<input id="nl-at" type="datetime-local" value="${tsToLocalInput(Date.now())}">`)}
-          ${field(`<label for="nl-by">Gemeldet von</label>`, `<input id="nl-by" maxlength="120" placeholder="leer = ich">`)}
+          ${field(`<label for="nl-by">Gemeldet von</label>`, `<input id="nl-by" maxlength="120" aria-describedby="nl-by-hint">`, "Leer lassen: du selbst.", "nl-by-hint")}
           ${field(`<label for="nl-note">Bemerkung / Begründung</label>`, `<textarea id="nl-note" rows="2" maxlength="2000"></textarea>`, "Bei „nicht erforderlich“ Pflicht: warum keine Meldung nötig ist (Art. 33 Abs. 5 DSGVO).")}
         `,
         submitLabel: "Protokollieren",
@@ -1366,7 +1386,7 @@ async function renderExercises(panel, customer) {
     <div class="toolbar">
       <p class="m-0"><span class="${cls}">${sign} ${word}</span> <span class="muted">${st.lastPerformed ? `Letzte Übung ${fmtIsoDay(st.lastPerformed)} · nächste fällig ${fmtIsoDay(st.nextDue)}` : st.planned ? `Geplant: ${fmtIsoDay(st.planned)}` : "Mindestens einmal im Jahr üben (BSI 200-4); Versicherer fragen nach dem Nachweis."}</span></p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
+      <button type="button" class="btn btn-secondary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
     </div>
     ${st.perScenario.length ? `<p class="mt-3 mb-0 mx-0 text-sm muted">Je Szenario: ${st.perScenario.map((s) => `${escapeHtml(s.title)} <span class="${EXERCISE_STATE[s.state][0]}">${EXERCISE_STATE[s.state][1]} ${s.nextDue ? `fällig ${fmtIsoDay(s.nextDue)}` : EXERCISE_STATE[s.state][2]}</span>`).join(" · ")}</p>` : ""}
     ${st.openMeasures.length ? `<div class="mt-3 callout callout-warn"><strong>Offene Maßnahmen aus Übungen</strong><ul class="mt-1 mb-0 mx-0 plain-list">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "st-text st-crit" : "st-text st-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
@@ -1378,15 +1398,12 @@ async function renderExercises(panel, customer) {
             <thead><tr><th scope="col">Datum</th><th scope="col">Übung</th><th scope="col">Teilnehmende</th><th scope="col">Ergebnis</th><th scope="col">Maßnahmen</th><th scope="col">Durchlauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${d.exercises.map((e) => `<tr>
               <td>${e.performed_on ? fmtIsoDay(e.performed_on) : `<span class="muted">geplant ${fmtIsoDay(e.planned_on)}</span>`}</td>
-              <td><strong>${escapeHtml(e.title)}</strong><br><span class="text-xs muted">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></td>
+              <td><div><strong>${escapeHtml(e.title)}</strong><br><span class="text-xs muted">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></div></td>
               <td>${escapeHtml(e.participants || "—")}</td>
               <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "st-text st-ok" : e.result === "maengel" ? "st-text st-warn" : "st-text st-crit"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
               <td>${e.measures ? `${escapeHtml(e.measures)}${e.measures_due ? `<br><span class="text-xs muted">bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? " · ✓ erledigt" : ""}</span>` : ""}` : "—"}</td>
-              <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="text-xs muted">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : d.runbooksAvailable && !e.performed_on ? `<button type="button" class="btn btn-ghost btn-sm" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "—"}</td>
-              <td><span class="row-actions">
-                <button type="button" class="btn-icon" data-ex-edit="${e.id}" data-perm="emergency.bearbeiten" aria-label="Übung ${escapeHtml(e.title)} bearbeiten">${ICON_EDIT}</button>
-                <button type="button" class="btn-icon is-danger" data-ex-delete="${e.id}" data-perm="emergency.bearbeiten" aria-label="Übung ${escapeHtml(e.title)} löschen">${ICON_TRASH}</button>
-              </span></td>
+              <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="text-xs muted">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : "—"}</td>
+              <td class="cell-actions">${rowActionsHtml({ what: "Übung", name: e.title, editAttrs: `class="btn-icon" data-ex-edit="${e.id}"`, deleteAttrs: `class="is-danger" data-ex-delete="${e.id}"`, extra: d.runbooksAvailable && !e.run_url && !e.performed_on ? `<button type="button" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "" })}</td>
             </tr>`).join("")}</tbody>
           </table></div>`
     }
@@ -1516,7 +1533,7 @@ function releaseCardHtml(customer, releaseData) {
   const realReleases = list.filter((r) => !r.legacy);
   const legacyOnly = list.length > 0 && realReleases.length === 0;
   return `<section class="card" id="release-card">
-    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
+    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-secondary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
     <p class="mt-2 mb-2 mx-0">${releaseStatusHtml(status)}</p>
     <p class="mt-0 mb-3 mx-0 text-xs muted">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
@@ -1578,7 +1595,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
           <p id="meta-error" class="form-error field-error" hidden></p>
           <div class="mt-3 cluster">
-            <button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button>
+            <button type="submit" class="btn btn-secondary" data-perm="emergency.bearbeiten">Speichern</button>
             <span id="meta-saved" class="flash" hidden>✓ Gespeichert</span>
           </div>
         </form>
@@ -1591,11 +1608,9 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
         </section>
         <section class="card">
           <div class="card-head"><h2>Drucken</h2></div>
-          <p class="mt-2 mb-3 mx-0 muted">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang); das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll.</p>
+          <p class="mt-2 mb-3 mx-0 muted">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang): „Notfallkarte drucken“ oben. Das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll: oben unter „Mehr“ → „Handbuch drucken“.</p>
           <div class="cluster">
-            <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
-            <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
-            <a class="btn btn-ghost" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
+            <a class="btn btn-secondary" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
           </div>
           <p class="mt-2 mb-0 mx-0 text-xs muted">Das Offline-PDF ist druckfertig fürs Ordner im Serverraum — mit Deckblatt, Logos und großer Anrufliste, unabhängig vom Browser.</p>
         </section>
@@ -1605,7 +1620,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           <p class="mt-2 mb-3 mx-0 muted">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
           <div id="doku-freshness" class="mb-3 hidden"></div>
           <div class="cluster">
-            <button type="button" class="btn btn-primary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus ${DOKU_NAME} übernehmen</button>
+            <button type="button" class="btn btn-secondary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus ${DOKU_NAME} übernehmen</button>
           </div>
         </section>` : ""}
       </div>
@@ -1820,7 +1835,7 @@ const CARD_STEPS = [
 
 function printToolbar(customerId, extraHtml = "") {
   return `<div class="toolbar print-toolbar no-print">
-    <a class="btn btn-ghost" href="#/kunden/${customerId}">← Zurück zum Kunden</a>
+    <a class="btn btn-ghost" href="${tabHash(customerId, activeCustomerId === customerId ? activeTab : DEFAULT_TAB)}">← Zurück zum Kunden</a>
     ${extraHtml}
     <span class="spacer"></span>
     <button type="button" class="btn btn-primary" id="print-btn">${ICON_PRINT} Drucken</button>
@@ -1840,7 +1855,7 @@ async function renderCard(id, format) {
       <a class="tab-btn ${isDl ? "active" : ""}" ${isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte/dl">DIN lang</a>
     </nav>`)}
     <article class="print-sheet emergency-card ${isDl ? "is-dl" : ""}" lang="de">
-      <h1>IT-Notfallkarte</h1>
+      <h1 data-view-title="Notfallkarte · ${escapeHtml(c.name)}">IT-Notfallkarte</h1>
       <p class="customer-line"><strong>${escapeHtml(c.name)}</strong>${c.address ? ` · ${escapeHtml(c.address)}` : ""}</p>
       <h2>Im Notfall</h2>
       <ol class="card-steps">${CARD_STEPS.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>
@@ -1941,7 +1956,7 @@ async function renderHandbook(id) {
     <article class="print-sheet handbook" lang="de">
       <section class="cover no-break">
         <p class="section-label">IT-Notfallhandbuch</p>
-        <h1>${escapeHtml(c.name)}</h1>
+        <h1 data-view-title="Handbuch · ${escapeHtml(c.name)}">${escapeHtml(c.name)}</h1>
         <p class="customer-line">${escapeHtml(c.address || "")}</p>
         <dl class="facts">
           <div><dt>Version</dt><dd>${escapeHtml(m.version || "—")}</dd></div>
