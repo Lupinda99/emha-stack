@@ -578,6 +578,20 @@ function dtToolbarHtml() {
   const allTags = [...new Set([...(s.tagVocab || []), ...s.items.flatMap((d) => d.tags || [])])].filter(Boolean).sort((a, b) => a.localeCompare(b, "de"));
   const mayWrite = meState.canWrite;
   const rmm = can("rmm.view");
+  // Eine Hauptaktion (Gerät anlegen), alles Seltene im Mehr-Menü (Knopf-Inventar W3): Agent, Bericht, Importe, Werkzeuge – je ein Ort.
+  const moreItems = [
+    ...(rmm && can("rmm.enrollment.manage") ? [{ label: "Agent installieren", href: `#/kunden/${cid}/rmm?abschnitt=installation` }] : []),
+    ...(rmm ? [{ label: "Compliance-Bericht", href: `#/kunden/${cid}/geraete/bericht` }] : []),
+    ...(mayWrite ? [
+      { group: "Importieren" },
+      { label: "Netzwerk-Scan / Re-Scan", id: "dev-scan-import-btn" },
+      { label: "Excel-Import", id: "dev-excel-import-btn" },
+      { label: "Excel-Mappe (alle Blätter)", id: "dev-workbook-import-btn" },
+      { group: "Aufräumen" },
+      { label: "Doppel-Einträge finden", id: "dev-duplicates-btn" },
+      { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
+    ] : []),
+  ];
   return `<div class="list-toolbar dt-toolbar" role="search">
     <div class="list-toolbar-filters">
       ${s.agentsAvailable ? `<div class="segmented" id="dt-segments" role="group" aria-label="Geräte filtern">${T.SEGMENTS.map(([k, label]) =>
@@ -589,17 +603,8 @@ function dtToolbarHtml() {
     </div>
     <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="Name, IP, MAC, Tag …" title="${rmm ? "Name, IP, MAC, Seriennummer, Tag, Benutzer" : "Name, IP, MAC, Seriennummer, Tag"}" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
     <div class="list-toolbar-actions">
-      ${rmm ? `<a class="btn btn-ghost" href="#/kunden/${cid}/geraete/bericht">Compliance-Bericht</a>` : ""}
-      ${mayWrite ? toolsMenuHtml([
-        { label: "Netzwerk-Scan / Re-Scan", id: "dev-scan-import-btn" },
-        { label: "Excel-Import", id: "dev-excel-import-btn" },
-        { label: "Excel-Mappe (alle Blätter)", id: "dev-workbook-import-btn" },
-        { group: "Werkzeuge" },
-        { label: "Doppel-Einträge finden", id: "dev-duplicates-btn" },
-        { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
-      ], { id: "dev-import", label: "Importieren" }) : ""}
-      ${mayWrite ? `<button type="button" class="btn btn-secondary" id="dev-add-btn">Gerät anlegen</button>` : ""}
-      ${rmm && can("rmm.enrollment.manage") ? `<a class="btn btn-primary" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
+      ${mayWrite ? `<button type="button" class="btn btn-primary" id="dev-add-btn">Gerät anlegen</button>` : ""}
+      ${moreItems.length ? toolsMenuHtml(moreItems, { id: "dev-import", label: "Werkzeuge" }) : ""}
       ${dtColumnCsvButtonsHtml()}
     </div>
   </div>`;
