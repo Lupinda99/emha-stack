@@ -37,6 +37,27 @@
     return `${parts[0][0]}.${parts[parts.length - 1]}`;
   }
 
+  // Fehlerobjekt aus einer Serverantwort. Die Routen antworten mit { error: <Code>, message: <Text> }:
+  // der lesbare Text gewinnt (auch bei 502, dort steht z. B. „Dienstkonto fehlt ein Recht“); ein reiner
+  // Code ohne Text (roles: „ungueltig“, „name-vergeben“) wird nie angezeigt, dann greift die gemeinsame Meldung.
+  function httpFail(res, data) {
+    data = data && typeof data === "object" ? data : {};
+    const text = typeof data.message === "string" ? data.message.trim() : "";
+    let err;
+    if (text) {
+      err = new Error(text);
+      err.status = res ? res.status : 0;
+      err.data = data;
+    } else {
+      const isCode = typeof data.error === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(data.error);
+      const fieldsOnly = isCode && data.fields && typeof data.fields === "object";
+      err = friendlyFetchError.httpError(res, isCode ? { ...data, error: fieldsOnly ? "Bitte die markierten Felder prüfen." : undefined } : data);
+    }
+    err.code = data.error;
+    err.fields = data.fields;
+    return err;
+  }
+
   function render(container, ctx) {
     ctx = ctx || {};
     const apiBase = ctx.apiBase || "/api/users";
@@ -64,12 +85,7 @@
         throw new Error(friendlyFetchError(err));
       }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const err = friendlyFetchError.httpError(res, data);
-        err.code = data.error;
-        err.fields = data.fields;
-        throw err;
-      }
+      if (!res.ok) throw httpFail(res, data);
       return data;
     }
 
@@ -284,7 +300,7 @@
         throw new Error(friendlyFetchError(err));
       }
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw friendlyFetchError.httpError(res, data);
+      if (!res.ok) throw httpFail(res, data);
       return data;
     }
 
@@ -404,7 +420,7 @@
         .join("");
       return `<fieldset class="field-group">
           <legend>Apps</legend>
-          <div class="su-modules">${mods || '<p class="muted">Keine App-Gruppen (tool-*) in Authentik gefunden.</p>'}</div>
+          <div class="su-modules" data-error-for="modules">${mods || '<p class="muted">Keine App-Gruppen (tool-*) in Authentik gefunden.</p>'}</div>
           ${state.data.modules.some((m) => m.open) ? '<p class="hint">„für alle offen“: Zugang haben alle Mitarbeiter; die Gruppe steuert Zuständigkeit und Benachrichtigungen.</p>' : ""}
         </fieldset>
         <label class="cluster"><input type="checkbox" name="admin" ${u && u.admin ? "checked" : ""} ${adminLocked ? "disabled" : ""}>
@@ -709,5 +725,5 @@
     return { reload: load, destroy: removePanel };
   }
 
-  window.settingsUsers = { render, _suggestUsername: suggestUsername };
+  window.settingsUsers = { render, _suggestUsername: suggestUsername, _httpFail: httpFail };
 })();
