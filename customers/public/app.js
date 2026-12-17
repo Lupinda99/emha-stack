@@ -1972,31 +1972,44 @@ async function renderImport() {
 // --- Papierkorb -----------------------------------------------------------------------------------------
 async function renderTrash() {
   const [data, contactsHtml] = await Promise.all([api("/api/trash"), contactTrashHtml()]);
-  // Endgültig gelöschte Kunden bleiben als Nachweiszeile stehen, zählen aber nicht als „im Papierkorb“.
-  const trashPurged = data.customers.filter((c) => c.purgedAt).length;
-  const trashOpen = data.customers.length - trashPurged;
+  // Wiederherstellbares zuerst; endgültig gelöschte Kunden bleiben nur als Nachweis stehen, eingeklappt darunter.
+  const open = data.customers.filter((c) => !c.purgedAt);
+  const purged = data.customers.filter((c) => c.purgedAt);
+  const maySee = can("customers.deaktivieren");
+  // Zeilenaktionen im gemeinsamen Zeilenmenü (⋯): Wiederherstellen vorn, Endgültig löschen als letzter, roter Eintrag.
+  // Die Knöpfe bleiben unsichtbar im Markup (data-row-actions), ihre Handler unten bleiben unverändert.
+  const rowMenu = (c) => (maySee
+    ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden><button type="button" class="restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button>${me.isAdmin ? `<button type="button" class="btn-danger purge-btn" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}">Endgültig löschen …</button>` : ""}</div>`
+    : '<span class="muted">– fehlendes Recht</span>');
   const customersHtml = data.customers.length === 0
     ? `<p class="muted">Keine Kunden im Papierkorb. Deaktivierte Kunden landen hier. Sie bleiben in den Apps als inaktive Zeile erhalten — es gehen keine Tickets, Dokumente oder Messwerte verloren.</p>`
     : `
-    <p class="muted">${trashOpen} ${trashOpen === 1 ? "Kunde" : "Kunden"} im Papierkorb${trashPurged ? ` (dazu ${trashPurged} endgültig gelöscht, nur noch als Nachweis in der Liste)` : ""}. Diese Kunden sind in allen Apps inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Apps. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
-    <div class="table-wrap"><table class="data-table">
-      <caption class="sr-only">Papierkorb, ${data.customers.length === 1 ? "1 Kunde" : data.customers.length + " Kunden"} mit Frist zum endgültigen Löschen</caption>
-      <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${data.customers.map((c) => `<tr class="${c.purgedAt ? "is-purged" : ""}">
+    <p class="muted">${open.length} ${open.length === 1 ? "Kunde" : "Kunden"} im Papierkorb. Diese Kunden sind in allen Apps inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Apps. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
+    ${open.length ? `<div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Papierkorb, ${open.length === 1 ? "1 Kunde" : open.length + " Kunden"} mit Frist zum endgültigen Löschen</caption>
+      <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <tbody>${open.map((c) => `<tr>
         <td class="mono">${escapeHtml(c.number || "—")}</td>
-        <td><a href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
+        <td><a class="row-link" href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
         <td>${escapeHtml(c.city || "—")}</td>
         <td>${fmtDay(c.deletedAt)}</td>
-        <td>${c.purgedAt
-          ? `<span class="muted"><span aria-hidden="true">✕</span> endgültig gelöscht am ${fmtDay(c.purgedAt)}</span>`
-          : `<span class="muted">wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}</span>`}</td>
-        <td>${c.purgedAt
-          ? '<span class="muted">—</span>'
-          : can("customers.deaktivieren")
-          ? `<div class="cluster"><button type="button" class="btn btn-ghost btn-sm restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button>${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm purge-btn" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}">Jetzt endgültig löschen</button>` : ""}</div>`
-          : '<span class="muted">– fehlendes Recht</span>'}</td>
+        <td><span class="muted">wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}</span></td>
+        <td class="row-menu-cell">${rowMenu(c)}</td>
       </tr>`).join("")}</tbody>
-    </table></div>`;
+    </table></div>` : ""}
+    ${purged.length ? `<details class="fold">
+      <summary>Endgültig gelöscht — nur noch als Nachweis <span class="fold-count">(${purged.length})</span></summary>
+      <div class="fold-body"><div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Endgültig gelöschte Kunden, nur noch als Nachweis</caption>
+        <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Deaktiviert am</th><th scope="col">Endgültig gelöscht</th></tr></thead>
+        <tbody>${purged.map((c) => `<tr class="is-purged">
+          <td class="mono">${escapeHtml(c.number || "—")}</td>
+          <td><a class="row-link" href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
+          <td>${fmtDay(c.deletedAt)}</td>
+          <td><span class="muted"><span aria-hidden="true">✕</span> am ${fmtDay(c.purgedAt)}</span></td>
+        </tr>`).join("")}</tbody>
+      </table></div></div>
+    </details>` : ""}`;
   view.innerHTML = `
     <section class="card trash-section" aria-labelledby="trash-customers">
       <div class="card-head"><h2 id="trash-customers">Kunden</h2></div>
