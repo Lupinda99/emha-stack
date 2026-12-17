@@ -825,7 +825,7 @@ async function renderRunWorkMode(id, stepNumber) {
           <h3 class="step-title">${escapeHtml(step.title)}</h3>
           ${step.hidden ? `<span class="badge">– entfällt</span>` : step.required ? "" : `<span class="badge">optional</span>`}
           ${step.skipped ? `<span class="badge st-warn">→ übersprungen</span>` : ""}
-          ${step.done ? `<span class="badge st-ok">✓ erledigt</span>` : ""}
+          ${step.done ? `<span class="st-text st-ok is-quiet">✓ erledigt</span>` : ""}
         </div>
         <div class="step-meta">
           ${step.role ? `<span>Rolle: ${escapeHtml(step.role)}</span>` : ""}
