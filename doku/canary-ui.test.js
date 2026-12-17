@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/canary-ui.js");
 const policies = require("./rmm/policies");
 const canary = require("./lib/canary");
@@ -85,7 +85,7 @@ test("Karte: Agent vor 2.8 – statt „✓ keine Auslösung“ neutral „– K
 
 // Editor: rmm-tools-ui.js ist ein klassisches Skript; die reinen Helfer laufen hier in einem eigenen Kontext.
 function editor() {
-  const ctx = vm.createContext({ stackIcon: require("../shared/icons.js"),
+  const ctx = vm.createContext({ stackIcon: require("./test/stack-icon-stub.js"),
     escapeHtml: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])),
     console,
   });

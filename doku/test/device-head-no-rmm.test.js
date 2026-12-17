@@ -18,7 +18,7 @@ function page({ allowed = [] } = {}) {
     stackFormat: { dateTime: (d) => String(d), dateTimeSeconds: (d) => String(d), number: (v) => String(v) },
     stack: { appName: (slug) => slug },
   };
-  const ctx = vm.createContext({ stackIcon: require("../../shared/icons.js"),
+  const ctx = vm.createContext({ stackIcon: require("./stack-icon-stub.js"),
     window: win, console, escapeHtml: esc,
     can: (p) => allowed.includes(p),
     meState: { canWrite: true },

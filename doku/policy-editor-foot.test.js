@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/grundschutz-ui.js");
 const C = require("./lib/compliance");
 
@@ -32,7 +32,7 @@ function editorFunction() {
 // Liefert das Dialogmarkup, das rmmEditPolicyLayer an rmmDialog gibt.
 async function dialogMarkup(args) {
   let captured = "";
-  const ctx = vm.createContext({ stackIcon: require("../shared/icons.js"),
+  const ctx = vm.createContext({ stackIcon: require("./test/stack-icon-stub.js"),
     escapeHtml: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
     rmmDialog: (html) => { captured = html; return Promise.resolve(null); },
     policyInheritFoldHtml: () => "", policyFieldsHtml: () => '<div class="field-groups"></div>',

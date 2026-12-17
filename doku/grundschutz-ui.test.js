@@ -5,7 +5,7 @@
 // nur als Übergabe (Link in die Skripte des Geräts) und nur mit Recht.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/grundschutz-ui.js");
 const C = require("./lib/compliance");
 

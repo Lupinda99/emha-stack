@@ -23,7 +23,7 @@ function sandbox({ responses = {} } = {}) {
     setHeaderPath: () => {},
     scriptArgsFieldsHtml: (params, prefix) => params.map((p) => `<input id="${prefix}-${p.name}" data-arg="${p.name}"${p.type === "secret" ? ' type="password"' : ""}>`).join(""),
     collectArgs: () => ({}),
-    EYE_ICON: "<svg data-eye></svg>", COPY_ICON: "<svg data-copy></svg>", stackIcon: require("../shared/icons.js"),
+    EYE_ICON: "<svg data-eye></svg>", COPY_ICON: "<svg data-copy></svg>", stackIcon: require("./test/stack-icon-stub.js"),
     document: { getElementById: (id) => (id === "view" ? view : null) },
     window: {},
     api: async (url) => {

@@ -13,7 +13,7 @@ const SRC = fs.readFileSync(path.join(__dirname, "public", "rmm-checks-ui.js"), 
 function sandbox() {
   const escapeHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   const calls = [];
-  const ctx = { stackIcon: require("../shared/icons.js"), escapeHtml, console, api: async (url) => { calls.push(url); return { autoTickets: url.includes("customer=7") }; } };
+  const ctx = { stackIcon: require("./test/stack-icon-stub.js"), escapeHtml, console, api: async (url) => { calls.push(url); return { autoTickets: url.includes("customer=7") }; } };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   ctx.calls = calls;

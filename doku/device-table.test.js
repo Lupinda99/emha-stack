@@ -3,7 +3,7 @@
 // Spaltenwahl, Segmente, Sortierung nach Dringlichkeit, CSV.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-globalThis.stackIcon = require("../shared/icons.js"); // der Zeichensatz ist im Browser global
+globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const T = require("./public/device-table-ui.js");
 
 const row = (o) => ({ name: "X", health: { st: "st-ok", sign: "✓", word: "In Ordnung" }, agentId: 1, ...o });
