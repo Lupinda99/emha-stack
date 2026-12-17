@@ -493,9 +493,7 @@
     style.textContent = STYLE;
     document.head.appendChild(style);
 
-    const BOLT_ICON =
-      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>';
-    const fab = el(`<button class="ops-assistant-fab" aria-label="Assistent öffnen">${BOLT_ICON}</button>`);
+    const fab = el(`<button class="ops-assistant-fab" aria-label="Assistent öffnen">${window.stackIcon ? window.stackIcon("zap", 20) : ""}</button>`);
     const panel = el(`
       <div class="ops-assistant-panel hidden" role="dialog" aria-label="Assistent">
         <div class="ops-assistant-header">

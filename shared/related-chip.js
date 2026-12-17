@@ -33,8 +33,11 @@
   const MEMO_MS = 30000;
   const GLYPH = { ok: "✓", danger: "✕", warn: "!", info: "–" };
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const LINK_ICON =
-    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>';
+  // Zeichen aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08), erst beim Zeichnen geholt.
+  const icon = (name, size) => {
+    const set = (typeof window !== "undefined" && window.stackIcon) || (typeof require === "function" ? require("./icons.js") : null);
+    return set ? set(name, size) : "";
+  };
 
   function escapeHtml(value) {
     return String(value == null ? "" : value)
@@ -85,7 +88,7 @@
     if (customer && UUID_RE.test(customer)) attrs.push(`data-customer="${escapeHtml(customer.toLowerCase())}"`);
     if (label) attrs.push(`data-label="${escapeHtml(String(label).slice(0, 80))}"`);
     if (context) attrs.push(`data-context="${escapeHtml(String(context).slice(0, 60))}"`);
-    return `<button type="button" class="chip related-chip" ${attrs.join(" ")} aria-haspopup="dialog" aria-expanded="false" aria-busy="true">${LINK_ICON}<span class="related-chip-text">Verknüpft …</span></button>`;
+    return `<button type="button" class="chip related-chip" ${attrs.join(" ")} aria-haspopup="dialog" aria-expanded="false" aria-busy="true">${icon("link", 14)}<span class="related-chip-text">Verknüpft …</span></button>`;
   }
 
   function stateHtml(item) {

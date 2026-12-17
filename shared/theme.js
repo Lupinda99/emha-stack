@@ -26,10 +26,20 @@
 //   <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
 (function () {
   const COOKIE_NAME = "emha_theme";
-  const SUN_ICON =
-    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>';
-  const MOON_ICON =
-    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+  // Sonne/Mond aus dem gemeinsamen Satz shared/icons.js (SY-09). theme.js steht im Kopf vor dialog.js; auf
+  // Seiten ohne dialog.js (öffentliche Statusseite, Formulare) holt es den Satz selbst nach.
+  const glyph = () => (window.stackIcon ? window.stackIcon(current === "dark" ? "sun" : "moon", 18) : "");
+  function withIcons(cb) {
+    if (window.stackIcon) return cb();
+    let s = document.querySelector("script[data-stack-icons]");
+    if (!s) {
+      s = document.createElement("script");
+      s.src = "/shared/icons.js";
+      s.setAttribute("data-stack-icons", "");
+      document.head.appendChild(s);
+    }
+    s.addEventListener("load", cb, { once: true });
+  }
 
   function getCookie(name) {
     const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
@@ -124,13 +134,13 @@
   function wireButton() {
     const btn = document.getElementById("theme-toggle");
     if (!btn) return;
-    btn.innerHTML = current === "dark" ? SUN_ICON : MOON_ICON;
+    withIcons(() => { btn.innerHTML = glyph(); });
     btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     btn.addEventListener("click", () => {
       current = current === "dark" ? "light" : "dark";
       setCookie(COOKIE_NAME, current);
       applyTheme(current);
-      btn.innerHTML = current === "dark" ? SUN_ICON : MOON_ICON;
+      btn.innerHTML = glyph();
       btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     });
   }

@@ -2,7 +2,7 @@
 // Navigation oben und Dashboard nannten dieselbe App verschieden, mit anderem Symbol).
 //
 // Die eine Liste der Namen ist APP_NAMES in shared/links.js. Gegen sie geprüft:
-//   - Kacheln im Dashboard (Name, Favoriten-Beschriftung, Zeichen = ICONS["app-<slug>"] der Shell)
+//   - Kacheln im Dashboard (Name, Favoriten-Beschriftung, Zeichen = stackIcon("app-<slug>") aus shared/icons.js)
 //   - Servertabelle der Console (customers/lib/console/modules.js)
 //   - Kacheln der Kundenakte (customers/lib/apps.js), Modulgruppen in den Einstellungen
 //   - Kopfzeile „Marke / App“ jeder App: data-brand="app" mit dem Namen als Vorgabetext
@@ -27,10 +27,11 @@ function appNames() {
   return sandbox.window.stack.appNames;
 }
 
+// Die Zeichen stehen seit Design-Welle 2 im gemeinsamen Satz shared/icons.js (SY-09), die Shell holt sie dort.
 function shellIcons() {
-  const src = read("shared/app-shell.js");
+  const paths = require("../../shared/icons.js").paths;
   const icons = {};
-  for (const m of src.matchAll(/^\s+"app-([\w-]+)": '(.*)',$/gm)) icons[m[1]] = m[2];
+  for (const [name, inner] of Object.entries(paths)) if (name.startsWith("app-")) icons[name.slice(4)] = inner;
   return icons;
 }
 
@@ -47,7 +48,7 @@ test("Dashboard-Kacheln: Name und Zeichen wie in der Shell", () => {
     assert.equal(name, NAMES[slug], `Kachel ${slug}`);
     assert.ok(card.includes(`aria-label="${NAMES[slug]} als Favorit speichern"`), `Favoriten-Beschriftung ${slug}`);
     const svg = card.match(/<span class="app-icon-box"><svg[^>]*>([\s\S]*?)<\/svg>/)[1];
-    assert.equal(icons[slug], svg, `Zeichen ${slug}: Dashboard und ICONS["app-${slug}"] in shared/app-shell.js`);
+    assert.equal(icons[slug], svg, `Zeichen ${slug}: Dashboard und "app-${slug}" in shared/icons.js`);
   }
 });
 

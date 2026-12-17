@@ -33,8 +33,11 @@
 
   const ROW_SEL = "[data-row-menu], .data-table tbody tr, a.list-row";
   const kinds = new Map();
-  const DOTS =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg>';
+  // Zeichen aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08), erst beim Zeichnen geholt.
+  const icon = (name, size) => {
+    const set = (typeof window !== "undefined" && window.stackIcon) || (typeof require === "function" ? require("./icons.js") : null);
+    return set ? set(name, size) : "";
+  };
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -295,7 +298,7 @@
   window.addEventListener("blur", () => close(false));
 
   function buttonHtml(label) {
-    return `<button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="${esc(label || "Aktionen")}" title="Aktionen">${DOTS}</button>`;
+    return `<button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="${esc(label || "Aktionen")}" title="Aktionen">${icon("more", 16)}</button>`;
   }
 
   window.stackRowMenu = Object.freeze({

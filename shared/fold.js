@@ -10,8 +10,11 @@
 // oder verbirgt. Der Zustand gilt je Browser (localStorage = Komfort pro Betrachter, darf fehlen).
 // Mehrfaches Aufrufen auf demselben Bereich ist harmlos: schon verdrahtete Karten werden übersprungen.
 (function () {
-  const CHEVRON =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+  // Zeichen aus dem gemeinsamen Satz shared/icons.js (SY-09/ID-08), erst beim Zeichnen geholt.
+  const icon = (name, size) => {
+    const set = (typeof window !== "undefined" && window.stackIcon) || (typeof require === "function" ? require("./icons.js") : null);
+    return set ? set(name, size) : "";
+  };
 
   function defaultKey() {
     const app = document.documentElement.getAttribute("data-app") || "app";
@@ -59,7 +62,7 @@
       btn.className = "icon-btn fold-toggle no-print";
       btn.setAttribute("aria-controls", body.id);
       btn.setAttribute("aria-label", title + " ein- oder ausklappen");
-      btn.innerHTML = CHEVRON;
+      btn.innerHTML = icon("chevron-down", 16);
       head.appendChild(btn);
       const apply = (open) => {
         body.hidden = !open;
