@@ -93,7 +93,7 @@ Danach gibt es nur noch eine Geräteseite dafür.
 | Service Desk | Runbooks | „Runbook empfehlen“ bzw. „Runbook starten“ in der Karte „Hilfen“, wenn eine Regel zur Ticket-Kategorie passt. Gestartet wird nur auf Klick. |
 | Service Desk | Dateiversand | „Datei sicher teilen“ öffnet eine Freigabe mit Kunde und Ticket vorbelegt. Die Ticketakte listet die Freigaben zum Ticket. |
 | Service Desk | Kundenportal | Tickets von Kunden mit Portal erscheinen dort. Ältere Tickets gibt der Schalter „Im Kundenportal sichtbar“ einzeln frei. |
-| Dokumentation | Notfallhandbuch | Im Notfallhandbuch holt „Aus doku übernehmen“ Ansprechpartner, kritische Systeme, Internet, Backup und Dienstleister, nie Passwörter. |
+| Dokumentation | Notfallhandbuch | Im Notfallhandbuch holt „Aus Dokumentation übernehmen“ Ansprechpartner, kritische Systeme, Internet, Backup und Dienstleister, nie Passwörter. |
 | Dokumentation | Etiketten | „Etikett drucken“ in den Aktionen der Geräteseite übernimmt das Gerät. Der QR-Code auf dem Etikett führt nach der Anmeldung auf die Scan-Seite des Geräts (Zustand, Alarme, Ticket anlegen, Fernzugriff, Zur Geräteakte). |
 | Netzwerkanalyse | Monitoring | Eine einmalige Prüfung lässt sich als dauerhafter Monitor übernehmen. |
 | Monitoring | Service Desk | „Ticket anlegen“ auf einer Alarmkarte öffnet ein vorbelegtes Ticket (Kunde, Titel, Quelle Monitoring). |

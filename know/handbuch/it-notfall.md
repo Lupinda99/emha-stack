@@ -23,14 +23,19 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
 # Ein Handbuch anlegen
 
 1. Den Kunden öffnen. Er kommt aus dem Kundenstamm, Anschrift und Hinweise für die Karte pflegst
-   du hier.
-2. Im Reiter **Handbuch** auf **„Aus doku übernehmen“** klicken. Das holt aus der
+   du unter **Mehr › Kunde bearbeiten**. Oben stehen der Hauptknopf **Notfallkarte drucken** und das
+   Menü **Mehr**; darunter die Reiter Kontakte, Systeme, Geschäftsprozesse, Szenarien, Alarmierung,
+   Meldepflichten, Übungen und Handbuch. Jeder Reiter hat eine eigene Adresse (`?tab=…`): du kannst
+   ihn als Lesezeichen setzen, und **Zurück** im Browser führt in den Reiter, aus dem du kamst.
+2. Im Reiter **Handbuch** auf **„Aus Dokumentation übernehmen“** klicken. Das holt aus der
    Dokumentation: Ansprechpartner aus dem Kundenstamm, kritische Systeme und Server, Firewall,
    Internetanschluss, Backup, Microsoft 365 und Dienstleister. **Passwörter werden nie
    übernommen.** Eine Vorschau zeigt neue und geänderte Einträge, übernommen wird nur, was du
    anhakst. Von Hand gepflegte Angaben wie Wiederanlaufschritte bleiben dabei erhalten.
 3. **Kontakte**: mindestens zwei, davon einer mit Bereitschaft. Die Reihenfolge ist die
-   Anrufreihenfolge auf der Karte. Kolleg:innen lassen sich „Aus Mitarbeiterprofil übernehmen“,
+   Anrufreihenfolge auf der Karte; ändern kannst du sie im **⋯** der Zeile mit **Nach oben** und
+   **Nach unten** (dort steht auch **Löschen**, rot als letzter Eintrag; **Bearbeiten** bleibt in der
+   Zeile sichtbar). Kolleg:innen lassen sich „Aus Mitarbeiterprofil übernehmen“,
    wenn sie in „Mein Profil“ zugestimmt haben. Nehmen sie die Zustimmung zurück, sind ihre Nummern
    für Kunden geschwärzt (Portal, PDF), und „Heute“ meldet „Einwilligung widerrufen — Kontakt
    prüfen“. Im Reiter Kontakte dann **Nummer entfernen** oder **Erledigt** wählen; stimmt die Person
@@ -61,7 +66,7 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
    Kunden änderbar.
 9. **Übungen**: mindestens einmal im Jahr, als Alarmierungstest, Planspiel, Wiederherstellungstest
    oder Notfallübung, mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis. Eine geplante
-   Übung lässt sich mit **„Als Durchlauf starten …“** in den [Prozessen](app:runbooks) abarbeiten
+   Übung lässt sich im **⋯** der Zeile mit **„Als Durchlauf starten …“** in den [Prozessen](app:runbooks) abarbeiten
    (Vorlagen mit „Übung“ im Namen); der Stand des Durchlaufs steht dann an der Übung.
 10. **Handbuch**: „Gültig bis“, letzte Prüfung, Aufbewahrungsort der gedruckten Fassung.
 11. **Freigeben**: in der Karte „Freigabe“ den Namen des Freigebers beim Kunden und das Datum
@@ -81,8 +86,9 @@ Die **Vollständigkeits-Prüfliste** (13 Punkte) zeigt, was noch fehlt, darunter
 Geschäftsprozess mit MTPD, keine Widersprüche zum Wiederanlauf, die Einstufung, eine
 Alarmierungskette für den Notfall und eine Übung in den letzten zwölf Monaten. Dazu gehört, dass die
 freigegebene Fassung dem aktuellen Stand entspricht. In der Kundenliste steht je Kunde
-„vollständig“ oder „lückenhaft“ mit Prozentwert, der Freigabestatus und ob „Gültig bis“ abgelaufen
-ist oder bald abläuft.
+„vollständig“ oder „lückenhaft“ mit Prozentwert, der Freigabestatus („! noch nicht freigegeben“, wenn
+nie freigegeben wurde) und ob „Gültig bis“ abgelaufen ist oder bald abläuft. Am Handy wird jede Zeile
+zu einer Karte; leere Angaben bleiben weg.
 
 Ist in der Dokumentation seit der letzten Übernahme etwas neu oder anders, zeigt der Reiter
 Handbuch „N Änderungen in der Dokumentation offen“. Auch bewusst abgewählte Einträge zählen dazu,
@@ -90,11 +96,11 @@ bis du sie übernimmst.
 
 # Drucken und übergeben
 
-- **„Notfallkarte drucken“**: A4 auf eine Seite, oder DIN lang doppelseitig (vorne Schritte,
+- **„Notfallkarte drucken“** (Hauptknopf oben im Kundenkopf): A4 auf eine Seite, oder DIN lang doppelseitig (vorne Schritte,
   hinten Anrufliste). Gedruckt wird immer schwarz auf weiß, nur „Sofort anrufen“ ist rot.
-- **„Handbuch drucken“**: das ganze Handbuch mit Deckblatt und Inhaltsverzeichnis, mit den
+- **„Handbuch drucken“** (unter **Mehr** im Kundenkopf): das ganze Handbuch mit Deckblatt und Inhaltsverzeichnis, mit den
   Kapiteln Alarmierung, Meldepflichten und Fristen, Geschäftsprozesse und Übungen. Es gibt auch
-  eine PDF-Fassung zum Ablegen beim Kunden.
+  eine PDF-Fassung zum Ablegen beim Kunden: **Offline-PDF (mit Logos)** im Reiter Handbuch.
 
 Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kunden sagt, steht in
 [Die Notfallkarte](kapitel:kunden-notfallkarte).

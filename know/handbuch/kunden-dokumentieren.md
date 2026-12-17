@@ -58,7 +58,7 @@ Der Überblick hat drei Spalten, die einzeln scrollen:
 - **Mitte, Zustand**: **Geräte-Betriebszustand** und **Gerätegesundheit** dieses Kunden, aufgebaut wie im
   RMM-Dashboard; jede Zahl führt in die passend gefilterte Gerätetabelle des Kunden. Darunter
   **Geräte nach Typ** mit den häufigsten Tags. Hat der Kunde noch keinen Agenten, steht stattdessen
-  die Karte „Keine Geräte mit Agent“ mit **Agent installieren**.
+  die Karte „Geräte-Betriebszustand“ mit dem Satz „Keine Geräte mit Agent“ und dem Knopf **Agent installieren**.
 - **Rechts, Aktionen und Dokumentation**: **Ausgeführte Aktionen** der letzten 7 Tage (jede Zahl
   führt in die Liste), die Karte **Dokumentation**, **Standorte** (mit **Importieren** je Standort),
   **Ablaufende Lizenzen** und **Letzte Änderungen**. Die Karte Dokumentation zeigt oben den
