@@ -128,13 +128,24 @@
     return { side: null, shift: 0 };
   }
 
-  // Andere Bedienelemente in der Nähe des Knopfs (Knöpfe, Links, Felder) – ihre Rechtecke.
+  // Andere Bedienelemente in der Nähe des Knopfs (Knöpfe, Links, Felder) – ihre Rechtecke. Nur aus dem
+  // Stapel des Knopfs: steht er in einem Dialog, Panel oder Sheet, zählen die Knöpfe der Seite dahinter
+  // nicht (sie sind verdeckt). Unsichtbares (visibility: hidden, z. B. die eingeklappte Seitenleiste der
+  // Arbeitsfläche) zählt ebenfalls nicht.
   const CONTROLS = "button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [tabindex]:not([tabindex='-1'])";
+  const LAYER = ".dialog-card, .overlay, .sidepanel, .sheet, [role=dialog], dialog";
+  function isHidden(el) {
+    if (typeof el.checkVisibility === "function") return !el.checkVisibility({ visibilityProperty: true });
+    const cs = root && typeof root.getComputedStyle === "function" ? root.getComputedStyle : null;
+    return !!(cs && cs(el).visibility === "hidden");
+  }
   function obstaclesAround(btn) {
     if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return [];
+    const layer = (typeof btn.closest === "function" && btn.closest(LAYER)) || document;
     const out = [];
-    for (const el of document.querySelectorAll(CONTROLS)) {
+    for (const el of layer.querySelectorAll(CONTROLS)) {
       if (el === btn || (btn.contains && btn.contains(el)) || (el.contains && el.contains(btn))) continue;
+      if (isHidden(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.width && r.height) out.push(r);
     }
@@ -438,7 +449,7 @@
   stackReveal.MASK = MASK;
   stackReveal.MS = REVEAL_MS;
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, chooseFlagSide, placeFlag, TEXT, MASK, REVEAL_MS, COPIED_MS };
+  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, chooseFlagSide, placeFlag, obstaclesAround, TEXT, MASK, REVEAL_MS, COPIED_MS };
   if (root && typeof document !== "undefined") {
     root.stackCopy = stackCopy;
     root.stackReveal = stackReveal;

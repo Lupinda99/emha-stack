@@ -104,6 +104,28 @@ test("placeFlag: Marke rechts setzen bzw. entfernen; Nachbarn kommen aus dem Dok
     delete global.innerWidth;
   }
 });
+test("obstaclesAround: nur der Stapel des Knopfs zählt, Unsichtbares nicht (Review W3 shared)", () => {
+  const { mod } = setup({ clipboard: { writeText: async () => {} } });
+  const r = (left, right) => () => ({ left, right, top: 10, bottom: 40, width: right - left, height: 30 });
+  const pageBtn = { getBoundingClientRect: r(166, 196), contains: () => false };          // Seite hinter dem Dialog
+  const hiddenBtn = { getBoundingClientRect: r(166, 196), contains: () => false, checkVisibility: () => false };
+  const dialogEye = { getBoundingClientRect: r(166, 196), contains: () => false, checkVisibility: () => true };
+  const card = { querySelectorAll: () => [dialogEye, hiddenBtn] };
+  global.document.querySelectorAll = () => [pageBtn, dialogEye, hiddenBtn];
+  let asked = null;
+  const inDialog = { contains: () => false, closest: (sel) => { asked = sel; return card; } };
+  const out = mod.obstaclesAround(inDialog);
+  assert.match(asked, /\.overlay/);
+  assert.equal(out.length, 1, "nur das Auge im selben Dialog; Seite und Unsichtbares fallen weg");
+  const onPage = { contains: () => false, closest: () => null };
+  assert.equal(mod.obstaclesAround(onPage).length, 2, "ohne Stapel: ganzes Dokument, ohne Unsichtbares");
+  global.getComputedStyle = () => ({ visibility: "hidden" });
+  try {
+    assert.equal(mod.obstaclesAround({ contains: () => false, closest: () => null }).length, 1, "ohne checkVisibility: visibility aus getComputedStyle");
+  } finally {
+    delete global.getComputedStyle;
+  }
+});
 test("stackCopy: Knopf mit Wort zeigt das Wort „Kopiert“; Wert als Funktion wird erst beim Klick geholt", async () => {
   let written = null;
   const { mod } = setup({ clipboard: { writeText: async (t) => { written = t; } } });
