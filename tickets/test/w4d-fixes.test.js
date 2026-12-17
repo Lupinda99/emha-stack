@@ -21,7 +21,7 @@ function sandbox(hash, extra = "") {
 
 test("F7: #/angebote/6 öffnet dasselbe wie #/angebote?id=6", () => {
   const p = JSON.parse(JSON.stringify(sandbox("#/angebote/6").parseHash()));
-  assert.deepEqual(p, { tab: "angebote", sub: "", id: null, query: "id=6" });
+  assert.deepEqual(p, { unknown: false, tab: "angebote", sub: "", id: null, query: "id=6" });
   // Einstellungsbereiche: das zweite Segment ist die Unterseite, keine Kennung (W1-T).
   const set = sandbox("#/eingang/telefonie").parseHash();
   assert.equal(set.sub, "telefonie");
@@ -55,4 +55,16 @@ test("F3: #/new ohne Recht tickets.anlegen öffnet keinen Anlegedialog", () => {
   assert.ok(guard > 0, "Recht wird geprüft");
   assert.ok(guard < body.indexOf("openTicketDialog("), "Prüfung vor dem Dialog");
   assert.match(body.slice(guard, body.indexOf("openTicketDialog(")), /return;/);
+});
+
+test("RA-01: nur eine wirklich fremde Adresse ist unknown; leere Adresse, Übersicht und Bekanntes bleiben still", () => {
+  const unknown = (hash) => sandbox(hash).parseHash().unknown;
+  assert.equal(unknown("#/gibtsnicht"), true);
+  assert.equal(unknown("#/gibtsnicht/5?x=1"), true);
+  assert.equal(unknown(""), false);
+  assert.equal(unknown("#/"), false);
+  assert.equal(unknown("#/overview"), false);
+  assert.equal(unknown("#/tickets/12"), false);
+  assert.equal(unknown("#/angebote?id=6"), false);
+  assert.match(src, /parsed\.unknown && window\.stackShell && window\.stackShell\.unknownRoute[\s\S]{0,120}home: "#\/tickets"/);
 });

@@ -556,7 +556,10 @@ function parseHash() {
   // Angebote: „#/angebote/6“ ist derselbe Link wie „#/angebote?id=6“ (Regressionslauf 2026-09-30, F7).
   const quoteId = rawTab === "angebote" && /^\d+$/.test(id || "") ? id : "";
   const query = quoteId && !new URLSearchParams(queryPart || "").has("id") ? `id=${quoteId}${queryPart ? `&${queryPart}` : ""}` : queryPart || "";
-  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", sub, id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query };
+  // unknown: eine wirklich fremde Adresse (Tippfehler, altes Lesezeichen) — render() meldet sie (RA-01); die frühere
+  // Übersicht ("#/overview") und die leere Adresse bleiben stille Umleitungen auf die Liste.
+  const unknown = !!rawTab && rawTab !== "overview" && !TABS.includes(rawTab);
+  return { unknown, tab: TABS.includes(rawTab) ? rawTab : "tickets", sub, id: (rawTab === "tickets" || rawTab === "abrechnung" || rawTab === "projekte") && id ? Number(id) || null : null, query };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -901,6 +904,11 @@ async function render() {
     return render();
   }
   const parsed = parseHash();
+  // RA-01: unbekannte Adresse — Hinweis und Rückfall auf die Liste (location.replace, der hashchange zeichnet sie).
+  if (parsed.unknown && window.stackShell && window.stackShell.unknownRoute) {
+    window.stackShell.unknownRoute({ home: "#/tickets", render });
+    return;
+  }
   let tab = PAGE_ALIASES[parsed.tab] || parsed.tab;
   // Ein Bereich der Einstellungen (#/eingang[/telefonie]) zeigt die gewählte oder die erste erlaubte Unterseite.
   if (window.ticketsWorkShell.isSettingsArea(tab)) tab = window.ticketsWorkShell.resolveSettingsPage(tab, parsed.sub, pageAllowed);
