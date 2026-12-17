@@ -43,6 +43,22 @@ function escapeHtml(str) {
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 const PLUS_ICON = stackIcon("plus", 16);
+const MORE_ICON = stackIcon("more", 16);
+
+// Mehr-Menü (shared/more-menu.js) für Seltenes; Gefährliches steht zuletzt und rot. `items` sind fertige
+// menuItemHtml()-Zeilen; ohne Einträge gibt es auch keinen Knopf.
+function menuItemHtml(label, attrs = "", { danger = false } = {}) {
+  return `<button type="button" class="menu-item${danger ? " is-danger" : ""}" role="menuitem" ${attrs}>${escapeHtml(label)}</button>`;
+}
+function moreMenuHtml(items, id, label = "Weitere Aktionen", { btnClass = "btn btn-ghost", text = "Mehr" } = {}) {
+  const list = items.filter(Boolean);
+  if (list.length === 0) return "";
+  return `<div class="more-menu">
+    <button type="button" class="${btnClass}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${escapeHtml(id)}" aria-label="${escapeHtml(label)}">${MORE_ICON} ${escapeHtml(text)}</button>
+    <div class="menu more-menu-list" id="${escapeHtml(id)}" role="menu" aria-label="${escapeHtml(label)}" hidden>${list.join("")}</div>
+  </div>`;
+}
+
 
 // Primäraktion im Kopf je aktivem Reiter (Monitor/Heartbeat/Alarmregel anlegen) -- Bauregel: SVG-
 // Plus + "<Objekt> anlegen", rechts im .view-header, statt "+ X" in der Werkzeugleiste darunter.
@@ -119,12 +135,26 @@ const SEVERITY_BADGE = { critical: "st-crit", warning: "st-warn", info: "badge-i
 function signed(sign, word, badgeClass) {
   return `<span class="badge ${badgeClass || ""}"><span aria-hidden="true">${sign}</span> ${escapeHtml(word)}</span>`;
 }
+// „ok ist leise“ (Playbook 5/7d): ein gesunder Zustand ist gedämpfter Text ohne Pille. Pille und Farbe bleiben den
+// Abweichungen vorbehalten; das Zeichen bleibt, damit „ok“ nicht an der Farbe hängt.
+function okText(word = "ok") {
+  return `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${escapeHtml(word)}</span>`;
+}
 function stateBadge(state) {
+  if (state === "up") return okText();
   return signed(STATE_SIGN[state] || "–", STATE_LABELS[state] || state, STATE_BADGE[state]);
+}
+// Ein Heartbeat vor seinem ersten Signal gilt für den Alarmablauf als „up“ (lib/heartbeat.js: gestört erst nach
+// Intervall plus Kulanz), ist aber nicht „ok“: er hat noch nie etwas gemeldet. Die Oberfläche sagt das ehrlich.
+const AWAITING_FIRST_SIGNAL = "wartet auf das erste Signal";
+function awaitingFirstSignal(m) {
+  return m.kind === "heartbeat" && m.active !== false && m.active !== 0 && m.state.state === "up" && String(m.state.lastDetail || "").startsWith(AWAITING_FIRST_SIGNAL);
 }
 // Ein pausierter Monitor zeigt „Pausiert“ statt seines letzten Zustands (sonst bleibt ein grüner Haken ohne laufende Prüfung).
 function monitorStateBadge(m) {
-  return stateBadge(m.active === false || m.active === 0 ? "paused" : m.state.state);
+  if (m.active === false || m.active === 0) return stateBadge("paused");
+  if (awaitingFirstSignal(m)) return signed("–", "wartet auf erstes Signal", "");
+  return stateBadge(m.state.state);
 }
 function severityBadge(severity) {
   return signed(SEVERITY_SIGN[severity] || "–", SEVERITY_WORDS[severity] || severity, SEVERITY_BADGE[severity]);
@@ -380,18 +410,23 @@ function alertCardHtml(alert) {
   if (alert.escalatedAt) facts.push(factRowHtml("Eskaliert", `${escapeHtml(alert.escalatedTo || "—")} <span class="muted">${escapeHtml(fmtDate(alert.escalatedAt))}</span>`));
   if (alert.ticketRef) facts.push(factRowHtml("Ticket", ticketRefHtml(alert.ticketRef, alert.ticketUrl)));
 
+  // Je Karte höchstens: Quittieren (Hauptsache), „Monitor öffnen“ und ein Mehr-Menü mit dem Seltenen.
   const ticketUrl = ticketDraftUrl(alert);
+  const mayAck = can("status.quittieren");
+  const mine = !!(alert.owner && alert.owner === me.username);
+  const moreItems = [];
+  if (mayAck) moreItems.push(menuItemHtml(mine ? "Zuständigkeit abgeben" : "Übernehmen", `data-alert-action="${mine ? "unassign" : "assign"}" data-monitor="${alert.monitorId}"`));
+  if (mayAck) moreItems.push(menuItemHtml("Eskalieren", `data-alert-action="escalate" data-monitor="${alert.monitorId}"`));
+  if (ticketUrl) moreItems.push(`<a class="menu-item" role="menuitem" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>`);
   const actions = alert.monitorId
     ? `<div class="actions">
-        ${can("status.quittieren") ? (alert.ack
-          ? `<button type="button" class="btn btn-ghost" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
-          : `<button type="button" class="btn btn-primary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
-        ${can("status.quittieren") ? `<button type="button" class="btn btn-ghost" data-alert-action="${alert.owner && alert.owner === me.username ? "unassign" : "assign"}" data-monitor="${alert.monitorId}">${alert.owner && alert.owner === me.username ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
-        ${can("status.quittieren") ? `<button type="button" class="btn btn-ghost" data-alert-action="escalate" data-monitor="${alert.monitorId}">Eskalieren</button>` : ""}
-        ${ticketUrl ? `<a class="btn btn-ghost" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>` : ""}
+        ${mayAck ? (alert.ack
+          ? `<button type="button" class="btn btn-secondary" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
+          : `<button type="button" class="btn btn-secondary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
         <button type="button" class="btn btn-ghost" data-alert-action="open" data-monitor="${alert.monitorId}">Monitor öffnen</button>
+        ${moreMenuHtml(moreItems, `alert-more-${alert.monitorId}`, `Weitere Aktionen zu „${alert.label}“`)}
       </div>`
-    : `<div class="actions"><button type="button" class="btn btn-ghost" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
+    : `<div class="actions"><button type="button" class="btn btn-secondary" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
 
   const others = alert.others && alert.others.length
     ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.label)).join(", ")}</p>`
@@ -458,12 +493,34 @@ async function renderOverview() {
   }
 
   const disk = extra.disk;
+  const diskHigh = !!disk && disk.usedPercent >= 75;
   const diskHtml = disk
     ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "st-text st-crit" : disk.usedPercent >= 75 ? "st-text st-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${fmtPct(disk.usedPercent)} belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
     : `<div><dt>Festplatte (Host)</dt><dd class="is-empty">nicht verfügbar (kein Host-Mount konfiguriert)</dd></div>`;
 
   const criticalCount = groups.filter((g) => g.severity === "critical").length;
   const warningCount = groups.filter((g) => g.severity === "warning").length;
+
+  // Signalgeber: nur was vom Normalfall abweicht (gestört, pausiert, noch ohne erstes Signal) bekommt eine Zeile.
+  // Zählung wie im Reiter „Heartbeats“: die der Kunden dort bearbeitbar, die stackinternen nur lesbar.
+  const hbOwn = heartbeats.filter((m) => !m.locked).length;
+  const hbStack = heartbeats.length - hbOwn;
+  const hbShown = heartbeats.filter((m) => !m.active || m.state.state !== "up" || awaitingFirstSignal(m));
+  const hbQuiet = heartbeats.length - hbShown.length;
+  const hbScope = hbStack ? `${hbOwn} von Kunden · ${hbStack} stackintern (im Reiter „Heartbeats“ nur lesbar)` : `${hbOwn} von Kunden`;
+
+  // Zertifikate und Domains: Zeile nur mit Befund oder unter 30 Tagen Restlaufzeit; der Rest ist eine ruhige Zeile.
+  const EXPIRY_SOON_DAYS = 30;
+  const expiryShown = expiring.filter(({ m, days }) => !m.active || m.state.state !== "up" || m.state.lastMeta?.warn || days == null || days < EXPIRY_SOON_DAYS);
+  const expiryQuiet = expiring.filter((e) => !expiryShown.includes(e));
+  const nextQuiet = expiryQuiet.find((e) => e.days != null);
+
+  // Stack-Dienste samt Verfügbarkeit in EINER dichten Tabelle; Werte unter 99,9 % fallen auf, der Rest ist ruhig.
+  const AVAIL_LOW = 99.9;
+  const availCell = (v) => (typeof v === "number" && v < AVAIL_LOW ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
+  const stackDeviates = internal.some((m) => !m.active || m.state.state !== "up" || [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW));
+  const otherHealthy = healthy.filter((m) => m.kind !== "internal" && !awaitingFirstSignal(m));
+  const healthyOpen = stackDeviates || diskHigh;
 
   view.innerHTML = `
     <section class="card" aria-labelledby="ov-alerts">
@@ -472,15 +529,15 @@ async function renderOverview() {
         <span class="muted">${criticalCount} Störungen · ${warningCount} Warnungen</span>
       </div>
       ${groups.length === 0
-        ? `<div class="empty-state"><h3><span aria-hidden="true">✓</span> Keine offenen Befunde</h3><p>Alle überwachten Dienste, Zertifikate und Domains sind unauffällig.</p></div>`
+        ? `<div class="empty-state"><h3>${okText("Keine offenen Befunde")}</h3><p>Alle überwachten Dienste, Zertifikate und Domains sind unauffällig.</p></div>`
         : `<div class="alert-list">${groups.map(alertCardHtml).join("")}</div>`}
     </section>
 
-    <section class="card mt-5" aria-labelledby="ov-customers">
+    ${byCustomer.size === 0
+      ? ""
+      : `<section class="card mt-5" aria-labelledby="ov-customers">
       <h2 id="ov-customers">Betroffene Kunden</h2>
-      ${byCustomer.size === 0
-        ? `<p class="muted">Kein Kunde ist von einem offenen Befund betroffen.</p>`
-        : `<div class="table-wrap"><table class="data-table is-cards">
+      <div class="table-wrap"><table class="data-table is-cards">
             <caption class="sr-only">Kunden mit offenen Befunden</caption>
             <thead><tr><th scope="col">Kunde</th><th scope="col" class="num">Störungen</th><th scope="col" class="num">Warnungen</th><th scope="col">Betroffen</th></tr></thead>
             <tbody>${[...byCustomer.values()]
@@ -494,44 +551,53 @@ async function renderOverview() {
                 </tr>`
               )
               .join("")}</tbody>
-          </table></div>`}
-    </section>
+          </table></div>
+    </section>`}
 
     <section class="card mt-5" aria-labelledby="ov-backup">
-      <h2 id="ov-backup">Backup &amp; Heartbeat</h2>
+      <div class="card-head">
+        <h2 id="ov-backup">Backup &amp; Heartbeat</h2>
+        <span class="muted">${heartbeats.length === 1 ? "1 Signalgeber" : `${heartbeats.length} Signalgeber`}: ${escapeHtml(hbScope)}</span>
+      </div>
       ${heartbeats.length === 0
         ? `<p class="muted">Kein Heartbeat eingerichtet.</p>`
-        : `<div class="table-wrap"><table class="data-table is-cards">
-            <caption class="sr-only">Heartbeat-Monitore mit Zustand und letztem Signal</caption>
+        : `${hbShown.length === 0 ? "" : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Signalgeber mit Abweichung oder ohne erstes Signal</caption>
             <thead><tr><th scope="col">Signalgeber</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Letztes Signal</th></tr></thead>
-            <tbody>${heartbeats
+            <tbody>${hbShown
               .map(
                 (m) => `<tr>
                   <th scope="row" data-label="Signalgeber">${escapeHtml(m.name)}</th>
                   <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "stackintern")}</td>
                   <td data-label="Zustand">${monitorStateBadge(m)}</td>
-                  <td data-label="Letztes Signal">${escapeHtml(m.state.lastDetail || "noch kein Signal")}</td>
+                  <td data-label="Letztes Signal">${awaitingFirstSignal(m) ? `<span class="muted">noch keins</span>` : escapeHtml(m.state.lastDetail || "noch kein Signal")}</td>
                 </tr>`
               )
               .join("")}</tbody>
           </table></div>`}
+          ${hbQuiet > 0 ? `<p class="muted m-0 ${hbShown.length ? "mt-3" : ""}">${okText()} · ${hbQuiet === 1 ? "1 weiterer Signalgeber meldet" : `${hbQuiet} weitere Signalgeber melden`} pünktlich.</p>` : ""}`}
     </section>
 
     <section class="card mt-5" aria-labelledby="ov-expiry">
-      <h2 id="ov-expiry">Zertifikate &amp; Domains</h2>
+      <div class="card-head">
+        <h2 id="ov-expiry">Zertifikate &amp; Domains</h2>
+        <span class="muted">${expiring.length === 1 ? "1 Überwachung" : `${expiring.length} Überwachungen`}</span>
+      </div>
       ${expiring.length === 0
         ? `<p class="muted">Keine Zertifikats- oder Domainüberwachung eingerichtet.</p>`
-        : `<div class="table-wrap"><table class="data-table is-cards">
-            <caption class="sr-only">Zertifikate und Domains, am kürzesten laufende zuerst</caption>
+        : `${expiryShown.length === 0 ? "" : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Zertifikate und Domains mit Befund oder unter ${EXPIRY_SOON_DAYS} Tagen Restlaufzeit, am kürzesten laufende zuerst</caption>
             <thead><tr><th scope="col">Host</th><th scope="col">Art</th><th scope="col">Zustand</th><th scope="col" class="num">Restlaufzeit</th><th scope="col">Gültig bis</th></tr></thead>
-            <tbody>${expiring
+            <tbody>${expiryShown
               .map(({ m, days }) => {
                 const warn = m.state.lastMeta?.warn;
-                const badge = m.state.state !== "up"
+                const badge = m.state.state !== "up" || !m.active
                   ? monitorStateBadge(m)
                   : warn
                     ? signed("!", days != null && days <= 3 ? "Läuft sehr bald ab" : "Läuft bald ab", days != null && days <= 3 ? "st-crit" : "st-warn")
-                    : stateBadge("up");
+                    : days != null && days < EXPIRY_SOON_DAYS
+                      ? signed("!", "Läuft bald ab", "st-warn")
+                      : stateBadge("up");
                 return `<tr>
                   <th scope="row" data-label="Host">${escapeHtml(m.name.replace("Zertifikat ", ""))}</th>
                   <td data-label="Art">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
@@ -542,43 +608,28 @@ async function renderOverview() {
               })
               .join("")}</tbody>
           </table></div>`}
+          ${expiryQuiet.length > 0 ? `<p class="muted m-0 ${expiryShown.length ? "mt-3" : ""}">${okText()} · ${expiryQuiet.length === 1 ? "1 weitere Überwachung" : `${expiryQuiet.length} weitere Überwachungen`} mit mehr als ${EXPIRY_SOON_DAYS} Tagen Restlaufzeit${nextQuiet ? ` (nächster Ablauf in ${nextQuiet.days} Tagen: ${escapeHtml(nextQuiet.m.name.replace("Zertifikat ", ""))})` : ""}.</p>` : ""}`}
     </section>
 
     <section class="card mt-5" aria-labelledby="ov-healthy">
       <h2 id="ov-healthy">Ohne Befund</h2>
-      <details class="fold healthy-details">
-        <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`}</summary>
+      <details class="fold healthy-details"${healthyOpen ? " open" : ""}>
+        <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`} <span class="muted">· Stack-Dienste, Verfügbarkeit, Speicher</span></summary>
         <div class="fold-body">
+          <h3>Stack-Dienste</h3>
+          <div class="table-wrap"><table class="data-table is-compact is-cards">
+            <caption class="sr-only">Stack-Dienste mit Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage</caption>
+            <thead><tr><th scope="col">Dienst</th><th scope="col">Zustand</th><th scope="col">Letzte Prüfung</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
+            <tbody>${internal.map((m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td data-label="Zustand">${monitorStateBadge(m)}</td><td class="muted" data-label="Letzte Prüfung">${escapeHtml(m.state.lastDetail || "—")}</td><td class="num" data-label="24 h">${availCell(m.availability.h24)}</td><td class="num" data-label="7 d">${availCell(m.availability.d7)}</td><td class="num" data-label="30 d">${availCell(m.availability.d30)}</td></tr>`).join("")}</tbody>
+          </table></div>
+          <h3 class="mt-5">Speicher</h3>
+          <dl class="facts">${diskHtml}</dl>
+          ${otherHealthy.length === 0 ? "" : `<h3 class="mt-5">Weitere Monitore ohne Befund</h3>
           <ul class="healthy-list">
-            ${healthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
-          </ul>
+            ${otherHealthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
+          </ul>`}
         </div>
       </details>
-    </section>
-
-    <section class="card mt-5" aria-labelledby="ov-details">
-      <h2 id="ov-details">Details</h2>
-      <h3>Stack-Dienste</h3>
-      <ul class="status-grid" aria-busy="false">
-        ${internal
-          .map(
-            (m) => `<li class="status-tile ${m.state.state === "up" ? "status-up" : "status-down"}">
-          <span class="dot ${m.state.state === "up" ? "st-ok" : "st-crit"}" aria-hidden="true"></span>
-          <span class="status-name">${escapeHtml(m.name)}</span>
-          <span class="status-state"><span aria-hidden="true">${STATE_SIGN[m.state.state] || "–"}</span> ${escapeHtml(STATE_LABELS[m.state.state] || m.state.state)}</span>
-          <span class="status-detail">${escapeHtml(m.state.lastDetail || "")}</span>
-        </li>`
-          )
-          .join("")}
-      </ul>
-      <h3 class="mt-5">Speicher</h3>
-      <dl class="facts">${diskHtml}</dl>
-      <h3 class="mt-5">Verfügbarkeit (7 Tage)</h3>
-      <div class="table-wrap"><table class="data-table is-cards">
-        <caption class="sr-only">Verfügbarkeit der Stack-Dienste über 24 Stunden, 7 und 30 Tage</caption>
-        <thead><tr><th scope="col">Dienst</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
-        <tbody>${internal.map((m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td><td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td><td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td></tr>`).join("")}</tbody>
-      </table></div>
     </section>
   `;
   announceAlertChange(groups);
@@ -622,7 +673,7 @@ function wireAlertActions() {
       render();
     } catch (err) {
       announceError(err.message);
-      trigger.insertAdjacentHTML("afterend", `<span class="field-error">${escapeHtml(err.message)}</span>`);
+      stackDialog.error(err.message);
     }
   });
 }
@@ -1174,7 +1225,7 @@ async function openMonitorDialog(monitor) {
     try {
       const body = { kind: kindSelect.value, target: overlay.querySelector("#mf-target")?.value, config: collectMonitorConfig(kindSelect.value) };
       const result = await api("/api/monitors/preview-test", { method: "POST", body });
-      resultEl.textContent = (result.up ? "✓ " : "✗ ") + (result.detail || "");
+      resultEl.textContent = (result.up ? "✓ " : "✕ ") + (result.detail || "");
       resultEl.className = result.up ? "flash" : "flash-error";
     } catch (err) {
       resultEl.textContent = "Test fehlgeschlagen: " + err.message;
@@ -1444,43 +1495,80 @@ function openTicketRefDialog(m) {
 }
 
 // --- Heartbeats ------------------------------------------------------------------------------
+// Dauer in Minuten lesbar („3 Tage“ statt „4320 min“), Formatierer aus shared/dialog.js.
+function fmtDurationSec(sec) {
+  const min = Math.round((Number(sec) || 0) / 60);
+  return window.stackText && min > 0 ? window.stackText.duration(min) : `${min} Min.`;
+}
+
 async function renderHeartbeats() {
   await loadCustomers();
-  const data = await api("/api/monitors?kind=heartbeat&locked=false");
+  // Eine Abfrage für beide Gruppen: Signalgeber der Kunden (bearbeitbar) und die vom Stack selbst bedienten
+  // (gesperrt, nur lesbar). Die Übersicht zählt beide; der Reiter zeigt sie getrennt, damit die Zahlen aufgehen.
+  const data = await api("/api/monitors?kind=heartbeat");
+  const own = data.monitors.filter((m) => !m.locked);
+  const stackOwn = data.monitors.filter((m) => m.locked);
   view.innerHTML = `
     <div id="hb-body"></div>
+    <div id="hb-stack"></div>
   `;
   if (activeTab === "heartbeats") setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
   const body = document.getElementById("hb-body");
-  if (data.monitors.length === 0) {
+  if (own.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p>${can("status.monitore") ? `<button type="button" class="btn btn-secondary" id="heartbeat-new-empty">Heartbeat anlegen</button>` : ""}</div>`;
     document.getElementById("heartbeat-new-empty")?.addEventListener("click", () => openHeartbeatDialog(null));
-    return;
-  }
-  body.innerHTML = `<div class="table-wrap"><table class="data-table">
+  } else {
+    const mayEdit = can("status.monitore");
+    body.innerHTML = `<div class="table-wrap"><table class="data-table is-cards">
     <caption class="sr-only">Heartbeat-Monitore</caption>
-    <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-    <tbody>${data.monitors
+    <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th>${mayEdit ? `<th scope="col"><span class="sr-only">Aktionen</span></th>` : ""}</tr></thead>
+    <tbody>${own
       .map(
         (m) => `<tr>
-      <td>${escapeHtml(m.name)}</td>
-      <td>${escapeHtml(customerName(m.customerId) || "—")}</td>
-      <td>${monitorStateBadge(m)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></td>
-      <td>${Math.round((m.config.heartbeatIntervalSec || 0) / 60)} min</td>
-      <td>${Math.round((m.config.heartbeatGraceSec || 0) / 60)} min</td>
-      <td>${can("status.monitore") ? `<button class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button> <button class="btn btn-sm hb-delete-btn" data-id="${m.id}">Löschen</button>` : ""}</td>
+      <th scope="row" data-label="Name">${escapeHtml(m.name)}</th>
+      <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
+      <td data-label="Zustand">${monitorStateBadge(m)}${awaitingFirstSignal(m) ? "" : ` <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span>`}</td>
+      <td data-label="Erwartet alle">${escapeHtml(fmtDurationSec(m.config.heartbeatIntervalSec))}</td>
+      <td data-label="Kulanz">${escapeHtml(fmtDurationSec(m.config.heartbeatGraceSec))}</td>
+      ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${m.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button><button type="button" class="btn btn-sm btn-danger hb-delete-btn" data-id="${m.id}">Löschen</button></div></td>` : ""}
     </tr>`
       )
       .join("")}</tbody>
   </table></div>`;
-  body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
-  body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
-      await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
-      renderHeartbeats();
-    })
-  );
+    body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
+    body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
+        try {
+          await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
+        } catch (err) {
+          stackDialog.error(err.message);
+          return;
+        }
+        renderHeartbeats();
+      })
+    );
+  }
+  if (stackOwn.length > 0) {
+    document.getElementById("hb-stack").innerHTML = `<section class="card mt-5" aria-labelledby="hb-stack-h">
+      <h2 id="hb-stack-h">Stackinterne Signalgeber <span class="muted">(${stackOwn.length}, nur lesbar)</span></h2>
+      <p class="muted">Vom Stack selbst bediente Signalgeber, etwa die Läufe von Backup und Restore-Test auf dem Server. Sie zählen in der Übersicht mit, lassen sich hier aber nicht ändern.</p>
+      <div class="table-wrap"><table class="data-table is-cards">
+        <caption class="sr-only">Stackinterne Signalgeber</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th></tr></thead>
+        <tbody>${stackOwn
+          .map(
+            (m) => `<tr>
+          <th scope="row" data-label="Name">${escapeHtml(m.name)}</th>
+          <td data-label="Zustand">${monitorStateBadge(m)}${awaitingFirstSignal(m) ? "" : ` <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span>`}</td>
+          <td data-label="Erwartet alle">${escapeHtml(fmtDurationSec(m.config.heartbeatIntervalSec))}</td>
+          <td data-label="Kulanz">${escapeHtml(fmtDurationSec(m.config.heartbeatGraceSec))}</td>
+        </tr>`
+          )
+          .join("")}</tbody>
+      </table></div>
+    </section>`;
+  }
 }
 
 function openHeartbeatDialog() {
