@@ -307,14 +307,12 @@ function openProtocolDialog(t, onSaved) {
     hint.hidden = !noSig.checked && !pad.isEmpty();
   });
 
-  // Aufräumen, wie auch immer der Dialog zugeht (Knopf, Escape, Klick daneben).
-  const baseRemove = overlay.remove;
+  // Aufräumen, wie auch immer der Dialog zugeht (Knopf, Escape, Klick daneben, Ansichtswechsel).
   let afterClose = null;
-  overlay.remove = () => {
+  overlay.onClosed(() => {
     pad.destroy();
-    baseRemove();
     if (afterClose) { const fn = afterClose; afterClose = null; fn(); }
-  };
+  });
 
   wireDialogForm(overlay, "#prot-form", async () => {
     const workDate = dateInput.value;

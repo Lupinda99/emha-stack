@@ -214,7 +214,7 @@ function deferredValues(read, keys, initial = null) {
 // delay: Zahl oder Funktion (Regeln: 2 s, solange sie aktiv sind).
 function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, afterClose = null, delay = 1000, deferred = "" }) {
   const form = overlay.querySelector(formSelector);
-  const closeOverlay = overlay.remove.bind(overlay);
+  const closeOverlay = () => overlay.close("done", { force: true });
   let changed = false;
   let closing = false;
   let deferredDirty = false;
@@ -275,8 +275,10 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     closeOverlay();
     if (changed && afterClose) afterClose();
   };
-  overlay.remove = () => { finish(); };
-  overlay.forceRemove = () => { saver.dispose(); closeOverlay(); };
+  // „Fertig“, Escape, Klick daneben und remove() speichern erst (guard); ein erzwungenes Schließen
+  // (Ansichtswechsel) lässt Ausstehendes fallen — in beiden Fällen endet der Zeitgeber mit dem Dialog.
+  overlay.guard = () => { finish(); return false; };
+  overlay.onClosed(() => saver.dispose());
   form.addEventListener("submit", (ev) => { ev.preventDefault(); finish(); });
   form.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); finish(); }

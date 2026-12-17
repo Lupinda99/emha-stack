@@ -493,22 +493,21 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   wireTextTemplateButton(overlay.querySelector("#actd-desc"), "activity", { ticketId }); // text-templates.js
   // Die Beschreibung ist das Feld, das beim Erfassen fehlt — dort beginnt die Eingabe.
   if (!entry) overlay.querySelector("#actd-desc").focus();
-  // Echtes Schließen (Dialog-Stapel, Fokusrückgabe) — bei fromTimer erst nach Rückfrage aufgerufen.
-  // overlay.remove() wird von openDialog selbst (Klick daneben) und der Fokusfalle (Escape) direkt
-  // aufgerufen, deshalb hier ersetzt statt zusätzlich verdrahtet.
-  const closeOverlay = overlay.remove.bind(overlay);
+  // Echtes Schließen (Fokusrückgabe) — bei fromTimer erst nach Rückfrage aufgerufen.
+  const closeOverlay = () => overlay.close("done", { force: true });
   if (fromTimer && !entry) {
-    overlay.remove = () => {
+    // Verwerfen-Knopf, Escape und Klick daneben halten den Dialog offen und fragen erst (guard).
+    overlay.guard = () => {
       confirmDialog("Gemessene Zeit verwerfen?", "Verwerfen").then((ok) => { if (ok) closeOverlay(); });
+      return false;
     };
-    // Ansichtswechsel (closeAllDialogs): ohne Rückfrage schließen, die Zeit aber als Vorbelegung
-    // der Akte aufheben (app.js setPendingTimer) — sie ist serverseitig schon gestoppt.
-    overlay.forceRemove = () => {
-      if (typeof setPendingTimer === "function" && prefill.minutes) {
+    // Ansichtswechsel (closeAllDialogs, ohne Rückfrage): die Zeit als Vorbelegung der Akte aufheben
+    // (app.js setPendingTimer) — sie ist serverseitig schon gestoppt.
+    overlay.onClosed((reason) => {
+      if (reason === "route" && typeof setPendingTimer === "function" && prefill.minutes) {
         setPendingTimer({ ticketId, minutes: prefill.minutes, activityType: prefill.activityType, workedOn: prefill.workedOn });
       }
-      closeOverlay();
-    };
+    });
   }
   // Bestehende Tätigkeit: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29, public/
   // autosave.js) — „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen.

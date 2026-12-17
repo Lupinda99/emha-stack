@@ -368,95 +368,39 @@ async function loadContracts() {
 }
 
 // --- Dialoge ------------------------------------------------------------------------------------
-// Fokusfalle, Escape und Fokusrückgabe kommen aus `/shared/dialog.js` (`window.stackDialog`) statt
-// aus einer eigenen Abschrift — das war in sieben Apps dasselbe Muster (Review 1 Frontend, B10).
-//
-// shared/dialog.js kennt bewusst nur EINE Ebene. Diese App öffnet an einer Stelle zwei (der
-// Zusammenführen-Dialog lässt die Bestätigung darüber aufgehen), deshalb führt sie hier einen
-// kleinen Stapel und hängt die Falle beim Schließen der oberen Ebene wieder an die darunter.
-let dialogSeq = 0;
-const dialogStack = [];
-
-function trapDialog(entry) {
-  if (!window.stackDialog) return;
-  window.stackDialog.trap(entry.card, { onClose: () => entry.overlay.remove(), returnFocusTo: entry.opener });
-}
-
-function openDialog(html) {
-  const opener = document.activeElement;
-  const overlay = document.createElement("div");
-  overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true">${html}</div>`;
-  const card = overlay.firstElementChild;
-  const heading = card.querySelector("h2");
-  if (heading) {
-    heading.id = heading.id || `dialog-title-${++dialogSeq}`;
-    card.setAttribute("aria-labelledby", heading.id);
-  }
-  const entry = { overlay, card, opener };
-  const remove = overlay.remove.bind(overlay);
-  overlay.remove = () => {
-    remove();
-    const i = dialogStack.indexOf(entry);
-    if (i >= 0) dialogStack.splice(i, 1);
-    const below = dialogStack[dialogStack.length - 1];
-    if (below) {
-      // Zurück auf die Ebene darunter: erst den Fokus dorthin, dann die Falle wieder anhängen
-      // (trap() löst die obere Ebene ohne Fokusrückgabe ab, deshalb diese Reihenfolge).
-      if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
-      trapDialog(below);
-    } else if (window.stackDialog) {
-      window.stackDialog.release(); // gibt den Fokus an den Öffner zurück
-    } else if (opener && opener.isConnected && typeof opener.focus === "function") {
-      opener.focus();
-    }
-  };
-  // Schließen nur, wenn der Klick auch auf dem Hintergrund BEGANN — sonst schließt ein Markieren
-  // im Feld, das mit der Maus über den Rand hinausgeht, den ganzen Dialog.
-  let downOnBackdrop = false;
-  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) overlay.remove(); });
-  // Notbehelf, solange/falls shared/dialog.js nicht geladen ist: wenigstens Escape. Sobald die
-  // Falle steht, behandelt sie Escape im Capture-Lauf und dieser Zuhörer kommt nie zum Zug.
-  overlay.addEventListener("keydown", (e) => {
-    if (window.stackDialog) return;
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); overlay.remove(); }
+// Dialoge öffnet stackDialog.open (shared/dialog.js): Overlay, role=dialog, Beschriftung aus der <h2>,
+// Fokusfalle, Escape, Klick daneben (nur wenn er dort begann), Fokusrückgabe und verschachtelte Ebenen
+// (AX-06). openDialog setzt darüber nur die kleinen Haken dieser App:
+//   overlay.guard = (reason) => false   hält den Dialog bei Escape, Klick daneben und remove() offen (z. B. für
+//                                       eine Rückfrage); wer dann doch schließen will: overlay.close("done", { force: true })
+//   overlay.onClosed((reason) => …)     läuft nach jedem Schließen; reason "route" = Ansichtswechsel (closeAllDialogs)
+//   overlay.remove()                    schließt MIT guard (wie Escape), overlay.forceRemove() ohne
+function openDialog(html, options = {}) {
+  const closedHooks = [];
+  const overlay = stackDialog.open(html, {
+    ...options,
+    beforeClose: (reason) => (typeof overlay.guard === "function" ? overlay.guard(reason) : undefined),
+    onClose: (reason) => {
+      closedHooks.forEach((fn) => fn(reason));
+      if (typeof options.onClose === "function") options.onClose(reason);
+    },
   });
-  document.body.appendChild(overlay);
-  dialogStack.push(entry);
-  // Der Fokus geht zuerst ins Panel (der Aufrufer weiß, was das sinnvolle erste Element ist),
-  // danach merkt sich die Falle mit `returnFocusTo` den echten Öffner.
-  const first = overlay.querySelector("input, select, textarea, button");
-  if (first) first.focus();
-  trapDialog(entry);
+  overlay.onClosed = (fn) => { closedHooks.push(fn); };
+  overlay.remove = () => { overlay.close("remove"); };
+  overlay.forceRemove = () => { overlay.close("route", { force: true }); };
   return overlay;
 }
 
-// Ein Ansichtswechsel räumt alle Ebenen ab — sonst bliebe die Falle an einem Panel hängen, das
-// nicht mehr im Dokument steht.
+// Ein Ansichtswechsel räumt alle Ebenen ab — sonst läge ein Dialog der alten Ansicht über der neuen.
+// Das Schließen ist erzwungen: ein guard (Rückfrage der Zeitmessung) darf den Wechsel nicht aufhalten.
 function closeAllDialogs() {
-  // forceRemove: ein Dialog darf sein normales remove() mit einer Rückfrage belegen (Zeitmessung) —
-  // hier muss er trotzdem sicher zugehen, sonst schiebt die Rückfrage sich endlos neu auf den Stapel.
-  while (dialogStack.length) {
-    const top = dialogStack[dialogStack.length - 1].overlay;
-    (top.forceRemove || top.remove).call(top);
-  }
-  document.querySelectorAll(".overlay").forEach((o) => o.remove());
+  stackDialog.closeAll("route");
 }
+
+// Rückfrage mit Bestätigen-Knopf (Gefahr-Stufe): stackDialog.confirm bildet die Überschrift aus dem Knopfwort
+// („Löschen bestätigen“) und liefert true/false.
 function confirmDialog(message, confirmLabel = "Löschen") {
-  return new Promise((resolve) => {
-    const overlay = openDialog(`
-      <h2>Bestätigen</h2>
-      <p>${escapeHtml(message)}</p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
-        <button type="button" class="btn btn-danger" id="confirm-yes">${escapeHtml(confirmLabel)}</button>
-      </div>
-    `);
-    const finish = (result) => { overlay.remove(); resolve(result); };
-    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
-    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
-  });
+  return stackDialog.confirm(message, { confirmLabel, danger: true });
 }
 
 // Rückfrage vorm Lösen/Schließen (Nutzerwunsch 2026-09-23): zeigt die erfasste Zeit, warnt, wenn
@@ -485,23 +429,24 @@ function appointmentsQuestion(list) {
 function choiceDialog({ title, text, options }) {
   return new Promise((resolve) => {
     let done = false;
+    const settle = (value) => { if (!done) { done = true; resolve(value); } };
+    // Escape und Klick daneben zählen als „abbrechen“ (onClose läuft nach jedem Schließen, settle nur einmal).
     const overlay = openDialog(`
       <h2>${escapeHtml(title)}</h2>
       <p>${escapeHtml(text)}</p>
       <div class="actions">${options.map((o, i) => `<button type="button" class="btn ${o.value === "cancel" ? "btn-ghost" : o.primary ? "btn-primary" : "btn-secondary"}" data-choice="${i}">${escapeHtml(o.label)}</button>`).join("")}</div>
-    `);
-    const rm = overlay.remove.bind(overlay);
-    overlay.remove = () => { if (!done) { done = true; resolve("cancel"); } rm(); };
+    `, { onClose: () => settle("cancel") });
     overlay.querySelectorAll("[data-choice]").forEach((b) => b.addEventListener("click", () => {
-      done = true;
-      resolve(options[Number(b.dataset.choice)].value);
-      rm();
+      settle(options[Number(b.dataset.choice)].value);
+      overlay.close("choice", { force: true });
     }));
   });
 }
 
 function confirmCloseDialog({ title, primaryLabel, totalMinutes, activityCount, mailTo }) {
   return new Promise((resolve) => {
+    let done = false;
+    const settle = (value) => { if (!done) { done = true; resolve(value); } };
     const overlay = openDialog(`
       <h2>${escapeHtml(title)}</h2>
       <dl class="facts">
@@ -513,8 +458,8 @@ function confirmCloseDialog({ title, primaryLabel, totalMinutes, activityCount, 
         <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="confirm-yes">${escapeHtml(primaryLabel)}</button>
       </div>
-    `);
-    const finish = (result) => { overlay.remove(); resolve(result); };
+    `, { onClose: () => settle(false) });
+    const finish = (result) => { settle(result); overlay.close("done", { force: true }); };
     overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
     overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
   });

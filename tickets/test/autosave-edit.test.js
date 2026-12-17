@@ -85,7 +85,8 @@ test("Dialog schließen bei Fehler: genau eine Rückfrage mit Grund, kein Fehler
   const status = { className: "", textContent: "" };
   const overlay = {
     querySelector: (sel) => (sel === "#f" ? form : sel === ".autosave-status" ? status : null),
-    remove() {},
+    close() {},
+    onClosed() {},
   };
   api.wireAutosaveDialog(overlay, "#f", { save: async () => { throw new Error("Gruppe gesperrt"); }, delay: 5 });
   handlers.input({ target: { closest: () => null } });
@@ -100,7 +101,7 @@ test("Dialog: ungültiger Zwischenstand wird nicht gesendet, der Grund steht in 
   const { api, dialogs } = loadAutosave();
   const handlers = {};
   const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
-  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), remove() {} };
+  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), close() {}, onClosed() {} };
   let saved = 0;
   api.wireAutosaveDialog(overlay, "#f", { validate: () => "Titel: erforderlich.", save: async () => { saved += 1; }, delay: 5 });
   handlers.input({ target: { closest: () => null } });
@@ -115,7 +116,7 @@ test("Dialog mit deferred: Änderung an zurückgehaltenem Feld speichert nicht v
   const { api, timers } = loadAutosave();
   const handlers = {};
   const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
-  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), remove() {} };
+  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), close() {}, onClosed() {} };
   const finals = [];
   api.wireAutosaveDialog(overlay, "#f", { deferred: ".hold", save: async ({ final }) => { finals.push(final); }, delay: 5 });
   const before = timers.length;
