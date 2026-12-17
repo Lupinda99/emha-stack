@@ -306,6 +306,9 @@
 /* Gesamtstand des Speicherns im Kopf der Akte (TK-04): ein Eintrag der Statuszeile, der erst mit Text erscheint. */
 .page-status > .status-live:not(:has(> :not(:empty))) { display: none; }
 .status-live .field-error { margin: 0; }
+/* Nach „✕ Speichern fehlgeschlagen“ trägt die Ursache kein zweites Zeichen. */
+.status-live .autosave-status.is-error ~ .field-error { margin-left: var(--space-2); }
+.status-live .autosave-status.is-error ~ .field-error::before { content: none; }
 /* Rückmeldung am Feld („✓ gespeichert“ hinter dem geänderten Feld). */
 .field-state { margin-left: var(--space-2); font-size: var(--fs-xs); }
 
