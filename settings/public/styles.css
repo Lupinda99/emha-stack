@@ -217,6 +217,8 @@
 .su-table tbody tr:hover { background: var(--accent-wash); }
 .su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .su-modules + .hint { margin-top: var(--space-2); }
+/* Abstand zur Administrator-Zeile wie vorher, als die (leere) Fehlerzeile noch nach dem Hinweis stand. */
+.su-modules + .hint:last-child { margin-bottom: var(--space-3); }
 /* Anlegen: Knöpfe bleiben am unteren Panelrand sichtbar, auch wenn die Modulliste lang ist. */
 .su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--surface-raised); border-top: 1px solid var(--border-default, var(--border)); }
 .su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-default, var(--border)); }
