@@ -6380,15 +6380,15 @@ function autFlowProblem(state, trigger) {
 }
 
 function autProbeHtml(r) {
-  const yes = (ok) => (ok ? '<span class="st-text st-ok">✓</span>' : '<span class="st-text st-crit">✗</span>');
+  const yes = (ok) => (ok ? '<span class="st-text st-ok">✓</span>' : '<span class="st-text st-crit">✕</span>');
   const effects = { wirkt: '<span class="st-text st-ok">✓ würde ausgeführt:</span>', ohne_wirkung: '<span class="st-text st-none">– ohne Wirkung (schon so):</span>', wartet: '<span class="st-text st-warn">⏸ wartet:</span>', spaeter: '<span class="st-text st-none">… danach, falls die Bedingung noch gilt:</span>', uebersprungen: '<span class="st-text st-warn">! übersprungen:</span>' };
   const conds = r.groups.length === 0 && !r.daysCheck
     ? `<p class="muted">Keine Bedingung — die Regel gilt für jedes Ticket.</p>`
-    : `${r.groups.map((g, gi) => `<div class="stack"><strong>${g.ok ? "✓" : "✗"} Gruppe ${gi + 1}: ${g.ok ? "alle Bedingungen treffen zu" : "nicht alle Bedingungen treffen zu"}</strong><ul>${g.conditions.map((c) => `<li>${yes(c.ok)} ${escapeHtml(c.text)}</li>`).join("")}</ul></div>`).join(r.groups.length > 1 ? '<p class="hint">ODER</p>' : "")}
+    : `${r.groups.map((g, gi) => `<div class="stack"><strong>${g.ok ? "✓" : "✕"} Gruppe ${gi + 1}: ${g.ok ? "alle Bedingungen treffen zu" : "nicht alle Bedingungen treffen zu"}</strong><ul>${g.conditions.map((c) => `<li>${yes(c.ok)} ${escapeHtml(c.text)}</li>`).join("")}</ul></div>`).join(r.groups.length > 1 ? '<p class="hint">ODER</p>' : "")}
        ${r.daysCheck ? `<p>${yes(r.daysCheck.ok)} Seit ${r.daysCheck.days} Tag(en) unverändert</p>` : ""}`;
   return `
     <p><strong>${escapeHtml(r.ticket.label)}</strong> ${escapeHtml(r.ticket.title)} — Auslöser „${escapeHtml(r.triggerLabel)}“</p>
-    <p><strong>${r.matched ? '<span class="st-text st-ok">✓ Die Regel würde greifen.</span>' : '<span class="st-text st-crit">✗ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
+    <p><strong>${r.matched ? '<span class="st-text st-ok">✓ Die Regel würde greifen.</span>' : '<span class="st-text st-crit">✕ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
     ${conds}
     ${r.matched ? `<p><strong>Aktionen</strong></p><ol>${r.steps.map((s) => `<li>${effects[s.effect] || ""} ${escapeHtml(s.text)}${s.note ? ` — ${escapeHtml(s.note)}` : ""}</li>`).join("")}</ol>` : ""}
     <p class="hint">Probelauf: es wurde nichts geändert.</p>`;
