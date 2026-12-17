@@ -166,8 +166,8 @@ function dokuSourceLinkHtml(row) {
 // Alle Dialoge laufen über shared/dialog.js: stackDialog.open (Fokusfalle, Escape, Klick auf den
 // Hintergrund, Fokusrückgabe), stackDialog.confirm für Rückfragen. Schließen immer über overlay.close().
 
-function field(labelHtml, controlHtml, hint) {
-  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
+function field(labelHtml, controlHtml, hint, hintId) {
+  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint"${hintId ? ` id="${hintId}"` : ""}>${hint}</span>` : ""}</div>`;
 }
 function required(label) {
   return `${label} <span aria-hidden="true">*</span><span class="sr-only"> (Pflichtfeld)</span>`;
@@ -1332,7 +1332,7 @@ async function openIncidentDialog(customer, incidentId) {
           ${field(`<label for="nl-channel">Meldeweg</label>`, `<input id="nl-channel" maxlength="200" value="${escapeHtml(r.channel)}">`)}
           ${field(`<label for="nl-ref">Aktenzeichen / Referenz</label>`, `<input id="nl-ref" maxlength="200">`)}
           ${field(`<label for="nl-at">Gemeldet am</label>`, `<input id="nl-at" type="datetime-local" value="${tsToLocalInput(Date.now())}">`)}
-          ${field(`<label for="nl-by">Gemeldet von</label>`, `<input id="nl-by" maxlength="120" placeholder="leer = ich">`)}
+          ${field(`<label for="nl-by">Gemeldet von</label>`, `<input id="nl-by" maxlength="120" aria-describedby="nl-by-hint">`, "Leer lassen: du selbst.", "nl-by-hint")}
           ${field(`<label for="nl-note">Bemerkung / Begründung</label>`, `<textarea id="nl-note" rows="2" maxlength="2000"></textarea>`, "Bei „nicht erforderlich“ Pflicht: warum keine Meldung nötig ist (Art. 33 Abs. 5 DSGVO).")}
         `,
         submitLabel: "Protokollieren",

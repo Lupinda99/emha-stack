@@ -11,6 +11,7 @@
 
 const PDFDocument = require("pdfkit");
 const { drawLogos } = require("@emha/stack-core/stack-branding");
+const { appName } = require("@emha/stack-core/app-names");
 
 const PDF_ACCENT = "#7a1220"; // Rot wie die Notfallkarte ("Sofort anrufen") — bewusst nur im Kopf/als Akzent, nicht als generische Markenfarbe.
 const PDF_ACCENT_LIGHT = "#eccdd1";
@@ -425,7 +426,7 @@ async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, 
       ],
       rows: (exercises || []).map((e) => [
         e.performed_on ? new Date(`${e.performed_on}T00:00:00`).toLocaleDateString("de-DE") : `geplant ${e.planned_on ? new Date(`${e.planned_on}T00:00:00`).toLocaleDateString("de-DE") : ""}`,
-        `${e.kindLabel || e.kind}: ${e.title}${e.scenarioTitle ? ` (${e.scenarioTitle})` : ""}${e.run_url ? "\nDurchlauf in runbooks" : ""}`,
+        `${e.kindLabel || e.kind}: ${e.title}${e.scenarioTitle ? ` (${e.scenarioTitle})` : ""}${e.run_url ? `\nDurchlauf in ${appName("runbooks")}` : ""}`,
         e.participants,
         e.resultLabel,
         [e.measures, e.measures_due ? `bis ${new Date(`${e.measures_due}T00:00:00`).toLocaleDateString("de-DE")}${Number(e.measures_done) ? " (erledigt)" : ""}` : ""].filter(Boolean).join("\n"),

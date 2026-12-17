@@ -1795,7 +1795,7 @@ function openStepLogicDialog(i, readOnly) {
       <h3>Bedingung</h3>
       <div id="lf-condition"></div>
       <h3>Gruppe</h3>
-      ${field(`<label for="lf-group">Nur diese Gruppe darf den Schritt bearbeiten</label>`, `<input id="lf-group" maxlength="60" value="${escapeHtml(step.role_group || "")}" placeholder="z. B. Buchhaltung (leer = alle)" ${dis}><span class="hint">Name der Gruppe wie in der Anmeldung (Benutzer &amp; Rechte). Administratoren dürfen immer.</span>`)}
+      ${field(`<label for="lf-group">Nur diese Gruppe darf den Schritt bearbeiten</label>`, `<input id="lf-group" maxlength="60" value="${escapeHtml(step.role_group || "")}" placeholder="z. B. Buchhaltung" aria-describedby="lf-group-hint" ${dis}><span class="hint" id="lf-group-hint">Leer lassen: alle dürfen den Schritt bearbeiten. Name der Gruppe wie in der Anmeldung (Benutzer &amp; Rechte). Administratoren dürfen immer.</span>`)}
       <p id="lf-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="lf-cancel">${readOnly ? "Schließen" : "Abbrechen"}</button>

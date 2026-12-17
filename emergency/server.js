@@ -8,6 +8,7 @@ require("@emha/stack-core/log-scrub").install(); // Log-Wächter vor allem ander
 require("@emha/stack-core/customers-caller").install({ app: "emergency" });
 // Dienst-Tokens (Paket service-auth 2026-10-01): Prüfung eingehender Dienstaufrufe.
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { appName } = require("@emha/stack-core/app-names");
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
@@ -1904,10 +1905,10 @@ function createApp() {
       if (err instanceof RunbooksUnavailableError) return res.status(503).json({ error: err.message });
       return res.status(err.status === 400 ? 400 : 502).json({ error: err.message });
     }
-    if (!run || !run.runId) return res.status(404).json({ error: "Kunde oder Vorlage in runbooks nicht gefunden" });
+    if (!run || !run.runId) return res.status(404).json({ error: `Kunde oder Vorlage in ${appName("runbooks")} nicht gefunden` });
     write(() => {
       exerciseQ.setRun.run(run.runId, String(run.url || ""), String(run.status || "offen"), Number.isFinite(Number(run.progress)) ? Number(run.progress) : null, Date.now(), req.child.id);
-      logRevision(req.customer.id, req, `Übung ${quoted(req.child.title)} als Durchlauf in runbooks gestartet`, { entity: "exercise", entityId: req.child.id, after: { durchlauf: run.url || run.runId } });
+      logRevision(req.customer.id, req, `Übung ${quoted(req.child.title)} als Durchlauf in ${appName("runbooks")} gestartet`, { entity: "exercise", entityId: req.child.id, after: { durchlauf: run.url || run.runId } });
     });
     res.status(201).json(await exercisesPayload(req.customer));
   });
@@ -1999,11 +2000,11 @@ function createApp() {
     const u = authUser(req);
     return u.isAdmin || u.groups.includes("tool-doku");
   }
-  const NO_DOKU_ACCESS = "Für die Übernahme aus doku fehlt dir der Zugang zu doku.";
+  const NO_DOKU_ACCESS = `Für die Übernahme aus ${appName("doku")} fehlt dir der Zugang zu ${appName("doku")}.`;
 
   app.get("/api/customers/:id/doku-import/preview", loadCustomer, async (req, res) => {
     if (!mayReadDoku(req)) return res.status(403).json({ error: NO_DOKU_ACCESS });
-    if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
+    if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: `Dieser Kunde ist nicht mit ${appName("doku")} verknüpft` });
     let facts;
     try {
       facts = await fetchDokuFacts({ baseUrl: DOKU_URL, centralId: req.customer.central_id });
@@ -2011,7 +2012,7 @@ function createApp() {
       if (err instanceof DokuUnavailableError) return res.status(503).json({ error: err.message });
       throw err;
     }
-    if (!facts) return res.status(404).json({ error: "Kunde in doku nicht gefunden" });
+    if (!facts) return res.status(404).json({ error: `Kunde in ${appName("doku")} nicht gefunden` });
     const existingContacts = q.contacts.all(req.customer.id);
     const existingSystems = q.systems.all(req.customer.id);
     res.json(buildPreview(facts, existingContacts, existingSystems));
@@ -2053,7 +2054,7 @@ function createApp() {
   // etwas anderes schreiben, als gerade in doku steht.
   app.post("/api/customers/:id/doku-import/apply", loadCustomer, async (req, res) => {
     if (!mayReadDoku(req)) return res.status(403).json({ error: NO_DOKU_ACCESS });
-    if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
+    if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: `Dieser Kunde ist nicht mit ${appName("doku")} verknüpft` });
     const keys = req.body && Array.isArray(req.body.keys) ? req.body.keys.map(String).filter(Boolean) : null;
     if (!keys || keys.length === 0) return res.status(400).json({ error: "keys: mindestens ein Eintrag erforderlich" });
 
@@ -2064,7 +2065,7 @@ function createApp() {
       if (err instanceof DokuUnavailableError) return res.status(503).json({ error: err.message });
       throw err;
     }
-    if (!facts) return res.status(404).json({ error: "Kunde in doku nicht gefunden" });
+    if (!facts) return res.status(404).json({ error: `Kunde in ${appName("doku")} nicht gefunden` });
 
     const existingContacts = q.contacts.all(req.customer.id);
     const existingSystems = q.systems.all(req.customer.id);
@@ -2104,7 +2105,7 @@ function createApp() {
         }
       }
       if (added + updated > 0) {
-        logRevision(req.customer.id, req, `Fakten aus doku übernommen (${added} neu, ${updated} aktualisiert)`, {
+        logRevision(req.customer.id, req, `Fakten aus ${appName("doku")} übernommen (${added} neu, ${updated} aktualisiert)`, {
           entity: "import",
           after: { eintraege: keys.filter((k) => fingerprints.has(k)) },
         });
