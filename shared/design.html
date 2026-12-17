@@ -1468,9 +1468,14 @@ stackDialog.closeAll();                    // beim Routenwechsel</pre>
 stackCopy(btn, text, { announce: "Passwort kopiert" })   Häkchen + „Kopiert“ (.is-copied, bei Zeichenknöpfen .copy-flag), Ansage
 stackCopy.wire(scope)                                     [data-copy="Text"], [data-copy-target="#id"]
 const r = stackReveal(eyeBtn, input)                      aria-pressed, Auge ↔ Auge-zu, maskiert nach 30 s und beim Verlassen
-throw friendlyFetchError.httpError(res, data)             verständliche Meldung statt nacktem „Fehler (502)“
+stackReveal(eyeBtn, input, { load: () => holeWert() })    Feld: Wert vor jedem Aufdecken holen (undefined = Feldinhalt bleibt)
+stackCopy.scheduleClear(text, 30000)                      Zwischenablage nach 30 s leeren, nur wenn dort noch derselbe Text steht
+throw friendlyFetchError.httpError(res, data)             verständliche Meldung statt nacktem „Fehler (502)“;
+                                                          bei 502–504 gewinnt der JSON-Text der App, sonst „startet gerade neu“
 stackDialog.error(friendlyFetchError(err))
-stackShell.unknownRoute({ home: "#/" })                   unbekannte Adresse: Hinweis + Startansicht</pre>
+&lt;html data-formal&gt;                                       Endkundenseiten: friendlyFetchError siezt (TEXT_FORMAL)
+stackShell.unknownRoute({ home: "#/" })                   unbekannte Adresse: Hinweis + Startansicht
+&lt;html data-no-current&gt;                                   Seite ohne Bereich (Fehlerseite 404): nichts als aktueller Ort markiert</pre>
   </section>
 
   <!-- ================================================================== -->

@@ -503,7 +503,7 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `clipboard` | direkte `navigator.clipboard`-Aufrufe — `stackCopy` aus `shared/copy.js` |
 | `btn-icon-ohne-label` | `.btn-icon`/`.icon-btn` ohne `aria-label`/`aria-labelledby` |
 | `fehler-nackt` | Meldungen, die nur „Fehler“ (ggf. mit Code) sagen — `friendlyFetchError`. Zählt „Fehler (Code)“ immer, das blanke Wort nur als Meldung (`new Error(`, `throw`, `\|\|`, `.json(`, `textContent =` …); Stufenwörter in Tabellen (`error: "Fehler"`) nicht |
-| `ladetext` | eigene Ladetexte („Lädt...“, „Wird geladen“, „Laden…“) — `stackText.LOADING` / `stackText.loading()` |
+| `ladetext` | eigene Ladetexte („Lädt...“, „Wird geladen“, „Laden…“) — `stackText.LOADING` / `stackText.loading()`. Eigener Wortlaut nur in der Form der Konstante: „Lädt Geräte …“. Gezählt werden auch „Lade Geräte …“, „Geräte laden …“, „Cockpit lädt …“, „Standorte werden geladen“ und „Lädt Geräte...“ (drei Punkte) |
 | `zustand-alt` | alte Zustandsnamen statt `.st-*` (Abschnitt 5) |
 | `klassen-alt` | `.dropzone`, `.pw-field`, `.icon-btn-sm`, `.link-btn`, `.text-button`, `.ghost-link` |
 | `style-roh` | `createElement("style")` und Regeln auf rohe Elemente (`table {…}`) außerhalb von tokens.css |
@@ -512,6 +512,23 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
 
 Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.
+
+### Nachzug Design-Welle 2 (Kurzregeln)
+- **Zeichensatz vor Dialogen:** `<script src="/shared/icons.js">` steht in jeder Seite und jedem Server-Template
+  vor `dialog.js` — dialog.js fügt ihn nicht mehr selbst ein (`ui-conventions.test.js` prüft das, für das Portal
+  auch die Freigabeliste `@shared_allow` in `caddy/Caddyfile`). Zeichen nur aus `stackIcon(name)`; neu im Satz:
+  `key`, `logout`, `qr`, `file-text`, `folder`, `list`, `shield-check`, `chart`, `pin`, `ticket`.
+  `work-shell.js` nimmt in `items[].icon` jeden stackIcon-Namen — keine eigene ICONS-Tabelle in der App.
+- **Endkundenseiten** tragen `<html data-formal>`: `friendlyFetchError` siezt dann von selbst. Keine App
+  überschreibt `friendlyFetchError.TEXT` (`scripts/test/formal-pages.test.js`).
+- **Fehlerzeile bei einem Knopf ohne Formular** (z. B. „aus Vorlage anlegen“): `stackDialog.fieldError(bereich, msg)`
+  — nie eine `<p class="field-error">` je Klick anhängen.
+- **Unbekannte Adresse** (Router, Reiter-Hash): `stackShell.unknownRoute(...)`, nie stumm umschalten. Der Sprunglink
+  `#main` und `#`/`#/` sind keine Adressen. **Seite ohne Bereich** (404): `<html data-no-current>`.
+- **Filterleiste** `.filter-bar`: zentral einzeilig-umbrechend mit `--space-2` Abstand; Außenabstand setzt die App.
+  **Zeilenaktion als Zeichenknopf** mit Rahmen: `.btn-icon.is-outlined`, auf Touch-Flächen zusätzlich `.is-touch`
+  (44 px). **Farbige Tags**: `.tags > .tag.is-tinted` mit `style="--state: …"` bzw. Palettenklasse.
+  **Verlaufsgruppe** `<details class="feed-group">` gilt als Aufklapp-Variante (wie `.fold`).
 
 ## 9. Ablauf für Änderungen
 
