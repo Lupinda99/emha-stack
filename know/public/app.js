@@ -2259,7 +2259,7 @@ async function openReviewIntervalsPanel() {
     .map(
       (i) => `
       <div class="result-row">
-        <span>${escapeHtml(i.category)}</span>
+        <span class="interval-label">${escapeHtml(i.category)}</span>
         <span class="interval-edit">
           <input type="number" min="1" max="60" value="${i.months}" data-category="${escapeHtml(i.category)}" class="interval-input">
           <span class="muted">Monate</span>
