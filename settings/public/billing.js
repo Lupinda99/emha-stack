@@ -38,7 +38,7 @@
 
     function renderList() {
       if (!state.templates.length) {
-        listEl.innerHTML = '<div class="empty-state"><h3>Noch keine Vorlage</h3><p>Ohne Vorlage exportiert der Service Desk Abrechnungsläufe nur als PDF-Beleg. Mit „Vorlage anlegen“ oben rechts legst du die erste an.</p></div>';
+        listEl.innerHTML = '<div class="empty-state"><h3>Noch keine Vorlage</h3><p>Ohne Vorlage exportiert der Service Desk Abrechnungsläufe nur als PDF-Beleg. Mit „Vorlage anlegen“ über der Liste legst du die erste an.</p></div>';
         return;
       }
       listEl.innerHTML = `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Exportvorlagen</caption>

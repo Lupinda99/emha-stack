@@ -40,7 +40,7 @@
     if (!channels.length) {
       return (
         '<div class="empty-state"><h3>Noch kein Kanal</h3>' +
-        "<p>Ohne Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich nach Teams, Slack, Mattermost, Discord, ntfy oder an feste E-Mail-Adressen — und ist Ziel für Monitoring-Alarme und RMM-Benachrichtigungen. Den ersten Kanal legst du oben rechts mit „Kanal anlegen“ an.</p></div>"
+        "<p>Ohne Kanal kommen Benachrichtigungen wie bisher per E-Mail und in der Glocke. Ein Kanal liefert sie zusätzlich nach Teams, Slack, Mattermost, Discord, ntfy oder an feste E-Mail-Adressen — und ist Ziel für Monitoring-Alarme und RMM-Benachrichtigungen. Den ersten Kanal legst du mit „Kanal anlegen“ über der Liste an.</p></div>"
       );
     }
     const rows = channels
