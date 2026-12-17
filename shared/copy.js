@@ -77,6 +77,15 @@
     return root && root.stackIcon ? root.stackIcon(name, size) : "";
   }
 
+  // Marke ragt links über den Knopf hinaus (rechtsbündig am Knopf): stößt sie an den linken Fensterrand,
+  // rückt sie nach rechts, bis sie ganz sichtbar ist.
+  function keepInView(flag) {
+    if (!flag || typeof flag.getBoundingClientRect !== "function") return;
+    const r = flag.getBoundingClientRect();
+    const margin = 4;
+    if (r.left < margin) flag.style.right = `${r.left - margin}px`;
+  }
+
   function flash(btn, opts) {
     const prev = flashState && flashState.get(btn);
     if (prev) { clearTimeout(prev.timer); prev.restore(); }
@@ -84,8 +93,14 @@
     const size = Number(opts.iconSize) || 16;
     btn.classList.add("is-copied");
     btn.setAttribute("title", TEXT.copied);
-    const flagClass = iconOnly(btn) ? ' class="copy-flag"' : "";
-    btn.innerHTML = icon("check", size) + `<span${flagClass} aria-hidden="true">${TEXT.copied}</span>`;
+    if (iconOnly(btn)) {
+      // Reiner Zeichenknopf: die Marke legt sich über den Knopf selbst (Häkchen + Wort) statt über die
+      // Zeile darüber, damit sie keinen Nachbarwert verdeckt; am Rand des Fensters wird sie eingefangen.
+      btn.innerHTML = icon("check", size) + `<span class="copy-flag" aria-hidden="true">${icon("check", 14)}${TEXT.copied}</span>`;
+      keepInView(btn.querySelector && btn.querySelector(".copy-flag"));
+    } else {
+      btn.innerHTML = icon("check", size) + `<span aria-hidden="true">${TEXT.copied}</span>`;
+    }
     const restore = () => {
       btn.classList.remove("is-copied");
       btn.innerHTML = before.html;

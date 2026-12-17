@@ -54,7 +54,7 @@ test("stackCopy: schreibt, zeigt Häkchen + „Kopiert“, sagt an und setzt nac
   assert.equal(ok, true);
   assert.equal(written, "geheim");
   assert.match(btn.innerHTML, /data-i="check"/);
-  assert.match(btn.innerHTML, /<span class="copy-flag" aria-hidden="true">Kopiert<\/span>/, "reiner Zeichenknopf: Marke daneben");
+  assert.match(btn.innerHTML, /<span class="copy-flag" aria-hidden="true"><svg data-i="check"><\/svg>Kopiert<\/span>/, "reiner Zeichenknopf: Marke über dem Knopf");
   assert.equal(btn.classList.contains("is-copied"), true);
   await wait(80);
   assert.equal(region.textContent, "Passwort kopiert");

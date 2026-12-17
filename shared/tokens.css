@@ -2485,8 +2485,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 }
 .flash-error { color: var(--danger); }
 
-/* Kopieren (copy.js, WZ-03): Häkchen plus Wort. Reine Zeichenknöpfe zeigen „Kopiert" als kleine Marke
-   über dem Knopf, damit nichts daneben verrutscht. Zustand nie nur über Farbe: Zeichen und Wort. */
+/* Kopieren (copy.js, WZ-03): Häkchen plus Wort. Reine Zeichenknöpfe zeigen „Kopiert" als Marke, die sich
+   über den Knopf selbst legt (rechtsbündig, so hoch wie der Knopf, nach links breiter): so verrutscht nichts
+   daneben und kein Nachbarwert wird verdeckt; copy.js fängt sie am linken Fensterrand ein.
+   Zustand nie nur über Farbe: Zeichen und Wort. */
 .is-copied { position: relative; color: var(--ok); }
 /* Gefüllte Knöpfe behalten ihre Schrift auf der Fläche (Grün auf Akzent wäre ~1,6:1); Häkchen und Wort
    tragen den Zustand. Gewicht 0,2,0 schlägt .is-copied. */
@@ -2494,11 +2496,16 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .btn-danger-solid.is-copied { color: #fff; }
 .copy-flag {
   position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
+  top: 0;
+  bottom: 0;
+  right: 0;
+  min-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   z-index: 5;
-  padding: 2px 6px;
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   background: var(--text-primary);
   color: var(--surface);
