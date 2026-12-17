@@ -66,7 +66,7 @@ function rmmFirstAgentCardHtml() {
     <p class="mt-0">Das Dashboard füllt sich, sobald der erste Rechner meldet. So kommt er hierher:</p>
     <ol class="measure">
       <li>Kunden öffnen und den Kunden wählen.</li>
-      <li>Im Kopf „Agent installieren“ wählen und das Installationspaket laden.</li>
+      <li>Im Reiter Geräte unter „Werkzeuge“ den Punkt „Agent installieren“ wählen und das Installationspaket laden.</li>
       <li>Das Paket auf dem Rechner ausführen; er erscheint danach hier und in der Geräteliste.</li>
     </ol>
     <div class="actions"><a class="btn btn-primary" href="#/kunden">Kunden öffnen</a></div>
