@@ -241,6 +241,10 @@ function tagOptionsHtml(selected, { empty = "— Tag wählen —" } = {}) {
 function field(labelHtml, controlHtml, extra = "") {
   return `<div class="field">${labelHtml}${controlHtml}${extra}</div>`;
 }
+// Erklärtext einer Einstellungsseite: höchstens zwei Sätze sichtbar, der Rest hinter „Mehr dazu“ (TK-08).
+function introTextHtml(lead, more) {
+  return `<p class="muted">${lead}</p>${more ? `<details class="fold is-plain"><summary>Mehr dazu</summary><div class="fold-body"><p class="muted">${more}</p></div></details>` : ""}`;
+}
 function quotaHtml(usage) {
   if (!usage) return "—";
   if (usage.percent == null) return `<span class="quota-text">${fmtHours(usage.minutesUsed)} verbraucht</span>`;
@@ -5571,7 +5575,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="tpl">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
-      <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Team, Tags und eine Liste von Aufgaben. Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“; Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.</p>
+      ${introTextHtml("Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Team, Tags und eine Liste von Aufgaben. Beim Anlegen eines Tickets steht die Vorlage unter „Vorlage“.", "Wer „Aufgaben vor dem Schließen erledigen“ einschaltet, wird beim Lösen oder Schließen gefragt, solange etwas offen ist. Aufgaben lassen sich auch später aus einer Vorlage hinzufügen. Stillgelegte Vorlagen sind nirgends mehr wählbar.")}
       ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen. Mit „Vorlage anlegen“ oben rechts entsteht die erste.</p>` : `<div class="table-wrap"><table class="data-table is-compact"><caption class="sr-only">Vorlagen</caption>
         <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Team</th><th scope="col" class="num">Aufgaben</th><th scope="col">Tags</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${templates.templates.map((t) => `<tr data-row-menu="">
@@ -5614,7 +5618,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="aut">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
-      <p class="muted">Eine Regel prüft Bedingungen (Gruppen mit UND, untereinander ODER) und führt dann mehrere Aktionen der Reihe nach aus — Team, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Auslöser: Anlegen, Änderung, Antwort des Kunden, Zeitsteuerung. Ohne Bedingung gilt sie für jedes Ticket. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …") prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.</p>
+      ${introTextHtml("Eine Regel prüft Bedingungen und führt dann mehrere Aktionen der Reihe nach aus. Auslöser sind Anlegen, Änderung, Antwort des Kunden und Zeitsteuerung; ohne Bedingung gilt sie für jedes Ticket.", "Bedingungen stehen in Gruppen (innerhalb einer Gruppe UND, untereinander ODER). Aktionen: Team, Zuständig, Priorität, Kategorie, Tag setzen, Notiz schreiben, dem Melder mit einer Vorlage antworten, Beobachter ergänzen, Status setzen, benachrichtigen, zwischendurch warten. Aktionen einer Regel lösen keine weitere Regel aus; je Regel und Ticket bremst sie nach 3 Ausführungen pro Stunde. Im Dialog probierst du eine Regel gegen ein Ticket, ohne etwas zu ändern. RMM-Regeln (Auslöser „RMM: …“) prüfen einmal je Minute die Geräte aus der IT-Dokumentation und legen bei einem Treffer ein Ticket an.")}
       ${rmmStatusHtml(rmmStatus, hasRmmRules)}
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln. Mit „Regel anlegen“ oben rechts entsteht die erste.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zuletzt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
