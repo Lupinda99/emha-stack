@@ -1015,28 +1015,27 @@
     const base = window.stack && typeof window.stack.url === "function" ? window.stack.url(app) : "";
     return base ? base + "/" + (hash || "") : "#";
   }
-  function appCard(a) {
-    const name = appDisplayName(a.slug);
+  // Nachschlageseite statt Kartenraster (W3 RA-15): eine Zeile je App, aufklappbar; geöffnet zeigt sie die Einstellungen als
+  // dichte Tabelle (Einstellung | wofür). Nichts ist vorgeöffnet — die Seite soll auf einen Blick sagen, welche App was hat.
+  function appFold(slug, intro, items) {
+    const name = appDisplayName(slug);
+    const rows = items.map((i) => "<tr><th scope=\"row\"><a href=\"" + escapeHtml(i.href) + "\">" + escapeHtml(i.title) + "</a></th><td class=\"muted\">" + escapeHtml(i.desc) + "</td></tr>").join("");
     return (
-      '<section class="card stack tool-card" aria-labelledby="app-' + a.slug + '-h">' +
-      '<div class="card-head"><h2 id="app-' + a.slug + '-h">' + escapeHtml(name) + "</h2></div>" +
-      '<p class="muted small">' + escapeHtml(a.intro) + "</p>" +
-      '<ul class="tool-links">' + a.items.map((i) => '<li><a href="' + escapeHtml(appHref(a.slug, i.hash)) + '">' + escapeHtml(i.title) + '</a> <span class="muted small">– ' + escapeHtml(i.desc) + "</span></li>").join("") + "</ul>" +
-      "</section>"
+      "<details class=\"fold\" id=\"app-" + escapeHtml(slug) + "\"><summary>" + escapeHtml(name) + " <span class=\"fold-count\">" + items.length + (items.length === 1 ? " Einstellung" : " Einstellungen") + "</span></summary>" +
+      "<div class=\"fold-body stack\"><p class=\"muted small\">" + escapeHtml(intro) + "</p>" +
+      "<div class=\"table-wrap\"><table class=\"data-table\"><caption class=\"sr-only\">Einstellungen von " + escapeHtml(name) + "</caption><tbody>" + rows + "</tbody></table></div></div></details>"
     );
   }
   async function renderApps() {
     const dir = IDX.appDirectory();
-    const none = IDX.NO_SETTINGS.map((slug) => '<li><a href="' + escapeHtml(appHref(slug, "")) + '">' + escapeHtml(appDisplayName(slug)) + "</a></li>").join("");
+    const none = IDX.NO_SETTINGS.map((slug) => "<li><a href=\"" + escapeHtml(appHref(slug, "")) + "\">" + escapeHtml(appDisplayName(slug)) + "</a></li>").join("");
     view.innerHTML =
-      '<div class="tool-grid">' +
-      '<section class="card stack tool-card" aria-labelledby="app-customers-h"><div class="card-head"><h2 id="app-customers-h">' + escapeHtml(appDisplayName("customers")) + "</h2></div>" +
-      '<p class="muted small">Nummernkreis, Papierkorb-Frist, Tags und Zusatzfelder der Kundenakte.</p>' +
-      '<ul class="tool-links"><li><a href="#/kundenstamm">Kundenstamm</a> <span class="muted small">– steht hier in den Einstellungen</span></li></ul></section>' +
-      dir.map(appCard).join("") +
-      '<section class="card stack tool-card" aria-labelledby="app-none-h"><div class="card-head"><h2 id="app-none-h">Ohne eigene Einstellungen</h2></div>' +
-      '<p class="muted small">Diese Apps richten sich nach Firma, Benutzern und Rollen und haben keine eigene Einstellungsseite.</p>' +
-      '<ul class="tool-links">' + none + "</ul></section>" +
+      "<div class=\"stack apps-dir\">" +
+      appFold("customers", "Nummernkreis, Papierkorb-Frist, Tags und Zusatzfelder der Kundenakte.", [{ title: "Kundenstamm", href: "#/kundenstamm", desc: "steht hier in den Einstellungen" }]) +
+      dir.map((a) => appFold(a.slug, a.intro, a.items.map((i) => ({ title: i.title, href: appHref(a.slug, i.hash), desc: i.desc })))).join("") +
+      "<details class=\"fold\" id=\"app-none\"><summary>Ohne eigene Einstellungen <span class=\"fold-count\">" + IDX.NO_SETTINGS.length + " Apps</span></summary>" +
+      "<div class=\"fold-body stack\"><p class=\"muted small\">Diese Apps richten sich nach Firma, Benutzern und Rollen und haben keine eigene Einstellungsseite.</p>" +
+      "<ul class=\"tool-links\">" + none + "</ul></div></details>" +
       "</div>";
   }
 
