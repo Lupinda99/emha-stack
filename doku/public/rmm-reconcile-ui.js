@@ -64,7 +64,7 @@
   // --- Unverknüpfte Agenten ------------------------------------------------------------------------
 
   function suggestionHtml(a, s, edit) {
-    const reasons = s.reasons.map((r) => `<span class="badge st-ok">✓ ${esc(r.word)}</span>`).join("");
+    const reasons = s.reasons.map((r) => `<span class="st-text st-ok is-quiet">✓ ${esc(r.word)}</span>`).join("");
     const strength = `<span class="badge${s.strength === "hoch" ? " badge-info" : ""}">Treffer ${esc(s.strength)}</span>`;
     const taken = s.takenBy ? `<span class="badge st-warn">! belegt von ${esc(s.takenBy.hostname)}</span>` : "";
     const btn = edit && !s.takenBy

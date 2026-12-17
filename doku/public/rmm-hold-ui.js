@@ -69,7 +69,7 @@ async function mountBedenkzeitCard(el, customerId) {
     }
     const state = s.pendingOff
       ? `<span class="badge st-warn">◷ Ausschalten angefordert</span> <span class="muted">wirksam um ${holdClock(s.pendingOff.hold_until)} Uhr (${escapeHtml(s.pendingOff.requested_by)})</span>`
-      : s.enabled ? `<span class="badge st-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
+      : s.enabled ? `<span class="st-text st-ok is-quiet">✓ an</span>` : `<span class="badge">– aus</span>`;
     el.innerHTML = `<section class="dash-card">
       <header class="dash-card-head"><h2>Bedenkzeit für riskante Aktionen</h2>${state}</header>
       <p class="muted hold-intro">
