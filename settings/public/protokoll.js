@@ -35,6 +35,8 @@
     "offboarding-responsible": "Ausscheiden: Zuständigkeiten geprüft", "responsible-transferred": "Zuständigkeit übergeben",
     run_created: "Durchlauf angelegt", run_deleted: "Durchlauf gelöscht", time_deleted: "Zeiteintrag gelöscht", appointment_deleted: "Termin gelöscht",
     "alarm.deleted": "Alarm gelöscht", "scope.user": "Kundenkreis eines Benutzers geändert", "scope.role": "Kundenkreis einer Rolle geändert",
+    "chat.channel.import": "Kanal aus einer App übernommen", "handbuch.revision": "Handbuch geändert", abgerechnet: "Abgerechnet",
+    portal: "Im Portal geändert", system: "Vom System geändert", automatik: "Durch Automatik geändert",
     "pruefung.ssl": "SSL-Prüfung", "pruefung.emailsec": "E-Mail-Sicherheitsprüfung", "pruefung.full": "Vollständige Prüfung",
   };
   const WORDS = {
@@ -235,7 +237,7 @@
       }
       if (!append) {
         list.innerHTML =
-          '<div class="table-wrap"><table class="data-table audit-table"><thead><tr><th scope="col">Wann</th><th scope="col">App</th><th scope="col">Wer</th>' +
+          '<div class="table-wrap"><table class="data-table audit-table is-compact"><thead><tr><th scope="col">Wann</th><th scope="col">App</th><th scope="col">Wer</th>' +
           '<th scope="col">Kunde</th><th scope="col">Was</th><th scope="col">Objekt</th><th scope="col">Detail</th></tr></thead><tbody id="central-body"></tbody></table></div>' +
           '<p><button type="button" class="btn btn-secondary" id="central-more" hidden>Ältere laden</button></p>';
         document.getElementById("central-more").addEventListener("click", () => load(true).catch((err) => toast(err.message, "danger")));

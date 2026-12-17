@@ -69,7 +69,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.audit-table td { vertical-align: top; }
+.audit-table td, .audit-table.is-compact td { vertical-align: top; }
 
 .empty-state svg { color: var(--text-secondary); }
 
