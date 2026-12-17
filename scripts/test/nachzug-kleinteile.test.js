@@ -67,3 +67,9 @@ test("RA-01 profile: unbekannter Reiter-Hash meldet die Shell, #main und # nicht
   assert.equal(calls.length, 3);
   assert.equal(calls[2].home, "#sicherheit");
 });
+
+test("Zeichenknopf-Stufen in tokens.css: .is-touch gibt 44 × 44 px, .is-outlined einen Rand (share-Dateizeilen)", () => {
+  const css = read("shared", "tokens.css");
+  assert.match(css, /\.btn-icon\.is-touch\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/);
+  assert.match(css, /\.btn-icon\.is-outlined\s*\{[^}]*border-color:\s*var\(--control-border\)/);
+});

@@ -73,5 +73,9 @@ test("no page loads shared assets from an absolute emha.app URL", () => {
 test("Zeichenknöpfe der Dateizeilen haben ein 44-px-Ziel und einen Rand (Download-Seite)", () => {
   const entry = { token: "tok", title: "x", message: "", expiresAt: Date.now() + 3600e3, senderName: "", brandingLogoUrl: null };
   const html = render.downloadPage({ entry, files: [{ id: "f1", filename: "a.pdf", size: 100, previewable: true }] });
-  assert.match(html, /\.file-row-actions \.btn-icon\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px[^}]*border-color:\s*var\(--control-border\)/);
+  // Größe und Rand kommen aus tokens.css (.btn-icon.is-touch / .is-outlined, geprüft in
+  // scripts/test/nachzug-kleinteile.test.js); hier nur, dass beide Knöpfe die Klassen tragen.
+  assert.match(html, /<a class="btn-icon is-outlined is-touch" href="\/d\/tok\/preview\/f1"[^>]*aria-label="Vorschau von a\.pdf"/);
+  assert.match(html, /<a class="btn-icon is-outlined is-touch" href="\/d\/tok\/files\/f1"[^>]*aria-label="a\.pdf herunterladen"/);
+  assert.doesNotMatch(html, /\.file-row-actions \.btn-icon\s*\{/, "keine app-eigene Kopie der Knopfgröße mehr");
 });
