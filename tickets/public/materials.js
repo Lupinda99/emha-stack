@@ -165,7 +165,7 @@ async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = n
         ${field(`<label for="matd-unit">Einheit</label>`, `<select id="matd-unit">${materialUnitOptionsHtml(m.unit)}</select>`)}
       </div>
       <div class="field-row">
-        ${field(`<label for="matd-price">Einzelpreis, netto (€)</label>`, `<input id="matd-price" inputmode="decimal" value="${centsToEuroInput(m.unitPriceCents)}" placeholder="leer = Preis offen">`)}
+        ${field(`<label for="matd-price">Einzelpreis, netto (€)</label>`, `<input id="matd-price" inputmode="decimal" value="${centsToEuroInput(m.unitPriceCents)}" aria-describedby="matd-price-hint">`, `<span class="hint" id="matd-price-hint">Leer lassen: Preis offen.</span>`)}
         ${field(`<label for="matd-serial">Seriennummer</label>`, `<input id="matd-serial" maxlength="100" value="${escapeHtml(m.serialNo || "")}">`)}
         ${field(`<label for="matd-date">Datum</label>`, `<input id="matd-date" type="date" value="${escapeHtml(m.usedOn || todayIso())}">`)}
       </div>

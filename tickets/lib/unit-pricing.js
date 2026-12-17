@@ -22,6 +22,7 @@
 "use strict";
 const crypto = require("crypto");
 const CT = require("./contracts");
+const { appName } = require("@emha/stack-core/app-names");
 
 const DEVICE_CLASSES = ["server", "arbeitsplatz", "netzwerk", "sonstige"];
 const CLASSES = [...DEVICE_CLASSES, "benutzer"];
@@ -389,7 +390,7 @@ function draftItems(db, contract, from, to, { money, warn }) {
       if (cls === "benutzer") {
         n = userCount(cfg, count);
         if (n == null) {
-          if (count || cfg.userSource === "manuell") warn("benutzer_fehlt", `Vertrag „${contract.name}“: keine Benutzerzahl (${cfg.userSource === "m365" ? "keine M365-Lizenzdaten in doku" : "Quelle leer"}) für ${label}.`, { blocking: true, once: `usr:${contract.id}:${w.start}` });
+          if (count || cfg.userSource === "manuell") warn("benutzer_fehlt", `Vertrag „${contract.name}“: keine Benutzerzahl (${cfg.userSource === "m365" ? `keine M365-Lizenzdaten in ${appName("doku")}` : "Quelle leer"}) für ${label}.`, { blocking: true, once: `usr:${contract.id}:${w.start}` });
           continue;
         }
       } else {

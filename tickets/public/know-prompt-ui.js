@@ -37,7 +37,7 @@ function knowEntryConfirmText(t, preview) {
   if (!count) {
     lines.push("Im Text wurden keine Passwörter oder Schlüssel gefunden.");
   } else {
-    lines.push(`${knowStellen(count)} entfernt, bevor der Text an know geht:`);
+    lines.push(`${knowStellen(count)} entfernt, bevor der Text an ${appLabel("know")} geht:`);
     for (const r of list.slice(0, KNOW_PREVIEW_MAX)) lines.push(`– ${r.preview}`);
     if (list.length > KNOW_PREVIEW_MAX) lines.push(`… und ${list.length - KNOW_PREVIEW_MAX} weitere`);
   }

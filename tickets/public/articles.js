@@ -115,7 +115,7 @@ function openArticleDialog(existing) {
       </div>
       <div class="field-row">
         ${field(`<label for="art-unit">Einheit</label>`, `<select id="art-unit">${materialUnitOptionsHtml(a.unit)}</select>`)}
-        ${field(`<label for="art-price">Einzelpreis, netto (€)</label>`, `<input id="art-price" inputmode="decimal" value="${centsToEuroInput(a.unitPriceCents)}" placeholder="leer = Preis offen">`)}
+        ${field(`<label for="art-price">Einzelpreis, netto (€)</label>`, `<input id="art-price" inputmode="decimal" value="${centsToEuroInput(a.unitPriceCents)}" aria-describedby="art-price-hint">`, `<span class="hint" id="art-price-hint">Leer lassen: Preis offen.</span>`)}
         ${field(`<label for="art-tax">Umsatzsteuer</label>`, `<select id="art-tax">${articleTaxOptionsHtml(a.taxRateBp)}</select>`)}
       </div>
       ${field(`<label for="art-desc">Beschreibung (steht im Angebot unter der Bezeichnung)</label>`, `<textarea id="art-desc" rows="3" maxlength="1000">${escapeHtml(a.description || "")}</textarea>`)}

@@ -10,6 +10,7 @@
 "use strict";
 const PDFDocument = require("pdfkit");
 const KIT = require("@emha/stack-core/customer-export-kit");
+const { appName } = require("@emha/stack-core/app-names");
 const protocolPdf = require("./protocol-pdf");
 const { STATUS_WORDS, PRIORITY_WORDS } = require("./console");
 const { ticketLabel } = require("./api-dto");
@@ -147,10 +148,10 @@ async function buildTicketsExport(db, centralId, envelope, { brandName = "" } = 
       envelope.skip(name, `PDF konnte nicht erzeugt werden (${String(err && err.message).slice(0, 80)})`);
     }
   }
-  if (protocols.length > MAX_PROTOCOLS) envelope.note(`Nur die ersten ${MAX_PROTOCOLS} Einsatzprotokolle enthalten; weitere in tickets abrufbar.`);
+  if (protocols.length > MAX_PROTOCOLS) envelope.note(`Nur die ersten ${MAX_PROTOCOLS} Einsatzprotokolle enthalten; weitere in ${appName("tickets")} abrufbar.`);
 
   envelope.note("Interne Kommentare und interne Zeitnotizen sind nicht enthalten (Kundenpaket).");
-  envelope.note("Anhänge der Tickets sind nicht enthalten; sie lassen sich in tickets einzeln abrufen.");
+  envelope.note(`Anhänge der Tickets sind nicht enthalten; sie lassen sich in ${appName("tickets")} einzeln abrufen.`);
   if (counter.count) envelope.note(`${counter.count} Stelle(n) mit Zugangsdaten durch „[entfernt]“ ersetzt.`);
 }
 

@@ -1620,6 +1620,8 @@ let currentQuery = "";
 // Gruppenpflege statt einer leeren Liste (Review Focus 4).
 let scopeNoTeams = false;
 // Fenstertitel: derselbe App-Name wie in Navigation und Dashboard (shared/links.js).
+// Anzeigename einer App für Texte (shared/links.js APP_NAMES): „in Dokumentation“ statt „in doku“ (TX-07).
+const appLabel = (slug) => (window.stack && typeof window.stack.appName === "function" ? window.stack.appName(slug) : slug);
 const APP_TITLE = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("tickets")) || "Service Desk";
 let filterPanelOpen = false;
 let contractsCache = [];
@@ -3176,7 +3178,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning = false }) 
     ? ""
     : t.knowEntryId
     ? `<a class="menu-item" role="menuitem" href="${escapeHtml(t.knowEntryUrl || "#")}">Wissensartikel öffnen<span class="menu-hint">aus diesem Ticket</span></a>`
-    : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in know</span></button>`;
+    : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in ${appLabel("know")}</span></button>`;
   return `
     <button type="button" class="menu-item" role="menuitem" id="hdr-activity">Tätigkeit erfassen</button>
     <button type="button" class="menu-item" role="menuitem" id="hdr-timer" aria-pressed="${timerRunning}">${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
@@ -4562,10 +4564,10 @@ async function openContractDialog(existing, prefill = null) {
       ${can("preise.sehen") ? `<fieldset class="field-group"><legend>Abrechnung (Beträge netto)</legend>
         <div class="field-row">
           ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" inputmode="decimal" value="${centsToEuroInput(c.hourlyRateCents)}" placeholder="95,00">`, `<span class="hint">Einzelabrechnung: jede Stunde. Stundenpaket: Mehrstunden, wenn kein eigener Satz.</span>`)}
-          ${field(`<label for="co-fee">Pauschale je Periode (€)</label>`, `<input id="co-fee" inputmode="decimal" value="${centsToEuroInput(c.periodFeeCents)}" placeholder="leer = keine">`)}
+          ${field(`<label for="co-fee">Pauschale je Periode (€)</label>`, `<input id="co-fee" inputmode="decimal" value="${centsToEuroInput(c.periodFeeCents)}" aria-describedby="co-fee-hint">`, `<span class="hint" id="co-fee-hint">Leer lassen: keine Pauschale.</span>`)}
         </div>
         <div class="field-row">
-          ${field(`<label for="co-overage">Mehrstundensatz (€)</label>`, `<input id="co-overage" inputmode="decimal" value="${centsToEuroInput(c.overageRateCents)}" placeholder="leer = Stundensatz">`, `<span class="hint">Nur Stundenpaket: Stunden über dem Kontingent.</span>`)}
+          ${field(`<label for="co-overage">Mehrstundensatz (€)</label>`, `<input id="co-overage" inputmode="decimal" value="${centsToEuroInput(c.overageRateCents)}" aria-describedby="co-overage-hint">`, `<span class="hint" id="co-overage-hint">Nur Stundenpaket: Stunden über dem Kontingent. Leer lassen: der Stundensatz gilt.</span>`)}
           ${field(`<label for="co-tax">Steuersatz</label>`, `<select id="co-tax">${[[1900, "19 %"], [700, "7 %"], [0, "0 % (steuerfrei/Reverse Charge)"]].map(([v, l]) => `<option value="${v}" ${(c.taxRateBp ?? 1900) === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         </div>
         ${field(`<label for="co-article">Artikel im Buchhaltungssystem</label>`, `<input id="co-article" maxlength="60" value="${escapeHtml(c.billingArticle || "")}" placeholder="optional, z. B. WARTUNG-10">`)}
@@ -5839,7 +5841,7 @@ function alertSettingsHtml(a) {
         <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben (nur Tickets ohne zugeordneten Kunden)</label>
         <p class="hint">Für Kunden entscheidet der Schalter „Automatisch schließen bei Entwarnung“ in der Kundenakte (Vorgabe: an). Diese Einstellung gilt nur noch für Alarm-Tickets ohne Kunden (Unzugeordnet). „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als Erholung.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-resolve-source" ${a.resolveSourceOnClose ? "checked" : ""}> RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird</label>
-        <p class="hint">Vorgabe: an. Wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in doku mit auf; aus: der Alarm bleibt in doku offen. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
+        <p class="hint">Vorgabe: an. Wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in ${appLabel("doku")} mit auf; aus: der Alarm bleibt in ${appLabel("doku")} offen. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
         <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>
