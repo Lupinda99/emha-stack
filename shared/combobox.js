@@ -164,6 +164,15 @@
   // Dialog den Fokus selbst ins erste Feld oder kommt man per Tab hinein, bleibt sie zu — sonst deckte sie
   // gleich beim Öffnen die Felder darunter ab (emergency „Kontakt anlegen", Vorschau W2). Tippen oder
   // Pfeil runter öffnen sie wie bisher.
+  // Zählt auch der Klick in den Kasten einer Tag-Eingabe (shared/tag-input.js): sie fängt mousedown auf
+  // Kasten und Chip-Zeile ab und setzt den Fokus selbst ins Eingabefeld (Schlussreview W2).
+  function pointerAimed(target, el) {
+    if (!target || !el) return false;
+    if (target === el) return true;
+    if (!target.closest || target.closest("button")) return false; // „Tag entfernen“ öffnet die Liste nicht
+    const box = target.closest(".taginput");
+    return !!box && box.contains(el);
+  }
   let pointerOn = null;
   document.addEventListener("pointerdown", (ev) => { pointerOn = ev.target; }, true);
   document.addEventListener("focusin", (ev) => {
@@ -171,7 +180,7 @@
     if (!(el instanceof HTMLInputElement)) return;
     if (!adopt(el)) return;
     input = el;
-    const byPointer = pointerOn === el;
+    const byPointer = pointerAimed(pointerOn, el);
     pointerOn = null;
     if (!byPointer) return;
     const mine = ++seq;
