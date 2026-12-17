@@ -4,7 +4,7 @@
   const esc = g.escapeHtml;
 
   window.renderHitDetail = async function (id) {
-    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><a href="#/" class="btn btn-ghost back-link">← Übersicht</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><a href="#/" class="btn btn-ghost back-link">← Übersicht</a><div id="d">${stackText.loadingHtml()}</div></div>`;
     let item;
     try {
       item = (await g.api("GET", `/api/hits/${id}`)).item;
@@ -26,7 +26,7 @@
   };
 
   window.renderVisitor = async function (id) {
-    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><a href="#/" class="btn btn-ghost back-link">← Übersicht</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><a href="#/" class="btn btn-ghost back-link">← Übersicht</a><div id="d">${stackText.loadingHtml()}</div></div>`;
     let data;
     try {
       data = await g.api("GET", `/api/visitors/${id}`);

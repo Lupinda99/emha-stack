@@ -54,7 +54,7 @@
     g.view.innerHTML = `${g.pageHead("Bericht", {
       crumb: "Kampagnen",
       actions: `<a class="btn btn-secondary no-print" id="csv-link" href="#" data-perm="go.statistiken">CSV herunterladen</a><button type="button" class="btn btn-primary no-print" id="print-btn">Drucken / PDF</button>`,
-    })}<div class="card report-card">${back}<div id="range-slot" class="no-print"></div><div id="report-body"><p class="muted">Lade …</p></div></div>`;
+    })}<div class="card report-card">${back}<div id="range-slot" class="no-print"></div><div id="report-body">${stackText.loadingHtml()}</div></div>`;
     const rangeSlot = document.getElementById("range-slot");
     rangeSlot.innerHTML = W.rangePicker();
     const csvLink = document.getElementById("csv-link");

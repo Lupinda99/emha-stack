@@ -9,7 +9,7 @@
       <p class="muted">Personalisierte E-Mails mit Pixel + Links pro Empfänger. Versand: fertiges HTML kopieren oder als ZIP herunterladen (SMTP-Versand folgt).</p>
       <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"> Inaktive Kunden</label></div>
       <div id="create-slot"></div>
-      <div id="list"><p class="muted">Lade …</p></div></div>`;
+      <div id="list">${stackText.loadingHtml()}</div></div>`;
     document.getElementById("new-btn").addEventListener("click", showCreate);
     document.getElementById("show-inactive").addEventListener("change", reload);
     await reload();
@@ -19,7 +19,7 @@
     const toggle = document.getElementById("show-inactive");
     const { items } = await g.api("GET", toggle && toggle.checked ? "/api/mailings?inactive=1" : "/api/mailings");
     document.getElementById("list").innerHTML = items.length
-      ? items.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div><div class="muted link-row-target">${esc(m.subject || "")}</div></div><div class="link-row-stats"><span>${g.fmtNum(m.recipient_count)} Empfänger</span><span class="muted">${g.fmtNum(m.open_count)} Öffnungen</span></div></a>`).join("")
+      ? items.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code is-text">${esc(m.name)}</div><div class="muted link-row-target">${esc(m.subject || "")}</div></div><div class="link-row-stats"><span>${g.fmtNum(m.recipient_count)} Empfänger</span><span class="muted">${g.fmtNum(m.open_count)} Öffnungen</span></div></a>`).join("")
       : `<p class="muted">Noch keine Mailings.</p>`;
   }
 
@@ -29,22 +29,21 @@
       <label>Name</label><input type="text" id="m-name">
       <label>Betreff</label><input type="text" id="m-subject">
       <label>HTML-Vorlage <span class="muted">— Platzhalter: {{name}}, {{email}}, {{link:code}}, {{image:token}}, {{file:token}}, {{pixel}}</span></label>
-      <textarea id="m-body" rows="8" placeholder="Hallo {{name}}, …"></textarea>
-      <div class="create-actions"><button type="button" class="btn btn-ghost" id="m-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="m-save">Erstellen</button></div>
-      <div id="m-result"></div></div>`;
+      <textarea id="m-body" class="code-input" rows="8" placeholder="Hallo {{name}}, …"></textarea>
+      <div class="create-actions"><button type="button" class="btn btn-ghost" id="m-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="m-save">Erstellen</button></div></div>`;
     document.getElementById("m-cancel").addEventListener("click", () => (slot.innerHTML = ""));
     document.getElementById("m-save").addEventListener("click", async () => {
       try {
         const item = (await g.api("POST", "/api/mailings", { name: v("m-name"), subject: v("m-subject"), body_html: document.getElementById("m-body").value })).item;
         window.location.hash = `#/mailing/${item.id}`;
       } catch (e) {
-        document.getElementById("m-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+        stackDialog.fieldError(slot, e.message);
       }
     });
   }
 
   window.renderMailingDetail = async function (id) {
-    g.view.innerHTML = `${g.pageHead("Mailing", { active: "mailings", crumb: '<a href="#/mailings">Mailings</a>' })}<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Mailing", { active: "mailings", crumb: '<a href="#/mailings">Mailings</a>' })}<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d">${stackText.loadingHtml()}</div></div>`;
     let m;
     try {
       m = (await g.api("GET", `/api/mailings/${id}`)).item;
@@ -59,11 +58,11 @@
       <div class="two-col">
         <div>
           <h3>Vorlage</h3>
-          <textarea id="m-body" rows="10">${esc(m.body_html)}</textarea>
+          <textarea id="m-body" class="code-input" rows="10">${esc(m.body_html)}</textarea>
           <div class="create-actions"><button type="button" class="btn btn-ghost" id="save-body" data-perm="go.links">Vorlage speichern</button><button type="button" class="btn btn-ghost" id="refresh-preview">Vorschau aktualisieren</button></div>
           <h3>Empfänger einfügen (CSV)</h3>
           <p class="muted">Format: <code>email;name;feld1…</code> — erste Zeile Kopfzeile. Trennzeichen ; oder ,.</p>
-          <textarea id="rec-csv" rows="5" placeholder="email;name&#10;anna@kunde.de;Anna"></textarea>
+          <textarea id="rec-csv" class="code-input" rows="5" placeholder="email;name&#10;anna@kunde.de;Anna"></textarea>
           <button type="button" class="btn btn-primary" id="add-rec" data-perm="go.links">Empfänger hinzufügen</button>
           <div id="rec-result"></div>
         </div>
@@ -74,7 +73,7 @@
         </div>
       </div>
       <div class="view-header"><h3>Empfänger</h3><a class="btn btn-ghost" id="export-btn" data-perm="go.links" href="/api/mailings/${id}/export.zip">Alle als ZIP</a></div>
-      <div id="rec-list"><p class="muted">Lade …</p></div>
+      <div id="rec-list">${stackText.loadingHtml()}</div>
       <div class="danger-zone"><button type="button" class="btn btn-danger" id="delete-btn" data-perm="go.links">Mailing löschen</button></div>`;
 
     const preview = async () => {
@@ -140,7 +139,7 @@
   };
 
   window.renderRecipientDetail = async function (mid, rid) {
-    g.view.innerHTML = `${g.pageHead("Empfänger", { active: "mailings", crumb: '<a href="#/mailings">Mailings</a>' })}<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Empfänger", { active: "mailings", crumb: '<a href="#/mailings">Mailings</a>' })}<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d">${stackText.loadingHtml()}</div></div>`;
     let data;
     try {
       data = await g.api("GET", `/api/mailings/${mid}/recipient/${rid}`);

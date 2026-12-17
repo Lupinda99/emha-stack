@@ -14,14 +14,6 @@
     if (!iso) return "—";
     return new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   }
-  async function copyToClipboard(text, btn) {
-    try {
-      await navigator.clipboard.writeText(text);
-      const original = btn.textContent;
-      btn.textContent = "Kopiert!";
-      setTimeout(() => (btn.textContent = original), 1200);
-    } catch {}
-  }
   // Meldet einen Text über die eine Live-Region in index.html (#live-region, aria-live="polite").
   // Erst leeren, dann verzögert setzen: dieselbe Meldung zweimal hintereinander würde sonst kein
   // zweites Mal vorgelesen.
@@ -37,17 +29,24 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const res = await fetch(path, opts);
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (err) {
+      const message = friendlyFetchError(err);
+      announce(message);
+      throw new Error(message);
+    }
     const text = await res.text();
     let json = null;
     try {
       json = JSON.parse(text);
     } catch {}
     if (!res.ok) {
-      // Jede Ansicht zeigt e.message in ihrer Karte; hier einmal zentral für Screenreader ansagen.
-      const message = (json && json.error) || `Fehler (${res.status})`;
-      announce(message);
-      throw new Error(message);
+      // Jede Ansicht zeigt e.message in ihrer Karte; hier einmal zentral für Screenreader ansagen (TX-03).
+      const error = friendlyFetchError.httpError(res, json);
+      announce(error.message);
+      throw error;
     }
     return json;
   }
@@ -63,8 +62,7 @@
   // fuer die Linkliste, ohne die Dopplung.
   const TABS = [["", "Übersicht"], ["links", "Links"], ["mailings", "Mailings"], ["live", "Live"]];
   const MORE_CARRIERS = [["pixels", "Pixel"], ["images", "Bilder"], ["files", "Dateien"], ["sites", "Websites"]];
-  const MORE_ICON =
-    '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+  const moreIcon = () => (window.stackIcon ? window.stackIcon("more") : "");
   // Einleitung unter der H1 auf den Hauptreitern (der Reiter darunter nennt den Bereich).
   const TAB_LEADS = {
     "": "Kurzlinks, Mailings und Live-Auswertung für deine Kampagnen auf einen Blick.",
@@ -91,7 +89,7 @@
     const heading = onTab && window.stack && typeof window.stack.appName === "function" ? window.stack.appName("go") : title;
     const tabs = TABS.map(([nav, label]) => `<a class="tab-btn" href="#/${nav}"${current(nav)}>${label}</a>`).join("");
     const more =
-      `<div class="more-menu"><button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="go-more">${MORE_ICON} Mehr</button>` +
+      `<div class="more-menu"><button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="go-more">${moreIcon()} Mehr</button>` +
       `<div class="menu more-menu-list" id="go-more" role="menu" aria-label="Weitere Bereiche" hidden>` +
       `<a class="menu-item" role="menuitem" href="#/campaigns"${current("campaigns")}>Kampagnen</a>` +
       `<div class="menu-sep" role="separator"></div>` +
@@ -111,7 +109,7 @@
 
   window.go = {
     view: document.getElementById("view"),
-    api, announce, escapeHtml, formatDate, copyToClipboard, fmtNum, badge, pageHead, setDocTitle,
+    api, announce, escapeHtml, formatDate, fmtNum, badge, pageHead, setDocTitle,
     _range: "30d", _from: null, _to: null, _bots: false,
     _timers: [],
     clearTimers() {
