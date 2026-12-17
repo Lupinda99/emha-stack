@@ -168,8 +168,10 @@
       markEdges(row, row);
     }
   }
+  // Wischbare Reihen (tokens.css 7c): Reiterleisten ohne Pillen, die leise Unterebene (.is-sub) und .scroll-row.
+  const TAB_ROWS = ".tabs:not(.is-pills), .tabs.is-pills.is-sub, .scroll-row";
   function fitTabs() {
-    for (const row of document.querySelectorAll(".tabs:not(.is-pills), .scroll-row")) {
+    for (const row of document.querySelectorAll(TAB_ROWS)) {
       const el = scroller(row);
       // Scrollt ein Wrapper (status: .tabs-scroller), darf die Reihe selbst kein eigener Scrollbereich sein:
       // sonst klebt ihr Rand-Verlauf an ihrem eigenen, unsichtbaren Rand statt am Rand des Wrappers

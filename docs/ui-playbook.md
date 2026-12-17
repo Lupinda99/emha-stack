@@ -51,6 +51,8 @@ Geräteseite). Alles zum Anschalten, Bausteine in `tokens.css` Abschnitt 11, Bei
   `main.page-work`. Das Fenster bleibt der Scroll-Container.
 - **Kopf** `.view-header.page-head` (kompakte Form, Konvention „jede Ansicht hat einen .view-header"
   bleibt): Pfad, Titel mit Symbol/Stern/Schnellsymbolen, Aktionen rechts, Statuszeile, darunter `.tabs`.
+  Die Trennstriche der Statuszeile `.page-status` stehen nur zwischen Angaben einer Zeile (bricht sie um, schneidet
+  `clip-path` den Strich am Zeilenanfang ab; seit W3-Nachzug).
   **Jedes** Ziel der Seitenleiste nutzt diesen Kopf mit `nav.page-crumbs` — auch Einstellungen, Fristen und
   Verwaltung; der große `.view-header` ist Apps ohne Seitenleiste vorbehalten (DK-02, Zähler `kopf-arbeitsflaeche`).
 - **Körper** `.work-body` (+ `.is-fit`: ab 1181 px feste Höhe, Spalten `.work-col.is-scroll` scrollen
@@ -166,7 +168,7 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 | Mehrere Tags/Schlagworte (seit 2026-09-29) | `<input data-tag-input [list] [data-tag-suggestions] [data-tag-max]>` — Chips mit „×", Vorschläge als An/Aus-Chips (zweiter Klick wählt ab); `shared/tag-input.js`, lädt die Shell. Das Feld trägt weiter „a, b, c". Nie ein Komma-Textfeld, nie eigene Chips |
 | Dateien hochladen, auch mehrere (seit 2026-09-29) | `<label class="drop-zone">` um `<input type="file" class="sr-only" multiple>`, beim Ziehen `.drag-over`; Liste darunter `ul.file-queue` mit Status-Etikett (Zeichen + Wort). Ist die Ablage die einzige Eingabe eines Werkzeugs (convert): `.drop-zone.drop-zone-lg` mit Titel `.drop-zone-title` (WZ-05). Keine app-eigene `.dropzone` |
 | 2–3 Werte, die man ständig umschaltet (Ansicht, Zeitraum) | Segmentknöpfe `.tabs.is-pills` |
-| Unterseiten eines Reiters (tickets › Einstellungen: Bereich → Unterseite) | leise Unterebene `.tabs.is-pills.is-sub` direkt unter der Reiterleiste: klein, rahmenlos, aktiv gefüllt + fett (seit Welle 3, TK-08). Nie gerahmte Pillen unter Unterstrich-Reitern; Katalog `#unterreiter` |
+| Unterseiten eines Reiters (tickets › Einstellungen: Bereich → Unterseite) | leise Unterebene `.tabs.is-pills.is-sub` direkt unter der Reiterleiste: klein, rahmenlos, aktiv gefüllt + fett (seit Welle 3, TK-08); am Handy wie `.tabs` eine Zeile zum Wischen mit Rand-Verlauf. Nie gerahmte Pillen unter Unterstrich-Reitern; Katalog `#unterreiter` |
 | Filter mit Mehrfachauswahl (Status, Gruppen) | Chips `.chip[aria-pressed]` |
 | Tags nur anzeigen (Schlagworte an einem Eintrag) | `<span class="tags"><span class="tag">…</span></span>` — neutral, Sans, nicht anklickbar (SY-05). Kann man danach filtern, ist es ein `.chip[aria-pressed]`. Keine `.tag-chip`/`.tag-badge`; know behält seine Kabel-Optik |
 | Inaktive/Archivierte einblenden | `<label class="switch-line"><input type="checkbox" role="switch"> Inaktive anzeigen (n)</label>` als letztes Element der Filterreihe (`.list-toolbar`/`.toolbar`/`.filter-bar`) — rückt von selbst nach rechts (WB-10). Nie ein eigener Knopf „Archiv“ oder ein Reiter dafür |
@@ -411,7 +413,7 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    dem `.row-link` ist der Kartentitel, „⋯" sitzt oben rechts. Eine Tabelle, die Tabelle bleiben
    muss (Matrix, Kalender), trägt `.no-cards` und steht in einem `.table-wrap`. Keine
    `min-width` auf `.data-table` für das Handy.
-2. **Reiter** (`.tabs`) und Chip-Reihen mit `.scroll-row` sind eine Zeile zum Wischen; der
+2. **Reiter** (`.tabs`, auch die leise Unterebene `.tabs.is-pills.is-sub`) und Chip-Reihen mit `.scroll-row` sind eine Zeile zum Wischen; der
    aktive Eintrag kommt ins Bild. Lange Filterleisten auf diese Weise flach halten. Liegt links oder
    rechts noch etwas außerhalb, zeigt ein **Rand-Verlauf** das an (seit Welle 3, RA-12): `shared/mobile.js`
    setzt `data-scroll-more="start|end"`, tokens.css 7c legt den Verlauf in `--scroll-fade` (Seite `--bg`, Karte
@@ -428,9 +430,10 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    Zeilenhöhe ändern (`tokens.css`, „Trefferfläche ohne Layout"; Katalog `#trefferflaeche`). Zentral für
    `summary`, `.card-head a` und `.crumb a`; ein `.row-link` hat die Zeile als Fläche (außerhalb einer Zeile
    `.hit-area`). Eigene kleine Links einer App tragen `.hit-area` (sites: Link-Spalte) — keine eigene `min-height`/Polster-Regel.
-   Grenze Pfad-Links: `.page-crumbs` (Arbeitsfläche) ist ausgenommen, und `.view-header .crumb` hat unter 640 px
-   `overflow: hidden` (Ellipse von vorn) — in beiden schneidet die Hülle jede Fläche ab. Am Handy bleiben Pfad-Links
-   deshalb so hoch wie ihre Zeile (15–19 px); lösbar nur über Zeilenhöhe/Abstand der Pfadzeile, nicht über `::after`.
+   Pfad-Links: `.view-header .crumb` und `.page-crumbs` kürzen unter 640 px mit `overflow: hidden` (Ellipse von vorn).
+   Dort weiten 13 px Polster oben und unten (mit gleich großem negativem Rand, Zeile und Abstände bleiben) den
+   Schneiderand, sodass die 44-px-Fläche der Links ganz trifft (seit W3-Nachzug; vorher 15–19 px). `.page-crumbs a`
+   bekommt das `::after` nur am Handy (auf dem Desktop kostete es die Subpixel-Glättung). Keine eigene Polster-Regel je App.
    Ebenso endet die Fläche am Rand einer `.table-wrap` (`overflow-x: auto`): Zeichenknöpfe am Tabellenrand bekommen
    `.is-touch` oder Zeilenpolster.
 7. **Tippziele** (seit Welle 3): unter 640 px bzw. mit Finger bekommen auch Zeichenknöpfe (`.btn-icon`, `.fav-star`,
@@ -467,6 +470,8 @@ Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
    `.kpi-label` (Wort) und optional `.kpi-meta`. Eine Kachel, die zählt, ist ein Link auf genau den
    Filter, den sie zählt. Das Zeichen vor dem Wort (✕ / !) setzt tokens.css — nicht ins Markup
    schreiben. Ein Ton nur, wenn er stimmt („Überfällig 0" ist kein Warnton, sondern `.is-quiet`).
+   Eine Abweichung tritt hervor: bei `st-crit`/`st-warn` ist die Zahl eine Stufe größer (`--fs-2xl`) und fett, in
+   derselben Zeilenhöhe wie die ruhige Zahl — Kacheln einer Reihe bleiben gleich hoch (seit W3-Nachzug, ID-03).
 2. **Eine Werkzeugleiste** statt mehrerer Filterreihen: `<form class="list-toolbar" role="search">`
    mit `.list-toolbar-filters` (Selects, `.segmented`, Chips), `.list-toolbar-search`
    (`<input type="search">`) und `.list-toolbar-actions` (Weitere Filter, Zurücksetzen nur bei
@@ -480,7 +485,10 @@ Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
    Zeilenmenü „⋯" statt als Knöpfe in jeder Zeile; die Titelspalte nimmt den Rest
    (`width: 100%; max-width: 0` + Ellipse).
 5. **Handy-Karten** mit Rollen: `data-card="title"` (Überschrift), `"status"` (Etikett rechts),
-   `"meta"` (eine Zeile mit „·"), `"hide"` (nur Desktop). Ziel ≤ 100 px je Eintrag. Tabellen mit
+   `"meta"` (eine Zeile mit „·"), `"hide"` (nur Desktop). Ziel ≤ 100 px je Eintrag. Wirklich leere Zellen
+   (`:empty`) blendet tokens.css auf der Karte aus; „—“ ist ein Wert und bekommt `data-card="hide"`. Offen: bricht die
+   Metazeile um, beginnt die neue Zeile mit „·“ (jede Metazelle ist ein eigenes Flex-Kind; ohne gemeinsame Hülle lässt
+   sich der Strich am Zeilenanfang nicht abschneiden, vgl. `.page-status`). Tabellen mit
    Rollen werden auf dem Handy immer zu Karten (mobile.js). Die Titelzelle darf Name plus Erklärung tragen
    (`<div class="text-xs fw-normal muted">` darunter, wie die Richtlinien-Tabellen) und füllt die Zeile, auch
    wenn kein `status` daneben steht. Eine Zelle ohne Rolle, die Text und ein Element nebeneinander enthält,
