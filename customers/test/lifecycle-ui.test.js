@@ -41,7 +41,7 @@ test("Schrittzeile: Zustand als Zeichen + Wort, passende Knöpfe, kein style=", 
     STEP({ key: "doku", mode: "check", required: true, skippable: false, state: "done", stateWord: "erledigt", sign: "✓", detail: "In doku vorhanden" }),
   ] }, true);
   assert.match(html, /class="data-table/);
-  assert.match(html, /– offen/);
+  assert.match(html, /○ offen/);
   assert.match(html, /✓ erledigt/);
   assert.match(html, /href="https:\/\/know\.example\.test\/\?from=/);
   assert.match(html, /data-onb-mark="wissen" data-state="done">Abhaken/);

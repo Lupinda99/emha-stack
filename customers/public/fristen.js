@@ -85,7 +85,7 @@
 
   function tableHtml(items) {
     return `<div class="table-wrap"><table class="data-table is-compact is-cards">
-      <caption class="sr-only">Fristen dieses Kunden aus allen Werkzeugen, nach Fälligkeit sortiert</caption>
+      <caption class="sr-only">Fristen dieses Kunden aus allen Apps, nach Fälligkeit sortiert</caption>
       <thead><tr><th scope="col">Art</th><th scope="col">Titel</th><th scope="col">Fällig</th><th scope="col">Resttage</th><th scope="col" class="row-menu-cell no-print"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${(Array.isArray(items) ? items : []).map(rowHtml).join("")}</tbody>
     </table></div>`;

@@ -108,7 +108,7 @@ async function openGroupsManager(onChange) {
   const body = overlay.querySelector("#gm-body");
   const draw = () => {
     body.innerHTML = `
-      <p class="muted m-0">Gruppen bündeln Kunden, zum Beispiel nach Vertrag oder Region. In doku lässt sich danach filtern. Ein Kunde kann in mehreren Gruppen sein.</p>
+      <p class="muted m-0">Gruppen bündeln Kunden, zum Beispiel nach Vertrag oder Region. In ${window.stack.appName("doku")} lässt sich danach filtern. Ein Kunde kann in mehreren Gruppen sein.</p>
       ${groupsCache.length ? `<div class="table-wrap"><table class="data-table is-compact">
         <caption class="sr-only">Kundengruppen</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Farbe</th><th scope="col">Kunden</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -121,7 +121,7 @@ async function openGroupsManager(onChange) {
       <form id="gm-new" class="field-row">
         <div class="field"><label for="gm-name">Neue Gruppe</label><input id="gm-name" type="text" maxlength="60" placeholder="z. B. Wartungsvertrag Gold" required></div>
         <div class="field"><label for="gm-color">Farbe</label>${colorSelect("gm-color", "grau")}</div>
-        <div class="field"><label class="sr-only" for="gm-create">Anlegen</label><button type="submit" class="btn btn-primary" id="gm-create">Anlegen</button></div>
+        <div class="field"><label class="sr-only" for="gm-create">Anlegen</label><button type="submit" class="btn btn-secondary" id="gm-create">Anlegen</button></div>
       </form>
       <p class="field-error form-error" hidden></p>`;
   };

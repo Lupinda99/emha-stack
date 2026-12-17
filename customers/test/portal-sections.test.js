@@ -160,7 +160,7 @@ test("Kundenakte: je Abschnitt ein zentraler Schalter, nur mit Recht, Status mit
   assert.match(js, /<label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="\$\{/);
   assert.match(js, /\/portal-sections`, \{ method: "PUT"/);
   // Ohne Recht nur die Anzeige (Wort, nicht nur Farbe).
-  assert.match(js, /portalSections\[[^\]]+\] \? "✓ an" : "– aus"/);
+  assert.match(js, /portalSections\[[^\]]+\] \? okText\("an"\) : offText\("aus"\)/);
   const field = js.slice(js.indexOf("function portalSectionsFieldHtml"), js.indexOf("function portalCardHtml"));
   assert.match(field, /can\("customers\.portal"\)[\s\S]{0,400}portal-section-toggle/);
   // Live-Befund Welle B: auch neben dem Schalter steht das Zustandswort (wie die Karte Automatik).

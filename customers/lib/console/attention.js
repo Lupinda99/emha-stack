@@ -20,6 +20,7 @@
 const { fanout, sanitizeAttentionItems, bySeverityThenSince } = require("./fanout");
 const { allowedWithCapability, moduleUrl } = require("./modules");
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { appName } = require("@emha/stack-core/app-names");
 const { circleKey, filterByCustomerRef } = require("./scope-filter");
 
 const TTL_MS = 30000;
@@ -115,11 +116,11 @@ function scrubItems(db, { env = process.env } = {}) {
     module: "customers",
     customer: null,
     object: { type: "datenschutz", label: `${row.n} Kontakt${row.n === 1 ? "" : "e"}`, url: `${base}/#/abgleich` },
-    problem: "Anonymisierung im Service Desk offen",
+    problem: `Anonymisierung im ${appName("tickets")} offen`,
     since: new Date(row.oldest).toISOString(),
     impact: noSecret
-      ? "Der Dienst-Schlüssel von customers (SERVICE_KEY_CUSTOMERS) fehlt — die DSGVO-Löschung erreicht den Service Desk nicht."
-      : `Seit ${days < 1 ? "heute" : `${days} Tag${days === 1 ? "" : "en"}`} nicht bestätigt — Service Desk nicht erreichbar? Der tägliche Lauf versucht es erneut.`,
+      ? `Der Dienst-Schlüssel (SERVICE_KEY_CUSTOMERS) fehlt — die DSGVO-Löschung erreicht ${appName("tickets")} nicht.`
+      : `Seit ${days < 1 ? "heute" : `${days} Tag${days === 1 ? "" : "en"}`} nicht bestätigt — ${appName("tickets")} nicht erreichbar? Der tägliche Lauf versucht es erneut.`,
     owner: null,
     ownerName: null,
     action: { label: "Abgleich öffnen", url: `${base}/#/abgleich` },
