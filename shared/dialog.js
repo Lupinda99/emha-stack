@@ -890,3 +890,29 @@
   document.addEventListener("input", clear);
   document.addEventListener("change", clear);
 })();
+
+// ----------------------------------------------------------------------------
+// Fokus über eine laufende Anfrage halten (Vorschau Design-Welle 2)
+// ----------------------------------------------------------------------------
+// Viele Apps sperren den Absende-Knopf, solange die Anfrage läuft (disabled). Ein gesperrter Knopf
+// verliert den Fokus an <body>; schlug die Anfrage fehl, mussten Tastaturnutzer von vorn tabben (go
+// Erstellen, labels Erzeugen, sites Anlegen). Wird der Knopf wieder frei und steht der Fokus noch auf
+// <body>, geht er an den Knopf zurück. Hat die App ihn inzwischen woandershin gesetzt (Feld mit Fehler,
+// Erfolgsmeldung, neue Ansicht), bleibt er dort.
+(function () {
+  "use strict";
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  var held = null;
+  function idle() { var a = document.activeElement; return !a || a === document.body || a === document.documentElement; }
+  new MutationObserver(function (records) {
+    for (var i = 0; i < records.length; i++) {
+      var el = records[i].target;
+      if (el.disabled) {
+        if (el === document.activeElement) held = el;
+      } else if (el === held) {
+        held = null;
+        if (el.isConnected && idle()) el.focus({ preventScroll: true });
+      }
+    }
+  }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["disabled"] });
+})();
