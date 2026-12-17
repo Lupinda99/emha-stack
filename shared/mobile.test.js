@@ -52,3 +52,14 @@ test("hasCardRoles: nur Tabellen mit data-card-Zellen im Körper", () => {
   assert.equal(hasCardRoles(table(false)), false);
   assert.equal(hasCardRoles({ tBodies: [] }), false);
 });
+
+// W3 Punkt 11 (RA-12): Rand-Verlauf – welche Seite der Reihe noch etwas verbirgt.
+test("scrollEdges: kein Überlauf → leer; Anfang → end; Mitte → start end; Ende → start (1 px Spiel)", () => {
+  const { scrollEdges } = loadStackMobile();
+  assert.equal(scrollEdges(0, 343, 343), "");
+  assert.equal(scrollEdges(0, 343, 344), "", "1 px Rundung ist kein Überlauf");
+  assert.equal(scrollEdges(0, 343, 378), "end");
+  assert.equal(scrollEdges(130, 343, 567), "start end");
+  assert.equal(scrollEdges(224, 343, 567), "start");
+  assert.equal(scrollEdges(223.5, 343, 567), "start", "halbe Pixel am Ende zählen als Ende");
+});

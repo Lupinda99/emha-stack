@@ -15,7 +15,8 @@
 //    Tabelle immer zur Karte: Überschrift, Etikett rechts, eine Metazeile — Gestaltung in
 //    tokens.css 7c. Ohne data-card bleibt alles wie oben.
 // 2. Reiterleisten und .scroll-row-Reihen wischt man waagerecht (tokens.css); der aktive
-//    Eintrag wird ins Bild geholt, sobald er wechselt.
+//    Eintrag wird ins Bild geholt, sobald er wechselt. Liegt links oder rechts noch etwas außerhalb,
+//    zeigt ein Rand-Verlauf das an (data-scroll-more, seit Welle 3) – auch an scrollenden .segmented.
 // ============================================================================
 (function () {
   "use strict";
@@ -126,6 +127,43 @@
   const shown = new WeakMap();
   const lastScroll = new Map();
   const wired = new WeakSet();
+  // Rand-Verlauf (W3 Punkt 11, RA-12): eine Reihe, die waagerecht weitergeht, lief „stumm“ aus dem Bild – nur der
+  // angeschnittene letzte Eintrag verriet es (pass: „Übergabe-Zett“). Die Reihe bekommt data-scroll-more="start end"
+  // (je nachdem, auf welcher Seite noch etwas liegt); tokens.css 7c legt dort einen Verlauf über den Rand. Ohne
+  // Überlauf fehlt das Attribut. 1 px Spiel gegen Rundung.
+  function scrollEdges(left, client, width) {
+    if (!(width > client + 1)) return "";
+    const more = [];
+    if (left > 1) more.push("start");
+    if (left + client < width - 1) more.push("end");
+    return more.join(" ");
+  }
+  function markEdges(row, el) {
+    const v = scrollEdges(el.scrollLeft, el.clientWidth, el.scrollWidth);
+    if (v) {
+      if (row.getAttribute("data-scroll-more") !== v) row.setAttribute("data-scroll-more", v);
+      // Der Verlauf ist ein Flex-Kind: die Lücke der Reihe (gap) käme sonst zur Scrollbreite dazu.
+      const gap = getComputedStyle(row).columnGap;
+      if (gap && gap !== "normal" && row.style.getPropertyValue("--scroll-gap") !== gap) row.style.setProperty("--scroll-gap", gap);
+    }
+    else if (row.hasAttribute("data-scroll-more")) row.removeAttribute("data-scroll-more");
+  }
+  function clearEdges() {
+    for (const row of document.querySelectorAll("[data-scroll-more]")) row.removeAttribute("data-scroll-more");
+  }
+  // Segmentleisten, die eine App scrollen lässt (dashboard Apps-Filter): nur der Rand-Verlauf, kein Zentrieren
+  // (eine Mehrfach-/Filterauswahl hat keinen „aktiven Reiter“).
+  function fitSegments() {
+    for (const row of document.querySelectorAll(".segmented")) {
+      const ox = getComputedStyle(row).overflowX;
+      if (ox !== "auto" && ox !== "scroll") { if (row.hasAttribute("data-scroll-more")) row.removeAttribute("data-scroll-more"); continue; }
+      if (!wired.has(row)) {
+        wired.add(row);
+        row.addEventListener("scroll", () => markEdges(row, row), { passive: true });
+      }
+      markEdges(row, row);
+    }
+  }
   function fitTabs() {
     for (const row of document.querySelectorAll(".tabs:not(.is-pills), .scroll-row")) {
       const el = scroller(row);
@@ -133,8 +171,9 @@
       if (!wired.has(el)) {
         wired.add(el);
         if (lastScroll.has(key)) el.scrollLeft = lastScroll.get(key);
-        el.addEventListener("scroll", () => lastScroll.set(key, el.scrollLeft), { passive: true });
+        el.addEventListener("scroll", () => { lastScroll.set(key, el.scrollLeft); markEdges(row, el); }, { passive: true });
       }
+      markEdges(row, el);
       const active = row.querySelector('.tab-btn.active, .tab-btn[aria-selected="true"], [aria-current="page"]');
       // Neu zentrieren, wenn der aktive Reiter wechselt ODER die Reihe breiter wird (Zähler an den Reitern kommen
       // oft erst nach dem Laden dazu und schieben den aktiven Reiter aus dem Bild: doku-RMM-Einstellungen, 390 px).
@@ -145,6 +184,7 @@
       const a = active.getBoundingClientRect();
       const b = el.getBoundingClientRect();
       if (a.width && (a.right > b.right || a.left < b.left)) el.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+      markEdges(row, el);
     }
   }
 
@@ -158,6 +198,7 @@
       pending = 0;
       fitTables();
       fitTabs();
+      fitSegments();
     });
   }
   const observer = new MutationObserver(schedule);
@@ -168,6 +209,7 @@
     } else {
       observer.disconnect();
       unfitTables();
+      clearEdges();
     }
   }
 
@@ -181,5 +223,5 @@
   else start();
 
   // _test: reine Hilfsfunktionen für shared/mobile.test.js (kein Teil der Schnittstelle).
-  window.stackMobile = { refresh: schedule, _test: { headText, hasCardRoles } };
+  window.stackMobile = { refresh: schedule, _test: { headText, hasCardRoles, scrollEdges } };
 })();

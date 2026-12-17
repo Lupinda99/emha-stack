@@ -128,3 +128,26 @@ test("ok ist leise: .st-text.is-quiet gedämpft ohne Pille, .kpi.is-quiet ohne S
   assert.ok(katalog.includes('id="ok-leise"') && katalog.includes('class="kpi is-quiet"'), "Katalog #ok-leise");
   assert.match(playbook, /\*\*0 ist nie grün\*\*/);
 });
+
+// --- Punkt 11: Reiterleisten am Handy mit Rand-Verlauf (RA-12) -------------------------------------------------------
+test("Rand-Verlauf: data-scroll-more → klebendes Pseudoelement ohne Platz und ohne Tipp, nur unter 640 px", () => {
+  const i = tokens.indexOf("/* Rand-Verlauf (W3 Punkt 11");
+  assert.ok(i > 0);
+  // steht im Handy-Block (die letzte @media davor ist max-width: 640px)
+  const before = tokens.slice(0, i);
+  assert.match(before.slice(before.lastIndexOf("@media")), /^@media \(max-width: 640px\)/);
+  const b = tokens.slice(i, tokens.indexOf("--scroll-fade: var(--card); }", i));
+  assert.match(b, /\[data-scroll-more~="end"\]::after/);
+  assert.match(b, /\[data-scroll-more~="start"\]::before/);
+  assert.match(b, /position: sticky;/);
+  assert.match(b, /pointer-events: none;/);
+  assert.match(b, /margin-left: calc\(-2rem - var\(--scroll-gap, 0px\)\);/);
+  assert.match(b, /margin-right: calc\(-2rem - var\(--scroll-gap, 0px\)\);/);
+  assert.doesNotMatch(b, /mask/);
+  const mobile = read("shared", "mobile.js");
+  assert.match(mobile, /setAttribute\("data-scroll-more", v\)/);
+  assert.match(mobile, /setProperty\("--scroll-gap", gap\)/);
+  assert.match(mobile, /clearEdges\(\);/, "über 640 px kein Attribut");
+  assert.ok(katalog.includes('id="reiter-handy"'));
+  assert.match(playbook, /\*\*Rand-Verlauf\*\*/);
+});

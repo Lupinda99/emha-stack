@@ -652,6 +652,22 @@ Ohne Gruppen-Hülle: &lt;p class="tab-group-label"&gt; erzwingt nur einen Umbruc
 Reiter mit eigener Adresse: wireTablist(leiste, onActivate, { hash: true })   (shared/tablist.js)</pre>
     </div>
 
+    <h3 id="reiter-handy">Am Handy: eine Zeile zum Wischen, mit Rand-Verlauf</h3>
+    <p>Unter 640 px ist eine Reiterleiste (und <code>.scroll-row</code>) eine Zeile, die man waagerecht wischt; der aktive
+       Reiter kommt ins Bild. Liegt links oder rechts noch etwas außerhalb, setzt <code>shared/mobile.js</code>
+       <code>data-scroll-more="start|end"</code> und ein Verlauf in der Grundfarbe zeigt die Fortsetzung an (seit Welle 3;
+       vorher lief „Übergabe-Zettel“ in pass stumm aus dem Bild). Dasselbe an einer <code>.segmented</code>, die die App
+       scrollen lässt. Zum Ausprobieren dieses Fenster schmal ziehen:</p>
+    <div class="demo block">
+      <div class="tabs" role="tablist" aria-label="Beispiel am Handy">
+        <button class="tab-btn" role="tab" aria-selected="true">Generator</button>
+        <button class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Prüfer</button>
+        <button class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Einmal-Link</button>
+        <button class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Übergabe-Zettel</button>
+        <button class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Verlauf</button>
+      </div>
+    </div>
+
     <h3 id="unterreiter">Unterebene — leise Pillen unter den Bereichsreitern (<code>.is-sub</code>)</h3>
     <p>Hat ein Reiter selbst Unterseiten (tickets › Einstellungen: Bereich → Unterseite), stehen sie als
        <code>.tabs.is-pills.is-sub</code> eng unter der Reiterleiste: klein, rahmenlos, der aktive Eintrag als gefüllte

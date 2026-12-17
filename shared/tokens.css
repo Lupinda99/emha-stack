@@ -3383,6 +3383,33 @@ button.row-link {
   .tabs:not(.is-pills) > .tab-btn,
   .scroll-row > * { flex: 0 0 auto; white-space: nowrap; }
   .tabs:not(.is-pills) > .tab-btn { padding-inline: var(--space-1); }
+  /* Rand-Verlauf (W3 Punkt 11, RA-12): liegt links/rechts noch etwas außerhalb, setzt mobile.js
+     data-scroll-more="start|end" an die Reihe; ein klebendes Pseudoelement legt dort einen Verlauf in die
+     Grundfarbe über den Rand. Nimmt keinen Platz (negativer Rand = Breite + Lücke der Reihe, --scroll-gap setzt
+     mobile.js aus column-gap), fängt keinen Tipp
+     (pointer-events: none). Keine Maske: die blendete auch ein aufgeklapptes Menü aus (siehe oben).
+     Grundfarbe: --scroll-fade, Seite = --bg, in einer Karte --card. */
+  :where(.tabs, .scroll-row, .segmented)[data-scroll-more~="end"]::after,
+  :where(.tabs, .scroll-row, .segmented)[data-scroll-more~="start"]::before {
+    content: "";
+    position: sticky;
+    z-index: 2;
+    flex: 0 0 2rem;
+    align-self: stretch;
+    pointer-events: none;
+  }
+  :where(.tabs, .scroll-row, .segmented)[data-scroll-more~="end"]::after {
+    right: 0;
+    margin-left: calc(-2rem - var(--scroll-gap, 0px));
+    background: linear-gradient(to right, transparent, var(--scroll-fade, var(--bg)) 85%);
+  }
+  :where(.tabs, .scroll-row, .segmented)[data-scroll-more~="start"]::before {
+    left: 0;
+    margin-right: calc(-2rem - var(--scroll-gap, 0px));
+    background: linear-gradient(to left, transparent, var(--scroll-fade, var(--bg)) 85%);
+  }
+  :where(.card) { --scroll-fade: var(--card); }
+  :where(.segmented) { --scroll-fade: var(--card); }
 
   /* Karten aus Tabellen (.is-cards, von Hand oder von mobile.js gesetzt):
      Die Zelle mit dem Zeilenlink ist der Titel der Karte — ohne Beschriftung,

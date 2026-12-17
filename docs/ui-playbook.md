@@ -412,7 +412,11 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    muss (Matrix, Kalender), trägt `.no-cards` und steht in einem `.table-wrap`. Keine
    `min-width` auf `.data-table` für das Handy.
 2. **Reiter** (`.tabs`) und Chip-Reihen mit `.scroll-row` sind eine Zeile zum Wischen; der
-   aktive Eintrag kommt ins Bild. Lange Filterleisten auf diese Weise flach halten.
+   aktive Eintrag kommt ins Bild. Lange Filterleisten auf diese Weise flach halten. Liegt links oder
+   rechts noch etwas außerhalb, zeigt ein **Rand-Verlauf** das an (seit Welle 3, RA-12): `shared/mobile.js`
+   setzt `data-scroll-more="start|end"`, tokens.css 7c legt den Verlauf in `--scroll-fade` (Seite `--bg`, Karte
+   `--card`) darüber — auch an einer `.segmented`, die die App waagerecht scrollen lässt (dashboard Apps-Filter).
+   Keine eigene Blende, keine Maske.
 3. **Eingabefelder** haben auf dem Handy 16 px Schrift (sonst zoomt iOS beim Antippen),
    Ankreuzfelder 20 px, Beschriftungen als Klickfläche 44 px hoch — zentral, nicht je App.
 4. **Unten rechts schwebt der Assistent.** `main` hat deshalb auf dem Handy unten Luft; eigene
