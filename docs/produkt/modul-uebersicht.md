@@ -1,8 +1,8 @@
-# Modulübersicht für Vertrieb und Entscheider
+# App-Übersicht für Vertrieb und Entscheider
 
 Stand 2026-09-26. Zielgruppe: Geschäftsführung und Vertrieb eines IT-Systemhauses, das den Stack
-unter eigener Marke einsetzen will. Jede Aussage hier ist am Code oder an den Modul-Handbüchern
-geprüft; was ein Modul nicht kann, steht unter „Nicht enthalten“.
+unter eigener Marke einsetzen will. Jede Aussage hier ist am Code oder an den App-Handbüchern
+geprüft; was eine App nicht kann, steht unter „Nicht enthalten“.
 
 Der Stack ist ein selbst gehostetes Werkzeugpaket für IT-Systemhäuser: rund 27 Docker-Container
 (Reverse Proxy mit automatischem TLS, Postgres, Authentik als Single-Sign-On, 16 Fachmodule, dazu
@@ -11,7 +11,7 @@ einzigen Server laufen. Nach der Installation erscheint alles unter der eigenen 
 (`<modul>.kunde.de`) mit eigenem Namen, Logo und Akzentfarbe — der Hersteller ist für Mitarbeiter
 und Endkunden des Systemhauses nicht sichtbar (Ausnahme: siehe doku, Windows-Agent).
 Alle Daten bleiben auf diesem Server; nach außen gehen nur die Domainnamen für Let's Encrypt und,
-falls der Betreiber die Schlüssel setzt, die in den Modulen genannten optionalen Fremddienste.
+falls der Betreiber die Schlüssel setzt, die bei den Apps genannten optionalen Fremddienste.
 
 Begriffe: **Techniker** = Mitarbeiter des Systemhauses, **Vertrieb** = dessen Vertrieb/Geschäftsführung,
 **Endkunde** = Kunde des Systemhauses (ohne Login im Stack, erreicht nur die als „öffentlich“
@@ -22,8 +22,8 @@ markierten Teile über einen Link).
 ## customers — Zentraler Kundenstamm
 
 **Einzeiler:** Eine Kundenakte für den ganzen Stack: Stammdaten, Ansprechpartner, Tags und Notizen
-stehen einmal und werden von allen anderen Modulen mitbenutzt, samt Cockpit-Kacheln, die live
-zeigen, was jedes Modul zu einem Kunden weiß.
+stehen einmal und werden von allen anderen Apps mitbenutzt, samt Cockpit-Kacheln, die live
+zeigen, was jede App zu einem Kunden weiß.
 
 **Für wen:** jeder angemeldete Nutzer (ansehen, anlegen, ändern, Ansprechpartner pflegen); Löschen
 (Papierkorb), Wiederherstellen, endgültiges Löschen, Zusammenführen, CSV-Import und Freischalten
@@ -41,31 +41,31 @@ des Kundenportals sind Administratoren vorbehalten. Rechte im Übrigen über Rol
   mit Magic-Link, Sitzungen beenden
 - **Abrechnungsstamm**: Debitorennummer, DATEV-Debitorenkonto, Zahlungsziel, abweichende
   Rechnungsadresse, lexoffice-/sevDesk-Kontakt-Id, Steuerfall (Inland/EU-Reverse-Charge/Drittland)
-- Cockpit je Kundenakte: eine Kachel pro angebundenem Modul mit Zahlen und Link (z. B. „Offene
-  Tickets 3"); antwortet ein Modul nicht innerhalb von 3 Sekunden, steht dort „nicht erreichbar"
+- Cockpit je Kundenakte: eine Kachel pro angebundener App mit Zahlen und Link (z. B. „Offene
+  Tickets 3"); antwortet eine App nicht innerhalb von 3 Sekunden, steht dort „nicht erreichbar"
   statt die Seite zu blockieren
 - **„Kunde abbauen (Kündigung)“**: Checkliste vor dem Papierkorb (Daten-Export, Übergabe der
   Kennwörter mit Protokoll, Abrechnung, Agenten entfernen/deinstallieren, Registrierungs-Profile
   widerrufen)
 - Papierkorb (Deaktivieren) mit automatischer endgültiger Löschung nach einer Frist (Vorgabe
   30 Tage, 7–365 Tage einstellbar) oder sofort von Hand durch einen Administrator; jedes
-  angebundene Modul entfernt beim nächsten Abgleich seine Daten zu diesem Kunden unwiderruflich mit
+  angebundene App entfernt beim nächsten Abgleich seine Daten zu diesem Kunden unwiderruflich mit
 - **Ansprechpartner-Papierkorb**: ein entfernter Kontakt lässt sich bis zur Frist wiederherstellen,
   danach wird er **anonymisiert** statt gelöscht (Name „Ehemaliger Kontakt“) — auch rückwirkend im
   Service Desk und im Kundenportal (`CONTACT_SCRUB_SECRET`); DSGVO-Auskunft je Person als JSON
 - Zusammenführen von Dubletten mit Vorschau, was passiert; CSV-Import (Dublettenprüfung,
   überschreibt nie Bestehendes) und -Export
-- Jedes andere Modul hält nur einen lokalen Zwischenspeicher (Cache) und gleicht alle 60 Sekunden
-  ab; ohne den Kundenstamm läuft jedes Modul unverändert mit einer rein lokalen Kundenliste weiter
+- Jede andere App hält nur einen lokalen Zwischenspeicher (Cache) und gleicht alle 60 Sekunden
+  ab; ohne den Kundenstamm läuft jede App unverändert mit einer rein lokalen Kundenliste weiter
 
-**Öffentliche/kundenseitige Teile:** keine (das Kundenportal ist ein eigenes Modul, siehe unten).
+**Öffentliche/kundenseitige Teile:** keine (das Kundenportal ist eine eigene App, siehe unten).
 
 **Benötigte Fremddienste:** keine.
 
 **Vergleichbare Produkte:** die Kundenstammdaten-Bausteine von Autotask, HaloPSA oder ConnectWise
-PSA, hier als eigener, von allen Modulen gemeinsam genutzter Dienst statt als Modulfunktion.
+PSA, hier als eigener, von allen Apps gemeinsam genutzter Dienst statt als Funktion einer App.
 
-**Nicht enthalten:** keine Verträge, Geräte oder Dateien (die bleiben im zuständigen Modul), kein
+**Nicht enthalten:** keine Verträge, Geräte oder Dateien (die bleiben in der zuständigen App), kein
 eigener E-Mail-Versand (läuft über settings), kein Rückgängig beim endgültigen Löschen, bei der
 Anonymisierung eines Kontakts oder beim Zusammenführen.
 
@@ -357,7 +357,7 @@ Heartbeat-Ping `…/h/<token>`.
 **Benötigte Fremddienste:** keine. `STATUS_SMTP_*` optional für E-Mail-Alarme (auf Port 587 wird
 STARTTLS erzwungen). Hinweis: viele Hoster sperren ausgehenden Port 25 — Relay über 587/465 nutzen.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** kein Datenexport aus der Oberfläche, keine Alarme per SMS/Push, keine
 Rechte je Kunde innerhalb der App.
@@ -389,7 +389,7 @@ Lesen, inkl. Anhänge).
 **Benötigte Fremddienste:** `ANTHROPIC_API_KEY` für Strukturierung und Assistent; ohne Schlüssel
 meldet die Funktion „nicht konfiguriert“, Erfassung über Vorlagen und Import bleibt möglich.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul);
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App);
 Dokumentationsplattformen wie IT Glue und Hudu bringen eigene Wissensartikel mit.
 
 **Nicht enthalten:** ohne KI-Schlüssel keine automatische Strukturierung — der Erfassungsweg ist
@@ -420,7 +420,7 @@ Gesamt-Check, Batch, Verlauf und PDF-Bericht.
 **Benötigte Fremddienste:** keine Schlüssel. Die Abfragen selbst gehen naturgemäß nach außen (DNS,
 Whois, Zielhosts); GeoIP läuft lokal.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** keine dauerhafte Überwachung mit Alarmen — dafür ist `status` zuständig
 (lookup verweist dorthin); die SSL-Watchlist in lookup bleibt eine einfache Liste.
@@ -446,7 +446,7 @@ anfordern; Vorschau, ZIP, QR-Code, Papierkorb.
 
 **Benötigte Fremddienste:** keine. `SHARE_SMTP_*` optional für Benachrichtigungen.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** kein dauerhafter Kundenordner/Sync, keine Ende-zu-Ende-Verschlüsselung
 (Dateien liegen im Klartext im Volume), keine Virenprüfung.
@@ -500,7 +500,7 @@ Kunden-Bibliothek.
 **Benötigte Fremddienste:** `ELEVENLABS_API_KEY` oder `AZURE_SPEECH_KEY`/`AZURE_SPEECH_REGION`
 optional (senden den Ansagetext an den Anbieter). Ohne beides läuft Piper lokal ohne Netzzugriff.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** keine Anbindung an Telefonanlagen (Datei wird manuell eingespielt), keine
 Stimmklon-Funktion, Piper nur mit den zwei mitgelieferten Stimmen.
@@ -526,7 +526,7 @@ Nachrichten, Datenformate und Zeichensätze serverseitig umwandeln — ohne Frem
 
 **Benötigte Fremddienste:** keine; alle Werkzeuge liegen im Image (deshalb der höhere RAM-Bedarf).
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** zustandslos — keine Ablage, kein Verlauf, keine Stapelverarbeitung über
 Ordner; Video nur in den angebotenen Zielformaten.
@@ -554,7 +554,7 @@ Pixel und Beacons.
 
 **Benötigte Fremddienste:** keine (GeoIP lokal).
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** **Mailing-Versand ist nicht gebaut** — der Reiter „Mailings“ legt Entwürfe an,
 ein Senden gibt es nicht; keine A/B-Tests, keine Link-Domains je Kunde.
@@ -580,7 +580,7 @@ WLAN, vCard, Text) einzeln, als Serie oder per CSV, auf Bogen-, Band- und Rollen
 
 **Benötigte Fremddienste:** keine.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** Etiketteninhalte werden nicht gespeichert (nur Vorlagen); keine Anbindung an
 das doku-Inventar; kein Direktdruck auf Netzwerkdrucker.
@@ -611,7 +611,7 @@ TLS, optionalem Passwortschutz und einer SSO-geschützten Verwaltungsoberfläche
 **Benötigte Fremddienste:** keine. Voraussetzung: zusätzlicher Wildcard-DNS-Eintrag
 `*.sites.<domain>`.
 
-**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
+**Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandene App).
 
 **Nicht enthalten:** kein Datei-Upload in der Oberfläche — Website-Dateien kommen per
 Serverzugriff auf den Host; kein Baukasten, kein CMS.
@@ -652,7 +652,7 @@ Abgleich mit Authentik-Feldern.
 
 ## settings — Einstellungen für den ganzen Stack
 
-**Einzeiler:** Die eine Stelle, an der ein Administrator einrichtet, was alle Module gemeinsam
+**Einzeiler:** Die eine Stelle, an der ein Administrator einrichtet, was alle Apps gemeinsam
 nutzen: Firmendaten, E-Mail-Konnektor (Versand und Eingang), Benutzer & Rechte, Rollen,
 Microsoft 365 und Buchhaltungs-Anbindung; jeder Nutzer pflegt hier seine eigenen
 Benachrichtigungen.
@@ -743,9 +743,9 @@ ohne Portal-Zugang bestehen. Go-Live-Gate: ZAP-Baseline und Playwright-Abnahme b
 - **Dashboard** (`https://<domain>`): Kachelübersicht mit Suche und „Zuletzt verwendet“, Kontomenü
   mit Profil, Passwort ändern, Admin-Panel (nur Superuser), Abmelden. Kacheln werden nicht nach
   Gruppenrechten gefiltert; ein Nutzer ohne Recht sieht die Kachel und wird vom SSO abgewiesen.
-- **SSO (Authentik)**: ein Login für alle Module außer dem Kundenportal, MFA (TOTP) beim ersten
+- **SSO (Authentik)**: ein Login für alle Apps außer dem Kundenportal, MFA (TOTP) beim ersten
   Login erzwungen, Brute-Force-Schutz, gestaltete Anmeldeseite in der eigenen Marke. Gruppen
-  `admins` (alles) und `tool-<modul>` (Zugang zu einem Modul) regeln, wer eine App überhaupt
+  `admins` (alles) und `tool-<modul>` (Zugang zu einer App) regeln, wer eine App überhaupt
   öffnen darf.
 - **Rollen** (seit 2026-09-25, Einstellungen → Rollen): regeln, was ein Nutzer *innerhalb* einer
   App darf — feiner als die alten Gruppen, serverseitig geprüft, für praktisch jede App mit
@@ -753,11 +753,11 @@ ohne Portal-Zugang bestehen. Go-Live-Gate: ZAP-Baseline und Playwright-Abnahme b
   emergency, status, lookup, go, share, pass). Nutzer ohne eigene Rolle bekommen die anpassbare
   Standard-Rolle; seit dem 26.09 zählen Zugangsdaten sehen/ändern und „Alles exportieren“ in doku
   nicht mehr dazu.
-- **Benachrichtigungs-Glocke** in jeder App: „Heute“ (was quer über alle Module fällig oder
+- **Benachrichtigungs-Glocke** in jeder App: „Heute“ (was quer über alle Apps fällig oder
   überfällig ist — SLA-Fristen, Lizenzen, RMM-/Monitoring-Alarme, Runbook-Durchläufe, fällige
   Prüfungen) und „Posteingang“ (persönliche Meldungen); je Ereignis getrennt einstellbar für Mail
   und Posteingang (Einstellungen → Mein Konto).
-- **KI-Assistent-Widget** in allen Modulen außer know (know hat einen eigenen): schlägt Aktionen
+- **KI-Assistent-Widget** in allen Apps außer know (know hat einen eigenen): schlägt Aktionen
   vor, führt sie erst nach Bestätigung aus. Braucht `ANTHROPIC_API_KEY`; ohne Schlüssel meldet
   es sich als nicht verfügbar.
 - **Fernsteuerung**: MeshCentral als eigener Dienst hinter `remote.<domain>`, aus der
@@ -765,12 +765,12 @@ ohne Portal-Zugang bestehen. Go-Live-Gate: ZAP-Baseline und Playwright-Abnahme b
 
 ---
 
-## Modul × Fremddienst × Datenhaltung × öffentlich erreichbar
+## App × Fremddienst × Datenhaltung × öffentlich erreichbar
 
 Datenhaltung: PG = eigene Postgres-Datenbank, SQ = SQLite im Docker-Volume, F = Dateien im Volume,
-– = zustandslos. „Optional“ heißt: ohne den Schlüssel läuft das Modul, nur die genannte Funktion fehlt.
+– = zustandslos. „Optional“ heißt: ohne den Schlüssel läuft die App, nur die genannte Funktion fehlt.
 
-| Modul | Fremddienst (optional) | Was dorthin geht | Datenhaltung | Öffentlich erreichbar |
+| App | Fremddienst (optional) | Was dorthin geht | Datenhaltung | Öffentlich erreichbar |
 |---|---|---|---|---|
 | customers | keine | – | SQ | nein |
 | doku | Anthropic, Microsoft 365 (über settings) | Chatnachricht + sichtbarer Kontext (nur Assistent); M365-Zugriffstoken bleiben in settings | PG + F (Uploads) | nein (Agent-API für eigene Agenten, MeshCentral für Fernsteuerung) |
@@ -799,7 +799,7 @@ Datenhaltung: PG = eigene Postgres-Datenbank, SQ = SQLite im Docker-Volume, F = 
 
 **Server:** ein Ubuntu-24.04-Server (eigen oder gemietet), empfohlen 4 vCPU, 8 GB RAM, 80 GB
 Platte; Docker Engine ≥ 24 mit Compose v2; Ports 80 und 443 von außen erreichbar; DNS: A-Record
-für `<domain>` und Wildcard `*.<domain>` auf den Server, für das Modul sites zusätzlich
+für `<domain>` und Wildcard `*.<domain>` auf den Server, für die App sites zusätzlich
 `*.sites.<domain>`. Interne Netze ohne öffentliches DNS werden vom Installer derzeit nicht
 unterstützt (kein Zertifikat ohne öffentliche Auflösung).
 
@@ -807,8 +807,8 @@ unterstützt (kein Zertifikat ohne öffentliche Auflösung).
 prüft Voraussetzungen ohne Änderung, `./install.sh --domain … --brand-name … --admin-email …`
 erzeugt Secrets, baut alle Images (10–15 Minuten davon entfallen auf convert und speak), legt
 Datenbanken an, wendet die SSO-Blueprints an und legt den ersten Administrator an. Mit `--demo`
-werden drei fiktive Beispielkunden in 13 Modulen eingespielt (idempotent, für Vorführungen; jedes
-Modul mit eigenem Datenbestand hat ein `seed-demo.js`, `--dry-run`/`--help`).
+werden drei fiktive Beispielkunden in 13 Apps eingespielt (idempotent, für Vorführungen; jede
+App mit eigenem Datenbestand hat ein `seed-demo.js`, `--dry-run`/`--help`).
 Der Installer ist mit 95 Funktionstests abgedeckt; ein dokumentierter Probelauf auf einem
 frischen Server steht noch aus.
 
@@ -825,11 +825,11 @@ Ausbauschritt empfiehlt sich eine zweite, unabhängige Kopie (z. B. Storage Box)
 Abholrechner. Der Verschlüsselungsschlüssel von doku steht nur in `.env` — ohne diese Datei sind
 die Zugangsdaten unwiederbringlich.
 
-**SSO/MFA/Rollen:** Authentik als zentrale Anmeldung für alle Module außer dem Kundenportal, MFA
+**SSO/MFA/Rollen:** Authentik als zentrale Anmeldung für alle Apps außer dem Kundenportal, MFA
 (Authenticator-App) für jeden Nutzer erzwungen, Brute-Force-Sperre, Anmeldeseite in eigener Marke.
 App-Zugang über Gruppen im Authentik-Admin, feinere Rechte innerhalb einer App über **Rollen**
 (Einstellungen → Rollen, seit 25.09). Das **Kundenportal** ist ein zweiter, separater Nutzerkreis
-für Endkunden ohne Authentik-Konto (Magic-Link je Ansprechpartner, siehe Modul portal). Passwort-
+für Endkunden ohne Authentik-Konto (Magic-Link je Ansprechpartner, siehe App portal). Passwort-
 Reset per E-Mail ist für Mitarbeiter nicht eingerichtet — ein Reset läuft über den Administrator.
 
 **Branding:** Domain, Name, Wortmarke und Slogan in `.env`; Logo, Favicon und Akzentfarbe als
