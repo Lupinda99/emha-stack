@@ -73,6 +73,7 @@ function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME 
   .file-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; }
   .file-row-size { color: var(--muted); font-size: 0.78rem; }
   .file-row-actions { display: flex; gap: 0.4rem; flex-shrink: 0; }
+  .file-row-actions .btn-icon { min-width: 44px; min-height: 44px; border-color: var(--control-border); }
   .file-list { margin: 0.8rem 0; text-align: left; }
   .zip-btn { width: 100%; margin: 0.6rem 0 0.2rem; }
   .qr-wrap { text-align: center; margin-top: 1rem; }
