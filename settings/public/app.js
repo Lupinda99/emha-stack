@@ -560,7 +560,7 @@
     if (e.level === "error") return '<span class="badge st-crit">! Problem</span>';
     if (e.locked) return '<span class="badge st-warn">! Werte unlesbar</span>';
     if (e.rotationPending) return '<span class="badge st-warn">! Umschlüsselung ausstehend</span>';
-    return '<span class="badge st-ok">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
+    return '<span class="st-text st-ok is-quiet">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
   }
   function encryptionCallout(e) {
     if (!e || e.level === "ok") return "";
@@ -1160,6 +1160,8 @@
     return [...customersFields].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || a.label.localeCompare(b.label, "de"));
   }
 
+  const rowMenuBtn = (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "");
+
   function renderFieldList() {
     const list = document.getElementById("field-list");
     if (!list) return;
@@ -1171,14 +1173,14 @@
     list.innerHTML =
       '<ul class="list tag-rows">' +
       sorted.map((f, i) => (
-        '<li class="list-row" data-index="' + i + '">' +
+        '<li class="list-row" data-row-menu="" data-index="' + i + '">' +
         '<span class="tag-row-main"><strong>' + escapeHtml(f.label) + '</strong>' +
         '<span class="muted small">' + escapeHtml(FIELD_TYPE_LABELS[f.type] || f.type) + (f.required ? ", Pflichtfeld" : "") + '</span>' +
         '<span class="muted small mono">' + escapeHtml(f.key) + '</span></span>' +
-        '<span class="actions">' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-field-edit="' + i + '">Bearbeiten<span class="sr-only">: ' + escapeHtml(f.label) + '</span></button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-field-delete="' + i + '">Löschen<span class="sr-only">: ' + escapeHtml(f.label) + '</span></button>' +
-        "</span></li>"
+        '<span class="actions">' + rowMenuBtn("Aktionen für " + f.label) + '<span data-row-actions hidden>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-field-edit="' + i + '">Bearbeiten</button>' +
+        '<button type="button" class="btn btn-danger btn-sm" data-field-delete="' + i + '">Löschen</button>' +
+        "</span></span></li>"
       )).join("") +
       "</ul>";
     list.querySelectorAll("[data-field-edit]").forEach((b) => b.addEventListener("click", () => editFieldRow(sorted, Number(b.dataset.fieldEdit))));
@@ -1208,7 +1210,7 @@
     form.elements.label.focus();
     const cancel = () => {
       renderFieldList();
-      document.querySelector('[data-field-edit="' + i + '"]')?.focus();
+      document.querySelector('#field-list [data-index="' + i + '"] [data-row-menu-btn]')?.focus();
     };
     form.querySelector("[data-cancel]").addEventListener("click", cancel);
     form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancel(); } });
@@ -1296,13 +1298,13 @@
       '<ul class="list tag-rows">' +
       customersTags
         .map((t, i) =>
-          '<li class="list-row" data-index="' + i + '">' +
+          '<li class="list-row" data-row-menu="" data-index="' + i + '">' +
           '<span class="tag-row-main"><span class="chip tag-' + escapeHtml(t.color || "grau") + '">' + escapeHtml(t.name) + "</span>" +
           '<span class="muted small nowrap">' + t.count + (t.count === 1 ? " Kunde" : " Kunden") + "</span></span>" +
-          '<span class="actions">' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-tag-edit="' + i + '">Bearbeiten<span class="sr-only">: ' + escapeHtml(t.name) + "</span></button>" +
-          '<button type="button" class="btn btn-ghost btn-sm" data-tag-delete="' + i + '">Löschen<span class="sr-only">: ' + escapeHtml(t.name) + "</span></button>" +
-          "</span></li>"
+          '<span class="actions">' + rowMenuBtn("Aktionen für " + t.name) + '<span data-row-actions hidden>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-tag-edit="' + i + '">Bearbeiten</button>' +
+          '<button type="button" class="btn btn-danger btn-sm" data-tag-delete="' + i + '">Löschen</button>' +
+          "</span></span></li>"
         )
         .join("") +
       "</ul>";
@@ -1329,7 +1331,7 @@
     nameInput.select();
     const cancel = () => {
       renderTagList();
-      document.querySelector('[data-tag-edit="' + i + '"]')?.focus();
+      document.querySelector('#tag-list [data-index="' + i + '"] [data-row-menu-btn]')?.focus();
     };
     form.querySelector("[data-cancel]").addEventListener("click", cancel);
     form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancel(); } });
@@ -1374,6 +1376,40 @@
     "m365.enabled": "Microsoft 365: Abgleich geschaltet",
     "m365.disconnect": "Microsoft 365: Verbindung getrennt",
     "company.update": "Unternehmen geändert",
+    "company.logo": "Firmenlogo geändert",
+    "company.logo.delete": "Firmenlogo entfernt",
+    "user.create": "Benutzer angelegt",
+    "user.invite": "Einladung erzeugt",
+    "user.update": "Benutzer geändert (Name, E-Mail)",
+    "user.access": "App-Zugang geändert",
+    "user.deactivate": "Benutzer deaktiviert",
+    "user.activate": "Benutzer aktiviert",
+    "user.reset-password": "Link zum Passwort-Festlegen erzeugt",
+    "roles.create": "Rolle angelegt",
+    "roles.update": "Rolle geändert",
+    "roles.delete": "Rolle gelöscht",
+    "roles.assign": "Rollen zugewiesen",
+    "rolle.katalog-ergaenzt": "Rolle um neue Rechte ergänzt (automatisch)",
+    "scope.user": "Kundenkreis eines Benutzers geändert",
+    "scope.role": "Kundenkreis einer Rolle geändert",
+    "chat.defaults": "Vorgaben für Kanäle geändert",
+    "chat.channel.create": "Kanal angelegt",
+    "chat.channel.update": "Kanal geändert",
+    "chat.channel.delete": "Kanal gelöscht",
+    "chat.channel.test": "Testnachricht an Kanal gesendet",
+    "chat.channel.activate": "Kanal wieder aktiviert",
+    "chat.channel.deactivate": "Kanal abgeschaltet",
+    "chat.channel.disabled": "Kanal nach Fehlschlägen abgeschaltet (automatisch)",
+    "chat.channel.import": "Kanal aus einer App übernommen",
+    "billing.template.create": "Exportvorlage angelegt",
+    "billing.template.update": "Exportvorlage geändert",
+    "billing.template.delete": "Exportvorlage gelöscht",
+    "billing.template.default": "Standard-Exportvorlage festgelegt",
+    "billing.template.test": "Exportvorlage getestet",
+    "billing.push": "Abrechnungslauf übertragen",
+    "secrets.rekey": "Geheimnisse neu verschlüsselt",
+    "mail.inbound.retry": "Eingangsmail erneut verarbeitet",
+    "audit.central.redact": "Zentrales Protokoll: Eintrag geschwärzt",
     "mail.update": "E-Mail-Konnektor geändert",
     "mail.verify": "Verbindung getestet",
     "mail.test_send": "Testmail gesendet",
@@ -1392,7 +1428,11 @@
     "audit.central.verify": "Zentrales Protokoll: Kette geprüft",
     "audit.central.export": "Zentrales Protokoll: CSV exportiert",
   };
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer und Rollen"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Kundenstamm"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
+  // Unbekannte Codes nie roh anzeigen: erst diese Liste, dann die Wörterliste des zentralen Protokolls (protokoll.js),
+  // zuletzt der Code selbst. Wer: „system“ und „dienst:<app>“ als Wort (W3, Protokoll in Klartext).
+  const actionText = (code) => ACTION_LABELS[code] || (window.settingsProtokoll && window.settingsProtokoll.actionLabel ? window.settingsProtokoll.actionLabel(code) : code);
+  const actorText = (actor) => (window.settingsProtokoll && window.settingsProtokoll.actorLabel ? window.settingsProtokoll.actorLabel(actor) : actor);
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer"], ["roles", "Rollen"], ["scope", "Kundenkreis"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["chat", "Kanäle"], ["billing", "Abrechnung"], ["notifications", "Benachrichtigungen"], ["tools", "Kundenstamm"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
   // Prüfläufe der Hash-Kette („Zentrales Protokoll: Kette geprüft“) verdrängten die echten Änderungen:
   // standardmäßig ausgeblendet, per Schalter wieder da.
   let auditShowChecks = false;
@@ -1407,7 +1447,7 @@
             (e.after ? '<div><div class="small muted">nachher</div><pre>' + escapeHtml(JSON.stringify(e.after, null, 2)) + "</pre></div>" : "") +
             "</div></div></details>"
           : "—";
-        return "<tr><td class=\"nowrap\">" + fmtDateSeconds(e.ts) + "</td><td>" + escapeHtml(e.actor) + "</td><td>" + escapeHtml(ACTION_LABELS[e.action] || e.action) + "</td><td>" + escapeHtml(e.target || "—") + "</td><td>" + detail + "</td></tr>";
+        return "<tr><td class=\"nowrap\">" + fmtDateSeconds(e.ts) + "</td><td>" + escapeHtml(actorText(e.actor)) + "</td><td>" + escapeHtml(actionText(e.action)) + "</td><td>" + escapeHtml(e.target || "—") + "</td><td>" + detail + "</td></tr>";
       })
       .join("");
   }
@@ -1428,7 +1468,7 @@
     if (p.source === "unreachable") return '<span class="badge st-crit">✕ nicht erreichbar</span>';
     if (p.dead > 0) return '<span class="badge st-warn">! ' + p.dead + " nicht zugestellt</span>";
     if (p.pending > 0) return '<span class="badge badge-info">– ' + p.pending + " unterwegs</span>";
-    return '<span class="badge st-ok">✓ zugestellt</span>';
+    return '<span class="st-text st-ok is-quiet">✓ zugestellt</span>';
   }
   // Anzeigename einer App aus der einen Namensliste (shared/links.js APP_NAMES), nie der Slug.
   function appDisplayName(slug) {
@@ -1521,6 +1561,7 @@
   }
   async function renderAudit(filter) {
     if (location.hash.replace(/^#\/?/, "").split("/")[1] === "alle") return renderCentralAudit();
+    await loadProtokollScript(); // Wörterliste für Codes ohne eigene Beschriftung
     const f = typeof filter === "string" ? filter : "";
     const data = await api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : ""));
     let entries = data.entries;

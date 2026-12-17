@@ -24,16 +24,37 @@
   // --- Klartext statt Rohschlüssel (W1-S, Audit 2026-11-13) --------------------------------------------
   // Aktionen und Objekttypen der Apps kommen als technische Schlüssel (command-created, rmm_commands).
   // Ganze Schlüssel zuerst, sonst Wort für Wort; Unbekanntes bleibt lesbar (Bindestriche → Leerzeichen).
-  const ACTION_FULL = { assignee: "Zuständigkeit geändert", "automation.ausgefuehrt": "Automatik ausgeführt", "command-created": "RMM-Befehl angelegt" };
+  const ACTION_FULL = {
+    assignee: "Zuständigkeit geändert", status: "Status geändert", priority: "Priorität geändert", change: "Geändert",
+    denied: "Zugriff verweigert", kunde: "Kundendaten geändert", kontakt: "Ansprechpartner geändert",
+    create: "Angelegt", created: "Angelegt", update: "Geändert", updated: "Geändert", delete: "Gelöscht", deleted: "Gelöscht",
+    "secret-revealed": "Geheimnis angezeigt", "secret-copied": "Geheimnis kopiert",
+    "automation.ausgefuehrt": "Automatik ausgeführt", "command-created": "RMM-Befehl angelegt",
+    "automation-rule-created": "Automatikregel angelegt", "automation-rule-deleted": "Automatikregel gelöscht",
+    "automation-rule-enabled": "Automatikregel eingeschaltet", "automation-rule-disabled": "Automatikregel ausgeschaltet",
+    "offboarding-responsible": "Ausscheiden: Zuständigkeiten geprüft", "responsible-transferred": "Zuständigkeit übergeben",
+    run_created: "Durchlauf angelegt", run_deleted: "Durchlauf gelöscht", time_deleted: "Zeiteintrag gelöscht", appointment_deleted: "Termin gelöscht",
+    "alarm.deleted": "Alarm gelöscht", "scope.user": "Kundenkreis eines Benutzers geändert", "scope.role": "Kundenkreis einer Rolle geändert",
+    "pruefung.ssl": "SSL-Prüfung", "pruefung.emailsec": "E-Mail-Sicherheitsprüfung", "pruefung.full": "Vollständige Prüfung",
+  };
   const WORDS = {
     created: "angelegt", create: "angelegt", updated: "geändert", update: "geändert", deleted: "gelöscht", delete: "gelöscht",
-    ausgefuehrt: "ausgeführt", executed: "ausgeführt", command: "Befehl", commands: "Befehle", automation: "Automatik",
+    ausgefuehrt: "ausgeführt", executed: "ausgeführt", command: "Befehl", commands: "Befehle", automation: "Automatik", rule: "Regel", rules: "Regeln",
     login: "Anmeldung", logout: "Abmeldung", export: "Export", exported: "exportiert", import: "Import", imported: "importiert",
     revealed: "angezeigt", copied: "kopiert", secret: "Geheimnis", status: "Status", assigned: "zugewiesen", closed: "geschlossen",
     opened: "geöffnet", sent: "gesendet", failed: "fehlgeschlagen", approved: "freigegeben", rejected: "abgelehnt", enabled: "eingeschaltet",
     disabled: "ausgeschaltet", ticket: "Ticket", device: "Gerät", customer: "Kunde", user: "Benutzer", role: "Rolle", settings: "Einstellungen",
+    denied: "verweigert", transferred: "übergeben", responsible: "Zuständigkeit", time: "Zeiteintrag", appointment: "Termin", run: "Durchlauf",
+    alarm: "Alarm", pruefung: "Prüfung", ssl: "SSL", full: "vollständig", scope: "Kundenkreis", change: "Änderung", changed: "geändert",
+    verify: "geprüft", test: "Test", redact: "geschwärzt", reset: "zurückgesetzt", activate: "aktiviert", deactivate: "deaktiviert",
   };
-  const ENTITY_FULL = { rmm_commands: "RMM-Befehl", rmm_devices: "Gerät", tickets: "Ticket", customers: "Kunde", users: "Benutzer", agents: "Agent" };
+  const ENTITY_FULL = {
+    rmm_commands: "RMM-Befehl", rmm_devices: "Gerät", tickets: "Ticket", customers: "Kunde", users: "Benutzer", agents: "Agent",
+    ticket: "Ticket", customer: "Kunde", contact: "Ansprechpartner", asset: "Asset", document: "Dokument", general_device: "Gerät",
+    access_credential: "Zugangsdaten", rmm_notification_rules: "Benachrichtigungsregel", rmm_automation_rules: "Automatikregel",
+    rmm_snmp_profiles: "SNMP-Profil", rmm_oncall_plans: "Bereitschaftsplan", offboarding: "Ausscheiden", request: "Anfrage",
+    run: "Durchlauf", monitor: "Monitor", domain: "Domain", scope: "Kundenkreis",
+  };
   const capital = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
   function words(key) {
     return String(key || "").split(/[._\s-]+/).filter(Boolean).map((t) => WORDS[t.toLowerCase()] || t.toLowerCase());
@@ -43,6 +64,16 @@
     if (ACTION_FULL[k]) return ACTION_FULL[k];
     const w = words(k);
     return w.length ? capital(w.join(" ")) : "—";
+  }
+  // Wer: „system“ und „dienst:<app>“ als Wort, Personen bleiben ihr Benutzername.
+  function actorLabel(actor) {
+    const a = String(actor == null ? "" : actor);
+    if (a === "system") return "System (automatisch)";
+    const m = /^dienst:([a-z0-9-]+)$/i.exec(a);
+    if (m) return "Dienst " + appLabel(m[1].toLowerCase());
+    const t = /^([a-z0-9-]+):(.+)$/i.exec(a);
+    if (t && root && root.stack && typeof root.stack.appName === "function" && root.stack.appName(t[1].toLowerCase()) !== t[1].toLowerCase()) return t[2] + " (" + appLabel(t[1].toLowerCase()) + ")";
+    return a;
   }
   function entityLabel(type) {
     const k = String(type || "");
@@ -73,8 +104,9 @@
     if (!s.configured) return '<span class="badge">– Nicht angebunden</span>';
     if (s.lastError) return '<span class="badge st-crit">! Fehler</span>';
     if (!s.lastOkAt) return '<span class="badge">– Noch nicht abgeholt</span>';
-    return '<span class="badge st-ok">✓ Verbunden</span>';
+    return '<span class="st-text st-ok is-quiet">✓ Verbunden</span>';
   }
+  const moreIcon = () => (root && typeof root.stackIcon === "function" ? root.stackIcon("more", 18) : "…");
   function queryString(f) {
     return Object.entries(f || {})
       .filter(([, v]) => v !== null && v !== undefined && v !== "")
@@ -101,9 +133,9 @@
       field("cf-to", "Bis", text("to", "date", v.to)) +
       field("cf-q", "Suche", text("q", "search", v.q, ' placeholder="Volltext in Detail und Objekt"')) +
       '<div class="form-actions cluster">' +
-      '<button type="submit" class="btn btn-primary">Filtern</button>' +
-      '<button type="button" class="btn btn-secondary" id="central-reset">Zurücksetzen</button>' +
-      `<a class="btn btn-secondary" id="central-export" href="/api/audit/central/export.csv${queryString(v) ? `?${esc(queryString(v))}` : ""}" download>CSV exportieren</a>` +
+      '<button type="submit" class="btn btn-secondary">Filtern</button>' +
+      '<button type="button" class="btn btn-ghost" id="central-reset">Zurücksetzen</button>' +
+      `<a class="btn btn-ghost" id="central-export" href="/api/audit/central/export.csv${queryString(v) ? `?${esc(queryString(v))}` : ""}" download>CSV exportieren</a>` +
       `<span class="hint">Export: die gefilterten Einträge, höchstens ${num(meta.exportMax || 50000)} Zeilen, mit Hash je Zeile, Kettenende und letztem Tagesanker.</span>` +
       "</div></form>"
     );
@@ -123,7 +155,7 @@
         const who = e.actorUsername
           ? esc(e.actorUsername)
           : e.actorRaw
-            ? `${esc(e.actorRaw)} <span class="small muted">(nicht zugeordnet)</span>`
+            ? `${esc(actorLabel(e.actorRaw))} <span class="small muted">(nicht zugeordnet)</span>`
             : '<span class="muted">—</span>';
         // Kunde nicht mehr im Stamm (gelöscht): Klartext statt UUID; die Kennung bleibt im Tooltip.
         const customer = e.customerCentralId
@@ -174,7 +206,9 @@
         '<p class="muted">Die Protokolle der Apps bleiben führend. Hier liegt eine Kopie aller Apps mit fortlaufender Hash-Kette: jede Zeile trägt den Fingerabdruck der vorigen, einmal täglich wird ein Tagesanker festgehalten. „Kette prüfen“ rechnet alles nach und ändert nichts.</p>' +
         `<p id="central-verify-box">${verifyBadge(lastVerify)}</p>` +
         '<div class="cluster"><button type="button" class="btn btn-primary" id="central-verify">Kette prüfen</button>' +
-        '<button type="button" class="btn btn-secondary" id="central-collect">Jetzt abholen</button></div>' +
+        // Selten gebraucht (abgeholt wird ohnehin jede Minute): ins Mehr-Menü, W3 Knopf-Inventar.
+        '<div class="more-menu"><button type="button" class="btn btn-ghost" data-more-menu aria-haspopup="menu" aria-expanded="false" aria-controls="central-more-list" aria-label="Weitere Aktionen">' + moreIcon() + "</button>" +
+        '<div class="more-menu-list menu is-left" id="central-more-list" role="menu" hidden><button type="button" class="menu-item" role="menuitem" id="central-collect">Jetzt abholen</button></div></div></div>' +
         chainFactsHtml(meta) +
         "</section>" +
         '<details class="fold card" id="central-sources"><summary>Stand je App <span class="fold-count">' + (meta.sources || []).filter((x) => x.lastError || x.rejected).length + ' mit Hinweis</span></summary>' +
@@ -256,7 +290,7 @@
     paint();
   }
 
-  const exported = { esc, appLabel, actionLabel, entityLabel, verifyText, verifyBadge, sourceBadge, queryString, filterFormHtml, rowsHtml, sourcesHtml, chainFactsHtml, render };
+  const exported = { esc, appLabel, actionLabel, actorLabel, entityLabel, verifyText, verifyBadge, sourceBadge, queryString, filterFormHtml, rowsHtml, sourcesHtml, chainFactsHtml, render };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   else root.settingsProtokoll = exported;
 })(typeof window !== "undefined" ? window : globalThis);
