@@ -18,7 +18,7 @@ test("Etikett (.badge) ist nie breiter als sein Platz; .badge-wrap lässt einen 
   assert.match(base, /white-space:\s*nowrap/, "ein Zustandswort bleibt in einer Zeile");
   assert.match(tokens, /\.badge-wrap \{[^}]*white-space:\s*normal/);
   // Dokumentiert im Katalog.
-  assert.match(read("shared/design.html"), /class="badge badge-ok badge-wrap"/);
+  assert.match(read("shared/design.html"), /class="badge st-ok badge-wrap"/);
 });
 
 test("Dichte Tabelle (.data-table.is-compact) bleibt zentral — die Ticket-Vorlagen nutzen sie statt eigenem CSS", () => {

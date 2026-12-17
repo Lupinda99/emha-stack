@@ -29,9 +29,9 @@
   .toc { columns: 2; column-gap: var(--space-6); font-size: var(--fs-sm); }
   .toc a { display: block; padding: 2px 0; }
 
-  section { margin-top: var(--space-7); scroll-margin-top: var(--space-7); }
-  section > h2 { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
-  section > p { color: var(--muted); font-size: var(--fs-sm); }
+  .catalog > section { margin-top: var(--space-7); scroll-margin-top: var(--space-7); }
+  .catalog > section > h2 { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+  .catalog > section > p { color: var(--muted); font-size: var(--fs-sm); }
 
   .demo {
     display: flex;
@@ -47,7 +47,7 @@
   .demo.block { display: block; }
   .demo.block > * + * { margin-top: var(--space-3); }
 
-  pre {
+  .catalog pre {
     margin: var(--space-2) 0 0;
     padding: var(--space-3);
     background: var(--card);
@@ -70,6 +70,13 @@
 
   .scale-row { display: flex; align-items: baseline; gap: var(--space-4); }
   .scale-row .tok { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); flex: 0 0 7rem; }
+
+  /* Zeichen-Tafel (aus stackIcon.names gebaut, design.js). */
+  .icon-tafel { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+  .icon-tafel > li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); }
+  .icon-tafel > li > svg { color: var(--text); }
+  .ladder-demo { display: grid; grid-template-columns: 7rem repeat(5, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); align-items: center; }
+  .ladder-demo > .tok { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); }
 </style>
 </head>
 <body>
@@ -81,7 +88,7 @@
   </nav>
 </header>
 
-<main>
+<main class="catalog">
 
   <h1>Designvorlage</h1>
   <p>
@@ -106,17 +113,20 @@
     <a href="#abstaende">Abstände, Radien, Tiefe</a>
     <a href="#aufbau">Seitenaufbau</a>
     <a href="#schaltflaechen">Schaltflächen</a>
+    <a href="#zeichen">Zeichen (stackIcon)</a>
     <a href="#formular">Formularfelder</a>
     <a href="#speichern">Speichern-Leiste</a>
     <a href="#reiter">Reiter und Filter</a>
-    <a href="#etiketten">Etiketten und Zustand</a>
+    <a href="#etiketten">Zustandsleiter, Etiketten, Tags</a>
     <a href="#tabelle">Tabelle und Fakten</a>
     <a href="#arbeitslisten">Arbeitslisten</a>
     <a href="#werkzeug-muster">Werkzeug-Muster</a>
     <a href="#arbeitsflaeche">Arbeitsfläche</a>
     <a href="#flaechen">Flächen</a>
     <a href="#laden">Laden und Leere</a>
-    <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
+    <a href="#menues">Menüs, Dialoge, Overlays</a>
+    <a href="#helfer">Helfer: Kopieren, Aufdecken, Fehler, Laden</a>
+    <a href="#konsole">Konsole — Toast, Teilausfall, Panel</a>
     <a href="#shell">App-Shell</a>
     <a href="#hilfsklassen">Hilfsklassen</a>
     <a href="#begriffe">Begriffe und Formate</a>
@@ -271,18 +281,29 @@
   <!-- ================================================================== -->
   <section id="schaltflaechen">
     <h2>Schaltflächen</h2>
+    <p>Vier Stufen, mehr gibt es nicht: <strong>primär</strong> (die eine Hauptaktion der Ansicht),
+       <strong>sekundär</strong> (gerahmt, gleichwertige Nebenaktion), <strong>ghost</strong> (rahmenlos in
+       Akzentschrift, für Leises wie „Abbrechen“, „Alle anzeigen“ — auch dort, wo früher ein Link-Knopf stand) und
+       <strong>Gefahr</strong>. App-eigene Link-Knöpfe (<code>.link-btn</code>, <code>.text-button</code>,
+       <code>.ghost-link</code>) gibt es nicht mehr — das ist <code>.btn-ghost</code>.</p>
     <div class="demo">
-      <button class="btn btn-primary">Speichern</button>
-      <button class="btn btn-ghost">Abbrechen</button>
-      <button class="btn btn-danger">Löschen</button>
+      <button type="button" class="btn btn-primary">Speichern</button>
+      <button type="button" class="btn btn-secondary">Exportieren</button>
+      <button type="button" class="btn btn-ghost">Abbrechen</button>
+      <button type="button" class="btn btn-danger">Löschen</button>
+    </div>
+    <div class="demo">
       <button class="btn btn-ghost btn-sm">Klein</button>
+      <button class="btn btn-danger-solid btn-sm">Endgültig löschen</button>
       <button class="btn btn-primary" disabled>Deaktiviert</button>
       <button class="btn btn-primary is-busy">Speichert …</button>
-      <button class="icon-btn" aria-label="Beispiel"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 1v6M12 17v6M4.2 4.2l4.3 4.3M15.5 15.5l4.3 4.3M1 12h6M17 12h6M4.2 19.8l4.3-4.3M15.5 8.5l4.3-4.3"/></svg></button>
-      <button class="btn-icon" aria-label="Kopieren"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+      <button type="button" class="icon-btn" aria-label="Einstellungen"><span data-icon="gear" data-size="18"></span></button>
+      <button type="button" class="btn-icon" aria-label="Kopieren" title="Kopieren"><span data-icon="copy"></span></button>
     </div>
-<pre>&lt;button class="btn btn-primary"&gt;Speichern&lt;/button&gt;
-&lt;button class="btn btn-ghost"&gt;Abbrechen&lt;/button&gt;
+<pre>&lt;button class="btn btn-primary"&gt;Speichern&lt;/button&gt;        primär — höchstens einer je Ansicht
+&lt;button class="btn btn-secondary"&gt;Exportieren&lt;/button&gt;  sekundär, gerahmt
+&lt;button class="btn btn-ghost"&gt;Abbrechen&lt;/button&gt;        ghost, rahmenlos (statt Link-Knöpfen)
+&lt;button class="btn btn-danger"&gt;Löschen&lt;/button&gt;         Gefahr (.btn-danger-solid nur in der Rückfrage)
 &lt;button class="icon-btn"  aria-label="…"&gt;  44×44, in der Kopfleiste
 &lt;button class="btn-icon"  aria-label="…"&gt;  klein, rahmenlos, in einer Zeile</pre>
     <div class="callout">
@@ -302,7 +323,7 @@
         <div><h1 style="font-size:var(--fs-xl)">Kunden</h1><p>Alle Kunden mit Ansprechpartner und Status.</p></div>
         <div class="view-header-actions">
           <button type="button" class="btn btn-ghost">Importieren</button>
-          <button type="button" class="btn btn-primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Kunde anlegen</button>
+          <button type="button" class="btn btn-primary"><span data-icon="plus"></span>Kunde anlegen</button>
         </div>
       </div>
       <div class="tabs" role="tablist" aria-label="Beispiel Anlegen">
@@ -322,6 +343,24 @@
       sich wie <code>.view-header-actions</code> (ältere Namen derselben Stelle); neuer Code nimmt
       <code>.view-header-actions</code>. Höchstens ein Primärknopf je Ansicht.
     </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="zeichen">
+    <h2>Zeichen — der eine Satz (<code>shared/icons.js</code>)</h2>
+    <p>Jedes Zeichen kommt aus <code>stackIcon(name, größe)</code>: 24er Raster, <code>currentColor</code>, EIN Strich
+       (1,5, <code>vector-effect: non-scaling-stroke</code> — in jeder Größe gleich dick). Keine eigenen SVG-Tabellen
+       und keine kopierten Auge/Kopieren/Plus-Zeichen in Apps; ein Zeichen, das fehlt, kommt hierher. Die Tafel
+       entsteht aus <code>stackIcon.names</code> — was hier steht, gibt es. Die CI zählt jede abweichende
+       <code>stroke-width</code>.</p>
+    <div class="demo block">
+      <ul class="icon-tafel" id="icon-tafel" aria-label="Alle Zeichen"></ul>
+    </div>
+<pre>&lt;script src="/shared/icons.js"&gt;&lt;/script&gt;   direkt vor dialog.js
+btn.innerHTML = stackIcon("plus") + " Kunde anlegen";     // 16 px, aria-hidden
+stackIcon("warn", 20, { label: "Warnung" })                // ohne Text daneben: role="img" + Name
+stackIcon("star", 16, { filled: true })                    // gefüllt
+&lt;svg class="stack-icon" …&gt;   Klasse am Zeichen: nie gequetscht, mittig in der Zeile</pre>
   </section>
 
   <!-- ================================================================== -->
@@ -362,15 +401,27 @@
       <div class="field"><label for="d9">Tags (mehrere Werte mit Vorschlägen)</label>
         <input id="d9" type="text" data-tag-input data-tag-max="5" list="d9-list" data-tag-suggestions="d9-list" value="Kasse, Drucker">
         <datalist id="d9-list"><option value="Kasse"><option value="Drucker"><option value="3CX"><option value="Firewall"><option value="Backup"></datalist>
-        <span class="hint"><code>&lt;input data-tag-input&gt;</code> — shared/tag-input.js macht Chips mit „×" daraus; Vorschläge (<code>data-tag-suggestions</code>) wählen per Klick an UND wieder ab. Das Feld trägt weiter „a, b, c". Nie ein Komma-Textfeld oder eigene Chips.</span>
+        <span class="hint"><code>&lt;input data-tag-input&gt;</code> — shared/tag-input.js macht daraus <code>.taginput</code> mit Chips (<code>.taginput-chip</code>, „×" <code>.taginput-remove</code>); Vorschläge (<code>data-tag-suggestions</code>) wählen per Klick an UND wieder ab. Das Feld trägt weiter „a, b, c". Nie ein Komma-Textfeld oder eigene Chips.</span>
       </div>
       <div class="field"><span class="field-label">Dateien (mehrere, Drag &amp; Drop)</span>
         <label for="d10" class="drop-zone drop-zone-sm"><span>Dateien hierher ziehen oder hier klicken</span><input id="d10" type="file" class="sr-only" multiple></label>
         <ul class="file-queue">
-          <li><span class="file-queue-name">bericht.pdf</span><span class="file-queue-size">1,2 MB</span><span class="badge badge-ok">✓ hochgeladen</span></li>
-          <li><span class="file-queue-name">image.iso</span><span class="file-queue-size">3,1 GB</span><span class="badge badge-danger">✕ zu groß (max. 25 MB)</span></li>
+          <li><span class="file-queue-name">bericht.pdf</span><span class="file-queue-size">1,2 MB</span><span class="badge st-ok">✓ hochgeladen</span></li>
+          <li><span class="file-queue-name">image.iso</span><span class="file-queue-size">3,1 GB</span><span class="badge st-crit">✕ zu groß (max. 25 MB)</span></li>
         </ul>
         <span class="hint"><code>.drop-zone</code> um ein <code>input[type=file].sr-only</code>, beim Ziehen <code>.drag-over</code>; Liste <code>.file-queue</code>, Status als Etikett mit Zeichen.</span>
+      </div>
+      <div class="field"><label for="d12">Zugangsdaten (Feld mit Knöpfen)</label>
+        <div class="input-with-actions">
+          <input id="d12" type="password" class="mono" value="Beispiel-Passwort-123" readonly>
+          <button type="button" class="btn-icon" id="d12-reveal" aria-label="Passwort anzeigen" aria-pressed="false" title="Anzeigen"><span data-icon="eye"></span></button>
+          <button type="button" class="btn-icon" id="d12-copy" aria-label="Passwort kopieren" title="Kopieren"><span data-icon="copy"></span></button>
+        </div>
+        <span class="hint"><code>.input-with-actions</code>: die Zeichenknöpfe tragen den Feldrand und sind so hoch wie das Feld. Aufdecken mit <code>stackReveal</code>, Kopieren mit <code>stackCopy</code> (Abschnitt <a href="#helfer">Helfer</a>). Ersetzt <code>.pw-field</code>/<code>.icon-btn-sm</code>.</span>
+      </div>
+      <div class="field"><span class="field-label">Große Ablage (einzige Eingabe eines Werkzeugs)</span>
+        <label for="d13" class="drop-zone drop-zone-lg"><span data-icon="upload" data-size="24"></span><span class="drop-zone-title">Datei hierher ziehen</span><span>oder klicken, um eine auszuwählen — PDF, Bild, Office</span><input id="d13" type="file" class="sr-only"></label>
+        <span class="hint"><code>.drop-zone.drop-zone-lg</code> mit <code>.drop-zone-title</code> — statt der app-eigenen <code>.dropzone</code> (convert). Klein im Formular: <code>.drop-zone-sm</code>.</span>
       </div>
       <h3>Formular im Raster</h3>
       <form class="form-grid" data-form-layout="off" action="#" novalidate>
@@ -537,15 +588,32 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
     <h3>Pillen — Auswahl aus vielen oder gruppierten Möglichkeiten</h3>
     <p>Für eine Auswahl, die in mehreren Zeilen steht. Dort wäre ein Unterstrich sinnlos, weil die
        Linie nur unter der letzten Zeile läge.</p>
+    <p>Viele Pillen in Fachgruppen stehen im <strong>Gruppen-Layout</strong> <code>.tab-group</code>: je Gruppe eine
+       Zeile, ab 641&nbsp;px Beschriftung links in fester Spalte, schmaler darüber. Eine Reiterleiste bleibt es trotzdem
+       (eine <code>role="tablist"</code>, Hüllen mit <code>role="none"</code>), Pfeiltasten laufen über alle Gruppen.
+       Wählt man zwischen zwei, drei Betriebsarten (share: Datei oder Text), ist das ein Unterstrich-Reiter — Pillen sind
+       für Auswahl aus vielen und für Filter.</p>
     <div class="demo block">
-      <div class="tabs is-pills" role="tablist" aria-label="Beispiel 2">
-        <p class="tab-group-label">Namen</p>
-        <button class="tab-btn" role="tab" aria-selected="true">DNS</button>
-        <button class="tab-btn" role="tab" aria-selected="false">Whois</button>
-        <p class="tab-group-label">Erreichbarkeit</p>
-        <button class="tab-btn" role="tab" aria-selected="false">Ping</button>
-        <button class="tab-btn" role="tab" aria-selected="false">Ports</button>
+      <div class="tabs is-pills" role="tablist" aria-label="Beispiel 2" id="demo-tab-group">
+        <div class="tab-group" role="none"><span class="tab-group-label">Namen</span>
+          <div class="tab-group-tabs" role="none">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true">DNS</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Whois</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Zertifikat</button>
+          </div></div>
+        <div class="tab-group" role="none"><span class="tab-group-label">Erreichbarkeit</span>
+          <div class="tab-group-tabs" role="none">
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Ping</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" tabindex="-1">Ports</button>
+          </div></div>
       </div>
+<pre>&lt;div class="tabs is-pills" role="tablist" aria-label="Diagnose"&gt;
+  &lt;div class="tab-group" role="none"&gt;&lt;span class="tab-group-label"&gt;Namen&lt;/span&gt;
+    &lt;div class="tab-group-tabs" role="none"&gt;&lt;button class="tab-btn" role="tab" aria-selected="true"&gt;DNS&lt;/button&gt; …&lt;/div&gt;
+  &lt;/div&gt; …
+&lt;/div&gt;
+Ohne Gruppen-Hülle: &lt;p class="tab-group-label"&gt; erzwingt nur einen Umbruch, Beschriftung über der Reihe.
+Reiter mit eigener Adresse: wireTablist(leiste, onActivate, { hash: true })   (shared/tablist.js)</pre>
     </div>
 
     <h3>Seitenleiste — ein Verwaltungsbereich mit vielen Unterseiten</h3>
@@ -580,6 +648,8 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <button class="chip" aria-pressed="false">Firewall <span class="chip-count">2</span></button>
       </div>
     </div>
+    <p><code>.filter-bar</code> (go, know, lookup) ist die ruhige Fläche um eine Filterreihe; ob sie neben
+       <code>.list-toolbar</code> bleibt, ist offen (Nutzerentscheidung) — neue Listen nehmen die Listen-Werkzeugleiste.</p>
     <div class="callout">
       Vorher hatten vier Apps <code>.tabs/.tab-btn</code> unter demselben Namen mit zwei völlig
       verschiedenen Aussehen. Welches man bekam, hing davon ab, welche Datei zuletzt geladen wurde.
@@ -590,36 +660,71 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
 
   <!-- ================================================================== -->
   <section id="etiketten">
-    <h2>Etiketten und Zustand</h2>
+    <h2>Zustandsleiter, Etiketten, Tags</h2>
+    <p>Eine Leiter mit fünf Stufen für jede Zustandsanzeige. Die Klasse setzt nur <code>--st</code> (Fläche, Streifen,
+       Punkt) und <code>--st-text</code> (Schrift); jeder Baustein liest sie. Zeichen und Wort stehen immer im Markup.</p>
+    <div class="demo block">
+      <div class="ladder-demo">
+        <span class="tok">Stufe</span><code>.st-ok</code><code>.st-warn</code><code>.st-crit</code><code>.st-off</code><code>.st-none</code>
+        <span class="tok">.badge</span>
+        <span><span class="badge st-ok">✓ läuft</span></span><span><span class="badge st-warn">! sieh hin</span></span><span><span class="badge st-crit">✕ kaputt</span></span><span><span class="badge st-off">○ aus</span></span><span><span class="badge st-none">– unbekannt</span></span>
+        <span class="tok">.st-text</span>
+        <span class="st-text st-ok">✓ aktiv</span><span class="st-text st-warn">! läuft ab</span><span class="st-text st-crit">✕ abgelaufen</span><span class="st-text st-off">○ pausiert</span><span class="st-text st-none">– unbekannt</span>
+        <span class="tok">.dot</span>
+        <span><span class="dot st-ok"></span> meldet sich</span><span><span class="dot st-warn"></span> verzögert</span><span><span class="dot st-crit"></span> fällt aus</span><span><span class="dot st-off"></span> abgeschaltet</span><span><span class="dot is-never"></span> nie da</span>
+      </div>
+    </div>
+<pre>&lt;span class="badge st-warn"&gt;! Platte fast voll&lt;/span&gt;      Etikett
+&lt;span class="st-text st-crit"&gt;✕ offline&lt;/span&gt;            Zustand als Text in einer Zelle
+Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-cell · .kpi.st-crit
+                                  .hint-bar.st-warn · .attention-row.st-crit · .run-strip-cell.st-ok</pre>
+    <div class="callout">
+      <strong>Alte Namen</strong> wirken eine Runde weiter als Alias, neuer Code nimmt die Leiter:
+      <code>.badge-ok</code> <code>.badge-warn</code> <code>.badge-danger</code> → <code>.badge.st-ok/-warn/-crit</code>;
+      <code>.status-ok</code> <code>.status-warn</code> <code>.status-fail</code> <code>.status-unknown</code> → <code>.st-text.st-ok/-warn/-crit/-none</code>;
+      <code>.is-ok</code> <code>.is-warn</code> <code>.is-fail</code> an <code>.dot</code>/<code>.run-strip-cell</code>/<code>.kpi</code>/<code>.hint-bar</code>
+      (an <code>.kpi</code> auch <code>.is-danger</code>, <code>.is-muted</code>) und <code>.is-critical</code> <code>.is-warning</code> an
+      <code>.attention-row</code> → <code>.st-*</code>. Die CI zählt alte Namen je App.
+      Keine Stufe sind <code>.badge-info</code> (Hinweis), <code>.is-running</code> und die Punktformen
+      <code>.is-stale</code>/<code>.is-never</code>.
+    </div>
+    <h3>Etiketten</h3>
     <div class="demo">
-      <span class="badge badge-ok">✓ meldet sich</span>
-      <span class="badge badge-warn">! Platte fast voll</span>
-      <span class="badge badge-danger">✕ nicht erreichbar</span>
+      <span class="badge st-ok">✓ meldet sich</span>
+      <span class="badge st-warn">! Platte fast voll</span>
+      <span class="badge st-crit">✕ nicht erreichbar</span>
       <span class="badge badge-info">i Wartung</span>
       <span class="badge">– unbekannt</span>
+      <span class="badge st-ok badge-solid">Bot</span>
     </div>
     <div class="demo">
-      <span class="badge badge-ok badge-wrap">✓ Kette unverändert · 1.234 Zeilen geprüft · 3 Tagesanker stimmen — ein ganzer Satz darf umbrechen</span>
+      <span class="badge st-ok badge-wrap">✓ Kette unverändert · 1.234 Zeilen geprüft · 3 Tagesanker stimmen — ein ganzer Satz darf umbrechen</span>
     </div>
-    <p class="muted">Ein Zustandswort bleibt in einer Zeile. Trägt das Etikett einen ganzen Satz, kommt <code>.badge-wrap</code> dazu; es ist nie breiter als sein Platz.</p>
+    <p class="muted">Ein Zustandswort bleibt in einer Zeile. Trägt das Etikett einen ganzen Satz, kommt <code>.badge-wrap</code> dazu; es ist nie breiter als sein Platz. <code>.badge-solid</code> (gefüllt) nur für harte Kennzeichnungen, die ändern, wie die Zeile zu lesen ist.</p>
+    <h3>Punkt und Laufleiste</h3>
     <div class="demo">
-      <span><span class="dot is-ok"></span> gefüllt — meldet sich</span>
+      <span><span class="dot st-ok"></span> gefüllt — meldet sich</span>
       <span><span class="dot is-stale"></span> hohl — meldet sich nicht mehr</span>
       <span><span class="dot is-never"></span> feiner Ring — war noch nie da</span>
     </div>
+    <h3 id="tags">Tags (Schlagworte)</h3>
+    <p class="muted">Neutral, Sans, nicht anklickbar: <code>.tag</code> in <code>.tags</code>. Kann man nach einem Tag filtern, ist
+      es ein Filter-Chip <code>.chip[aria-pressed]</code> (Abschnitt <a href="#reiter">Reiter und Filter</a>); Akzent trägt nur
+      das aktiv gefilterte. Ersetzt <code>.tag-chip</code> (speak, tickets) und <code>.tag-badge</code> (doku); know behält
+      seine Kabel-Optik (Nutzerentscheidung).</p>
     <div class="demo">
-      <span class="status-ok">✓ aktiv</span>
-      <span class="status-warn">! läuft ab</span>
-      <span class="status-fail">✕ abgelaufen</span>
-      <span class="status-unknown">– unbekannt</span>
+      <span class="tags"><span class="tag">Drucker</span><span class="tag">Kasse</span><span class="tag">3CX</span></span>
+      <span class="chips" role="group" aria-label="Nach Tag filtern (Beispiel)"><button type="button" class="chip" aria-pressed="true">Drucker</button><button type="button" class="chip" aria-pressed="false">Kasse</button></span>
     </div>
+<pre>&lt;span class="tags"&gt;&lt;span class="tag"&gt;Drucker&lt;/span&gt;…&lt;/span&gt;                   anzeigen
+&lt;button type="button" class="chip" aria-pressed="true"&gt;Drucker&lt;/button&gt;   filtern (zweiter Klick wählt ab)</pre>
     <div class="demo">
       <ol class="run-strip" aria-label="Letzte 6 Läufe, ältester zuerst">
-        <li class="run-strip-cell is-ok" title="24.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">24.09. 22:00 erfolgreich</span></li>
-        <li class="run-strip-cell is-ok" title="25.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">25.09. 22:00 erfolgreich</span></li>
-        <li class="run-strip-cell is-warn" title="26.09. 22:00: mit Warnung"><span aria-hidden="true">!</span><span class="sr-only">26.09. 22:00 mit Warnung</span></li>
-        <li class="run-strip-cell is-fail" title="27.09. 22:00: fehlgeschlagen"><span aria-hidden="true">✕</span><span class="sr-only">27.09. 22:00 fehlgeschlagen</span></li>
-        <li class="run-strip-cell is-ok" title="28.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">28.09. 22:00 erfolgreich</span></li>
+        <li class="run-strip-cell st-ok" title="24.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">24.09. 22:00 erfolgreich</span></li>
+        <li class="run-strip-cell st-ok" title="25.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">25.09. 22:00 erfolgreich</span></li>
+        <li class="run-strip-cell st-warn" title="26.09. 22:00: mit Warnung"><span aria-hidden="true">!</span><span class="sr-only">26.09. 22:00 mit Warnung</span></li>
+        <li class="run-strip-cell st-crit" title="27.09. 22:00: fehlgeschlagen"><span aria-hidden="true">✕</span><span class="sr-only">27.09. 22:00 fehlgeschlagen</span></li>
+        <li class="run-strip-cell st-ok" title="28.09. 22:00: erfolgreich"><span aria-hidden="true">✓</span><span class="sr-only">28.09. 22:00 erfolgreich</span></li>
         <li class="run-strip-cell is-running" title="29.09. 22:00: läuft"><span aria-hidden="true">▸</span><span class="sr-only">29.09. 22:00 läuft</span></li>
       </ol>
       <span>Laufleiste <code>.run-strip</code> — letzte Läufe, ältester links</span>
@@ -635,7 +740,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
       Nicht in der Kundenakte (dort die Cockpit-Kacheln) und nicht im Kundenportal.</p>
     <div class="demo">
       <div class="page-related">
-        <button type="button" class="chip related-chip" aria-haspopup="dialog" aria-expanded="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span class="related-chip-text">Verknüpft (Gerät PC-12): 2 offene Tickets · 1 Wissenseintrag · Zugangsdaten vorhanden</span></button>
+        <button type="button" class="chip related-chip" aria-haspopup="dialog" aria-expanded="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span class="related-chip-text">Verknüpft (Gerät PC-12): 2 offene Tickets · 1 Wissenseintrag · Zugangsdaten vorhanden</span></button>
       </div>
     </div>
     <div class="demo">
@@ -645,7 +750,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
           <div class="related-group-head"><span class="related-group-app">Service Desk</span><span class="related-group-title">Tickets</span><span class="related-group-summary">2 offene Tickets</span></div>
           <ul class="related-list">
             <li><a class="menu-item related-item" href="#etiketten"><span class="related-item-title">T-1042 Drucker druckt nicht</span><span class="badge badge-info"><span aria-hidden="true">– </span>Offen</span><span class="related-item-when">01.10.2026</span></a></li>
-            <li><a class="menu-item related-item" href="#etiketten"><span class="related-item-title">T-1038 Monitor flackert</span><span class="badge badge-ok"><span aria-hidden="true">✓ </span>Gelöst</span><span class="related-item-when">28.09.2026</span></a></li>
+            <li><a class="menu-item related-item" href="#etiketten"><span class="related-item-title">T-1038 Monitor flackert</span><span class="badge st-ok"><span aria-hidden="true">✓ </span>Gelöst</span><span class="related-item-when">28.09.2026</span></a></li>
           </ul>
           <a class="related-more" href="#etiketten">Alle anzeigen</a>
         </section>
@@ -675,12 +780,15 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <caption class="sr-only">Geräte im Serverraum mit IP, Portzahl und Zustand</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">IP</th><th scope="col" class="num">Ports</th><th scope="col">Zustand</th></tr></thead>
         <tbody>
-          <tr><th scope="row">sw-core-01</th><td class="mono">192.168.10.2</td><td class="num">48</td><td><span class="status-ok">✓ aktiv</span></td></tr>
-          <tr><th scope="row">sw-etage-02</th><td class="mono">192.168.10.3</td><td class="num">8</td><td><span class="status-warn">! läuft ab</span></td></tr>
-          <tr><th scope="row">fw-standort</th><td class="mono">192.168.10.1</td><td class="num">4</td><td><span class="status-fail">✕ offline</span></td></tr>
+          <tr><th scope="row">sw-core-01</th><td class="mono">192.168.10.2</td><td class="num">48</td><td><span class="st-text st-ok">✓ aktiv</span></td></tr>
+          <tr><th scope="row">sw-etage-02</th><td class="mono">192.168.10.3</td><td class="num">8</td><td><span class="st-text st-warn">! läuft ab</span></td></tr>
+          <tr><th scope="row">fw-standort</th><td class="mono">192.168.10.1</td><td class="num">4</td><td><span class="st-text st-crit">✕ offline</span></td></tr>
         </tbody>
       </table>
     </div>
+    <p>Sortierbarer Spaltenkopf: <code>&lt;th aria-sort&gt;&lt;button class="th-sort"&gt;Name &lt;span class="th-arrow"&gt;▲&lt;/span&gt;&lt;/button&gt;&lt;/th&gt;</code>.
+       Fakten als einzelne Zeilen außerhalb einer Liste: <code>.fact</code>; Zwischentitel in einer <code>.kv-list</code>:
+       <code>.kv-heading</code>; Verlaufslinie: <code>&lt;svg class="spark"&gt;</code>.</p>
     <p>Für Bezeichnung-und-Wert stattdessen die Faktenliste: die liest man von oben nach unten,
        und Spalten zwingen das Auge dabei ins Zickzack.</p>
     <div class="demo block">
@@ -703,20 +811,20 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
 
     <h3>Kennzahlen</h3>
     <p>Zahl oben, Wort darunter, optional eine Metazeile. Der Ton steht als Kante links <strong>und</strong>
-       als Zeichen vor dem Wort (<code>is-danger</code> ✕, <code>is-warn</code> !) — das Zeichen setzt
-       tokens.css, nicht das Markup. Als <code>&lt;a&gt;</code> ist die Kachel ein Filter-Deep-Link auf die
-       Liste, die sie zählt. Weitere Töne: <code>is-ok</code>, <code>is-info</code>, <code>is-muted</code>
-       (Wert unbekannt).</p>
+       als Zeichen vor dem Wort (<code>st-crit</code> ✕, <code>st-warn</code> !, Stufen der
+       <a href="#etiketten">Zustandsleiter</a>) — das Zeichen setzt tokens.css, nicht das Markup. Als
+       <code>&lt;a&gt;</code> ist die Kachel ein Filter-Deep-Link auf die Liste, die sie zählt. Weitere Töne:
+       <code>st-ok</code>, <code>st-none</code> (Wert unbekannt) und <code>is-info</code> (Hinweis, keine Stufe).</p>
     <div class="demo block">
       <div class="kpi-grid">
         <a class="kpi" href="#arbeitslisten"><span class="kpi-value">12</span><span class="kpi-label">Offene Tickets</span></a>
-        <a class="kpi is-danger" href="#arbeitslisten"><span class="kpi-value">3</span><span class="kpi-label">SLA verletzt</span><span class="kpi-meta">2 bald fällig</span></a>
-        <a class="kpi is-warn" href="#arbeitslisten"><span class="kpi-value">5</span><span class="kpi-label">Überfällig</span></a>
-        <div class="kpi is-ok"><span class="kpi-value">41</span><span class="kpi-label">Gelöst</span><span class="kpi-meta">im Zeitraum</span></div>
-        <div class="kpi is-muted"><span class="kpi-value">—</span><span class="kpi-label">Monitoring</span><span class="kpi-meta">nicht angebunden</span></div>
+        <a class="kpi st-crit" href="#arbeitslisten"><span class="kpi-value">3</span><span class="kpi-label">SLA verletzt</span><span class="kpi-meta">2 bald fällig</span></a>
+        <a class="kpi st-warn" href="#arbeitslisten"><span class="kpi-value">5</span><span class="kpi-label">Überfällig</span></a>
+        <div class="kpi st-ok"><span class="kpi-value">41</span><span class="kpi-label">Gelöst</span><span class="kpi-meta">im Zeitraum</span></div>
+        <div class="kpi st-none"><span class="kpi-value">—</span><span class="kpi-label">Monitoring</span><span class="kpi-meta">nicht angebunden</span></div>
       </div>
       <pre><code>&lt;div class="kpi-grid"&gt;            (oder &lt;ul class="kpi-grid"&gt;&lt;li&gt;…)
-  &lt;a class="kpi is-danger" href="#/tickets?sla=verletzt"&gt;
+  &lt;a class="kpi st-crit" href="#/tickets?sla=verletzt"&gt;
     &lt;span class="kpi-value"&gt;3&lt;/span&gt;&lt;span class="kpi-label"&gt;SLA verletzt&lt;/span&gt;&lt;span class="kpi-meta"&gt;2 bald fällig&lt;/span&gt;
   &lt;/a&gt;
 &lt;/div&gt;</code></pre>
@@ -790,8 +898,8 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <caption class="sr-only">Tickets mit Kartenrollen</caption>
         <thead><tr><th scope="col">Nr.</th><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Status</th><th scope="col">Aktualisiert</th></tr></thead>
         <tbody>
-          <tr><td class="mono" data-card="meta">T-1001</td><td data-card="title">Drucker im Bauleiterbüro druckt nicht</td><td data-card="meta">Musterbau GmbH</td><td data-card="status"><span class="badge badge-warn">› Offen</span></td><td data-card="hide">26.09.2026</td></tr>
-          <tr><td class="mono" data-card="meta">T-1004</td><td data-card="title">Office-Lizenzen verlängern</td><td data-card="meta">Musterbau GmbH</td><td data-card="status"><span class="badge badge-ok">✓ Gelöst</span></td><td data-card="hide">26.09.2026</td></tr>
+          <tr><td class="mono" data-card="meta">T-1001</td><td data-card="title">Drucker im Bauleiterbüro druckt nicht</td><td data-card="meta">Musterbau GmbH</td><td data-card="status"><span class="badge st-warn">› Offen</span></td><td data-card="hide">26.09.2026</td></tr>
+          <tr><td class="mono" data-card="meta">T-1004</td><td data-card="title">Office-Lizenzen verlängern</td><td data-card="meta">Musterbau GmbH</td><td data-card="status"><span class="badge st-ok">✓ Gelöst</span></td><td data-card="hide">26.09.2026</td></tr>
         </tbody>
       </table>
       <pre><code>&lt;td data-card="meta"&gt;T-1001&lt;/td&gt;&lt;td data-card="title"&gt;…&lt;/td&gt;&lt;td data-card="meta"&gt;Musterbau GmbH&lt;/td&gt;
@@ -821,7 +929,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <div class="tool-result-head">
           <h2>Ergebnis</h2>
           <div class="tool-result-actions">
-            <button type="button" class="btn-icon" title="Kopieren"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+            <button type="button" class="btn-icon" aria-label="Ergebnis kopieren" title="Kopieren" data-copy="example.com löst auf 93.184.216.34 auf."><span data-icon="copy"></span></button>
           </div>
         </div>
         <div class="tool-result-body">example.com löst auf 93.184.216.34 auf.</div>
@@ -848,6 +956,14 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
           <div class="field"><label for="demo-tool-port">Port <span class="muted">(optional, Standard 443)</span></label><input id="demo-tool-port" type="number" placeholder="443"></div>
         </div>
       </details>
+      <details class="fold is-plain">
+        <summary>Tipps für gute Ergebnisse</summary>
+        <div class="fold-body"><ul class="m-0"><li>Ganze Sätze sprechen besser als Stichworte.</li><li>Zahlen ausschreiben, wenn sie gesprochen werden sollen.</li></ul></div>
+      </details>
+<pre>&lt;details class="fold"&gt;&lt;summary&gt;Erweitert &lt;span class="fold-count"&gt;2&lt;/span&gt;&lt;/summary&gt;&lt;div class="fold-body"&gt;…&lt;/div&gt;&lt;/details&gt;
+&lt;details class="fold is-plain"&gt;…&lt;/details&gt;   schlicht, für Hinweise im Textfluss (statt .tips-box o. Ä.)</pre>
+      <p class="hint">Jedes <code>&lt;details&gt;</code> ist <code>.fold</code> oder <code>.fold.is-plain</code> — die CI zählt die übrigen je App.
+        Zahl im Titel: <code>.fold-count</code>. Große Karten klappen über <code>data-fold</code> (Abschnitt Einklappbare Karten).</p>
     </div>
 
     <h3>Range-Regler</h3>
@@ -919,20 +1035,20 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <aside class="work-side" aria-label="Beispiel-Navigation">
           <div class="work-side-scroll">
             <nav class="work-nav" aria-label="Bereiche">
-              <a class="work-nav-link" href="#arbeitsflaeche" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg><span class="work-nav-label">Dashboard</span></a>
-              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="work-nav-label">Geräte</span><span class="work-nav-count"><span class="sr-only">Anzahl: </span>72</span></a>
-              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span class="work-nav-label">Alarme</span><span class="work-nav-count is-danger"><span aria-hidden="true">✕</span> <span class="sr-only">Offen: </span>11</span></a>
-              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/></svg><span class="work-nav-label">Kunden</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg><span class="work-nav-label">Dashboard</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="work-nav-label">Geräte</span><span class="work-nav-count"><span class="sr-only">Anzahl: </span>72</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span class="work-nav-label">Alarme</span><span class="work-nav-count is-danger"><span aria-hidden="true">✕</span> <span class="sr-only">Offen: </span>11</span></a>
+              <a class="work-nav-link" href="#arbeitsflaeche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/></svg><span class="work-nav-label">Kunden</span></a>
             </nav>
             <div class="work-nav-group">
-              <button type="button" class="work-nav-group-head" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg><span class="work-nav-label">Favoriten</span><svg class="work-nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" class="work-nav-group-head" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg><span class="work-nav-label">Favoriten</span><svg class="work-nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
               <ul class="work-nav-sublist">
                 <li><a class="work-nav-link" href="#arbeitsflaeche" title="Musterbau GmbH"><span class="work-nav-label">Musterbau GmbH</span></a></li>
                 <li><a class="work-nav-link" href="#arbeitsflaeche" title="SRV-FILE01 · Musterbau GmbH"><span class="work-nav-label">SRV-FILE01</span><span class="work-nav-meta">Musterbau GmbH</span></a></li>
               </ul>
             </div>
           </div>
-          <div class="work-side-foot"><button type="button" class="icon-btn work-side-toggle" aria-label="Seitenleiste einklappen" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div>
+          <div class="work-side-foot"><button type="button" class="icon-btn work-side-toggle" aria-label="Seitenleiste einklappen" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div>
         </aside>
         <div class="demo-work-main"><p class="m-0 muted">Hauptbereich (<code>main.page-work</code>)</p></div>
       </div>
@@ -957,17 +1073,17 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <nav class="page-crumbs" aria-label="Pfad"><a href="#arbeitsflaeche">Kunden</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">Musterbau GmbH</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">Zentrale Ulm</a><span aria-hidden="true">›</span><a href="#arbeitsflaeche">SRV-FILE01</a><span aria-hidden="true">›</span><span aria-current="page">Überblick</span></nav>
         <div class="page-title-row">
           <div class="page-title has-stripe st-warn">
-            <span class="page-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+            <span class="page-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
             <div>
               <div class="page-title-line">
                 <h1>SRV-FILE01</h1>
                 <button type="button" class="fav-star" aria-pressed="true" title="Aus Favoriten entfernen" aria-label="Aus Favoriten entfernen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg></button>
                 <span class="page-quick">
-                  <button type="button" class="btn-icon" title="Fernsteuerung" aria-label="Fernsteuerung"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
-                  <button type="button" class="btn-icon" title="Terminal" aria-label="Terminal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg></button>
+                  <button type="button" class="btn-icon" title="Fernsteuerung" aria-label="Fernsteuerung"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+                  <button type="button" class="btn-icon" title="Terminal" aria-label="Terminal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg></button>
                 </span>
               </div>
-              <p class="page-status"><span class="status-warn">! Laufwerk D: 91 %</span><span><span class="status-ok">✓</span> Online</span><span class="muted">Server · Zentrale Ulm · 10.10.0.12 · Agent 2.7.3</span></p>
+              <p class="page-status"><span class="st-text st-warn">! Laufwerk D: 91 %</span><span><span class="st-text st-ok">✓</span> Online</span><span class="muted">Server · Zentrale Ulm · 10.10.0.12 · Agent 2.7.3</span></p>
             </div>
           </div>
           <div class="page-actions">
@@ -988,7 +1104,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
   &lt;div class="page-title-row"&gt;
     &lt;div class="page-title has-stripe st-warn"&gt;&lt;span class="page-icon"&gt;svg&lt;/span&gt;
       &lt;div&gt;&lt;div class="page-title-line"&gt;&lt;h1&gt;Name&lt;/h1&gt;&lt;button class="fav-star" data-fav="device:33:513"&gt;&lt;/button&gt;&lt;span class="page-quick"&gt;.btn-icon …&lt;/span&gt;&lt;/div&gt;
-        &lt;p class="page-intro"&gt;…&lt;/p&gt; &lt;p class="page-status"&gt;&lt;span class="status-warn"&gt;! …&lt;/span&gt;&lt;span&gt;…&lt;/span&gt;&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
+        &lt;p class="page-intro"&gt;…&lt;/p&gt; &lt;p class="page-status"&gt;&lt;span class="st-text st-warn"&gt;! …&lt;/span&gt;&lt;span&gt;…&lt;/span&gt;&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;
     &lt;div class="page-actions"&gt;.btn.btn-secondary …&lt;/div&gt;
   &lt;/div&gt;
 &lt;/div&gt;
@@ -1012,10 +1128,10 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
               <div class="card-tools"><label class="sr-only" for="demo-work-q">Nach Kunden suchen</label><input id="demo-work-q" type="search" placeholder="Nach Kunden suchen"></div>
               <div class="card-scroll">
                 <ul class="stripe-list">
-                  <li><a class="stripe-row st-crit" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Musterbau GmbH</span><span class="stripe-row-sub">26 Geräte · 15 mit Agent · 10 online</span></span><span class="stripe-row-counts"><span class="status-fail">✕ 2</span><span class="status-warn">! 4</span></span></a></li>
-                  <li><a class="stripe-row st-warn" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Kanzlei Muster &amp; Partner</span><span class="stripe-row-sub">14 Geräte · 8 mit Agent · 5 online</span></span><span class="stripe-row-counts"><span class="status-warn">! 2</span></span></a></li>
-                  <li><a class="stripe-row st-ok" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Zahnarztpraxis Dr. Beispiel</span><span class="stripe-row-sub">9 Geräte · 3 mit Agent · 2 online</span></span><span class="stripe-row-counts"><span class="status-ok">✓</span></span></a></li>
-                  <li><a class="stripe-row st-off" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Tierärzte Wiblingen</span><span class="stripe-row-sub">4 Geräte · alle offline</span></span><span class="stripe-row-counts"><span class="status-unknown">○ 4</span></span></a></li>
+                  <li><a class="stripe-row st-crit" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Musterbau GmbH</span><span class="stripe-row-sub">26 Geräte · 15 mit Agent · 10 online</span></span><span class="stripe-row-counts"><span class="st-text st-crit">✕ 2</span><span class="st-text st-warn">! 4</span></span></a></li>
+                  <li><a class="stripe-row st-warn" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Kanzlei Muster &amp; Partner</span><span class="stripe-row-sub">14 Geräte · 8 mit Agent · 5 online</span></span><span class="stripe-row-counts"><span class="st-text st-warn">! 2</span></span></a></li>
+                  <li><a class="stripe-row st-ok" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Zahnarztpraxis Dr. Beispiel</span><span class="stripe-row-sub">9 Geräte · 3 mit Agent · 2 online</span></span><span class="stripe-row-counts"><span class="st-text st-ok">✓</span></span></a></li>
+                  <li><a class="stripe-row st-off" href="#arbeitsflaeche"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><span class="stripe-row-name">Tierärzte Wiblingen</span><span class="stripe-row-sub">4 Geräte · alle offline</span></span><span class="stripe-row-counts"><span class="st-text st-none">○ 4</span></span></a></li>
                 </ul>
               </div>
             </section>
@@ -1087,7 +1203,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        Breite und die Zahl rechts.</p>
     <div class="demo block">
       <ul class="stripe-list">
-        <li><div class="stripe-row st-crit"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><a class="row-link stripe-row-name" href="#arbeitsflaeche">Musterbau GmbH</a><span class="stripe-row-sub">26 Geräte · 15 mit Agent · 10 online</span></span><span class="stripe-row-counts"><a class="status-fail" href="#arbeitsflaeche"><span aria-hidden="true">✕</span> 2<span class="sr-only"> kritische Geräte</span></a><a class="status-warn" href="#arbeitsflaeche"><span aria-hidden="true">!</span> 4<span class="sr-only"> Geräte mit Warnung</span></a></span></div></li>
+        <li><div class="stripe-row st-crit"><span class="stripe-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1"/></svg></span><span class="stripe-row-main"><a class="row-link stripe-row-name" href="#arbeitsflaeche">Musterbau GmbH</a><span class="stripe-row-sub">26 Geräte · 15 mit Agent · 10 online</span></span><span class="stripe-row-counts"><a class="st-text st-crit" href="#arbeitsflaeche"><span aria-hidden="true">✕</span> 2<span class="sr-only"> kritische Geräte</span></a><a class="st-text st-warn" href="#arbeitsflaeche"><span aria-hidden="true">!</span> 4<span class="sr-only"> Geräte mit Warnung</span></a></span></div></li>
       </ul>
       <dl class="kv-list is-spread"><dt>Windows-Updates installiert</dt><dd class="num"><a href="#arbeitsflaeche">14</a></dd><dt>Skripte und Jobs</dt><dd class="num"><a href="#arbeitsflaeche">9</a></dd></dl>
     </div>
@@ -1102,7 +1218,7 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        <code>.list-toolbar</code>.</p>
     <div class="demo block">
       <div class="hint-bars">
-        <div class="hint-bar is-warn"><span class="hint-bar-text">! 1 Gerät wartet auf Freigabe.</span><button type="button" class="btn btn-secondary btn-sm">Prüfen</button></div>
+        <div class="hint-bar st-warn"><span class="hint-bar-text">! 1 Gerät wartet auf Freigabe.</span><button type="button" class="btn btn-secondary btn-sm">Prüfen</button></div>
       </div>
       <form class="list-toolbar" role="search" aria-label="Geräte filtern">
         <div class="list-toolbar-filters">
@@ -1120,19 +1236,19 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
           <caption class="sr-only">Geräte mit Zustand, Typ, Standort und IP</caption>
           <thead><tr><th scope="col" class="st-cell"><span class="sr-only">Zustand</span></th><th scope="col" class="select-cell"><span class="sr-only">Auswahl</span></th><th scope="col">Name</th><th scope="col">Zustand</th><th scope="col">Typ</th><th scope="col">Standort</th><th scope="col">IP</th><th scope="col" class="num">Updates offen</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
           <tbody>
-            <tr class="st-crit"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" checked aria-label="HV-01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">HV-01</a></span></th><td><span class="status-fail">✕ Kritisch</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.5</td><td class="num">3</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für HV-01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
-            <tr class="st-warn"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" checked aria-label="SRV-FILE01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">SRV-FILE01</a></span></th><td><span class="status-warn">! Aufmerksamkeit</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.12</td><td class="num">1</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SRV-FILE01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
-            <tr class="st-ok"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="SRV-DC01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">SRV-DC01</a></span></th><td><span class="status-ok">✓ In Ordnung</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.10</td><td class="num">0</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SRV-DC01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
-            <tr class="st-off"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="NB-POLIER auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></svg><a class="row-link" href="#arbeitsflaeche">NB-POLIER</a></span></th><td><span class="status-unknown">○ Offline seit 2 Tagen</span></td><td>Notebook</td><td>Bauhof Neu-Ulm</td><td class="mono">10.20.0.40</td><td class="num">–</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für NB-POLIER"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
-            <tr class="st-none"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="SW-CORE-01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M12 14V9M8 9h8"/></svg><a class="row-link" href="#arbeitsflaeche">SW-CORE-01</a></span></th><td><span class="status-unknown">– Kein Agent</span></td><td>Switch</td><td>Zentrale Ulm</td><td class="mono">10.10.0.2</td><td class="num">–</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SW-CORE-01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-crit"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" checked aria-label="HV-01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">HV-01</a></span></th><td><span class="st-text st-crit">✕ Kritisch</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.5</td><td class="num">3</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für HV-01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-warn"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" checked aria-label="SRV-FILE01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">SRV-FILE01</a></span></th><td><span class="st-text st-warn">! Aufmerksamkeit</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.12</td><td class="num">1</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SRV-FILE01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-ok"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="SRV-DC01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/></svg><a class="row-link" href="#arbeitsflaeche">SRV-DC01</a></span></th><td><span class="st-text st-ok">✓ In Ordnung</span></td><td>Server</td><td>Zentrale Ulm</td><td class="mono">10.10.0.10</td><td class="num">0</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SRV-DC01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-off"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="NB-POLIER auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></svg><a class="row-link" href="#arbeitsflaeche">NB-POLIER</a></span></th><td><span class="st-text st-none">○ Offline seit 2 Tagen</span></td><td>Notebook</td><td>Bauhof Neu-Ulm</td><td class="mono">10.20.0.40</td><td class="num">–</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für NB-POLIER"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
+            <tr class="st-none"><td class="st-cell"></td><td class="select-cell"><label class="check"><input type="checkbox" aria-label="SW-CORE-01 auswählen"></label></td><th scope="row"><span class="cell-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M12 14V9M8 9h8"/></svg><a class="row-link" href="#arbeitsflaeche">SW-CORE-01</a></span></th><td><span class="st-text st-none">– Kein Agent</span></td><td>Switch</td><td>Zentrale Ulm</td><td class="mono">10.10.0.2</td><td class="num">–</td><td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" aria-label="Aktionen für SW-CORE-01"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button></td></tr>
           </tbody>
         </table>
       </div>
       <pre><code>&lt;div class="table-wrap is-framed"&gt;&lt;table class="data-table is-dense"&gt;…
   &lt;tr class="st-crit"&gt;&lt;td class="st-cell"&gt;&lt;/td&gt;&lt;td class="select-cell"&gt;…&lt;/td&gt;
     &lt;th scope="row"&gt;&lt;span class="cell-name"&gt;svg &lt;a class="row-link" href="…"&gt;Name&lt;/a&gt;&lt;/span&gt;&lt;/th&gt;
-    &lt;td&gt;&lt;span class="status-fail"&gt;✕ Kritisch&lt;/span&gt;&lt;/td&gt; … &lt;td class="row-menu-cell"&gt;⋯&lt;/td&gt;&lt;/tr&gt;
-&lt;div class="hint-bars"&gt;&lt;div class="hint-bar is-warn"&gt;&lt;span class="hint-bar-text"&gt;! …&lt;/span&gt;&lt;button …&gt;Prüfen&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;</code></pre>
+    &lt;td&gt;&lt;span class="st-text st-crit"&gt;✕ Kritisch&lt;/span&gt;&lt;/td&gt; … &lt;td class="row-menu-cell"&gt;⋯&lt;/td&gt;&lt;/tr&gt;
+&lt;div class="hint-bars"&gt;&lt;div class="hint-bar st-warn"&gt;&lt;span class="hint-bar-text"&gt;! …&lt;/span&gt;&lt;button …&gt;Prüfen&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;</code></pre>
     </div>
 
     <h3>Werkzeugleiste einer Arbeitsliste (11.8)</h3>
@@ -1168,6 +1284,8 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
   <!-- ================================================================== -->
   <section id="flaechen">
     <h2>Flächen</h2>
+    <p><code>.board-card</code> ist die Karte in Board-Spalten (tickets, go) und öffnet wie eine Listenzeile über
+       <code>.row-link</code>; <code>.flash</code> / <code>.flash-error</code> melden direkt am Auslöser.</p>
     <div class="demo block">
       <div class="card">
         <div class="card-head">
@@ -1184,7 +1302,9 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <span class="muted">→</span>
       </a>
 
+      <div class="card card-sm"><p class="m-0 muted"><code>.card.card-sm</code> — kleinere Polsterung für dichte Raster</p></div>
       <div class="callout">.callout — ein Hinweis am Rand des Textflusses</div>
+      <div class="callout callout-ok">.callout-ok — erledigt, alles in Ordnung</div>
       <div class="callout callout-warn">.callout-warn — sieh hin, aber es ist noch nichts passiert</div>
       <div class="callout callout-danger">.callout-danger — hier ist etwas schiefgegangen</div>
     </div>
@@ -1217,23 +1337,110 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
       Screenreader nichts.
     </div>
     <div class="demo block">
+      <p class="stack-loading muted" role="status">Lädt …</p>
+    </div>
+<pre>stackText.loading(el)              // „Lädt …“ als &lt;p class="stack-loading"&gt; (in &lt;tbody&gt;: Zeile .stack-loading-row)
+el.textContent = stackText.LOADING // das eine Ladewort; eigener Wortlaut nur, wenn er mehr sagt („Suche läuft …“)
+&lt;span class="spinner" aria-hidden="true"&gt;&lt;/span&gt;   Kringel nur im Knopf, der gerade arbeitet (.btn.is-busy)</pre>
+    <h3 id="leer-mit-kopf">Leerzustand, wenn der Kopf die Anlegen-Aktion trägt</h3>
+    <p>Steht „Monitor anlegen“ schon als Primärknopf im <code>.view-header</code>, wiederholt der Leerzustand die
+       Aktion als <strong>Sekundärknopf</strong> (<code>.btn-secondary</code>) — zwei gleich laute Primärknöpfe auf einer
+       Seite sagen nicht mehr, welcher gemeint ist. Primär im Leerzustand nur, wenn der Kopf keinen Anlegen-Knopf hat.</p>
+    <div class="demo block">
+      <div class="view-header">
+        <div><h1 class="m-0 text-base">Monitore</h1></div>
+        <div class="view-header-actions"><button type="button" class="btn btn-primary"><span data-icon="plus"></span>Monitor anlegen</button></div>
+      </div>
       <div class="empty-state">
-        <h2>Noch keine Schränke</h2>
-        <p>Ein Schrank hält die Geräte und ihre Verkabelung. Leg den ersten an, dann kannst du
-           Geräte einhängen und Ports verbinden.</p>
-        <button class="btn btn-primary">Ersten Schrank anlegen</button>
+        <h2>Noch keine Monitore</h2>
+        <p>Ein Monitor prüft eine Adresse oder einen Dienst und meldet, wenn er ausfällt.</p>
+        <button type="button" class="btn btn-secondary">Ersten Monitor anlegen</button>
       </div>
     </div>
     <div class="callout">
       Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Er sagt, was als Nächstes
-      zu tun ist, und hat den Knopf dafür gleich dabei.
+      zu tun ist, und hat den Knopf dafür gleich dabei — als Primärknopf nur, wenn sonst keiner auf der Seite steht.
     </div>
   </section>
 
   <!-- ================================================================== -->
+  <section id="menues">
+    <h2>Menüs, Dialoge, Overlays</h2>
+    <p>Was über der Seite schwebt, kommt aus shared — keine App baut ein eigenes Menü, Overlay oder eine eigene Auswahl.</p>
+
+    <h3>Mehr-Menü</h3>
+    <p>Seltenes einer Ansicht (Import/Export, Papierkorb) hinter genau einem „⋯“ im Kopf (<code>shared/more-menu.js</code>).
+       Einträge <code>.menu-item</code>, Gruppen mit <code>.menu-label</code>, Trenner <code>.menu-sep</code>, Erklärzeile
+       <code>.menu-hint</code>; zerstörerische Einträge <code>.menu-item.is-danger</code>. Linksbündig am Knopf aufklappen:
+       <code>.more-menu-list.is-left</code>.</p>
+    <div class="demo">
+      <div class="more-menu">
+        <button type="button" class="btn btn-ghost" data-more-menu aria-haspopup="menu" aria-expanded="false" aria-controls="demo-more-list" aria-label="Weitere Aktionen"><span data-icon="more"></span></button>
+        <div class="more-menu-list menu is-left" id="demo-more-list" role="menu" hidden>
+          <p class="menu-label">Daten</p>
+          <button type="button" class="menu-item" role="menuitem">Importieren<span class="menu-hint">CSV oder Excel</span></button>
+          <button type="button" class="menu-item" role="menuitem">Exportieren</button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" class="menu-item is-danger" role="menuitem">Papierkorb</button>
+        </div>
+      </div>
+    </div>
+<pre>&lt;div class="more-menu"&gt;
+  &lt;button class="btn btn-ghost" data-more-menu aria-haspopup="menu" aria-expanded="false" aria-controls="x-list" aria-label="Weitere Aktionen"&gt;…&lt;/button&gt;
+  &lt;div class="more-menu-list menu" id="x-list" role="menu" hidden&gt; .menu-label · .menu-item · .menu-sep · .menu-hint &lt;/div&gt;
+&lt;/div&gt;</pre>
+
+    <h3>Dialog</h3>
+    <p>Jeder Dialog ist <code>.overlay &gt; .dialog-card</code> und wird mit <code>stackDialog.open</code> geöffnet (Fokusfalle,
+       Esc, Hintergrundklick nur, wenn er dort begann, Fokusrückgabe). Kein eigenes <code>role="dialog"</code> in Apps —
+       die CI zählt es je App. Breit: <code>wide: true</code>; langes Formular: <code>.dialog-card.is-form</code>.</p>
+    <div class="demo">
+      <button type="button" class="btn btn-secondary" data-demo="open">Dialog öffnen</button>
+    </div>
+<pre>const dlg = stackDialog.open(`&lt;form&gt;…&lt;div class="actions"&gt;…&lt;/div&gt;&lt;/form&gt;`, { title: "Kunde bearbeiten", wide: true, onClose });
+dlg.close();                               // oder dlg.remove() wie bisher
+stackDialog.fieldError(form, "Name fehlt.", "name");   // Serverfehler am Feld: role=alert, aria-invalid, Fokus
+stackDialog.closeAll();                    // beim Routenwechsel</pre>
+
+    <h3>Auswahl mit Suche, Vorschläge, Tag-Eingabe</h3>
+    <p>Die aufgeklappten Listen zeichnet shared: <code>&lt;select data-search&gt;</code> → <code>.select-pop</code> mit Suchfeld
+       (<code>shared/select-search.js</code>), <code>&lt;input list&gt;</code> → Vorschlagsliste (<code>shared/combobox.js</code>),
+       <code>&lt;input data-tag-input&gt;</code> → <code>.taginput</code> (Abschnitt <a href="#formular">Formularfelder</a>).</p>
+    <div class="demo">
+      <label class="sr-only" for="demo-select-search">Kunde</label>
+      <select id="demo-select-search" data-search><option value="">Kunde wählen</option><option>Musterbau GmbH</option><option>Seeblick Hotel KG</option><option>Praxis Dr. Beispiel</option><option>Autohaus Nord</option></select>
+    </div>
+
+    <h3>Zustandsklassen</h3>
+    <p>Kleine Schalter, die Skripte setzen und tokens.css auswertet: <code>.active</code> (gewählter Eintrag älterer Leisten,
+       neu: <code>aria-selected</code>/<code>aria-pressed</code>), <code>.is-open</code> (aufgeklappte Liste),
+       <code>.is-busy</code> (Knopf arbeitet), <code>.is-copied</code> (gerade kopiert), <code>.is-view-focus</code>
+       (H1 nach Navigation fokussiert, app-shell.js). <code>.no-print</code> blendet im Druck aus, <code>.print-brand</code>
+       ist die Briefkopfzeile, die nur im Druck erscheint (<code>shared/print-brand.js</code>).</p>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="helfer">
+    <h2>Helfer: Kopieren, Aufdecken, Fehler, Laden</h2>
+    <p>Gemeinsame Skripte statt einer Fassung je App (Design-Welle 2, Schnittstelle in API.md). Kopieren und Aufdecken
+       ausprobieren:</p>
+    <div class="demo">
+      <code id="demo-copy-value">K-1042</code>
+      <button type="button" class="btn btn-secondary btn-sm" data-copy="K-1042">Kundennummer kopieren</button>
+      <button type="button" class="btn-icon" data-copy-target="#demo-copy-value" aria-label="Kundennummer kopieren" title="Kopieren"><span data-icon="copy"></span></button>
+    </div>
+<pre>&lt;script src="/shared/copy.js"&gt;&lt;/script&gt;           nach dialog.js, nur wo kopiert/aufgedeckt wird
+stackCopy(btn, text, { announce: "Passwort kopiert" })   Häkchen + „Kopiert“ (.is-copied, bei Zeichenknöpfen .copy-flag), Ansage
+stackCopy.wire(scope)                                     [data-copy="Text"], [data-copy-target="#id"]
+const r = stackReveal(eyeBtn, input)                      aria-pressed, Auge ↔ Auge-zu, maskiert nach 30 s und beim Verlassen
+throw friendlyFetchError.httpError(res, data)             verständliche Meldung statt nacktem „Fehler (502)“
+stackDialog.error(friendlyFetchError(err))
+stackShell.unknownRoute({ home: "#/" })                   unbekannte Adresse: Hinweis + Startansicht</pre>
+  </section>
+
   <!-- ================================================================== -->
   <section id="konsole">
-    <h2>Konsole — Toast, Teilausfall, Filter, Panel</h2>
+    <h2>Konsole — Toast, Teilausfall, Panel</h2>
     <p>Bausteine, die erst entstehen, wenn fünfzehn Werkzeuge eine gemeinsame Oberfläche werden.
        Alle benutzen die semantische Alias-Schicht (<code>--surface-raised</code>,
        <code>--text-secondary</code>, <code>--status-*</code>) und stimmen dadurch in hell und
@@ -1244,9 +1451,9 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
        <em>am</em> Auslöser bleibt <code>.flash</code> richtig.</p>
     <div class="demo block">
       <div class="toast-region" style="position: static; max-width: none;">
-        <div class="toast toast-ok"><span class="toast-text">✓ Kunde gewechselt: Musterbau GmbH</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-        <div class="toast toast-warn"><span class="toast-text">! Favorit konnte nicht gespeichert werden.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-        <div class="toast toast-danger"><span class="toast-text">✕ Speichern fehlgeschlagen — Verbindung unterbrochen.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-ok"><span class="toast-text">✓ Kunde gewechselt: Musterbau GmbH</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-warn"><span class="toast-text">! Favorit konnte nicht gespeichert werden.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="toast toast-danger"><span class="toast-text">✕ Speichern fehlgeschlagen — Verbindung unterbrochen.</span><button type="button" class="toast-close" aria-label="Meldung schließen" title="Meldung schließen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
       </div>
       <pre><code>stackDialog.toast("Gespeichert", "ok|info|warn|danger")   // die eine Toast-Funktion
 stackDialog.error(err.message)                           // bleibt bis zum Schließen, role="alert"
@@ -1261,32 +1468,20 @@ window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialo
        vollständig. Immer mit Zahl und immer mit einem Weg zurück.</p>
     <div class="demo block">
       <div class="degraded-banner">
-        <span class="degraded-banner-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
+        <span data-icon="warn"></span>
         <span>3 von 5 Quellen nicht erreichbar —
           <button type="button" class="btn btn-ghost btn-sm">erneut versuchen</button>
         </span>
       </div>
     </div>
 
-    <h3>Filterleiste</h3>
-    <div class="demo block">
-      <div class="filterbar">
-        <span class="filterbar-label">Filter</span>
-        <div class="chips" role="group" aria-label="Filter">
-          <button type="button" class="chip" aria-pressed="true">Offen<span class="chip-count">12</span></button>
-          <button type="button" class="chip" aria-pressed="false">Kritisch</button>
-          <button type="button" class="chip" aria-pressed="false">Mir zugewiesen</button>
-        </div>
-        <button type="button" class="btn btn-ghost btn-sm filterbar-reset">Zurücksetzen</button>
-      </div>
-    </div>
 
     <h3>Aufmerksamkeitszeile</h3>
     <p>Die Zeile der Attention Queue. Der Streifen links ist Farbe und trägt deshalb nichts allein —
        Zeichen und Wort daneben tragen die Aussage: <strong>●&nbsp;kritisch</strong>,
        <strong>!&nbsp;Warnung</strong>, <strong>i&nbsp;Info</strong>.</p>
     <div class="demo block">
-      <div class="attention-row is-critical">
+      <div class="attention-row st-crit">
         <span class="attention-severity"><span class="attention-sign" aria-hidden="true">●</span>kritisch</span>
         <div class="attention-main">
           <div class="attention-object">sw-core-01</div>
@@ -1295,7 +1490,7 @@ window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialo
         </div>
         <div class="attention-action"><a class="btn btn-ghost btn-sm" href="#konsole">Monitor öffnen</a></div>
       </div>
-      <div class="attention-row is-warning">
+      <div class="attention-row st-warn">
         <span class="attention-severity"><span class="attention-sign" aria-hidden="true">!</span>Warnung</span>
         <div class="attention-main">
           <div class="attention-object">T-1024 Drucker im EG druckt nicht</div>
@@ -1340,13 +1535,13 @@ window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialo
             <th scope="row" data-label="Kunde"><a class="row-link" href="#konsole">Musterbau GmbH</a></th>
             <td data-label="Nummer" class="mono">K-1042</td>
             <td data-label="Offen" class="num">7</td>
-            <td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="Aktionen für Musterbau GmbH" title="Aktionen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button></td>
+            <td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="Aktionen für Musterbau GmbH" title="Aktionen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button></td>
           </tr>
           <tr data-row-menu="demo">
             <th scope="row" data-label="Kunde"><a class="row-link" href="#konsole">Seeblick Hotel KG</a></th>
             <td data-label="Nummer" class="mono">K-1043</td>
             <td data-label="Offen" class="num">2</td>
-            <td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="Aktionen für Seeblick Hotel KG" title="Aktionen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button></td>
+            <td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="Aktionen für Seeblick Hotel KG" title="Aktionen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button></td>
           </tr>
         </tbody>
       </table>
@@ -1395,18 +1590,10 @@ stackDialog.notice("Gespeichert.");  stackDialog.warn("…");  stackDialog.error
     <div class="demo block">
       <pre><code>window.stackDialog.trap(panelEl, { onClose: close });   // beim Öffnen
 window.stackDialog.release();                          // beim Schließen, gibt den Fokus zurück</code></pre>
-      <div class="card-list">
-        <div class="card-list-item">
-          <div class="card-list-title">.sidepanel</div>
-          <div class="card-list-field"><span class="label">Breite</span><span>min(420px, 100vw), unter 640&nbsp;px voll</span></div>
-          <div class="card-list-field"><span class="label">Teile</span><span>.sidepanel-head / -body / -foot</span></div>
-        </div>
-        <div class="card-list-item">
-          <div class="card-list-title">.sheet</div>
-          <div class="card-list-field"><span class="label">Lage</span><span>unten, max. 80&nbsp;vh, Scroll-Sperre am body</span></div>
-          <div class="card-list-field"><span class="label">Teile</span><span>.sheet-head / .sheet-section / .sheet-item</span></div>
-        </div>
-      </div>
+      <dl class="facts">
+        <div><dt><code>.sidepanel</code></dt><dd>rechts, min(420px, 100vw), unter 640&nbsp;px voll; Teile <code>.sidepanel-head</code> / <code>.sidepanel-body</code></dd></div>
+        <div><dt><code>.sheet</code></dt><dd>unten, max. 80&nbsp;vh, Scroll-Sperre am body; Teile <code>.sheet-head</code> / <code>.sheet-section</code> / <code>.sheet-item</code></dd></div>
+      </dl>
     </div>
   </section>
 
@@ -1450,6 +1637,12 @@ window.stackDialog.release();                          // beim Schließen, gibt 
       </table>
     </div>
 
+    <p>Bausteine, die die Shell selbst setzt und keine App nachbaut: Kontomenü <code>.account-menu</code> mit
+       <code>.account-dropdown</code> (<code>.account-info</code>: <code>.account-name</code>, <code>.account-email</code>;
+       Einträge <code>.account-item</code>), Bereichsleiste <code>.shell-nav</code>, Assistent <code>.ops-assistant-fab</code>
+       / <code>.ops-assistant-panel</code>, Schublade der Arbeitsfläche mit Abdunklung <code>.work-side-backdrop</code>.
+       Brotkrume über der H1: <code>.view-header .crumb</code>.</p>
+
     <h3>Ort im Kontomenü</h3>
     <p>Profil und Einstellungen haben keinen Bereich in der Leiste. Dort trägt der Konto-Knopf
        <code>aria-current="page"</code> und bekommt einen Balken darunter — kein Ring, damit er
@@ -1464,13 +1657,13 @@ window.stackDialog.release();                          // beim Schließen, gibt 
     <p>Drei Zustände, und jeder sagt etwas anderes.</p>
     <div class="demo">
       <div class="shell-customer is-empty" style="position: static">
-        <button type="button" class="shell-customer-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Kunde wählen</span></button>
+        <button type="button" class="shell-customer-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Kunde wählen</span></button>
       </div>
       <div class="shell-customer is-active" style="position: static">
-        <button type="button" class="shell-customer-btn" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Musterbau GmbH</span><span class="shell-customer-number">· K-1042</span></button>
+        <button type="button" class="shell-customer-btn" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Musterbau GmbH</span><span class="shell-customer-number">· K-1042</span></button>
       </div>
       <div class="shell-customer is-off" style="position: static">
-        <span class="shell-customer-btn" title="In diesem Werkzeug ohne Kundenbezug: Musterbau GmbH"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Musterbau GmbH</span></span>
+        <span class="shell-customer-btn" title="In diesem Werkzeug ohne Kundenbezug: Musterbau GmbH"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Musterbau GmbH</span></span>
       </div>
     </div>
 
@@ -1519,9 +1712,11 @@ document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder n
       <p class="m-0 text-xs muted">m-0 text-xs muted</p>
       <p class="mt-3 mb-0 text-sm measure">mt-3 mb-0 text-sm measure — Einleitungstext mit Lesebreite 62ch.</p>
       <div class="cluster justify-between mt-2"><span>justify-between</span><span class="fw-normal">fw-normal</span></div>
-      <pre><code>m-0 · mx-0 · mt-0…6 · mb-0…5 · ml-auto · text-xs/sm/base · fw-normal · text-right/center
-break-all · measure · flex-wrap · justify-end/between/center · items-end/center/baseline
-gap-1…4 · list-plain · fieldset-plain</code></pre>
+      <pre><code>m-0 · mx-0 · mt-0 mt-1 mt-2 mt-3 mt-4 mt-5 mt-6 · mb-0 mb-1 mb-2 mb-3 mb-4 mb-5 · ml-auto · mr-1
+text-xs text-sm text-base · fw-normal fw-semibold · text-right text-center · break-all pre-line · measure
+flex-wrap · justify-end justify-between justify-center · items-end items-center items-baseline
+gap-1 gap-2 gap-3 gap-4 · stack-sm (engerer .stack) · list-plain · fieldset-plain
+mw-160 mw-200 mw-220 mw-260 mw-360 mw-420 mw-9rem mw-10rem · w-35 w-55 w-full · scroll-row (wischbare Zeile am Handy)</code></pre>
     </div>
   </section>
 
@@ -1548,8 +1743,8 @@ gap-1…4 · list-plain · fieldset-plain</code></pre>
       </table>
     </div>
     <div class="demo">
-      <span class="badge badge-ok">✓ Aktiv</span>
-      <span class="badge badge-danger">✕ Fehler</span>
+      <span class="badge st-ok">✓ Aktiv</span>
+      <span class="badge st-crit">✕ Fehler</span>
       <span>24.09.2026</span>
       <span>24.09.2026, 20:37</span>
       <span>99,9&nbsp;%</span>
@@ -1628,9 +1823,14 @@ gap-1…4 · list-plain · fieldset-plain</code></pre>
 </main>
 <script src="/shared/fold.js"></script>
 <script src="/shared/row-menu.js"></script>
+<script src="/shared/more-menu.js"></script>
+<script src="/shared/tablist.js"></script>
+<script src="/shared/icons.js"></script>
 <script src="/shared/dialog.js"></script>
+<script src="/shared/copy.js"></script>
 <script src="/shared/combobox.js"></script>
 <script src="/shared/tag-input.js"></script>
+<script src="/shared/select-search.js"></script>
 <script src="/shared/design.js"></script>
 </body>
 </html>
