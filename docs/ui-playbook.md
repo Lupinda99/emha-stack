@@ -73,8 +73,14 @@ Die Aktion, mit der man in einer Liste ein neues Objekt anlegt, sieht überall g
 - **Aussehen:** `.btn.btn-primary`, davor das Plus-Zeichen als Inline-SVG (16 px,
   `stroke="currentColor"`), Text **„<Objekt> anlegen"** („Kunde anlegen", „Ticket anlegen",
   „Monitor anlegen"). Nicht „Neu", „Neuer …", „Erstellen" oder „Hinzufügen".
-- Pro Ansicht höchstens **ein** Primärknopf. Ein leerer Zustand (`.empty-state`) darf denselben
-  Knopf zusätzlich zeigen („Ersten Kunden anlegen").
+- Pro Ansicht höchstens **ein** Primärknopf. Ein leerer Zustand (`.empty-state`) wiederholt die
+  Aktion („Ersten Kunden anlegen") — als **Sekundärknopf** (`.btn-secondary`), wenn der Kopf den
+  Anlegen-Knopf schon trägt; primär nur, wenn sonst keiner auf der Seite steht (seit 2026-12-17,
+  Design-Audit WB-13, Katalog `#leer-mit-kopf`).
+- Vier Knopfstufen, mehr nicht: `.btn-primary`, `.btn-secondary`, `.btn-ghost` (rahmenlos, auch für
+  alles, was früher ein Link-Knopf war — `.link-btn`, `.text-button`, `.ghost-link` gibt es nicht mehr),
+  `.btn-danger` (gefüllt `.btn-danger-solid` nur in der Rückfrage). Schrift auf Akzent ist
+  `--accent-contrast`, nie `#fff` (SY-06).
 
 ```html
 <div class="view-header">
@@ -124,6 +130,8 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 - Selten Gebrauchtes startet eingeklappt: `data-fold-default="closed"` (z. B. Kommunikation im
   Ticket, WLAN in der Doku, Protokolle).
 - Kleine Unterabschnitte in einer Karte („Erweitert", Checkliste): `<details class="fold">`.
+  Schlichte Hinweise im Textfluss („Tipps für gute Ergebnisse“): `<details class="fold is-plain">`
+  (ohne Rahmen, Akzentzeile, SY-10). Jedes `<details>` ist eines von beiden — die CI zählt die übrigen.
 - Nichts in einer Karte scrollt innen senkrecht. Wird der Inhalt länger, wird die Seite länger.
   Nur breite Tabellen dürfen auf schmalen Bildschirmen waagerecht scrollen.
 
@@ -135,9 +143,12 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 | Ein Wert aus einer langen Liste (Kunde, Zuständig, Gerät, Vertrag) | `<select data-search>` oder `data-search-selects` am Formular — Suchfeld oben in der aufgeklappten Liste (`shared/select-search.js`, Touch-Geräte behalten die Systemliste) |
 | Freitext mit Vorschlägen (Branche, Kategorie, Rolle) | `<input list>` + `<datalist>` — die Liste zeichnet `shared/combobox.js` |
 | Mehrere Tags/Schlagworte (seit 2026-09-29) | `<input data-tag-input [list] [data-tag-suggestions] [data-tag-max]>` — Chips mit „×", Vorschläge als An/Aus-Chips (zweiter Klick wählt ab); `shared/tag-input.js`, lädt die Shell. Das Feld trägt weiter „a, b, c". Nie ein Komma-Textfeld, nie eigene Chips |
-| Dateien hochladen, auch mehrere (seit 2026-09-29) | `<label class="drop-zone">` um `<input type="file" class="sr-only" multiple>`, beim Ziehen `.drag-over`; Liste darunter `ul.file-queue` mit Status-Etikett (Zeichen + Wort) |
+| Dateien hochladen, auch mehrere (seit 2026-09-29) | `<label class="drop-zone">` um `<input type="file" class="sr-only" multiple>`, beim Ziehen `.drag-over`; Liste darunter `ul.file-queue` mit Status-Etikett (Zeichen + Wort). Ist die Ablage die einzige Eingabe eines Werkzeugs (convert): `.drop-zone.drop-zone-lg` mit Titel `.drop-zone-title` (WZ-05). Keine app-eigene `.dropzone` |
 | 2–3 Werte, die man ständig umschaltet (Ansicht, Zeitraum) | Segmentknöpfe `.tabs.is-pills` |
 | Filter mit Mehrfachauswahl (Status, Gruppen) | Chips `.chip[aria-pressed]` |
+| Tags nur anzeigen (Schlagworte an einem Eintrag) | `<span class="tags"><span class="tag">…</span></span>` — neutral, Sans, nicht anklickbar (SY-05). Kann man danach filtern, ist es ein `.chip[aria-pressed]`. Keine `.tag-chip`/`.tag-badge`; know behält seine Kabel-Optik |
+| Inaktive/Archivierte einblenden | `<label class="switch-line"><input type="checkbox" role="switch"> Inaktive anzeigen (n)</label>` als letztes Element der Filterreihe (`.list-toolbar`/`.toolbar`/`.filter-bar`) — rückt von selbst nach rechts (WB-10). Nie ein eigener Knopf „Archiv“ oder ein Reiter dafür |
+| Feld mit Knöpfen (Aufdecken, Kopieren, Erzeugen) | `<div class="input-with-actions"><input>…<button class="btn-icon" aria-label="…">` — die Knöpfe tragen den Feldrand (WZ-05); Verhalten aus `shared/copy.js` (`stackReveal`, `stackCopy`). Keine `.pw-field`/`.icon-btn-sm` |
 | Ja/Nein | Ankreuzfeld `<label class="check"><input type="checkbox"> Text</label>` (zentral gestaltet, grau/Akzent + Haken) |
 | An/Aus mit sofortiger Wirkung (Schalter) | `<label class="switch-line"><input type="checkbox" role="switch"> Text</label>` |
 
@@ -239,6 +250,13 @@ kennt, darf `window.stackScroll.settled()` rufen.
 ## 5. Status und Ausrichtung
 
 - Status nie nur über Farbe: `.badge` mit Zeichen + Wort (`✓ erfüllt`, `! Überfällig`, `– Offen`).
+- **Zustandsleiter** (seit 2026-12-17, SY-04): fünf Stufen `.st-ok`, `.st-warn`, `.st-crit`, `.st-off`
+  (bewusst aus/pausiert), `.st-none` (unbekannt/keine Daten). Dieselbe Klasse an jedem Baustein:
+  `.badge.st-*`, `.st-text.st-*` (Zustand als Text), `.dot.st-*`, `.stripe-row.st-*`, `tr.st-*`,
+  `.kpi.st-*`, `.hint-bar.st-*`, `.attention-row.st-*`, `.run-strip-cell.st-*`. Alte Namen
+  (`.badge-ok/-warn/-danger`, `.status-ok/-warn/-fail/-unknown`, `.is-ok/-warn/-fail` an Punkt/Laufleiste/
+  Kennzahl/Hinweisleiste, `.is-critical/-warning` an `.attention-row`) wirken eine Runde als Alias; die CI
+  zählt sie je App. Keine Stufen: `.badge-info`, `.is-running`, `.is-stale`/`.is-never` am Punkt.
 - Mehrere Badges in einer Zelle: in einer Hülle mit `display:flex; flex-wrap:wrap; gap` (`.cluster`)
   — sie dürfen sich nie berühren.
 - Kennzahlen/Werte in Listen: Bezeichnung links, Zahl rechtsbündig mit `tabular-nums`, oben
@@ -343,6 +361,10 @@ Die Handy-Grenze ist **640 px**. Alles, was nur auf dem Telefon gilt, steht in
 App-CSS. Regeln oberhalb der Grenze fasst eine Handy-Änderung nicht an; Skriptverhalten nur hinter
 `matchMedia("(max-width: 640px)")`. Damit bleibt die Desktop-Ansicht pixelgleich.
 
+Eingabefelder haben auf dem Handy mindestens **16 px** Schrift (sonst zoomt iOS beim Antippen):
+zentral in `tokens.css` 7c für `input`, `textarea`, `select` und `[contenteditable]` — keine App setzt
+darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
+
 1. **Tabellen** werden auf dem Handy von selbst zu Karten, wenn sie nicht passen
    (`shared/mobile.js` setzt `.is-cards` und `data-label` aus dem Tabellenkopf). Die Zelle mit
    dem `.row-link` ist der Kartentitel, „⋯" sitzt oben rechts. Eine Tabelle, die Tabelle bleiben
@@ -439,6 +461,11 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
    nie in ihr — auch wenn die Karte selbst das einzige Element auf der Seite ist. Kachel-Raster
    nur, wenn es keine Reiterzeile sein kann (viele, kaum wechselnde Werkzeuge). Beispiel im
    Katalog: `/shared/design.html#werkzeug-muster` („Reiter über mehreren Werkzeugen/Betriebsarten“).
+7. **Viele Pillen in Fachgruppen** (lookup: Diagnosearten) stehen im Gruppen-Layout (WZ-06):
+   `.tabs.is-pills[role=tablist]` > `.tab-group[role=none]` > `.tab-group-label` + `.tab-group-tabs[role=none]`.
+   Ab 641 px Beschriftung links in fester Spalte, darunter über der Reihe. Eine Leiste, eine
+   Pfeiltasten-Reihenfolge. Zwei, drei Betriebsarten sind Unterstrich-Reiter, keine Pillen.
+   Katalog: `/shared/design.html#reiter`.
 
 ## 8. Automatisch geprüft
 
@@ -464,6 +491,26 @@ wer eine Stelle bereinigt, senkt den Eintrag im selben Commit): Hex-/`rgb()`-Far
 `list-plain`, `fieldset-plain` — oder eine App-Klasse; reine `display:none`-Umschalter zählen nicht,
 besser ist trotzdem `hidden`), `<table>` ohne `data-table` und Reiter (`.tabs`/`role=tablist`)
 innerhalb einer `.card`.
+
+Seit Design-Welle 2 (2026-12-17) **Sperrklinken-Zähler je App** in `scripts/test/ui-ratchet.test.js`,
+erlaubter Stand in `scripts/test/fixtures/ui-ratchet/<app>.json` (Zahl darf nur sinken; wer bereinigt,
+senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
+
+| Zähler | zählt |
+|---|---|
+| `role-dialog` | `role="dialog"`/`alertdialog` außerhalb von shared — Dialoge über `stackDialog.open` |
+| `clipboard` | direkte `navigator.clipboard`-Aufrufe — `stackCopy` aus `shared/copy.js` |
+| `btn-icon-ohne-label` | `.btn-icon`/`.icon-btn` ohne `aria-label`/`aria-labelledby` |
+| `fehler-nackt` | Meldungen, die nur „Fehler“ (ggf. mit Code) sagen — `friendlyFetchError` |
+| `ladetext` | eigene Ladetexte („Lädt...“, „Wird geladen“, „Laden…“) — `stackText.LOADING` / `stackText.loading()` |
+| `zustand-alt` | alte Zustandsnamen statt `.st-*` (Abschnitt 5) |
+| `klassen-alt` | `.dropzone`, `.pw-field`, `.icon-btn-sm`, `.link-btn`, `.text-button`, `.ghost-link` |
+| `style-roh` | `createElement("style")` und Regeln auf rohe Elemente (`table {…}`) außerhalb von tokens.css |
+| `details-ohne-fold` | `<details>` ohne `.fold` |
+| `stroke-width` | SVG-Strich ungleich 1.5 (`stackIcon.STROKE`) — Zeichen aus `stackIcon()` |
+| `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
+
+Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.
 
 ## 9. Ablauf für Änderungen
 
