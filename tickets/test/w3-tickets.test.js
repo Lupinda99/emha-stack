@@ -205,3 +205,9 @@ test("Nachzug W3: „mehr anzeigen“ verschwindet mit dem geöffneten Beschreib
   assert.match(css, /\.status-live \{[^}]*white-space: nowrap/);
   assert.match(src, /statusLive\.title = statusLive\.innerText/);
 });
+
+test("Nachzug W3: die Aktionsleiste der Akte hat keinen Hauptknopf (Hauptknopf: „Erfassen“ im Formular bzw. „Schließen“ im Kopf)", () => {
+  const bar = fn("detailBarHtml");
+  assert.match(bar, /class="btn btn-secondary btn-sm" data-bar="activity"/);
+  assert.doesNotMatch(bar, /btn-primary/);
+});

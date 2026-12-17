@@ -3212,6 +3212,8 @@ function nextStatusHintHtml(t) {
 }
 function detailBarHtml(t, timerRunning) {
   const next = nextStatusOf(t);
+  // Der Hauptknopf der Akte ist „Erfassen“ im Tätigkeitsformular (offen) bzw. „Schließen“ im Kopf (gelöst): die Leiste wiederholt
+  // ihn nur als zweitrangigen Sprung, damit nie zwei Hauptknöpfe zugleich stehen.
   // Auf dem Handy (< 641 px) steht die Leiste in einer Zeile: „Tätigkeit erfassen" und „Mehr"; Kommentar und
   // der Statusschritt wandern ins Menü (.is-phone, styles.css) — Live-Check 2026-10-01, B6.
   const moreItems = `
@@ -3224,7 +3226,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="menu-item" role="menuitem" data-bar="top">Nach oben</button>`;
   return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}">
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
-    <button type="button" class="btn ${next.status === "geschlossen" ? "btn-secondary" : "btn-primary"} btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
