@@ -768,9 +768,59 @@
     return t;
   }
 
+  // --- Meldung zu einem ungültigen Feld (Design-Welle 3, Punkt 5) --------------------------------
+  // „„Menge“ ist ungültig.“ ließ raten, was zu ändern ist. Die Meldung nennt jetzt den Grund: kleinster
+  // bzw. größter Wert, Schrittweite, Länge, erwartetes Format. Rein (ohne DOM), damit der Test sie prüft;
+  // die Pflichtfeld-Behandlung unten reicht name, validity und die Grenzen des Feldes herein.
+  //   invalidMessage("Menge", { rangeUnderflow: true }, { min: "1", type: "number" })  → „„Menge“ muss mindestens 1 sein.“
+  const decimal = (v) => String(v).replace(".", ",");
+  function limitText(value, type) {
+    const s = String(value);
+    if (type === "date") {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      return m ? `${m[3]}.${m[2]}.${m[1]}` : s;
+    }
+    if (type === "datetime-local") {
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(s);
+      return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]}` : s;
+    }
+    return /^-?\d+(\.\d+)?$/.test(s) ? decimal(s) : s;
+  }
+  const isTemporal = (type) => /^(date|datetime-local|time|month|week)$/.test(String(type || ""));
+  function invalidMessage(name, validity, attrs) {
+    const v = validity || {};
+    const a = attrs || {};
+    const who = name ? `„${name}“` : "Die Eingabe";
+    if (v.valueMissing) return name ? `„${name}“ fehlt.` : "Ein Pflichtfeld ist leer.";
+    // Eigene Prüfung der App (setCustomValidity): ihr Text sagt genauer, was zu ändern ist.
+    if (v.customError && a.validationMessage) return String(a.validationMessage);
+    const zeichen = (n) => (Number(n) === 1 ? "1 Zeichen" : `${n} Zeichen`);
+    const jetzt = a.valueLength != null ? ` (jetzt ${a.valueLength})` : "";
+    if (v.badInput) return isTemporal(a.type) ? `${who} ist kein gültiges Datum.` : `${who} ist keine Zahl.`;
+    if (v.rangeUnderflow && a.min != null && a.min !== "") {
+      return `${who} muss ${isTemporal(a.type) ? "frühestens" : "mindestens"} ${limitText(a.min, a.type)} sein.`;
+    }
+    if (v.rangeOverflow && a.max != null && a.max !== "") {
+      return `${who} darf ${isTemporal(a.type) ? "spätestens" : "höchstens"} ${limitText(a.max, a.type)} sein.`;
+    }
+    if (v.stepMismatch && a.step != null && a.step !== "" && a.step !== "any") {
+      if (/^1$/.test(String(a.step)) && !isTemporal(a.type)) return `${who} muss eine ganze Zahl sein.`;
+      return `${who} geht nur in Schritten von ${decimal(a.step)}${a.min ? ` ab ${limitText(a.min, a.type)}` : ""}.`;
+    }
+    if (v.tooShort && a.minLength > 0) return `${who} braucht mindestens ${zeichen(a.minLength)}${jetzt}.`;
+    if (v.tooLong && a.maxLength > 0) return `${who} darf höchstens ${zeichen(a.maxLength)} lang sein${jetzt}.`;
+    if (v.typeMismatch) {
+      if (a.type === "email") return `${who} ist keine gültige E-Mail-Adresse (Form: name@firma.de).`;
+      if (a.type === "url") return `${who} braucht eine vollständige Adresse mit https://.`;
+    }
+    // Muster (pattern): das title-Attribut beschreibt die erwartete Form.
+    if (v.patternMismatch && a.title) return `${who}: ${String(a.title).replace(/\.?$/, ".")}`;
+    return name ? `„${name}“ ist ungültig.` : "Eine Eingabe ist ungültig.";
+  }
+
   // In Node (Test shared/dialog.test.js) nur die reinen Helfer, ohne DOM.
   if (typeof module !== "undefined" && module.exports && typeof document === "undefined") {
-    module.exports = { labelFor, titleFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc, friendlyFetchError, LOADING, loadingHtml };
+    module.exports = { labelFor, titleFor, cancelLabelFor, confirmMarkup, toastSpec, toastLabel, toastEvictIndex, TOAST_MAX, esc, friendlyFetchError, LOADING, loadingHtml, invalidMessage };
     return;
   }
   // Die Ansage-Regionen stehen schon vor der ersten Meldung im Dokument — eine Live-Region, die erst
@@ -783,7 +833,7 @@
 
   root.stackDialog = Object.freeze({
     trap, release, getFocusable, isOpen,
-    open, closeAll, fieldError, clearFieldError,
+    open, closeAll, fieldError, clearFieldError, invalidMessage,
     fetchError: friendlyFetchError,
     confirm: confirmDialog,
     prompt: promptDialog,
@@ -819,13 +869,23 @@
     } else text = field.getAttribute("aria-label") || field.placeholder || "";
     return text.replace(/\s+/g, " ").replace(/\(Pflichtfeld\)/, "").replace(/[*:\s]+$/, "").trim();
   }
+  // Grund statt „ist ungültig“: kleinster/größter Wert, Schrittweite, Länge, Format (stackDialog.invalidMessage).
   function messageFor(field) {
-    var name = labelOf(field);
-    var v = field.validity || {};
-    if (v.valueMissing) return name ? "„" + name + "“ fehlt." : "Ein Pflichtfeld ist leer.";
-    // Eigene Prüfung der App (setCustomValidity): ihr Text sagt genauer, was zu ändern ist.
-    if (v.customError && field.validationMessage) return field.validationMessage;
-    return name ? "„" + name + "“ ist ungültig." : "Eine Eingabe ist ungültig.";
+    var type = field.type || "";
+    var attr = function (n) { return field.getAttribute ? field.getAttribute(n) : null; };
+    var attrs = {
+      type: type,
+      min: attr("min"),
+      max: attr("max"),
+      // Ohne step-Attribut gilt bei Zahlenfeldern Schrittweite 1 (ganze Zahl).
+      step: attr("step") || (type === "number" ? "1" : ""),
+      minLength: field.minLength,
+      maxLength: field.maxLength,
+      valueLength: typeof field.value === "string" ? field.value.length : null,
+      title: attr("title"),
+      validationMessage: field.validationMessage,
+    };
+    return window.stackDialog.invalidMessage(labelOf(field), field.validity, attrs);
   }
   // Eine Zeile je Formular, die zum jeweils gemeldeten Feld wandert.
   function lineFor(form, field) {

@@ -248,3 +248,29 @@ test("SY-09: icons.js steht als eigenes Tag vor dialog.js – kein document.writ
   assert.doesNotMatch(src, /document\.write/);
   assert.doesNotMatch(src, /stroke-width="2"/, "keine eigene Zeichnung mehr in dialog.js");
 });
+
+// Design-Welle 3, Punkt 5: Bereichsfehler nennen den Grund statt nur „ist ungültig“.
+test("invalidMessage: kleinster/größter Wert, Schrittweite, Länge und Format werden genannt", () => {
+  const { invalidMessage } = require("./dialog.js");
+  assert.equal(invalidMessage("Menge", { valueMissing: true }, {}), "„Menge“ fehlt.");
+  assert.equal(invalidMessage("Menge", { rangeUnderflow: true }, { type: "number", min: "1" }), "„Menge“ muss mindestens 1 sein.");
+  assert.equal(invalidMessage("Rabatt", { rangeOverflow: true }, { type: "number", max: "99.5" }), "„Rabatt“ darf höchstens 99,5 sein.");
+  assert.equal(invalidMessage("Fällig", { rangeUnderflow: true }, { type: "date", min: "2026-12-17" }), "„Fällig“ muss frühestens 17.12.2026 sein.");
+  assert.equal(invalidMessage("Beginn", { rangeOverflow: true }, { type: "datetime-local", max: "2026-12-31T18:00" }), "„Beginn“ darf spätestens 31.12.2026, 18:00 sein.");
+  assert.equal(invalidMessage("Menge", { stepMismatch: true }, { type: "number", step: "1" }), "„Menge“ muss eine ganze Zahl sein.");
+  assert.equal(invalidMessage("Stunden", { stepMismatch: true }, { type: "number", step: "0.25" }), "„Stunden“ geht nur in Schritten von 0,25.");
+  assert.equal(invalidMessage("Takt", { stepMismatch: true }, { type: "number", step: "5", min: "10" }), "„Takt“ geht nur in Schritten von 5 ab 10.");
+  assert.equal(invalidMessage("PIN", { tooShort: true }, { minLength: 4, valueLength: 2 }), "„PIN“ braucht mindestens 4 Zeichen (jetzt 2).");
+  assert.equal(invalidMessage("Kürzel", { tooLong: true }, { maxLength: 1, valueLength: 3 }), "„Kürzel“ darf höchstens 1 Zeichen lang sein (jetzt 3).");
+  assert.equal(invalidMessage("E-Mail", { typeMismatch: true }, { type: "email" }), "„E-Mail“ ist keine gültige E-Mail-Adresse (Form: name@firma.de).");
+  assert.equal(invalidMessage("Adresse", { typeMismatch: true }, { type: "url" }), "„Adresse“ braucht eine vollständige Adresse mit https://.");
+  assert.equal(invalidMessage("PLZ", { patternMismatch: true }, { title: "fünf Ziffern" }), "„PLZ“: fünf Ziffern.");
+  assert.equal(invalidMessage("Menge", { badInput: true }, { type: "number" }), "„Menge“ ist keine Zahl.");
+  assert.equal(invalidMessage("", { rangeUnderflow: true }, { type: "number", min: "0" }), "Die Eingabe muss mindestens 0 sein.");
+  // Eigene Meldung der App gewinnt, ohne Grenzwert bleibt der allgemeine Satz.
+  assert.equal(invalidMessage("Name", { customError: true }, { validationMessage: "Name ist schon vergeben." }), "Name ist schon vergeben.");
+  assert.equal(invalidMessage("Menge", { rangeUnderflow: true }, { type: "number", min: "" }), "„Menge“ ist ungültig.");
+  assert.equal(invalidMessage("", { patternMismatch: true }, {}), "Eine Eingabe ist ungültig.");
+  // Die Pflichtfeld-Behandlung nutzt den Helfer (keine zweite Fassung der Sätze).
+  assert.match(src, /window\.stackDialog\.invalidMessage\(labelOf\(field\), field\.validity, attrs\)/);
+});
