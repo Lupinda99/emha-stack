@@ -11,11 +11,11 @@
 const PHONE_ICON = stackIcon.svg('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>', 16);
 const PIN_ICON = stackIcon.svg('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 16);
 const ORT_STATUS = {
-  ok: '<span class="status-ok">✓ gefunden</span>',
-  pending: '<span class="status-unknown">… wird gesucht</span>',
-  not_found: '<span class="status-warn">! nicht gefunden</span>',
-  error: '<span class="status-warn">! Fehler bei der Suche</span>',
-  no_address: '<span class="status-unknown">– keine Adresse</span>',
+  ok: '<span class="st-text st-ok">✓ gefunden</span>',
+  pending: '<span class="st-text st-none">… wird gesucht</span>',
+  not_found: '<span class="st-text st-warn">! nicht gefunden</span>',
+  error: '<span class="st-text st-warn">! Fehler bei der Suche</span>',
+  no_address: '<span class="st-text st-none">– keine Adresse</span>',
 };
 const ORT_TRAVEL_MODES = { pkw: "PKW", firmenwagen: "Firmenwagen", oepnv: "ÖPNV/Bahn", fahrrad_fuss: "Fahrrad/zu Fuß", sonstige: "Sonstige" };
 
@@ -77,10 +77,10 @@ async function renderBesuche(query) {
 function ortVisitsTableHtml(list, done) {
   const rows = list.map((v) => {
     const when = `${escapeHtml(fmtDay(v.day))}<br><span class="muted text-xs">${escapeHtml(v.from)}–${escapeHtml(v.to || "…")} Uhr</span>`;
-    const stay = v.status === "onsite" ? '<span class="status-unknown">• noch vor Ort</span>' : `${escapeHtml(fmtHm(v.stayMinutes))} h`;
+    const stay = v.status === "onsite" ? '<span class="st-text st-none">• noch vor Ort</span>' : `${escapeHtml(fmtHm(v.stayMinutes))} h`;
     const state = v.status === "booked"
-      ? `<span class="status-ok">✓ gebucht</span>${v.ticketId ? `<br><a href="#/tickets/${v.ticketId}">${escapeHtml(v.ticketLabel || "Ticket")}</a>` : ""}`
-      : v.status === "dismissed" ? '<span class="status-unknown">– verworfen</span>' : v.status === "onsite" ? '<span class="status-unknown">• läuft</span>' : '<span class="status-warn">! zu bestätigen</span>';
+      ? `<span class="st-text st-ok">✓ gebucht</span>${v.ticketId ? `<br><a href="#/tickets/${v.ticketId}">${escapeHtml(v.ticketLabel || "Ticket")}</a>` : ""}`
+      : v.status === "dismissed" ? '<span class="st-text st-none">– verworfen</span>' : v.status === "onsite" ? '<span class="st-text st-none">• läuft</span>' : '<span class="st-text st-warn">! zu bestätigen</span>';
     const actions = done ? "" : `<td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für den Besuch bei ${v.customerName}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm ort-book" data-id="${v.id}">Buchen</button>
         <button type="button" class="btn btn-danger btn-sm ort-dismiss" data-id="${v.id}">Verwerfen</button>
@@ -207,8 +207,8 @@ function ortCopyFieldHtml(id, label, value, secret) {
 function openOrtDeviceDialog(me) {
   const d = me.device;
   const status = !d
-    ? '<span class="status-unknown">– noch nicht eingerichtet</span>'
-    : d.lastSeenAt ? `<span class="status-ok">✓ meldet sich</span> <span class="muted">zuletzt ${escapeHtml(fmtDate(d.lastSeenAt))}</span>` : '<span class="status-warn">! eingerichtet, hat sich aber noch nie gemeldet</span>';
+    ? '<span class="st-text st-none">– noch nicht eingerichtet</span>'
+    : d.lastSeenAt ? `<span class="st-text st-ok">✓ meldet sich</span> <span class="muted">zuletzt ${escapeHtml(fmtDate(d.lastSeenAt))}</span>` : '<span class="st-text st-warn">! eingerichtet, hat sich aber noch nie gemeldet</span>';
   const overlay = openDialog(`
     <h2>Handy einrichten</h2>
     <div class="stack">
@@ -299,7 +299,7 @@ async function renderOrtungSettings() {
   const d = ortAdmin;
   const s = d.settings;
   const office = d.office;
-  const officeState = office ? `${ORT_STATUS[office.status] || ""}${office.source === "manual" ? ' <span class="muted">(von Hand)</span>' : ""}` : '<span class="status-unknown">– noch nicht gesetzt</span>';
+  const officeState = office ? `${ORT_STATUS[office.status] || ""}${office.source === "manual" ? ' <span class="muted">(von Hand)</span>' : ""}` : '<span class="st-text st-none">– noch nicht gesetzt</span>';
   const placesOk = d.places.filter((p) => p.status === "ok").length;
   const placeRows = d.places.map((p) => `<tr data-row-menu="">
       <td><button type="button" class="row-link ort-place" data-id="${p.id}">${escapeHtml(p.label)}</button>${p.active ? "" : ' <span class="badge">ausgeschlossen</span>'}</td>
@@ -316,8 +316,8 @@ async function renderOrtungSettings() {
   const deviceRows = d.devices.map((x) => `<tr data-row-menu="">
       <td>${escapeHtml(x.name)}</td>
       <td>${escapeHtml(fmtDate(x.createdAt))}</td>
-      <td>${x.lastSeenAt ? escapeHtml(fmtDate(x.lastSeenAt)) : '<span class="status-warn">! noch nie</span>'}</td>
-      <td>${x.paused ? '<span class="status-unknown">– pausiert</span>' : '<span class="status-ok">✓ aktiv</span>'}</td>
+      <td>${x.lastSeenAt ? escapeHtml(fmtDate(x.lastSeenAt)) : '<span class="st-text st-warn">! noch nie</span>'}</td>
+      <td>${x.paused ? '<span class="st-text st-none">– pausiert</span>' : '<span class="st-text st-ok">✓ aktiv</span>'}</td>
       <td>${x.openVisits}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-danger btn-sm ort-dev-del" data-user="${escapeHtml(x.username)}" data-name="${escapeHtml(x.name)}">Gerät entfernen</button>

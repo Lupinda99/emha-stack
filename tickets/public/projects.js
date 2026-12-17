@@ -9,8 +9,8 @@
 const PROJECT_STATUS = {
   geplant: { sign: "○", word: "geplant", badge: "" },
   aktiv: { sign: "●", word: "aktiv", badge: "badge-info" },
-  pausiert: { sign: "‖", word: "pausiert", badge: "badge-warn" },
-  abgeschlossen: { sign: "✓", word: "abgeschlossen", badge: "badge-ok" },
+  pausiert: { sign: "‖", word: "pausiert", badge: "st-warn" },
+  abgeschlossen: { sign: "✓", word: "abgeschlossen", badge: "st-ok" },
 };
 let projectFilter = { customerId: "", status: "offen", q: "" };
 
@@ -31,7 +31,7 @@ function projectProgressHtml(p) {
     if (pr.euro.budgetCents != null && p.usedCents != null) parts.push(`${fmtEuroCents(p.usedCents)} von ${fmtEuroCents(pr.euro.budgetCents)}`);
     else parts.push(`Betrag ${pr.euro.percent} %`);
   }
-  const cls = pr.state === "over" ? "is-over" : pr.state === "warn" ? "is-warn" : "";
+  const cls = pr.state === "over" ? "st-crit" : pr.state === "warn" ? "st-warn" : "";
   const pct = Math.min(pr.percent, 100);
   const text = `${pr.sign} ${pr.percent} % · ${parts.join(" · ")} · ${pr.word}`;
   return `<div class="quota" role="img" aria-label="${escapeHtml(text)}">
@@ -103,7 +103,7 @@ async function renderProjectsPage(query) {
       <td data-label="Status">${projectStatusBadge(p.status)}</td>
       <td data-label="Zeitraum">${escapeHtml(projectPeriodText(p)) || '<span class="muted">—</span>'}</td>
       <td data-label="Budget">${projectProgressHtml(p)}</td>
-      <td data-label="Aufgaben">${p.tasks.open + p.tasks.done ? `${p.tasks.open} offen · ${p.tasks.done} erledigt${p.tasks.overdue ? ` <span class="badge badge-warn">! ${p.tasks.overdue} überfällig</span>` : ""}` : '<span class="muted">keine</span>'}</td>
+      <td data-label="Aufgaben">${p.tasks.open + p.tasks.done ? `${p.tasks.open} offen · ${p.tasks.done} erledigt${p.tasks.overdue ? ` <span class="badge st-warn">! ${p.tasks.overdue} überfällig</span>` : ""}` : '<span class="muted">keine</span>'}</td>
       <td data-label="Tickets" class="num">${p.ticketCount}</td>
     </tr>`).join("")}</tbody></table></div></section>`;
 }
@@ -220,7 +220,7 @@ async function renderProjectDetail(id) {
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Kennzahlen</caption><tbody>
         <tr><th scope="row">Erfasste Zeit</th><td>${escapeHtml(fmtHours(p.usedMinutes))}${pr.hours.budgetMinutes ? ` von ${escapeHtml(fmtHours(pr.hours.budgetMinutes))} Budget` : ""}<span class="muted"> · davon abrechenbar ${escapeHtml(fmtHours(p.billableMinutes))}</span></td></tr>
         ${p.budgetCents != null || p.usedCents != null ? `<tr><th scope="row">Betrag (nach Vertragssatz)</th><td>${p.usedCents != null ? escapeHtml(fmtEuroCents(p.usedCents)) : ""}${p.budgetCents != null ? ` von ${escapeHtml(fmtEuroCents(p.budgetCents))} Budget` : ""}${p.openPriceEntries ? ` <span class="muted">(${p.openPriceEntries} Tätigkeit${p.openPriceEntries === 1 ? "" : "en"} ohne Preis nicht mitgerechnet: kein Stundensatz hinterlegt)</span>` : ""}${p.usedCents === 0 && !p.openPriceEntries && p.usedMinutes > 0 ? ` <span class="muted">(${p.includedMinutes ? "die erfasste Zeit ist im Vertrag enthalten, es gibt keinen Stundensatz" : "kein Stundensatz hinterlegt"})</span>` : ""}</td></tr>` : ""}
-        <tr><th scope="row">Aufgaben</th><td>${taskTotal ? `${p.tasks.done} von ${taskTotal} erledigt · ${p.tasks.open} offen${p.tasks.overdue ? ` <span class="badge badge-warn">! ${p.tasks.overdue} überfällig</span>` : ""}` : '<span class="muted">keine angelegt</span>'}</td></tr>
+        <tr><th scope="row">Aufgaben</th><td>${taskTotal ? `${p.tasks.done} von ${taskTotal} erledigt · ${p.tasks.open} offen${p.tasks.overdue ? ` <span class="badge st-warn">! ${p.tasks.overdue} überfällig</span>` : ""}` : '<span class="muted">keine angelegt</span>'}</td></tr>
         <tr><th scope="row">Tickets</th><td>${p.tickets.length}</td></tr>
       </tbody></table></div>
     </section>
@@ -265,7 +265,7 @@ function projectTasksHtml(p, editable) {
       <td data-label="Erledigt">${editable ? `<label class="check"><input type="checkbox" data-f="done" ${t.done ? "checked" : ""} aria-label="Aufgabe „${escapeHtml(t.title)}“ erledigt"></label>` : (t.done ? "✓ erledigt" : "– offen")}</td>
       <td data-label="Aufgabe">${editable ? `<input data-f="title" maxlength="200" value="${escapeHtml(t.title)}" aria-label="Titel">` : `<span class="${t.done ? "muted" : ""}">${escapeHtml(t.title)}</span>`}</td>
       <td data-label="Zuständig">${editable ? `<select data-f="assignee" aria-label="Zuständig">${userOptionsHtml(t.assignee || "")}</select>` : escapeHtml(t.assigneeName || "—")}</td>
-      <td data-label="Fällig">${editable ? `<input data-f="dueDate" type="date" value="${escapeHtml(t.dueDate || "")}" aria-label="Fällig am">` : escapeHtml(t.dueDate ? fmtDay(t.dueDate) : "—")}${t.overdue ? ' <span class="badge badge-warn">! überfällig</span>' : ""}</td>
+      <td data-label="Fällig">${editable ? `<input data-f="dueDate" type="date" value="${escapeHtml(t.dueDate || "")}" aria-label="Fällig am">` : escapeHtml(t.dueDate ? fmtDay(t.dueDate) : "—")}${t.overdue ? ' <span class="badge st-warn">! überfällig</span>' : ""}</td>
       ${editable ? `<td class="num"><button type="button" class="btn btn-ghost btn-sm" data-del="${t.id}" aria-label="Aufgabe „${escapeHtml(t.title)}“ löschen">Löschen</button></td>` : ""}
     </tr>`).join("");
   const add = editable ? `<form id="pj-task-form" class="cluster" novalidate>

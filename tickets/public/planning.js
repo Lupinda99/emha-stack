@@ -11,7 +11,7 @@
 
 const APPT_STATUS = {
   geplant: { sign: "○", word: "geplant", badge: "badge-info" },
-  erledigt: { sign: "✓", word: "erledigt", badge: "badge-ok" },
+  erledigt: { sign: "✓", word: "erledigt", badge: "st-ok" },
   abgesagt: { sign: "✕", word: "abgesagt", badge: "" },
 };
 const APPT_WEEKDAYS = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -125,7 +125,7 @@ function mayEditAppointment(a) {
 
 function appointmentItemHtml(a) {
   const conflict = a.conflictCount > 0
-    ? `<span class="badge badge-warn appt-conflict" title="Der Techniker hat zur selben Zeit einen anderen Termin">! Überschneidung${a.conflictCount > 1 ? ` (${a.conflictCount})` : ""}</span>`
+    ? `<span class="badge st-warn appt-conflict" title="Der Techniker hat zur selben Zeit einen anderen Termin">! Überschneidung${a.conflictCount > 1 ? ` (${a.conflictCount})` : ""}</span>`
     : "";
   const actions = mayEditAppointment(a) ? `<div class="more-menu">
       <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="apm-${a.id}" aria-label="Aktionen für den Termin ${escapeHtml(apptSpan(a))}">${DOTS_ICON}</button>

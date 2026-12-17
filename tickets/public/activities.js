@@ -334,7 +334,7 @@ function mayEditActivity(e) {
 }
 // Zeichen + Wort, nie nur Farbe: diese Zeile steht in einem festgeschriebenen Abrechnungslauf.
 function billedRunBadge(row) {
-  return row.billingRunId ? `<span class="badge badge-ok" title="In einem festgeschriebenen Abrechnungslauf — Änderung nur nach Storno">✓ festgeschrieben</span>` : "";
+  return row.billingRunId ? `<span class="badge st-ok" title="In einem festgeschriebenen Abrechnungslauf — Änderung nur nach Storno">✓ festgeschrieben</span>` : "";
 }
 
 const DOTS_ICON = stackIcon("more", 16);
@@ -545,7 +545,7 @@ async function renderActivityTypesPage() {
   activityTypesCache = data.activityTypes;
   activityTypesLoaded = true;
   const types = data.activityTypes;
-  const yesNo = (on, yes, no) => (on ? `<span class="status-ok">✓ ${yes}</span>` : `<span class="status-unknown">– ${no}</span>`);
+  const yesNo = (on, yes, no) => (on ? `<span class="st-text st-ok">✓ ${yes}</span>` : `<span class="st-text st-none">– ${no}</span>`);
   view.innerHTML = `
     <p class="muted page-intro">Die Zeitart einer Tätigkeit bestimmt, ob sie abgerechnet wird, ob sie das Vertragskontingent verbraucht und wie gerundet wird. Gespeichert wird immer die echte Dauer — Takt und Faktor gelten nur im Leistungsnachweis, in der Rechnungs-CSV und in den Berichten. Eine Zeitart mit Tätigkeiten lässt sich nur deaktivieren, nicht löschen.</p>
     <div class="table-wrap"><table class="data-table is-cards at-table"><caption class="sr-only">Zeitarten</caption>

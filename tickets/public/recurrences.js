@@ -42,7 +42,7 @@
         <span class="muted">${esc(fmt(i.createdAt))} — ${esc(i.statusWord || i.status)}</span>
       </li>`).join("");
     const problem = rec.problem
-      ? `<p class="m-0">Problem-Ticket <a href="${ticketHref(rec.problem.id)}">${esc(rec.problem.label)}</a> · <span class="badge${problemWord(rec) === "gelöst" ? " badge-ok" : " badge-info"}">${problemWord(rec) === "gelöst" ? "✓" : "●"} ${esc(problemWord(rec))}</span></p>`
+      ? `<p class="m-0">Problem-Ticket <a href="${ticketHref(rec.problem.id)}">${esc(rec.problem.label)}</a> · <span class="badge${problemWord(rec) === "gelöst" ? " st-ok" : " badge-info"}">${problemWord(rec) === "gelöst" ? "✓" : "●"} ${esc(problemWord(rec))}</span></p>`
       : "";
     const actions = opts.canEdit
       ? `<div class="toolbar no-print">
@@ -53,7 +53,7 @@
         </div>`
       : "";
     return `<section class="card recurrence-card" data-fold="recurrence" aria-labelledby="h-rec" data-rec-id="${Number(rec.id)}">
-      <div class="card-head"><h2 class="card-title" id="h-rec">Wiederkehrend (${esc(countText(rec))})</h2><span class="badge badge-warn">↻ ${esc(rec.kindWord || "")}</span></div>
+      <div class="card-head"><h2 class="card-title" id="h-rec">Wiederkehrend (${esc(countText(rec))})</h2><span class="badge st-warn">↻ ${esc(rec.kindWord || "")}</span></div>
       <p class="muted">Muster „${esc(rec.title)}“${rec.customerName ? ` bei ${esc(rec.customerName)}` : ""} · zuletzt ${esc(fmt(rec.lastAt))}</p>
       <ul class="link-list" aria-label="Vorfälle">${incidents}</ul>
       ${problem}

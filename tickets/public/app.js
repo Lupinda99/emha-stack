@@ -139,13 +139,13 @@ function wireMaskedFields(scopeEl) {
 
 // --- Beschriftungen und Etiketten ---------------------------------------------------------------
 const STATUS_LABELS = { neu: "Neu", offen: "Offen", wartet_kunde: "Wartet auf Kunde", geloest: "Gelöst", geschlossen: "Geschlossen" };
-const STATUS_BADGE = { neu: "badge-info", offen: "badge-warn", wartet_kunde: "", geloest: "badge-ok", geschlossen: "" };
+const STATUS_BADGE = { neu: "badge-info", offen: "st-warn", wartet_kunde: "", geloest: "st-ok", geschlossen: "" };
 const STATUS_SIGN = { neu: "•", offen: "›", wartet_kunde: "…", geloest: "✓", geschlossen: "–" };
 const PRIORITY_LABELS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
-const PRIORITY_BADGE = { niedrig: "", normal: "", hoch: "badge-warn", kritisch: "badge-danger" };
+const PRIORITY_BADGE = { niedrig: "", normal: "", hoch: "st-warn", kritisch: "st-crit" };
 const PRIORITY_SIGN = { niedrig: "↓", normal: "–", hoch: "↑", kritisch: "!!" };
 const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig", ok: "✓ im Rahmen", erfuellt: "✓ erfüllt", pausiert: "‖ SLA pausiert" };
-const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
+const SLA_BADGE = { verletzt: "st-crit", bald_faellig: "st-warn", ok: "st-ok", erfuellt: "st-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
 const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wiederkehrendes Ticket", portal: "Kundenportal", monitoring: "Monitoring", telefon: "Telefon (3CX)" };
@@ -162,7 +162,7 @@ function portalVisibilityFor(t) {
 const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzelabrechnung: "Einzelabrechnung" };
 const PERIOD_LABELS = { monat: "je Monat", quartal: "je Quartal", jahr: "je Jahr", einmalig: "einmalig" };
 const RENEWAL_LABELS = { abgelaufen: "✕ abgelaufen", laeuft_ab: "! läuft bald ab", ok: "✓ gültig" };
-const RENEWAL_CLASS = { abgelaufen: "status-fail", laeuft_ab: "status-warn", ok: "status-ok" };
+const RENEWAL_CLASS = { abgelaufen: "st-text st-crit", laeuft_ab: "st-text st-warn", ok: "st-text st-ok" };
 // Paket P17 fristen: die Erinnerungsstufe des Vertragsablaufs als Wort („läuft in 20 Tagen ab · Stufe 30 Tage"),
 // unter dem Zustand in der Vertragsliste. Leer, solange mehr als 60 Tage bleiben.
 function renewalStageHtml(c) {
@@ -245,7 +245,7 @@ function quotaHtml(usage) {
   if (!usage) return "—";
   if (usage.percent == null) return `<span class="quota-text">${fmtHours(usage.minutesUsed)} verbraucht</span>`;
   const pct = Math.min(usage.percent, 100);
-  const cls = usage.exceeded ? "is-over" : usage.percent >= 80 ? "is-warn" : "";
+  const cls = usage.exceeded ? "st-crit" : usage.percent >= 80 ? "st-warn" : "";
   const word = usage.exceeded ? "überschritten" : usage.percent >= 80 ? "fast aufgebraucht" : "verfügbar";
   return `<div class="quota" role="img" aria-label="${usage.percent} % des Kontingents verbraucht, ${word}">
     <div class="quota-bar"><div class="quota-fill ${cls}" style="width:${pct}%"></div></div>
@@ -1199,8 +1199,8 @@ function attachmentItemHtml(a, withPortalToggle) {
   return `<li class="file-item">
     <a href="${a.url}" download>${CLIP_ICON} ${escapeHtml(a.filename)}</a>
     <span class="muted">${fmtBytes(a.size)}${a.uploadedByName ? ` · ${escapeHtml(a.uploadedByName)}` : " · per E-Mail"} · ${fmtDate(a.createdAt)}</span>
-    ${a.warnBeforeOpen ? `<span class="badge badge-warn no-print">! vom Kunden hochgeladen — vor dem Öffnen prüfen</span>` : ""}
-    ${withPortalToggle ? `<span class="badge ${a.public ? "badge-ok" : ""} no-print">${a.public ? "✓ für Kunden sichtbar" : "– intern"}</span>
+    ${a.warnBeforeOpen ? `<span class="badge st-warn no-print">! vom Kunden hochgeladen — vor dem Öffnen prüfen</span>` : ""}
+    ${withPortalToggle ? `<span class="badge ${a.public ? "st-ok" : ""} no-print">${a.public ? "✓ für Kunden sichtbar" : "– intern"}</span>
     <button type="button" class="btn btn-ghost btn-sm attach-portal-toggle no-print" data-id="${a.id}" data-public="${a.public ? 1 : 0}">${a.public ? "Intern machen" : "Für Kunden freigeben"}</button>` : ""}
     ${mayDelete ? `<button type="button" class="btn-icon attach-del no-print" data-id="${a.id}" title="Anhang löschen" aria-label="Anhang „${escapeHtml(a.filename)}“ löschen">${TRASH_ICON}</button>` : ""}
   </li>`;
@@ -2683,7 +2683,7 @@ async function loadDeviceCard(t) {
 }
 // Alarm → Ticket (Paket alarm-ticket): woher das Ticket kam. Zustand mit Zeichen UND Wort, nicht
 // nur Farbe; der Link führt zurück zum Alarm (Monitor in status, Alarm in doku, Watchlist in lookup).
-const ALERT_STATE_HTML = { firing: '<span class="status-fail">! ausgelöst</span>', resolved: '<span class="status-ok">✓ erholt</span>' };
+const ALERT_STATE_HTML = { firing: '<span class="st-text st-crit">! ausgelöst</span>', resolved: '<span class="st-text st-ok">✓ erholt</span>' };
 function alertOriginHtml(t) {
   if (!t.alerts || !t.alerts.length) return "";
   const grouped = t.alerts.some((a) => a.grouped);
@@ -3325,7 +3325,7 @@ async function renderTicketDetail(id) {
           <p class="portal-mode-line">
           <label class="sr-only" for="td-portal-mode">Sichtbarkeit im Kundenportal</label>
           <select id="td-portal-mode" class="fact-select">${Object.entries(PORTAL_MODE_LABELS).map(([v, label]) => `<option value="${v}" ${t.portalMode === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
-          <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "badge-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
+          <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "st-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
           <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
         </p></section>` : ""}
         <!-- „Melder & Details" und „SLA" in einer Karte (Nutzerwunsch 2026-09-23), seit dem Umbau als
@@ -3339,7 +3339,7 @@ async function renderTicketDetail(id) {
             <dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd>
             <dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd>
             <dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd>
-            <dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "status-fail" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd>
+            <dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "st-text st-crit" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd>
             ${t.resolvedAt ? `<dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd>` : ""}
             ${t.closedAt ? `<dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd>` : ""}
             ${t.contract && t.contract.usage ? `<dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd>` : ""}
@@ -3379,7 +3379,7 @@ async function renderTicketDetail(id) {
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
-              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}${c.origin === "mail_unverified" ? ` <span class="badge badge-warn">! Absender nicht verifiziert</span>` : ""}</div>
+              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}${c.origin === "mail_unverified" ? ` <span class="badge st-warn">! Absender nicht verifiziert</span>` : ""}</div>
               <div class="comment-body">${escapeHtml(c.body)}</div>
               ${c.bodyFolded ? foldedTextHtml(c.bodyFolded) : ""}
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
@@ -4019,7 +4019,7 @@ async function loadTicketShares(t) {
     list.innerHTML = result.shares
       .map(
         (s) => `<li><a href="${escapeHtml(s.url)}">${escapeHtml(s.title)}</a>
-      <span class="badge ${s.status === "active" ? "badge-ok" : ""}">${escapeHtml(SHARE_STATUS_LABELS[s.status] || s.status)}</span></li>`
+      <span class="badge ${s.status === "active" ? "st-ok" : ""}">${escapeHtml(SHARE_STATUS_LABELS[s.status] || s.status)}</span></li>`
       )
       .join("");
   }
@@ -4046,8 +4046,8 @@ async function loadRunbooks(t) {
     list.innerHTML = linked.runs
       .map(
         (r) => `<li><a href="${escapeHtml(r.url)}">${escapeHtml(r.title)}</a>
-      <span class="badge ${r.status === "erledigt" ? "badge-ok" : r.status === "abgebrochen" ? "badge-danger" : ""}">${RUN_STATUS_MARK[r.status] || ""} ${escapeHtml(RUN_STATUS_LABELS[r.status] || r.status)}</span>
-      ${r.overdue ? `<span class="badge badge-warn">! Überfällig</span>` : ""}
+      <span class="badge ${r.status === "erledigt" ? "st-ok" : r.status === "abgebrochen" ? "st-crit" : ""}">${RUN_STATUS_MARK[r.status] || ""} ${escapeHtml(RUN_STATUS_LABELS[r.status] || r.status)}</span>
+      ${r.overdue ? `<span class="badge st-warn">! Überfällig</span>` : ""}
       <span class="muted">${r.progress.percent} %${r.assigneeName ? ` · ${escapeHtml(r.assigneeName)}` : ""}${r.dueAt ? ` · fällig ${escapeHtml(new Date(r.dueAt).toLocaleDateString("de-DE"))}` : ""}</span></li>`
       )
       .join("");
@@ -4283,11 +4283,11 @@ async function renderCustomers() {
     <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Kontakt</th><th scope="col" class="num">Offene Tickets</th><th scope="col" class="num">Aktive Verträge</th><th scope="col">Meldeformular</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows.map((c) => `<tr data-row-menu="ticket-customer" data-id="${c.id}">
       <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
-      <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted text-xs">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted text-xs">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
+      <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="st-text st-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted text-xs">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted text-xs">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail).replace("@", "<wbr>@")}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
-      <td>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– aus</span>`}</td>
+      <td>${c.formEnabled ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– aus</span>`}</td>
       <td class="row-menu-cell">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
@@ -4328,7 +4328,7 @@ function openCustomerDialog(existing) {
     <form id="customer-form" class="stack">
       ${field(`<label for="cu-name">Name <span aria-hidden="true">*</span></label>`, `<input id="cu-name" required maxlength="120" value="${escapeHtml(c.name || "")}" placeholder="Kunde Beispiel GmbH">`)}
       <p class="muted text-xs">Adresse, weitere Ansprechpartner, Tags und Notizen im Firmenstammdatensatz pflegst du im Kundenstamm${centralLink ? "." : " (Link erscheint hier, sobald der Kunde übernommen ist)."} Ansprechpartner-E-Mail unten nutzt tickets nur für die automatische Zuordnung eingehender Mails.</p>
-      ${c.active === false ? `<p class="status-unknown">● Dieser Kunde ist im Kundenstamm deaktiviert und steht in Auswahlfeldern nicht mehr zur Verfügung.</p>` : ""}
+      ${c.active === false ? `<p class="st-text st-none">● Dieser Kunde ist im Kundenstamm deaktiviert und steht in Auswahlfeldern nicht mehr zur Verfügung.</p>` : ""}
       ${centralLink ? `<div class="actions" style="justify-content:flex-start;">${centralLink}</div>` : ""}
       <div class="field-row">
         ${field(`<label for="cu-contact">Ansprechpartner</label>`, `<input id="cu-contact" maxlength="200" value="${escapeHtml(c.contactName || "")}">`)}
@@ -4381,7 +4381,7 @@ async function openFormTokenDialog(customerId) {
     const body = overlay.querySelector("#ft-body");
     body.innerHTML = `
       <p class="muted">Über diesen Link melden Mitarbeiter des Kunden Störungen ohne Anmeldung. Der Link enthält ein Geheimnis — nur an den Kunden weitergeben.</p>
-      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Deaktiviert</span>`}</dd></div></div>
+      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– Deaktiviert</span>`}</dd></div></div>
       ${c.formEnabled ? field(`<label for="ft-url">Formular-Link</label>`, maskedFieldHtml("ft-url", c.formUrl)) : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -4458,7 +4458,7 @@ async function renderContracts() {
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>${renewalStageHtml(c)}` : '<span class="muted">unbefristet</span>'}</td>
-          <td>${c.active ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Inaktiv</span>`}</td>
+          <td>${c.active ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– Inaktiv</span>`}</td>
 <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table></div>
@@ -4732,8 +4732,8 @@ async function loadReport({ focusInvoice = false } = {}) {
     </div>
     <ul class="kpi-grid" aria-label="Summen">
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.minutes)} h</span><span class="kpi-label">Erfasst (${r.totals.entries} Tätigkeiten)</span></div></li>
-      <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
-      <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
+      <li><div class="kpi st-ok"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
+      <li><div class="kpi st-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
     </ul>
     ${r.contracts.length > 0 ? `<section class="card mt-4"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
@@ -4819,9 +4819,9 @@ async function renderMonatsbericht(customerParam) {
 }
 
 function monthlySlaHtml(s, label) {
-  if (s.percent == null) return `<div><dt>SLA ${label}</dt><dd><span class="status-unknown">${MONTHLY_SLA_LABELS.offen}</span></dd></div>`;
+  if (s.percent == null) return `<div><dt>SLA ${label}</dt><dd><span class="st-text st-none">${MONTHLY_SLA_LABELS.offen}</span></dd></div>`;
   const key = s.percent >= 100 ? "erfuellt" : "teilweise";
-  const cls = s.percent >= 100 ? "status-ok" : "status-warn";
+  const cls = s.percent >= 100 ? "st-text st-ok" : "st-text st-warn";
   return `<div><dt>SLA ${label}</dt><dd><span class="${cls}">${MONTHLY_SLA_LABELS[key]}</span> ${s.percent.toLocaleString("de-DE", { maximumFractionDigits: 1 })} % <span class="muted">(${s.met} von ${s.decided} entschieden)</span></dd></div>`;
 }
 
@@ -4840,16 +4840,16 @@ function mbPct(v, digits = 1) {
   return v == null ? "keine Daten" : `${v.toLocaleString("de-DE", { maximumFractionDigits: digits })} %`;
 }
 function mbNoData(reason) {
-  return `<p class="muted"><span class="status-unknown">– Keine Daten verfügbar</span> (${escapeHtml(MB_REASONS[reason] || "die Quelle war bei der Berichtserstellung nicht erreichbar")}).</p>`;
+  return `<p class="muted"><span class="st-text st-none">– Keine Daten verfügbar</span> (${escapeHtml(MB_REASONS[reason] || "die Quelle war bei der Berichtserstellung nicht erreichbar")}).</p>`;
 }
 function mbFact(label, valueHtml) {
   return `<div><dt>${escapeHtml(label)}</dt><dd>${valueHtml}</dd></div>`;
 }
 function mbRestHtml(daysLeft) {
-  if (daysLeft < 0) return `<span class="status-fail">✕ überfällig seit ${-daysLeft} ${-daysLeft === 1 ? "Tag" : "Tagen"}</span>`;
-  if (daysLeft === 0) return `<span class="status-warn">! heute fällig</span>`;
-  if (daysLeft <= 30) return `<span class="status-warn">! in ${daysLeft} ${daysLeft === 1 ? "Tag" : "Tagen"}</span>`;
-  return `<span class="status-ok">✓ in ${daysLeft} Tagen</span>`;
+  if (daysLeft < 0) return `<span class="st-text st-crit">✕ überfällig seit ${-daysLeft} ${-daysLeft === 1 ? "Tag" : "Tagen"}</span>`;
+  if (daysLeft === 0) return `<span class="st-text st-warn">! heute fällig</span>`;
+  if (daysLeft <= 30) return `<span class="st-text st-warn">! in ${daysLeft} ${daysLeft === 1 ? "Tag" : "Tagen"}</span>`;
+  return `<span class="st-text st-ok">✓ in ${daysLeft} Tagen</span>`;
 }
 function mbAvailabilityHtml(a) {
   if (!a) return "";
@@ -4918,7 +4918,7 @@ function mbDeadlinesHtml(d) {
         <tbody>${d.items.map((it) => `<tr><td>${escapeHtml(MB_DEADLINE_KINDS[String(it.kind).split(":")[0]] || String(it.kind).split(":")[0])}</td><td>${it.url ? `<a href="${escapeHtml(it.url)}">${escapeHtml(it.title)}</a>` : escapeHtml(it.title)}</td><td>${escapeHtml(fmtDay(it.due))}</td><td>${mbRestHtml(it.daysLeft)}</td></tr>`).join("")}</tbody>
       </table></div>`
       : `<p class="muted">Keine Fristen in den nächsten ${d.days} Tagen.</p>`;
-    if (d.sources && d.sources.doku && !d.sources.doku.available) body += `<p class="muted"><span class="status-unknown">– Keine Daten verfügbar</span> für die Fristen aus der Dokumentation.</p>`;
+    if (d.sources && d.sources.doku && !d.sources.doku.available) body += `<p class="muted"><span class="st-text st-none">– Keine Daten verfügbar</span> für die Fristen aus der Dokumentation.</p>`;
   }
   return `<section class="card mt-4" id="mb-deadlines"><h3>Fristen <span class="muted">(nächste ${d.days || 90} Tage)</span></h3>${body}</section>`;
 }
@@ -4979,7 +4979,7 @@ async function loadMonatsbericht() {
     </div>` : ""}
     <ul class="kpi-grid" aria-label="Tickets im Monat">
       <li><div class="kpi"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
-      <li><div class="kpi is-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
+      <li><div class="kpi st-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
     </ul>
     <section class="card mt-4">
@@ -5317,7 +5317,7 @@ function activityStatsHtml(a) {
       <p class="muted">Erfasst ist die echte Dauer; abgerechnet nach Takt und Faktor der Zeitart — dieselbe Rechnung wie im Leistungsnachweis.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Tätigkeiten je Zeitart</caption>
         <thead><tr><th scope="col">Zeitart</th><th scope="col">Abrechnung</th><th scope="col" class="num">Tätigkeiten</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
-        <tbody>${a.types.map((t) => `<tr><td>${activityPillHtml(t.code, { label: t.label })}</td><td>${t.billable ? '<span class="status-ok">✓ abrechenbar</span>' : '<span class="status-unknown">– ohne Berechnung</span>'}</td><td class="num">${t.entries}</td><td class="num">${fmtHm(t.minutes)}</td><td class="num">${t.billable ? fmtHm(t.billedMinutes) : '<span class="muted">—</span>'}</td></tr>`).join("")}
+        <tbody>${a.types.map((t) => `<tr><td>${activityPillHtml(t.code, { label: t.label })}</td><td>${t.billable ? '<span class="st-text st-ok">✓ abrechenbar</span>' : '<span class="st-text st-none">– ohne Berechnung</span>'}</td><td class="num">${t.entries}</td><td class="num">${fmtHm(t.minutes)}</td><td class="num">${t.billable ? fmtHm(t.billedMinutes) : '<span class="muted">—</span>'}</td></tr>`).join("")}
         <tr><td><strong>Summe</strong></td><td class="muted">${fmtHm(a.totals.billableMinutes)} abrechenbar · ${fmtHm(a.totals.nonBillableMinutes)} ohne Berechnung</td><td class="num">${a.totals.entries}</td><td class="num"><strong>${fmtHm(a.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(a.totals.billedMinutes)}</strong></td></tr></tbody>
       </table></div>
     </section>
@@ -5345,10 +5345,10 @@ async function loadStats() {
     </div>
     <ul class="kpi-grid" aria-label="Kennzahlen">
       ${statTile("Tickets angelegt", r.byCustomerMonth.total, "im Zeitraum")}
-      ${statTile("Tickets gelöst", r.cycleTime.count, "im Zeitraum", "is-ok")}
+      ${statTile("Tickets gelöst", r.cycleTime.count, "im Zeitraum", "st-ok")}
       ${statTile("Durchlaufzeit (Median)", r.cycleTime.medianHours == null ? "—" : fmtHours(r.cycleTime.medianHours * 60), r.cycleTime.medianHours == null ? "keine Daten" : "von Anlage bis Lösung")}
-      ${statTile("SLA Reaktion", pct(r.sla.response.percent), `${r.sla.response.met} von ${r.sla.response.decided} eingehalten`, r.sla.response.percent != null && r.sla.response.percent < 90 ? "is-warn" : "is-ok")}
-      ${statTile("SLA Lösung", pct(r.sla.resolve.percent), `${r.sla.resolve.met} von ${r.sla.resolve.decided} eingehalten`, r.sla.resolve.percent != null && r.sla.resolve.percent < 90 ? "is-warn" : "is-ok")}
+      ${statTile("SLA Reaktion", pct(r.sla.response.percent), `${r.sla.response.met} von ${r.sla.response.decided} eingehalten`, r.sla.response.percent != null && r.sla.response.percent < 90 ? "st-warn" : "st-ok")}
+      ${statTile("SLA Lösung", pct(r.sla.resolve.percent), `${r.sla.resolve.met} von ${r.sla.resolve.decided} eingehalten`, r.sla.resolve.percent != null && r.sla.resolve.percent < 90 ? "st-warn" : "st-ok")}
       ${statTile("Erfasste Zeit", fmtHours(r.utilization.totals.minutes), `${fmtHours(r.utilization.totals.billableMinutes)} abrechenbar`)}
     </ul>
 
@@ -5473,8 +5473,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td><button type="button" class="row-link cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">${escapeHtml(c.name)}</button></td>
           <td class="num">${c.sortOrder}</td>
           <td class="num">${c.ticketCount}</td>
-          <td>${c.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>'}</td>
-          <td>${c.portalVisible ? '<span class="status-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
+          <td>${c.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
+          <td>${c.portalVisible ? '<span class="st-text st-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm cat-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-count="${c.ticketCount}">Löschen</button>
           </div></td>
@@ -5526,7 +5526,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${t.teamName ? escapeHtml(t.teamName) : "—"}</td>
           <td class="num">${t.checklist.length}${t.requireChecklistBeforeClose && t.checklist.length ? `<br><span class="muted text-xs">Pflicht vor dem Schließen</span>` : ""}</td>
           <td>${t.tags.length ? tagListHtml(t.tags) : "—"}</td>
-          <td>${t.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Stillgelegt</span>'}</td>
+          <td>${t.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tpl-del" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Löschen</button>
           </div></td>
@@ -5546,7 +5546,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(p.rhythm)}</td>
           <td class="date-cell">${fmtDate(p.nextRunAt)}</td>
           <td>${priorityBadge(p.priority)}</td>
-          <td>${p.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Pausiert</span>'}</td>
+          <td>${p.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${p.title}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm rec-run" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Jetzt ausführen</button>
             <button type="button" class="btn btn-danger btn-sm rec-del" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Löschen</button>
@@ -5568,7 +5568,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td>${escapeHtml(a.summary)}</td>
           <td>${a.lastRunAt ? `${escapeHtml(fmtDate(a.lastRunAt))}<br><span class="muted text-xs">${escapeHtml(AUT_OUTCOMES[a.lastOutcome] || a.lastOutcome || "")}</span>` : '<span class="muted">—</span>'}</td>
-          <td>${a.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Pausiert</span>'}</td>
+          <td>${a.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm aut-del" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Löschen</button>
           </div></td>
@@ -5610,7 +5610,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
-      <p>${cfg.mail.outbound.configured ? `<span class="status-ok">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="status-unknown">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
+      <p>${cfg.mail.outbound.configured ? `<span class="st-text st-ok">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="st-text st-none">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
     </section>
 
     <section class="card admin-sec" data-sec="sig">
@@ -5779,7 +5779,7 @@ function alertSettingsHtml(a) {
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
       <p class="muted">Monitoring (status), RMM (doku) und die Watchlist (lookup) legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
-      <p>${a.intake ? '<span class="status-ok">✓ Eingang bereit</span>' : '<span class="status-unknown">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
+      <p>${a.intake ? '<span class="st-text st-ok">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>
           <div class="field-row">${ALERT_SEVERITIES.map(([sev, label]) => field(`<label for="al-prio-${sev}">${label}</label>`, `<select id="al-prio-${sev}">${meta.priorities.map((p) => `<option value="${p}" ${a.priorities[sev] === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)).join("")}</div>
@@ -5839,7 +5839,7 @@ async function mountTeamsAdmin(afterEl) {
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
         <td class="num"><button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}" aria-label="Mitglieder von ${escapeHtml(g.name)} bearbeiten (${g.members.length})">${g.members.length}</button></td>
-        <td>${g.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>'}</td>
+        <td>${g.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
           <button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}">Mitglieder</button>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>
@@ -6335,15 +6335,15 @@ function autFlowProblem(state, trigger) {
 }
 
 function autProbeHtml(r) {
-  const yes = (ok) => (ok ? '<span class="status-ok">✓</span>' : '<span class="status-fail">✗</span>');
-  const effects = { wirkt: '<span class="status-ok">✓ würde ausgeführt:</span>', ohne_wirkung: '<span class="status-unknown">– ohne Wirkung (schon so):</span>', wartet: '<span class="status-warn">⏸ wartet:</span>', spaeter: '<span class="status-unknown">… danach, falls die Bedingung noch gilt:</span>', uebersprungen: '<span class="status-warn">! übersprungen:</span>' };
+  const yes = (ok) => (ok ? '<span class="st-text st-ok">✓</span>' : '<span class="st-text st-crit">✗</span>');
+  const effects = { wirkt: '<span class="st-text st-ok">✓ würde ausgeführt:</span>', ohne_wirkung: '<span class="st-text st-none">– ohne Wirkung (schon so):</span>', wartet: '<span class="st-text st-warn">⏸ wartet:</span>', spaeter: '<span class="st-text st-none">… danach, falls die Bedingung noch gilt:</span>', uebersprungen: '<span class="st-text st-warn">! übersprungen:</span>' };
   const conds = r.groups.length === 0 && !r.daysCheck
     ? `<p class="muted">Keine Bedingung — die Regel gilt für jedes Ticket.</p>`
     : `${r.groups.map((g, gi) => `<div class="stack"><strong>${g.ok ? "✓" : "✗"} Gruppe ${gi + 1}: ${g.ok ? "alle Bedingungen treffen zu" : "nicht alle Bedingungen treffen zu"}</strong><ul>${g.conditions.map((c) => `<li>${yes(c.ok)} ${escapeHtml(c.text)}</li>`).join("")}</ul></div>`).join(r.groups.length > 1 ? '<p class="hint">ODER</p>' : "")}
        ${r.daysCheck ? `<p>${yes(r.daysCheck.ok)} Seit ${r.daysCheck.days} Tag(en) unverändert</p>` : ""}`;
   return `
     <p><strong>${escapeHtml(r.ticket.label)}</strong> ${escapeHtml(r.ticket.title)} — Auslöser „${escapeHtml(r.triggerLabel)}“</p>
-    <p><strong>${r.matched ? '<span class="status-ok">✓ Die Regel würde greifen.</span>' : '<span class="status-fail">✗ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
+    <p><strong>${r.matched ? '<span class="st-text st-ok">✓ Die Regel würde greifen.</span>' : '<span class="st-text st-crit">✗ Die Regel würde nicht greifen.</span>'}</strong>${r.alreadyRan ? " Sie ist an diesem Ticket aber schon gelaufen („höchstens einmal je Ticket“)." : ""}</p>
     ${conds}
     ${r.matched ? `<p><strong>Aktionen</strong></p><ol>${r.steps.map((s) => `<li>${effects[s.effect] || ""} ${escapeHtml(s.text)}${s.note ? ` — ${escapeHtml(s.note)}` : ""}</li>`).join("")}</ol>` : ""}
     <p class="hint">Probelauf: es wurde nichts geändert.</p>`;
@@ -6541,15 +6541,15 @@ async function openAutomationDialog(existing) {
   const runProbe = async () => {
     const out = $("#au-probe-out");
     const number = $("#au-probe-ticket").value.trim();
-    if (!number) { out.innerHTML = '<p class="status-fail">! Bitte eine Ticketnummer angeben.</p>'; return; }
+    if (!number) { out.innerHTML = '<p class="st-text st-crit">! Bitte eine Ticketnummer angeben.</p>'; return; }
     const problem = automationProblem(readAutomation());
-    if (problem) { out.innerHTML = `<p class="status-fail">! Die Regel ist noch nicht vollständig: ${escapeHtml(problem)}</p>`; return; }
+    if (problem) { out.innerHTML = `<p class="st-text st-crit">! Die Regel ist noch nicht vollständig: ${escapeHtml(problem)}</p>`; return; }
     out.innerHTML = '<p class="muted">Läuft …</p>';
     try {
       const r = await api("/api/automations/probe", { method: "POST", body: { ticket: number, rule: readAutomation(), id: existing ? existing.id : undefined } });
       out.innerHTML = autProbeHtml(r);
     } catch (err) {
-      out.innerHTML = `<p class="status-fail">! ${escapeHtml(err.message)}</p>`;
+      out.innerHTML = `<p class="st-text st-crit">! ${escapeHtml(err.message)}</p>`;
     }
   };
   $("#au-probe-go").addEventListener("click", runProbe);
@@ -6557,7 +6557,7 @@ async function openAutomationDialog(existing) {
   if (existing) {
     api(`/api/automations/${existing.id}/log?limit=20`)
       .then((data) => { $("#au-log").innerHTML = autLogHtml(data); })
-      .catch((err) => { $("#au-log").innerHTML = `<p class="status-fail">! Protokoll nicht geladen: ${escapeHtml(err.message)}</p>`; });
+      .catch((err) => { $("#au-log").innerHTML = `<p class="st-text st-crit">! Protokoll nicht geladen: ${escapeHtml(err.message)}</p>`; });
   }
 
   draw();

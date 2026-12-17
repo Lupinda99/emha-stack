@@ -11,10 +11,10 @@
 const QUOTE_STATUS = {
   entwurf: { badge: "", sign: "–", word: "Entwurf" },
   versendet: { badge: "", sign: "→", word: "Versendet" },
-  angenommen: { badge: "badge-ok", sign: "✓", word: "Angenommen" },
-  abgelehnt: { badge: "badge-danger", sign: "✕", word: "Abgelehnt" },
-  abgelaufen: { badge: "badge-warn", sign: "!", word: "Abgelaufen" },
-  storniert: { badge: "badge-danger", sign: "✕", word: "Storniert" },
+  angenommen: { badge: "st-ok", sign: "✓", word: "Angenommen" },
+  abgelehnt: { badge: "st-crit", sign: "✕", word: "Abgelehnt" },
+  abgelaufen: { badge: "st-warn", sign: "!", word: "Abgelaufen" },
+  storniert: { badge: "st-crit", sign: "✕", word: "Storniert" },
 };
 const QUOTE_FILTERS = [["offen", "Offen"], ["entwurf", "Entwurf"], ["versendet", "Versendet"], ["angenommen", "Angenommen"], ["abgelehnt", "Abgelehnt"], ["abgelaufen", "Abgelaufen"], ["storniert", "Storniert"], ["alle", "Alle"]];
 const QUOTE_TAX_CHOICES = [[1900, "19 %"], [700, "7 %"], [0, "0 %"]];

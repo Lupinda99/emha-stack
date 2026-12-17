@@ -22,7 +22,7 @@ function protocolsTableHtml(list) {
       <td data-label="Arbeitsdatum">${fmtDay(p.workDate)}</td>
       <td data-label="Techniker">${escapeHtml(p.technician || "—")}</td>
       <td data-label="Unterschrift">${p.signed
-        ? `<span class="badge badge-ok">${CHECK_ICON} unterschrieben</span>${p.signerName ? ` <span class="muted">${escapeHtml(p.signerName)}</span>` : ""}`
+        ? `<span class="badge st-ok">${CHECK_ICON} unterschrieben</span>${p.signerName ? ` <span class="muted">${escapeHtml(p.signerName)}</span>` : ""}`
         : `<span class="badge">${X_ICON} ohne Unterschrift</span>`}</td>
       <td class="no-print prot-actions">
         <a class="btn btn-ghost btn-sm" href="/api/protocols/${p.id}/pdf" download>${DOWNLOAD_ICON} PDF<span class="sr-only"> ${escapeHtml(p.label)}</span></a>
@@ -340,7 +340,7 @@ function openProtocolDialog(t, onSaved) {
     afterClose = () => { flash(`Einsatzprotokoll ${saved.label} angelegt.`); onSaved(); };
     overlay.querySelector("h2").textContent = `Protokoll ${saved.label} angelegt`;
     overlay.querySelector("#prot-form").outerHTML = `<div class="stack prot-done" role="status">
-      <p><span class="badge ${signaturePng ? "badge-ok" : ""}">${signaturePng ? `${CHECK_ICON} unterschrieben` : `${X_ICON} ohne Unterschrift`}</span></p>
+      <p><span class="badge ${signaturePng ? "st-ok" : ""}">${signaturePng ? `${CHECK_ICON} unterschrieben` : `${X_ICON} ohne Unterschrift`}</span></p>
       <p>Das Protokoll ist gespeichert und lässt sich nicht mehr ändern.</p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="prot-close">Schließen</button>

@@ -10,14 +10,14 @@
 let apiPageData = null;
 
 const API_KEY_STATE = {
-  aktiv: '<span class="status-ok">✓ aktiv</span>',
-  abgelaufen: '<span class="status-warn">! abgelaufen</span>',
-  widerrufen: '<span class="status-unknown">– widerrufen</span>',
+  aktiv: '<span class="st-text st-ok">✓ aktiv</span>',
+  abgelaufen: '<span class="st-text st-warn">! abgelaufen</span>',
+  widerrufen: '<span class="st-text st-none">– widerrufen</span>',
 };
 const API_DELIVERY_STATE = {
-  ok: '<span class="status-ok">✓ zugestellt</span>',
-  pending: '<span class="status-warn">… ausstehend</span>',
-  failed: '<span class="status-fail">✕ gescheitert</span>',
+  ok: '<span class="st-text st-ok">✓ zugestellt</span>',
+  pending: '<span class="st-text st-warn">… ausstehend</span>',
+  failed: '<span class="st-text st-crit">✕ gescheitert</span>',
 };
 
 function apiScopeLabel(key) {
@@ -87,9 +87,9 @@ function apiKeysHtml(d) {
 }
 
 function apiHookStateHtml(w) {
-  if (w.active) return '<span class="status-ok">✓ aktiv</span>';
-  if (w.disabledReason) return `<span class="status-fail">✕ abgeschaltet</span><br><span class="muted text-xs">${escapeHtml(w.disabledReason)}</span>`;
-  return '<span class="status-unknown">– aus</span>';
+  if (w.active) return '<span class="st-text st-ok">✓ aktiv</span>';
+  if (w.disabledReason) return `<span class="st-text st-crit">✕ abgeschaltet</span><br><span class="muted text-xs">${escapeHtml(w.disabledReason)}</span>`;
+  return '<span class="st-text st-none">– aus</span>';
 }
 function apiLastDeliveryHtml(w) {
   const l = w.lastDelivery;
@@ -185,7 +185,7 @@ function apiAuditRowsHtml(list, withKey) {
       <td>${escapeHtml(fmtDate(a.at))}</td>
       ${withKey ? `<td>${a.keyName ? escapeHtml(a.keyName) : '<span class="muted">ohne gültigen Schlüssel</span>'}</td>` : ""}
       <td class="mono">${escapeHtml(a.method)} ${escapeHtml(a.route)}</td>
-      <td>${a.status < 400 ? `<span class="status-ok">✓ ${a.status}</span>` : `<span class="status-fail">✕ ${a.status}</span>${a.errorCode ? ` <span class="muted text-xs mono">${escapeHtml(a.errorCode)}</span>` : ""}`}</td>
+      <td>${a.status < 400 ? `<span class="st-text st-ok">✓ ${a.status}</span>` : `<span class="st-text st-crit">✕ ${a.status}</span>${a.errorCode ? ` <span class="muted text-xs mono">${escapeHtml(a.errorCode)}</span>` : ""}`}</td>
       <td class="mono">${escapeHtml(a.ip || "—")}</td>
       <td>${a.durationMs != null ? `${a.durationMs} ms` : "—"}</td>
     </tr>`).join("");
