@@ -128,7 +128,7 @@ test("Adresse ohne Umfang wird auch für Board und Planung auf einen ausdrückli
   assert.match(src, /if \(\(tab === "tickets" && !activeTicketId\) \|\| tab === "board" \|\| tab === "planung"\) \{\s+const qp = new URLSearchParams\(query \|\| ""\);/);
   assert.match(src, /history\.replaceState\(null, "", `#\/\$\{tab\}\$\{legacy\.toString\(\) \? `\?\$\{legacy\}` : ""\}`\);/);
   // „Heute geplant“ zählt alle sichtbaren Termine von heute — das Ziel zeigt sie auch
-  assert.match(src, /<a href="#\/planung\?umfang=alle">Heute geplant/);
+  assert.match(src, /<a class="hit-area" href="#\/planung\?umfang=alle">Heute geplant/);
 });
 
 test("Kein sichtbarer Text verweist noch auf den alten Weg („Mehr-Menü“, „Mehr →“, „Verwaltung →“)", () => {
