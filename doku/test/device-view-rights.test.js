@@ -72,10 +72,11 @@ test("N4: ohne Aktionsknopf heißt der Verlauf „Befehle ansehen“", () => {
 });
 
 // Regressionslauf 2026-09-30 (F2): Compliance-Bericht nur mit rmm.view.
-test("F2: Knopf Compliance-Bericht der Geräteliste hängt an can(rmm.view)", () => {
+test("F2: Eintrag Compliance-Bericht der Geräteliste (Menü „Werkzeuge“) hängt an can(rmm.view)", () => {
   const bar = fnBody(table, "dtToolbarHtml");
   assert.match(bar, /const rmm = can\("rmm\.view"\)/);
-  assert.match(bar, /\$\{rmm \? `<a class="btn btn-ghost" href="#\/kunden\/\$\{cid\}\/geraete\/bericht">Compliance-Bericht<\/a>` : ""\}/);
+  assert.match(bar, /\.\.\.\(rmm \? \[\{ label: "Compliance-Bericht", href: `#\/kunden\/\$\{cid\}\/geraete\/bericht` \}\] : \[\]\)/);
+  assert.match(bar, /rmm && can\("rmm\.enrollment\.manage"\) \? \[\{ label: "Agent installieren"/, "Agent installieren braucht weiter das Recht zur Installation");
 });
 
 test("Gerätetabelle: Agenten, Freigaben, Inventar und Lagebild nur mit rmm.view", () => {
