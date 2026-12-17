@@ -202,9 +202,20 @@ function wireTabs() {
 }
 // Überschrift je Reiter (AX-07): shared/app-shell.js baut daraus den Seitentitel „Reiter · Runbooks · Marke“.
 const TAB_HEADINGS = { overview: "Übersicht", runs: "Durchläufe", templates: "Vorlagen", customers: "Kunden", automation: "Automatisierung" };
+// Einleitung je Reiter: sie steht unter der Überschrift und muss zu ihr passen (vorher stand unter
+// „Kunden" der Satz über Vorlagen).
+const TAB_INTROS = {
+  overview: "Was überfällig ist, was bei dir liegt und wer wie viele offene Durchläufe hat.",
+  runs: "Durchläufe Schritt für Schritt abarbeiten und nachvollziehbar abschließen; jeder Schritt hält Name und Zeitpunkt fest.",
+  templates: "Wiederkehrende Abläufe als Vorlage anlegen: Schritte mit Rolle, Pflichtkennzeichen und geschätzter Dauer.",
+  customers: "Kunden, denen Durchläufe zugeordnet werden. Alles Weitere pflegst du im Kundenstamm.",
+  automation: "Durchläufe nach Zeitplan, bei neuen Kunden oder aus Ticket-Kategorien automatisch starten.",
+};
 function syncTabAttrs(activeTab) {
   const h1 = document.querySelector("#view-head h1");
   if (h1 && TAB_HEADINGS[activeTab] && h1.textContent !== TAB_HEADINGS[activeTab]) h1.textContent = TAB_HEADINGS[activeTab];
+  const intro = document.querySelector("#view-head .view-title > p");
+  if (intro && TAB_INTROS[activeTab] && intro.textContent !== TAB_INTROS[activeTab]) intro.textContent = TAB_INTROS[activeTab];
   document.querySelectorAll('[role="tablist"] [role="tab"]').forEach((btn) => {
     const selected = btn.dataset.tab === activeTab;
     btn.setAttribute("aria-selected", String(selected));
