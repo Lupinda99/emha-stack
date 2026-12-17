@@ -255,8 +255,9 @@ kennt, darf `window.stackScroll.settled()` rufen.
   `.badge.st-*`, `.st-text.st-*` (Zustand als Text), `.dot.st-*`, `.stripe-row.st-*`, `tr.st-*`,
   `.kpi.st-*`, `.hint-bar.st-*`, `.attention-row.st-*`, `.run-strip-cell.st-*`. Alte Namen
   (`.badge-ok/-warn/-danger`, `.status-ok/-warn/-fail/-unknown`, `.is-ok/-warn/-fail` an Punkt/Laufleiste/
-  Kennzahl/Hinweisleiste, `.is-critical/-warning` an `.attention-row`) wirken eine Runde als Alias; die CI
-  zählt sie je App. Keine Stufen: `.badge-info`, `.is-running`, `.is-stale`/`.is-never` am Punkt.
+  Kennzahl/Hinweisleiste, `.is-danger`/`.is-muted` an `.kpi`, `.is-danger` an `.hint-bar`, `.is-critical/-warning`
+  an `.attention-row`) wirken eine Runde als Alias; die CI zählt sie je App. `.is-danger` an Knöpfen und
+  Menüeinträgen (`.btn-icon`, `.menu-item`, `.account-item`) ist keine Stufe und bleibt. Keine Stufen: `.badge-info`, `.is-running`, `.is-stale`/`.is-never` am Punkt.
 - Mehrere Badges in einer Zelle: in einer Hülle mit `display:flex; flex-wrap:wrap; gap` (`.cluster`)
   — sie dürfen sich nie berühren.
 - Kennzahlen/Werte in Listen: Bezeichnung links, Zahl rechtsbündig mit `tabular-nums`, oben
@@ -501,13 +502,13 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `role-dialog` | `role="dialog"`/`alertdialog` außerhalb von shared — Dialoge über `stackDialog.open` |
 | `clipboard` | direkte `navigator.clipboard`-Aufrufe — `stackCopy` aus `shared/copy.js` |
 | `btn-icon-ohne-label` | `.btn-icon`/`.icon-btn` ohne `aria-label`/`aria-labelledby` |
-| `fehler-nackt` | Meldungen, die nur „Fehler“ (ggf. mit Code) sagen — `friendlyFetchError` |
+| `fehler-nackt` | Meldungen, die nur „Fehler“ (ggf. mit Code) sagen — `friendlyFetchError`. Zählt „Fehler (Code)“ immer, das blanke Wort nur als Meldung (`new Error(`, `throw`, `\|\|`, `.json(`, `textContent =` …); Stufenwörter in Tabellen (`error: "Fehler"`) nicht |
 | `ladetext` | eigene Ladetexte („Lädt...“, „Wird geladen“, „Laden…“) — `stackText.LOADING` / `stackText.loading()` |
 | `zustand-alt` | alte Zustandsnamen statt `.st-*` (Abschnitt 5) |
 | `klassen-alt` | `.dropzone`, `.pw-field`, `.icon-btn-sm`, `.link-btn`, `.text-button`, `.ghost-link` |
 | `style-roh` | `createElement("style")` und Regeln auf rohe Elemente (`table {…}`) außerhalb von tokens.css |
 | `details-ohne-fold` | `<details>` ohne `.fold` |
-| `stroke-width` | SVG-Strich ungleich 1.5 (`stackIcon.STROKE`) — Zeichen aus `stackIcon()` |
+| `stroke-width` | Strich ungleich 1.5 an Zeichen: SVG mit `viewBox="0 0 24 24"` (auch data:-URI) und CSS an `svg` — Zeichen aus `stackIcon()`. Diagramme (Netzplan, Sparkline) zählen nicht |
 | `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
 
 Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.

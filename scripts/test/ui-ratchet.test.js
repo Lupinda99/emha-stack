@@ -61,3 +61,57 @@ test("Zählhilfen: Regeln auf rohe Elemente, Tags mit ${…}", () => {
   assert.equal(L.rawElementRules("table td { x: 1 } .a table { y: 1 } html { z: 1 } @keyframes k { from { o: 0 } } @media (x) { h2 { a: 1 } }"), 2);
   assert.deepEqual(L.openTags('<button class="btn-icon" ${a ? `aria-label="${b}"` : ""}>x', "button"), ['<button class="btn-icon" ${a ? `aria-label="${b}"` : ""}>']);
 });
+
+test("Kommentar-Entferner: „/*“ in //-Kommentar, String oder Regex öffnet keinen Block", () => {
+  const src = [
+    "// Läuft über /api/*, das …",
+    'const a = "Lädt...";',
+    'app.get("/api/*", h);',
+    "const re = /a\\/*b/;",
+    "const t = `x ${'/*'} y`;",
+    'el.className = "badge badge-ok";',
+    "/* echter Block */ const z = 1; // Rest",
+  ].join("\n");
+  const out = L.stripComments(src, "x/public/app.js");
+  assert.equal(out.split("\n").length, 7, "Zeilen bleiben erhalten");
+  assert.match(out, /Lädt\.\.\./);
+  assert.match(out, /badge-ok/, "Code nach „// /api/*“ wird weiter gezählt");
+  assert.doesNotMatch(out, /echter Block|Rest|Läuft über/);
+  assert.match(out, /const z = 1;/);
+  // Ein Verstoß hinter so einem Kommentar wird gezählt.
+  const vorher = L.CHECKS["zustand-alt"].count(L.stripComments("// /api/*\nconst c = \"badge-ok\";\n/* */", "a/x.js"), "a/x.js");
+  assert.equal(vorher, 1);
+  assert.equal(L.stripComments('.a { content: "/*"; } /* weg */ .b{}', "a/x.css").includes("weg"), false);
+  assert.match(L.stripComments('.a { content: "/*"; } .badge-ok {}', "a/x.css"), /badge-ok/);
+});
+
+test("zustand-alt: .kpi/.hint-bar is-danger/is-muted zählen, Knöpfe und Menüeinträge mit is-danger nicht", () => {
+  assert.equal(L.oldStateCount('tile.classList.add("is-muted");'), 1);
+  assert.equal(L.oldStateCount('<div class="hint-bar is-danger">'), 1);
+  assert.equal(L.oldStateCount('const KPI_TONE = { crit: "is-danger", none: "is-muted" };'), 2);
+  assert.equal(L.oldStateCount('<button type="button" class="btn-icon is-danger">'), 0);
+  assert.equal(L.oldStateCount('const cls = `menu-item${d ? " is-danger" : ""}`;'), 0);
+  assert.equal(L.oldStateCount('<button class="btn btn-sm btn-ghost is-danger">'), 0);
+  assert.equal(L.oldStateCount('<span class="badge badge-danger">'), 1);
+});
+
+test("fehler-nackt: Meldungen zählen, Stufenwörter in Tabellen nicht", () => {
+  assert.equal(L.fehlerNackt('throw new Error(data.error || "Fehler");'), 1);
+  assert.equal(L.fehlerNackt("throw new Error(`Fehler (${res.status})`);"), 1);
+  assert.equal(L.fehlerNackt('return `Fehler (${res.status})`;'), 1, "mit Statuscode immer");
+  assert.equal(L.fehlerNackt('res.status(500).json({ error: "Fehler" });'), 1);
+  assert.equal(L.fehlerNackt('const LABELS = { info: "Hinweis", error: "Fehler" };'), 0);
+  assert.equal(L.fehlerNackt('const L = [["error", "Fehler"], ["warning", "Warnung"]];'), 0);
+  assert.equal(L.fehlerNackt('return s === "fail" ? "Fehler" : "Info";'), 0);
+  assert.equal(L.fehlerNackt("failed: { label: \"Fehler\", kind: \"danger\" },"), 0);
+});
+
+test("stroke-width: nur Zeichen im 24er-Raster, Diagramme nicht", () => {
+  assert.equal(L.strokeWidthCount('<svg viewBox="0 0 24 24" stroke-width="2"><path d="M0 0"/></svg>', "a/x.js"), 1);
+  assert.equal(L.strokeWidthCount('<svg viewBox="0 0 24 24" stroke-width="1.5"><path stroke-width="2" d=""/></svg>', "a/x.html"), 1);
+  assert.equal(L.strokeWidthCount('<svg viewBox="0 0 800 400"><line stroke-width="1.25"/></svg>', "a/x.js"), 0, "Netzplan");
+  assert.equal(L.strokeWidthCount('`<rect stroke-width="1"/>`', "a/x.js"), 0, "Diagramm-Teil ohne Zeichen-SVG");
+  assert.equal(L.strokeWidthCount(".netplan-edge-hit { stroke-width: 12px; } .spark .spark-base { stroke-width: 1; }", "a/x.css"), 0);
+  assert.equal(L.strokeWidthCount(".x svg { stroke-width: 2; }", "a/x.css"), 1);
+  assert.equal(L.strokeWidthCount(".x { mask: url(\"data:image/svg+xml,%3Csvg viewBox='0 0 24 24' stroke-width='2'%3E%3C/svg%3E\"); }", "a/x.css"), 1);
+});

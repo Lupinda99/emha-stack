@@ -34,12 +34,111 @@ const isShared = (r) => r.startsWith("shared/");
 const isCatalog = (r) => r === "shared/design.html";
 
 // --- Hilfen ----------------------------------------------------------------------------------------
-/** Kommentare entfernen (JS/CSS-Block, JS-Zeile am Zeilenanfang, HTML). Zeilen bleiben erhalten. */
+const blank = (m) => m.replace(/[^\n]/g, " ");
+// Vor einem „/“ steht ein Operator oder Schlüsselwort → Regex-Literal, sonst Division.
+const REGEX_BEFORE = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|instanceof|case|in|of|void|delete|throw|new|do|else|yield|await))\s*$/;
+
+/** JS-Kommentare entfernen, Strings, Vorlagen (samt ${…}) und Regex-Literale bleiben unangetastet.
+ *  Ein Kleinst-Tokenizer: „/*“ in einem //-Kommentar oder in einem String („/api/*“) öffnet keinen Block. */
+function stripJsComments(src) {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  let mode = "code"; // code | sq | dq | tpl
+  let depth = 0; // geschweifte Klammern im Code
+  const tplStack = []; // depth beim Öffnen von ${ … }
+  while (i < n) {
+    const c = src[i];
+    const d = src[i + 1];
+    if (mode === "code") {
+      if (c === "/" && d === "/") {
+        const j = src.indexOf("\n", i);
+        const end = j < 0 ? n : j;
+        out += blank(src.slice(i, end));
+        i = end;
+        continue;
+      }
+      if (c === "/" && d === "*") {
+        const j = src.indexOf("*/", i + 2);
+        const end = j < 0 ? n : j + 2;
+        out += blank(src.slice(i, end));
+        i = end;
+        continue;
+      }
+      if (c === "/" && REGEX_BEFORE.test(out.slice(-40))) {
+        // Regex-Literal bis zum schließenden „/“ (außerhalb [...]); Zeilenende → doch keine Regex.
+        let j = i + 1;
+        let inClass = false;
+        for (; j < n; j++) {
+          const ch = src[j];
+          if (ch === "\n") break;
+          if (ch === "\\") { j++; continue; }
+          if (ch === "[") inClass = true;
+          else if (ch === "]") inClass = false;
+          else if (ch === "/" && !inClass) break;
+        }
+        if (j < n && src[j] === "/") {
+          out += src.slice(i, j + 1);
+          i = j + 1;
+          continue;
+        }
+      }
+      if (c === "'") mode = "sq";
+      else if (c === '"') mode = "dq";
+      else if (c === "`") mode = "tpl";
+      else if (c === "{") depth++;
+      else if (c === "}") {
+        if (tplStack.length && tplStack[tplStack.length - 1] === depth) {
+          tplStack.pop();
+          depth--;
+          mode = "tpl";
+          out += c;
+          i++;
+          continue;
+        }
+        depth--;
+      }
+      out += c;
+      i++;
+      continue;
+    }
+    if (c === "\\") {
+      out += src.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (mode === "tpl") {
+      if (c === "`") mode = "code";
+      else if (c === "$" && d === "{") {
+        depth++;
+        tplStack.push(depth);
+        mode = "code";
+        out += "${";
+        i += 2;
+        continue;
+      }
+    } else if ((mode === "sq" && c === "'") || (mode === "dq" && c === '"') || c === "\n") {
+      mode = "code";
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+/** CSS-Kommentare entfernen; Strings ("/*" in content oder url) bleiben. */
+function stripCssComments(src) {
+  return src.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === "/" ? blank(m) : m));
+}
+/** Kommentare entfernen (JS per Tokenizer, CSS-Block, HTML samt <style>). Zeilen bleiben erhalten. */
 function stripComments(src, r) {
-  let s = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-  if (/\.html$/.test(r)) s = s.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "));
-  if (/\.m?js$/.test(r)) s = s.replace(/^\s*\/\/.*$/gm, "");
-  return s;
+  if (/\.m?js$/.test(r)) return stripJsComments(src);
+  if (/\.css$/.test(r)) return stripCssComments(src);
+  if (/\.html$/.test(r)) {
+    return src
+      .replace(/<!--[\s\S]*?-->/g, blank)
+      .replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/g, (m, a, body, z) => a + stripCssComments(body) + z);
+  }
+  return src;
 }
 const count = (s, re) => (s.match(re) || []).length;
 
@@ -65,7 +164,7 @@ function openTags(src, names) {
 
 /** CSS-Regeln mit Selektor auf rohe Elemente (table, h2 …), ohne @keyframes/@font-face. */
 function rawElementRules(css) {
-  let s = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let s = stripCssComments(css);
   // @keyframes/@font-face samt Inhalt entfernen
   for (;;) {
     const m = /@(?:-webkit-)?(?:keyframes|font-face)[^{]*\{/.exec(s);
@@ -91,7 +190,7 @@ function rawElementRules(css) {
 // --- Klassen aus tokens.css und Katalog --------------------------------------------------------------
 function classesIn(css) {
   const out = new Set();
-  const s = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const s = stripCssComments(css);
   for (const m of s.matchAll(/([^{}]+)\{/g)) {
     const sel = m[1];
     if (/^\s*@/.test(sel) && !/\./.test(sel)) continue;
@@ -132,6 +231,63 @@ function katalogBefund(sources) {
 
 // --- Zähler ------------------------------------------------------------------------------------------
 const OLD_STATE = /(?<![\w-])(?:badge-(?:ok|warn|danger)|status-(?:ok|warn|fail|unknown)|is-(?:ok|warn|fail|critical|warning))(?![\w-])/g;
+// .kpi.is-danger/.is-muted und .hint-bar.is-danger sind Aliasse der Leiter. is-danger/is-muted gibt es aber
+// auch ohne Stufe (.btn-icon.is-danger, .menu-item.is-danger, .account-item.is-danger, .work-nav-count …):
+// Zeilen mit so einem Baustein zählen deshalb nicht.
+const OLD_STATE_CTX = /(?<![\w-])is-(?:danger|muted)(?![\w-])/g;
+const NOT_STATE_CTX = /(?<![\w-])(?:menu-item|account-item|btn(?:-[a-z]+)?|work-nav-count|cockpit-row)(?![\w-])|\bbtn\(/;
+function oldStateCount(s) {
+  let n = count(s, OLD_STATE);
+  for (const line of s.split("\n")) if (!NOT_STATE_CTX.test(line)) n += count(line, OLD_STATE_CTX);
+  return n;
+}
+
+// Nacktes „Fehler“: mit Statuscode („Fehler (${res.status})“, „Fehler 500“) oder als „Fehler “ + … immer eine
+// Meldung; das blanke Wort nur in einem Meldungskontext davor auf der Zeile. Stufenwörter in Tabellen
+// (`error: "Fehler"`, `["error", "Fehler"]`, `s === "fail" ? "Fehler" : …`) sind keine Meldung.
+const FEHLER_RE = /(["'`])Fehler( ?\(\$\{[^}]*\}\)| ?\d{3})?\.?\1|(["'])Fehler \3\s*\+/g;
+const FEHLER_CTX = /new Error\(|\bthrow\b|\.json\(|\.send\(|stackDialog\.\w+\(|onError\(|textContent\s*=|innerHTML\s*=|\|\||\?\?/;
+function fehlerNackt(s) {
+  let n = 0;
+  for (const line of s.split("\n")) {
+    for (const m of line.matchAll(FEHLER_RE)) {
+      if (m[2] || m[3] || FEHLER_CTX.test(line.slice(0, m.index))) n++;
+    }
+  }
+  return n;
+}
+
+// Strichstärke nur an Zeichen: SVG im 24er-Raster (viewBox 0 0 24 24, auch als data:-URI) und CSS-Regeln an
+// svg. Diagramme (Netzplan, Sparkline, Handbuch-Grafik) haben eigene Maße und zählen nicht.
+const STROKE_RE = /stroke-width\s*[=:]\s*\\?["']?\s*(\d+(?:\.\d+)?)/g;
+const ICON_VIEWBOX = /viewBox\s*=\s*\\?["']0 0 24 24\\?["']/;
+const strokeOff = (text) => [...text.matchAll(STROKE_RE)].filter((m) => Number(m[1]) !== 1.5).length;
+function strokeWidthCount(s, r) {
+  let n = 0;
+  // data:-URIs (CSS background/mask, auch in JS/HTML), dekodiert
+  for (const m of s.matchAll(/data:image\/svg\+xml[^)"'`]*(?:["'][^"'`)]*)*?\)/g)) {
+    let txt = m[0];
+    try { txt = decodeURIComponent(txt); } catch (_) { /* roh */ }
+    if (ICON_VIEWBOX.test(txt.replace(/'/g, '"'))) n += strokeOff(txt);
+  }
+  if (/\.css$/.test(r)) {
+    const css = s.replace(/url\([^)]*\)/g, "");
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (/(?<![\w-])svg(?![\w-])/.test(m[1])) n += strokeOff(m[2]);
+    return n;
+  }
+  // Inline-SVG in JS/HTML: öffnendes <svg …> mit 24er-viewBox samt Inhalt bis </svg>
+  const re = /<svg(?=[\s>])/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const open = openTags(s.slice(m.index, m.index + 2500), "svg")[0] || "";
+    if (!ICON_VIEWBOX.test(open)) continue;
+    const close = s.indexOf("</svg>", m.index);
+    const end = close < 0 || close - m.index > 4000 ? m.index + open.length : close;
+    n += strokeOff(s.slice(m.index, end));
+    re.lastIndex = Math.max(re.lastIndex, end);
+  }
+  return n;
+}
 const OLD_CLASS_NAMES = "dropzone|pw-field|icon-btn-sm|link-btn|text-button|ghost-link";
 const OLD_CLASS = new RegExp(
   `\\.(?:${OLD_CLASS_NAMES})(?![\\w-])|class(?:Name)?\\s*=\\s*["'\`][^"'\`]*?(?<![\\w-])(?:${OLD_CLASS_NAMES})(?![\\w-])|classList\\.\\w+\\(\\s*["'](?:${OLD_CLASS_NAMES})["']`,
@@ -161,7 +317,7 @@ const CHECKS = {
       isCatalog(r)
         ? 0
         : /\.m?js$/.test(r)
-        ? count(s, /(["'`])Fehler(?: ?\(\$\{[^}]*\}\)| ?\d{3})?\.?\1|(["'])Fehler \2\s*\+/g)
+        ? fehlerNackt(s)
         : /\.html$/.test(r)
           ? count(s, />\s*Fehler\.?\s*</g)
           : 0,
@@ -177,7 +333,7 @@ const CHECKS = {
   },
   "zustand-alt": {
     hinweis: "Zustandsleiter .st-ok/-warn/-crit/-off/-none statt alter Namen (Playbook 5)",
-    count: (s, r) => (r === "shared/tokens.css" || r === "shared/design.html" ? 0 : count(s, OLD_STATE)),
+    count: (s, r) => (r === "shared/tokens.css" || r === "shared/design.html" ? 0 : oldStateCount(s)),
     probe: { ext: /\.(js|html)$/, add: '\n<span class="badge badge-ok">ok</span>\n' },
   },
   "klassen-alt": {
@@ -203,8 +359,8 @@ const CHECKS = {
   },
   "stroke-width": {
     hinweis: "Zeichen aus stackIcon() — ein Strich 1.5 (stackIcon.STROKE)",
-    count: (s) => [...s.matchAll(/stroke-width\s*[=:]\s*\\?["']?\s*(\d+(?:\.\d+)?)/g)].filter((m) => Number(m[1]) !== 1.5).length,
-    probe: { ext: /\.(js|html)$/, add: '\n<svg><path stroke-width="2" d="M0 0"/></svg>\n' },
+    count: (s, r) => strokeWidthCount(s, r),
+    probe: { ext: /\.(js|html)$/, add: '\n<svg viewBox="0 0 24 24"><path stroke-width="2" d="M0 0"/></svg>\n' },
   },
 };
 
@@ -261,4 +417,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags };
+module.exports = { ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
