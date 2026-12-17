@@ -2,7 +2,7 @@
 titel: Wissen festhalten
 teil: ablaeufe
 reihenfolge: 4
-kurz: Einträge erfassen und strukturieren lassen, gut finden, aktuell halten, im Portal ordnen und einzeln an Kunden freigeben.
+kurz: Einträge erfassen und strukturieren lassen, gut finden, aktuell halten, im Wissensportal ordnen und einzeln an Kunden freigeben.
 ---
 
 Die [Wissensdatenbank](app:know) sammelt, was wir im Alltag herausfinden: Störungen und ihre
@@ -26,6 +26,8 @@ Lösung, Anleitungen, Kundenbesonderheiten. Jeder Eintrag hat dieselbe Form: **P
    alle Kunden*.
 7. **Speichern**.
 
+Ein geöffneter Eintrag hat eine eigene Adresse (`?entry=…` in der Adressleiste): **Zurück** im Browser schließt ihn, und **Mehr** → *Link kopieren* gibt die Adresse an Kollegen weiter. Dort stehen auch PDF, Verlauf, Freigeben, Anpinnen, *Zum Wissensportal* und als letzter, roter Eintrag Löschen; **Bearbeiten** bleibt als Hauptknopf daneben.
+
 Nach dem Speichern kannst du den Eintrag bearbeiten, Bilder direkt aus der Zwischenablage
 einfügen, Anhänge hochladen und über **„Siehe auch“** mit anderen Einträgen verknüpfen.
 
@@ -37,7 +39,7 @@ bearbeiten](kapitel:stoerung-bearbeiten#nach-der-loesung-wissen-festhalten).
 
 # Suchen und fragen
 
-Die Suche versteht mehr als Stichwörter:
+Die Suche versteht mehr als Stichwörter. Die Kurzform steht als Hinweis unter dem Suchfeld:
 
 | Eingabe | findet |
 |---|---|
@@ -49,7 +51,7 @@ Die Suche versteht mehr als Stichwörter:
 | `-Fritzbox` | ohne dieses Wort |
 
 **„Mit KI fragen“** beantwortet die Frage im Suchfeld direkt aus unseren Einträgen und nennt die
-Quellen. Die Sprechblase unten rechts führt ein Gespräch mit Rückfragen. Beide antworten nur aus
+Quellen. Die Sprechblase unten rechts öffnet den Assistenten als Seitenpanel und führt ein Gespräch mit Rückfragen; die Seite daneben bleibt bedienbar, **Esc** schließt das Panel. Beide antworten nur aus
 unseren Einträgen, nie aus allgemeinem Wissen, und sagen dazu, wie verlässlich die Quellen sind.
 
 # Aktuell halten
@@ -72,9 +74,9 @@ unseren Einträgen, nie aus allgemeinem Wissen, und sagen dazu, wie verlässlich
 
 Bearbeiten darf jeder. Löschen darf nur, wer den Eintrag angelegt hat, oder ein Administrator.
 
-# Das Portal: eigene Startseite
+# Das Wissensportal: eigene Startseite
 
-Der Reiter **Portal** ist deine eigene Startseite in der Wissensdatenbank. Du legst **Bereiche**
+Der Reiter **Wissensportal** (neben **Suche**, dem ersten Reiter) ist deine eigene Startseite in der Wissensdatenbank. Du legst **Bereiche**
 an und legst dort Einträge, Links, Notizen und gespeicherte Suchen ab, zum Beispiel „Telefonie“
 oder „Kunde Musterbau“.
 
@@ -82,7 +84,7 @@ oder „Kunde Musterbau“.
 - Geteilte Bereiche ändert, wer sie angelegt hat, und wer das Recht dazu hat.
 - Geteilte Bereiche, die dich nicht betreffen, kannst du ausblenden. Du kannst sie auch als eigene
   Kopie übernehmen.
-- In der Detailansicht eines Eintrags legt **„Zum Portal“** ihn in einen Bereich.
+- In der Detailansicht eines Eintrags legt **Mehr** → *Zum Wissensportal* ihn in einen Bereich.
 
 # An Kunden weitergeben
 
