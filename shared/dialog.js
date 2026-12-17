@@ -763,15 +763,6 @@
   if (document.body) toastRegion();
   else document.addEventListener("DOMContentLoaded", toastRegion, { once: true });
 
-  // Übergang (Welle 2): shared/icons.js gehört als eigenes Script-Tag VOR dialog.js. Fehlt es noch,
-  // wird es hier eingefügt — während die Seite noch geparst wird per document.write, damit es vor
-  // app-shell.js läuft (ein per createElement eingefügtes Skript liefe erst danach). Kein Inline-
-  // Skript, gleiche Herkunft: die CSP script-src 'self' bleibt scharf.
-  if (!root.stackIcon && document.readyState === "loading" && document.currentScript) {
-    const src = String(document.currentScript.src || "").replace(/dialog\.js(\?.*)?$/, "icons.js$1");
-    if (/icons\.js/.test(src)) document.write(`<script src="${esc(src)}"></script>`);
-  }
-
   root.friendlyFetchError = friendlyFetchError;
   root.stackText = Object.freeze({ LOADING, loadingHtml, loading: setLoading });
 

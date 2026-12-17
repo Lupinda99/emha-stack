@@ -339,22 +339,29 @@
   // createElement (kein Inline-Script, CSP `script-src 'self'` bleibt scharf).
   // Geladen wird schon beim Start, nicht erst beim Öffnen: sonst hinge das erste
   // Strg+K an einem Netzweg.
+  // Fehlt auch der Zeichensatz (shared/icons.js gehört VOR dialog.js), kommt er zuerst – sonst hätten
+  // Dialoge kein Schließen-Zeichen.
   let dialogPromise = null;
-  function ensureDialog() {
-    if (window.stackDialog) return Promise.resolve(window.stackDialog);
-    if (dialogPromise) return dialogPromise;
-    dialogPromise = new Promise((resolve) => {
-      let s = document.querySelector('script[data-stack-dialog]');
+  function loadShared(src, attr) {
+    return new Promise((resolve) => {
+      let s = document.querySelector("script[" + attr + "]");
       const isNew = !s;
       if (isNew) {
         s = document.createElement("script");
-        s.src = "/shared/dialog.js";
-        s.setAttribute("data-stack-dialog", "");
+        s.src = src;
+        s.setAttribute(attr, "");
       }
-      s.addEventListener("load", () => resolve(window.stackDialog || null));
-      s.addEventListener("error", () => resolve(null));
+      s.addEventListener("load", () => resolve(true));
+      s.addEventListener("error", () => resolve(false));
       if (isNew) document.head.appendChild(s);
     });
+  }
+  function ensureDialog() {
+    if (window.stackDialog) return Promise.resolve(window.stackDialog);
+    if (dialogPromise) return dialogPromise;
+    dialogPromise = (window.stackIcon ? Promise.resolve() : loadShared("/shared/icons.js", "data-stack-icons"))
+      .then(() => loadShared("/shared/dialog.js", "data-stack-dialog"))
+      .then(() => window.stackDialog || null);
     return dialogPromise;
   }
 

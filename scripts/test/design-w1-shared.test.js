@@ -78,7 +78,7 @@ test("ID-06: Wortmarke „emha.app“ ohne Lücke zentral in tokens.css; keine S
 test("RA-02: in profile/settings trägt der Konto-Knopf aria-current, „Werkzeuge“ nicht", () => {
   const src = read("shared", "app-shell.js");
   const fn = src.slice(src.indexOf("function markToolboxActive()"), src.indexOf("function renderToolbox()"));
-  assert.match(fn, /const inAccount = ACCOUNT_APPS\.indexOf\(appSlug\) >= 0;/);
+  assert.match(fn, /const inAccount = ACCOUNT_APPS\.indexOf\(currentSlug\) >= 0;/, "currentSlug: leer bei <html data-no-current>");
   assert.match(fn, /const inTools = !inCore && !inAccount && /);
   assert.match(fn, /accountBtn\.setAttribute\("aria-current", "page"\)/);
   assert.match(src, /const ACCOUNT_APPS = \["profile", "settings"\];/);

@@ -1012,7 +1012,7 @@ emergency.{$DOMAIN} {
 # Docker-Netz) und hat an diesem Host nichts verloren -- 404, bevor es den Container erreicht.
 #
 # Review 2026-09-24, Befund 8: KEIN import shared_assets (der laesst den ganzen Namensraum durch,
-# inklusive /shared/design.html und /shared/Caddyfile) -- portal bindet nur sechs Dateien ein
+# inklusive /shared/design.html und /shared/Caddyfile) -- portal bindet nur sieben Dateien ein
 # (siehe Kopfzeilen von public/*.html) plus die Schriften, die tokens.css per @font-face nachlaedt.
 # Alles andere unter /shared/* -> 404. Die Antworten dieses Zweigs kommen vom Static-Container
 # `shared`, nicht von portal selbst -- ohne die Header hier truegen sie WEDER die CSP/XFO/etc. von
@@ -1029,7 +1029,7 @@ portal.{$DOMAIN} {
 	import hardening
 	import perf
 
-	@shared_allow path /shared/tokens.css /shared/branding/brand.css /shared/branding/favicon.svg /shared/brand.js /shared/theme.js /shared/dialog.js /shared/fonts/*
+	@shared_allow path /shared/tokens.css /shared/branding/brand.css /shared/branding/favicon.svg /shared/brand.js /shared/theme.js /shared/icons.js /shared/dialog.js /shared/fonts/*
 	handle @shared_allow {
 		import strip_client_identity
 		header {

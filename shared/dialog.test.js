@@ -244,8 +244,7 @@ test("TX-14: ein Ladewort mit echtem Auslassungszeichen", () => {
   assert.match(src, /root\.stackText = Object\.freeze\(\{ LOADING, loadingHtml, loading: setLoading \}\)/);
 });
 
-test("SY-09: dialog.js bringt icons.js mit, solange das Script-Tag in einer App noch fehlt", () => {
-  assert.match(src, /document\.write\(`<script src="\$\{esc\(src\)\}"><\/script>`\)/);
-  assert.match(src, /document\.readyState === "loading"/);
+test("SY-09: icons.js steht als eigenes Tag vor dialog.js – kein document.write-Übergang mehr (Nachzug Punkt 9)", () => {
+  assert.doesNotMatch(src, /document\.write/);
   assert.doesNotMatch(src, /stroke-width="2"/, "keine eigene Zeichnung mehr in dialog.js");
 });

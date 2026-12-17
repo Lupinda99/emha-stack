@@ -640,3 +640,58 @@ test("jede var(--x) ohne Ersatzwert hat eine Definition in shared/ oder in der e
   }
   assert.deepEqual(hits, [], "Token aus shared/tokens.css nehmen (z. B. --radius-lg statt --radius) oder einen Ersatzwert angeben");
 });
+
+// --- icons.js vor dialog.js (Design-Welle 2, Nachzug Punkt 9) ---------------------------------------------
+// dialog.js setzt den Zeichensatz voraus (Schließen-Zeichen, Kopieren …) und fügt ihn nicht mehr selbst per
+// document.write ein. Jede Seite und jedes Server-Template, das dialog.js per Script-Tag lädt, lädt deshalb
+// /shared/icons.js davor – auch Endkundenseiten (portal, pass/share-Empfänger) und sites/. Das Portal liefert
+// /shared/* nur über eine Liste in caddy/Caddyfile (@shared_allow): jede Datei, die eine Portalseite lädt, steht dort.
+function dialogPagesIn(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || ["node_modules", "test", "tests"].includes(entry.name)) continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) dialogPagesIn(p, out);
+    else if (/\.(html|js|mjs)$/.test(entry.name) && !/\.test\.js$/.test(entry.name)) out.push(p);
+  }
+  return out;
+}
+
+test("icons.js vor dialog.js: jede Seite und jedes Server-Template mit dialog.js-Tag lädt den Zeichensatz davor", () => {
+  const bad = [];
+  let pages = 0;
+  for (const f of dialogPagesIn(ROOT)) {
+    if (rel(f).startsWith("scripts/")) continue;
+    const src = fs.readFileSync(f, "utf8");
+    for (const m of src.matchAll(/<script\b[^>]*\bsrc="[^"]*\/shared\/dialog\.js[^"]*"[^>]*>/g)) {
+      pages++;
+      const before = src.slice(0, m.index);
+      const icons = before.lastIndexOf("/shared/icons.js");
+      // Das icons.js-Tag gehört zur selben Seite: zwischen ihm und dialog.js kein neues Dokument.
+      if (icons < 0 || /<\/html>|<!doctype/i.test(before.slice(icons))) bad.push(rel(f));
+    }
+  }
+  assert.ok(pages >= 40, `nur ${pages} Seiten mit dialog.js gefunden – Suche prüfen`);
+  assert.deepEqual(bad, []);
+  const dialog = fs.readFileSync(path.join(ROOT, "shared", "dialog.js"), "utf8");
+  assert.doesNotMatch(dialog, /document\.write/, "kein Übergang mehr in dialog.js");
+  // Lädt die Shell dialog.js selbst nach (Seite ohne Tag), holt sie den Zeichensatz zuerst.
+  const shell = fs.readFileSync(path.join(ROOT, "shared", "app-shell.js"), "utf8");
+  const ens = shell.slice(shell.indexOf("function ensureDialog()"));
+  assert.ok(ens.indexOf('"/shared/icons.js"') > 0 && ens.indexOf('"/shared/icons.js"') < ens.indexOf('"/shared/dialog.js"'), "ensureDialog lädt icons.js vor dialog.js");
+});
+
+test("Portal: jede /shared/-Datei einer Portalseite steht in der Freigabeliste @shared_allow (caddy/Caddyfile)", () => {
+  const caddy = fs.readFileSync(path.join(ROOT, "caddy", "Caddyfile"), "utf8");
+  const line = caddy.match(/@shared_allow path ([^\n]+)/);
+  assert.ok(line, "@shared_allow im portal-Block fehlt");
+  const allowed = line[1].trim().split(/\s+/);
+  const ok = (p) => allowed.some((a) => (a.endsWith("*") ? p.startsWith(a.slice(0, -1)) : a === p));
+  const missing = new Set();
+  const dir = path.join(ROOT, "portal", "public");
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".html"))) {
+    for (const m of fs.readFileSync(path.join(dir, f), "utf8").matchAll(/(?:src|href)="(\/shared\/[^"?]+)/g)) {
+      if (!ok(m[1])) missing.add(`${f}: ${m[1]}`);
+    }
+  }
+  assert.deepEqual([...missing], []);
+});
