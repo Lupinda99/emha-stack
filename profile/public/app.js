@@ -327,7 +327,9 @@ function activateProfileTab(id, { focus = false } = {}) {
     tab.setAttribute("aria-selected", String(isActive));
     tab.classList.toggle("active", isActive);
     tab.tabIndex = isActive ? 0 : -1;
-    $(key).hidden = !isActive;
+    // Panel-ids tragen ein „panel-" davor: hießen sie wie der Reiter-Hash (#kontakt), sprang der Browser beim
+    // Laden zum Abschnitt und die Einleitung lag unter der Kopfleiste.
+    $("panel-" + key).hidden = !isActive;
   });
   setTabTitle();
   if (focus) $("tab-" + id).focus();
