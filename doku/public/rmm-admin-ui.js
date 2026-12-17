@@ -302,7 +302,7 @@ async function renderRmmAdmin() {
       <h2 class="mt-0">Zustand</h2>
       <div class="kpi-grid">
         ${kpiTileHtml({ label: "Fernwartung (global)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde hat", "Kunden haben")} eine eigene Richtlinie` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
-        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "st-ok", href: rmmAdminStopHref(s.stops) })}
+        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "is-quiet", href: rmmAdminStopHref(s.stops) })}
         ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "st-warn" : "", href: "#/rmm/agenten" })}
         ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? `Alarme ruhen dort${s.maintenanceSeries ? ` · ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}` : s.maintenanceSeries ? plural(s.maintenanceSeries, "Serie geplant", "Serien geplant") : "keins", href: "#/rmm/wartung" })}
       </div>
@@ -494,7 +494,7 @@ async function renderCustomerRmmSettings(customerId) {
         ${kpiTileHtml({ label: "Fernwartung", value: rmmAdminLevelText(s.policy.level), sub: ownCount ? `${ownCount} eigene ${ownCount === 1 ? "Einstellung" : "Einstellungen"}` : "wie die Vorgabe", href: `${base}?abschnitt=richtlinie` })}
         ${kpiTileHtml({ label: "Agenten", value: String(s.agents.active), sub: s.agents.pending ? `${s.agents.pending} warten auf Freigabe` : "keiner wartet", tone: s.agents.pending ? "st-warn" : "", href: `#/kunden/${cid}/geraete?filter=agent` })}
         ${kpiTileHtml({ label: "Installationspakete", value: String(s.profiles.active), sub: s.profiles.active ? "gültig" : "keins gültig — für neue Geräte eins anlegen", tone: s.profiles.active ? "" : "st-warn", href: `${base}?abschnitt=installation` })}
-        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "st-ok", href: `${base}?abschnitt=notaus` })}
+        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "is-quiet", href: `${base}?abschnitt=notaus` })}
       </div>
     </section>
     <section class="dash-card mt-4" id="rmm-sec-grundschutz"></section>

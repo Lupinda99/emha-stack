@@ -649,7 +649,7 @@ function wireExportAllButton(btnId, customerId, customerName) {
 }
 
 // Kennzahl im gemeinsamen Baustein `.kpi-grid > .kpi` (shared/tokens.css, Design-Runde 2): Zahl
-// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("st-crit" | "st-warn" | "st-ok" | "is-info")
+// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("st-crit" | "st-warn" | "is-quiet" | "is-info"; gesund ist leise, nie grün)
 // färbt die linke Kante; Zeichen vor der Bezeichnung setzt tokens.css (Status nie nur Farbe).
 function kpiTileHtml({ label, value, sub, tone, href }) {
   return `<a class="kpi${tone ? ` ${tone}` : ""}" href="${href}">

@@ -148,8 +148,8 @@
           ${canEdit ? '<button type="button" class="btn btn-secondary" data-gs-edit>Soll-Vorgaben festlegen …</button>' : ""}</div>`;
     }
     const kpis = `<div class="kpi-grid">
-      ${kpiHtml({ value: c.percent === null || c.percent === undefined ? "–" : `${c.percent} %`, label: "Grundschutz", meta: `${c.ok} erfüllt, ${c.deviation} abweichend`, tone: c.percent === null ? "st-none" : c.deviation ? "st-warn" : "st-ok" })}
-      ${kpiHtml({ value: String(c.high || 0), label: "Abweichungen hoch", meta: c.devicesWithDeviation ? `${plural(c.devicesWithDeviation, "Gerät", "Geräte")} mit Abweichungen` : "kein Gerät mit Abweichungen", tone: c.high ? "st-crit" : "st-ok" })}
+      ${kpiHtml({ value: c.percent === null || c.percent === undefined ? "–" : `${c.percent} %`, label: "Grundschutz", meta: `${c.ok} erfüllt, ${c.deviation} abweichend`, tone: c.percent === null ? "st-none" : c.deviation ? "st-warn" : "is-quiet" })}
+      ${kpiHtml({ value: String(c.high || 0), label: "Abweichungen hoch", meta: c.devicesWithDeviation ? `${plural(c.devicesWithDeviation, "Gerät", "Geräte")} mit Abweichungen` : "kein Gerät mit Abweichungen", tone: c.high ? "st-crit" : "is-quiet" })}
       ${kpiHtml({ value: String(c.unknown || 0), label: "Unbekannt", meta: c.unknownAgent28 || c.unknownAgent29 ? [c.unknownAgent28 ? `${c.unknownAgent28} ab Agent 2.8` : "", c.unknownAgent29 ? `${c.unknownAgent29} ab Agent 2.9` : ""].filter(Boolean).join(", ") : "zählt nicht", tone: c.unknown ? "st-none" : "" })}
     </div>`;
     const deviations = (c.deviations || []).length
