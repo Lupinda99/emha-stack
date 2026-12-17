@@ -16,6 +16,8 @@
 "use strict";
 
 (function (root) {
+  // Der Kopf kommt aus page-head.js: im Browser global, im Test per require.
+  const pageHeadHtml = root.pageHeadHtml || (typeof require === "function" ? require("./page-head.js").pageHeadHtml : null);
   const esc = (v) => String(v == null ? "" : v)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -239,9 +241,8 @@
     if (st.tab === "geraete") body = orphanSectionHtml(data, o);
     else if (st.tab === "konflikte") body = data.conflicts.length ? `<div class="stack">${data.conflicts.map((c) => conflictCardHtml(c, o)).join("")}</div>` : emptyHtml("konflikte");
     else body = unlinkedTableHtml(data.unlinked, o);
-    return `<div class="view-header">
-        <div><h1>Agent-Zuordnung</h1><p>${esc(INTRO[st.tab])}</p></div>
-      </div>
+    const tabLabel = (TABS.find((t) => t.key === st.tab) || TABS[0]).label;
+    return `${pageHeadHtml({ crumbs: [["RMM", "#/rmm"], "Agent-Zuordnung"], title: "Agent-Zuordnung", viewTitle: `${tabLabel} · Agent-Zuordnung`, intro: INTRO[st.tab] })}
       ${tabsHtml(st, data.counts)}
       <form class="list-toolbar" role="search" id="rc-toolbar"><div class="list-toolbar-filters">${select}</div></form>
       ${coverage}

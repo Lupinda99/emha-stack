@@ -969,8 +969,9 @@ async function ovMountActivity(host, scope, query, opts = {}) {
 
 // --- Routen (app.js) -------------------------------------------------------------------------------
 
-function ovHeadHtml(title, intro) {
-  return `<div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>${escapeHtml(title)}</h1><p class="measure muted">${escapeHtml(intro)}</p></div></div>`;
+// Kopf der drei Dashboard-Reiter Patching · Software · Aktivitäten (introKey = Schlüssel des Reiters, rmm-fleet-ui.js).
+function ovHeadHtml(introKey, intro) {
+  return rmmDashHead(introKey, { intro });
 }
 
 const OV_INTRO = {
@@ -987,7 +988,7 @@ async function ovRenderGlobal(kind, title, introKey, query, mount) {
   setHeaderPath(["RMM", "#/rmm"], title);
   setShellCustomer(null);
   ovCustomerSlug = "";
-  view.innerHTML = `${ovHeadHtml(title, OV_INTRO[introKey])}<div class="work-body ov-body" id="ov-host"></div>`;
+  view.innerHTML = `${ovHeadHtml(introKey, OV_INTRO[introKey])}<div class="work-body ov-body" id="ov-host"></div>`;
   await mount(document.getElementById("ov-host"), window.dokuOverview.scopeOf(null, null), new URLSearchParams(query || ""));
 }
 

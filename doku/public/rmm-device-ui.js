@@ -324,7 +324,7 @@ async function renderRmmSoftware() {
   if (rmmSoftwareTab === "katalog") {
     await renderRmmSoftwareCatalog();
   } else {
-    view.innerHTML = `<div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Software</h1></div></div><div id="sw-body"></div>`;
+    view.innerHTML = `${rmmDashHead("programme", { })}<div id="sw-body"></div>`;
     setHeaderPath("Software");
     const body = view.querySelector("#sw-body");
     if (rmmSoftwareTab === "bestand") await renderSoftwareInventory(body);

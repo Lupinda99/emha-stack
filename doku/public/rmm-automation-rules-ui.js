@@ -60,16 +60,12 @@ async function renderRmmAutomation(id) {
   const mayEdit = can("rmm.automation.edit");
   const items = data.items;
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a></div><h1>Automatik</h1>
-        <p class="measure">Eine Regel reagiert auf ein Ereignis (Alarm, Gerät offline, Update fehlgeschlagen …), prüft Bedingungen und führt dann
+    ${rmmAdminHead("automatik", { introHtml: `Eine Regel reagiert auf ein Ereignis (Alarm, Gerät offline, Update fehlgeschlagen …), prüft Bedingungen und führt dann
           Aktionen nacheinander aus — etwa einen Dienst starten, ein Bibliotheksskript ausführen, ein Ticket anlegen oder benachrichtigen.
           Je Gerät gilt ein Mindestabstand, je Regel ein Stundendeckel; in einer Wartung und im Vorfall-Modus läuft nichts, beim Notaus nur
           noch Regeln ohne Geräte-Aktion (Ticket, Benachrichtigung, Webhook). Regeln mit Geräte-Aktion warten beim Anlegen und Ändern die
-          Bedenkzeit ab, wenn der Kunde sie eingeschaltet hat.</p></div>
-      ${mayEdit ? `<div class="view-header-actions"><button type="button" class="btn btn-secondary" data-am-templates>Aus Vorlage …</button>
-        <button type="button" class="btn btn-primary" data-am-new data-shortcut="new">Regel anlegen</button></div>` : ""}
-    </div>
+          Bedenkzeit ab, wenn der Kunde sie eingeschaltet hat.`, actions: `${mayEdit ? `<button type="button" class="btn btn-secondary" data-am-templates>Aus Vorlage …</button>
+        <button type="button" class="btn btn-primary" data-am-new data-shortcut="new">Regel anlegen</button>` : ""}`, })}
     ${data.flagHint ? `<div class="callout callout-warn mb-4" role="status"><p class="m-0"><span aria-hidden="true">!</span> ${escapeHtml(data.flagHint)} <a href="#/rmm/flags">Funktionsschalter und Notaus</a></p></div>` : ""}
     <section class="card">
       ${items.length ? `<div class="table-scroll"><table class="data-table is-cards" id="am-table">
@@ -144,16 +140,9 @@ async function renderAutomationRule(view, id, page = 1) {
   const mayEdit = can("rmm.automation.edit");
   const fieldLabel = (f) => (meta.fields[f] ? meta.fields[f].label : f);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm/konfiguration">RMM-Einstellungen</a> / <a href="#/rmm/automatik">Automatik</a></div>
-        <h1>${escapeHtml(rule.name)}</h1>
-        <p class="measure">${amStandBadge(rule)} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
-          ${rule.description ? ` · ${escapeHtml(rule.description)}` : ""}</p></div>
-      <div class="view-header-actions">
-        <button type="button" class="btn btn-secondary" data-am-dry>Gegen die letzten 100 Ereignisse prüfen</button>
-        ${mayEdit ? `<button type="button" class="btn btn-primary" data-am-edit>Bearbeiten</button>` : ""}
-      </div>
-    </div>
+    ${rmmAdminHead("automatik", { title: rule.name, tail: [rule.name], introHtml: `${amStandBadge(rule)} · ${rule.customer_name ? escapeHtml(rule.customer_name) : "alle Kunden"}
+          ${rule.description ? ` · ${escapeHtml(rule.description)}` : ""}`, actions: `<button type="button" class="btn btn-secondary" data-am-dry>Gegen die letzten 100 Ereignisse prüfen</button>
+        ${mayEdit ? `<button type="button" class="btn btn-primary" data-am-edit>Bearbeiten</button>` : ""}`, })}
     <section class="card">
       <dl class="facts">
         <div><dt>Auslöser</dt><dd>${escapeHtml(rule.triggerLabel)}</dd></div>

@@ -1195,10 +1195,7 @@ async function renderGlobalDeviceTable(query) {
   setHeaderPath(["RMM", "#/rmm"], "Geräte");
   // Der Kopf (Dashboard, Reiter) kommt von withRmmTabs (rmm-fleet-ui.js); der Titel „Geräte" entspricht dem Reiter.
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Geräte</h1>
-        <p>Alle Geräte aller Kunden, mit und ohne Agent. Filter und Suche gelten für den ganzen Bestand, Sammelaktionen für die Auswahl.</p></div>
-    </div>
+    ${rmmDashHead("geraete", { introHtml: `Alle Geräte aller Kunden, mit und ohne Agent. Filter und Suche gelten für den ganzen Bestand, Sammelaktionen für die Auswahl.`, })}
     <div class="work-body dt-body" id="dt-main">
       <div id="dt-states"></div>
       <div id="dt-groups"></div>

@@ -116,11 +116,7 @@ async function renderRmmAlarms(query, opts = {}) {
   const sel = (a, b) => (String(a) === String(b) ? " selected" : "");
   const mayAck = can("rmm.alerts.ack");
   view.innerHTML = `
-    ${opts.embedded ? "" : `<div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Alarme</h1>
-        <p>Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen. Die Alarme eines Kunden: Kundenname anklicken.</p></div>
-      <div class="cluster"><a class="btn btn-ghost" href="#/rmm/wartung">Wartungsfenster</a></div>
-    </div>`}
+    ${opts.embedded ? "" : `${rmmDashHead("alarme", { introHtml: `Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen. Die Alarme eines Kunden: Kundenname anklicken.`, actions: `<a class="btn btn-ghost" href="#/rmm/wartung">Wartungsfenster</a>`, })}`}
     <div class="toolbar">
       <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde …" title="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">
       <select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
@@ -631,11 +627,7 @@ async function renderRmmMaintenance(query) {
   const may = can("rmm.alerts.ack");
   const ctx = { may, fmt: { dateTime: wlDateTime }, rowMenuButton: (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "") };
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Wartungsfenster</h1>
-        <p>Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".</p></div>
-      <div class="cluster"><a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a></div>
-    </div>
+    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".`, actions: `<a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a>`, })}
     <div class="toolbar">
       <label class="check"><input type="checkbox" id="mw-all"${all ? " checked" : ""}> Auch beendete anzeigen</label>
       ${kunde ? `<span class="muted">Nur die Fenster dieses Kunden · <a href="#/rmm/wartung${all ? "?alle=1" : ""}">alle Kunden anzeigen</a></span>` : ""}
@@ -1116,12 +1108,9 @@ async function renderRmmAgentLifecycle(query) {
   const mayLink = can("rmm.agent.link");
   const soon = (p) => p.expires_at && new Date(p.expires_at).getTime() < Date.now() + 14 * 86400000;
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>${pageTitle}</h1>
-        <p>${lifecycle
+    ${rmmAdminHead(lifecycle ? "lebenszyklus" : "agenten", { title: pageTitle, introHtml: `${lifecycle
           ? `Wiederanlauf nach einem Ausfall, Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Zugänge mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.`
-          : "Neue Agenten melden sich hier an und bekommen erst nach deiner Freigabe Befehle."}</p></div>
-    </div>
+          : "Neue Agenten melden sich hier an und bekommen erst nach deiner Freigabe Befehle."}`, })}
     <div data-lc-part="freigaben"${lifecycle ? " hidden" : ""}>
       ${data.pending && data.pending.length ? lcPendingHtml(data.pending, { mayApprove: can("rmm.agent.quarantine") }) : `<section class="mt-4 card">
         <h2 class="mt-0">Wartet auf Freigabe</h2>

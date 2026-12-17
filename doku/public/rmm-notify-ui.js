@@ -42,11 +42,7 @@ async function renderRmmNotifications() {
   const mayEdit = can("rmm.notifications.edit");
   const quiet = (r) => (r.quiet_start == null ? "keine" : `${r.quiet_start}–${r.quiet_end} Uhr${r.quiet_except_critical ? ", Kritisches trotzdem" : ""}`);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Benachrichtigungen</h1>
-        <p>Wer bei welchem RMM-Alarm eine Nachricht bekommt: über einen zentralen Kanal aus den Einstellungen, per E-Mail oder per SMS.</p></div>
-      ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Regel anlegen</button></div>` : ""}
-    </div>
+    ${rmmAdminHead("benachrichtigungen", { introHtml: `Wer bei welchem RMM-Alarm eine Nachricht bekommt: über einen zentralen Kanal aus den Einstellungen, per E-Mail oder per SMS.`, actions: `${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Regel anlegen</button>` : ""}`, })}
     <section class="card stack">
       <p class="m-0">Eine Regel meldet offene Alarme, sobald sie entstehen, bei Eskalation, auf Wunsch als Erinnerung, solange niemand sie bestätigt hat,
         und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>

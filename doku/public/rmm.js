@@ -581,11 +581,8 @@ async function renderRmmGroups(groupId) {
       <td class="row-menu-cell">${editable && window.stackRowMenu ? `${window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`)}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span>` : ""}</td>
     </tr>`).join("");
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dynamische Gruppen</h1>
-        <p class="measure muted">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder.
-          Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.</p></div>
-    </div>
+    ${rmmAdminHead("gruppen", { introHtml: `Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder.
+          Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.`, })}
     <div class="stack">
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2><span class="muted">${items.length}</span></header>
@@ -689,10 +686,7 @@ async function renderAgentVersions() {
       <span class="hint">${hint}</span>
     </div>`;
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Versionen</h1>
-        <p class="measure muted">Welche Agent-Version als aktuell, empfohlen und mindestens gilt, und welche Releases die Agenten selbst einspielen.</p></div>
-    </div>
+    ${rmmAdminHead("agent-versionen", { introHtml: `Welche Agent-Version als aktuell, empfohlen und mindestens gilt, und welche Releases die Agenten selbst einspielen.`, })}
     <section class="card">
       <h2 class="mt-0">Versionsgrenzen</h2>
       <form id="ver-form" class="form-grid">

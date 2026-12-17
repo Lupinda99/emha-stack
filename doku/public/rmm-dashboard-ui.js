@@ -139,8 +139,7 @@ async function renderRmmOverview() {
   // Schlüssel wie im Katalog (rmm-health-map.js, Zeilen der Art config); ein anderer ließe die Zeile lautlos entfallen.
   const extra = sum ? { checks: o ? o.checks : undefined, gruppen: o ? o.groups.length : undefined, customersWith: rmmCustomersWith(sum) } : {};
   view.innerHTML = `
-    <div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dashboard</h1>
-      <p>${escapeHtml("Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.")}</p></div></div>
+    ${rmmDashHead("lagebild", { introHtml: `${escapeHtml("Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.")}`, })}
     <div class="rmm-banners">${notausBannerHtml(flagState)}${o ? intakeBannerHtml(o.intake) : ""}</div>
     <div class="work-body is-fit">
       <div class="work-cols cols-3">
@@ -337,8 +336,7 @@ async function renderRmmCustomers(query) {
         <tbody>${customers.map((c, i) => rowHtml(c, i)).join("")}</tbody></table></div>`
     : `<div class="empty-state"><p>${filterKey ? "Bei keinem Kunden trifft dieser Filter zu." : "Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter RMM-Einstellungen › Agent installieren."}</p>${filterKey ? "" : `<a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a>`}</div>`;
   view.innerHTML = `
-    <div class="view-header"><div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Kunden</h1>
-      <p>Alle Kunden mit Agent und ihre Zahlen nebeneinander — dieselben wie auf dem Dashboard. Jede Zahl führt in die passende Liste des Kunden.</p></div></div>
+    ${rmmDashHead("kunden", { introHtml: `Alle Kunden mit Agent und ihre Zahlen nebeneinander — dieselben wie auf dem Dashboard. Jede Zahl führt in die passende Liste des Kunden.`, })}
     <div class="work-body dt-body">
       ${filterKey ? rmmCustomersFilterHtml(filterKey, !sum) : ""}
       <div class="list-toolbar dt-toolbar" role="search">

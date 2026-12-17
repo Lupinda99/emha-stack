@@ -11,6 +11,7 @@ const vm = require("node:vm");
 globalThis.stackIcon = require("./test/stack-icon-stub.js"); // der Zeichensatz ist im Browser global
 const U = require("./public/rmm-signing-ui.js");
 const V = require("./lib/webauthn-verify");
+const { withPageHead, loadAdminHead } = require("./test/head-env");
 
 test("Zustand des Geräts als Zeichen UND Wort, je Klasse aus Format §4", () => {
   assert.equal(U.deviceStateHtml("ok"), '<span class="st-text st-ok"><span aria-hidden="true">✓</span> Gerät: Signatur gültig</span>');
@@ -147,8 +148,7 @@ test("Vertrauensliste: „fehlt/fehlen“ und „kann/können“ passen zusammen
 
 test("Seite Signierschlüssel ohne das Recht Skripte ausführen: Leerzustand mit Wort, kein Knopf, kein Fehler (Befund 4)", () => {
   const html = U.noRightHtml();
-  assert.match(html, /<div class="view-header">/);
-  assert.match(html, /<h1>Signierschlüssel<\/h1>/);
+  assert.doesNotMatch(html, /view-header|<h1/, "der Kopf kommt vom Aufrufer (rmmAdminHead)");
   assert.match(html, /<div class="empty-state"/);
   assert.match(html, /<h2>Kein Zugriff<\/h2>/);
   assert.match(html, /Signierschlüssel brauchen das Recht „Skripte ausführen“\./);
@@ -164,14 +164,15 @@ function signingPage({ allowed, apiAnswer }) {
   const view = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
   const paths = [];
   const win = { stackFormat: { dateTime: (d) => String(d) } };
-  const ctx = vm.createContext({ stackIcon: require("./test/stack-icon-stub.js"),
-    window: win, console, view,
+  const ctx = vm.createContext(withPageHead({ stackIcon: require("./test/stack-icon-stub.js"),
+    window: win, console, view, escapeHtml: (s) => String(s),
     can: (p) => allowed.includes(p),
     api: async (url) => { calls.push(url); if (apiAnswer instanceof Error) throw apiAnswer; return apiAnswer; },
     loadingHtml: (t) => `<p class="loading">${t}</p>`,
     setHeaderPath: (...p) => paths.push(p),
     stackDialog: {},
-  });
+  }));
+  loadAdminHead(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "rmm-signing-ui.js"), "utf8"), ctx, { filename: "rmm-signing-ui.js" });
   return { run: () => vm.runInContext("renderSigningKeys()", ctx), calls, view, paths };
 }
@@ -182,6 +183,7 @@ test("renderSigningKeys ohne rmm.script.run: keine einzige Anfrage (kein 403, ke
   await p.run();   // darf nicht werfen: kein ungefangener Fehler „Dafür fehlt das Recht.“
   assert.deepEqual(p.calls, [], "ohne das Recht wird die Schlüssel-API gar nicht erst gefragt");
   assert.match(p.view.innerHTML, /Signierschlüssel brauchen das Recht „Skripte ausführen“/);
+  assert.match(p.view.innerHTML, /<h1[^>]*>Signierschlüssel<\/h1>/, "Kopf mit H1 über dem Leerzustand");
   assert.doesNotMatch(p.view.innerHTML, /Lädt Signierschlüssel/);
   assert.equal(p.paths.length, 1);
   assert.equal(JSON.stringify(p.paths[0]), JSON.stringify([["RMM", "#/rmm"], ["RMM-Einstellungen", "#/rmm/konfiguration"], "Signierschlüssel"]));
@@ -196,7 +198,7 @@ test("renderSigningKeys mit rmm.script.run: wie bisher – Schlüssel laden und 
   const p = signingPage({ allowed: ["rmm.view", "rmm.script.run"], apiAnswer: data });
   await p.run();
   assert.deepEqual(p.calls, ["/api/rmm/signing-keys"]);
-  assert.match(p.view.innerHTML, /<h1>Signierschlüssel<\/h1>/);
+  assert.match(p.view.innerHTML, /<h1[^>]*>Signierschlüssel<\/h1>/);
   assert.match(p.view.innerHTML, /Meine Schlüssel/);
   assert.match(p.view.innerHTML, /Hello/);
   assert.doesNotMatch(p.view.innerHTML, /sig-no-right|Kein Zugriff/);

@@ -2,11 +2,9 @@
 // (Ninja-Umbau Welle 2, Paket C, 2026-09-30).
 //
 // Kopf: jede Seite des RMM-Dashboards (Überblick · Kunden · Geräte · Patching · Software · Alarme ·
-// Aktivitäten) bekommt denselben `.page-head` „Dashboard" mit Knopf Konfiguration und die Reiter darunter.
-// Die Seiten selbst bauen weiter einen einfachen `.view-header` (Titel, Einleitung, Aktionen) — ein
-// Beobachter (withRmmTabs, Vorbild customer-tabs-ui.js) ersetzt ihn durch den gemeinsamen Kopf und
-// rettet dabei ihre Aktionsknöpfe. Konfigurationsseiten (rmm-admin-ui.js) behalten ihren Kopf und ihre
-// Seitenleiste; nur der Pfad heißt RMM › Konfiguration.
+// Aktivitäten · Berichte) baut ihren Kopf selbst über rmmDashHead (Pfad RMM › Dashboard › Reiter, H1 = Name des Bereichs,
+// Design-Welle 3 DK-06) — der Rahmen setzt nur noch die Reiter darunter und trägt die Zahlen an ihnen nach. Die
+// Konfigurationsseiten (rmm-admin-ui.js) bauen ihren Kopf über rmmAdminHead.
 //
 // Karten: Geräte-Betriebszustand, Gerätegesundheit und Ausgeführte Aktionen. Sie stehen im RMM-Dashboard
 // (alle Kunden) und im Kunden-Überblick (ein Kunde) und lesen dieselbe Antwort (/api/rmm/fleet-summary,
@@ -100,77 +98,55 @@ function rmmApplyTabCounts(counts) {
   }
 }
 
-function rmmDashHeadHtml(tab, { intro = "" } = {}) {
-  const sep = '<span aria-hidden="true">›</span>';
-  const config = can("rmm.view") ? `<a class="btn btn-ghost" href="#/rmm/konfiguration">${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : "";
-  return `<div class="view-header page-head rmm-head">
-    <nav class="page-crumbs" aria-label="Pfad"><a href="#/rmm">RMM</a>${sep}<a href="#/rmm">Dashboard</a>${sep}<span aria-current="page">${escapeHtml(tab.label)}</span></nav>
-    <div class="page-title-row">
-      <div class="page-title"><span class="page-icon">${rmmIcon("dash", 20)}</span>
-        <div><div class="page-title-line"><h1>${escapeHtml(tab.key === "lagebild" ? "Dashboard" : tab.label)}</h1></div>
-          <p class="page-intro">${intro || escapeHtml(RMM_DASH_DEFAULT_INTRO)}</p></div></div>
-      <div class="page-actions">${config}</div>
-    </div>
-  </div>`;
+// Kopf einer Seite des RMM-Dashboards. key = Reiter (lagebild · kunden · geraete · patching · programme · alarme · aktivitaeten ·
+// berichte); title überschreibt den Namen des Reiters (Monatsberichte, Vorfälle), tail hängt Unterseiten an den Pfad
+// (ein Vorfall, eine Gerätegruppe). Der Knopf „RMM-Einstellungen" steht nicht mehr in jedem Kopf: er sitzt in der
+// Seitenleiste unter „Konfiguration" (Inventar doku-a).
+function rmmDashHead(key, { title, intro, introHtml, tail = [], actions = "", cls } = {}) {
+  const tab = RMM_DASH_TABS.find((t) => t.key === rmmTabKey(key)) || RMM_DASH_TABS[0];
+  const overview = tab.key === "lagebild";
+  const name = title || (overview ? "Dashboard" : tab.label);
+  const crumbs = [["RMM", "#/rmm"]];
+  if (tail.length) {
+    crumbs.push(["Dashboard", "#/rmm"]);
+    if (!overview) crumbs.push([tab.label, tab.href]);
+    crumbs.push(...tail);
+  } else if (overview) {
+    crumbs.push(name);
+  } else {
+    crumbs.push(["Dashboard", "#/rmm"], name);
+  }
+  const last = tail.length ? tail[tail.length - 1] : name;
+  const text = Array.isArray(last) ? last[0] : last;
+  return pageHeadHtml({
+    crumbs, title: title || (tail.length ? text : name),
+    icon: rmmIcon("dash", 20),
+    intro: intro == null && introHtml == null && overview && !tail.length ? RMM_DASH_DEFAULT_INTRO : intro,
+    introHtml, actions, cls, viewTitle: `${title || text} · RMM`,
+  });
 }
-
-// Titel, die der Kopf schon sagt — jeder andere Titel einer eingebetteten Seite (Vorfall #12 …) bleibt
-// als Unterüberschrift stehen.
-const RMM_KNOWN_TITLES = ["Dashboard", "RMM", "Alarme", "Vorfälle", "Geräte", "Alle Geräte", "Kunden", "Patching", "Software", "Aktivitäten", "Berichte", "Monatsberichte", "Überblick", "Lagebild"];
 
 let rmmTabsActive = null;
 let rmmTabsObserver = null;
+// Die Reiter unter den Kopf der Seite setzen (nach jedem Neuzeichnen, auch wenn nur Teile der Seite neu kamen).
 function ensureRmmTabs() {
   if (rmmTabsActive === null || !window.location.hash.startsWith("#/rmm")) return;
   // Ohne RMM-Recht gibt es keinen Kopf mit Reitern (die Seite sagt selbst, dass das Recht fehlt).
   if (!can("rmm.view")) return;
-  const tab = RMM_DASH_TABS.find((t) => t.key === rmmTabKey(rmmTabsActive));
-  if (!tab) {
-    // Konfiguration: eigener Kopf und eigene Seitenleiste; nur der Pfad sagt „RMM › Konfiguration".
-    rmmConfigCrumb();
-    return;
-  }
-  if (view.querySelector(":scope > .view-header.rmm-head")) return;
-  const existing = view.querySelector(":scope > .view-header");
-  const rescued = [];
-  let intro = "";
-  let subTitle = "";
-  if (existing) {
-    for (const node of [...existing.querySelectorAll(":scope .cluster > *, :scope .more-menu")]) {
-      if (node.closest(".more-menu") && !node.classList.contains("more-menu")) continue;
-      node.remove();
-      rescued.push(node);
-    }
-    const h1 = existing.querySelector("h1");
-    const title = h1 ? h1.textContent.trim() : "";
-    const p = existing.querySelector("h1 ~ p, h1 + p");
-    const known = !title || RMM_KNOWN_TITLES.includes(title) || title === tab.label;
-    if (p && known) intro = p.innerHTML;
-    else if (!known) subTitle = `<div class="mb-3" data-embedded-title><h2 class="mt-0 mb-1">${escapeHtml(title)}</h2>${p ? `<p class="m-0 muted">${p.innerHTML}</p>` : ""}</div>`;
-  }
-  const html = rmmDashHeadHtml(tab, { intro }) + rmmTabsHtml(rmmTabsActive, {}) + subTitle;
-  if (existing) existing.outerHTML = html;
+  // Konfiguration: eigener Kopf (rmmAdminHead) und eigene Reiterzeilen (rmm-admin-ui.js).
+  if (!RMM_DASH_TABS.some((t) => t.key === rmmTabKey(rmmTabsActive))) return;
+  if (view.querySelector(":scope > nav.rmm-tabs")) return;
+  const html = rmmTabsHtml(rmmTabsActive, {});
+  const head = view.querySelector(":scope > .view-header");
+  if (head) head.insertAdjacentHTML("afterend", html);
   else view.insertAdjacentHTML("afterbegin", html);
-  const head = view.querySelector(":scope > .view-header.rmm-head");
-  if (head && rescued.length) head.querySelector(".page-actions").prepend(...rescued);
   // Zähler an den Reitern: eine leichte Abfrage, unabhängig von der schweren Auswertung der Karten.
   rmmTabCountsFetch().then(rmmApplyTabCounts).catch(() => {});
 }
 
-// Konfigurationsseiten: aus „RMM" wird „RMM / Konfiguration" (die Seite selbst nennt ihren Titel darunter).
-function rmmConfigCrumb() {
-  if (window.location.hash.split("?")[0] === "#/rmm/konfiguration") return;
-  const crumb = view.querySelector(":scope > .view-header .crumb");
-  if (!crumb || crumb.dataset.rmmCrumb) return;
-  const links = crumb.querySelectorAll("a");
-  if (links.length !== 1 || links[0].getAttribute("href") !== "#/rmm") return;
-  crumb.dataset.rmmCrumb = "1";
-  crumb.innerHTML = `<a href="#/rmm">RMM</a> / <a href="#/rmm/konfiguration">RMM-Einstellungen</a>`;
-}
-
-// Setzt Kopf und Reiter über jede Seite des RMM-Dashboards. route() meldet den aktiven Reiter; der
-// Beobachter setzt beides auch nach einem Neuzeichnen der Seite (Alarm bestätigt, Filter geändert)
-// wieder ein — so braucht keine der Ansichten eine eigene Änderung.
+// Setzt die Reiter unter jede Seite des RMM-Dashboards. route() meldet den aktiven Reiter; der Beobachter setzt sie auch
+// nach einem Neuzeichnen der Seite (Alarm bestätigt, Filter geändert) wieder ein — so braucht keine der Ansichten
+// eine eigene Änderung.
 function withRmmTabs(active, rendering) {
   rmmTabsActive = active;
   // Seitenleiste der Globalen RMM-Einstellungen (rmm-admin-ui.js) nur, wenn withRmmAdmin sie gleich wieder setzt.
@@ -189,7 +165,7 @@ function withRmmTabs(active, rendering) {
 const RMM_VIEW_RIGHT = "RMM ansehen";
 const RMM_VIEW_KEY = "rmm.view";
 function rmmNoAccessHtml(title, { right = RMM_VIEW_RIGHT, key = right === RMM_VIEW_RIGHT ? RMM_VIEW_KEY : "", head = true } = {}) {
-  const header = head ? `<div class="view-header"><div><h1>${escapeHtml(title)}</h1></div></div>` : "";
+  const header = head ? pageHeadHtml({ crumbs: [["RMM", "#/rmm"], title], title }) : "";
   return `${header}<div class="empty-state"${key ? ` data-permission="${escapeHtml(key)}"` : ""}><h2>Kein Zugriff</h2><p>${escapeHtml(title)} ist nur mit dem Recht „${escapeHtml(right)}“ sichtbar. Frag bei Bedarf einen Administrator.</p></div>`;
 }
 // Zeichnet die Sperrseite. Mit customerId im Kundenrahmen (withCustomerTabs setzt den Kundenkopf und die Reiter darüber).

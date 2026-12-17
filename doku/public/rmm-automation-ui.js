@@ -286,13 +286,8 @@ async function renderRmmScripts(id) {
   const byCat = SC.groupByCategory(data.items);
   const catOptions = SC.categorySelectHtml(data.items, "", escapeHtml);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Skriptbibliothek</h1></div>
-      <div class="cluster">
-        <a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Vorlagen durchsuchen …</a>
-        ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Neues Skript</a>` : ""}
-      </div>
-    </div>
+    ${rmmAdminHead("skripte", { actions: `<a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Vorlagen durchsuchen …</a>
+        ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Neues Skript</a>` : ""}`, })}
     <section class="card stack">
       <p class="m-0">Jede veröffentlichte Version ist unveränderlich. Ein Lauf merkt sich genau die Version und ihre Prüfsumme —
         so bleibt nachvollziehbar, welcher Code wann auf welchem Gerät lief. Ausführen geht am Gerät (Werkzeuge → Skripte), in einem Job oder als Prüfskript.</p>
@@ -355,13 +350,8 @@ async function renderScriptDetail(view, id) {
   const s = await api(`/api/rmm/scripts/${id}`);
   const latest = s.versions[0];
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a></div>
-        <h1>${escapeHtml(s.name)}</h1></div>
-      ${can("rmm.scripts.edit") ? `<div class="cluster">
-        <button type="button" class="btn btn-primary" data-new-version>Neue Version …</button>
-        <button type="button" class="btn btn-ghost" data-archive>${s.archived_at ? "Wiederherstellen" : "Archivieren"}</button></div>` : ""}
-    </div>
+    ${rmmAdminHead("skripte", { title: s.name, tail: [s.name], actions: `${can("rmm.scripts.edit") ? `<button type="button" class="btn btn-primary" data-new-version>Neue Version …</button>
+        <button type="button" class="btn btn-ghost" data-archive>${s.archived_at ? "Wiederherstellen" : "Archivieren"}</button>` : ""}`, })}
     <section class="card stack">
       <div class="cluster">${rmmStatusBadge("info", SCRIPT_LANG[s.language])} ${s.category ? rmmStatusBadge("info", s.category) : ""}
         ${s.customer_name ? rmmStatusBadge("info", `nur ${s.customer_name}`) : rmmStatusBadge("info", "alle Kunden")}
@@ -425,10 +415,7 @@ async function renderScriptEditor(view, script, base) {
   const customers = isNew ? await api("/api/customers").then((r) => r.customers).catch(() => []) : [];
   let params = base ? JSON.parse(JSON.stringify(base.parameters || [])) : [];
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a></div>
-        <h1>${isNew ? "Neues Skript" : `Neue Version: ${escapeHtml(script.name)}`}</h1></div>
-    </div>
+    ${rmmAdminHead("skripte", { title: isNew ? "Neues Skript" : `Neue Version: ${script.name}`, tail: [isNew ? "Neues Skript" : `Neue Version: ${script.name}`]})}
     <form id="script-form" class="stack card">
       ${isNew ? `
       <div class="field-row">
@@ -541,11 +528,8 @@ async function renderRmmJobs(id) {
   const [data, runs] = await Promise.all([api("/api/rmm/jobs"), api(`/api/rmm/job-runs?limit=25&offset=${(runPage - 1) * 25}${runState ? `&state=${runState}` : ""}`)]);
   const mayEdit = can("rmm.jobs.edit");
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Jobs</h1></div>
-      ${mayEdit ? `<div class="cluster"><a class="btn btn-primary" href="#/rmm/jobs/neu">Neuer Job</a>
-        <button type="button" class="btn btn-ghost" data-mass>Massenaktion …</button></div>` : ""}
-    </div>
+    ${rmmAdminHead("jobs", { actions: `${mayEdit ? `<a class="btn btn-primary" href="#/rmm/jobs/neu">Neuer Job</a>
+        <button type="button" class="btn btn-ghost" data-mass>Massenaktion …</button>` : ""}`, })}
     <section class="card">
       <h2 class="mt-0">Jobs</h2>
       ${data.items.length === 0 ? `<p class="m-0 muted">Noch keine Jobs. Ein Job ist eine Folge von Schritten (Dienst anhalten → Skript → Dienst starten) für eine Gruppe von Geräten — von Hand, nach Zeitplan oder bei jedem neuen Agenten.</p>` : `
@@ -663,11 +647,8 @@ async function renderJobEditor(view, id) {
   const targetKind = t.groupId ? "group" : t.agentIds ? "agents" : "customer";
 
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/jobs">Jobs</a></div><h1>${job ? escapeHtml(job.name) : "Neuer Job"}</h1></div>
-      ${job && mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-run>Jetzt ausführen</button>
-        <button type="button" class="btn btn-ghost" data-delete>Löschen</button></div>` : ""}
-    </div>
+    ${rmmAdminHead("jobs", { title: job ? job.name : "Neuer Job", tail: [job ? job.name : "Neuer Job"], actions: `${job && mayEdit ? `<button type="button" class="btn btn-primary" data-run>Jetzt ausführen</button>
+        <button type="button" class="btn btn-ghost" data-delete>Löschen</button>` : ""}`, })}
     <form id="job-form" class="stack card">
       <div class="field-row">
         <div class="field"><label for="jb-name">Name *</label><input id="jb-name" required maxlength="120" value="${escapeHtml(job ? job.name : "")}"></div>
@@ -865,16 +846,10 @@ async function renderRmmJobRun(id) {
     : ro.stage === "rest" ? "Stufenweise: Testgruppe fertig, der Rest ist freigegeben."
     : "Stufenweise: gestoppt — zu viele Fehler in der Testgruppe.";
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/jobs">Jobs</a>${run.job_id ? ` / <a href="#/rmm/jobs/${run.job_id}">${escapeHtml(run.job_name)}</a>` : ""}</div>
-        <h1>Lauf #${run.id}: ${escapeHtml(run.job_name)}</h1></div>
-      <div class="cluster">
-        ${mayEdit && open && count("held") ? `<button type="button" class="btn btn-primary" data-release>Rest freigeben (${count("held")})</button>` : ""}
+    ${rmmAdminHead("jobs", { title: `Lauf #${run.id}: ${run.job_name}`, tail: [...(run.job_id ? [[run.job_name, `#/rmm/jobs/${run.job_id}`]] : []), `Lauf #${run.id}`], actions: `${mayEdit && open && count("held") ? `<button type="button" class="btn btn-primary" data-release>Rest freigeben (${count("held")})</button>` : ""}
         ${mayEdit && !open && (count("failed") + count("expired")) ? `<button type="button" class="btn btn-secondary" data-retry>Fehlgeschlagene erneut (${count("failed") + count("expired")})</button>` : ""}
         ${mayEdit && open ? `<button type="button" class="btn btn-danger" data-cancel-run>Lauf abbrechen</button>` : ""}
-        <button type="button" class="btn btn-ghost" data-reload>Aktualisieren</button>
-      </div>
-    </div>
+        <button type="button" class="btn btn-ghost" data-reload>Aktualisieren</button>`, })}
     <section class="card stack">
       <p class="m-0">Gestartet ${escapeHtml(fmtTime(run.started_at))} von ${escapeHtml(run.started_by || "–")} · gültig bis ${escapeHtml(fmtTime(run.expires_at))}
         · ${open ? rmmStatusBadge("warn", "läuft") : run.cancelled_at ? rmmStatusBadge("info", `abgebrochen ${fmtTime(run.cancelled_at)} von ${run.cancelled_by || "–"}`) : rmmStatusBadge("ok", `abgeschlossen ${fmtTime(run.finished_at)}`)}

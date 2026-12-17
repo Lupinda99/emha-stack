@@ -108,14 +108,15 @@ test("Oberfläche: ohne rmm.view zeigt jede RMM-Ansicht „Kein Zugriff“ mit d
   const start = src.indexOf("const RMM_VIEW_RIGHT");
   const end = src.indexOf("// Zeichnet die Sperrseite.");
   assert.ok(start > 0 && end > start, "Sperrseite gefunden");
-  const ctx = { escapeHtml: (s) => String(s) };
+  const ctx = { escapeHtml: (s) => String(s), pageHeadHtml: require("./public/page-head.js").pageHeadHtml };
   vm.createContext(ctx);
   vm.runInContext(`${src.slice(start, end)}; this.out = rmmNoAccessHtml("Lagebild");`, ctx);
   assert.match(ctx.out, /<h2>Kein Zugriff<\/h2>/);
   assert.match(ctx.out, /„RMM ansehen“/);
   assert.doesNotMatch(ctx.out, /\(rmm\.view\)/, "Klartext statt Rechteschlüssel im Text (Durchklick 2026-12-07, Befund J)");
   assert.match(ctx.out, /class="empty-state" data-permission="rmm\.view"/, "Schlüssel bleibt maschinenlesbar");
-  assert.match(ctx.out, /class="view-header"/);
+  assert.match(ctx.out, /class="view-header page-head"/);
+  assert.match(ctx.out, /<span aria-current="page">Lagebild<\/span>/, "Pfad mit der Ansicht");
   assert.match(ctx.out, /class="empty-state"/);
 });
 

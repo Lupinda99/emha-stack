@@ -50,10 +50,7 @@ async function renderRmmMonthlyReports() {
   setHeaderPath("RMM-Monatsberichte");
   const def = rmmDefaultReportMonth();
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Monatsberichte</h1>
-        <p class="m-0 muted">Geräte, Patchstand, Alarme und Speicherplatz je Kunde — als PDF, oder für alle Kunden gesammelt als ZIP.</p></div>
-    </div>
+    ${rmmDashHead("berichte", { title: "Monatsberichte", introHtml: `Geräte, Patchstand, Alarme und Speicherplatz je Kunde — als PDF, oder für alle Kunden gesammelt als ZIP.`, })}
     <section class="card">
       <form id="rmm-monthly-zip-form" class="items-end field-row" method="get" action="/api/rmm/monthly-reports.zip">
         <div class="field field-month">

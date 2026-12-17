@@ -102,44 +102,25 @@ async function rmmAdminFillCounts(nav) {
   if (nav.isConnected) rmmAdminRevealActive(nav);
 }
 
-// Alte Pfade im Kopf vereinheitlichen: „RMM", „RMM / Konfiguration", „Globale RMM-Einstellungen" → „RMM / RMM-Einstellungen".
-// Tiefere Pfade (Skript, Job, Regel) behalten ihr Ende.
-function rmmAdminCrumbFix(crumb) {
-  if (!crumb || crumb.dataset.rmmAdmin) return;
-  const links = [...crumb.querySelectorAll("a")];
-  if (!links.length) return;
-  const text = (a) => a.textContent.trim();
-  const settings = `<a href="#/rmm/konfiguration">RMM-Einstellungen</a>`;
-  if (text(links[0]) === "Globale RMM-Einstellungen") {
-    links[0].outerHTML = `<a href="#/rmm">RMM</a> / ${settings}`;
-  } else if (text(links[0]) === "RMM" && links[1] && /Konfiguration|RMM-Einstellungen/.test(text(links[1]))) {
-    links[1].textContent = "RMM-Einstellungen";
-  } else if (text(links[0]) === "RMM" && !links.some((a) => a.getAttribute("href") === "#/rmm/konfiguration")) {
-    links[0].insertAdjacentHTML("afterend", ` / ${settings}`);
-  } else return;
-  crumb.dataset.rmmAdmin = "1";
-}
-
-// Kopf jeder Einstellungsseite: Pfad „RMM / RMM-Einstellungen", H1 = Name in der Reiterzeile (nur auf der Seite selbst,
-// nicht auf Unterseiten wie einem Skript), und genau ein Einleitungssatz, wenn die Seite keinen eigenen mitbringt.
-function rmmAdminFixHeader() {
-  const head = view.querySelector(":scope > .view-header");
-  const item = rmmAdminItems().find((i) => i.key === rmmAdminActive);
-  if (!head || !item) return;
-  rmmAdminCrumbFix(head.querySelector(".crumb"));
-  const h1 = head.querySelector("h1");
-  if (!h1) return;
-  const onPage = window.location.hash.split("?")[0] === item.href.split("?")[0];
-  if (onPage && h1.textContent.trim() !== item.label && !h1.querySelector("*")) h1.textContent = item.label;
-  // Tab-Titel mit Bereich: „Überblick · RMM-Einstellungen · Dokumentation" statt nur „Überblick" (AX-07).
-  const viewTitle = `${h1.textContent.trim()} · RMM-Einstellungen`;
-  if (h1.textContent.trim() !== "RMM-Einstellungen" && h1.getAttribute("data-view-title") !== viewTitle) {
-    h1.setAttribute("data-view-title", viewTitle);
-    if (window.stackShell && typeof window.stackShell.updateViewTitle === "function") window.stackShell.updateViewTitle();
+// Kopf jeder Einstellungsseite (DK-06): Pfad „RMM › RMM-Einstellungen › Bereich", H1 = Name des Bereichs (so heißt auch der
+// Reiter darunter), Einleitung = der Satz des Bereichs, wenn die Seite keinen eigenen mitbringt. Unterseiten (Skript, Job,
+// Regel) geben tail und title an: der Bereich steht dann als Link im Pfad, die H1 ist der Name des Gegenstands.
+// Die Überblicksseite heißt wie ihre Gruppe „RMM-Einstellungen" (kein „Überblick" über dem Reiter „Überblick").
+function rmmAdminHead(key, { title, intro, introHtml, tail = [], actions = "", cls } = {}) {
+  const item = rmmAdminItems().find((i) => i.key === key);
+  const label = item ? item.label : title || "RMM-Einstellungen";
+  const base = [["RMM", "#/rmm"]];
+  if (key === "start") {
+    return pageHeadHtml({ crumbs: [...base, "RMM-Einstellungen"], title: title || "RMM-Einstellungen", intro, introHtml: introHtml != null ? introHtml : undefined, actions, cls });
   }
-  if (onPage && !head.querySelector("h1 ~ p, h1 + p") && !head.querySelector("[data-admin-intro]")) {
-    h1.insertAdjacentHTML("afterend", `<p class="measure muted" data-admin-intro>${escapeHtml(item.intro)}</p>`);
+  base.push(["RMM-Einstellungen", "#/rmm/konfiguration"]);
+  if (!tail.length) {
+    const t = title || label;
+    return pageHeadHtml({ crumbs: [...base, t], title: t, intro: intro != null || introHtml != null ? intro : item && item.intro, introHtml, viewTitle: `${t} · RMM-Einstellungen`, actions, cls });
   }
+  const last = tail[tail.length - 1];
+  const t = title || (Array.isArray(last) ? last[0] : last);
+  return pageHeadHtml({ crumbs: [...base, [label, item ? item.href : "#/rmm/konfiguration"], ...tail], title: t, intro, introHtml, viewTitle: `${t} · RMM-Einstellungen`, actions, cls });
 }
 
 // Reiterzeilen stehen direkt unter dem Kopf (Playbook: Reiter direkt unter dem .view-header, nie in einer Karte).
@@ -148,7 +129,6 @@ function ensureRmmAdmin() {
   if (!rmmAdminActive || !window.location.hash.startsWith("#/rmm")) return;
   // Ohne RMM-Recht gibt es keine Navigation (die Route zeigt die Sperrseite, Abnahme H6).
   if (!can("rmm.view")) return;
-  rmmAdminFixHeader();
   if (view.querySelector(":scope > .rmm-admin-nav")) return;
   // Zeichnet eine Seite sich neu (Filter, Aktualisieren), bleibt die Zeile dieselbe — samt
   // Auswahl und Zählern, ohne erneutes Laden.
@@ -316,10 +296,7 @@ async function renderRmmAdmin() {
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>RMM-Einstellungen</h1>
-        <p class="measure muted">Einrichtung und Zustand auf einen Blick. Die Bereiche wählst du in den Reitern darunter; was nur für einen Kunden gilt, stellst du beim Kunden unter RMM-Einstellungen ein.</p></div>
-    </div>
+    ${rmmAdminHead("start", { intro: "Einrichtung und Zustand auf einen Blick. Die Bereiche wählst du in den Reitern darunter; was nur für einen Kunden gilt, stellst du beim Kunden unter RMM-Einstellungen ein." })}
     ${rmmAdminGuideHtml(s)}
     <section class="card mt-4">
       <h2 class="mt-0">Zustand</h2>
@@ -508,13 +485,9 @@ async function renderCustomerRmmSettings(customerId) {
   ].filter(Boolean);
 
   view.innerHTML = `
-    <div class="view-header">
-      <div><h1>RMM-Einstellungen</h1>
-        <p class="measure muted">Was für die Geräte dieses Kunden gilt. Was hier nicht eigens eingestellt ist, kommt aus den <a href="#/rmm/konfiguration">RMM-Einstellungen</a>.</p></div>
-      <div class="view-header-actions">
-        ${mayEdit ? `<button type="button" class="btn btn-primary" data-edit-customer>${custRow ? "Richtlinie bearbeiten …" : "Richtlinie anlegen …"}</button>` : ""}
-      </div>
-    </div>
+    ${customerSlotHtml({ title: "RMM-Einstellungen",
+      introHtml: `Was für die Geräte dieses Kunden gilt. Was hier nicht eigens eingestellt ist, kommt aus den <a href="#/rmm/konfiguration">RMM-Einstellungen</a>.`,
+      actions: mayEdit ? `<button type="button" class="btn btn-primary" data-edit-customer>${custRow ? "Richtlinie bearbeiten …" : "Richtlinie anlegen …"}</button>` : "" })}
     <section class="card">
       <h2 class="mt-0">Zustand</h2>
       <div class="kpi-grid">

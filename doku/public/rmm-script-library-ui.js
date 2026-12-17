@@ -34,9 +34,7 @@ async function renderScriptLibraryList(view) {
   const data = await api("/api/rmm/script-library");
   const items = data.items;
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a></div><h1>Bibliothek</h1></div>
-    </div>
+    ${rmmAdminHead("skripte", { title: "Bibliothek", tail: ["Bibliothek"]})}
     <section class="card stack">
       <p class="m-0">Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses. Direkt ausführen geht von hier
         nicht — erst „Als eigenes Skript übernehmen" legt ein eigenes, veröffentlichtes Skript an (dieselbe Prüfung und Versionierung
@@ -103,11 +101,7 @@ async function renderScriptLibraryDetail(view, id) {
   }
   const mayAdopt = can("rmm.scripts.edit");
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a> / <a href="#/rmm/skripte/bibliothek">Bibliothek</a></div>
-        <h1>${escapeHtml(entry.name)}</h1></div>
-      ${mayAdopt ? `<div class="cluster"><a class="btn btn-primary" href="#/rmm/skripte/bibliothek/${encodeURIComponent(id)}/uebernehmen">Als eigenes Skript übernehmen</a></div>` : ""}
-    </div>
+    ${rmmAdminHead("skripte", { title: entry.name, tail: [["Bibliothek", "#/rmm/skripte/bibliothek"], entry.name], actions: `${mayAdopt ? `<a class="btn btn-primary" href="#/rmm/skripte/bibliothek/${encodeURIComponent(id)}/uebernehmen">Als eigenes Skript übernehmen</a>` : ""}`, })}
     <section class="card stack">
       <div class="cluster">${rmmStatusBadge("info", entry.category)} ${rmmStatusBadge("info", entry.language === "cmd" ? "CMD" : "PowerShell")}
         ${entry.changesSystem ? rmmStatusBadge("warn", "ändert das System") : rmmStatusBadge("ok", "verändert nichts")}
@@ -199,11 +193,7 @@ async function renderScriptLibraryAdoptForm(view, id) {
   }
   const customers = await api("/api/customers").then((r) => r.customers).catch(() => []);
   view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a> / <a href="#/rmm/skripte/bibliothek">Bibliothek</a> /
-        <a href="#/rmm/skripte/bibliothek/${encodeURIComponent(id)}">${escapeHtml(entry.name)}</a></div>
-        <h1>Als eigenes Skript übernehmen</h1></div>
-    </div>
+    ${rmmAdminHead("skripte", { title: "Als eigenes Skript übernehmen", tail: [["Bibliothek", "#/rmm/skripte/bibliothek"], [entry.name, `#/rmm/skripte/bibliothek/${encodeURIComponent(id)}`], "Als eigenes Skript übernehmen"]})}
     <form id="lib-adopt-form" class="stack card">
       <div class="field-row">
         <div class="field"><label for="la-name">Name *</label><input id="la-name" required maxlength="120" value="${escapeHtml(entry.name)}"></div>
