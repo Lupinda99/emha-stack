@@ -226,3 +226,8 @@
   .view-header .crumb { padding-block: 13px; margin-block: -13px -3px; }
   .view-header .crumb a { display: inline-block; padding-block: 13px; margin-block: -13px; }
 }
+
+/* Einrichtung am Handy (Kartenansicht): Schritt ohne Aktion bekommt keine leere Zeile „Aktionen“. */
+@media (max-width: 640px) {
+  .data-table.is-cards.onboarding-table tbody td:empty { display: none; }
+}

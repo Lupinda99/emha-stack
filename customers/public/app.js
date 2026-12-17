@@ -139,9 +139,9 @@ function confirmDelete(message, confirmLabel = "Löschen") {
 const TABS = ["kunden", "abgleich", "import", "einstellungen", "papierkorb"];
 const PAGE_TITLES = { abgleich: "Abgleich", import: "Import/Export", papierkorb: "Papierkorb" };
 
-function settingsHref() {
+function settingsHref(section = "werkzeuge") {
   const base = appUrl("settings");
-  return base ? `${base}/#/werkzeuge` : null;
+  return base ? `${base}/#/${section}` : null;
 }
 let activeTab = "kunden";
 
@@ -222,7 +222,7 @@ function moreMenuHtml(extraGroups = [], manage = []) {
       ...manage,
       ...(mayReconcile() ? [{ href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" }] : []),
       // Nur Administratoren: der Reiter „Werkzeuge" in settings ist ihnen vorbehalten.
-      ...(me.isAdmin && settingsHref() ? [{ href: settingsHref(), text: "Einstellungen", hint: "zentral: Nummernkreis, Papierkorb-Frist, Tags" }] : []),
+      ...(me.isAdmin && settingsHref() ? [{ href: settingsHref("kundenstamm"), text: "Einstellungen", hint: "zentral: Nummernkreis, Papierkorb-Frist, Tags" }] : []),
       { href: "#/papierkorb", text: "Papierkorb", current: page === "papierkorb" },
     ] },
   ];
@@ -389,6 +389,16 @@ function dokuStarterUrl() {
 // (loadCustomerList). Vorher baute jeder Tastendruck im Suchfeld die ganze Ansicht neu auf, und
 // das Suchfeld verlor mitten im Tippen den Fokus.
 async function renderCustomers() {
+  // Mehr › Kundengruppen verwalten: danach Katalog und Filterauswahl neu zeichnen, die Liste bleibt. Vor renderHead
+  // definiert, damit ein früher Klick (während loadListHelpers lädt) nicht in die TDZ läuft.
+  const afterGroupsManaged = () => {
+    const sel = document.getElementById("f-group");
+    if (sel) {
+      if (filter.group && filter.group !== "-" && !groupsCache.some((g) => g.id === filter.group)) filter.group = "";
+      sel.innerHTML = groupFilterOptionsHtml(filter.group);
+    }
+    loadCustomerList();
+  };
   renderHead({
     title: "Kunden",
     lead: "Alle Kunden mit Status und Ansprechpartnern. Suche oder filtere und öffne die Kundenakte.",
@@ -401,14 +411,6 @@ async function renderCustomers() {
     actions: { "new-customer": () => openCustomerDialog(null), groups: () => openGroupsManager(afterGroupsManaged) },
   });
   await loadListHelpers();
-  const afterGroupsManaged = () => {
-    const sel = document.getElementById("f-group");
-    if (sel) {
-      if (filter.group && filter.group !== "-" && !groupsCache.some((g) => g.id === filter.group)) filter.group = "";
-      sel.innerHTML = groupFilterOptionsHtml(filter.group);
-    }
-    loadCustomerList();
-  };
   view.innerHTML = `
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Kunden filtern">
       <div class="list-toolbar-search filter-search">

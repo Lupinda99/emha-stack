@@ -47,6 +47,7 @@ function onboardingActionsHtml(s, editable) {
   // die Handler in wireOnboarding gelten unverändert.
   const lead = acts[0] && acts[0].lead ? acts[0] : null;
   const menu = acts.filter((x) => x !== lead).map((x) => x.html(""));
+  if (!lead && !menu.length) return ""; // leere Zelle: am Handy ausgeblendet (styles.css), keine leere Zeile „Aktionen“
   const menuBtn = menu.length && typeof window !== "undefined" && window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Weitere Aktionen: ${s.label}`) : "";
   return `<span class="cluster">${lead ? lead.html(lead.lead) : ""}${menu.length ? `${menuBtn}<div data-row-actions hidden>${menu.join("")}</div>` : ""}</span>`;
 }
@@ -182,7 +183,7 @@ function exportFoldHtml(c) {
   return `<details class="fold" id="export-fold">
       <summary>Abbau und Export-Paket <span class="fold-count" id="export-count"></span></summary>
       <div class="fold-body">
-        <p class="muted small">Ein Paket mit den Daten dieses Kunden aus allen Apps (Tickets, IT-Dokumentation ohne Passwörter, Wissen, Runbooks, Notfallhandbuch, Freigaben, Monitoring) als ZIP mit Prüfsummen. Nur für Administratoren, 24 Stunden abrufbar, jede Erstellung und jeder Download steht im Änderungsprotokoll.${doku ? ` Die Abbau-Checkliste (Agenten, Profile, Übergabe) führt ${window.stack.appName("doku")} <a href="${escapeHtml(doku)}">Kunde in ${window.stack.appName("doku")} öffnen</a> → „Kunde abbauen“.` : ""}</p>
+        <p class="muted small">Ein Paket mit den Daten dieses Kunden aus allen Apps (Tickets, IT-Dokumentation ohne Passwörter, Wissen, Runbooks, Notfallhandbuch, Freigaben, Monitoring) als ZIP mit Prüfsummen. Nur für Administratoren, 24 Stunden abrufbar, jede Erstellung und jeder Download steht im Änderungsprotokoll.${doku ? ` Die Abbau-Checkliste (Agenten, Profile, Übergabe) führt ${window.stack.appName("doku")}: <a href="${escapeHtml(doku)}">Kunde in ${window.stack.appName("doku")} öffnen</a> → „Kunde abbauen“.` : ""}</p>
         <div id="export-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Export-Pakete …</span><div class="skeleton-line"></div></div></div>
       </div>
     </details>`;

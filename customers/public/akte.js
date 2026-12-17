@@ -401,11 +401,11 @@ async function contactTrashHtml() {
       <caption class="sr-only">Entfernte Ansprechpartner mit Termin der Anonymisierung</caption>
       <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Entfernt am</th><th scope="col">Anonymisierung</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${data.contacts.map((k) => `<tr data-row-menu="">
-        <td>${escapeHtml(k.name)}${k.email ? `<br><span class="muted small">${escapeHtml(k.email)}</span>` : ""}</td>
-        <td><a href="#/kunden/${escapeHtml(k.customerId)}">${escapeHtml(k.customerName)}</a></td>
+        <td data-card="title">${escapeHtml(k.name)}${k.email ? `<br><span class="muted small">${escapeHtml(k.email)}</span>` : ""}</td>
+        <td><a class="row-link" href="#/kunden/${escapeHtml(k.customerId)}">${escapeHtml(k.customerName)}</a></td>
         <td>${fmtDay(k.deletedAt)}</td>
         <td><span class="muted">am ${due(k.deletedAt)}</span></td>
-        <td class="row-menu-cell">${can("customers.kontakte") ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden><button type="button" class="contact-restore" data-id="${escapeHtml(k.id)}">Wiederherstellen</button><a href="#/kunden/${escapeHtml(k.customerId)}">Kunde öffnen</a>${me.isAdmin ? `<button type="button" class="btn-danger contact-anonymize" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Jetzt anonymisieren …</button>` : ""}</div>` : '<span class="muted">– fehlendes Recht</span>'}</td>
+        <td class="row-menu-cell">${can("customers.kontakte") ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden><button type="button" class="contact-restore" data-id="${escapeHtml(k.id)}">Wiederherstellen</button>${me.isAdmin ? `<button type="button" class="btn-danger contact-anonymize" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Jetzt anonymisieren …</button>` : ""}</div>` : '<span class="muted">– fehlendes Recht</span>'}</td>
       </tr>`).join("")}</tbody>
     </table></div>`;
 }
