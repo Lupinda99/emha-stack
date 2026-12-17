@@ -363,7 +363,7 @@ const OLD_CLASS = new RegExp(
 // Präposition; Pfade („/api/status“), Bezeichner („in status.js“, „tickets.view“) und Code („key in status“)
 // zählen nicht. Anzeigename über stack.appName(slug) bzw. appName(slug) aus @emha/stack-core/app-names.
 const APP_SLUGS = "tickets|status|know|emergency|doku|customers|runbooks|lookup|pass|share|speak|convert|labels|go|sites|portal|settings|dashboard|profile";
-const APP_KUERZEL = new RegExp(`(?<![\\w/.:#-])(?:[Ii]n|[Aa]us|[Nn]ach|[Üü]ber|[Ii]m|[Vv]on|[Zz]u)[ \\u00a0]+(?:${APP_SLUGS})(?![\\w/.:#@-])`, "g");
+const APP_KUERZEL = new RegExp(`(?<![\\w/.:#-])(?:[Ii]n|[Aa]us|[Nn]ach|[Üü]ber|[Ii]m|[Vv]on|[Zz]u|[Aa]n|[Bb]ei)[ \\u00a0]+(?:${APP_SLUGS})(?![\\w/#@-]|[.:][\\w/])`, "g");
 function appKuerzelCount(text) {
   return count(text, APP_KUERZEL);
 }

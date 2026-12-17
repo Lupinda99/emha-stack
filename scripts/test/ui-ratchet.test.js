@@ -151,10 +151,17 @@ test("app-kuerzel (TX-07): Kürzel nach Präposition in Text für Menschen, nich
   assert.equal(c("const t = 'Aus doku übernehmen';"), 1);
   assert.equal(c('return { error: "Kunde in doku nicht gefunden" };', "a/server.js"), 1, "Servertexte zählen");
   assert.equal(c("<button>Aus doku übernehmen</button>", "a/public/index.html"), 1);
+  // Review W3 shared: Satzzeichen am Ende schließen nicht aus, nur Satzzeichen vor einem Wort (Dateiname, Schlüssel)
+  assert.equal(c('const t = "wartet auf Freigabe in doku.";'), 1, "Satzende mit Punkt");
+  assert.equal(c('const t = `Vorlage in emergency: <a href="/x">öffnen</a>`;'), 1, "Doppelpunkt vor Leerzeichen");
+  assert.equal(c('const t = "Fehler bei tickets und settings";'), 1, "„bei“");
+  assert.equal(c('const t = "Übergabe an know geht";'), 1, "„an“");
   // keine Treffer:
   assert.equal(c('if ("open" in status) x();'), 0, "Code: in-Operator");
   assert.equal(c('fetch("/api/status/in"); const u = "in /tickets/1";'), 0, "Pfade");
   assert.equal(c('const t = "steht in status.js";'), 0, "Dateiname");
+  assert.equal(c('const t = "Feld in customers.merged_into";'), 0, "Spaltenname");
+  assert.equal(c('const t = "Siehe in doku:/pfad";'), 0, "Doppelpunkt vor Pfad");
   assert.equal(c('const t = "Recht tickets.view";'), 0, "Rechteschlüssel ohne Präposition");
   assert.equal(c('const t = `In ${stack.appName("lookup")} prüfen`;'), 0, "Anzeigename über appName");
   assert.equal(c('x("in", "tickets");'), 0, "zwei Zeichenketten sind kein Satz");
