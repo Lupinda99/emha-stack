@@ -4,6 +4,7 @@ const { escapeHtml, BRAND_NAME } = require("./util");
 const SHELL = (title, body, extraHead = "") => `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>${escapeHtml(title)} · ${escapeHtml(BRAND_NAME)}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/shared/tokens.css">
+<script src="/shared/icons.js"></script>
 ${extraHead}
 <style>body{font-family:system-ui,sans-serif;background:#0b0b0c;color:#eee;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:1rem}
 .page{display:flex;flex-direction:column;align-items:center;gap:1rem}

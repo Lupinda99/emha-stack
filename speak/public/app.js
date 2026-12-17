@@ -339,6 +339,7 @@ function musicFieldsHtml(prefix, beds) {
   return `
     <details class="fold fold-music" data-fold-default="closed">
       <summary>Musikbett (optional)</summary>
+      <div class="fold-body">
       <p class="muted hint">Nur eigene oder lizenzfreie Musik verwenden — Hintergrundmusik unterliegt dem Urheberrecht (GEMA).</p>
       <label for="${prefix}-music-bed">Musikbett</label>
       <select id="${prefix}-music-bed">
@@ -362,6 +363,7 @@ function musicFieldsHtml(prefix, beds) {
           <label for="${prefix}-music-fade">Ein-/Ausblenden (Sekunden)</label>
           <input type="number" id="${prefix}-music-fade" min="0" max="5" step="0.5" value="1">
         </div>
+      </div>
       </div>
     </details>`;
 }

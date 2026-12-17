@@ -249,26 +249,30 @@
         ${fld("f-expires", "Läuft ab am (optional)", `<input type="datetime-local" id="f-expires">`)}
         ${fld("f-click-limit", "Klick-Limit (optional)", `<input type="number" id="f-click-limit" min="1" step="1" placeholder="unbegrenzt">`)}
         <details class="fold"><summary>UTM-Parameter</summary>
+<div class="fold-body">
           <div class="field-row">
             ${fld("f-utm-source", "Source", `<input type="text" id="f-utm-source">`)}
             ${fld("f-utm-medium", "Medium", `<input type="text" id="f-utm-medium">`)}
             ${fld("f-utm-campaign", "Campaign", `<input type="text" id="f-utm-campaign">`)}
-          </div>
+          </div></div>
         </details>
         <details class="fold"><summary>Passwortschutz (optional)</summary>
-          ${fld("f-password", "Passwort", passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz"))}
+<div class="fold-body">
+          ${fld("f-password", "Passwort", passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz"))}</div>
         </details>
         <details class="fold"><summary>Vorschau für Crawler/Messenger (OG-Tags, optional)</summary>
+<div class="fold-body">
           <div class="field-row">
             ${fld("f-og-title", "Vorschautitel", `<input type="text" id="f-og-title" maxlength="200">`)}
             ${fld("f-og-desc", "Beschreibung", `<input type="text" id="f-og-desc" maxlength="500">`)}
             ${fld("f-og-image", "Bild-URL", `<input type="url" id="f-og-image" placeholder="https://…">`)}
-          </div>
+          </div></div>
         </details>
         <details class="fold"><summary>Weiterleitung nach Gerät/Land (optional)</summary>
+<div class="fold-body">
           <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
           <div id="f-rules"></div>
-          <button type="button" class="btn btn-ghost" id="f-rules-add">${stackIcon("plus")} Regel</button>
+          <button type="button" class="btn btn-ghost" id="f-rules-add">${stackIcon("plus")} Regel</button></div>
         </details>
         <label class="check"><input type="checkbox" id="f-weekly"> Wöchentlicher Bericht per Mail</label>`;
     } else if (type === "pixel") {
@@ -497,21 +501,24 @@
       <div class="field"><label for="e-expires">Läuft ab am</label><input type="datetime-local" id="e-expires" value="${item.expires_at ? esc(item.expires_at.slice(0, 16)) : ""}"></div>
       <div class="field"><label for="e-click-limit">Klick-Limit</label><input type="number" id="e-click-limit" min="1" step="1" value="${item.click_limit || ""}" placeholder="unbegrenzt"></div>
       <details class="fold"${item.password_set ? " open" : ""}><summary>Passwortschutz</summary>
+<div class="fold-body">
         <div class="field"><label for="e-password">${item.password_set ? "Neues Passwort" : "Passwort"}</label>
         ${passwordFieldHtml("e-password", item.password_set ? "gespeichert — leer lassen = unverändert" : "ohne Eingabe kein Passwortschutz")}</div>
-        ${item.password_set ? `<label class="check"><input type="checkbox" id="e-password-clear"> Passwortschutz entfernen</label>` : ""}
+        ${item.password_set ? `<label class="check"><input type="checkbox" id="e-password-clear"> Passwortschutz entfernen</label>` : ""}</div>
       </details>
       <details class="fold"${item.og_title || item.og_description || item.og_image_url ? " open" : ""}><summary>Vorschau für Crawler/Messenger (OG-Tags)</summary>
+<div class="fold-body">
         <div class="field-row">
           <div class="field"><label for="e-og-title">Vorschautitel</label><input type="text" id="e-og-title" maxlength="200" value="${esc(item.og_title || "")}"></div>
           <div class="field"><label for="e-og-desc">Beschreibung</label><input type="text" id="e-og-desc" maxlength="500" value="${esc(item.og_description || "")}"></div>
           <div class="field"><label for="e-og-image">Bild-URL</label><input type="url" id="e-og-image" value="${esc(item.og_image_url || "")}"></div>
-        </div>
+        </div></div>
       </details>
       <details class="fold"${rules.length ? " open" : ""}><summary>Weiterleitung nach Gerät/Land</summary>
+<div class="fold-body">
         <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
         <div id="e-rules"></div>
-        <button type="button" class="btn btn-ghost" id="e-rules-add">${stackIcon("plus")} Regel</button>
+        <button type="button" class="btn btn-ghost" id="e-rules-add">${stackIcon("plus")} Regel</button></div>
       </details>
       <label class="check"><input type="checkbox" id="e-weekly"${item.weekly_report ? " checked" : ""}> Wöchentlicher Bericht per Mail</label>
       <div class="actions"><button type="button" class="btn btn-ghost" id="e-cancel">Abbrechen</button><button type="submit" class="btn btn-primary" id="e-save">Speichern</button></div>
