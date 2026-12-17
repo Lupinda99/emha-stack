@@ -30,10 +30,10 @@ const customers = [
   { id: 4, name: "Autohaus Fiktiv KG", number: "K-10052", notes: "Werkstatt und Verkauf", central_id: "c-autohaus", active: true, rack_count: 3 },
 ];
 const risks = [
-  { id: 1, agentsOffline: 1, openAlerts: 2, expiring: 1, pendingSuggestions: 0, lastActivityAt: new Date(Date.now() - 3 * 3600e3).toISOString() },
-  { id: 2, agentsOffline: 0, openAlerts: 0, expiring: 0, pendingSuggestions: 0, lastActivityAt: new Date(Date.now() - 2 * 86400e3).toISOString() },
-  { id: 3, agentsOffline: 0, openAlerts: 0, expiring: 2, pendingSuggestions: 3, lastActivityAt: null },
-  { id: 4, agentsOffline: 0, openAlerts: 1, expiring: 0, pendingSuggestions: 0, lastActivityAt: new Date(Date.now() - 20 * 86400e3).toISOString() },
+  { id: 1, devicesTotal: 40, agentsTotal: 12, agentsOffline: 1, openAlerts: 2, expiring: 1, pendingSuggestions: 0, lastActivityAt: new Date(Date.now() - 3 * 3600e3).toISOString() },
+  { id: 2, devicesTotal: 9, agentsTotal: 8, agentsOffline: 0, openAlerts: 0, expiring: 0, pendingSuggestions: 0, lastActivityAt: new Date(Date.now() - 2 * 86400e3).toISOString() },
+  { id: 3, devicesTotal: 14, agentsTotal: 0, agentsOffline: 0, openAlerts: 0, expiring: 2, pendingSuggestions: 3, lastActivityAt: null },
+  { id: 4, devicesTotal: 0, agentsTotal: 0, agentsOffline: 0, openAlerts: 1, expiring: 0, pendingSuggestions: 0, lastActivityAt: new Date(Date.now() - 20 * 86400e3).toISOString() },
 ];
 const locations = [
   { id: 11, name: "Hauptsitz Ulm", notes: "", rack_count: 1 },

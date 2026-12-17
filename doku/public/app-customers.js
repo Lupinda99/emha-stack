@@ -11,12 +11,19 @@ let kundenShowInactive = false;
 // oder ihre Einheit, und die Zeichen ✕ / ! / i stehen zusätzlich davor (Bauregel 21). Solange
 // die Zahlen nachladen, steht ein Gedankenstrich mit Klartext für Screenreader.
 const KUNDEN_PENDING = `<span class="muted" aria-hidden="true">…</span><span class="sr-only">${stackText.LOADING}</span>`;
+// Geräte = dokumentierte Geräte; davor steht die Zahl, dahinter, wie es den Agenten geht (DK-05): ein Kunde mit 40 dokumentierten
+// Geräten ohne Agent sieht sonst aus wie einer ohne Geräte. Gesund ist leise, nur Offline-Agenten bekommen Farbe.
 function kundenDevicesCell(risk) {
   if (!risk) return KUNDEN_PENDING;
-  if (!risk.agentsTotal) return `<span class="muted">kein Agent</span>`;
-  return risk.agentsOffline > 0
-    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
-    : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
+  const docs = Number(risk.devicesTotal) || 0;
+  const agents = Number(risk.agentsTotal) || 0;
+  if (!docs && !agents) return `<span class="muted">keine Geräte</span>`;
+  const head = `${docs} ${docs === 1 ? "Gerät" : "Geräte"}`;
+  if (!agents) return `${head} <span class="muted">· kein Agent</span>`;
+  const state = risk.agentsOffline > 0
+    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${agents} Agenten offline</span>`
+    : `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${agents} ${agents === 1 ? "Agent" : "Agenten"} erreichbar</span>`;
+  return `${head} <span class="muted" aria-hidden="true">·</span> ${state}`;
 }
 function kundenAlertsCell(risk) {
   if (!risk) return KUNDEN_PENDING;

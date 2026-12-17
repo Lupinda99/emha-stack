@@ -107,6 +107,7 @@ module.exports = function register(app, deps) {
               WHERE a.customer_id = c.id AND a.status <> 'revoked'
                 AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)
                        < now() - interval '1 hour' OR a.last_seen_at IS NULL))                       AS agents_offline,
+            (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id)                 AS devices_total,
             (SELECT count(*)::int FROM rmm_alerts al
               WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged'))                  AS open_alerts,
             (SELECT count(*)::int FROM rmm_sync_suggestions s
@@ -127,6 +128,7 @@ module.exports = function register(app, deps) {
       risks: rows.map((r) => ({
         id: r.id,
         agentsTotal: r.agents_total,
+        devicesTotal: r.devices_total,
         agentsOffline: r.agents_offline,
         openAlerts: r.open_alerts,
         pendingSuggestions: r.pending_suggestions,
