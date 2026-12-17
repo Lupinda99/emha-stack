@@ -230,4 +230,10 @@
 /* Einrichtung am Handy (Kartenansicht): Schritt ohne Aktion bekommt keine leere Zeile „Aktionen“. */
 @media (max-width: 640px) {
   .data-table.is-cards.onboarding-table tbody td:empty { display: none; }
+  /* Knopf und „⋯“ bleiben in einer Zeile (die Kartenansicht lässt Cluster sonst umbrechen: „⋯“ stand allein darunter). */
+  .data-table.is-cards.onboarding-table tbody td .cluster { flex-wrap: nowrap; }
+  .data-table.is-cards.onboarding-table tbody td .cluster .btn { white-space: nowrap; }
+  /* Die Beschriftung „Aktionen“ entfällt: der Knopf trägt seinen Namen, und die Zeile braucht die Breite. */
+  .data-table.is-cards.onboarding-table tbody td[data-label="Aktionen"]::before { content: none; }
+  .data-table.is-cards.onboarding-table tbody td[data-label="Aktionen"] { justify-content: flex-end; }
 }
