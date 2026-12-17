@@ -146,7 +146,7 @@
 
 @media print {
   .tabs, .head-actions, .filter-bar, .toolbar, .no-print { display: none !important; }
-  .fold:not([open]) { display: none; }
+  .fold:not([open]):not(.change-diff) { display: none; }
   #view { margin-top: 0; }
   .detail-layout { grid-template-columns: 1fr; }
   .card { border: 0; padding: 0; }
@@ -184,12 +184,13 @@
 .change-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 auto; }
 .change-diff > summary { font-size: var(--fs-xs); }
 .diff-table { margin-top: var(--space-2); font-size: var(--fs-xs); }
+.change-diff .diff-table td { color: var(--text); }
 .diff-table th[scope="row"] { font-weight: var(--fw-semibold); white-space: nowrap; }
 .diff-value { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 /* Papierkorb: Kunden und Ansprechpartner als zwei Karten. */
 .trash-section + .trash-section { margin-top: var(--space-5); }
-.actions-start { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-2); }
+.actions-start { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--space-2); }
 @media (max-width: 640px) {
   .diff-table { min-width: 0; }
 }
