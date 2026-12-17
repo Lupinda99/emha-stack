@@ -1792,7 +1792,7 @@ function createApp(options = {}) {
     return db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ? AND done = 0").get(row.id).n;
   }
   function tasksOpenMessage(n) {
-    return `Es ${n === 1 ? "ist noch 1 Aufgabe" : `sind noch ${n} Aufgaben`} offen. Das Ticket lässt sich nur mit ausdrücklicher Bestätigung abschließen.`;
+    return `Es ${n === 1 ? "ist noch 1 Aufgabe" : `sind noch ${n} Aufgaben`} offen. Das Ticket lässt sich nur mit ausdrücklicher Bestätigung lösen oder schließen.`;
   }
 
   // Von APPT.registerAppointmentRoutes gesetzt (weiter unten); wird nur zur Laufzeit einer Anfrage gelesen.
@@ -5092,7 +5092,7 @@ function createApp(options = {}) {
       const blocked = rows.filter((r) => r.status !== changes.status && openRequiredTasks(r) > 0);
       if (blocked.length) {
         return res.status(409).json({
-          error: `Offene Pflicht-Aufgaben bei ${blocked.map((r) => ticketLabel(r.number)).join(", ")}. Diese Tickets lassen sich nur einzeln in der Ticketakte mit Bestätigung abschließen.`,
+          error: `Offene Pflicht-Aufgaben bei ${blocked.map((r) => ticketLabel(r.number)).join(", ")}. Diese Tickets lassen sich nur einzeln in der Ticketakte mit Bestätigung lösen oder schließen.`,
           code: "tasks_open", ticketIds: blocked.map((r) => r.id),
         });
       }

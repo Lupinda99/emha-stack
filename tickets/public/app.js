@@ -3628,6 +3628,11 @@ async function renderTicketDetail(id) {
       return true;
     } catch (err) {
       markField(patchFieldSelector(body), false);
+      // Das Feld zeigt wieder den gespeicherten Wert — „✕ nicht gespeichert“ neben einem geänderten Wert wäre irreführend.
+      for (const [key, value] of [["priority", t.priority], ["assignee", t.assignee || ""], ["teamId", t.teamId || ""], ["contactCentralId", t.contactCentralId || ""], ["portalMode", t.portalMode]]) {
+        const field = key in body && document.querySelector(PATCH_FIELD_SELECTORS[key]);
+        if (field && value != null) field.value = String(value);
+      }
       setAutosave("error", "Speichern fehlgeschlagen ✕");
       showStatusError(err.message);
       window.stackDialog.error(`Nicht gespeichert: ${err.message}`);

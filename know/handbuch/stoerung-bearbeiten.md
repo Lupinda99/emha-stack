@@ -179,8 +179,9 @@ Pause über das Wochenende verschiebt die Frist nur um die Stunden, die in deine
 Die Liste ist die Startseite des Service Desk. Links steht die **Seitenleiste** (alle Einträge
 stehen unter [Seitenleiste im Service Desk](kapitel:anmelden-und-bedienen#seitenleiste-im-service-desk)).
 Sie legt fest, **wessen** Tickets du siehst: *Mir zugewiesen*, *Meine Teams*, *Alle Tickets*,
-*Nicht zugewiesen* oder *SLA gerissen*. Die Zahl daneben ist genau die Zahl der Tickets in der
-Liste dahinter. „Meine Teams“ meint die Teams, in denen du Mitglied bist (Einstellungen →
+*Nicht zugewiesen* oder *SLA gerissen*. Die Zahl daneben zählt die **aktiven** Tickets (neu, offen,
+wartet auf Kunde), ein Hinweistext am Eintrag sagt es auch („Mir zugewiesen: 3 aktive Tickets“);
+gelöste und geschlossene zählen nicht mit. „Meine Teams“ meint die Teams, in denen du Mitglied bist (Einstellungen →
 Stammdaten → Teams). Teams hießen früher „Gruppen“.
 
 Der **Kopf** der Seite nennt den gewählten Umfang als Überschrift, bei einer gewählten Ansicht
@@ -213,7 +214,12 @@ Zeilenende oder Rechtsklick).
 
 Das **Board** zeigt dieselben Tickets als Spalten je Status, über die volle Breite; ab etwa 1180
 Pixel scrollt jede Spalte für sich. Oben steht die Zeile **Zuständig** (Alle, Meine, Nicht
-zugewiesen, Gruppen, Personen), darunter die Werkzeugleiste mit Kunde, Priorität und Suche. Karten
+zugewiesen, Gruppen, Personen), darunter die Werkzeugleiste mit Kunde, Priorität und Suche. Das Board
+übernimmt Umfang und Filter der Liste (ein gemeinsamer Stand: wer die Suche oder die Priorität
+wechselt, findet sie in beiden wieder). Über den Spalten steht die Zählung mit Wort, zum Beispiel
+*12 aktiv · 3 gelöst · 25 geschlossen*. **Geschlossen** steht eingeklappt (nur die Zahl) und lässt
+sich mit **Geschlossen einblenden** öffnen; wählst du ausdrücklich den Status Geschlossen, ist
+sie immer offen. Auch die eingeklappte Spalte nimmt Karten an. Karten
 lassen sich mit der Maus, der Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal
 (Status, Zuständig, Tags …) gibt es die **Mehrfachauswahl** in der Liste.
 
@@ -352,6 +358,11 @@ erfassen**, **Zeit messen** und **Kommentar schreiben**, darunter alles Seltener
   Gerät, Projekt, Tags; sie speichern sofort), bei Kunden mit Portal die Karte **Im Kundenportal**
   und die **Details** (Melder, Kategorie, Quelle, Zeitpunkte, Vertrag mit Restkontingent) samt den
   SLA-Fristen. SLA und Vertrag stehen außerdem in der Statuszeile des Kopfs, sonst nirgends.
+  Jede sofort speichernde Änderung bestätigt das Feld selbst („✓ gespeichert“, bei einem Fehler
+  „✕ nicht gespeichert“); der Gesamtstand steht in der Statuszeile des Kopfs. Titel, Beschreibung
+  und Details bearbeitest du über **Bearbeiten** an der Karte **Beschreibung** (direkt im Feld)
+  bzw. **Details** (Dialog mit allen Stammfeldern), mit Strg+Klick oder F2 auf dem Feld, am Handy
+  durch Antippen.
 - **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
   **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
 - **Rechts** bei einem Ticket mit Gerät zuerst die Karte **Gerät** (siehe [Gerät im Ticket](#geraet-im-ticket)),
