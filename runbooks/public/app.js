@@ -109,7 +109,10 @@ function statusBadge(run) {
   // In eine `.badges`-Hülle statt lose Spans mit Leerzeichen dazwischen: eine <td> ist kein
   // Flex-Kontext, ohne Hülle überlappten sich Status- und Überfällig-Badge beim Zeilenumbruch
   // (Nutzer-Befund 2026-09-23, Übersicht „Überfällig" + Durchläufe-Liste).
-  let html = `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
+  // Erledigt ist der Normalfall am Ende: leiser Text ohne Pille („ok ist leise“), Pillen nur für offene und abweichende Zustände.
+  let html = s === "erledigt"
+    ? `<span class="st-text st-ok is-quiet">${STATUS_MARK[s]} ${STATUS_LABELS[s]}</span>`
+    : `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
   if (run.overdue) html += `<span class="badge st-warn">! Überfällig</span>`;
   return `<span class="badges">${html}</span>`;
 }
@@ -822,7 +825,7 @@ async function renderRunWorkMode(id, stepNumber) {
           <h3 class="step-title">${escapeHtml(step.title)}</h3>
           ${step.hidden ? `<span class="badge">– entfällt</span>` : step.required ? "" : `<span class="badge">optional</span>`}
           ${step.skipped ? `<span class="badge st-warn">→ übersprungen</span>` : ""}
-          ${step.done ? `<span class="badge st-ok">✓ erledigt</span>` : ""}
+          ${step.done ? `<span class="st-text st-ok is-quiet">✓ erledigt</span>` : ""}
         </div>
         <div class="step-meta">
           ${step.role ? `<span>Rolle: ${escapeHtml(step.role)}</span>` : ""}
@@ -1573,7 +1576,7 @@ async function renderTemplates() {
       <td class="num">${stackText.duration(t.estimateMinutes) || "—"}</td>
       <td class="num">v${t.version}</td>
       <td class="num">${t.runCount}</td>
-      <td>${t.archived ? `<span class="badge">– Archiviert</span>` : `<span class="badge st-ok">✓ Aktiv</span>`}</td>
+      <td>${t.archived ? `<span class="badge">– Archiviert</span>` : `<span class="st-text st-ok is-quiet">✓ Aktiv</span>`}</td>
       <td class="actions">${t.archived ? "" : `<button class="btn btn-ghost btn-sm tpl-start" data-perm="runbooks.ausfuehren" data-id="${t.id}">Durchlauf starten</button>`}</td>
     </tr>`
       )
@@ -2033,15 +2036,17 @@ async function renderCustomers() {
       : `<div class="empty-state"><h2>Keine aktiven Kunden</h2><p>Alle vorhandenen Kunden sind inaktiv.</p></div>`;
     return;
   }
+  // Die Spalte „Status“ gibt es nur, wenn eine sichtbare Zeile etwas zu sagen hat (inaktive Kunden eingeblendet).
+  const hasInactive = visible.some((c) => !c.active);
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
     <caption class="sr-only">Kunden</caption>
-    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col" class="num">Durchläufe</th><th scope="col">Angelegt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th>${hasInactive ? `<th scope="col">Status</th>` : ""}<th scope="col" class="num">Durchläufe</th><th scope="col">Angelegt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${visible
       .map(
         (c) => `<tr>
       <td>${escapeHtml(c.number || "—")}</td>
       <td>${escapeHtml(c.name)}</td>
-      <td>${c.active ? "" : `<span class="badge">✕ im Papierkorb</span>`}</td>
+      ${hasInactive ? `<td>${c.active ? "" : `<span class="badge">✕ im Papierkorb</span>`}</td>` : ""}
       <td class="num">${c.runCount}</td>
       <td>${fmtDay(c.createdAt)}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
@@ -2125,7 +2130,7 @@ function scheduleTableHtml(schedules, { showTemplate } = {}) {
       <td>${s.assignee ? `${s.assigneeKind === "group" ? "Gruppe " : ""}${escapeHtml(s.assignee)}` : "—"}</td>
       <td>${s.dueDays} ${s.dueDays === 1 ? "Tag" : "Tage"}${s.skipIfOpen ? `<span class="row-sub">kein Start, solange der vorige offen ist</span>` : ""}</td>
       <td>${fmtDay(s.nextRunAt)}${(s.skipped || []).map((k) => `<span class="row-sub st-text st-warn">! ${escapeHtml(k.customerName)}: Termin ${fmtDay(k.dueAt)} übersprungen — <a href="#/runs/${k.runId}">vorheriger Durchlauf</a> noch offen</span>`).join("")}</td>
-      <td>${s.active ? `<span class="badge st-ok">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
+      <td>${s.active ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für Zeitplan ${s.rhythm}`) : ""}<div data-row-actions hidden>
         <button type="button" class="sched-edit" data-perm="runbooks.automatik" data-id="${s.id}">Bearbeiten</button>
         <button type="button" class="sched-toggle" data-perm="runbooks.automatik" data-id="${s.id}" data-active="${s.active ? 1 : 0}">${s.active ? "Pausieren" : "Aktivieren"}</button>
@@ -2211,7 +2216,7 @@ function ruleTableHtml(rules) {
         (r) => `<tr data-id="${r.id}">
       <td>${escapeHtml(r.category)}</td>
       <td>${escapeHtml(r.templateName || "—")}${r.templateArchived ? ` <span class="badge">– archiviert</span>` : ""}</td>
-      <td>${r.active ? `<span class="badge st-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
+      <td>${r.active ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für Regel ${r.category}`) : ""}<div data-row-actions hidden>
         <button type="button" class="rule-toggle" data-perm="runbooks.automatik" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
         <button type="button" class="btn-danger rule-delete" data-perm="runbooks.automatik" data-id="${r.id}">Löschen</button>
@@ -2238,7 +2243,7 @@ function customerRuleTableHtml(rules) {
       <td class="num">${r.dueDays} ${r.dueDays === 1 ? "Tag" : "Tage"}</td>
       <td class="num">${r.startedCount ?? 0}</td>
       <td class="num">${r.openCount ? `<a href="#/runs" class="cr-open-runs" title="Offene Durchläufe aus dieser Automatik zeigen">${r.openCount}</a>` : "0"}</td>
-      <td>${r.active ? `<span class="badge st-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
+      <td>${r.active ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für Regel ${r.templateName || r.id}`) : ""}<div data-row-actions hidden>
         <button type="button" class="cr-edit" data-perm="runbooks.automatik" data-id="${r.id}">Bearbeiten</button>
         <button type="button" class="cr-toggle" data-perm="runbooks.automatik" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>

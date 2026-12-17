@@ -88,8 +88,8 @@
 .steps-editor input, .steps-editor textarea { font-size: var(--fs-sm); padding: 0.35rem 0.5rem; }
 .steps-editor textarea { min-height: 2.2rem; resize: vertical; }
 .steps-editor .col-num { width: 2.5rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-.steps-editor .col-title { min-width: 200px; }
-.steps-editor .col-desc { min-width: 220px; }
+.steps-editor .col-title { min-width: 260px; }
+.steps-editor .col-desc { min-width: 300px; }
 .steps-editor .col-role { width: 150px; }
 .steps-editor .col-min { width: 80px; }
 .steps-editor .col-req { width: 70px; text-align: center; }
@@ -134,7 +134,8 @@
 .step-desc-full { white-space: pre-wrap; margin: var(--space-3) 0; }
 .work-actions { justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
 .work-extra .facts { margin: 0; }
-.work-link { text-align: center; margin-top: var(--space-4); }
+/* Zahlen und Dauern („3 Std. 45 Min.“) brechen nicht um. */
+.data-table td.num { white-space: nowrap; }
 @media (min-width: 640px) {
   /* Auf breiteren Bildschirmen bleibt die Listenansicht der Normalfall; der Arbeitsmodus wird nur
      über den expliziten Deep-Link erreicht (kein automatischer Sprung wie auf Mobil). */

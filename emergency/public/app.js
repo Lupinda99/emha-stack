@@ -73,7 +73,7 @@ function releaseStatusHtml(release) {
   if (release.legacy || (release.latest && release.latest.legacy)) {
     return `<span class="st-text st-warn">! Version ${escapeHtml(label || "—")} übernommen, nicht geprüft — bitte einmal freigeben</span>`;
   }
-  if (release.current) return `<span class="st-text st-ok">✓ freigegeben (Version ${escapeHtml(label || "—")})</span>`;
+  if (release.current) return `<span class="st-text st-ok is-quiet">✓ freigegeben (Version ${escapeHtml(label || "—")})</span>`;
   const n = release.changesSince;
   return `<span class="st-text st-warn">! geändert seit Freigabe ${escapeHtml(label || "")}${n ? ` (${n} ${n === 1 ? "Änderung" : "Änderungen"})` : ""}</span>`;
 }
@@ -168,6 +168,10 @@ function dokuSourceLinkHtml(row) {
 
 function field(labelHtml, controlHtml, hint, hintId) {
   return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint"${hintId ? ` id="${hintId}"` : ""}>${hint}</span>` : ""}</div>`;
+}
+// Feld über die volle Breite des Formularrasters (lange Auswahltexte, Freitext in einer Zeile).
+function fieldFull(labelHtml, controlHtml, hint, hintId) {
+  return field(labelHtml, controlHtml, hint, hintId).replace('class="field"', 'class="field is-full"');
 }
 function required(label) {
   return `${label} <span aria-hidden="true">*</span><span class="sr-only"> (Pflichtfeld)</span>`;
@@ -393,9 +397,9 @@ function customerRowHtml(c) {
     <td data-card="${cardRole(c.number)}">${escapeHtml(c.number || "–")}</td>
     <td class="cell-counts" data-card="${cardRole(c.counts)}">${contentCountsHtml(c.counts)}</td>
     <td data-card="meta">${releaseStatusHtml(c.release)}</td>
-    <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "st-text st-ok" : "st-text st-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
-    <td data-card="${cardRole(c.valid_until)}">${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
-    <td data-card="${cardRole(c.last_reviewed_at)}">${fmtDay(c.last_reviewed_at)}</td>
+    <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "st-text st-ok is-quiet" : "st-text st-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
+    <td data-card="${cardRole(c.valid_until)}"><span class="card-label">gültig bis </span>${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
+    <td data-card="${cardRole(c.last_reviewed_at)}"><span class="card-label">geprüft </span>${fmtDay(c.last_reviewed_at)}</td>
     ${rowMenuCellHtml(`Aktionen für ${c.name}`)}
   </tr>`;
 }
@@ -470,7 +474,7 @@ async function renderCustomer(id, tab) {
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
         <h1 data-view-title="${escapeHtml(TABS.find((t) => t.key === activeTab).label)} · ${escapeHtml(customer.name)}">${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
-        <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
+        <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok is-quiet" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
         <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
@@ -554,7 +558,7 @@ function wireOrder(panel, customerId, kind, items) {
 // E13: Einwilligung in „Mein Profil“ widerrufen — für Kunden geschwärzt, hier entscheiden.
 function consentRevokedHtml(c) {
   const head = `<br><span class="st-text st-warn">! Einwilligung widerrufen</span><br><span class="text-xs muted">für Kunden geschwärzt</span>`;
-  if (c.consent_reviewed_at) return `${head}<br><span class="text-xs st-text st-ok">✓ geprüft</span>`;
+  if (c.consent_reviewed_at) return `${head}<br><span class="text-xs st-text st-ok is-quiet">✓ geprüft</span>`;
   return `${head}<br><span class="cluster">${c.phone || c.phone_alt ? `<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="remove-number" data-id="${c.id}">Nummer entfernen</button>` : ""}<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="done" data-id="${c.id}">Erledigt</button></span>`;
 }
 function renderContacts(panel, customer) {
@@ -707,7 +711,7 @@ function renderSystems(panel, customer) {
                   <td>${escapeHtml(s.location || "—")}</td>
                   <td class="num">${fmtHours(s.rto_hours)}</td>
                   <td class="num">${fmtHours(s.rpo_hours)}</td>
-                  <td>${lines(s.recovery_steps).length > 0 ? `<span class="st-text st-ok">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="st-text st-warn">! fehlt</span>`}</td>
+                  <td>${lines(s.recovery_steps).length > 0 ? `<span class="st-text st-ok is-quiet cell-state">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="st-text st-warn">! fehlt</span>`}</td>
                   <td class="cell-actions">${rowActionsHtml({ what: "System", name: s.name, editAttrs: `class="btn-icon edit-btn" data-id="${s.id}"`, deleteAttrs: `class="is-danger delete-btn" data-id="${s.id}"`, order: { index: i, total: systems.length } })}</td>
                 </tr>`
               )
@@ -1140,16 +1144,16 @@ async function renderDuties(panel, customer) {
   const dpaOptions = Object.fromEntries(Object.entries(kinds.dpaAuthorities || {}).map(([k, v]) => [k, `${k} – ${v.name}`]));
   panel.innerHTML = `
     ${disclaimerHtml()}
-    <div class="grid-auto" style="--col-min: 340px">
+    <div class="grid-auto" style="--col-min: 700px">
       <section class="card">
-        <div class="card-head"><h2>Einstufung</h2><span class="${s.classified ? "st-text st-ok" : "st-text st-warn"}">${s.classified ? "✓ eingestuft" : "! nicht eingestuft"}</span></div>
+        <div class="card-head"><h2>Einstufung</h2><span class="${s.classified ? "st-text st-ok is-quiet" : "st-text st-warn"}">${s.classified ? "✓ eingestuft" : "! nicht eingestuft"}</span></div>
         <form id="profile-form" class="mt-3 field-group" novalidate>
           <div class="field-row">
             ${field(`<label for="pr-nis2">NIS2 (§ 28 BSIG)</label>`, `<select id="pr-nis2">${optionMap(kinds.nis2Classes, p.nis2_class || "")}</select>`, "Ob ein Kunde betroffen ist, hängt von Sektor und Größe ab — im Zweifel das BSI-Betroffenheitsprüfung-Werkzeug nutzen.")}
             <div class="justify-end field"><label class="check"><input type="checkbox" id="pr-kritis" ${p.kritis ? "checked" : ""}> Betreiber kritischer Anlagen (KRITIS)</label></div>
           </div>
-          ${field(`<label for="pr-dpa">Datenschutz-Aufsicht (Bundesland)</label>`, `<select id="pr-dpa">${optionMap(dpaOptions, p.dpa_state || "", { empty: "— bitte wählen —" })}</select>`, s.dpaUrl ? `<a href="${escapeHtml(s.dpaUrl)}" target="_blank" rel="noopener">Website der Aufsicht</a> — Meldeformular und Adresse vor der Meldung prüfen.` : "Maßgeblich ist der Sitz des Kunden.")}
-          ${field(`<label for="pr-dpa-contact">Hinweis zur Meldung (optional)</label>`, `<input id="pr-dpa-contact" maxlength="500" placeholder="z. B. Datenschutzbeauftragte(r) des Kunden, Kontakt" value="${escapeHtml(p.dpa_contact || "")}">`)}
+          ${fieldFull(`<label for="pr-dpa">Datenschutz-Aufsicht (Bundesland)</label>`, `<select id="pr-dpa">${optionMap(dpaOptions, p.dpa_state || "", { empty: "— bitte wählen —" })}</select>`, s.dpaUrl ? `<a href="${escapeHtml(s.dpaUrl)}" target="_blank" rel="noopener">Website der Aufsicht</a> — Meldeformular und Adresse vor der Meldung prüfen.` : "Maßgeblich ist der Sitz des Kunden.")}
+          ${fieldFull(`<label for="pr-dpa-contact">Hinweis zur Meldung (optional)</label>`, `<input id="pr-dpa-contact" maxlength="500" placeholder="z. B. Datenschutzbeauftragte(r) des Kunden, Kontakt" value="${escapeHtml(p.dpa_contact || "")}">`)}
           <div class="field-row">
             ${field(`<label for="pr-insurer">Cyberversicherung</label>`, `<input id="pr-insurer" maxlength="120" placeholder="Versicherer" value="${escapeHtml(p.insurer || "")}">`)}
             ${field(`<label for="pr-policy">Police-Nr.</label>`, `<input id="pr-policy" maxlength="80" value="${escapeHtml(p.insurance_policy || "")}">`)}
@@ -1169,7 +1173,7 @@ async function renderDuties(panel, customer) {
         ${inc.incidents.length === 0 ? `<p class="m-0 muted">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
           <button type="button" class="btn btn-ghost btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
           <span class="text-xs muted">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}${i.closedAt ? ` · abgeschlossen ${fmtDateTime(i.closedAt)}${i.continueDuties ? " (Fristen laufen weiter)" : ""}` : ""}</span><br>
-          ${i.summary.overdue ? `<span class="st-text st-crit">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="st-text st-warn">! ${i.summary.open} offen</span>` : `<span class="st-text st-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="text-xs muted">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
+          ${i.summary.overdue ? `<span class="st-text st-crit">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="st-text st-warn">! ${i.summary.open} offen</span>` : `<span class="st-text st-ok is-quiet">✓ nichts offen</span>`}${i.summary.next ? ` <span class="text-xs muted">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
         </li>`).join("")}</ul>`}
       </section>
     </div>
@@ -1189,7 +1193,7 @@ async function renderDuties(panel, customer) {
           <td>${escapeHtml(m.recipient)}${m.channel ? `<br><span class="text-xs muted">${escapeHtml(m.channel)}</span>` : ""}</td>
           <td>${escapeHtml(m.deadlineText)}</td>
           <td>${escapeHtml(m.triggerLabel)}</td>
-          <td>${m.applies ? (m.check ? `<span class="st-text st-warn">? prüfen</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>` : `<span class="st-text st-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>`}</td>
+          <td>${m.applies ? (m.check ? `<span class="st-text st-warn">? prüfen</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>` : `<span class="st-text st-ok is-quiet cell-state">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>`}</td>
           ${d.customMatrix ? `<td class="cell-actions">${rowActionsHtml({ what: "Meldepflicht", name: m.label, editAttrs: `class="btn-icon" data-duty-edit="${m.id}"`, deleteAttrs: `class="is-danger" data-duty-delete="${m.id}"` })}</td>` : ""}
         </tr>`).join("")}${d.customMatrix ? d.duties.filter((x) => !x.active).map((x) => `<tr><td><span class="muted">${escapeHtml(x.label)}</span></td><td colspan="3"><span class="muted">– deaktiviert</span></td><td></td><td class="cell-actions"><span class="row-actions"><button type="button" class="btn-icon" data-duty-edit="${x.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(x.label)} bearbeiten">${ICON_EDIT}</button></span></td></tr>`).join("") : ""}</tbody>
       </table></div>
@@ -1374,7 +1378,7 @@ const EXERCISE_STATE = {
   never: ["st-text st-warn", "!", "noch keine Übung"],
   due: ["st-text st-crit", "✕", "überfällig"],
   soon: ["st-text st-warn", "!", "bald fällig"],
-  ok: ["st-text st-ok", "✓", "aktuell"],
+  ok: ["st-text st-ok is-quiet", "✓", "aktuell"],
 };
 const RUN_STATUS = { offen: "offen", in_arbeit: "in Arbeit", erledigt: "erledigt", abgebrochen: "abgebrochen", nicht_gefunden: "nicht mehr vorhanden" };
 async function renderExercises(panel, customer) {
@@ -1400,7 +1404,7 @@ async function renderExercises(panel, customer) {
               <td>${e.performed_on ? fmtIsoDay(e.performed_on) : `<span class="muted">geplant ${fmtIsoDay(e.planned_on)}</span>`}</td>
               <td><div><strong>${escapeHtml(e.title)}</strong><br><span class="text-xs muted">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></div></td>
               <td>${escapeHtml(e.participants || "—")}</td>
-              <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "st-text st-ok" : e.result === "maengel" ? "st-text st-warn" : "st-text st-crit"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
+              <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "st-text st-ok is-quiet" : e.result === "maengel" ? "st-text st-warn" : "st-text st-crit"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
               <td>${e.measures ? `${escapeHtml(e.measures)}${e.measures_due ? `<br><span class="text-xs muted">bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? " · ✓ erledigt" : ""}</span>` : ""}` : "—"}</td>
               <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="text-xs muted">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : "—"}</td>
               <td class="cell-actions">${rowActionsHtml({ what: "Übung", name: e.title, editAttrs: `class="btn-icon" data-ex-edit="${e.id}"`, deleteAttrs: `class="is-danger" data-ex-delete="${e.id}"`, extra: d.runbooksAvailable && !e.run_url && !e.performed_on ? `<button type="button" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "" })}</td>
@@ -1577,7 +1581,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
   const m = customer.meta;
   const comp = customer.completeness;
   panel.innerHTML = `
-    <div class="grid-auto" style="--col-min: 320px">
+    <div class="grid-auto" style="--col-min: 520px">
       <section class="card">
         <div class="card-head"><h2>Handbuch-Angaben</h2></div>
         <form id="meta-form" class="mt-3 mb-0 mx-0 field-group" novalidate>
@@ -1589,9 +1593,9 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`, validityHtml(m.valid_until).trim() || undefined)}
           <div class="field-row">
             ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
-            <div class="justify-end field"><button type="button" class="btn btn-ghost" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></div>
+            <div class="field is-full"><span><button type="button" class="btn btn-ghost btn-sm" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></span></div>
           </div>
-          ${field(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
+          ${fieldFull(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
           <p id="meta-error" class="form-error field-error" hidden></p>
           <div class="mt-3 cluster">
@@ -1603,7 +1607,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
       <div class="stack">
         ${releaseCardHtml(customer, releaseData)}
         <section class="card">
-          <div class="card-head"><h2>Vollständigkeit</h2><span><strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></span></div>
+          <div class="card-head"><h2>Vollständigkeit</h2><span><strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "st-text st-ok is-quiet" : "st-text st-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></span></div>
           ${checklistHtml(comp)}
         </section>
         <section class="card">
@@ -1696,7 +1700,7 @@ async function checkDokuFreshness(customerId, panel) {
     if (status.checked && status.changed) {
       banner.classList.remove("hidden");
       const n = status.openCount || 0;
-      banner.innerHTML = `<span class="st-text st-warn">! ${n} ${n === 1 ? "Änderung" : "Änderungen"} in der Dokumentation offen</span> <span class="muted">${status.everImported ? "Noch nicht übernommen — auch bewusst abgewählte Einträge zählen, bis sie übernommen sind." : "Noch nie aus der Dokumentation übernommen."}</span>`;
+      banner.innerHTML = `<span class="st-text st-warn">! ${n} ${n === 1 ? "Änderung" : "Änderungen"} in der Dokumentation offen</span><br><span class="muted">${status.everImported ? "Noch nicht übernommen — auch bewusst abgewählte Einträge zählen, bis sie übernommen sind." : "Noch nie aus der Dokumentation übernommen."}</span>`;
     }
   } catch {
     // Kein Hinweis statt Blockade (Auftrag Punkt 2).

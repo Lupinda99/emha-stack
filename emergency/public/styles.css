@@ -23,11 +23,12 @@
   font-size: var(--fs-sm);
 }
 .checklist li:last-child { border-bottom: 0; }
-.checklist .st-ok svg { color: var(--ok); }
+/* Erfüllt ist leise (W3 ID-04): grau; Farbe und Wort-Gewicht nur für „fehlt“. */
+.checklist .st-ok svg { color: var(--muted); }
 .checklist .st-crit svg { color: var(--danger); }
 .checklist .st-crit { color: var(--text); }
 .checklist .check-word { margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
-.checklist .st-ok .check-word { color: var(--ok); }
+.checklist .st-ok .check-word { color: var(--muted); font-weight: var(--fw-normal); }
 .checklist .st-crit .check-word { color: var(--danger); }
 
 /* --- Änderungsprotokoll mit alten/neuen Werten (E2) ------------------------------------------- */
@@ -51,8 +52,14 @@
 /* Handy-Karte der Kundenliste (WB-14): die Inhaltszeile füllt eine Zeile, die Freigabe beginnt die nächste ohne Trennpunkt. */
 .customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts { flex-basis: 100%; }
 .customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts + [data-card="meta"]::before { content: none; }
+/* … und die Inhaltszeile selbst beginnt ohne Trennpunkt (die Nummer davor steht auf der Karte schon in der Zeile darüber). */
+.customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts[data-card]::before { content: none; }
+/* Die beiden Daten der Karte bekommen am Handy ein Wort davor; am Desktop erklärt die Spaltenüberschrift. */
+.card-label { display: none; }
+@media (max-width: 640px) { .customer-table.is-cards .card-label { display: inline; } }
 /* Eine Telefonnummer bricht nie um — sonst liest man am Telefon zwei halbe Nummern vor. */
 .phone-cell { white-space: nowrap; }
+.cell-state { white-space: nowrap; }
 
 /* --- Druckansichten (Notfallkarte, Handbuch) -------------------------------------------------- */
 /* Auf dem Bildschirm ist das Blatt eine Karte in Seitenbreite; im Druck fällt der Rahmen weg. */
