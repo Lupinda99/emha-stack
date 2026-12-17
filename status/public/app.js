@@ -527,9 +527,15 @@ async function renderOverview() {
   // Stack-Dienste samt Verfügbarkeit in EINER dichten Tabelle; Werte unter 99,9 % fallen auf, der Rest ist ruhig.
   const AVAIL_LOW = 99.9;
   const availCell = (v) => (typeof v === "number" && v < AVAIL_LOW ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
-  const stackDeviates = internal.some((m) => !m.active || m.state.state !== "up" || [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW));
-  const otherHealthy = healthy.filter((m) => m.kind !== "internal" && !awaitingFirstSignal(m));
-  const healthyOpen = stackDeviates || diskHigh;
+  // „Ohne Befund“ heißt wirklich ohne Befund: was oben als Abweichung steht (Signalgeber ohne erstes Signal,
+  // Zertifikat/Domain unter 30 Tagen), zählt und erscheint hier nicht noch einmal mit Häkchen.
+  const shownAbove = new Set([...hbShown.map((m) => m.id), ...expiryShown.map(({ m }) => m.id)]);
+  const quietHealthy = healthy.filter((m) => !shownAbove.has(m.id));
+  const otherHealthy = quietHealthy.filter((m) => m.kind !== "internal");
+  const availLowCount = internal.filter((m) => [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW)).length;
+  // Eingeklappt, solange nur die Verfügbarkeit knapp ist (das sagt die Zusammenfassung); offen bei gestörtem
+  // oder pausiertem Stack-Dienst und voller Platte.
+  const healthyOpen = internal.some((m) => !m.active || m.state.state !== "up") || diskHigh;
 
   view.innerHTML = `
     <section class="card" aria-labelledby="ov-alerts">
@@ -624,7 +630,7 @@ async function renderOverview() {
       <h2 id="ov-healthy">Ohne Befund</h2>
       <p class="muted">Stack-Dienste mit Verfügbarkeit, Speicher und alle weiteren unauffälligen Monitore.</p>
       <details class="fold healthy-details"${healthyOpen ? " open" : ""}>
-        <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`}</summary>
+        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}${availLowCount ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${availLowCount === 1 ? "1 Stack-Dienst" : `${availLowCount} Stack-Dienste`} unter 99,9 % Verfügbarkeit</span>` : ""}${diskHigh ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> Festplatte ${escapeHtml(fmtPct(disk.usedPercent))} belegt</span>` : ""}</span></summary>
         <div class="fold-body">
           <h3>Stack-Dienste</h3>
           <div class="table-wrap"><table class="data-table is-compact is-cards">
