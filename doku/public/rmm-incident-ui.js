@@ -412,7 +412,7 @@ function renderIncidentDuties(container, incidentId, data) {
         <div class="field"><label for="duty-log-channel">Meldeweg</label><input id="duty-log-channel" maxlength="200" value="${escapeHtml(r.channel)}"></div>
         <div class="field"><label for="duty-log-ref">Aktenzeichen / Referenz</label><input id="duty-log-ref" maxlength="200" placeholder="z. B. Vorgangsnummer der Behörde"></div>
         <div class="field"><label for="duty-log-at">Gemeldet am</label><input type="datetime-local" id="duty-log-at" required value="${escapeHtml(wlLocalInput(new Date()))}"></div>
-        <div class="field"><label for="duty-log-by">Gemeldet von</label><input id="duty-log-by" maxlength="120" placeholder="leer = ich; z. B. Geschäftsführung des Kunden"></div>
+        <div class="field"><label for="duty-log-by">Gemeldet von</label><input id="duty-log-by" maxlength="120" placeholder="z. B. Geschäftsführung des Kunden" aria-describedby="duty-log-by-hint"><span class="hint" id="duty-log-by-hint">Leer lassen: du selbst.</span></div>
         <div class="field"><label for="duty-log-note">Bemerkung / Begründung</label><textarea id="duty-log-note" rows="2" maxlength="2000"></textarea></div>
         <p class="form-error field-error" id="duty-log-error" role="alert"></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Protokollieren</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>

@@ -226,6 +226,8 @@
     const dis = locked ? " disabled" : "";
     const aria = opts.table ? ` aria-label="${esc(label)}"` : "";
     const invalid = S.errorPaths.has(path) ? ` aria-invalid="true"` : "";
+    // Bedeutung eines leeren Feldes steht als Hinweis unter dem Feld (f.hint), nicht im Platzhalter (AX-02).
+    const desc = f.hint && !opts.table ? ` aria-describedby="${id}-hint"` : "";
     if (f.type === "secret") {
       const v = S.secrets[path] === undefined ? "" : S.secrets[path];
       if (locked) return `<input id="${id}" type="password" class="mono" value="" disabled${aria} placeholder="gesperrt">`;
@@ -243,20 +245,20 @@
       return `<select id="${id}" data-p="${esc(path)}"${ref}${aria}${dis}${invalid}>${emptyOpt}${body}</select>`;
     }
     if (f.type === "textarea") {
-      return `<textarea id="${id}" data-p="${esc(path)}" rows="3" placeholder="${esc(f.placeholder || "")}"${aria}${dis}>${esc(value)}</textarea>`;
+      return `<textarea id="${id}" data-p="${esc(path)}" rows="3" placeholder="${esc(f.placeholder || "")}"${aria}${desc}${dis}>${esc(value)}</textarea>`;
     }
     const type = ["email", "tel", "number"].includes(f.type) ? f.type : "text";
     const extra = f.type === "number" ? ` inputmode="numeric" min="0"` : "";
     const listAttr = f.suggest ? ` list="${id}-list"` : "";
     const dl = f.suggest ? `<datalist id="${id}-list">${f.suggest.map((s) => `<option value="${esc(s)}">`).join("")}</datalist>` : "";
-    return `<input id="${id}" type="${type}" data-p="${esc(path)}" value="${esc(value)}" placeholder="${esc(f.placeholder || "")}" autocomplete="off"${extra}${aria}${dis}${invalid}>${dl}`;
+    return `<input id="${id}" type="${type}" data-p="${esc(path)}" value="${esc(value)}" placeholder="${esc(f.placeholder || "")}" autocomplete="off"${extra}${aria}${desc}${dis}${invalid}>${dl}`;
   }
 
   function fieldHtml(path, f, row, opts = {}) {
     if (f.showIf && Object.entries(f.showIf).some(([k, v]) => str(obj(S.payload[opts.section])[k]) !== v)) return "";
     const control = controlHtml(path, f, row, opts);
     if (f.type === "checkbox") return `<div class="field">${control}</div>`;
-    return `<div class="field"><label for="${idOf(path)}">${esc(f.label)}${f.required ? ` <span aria-hidden="true">*</span><span class="sr-only">(Pflicht)</span>` : ""}</label>${control}</div>`;
+    return `<div class="field"><label for="${idOf(path)}">${esc(f.label)}${f.required ? ` <span aria-hidden="true">*</span><span class="sr-only">(Pflicht)</span>` : ""}</label>${control}${f.hint ? `<span class="hint" id="${idOf(path)}-hint">${esc(f.hint)}</span>` : ""}</div>`;
   }
 
   const removeIcon = stackIcon("close", 16);

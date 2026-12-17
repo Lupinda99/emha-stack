@@ -247,8 +247,8 @@ function amActionParamsHtml(a, i, customerId) {
     }
     case "restart_service":
       return `<div class="field-row">
-        <div class="field"><label for="${id("svc")}">Dienstname</label><input id="${id("svc")}" data-p="service" value="${escapeHtml(p.service || "")}" placeholder="leer = Dienst aus dem Check des Alarms">
-          <span class="hint">Leer lassen bei einem Alarm „Dienst läuft“: dann der Dienst dieses Checks.</span></div>
+        <div class="field"><label for="${id("svc")}">Dienstname</label><input id="${id("svc")}" data-p="service" value="${escapeHtml(p.service || "")}" placeholder="z. B. Spooler" aria-describedby="${id("svc")}-hint">
+          <span class="hint" id="${id("svc")}-hint">Leer lassen bei einem Alarm „Dienst läuft“: dann der Dienst dieses Checks.</span></div>
         <div class="field"><label for="${id("mode")}">Wie</label><select id="${id("mode")}" data-p="mode">
           <option value="start"${amSel(p.mode, "start")}>starten</option><option value="restart"${amSel(p.mode, "restart")}>neu starten</option></select></div></div>`;
     case "run_job": {
@@ -259,7 +259,8 @@ function amActionParamsHtml(a, i, customerId) {
     }
     case "create_ticket":
       return `<div class="field-row">
-        <div class="field"><label for="${id("title")}">Titel <span class="muted">(optional)</span></label><input id="${id("title")}" data-p="title" maxlength="160" value="${escapeHtml(p.title || "")}" placeholder="leer = Regelname und Ereignis"></div>
+        <div class="field"><label for="${id("title")}">Titel <span class="muted">(optional)</span></label><input id="${id("title")}" data-p="title" maxlength="160" value="${escapeHtml(p.title || "")}" placeholder="z. B. Dienst auf Server gestört" aria-describedby="${id("title")}-hint">
+          <span class="hint" id="${id("title")}-hint">Leer lassen: Regelname und Ereignis.</span></div>
         <div class="field"><label for="${id("sev")}">Schwere</label><select id="${id("sev")}" data-p="severity">${Object.entries(AM_SEVERITY).map(([k, l]) => `<option value="${k}"${amSel(k, p.severity || "warning")}>${l}</option>`).join("")}</select></div></div>
         <span class="hint">Ein Ticket je Regel und Gerät: weitere Läufe landen im offenen Ticket.</span>`;
     case "notify": {
