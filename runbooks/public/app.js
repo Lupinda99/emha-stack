@@ -12,8 +12,7 @@ let templatesCache = [];
 // textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
 // stehen. Die Formularfelder setzen Fremddaten aber in `value="…"`, wo ein `"` aus dem Attribut
 // ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
-const PLUS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+const PLUS_ICON = stackIcon("plus");
 
 // Primäraktion im Kopf je aktivem Reiter (Durchlauf/Vorlage anlegen) -- Bauregel: SVG-Plus +
 // "<Objekt> anlegen", rechts im .view-header, statt "+ X" im Kartenkopf/der Werkzeugleiste.
@@ -64,38 +63,40 @@ function dueAtToDay(ts) {
 }
 
 async function api(path, opts) {
-  const res = await fetch(path, {
-    method: opts?.method || "GET",
-    headers: opts?.body ? { "content-type": "application/json" } : undefined,
-    body: opts?.body ? JSON.stringify(opts.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts?.method || "GET",
+      headers: opts?.body ? { "content-type": "application/json" } : undefined,
+      body: opts?.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(friendlyFetchError(e));
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
-// --- Icons (24er viewBox, stroke currentColor) -------------------------------------------------
-function icon(paths, size = 16) {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
-}
-const ICON_UP = icon('<polyline points="18 15 12 9 6 15"></polyline>');
-const ICON_DOWN = icon('<polyline points="6 9 12 15 18 9"></polyline>');
-const ICON_TRASH = icon('<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>');
-const ICON_PLUS = icon('<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>');
-const ICON_PRINT = icon('<polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect>');
-const ICON_CLIPBOARD = icon('<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><path d="M9 14l2 2 4-4"></path>', 40);
+// --- Icons: gemeinsamer Satz aus shared/icons.js (stackIcon) -------------------------------------
+const ICON_UP = stackIcon("chevron-up");
+const ICON_DOWN = stackIcon("chevron-down");
+const ICON_TRASH = stackIcon("trash");
+const ICON_PLUS = stackIcon("plus");
+const ICON_PRINT = stackIcon("print");
+const ICON_CLIPBOARD = stackIcon("clipboard", 40, { cls: "icon" });
 
 // --- Zustand / Anzeige ------------------------------------------------------------------------
 const STATUS_LABELS = { offen: "Offen", in_arbeit: "In Arbeit", erledigt: "Erledigt", abgebrochen: "Abgebrochen" };
 const STATUS_MARK = { offen: "–", in_arbeit: "›", erledigt: "✓", abgebrochen: "✕" };
-const STATUS_BADGE = { offen: "", in_arbeit: "badge-info", erledigt: "badge-ok", abgebrochen: "badge-danger" };
+const STATUS_BADGE = { offen: "", in_arbeit: "badge-info", erledigt: "st-ok", abgebrochen: "st-crit" };
 function statusBadge(run) {
   const s = run.status;
   // In eine `.badges`-Hülle statt lose Spans mit Leerzeichen dazwischen: eine <td> ist kein
   // Flex-Kontext, ohne Hülle überlappten sich Status- und Überfällig-Badge beim Zeilenumbruch
   // (Nutzer-Befund 2026-09-23, Übersicht „Überfällig" + Durchläufe-Liste).
   let html = `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
-  if (run.overdue) html += `<span class="badge badge-warn">! Überfällig</span>`;
+  if (run.overdue) html += `<span class="badge st-warn">! Überfällig</span>`;
   return `<span class="badges">${html}</span>`;
 }
 function progressHtml(p, { large = false } = {}) {
@@ -142,66 +143,9 @@ async function loadTemplates(includeArchived = false) {
 }
 
 // --- Dialoge -----------------------------------------------------------------------------------
-// Offene Dialoge; ein Routenwechsel (Zurück-Taste, Tab) schließt sie, sonst läge die Overlay-Schicht
-// über der neuen Ansicht und finge alle Klicks ab.
-const openOverlays = new Set();
-function closeAllDialogs() {
-  for (const o of [...openOverlays]) o.close();
-}
-let dialogSeq = 0;
-function openDialog(html, { wide = false } = {}) {
-  const overlay = document.createElement("div");
-  overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card ${wide ? "is-wide" : ""}" role="dialog" aria-modal="true">${html}</div>`;
-  // Die Überschrift des Dialogs ist sein zugänglicher Name.
-  const heading = overlay.querySelector("h2");
-  if (heading) {
-    heading.id = heading.id || `dialog-title-${++dialogSeq}`;
-    overlay.firstElementChild.setAttribute("aria-labelledby", heading.id);
-  }
-  const opener = document.activeElement;
-  const close = () => {
-    openOverlays.delete(overlay);
-    overlay.remove();
-    document.removeEventListener("keydown", onKey);
-    if (opener && typeof opener.focus === "function" && document.contains(opener)) opener.focus();
-  };
-  const onKey = (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
-  };
-  // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-  let downOnBackdrop = false;
-  overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-  overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) close(); });
-  document.addEventListener("keydown", onKey);
-  document.body.appendChild(overlay);
-  const first = overlay.querySelector("input, select, textarea, button");
-  if (first) first.focus();
-  overlay.close = close;
-  openOverlays.add(overlay);
-  return overlay;
-}
-
-// Never window.confirm()/alert() — those are native, block the whole tab and don't match the app.
-function confirmDialog(message, { confirmLabel = "Löschen", danger = true } = {}) {
-  return new Promise((resolve) => {
-    const overlay = openDialog(`
-      <h2>Bestätigen</h2>
-      <p>${escapeHtml(message)}</p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
-        <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" id="confirm-yes">${escapeHtml(confirmLabel)}</button>
-      </div>
-    `);
-    const finish = (result) => { overlay.close(); resolve(result); };
-    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
-    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
-    overlay.querySelector("#confirm-yes").focus();
-  });
-}
+// Alle Dialoge laufen über shared/dialog.js: stackDialog.open (Fokusfalle, Escape, Klick auf den
+// Hintergrund, Fokusrückgabe), stackDialog.confirm für Rückfragen. Ein Routenwechsel schließt offene
+// Dialoge (stackDialog.closeAll in render()), sonst läge die Schicht über der neuen Ansicht.
 
 // --- Routing: #/overview | #/runs | #/runs/new | #/runs/:id | #/runs/:id/step/:n | #/templates |
 // #/templates/new|:id | #/customers
@@ -212,6 +156,7 @@ function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = raw.split("?");
   const parts = pathPart.split("/");
+  const unknown = parts[0] !== "" && !TABS.includes(parts[0]);
   const tab = TABS.includes(parts[0]) ? parts[0] : "overview";
   // Vertrag 2.5: die Shell hängt ?customer= an die Wurzel-URL (vor dem #), nicht an den Hash — wenn
   // ein Modul-Link im Cockpit bereits einen eigenen Hash mitbringt (z. B. "#/runs"), würde die reine
@@ -219,7 +164,7 @@ function parseHash() {
   // eine Query im Hash selbst (ältere Deep-Links) gewinnt bei Überschneidung (Review B3).
   const params = new URLSearchParams(location.search);
   for (const [key, value] of new URLSearchParams(queryPart || "")) params.set(key, value);
-  return { tab, id: parts[1] || "", sub: parts[2] || "", subId: parts[3] || "", params };
+  return { tab, unknown, id: parts[1] || "", sub: parts[2] || "", subId: parts[3] || "", params };
 }
 // Nur positive ganze Zahlen sind IDs; alles andere ("abc", "0", "1.5") führt zum Leerzustand.
 function parseId(raw) {
@@ -241,7 +186,7 @@ function notFoundHtml(what, backHash, backLabel) {
   return `<div class="empty-state"><h2>${escapeHtml(what)} nicht gefunden</h2><p>Der Eintrag existiert nicht oder wurde gelöscht.</p><a class="btn btn-secondary" href="${backHash}">${escapeHtml(backLabel)}</a></div>`;
 }
 function isNotFound(err) {
-  return err && (err.message === "Nicht gefunden" || err.message === "Kunde im Papierkorb");
+  return err && (err.status === 404 || err.message === "Nicht gefunden" || err.message === "Kunde im Papierkorb");
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -255,7 +200,11 @@ function wireTabs() {
     document.getElementById(tab.id)?.focus();
   });
 }
+// Überschrift je Reiter (AX-07): shared/app-shell.js baut daraus den Seitentitel „Reiter · Runbooks · Marke“.
+const TAB_HEADINGS = { overview: "Übersicht", runs: "Durchläufe", templates: "Vorlagen", customers: "Kunden", automation: "Automatisierung" };
 function syncTabAttrs(activeTab) {
+  const h1 = document.querySelector("#view-head h1");
+  if (h1 && TAB_HEADINGS[activeTab] && h1.textContent !== TAB_HEADINGS[activeTab]) h1.textContent = TAB_HEADINGS[activeTab];
   document.querySelectorAll('[role="tablist"] [role="tab"]').forEach((btn) => {
     const selected = btn.dataset.tab === activeTab;
     btn.setAttribute("aria-selected", String(selected));
@@ -273,12 +222,17 @@ function isStale(gen) {
 
 async function render() {
   const gen = ++renderGen;
-  closeAllDialogs();
+  stackDialog.closeAll();
   detachWorkModeKeys();
   const route = parseHash();
+  if (route.unknown) {
+    // Unbekannte Adresse (#/foo): Hinweis und Rückfall auf die Übersicht (RA-01).
+    stackShell.unknownRoute({ home: "#/overview" });
+    return;
+  }
   syncTabAttrs(route.tab);
   setHeaderAction(null); // je Reiter neu gesetzt (renderOverview/renderRuns/renderTemplates); sonst leer.
-  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">${stackText.LOADING}</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     switch (route.tab) {
       case "runs": {
@@ -393,7 +347,7 @@ function runsTableHtml(runs, { showAssignee = true, selectable = false, selected
       <td>${escapeHtml(r.templateName || "—")} <span class="muted">v${r.templateVersion}</span></td>
       <td>${escapeHtml(r.customerName || "—")}</td>
       ${showAssignee ? `<td>${escapeHtml(r.assigneeName || "—")}</td>` : ""}
-      <td class="${r.overdue ? "status-warn" : ""}">${r.dueAt ? fmtDay(r.dueAt) : "—"}</td>
+      <td class="${r.overdue ? "st-text st-warn" : ""}">${r.dueAt ? fmtDay(r.dueAt) : "—"}</td>
       <td>${progressHtml(r.progress)}</td>
       <td>${statusBadge(r)}</td>
     </tr>`
@@ -411,7 +365,7 @@ async function renderOverview() {
 
   if (total === 0 && templates.length === 0) {
     view.innerHTML = `<div class="empty-state">
-      ${ICON_CLIPBOARD.replace('aria-hidden="true"', 'aria-hidden="true" class="icon"')}
+      ${ICON_CLIPBOARD}
       <h2>Noch keine Vorlagen und Durchläufe</h2>
       <p>runbooks führt wiederkehrende Abläufe — Mitarbeiter-Onboarding, Offboarding, Neukunden-Aufnahme, Wartungsroutinen — als Checkliste durch und hält fest, wer welchen Schritt wann erledigt hat. Zuerst eine Vorlage anlegen, dann daraus einen Durchlauf starten.</p>
       <button class="btn btn-primary" id="ov-first-template" data-perm="runbooks.vorlagen">Erste Vorlage anlegen</button>
@@ -430,8 +384,8 @@ async function renderOverview() {
     <ul class="kpi-grid" aria-label="Kennzahlen">
       <li><a class="kpi" href="#/runs" data-filter="offen"><span class="kpi-value">${dash.counts.offen}</span><span class="kpi-label">Offen</span></a></li>
       <li><a class="kpi is-info" href="#/runs" data-filter="in_arbeit"><span class="kpi-value">${dash.counts.inArbeit}</span><span class="kpi-label">In Arbeit</span></a></li>
-      <li><a class="kpi${dash.counts.ueberfaellig > 0 ? " is-warn" : ""}" href="#/runs" data-filter="overdue"><span class="kpi-value">${dash.counts.ueberfaellig}</span><span class="kpi-label">Überfällig</span></a></li>
-      <li><a class="kpi is-ok" href="#/runs" data-filter="erledigt"><span class="kpi-value">${dash.counts.erledigt}</span><span class="kpi-label">Erledigt</span></a></li>
+      <li><a class="kpi${dash.counts.ueberfaellig > 0 ? " st-warn" : ""}" href="#/runs" data-filter="overdue"><span class="kpi-value">${dash.counts.ueberfaellig}</span><span class="kpi-label">Überfällig</span></a></li>
+      <li><a class="kpi st-ok" href="#/runs" data-filter="erledigt"><span class="kpi-value">${dash.counts.erledigt}</span><span class="kpi-label">Erledigt</span></a></li>
     </ul>
 
     <section class="card mt-5">
@@ -452,7 +406,7 @@ async function renderOverview() {
         ? `<div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Offene Durchläufe je Zuständigem</caption>
         <thead><tr><th scope="col">Zuständig</th><th scope="col" class="num">Offen</th><th scope="col" class="num">In Arbeit</th><th scope="col" class="num">Überfällig</th></tr></thead>
-        <tbody>${dash.byAssignee.map((a) => `<tr><td>${escapeHtml(a.assigneeName)}</td><td class="num">${a.offen}</td><td class="num">${a.inArbeit}</td><td class="num ${a.ueberfaellig ? "status-warn" : ""}">${a.ueberfaellig ? "! " : ""}${a.ueberfaellig}</td></tr>`).join("")}</tbody>
+        <tbody>${dash.byAssignee.map((a) => `<tr><td>${escapeHtml(a.assigneeName)}</td><td class="num">${a.offen}</td><td class="num">${a.inArbeit}</td><td class="num ${a.ueberfaellig ? "st-text st-warn" : ""}">${a.ueberfaellig ? "! " : ""}${a.ueberfaellig}</td></tr>`).join("")}</tbody>
       </table></div>`
         : `<p class="muted">Keine offenen Durchläufe.</p>`}
     </section>
@@ -693,11 +647,11 @@ async function renderRuns() {
 async function openNewRunDialog(preset = {}) {
   await Promise.all([loadCustomers(), loadUsers(), loadTemplates(false)]);
   if (templatesCache.length === 0) {
-    const go = await confirmDialog("Es gibt noch keine aktive Vorlage. Zuerst eine Vorlage anlegen?", { confirmLabel: "Vorlage anlegen", danger: false });
+    const go = await stackDialog.confirm("Es gibt noch keine aktive Vorlage. Zuerst eine Vorlage anlegen?", { confirmLabel: "Vorlage anlegen", danger: false });
     if (go) navigate("#/templates/new");
     return;
   }
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Durchlauf anlegen</h2>
     <form id="run-form" novalidate>
       ${field(`<label for="rf-template">Vorlage *</label>`, `<select id="rf-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: `${t.name} (${t.stepCount} Schritte, v${t.version})` })), preset.templateId)}</select>`)}
@@ -708,7 +662,7 @@ async function openNewRunDialog(preset = {}) {
         ${field(`<label for="rf-assignee">Zuständig</label>`, `<select id="rf-assignee">${assigneeOptions(preset.assignee ?? me.username)}</select>`)}
         ${field(`<label for="rf-due">Fällig am</label>`, `<input id="rf-due" type="date">`)}
       </div>
-      <p id="rf-error" class="field-error" aria-live="polite"></p>
+      <p id="rf-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rf-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -752,8 +706,7 @@ async function openNewRunDialog(preset = {}) {
   if (preset.handoffFrom && window.stackHandoff) window.stackHandoff.showNotice(preset.handoffFrom, overlay.querySelector("#run-form"));
   overlay.querySelector("#run-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const errEl = overlay.querySelector("#rf-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(overlay);
     const deviceOpt = deviceSelect.selectedOptions[0];
     try {
       const run = await api("/api/runs", {
@@ -771,7 +724,7 @@ async function openNewRunDialog(preset = {}) {
       overlay.close();
       navigate(`#/runs/${run.id}`);
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -832,8 +785,8 @@ async function renderRunWorkMode(id, stepNumber) {
           <span class="step-num">${step.position}.</span>
           <h3 class="step-title">${escapeHtml(step.title)}</h3>
           ${step.hidden ? `<span class="badge">– entfällt</span>` : step.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
-          ${step.skipped ? `<span class="badge badge-warn">→ übersprungen</span>` : ""}
-          ${step.done ? `<span class="badge badge-ok">✓ erledigt</span>` : ""}
+          ${step.skipped ? `<span class="badge st-warn">→ übersprungen</span>` : ""}
+          ${step.done ? `<span class="badge st-ok">✓ erledigt</span>` : ""}
         </div>
         <div class="step-meta">
           ${step.role ? `<span>Rolle: ${escapeHtml(step.role)}</span>` : ""}
@@ -853,7 +806,7 @@ async function renderRunWorkMode(id, stepNumber) {
           <label for="wm-proof-url">Link zum Nachweis (optional)</label>
           <input id="wm-proof-url" type="url" maxlength="500" value="${escapeHtml(step.proofUrl || "")}" placeholder="https://…" ${locked ? "disabled" : ""}>
         </div>
-        <p id="wm-error" class="field-error" aria-live="polite"></p>
+        <p id="wm-error" class="form-error field-error" hidden></p>
         <div class="actions work-actions">
           <button type="button" class="btn btn-ghost" id="wm-prev" ${idx === 0 ? "disabled" : ""}>← Zurück</button>
           ${locked ? "" : `<button type="button" class="btn btn-primary" id="wm-done">${step.done ? "Wieder öffnen" : "✓ Erledigt"}</button>`}
@@ -872,12 +825,11 @@ async function renderRunWorkMode(id, stepNumber) {
   `;
   applyProgressWidths(view);
   wireWorkMode(run, step, idx, total, locked);
-  wireStepFields(run, view, () => renderRunWorkMode(run.id, idx + 1), (msg) => { document.getElementById("wm-error").textContent = msg; });
+  wireStepFields(run, view, () => renderRunWorkMode(run.id, idx + 1), (msg) => stackDialog.fieldError(view, msg));
 }
 
 function wireWorkMode(run, step, idx, total, locked) {
-  const errEl = document.getElementById("wm-error");
-  const showErr = (msg) => { errEl.textContent = msg; };
+  const showErr = (msg) => stackDialog.fieldError(view, msg);
   const goto = (n) => navigate(`#/runs/${run.id}/step/${n}`);
 
   document.getElementById("wm-prev")?.addEventListener("click", () => goto(idx));
@@ -995,7 +947,7 @@ async function renderRunDetail(id, { focusId } = {}) {
         <div class="run-head">
           <div>
             <h2>${escapeHtml(run.title)}</h2>
-            <div class="badges mt-2">${statusBadge(run)} ${report.changesAfterCompletion ? `<span class="badge badge-warn">! nach Abschluss geändert (${report.changesAfterCompletion})</span>` : ""} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
+            <div class="badges mt-2">${statusBadge(run)} ${report.changesAfterCompletion ? `<span class="badge st-warn">! nach Abschluss geändert (${report.changesAfterCompletion})</span>` : ""} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
           </div>
           <div class="actions-right">
             <button class="btn btn-ghost" id="rd-print" title="Nachweis drucken">${ICON_PRINT} Drucken</button>
@@ -1008,7 +960,7 @@ async function renderRunDetail(id, { focusId } = {}) {
           <div class="fact"><dt>Kunde</dt><dd>${escapeHtml(run.customerName || "—")}</dd></div>
           <div class="fact"><dt>Betreff</dt><dd>${escapeHtml(run.subject || "—")}</dd></div>
           <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} class="mw-260">${assigneeOptions(run.assignee, run.assigneeGroup)}</select>${run.assigneeGroup ? `<span class="hint">Gruppe ${escapeHtml(run.assigneeGroup)}${run.assignee ? " — von einer Person übernommen" : " — jede Person der Gruppe kann übernehmen"}</span>` : ""}</dd></div>
-          <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} class="mw-200"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
+          <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} class="mw-200"> ${run.overdue ? `<span class="st-text st-warn">! überfällig</span>` : ""}</dd></div>
           <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} class="mw-260">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
           ${run.ticketId ? ticketFeedbackFactHtml(run, report, locked) : ""}
           ${run.deviceKey ? `<div class="fact"><dt>Gerät</dt><dd><a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId || "")}&device=${escapeHtml(run.deviceKey)}#/geraet" target="_blank" rel="noopener">${escapeHtml(run.deviceName || run.deviceKey)}</a></dd></div>` : ""}
@@ -1029,7 +981,7 @@ async function renderRunDetail(id, { focusId } = {}) {
           <textarea id="rd-notes" rows="2" maxlength="4000" ${locked ? "disabled" : ""}>${escapeHtml(run.notes)}</textarea>
           <span class="hint" id="rd-notes-status">${locked ? "Abgebrochener Durchlauf — zum Bearbeiten wieder aufnehmen." : "Wird beim Verlassen des Feldes gespeichert."}</span>
         </div>
-        <p id="rd-error" class="field-error" aria-live="polite"></p>
+        <p id="rd-error" class="form-error field-error" hidden></p>
       </section>
 
       <section class="card mt-5">
@@ -1040,9 +992,9 @@ async function renderRunDetail(id, { focusId } = {}) {
       </section>
 
       <section class="card mt-5">
-        <details class="run-history">
+        <details class="fold is-plain run-history">
           <summary><h2 style="display:inline;">Verlauf</h2> <span class="muted">${report.events.length} ${report.events.length === 1 ? "Eintrag" : "Einträge"}</span></summary>
-          ${runHistoryHtml(report)}
+          <div class="fold-body">${runHistoryHtml(report)}</div>
         </details>
       </section>
     </div>
@@ -1051,7 +1003,7 @@ async function renderRunDetail(id, { focusId } = {}) {
   applyProgressWidths(view);
   wireRunDetail(run);
   wireRunPortal(run);
-  wireStepFields(run, view, (focusId) => renderRunDetail(run.id, { focusId }), (msg) => { document.getElementById("rd-error").textContent = msg; });
+  wireStepFields(run, view, (focusId) => renderRunDetail(run.id, { focusId }), (msg) => stackDialog.fieldError(view, msg));
   if (focusId) document.getElementById(focusId)?.focus();
 }
 
@@ -1086,7 +1038,7 @@ function ticketFeedbackFactHtml(run, report, locked) {
   const list = report.ticketFeedback || [];
   const items = list.length
     ? `<ul class="feedback-list">${list
-        .map((f) => `<li><span class="${f.state === "fehlgeschlagen" ? "status-warn" : f.state === "zugestellt" ? "status-ok" : ""}">${FEEDBACK_MARK[f.state] || ""} ${escapeHtml(f.label)} — ${escapeHtml(f.state)}</span> <span class="muted">${fmtDate(f.deliveredAt || f.failedAt || f.createdAt)}${f.error && f.state !== "zugestellt" ? ` · ${escapeHtml(f.error)}` : ""}</span></li>`)
+        .map((f) => `<li><span class="${f.state === "fehlgeschlagen" ? "st-text st-warn" : f.state === "zugestellt" ? "st-text st-ok" : ""}">${FEEDBACK_MARK[f.state] || ""} ${escapeHtml(f.label)} — ${escapeHtml(f.state)}</span> <span class="muted">${fmtDate(f.deliveredAt || f.failedAt || f.createdAt)}${f.error && f.state !== "zugestellt" ? ` · ${escapeHtml(f.error)}` : ""}</span></li>`)
         .join("")}</ul>`
     : `<span class="hint">${report.ticketFeedbackEnabled ? "Noch keine Rückmeldung — Beginn, Abschluss und Abbruch erscheinen als interner Kommentar im Ticket." : "Rückkanal ins Ticket ist nicht eingerichtet (Dienst-Schlüssel SERVICE_KEY_RUNBOOKS fehlt)."}</span>`;
   return `<div class="fact"><dt>Bei Abschluss</dt><dd><label class="sr-only" for="rd-close-status">Ticket-Status bei Abschluss</label><select id="rd-close-status" ${locked ? "disabled" : ""} class="mw-260">${selectOptions(
@@ -1256,8 +1208,9 @@ function wireStepFields(run, scope, onChanged, onError) {
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           el.value = "";
-          if (status) status.textContent = data.error || `Fehler (${res.status})`;
-          else onError(data.error || `Fehler (${res.status})`);
+          const msg = friendlyFetchError(null, res, data);
+          if (status) status.textContent = msg;
+          else onError(msg);
           return;
         }
       }
@@ -1292,7 +1245,7 @@ function stepItemHtml(run, s, runLocked) {
         <span class="step-num">${s.position}.</span>
         <label class="step-title" for="step-${s.id}">${escapeHtml(s.title)}</label>
         ${s.hidden ? `<span class="badge">– entfällt</span>` : s.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
-        ${s.skipped ? `<span class="badge badge-warn">→ übersprungen</span>` : ""}
+        ${s.skipped ? `<span class="badge st-warn">→ übersprungen</span>` : ""}
       </div>
       <div class="step-meta">
         ${s.role ? `<span>Rolle: ${escapeHtml(s.role)}</span>` : ""}
@@ -1300,7 +1253,7 @@ function stepItemHtml(run, s, runLocked) {
         ${stepExtraMetaHtml(s)}
       </div>
       ${s.hidden ? `<p class="muted step-hidden-note">Dieser Schritt entfällt, weil seine Bedingung nicht erfüllt ist — er zählt nicht zum Fortschritt.</p>` : ""}
-      ${s.description ? `<details class="step-desc"><summary>Beschreibung</summary><p>${escapeHtml(s.description)}</p></details>` : ""}
+      ${s.description ? `<details class="fold is-plain step-desc"><summary>Beschreibung</summary><div class="fold-body"><p>${escapeHtml(s.description)}</p></div></details>` : ""}
       ${stepFieldsHtml(run, s, runLocked)}
       ${stepProofHtml(s)}
       <div class="step-tools">
@@ -1374,8 +1327,7 @@ function reportHtml(report) {
 }
 
 function wireRunDetail(run) {
-  const errEl = document.getElementById("rd-error");
-  const showErr = (msg) => { errEl.textContent = msg; };
+  const showErr = (msg) => stackDialog.fieldError(view, msg);
   const patchRun = async (body) => {
     showErr("");
     try {
@@ -1405,14 +1357,14 @@ function wireRunDetail(run) {
 
   document.getElementById("rd-print").addEventListener("click", () => window.print());
   document.getElementById("rd-cancel")?.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Durchlauf „${run.title}“ abbrechen? Die Schritte bleiben erhalten, können aber nicht mehr bearbeitet werden, bis der Durchlauf wieder aufgenommen wird.`, { confirmLabel: "Abbrechen bestätigen" }))) return;
+    if (!(await stackDialog.confirm(`Durchlauf „${run.title}“ abbrechen? Die Schritte bleiben erhalten, können aber nicht mehr bearbeitet werden, bis der Durchlauf wieder aufgenommen wird.`, { confirmLabel: "Durchlauf abbrechen", danger: true }))) return;
     if (await patchRun({ status: "abgebrochen" })) renderRunDetail(run.id);
   });
   document.getElementById("rd-resume")?.addEventListener("click", async () => {
     if (await patchRun({ status: "offen" })) renderRunDetail(run.id);
   });
   document.getElementById("rd-delete")?.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Durchlauf „${run.title}“ samt Nachweis endgültig löschen?`))) return;
+    if (!(await stackDialog.confirm(`Durchlauf „${run.title}“ samt Nachweis endgültig löschen?`, { confirmLabel: "Löschen", danger: true }))) return;
     try {
       await api(`/api/runs/${run.id}`, { method: "DELETE" });
       navigate("#/runs");
@@ -1501,7 +1453,7 @@ function wireRunDetail(run) {
 // neu, der Arbeitsmodus bleibt auf dem Schritt bzw. geht zum nächsten weiter.
 function openSkipDialog(run, stepId, required, onSaved) {
   const step = run.steps.find((s) => s.id === stepId);
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Schritt überspringen</h2>
     <p>${escapeHtml(step ? step.title : "")}</p>
     <form id="skip-form" novalidate>
@@ -1509,7 +1461,7 @@ function openSkipDialog(run, stepId, required, onSaved) {
         `<label for="skip-reason">Begründung${required ? " *" : ""}</label>`,
         `<textarea id="skip-reason" rows="3" maxlength="500" ${required ? "required minlength=\"5\"" : ""} placeholder="Warum entfällt dieser Schritt?"></textarea><span class="hint">${required ? "Pflichtschritt: eine Begründung mit mindestens 5 Zeichen ist erforderlich und erscheint im Nachweis." : "Optional. Erscheint im Nachweis."}</span>`
       )}
-      <p id="skip-error" class="field-error" aria-live="polite"></p>
+      <p id="skip-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="skip-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Als übersprungen markieren</button>
@@ -1520,10 +1472,9 @@ function openSkipDialog(run, stepId, required, onSaved) {
   overlay.querySelector("#skip-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const reason = overlay.querySelector("#skip-reason").value.trim();
-    const errEl = overlay.querySelector("#skip-error");
+    stackDialog.clearFieldError(overlay);
     if (required && reason.length < 5) {
-      errEl.textContent = "Begründung mit mindestens 5 Zeichen erforderlich.";
-      overlay.querySelector("#skip-reason").setAttribute("aria-invalid", "true");
+      stackDialog.fieldError(overlay, "Begründung mit mindestens 5 Zeichen erforderlich.", overlay.querySelector("#skip-reason"));
       return;
     }
     try {
@@ -1531,7 +1482,7 @@ function openSkipDialog(run, stepId, required, onSaved) {
       overlay.close();
       onSaved();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -1548,13 +1499,12 @@ async function renderTemplates() {
 
   view.innerHTML = `
     <div class="toolbar mb-4">
-      ${archivedCount ? `<button type="button" class="chip" id="tpl-show-archived" aria-pressed="${showArchived}">Archivierte anzeigen <span class="chip-count">${archivedCount}</span></button>` : ""}
-      <span class="spacer"></span>
+      ${archivedCount ? `<label class="switch-line"><input type="checkbox" role="switch" id="tpl-show-archived" ${showArchived ? "checked" : ""}> Archivierte anzeigen (${archivedCount})</label>` : ""}
     </div>
     <div id="templates-body"></div>
   `;
-  document.getElementById("tpl-show-archived")?.addEventListener("click", () => {
-    showArchived = !showArchived;
+  document.getElementById("tpl-show-archived")?.addEventListener("change", (ev) => {
+    showArchived = ev.target.checked;
     renderTemplates();
   });
   setHeaderAction({ label: "Vorlage anlegen", perm: "runbooks.vorlagen", onClick: () => navigate("#/templates/new") });
@@ -1578,7 +1528,7 @@ async function renderTemplates() {
       <td class="num">${fmtMinutes(t.estimateMinutes) || "—"}</td>
       <td class="num">v${t.version}</td>
       <td class="num">${t.runCount}</td>
-      <td>${t.archived ? `<span class="badge">– Archiviert</span>` : `<span class="badge badge-ok">✓ Aktiv</span>`}</td>
+      <td>${t.archived ? `<span class="badge">– Archiviert</span>` : `<span class="badge st-ok">✓ Aktiv</span>`}</td>
       <td class="actions">${t.archived ? "" : `<button class="btn btn-ghost btn-sm tpl-start" data-perm="runbooks.ausfuehren" data-id="${t.id}">Durchlauf starten</button>`}</td>
     </tr>`
       )
@@ -1661,7 +1611,7 @@ async function renderTemplateEditor(id) {
         <tbody id="steps-body"></tbody>
       </table></div>
       ${readOnly ? "" : `<div class="cluster mt-3"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
-      <p id="tf-error" class="field-error mt-3" aria-live="polite"></p>
+      <p id="tf-error" class="form-error field-error mt-3" hidden></p>
       ${readOnly ? "" : `<div class="actions cluster mt-4 gap-2 justify-end">
         <button type="button" class="btn btn-ghost" id="tf-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${tpl ? "Speichern" : "Vorlage anlegen"}</button>
@@ -1680,8 +1630,8 @@ async function renderTemplateEditor(id) {
   document.getElementById("tpl-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (readOnly) return;
-    const errEl = document.getElementById("tf-error");
-    errEl.textContent = "";
+    const form = ev.currentTarget;
+    stackDialog.clearFieldError(form);
     const body = {
       name: document.getElementById("tf-name").value,
       category: document.getElementById("tf-category").value,
@@ -1695,13 +1645,7 @@ async function renderTemplateEditor(id) {
       else await api("/api/templates", { method: "POST", body });
       navigate("#/templates");
     } catch (err) {
-      errEl.textContent = err.message;
-      view.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute("aria-invalid"));
-      const bad = fieldForError(err.message);
-      if (bad) {
-        bad.setAttribute("aria-invalid", "true");
-        bad.focus();
-      }
+      stackDialog.fieldError(form, err.message, fieldForError(err.message) || undefined);
     } finally {
       submitBtn.classList.remove("is-busy");
     }
@@ -1714,18 +1658,18 @@ async function renderTemplateEditor(id) {
         const copy = await api(`/api/templates/${tpl.id}/duplicate`, { method: "POST" });
         navigate(`#/templates/${copy.id}`);
       } catch (err) {
-        document.getElementById("tf-error").textContent = err.message;
+        stackDialog.fieldError(view, err.message);
       }
     });
     document.getElementById("tpl-archive").addEventListener("click", async () => {
       const archive = !tpl.archived;
-      if (archive && !(await confirmDialog("Vorlage archivieren? Laufende Durchläufe bleiben unverändert; neue Durchläufe können aus ihr nicht mehr gestartet werden.", { confirmLabel: "Archivieren" }))) return;
+      if (archive && !(await stackDialog.confirm("Vorlage archivieren? Laufende Durchläufe bleiben unverändert; neue Durchläufe können aus ihr nicht mehr gestartet werden.", { confirmLabel: "Archivieren", danger: true }))) return;
       try {
         await api(`/api/templates/${tpl.id}/archive`, { method: "PATCH", body: { archived: archive } });
         // Beim Reaktivieren bleibt der Hash gleich; navigate() zeichnet dann selbst neu.
         navigate(archive ? "#/templates" : `#/templates/${tpl.id}`);
       } catch (err) {
-        document.getElementById("tf-error").textContent = err.message;
+        stackDialog.fieldError(view, err.message);
       }
     });
   }
@@ -1827,7 +1771,7 @@ function openStepLogicDialog(i, readOnly) {
   const dis = readOnly ? "disabled" : "";
   // Nur frühere Schritte mit Feldern (außer Datei) taugen als Bedingung.
   const earlier = editorSteps.slice(0, i).map((s, idx) => ({ s, idx })).filter(({ s }) => (s.fields || []).some((f) => f.type !== "file"));
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Felder &amp; Logik: Schritt ${i + 1}</h2>
     <p class="muted">${escapeHtml(step.title || "(ohne Titel)")}</p>
     <form id="logic-form" novalidate>
@@ -1839,7 +1783,7 @@ function openStepLogicDialog(i, readOnly) {
       <div id="lf-condition"></div>
       <h3>Gruppe</h3>
       ${field(`<label for="lf-group">Nur diese Gruppe darf den Schritt bearbeiten</label>`, `<input id="lf-group" maxlength="60" value="${escapeHtml(step.role_group || "")}" placeholder="z. B. Buchhaltung (leer = alle)" ${dis}><span class="hint">Name der Gruppe wie in der Anmeldung (Benutzer &amp; Rechte). Administratoren dürfen immer.</span>`)}
-      <p id="lf-error" class="field-error" aria-live="polite"></p>
+      <p id="lf-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="lf-cancel">${readOnly ? "Schließen" : "Abbrechen"}</button>
         ${readOnly ? "" : `<button type="submit" class="btn btn-primary">Übernehmen</button>`}
@@ -1923,10 +1867,10 @@ function openStepLogicDialog(i, readOnly) {
   overlay.querySelector("#logic-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     if (readOnly) return;
-    const errEl = overlay.querySelector("#lf-error");
+    stackDialog.clearFieldError(overlay);
     const bad = fields.findIndex((f) => !String(f.label || "").trim() || (f.type === "select" && !(f.options || []).length));
     if (bad >= 0) {
-      errEl.textContent = `Feld ${bad + 1}: Beschriftung${fields[bad].type === "select" ? " und mindestens eine Option" : ""} erforderlich.`;
+      stackDialog.fieldError(overlay, `Feld ${bad + 1}: Beschriftung${fields[bad].type === "select" ? " und mindestens eine Option" : ""} erforderlich.`);
       return;
     }
     // Schlüssel beim ersten Übernehmen festlegen, damit Bedingungen späterer Schritte stabil bleiben.
@@ -1939,7 +1883,7 @@ function openStepLogicDialog(i, readOnly) {
       f.label = f.label.trim();
     }
     if (condition && (!condition.ref || !condition.field || !String(condition.equals || "").trim())) {
-      errEl.textContent = "Bedingung unvollständig: Schritt, Feld und Wert wählen — oder „immer zeigen“.";
+      stackDialog.fieldError(overlay, "Bedingung unvollständig: Schritt, Feld und Wert wählen — oder „immer zeigen“.");
       return;
     }
     step.fields = fields;
@@ -1973,16 +1917,16 @@ function insertStepAfter(i) {
 
 async function openVersionsDialog(tpl) {
   const data = await api(`/api/templates/${tpl.id}/versions`);
-  const overlay = openDialog(
+  const overlay = stackDialog.open(
     `
     <h2>Versionshistorie: ${escapeHtml(tpl.name)}</h2>
     <p class="muted">Jede Änderung an den Schritten erzeugt eine neue Version. Ein Durchlauf behält die Version, mit der er gestartet wurde.</p>
     <div class="version-list">
       ${data.versions
         .map(
-          (v) => `<details ${v.version === data.currentVersion ? "open" : ""}>
+          (v) => `<details class="fold" ${v.version === data.currentVersion ? "open" : ""}>
         <summary>Version ${v.version}${v.version === data.currentVersion ? " (aktuell)" : ""} — ${v.stepCount} Schritte, ${fmtDate(v.createdAt)}</summary>
-        <ol>${v.steps.map((s) => `<li>${escapeHtml(s.title)}${s.required ? " <span class=\"muted\">(Pflicht)</span>" : ""}${s.role ? ` <span class="muted">— ${escapeHtml(s.role)}</span>` : ""}</li>`).join("")}</ol>
+        <div class="fold-body"><ol>${v.steps.map((s) => `<li>${escapeHtml(s.title)}${s.required ? " <span class=\"muted\">(Pflicht)</span>" : ""}${s.role ? ` <span class="muted">— ${escapeHtml(s.role)}</span>` : ""}</li>`).join("")}</ol></div>
       </details>`
         )
         .join("")}
@@ -2006,6 +1950,7 @@ async function renderCustomers() {
   if (isStale(gen)) return;
   const active = customersCache.filter((c) => c.active);
   const visible = showInactiveCustomers ? customersCache : active;
+  const inactiveCount = customersCache.length - active.length;
   view.innerHTML = `
     <section class="card">
       <form id="customer-add-form" class="toolbar mb-2">
@@ -2014,28 +1959,24 @@ async function renderCustomers() {
         <button type="submit" class="btn btn-primary">Anlegen</button>
         <span class="spacer"></span>
         <span class="muted">${active.length} ${active.length === 1 ? "Kunde" : "Kunden"}</span>
+        ${inactiveCount || showInactiveCustomers ? `<label class="switch-line"><input type="checkbox" role="switch" id="customer-show-inactive" ${showInactiveCustomers ? "checked" : ""}> Inaktive anzeigen (${inactiveCount})</label>` : ""}
       </form>
       <p class="hint mt-0 mb-4">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
-      <p id="customer-error" class="field-error" aria-live="polite"></p>
-      <label class="toolbar mb-3 gap-2">
-        <input type="checkbox" id="customer-show-inactive" ${showInactiveCustomers ? "checked" : ""}>
-        Auch inaktive anzeigen
-      </label>
+      <p id="customer-error" class="form-error field-error" hidden></p>
       <div id="customers-body"></div>
     </section>
   `;
-  const errEl = document.getElementById("customer-error");
   document.getElementById("customer-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    errEl.textContent = "";
+    stackDialog.clearFieldError(view);
     try {
       await api("/api/customers", { method: "POST", body: { name: document.getElementById("customer-name").value } });
       renderCustomers();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(view, err.message, document.getElementById("customer-name"));
     }
   });
-  document.getElementById("customer-show-inactive").addEventListener("change", (ev) => {
+  document.getElementById("customer-show-inactive")?.addEventListener("change", (ev) => {
     showInactiveCustomers = ev.target.checked;
     renderCustomers();
   });
@@ -2080,23 +2021,23 @@ async function renderCustomers() {
       const msg = c.runCount
         ? `Kunde „${c.name}“ löschen? ${c.runCount} Durchläufe bleiben erhalten, aber verschwinden aus Listen und Kennzahlen — der Kunde landet danach im ganzen Stack im Papierkorb (30 Tage, dann endgültig).`
         : `Kunde „${c.name}“ löschen? Er landet danach im ganzen Stack im Papierkorb (30 Tage, dann endgültig).`;
-      if (!(await confirmDialog(msg))) return;
+      if (!(await stackDialog.confirm(msg, { confirmLabel: "Löschen", danger: true }))) return;
       try {
         await api(`/api/customers/${c.id}`, { method: "DELETE" });
         renderCustomers();
       } catch (err) {
-        errEl.textContent = err.message;
+        stackDialog.fieldError(view, err.message);
       }
     })
   );
 }
 
 function openRenameCustomerDialog(c) {
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>Kunde umbenennen</h2>
     <form id="rename-form" novalidate>
       ${field(`<label for="rn-name">Name *</label>`, `<input id="rn-name" required maxlength="120" value="${escapeHtml(c.name)}">`)}
-      <p id="rn-error" class="field-error" aria-live="polite"></p>
+      <p id="rn-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rn-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -2106,12 +2047,13 @@ function openRenameCustomerDialog(c) {
   overlay.querySelector("#rn-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#rename-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(overlay);
     try {
       await api(`/api/customers/${c.id}`, { method: "PUT", body: { name: overlay.querySelector("#rn-name").value } });
       overlay.close();
       renderCustomers();
     } catch (err) {
-      overlay.querySelector("#rn-error").textContent = err.message;
+      stackDialog.fieldError(overlay, err.message, overlay.querySelector("#rn-name"));
     }
   });
 }
@@ -2134,8 +2076,8 @@ function scheduleTableHtml(schedules, { showTemplate } = {}) {
       <td>${escapeHtml(s.customers.map((c) => c.name).join(", ") || "—")}</td>
       <td>${s.assignee ? `${s.assigneeKind === "group" ? "Gruppe " : ""}${escapeHtml(s.assignee)}` : "—"}</td>
       <td>${s.dueDays} ${s.dueDays === 1 ? "Tag" : "Tage"}${s.skipIfOpen ? `<span class="row-sub">kein Start, solange der vorige offen ist</span>` : ""}</td>
-      <td>${fmtDay(s.nextRunAt)}${(s.skipped || []).map((k) => `<span class="row-sub status-warn">! ${escapeHtml(k.customerName)}: Termin ${fmtDay(k.dueAt)} übersprungen — <a href="#/runs/${k.runId}">vorheriger Durchlauf</a> noch offen</span>`).join("")}</td>
-      <td>${s.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
+      <td>${fmtDay(s.nextRunAt)}${(s.skipped || []).map((k) => `<span class="row-sub st-text st-warn">! ${escapeHtml(k.customerName)}: Termin ${fmtDay(k.dueAt)} übersprungen — <a href="#/runs/${k.runId}">vorheriger Durchlauf</a> noch offen</span>`).join("")}</td>
+      <td>${s.active ? `<span class="badge st-ok">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
       <td class="actions">
         <button type="button" class="btn btn-ghost btn-sm sched-edit" data-perm="runbooks.automatik" data-id="${s.id}">Bearbeiten</button>
         <button type="button" class="btn btn-ghost btn-sm sched-toggle" data-perm="runbooks.automatik" data-id="${s.id}" data-active="${s.active ? 1 : 0}">${s.active ? "Pausieren" : "Aktivieren"}</button>
@@ -2169,7 +2111,7 @@ function wireScheduleActions(container, schedules, onChanged) {
   );
   container.querySelectorAll(".sched-delete").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (!(await confirmDialog("Zeitplan löschen? Bereits gestartete Durchläufe bleiben erhalten."))) return;
+      if (!(await stackDialog.confirm("Zeitplan löschen? Bereits gestartete Durchläufe bleiben erhalten.", { confirmLabel: "Löschen", danger: true }))) return;
       try {
         await api(`/api/schedules/${b.dataset.id}`, { method: "DELETE" });
         onChanged();
@@ -2221,7 +2163,7 @@ function ruleTableHtml(rules) {
         (r) => `<tr data-id="${r.id}">
       <td>${escapeHtml(r.category)}</td>
       <td>${escapeHtml(r.templateName || "—")}${r.templateArchived ? ` <span class="badge">– archiviert</span>` : ""}</td>
-      <td>${r.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
+      <td>${r.active ? `<span class="badge st-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
       <td class="actions">
         <button type="button" class="btn btn-ghost btn-sm rule-toggle" data-perm="runbooks.automatik" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
         <button type="button" class="btn btn-danger btn-sm rule-delete" data-perm="runbooks.automatik" data-id="${r.id}">Löschen</button>
@@ -2248,7 +2190,7 @@ function customerRuleTableHtml(rules) {
       <td class="num">${r.dueDays} ${r.dueDays === 1 ? "Tag" : "Tage"}</td>
       <td class="num">${r.startedCount ?? 0}</td>
       <td class="num">${r.openCount ? `<a href="#/runs" class="cr-open-runs" title="Offene Durchläufe aus dieser Automatik zeigen">${r.openCount}</a>` : "0"}</td>
-      <td>${r.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
+      <td>${r.active ? `<span class="badge st-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für Regel ${r.templateName || r.id}`) : ""}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm cr-edit" data-perm="runbooks.automatik" data-id="${r.id}">Bearbeiten</button>
         <button type="button" class="btn btn-ghost btn-sm cr-toggle" data-perm="runbooks.automatik" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
@@ -2298,7 +2240,7 @@ function wireCustomerRuleActions(container, rules, onChanged) {
 async function openCustomerRuleDialog({ existing, onSaved } = {}) {
   await Promise.all([loadTemplates(false), loadUsers()]);
   const kind = existing ? existing.assigneeKind : "user";
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>${existing ? "Regel bei neuem Kunden bearbeiten" : "Regel bei neuem Kunden anlegen"}</h2>
     <form id="cr-form" novalidate>
       ${field(`<label for="cr-template">Vorlage *</label>`, `<select id="cr-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), existing ? existing.templateId : "")}</select>`)}
@@ -2315,7 +2257,7 @@ async function openCustomerRuleDialog({ existing, onSaved } = {}) {
       </div>
       ${field(`<label for="cr-due-days">Frist (Tage nach dem Anlegen des Kunden) *</label>`, `<input id="cr-due-days" type="number" min="1" max="365" required value="${existing ? existing.dueDays : 14}">`)}
       <p class="hint">Der Durchlauf heißt „Vorlage – Kundenname“ und bleibt beim Kunden als offen sichtbar, bis er erledigt ist. Die Zuständigen bekommen eine Benachrichtigung.</p>
-      <p id="cr-error" class="field-error" aria-live="polite"></p>
+      <p id="cr-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="cr-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
@@ -2330,8 +2272,7 @@ async function openCustomerRuleDialog({ existing, onSaved } = {}) {
   });
   overlay.querySelector("#cr-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const errEl = overlay.querySelector("#cr-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(overlay);
     const kindValue = overlay.querySelector("#cr-kind").value;
     const body = {
       templateId: Number(overlay.querySelector("#cr-template").value),
@@ -2340,15 +2281,15 @@ async function openCustomerRuleDialog({ existing, onSaved } = {}) {
       dueDays: Number(overlay.querySelector("#cr-due-days").value),
     };
     // Validierung als eigener Schritt vor dem Speichern (der Server prüft ebenso).
-    if (!body.templateId) return (errEl.textContent = "Vorlage erforderlich.");
-    if (!Number.isInteger(body.dueDays) || body.dueDays < 1 || body.dueDays > 365) return (errEl.textContent = "Frist: ganze Zahl von 1 bis 365 Tagen.");
+    if (!body.templateId) return stackDialog.fieldError(overlay, "Vorlage erforderlich.", overlay.querySelector("#cr-template"));
+    if (!Number.isInteger(body.dueDays) || body.dueDays < 1 || body.dueDays > 365) return stackDialog.fieldError(overlay, "Frist: ganze Zahl von 1 bis 365 Tagen.", overlay.querySelector("#cr-due-days"));
     try {
       if (existing) await api(`/api/customer-rules/${existing.id}`, { method: "PATCH", body });
       else await api("/api/customer-rules", { method: "POST", body });
       overlay.close();
       onSaved?.();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -2376,7 +2317,7 @@ async function renderAutomation() {
     ${can("runbooks.protokoll") ? `<section class="card mt-5">
       <h2>Protokoll</h2>
       <p class="hint mt-0">Wer hat Zeitpläne, Regeln und Vorlagen wann geändert — neueste zuerst.</p>
-      <div id="auto-log-body"><p class="muted">Wird geladen …</p></div>
+      <div id="auto-log-body">${stackText.loadingHtml()}</div>
     </section>` : ""}
   `;
   loadAutomationLog();
@@ -2472,7 +2413,7 @@ function wireRuleActions(container, rules, onChanged) {
   );
   container.querySelectorAll(".rule-delete").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (!(await confirmDialog("Regel löschen?"))) return;
+      if (!(await stackDialog.confirm("Regel löschen?", { confirmLabel: "Löschen", danger: true }))) return;
       try {
         await api(`/api/rules/${b.dataset.id}`, { method: "DELETE" });
         onChanged();
@@ -2485,12 +2426,12 @@ function wireRuleActions(container, rules, onChanged) {
 
 async function openRuleDialog({ existing, onSaved } = {}) {
   await loadTemplates(false);
-  const overlay = openDialog(`
+  const overlay = stackDialog.open(`
     <h2>${existing ? "Regel bearbeiten" : "Regel anlegen"}</h2>
     <form id="rule-form" novalidate>
       ${field(`<label for="rule-category">Ticket-Kategorie *</label>`, `<input id="rule-category" required maxlength="60" value="${escapeHtml(existing ? existing.category : "")}" placeholder="z. B. Neuer Mitarbeiter">`)}
       ${field(`<label for="rule-template">Vorlage *</label>`, `<select id="rule-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), existing ? existing.templateId : "")}</select>`)}
-      <p id="rule-error" class="field-error" aria-live="polite"></p>
+      <p id="rule-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rule-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
@@ -2500,8 +2441,7 @@ async function openRuleDialog({ existing, onSaved } = {}) {
   overlay.querySelector("#rule-cancel").addEventListener("click", () => overlay.close());
   overlay.querySelector("#rule-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const errEl = overlay.querySelector("#rule-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(overlay);
     const body = { category: overlay.querySelector("#rule-category").value, templateId: Number(overlay.querySelector("#rule-template").value) };
     try {
       if (existing) await api(`/api/rules/${existing.id}`, { method: "PATCH", body });
@@ -2509,7 +2449,7 @@ async function openRuleDialog({ existing, onSaved } = {}) {
       overlay.close();
       onSaved?.();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -2521,7 +2461,7 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
   if (!templateId) await loadTemplates(false);
   const interval = existing ? existing.interval : "monatlich";
   const kind = existing ? existing.assigneeKind : "user";
-  const overlay = openDialog(
+  const overlay = stackDialog.open(
     `
     <h2>${existing ? "Zeitplan bearbeiten" : "Zeitplan anlegen"}</h2>
     ${templateName ? `<p class="muted">Vorlage „${escapeHtml(templateName)}“</p>` : ""}
@@ -2560,7 +2500,7 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
           ${activeCustomers().map((c) => `<label class="check"><input type="checkbox" name="sd-customer" value="${c.id}" ${existing && existing.customerIds.includes(c.id) ? "checked" : ""}> ${escapeHtml(c.name)}</label>`).join("") || `<p class="muted">Keine aktiven Kunden.</p>`}
         </div>
       </fieldset>
-      <p id="sd-error" class="field-error" aria-live="polite"></p>
+      <p id="sd-error" class="form-error field-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="sd-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
@@ -2584,8 +2524,7 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
   });
   overlay.querySelector("#sched-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const errEl = overlay.querySelector("#sd-error");
-    errEl.textContent = "";
+    stackDialog.clearFieldError(overlay);
     const intervalValue = overlay.querySelector("#sd-interval").value;
     const kindValue = overlay.querySelector("#sd-kind").value;
     const body = {
@@ -2606,7 +2545,7 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
       overlay.close();
       onSaved?.();
     } catch (err) {
-      errEl.textContent = err.message;
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
