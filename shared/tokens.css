@@ -2274,6 +2274,9 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .fold.is-plain > summary::before { border-color: currentColor; }
 .fold.is-plain > .fold-body { padding: var(--space-1) 0 var(--space-2) calc(0.45rem + var(--space-2)); font-size: var(--fs-sm); color: var(--muted); }
 .fold.is-plain > .fold-body > :first-child { margin-top: 0; }
+/* In einer Tabellenzelle (settings Protokoll „Details") hat die Zelle schon ihren Innenabstand: ohne
+   eigenen Abstand bleibt die Zeile so hoch wie ihre Nachbarn und „Details" auf deren Textlinie. */
+td > .fold.is-plain > summary { padding-block: 0; }
 
 /* Seitenleiste für Verwaltungsbereiche mit vielen Unterseiten (doku RMM-Verwaltung, 2026-09-28).
    Kopf und Reiter bleiben über der vollen Breite; darunter Leiste | Inhalt. Unter 900 px wird die
