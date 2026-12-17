@@ -72,6 +72,9 @@ async function openGroupsDialog(customer) {
     overlay.querySelector("#gf-none").hidden = groupsCache.length > 0;
   };
   draw();
+  // Der Dialog setzt den Fokus beim Öffnen in die (noch leere) Auswahl; ist sie danach gesperrt (keine
+  // weitere Gruppe), fiel er auf <body>. Dann auf „Abbrechen".
+  if (add.disabled && (document.activeElement === add || !overlay.contains(document.activeElement))) overlay.querySelector("#dlg-cancel").focus();
   add.addEventListener("change", () => {
     if (add.value) picked = picked.concat(add.value);
     draw();
