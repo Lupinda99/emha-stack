@@ -39,9 +39,15 @@ const blank = (m) => m.replace(/[^\n]/g, " ");
 const REGEX_BEFORE = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|instanceof|case|in|of|void|delete|throw|new|do|else|yield|await))\s*$/;
 
 /** JS-Kommentare entfernen, Strings, Vorlagen (samt ${…}) und Regex-Literale bleiben unangetastet.
- *  Ein Kleinst-Tokenizer: „/*“ in einem //-Kommentar oder in einem String („/api/*“) öffnet keinen Block. */
-function stripJsComments(src) {
+ *  Ein Kleinst-Tokenizer: „/*“ in einem //-Kommentar oder in einem String („/api/*“) öffnet keinen Block.
+ *  Nebenbei sammelt er den Inhalt aller Zeichenketten (ohne Anführungszeichen, ohne Code in ${…}, je
+ *  Zeichenkette eine Zeile) in `strings` — für Zähler, die nur Text für Menschen prüfen. */
+function scanJs(src) {
   let out = "";
+  const segs = []; // { line, text } je Zeichenkette bzw. Vorlagen-Abschnitt
+  let line = 1;
+  const seg = () => segs.push({ line, text: "" });
+  const put = (t) => { if (segs.length) segs[segs.length - 1].text += t; };
   let i = 0;
   const n = src.length;
   let mode = "code"; // code | sq | dq | tpl
@@ -62,6 +68,7 @@ function stripJsComments(src) {
         const j = src.indexOf("*/", i + 2);
         const end = j < 0 ? n : j + 2;
         out += blank(src.slice(i, end));
+        line += count(src.slice(i, end), /\n/g);
         i = end;
         continue;
       }
@@ -86,24 +93,30 @@ function stripJsComments(src) {
       if (c === "'") mode = "sq";
       else if (c === '"') mode = "dq";
       else if (c === "`") mode = "tpl";
+      if (mode !== "code") seg();
       else if (c === "{") depth++;
       else if (c === "}") {
         if (tplStack.length && tplStack[tplStack.length - 1] === depth) {
           tplStack.pop();
           depth--;
           mode = "tpl";
+          seg();
           out += c;
           i++;
           continue;
         }
         depth--;
       }
+      if (c === "\n") line++;
       out += c;
       i++;
       continue;
     }
     if (c === "\\") {
       out += src.slice(i, i + 2);
+      // \n, \t in Zeichenketten sind Trenner, kein Text („…\nin tickets“ bleibt ein Wort davor).
+      put(/[nrt]/.test(d || "") ? " " : d || "");
+      if (d === "\n") line++;
       i += 2;
       continue;
     }
@@ -116,15 +129,17 @@ function stripJsComments(src) {
         out += "${";
         i += 2;
         continue;
-      }
+      } else put(c);
     } else if ((mode === "sq" && c === "'") || (mode === "dq" && c === '"') || c === "\n") {
       mode = "code";
-    }
+    } else put(c);
+    if (c === "\n") line++;
     out += c;
     i++;
   }
-  return out;
+  return { code: out, segs, strings: segs.map((x) => x.text).join("\n") };
 }
+const stripJsComments = (src) => scanJs(src).code;
 /** CSS-Kommentare entfernen; Strings ("/*" in content oder url) bleiben. */
 function stripCssComments(src) {
   return src.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\*[\s\S]*?(?:\*\/|$)/g, (m) => (m[0] === "/" ? blank(m) : m));
@@ -396,6 +411,11 @@ const CHECKS = {
     count: (s, r) => strokeWidthCount(s, r),
     probe: { ext: /\.(js|html)$/, add: '\n<svg viewBox="0 0 24 24"><path stroke-width="2" d="M0 0"/></svg>\n' },
   },
+  fehlerzeichen: {
+    hinweis: "ein Fehlerzeichen „✕“ (nie „✗“/„✘“); offene Punkte „○ offen“ in --muted, erfüllte „✓“ (Playbook 1c/5)",
+    count: (s, r) => (isCatalog(r) ? 0 : count(s, /[\u2717\u2718]/g)),
+    probe: { ext: /\.js$/, add: '\nel.textContent = "\u2717 fehlt";\n' },
+  },
 };
 
 /** Zählstand je App: { app: { check: n } } plus Fundstellen je Datei. */
@@ -405,7 +425,7 @@ function countAll(sources) {
   for (const [r, raw] of sources) {
     const s = stripComments(raw, r);
     for (const [name, chk] of Object.entries(CHECKS)) {
-      const n = chk.count(s, r, raw);
+      const n = chk.count(s, r, raw, sources);
       if (!n) continue;
       const app = appOf(r);
       perApp[app] = perApp[app] || {};
@@ -451,4 +471,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
+module.exports = { scanJs, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };

@@ -721,6 +721,16 @@ Dieselbe Stufe an jedem Baustein: .stripe-row.st-crit · tr.st-warn &gt; td.st-c
       Keine Stufe sind <code>.badge-info</code> (Hinweis), <code>.is-running</code> und die Punktformen
       <code>.is-stale</code>/<code>.is-never</code>.
     </div>
+    <h3 id="pruefliste">Prüfliste: offen ist keine Störung</h3>
+    <p>Ein Fehlerzeichen im ganzen Stack: <strong>✕</strong> (nie ✗). In Prüflisten steht ein offener Punkt leise als
+       „○ offen“ in <code>--muted</code>, ein erfüllter als „✓“; ✕ und Rot nur für echte Fehler.</p>
+    <div class="demo block">
+      <ul class="list-plain">
+        <li><span class="st-text st-ok">✓</span> Ansprechpartner angelegt</li>
+        <li><span class="st-text st-none">○ offen</span> Netzplan hinterlegt</li>
+        <li><span class="st-text st-crit">✕</span> Sicherung seit 3 Tagen fehlgeschlagen</li>
+      </ul>
+    </div>
     <h3>Etiketten</h3>
     <div class="demo">
       <span class="badge st-ok">✓ meldet sich</span>

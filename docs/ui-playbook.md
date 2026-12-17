@@ -252,6 +252,11 @@ kennt, darf `window.stackScroll.settled()` rufen.
 ## 5. Status und Ausrichtung
 
 - Status nie nur über Farbe: `.badge` mit Zeichen + Wort (`✓ erfüllt`, `! Überfällig`, `– Offen`).
+- **Ein Fehlerzeichen** (ID-05, Design-Welle 3): „✕“ — nie „✗“ oder „✘“ (Zähler `fehlerzeichen`). In Prüflisten
+  (Reifegrad, Einrichtung, Regel-Test) ist ein **offener Punkt keine Störung**: `<span class="st-text st-none">○ offen</span>`
+  in `--muted`, ein erfüllter `<span class="st-text st-ok">✓</span>`; „✕“ und `.st-crit` nur für echte Fehler
+  (Prüfung fehlgeschlagen, Dienst aus). Zehn offene Punkte eines neuen Kunden sind kein roter Alarm; das
+  Gesamturteil („lückenhaft“) trägt höchstens `.st-warn`.
 - **Zustandsleiter** (seit 2026-12-17, SY-04): fünf Stufen `.st-ok`, `.st-warn`, `.st-crit`, `.st-off`
   (bewusst aus/pausiert), `.st-none` (unbekannt/keine Daten). Dieselbe Klasse an jedem Baustein:
   `.badge.st-*`, `.st-text.st-*` (Zustand als Text), `.dot.st-*`, `.stripe-row.st-*`, `tr.st-*`,
@@ -511,6 +516,7 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `style-roh` | `createElement("style")` und Regeln auf rohe Elemente (`table {…}`) außerhalb von tokens.css |
 | `details-ohne-fold` | `<details>` ohne `.fold` |
 | `stroke-width` | Strich ungleich 1.5 an Zeichen: SVG mit `viewBox="0 0 24 24"` (auch data:-URI) und CSS an `svg` — Zeichen aus `stackIcon()`. Diagramme (Netzplan, Sparkline) zählen nicht |
+| `fehlerzeichen` | „✗“/„✘“ statt des einen Fehlerzeichens „✕“ (Abschnitt 5, seit Design-Welle 3) |
 | `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
 
 Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.

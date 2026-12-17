@@ -132,3 +132,14 @@ test("stroke-width: nur Zeichen im 24er-Raster, Diagramme nicht", () => {
   assert.equal(L.strokeWidthCount(".x svg { stroke-width: 2; }", "a/x.css"), 1);
   assert.equal(L.strokeWidthCount(".x { mask: url(\"data:image/svg+xml,%3Csvg viewBox='0 0 24 24' stroke-width='2'%3E%3C/svg%3E\"); }", "a/x.css"), 1);
 });
+
+// --- Design-Welle 3: neue Zähler (Playbook 8) — Fehlalarm-Proben ----------------------------------
+test("fehlerzeichen (ID-05): „✗“/„✘“ zählen, „✕“ und Kommentare nicht", () => {
+  const c = (src, r = "a/public/x.js") => L.CHECKS.fehlerzeichen.count(L.stripComments(src, r), r, src);
+  assert.equal(c('el.textContent = ok ? "✓" : "✗";'), 1);
+  assert.equal(c('el.textContent = "✘ fehlt";'), 1);
+  assert.equal(c('el.textContent = ok ? "✓" : "✕";'), 0);
+  assert.equal(c("// Liste mit ✓/✗\nconst a = 1;"), 0, "Kommentar");
+  assert.equal(c("<!-- ✗ --><span>✕</span>", "a/public/x.html"), 0);
+  assert.equal(c("<span>✗ Fehler</span>", "shared/design.html"), 0, "Katalog zeigt das Gegenbeispiel");
+});
