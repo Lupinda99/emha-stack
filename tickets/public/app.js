@@ -968,7 +968,7 @@ async function render() {
   if (rawCustomer) {
     const localId = await resolveCustomerParam(rawCustomer);
     contextCustomerId = localId ? String(localId) : "";
-      if ((tab === "tickets" && !activeTicketId) || tab === "board") ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
+    if ((tab === "tickets" && !activeTicketId) || tab === "board") ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
     else if (tab === "contracts") {
       contractFilter = { customerId: localId };
       // Einrichtung in der Kundenakte (Paket P13): `vorlage=standard` öffnet „Vertrag anlegen“
@@ -995,6 +995,9 @@ async function render() {
   // „Ansicht") nimmt navigate() denselben Query-Teil mit, darum gilt das hier für alle drei Reiter.
   const scopedTab = (tab === "tickets" || tab === "board" || tab === "planung") && !activeTicketId;
   if (scopedTab) lastListHash = location.hash || "#/tickets";
+  // Gleicher Umfang wie zuletzt (Reiter Liste ↔ Board, zurück aus der Akte): Priorität, Tag und Suche bleiben stehen —
+  // Board und Liste teilen ihre Filter (TK-03); erst ein anderer Umfang führt auf dessen Grundstand zurück.
+  const sameScope = scopedTab && (query || "") === (currentQuery || "");
   currentQuery = scopedTab ? query || "" : currentQuery;
   currentUmfang = scopedTab ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
   // Nennt die Adresse eine Ansicht, erst die Ansichten laden (saved-views.js) — so gilt ihr Filter in Liste,
@@ -1012,7 +1015,8 @@ async function render() {
     // gefährdeten Tickets, nicht nur die der zuletzt gewählten Person.
     const prefs = listPrefsOf(ticketFilter);
     for (const k of ["assignee", "teamId", "unassigned", "status"]) prefs[k] = EMPTY_FILTER[k];
-    ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...listHashFilter };
+    const kept = sameScope ? { priority: ticketFilter.priority || "", tagId: ticketFilter.tagId || "", q: ticketFilter.q || "" } : {};
+    ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...kept, ...listHashFilter };
     resolvePendingOwnView(listHashFilter);
   }
 
@@ -2198,7 +2202,7 @@ async function renderBoard() {
     ${can("tickets.bearbeiten") ? `<p class="hint board-help" id="board-help">Karte ziehen oder mit der Tastatur: Karte mit Tab ansteuern, Pfeil links/rechts wählt die Zielspalte, Enter verschiebt, Escape bricht ab.</p>` : ""}
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
-      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen oder mit „Ticket anlegen“ oben rechts ein Ticket anlegen.</p></div>`
+      ? `<div class="empty-state"><h2>Keine Tickets für diesen Filter</h2><p>Das Board zeigt dieselben Tickets wie die Liste, nur nach Status sortiert. Filter anpassen${can("tickets.anlegen") ? " oder mit „Ticket anlegen“ oben rechts ein Ticket anlegen" : ""}.</p></div>`
       : `<div class="work-body is-fit board-body"><div class="board">
       ${columns.map((c) => `<section class="board-col" data-status="${c.status}" aria-labelledby="col-${c.status}">
         <h3 class="board-col-head" id="col-${c.status}">${STATUS_SIGN[c.status]} ${STATUS_LABELS[c.status]} <span class="badge">${c.total}</span></h3>
@@ -3151,7 +3155,7 @@ function startInlineEdit(el) {
     }
     if (!savedAny) { close(); return; }
     pendingAutosave = `${spec.label} gespeichert ${autosaveTime()}`;
-      pendingFieldMark = { selector: `[data-inline="${field}"]`, ok: true };
+    pendingFieldMark = { selector: `[data-inline="${field}"]`, ok: true };
     saver.dispose();
     render();
   };
@@ -3215,7 +3219,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="menu-item" role="menuitem" data-bar="top">Nach oben</button>`;
   return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}">
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
-    <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
+    <button type="button" class="btn ${next.status === "geschlossen" ? "btn-secondary" : "btn-primary"} btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
@@ -3854,7 +3858,8 @@ async function renderTicketDetail(id) {
     }
   });
   document.getElementById("m-edit")?.addEventListener("click", () => openTicketDialog(t));
-  document.getElementById("desc-edit")?.addEventListener("click", () => { const el = document.querySelector("[data-inline=description]"); if (el) startInlineEdit(el); });
+  // Eingeklappte Karte erst öffnen — sonst stünde das Eingabefeld unsichtbar im verborgenen Kartenkörper.
+  document.getElementById("desc-edit")?.addEventListener("click", () => { window.stackFold.open("desc", view); const el = document.querySelector("[data-inline=description]"); if (el) startInlineEdit(el); });
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
   document.getElementById("m-protocol").addEventListener("click", () => openProtocolDialog(t, render));

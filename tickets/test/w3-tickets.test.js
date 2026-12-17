@@ -59,6 +59,12 @@ test("TK-03: Board und Liste teilen EINEN Filterstand (Kunde, Priorität, Tag, S
   const ctx = vm.createContext({ ticketFilter: { customerId: 7, priority: "hoch", tagId: 3, q: "drucker", status: "open" } });
   vm.runInContext(src.slice(src.indexOf("const boardFilterOf"), src.indexOf("\n", src.indexOf("const boardFilterOf"))) + "\nglobalThis.boardFilterOf = boardFilterOf;", ctx);
   assert.deepEqual(plain(ctx.boardFilterOf()), { customerId: "7", priority: "hoch", tagId: "3", q: "drucker" });
+  // Review W3: beim Reiterwechsel Liste ↔ Board und zurück aus der Akte (gleicher Umfang) bleiben Priorität, Tag und Suche
+  // stehen — vorher setzte jeder Wechsel den gemeinsamen Stand zurück (das Board verlor seine Filter).
+  const r = fn("render");
+  assert.ok(r.includes('const sameScope = scopedTab && (query || "") === (currentQuery || "");'));
+  assert.ok(r.indexOf("const sameScope") < r.indexOf("currentQuery = scopedTab"), "Vergleich vor dem Überschreiben");
+  assert.ok(/const kept = sameScope \? \{ priority: [^}]*tagId: [^}]*q: [^}]*\} : \{\};\s*ticketFilter = \{ \.\.\.EMPTY_FILTER, \.\.\.prefs, customerId: ticketFilter\.customerId \|\| "", \.\.\.kept, \.\.\.listHashFilter \};/.test(r));
 });
 
 test("TK-03: Zahlen der Seitenleiste sagen im Hinweistext, was sie zählen", () => {

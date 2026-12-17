@@ -91,7 +91,7 @@ async function renderProjectsPage(query) {
   const body = document.getElementById("projects-body");
   if (!data.projects.length) {
     const filtered = projectFilter.customerId || projectFilter.q || projectFilter.status !== "offen";
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Projekte für diese Auswahl" : "Noch keine Projekte"}</h2><p>${filtered ? "Filter ändern oder oben rechts ein neues Projekt anlegen." : "Ein Projekt bündelt mehrere Tickets eines Kunden, zum Beispiel einen Serverumzug, mit Budget, Aufgaben und Fortschritt."}${can("projekte.bearbeiten") ? " Mit „Projekt anlegen“ oben rechts beginnst du." : ""}</p></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Projekte für diese Auswahl" : "Noch keine Projekte"}</h2><p>${filtered ? `Filter ändern${can("projekte.bearbeiten") ? " oder oben rechts ein neues Projekt anlegen" : ""}.` : "Ein Projekt bündelt mehrere Tickets eines Kunden, zum Beispiel einen Serverumzug, mit Budget, Aufgaben und Fortschritt."}${!filtered && can("projekte.bearbeiten") ? " Mit „Projekt anlegen“ oben rechts beginnst du." : ""}</p></div>`;
     return;
   }
   body.innerHTML = `<section class="card"><div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Projekte</caption>
