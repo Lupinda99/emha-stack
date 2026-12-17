@@ -27,9 +27,10 @@
     return password.length > 0 && password.length < PASSWORD_MIN;
   }
 
-  function passwordInputHtml(id) {
+  // Platzhalter kurz halten: neben Auge, Kopieren und Erzeugen bleibt am Handy wenig Feldbreite.
+  function passwordInputHtml(id, placeholder = `mind. ${PASSWORD_MIN} Zeichen`) {
     return `<div class="input-with-actions">
-      <input id="${id}" type="password" class="mono" autocomplete="new-password" minlength="${PASSWORD_MIN}" placeholder="ohne Passwort = offen, sonst mind. ${PASSWORD_MIN} Zeichen">
+      <input id="${id}" type="password" class="mono" autocomplete="new-password" minlength="${PASSWORD_MIN}" placeholder="${placeholder}">
       <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" aria-label="Passwort anzeigen" aria-pressed="false">${stackIcon("eye", 14)}</button>
       <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" aria-label="Passwort kopieren" title="Passwort kopieren">${stackIcon("copy", 14)}</button>
       <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" aria-label="Zufälliges Passwort erzeugen" title="Zufälliges Passwort erzeugen">${KEY_ICON()}</button>
@@ -744,7 +745,7 @@
   const submitBtn = document.getElementById("create-submit");
   let slugTouched = false;
 
-  document.getElementById("f-password-field").insertAdjacentHTML("beforeend", passwordInputHtml("f-password"));
+  document.getElementById("f-password-field").insertAdjacentHTML("beforeend", passwordInputHtml("f-password", "leer = offen"));
   wirePasswordInputs(document.getElementById("f-password-field"));
 
   labelInput.addEventListener("input", () => {
