@@ -9,7 +9,8 @@
 // werden hier mit window.stack.url(app) zur Adresse — kein Hostname im Code.
 // Abbau und Export: nur für Administratoren; Export-Paket erstellen, herunterladen (24 h gültig).
 
-const ONB_BADGE = { done: "badge st-ok", skipped: "badge badge-info", open: "badge" };
+// Zustand eines Schritts als Text mit Zeichen: erledigt leise (✓), offen und übersprungen gedämpft (○ / →), keine Pillen.
+const ONB_STATE = { done: "st-text st-ok is-quiet", skipped: "st-text st-none", open: "st-text st-none" };
 
 function lifecycleHref(link) {
   if (!link || !link.app) return null;
@@ -55,7 +56,7 @@ function onboardingTableHtml(v, editable) {
       <thead><tr><th scope="col">Schritt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${v.steps.map((s) => `<tr data-row-menu="">
         <td data-label="Schritt" data-card="title"><strong>${escapeHtml(s.label)}</strong>${s.required ? ' <span class="muted small">· Pflicht</span>' : ""}<br><span class="muted small">${escapeHtml(s.hint || "")}</span></td>
-        <td data-label="Zustand"><span class="${ONB_BADGE[s.state] || "badge"}">${escapeHtml(`${s.sign} ${s.stateWord}`)}</span>${s.detail ? `<br><span class="small">${escapeHtml(s.detail)}</span>` : ""}${s.doneAt ? `<br><span class="muted small">${escapeHtml(fmtDate(s.doneAt))}${s.by ? ` · ${escapeHtml(s.by)}` : ""}</span>` : ""}</td>
+        <td data-label="Zustand"><span class="${ONB_STATE[s.state] || "st-text st-none"}">${escapeHtml(`${s.state === "open" ? "○" : s.sign} ${s.stateWord}`)}</span>${s.detail ? `<br><span class="small">${escapeHtml(s.detail)}</span>` : ""}${s.doneAt ? `<br><span class="muted small">${escapeHtml(fmtDate(s.doneAt))}${s.by ? ` · ${escapeHtml(s.by)}` : ""}</span>` : ""}</td>
         <td data-label="Aktionen" class="no-print">${onboardingActionsHtml(s, editable)}</td>
       </tr>`).join("")}</tbody>
     </table></div>`;
@@ -74,7 +75,7 @@ function renderOnboarding(c, v) {
   // Eine Zeile: Fortschritt, was als Pflicht noch fehlt, ein Knopf zum Fortsetzen. Die neun Schritte klappen darunter auf.
   const requiredOpen = v.steps.filter((x) => x.required && x.state === "open").map((x) => x.label);
   const head = v.complete
-    ? `<p class="onb-line"><span class="badge st-ok">✓ Einrichtung abgeschlossen</span> <span class="muted small">${v.completedAt ? `am ${escapeHtml(fmtDay(v.completedAt))}` : ""}${v.completedBy ? ` · ${escapeHtml(v.completedBy)}` : ""}</span>
+    ? `<p class="onb-line"><span class="st-text st-ok is-quiet">✓ Einrichtung abgeschlossen</span> <span class="muted small">${v.completedAt ? `am ${escapeHtml(fmtDay(v.completedAt))}` : ""}${v.completedBy ? ` · ${escapeHtml(v.completedBy)}` : ""}</span>
         <button type="button" class="btn btn-ghost btn-sm no-print" id="onboarding-toggle" aria-expanded="false" aria-controls="onboarding-steps">Schritte anzeigen</button></p>`
     : `<div class="onb-line">
         <progress class="onb-progress" max="${v.progress.total}" value="${v.progress.done}" aria-label="Fortschritt der Einrichtung">${v.progress.done} von ${v.progress.total}</progress>
@@ -187,11 +188,16 @@ function exportFoldHtml(c) {
     </details>`;
 }
 
+// Anzeigename der App (window.stack.appName); ohne links.js — etwa im Test — das Kürzel.
+function exportAppLabel(slug) {
+  return typeof window !== "undefined" && window.stack && window.stack.appName ? window.stack.appName(slug) : slug;
+}
+
 function exportAppsHtml(apps) {
   return `<span class="cluster">${(apps || []).map((a) => {
     const cls = a.status === "ok" ? "badge st-ok" : a.status === "leer" ? "badge" : "badge st-crit";
     const sign = a.status === "ok" ? "✓" : a.status === "leer" ? "–" : "✕";
-    return `<span class="${cls}" title="${escapeHtml(a.zustand || "")}${a.reason ? ` — ${escapeHtml(a.reason)}` : ""}">${sign} ${escapeHtml(a.app)}</span>`;
+    return `<span class="${cls}" title="${escapeHtml(a.zustand || "")}${a.reason ? ` — ${escapeHtml(a.reason)}` : ""}">${sign} ${escapeHtml(exportAppLabel(a.app))}</span>`;
   }).join("")}</span>`;
 }
 
@@ -210,12 +216,12 @@ function renderExportBody(c, data, { working = false } = {}) {
       <td data-label="Erstellt" data-card="title">${escapeHtml(fmtDate(p.createdAt))}<br><span class="muted small">${escapeHtml(p.createdBy || "")}</span></td>
       <td data-label="Inhalt">${exportAppsHtml(p.apps)}</td>
       <td data-label="Größe" class="num">${escapeHtml(fmtSize(p.bytes))}</td>
-      <td data-label="Zustand">${p.available ? `<span class="badge st-ok">✓ abrufbar</span><br><span class="muted small">bis ${escapeHtml(fmtDate(p.expiresAt))}</span>` : '<span class="badge">– abgelaufen</span>'}</td>
+      <td data-label="Zustand">${p.available ? `<span class="st-text st-ok is-quiet">✓ abrufbar</span><br><span class="muted small">bis ${escapeHtml(fmtDate(p.expiresAt))}</span>` : '<span class="badge">– abgelaufen</span>'}</td>
       <td data-label="Aktion" class="no-print">${p.available ? `<a class="btn btn-secondary btn-sm" href="/api/customers/${encodeURIComponent(c.id)}/export-package/${encodeURIComponent(p.file)}" download>Herunterladen</a>` : ""}</td>
     </tr>`).join("");
   body.innerHTML = `
     ${data.configured ? "" : `<div class="callout callout-warn"><strong>Ablageort fehlt.</strong> ${escapeHtml(data.configError || "")}</div>`}
-    <p class="no-print"><button type="button" class="btn btn-primary btn-sm" id="export-create"${data.configured && !working ? "" : " disabled"}${working ? ' aria-busy="true"' : ""}>${working ? "Paket wird erstellt …" : "Export-Paket erstellen"}</button>
+    <p class="no-print"><button type="button" class="btn btn-secondary btn-sm" id="export-create"${data.configured && !working ? "" : " disabled"}${working ? ' aria-busy="true"' : ""}>${working ? "Paket wird erstellt …" : "Export-Paket erstellen"}</button>
       <span class="muted small" id="export-status" role="status">${working ? "Alle Apps werden abgefragt — das kann einige Minuten dauern." : ""}</span></p>
     ${data.packages.length ? `<div class="table-wrap"><table class="data-table is-compact is-cards"><caption class="sr-only">Export-Pakete</caption>
       <thead><tr><th scope="col">Erstellt</th><th scope="col">Inhalt</th><th scope="col" class="num">Größe</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
@@ -243,7 +249,7 @@ async function createExportPackage(c, data) {
     const r = await api(`/api/customers/${encodeURIComponent(c.id)}/export-package`, { method: "POST" });
     const failed = (r.package.apps || []).filter((a) => a.status === "fehler").map((a) => a.app);
     await loadExportPackages(c);
-    if (failed.length) stackDialog.warn(`Paket erstellt, aber ohne Daten aus: ${failed.join(", ")}. Gründe stehen in manifest.json; später erneut versuchen.`);
+    if (failed.length) stackDialog.warn(`Paket erstellt, aber ohne Daten aus: ${failed.map(exportAppLabel).join(", ")}. Gründe stehen in manifest.json; später erneut versuchen.`);
     else stackDialog.notice("Export-Paket erstellt.");
   } catch (err) {
     await loadExportPackages(c);

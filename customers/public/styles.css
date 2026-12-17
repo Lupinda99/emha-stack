@@ -209,7 +209,8 @@
 
 /* Kundenliste: ab 640 px liegen Filterfelder und Filteraktionen als normale Leiste neben der Suche
    (display: contents); darunter hinter dem Knopf „Filter (n aktiv)“, die Suche bleibt sichtbar. */
-.filter-toggle { display: none; }
+.filter-search { display: flex; align-items: center; gap: var(--space-2); }
+.filter-toggle { display: none; flex: none; }
 .filter-panel { display: contents; }
 #reconcile-strip { margin: 0 0 var(--space-3); }
 #reconcile-strip[hidden] { display: none; }
@@ -217,5 +218,4 @@
   .filter-toggle { display: inline-flex; align-items: center; min-height: 44px; }
   .filter-panel { display: none; flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
   .filter-panel.is-open { display: flex; }
-  .list-toolbar .list-toolbar-search { flex: 1 1 10rem; order: 0; }
 }

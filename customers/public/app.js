@@ -76,6 +76,7 @@ const PORTAL_ACCESS_LABELS = { none: "kein Zugang", own: "eigene Tickets", all: 
 const STATUS_SIGN = { aktiv: "✓", inaktiv: "–", interessent: "•" };
 
 function statusBadge(status) {
+  if (status === "aktiv") return okText(STATUS_LABELS.aktiv);
   return `<span class="badge ${STATUS_BADGE[status] || ""}">${STATUS_SIGN[status] || ""} ${escapeHtml(STATUS_LABELS[status] || status)}</span>`;
 }
 function tagColor(name) {
@@ -410,11 +411,11 @@ async function renderCustomers() {
   };
   view.innerHTML = `
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Kunden filtern">
-      <div class="list-toolbar-search">
+      <div class="list-toolbar-search filter-search">
         <label class="sr-only" for="f-q">Suche</label>
         <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort …" title="Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
+        <button type="button" class="btn btn-secondary filter-toggle" id="f-toggle" aria-expanded="false" aria-controls="f-panel">Filter</button>
       </div>
-      <button type="button" class="btn btn-secondary filter-toggle" id="f-toggle" aria-expanded="false" aria-controls="f-panel">Filter</button>
       <div class="filter-panel" id="f-panel">
       <div class="list-toolbar-filters">
       <label class="sr-only" for="f-status">Status</label>
@@ -551,7 +552,7 @@ async function loadCustomerList() {
       <p>${filtered ? "Filter anpassen oder zurücksetzen." : "Der Kundenstamm ist die eine Kundenakte für alle Apps: Stammdaten, Ansprechpartner und Tags stehen hier einmal und werden von Service Desk, Dokumentation, Monitoring und den übrigen Apps mitbenutzt. Zuerst einen Kunden anlegen oder eine CSV-Liste importieren."}</p>
       ${filtered
         ? `<button type="button" class="btn btn-ghost" id="empty-filter-reset">Filter zurücksetzen</button>`
-        : can("customers.anlegen") || can("customers.import") ? `<div class="cluster">${can("customers.anlegen") ? '<button type="button" class="btn btn-primary" id="empty-new">Ersten Kunden anlegen</button>' : ""}${can("customers.import") ? '<button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button>' : ""}</div>` : ""}
+        : can("customers.anlegen") || can("customers.import") ? `<div class="cluster">${can("customers.anlegen") ? '<button type="button" class="btn btn-secondary" id="empty-new">Ersten Kunden anlegen</button>' : ""}${can("customers.import") ? '<button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button>' : ""}</div>` : ""}
     </div>`;
     document.getElementById("empty-new")?.addEventListener("click", () => openCustomerDialog(null));
     document.getElementById("empty-import")?.addEventListener("click", () => navigate("#/import"));
@@ -663,7 +664,7 @@ function bulkBarHtml() {
     <select id="bulk-status" hidden>${meta.statuses.map((st) => `<option value="${st}">${escapeHtml(STATUS_LABELS[st] || st)}</option>`).join("")}</select>
     <label class="sr-only" for="bulk-owner">Zuständig</label>
     <select id="bulk-owner" data-search hidden>${staffOptionsHtml("", "— niemand —")}</select>
-    <button type="button" class="btn btn-primary btn-sm" id="bulk-run" disabled>Ausführen</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="bulk-run" disabled>Ausführen</button>
     <button type="button" class="btn btn-ghost btn-sm" id="bulk-clear">Auswahl aufheben</button>
   </div>`;
 }
@@ -741,7 +742,7 @@ const PORTAL_SECTION_LABELS = {
 function portalSectionsFieldHtml(c) {
   const keys = Object.keys(PORTAL_SECTION_LABELS);
   // Zustand immer als Zeichen UND Wort, auch neben dem Schalter (wie die Karte Automatik).
-  const state = (key) => `<span class="badge ${c.portalSections[key] ? "st-ok" : ""}">${c.portalSections[key] ? "✓ an" : "– aus"}</span>`;
+  const state = (key) => (c.portalSections[key] ? okText("an") : offText("aus"));
   return `<div class="field">
       <span class="field-label">Bereiche im Portal</span>
       ${can("customers.portal")
@@ -759,7 +760,7 @@ function portalCardHtml(c, contacts) {
       <div class="field">
         <span class="field-label">Zugang</span>
         <div class="cluster">
-          <span class="badge ${c.portalEnabled ? "st-ok" : ""}">${c.portalEnabled ? "✓ eingeschaltet" : "– ausgeschaltet"}</span>
+          ${c.portalEnabled ? okText("eingeschaltet") : offText("ausgeschaltet")}
           ${c.portalEnabled && c.portalEnabledAt ? `<span class="muted small">freigeschaltet seit ${fmtDay(c.portalEnabledAt)}</span>` : ""}
         </div>
         ${can("customers.portal") ? `<label class="switch-line"><input type="checkbox" id="portal-toggle" role="switch" ${c.portalEnabled ? "checked" : ""}> Portal für diesen Kunden</label>` : ""}
@@ -770,7 +771,7 @@ function portalCardHtml(c, contacts) {
             <span class="field-label">Zugang je Ansprechpartner</span>
             ${contacts.length === 0
               ? '<p class="muted">Noch keine Ansprechpartner — ohne einen kann sich niemand im Portal anmelden.</p>'
-              : `<ul class="list">${contacts.map((k) => `<li class="list-row portal-contact-row">
+              : `<ul class="list">${contacts.map((k) => `<li class="list-row portal-contact-row" data-row-menu="">
                   <span>${escapeHtml(k.name)}</span>
                   <span class="muted small" id="portal-lastlogin-${escapeHtml(k.id)}"></span>
                   <span class="spacer"></span>
@@ -780,8 +781,10 @@ function portalCardHtml(c, contacts) {
                   ${can("customers.portal") && k.portalAccess && k.portalAccess !== "none"
                     ? `<div class="cluster no-print">
                         <button type="button" class="btn btn-ghost btn-sm portal-invite-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Einladung senden</button>
-                        <button type="button" class="btn btn-ghost btn-sm portal-revoke-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Sitzungen beenden</button>
-                        <a class="btn btn-ghost btn-sm" href="/api/contacts/${escapeHtml(k.id)}/activity.csv" download>Portal-Aktivität (CSV)</a>
+                        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Weitere Aktionen: ${k.name}`) : ""}<div data-row-actions hidden>
+                          <a href="/api/contacts/${escapeHtml(k.id)}/activity.csv" download>Portal-Aktivität (CSV)</a>
+                          <button type="button" class="btn-danger portal-revoke-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Sitzungen beenden …</button>
+                        </div>
                       </div>`
                     : ""}
                 </li>`).join("")}</ul>`}
@@ -882,17 +885,14 @@ async function renderCustomerDetail(id) {
     ["Website", c.website ? `<a href="${escapeHtml(c.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.website)} ${EXTERNAL_ICON}</a>` : '<span class="is-empty">—</span>'],
     ["USt-ID", c.vatId ? `<span class="mono">${escapeHtml(c.vatId)}</span>` : '<span class="is-empty">—</span>'],
     ["Zuständig", c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'],
-    ["Angelegt", `${fmtDate(c.createdAt)}${c.originApp ? ` <span class="muted">über ${escapeHtml(c.originApp)}</span>` : ""}`],
+    ["Angelegt", `${fmtDate(c.createdAt)}${c.originApp ? ` <span class="muted">über ${escapeHtml(window.stack.appName(c.originApp))}</span>` : ""}`],
     ["Geändert", fmtDate(c.updatedAt)],
   ];
 
   // Kopf: Kundenname als H1, Nummer + Status daneben. Sichtbar nur „Bearbeiten"; alles Seltene
   // (Tags, Zusammenführen, Deaktivieren, endgültig löschen) steht im Mehr-Menü unter „Dieser Kunde".
+  // „Tags ändern“ und „Ansprechpartner hinzufügen“ stehen an ihren Karten (Stammdaten, Ansprechpartner) und nicht doppelt hier.
   const own = [];
-  if (!c.purgedAt) {
-    if (can("customers.bearbeiten")) own.push({ action: "tags", text: "Tags ändern" });
-    if (can("customers.kontakte")) own.push({ action: "new-contact", text: "Ansprechpartner hinzufügen" });
-  }
   if (!c.purgedAt) {
     if (!c.deletedAt) {
       if (can("customers.zusammenfuehren")) own.push({ action: "merge", text: "Zusammenführen …", hint: "mit Vorschau", danger: true });
@@ -912,8 +912,6 @@ async function renderCustomerDetail(id) {
     ],
     actions: {
       edit: () => openCustomerDialog(c),
-      tags: () => openTagsDialog(c),
-      "new-contact": () => openContactDialog(c.id, null),
       merge: () => openMergeDialog(c),
       delete: async () => {
         if (!(await confirmDelete(`„${c.name}“ deaktivieren? Der Kunde wandert in den Papierkorb, die Apps setzen ihre Zeile auf inaktiv. Es gehen keine Daten verloren.`, "Deaktivieren"))) return;
@@ -1219,7 +1217,7 @@ function renderRisks(apps) {
   if (!box) return;
   const risks = riskItems(apps);
   if (!risks.length) {
-    box.innerHTML = `<p class="risk-none"><span class="badge st-ok">✓ Keine Risiken</span> <span class="muted small">Keine App meldet etwas Kritisches.</span></p>`;
+    box.innerHTML = `<p class="risk-none">${okText("Keine Risiken")} <span class="muted small">Keine App meldet etwas Kritisches.</span></p>`;
     return;
   }
   const worst = risks.some((r) => r.severity === "critical");
@@ -1277,12 +1275,14 @@ async function loadCockpit(id) {
 // Wort; die übrigen Zeichen aus kpi.js (✓, –) bleiben vor dem Wert.
 const KPI_TONE = { crit: "st-crit", warn: "st-warn", ok: "st-ok", neutral: "is-info", none: "st-none", down: "st-none" };
 function kpiItemHtml(t) {
-  const tone = KPI_TONE[t.state] || "";
-  const sign = t.sign && t.state !== "crit" && t.state !== "warn" ? `<span aria-hidden="true">${escapeHtml(t.sign)} </span>` : "";
+  // Gesund mit Wert 0 (keine offenen Tickets, keine Fristen): „0 ist nie grün“ — grau, ohne Streifen und Häkchen.
+  const quiet = t.state === "ok" && /^0$/.test(String(t.value).trim());
+  const tone = quiet ? "" : KPI_TONE[t.state] || "";
+  const sign = !quiet && t.sign && t.state !== "crit" && t.state !== "warn" ? `<span aria-hidden="true">${escapeHtml(t.sign)} </span>` : "";
   const inner = `<span class="kpi-value">${sign}${escapeHtml(t.value)}</span>
       <span class="kpi-label">${escapeHtml(t.label)}</span>
       ${t.sub ? `<span class="kpi-meta">${escapeHtml(t.sub)}</span>` : ""}`;
-  const cls = `kpi${tone ? ` ${tone}` : ""}`;
+  const cls = `kpi${tone ? ` ${tone}` : ""}${quiet ? " is-quiet" : ""}`;
   return `<li${t.key === "fristen" ? ' data-kpi="fristen"' : ""}>${t.url ? `<a class="${cls}" href="${escapeHtml(t.url)}">${inner}</a>` : `<div class="${cls}">${inner}</div>`}</li>`;
 }
 function renderKpis(tiles) {
@@ -1416,11 +1416,12 @@ async function loadEvents(id, app = "") {
   body.innerHTML = `<ul class="timeline">${data.events.map((e) => {
     const label = e.title || e.type;
     const [toneClass, toneWord] = EVENT_TONE[e.severity] || EVENT_TONE.info;
+    const toneHtml = e.severity === "ok" ? `<span class="st-text st-ok is-quiet">${escapeHtml(toneWord)}</span>` : `<span class="badge ${toneClass}">${escapeHtml(toneWord)}</span>`;
     const subject = e.subject && e.subject.label
       ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}">${escapeHtml(e.subject.label)}</a>` : ` ${escapeHtml(e.subject.label)}`)
       : "";
     const who = e.actor && e.actor.name ? ` <span class="muted">· ${escapeHtml(e.actor.name)}</span>` : "";
-    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span><span class="badge ${toneClass}">${escapeHtml(toneWord)}</span> ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.appLabel || e.app)}</span></span></li>`;
+    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${toneHtml} ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.appLabel || e.app)}</span></span></li>`;
   }).join("")}</ul>`;
 }
 
@@ -1628,7 +1629,7 @@ function openTagsDialog(customer) {
 // --- Weitere Angaben (Zusatzfelder) ------------------------------------------------------------------
 function renderCustomFieldValue(def, value) {
   if (value === undefined || value === null || value === "") return '<span class="is-empty">—</span>';
-  if (def.type === "bool") return value ? '<span class="badge st-ok">✓ Ja</span>' : '<span class="badge">✕ Nein</span>';
+  if (def.type === "bool") return value ? okText("Ja") : offText("Nein");
   if (def.type === "date") return escapeHtml(fmtDay(Date.parse(`${value}T00:00:00`)));
   if (def.type === "link") return `<a href="${escapeHtml(value)}" target="_blank" rel="noopener noreferrer">${escapeHtml(value)} ${EXTERNAL_ICON}</a>`;
   if (def.type === "multiline") return `<p class="notes">${escapeHtml(value)}</p>`;
@@ -1826,10 +1827,10 @@ async function renderReconcile() {
             <caption class="sr-only">Zuletzt gemeldeter Abgleich-Zustand je App</caption>
             <thead><tr><th scope="col">App</th><th scope="col">Zustand</th><th scope="col">Letzter Abgleich</th><th scope="col" class="num">Ohne Zuordnung</th></tr></thead>
             <tbody>${states.map((s) => `<tr>
-              <td>${escapeHtml(s.app)}</td>
+              <td>${escapeHtml(window.stack.appName(s.app))}</td>
               <td>${s.lastError
                 ? `<span class="badge st-crit">✕ Fehler</span> <span class="muted small">${escapeHtml(s.lastError)}</span>`
-                : `<span class="badge st-ok">✓ In Ordnung</span>`}</td>
+                : okText("In Ordnung")}</td>
               <td>${s.lastPullAt ? fmtDate(s.lastPullAt) : '<span class="is-empty">—</span>'}</td>
               <td class="num">${s.unadopted || 0}</td>
             </tr>`).join("")}</tbody>
@@ -1865,6 +1866,16 @@ async function renderReconcile() {
   }));
 }
 
+// Befundzeile: der erste Eintrag ist der sichtbare Knopf, die übrigen stehen im Zeilenmenü (⋯); „Ignorieren“ immer zuletzt.
+// Die Knöpfe bleiben im Markup (data-row-actions, unsichtbar), die Handler hängen weiter an .rc-merge / .rc-ignore.
+function findingActionsHtml(actions, label) {
+  const list = actions.filter(Boolean);
+  if (!list.length) return "";
+  const [lead, ...rest] = [...list.filter((a) => !a.last), ...list.filter((a) => a.last)];
+  const menuBtn = rest.length && window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Weitere Aktionen: ${label}`) : "";
+  return `<div class="cluster">${lead.html("btn btn-ghost btn-sm ")}${rest.length ? `${menuBtn}<div data-row-actions hidden>${rest.map((a) => a.html("")).join("")}</div>` : ""}</div>`;
+}
+
 function renderFindingRow(f) {
   const cand = (f.detail && Array.isArray(f.detail.candidates) ? f.detail.candidates : []).slice(0, 2);
   const target = f.app && f.app !== "customers" ? appUrl(f.app) : null;
@@ -1872,20 +1883,20 @@ function renderFindingRow(f) {
     : f.detail && f.detail.lastError ? f.detail.lastError
     : f.detail && f.detail.unadopted ? `${f.detail.unadopted === 1 ? "1 Zeile" : f.detail.unadopted + " Zeilen"} ohne central_id`
     : "";
-  return `<li class="list-row finding-row">
+  return `<li class="list-row finding-row" data-row-menu="">
     <div class="finding-main">
-      <span><strong>${escapeHtml(f.subjectLabel || f.kindLabel)}</strong>${f.app ? ` <span class="muted small">· ${escapeHtml(f.app)}</span>` : ""}</span>
+      <span><strong>${escapeHtml(f.subjectLabel || f.kindLabel)}</strong>${f.app ? ` <span class="muted small">· ${escapeHtml(window.stack.appName(f.app))}</span>` : ""}</span>
       ${detailText ? `<span class="finding-detail">${escapeHtml(detailText)}</span>` : ""}
       ${cand.length === 2 ? `<span class="finding-detail">${cand.map((c) => `${escapeHtml(c.name)}${c.number ? ` (${escapeHtml(c.number)})` : ""}`).join(" ↔ ")}</span>` : ""}
       <span class="muted small">Zuerst gesehen ${fmtDate(f.firstSeen)} · zuletzt ${fmtDate(f.lastSeen)}</span>
     </div>
     <span class="spacer"></span>
-    <div class="cluster">
-      ${cand.length === 2 && me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${MERGE_ICON} Zusammenführen</button>` : ""}
-      ${cand.length >= 1 ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` : ""}
-      ${target ? (f.kind === "merge-nicht-nachgezogen" ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}/#/uebernahme">Datensätze übernehmen</a>` : `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}">In App öffnen</a>`) : ""}
-      ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` : ""}
-    </div>
+    ${findingActionsHtml([
+      cand.length === 2 && me.isAdmin ? { btn: true, html: (c) => `<button type="button" class="${c}rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${c ? MERGE_ICON + " " : ""}Zusammenführen</button>` } : null,
+      target ? { html: (c) => (f.kind === "merge-nicht-nachgezogen" ? `<a class="${c}" href="${escapeHtml(target)}/#/uebernahme">Datensätze übernehmen</a>` : `<a class="${c}" href="${escapeHtml(target)}">In ${escapeHtml(window.stack.appName(f.app))} öffnen</a>`) } : null,
+      cand.length >= 1 ? { html: (c) => `<a class="${c}" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` } : null,
+      me.isAdmin ? { last: true, html: (c) => `<button type="button" class="${c}rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` } : null,
+    ], f.subjectLabel || f.kindLabel)}
   </li>`;
 }
 
@@ -1976,7 +1987,7 @@ async function renderImport() {
         <div class="table-wrap"><table class="data-table">
           <caption class="sr-only">Ergebnis je Zeile der eingelesenen CSV-Datei</caption>
           <thead><tr><th scope="col">Zeile</th><th scope="col">Name</th><th scope="col">Ergebnis</th></tr></thead>
-          <tbody>${r.messages.map((m) => `<tr><td class="num">${m.line}</td><td>${escapeHtml(m.name || "—")}</td><td><span class="badge ${m.level === "error" ? "st-crit" : m.level === "skip" ? "st-warn" : "st-ok"}">${m.level === "error" ? "✕ Fehler" : m.level === "skip" ? "– übersprungen" : "✓ ok"}</span> ${escapeHtml(m.text)}</td></tr>`).join("")}</tbody>
+          <tbody>${r.messages.map((m) => `<tr><td class="num">${m.line}</td><td>${escapeHtml(m.name || "—")}</td><td>${m.level === "error" ? `<span class="badge st-crit">✕ Fehler</span>` : m.level === "skip" ? `<span class="badge st-warn">– übersprungen</span>` : okText("ok")} ${escapeHtml(m.text)}</td></tr>`).join("")}</tbody>
         </table></div>`;
       if (r.dryRun) goBtn.disabled = !(r.created > 0);
       else { goBtn.disabled = true; if (r.created > 0) await loadTags(); }

@@ -16,6 +16,10 @@ const EMPTY = '<span class="is-empty">—</span>';
 // --- Ansprechpartner: Rollen, Kanal, Erreichbarkeit --------------------------------------------------
 // Rollen für die kompakte Liste (Etikett mit Wort, nie nur Farbe): EIN Etikett für die Hauptkontakt-Rollen („✓ Hauptkontakt:
 // Technik, Buchhaltung"), die übrigen Rollen als schlichter Text — so bleibt die Zeile eine Zeile.
+// „ok ist leise“ (Playbook 5): gesunde Zustände als gedämpfter Text „✓ …“ ohne Pille, Pille nur für Abweichungen.
+const okText = (text) => `<span class="st-text st-ok is-quiet">✓ ${escapeHtml(text)}</span>`;
+const offText = (text) => `<span class="st-text st-none">– ${escapeHtml(text)}</span>`;
+
 function contactRolesCompactHtml(k) {
   const labels = roleLabels();
   const main = (k.mainRoles || []).map((r) => labels[r] || r);
@@ -225,7 +229,7 @@ function openBillingDialog(c) {
         ${field(`<label for="bf-terms">Zahlungsziel (Tage)</label>`, `<input id="bf-terms" type="number" min="0" max="365" step="1" value="${v(b.paymentTermsDays)}">`, '<span class="hint">Leer = Standard der Exportvorlage.</span>')}
         ${field(`<label for="bf-email">Rechnungs-E-Mail</label>`, `<input id="bf-email" type="email" maxlength="254" value="${v(b.billingEmail)}">`)}
       </div>
-      <fieldset class="field is-full">
+      <fieldset class="field is-full role-set">
         <legend class="field-label">Abweichende Rechnungsanschrift</legend>
         ${field(`<label for="bf-name">Rechnungsempfänger</label>`, `<input id="bf-name" maxlength="160" value="${v(b.billingName)}">`)}
         ${field(`<label for="bf-street">Straße</label>`, `<input id="bf-street" maxlength="120" value="${v(b.billingStreet)}">`)}
@@ -236,7 +240,7 @@ function openBillingDialog(c) {
         </div>
         <span class="hint">Leer lassen, wenn die Rechnung an die Firmenanschrift geht.</span>
       </fieldset>
-      <fieldset class="field is-full">
+      <fieldset class="field is-full role-set">
         <legend class="field-label">Kontakt im Buchhaltungssystem</legend>
         <div class="field-row">
           ${field(`<label for="bf-lex">lexoffice-Kontakt-Id</label>`, `<input id="bf-lex" maxlength="80" value="${v(b.lexofficeId)}" autocomplete="off">`)}
@@ -275,7 +279,7 @@ function openBillingDialog(c) {
 // „Kunden bearbeiten“ (dasselbe Recht verlangt der Server für PUT …/automation).
 const AUTOMATION_ROWS = [
   { key: "autoTickets", id: "auto-tickets", label: "Automatische Vorgänge aus Störungen und Alarmen",
-    hint: "Störungen aus dem Monitoring (status) und Alarme aus dem RMM (doku) legen für diesen Kunden selbst ein Ticket an." },
+    hint: "Störungen aus dem Monitoring und Alarme aus dem RMM legen für diesen Kunden selbst ein Ticket an." },
   { key: "autoResolve", id: "auto-resolve", label: "Automatisch schließen bei Entwarnung",
     hint: "Erholen sich alle Alarme eines Alarm-Tickets, löst der Service Desk das Ticket selbst. „Zustand unbekannt“ zählt nie als Entwarnung." },
 ];
@@ -284,7 +288,7 @@ function automationCardHtml(c) {
   const editable = can("customers.bearbeiten");
   const rows = AUTOMATION_ROWS.map((r) => {
     const on = a[r.key] !== false;
-    const state = on ? `<span class="badge st-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
+    const state = on ? okText("an") : offText("aus");
     const head = editable
       ? `<label class="switch-line"><input type="checkbox" role="switch" id="${r.id}" data-automation="${r.key}"${on ? " checked" : ""}> ${escapeHtml(r.label)}</label>`
       : `<span class="field-label">${escapeHtml(r.label)}</span>`;
@@ -433,7 +437,7 @@ function contactsIoCardHtml() {
     <p class="muted">Zuordnung über die Spalte <strong>Kundennummer</strong> (sonst <strong>Kunde</strong> = Name). Doppelte erkennt der Import an der E-Mail-Adresse, ohne Adresse am Namen. Der Portalzugang kommt nie aus einer Datei; Hauptkontakte werden nur gesetzt, wo der Kunde noch keinen hat.</p>
     ${can("customers.import") ? `<form id="cimport-form" class="stack">
       ${csvDropHtml("ci-file")}
-      <fieldset class="field is-full">
+      <fieldset class="field is-full role-set">
         <legend class="field-label">Vorhandene Ansprechpartner</legend>
         <label class="check"><input type="radio" name="ci-mode" value="neu" checked> nur neue anlegen, vorhandene überspringen</label>
         <label class="check"><input type="radio" name="ci-mode" value="ergaenzen"> zusätzlich leere Felder und fehlende Rollen ergänzen (nie überschreiben)</label>
@@ -441,7 +445,7 @@ function contactsIoCardHtml() {
       <p class="field-error form-error" hidden></p>
       <div class="actions actions-start">
         <button type="submit" class="btn btn-secondary">Vorschau (nichts schreiben)</button>
-        <button type="button" class="btn btn-primary" id="ci-go" disabled>Importieren</button>
+        <button type="button" class="btn btn-secondary" id="ci-go" disabled>Importieren</button>
       </div>
     </form>` : '<div class="callout callout-warn"><strong>Fehlendes Recht.</strong> Importieren darf, wer „Kunden importieren“ hat.</div>'}
     <p class="cluster mt-4"><a href="/api/contacts/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a>${ability("kontakteExport") ? `<a href="/api/contacts/export.csv" download>${DOWNLOAD_ICON} Alle Ansprechpartner exportieren</a>` : ""}</p>
@@ -501,7 +505,7 @@ function wireContactsIo() {
 function contactFindingHtml(f) {
   const list = (f.detail && f.detail.contacts) || [];
   const same = f.detail && f.detail.sameCustomer;
-  return `<li class="list-row finding-row">
+  return `<li class="list-row finding-row" data-row-menu="">
     <div class="finding-main">
       <span><strong>${escapeHtml(f.subjectLabel || f.kindLabel)}</strong></span>
       ${f.detail && f.detail.reason ? `<span class="finding-detail">${escapeHtml(f.detail.reason)}</span>` : ""}
@@ -509,11 +513,11 @@ function contactFindingHtml(f) {
       <span class="muted small">Zuerst gesehen ${fmtDate(f.firstSeen)} · zuletzt ${fmtDate(f.lastSeen)}</span>
     </div>
     <span class="spacer"></span>
-    <div class="cluster">
-      ${same && list.length >= 2 && can("customers.kontakte") ? `<button type="button" class="btn btn-ghost btn-sm rc-contact-merge" data-customer="${escapeHtml(list[0].customerId)}" data-source="${escapeHtml(list[0].id)}">${MERGE_ICON} Zusammenführen …</button>` : ""}
-      ${[...new Set(list.map((k) => k.customerId))].slice(0, 2).map((id) => `<a class="btn btn-ghost btn-sm" href="#/kunden/${escapeHtml(id)}">Kundenakte${list.length && !same ? ` ${escapeHtml((list.find((k) => k.customerId === id) || {}).customerName || "")}` : ""}</a>`).join("")}
-      ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` : ""}
-    </div>
+    ${findingActionsHtml([
+      same && list.length >= 2 && can("customers.kontakte") ? { html: (c) => `<button type="button" class="${c}rc-contact-merge" data-customer="${escapeHtml(list[0].customerId)}" data-source="${escapeHtml(list[0].id)}">${c ? MERGE_ICON + " " : ""}Zusammenführen …</button>` } : null,
+      ...[...new Set(list.map((k) => k.customerId))].slice(0, 2).map((id) => ({ html: (c) => `<a class="${c}" href="#/kunden/${escapeHtml(id)}">Kundenakte${list.length && !same ? ` ${escapeHtml((list.find((k) => k.customerId === id) || {}).customerName || "")}` : ""}</a>` })),
+      me.isAdmin ? { last: true, html: (c) => `<button type="button" class="${c}rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` } : null,
+    ], f.subjectLabel || f.kindLabel)}
   </li>`;
 }
 function wireContactFindings(root) {

@@ -121,7 +121,7 @@ async function openGroupsManager(onChange) {
       <form id="gm-new" class="field-row">
         <div class="field"><label for="gm-name">Neue Gruppe</label><input id="gm-name" type="text" maxlength="60" placeholder="z. B. Wartungsvertrag Gold" required></div>
         <div class="field"><label for="gm-color">Farbe</label>${colorSelect("gm-color", "grau")}</div>
-        <div class="field"><label class="sr-only" for="gm-create">Anlegen</label><button type="submit" class="btn btn-primary" id="gm-create">Anlegen</button></div>
+        <div class="field"><label class="sr-only" for="gm-create">Anlegen</label><button type="submit" class="btn btn-secondary" id="gm-create">Anlegen</button></div>
       </form>
       <p class="field-error form-error" hidden></p>`;
   };

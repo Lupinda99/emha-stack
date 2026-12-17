@@ -35,7 +35,7 @@ test("Die gebundenen Rechte sind genau die, die der Server verlangt", () => {
 });
 
 test("F2: Portal-Kontaktzeile bricht um, die Knopfgruppe darf schrumpfen", () => {
-  assert.match(app, /<li class="list-row portal-contact-row">/);
+  assert.match(app, /<li class="list-row portal-contact-row" data-row-menu="">/);
   assert.match(css, /\.portal-contact-row \{ flex-wrap: wrap; \}/);
   assert.match(css, /\.portal-contact-row > \.cluster \{ min-width: 0; \}/);
 });
