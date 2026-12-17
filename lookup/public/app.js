@@ -37,7 +37,7 @@ function announceError(message) {
 // Sichtbare Fehlermeldung als Markup PLUS Ansage in der Live-Region — an jeder Stelle, die einen
 // Fehler in eine Ergebnisfläche schreibt, statt beides einzeln zu pflegen.
 function errorHtml(message) {
-  const text = String(message || "Fehler");
+  const text = String(message || friendlyFetchError.TEXT.unexpected);
   announceError(text);
   return `<p class="field-error">${escapeHtml(text)}</p>`;
 }
@@ -121,15 +121,25 @@ async function wireCustomerContext(onChange) {
   });
 }
 
+// fetch mit lesbaren Fehlern (TX-03): Netz-, Sitzungs- und Neustartfehler werden zu einem Satz mit Ausweg.
+async function fetchJson(path, opts) {
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (err) {
+    throw new Error(friendlyFetchError(err));
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
+  return data;
+}
+
 async function api(path, body) {
-  const res = await fetch(path, {
+  return fetchJson(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, customerCentralId: checkCustomer ? checkCustomer.id : null, customerName: checkCustomer ? checkCustomer.name : null }),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
-  return data;
 }
 
 // --- Übernahme nach status (L-1) ---
@@ -223,7 +233,7 @@ const TAB_GROUPS = [
 // arrow-key navigation (see shared/tablist.js) only ever lands on the buttons.
 function tabsHtml() {
   return `
-    <div class="tabs is-pills" role="tablist" aria-label="Diagnoseart">
+    <div class="tabs is-pills" role="tablist" id="lookup-tabs" aria-label="Diagnoseart">
       ${TAB_GROUPS.map(
         (g) => `
         <div class="tab-group" role="none"><span class="tab-group-label">${escapeHtml(g.label)}</span><div class="tab-group-tabs scroll-row" role="none">${g.modes
@@ -237,12 +247,18 @@ function tabsHtml() {
 }
 function wireTabs() {
   const tablist = view.querySelector('[role="tablist"]');
-  wireTablist(tablist, (tab) => {
-    mode = tab.dataset.mode;
-    const targetId = tab.id;
-    render();
-    document.getElementById(targetId)?.focus();
-  });
+  // Adresse „#<diagnoseart>“ (WZ-04): die alten Sprünge #watchlist und #history aus Ticket und Kundenakte
+  // sind dieselbe Schreibweise. Beim Laden/Zurück/Link (source "hash") bleibt der Fokus, wo er ist (AX-07).
+  wireTablist(
+    tablist,
+    (tab, { source } = {}) => {
+      mode = tab.dataset.mode;
+      const targetId = tab.id;
+      render();
+      if (source !== "hash") document.getElementById(targetId)?.focus();
+    },
+    { hash: { prefix: "#" } }
+  );
 }
 
 let mode = "full";
@@ -467,7 +483,7 @@ function render() {
 
 function daysClass(days) {
   if (days == null) return "";
-  return days <= 14 ? "status-fail" : days <= 30 ? "status-warn" : "status-ok";
+  return days <= 14 ? "st-text st-crit" : days <= 30 ? "st-text st-warn" : "st-text st-ok";
 }
 
 // Keeps the most recently seen digest per watchlist entry so the export button (wired once via
@@ -481,7 +497,7 @@ function digestHtml(digest, host, entryId) {
   const exportBtn = `<button type="button" class="btn btn-ghost wl-digest-export" data-id="${entryId}" style="margin-top:0.5rem">Als Text herunterladen</button>`;
   // Gespeicherter Zustand, kein frischer Fehler: nur anzeigen, nicht über die Live-Region ansagen.
   if (digest.error) return `<p class="field-error">${escapeHtml(digest.error)}</p>${exportBtn}`;
-  if (digest.issues.length === 0) return `<p class="status-ok">Keine Probleme gefunden.</p>${exportBtn}`;
+  if (digest.issues.length === 0) return `<p class="st-text st-ok">Keine Probleme gefunden.</p>${exportBtn}`;
   return `<ul class="issue-list">${digest.issues.map((i) => `<li class="${severityClass(i.severity)}">${escapeHtml(i.text)}</li>`).join("")}</ul>${exportBtn}`;
 }
 
@@ -524,7 +540,7 @@ function groupWatchlist(entries) {
 }
 
 function watchlistRowValue(e) {
-  if (e.error) return { cls: "status-fail", text: e.error };
+  if (e.error) return { cls: "st-text st-crit", text: e.error };
   if (e.type === "domain") {
     if (!e.domainExpiry) return { cls: "muted", text: "—" };
     if (e.domainExpiry.daysRemaining == null) return { cls: "muted", text: e.domainExpiry.raw || "—" };
@@ -557,7 +573,7 @@ function statusAction(e) {
 function statusLostHtml(e) {
   if (!e.statusLost) return "";
   const when = new Date(e.statusLost.at).toLocaleDateString("de-DE");
-  return `<div class="callout callout-warn wl-status-lost"><span class="status-warn">! Monitor in ${STATUS_NAME} gelöscht</span> (festgestellt am ${escapeHtml(when)}) — ${LOOKUP_NAME} prüft diesen Eintrag wieder selbst.
+  return `<div class="callout callout-warn wl-status-lost"><span class="st-text st-warn">! Monitor in ${STATUS_NAME} gelöscht</span> (festgestellt am ${escapeHtml(when)}) — ${LOOKUP_NAME} prüft diesen Eintrag wieder selbst.
     <button type="button" class="btn btn-ghost btn-sm wl-status-dismiss" data-perm="lookup.watchlist" data-id="${e.id}">Hinweis ausblenden</button></div>`;
 }
 
@@ -590,9 +606,7 @@ async function transferWatchlistEntries(ids, what, btn, reload) {
   if (!ok) return;
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch("/api/watchlist/to-status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+    const data = await fetchJson("/api/watchlist/to-status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
     const text = transferResultText(data);
     if (data.failed) await window.stackDialog.warn(text, { title: `${data.transferred} übernommen, ${data.failed} nicht` });
     else await window.stackDialog.notice(text, { title: `${data.transferred} Einträge übernommen` });
@@ -679,7 +693,7 @@ async function renderWatchlistTab() {
     resultEl.classList.remove("hidden");
     const results = [];
     for (const e of entries) {
-      resultEl.innerHTML = `<p class="muted">Prüfe ${results.length + 1} von ${entries.length}: ${escapeHtml(e.host)}...</p>`;
+      resultEl.innerHTML = `<p class="muted">Prüfe ${results.length + 1} von ${entries.length}: ${escapeHtml(e.host)} …</p>`;
       try {
         const res = await fetch(`/api/watchlist/${e.id}/digest`, { method: "POST" });
         results.push(await res.json());
@@ -689,7 +703,7 @@ async function renderWatchlistTab() {
     }
     const totalIssues = results.reduce((sum, r) => sum + (r.digest && r.digest.issues ? r.digest.issues.length : 0), 0);
     resultEl.innerHTML = `
-      <p class="${totalIssues > 0 ? "status-warn" : "status-ok"}">${
+      <p class="${totalIssues > 0 ? "st-text st-warn" : "st-text st-ok"}">${
       totalIssues > 0 ? `${totalIssues} Problem(e) insgesamt` : "Keine Probleme gefunden"
     } — ${results.length} Domain(s) geprüft.</p>
       <ul class="result-list">
@@ -759,8 +773,8 @@ async function renderWatchlistTab() {
           <div class="result-row wl-row">
             <span>${escapeHtml(e.host)} <span class="muted mono">(${escapeHtml(WATCHLIST_TYPE_LABELS[e.type] || WATCHLIST_TYPE_LABELS.ssl)})</span></span>
             <span class="${value.cls}">${escapeHtml(value.text)}</span>
-            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen"${checkedByStatus(e) ? " hidden" : ""}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
-            <button type="button" class="btn-icon wl-remove" data-perm="lookup.watchlist" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen" aria-label="Erneut prüfen"${checkedByStatus(e) ? " hidden" : ""}>${stackIcon("refresh")}</button>
+            <button type="button" class="btn-icon wl-remove" data-perm="lookup.watchlist" data-id="${e.id}" title="Entfernen" aria-label="Eintrag entfernen">${stackIcon("close")}</button>
           </div>
           <div class="wl-digest-row">
             <button type="button" class="btn btn-ghost wl-digest-btn wl-report-btn" data-perm="lookup.watchlist" data-id="${e.id}">
@@ -887,7 +901,7 @@ async function renderWatchlistTab() {
           return;
         }
         btn.disabled = true;
-        contentEl.innerHTML = `<p class="muted">Erzeuge Bericht...</p>`;
+        contentEl.innerHTML = `<p class="muted">Erzeuge Bericht …</p>`;
         contentEl.classList.remove("hidden");
         const res = await fetch(`/api/watchlist/${btn.dataset.id}/digest`, { method: "POST" });
         const entry = await res.json();
@@ -918,15 +932,13 @@ async function renderWatchlistTab() {
     const typeInput = document.getElementById("wl-type");
     const host = hostInput.value.trim();
     const customerName = customerInput.value.trim();
-    statusEl.textContent = "Prüfe...";
+    statusEl.textContent = "Prüfe …";
     try {
-      const res = await fetch("/api/watchlist", {
+      await fetchJson("/api/watchlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ host, customer: customerName, customerCentralId: centralIdForCustomerName(customerName), type: typeInput.value }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Fehler");
       hostInput.value = "";
       customerInput.value = "";
       statusEl.textContent = "";
@@ -952,7 +964,7 @@ async function renderWatchlistTab() {
 const BATCH_MAX_DOMAINS = 100;
 
 function batchCellClass(status) {
-  return status === "ok" ? "status-ok" : status === "warn" ? "status-warn" : status === "fail" ? "status-fail" : "muted";
+  return status === "ok" ? "st-text st-ok" : status === "warn" ? "st-text st-warn" : status === "fail" ? "st-text st-crit" : "muted";
 }
 
 function batchSslCell(r) {
@@ -1194,25 +1206,25 @@ function renderHistoryCompare(el, data) {
     <h3>Vergleich: ${escapeHtml(data.a.host)}</h3>
     <div class="result-row"><span>A — ${new Date(data.a.timestamp).toLocaleString("de-DE")}</span><span>${escapeHtml(data.a.typeLabel)}: ${escapeHtml(data.a.summary)}</span></div>
     <div class="result-row"><span>B — ${new Date(data.b.timestamp).toLocaleString("de-DE")}</span><span>${escapeHtml(data.b.typeLabel)}: ${escapeHtml(data.b.summary)}</span></div>
-    ${total === 0 ? `<p class="status-ok" style="margin-top:var(--space-3)">Keine Unterschiede gefunden.</p>` : ""}
+    ${total === 0 ? `<p class="st-text st-ok" style="margin-top:var(--space-3)">Keine Unterschiede gefunden.</p>` : ""}
     ${
       data.diff.changed.length > 0
         ? `<h4>Geändert</h4><ul class="issue-list">${data.diff.changed
-            .map((c) => `<li class="status-warn"><span class="mono">${escapeHtml(c.path)}</span>: ${escapeHtml(String(c.from))} → ${escapeHtml(String(c.to))}</li>`)
+            .map((c) => `<li class="st-text st-warn"><span class="mono">${escapeHtml(c.path)}</span>: ${escapeHtml(String(c.from))} → ${escapeHtml(String(c.to))}</li>`)
             .join("")}</ul>`
         : ""
     }
     ${
       data.diff.added.length > 0
         ? `<h4>Neu hinzugekommen</h4><ul class="issue-list">${data.diff.added
-            .map((a) => `<li class="status-info"><span class="mono">${escapeHtml(a.path)}</span>: ${escapeHtml(String(a.value))}</li>`)
+            .map((a) => `<li class="muted"><span class="mono">${escapeHtml(a.path)}</span>: ${escapeHtml(String(a.value))}</li>`)
             .join("")}</ul>`
         : ""
     }
     ${
       data.diff.removed.length > 0
         ? `<h4>Weggefallen</h4><ul class="issue-list">${data.diff.removed
-            .map((r) => `<li class="status-info"><span class="mono">${escapeHtml(r.path)}</span>: ${escapeHtml(String(r.value))}</li>`)
+            .map((r) => `<li class="muted"><span class="mono">${escapeHtml(r.path)}</span>: ${escapeHtml(String(r.value))}</li>`)
             .join("")}</ul>`
         : ""
     }
@@ -1247,7 +1259,7 @@ async function renderHistoryTab() {
         <button type="submit" class="btn btn-ghost">Filtern</button>
       </form>
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
-      <div id="history-list"><p class="muted">Lädt...</p></div>
+      <div id="history-list">${stackText.loadingHtml()}</div>
       <div class="toolbar history-pager" id="history-pager"></div>
       <div id="history-compare-result"></div>
       </div>
@@ -1284,9 +1296,7 @@ async function renderHistoryTab() {
   try {
     const qs = new URLSearchParams({ limit: String(HISTORY_PAGE), offset: String(historyFilter.offset) });
     for (const k of ["customer", "type", "host", "user"]) if (historyFilter[k]) qs.set(k, historyFilter[k]);
-    const res = await fetch(`/api/history?${qs}`);
-    data = await res.json();
-    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+    data = await fetchJson(`/api/history?${qs}`);
   } catch (err) {
     listEl.innerHTML = errorHtml(err.message || "Verlauf konnte nicht geladen werden.");
     return;
@@ -1334,7 +1344,7 @@ async function renderHistoryTab() {
           <span class="mono">${escapeHtml(e.host)}</span>
           <span class="${emailStatusClass(e.status)}">${escapeHtml(e.summary || "—")}</span>
           <span class="muted">${e.customerName ? escapeHtml(e.customerName) : "ohne Kunde"} · ${escapeHtml(e.user)}</span>
-          <button type="button" class="btn-icon history-repeat" data-id="${e.id}" title="Wiederholen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+          <button type="button" class="btn-icon history-repeat" data-id="${e.id}" title="Wiederholen" aria-label="Prüfung wiederholen">${stackIcon("refresh")}</button>
         </div>`
         )
         .join("")}
@@ -1370,15 +1380,13 @@ async function renderHistoryTab() {
   });
   compareBtn.addEventListener("click", async () => {
     compareBtn.disabled = true;
-    compareResultEl.innerHTML = `<p class="muted">Vergleiche...</p>`;
+    compareResultEl.innerHTML = `<p class="muted">Vergleiche …</p>`;
     try {
-      const cmpRes = await fetch("/api/history/compare", {
+      const cmpData = await fetchJson("/api/history/compare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idA: selected[0], idB: selected[1] }),
       });
-      const cmpData = await cmpRes.json();
-      if (!cmpRes.ok) throw new Error(cmpData.error || "Fehler");
       renderHistoryCompare(compareResultEl, cmpData);
     } catch (err) {
       compareResultEl.innerHTML = errorHtml(err.message);
@@ -1388,7 +1396,7 @@ async function renderHistoryTab() {
 }
 
 function severityClass(sev) {
-  return sev === "critical" ? "status-fail" : sev === "warn" ? "status-warn" : "status-info";
+  return sev === "critical" ? "st-text st-crit" : sev === "warn" ? "st-text st-warn" : "muted";
 }
 
 // Matches the server's RISKY_OPEN_PORTS — only used here to decide chip color, not to gate
@@ -1419,15 +1427,17 @@ function downloadTextFile(filename, text) {
 // shape — one payload format shared by every report type, so the server needs exactly one
 // rendering code path instead of one per check.
 async function downloadPdfReport(payload) {
-  const res = await fetch("/api/report-pdf", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || `Fehler (${res.status})`);
+  let res;
+  try {
+    res = await fetch("/api/report-pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    throw new Error(friendlyFetchError(err));
   }
+  if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -1443,7 +1453,7 @@ function wirePdfButton(btn, buildPayload) {
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     const originalText = btn.textContent;
-    btn.textContent = "Erzeuge PDF...";
+    btn.textContent = "Erzeuge PDF …";
     try {
       await downloadPdfReport(buildPayload());
       btn.textContent = originalText;
@@ -1563,7 +1573,7 @@ function renderFullCheckResult(el, data) {
   const issues = data.issues || [];
   const critical = issues.filter((i) => i.severity === "critical").length;
   const warn = issues.filter((i) => i.severity === "warn").length;
-  const summaryClass = critical > 0 ? "status-fail" : warn > 0 ? "status-warn" : "status-ok";
+  const summaryClass = critical > 0 ? "st-text st-crit" : warn > 0 ? "st-text st-warn" : "st-text st-ok";
   const summaryText =
     critical > 0
       ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)`
@@ -1591,10 +1601,10 @@ function renderFullCheckResult(el, data) {
     <div class="result-row"><span>A-Records</span><span class="mono">${escapeHtml(data.dns.a.join(", ") || "—")}</span></div>
     <div class="result-row"><span>MX-Records</span><span class="mono">${escapeHtml(data.dns.mx.join(", ") || "—")}</span></div>
     <div class="result-row"><span>NS-Records</span><span class="mono">${escapeHtml(data.dns.ns.join(", ") || "—")}</span></div>
-    <div class="result-row"><span>SPF</span><span class="${data.dns.spf ? "status-ok" : "status-warn"}">${
+    <div class="result-row"><span>SPF</span><span class="${data.dns.spf ? "st-text st-ok" : "st-text st-warn"}">${
     data.dns.spf ? "vorhanden" : "fehlt"
   }</span></div>
-    <div class="result-row"><span>DMARC</span><span class="${data.dns.dmarc ? "status-ok" : "status-warn"}">${
+    <div class="result-row"><span>DMARC</span><span class="${data.dns.dmarc ? "st-text st-ok" : "st-text st-warn"}">${
     data.dns.dmarc ? "vorhanden" : "fehlt"
   }</span></div>
 
@@ -1603,10 +1613,10 @@ function renderFullCheckResult(el, data) {
       data.ssl && !data.ssl.error
         ? `<div class="result-row"><span>Aussteller</span><span>${escapeHtml(data.ssl.issuer)}</span></div>
            <div class="result-row"><span>Gültig bis</span><span class="${
-             data.ssl.daysRemaining <= 14 ? "status-fail" : data.ssl.daysRemaining <= 30 ? "status-warn" : ""
+             data.ssl.daysRemaining <= 14 ? "st-text st-crit" : data.ssl.daysRemaining <= 30 ? "st-text st-warn" : ""
            }">${new Date(data.ssl.validTo).toLocaleDateString("de-DE")} (${data.ssl.daysRemaining} Tage)</span></div>
            <div class="result-row"><span>Vertrauenswürdig</span><span class="${
-             data.ssl.authorized ? "status-ok" : "status-fail"
+             data.ssl.authorized ? "st-text st-ok" : "st-text st-crit"
            }">${data.ssl.authorized ? "Ja" : "Nein"}</span></div>`
         : `<p class="muted">${escapeHtml((data.ssl && data.ssl.error) || "Nicht verfügbar")}</p>`
     }
@@ -1614,11 +1624,11 @@ function renderFullCheckResult(el, data) {
     <h3>HTTP-Header</h3>
     ${
       data.http.reachable
-        ? `<div class="result-row"><span>HSTS</span><span class="${data.http.hsts ? "status-ok" : "status-warn"}">${
+        ? `<div class="result-row"><span>HSTS</span><span class="${data.http.hsts ? "st-text st-ok" : "st-text st-warn"}">${
             data.http.hsts ? "Ja" : "Nein"
           }</span></div>
            <div class="result-row"><span>Content-Security-Policy</span><span class="${
-             data.http.csp ? "status-ok" : "status-warn"
+             data.http.csp ? "st-text st-ok" : "st-text st-warn"
            }">${data.http.csp ? "Ja" : "Nein"}</span></div>`
         : `<p class="muted">HTTPS nicht erreichbar.</p>`
     }
@@ -1640,7 +1650,7 @@ function renderFullCheckResult(el, data) {
     <div class="result-row"><span>Läuft ab</span><span>${escapeHtml(data.whois.expiryDate || "unbekannt")}</span></div>
 
     <h3>Blacklists</h3>
-    <div class="result-row"><span>Status</span><span class="${anyListed ? "status-fail" : "status-ok"}">${
+    <div class="result-row"><span>Status</span><span class="${anyListed ? "st-text st-crit" : "st-text st-ok"}">${
     anyListed ? "Auf mindestens einer Liste gelistet" : `Sauber (${(data.blacklist.results || []).length} Listen geprüft)`
   }</span></div>
   `;
@@ -1651,7 +1661,7 @@ function renderFullCheckResult(el, data) {
 }
 
 function emailStatusClass(s) {
-  return s === "ok" ? "status-ok" : s === "warn" ? "status-warn" : s === "fail" ? "status-fail" : "status-info";
+  return s === "ok" ? "st-text st-ok" : s === "warn" ? "st-text st-warn" : s === "fail" ? "st-text st-crit" : "muted";
 }
 function emailStatusLabel(s) {
   return s === "ok" ? "OK" : s === "warn" ? "Warnung" : s === "fail" ? "Fehler" : "Info";
@@ -1692,7 +1702,7 @@ function emailSection(title, s, extraRows) {
     ${s.recommendation ? `<p class="muted">${escapeHtml(s.recommendation)}</p>` : ""}
     ${
       (s.issues || []).length > 0
-        ? `<ul class="issue-list">${s.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        ? `<ul class="issue-list">${s.issues.map((i) => `<li class="st-text st-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
         : ""
     }
   `;
@@ -1733,7 +1743,7 @@ function renderEmailSecurityResult(el, data) {
   }
   const critical = [data.spf, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "fail").length;
   const warn = [data.spf, data.dkim, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "warn").length;
-  const summaryClass = critical > 0 ? "status-fail" : warn > 0 ? "status-warn" : "status-ok";
+  const summaryClass = critical > 0 ? "st-text st-crit" : warn > 0 ? "st-text st-warn" : "st-text st-ok";
   const summaryText = critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden";
 
   el.innerHTML = `
@@ -1816,7 +1826,7 @@ function renderMacVendorResult(el, data) {
     <h2>${escapeHtml(data.mac)}</h2>
     ${
       data.vendor
-        ? `<div class="result-row"><span>Hersteller</span><span class="status-ok">${escapeHtml(data.vendor)}</span></div>`
+        ? `<div class="result-row"><span>Hersteller</span><span class="st-text st-ok">${escapeHtml(data.vendor)}</span></div>`
         : `<p class="muted">Kein Hersteller gefunden (unbekannter oder privater/randomisierter OUI-Präfix).</p>`
     }
   `;
@@ -1874,9 +1884,9 @@ function renderDnsResult(el, data) {
 
 function propagationRow(entry) {
   if (entry.error) {
-    return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="status-fail">${escapeHtml(entry.error)}</span></div>`;
+    return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="st-text st-crit">${escapeHtml(entry.error)}</span></div>`;
   }
-  const valueClass = entry.matchesConsensus === false ? "status-warn" : "";
+  const valueClass = entry.matchesConsensus === false ? "st-text st-warn" : "";
   const value = (entry.records.join(", ") || "—") + (entry.ttl != null ? ` (TTL ${entry.ttl}s)` : "");
   return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="mono ${valueClass}">${escapeHtml(value)}</span></div>`;
 }
@@ -1888,7 +1898,7 @@ function renderDnsPropagationResult(el, data) {
   }
   const all = [...data.resolvers, ...data.authoritative];
   const anyDivergence = all.some((e) => e.matchesConsensus === false);
-  const summaryClass = anyDivergence ? "status-warn" : "status-ok";
+  const summaryClass = anyDivergence ? "st-text st-warn" : "st-text st-ok";
   const summaryText = anyDivergence
     ? "Abweichungen zwischen den Resolvern — die Änderung ist noch nicht überall verteilt."
     : "Alle geprüften Resolver liefern denselben Stand.";
@@ -1927,7 +1937,7 @@ function renderReverseDnsResult(el, data) {
 function renderPortResult(el, data) {
   el.innerHTML = `
     <h2>${escapeHtml(data.host)}:${data.port}</h2>
-    <p class="${data.open ? "status-ok" : "status-fail"}">${
+    <p class="${data.open ? "st-text st-ok" : "st-text st-crit"}">${
     data.open ? `Offen (${data.latencyMs} ms)` : `Geschlossen / nicht erreichbar${data.error ? " — " + escapeHtml(data.error) : ""}`
   }</p>
   `;
@@ -1943,7 +1953,7 @@ function renderPathDiagnosisResult(el, data) {
     <h2>Pfad-Diagnose: ${escapeHtml(data.host)}${data.ip && data.ip !== data.host ? ` (${escapeHtml(data.ip)})` : ""}</h2>
 
     <h3>Ping (${p.sent} Pakete)</h3>
-    <div class="result-row"><span>Verlust</span><span class="${p.lossPercent === 0 ? "status-ok" : p.lossPercent < 50 ? "status-warn" : "status-fail"}">${p.lossPercent}%</span></div>
+    <div class="result-row"><span>Verlust</span><span class="${p.lossPercent === 0 ? "st-text st-ok" : p.lossPercent < 50 ? "st-text st-warn" : "st-text st-crit"}">${p.lossPercent}%</span></div>
     ${
       p.rtt
         ? `<div class="result-row"><span>Latenz (min/avg/max)</span><span class="mono">${p.rtt.min} / ${p.rtt.avg} / ${p.rtt.max} ms</span></div>`
@@ -1963,7 +1973,7 @@ function renderPathDiagnosisResult(el, data) {
             (h) => `<tr>
           <td class="mono">${h.hop}</td>
           <td class="mono">${escapeHtml(h.host || "—")}</td>
-          <td class="${h.lossPercent === 0 ? "status-ok" : h.lossPercent === 100 ? "muted" : "status-warn"}">${h.lossPercent}%</td>
+          <td class="${h.lossPercent === 0 ? "st-text st-ok" : h.lossPercent === 100 ? "muted" : "st-text st-warn"}">${h.lossPercent}%</td>
           <td class="mono">${h.avgMs != null && h.lossPercent < 100 ? h.avgMs + " ms" : "—"}</td>
           <td class="muted">${h.geo ? escapeHtml([h.geo.city, h.geo.country].filter(Boolean).join(", ")) : "—"}</td>
         </tr>`
@@ -1986,17 +1996,17 @@ function renderSslResult(el, data) {
     <div class="result-row"><span>Aussteller</span><span>${escapeHtml(data.issuer)}</span></div>
     <div class="result-row"><span>Subjekt</span><span>${escapeHtml(data.subject)}</span></div>
     <div class="result-row"><span>Gültig ab</span><span>${new Date(data.validFrom).toLocaleDateString("de-DE")}</span></div>
-    <div class="result-row"><span>Gültig bis</span><span class="${expiring ? "status-fail" : ""}">${new Date(
+    <div class="result-row"><span>Gültig bis</span><span class="${expiring ? "st-text st-crit" : ""}">${new Date(
     data.validTo
   ).toLocaleDateString("de-DE")} (${data.daysRemaining} Tage)</span></div>
-    <div class="result-row"><span>Vertrauenswürdig</span><span class="${data.authorized ? "status-ok" : "status-fail"}">${
+    <div class="result-row"><span>Vertrauenswürdig</span><span class="${data.authorized ? "st-text st-ok" : "st-text st-crit"}">${
     data.authorized ? "Ja" : "Nein" + (data.authorizationError ? " — " + escapeHtml(data.authorizationError) : "")
   }</span></div>
   `;
 }
 
 function gradeClass(grade) {
-  return grade === "A" || grade === "B" ? "status-ok" : grade === "C" ? "status-warn" : "status-fail";
+  return grade === "A" || grade === "B" ? "st-text st-ok" : grade === "C" ? "st-text st-warn" : "st-text st-crit";
 }
 
 function buildTlsDeepPdfPayload(data) {
@@ -2037,8 +2047,8 @@ function renderTlsDeepResult(el, data) {
     <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
     ${
       data.issues.length > 0
-        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
-        : `<p class="status-ok">Keine Probleme gefunden.</p>`
+        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="st-text st-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : `<p class="st-text st-ok">Keine Probleme gefunden.</p>`
     }
 
     <h3>Zertifikatskette (${data.chain.length})</h3>
@@ -2064,13 +2074,13 @@ function renderTlsDeepResult(el, data) {
       .map(
         (p) =>
           `<div class="result-row"><span>${escapeHtml(p.version)}</span><span class="${
-            p.supported ? ((p.version === "TLSv1" || p.version === "TLSv1.1") ? "status-fail" : "status-ok") : "muted"
+            p.supported ? ((p.version === "TLSv1" || p.version === "TLSv1.1") ? "st-text st-crit" : "st-text st-ok") : "muted"
           }">${p.supported ? `unterstützt${p.cipher ? " (" + escapeHtml(p.cipher) + ")" : ""}` : "nicht unterstützt"}</span></div>`
       )
       .join("")}
 
     <h3>OCSP-Stapling</h3>
-    <div class="result-row"><span>Status</span><span class="${data.ocspStapled ? "status-ok" : "muted"}">${data.ocspStapled ? "Aktiv" : "Nicht aktiv"}</span></div>
+    <div class="result-row"><span>Status</span><span class="${data.ocspStapled ? "st-text st-ok" : "muted"}">${data.ocspStapled ? "Aktiv" : "Nicht aktiv"}</span></div>
   `;
   wirePdfButton(document.getElementById("tlsdeep-pdf-btn"), () => buildTlsDeepPdfPayload(data));
 }
@@ -2114,7 +2124,7 @@ function renderHttpCheckResult(el, data) {
   }
   const f = data.final;
   const row = (label, ok, extra) =>
-    `<div class="result-row"><span>${label}</span><span class="${ok ? "status-ok" : "status-fail"}">${
+    `<div class="result-row"><span>${label}</span><span class="${ok ? "st-text st-ok" : "st-text st-crit"}">${
       ok ? "Ja" : "Nein"
     }${extra ? " " + extra : ""}</span></div>`;
   el.innerHTML = `
@@ -2125,8 +2135,8 @@ function renderHttpCheckResult(el, data) {
     <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
     ${
       data.issues.length > 0
-        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
-        : `<p class="status-ok">Keine Probleme gefunden.</p>`
+        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="st-text st-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : `<p class="st-text st-ok">Keine Probleme gefunden.</p>`
     }
 
     <h3>Weiterleitungskette</h3>
@@ -2182,8 +2192,8 @@ function blacklistText(r) {
   return "Sauber";
 }
 function blacklistClass(r) {
-  if (r.listed) return "status-fail";
-  return r.state === "skipped" || r.state === "error" ? "status-warn" : "status-ok";
+  if (r.listed) return "st-text st-crit";
+  return r.state === "skipped" || r.state === "error" ? "st-text st-warn" : "st-text st-ok";
 }
 
 function renderBlacklistResult(el, data) {
@@ -2196,8 +2206,8 @@ function renderBlacklistResult(el, data) {
     <h2>${escapeHtml(data.host)} (${escapeHtml(data.ip)})</h2>
     ${
       anyListed
-        ? `<p class="status-fail">Auf mindestens einer Blacklist gelistet</p>`
-        : `<p class="status-ok">Auf keiner geprüften Blacklist gelistet</p>`
+        ? `<p class="st-text st-crit">Auf mindestens einer Blacklist gelistet</p>`
+        : `<p class="st-text st-ok">Auf keiner geprüften Blacklist gelistet</p>`
     }
     ${
       data.results.some((r) => r.state === "skipped" || r.state === "error")
@@ -2219,8 +2229,13 @@ function renderBlacklistResult(el, data) {
 
 // Deep-Link aus einem Ticket (Paket alarm-ticket): #watchlist öffnet gleich die Watchlist; aus der
 // Kundenakte (L-3) auch #history.
-if (location.hash === "#watchlist") mode = "watchlist";
-if (location.hash === "#history") mode = "history";
+{
+  let fromHash = "";
+  try {
+    fromHash = decodeURIComponent(location.hash.slice(1).split("?")[0]);
+  } catch (_) { /* kaputte Prozentkodierung: Startansicht */ }
+  if (Object.prototype.hasOwnProperty.call(TAB_LABELS, fromHash)) mode = fromHash;
+}
 // Rechte vor dem ersten Zeichnen laden: die Übernahme-Knöpfe fragen stackPerms.
 fetch("/api/me")
   .then((r) => r.json())
