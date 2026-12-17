@@ -11,6 +11,9 @@ niemand ein Problem zum zweiten Mal löst.
    nicht in der ersten Karte): Brotkrume, H1, höchstens zwei Knöpfe, dazu genau ein „Mehr"-Menü
    (`shared/more-menu.js`) für Seltenes (Import/Export, Papierkorb …). Die Knöpfe stehen rechts im
    **Aktionen-Slot** `<div class="view-header-actions">` (siehe 1b).
+   **Titelgröße** (seit Welle 3, ID-02): eine Stufe für alle App-Ansichten, `--fs-xl` (24 px), ohne `clamp()`
+   und ohne Sonder-Laufweite. Nur die Startseite des Dashboards trägt `.view-header.is-home` (`--fs-2xl`),
+   der kompakte Kopf der Arbeitsfläche bleibt `--fs-lg` (1d). Keine eigene `font-size` am Titel in der App-CSS.
 2. Darunter höchstens fünf Reiter (`.tabs`) für Tägliches — **immer direkt unter dem
    `.view-header`** (Geschwister, kein Zwischenelement), **nie in einer `.card`**. Reiter wechseln
    die Ansicht; in einer Karte sähen sie aus wie ein Teil dieser Karte.

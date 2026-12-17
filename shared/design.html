@@ -230,6 +230,21 @@
       übrigen Überschriften Browservorgabe waren: 2em fett mit weitem Außenabstand, zu groß und zu
       weit weg von dem, was sie überschreiben.
     </div>
+    <h3 id="titelgroesse">Titel im Kopf einer Ansicht — drei Fälle</h3>
+    <table class="data-table">
+      <thead><tr><th>Kopf</th><th>Größe</th><th>Wo</th></tr></thead>
+      <tbody>
+        <tr><td><code>.view-header h1</code></td><td><code>--fs-xl</code> (24 px)</td><td>jede App-Ansicht (Listen, Einstellungen, Einzelwerkzeuge)</td></tr>
+        <tr><td><code>.view-header.is-home h1</code></td><td><code>--fs-2xl</code> (32 px)</td><td>nur die Startseite des Dashboards</td></tr>
+        <tr><td><code>.view-header.page-head h1</code></td><td><code>--fs-lg</code> (20 px)</td><td>kompakter Kopf der Arbeitsfläche (doku, tickets)</td></tr>
+      </tbody>
+    </table>
+    <div class="view-header" style="margin-top:var(--space-4)"><div><h1>Kunden</h1><p>So sieht der Titel einer App-Ansicht aus: 24 px, Laufweite wie jedes h1.</p></div></div>
+    <div class="callout">
+      Bis Welle 3 (ID-02) stand am <code>.view-header h1</code> <code>clamp(1.75rem, 3vw, 2.5rem)</code> mit
+      eigener Laufweite: 40 px auf dem Desktop, außerhalb der Leiter, gut 20 px mehr Höhe über jeder Liste.
+      Kein <code>font-size</code> am Titel in der App-CSS — eine andere Stufe gibt es nur über die Klassen oben.
+    </div>
   </section>
 
   <!-- ================================================================== -->

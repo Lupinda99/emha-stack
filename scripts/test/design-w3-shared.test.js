@@ -25,3 +25,32 @@ test("Glossar: Status-Verben, „Apps“ und Papierkorb-Wörter stehen im Playbo
   }
   assert.match(begriffe, /<td>App, Apps[^<]*<\/td><td>Modul, Module, Werkzeuge/);
 });
+
+// --- Punkt 1: eine Titelgröße für App-Ansichten (ID-02) --------------------------------------------------------------
+const tokens = read("shared", "tokens.css");
+const rule = (sel) => {
+  const re = new RegExp("(?:^|\\n)" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{([^}]*)\\}");
+  const m = tokens.match(re);
+  assert.ok(m, `Regel ${sel} fehlt`);
+  return m[1];
+};
+test("Titel: .view-header h1 = --fs-xl ohne clamp/Sonder-Laufweite, nur .is-home --fs-2xl, page-head bleibt --fs-lg", () => {
+  const h1 = rule(".view-header h1");
+  assert.match(h1, /font-size: var\(--fs-xl\);/);
+  assert.doesNotMatch(h1, /clamp\(|letter-spacing/);
+  assert.match(rule(".view-header.is-home h1"), /font-size: var\(--fs-2xl\);/);
+  assert.match(tokens, /\.view-header\.page-head h1 \{[^}]*font-size: var\(--fs-lg\)/);
+  // keine App setzt die Titelgröße selbst
+  const root = path.join(__dirname, "..", "..");
+  const hits = [];
+  for (const app of fs.readdirSync(root)) {
+    const dir = path.join(root, app, "public");
+    if (app === "shared" || !fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".css"))) {
+      if (/\.view-header[^{,]*\bh1\b[^{]*\{[^}]*font-size/.test(fs.readFileSync(path.join(dir, f), "utf8"))) hits.push(`${app}/public/${f}`);
+    }
+  }
+  assert.deepEqual(hits, []);
+  assert.ok(katalog.includes('id="titelgroesse"') && katalog.includes(".view-header.is-home h1"), "Katalog #titelgroesse");
+  assert.match(playbook, /\*\*Titelgröße\*\* \(seit Welle 3, ID-02\)/);
+});
