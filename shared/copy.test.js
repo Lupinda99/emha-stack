@@ -17,7 +17,11 @@ function fakeEl(tag, text = "") {
     setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null),
     hasAttribute: (k) => k in attrs, removeAttribute(k) { delete attrs[k]; },
     classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
-    querySelector(sel) { return sel === "svg" && /<svg/.test(this.innerHTML) ? {} : null; },
+    querySelector(sel) {
+      if (sel !== "svg" || !/<svg/.test(this.innerHTML)) return null;
+      const el = this;
+      return { set outerHTML(html) { el.innerHTML = el.innerHTML.replace(/<svg[\s\S]*?<\/svg>/, html); } };
+    },
     addEventListener(t, f) { listeners[t] = f; }, removeEventListener(t) { delete listeners[t]; },
     listeners, attrs,
   };
@@ -128,6 +132,74 @@ test("stackReveal: Textelement mit load() — holt einmal, maskiert mit „•�
   assert.equal(bad.shown, false);
   assert.equal(errors[0], "Abgelehnt.");
   bad.destroy();
+});
+
+test("stackReveal: load() hält den Fokus (aria-disabled statt disabled), Klicks während des Ladens zählen nicht", async () => {
+  setup({ clipboard: {} });
+  const mod = require("./copy.js");
+  let release;
+  let loads = 0;
+  const btn = fakeEl("BUTTON");
+  const el = fakeEl("SPAN", "••••••••");
+  const r = mod.stackReveal(btn, el, { load: () => { loads++; return new Promise((res) => { release = res; }); } });
+  btn.listeners.click();
+  assert.equal(btn.disabled, false, "nie disabled — der Fokus bliebe sonst nicht auf dem Knopf");
+  assert.equal(btn.getAttribute("aria-disabled"), "true");
+  btn.listeners.click();
+  assert.equal(loads, 1, "Doppelklick lädt nicht zweimal");
+  release("pw");
+  await wait(0);
+  assert.equal(btn.getAttribute("aria-disabled"), null);
+  assert.equal(r.shown, true);
+  r.destroy();
+});
+
+test("stackReveal: tauscht nur das Zeichen, Wort und Name bleiben; fester aria-label bei reinem Zeichenknopf", async () => {
+  setup({ clipboard: {} });
+  const mod = require("./copy.js");
+  const worded = fakeEl("BUTTON", "Anzeigen");
+  worded.innerHTML = '<svg data-i="eye"></svg> Anzeigen';
+  const r1 = mod.stackReveal(worded, fakeEl("INPUT"));
+  assert.equal(worded.getAttribute("aria-label"), null, "sichtbares Wort ist der Name");
+  await r1.show();
+  assert.equal(worded.innerHTML, '<svg data-i="eye-off"></svg> Anzeigen');
+  r1.destroy();
+  const iconBtn = fakeEl("BUTTON");
+  iconBtn.innerHTML = '<svg data-i="eye"></svg><span class="sr-only"></span>';
+  iconBtn.setAttribute("title", "Passwort anzeigen");
+  const r2 = mod.stackReveal(iconBtn, fakeEl("INPUT"));
+  assert.equal(iconBtn.getAttribute("aria-label"), "Passwort anzeigen");
+  await r2.show();
+  assert.equal(iconBtn.getAttribute("title"), "Verbergen");
+  assert.equal(iconBtn.getAttribute("aria-label"), "Passwort anzeigen", "Name wechselt nicht mit dem Titel");
+  assert.match(iconBtn.innerHTML, /<span class="sr-only"><\/span>$/, "übriger Inhalt bleibt");
+  r2.destroy();
+});
+
+test("stackReveal: ein einziger visibilitychange-Hörer, abgelöste Knöpfe fallen heraus", async () => {
+  const { mod, docListeners } = setup({ clipboard: {} });
+  let adds = 0;
+  const orig = global.document.addEventListener;
+  global.document.addEventListener = (t, f) => { if (t === "visibilitychange") adds++; orig(t, f); };
+  const btns = [];
+  for (let i = 0; i < 5; i++) {
+    const b = fakeEl("BUTTON");
+    btns.push(b);
+    mod.stackReveal(b, fakeEl("INPUT"));
+  }
+  assert.equal(adds, 1, "nur ein Hörer, egal wie oft neu verdrahtet wird");
+  assert.equal(mod.revealed.size, 5);
+  btns.slice(0, 4).forEach((b) => { b.isConnected = false; });
+  const fresh = fakeEl("BUTTON");
+  const input = fakeEl("INPUT");
+  const r = mod.stackReveal(fresh, input);
+  assert.equal(mod.revealed.size, 2, "abgelöste Knöpfe sind entfernt");
+  await r.show();
+  global.document.hidden = true;
+  docListeners.visibilitychange();
+  assert.equal(input.type, "password");
+  r.destroy();
+  assert.equal(mod.revealed.size, 1);
 });
 
 test("Grundregeln: 30 s, Live-Region vorab, keine eigene Zeichnung", () => {

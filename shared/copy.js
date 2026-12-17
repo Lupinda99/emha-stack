@@ -188,6 +188,31 @@
   }
 
   // --- Geheimnis aufdecken -------------------------------------------------------------------
+  // Ein einziger visibilitychange-Hörer für alle Aufdeckungen: Apps zeichnen ihre Listen neu und verdrahten
+  // erneut, ohne destroy() zu rufen — ein Hörer je Aufruf sammelte sich sonst an document an.
+  const revealed = new Set(); // { btn, target, hide }
+  let visibilityWired = false;
+  function prune() {
+    revealed.forEach((r) => { if (r.btn.isConnected === false) revealed.delete(r); });
+  }
+  function onVisibility() {
+    prune();
+    if (document.hidden) revealed.forEach((r) => r.hide());
+  }
+  function track(entry) {
+    prune();
+    revealed.add(entry);
+    if (!visibilityWired && typeof document !== "undefined") {
+      visibilityWired = true;
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+  }
+  // Nur das Zeichen tauschen: sichtbares Wort und sr-only-Beschriftung im Knopf bleiben stehen.
+  function swapSvg(btn, html) {
+    const svg = btn.querySelector("svg");
+    if (svg && html) svg.outerHTML = html;
+  }
+
   function stackReveal(btn, target, options) {
     const opts = options || {};
     const isInput = target && /^(INPUT|TEXTAREA)$/.test(target.tagName);
@@ -203,7 +228,7 @@
       btn.setAttribute("aria-pressed", String(shown));
       btn.setAttribute("title", shown ? TEXT.hide : TEXT.show);
       btn.classList.toggle("active", shown);
-      if (opts.swapIcon !== false && btn.querySelector("svg")) btn.innerHTML = icon(shown ? "eye-off" : "eye", size);
+      if (opts.swapIcon !== false) swapSvg(btn, icon(shown ? "eye-off" : "eye", size));
     }
     function hide() {
       clearTimeout(timer);
@@ -224,7 +249,9 @@
         if (value === null) {
           if (typeof opts.load === "function") {
             busy = true;
-            btn.disabled = true;
+            // Nicht disabled: ein fokussierter Knopf verlöre dabei den Fokus (er fiele auf <body>).
+            btn.setAttribute("aria-disabled", "true");
+            btn.setAttribute("aria-busy", "true");
             try {
               value = String((await opts.load()) ?? "");
             } catch (err) {
@@ -233,7 +260,8 @@
               return;
             } finally {
               busy = false;
-              btn.disabled = false;
+              btn.removeAttribute("aria-disabled");
+              btn.removeAttribute("aria-busy");
             }
           } else {
             value = target.getAttribute("data-secret") || "";
@@ -250,10 +278,18 @@
       if (ms > 0) timer = setTimeout(hide, ms);
       if (typeof opts.onShow === "function") opts.onShow();
     }
-    const onClick = () => (shown ? hide() : show());
-    const onVisibility = () => { if (document.hidden) hide(); };
+    const onClick = () => {
+      if (busy) return;
+      return shown ? hide() : show();
+    };
+    const entry = { btn, target, hide };
     btn.addEventListener("click", onClick);
-    document.addEventListener("visibilitychange", onVisibility);
+    track(entry);
+    // Fester Name: ohne aria-label und ohne sichtbaren Text käme er aus dem wechselnden title
+    // („Verbergen, gedrückt“). So bleibt er „Anzeigen“/„Passwort anzeigen“, aria-pressed trägt den Zustand.
+    if (!btn.hasAttribute("aria-label") && !btn.hasAttribute("aria-labelledby") && !String(btn.textContent || "").trim()) {
+      btn.setAttribute("aria-label", btn.getAttribute("title") || TEXT.show);
+    }
     if (!btn.hasAttribute("aria-pressed")) btn.setAttribute("aria-pressed", "false");
     if (!btn.getAttribute("title")) btn.setAttribute("title", TEXT.show);
     return {
@@ -264,7 +300,7 @@
       destroy() {
         hide();
         btn.removeEventListener("click", onClick);
-        document.removeEventListener("visibilitychange", onVisibility);
+        revealed.delete(entry);
       },
     };
   }
@@ -274,7 +310,7 @@
   stackReveal.MASK = MASK;
   stackReveal.MS = REVEAL_MS;
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, failText, iconOnly, TEXT, MASK, REVEAL_MS, COPIED_MS };
+  if (typeof module !== "undefined" && module.exports) module.exports = { stackCopy, stackReveal, revealed, failText, iconOnly, TEXT, MASK, REVEAL_MS, COPIED_MS };
   if (root && typeof document !== "undefined") {
     root.stackCopy = stackCopy;
     root.stackReveal = stackReveal;
