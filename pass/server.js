@@ -206,7 +206,7 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
       </div>
       <div id="reveal-root" data-id="${escapeHtml(id)}" hidden></div>`;
   return `<!doctype html>
-<html lang="de">
+<html lang="de" data-formal>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

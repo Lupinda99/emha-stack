@@ -181,7 +181,7 @@ async function uploadExcelFile(url, file) {
   let data = null;
   try { data = await res.json(); } catch { /* z. B. HTML-Fehlerseite des Proxys */ }
   if (res.status === 413) throw new Error("Die Datei ist zu groß.");
-  if (!res.ok || !data) throw apiError(res, data);
+  if (!res.ok || !data) throw friendlyFetchError.httpError(res, data);
   return data;
 }
 
@@ -580,7 +580,7 @@ async function renderScanImportStep1(container, customerId, rt) {
       const res = await fetchRaw(`/api/customers/${customerId}/general-devices/import-preview`, { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.needsLocation) throw new Error("Bitte zuerst einen Standort auswählen.");
-      if (!res.ok) throw apiError(res, data);
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       const total = (data.newRows || []).length + (data.changedRows || []).length + (data.unchangedCount || 0);
       if (total === 0) {
         document.getElementById("scan-filename").textContent = file.name;
@@ -854,7 +854,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
       const res = await fetchRaw(`/api/customers/${customerId}/combined-import/preview`, { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.needsLocation) throw new Error("Bitte zuerst einen Standort auswählen.");
-      if (!res.ok) throw apiError(res, data);
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       renderCombinedImportStep2(container, customerId, rt, data);
     } catch (err) {
       stackDialog.fieldError(errorScope(document.getElementById("ci-error")), err.message);

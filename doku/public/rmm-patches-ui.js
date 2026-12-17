@@ -173,7 +173,7 @@ async function mountAgentReleases(container) {
     let res;
     try { res = await fetchRaw("/api/rmm/agent-releases", { method: "POST", body: fd }); } catch (e) { stackDialog.fieldError(errorScope(err), e.message); return; }
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) { stackDialog.fieldError(errorScope(err), apiError(res, body).message); return; }
+    if (!res.ok) { stackDialog.fieldError(errorScope(err), friendlyFetchError.httpError(res, body).message); return; }
     mountAgentReleases(container);
   });
 }

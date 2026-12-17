@@ -44,7 +44,7 @@ const ICONS = {
 
 function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME }) {
   return `<!doctype html>
-<html lang="de">
+<html lang="de" data-formal>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">

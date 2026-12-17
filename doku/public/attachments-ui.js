@@ -171,7 +171,7 @@ function mountAttachments(el, options) {
         const fd = new FormData();
         fd.append("file", file);
         const res = await fetchRaw(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
-        if (!res.ok) throw apiError(res, await res.json().catch(() => ({})));
+        if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
         setStatus(`„${file.name}" hinzugefügt.`, false);
         await reload();
       } catch (err) {

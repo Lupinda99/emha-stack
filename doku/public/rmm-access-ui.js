@@ -159,7 +159,7 @@ function renderFilesTool(panel, agent) {
         method: "POST", headers: { "Content-Type": "application/octet-stream", ...sign }, body: file,
       });
       let body = await res.json().catch(() => ({}));
-      if (!res.ok) throw apiError(res, body);
+      if (!res.ok) throw friendlyFetchError.httpError(res, body);
       if (res.status === 202 && body.status === "awaiting_signature" && body.signing && window.dokuSign) {
         status.textContent = "Bitte mit Windows Hello oder dem Sicherheitsschlüssel signieren …";
         body = await window.dokuSign.complete(body);

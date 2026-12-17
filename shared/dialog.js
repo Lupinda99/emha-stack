@@ -499,8 +499,10 @@
   //   friendlyFetchError(null, res, data)  Antwort mit !res.ok; data = gelesener JSON-Körper (optional)
   //   friendlyFetchError(err)              Error mit .status/.data aus einem api()-Helfer geht auch
   //   throw friendlyFetchError.httpError(res, data)   fertiges Error-Objekt mit .status und .data
-  // Eine Meldung des Servers (data.error / data.message) gewinnt, außer bei 401 und 502–504: dort
-  // stammt der Körper meist vom Proxy und sagt nichts.
+  // Eine Meldung des Servers (data.error / data.message) gewinnt, außer bei 401. Bei 502–504 nur, wenn
+  // die Antwort App-JSON mit eigenem Text ist (z. B. „Das Benutzerverzeichnis ist gerade nicht
+  // erreichbar“); der Proxy liefert dort keinen oder keinen lesbaren Körper → allgemeiner Neustart-Satz.
+  // Endkundenseiten (<html data-formal>) bekommen die Sie-Fassung (FETCH_TEXT_FORMAL).
   const FETCH_TEXT = {
     network: "Keine Verbindung zum Server – oder die Anmeldung ist abgelaufen. Bitte die Seite neu laden und es noch einmal versuchen.",
     session: "Deine Anmeldung ist abgelaufen. Bitte die Seite neu laden und dich erneut anmelden.",
@@ -514,6 +516,22 @@
     other: (status) => `Die Anfrage ist fehlgeschlagen (${status}).`,
     unexpected: "Etwas ist schiefgelaufen. Bitte die Seite neu laden; bleibt es dabei, Bescheid geben.",
   };
+  // Sie-Fassung für Endkundenseiten (portal, öffentliche Formulare): gleiche Schlüssel, nur gesiezt.
+  const FETCH_TEXT_FORMAL = {
+    ...FETCH_TEXT,
+    network: "Keine Verbindung zum Server – oder Ihre Anmeldung ist abgelaufen. Bitte laden Sie die Seite neu und versuchen Sie es noch einmal.",
+    session: "Ihre Anmeldung ist abgelaufen. Bitte laden Sie die Seite neu und melden Sie sich erneut an.",
+    restart: "Der Dienst startet gerade neu oder ist kurz nicht erreichbar. Bitte versuchen Sie es in einigen Sekunden noch einmal.",
+    forbidden: "Dafür fehlen Ihnen die Rechte.",
+    tooMany: "Zu viele Anfragen in kurzer Zeit. Bitte warten Sie einen Moment und versuchen Sie es dann noch einmal.",
+    server: (status) => `Der Server hat einen Fehler gemeldet (${status}). Bitte versuchen Sie es noch einmal; bleibt es dabei, melden Sie sich bei uns.`,
+    unexpected: "Etwas ist schiefgelaufen. Bitte laden Sie die Seite neu; bleibt es dabei, melden Sie sich bei uns.",
+  };
+  // Die Fassung wird bei jedem Aufruf gewählt (das Attribut kann nach dem Laden von dialog.js gesetzt werden).
+  function fetchTexts() {
+    const html = root.document && root.document.documentElement;
+    return html && typeof html.hasAttribute === "function" && html.hasAttribute("data-formal") ? FETCH_TEXT_FORMAL : FETCH_TEXT;
+  }
   const PROGRAM_ERRORS = ["TypeError", "ReferenceError", "RangeError", "SyntaxError"];
   // Texte, die nichts sagen und deshalb ersetzt werden (aus dem Browser oder alten api()-Helfern).
   const RAW_ERROR_RE = /^(failed to fetch|fetch failed|networkerror.*|network error|load failed|network request failed|the network connection was lost|the internet connection appears to be offline|fehler|error|fehler \(\d{3}\)|http-\d{3}|session|internal server error|bad gateway|service unavailable|gateway time-?out)\.?$/i;
@@ -524,14 +542,17 @@
     return t && !RAW_ERROR_RE.test(t) ? t : "";
   }
   function friendlyFetchError(err, res, data) {
+    const FETCH_TEXT = fetchTexts();
     const e = err || null;
     const r = res || (e && typeof e.status === "number" ? { status: e.status, type: e.type } : null);
     const body = data !== undefined ? data : e && e.data;
     if (r) {
       const status = Number(r.status) || 0;
       if (r.type === "opaqueredirect" || status === 401) return FETCH_TEXT.session;
-      if (status >= 502 && status <= 504) return FETCH_TEXT.restart;
       const own = serverMessage(body);
+      // 502–504: nur ein Text aus dem gelesenen JSON-Körper gilt (die App hat geantwortet); err.message
+      // allein reicht nicht – das kann ein „Bad Gateway“-Satz eines alten Helfers sein.
+      if (status >= 502 && status <= 504) return own || FETCH_TEXT.restart;
       if (own) return own;
       // Error mit .status, aber ohne .data (`throw Object.assign(new Error(data.error), { status })`):
       // der Servertext steckt in err.message und gewinnt ebenso vor den festen Statustexten.
@@ -563,6 +584,7 @@
     return error;
   };
   friendlyFetchError.TEXT = FETCH_TEXT;
+  friendlyFetchError.TEXT_FORMAL = FETCH_TEXT_FORMAL;
 
   // --- Ladewort (TX-14) ----------------------------------------------------------------------
   // Ein Wort für „wird geladen“ im ganzen Stack, mit echtem Auslassungszeichen:

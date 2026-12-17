@@ -652,15 +652,6 @@ function errorScope(slot) {
   return (el && (el.closest("form") || el.closest(".dialog-card, .card, section") || el.parentElement)) || document;
 }
 
-// Fehlerobjekt zu einer Antwort mit !res.ok (TX-03): verständlicher Satz, status/data bleiben dran.
-// 502–504 mit JSON-Körper stammen von doku selbst (z. B. „Versand fehlgeschlagen: …“, Fernsteuerung nicht
-// eingerichtet), nicht vom Proxy: dieser Satz sagt mehr als der allgemeine Neustart-Hinweis.
-function apiError(res, data) {
-  const err = friendlyFetchError.httpError(res, data);
-  if (res.status >= 502 && res.status <= 504 && data && typeof data.error === "string" && data.error.trim()) err.message = data.error.trim();
-  return err;
-}
-
 // fetch für Uploads/Downloads, die nicht über api() laufen: ein Netzfehler wird zum verständlichen Satz.
 async function fetchRaw(url, opts) {
   try {
@@ -686,7 +677,7 @@ async function api(path, opts) {
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   // status/data bleiben am Error: manche 409 tragen ein Angebot (z. B. „Agent ersetzen?", P0-4).
-  if (!res.ok) throw apiError(res, data);
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
   // Wartet auf die Signatur des Technikers: hier signieren (WebAuthn) und dem Aufrufer die Antwort geben,
   // die die Route ohne Signatur geliefert hätte — jede Ansicht bekommt den Signierfluss ohne eigenen Code.
   if (res.status === 202 && data && data.status === "awaiting_signature" && data.signing && window.dokuSign) {

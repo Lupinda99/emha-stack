@@ -661,7 +661,7 @@
     try {
       const res = await fetchRaw(`/api/starter/drafts/${S.id}/import-workbook`, { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw apiError(res, data);
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       S.payload = obj(data.payload);
       S.secrets = obj(data.secrets);
       S.version = data.version;

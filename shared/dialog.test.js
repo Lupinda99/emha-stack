@@ -188,11 +188,52 @@ test("TX-03: friendlyFetchError — Netz, Neustart, Sitzung, Servertext, Sonstig
   assert.equal(friendlyFetchError(new TypeError("Load failed")), T.network);
   assert.equal(friendlyFetchError(new TypeError("The network connection was lost.")), T.network);
   assert.equal(friendlyFetchError(new TypeError("fetch failed")), T.network);
-  const e = friendlyFetchError.httpError({ status: 503 }, { error: "x" });
+  const e = friendlyFetchError.httpError({ status: 503 }, { error: "Service Unavailable" });
   assert.ok(e instanceof Error);
   assert.equal(e.status, 503);
   assert.equal(e.message, T.restart);
   for (const text of [T.network, T.session, T.restart, T.server(500), T.unexpected]) assert.doesNotMatch(text, /^Fehler\b/, "kein nacktes „Fehler“");
+});
+
+test("TX-03 Nachzug: bei 502–504 bleibt der eigene JSON-Text der App, sonst der Neustart-Satz", () => {
+  const T = friendlyFetchError.TEXT;
+  const own = "Das Benutzerverzeichnis ist gerade nicht erreichbar. Bitte später erneut versuchen.";
+  assert.equal(friendlyFetchError(null, { status: 502 }, { error: own }), own);
+  assert.equal(friendlyFetchError(null, { status: 503 }, { message: "Kein Schlüssel für Geheimnisse eingerichtet." }), "Kein Schlüssel für Geheimnisse eingerichtet.");
+  const e = friendlyFetchError.httpError({ status: 504 }, { error: "Versand fehlgeschlagen: Zeitüberschreitung." });
+  assert.equal(e.message, "Versand fehlgeschlagen: Zeitüberschreitung.");
+  assert.equal(friendlyFetchError(e), e.message, "Error mit .data aus api(): derselbe Text");
+  // Proxy: kein Körper, leerer Körper, nichtssagender Text → allgemeiner Satz.
+  assert.equal(friendlyFetchError(null, { status: 502 }), T.restart);
+  assert.equal(friendlyFetchError(null, { status: 502 }, {}), T.restart);
+  assert.equal(friendlyFetchError(null, { status: 504 }, { error: "Gateway Timeout" }), T.restart);
+  // Nur der Körper zählt, nicht err.message (alter Helfer mit „Server weg“).
+  assert.equal(friendlyFetchError(Object.assign(new Error("Server weg"), { status: 503 })), T.restart);
+  // 401 bleibt fest, auch mit eigenem Text.
+  assert.equal(friendlyFetchError(null, { status: 401 }, { error: "Bitte anmelden." }), T.session);
+});
+
+test("TX-03 Nachzug: Sie-Fassung über <html data-formal> (Endkundenseiten), sonst du", () => {
+  const F = friendlyFetchError.TEXT_FORMAL;
+  const T = friendlyFetchError.TEXT;
+  assert.deepEqual(Object.keys(F).sort(), Object.keys(T).sort(), "gleiche Schlüssel");
+  for (const k of Object.keys(F)) {
+    const text = typeof F[k] === "function" ? F[k](500) : F[k];
+    assert.doesNotMatch(text, /\b(du|dir|dich|dein\w*)\b/i, `${k} ist gesiezt`);
+  }
+  assert.match(T.session, /Deine/);
+  const prev = globalThis.document;
+  try {
+    let formal = true;
+    globalThis.document = { documentElement: { hasAttribute: (n) => n === "data-formal" && formal } };
+    assert.equal(friendlyFetchError(null, { status: 401 }), F.session);
+    assert.equal(friendlyFetchError(new TypeError("Failed to fetch")), F.network);
+    assert.equal(friendlyFetchError(null, { status: 500 }), F.server(500));
+    formal = false;
+    assert.equal(friendlyFetchError(null, { status: 401 }), T.session, "ohne Attribut wieder du");
+  } finally {
+    globalThis.document = prev;
+  }
 });
 
 test("TX-14: ein Ladewort mit echtem Auslassungszeichen", () => {
