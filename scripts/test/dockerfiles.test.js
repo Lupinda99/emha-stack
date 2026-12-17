@@ -152,3 +152,11 @@ test("stack_aktualisieren übergibt die Git-Kennung als BUILD_ID an den Build", 
   const lib = fs.readFileSync(path.join(ROOT, "scripts", "install", "lib.sh"), "utf8");
   assert.match(lib, /compose build -q --build-arg "BUILD_ID=\$\(git rev-parse --short=12 "\$nachher"\)"/);
 });
+
+test("stack_aktualisieren erzeugt remote neu, wenn sich remote/ geändert hat (Design nur beim Start)", () => {
+  const lib = fs.readFileSync(path.join(ROOT, "scripts", "install", "lib.sh"), "utf8");
+  const fn = lib.slice(lib.indexOf("stack_aktualisieren() {"));
+  assert.match(fn, /grep -qx 'remote'; then[\s\S]*?compose up -d --force-recreate remote/);
+  const init = fs.readFileSync(path.join(ROOT, "remote", "emha-init.sh"), "utf8");
+  assert.match(init, /\/emha-theme\/theme\.css/, "emha-init.sh liest das Design beim Start — sonst ist das Neuerzeugen überflüssig");
+});

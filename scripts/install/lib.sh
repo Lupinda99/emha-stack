@@ -795,6 +795,15 @@ stack_aktualisieren() {
     compose up -d $dienste
   fi
 
+  # remote (MeshCentral) erzeugt sein Fenster-Design (theme.css/theme.js aus remote/theme, Bind-Mount)
+  # nur beim Containerstart in remote/emha-init.sh. Ändert sich nur remote/theme oder emha-init.sh,
+  # bleibt das Image gleich und „up -d“ lässt den Container stehen — der alte Look bliebe live
+  # (Schlussreview Design-Welle 2). Neu erzeugen trennt laufende Fernsitzungen kurz, deshalb nur dann.
+  if printf '%s\n' "$bereiche" | grep -qx 'remote'; then
+    schritt "remote neu erzeugen (Design und Startskript werden nur beim Start übernommen)"
+    compose up -d --force-recreate remote
+  fi
+
   if printf '%s\n' "$bereiche" | grep -qx 'docker-compose.yml'; then
     schritt "Compose-Datei geändert: alle Dienste abgleichen"
     compose up -d --remove-orphans
