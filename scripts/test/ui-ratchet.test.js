@@ -62,6 +62,23 @@ test("Zählhilfen: Regeln auf rohe Elemente, Tags mit ${…}", () => {
   assert.deepEqual(L.openTags('<button class="btn-icon" ${a ? `aria-label="${b}"` : ""}>x', "button"), ['<button class="btn-icon" ${a ? `aria-label="${b}"` : ""}>']);
 });
 
+test("Nachzug: Selektoren nur an Kommas auf Klammerebene 0 teilen – kein Fehlalarm bei :where(a, b)", () => {
+  assert.deepEqual(L.splitSelectors(".x :where(input, select), td"), [".x :where(input, select)", "td"]);
+  assert.deepEqual(L.splitSelectors('a[title="x, y"], .b:not(.c, .d)'), ['a[title="x, y"]', ".b:not(.c, .d)"]);
+  assert.equal(L.rawElementRules(".filter-bar :where(input, select) { min-height: 44px; }"), 0, "früher Fehlalarm: „select)“ sah aus wie ein rohes Element");
+  assert.equal(L.rawElementRules(".x :is(a, b), table { y: 1 }"), 1, "ein echtes rohes Element in der Liste zählt weiter");
+});
+
+test("Nachzug: Ladetexte mit eigenem Wortlaut in abweichender Form zählen, „Lädt <was> …“ nicht", () => {
+  const n = (s) => L.ladetextCount(s);
+  for (const bad of ["Lädt …", "Wird geladen", "Laden …", "Lade Feiertage …", "Lade 3 Dateien hoch...", "Lädt Geräte...", "Standorte werden geladen…", "Übersicht wird geladen.", "Cockpit lädt …", "Fristen laden …"]) {
+    assert.equal(n(`x = "${bad}";`), 1, bad);
+  }
+  for (const ok of ["Lädt Geräte …", "Lädt den Stand Ihrer Anfrage …", "Laden fehlgeschlagen", "Datei hochladen", "Neu laden", "Seite neu laden und es noch einmal versuchen.", "heruntergeladen", "wird gerade erzeugt"]) {
+    assert.equal(n(`x = "${ok}";`), 0, ok);
+  }
+});
+
 test("Kommentar-Entferner: „/*“ in //-Kommentar, String oder Regex öffnet keinen Block", () => {
   const src = [
     "// Läuft über /api/*, das …",

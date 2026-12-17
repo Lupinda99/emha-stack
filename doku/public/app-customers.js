@@ -10,7 +10,7 @@ let kundenShowInactive = false;
 // Zellen der Kundentabelle (Design-Runde 2). Status nie nur farbig — jede Angabe trägt ihr Wort
 // oder ihre Einheit, und die Zeichen ✕ / ! / i stehen zusätzlich davor (Bauregel 21). Solange
 // die Zahlen nachladen, steht ein Gedankenstrich mit Klartext für Screenreader.
-const KUNDEN_PENDING = `<span class="muted" aria-hidden="true">…</span><span class="sr-only">wird geladen</span>`;
+const KUNDEN_PENDING = `<span class="muted" aria-hidden="true">…</span><span class="sr-only">${stackText.LOADING}</span>`;
 function kundenDevicesCell(risk) {
   if (!risk) return KUNDEN_PENDING;
   if (!risk.agentsTotal) return `<span class="muted">kein Agent</span>`;

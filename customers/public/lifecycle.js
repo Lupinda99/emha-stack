@@ -22,7 +22,7 @@ function lifecycleHref(link) {
 function onboardingSlotHtml() {
   return `<section class="card" id="onboarding-card" data-fold="onboarding" aria-labelledby="onboarding-heading">
       <div class="card-head"><h2 id="onboarding-heading">Einrichtung</h2><span class="muted small" id="onboarding-note" role="status"></span></div>
-      <div id="onboarding-body"><div class="loading-state" role="status"><span class="sr-only">Einrichtung lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
+      <div id="onboarding-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Einrichtung …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
     </section>`;
 }
 
@@ -158,7 +158,7 @@ function exportFoldHtml(c) {
       <summary>Abbau und Export-Paket <span class="fold-count" id="export-count"></span></summary>
       <div class="fold-body">
         <p class="muted small">Ein Paket mit den Daten dieses Kunden aus allen Apps (Tickets, IT-Dokumentation ohne Passwörter, Wissen, Runbooks, Notfallhandbuch, Freigaben, Monitoring) als ZIP mit Prüfsummen. Nur für Administratoren, 24 Stunden abrufbar, jede Erstellung und jeder Download steht im Änderungsprotokoll.${doku ? ` Die Abbau-Checkliste (Agenten, Profile, Übergabe) führt doku: <a href="${escapeHtml(doku)}">Kunde in doku öffnen</a> → „Kunde abbauen“.` : ""}</p>
-        <div id="export-body"><div class="loading-state" role="status"><span class="sr-only">Export-Pakete laden …</span><div class="skeleton-line"></div></div></div>
+        <div id="export-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Export-Pakete …</span><div class="skeleton-line"></div></div></div>
       </div>
     </details>`;
 }

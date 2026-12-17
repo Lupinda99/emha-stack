@@ -162,6 +162,25 @@ function openTags(src, names) {
   return out;
 }
 
+/** Selektorliste an Kommas auf Klammerebene 0 teilen: „.x :where(input, select), td“ → [".x :where(input, select)", "td"].
+ *  Kommas in :where()/:is()/:not()/:has() und in Attributwerten ([title="a, b"]) trennen nicht. */
+function splitSelectors(sel) {
+  const out = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < sel.length; i++) {
+    const c = sel[i];
+    if (quote) { if (c === "\\") i++; else if (c === quote) quote = ""; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "(" || c === "[") depth++;
+    else if ((c === ")" || c === "]") && depth > 0) depth--;
+    else if (c === "," && depth === 0) { out.push(sel.slice(start, i).trim()); start = i + 1; }
+  }
+  out.push(sel.slice(start).trim());
+  return out.filter(Boolean);
+}
+
 /** CSS-Regeln mit Selektor auf rohe Elemente (table, h2 …), ohne @keyframes/@font-face. */
 function rawElementRules(css) {
   let s = stripCssComments(css);
@@ -181,10 +200,25 @@ function rawElementRules(css) {
   for (const m of s.matchAll(/([^{}]+)\{/g)) {
     const sel = m[1].trim();
     if (!sel || sel.startsWith("@")) continue;
-    const parts = sel.split(",").map((x) => x.trim());
+    const parts = splitSelectors(sel);
     if (parts.some((p) => /^(?!html\b)[a-z][a-z0-9]*(?![\w-])/.test(p))) n++;
   }
   return n;
+}
+
+// Ladetexte: das Wort selbst („Lädt …“, „Wird geladen“, „Laden …“) gehört in stackText.LOADING. Eigener
+// Wortlaut ist erlaubt, wenn er mehr sagt („Lädt Geräte …“) – aber in derselben Form wie die Konstante:
+// „Lädt <was> …“ mit echtem Auslassungszeichen. Gezählt werden deshalb auch die abweichenden Formen
+// „Lade <was> …“, „<was> lädt/laden …“, „<was> wird/werden geladen“ und „Lädt <was>...“ (drei Punkte).
+const LADETEXT = [
+  /Lädt\s?(?:\.\.\.|…)|Wird geladen|(?<![\w-])Lade(?:n)?\s?(?:\.\.\.|…)/g,
+  /(?<![\w-])Lade\s+[^"'<>`\n…]{1,40}?(?:\.\.\.|…)/g,
+  /(?<![\w-])Lädt\s+[^"'<>`\n.…]{1,40}?\.\.\./g,
+  /(?<![\w-])(?:wird|werden) (?:gerade )?geladen(?![\w-])/g,
+  /[\wäöüÄÖÜß-]+ (?:lädt|laden)\s?(?:\.\.\.|…)/g,
+];
+function ladetextCount(s) {
+  return LADETEXT.reduce((n, re) => n + (s.match(re)?.length || 0), 0);
 }
 
 // --- Klassen aus tokens.css und Katalog --------------------------------------------------------------
@@ -328,7 +362,7 @@ const CHECKS = {
     count: (s, r) =>
       r === "shared/dialog.js" || isCatalog(r)
         ? 0
-        : s.split("\n").filter((l) => !/\bLOADING\b/.test(l)).join("\n").match(/Lädt\s?(?:\.\.\.|…)|Wird geladen|(?<![\w-])Lade(?:n)?\s?(?:\.\.\.|…)/g)?.length || 0,
+        : ladetextCount(s.split("\n").filter((l) => !/\bLOADING\b/.test(l)).join("\n")),
     probe: { ext: /\.js$/, add: '\nel.textContent = "Lädt...";\n' },
   },
   "zustand-alt": {
@@ -419,4 +453,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
+module.exports = { splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };

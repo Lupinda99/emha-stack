@@ -290,7 +290,7 @@
     // Nur noch der Kundenkontext steht als Zeile über der Übersicht — die Zahlen stehen je Bereich.
     const summary = $("attention-summary");
     summary.hidden = queue.loaded && (!queue.available || !activeCustomer);
-    summary.textContent = !queue.loaded ? "Übersicht wird geladen."
+    summary.textContent = !queue.loaded ? "Lädt Übersicht …"
       : activeCustomer ? "Kunde: " + (activeCustomer.name || activeCustomer.id) : "";
     const degraded = $("worklist-degraded");
     degraded.replaceChildren();

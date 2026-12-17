@@ -94,7 +94,7 @@
   }
 
   function openTicketsWord(tickets) {
-    if (tickets === undefined) return "wird geladen …";
+    if (tickets === undefined) return "Lädt Tickets …";
     if (!tickets || tickets.available === false) return "nicht verfügbar";
     return String((tickets.open || []).length);
   }

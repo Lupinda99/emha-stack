@@ -175,7 +175,7 @@ function openEditRackDialog(rack) {
     <form id="rack-edit-form">
       <label for="re-name">Name / Standort im Gebäude</label>
       <input id="re-name" name="name" type="text" required autofocus value="${escapeHtml(rack.name)}">
-      <div id="re-location-slot"><p class="hint" role="status">Standorte werden geladen…</p></div>
+      <div id="re-location-slot"><p class="hint" role="status">Lädt Standorte …</p></div>
       <label for="re-height">Höhe (HE)</label>
       <input id="re-height" name="height_u" type="number" min="1" max="60" value="${rack.height_u}" required>
       <div id="re-error" class="form-error field-error"></div>

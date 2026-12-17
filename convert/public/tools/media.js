@@ -300,7 +300,7 @@
   }
 
   async function uploadBatch(files) {
-    renderBusy(`Lade ${files.length} Dateien hoch...`);
+    renderBusy(`Lädt ${files.length} ${files.length === 1 ? "Datei" : "Dateien"} hoch …`);
     try {
       const res = await apiUpload("/api/upload-batch", { files });
       const data = await res.json();

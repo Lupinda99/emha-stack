@@ -999,7 +999,7 @@ async function renderCustomerDetail(id) {
           <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Modulen</span><span id="events-filter"></span></div>
           <div id="events-body">${paused
             ? `<p class="muted">Im Papierkorb — Ereignisse ausgesetzt.</p>`
-            : `<div class="loading-state" role="status"><span class="sr-only">Ereignisse laden …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
+            : `<div class="loading-state" role="status"><span class="sr-only">Lädt Ereignisse …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
         </section>
       </aside>
     </div>
@@ -1007,8 +1007,8 @@ async function renderCustomerDetail(id) {
       ${paused ? "" : `<details class="fold" id="tools-fold">
         <summary>Alle Werkzeuge <span class="fold-count" id="tools-count"></span></summary>
         <div class="fold-body">
-          <p class="muted small" id="cockpit-note">wird geladen …</p>
-          <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
+          <p class="muted small" id="cockpit-note">${stackText.LOADING}</p>
+          <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Cockpit …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
         </div>
       </details>`}
       ${me.isAdmin && !c.purgedAt ? exportFoldHtml(c) : ""}
@@ -1301,7 +1301,7 @@ function fristenCardHtml() {
               <select id="dl-days">${FRISTEN.RANGES.map((d) => `<option value="${d}"${d === 90 ? " selected" : ""}>nächste ${d} Tage</option>`).join("")}</select>
             </div>
           </div>
-          <div id="deadlines-body"><div class="loading-state" role="status"><span class="sr-only">Fristen laden …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
+          <div id="deadlines-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Fristen …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
         </section>`;
 }
 

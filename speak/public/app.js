@@ -897,7 +897,7 @@ async function updateHolidayPreview() {
     el.innerHTML = "";
     return;
   }
-  el.innerHTML = `<p class="muted">Lade Feiertage …</p>`;
+  el.innerHTML = `<p class="muted">Lädt Feiertage …</p>`;
   try {
     const data = await fetchJson(`/api/holidays?state=${encodeURIComponent(holidayForm.state)}&year=${encodeURIComponent(holidayForm.year)}`);
     el.innerHTML = `<p class="muted">${data.items.length} Feiertage: ${data.items.map((h) => escapeHtml(h.name)).join(", ")}</p>`;
@@ -1432,7 +1432,7 @@ function renderMusikSection(panel) {
     if (musikScope.customerId) form.append("customerId", musikScope.customerId);
     form.append("file", file);
     btn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Lade hoch …</p>`;
+    resultEl.innerHTML = `<p class="muted">Lädt hoch …</p>`;
     try {
       const res = await fetch("/api/music-beds", { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));

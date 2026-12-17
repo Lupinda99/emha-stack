@@ -1289,7 +1289,7 @@ function visibilityLabel(e) {
 // styles.css) -- resultsEl trägt bereits aria-busy="true", das allein reicht als Ansage nicht immer.
 function renderResultsSkeleton() {
   const rows = Array.from({ length: 4 }, () => `<div class="result-item skeleton-row" aria-hidden="true"></div>`).join("");
-  resultsEl.innerHTML = `<span class="sr-only" role="status">Ergebnisse werden geladen…</span>${rows}`;
+  resultsEl.innerHTML = `<span class="sr-only" role="status">Lädt Ergebnisse …</span>${rows}`;
 }
 
 // Kompakte Trefferzeilen (Design-Runde 2): Zeile 1 Titel, Kategorie, Kunde/Tags/Prüfung fällig
