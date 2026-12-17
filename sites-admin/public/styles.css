@@ -2,7 +2,7 @@
    .btn/.btn-icon/.badge/.data-table/.dialog-card kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-main { padding: var(--space-5) var(--space-4); }
+#view { padding: var(--space-5) var(--space-4); }
 
 .lede { margin-bottom: var(--space-6); }
 .lede h1 { font-size: var(--fs-xl); margin: 0 0 var(--space-1); }
@@ -10,7 +10,7 @@ main { padding: var(--space-5) var(--space-4); }
 
 #create-card { margin-bottom: var(--space-6); }
 
-table.data-table td, table.data-table th { vertical-align: middle; }
+.data-table th, .data-table td { vertical-align: middle; }
 
 /* Platzhalter bleibt lesbar -- nur der eingegebene Wert (Passwort, Link) ist mono, der Hinweistext
    davor nicht (Credential-Regel 4, Re-Audit Design-Runde 2). */
@@ -25,7 +25,7 @@ table.data-table td, table.data-table th { vertical-align: middle; }
    .badge/.data-table-Bausteine selbst kommen aus shared/tokens.css -- hier nur das Rasterlayout,
    keine eigene Kopie dieser Komponenten. auto-fit statt einer festen Spaltenzahl, damit ein
    viertes Feld nicht in eine eigene, halb leere Reihe faellt. */
-tr.detail-row > td { padding: 0; border-top: none; }
+.sites-list > tbody > .detail-row > td { padding: 0; border-top: none; }
 .manage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
