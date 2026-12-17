@@ -23,7 +23,7 @@ function page({ allowed = [] } = {}) {
     can: (p) => allowed.includes(p),
     meState: { canWrite: true },
     // Wie app.js: die Kontaktangabe eines Agenten bzw. eines Doku-Geräts ohne Agent.
-    agentContact: () => ({ dot: "is-ok", label: "Online" }),
+    agentContact: () => ({ dot: "st-ok", label: "Online" }),
     deviceStatus: (d) => (d.last_seen_at ? { dot: "is-stale", label: "Zuletzt vor 7 Stunden" } : { dot: "is-never", label: "Noch nie gemeldet" }),
     moduleUrlDF: () => "#/tickets",
     setHeaderPath: () => {},

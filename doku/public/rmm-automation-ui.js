@@ -409,7 +409,7 @@ async function renderScriptDetail(view, id) {
   if (hint) {
     api(`/api/rmm/script-library/${encodeURIComponent(s.library_id)}`).then((entry) => {
       if (entry.version > s.library_version) {
-        hint.innerHTML = `<section class="card is-warn mt-4">
+        hint.innerHTML = `<section class="card st-warn mt-4">
           <div class="justify-between cluster">
             <span>${rmmStatusBadge("warn", "Neue Bibliotheksversion verfügbar")} Bibliothek „${escapeHtml(entry.name)}" ist jetzt bei Version ${entry.version} (übernommen: ${s.library_version}).</span>
             <a class="btn btn-ghost btn-sm" href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">Unterschied ansehen</a>

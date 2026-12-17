@@ -721,7 +721,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
       <div class="netz-stamm-head card-head">
         <h2 class="doku-subsection-title" id="netz-stamm-title">Stammdaten <span class="muted netz-stamm-count">${filled} von ${NETWORK_OVERVIEW_LAYOUT.length} Feldern ausgefüllt</span></h2>
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="netz-edit-btn">Bearbeiten</button>` : ""}
-        <span id="no-saved" class="status-ok" role="status" hidden><span aria-hidden="true">✓</span> Gespeichert</span>
+        <span id="no-saved" class="st-text st-ok" role="status" hidden><span aria-hidden="true">✓</span> Gespeichert</span>
       </div>
       <div class="netz-stamm-groups">
         ${NETWORK_OVERVIEW_GROUPS.map(

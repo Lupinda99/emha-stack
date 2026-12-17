@@ -422,8 +422,8 @@ function formatDateDe(dateStr) {
 function expiryClass(dateStr) {
   if (!dateStr) return "";
   const days = Math.round((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-  if (days <= 14) return "status-fail";
-  if (days <= 30) return "status-warn";
+  if (days <= 14) return "st-text st-crit";
+  if (days <= 30) return "st-text st-warn";
   return "";
 }
 
@@ -510,7 +510,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <span aria-current="page">${escapeHtml(customer.name)}</span></div>
         <h1>${escapeHtml(customer.name)}${customer.number ? `<span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${
-          customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""
+          customer.active === false ? ` <span class="st-text st-crit kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""
         }</h1>
       </div>
       <div class="cluster">

@@ -27,9 +27,9 @@ function swuPlural(n, one, many) {
 function swuPackageCountsHtml(p) {
   const parts = [];
   if (p.open) parts.push(`${p.open} ausstehend`);
-  if (p.failed) parts.push(`<span class="status-fail"><span aria-hidden="true">✕</span> ${p.failed} fehlgeschlagen</span>`);
+  if (p.failed) parts.push(`<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${p.failed} fehlgeschlagen</span>`);
   if (p.installing) parts.push(`${p.installing} läuft`);
-  if (p.updated) parts.push(`<span class="status-ok"><span aria-hidden="true">✓</span> ${p.updated} aktualisiert</span>`);
+  if (p.updated) parts.push(`<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${p.updated} aktualisiert</span>`);
   return parts.join(" · ") || "–";
 }
 
@@ -130,13 +130,13 @@ function swuFactsHtml(data) {
     <div><dt>Ausschlussliste</dt><dd>${list(p.block)}</dd></div>
     <div><dt>Neustart</dt><dd>${escapeHtml(p.reboot)} — nie erzwungen</dd></div>
     <div><dt>Alarm</dt><dd>nach ${escapeHtml(String(p.alertAfter))} Fehlschlägen in Folge</dd></div>`}
-    <div><dt>Notbremse</dt><dd>${data.brake ? `<span class="status-fail"><span aria-hidden="true">✕</span> gezogen — nichts wird installiert</span>` : `<span class="status-ok"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
+    <div><dt>Notbremse</dt><dd>${data.brake ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> gezogen — nichts wird installiert</span>` : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> nicht gezogen</span>`}</dd></div>
   </dl>`;
 }
 
 // Kennzahl als Knopf (tokens.css .kpi): schaltet auf die passende Ansicht darunter um.
 function swuKpiHtml({ label, value, sub, tone, view }) {
-  return `<button type="button" class="kpi${tone ? ` is-${tone}` : ""}" data-swu-view="${view}">
+  return `<button type="button" class="kpi${tone ? ` ${tone}` : ""}" data-swu-view="${view}">
     <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
     <span class="kpi-label">${escapeHtml(label)}</span>
     ${sub ? `<span class="kpi-meta">${escapeHtml(sub)}</span>` : ""}
@@ -167,8 +167,8 @@ async function mountSwUpdates(el, customerId, { view = "pakete" } = {}) {
       </div></header>
     <p class="mt-0 text-sm measure muted">Programme wie Browser, 7-Zip oder PDF-Anzeige über WinGet aktuell halten — nur Pakete aus der WinGet-Quelle, mit Ringen, Wartungsfenster und Notbremse wie bei Windows Update. Die Liste kommt einmal am Tag von jedem Gerät.</p>
     <div class="kpi-grid">
-      ${swuKpiHtml({ label: "Ausstehend", value: data.counts.open, sub: data.counts.unmanaged ? `Gerät × Paket, ohne ${data.counts.unmanaged} nicht verwaltbare` : "Gerät × Paket", tone: data.counts.open ? "warn" : "", view: "geraete" })}
-      ${swuKpiHtml({ label: "Fehlgeschlagen", value: data.counts.failed, sub: "letzter Versuch", tone: data.counts.failed ? "danger" : "", view: "geraete" })}
+      ${swuKpiHtml({ label: "Ausstehend", value: data.counts.open, sub: data.counts.unmanaged ? `Gerät × Paket, ohne ${data.counts.unmanaged} nicht verwaltbare` : "Gerät × Paket", tone: data.counts.open ? "st-warn" : "", view: "geraete" })}
+      ${swuKpiHtml({ label: "Fehlgeschlagen", value: data.counts.failed, sub: "letzter Versuch", tone: data.counts.failed ? "st-crit" : "", view: "geraete" })}
       ${swuKpiHtml({ label: "Bereit", value: data.counts.ready, sub: "fürs nächste Fenster", view: "pakete" })}
     </div>
     ${swuFactsHtml(data)}

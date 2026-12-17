@@ -17,8 +17,8 @@ function avPlural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 function avBool(v, yes = "an", no = "aus") {
-  if (v === true) return `<span class="status-ok"><span aria-hidden="true">✓</span> ${escapeHtml(yes)}</span>`;
-  if (v === false) return `<span class="status-fail"><span aria-hidden="true">✕</span> ${escapeHtml(no)}</span>`;
+  if (v === true) return `<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${escapeHtml(yes)}</span>`;
+  if (v === false) return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${escapeHtml(no)}</span>`;
   return `<span class="muted">nicht prüfbar</span>`;
 }
 
@@ -27,7 +27,7 @@ function avStatusHtml(a) {
 }
 
 function avSigHtml(a) {
-  if (a.sig.state === "outdated") return `<span class="status-warn"><span aria-hidden="true">!</span> ${escapeHtml(a.sig.text)}</span>`;
+  if (a.sig.state === "outdated") return `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${escapeHtml(a.sig.text)}</span>`;
   if (a.sig.state === "current") return escapeHtml(a.sig.text);
   return `<span class="muted">${escapeHtml(a.sig.text)}</span>`;
 }
@@ -39,7 +39,7 @@ function avThreatsHtml(t) {
 }
 
 function avHintHtml(a) {
-  return a.hint ? `<div class="text-xs"><span class="status-warn"><span aria-hidden="true">!</span> Hinweis: ${escapeHtml(a.hint)}</span></div>` : "";
+  return a.hint ? `<div class="text-xs"><span class="st-text st-warn"><span aria-hidden="true">!</span> Hinweis: ${escapeHtml(a.hint)}</span></div>` : "";
 }
 
 function avProductHtml(a) {
@@ -94,7 +94,7 @@ function avFactsHtml(p) {
 }
 
 function avKpiHtml({ label, value, sub, tone, filter }) {
-  return `<button type="button" class="kpi${tone ? ` is-${tone}` : ""}" data-av-filter="${filter}">
+  return `<button type="button" class="kpi${tone ? ` ${tone}` : ""}" data-av-filter="${filter}">
     <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
     <span class="kpi-label">${escapeHtml(label)}</span>
     ${sub ? `<span class="kpi-meta">${escapeHtml(sub)}</span>` : ""}
@@ -174,9 +174,9 @@ async function mountAv(el, customerId, { filter = "alle" } = {}) {
       </div></header>
     <p class="mt-0 text-sm measure muted">Welcher Virenschutz auf jedem Gerät läuft — Microsoft Defender oder ein Drittprodukt —, ob der Echtzeitschutz an ist, wie alt die Signaturen sind und was Defender in den letzten 30 Tagen gefunden hat.</p>
     ${known.length ? `<div class="kpi-grid">
-      ${avKpiHtml({ label: "Ohne wirksamen Virenschutz", value: c.noEffective, sub: c.noEffective ? [c.none ? `${c.none} ohne Virenschutz` : "", c.rtp_off ? `${c.rtp_off} Echtzeitschutz aus` : ""].filter(Boolean).join(" · ") : "keins", tone: c.noEffective ? "danger" : "", filter: "probleme" })}
-      ${avKpiHtml({ label: "Signaturen veraltet", value: c.outdated, sub: `älter als ${avPlural(data.policy.maxSigAgeDays, "Tag", "Tage")}`, tone: c.outdated ? "warn" : "", filter: "probleme" })}
-      ${avKpiHtml({ label: "Bedrohungen (30 Tage)", value: c.threats, sub: c.threats ? `auf ${avPlural(c.threatDevices, "Gerät", "Geräten")}${c.threatsOpen ? `, ${c.threatsOpen} nicht beseitigt` : ", alle beseitigt"}` : "keine", tone: c.threatsOpen ? "danger" : c.threats ? "warn" : "", filter: "bedrohungen" })}
+      ${avKpiHtml({ label: "Ohne wirksamen Virenschutz", value: c.noEffective, sub: c.noEffective ? [c.none ? `${c.none} ohne Virenschutz` : "", c.rtp_off ? `${c.rtp_off} Echtzeitschutz aus` : ""].filter(Boolean).join(" · ") : "keins", tone: c.noEffective ? "st-crit" : "", filter: "probleme" })}
+      ${avKpiHtml({ label: "Signaturen veraltet", value: c.outdated, sub: `älter als ${avPlural(data.policy.maxSigAgeDays, "Tag", "Tage")}`, tone: c.outdated ? "st-warn" : "", filter: "probleme" })}
+      ${avKpiHtml({ label: "Bedrohungen (30 Tage)", value: c.threats, sub: c.threats ? `auf ${avPlural(c.threatDevices, "Gerät", "Geräten")}${c.threatsOpen ? `, ${c.threatsOpen} nicht beseitigt` : ", alle beseitigt"}` : "keine", tone: c.threatsOpen ? "st-crit" : c.threats ? "st-warn" : "", filter: "bedrohungen" })}
       ${avKpiHtml({ label: "Geschützt", value: c.ok, sub: `von ${avPlural(c.devices, "Gerät", "Geräten")}`, filter: "ok" })}
     </div>` : ""}
     ${avFactsHtml(data.policy)}
@@ -219,7 +219,7 @@ async function mountDeviceAv(el, device) {
       <div><dt>Bedrohungen (30 Tage)</dt><dd>${avThreatsHtml(a.threats)}</dd></div>
       <div><dt>Stand</dt><dd class="text-sm">${avTime(a.lastResultAt, { year: true })} · Abfrage ${escapeHtml(a.monitoring)}</dd></div>
     </dl>` : `<p class="m-0 text-sm muted">Noch kein Ergebnis — die Überwachung fragt das Gerät ${escapeHtml(a.monitoring)}, sobald es erreichbar ist.</p>`}
-    ${a.lastError ? `<p class="mt-2 mb-0 text-sm"><span class="status-warn"><span aria-hidden="true">!</span> ${escapeHtml(a.lastError)}</span></p>` : ""}`;
+    ${a.lastError ? `<p class="mt-2 mb-0 text-sm"><span class="st-text st-warn"><span aria-hidden="true">!</span> ${escapeHtml(a.lastError)}</span></p>` : ""}`;
   el.querySelector("[data-av-poll]")?.addEventListener("click", (e) => avPoll({ deviceId: Number(device.id) }, e.currentTarget));
   avWire(el, reload);
 }

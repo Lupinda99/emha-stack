@@ -19,13 +19,13 @@
 
   // Ergebnis der Prüfung auf dem Gerät (Format §4) — ab „warnen“ gezeigt.
   const STATE = {
-    ok: ["status-ok", "✓", "Signatur gültig"],
-    missing: ["status-warn", "!", "Signatur fehlt"],
-    invalid: ["status-fail", "✕", "Signatur ungültig"],
-    unknown_key: ["status-fail", "✕", "Schlüssel unbekannt oder widerrufen"],
-    expired: ["status-warn", "!", "Signatur außerhalb der Gültigkeit"],
-    mismatch: ["status-fail", "✕", "Signatur passt nicht zum Befehl"],
-    no_trustlist: ["status-warn", "!", "Gerät hat keine Vertrauensliste"],
+    ok: ["st-text st-ok", "✓", "Signatur gültig"],
+    missing: ["st-text st-warn", "!", "Signatur fehlt"],
+    invalid: ["st-text st-crit", "✕", "Signatur ungültig"],
+    unknown_key: ["st-text st-crit", "✕", "Schlüssel unbekannt oder widerrufen"],
+    expired: ["st-text st-warn", "!", "Signatur außerhalb der Gültigkeit"],
+    mismatch: ["st-text st-crit", "✕", "Signatur passt nicht zum Befehl"],
+    no_trustlist: ["st-text st-warn", "!", "Gerät hat keine Vertrauensliste"],
   };
   const MODE_WORDS = { off: "aus", warn: "warnen", enforce: "erzwingen" };
 
@@ -44,10 +44,10 @@
     const parts = [];
     if (info.signed) {
       const revoked = info.keyActive === false;
-      parts.push(statusHtml(revoked ? "status-warn" : "status-ok", revoked ? "!" : "✓",
+      parts.push(statusHtml(revoked ? "st-text st-warn" : "st-text st-ok", revoked ? "!" : "✓",
         `signiert von ${info.signedBy || "?"}, Schlüssel ${info.keyName || "?"}${revoked ? " (inzwischen widerrufen)" : ", geprüft"}`));
     } else if (info.required && info.mode && info.mode !== "off") {
-      parts.push(statusHtml("status-unknown", "–", "unsigniert"));
+      parts.push(statusHtml("st-text st-none", "–", "unsigniert"));
     }
     if (info.state) parts.push(deviceStateHtml(info.state));
     return parts.length ? `<span class="cluster cmd-signature">${parts.join(" ")}</span>` : "";
@@ -55,17 +55,17 @@
 
   // sig = versions[i].signature aus GET /api/rmm/scripts/:id (scripts-routes.js).
   function versionSignatureHtml(sig) {
-    if (!sig || !sig.signed) return statusHtml("status-unknown", "–", "unsigniert");
-    if (!sig.valid) return statusHtml("status-warn", "!", `Signatur ungültig — Schlüssel ${sig.keyName || "?"} widerrufen oder nicht in der Vertrauensliste`);
-    return statusHtml("status-ok", "✓", `signiert von ${sig.signedBy || "?"}, Schlüssel ${sig.keyName || "?"}`);
+    if (!sig || !sig.signed) return statusHtml("st-text st-none", "–", "unsigniert");
+    if (!sig.valid) return statusHtml("st-text st-warn", "!", `Signatur ungültig — Schlüssel ${sig.keyName || "?"} widerrufen oder nicht in der Vertrauensliste`);
+    return statusHtml("st-text st-ok", "✓", `signiert von ${sig.signedBy || "?"}, Schlüssel ${sig.keyName || "?"}`);
   }
 
   // k = Schlüssel aus GET /api/rmm/signing-keys (trustlist: active | revoked | missing).
   function keyStateHtml(k) {
-    if (k.revoked_at) return statusHtml("status-fail", "✕", "widerrufen");
-    if (k.trustlist === "active") return statusHtml("status-ok", "✓", "aktiv, in der Vertrauensliste");
-    if (k.trustlist === "revoked") return statusHtml("status-warn", "!", "aktiv, in der Liste widerrufen");
-    return statusHtml("status-warn", "!", "aktiv, noch nicht in der Vertrauensliste");
+    if (k.revoked_at) return statusHtml("st-text st-crit", "✕", "widerrufen");
+    if (k.trustlist === "active") return statusHtml("st-text st-ok", "✓", "aktiv, in der Vertrauensliste");
+    if (k.trustlist === "revoked") return statusHtml("st-text st-warn", "!", "aktiv, in der Liste widerrufen");
+    return statusHtml("st-text st-warn", "!", "aktiv, noch nicht in der Vertrauensliste");
   }
 
   // --- base64url und WebAuthn-Objekte ---------------------------------------------------------------
@@ -153,9 +153,9 @@
 
   // Signierter Mindestmodus der Vertrauensliste (Review M3) als Zeichen und Wort.
   function minModeHtml(minMode) {
-    if (minMode === "enforce") return statusHtml("status-ok", "✓", "erzwingen — nur Signiertes, auf allen Agenten ab 2.8");
-    if (minMode === "warn") return statusHtml("status-warn", "!", "warnen — mindestens melden, auf allen Agenten ab 2.8");
-    return statusHtml("status-unknown", "–", "aus — die Richtlinie entscheidet");
+    if (minMode === "enforce") return statusHtml("st-text st-ok", "✓", "erzwingen — nur Signiertes, auf allen Agenten ab 2.8");
+    if (minMode === "warn") return statusHtml("st-text st-warn", "!", "warnen — mindestens melden, auf allen Agenten ab 2.8");
+    return statusHtml("st-text st-none", "–", "aus — die Richtlinie entscheidet");
   }
 
   // t = overview.trustlist (lib/signing.js overview).
@@ -167,7 +167,7 @@
         <div><dt>Mindestmodus (signiert)</dt><dd>${minModeHtml(t.minMode)}</dd></div>
         <div><dt>Stand für Agenten (ETag)</dt><dd class="mono">${esc(String(t.etag || "").replace(/"/g, "").slice(0, 12))}…</dd></div>
       </dl>`
-      : `<p class="m-0">${statusHtml("status-warn", "!", "Noch keine Vertrauensliste hochgeladen")} — Agenten 2.8 prüfen in „erzwingen“ dann jede Signatur als ungültig.</p>`;
+      : `<p class="m-0">${statusHtml("st-text st-warn", "!", "Noch keine Vertrauensliste hochgeladen")} — Agenten 2.8 prüfen in „erzwingen“ dann jede Signatur als ungültig.</p>`;
     const warn = [];
     if (t.invalid) warn.push(`Die gespeicherte Liste ist ungültig (${esc(t.invalid)}) — es gilt keine. Bitte neu signieren und hochladen.`);
     if (t.missing) warn.push(`${Number(t.missing)} ${t.missing === 1 ? "registrierter Schlüssel fehlt" : "registrierte Schlüssel fehlen"} in der Liste — erst nach dem nächsten Hochladen ${t.missing === 1 ? "kann er" : "können sie"} signieren.`);
@@ -194,7 +194,7 @@
 
   // Vor „erzwingen“: Skripte, deren neueste Version keine gültige Signatur hat (Bibliotheksskripte zuerst).
   function unsignedScriptsHtml(u) {
-    if (!u || !u.count) return `<p class="mt-2 mb-0">${statusHtml("status-ok", "✓", "Alle Skripte haben eine gültig signierte neueste Version.")}</p>`;
+    if (!u || !u.count) return `<p class="mt-2 mb-0">${statusHtml("st-text st-ok", "✓", "Alle Skripte haben eine gültig signierte neueste Version.")}</p>`;
     return `<div class="callout callout-warn mt-3" role="status"><p class="m-0"><span aria-hidden="true">!</span>
         ${Number(u.count)} ${u.count === 1 ? "Skript hat" : "Skripte haben"} keine gültig signierte neueste Version — in „erzwingen“ laufen sie nicht,
         auch nicht als Vorfall-Skript, Prüfskript oder Backup-/Virenschutz-Abfrage. Vorher signieren:</p>
@@ -210,10 +210,10 @@
       ? `<p class="mt-2 mb-0">${minModeHtml(minMode)} — Mindestmodus der offline signierten Vertrauensliste: schwächere Richtlinien wirken nicht.</p>`
       : "";
     if (!warn && !enforce) {
-      return `<p class="m-0">${statusHtml("status-unknown", "–", "aus")} — keine Richtlinie verlangt Signaturen. Umschalten unter <a href="#/rmm/richtlinien">Richtlinien</a> › Sicherheit › „Signierte Befehle“.</p>${floor}`;
+      return `<p class="m-0">${statusHtml("st-text st-none", "–", "aus")} — keine Richtlinie verlangt Signaturen. Umschalten unter <a href="#/rmm/richtlinien">Richtlinien</a> › Sicherheit › „Signierte Befehle“.</p>${floor}`;
     }
-    return `<p class="m-0">${warn ? statusHtml("status-warn", "!", `${warn} ${warn === 1 ? "Ebene" : "Ebenen"} „warnen“`) : ""}
-      ${enforce ? statusHtml("status-ok", "✓", `${enforce} ${enforce === 1 ? "Ebene" : "Ebenen"} „erzwingen“`) : ""}
+    return `<p class="m-0">${warn ? statusHtml("st-text st-warn", "!", `${warn} ${warn === 1 ? "Ebene" : "Ebenen"} „warnen“`) : ""}
+      ${enforce ? statusHtml("st-text st-ok", "✓", `${enforce} ${enforce === 1 ? "Ebene" : "Ebenen"} „erzwingen“`) : ""}
       · <a href="#/rmm/richtlinien">Richtlinien ansehen</a></p>${floor}`;
   }
 

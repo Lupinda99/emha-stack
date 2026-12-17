@@ -12,7 +12,7 @@
 // ✓ / ! / ✕ / – vor das Wort, die Laufleiste trägt je Zelle ein Zeichen und ein Wort.
 
 const BK_STATUS_KIND = { ok: "ok", warning: "warn", failed: "danger", overdue: "danger", unknown: "info", off: "info" };
-const BK_STRIP_CLASS = { success: "is-ok", warning: "is-warn", failed: "is-fail", running: "is-running" };
+const BK_STRIP_CLASS = { success: "st-ok", warning: "st-warn", failed: "st-crit", running: "is-running" };
 const BK_PRODUCT_SHORT = { veeam_br: "Veeam B&R", veeam_agent: "Veeam Agent", wsb: "Windows-Server-Sicherung" };
 
 function bkTime(v, { year = false } = {}) {
@@ -63,7 +63,7 @@ function bkJobsTableHtml(jobs, customerId, { device = false } = {}) {
         <div class="text-xs fw-normal">${escapeHtml(j.reason)}</div>`)}</th>
       ${device ? "" : `<td data-label="Gerät">${j.deviceId ? `<a href="#/kunden/${customerId}/geraete/${j.deviceId}">${escapeHtml(j.deviceName)}</a>` : escapeHtml(j.deviceName)}</td>`}
       <td data-label="Letzte Läufe">${bkStripHtml(j.strip)}</td>
-      <td data-label="Letzte erfolgreiche Sicherung" class="nowrap">${cardCellHtml(`${j.lastSuccessAt ? bkTime(j.lastSuccessAt) : `<span class="muted">keine im Verlauf</span>`}${j.warningAfterSuccess ? `<div class="text-xs"><span class="status-warn"><span aria-hidden="true">!</span> danach nur Warnung ${bkTime(j.lastWarningAt)}</span></div>` : ""}<div class="text-xs muted">Schwelle ${escapeHtml(String(j.maxAgeHours))} h${j.ownMaxAge ? " (eigene)" : ""}</div>`)}</td>
+      <td data-label="Letzte erfolgreiche Sicherung" class="nowrap">${cardCellHtml(`${j.lastSuccessAt ? bkTime(j.lastSuccessAt) : `<span class="muted">keine im Verlauf</span>`}${j.warningAfterSuccess ? `<div class="text-xs"><span class="st-text st-warn"><span aria-hidden="true">!</span> danach nur Warnung ${bkTime(j.lastWarningAt)}</span></div>` : ""}<div class="text-xs muted">Schwelle ${escapeHtml(String(j.maxAgeHours))} h${j.ownMaxAge ? " (eigene)" : ""}</div>`)}</td>
       <td data-label="Nächster Lauf" class="text-sm">${escapeHtml(bkNextRunText(j))}</td>
       <td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-bk-job="${j.id}">Details …</button></td>
     </tr>`).join("")}</tbody></table></div>`;
@@ -85,7 +85,7 @@ function bkAgentsTableHtml(agents, customerId) {
         <th scope="row" data-label="Gerät">${a.deviceId ? `<a class="row-link" href="#/kunden/${customerId}/geraete/${a.deviceId}">${escapeHtml(a.deviceName)}</a>` : escapeHtml(a.deviceName)}</th>
         ${keys.map((k) => `<td data-label="${escapeHtml(BK_PRODUCT_SHORT[k])}">${a.lastResultAt ? cardCellHtml(bkProductCellHtml(byKey[k])) : '<span class="muted">–</span>'}</td>`).join("")}
         <td data-label="Abfrage" class="text-sm">${cardCellHtml(`${escapeHtml(a.monitoring)}${a.lastResultAt ? `<div class="text-xs muted">Stand ${bkTime(a.lastResultAt)}</div>` : `<div class="text-xs muted">noch kein Ergebnis</div>`}
-          ${a.lastError ? `<div class="text-xs"><span class="status-warn"><span aria-hidden="true">!</span> ${escapeHtml(a.lastError)}</span></div>` : ""}`)}</td>
+          ${a.lastError ? `<div class="text-xs"><span class="st-text st-warn"><span aria-hidden="true">!</span> ${escapeHtml(a.lastError)}</span></div>` : ""}`)}</td>
       </tr>`;
     }).join("")}</tbody></table></div>`;
 }
@@ -101,7 +101,7 @@ function bkFactsHtml(p) {
 }
 
 function bkKpiHtml({ label, value, sub, tone, filter }) {
-  return `<button type="button" class="kpi${tone ? ` is-${tone}` : ""}" data-bk-filter="${filter}">
+  return `<button type="button" class="kpi${tone ? ` ${tone}` : ""}" data-bk-filter="${filter}">
     <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
     <span class="kpi-label">${escapeHtml(label)}</span>
     ${sub ? `<span class="kpi-meta">${escapeHtml(sub)}</span>` : ""}
@@ -168,7 +168,7 @@ async function mountBackups(el, customerId, { filter = "alle" } = {}) {
       </div></header>
     <p class="mt-0 text-sm measure muted">Sicherungsjobs aus Veeam Backup & Replication, Veeam Agent und der Windows-Server-Sicherung — mit Ampel je Job, den letzten Läufen und Alarm, wenn eine Sicherung fehlschlägt oder zu lange keine erfolgreiche kam.</p>
     ${data.jobs.length ? `<div class="kpi-grid">
-      ${bkKpiHtml({ label: "Mit Problemen", value: c.problems, sub: c.problems ? [c.failed ? `${c.failed} Fehler` : "", c.overdue ? `${c.overdue} überfällig` : "", c.warning ? `${c.warning} Warnung` : ""].filter(Boolean).join(" · ") : "alles in Ordnung", tone: c.failed + c.overdue ? "danger" : c.warning ? "warn" : "", filter: "probleme" })}
+      ${bkKpiHtml({ label: "Mit Problemen", value: c.problems, sub: c.problems ? [c.failed ? `${c.failed} Fehler` : "", c.overdue ? `${c.overdue} überfällig` : "", c.warning ? `${c.warning} Warnung` : ""].filter(Boolean).join(" · ") : "alles in Ordnung", tone: c.failed + c.overdue ? "st-crit" : c.warning ? "st-warn" : "", filter: "probleme" })}
       ${bkKpiHtml({ label: "Erfolgreich", value: c.ok, sub: `von ${bkPlural(c.jobs, "Job", "Jobs")}`, filter: "ok" })}
       ${bkKpiHtml({ label: "Unbekannt oder aus", value: c.unknown + c.off, sub: "kein aktueller Stand", filter: "unbekannt" })}
     </div>` : ""}
@@ -205,7 +205,7 @@ async function mountDeviceBackup(el, device) {
       </div></header>
     ${data.jobs.length ? bkJobsTableHtml(data.jobs, cid, { device: true }) : ""}
     ${found.length ? `<p class="mt-3 mb-0 text-sm">${found[0].products.map((p) => `${escapeHtml(BK_PRODUCT_SHORT[p.key])}: ${escapeHtml(p.stateLabel)}`).join(" · ")}${found[0].lastResultAt ? ` <span class="text-xs muted">(Stand ${bkTime(found[0].lastResultAt)})</span>` : ""}</p>` : ""}
-    ${found.length && found[0].lastError ? `<p class="m-0 text-sm"><span class="status-warn"><span aria-hidden="true">!</span> ${escapeHtml(found[0].lastError)}</span></p>` : ""}`;
+    ${found.length && found[0].lastError ? `<p class="m-0 text-sm"><span class="st-text st-warn"><span aria-hidden="true">!</span> ${escapeHtml(found[0].lastError)}</span></p>` : ""}`;
   el.querySelector("[data-bk-poll]")?.addEventListener("click", (e) => bkPoll({ deviceId: Number(device.id) }, e.currentTarget));
   el.querySelectorAll("[data-bk-job]").forEach((b) => b.addEventListener("click", () => openBackupJob(Number(b.dataset.bkJob), () => mountDeviceBackup(el, device))));
 }

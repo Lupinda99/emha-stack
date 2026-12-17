@@ -41,7 +41,7 @@ function env(over = {}) {
   const all = new Set(["rmm.view", "rmm.remote.desktop"]);
   return {
     can: (p) => all.has(p),
-    agentContact: contactOf("Online", "is-ok"),
+    agentContact: contactOf("Online", "st-ok"),
     time: (iso) => `Zeit(${iso})`,
     ticketHref: "https://tickets.example.test/#/new?customer=central-7&device=g12",
     tickets: { available: true, open: [{ label: "#41", title: "Drucker", url: "https://t.example.test/41", statusWord: "offen" }], closed: [], canCreate: true },
@@ -81,7 +81,7 @@ test("Status online: Zeichen ✓ und das Wort „Online“ in der Statuszeile", 
   assert.deepEqual({ st: m.status.st, sign: m.status.sign, word: m.status.word }, { st: "st-ok", sign: "✓", word: "Online" });
   const h = S.scanHtml(DATA, env());
   assert.match(h, /class="page-status"/);
-  assert.match(h, /<span class="status-ok"><span aria-hidden="true">✓<\/span> Online<\/span>/);
+  assert.match(h, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> Online<\/span>/);
 });
 
 test("Status je Kontakt: zuletzt (Warnung), offline und nie gemeldet (grau), jeweils mit Zeichen und Wort", () => {
@@ -282,7 +282,7 @@ function browser({ scan, hash = `#/scan/${TOKEN}`, can = () => true, tickets, qu
     loadingHtml: () => "<p>lädt</p>",
     setHeaderPath: (...a) => { ctx.header = a; },
     setShellCustomer: (c) => { ctx.shell = c; },
-    agentContact: () => ({ dot: "is-ok", label: "Online" }),
+    agentContact: () => ({ dot: "st-ok", label: "Online" }),
     moduleUrlDF: (slug, p, params) => `https://${slug}.example.test${p}?${new URLSearchParams(params)}`,
     api: async (p) => {
       calls.push(p);

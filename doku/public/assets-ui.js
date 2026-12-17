@@ -109,8 +109,8 @@ function assetDateTime(value) {
 
 // Zustand immer als WORT, die Farbe kommt nur dazu (Barrierefreiheits-Regel: nie nur Farbe).
 function expiryLevelClass(level) {
-  if (level === "abgelaufen" || level === "kritisch") return "status-fail";
-  if (level === "bald") return "status-warn";
+  if (level === "abgelaufen" || level === "kritisch") return "st-text st-crit";
+  if (level === "bald") return "st-text st-warn";
   return "muted";
 }
 
@@ -339,7 +339,7 @@ function assetListHtml(data, customerId, state, activeType) {
         <div class="doc-item-main">
           ${assetNameCellHtml(a, customerId, state)}
           <span class="badge">${assetIconHtml(a.icon, 13)} ${escapeHtml(a.type_name)}</span>
-          ${(a.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}
+          ${(a.tags_json || []).length ? `<span class="tags">${a.tags_json.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</span>` : ""}
           ${a.expiries.map((e) => expiryBadgeHtml(e)).join(" ")}
         </div>
         <p class="doc-item-meta muted">
@@ -454,7 +454,7 @@ function drawAssetPage(data) {
           ${
             (asset.tags_json || []).length === 0
               ? `<p class="muted doc-side-empty">Keine.</p>`
-              : `<div class="chips">${(asset.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</div>`
+              : `<div class="tags">${asset.tags_json.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</div>`
           }
         </section>
         <section class="doc-links" id="asset-relations"></section>
@@ -924,14 +924,14 @@ async function renderAblaufView(query) {
         value: overdue,
         href: "#/fristen",
         sub: overdue > 0 ? "sofort ansehen" : "nichts überfällig",
-        tone: overdue > 0 ? "danger" : "",
+        tone: overdue > 0 ? "st-crit" : "",
       })}
       ${kpiTileHtml({
         label: "Nächste 30 Tage",
         value: soon,
         href: "#/fristen?tage=30",
         sub: soon > 0 ? "läuft demnächst ab" : "nichts in Sicht",
-        tone: soon > 0 ? "warn" : "",
+        tone: soon > 0 ? "st-warn" : "",
       })}
     </div>
 

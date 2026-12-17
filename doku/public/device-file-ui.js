@@ -12,7 +12,7 @@
 
 // Status nie nur über Farbe (Bauregel 20/21): Zeichen + Wort, die Punktfarbe ist nur Zusatz.
 function stateBadge(kind, label) {
-  const dot = kind === "ok" ? "is-ok" : kind === "bad" ? "is-fail" : "is-stale";
+  const dot = kind === "ok" ? "st-ok" : kind === "bad" ? "st-crit" : "is-stale";
   const sign = kind === "ok" ? "✓" : kind === "bad" ? "✕" : "—";
   return `<span class="dot ${dot}" aria-hidden="true"></span>${sign} ${escapeHtml(label)}`;
 }

@@ -71,7 +71,7 @@ function coDeviceRowHtml(r) {
     <span class="stripe-row-main"><span class="stripe-row-name">${escapeHtml(r.name)}</span>
       <span class="stripe-row-sub">${escapeHtml(sub || "ohne Angabe")}</span>
       <span class="stripe-row-sub">${coDeviceStatusHtml(r)}</span></span>
-    <span class="stripe-row-counts">${r.alerts ? `<span class="status-warn"><span aria-hidden="true">!</span> ${r.alerts}<span class="sr-only"> offene ${r.alerts === 1 ? "Alarm" : "Alarme"}</span></span>` : ""}</span>
+    <span class="stripe-row-counts">${r.alerts ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${r.alerts}<span class="sr-only"> offene ${r.alerts === 1 ? "Alarm" : "Alarme"}</span></span>` : ""}</span>
   </a></li>`;
 }
 
@@ -126,7 +126,7 @@ function coTypesCardHtml(deviceTypes, topTags) {
         <span class="bar-value">${t.n}</span>
       </div>`).join("")}</div>`;
   const tags = topTags.length === 0 ? "" : `<div class="dash-subsection"><h3>Tags</h3>
-    <div class="tag-badges">${topTags.map((t) => `<span class="tag-badge">${escapeHtml(t.name)}<span class="chip-count">${t.n}</span></span>`).join("")}</div></div>`;
+    <div class="tags">${topTags.map((t) => `<span class="tag">${escapeHtml(t.name)}<span class="chip-count">${t.n}</span></span>`).join("")}</div></div>`;
   return `<section class="card"><div class="card-head"><h2>Geräte nach Typ</h2></div>${body}${tags}</section>`;
 }
 
@@ -172,20 +172,20 @@ function coDocuCardHtml({ customerId, counts, expiring, deviceRows = null, sugge
     // Mit MFA + ohne MFA + unbekannt = alle Konten: nichts bleibt unerklärt. „ohne MFA" führt auf genau diese Konten.
     const unknown = !allUnknown && counts.m365_mfa_unknown > 0 ? ` <span class="muted text-xs">· <span aria-hidden="true">?</span> ${counts.m365_mfa_unknown} unbekannt</span>` : "";
     const state = allUnknown ? "" : (missing > 0
-      ? ` <span class="status-fail"><span aria-hidden="true">✕</span> <a href="${m365}&amp;filter=ohne-mfa">${missing} ohne MFA</a></span>` : ` <span class="status-ok"><span aria-hidden="true">✓</span> alle mit MFA</span>`) + unknown;
+      ? ` <span class="st-text st-crit"><span aria-hidden="true">✕</span> <a href="${m365}&amp;filter=ohne-mfa">${missing} ohne MFA</a></span>` : ` <span class="st-text st-ok"><span aria-hidden="true">✓</span> alle mit MFA</span>`) + unknown;
     rows.push(["MFA (Microsoft 365)", `${link(m365, escapeHtml(text))}${state}`]);
   }
   const expiringSoon = (expiring.licenses || []).filter((l) => l.days_left <= 30).length;
   rows.push(["Lizenzen", `${link(`#/kunden/${id}/it-doku?tab=licenses`, counts.licenses)}${expiringSoon > 0
-    ? ` <span class="status-warn"><span aria-hidden="true">!</span> ${expiringSoon} laufen bald ab</span>` : note(counts.licenses > 0 ? "keine laufen bald ab" : "")}`]);
+    ? ` <span class="st-text st-warn"><span aria-hidden="true">!</span> ${expiringSoon} laufen bald ab</span>` : note(counts.licenses > 0 ? "keine laufen bald ab" : "")}`]);
   rows.push(["Schränke", `${link(`#/kunden/${id}/it-doku?tab=racks`, counts.racks)}${note(`${counts.rack_devices} eingebaute Geräte`)}`]);
   // Abläufe (2026-09-21): Assets UND Lizenzen zusammen. Die Zahl ist die ganze Aussage; der Zusatz sagt in
   // Worten, ob etwas schon überfällig ist — nie nur über die Farbe.
   const e = expiring.all || { days: 90, total: 0, assets: [] };
   const overdue = (e.assets || []).filter((a) => a.daysLeft < 0).length;
   const runState = overdue > 0
-    ? ` <span class="status-fail"><span aria-hidden="true">✕</span> ${overdue} davon abgelaufen</span>`
-    : e.total > 0 ? ` <span class="status-warn"><span aria-hidden="true">!</span> nichts überfällig</span>` : note("nichts in Sicht");
+    ? ` <span class="st-text st-crit"><span aria-hidden="true">✕</span> ${overdue} davon abgelaufen</span>`
+    : e.total > 0 ? ` <span class="st-text st-warn"><span aria-hidden="true">!</span> nichts überfällig</span>` : note("nichts in Sicht");
   rows.push([`Abläufe in ${e.days} Tagen`, `${link(`#/fristen?tage=${e.days}&kunde=${id}`, e.total)}${runState}`]);
   return `<section class="card" id="co-docu">
     <div class="card-head"><h2>Dokumentation</h2><span class="card-meta" id="co-docu-level"></span></div>
@@ -218,8 +218,8 @@ async function coMountCompleteness(customerId, token) {
   const item = (c) => {
     const href = c.tab ? `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=${encodeURIComponent(c.tab)}` : "";
     const label = escapeHtml(c.label || c.key || "");
-    return `<li class="reifegrad-item ${c.ok ? "is-ok" : "is-open"}">
-      <span class="reifegrad-mark ${c.ok ? "status-ok" : "status-fail"}" aria-hidden="true">${c.ok ? "✓" : "✗"}</span>
+    return `<li class="reifegrad-item ${c.ok ? "st-ok" : "is-open"}">
+      <span class="reifegrad-mark ${c.ok ? "st-text st-ok" : "st-text st-crit"}" aria-hidden="true">${c.ok ? "✓" : "✗"}</span>
       <span class="sr-only">${c.ok ? "erfüllt" : "offen"}:</span>
       <span class="reifegrad-text">${href ? `<a href="${href}">${label}</a>` : label}${!c.ok && c.hint ? `<span class="reifegrad-hint muted">${escapeHtml(c.hint)}</span>` : ""}</span>
     </li>`;
@@ -256,7 +256,7 @@ function coLocationsCardHtml({ customerId, locations, counts }) {
             <span>${l.rack_count} ${l.rack_count === 1 ? "Schrank" : "Schränke"}</span>
             <span>${l.rack_device_count} im Schrank</span>
             <span>${l.wlan_count} ${l.wlan_count === 1 ? "WLAN" : "WLANs"}</span>
-            ${l.overview_filled ? "" : `<span class="status-warn"><span aria-hidden="true">!</span> Netzwerk-Übersicht leer</span>`}
+            ${l.overview_filled ? "" : `<span class="st-text st-warn"><span aria-hidden="true">!</span> Netzwerk-Übersicht leer</span>`}
           </div>
         </div></li>`).join("")}
       ${counts.devices_without_location > 0 ? `<li class="loc-item loc-item-unassigned"><div class="loc-main">
@@ -271,7 +271,7 @@ function coLicensesCardHtml(customerId, licenses) {
     ? `<p class="muted m-0">In den nächsten 90 Tagen läuft nichts ab.</p>`
     : `<ul class="dash-list">${licenses.map((l) => `<li>
         <span class="dash-list-main">${escapeHtml(l.produkt || "Lizenz")}${l.installiert_auf ? ` <span class="muted">· ${escapeHtml(l.installiert_auf)}</span>` : ""}</span>
-        <span class="dash-list-meta ${l.days_left <= 14 ? "status-fail" : l.days_left <= 30 ? "status-warn" : ""}">${l.days_left < 0 ? `<span aria-hidden="true">✕</span> seit ${Math.abs(l.days_left)} Tagen abgelaufen` : l.days_left === 0 ? `<span aria-hidden="true">!</span> läuft heute ab` : `in ${l.days_left} Tagen`}</span>
+        <span class="dash-list-meta ${l.days_left <= 14 ? "st-text st-crit" : l.days_left <= 30 ? "st-text st-warn" : ""}">${l.days_left < 0 ? `<span aria-hidden="true">✕</span> seit ${Math.abs(l.days_left)} Tagen abgelaufen` : l.days_left === 0 ? `<span aria-hidden="true">!</span> läuft heute ab` : `in ${l.days_left} Tagen`}</span>
       </li>`).join("")}</ul>`;
   return `<section class="card"><div class="card-head"><h2>Ablaufende Lizenzen</h2><span class="card-meta"><a href="#/kunden/${customerId}/it-doku?tab=licenses">Alle</a></span></div>${body}</section>`;
 }

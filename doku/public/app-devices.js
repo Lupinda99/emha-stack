@@ -32,7 +32,7 @@ function deviceStatus(device, agent) {
   const ageMs = Date.now() - Math.max(...times);
   const minutes = ageMs / 60000;
   if (minutes <= DEVICE_ONLINE_MINUTES) {
-    return { key: "online", dot: "is-ok", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
+    return { key: "online", dot: "st-ok", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
   }
   if (minutes <= DEVICE_STALE_HOURS * 60) {
     return { key: "recent", dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
@@ -64,7 +64,7 @@ function agentMergeState(a) {
   if (a.approval_pending_at) return "pending";
   if (a.status === "revoked") return "offline";
   const c = agentContact(a);
-  if (c.dot === "is-ok") return "online";
+  if (c.dot === "st-ok") return "online";
   if (c.dot === "is-stale") return "warn";
   return "offline";
 }

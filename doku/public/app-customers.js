@@ -15,13 +15,13 @@ function kundenDevicesCell(risk) {
   if (!risk) return KUNDEN_PENDING;
   if (!risk.agentsTotal) return `<span class="muted">kein Agent</span>`;
   return risk.agentsOffline > 0
-    ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
-    : `<span class="status-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
+    ? `<span class="st-text st-crit"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
+    : `<span class="st-text st-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
 }
 function kundenAlertsCell(risk) {
   if (!risk) return KUNDEN_PENDING;
   return risk.openAlerts > 0
-    ? `<span class="status-warn"><span aria-hidden="true">!</span> ${risk.openAlerts} ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}</span>`
+    ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${risk.openAlerts} ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}</span>`
     : `<span class="muted">keine</span>`;
 }
 // Notiz und Schrankzahl klein unter dem Namen (Nachbesserung d2-fix: bei der Umstellung auf die
@@ -44,10 +44,10 @@ function kundenNoteHtml(r) {
 function kundenHintsHtml(risk) {
   if (!risk) return "";
   const parts = [];
-  if (risk.expiring > 0) parts.push(`<span class="status-warn"><span aria-hidden="true">!</span> ${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen</span>`);
+  if (risk.expiring > 0) parts.push(`<span class="st-text st-warn"><span aria-hidden="true">!</span> ${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen</span>`);
   if (risk.pendingSuggestions > 0)
     parts.push(`<span><span aria-hidden="true">i</span> ${risk.pendingSuggestions} ${risk.pendingSuggestions === 1 ? "Vorschlag" : "Vorschläge"} offen</span>`);
-  if (risk.mergePending) parts.push(`<span class="status-warn"><span aria-hidden="true">!</span> Zusammenführung nicht nachgezogen</span>`);
+  if (risk.mergePending) parts.push(`<span class="st-text st-warn"><span aria-hidden="true">!</span> Zusammenführung nicht nachgezogen</span>`);
   return parts.length ? `<span class="kunden-hinweise">${parts.join('<span aria-hidden="true"> · </span>')}</span>` : "";
 }
 
@@ -163,7 +163,7 @@ async function renderCustomerList() {
     return `<tr data-row-menu="doku-customer" data-customer-id="${r.id}" data-central="${escapeHtml(r.central || "")}">
       <td data-card="title" class="kunden-name-cell">
         <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
-        ${r.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+        ${r.active === false ? `<span class="st-text st-crit"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
         ${kundenNoteHtml(r)}
         ${kundenHintsHtml(risk)}
       </td>
@@ -450,7 +450,7 @@ async function renderTakeoverView() {
     </div>
     <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
-        <span class="${findings.length > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
+        <span class="${findings.length > 0 ? "st-text st-warn" : "st-text st-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
       </header>
       ${
         findings.length === 0
@@ -461,7 +461,7 @@ async function renderTakeoverView() {
                 .map(
                   (f) => `<tr>
                     <td>${escapeHtml(f.name)}</td>
-                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="status-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
+                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="st-text st-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
                     <td>${f.rows}</td>
                     <td>${f.seenAt ? escapeHtml(new Date(f.seenAt).toLocaleDateString("de-DE")) : "—"}</td>
                     <td>${
@@ -653,10 +653,10 @@ function wireExportAllButton(btnId, customerId, customerName) {
 }
 
 // Kennzahl im gemeinsamen Baustein `.kpi-grid > .kpi` (shared/tokens.css, Design-Runde 2): Zahl
-// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("danger" | "warn" | "ok" | "info")
+// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("st-crit" | "st-warn" | "st-ok" | "is-info")
 // färbt die linke Kante; Zeichen vor der Bezeichnung setzt tokens.css (Status nie nur Farbe).
 function kpiTileHtml({ label, value, sub, tone, href }) {
-  return `<a class="kpi${tone ? ` is-${tone}` : ""}" href="${href}">
+  return `<a class="kpi${tone ? ` ${tone}` : ""}" href="${href}">
     <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
     <span class="kpi-label">${escapeHtml(label)}</span>
     ${sub ? `<span class="kpi-meta">${escapeHtml(sub)}</span>` : ""}

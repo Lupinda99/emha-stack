@@ -391,7 +391,7 @@ async function decorateRotationFlags(scopeEl) {
     wraps.filter((w) => w.dataset.revealUrl === f.path).forEach((w) => {
       if (w.nextElementSibling && w.nextElementSibling.classList.contains("rotation-flag")) return;
       const b = document.createElement("span");
-      b.className = "badge badge-warn rotation-flag";
+      b.className = "badge st-warn rotation-flag";
       b.title = f.reason || "";
       b.textContent = "! Rotieren empfohlen";
       w.insertAdjacentElement("afterend", b);

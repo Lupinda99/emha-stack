@@ -553,7 +553,7 @@
    (Spec §5.3: Namen werden nicht mehr abgeschnitten). */
 .conn-peer { overflow-wrap: anywhere; }
 /* Rückmeldung unter dem Beschriftungsfeld eines Ports. Die Farbe und das Zeichen kommen je nach
-   Ausgang von `.status-ok` (✓, aus dem Markup) oder `.field-error` (! , aus tokens.css) — hier
+   Ausgang von `.st-text.st-ok` (✓, aus dem Markup) oder `.field-error` (! , aus tokens.css) — hier
    steht nur, was für beide gilt. Leer heißt weg: sonst stünde unter jedem Feld eine leere Zeile
    auf Vorrat. */
 .rack-field-status { font-size: var(--fs-xs); margin-top: var(--space-1); }
@@ -721,18 +721,6 @@
    Etiketten, Beziehungen, Notizen
    ========================================================================= */
 
-.tag-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.tag-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  padding: 0.1rem 0.55rem;
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-}
 /* Tag-Eingabe mit Chips: zentral (shared/tag-input.js, tokens.css .taginput*) seit 2026-09-29. */
 
 /* Der Beziehungsblock folgt im Dialog direkt auf das Etikettenfeld; eine
@@ -1176,10 +1164,6 @@
 /* Agentenliste: Aktionen, Versionsstatus, Befehlshistorie (Kap. 120/153) */
 .agent-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
 .agent-actions .btn[data-danger="1"] { color: var(--danger); }
-.ver-badge { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px);
-  font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; background: var(--surface-2); }
-.ver-badge.-warn   { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
-.ver-badge.-danger { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
 .agent-history-row { margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-sm); }
 .cmd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 .cmd-row { display: grid; grid-template-columns: minmax(10rem, auto) minmax(6rem, auto) 1fr auto; gap: var(--space-2) var(--space-3); align-items: baseline; font-size: var(--fs-sm); }
@@ -1212,9 +1196,6 @@
 .dash-card-empty { margin: 0; }
 .rel-item-end { margin-left: auto; }
 .alert-panel { border-left: 3px solid var(--danger); margin-bottom: var(--space-4); }
-.sev-badge { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px); font-size: var(--fs-xs); font-weight: 600; line-height: 1.6; background: var(--surface-2); }
-.sev-warning  { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
-.sev-error, .sev-critical { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
 /* Gerätegruppen: die Regel als Satz nimmt die Restbreite der Tabelle. */
 .group-rule { width: 100%; color: var(--muted); font-size: var(--fs-sm); }
 .data-table td.nowrap { white-space: nowrap; }
@@ -1509,7 +1490,7 @@
 #customer-table td { vertical-align: top; }
 #customer-table td[data-card="status"] { white-space: nowrap; }
 .kunden-changed { font-variant-numeric: tabular-nums; }
-.kunden-name-cell .status-fail { margin-left: var(--space-2); font-size: var(--fs-sm); }
+.kunden-name-cell .st-text { margin-left: var(--space-2); font-size: var(--fs-sm); }
 .kunden-hinweise { display: block; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 
 /* Kundenseite: sieben Reiter. Auf dem Telefon eine waagerecht wischbare Zeile statt zwei
@@ -1709,8 +1690,8 @@
 .netplan-node-name { fill: var(--text); font-size: 10.5px; font-weight: 600; }
 .netplan-node-ip { fill: var(--muted); font-size: 9px; font-family: var(--font-mono); }
 .netplan-node-status { fill: var(--muted); font-size: 9px; }
-.netplan-node-status.is-ok { fill: var(--ok); }
-.netplan-node-status.is-fail { fill: var(--danger); }
+.netplan-node-status.st-ok { fill: var(--ok); }
+.netplan-node-status.st-crit { fill: var(--danger); }
 .netplan-node-status.is-stale { fill: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1748,7 +1729,7 @@
 #ob-manual { max-width: 32rem; }
 #dc-uninstall { max-width: 36rem; }
 .rmm-reg-path { flex: 1; min-width: 16rem; }
-.card.is-warn { border-color: var(--warn); }
+.card.st-warn { border-color: var(--warn); }
 .step-row { border-left: 3px solid var(--border); padding-left: var(--space-3); }
 .rmm-delay-input { max-width: 8rem; }
 #ck-form-card { max-width: 52rem; }

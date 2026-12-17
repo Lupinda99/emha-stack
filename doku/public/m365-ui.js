@@ -15,14 +15,14 @@
   const esc = (v) => escapeHtml(v == null ? "" : String(v));
 
   const MFA = {
-    registered: '<span class="badge badge-ok">✓ MFA</span>',
-    not_registered: '<span class="badge badge-danger">! ohne MFA</span>',
+    registered: '<span class="badge st-ok">✓ MFA</span>',
+    not_registered: '<span class="badge st-crit">! ohne MFA</span>',
     unknown: '<span class="badge">? unbekannt</span>',
   };
   const RUN_STATUS = {
-    ok: '<span class="badge badge-ok">✓ Abgeglichen</span>',
-    warnung: '<span class="badge badge-warn">! Mit Warnungen</span>',
-    fehler: '<span class="badge badge-danger">✕ Fehler</span>',
+    ok: '<span class="badge st-ok">✓ Abgeglichen</span>',
+    warnung: '<span class="badge st-warn">! Mit Warnungen</span>',
+    fehler: '<span class="badge st-crit">✕ Fehler</span>',
     laeuft: '<span class="badge">… läuft</span>',
     nie: '<span class="badge">– Noch nie abgeglichen</span>',
   };
@@ -49,7 +49,7 @@
   function statusText(u) {
     if (u.removed_in_tenant_at) return '<span class="badge">– im Tenant gelöscht</span>';
     const parts = [];
-    parts.push(u.account_enabled ? '<span class="badge badge-ok">✓ Aktiv</span>' : '<span class="badge badge-warn">– Deaktiviert</span>');
+    parts.push(u.account_enabled ? '<span class="badge st-ok">✓ Aktiv</span>' : '<span class="badge st-warn">– Deaktiviert</span>');
     if (u.user_type === "Guest") parts.push('<span class="badge badge-info">Gast</span>');
     if (u.on_prem_synced) parts.push('<span class="badge">AD-synchronisiert</span>');
     return parts.join("");
@@ -67,7 +67,7 @@
             <strong>${esc(t.display_name || t.primary_domain || t.tenant_id)}</strong>
             ${t.primary_domain ? `<span class="muted small">${esc(t.primary_domain)}</span>` : ""}
             ${t.demo ? '<span class="badge badge-info">Demo-Daten</span>' : ""}
-            ${t.connected ? "" : '<span class="badge badge-warn">! In den Einstellungen getrennt</span>'}
+            ${t.connected ? "" : '<span class="badge st-warn">! In den Einstellungen getrennt</span>'}
             ${RUN_STATUS[t.last_status] || RUN_STATUS.nie}
           </div>
           <div class="muted small">
@@ -134,13 +134,13 @@
 
   function summaryHtml(sum, t) {
     const mfa = t.mfa_source === "ok"
-      ? `<span class="badge badge-ok">✓ ${sum.mfaRegistered} mit MFA</span>${sum.mfaMissing ? `<span class="badge badge-danger">! ${sum.mfaMissing} ohne MFA</span>` : ""}${sum.mfaUnknown ? `<span class="badge">? ${sum.mfaUnknown} unbekannt</span>` : ""}`
+      ? `<span class="badge st-ok">✓ ${sum.mfaRegistered} mit MFA</span>${sum.mfaMissing ? `<span class="badge st-crit">! ${sum.mfaMissing} ohne MFA</span>` : ""}${sum.mfaUnknown ? `<span class="badge">? ${sum.mfaUnknown} unbekannt</span>` : ""}`
       : `<span class="badge">? MFA unbekannt</span>`;
     return `<div class="cluster m365-summary">
       <span class="badge">${sum.members} aktive Konten</span>
       ${mfa}
-      ${sum.adminsWithoutMfa ? `<span class="badge badge-danger">! ${sum.adminsWithoutMfa} Admin${sum.adminsWithoutMfa === 1 ? "" : "s"} ohne MFA</span>` : ""}
-      ${sum.disabledLicensed ? `<span class="badge badge-warn">! ${sum.disabledLicensed} deaktiviert, aber lizenziert</span>` : ""}
+      ${sum.adminsWithoutMfa ? `<span class="badge st-crit">! ${sum.adminsWithoutMfa} Admin${sum.adminsWithoutMfa === 1 ? "" : "s"} ohne MFA</span>` : ""}
+      ${sum.disabledLicensed ? `<span class="badge st-warn">! ${sum.disabledLicensed} deaktiviert, aber lizenziert</span>` : ""}
       ${sum.guests ? `<span class="badge badge-info">${sum.guests} Gäste</span>` : ""}
     </div>`;
   }
@@ -185,13 +185,13 @@
           const status = s.removed_in_tenant_at
             ? '<span class="badge">– nicht mehr im Tenant</span>'
             : String(s.capability_status).toLowerCase() === "enabled"
-              ? '<span class="badge badge-ok">✓ Aktiv</span>'
-              : `<span class="badge badge-warn">! ${esc(s.capability_status || "unbekannt")}</span>`;
+              ? '<span class="badge st-ok">✓ Aktiv</span>'
+              : `<span class="badge st-warn">! ${esc(s.capability_status || "unbekannt")}</span>`;
           return `<tr>
             <td><strong>${esc(s.friendly_name || s.sku_part_number)}</strong><div class="muted small mono">${esc(s.sku_part_number)}</div>${s.free ? '<div class="muted small">kostenlos / Test</div>' : ""}</td>
             <td class="num">${s.enabled_units}</td>
             <td class="num">${s.consumed_units}</td>
-            <td class="num">${free < 0 ? `<span class="status-fail">! ${free}</span>` : free}</td>
+            <td class="num">${free < 0 ? `<span class="st-text st-crit">! ${free}</span>` : free}</td>
             <td>${status}</td>
             <td class="nowrap">${s.next_lifecycle_at ? esc(dateDe(s.next_lifecycle_at)) : "—"}</td>
             <td>${s.license_id ? `<a href="#/kunden/${customerId}/it-doku?tab=licenses&amp;open=${s.license_id}">${esc(s.license_name || "Lizenz")}</a>` : '<span class="muted">—</span>'}</td>

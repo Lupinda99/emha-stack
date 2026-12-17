@@ -322,7 +322,7 @@ function docListHtml(items, customerId, state) {
           }
           ${d.pinned ? `<span class="badge doc-pin" title="Angepinnt">${DOC_ICON_PIN} angepinnt</span>` : ""}
           ${d.folder ? `<span class="badge">${escapeHtml(d.folder)}</span>` : ""}
-          ${(d.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}
+          ${(d.tags_json || []).length ? `<span class="tags">${d.tags_json.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</span>` : ""}
         </div>
         ${d.excerpt ? `<p class="doc-item-excerpt muted">${escapeHtml(d.excerpt)}</p>` : ""}
         <p class="doc-item-meta muted">
@@ -1045,7 +1045,7 @@ async function drawDocumentHistory(container, doc) {
             (v) => `
           <div class="list-row doc-version-row">
             <div>
-              <strong>Fassung ${v.version}</strong>${v.version === current ? ` <span class="badge badge-ok">aktuell</span>` : ""}
+              <strong>Fassung ${v.version}</strong>${v.version === current ? ` <span class="badge st-ok">aktuell</span>` : ""}
               <p class="mt-1 mb-0 mx-0 muted">
                 ${docDateTime(v.saved_at)}${v.saved_by ? ` · ${escapeHtml(v.saved_by)}` : ""}${v.summary ? ` · ${escapeHtml(v.summary)}` : ""}
               </p>

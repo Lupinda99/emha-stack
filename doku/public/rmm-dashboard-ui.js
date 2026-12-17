@@ -66,7 +66,7 @@ function rmmHoldsCardHtml(holds) {
     <div>
       <strong>${escapeHtml(h.summary)}</strong>
       <div class="text-xs muted">${h.customer_id ? `<a href="#/kunden/${h.customer_id}/rmm?abschnitt=bedenkzeit">${escapeHtml(h.customer_name || "")}</a> · ` : ""}${escapeHtml(h.risk_label || h.risk_class || "")} · ${escapeHtml(h.requested_by)}, ${window.stackFormat.dateTime(h.requested_at)}</div>
-      <div class="text-xs">${holdBadgeHtml(h.hold_until)}${h.notify_error ? ` <span class="badge badge-danger" title="${escapeHtml(h.notify_error)}">! Nachricht nicht zugestellt</span>` : ""}</div>
+      <div class="text-xs">${holdBadgeHtml(h.hold_until)}${h.notify_error ? ` <span class="badge st-crit" title="${escapeHtml(h.notify_error)}">! Nachricht nicht zugestellt</span>` : ""}</div>
     </div>
     ${h.can_cancel ? `<button type="button" class="ml-auto btn btn-secondary btn-sm hold-cancel-btn" data-id="${h.id}" data-summary="${escapeHtml(h.summary)}">Abbrechen</button>` : ""}
   </li>`).join("");
@@ -87,7 +87,7 @@ function rmmNewAgentsCardHtml(pending) {
     const dev = a.general_device_id ? a.general_device_id : `agent-${a.id}`;
     const facts = [a.location_name, a.agent_version ? `Agent ${a.agent_version}` : "", a.approval_pending_at ? relativeTimeDe(Date.now() - new Date(a.approval_pending_at).getTime()) : ""].filter(Boolean);
     return `<li class="rel-item gap-3 flex-wrap">
-      <div><span class="badge badge-warn">! Freigabe</span>
+      <div><span class="badge st-warn">! Freigabe</span>
         <strong><a href="#/kunden/${a.customer_id}/geraete/${dev}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a></strong> ·
         <a href="#/kunden/${a.customer_id}">${escapeHtml(a.customer_name)}</a>
         <div class="text-xs muted">${escapeHtml(facts.join(" · "))}</div></div>
@@ -166,7 +166,7 @@ async function renderRmmOverview() {
 function rmmCustomersFilterHtml(key, unavailable = false) {
   const label = window.dokuRmmHealth.filterLabel(key);
   const text = unavailable ? "kann gerade nicht angewendet werden (die Auswertung ist nicht erreichbar) — alle Kunden" : "Kunden, bei denen es zutrifft";
-  return `<div class="hint-bars"><div class="hint-bar${unavailable ? " is-warn" : ""}" role="status"><span class="hint-bar-text"><strong>Filter:</strong> ${escapeHtml(label)} — ${text}</span>
+  return `<div class="hint-bars"><div class="hint-bar${unavailable ? " st-warn" : ""}" role="status"><span class="hint-bar-text"><strong>Filter:</strong> ${escapeHtml(label)} — ${text}</span>
     <a class="btn btn-secondary btn-sm" href="#/rmm/kunden">Filter entfernen</a></div></div>`;
 }
 
@@ -237,7 +237,7 @@ async function renderRmmCustomers(query) {
   // Zahl als Link in die Liste; Null ist gedämpft. what = Wort dazu (Vorlesehilfe und Tooltip), nie nur Farbe: Zeichen + Zahl.
   const num = (n, href, tone, what) => {
     if (!n) return `<span class="muted">0</span>`;
-    const cls = tone ? ` class="status-${tone === "off" ? "unknown" : tone}"` : "";
+    const cls = tone ? ` class="st-text st-${tone === "off" ? "none" : tone === "fail" ? "crit" : tone}"` : "";
     const body = `${tone ? `<span aria-hidden="true">${GLYPH[tone]}</span> ` : ""}${n}`;
     const title = what ? ` title="${escapeHtml(`${n} ${what}`)}"` : "";
     return `<a href="${href}"${cls}${title}>${body}</a>${what ? `<span class="sr-only"> ${escapeHtml(what)}</span>` : ""}`;
@@ -256,7 +256,7 @@ async function renderRmmCustomers(query) {
     if (m.bkFail) return num(m.bkFail, hrefOf(c, "backup"), "fail", "Geräte mit fehlgeschlagener oder überfälliger Datensicherung");
     if (m.bkWarn) return num(m.bkWarn, hrefOf(c, "backup-warnung"), "warn", "Geräte mit Datensicherung mit Warnung");
     if (!x) return `<span class="muted">–</span>`;
-    return `<a href="#/kunden/${c.id}/rmm?abschnitt=datensicherung" class="status-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=datensicherung" class="st-text st-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
   };
   // Virenschutz: Geräte ohne wirksamen Schutz (✕), mit aktiver Bedrohung (✕ + Wort), sonst mit veralteten Signaturen (!), sonst „✓ n Geräte".
   const avCell = (c, m) => {
@@ -267,7 +267,7 @@ async function renderRmmCustomers(query) {
     if (hard.length) return hard.map((h) => `<div>${h}</div>`).join("");
     if (m.avOld) return num(m.avOld, hrefOf(c, "av-veraltet"), "warn", "Geräte mit veralteten Signaturen");
     if (!x) return `<span class="muted">–</span>`;
-    return `<a href="#/kunden/${c.id}/rmm?abschnitt=virenschutz" class="status-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=virenschutz" class="st-text st-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
   };
   // Hardwarealter: Geräte über fünf Jahre je Kunde, die Zahl führt in die Gerätetabelle mit dem Filter. Die Spalte gibt es nur,
   // wenn irgendwo ein Anschaffungsdatum gepflegt ist; ohne Datum bei diesem Kunden steht ein Strich statt einer 0.

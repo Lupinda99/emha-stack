@@ -289,7 +289,7 @@ function killSwitchOverridesHtml(overrides) {
   const active = overrides.filter((o) => !o.enabled);
   if (!active.length) return `<p class="text-sm muted">Bei keinem Kunden, Standort oder Gerät ausgelöst. Auslösen je Kunde: Kunde › RMM-Einstellungen › Notaus des Kunden.</p>`;
   return `<ul class="rel-list">${active.map((o) => `<li class="gap-3 rel-item">
-    <span class="status-fail"><span aria-hidden="true">✕</span> aus</span>
+    <span class="st-text st-crit"><span aria-hidden="true">✕</span> aus</span>
     <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong></span>
     ${o.owner_customer_id ? `<a class="ml-auto btn btn-ghost btn-sm" href="#/kunden/${o.owner_customer_id}/rmm?abschnitt=notaus">Beim Kunden öffnen</a>` : ""}
   </li>`).join("")}</ul>`;
@@ -306,7 +306,8 @@ const SEVERITY_LABELS = { info: "Hinweis", warning: "Warnung", error: "Fehler", 
 const ALERT_STATUS_LABELS = { open: "offen", acknowledged: "bestätigt", suppressed: "unterdrückt", resolved: "aufgelöst" };
 
 function severityBadgeHtml(sev) {
-  return `<span class="sev-badge sev-${escapeHtml(sev)}">${SEVERITY_LABELS[sev] || escapeHtml(sev)}</span>`;
+  const st = { warning: " st-warn", error: " st-crit", critical: " st-crit" }[sev] || "";
+  return `<span class="badge${st}">${SEVERITY_LABELS[sev] || escapeHtml(sev)}</span>`;
 }
 
 // Sonderalarme (lib/alert-kinds.js) schließen nicht von Hand — kein „Auflösen" für sie.
@@ -831,15 +832,15 @@ function agentContact(agent) {
   const onlineLimit = agent.service_mode ? 3 : DEVICE_ONLINE_MINUTES;
   // P0-5: ein neuer Agent, der auf Freigabe wartet, steht mit genau diesem Wort in der Liste.
   const held = agent.approval_pending_at ? " (wartet auf Freigabe)" : agent.status === "quarantined" ? " (Quarantäne)" : "";
-  if (ageMin <= onlineLimit) return { dot: "is-ok", label: `Online${held}` };
+  if (ageMin <= onlineLimit) return { dot: "st-ok", label: `Online${held}` };
   if (ageMin <= 24 * 60) return { dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMin * 60000)}${held}` };
   return { dot: "is-never", label: `Offline seit ${relativeTimeDe(ageMin * 60000).replace(/^vor /, "")}` };
 }
 
 const VERSION_STATUS_LABELS = {
   update_available: { text: "Update verfügbar", cls: "" },
-  outdated: { text: "veraltet", cls: "-warn" },
-  unsupported: { text: "nicht unterstützt", cls: "-danger" },
+  outdated: { text: "veraltet", cls: "st-warn" },
+  unsupported: { text: "nicht unterstützt", cls: "st-crit" },
 };
 // Seit Agent 2.7: was der Agent dieser Version kann (Server: command-state.js agentFeatures). Nur
 // ein kurzer Satz unter der Version; die volle Liste steht im Tooltip.
@@ -853,7 +854,7 @@ function agentFeaturesHtml(agent) {
 }
 function versionBadgeHtml(agent) {
   const v = VERSION_STATUS_LABELS[agent.version_status];
-  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="ver-badge ${v.cls}">${v.text}</span>` : ""}${agentFeaturesHtml(agent)}`;
+  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="badge ${v.cls}">${v.text}</span>` : ""}${agentFeaturesHtml(agent)}`;
 }
 
 // Die Knöpfe je Agent — nur, was der Server auch erlauben würde (can() ist Kosmetik, entscheiden
@@ -1192,8 +1193,8 @@ function enrollTokenListHtml(tokens) {
       return `<li class="token-row${dead ? " is-dead" : ""}">
         <span class="token-name">${escapeHtml(t.name)}</span>
         ${place ? `<span class="badge">${escapeHtml(place)}</span>` : ""}
-        ${noExpiry ? `<span class="ver-badge -warn" title="Dieser Zugang läuft nie ab">ohne Ablauf</span>` : ""}
-        ${endingSoon ? `<span class="ver-badge -warn" title="Danach lehnt der Server neue Installationen mit diesem Zugang ab">! ${escapeHtml(t.expiry_word)}</span>` : ""}
+        ${noExpiry ? `<span class="badge st-warn" title="Dieser Zugang läuft nie ab">ohne Ablauf</span>` : ""}
+        ${endingSoon ? `<span class="badge st-warn" title="Danach lehnt der Server neue Installationen mit diesem Zugang ab">! ${escapeHtml(t.expiry_word)}</span>` : ""}
         ${
           dead
             ? ""
@@ -1219,7 +1220,7 @@ function enrollTokenListHtml(tokens) {
                </span>`
         }
         ${t.purpose === "recovery" ? "" : `<button type="button" class="btn btn-ghost btn-sm token-leaked-btn" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Token geleakt …</button>`}
-        ${!dead && t.auto_approve && t.purpose !== "recovery" ? `<span class="ver-badge -warn" title="Jedes Gerät mit diesem Token ist sofort aktiv">! Neue Agents sofort aktiv — Freigabe empfohlen</span>` : ""}
+        ${!dead && t.auto_approve && t.purpose !== "recovery" ? `<span class="badge st-warn" title="Jedes Gerät mit diesem Token ist sofort aktiv">! Neue Agents sofort aktiv — Freigabe empfohlen</span>` : ""}
         <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)
           · neue Agenten: ${t.auto_approve ? "sofort aktiv" : "<strong>warten auf Freigabe</strong>"}
           · ${t.enrolled_24h || 0} in 24 h${t.pending ? ` · <strong>${t.pending} wartend</strong>` : ""}${t.rejected_429 ? ` · ${t.rejected_429}× abgewiesen (Ratengrenze)` : ""}</span>

@@ -22,7 +22,7 @@ function holdRemainingText(iso) {
 }
 
 function holdBadgeHtml(untilIso) {
-  return `<span class="badge badge-warn">◷ gehalten</span>${
+  return `<span class="badge st-warn">◷ gehalten</span>${
     untilIso ? ` <span class="muted">bis ${holdClock(untilIso)} Uhr · ${holdRemainingText(untilIso)}</span>` : ""}`;
 }
 
@@ -68,8 +68,8 @@ async function mountBedenkzeitCard(el, customerId) {
       return;
     }
     const state = s.pendingOff
-      ? `<span class="badge badge-warn">◷ Ausschalten angefordert</span> <span class="muted">wirksam um ${holdClock(s.pendingOff.hold_until)} Uhr (${escapeHtml(s.pendingOff.requested_by)})</span>`
-      : s.enabled ? `<span class="badge badge-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
+      ? `<span class="badge st-warn">◷ Ausschalten angefordert</span> <span class="muted">wirksam um ${holdClock(s.pendingOff.hold_until)} Uhr (${escapeHtml(s.pendingOff.requested_by)})</span>`
+      : s.enabled ? `<span class="badge st-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
     el.innerHTML = `<section class="dash-card">
       <header class="dash-card-head"><h2>Bedenkzeit für riskante Aktionen</h2>${state}</header>
       <p class="muted hold-intro">
@@ -79,7 +79,7 @@ async function mountBedenkzeitCard(el, customerId) {
         unverändert; stattdessen wartet das Anlegen oder Ändern eines riskanten Jobs. Ausschalten wirkt erst nach der Bedenkzeit.
       </p>
       <label class="switch-line"><input type="checkbox" role="switch" id="hold-switch"${s.enabled ? " checked" : ""}${s.canEdit && !s.pendingOff ? "" : " disabled"}> Bedenkzeit bei diesem Kunden</label>
-      ${holds.items.length ? `<p class="mt-3 mb-0"><span class="badge badge-warn">◷ ${holds.items.length} ${holds.items.length === 1 ? "Aktion wartet" : "Aktionen warten"}</span>
+      ${holds.items.length ? `<p class="mt-3 mb-0"><span class="badge st-warn">◷ ${holds.items.length} ${holds.items.length === 1 ? "Aktion wartet" : "Aktionen warten"}</span>
         <a href="#/rmm?bedenkzeit=${holds.items[0].id}">Im RMM-Dashboard ansehen und abbrechen</a></p>` : ""}
     </section>`;
     const sw = el.querySelector("#hold-switch");

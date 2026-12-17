@@ -54,7 +54,7 @@ function ckTicketModeOptionsHtml(mode, customerAuto) {
 // Tabellenzelle: Zustand mit Zeichen UND Wort.
 function ckTicketCellHtml(c) {
   const mode = CK_TICKET_MODES[c.ticket_mode] ? c.ticket_mode : "inherit";
-  if (mode === "always") return '<span class="status-ok">✓ immer</span>';
+  if (mode === "always") return '<span class="st-text st-ok">✓ immer</span>';
   if (mode === "never") return '<span class="muted">– nie</span>';
   return '<span>Kundenvorgabe</span>';
 }

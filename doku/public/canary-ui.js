@@ -22,13 +22,13 @@
 
   // Stand der Isolierung je Treffer: Zeichen, Wortklasse, Streifen.
   const ISOLATION_VIEW = {
-    none: { sign: "!", cls: "status-warn", st: "st-warn" },
-    waiting: { sign: "!", cls: "status-warn", st: "st-warn" },
-    pending: { sign: "…", cls: "status-warn", st: "st-warn" },
-    isolated: { sign: "✕", cls: "status-fail", st: "st-crit" },
-    skipped: { sign: "✕", cls: "status-fail", st: "st-crit" },
-    failed: { sign: "✕", cls: "status-fail", st: "st-crit" },
-    aborted: { sign: "!", cls: "status-warn", st: "st-warn" },
+    none: { sign: "!", cls: "st-text st-warn", st: "st-warn" },
+    waiting: { sign: "!", cls: "st-text st-warn", st: "st-warn" },
+    pending: { sign: "…", cls: "st-text st-warn", st: "st-warn" },
+    isolated: { sign: "✕", cls: "st-text st-crit", st: "st-crit" },
+    skipped: { sign: "✕", cls: "st-text st-crit", st: "st-crit" },
+    failed: { sign: "✕", cls: "st-text st-crit", st: "st-crit" },
+    aborted: { sign: "!", cls: "st-text st-warn", st: "st-warn" },
   };
 
   function incidentHref(id) {
@@ -59,9 +59,9 @@
     // Grün mit „✓“ nur, wenn die Köder auch wirken: bei einem Agenten vor 2.8 ist „an“ nur die Einstellung – neutral „–“, der
     // Hinweis darunter sagt warum (Browser-Check Welle H/I, Hinweis 8: das grüne „✓ an“ täuschte Schutz vor).
     const works = on && !(agent && !agent.supported);
-    const line = `<p class="m-0 text-sm"><span class="${works ? "status-ok" : "status-unknown"}"><span aria-hidden="true">${works ? "✓" : "–"}</span> ${esc(on ? "an" : "aus")}</span>${on ? ` — ${esc(policy.action === "isolate" ? "melden und Gerät isolieren (ab dem zweiten Köder)" : "nur melden")}` : ""} <span class="muted">(${esc(policy.source || "Werkseinstellung")})</span></p>`;
+    const line = `<p class="m-0 text-sm"><span class="${works ? "st-text st-ok" : "st-text st-none"}"><span aria-hidden="true">${works ? "✓" : "–"}</span> ${esc(on ? "an" : "aus")}</span>${on ? ` — ${esc(policy.action === "isolate" ? "melden und Gerät isolieren (ab dem zweiten Köder)" : "nur melden")}` : ""} <span class="muted">(${esc(policy.source || "Werkseinstellung")})</span></p>`;
     const old = on && agent && !agent.supported
-      ? `<p class="m-0 mt-1 text-sm"><span class="status-warn"><span aria-hidden="true">!</span> Agent ${esc(agent.version || "unbekannt")}:</span> Köderdateien gibt es erst ab Agent 2.8 — bis zum Update bleibt das Gerät ohne Köder.</p>`
+      ? `<p class="m-0 mt-1 text-sm"><span class="st-text st-warn"><span aria-hidden="true">!</span> Agent ${esc(agent.version || "unbekannt")}:</span> Köderdateien gibt es erst ab Agent 2.8 — bis zum Update bleibt das Gerät ohne Köder.</p>`
       : "";
     return line + old;
   }
@@ -69,7 +69,7 @@
   function incidentHtml(inc) {
     if (!inc) return "";
     const isolated = inc.isolation === "isolated";
-    return `<p class="m-0 mt-2 text-sm"><span class="status-fail"><span aria-hidden="true">✕</span> Vorfall #${esc(inc.id)} offen</span> — ${esc(inc.isolationLabel || inc.isolation)}${isolated && inc.isolated_at ? ` seit ${esc(deDateTime(inc.isolated_at))}` : ""} · <a href="${incidentHref(inc.id)}">Vorfall öffnen</a></p>`;
+    return `<p class="m-0 mt-2 text-sm"><span class="st-text st-crit"><span aria-hidden="true">✕</span> Vorfall #${esc(inc.id)} offen</span> — ${esc(inc.isolationLabel || inc.isolation)}${isolated && inc.isolated_at ? ` seit ${esc(deDateTime(inc.isolated_at))}` : ""} · <a href="${incidentHref(inc.id)}">Vorfall öffnen</a></p>`;
   }
 
   // Ganze Karte oder "" (nichts zu zeigen: Köder aus und keine Treffer).
@@ -84,8 +84,8 @@
     const list = hits.length
       ? `<ul class="feed-list mt-2">${hits.map(hitHtml).join("")}</ul>`
       : unsupported
-        ? '<p class="m-0 mt-2 text-sm"><span class="status-unknown"><span aria-hidden="true">–</span> Köder erst ab Agent 2.8</span></p>'
-        : '<p class="m-0 mt-2 text-sm"><span class="status-ok"><span aria-hidden="true">✓</span> keine Auslösung</span> <span class="muted">in den letzten 30 Tagen</span></p>';
+        ? '<p class="m-0 mt-2 text-sm"><span class="st-text st-none"><span aria-hidden="true">–</span> Köder erst ab Agent 2.8</span></p>'
+        : '<p class="m-0 mt-2 text-sm"><span class="st-text st-ok"><span aria-hidden="true">✓</span> keine Auslösung</span> <span class="muted">in den letzten 30 Tagen</span></p>';
     return `${open}${head}${policyHtml(data.policy, data.agent)}${incidentHtml(data.incident)}${list}</section>`;
   }
 

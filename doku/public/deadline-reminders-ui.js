@@ -16,7 +16,7 @@ function reminderBadgeHtml(item) {
   const r = item.reminder;
   if (!r) return "";
   if (!r.enabled) {
-    return `<span class="status-fail"><span aria-hidden="true">✕</span> Erinnerung aus</span>`;
+    return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> Erinnerung aus</span>`;
   }
   if (r.next === null) {
     return `<span class="muted">keine weitere Stufe</span>`;
@@ -164,8 +164,8 @@ async function mountFristenEinstellungenCard(el) {
               }</td>
               <td>${
                 i.enabled
-                  ? `<span class="status-ok"><span aria-hidden="true">✓</span> aktiv</span>`
-                  : `<span class="status-fail"><span aria-hidden="true">✕</span> abgeschaltet</span>`
+                  ? `<span class="st-text st-ok"><span aria-hidden="true">✓</span> aktiv</span>`
+                  : `<span class="st-text st-crit"><span aria-hidden="true">✕</span> abgeschaltet</span>`
               }</td>
             </tr>`
             )

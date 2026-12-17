@@ -29,7 +29,7 @@ function locationBadge(locationId) {
 
 function tagBadgesHtml(tags) {
   if (!tags || tags.length === 0) return `<span class="muted">—</span>`;
-  return `<span class="tag-badges">${tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>`;
+  return `<span class="tags">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</span>`;
 }
 
 // --- Tag-Eingabefeld (Chips + Autocomplete) ---

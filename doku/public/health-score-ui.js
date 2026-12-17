@@ -18,9 +18,9 @@
 (function (root) {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const LEVEL = {
-    gut: { st: "st-ok", badge: "badge-ok", status: "status-ok", sign: "✓", word: "gut" },
-    beobachten: { st: "st-warn", badge: "badge-warn", status: "status-warn", sign: "!", word: "beobachten" },
-    kritisch: { st: "st-crit", badge: "badge-danger", status: "status-fail", sign: "✕", word: "kritisch" },
+    gut: { st: "st-ok", sign: "✓", word: "gut" },
+    beobachten: { st: "st-warn", sign: "!", word: "beobachten" },
+    kritisch: { st: "st-crit", sign: "✕", word: "kritisch" },
   };
   const ORDER = ["gut", "beobachten", "kritisch"];
   // Inline-SVG im Strichstil der übrigen Symbole (keine Emojis).
@@ -36,7 +36,7 @@
   function levelBadgeHtml(x) {
     const l = x && LEVEL[x.level];
     if (!l) return "";
-    return `<span class="badge ${l.badge}">${sign(x.sign || l.sign)} ${esc(x.word || l.word)}</span>`;
+    return `<span class="badge ${l.st}">${sign(x.sign || l.sign)} ${esc(x.word || l.word)}</span>`;
   }
 
   // Mini-Verlauf: Werte 0–100 in einem w×h-Feld, Lücken unterbrechen die Linie. Je Tag eine unsichtbare
@@ -98,7 +98,7 @@
       return `<li><div class="stripe-row ${l.st}">
         <span class="stripe-row-icon">${DEVICE_ICON}</span>
         <span class="stripe-row-main"><a class="row-link stripe-row-name" href="${deviceHref(r, customerId)}">${esc(r.name)}</a>${sub ? `<span class="stripe-row-sub">${esc(sub)}</span>` : ""}</span>
-        <span class="stripe-row-counts"><span class="${l.status}">${sign(r.sign || l.sign)} ${Number(r.score)}<span class="sr-only"> ${esc(r.word || l.word)}</span></span></span>
+        <span class="stripe-row-counts"><span class="st-text ${l.st}">${sign(r.sign || l.sign)} ${Number(r.score)}<span class="sr-only"> ${esc(r.word || l.word)}</span></span></span>
       </div></li>`;
     }).join("")}</ul>`;
   }
@@ -127,7 +127,7 @@
 
   function trendHtml(t) {
     if (!t) return `<p class="m-0 text-sm muted">${sign("–")} noch kein Vergleichswert</p>`;
-    const cls = t.dir === "up" ? "status-ok" : t.dir === "down" ? "status-warn" : "status-unknown";
+    const cls = t.dir === "up" ? "st-text st-ok" : t.dir === "down" ? "st-text st-warn" : "st-text st-none";
     const delta = t.delta ? `${t.delta > 0 ? "+" : "−"}${Math.abs(t.delta)} ` : "";
     return `<p class="m-0 text-sm"><span class="${cls}">${sign(t.sign)} ${esc(t.word)}</span>${t.since ? ` <span class="muted">(${delta}seit ${esc(deDate(t.since))})</span>` : ""}</p>`;
   }

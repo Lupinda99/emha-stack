@@ -104,8 +104,8 @@ function netplanStatusSign(status) {
 }
 function netplanStatusClass(status) {
   if (!status) return "";
-  if (status.kind === "ok") return "is-ok";
-  if (status.kind === "bad") return "is-fail";
+  if (status.kind === "ok") return "st-ok";
+  if (status.kind === "bad") return "st-crit";
   return "is-stale";
 }
 
@@ -375,9 +375,9 @@ async function renderNetworkPlan(customerId, query, opts = {}) {
       </div>
     ${opts.embedded ? "" : "</div>"}
     <p class="netplan-legend">
-      <span><span class="dot is-ok" aria-hidden="true"></span> ✓ Online</span>
+      <span><span class="dot st-ok" aria-hidden="true"></span> ✓ Online</span>
       <span><span class="dot is-stale" aria-hidden="true"></span> – Veraltet/kein Agent</span>
-      <span><span class="dot is-fail" aria-hidden="true"></span> ✕ Offline</span>
+      <span><span class="dot st-crit" aria-hidden="true"></span> ✕ Offline</span>
     </p>
     <div class="netplan-canvas" id="netplan-canvas"></div>
   `;

@@ -28,7 +28,7 @@
 
   // Zustand → Zeichen, Wort, Klasse (tokens.css). kind: ok | warn | fail | unknown
   const SIGN = { ok: "✓", warn: "!", fail: "✕", unknown: "–" };
-  const CLS = { ok: "status-ok", warn: "status-warn", fail: "status-fail", unknown: "status-unknown" };
+  const CLS = { ok: "st-text st-ok", warn: "st-text st-warn", fail: "st-text st-crit", unknown: "st-text st-none" };
   function stateHtml(kind, word) {
     const k = SIGN[kind] ? kind : "unknown";
     return `<span class="${CLS[k]}"><span aria-hidden="true">${SIGN[k]}</span> ${esc(word)}</span>`;

@@ -19,9 +19,9 @@ const days = (n, from = "2026-09-02") => {
 const count = (html, re) => (html.match(re) || []).length;
 
 test("Stufe als Abzeichen: Zeichen und Wort, zentrale Klassen", () => {
-  assert.equal(U.levelBadgeHtml({ level: "kritisch", word: "kritisch", sign: "✕" }), '<span class="badge badge-danger"><span aria-hidden="true">✕</span> kritisch</span>');
-  assert.match(U.levelBadgeHtml({ level: "gut", word: "gut", sign: "✓" }), /badge-ok.*✓.*gut/);
-  assert.match(U.levelBadgeHtml({ level: "beobachten", word: "beobachten", sign: "!" }), /badge-warn.*!.*beobachten/);
+  assert.equal(U.levelBadgeHtml({ level: "kritisch", word: "kritisch", sign: "✕" }), '<span class="badge st-crit"><span aria-hidden="true">✕</span> kritisch</span>');
+  assert.match(U.levelBadgeHtml({ level: "gut", word: "gut", sign: "✓" }), /st-ok.*✓.*gut/);
+  assert.match(U.levelBadgeHtml({ level: "beobachten", word: "beobachten", sign: "!" }), /st-warn.*!.*beobachten/);
   assert.equal(U.levelBadgeHtml({ level: null }), "");
 });
 

@@ -63,13 +63,13 @@ test("MFA: Konten mit MFA von den aktiven Konten; „ohne MFA“ öffnet genau d
 });
 
 test("Statuszeile der Geräteliste: der erste Befund steht nicht doppelt (Wort und Zusatz), danach die Verbindung", () => {
-  const warn = { health: { st: "st-warn", sign: "!", word: "1 offener Alarm (Info)" }, issue: "1 offener Alarm (Info)", connection: { dot: "is-ok", label: "Online" } };
+  const warn = { health: { st: "st-warn", sign: "!", word: "1 offener Alarm (Info)" }, issue: "1 offener Alarm (Info)", connection: { dot: "st-ok", label: "Online" } };
   const t = text(coDeviceStatusHtml(warn));
   assert.equal((t.match(/1 offener Alarm/g) || []).length, 1);
   assert.match(t, /! 1 offener Alarm \(Info\) · Online/);
-  assert.match(coDeviceStatusHtml(warn), /class="dot is-ok"/, "die Verbindung bekommt wieder ihren Punkt (online)");
+  assert.match(coDeviceStatusHtml(warn), /class="dot st-ok"/, "die Verbindung bekommt wieder ihren Punkt (online)");
   // Anderer Befund als das Wort: bleibt als Zusatz, ohne Punkt.
-  const other = { health: { st: "st-warn", sign: "!", word: "Warnung" }, issue: "Platte C: zu 91 % voll", connection: { dot: "is-ok", label: "Online" } };
+  const other = { health: { st: "st-warn", sign: "!", word: "Warnung" }, issue: "Platte C: zu 91 % voll", connection: { dot: "st-ok", label: "Online" } };
   assert.match(text(coDeviceStatusHtml(other)), /! Warnung · Platte C: zu 91 % voll/);
   // Offline: die Verbindung sagt es („Offline seit 4 Tagen“), kein zweites Wort.
   const off = { health: { st: "st-off", sign: "○", word: "Offline" }, issue: "", connection: { dot: "is-never", label: "Offline seit 4 Tagen" } };
@@ -86,7 +86,7 @@ test("Geräteliste ohne rmm.view: Zustand „nur mit RMM-Recht“, keine Collect
     window: { dokuDeviceListMerge: require("./public/device-list-merge.js"), dokuDevicePage: require("./public/device-page-ui.js") },
     toMergeAgent: (a) => a,
     dtContactOf: () => "online",
-    agentContact: () => ({ dot: "is-ok", label: "Online" }),
+    agentContact: () => ({ dot: "st-ok", label: "Online" }),
     deviceStatus: (d) => { seen.push(d.id); return { dot: "is-stale", label: "Zuletzt vor 3 Tagen" }; },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "customer-overview-ui.js"), "utf8"), rowsCtx, { filename: "customer-overview-ui.js" });

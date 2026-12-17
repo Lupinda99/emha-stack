@@ -215,7 +215,7 @@ function dtIcon(kind) {
 // Agent-Zustand für healthOf (online|stale|never|offline) aus agentContact (app.js).
 function dtContactOf(agent) {
   const c = agentContact(agent);
-  return c.dot === "is-ok" ? "online" : c.dot === "is-stale" ? "stale" : /noch nie/.test(c.label) ? "never" : "offline";
+  return c.dot === "st-ok" ? "online" : c.dot === "is-stale" ? "stale" : /noch nie/.test(c.label) ? "never" : "offline";
 }
 function dtSeenMs(agent, device) {
   const t = [agent && (agent.service_mode && agent.last_heartbeat_at ? agent.last_heartbeat_at : agent.last_seen_at), device && device.last_seen_at]
@@ -325,7 +325,7 @@ function dtGlobalRows() {
       rackDeviceId: rack ? Number(i.key.slice(1)) : null, customerId: i.customerId, customerName: i.customerName || "",
       name: i.name, kind: P.kindOf(i.kind, i.os), type: typeLabel(i.kind), os: i.os || "", location: i.location || "", ip: i.ip || "",
       health, issues: i.issues || [],
-      connection: on ? { dot: on.kind === "ok" ? "is-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: "" },
+      connection: on ? { dot: on.kind === "ok" ? "st-ok" : on.kind === "stale" ? "is-stale" : "is-never", label: on.label } : { dot: "is-never", label: "" },
       seenMs: seen, updates: i.hasAgent ? i.patchesOpen || 0 : null, alerts: rack ? null : i.openAlerts || 0, tags: [],
       warranty: i.warrantyUntil || "", ...dtAgeOf(i.acquiredAt), matchReason: i.matchReason || null,
       maintenance: Boolean(i.inMaintenance), pendingReboot: Boolean(i.pendingReboot),
@@ -447,7 +447,7 @@ function dtStartFlow(run) {
 // Je Art EINE Zeile: Zeichen + Anzahl als Wort, Namen, Hauptaktion rechts; Einzelheiten aufklappbar.
 const DT_HINT_MARK = { warn: "!", danger: "!", info: "i" };
 function dtHintHtml({ tone, title, body, action, more, moreLabel }) {
-  const cls = tone === "warn" ? " is-warn" : tone === "danger" ? " is-danger" : "";
+  const cls = tone === "warn" ? " st-warn" : tone === "danger" ? " st-crit" : "";
   return `<div class="hint-bar${cls}" role="status">
     <span class="hint-bar-text"><strong><span aria-hidden="true">${DT_HINT_MARK[tone] || "i"}</span> ${escapeHtml(title)}:</strong> ${body}</span>
     ${more ? `<details class="fold is-plain dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
@@ -982,9 +982,9 @@ function dtCellHtml(r, key) {
     case "os": return `<td data-label="Betriebssystem"${r.os ? ' data-card="meta"' : ' data-card="hide"'}>${r.os ? dtClip(r.os, "dt-clip-os") : dash}</td>`;
     case "standort": return `<td data-label="Standort"${r.location ? ' data-card="meta"' : ' data-card="hide"'}>${r.location ? dtClip(r.location, "dt-clip-loc") : dash}</td>`;
     case "ip": return `<td data-label="IP" class="mono"${r.ip ? ' data-card="meta"' : ' data-card="hide"'}>${r.ip ? escapeHtml(r.ip) : dash}</td>`;
-    case "updates": return `<td data-label="Updates offen" class="num"${r.updates ? "" : ' data-card="hide"'}>${r.updates == null ? dash : r.updates ? `<span class="status-warn">${r.updates}</span>` : "0"}</td>`;
-    case "alarme": return `<td data-label="Alarme offen" class="num"${r.alerts ? "" : ' data-card="hide"'}>${r.alerts == null ? dash : r.alerts ? `<span class="status-warn">${r.alerts}</span>` : "0"}</td>`;
-    case "tags": return `<td data-label="Tags"${(r.tags || []).length ? "" : ' data-card="hide"'}>${(r.tags || []).length ? `<span class="cluster">${r.tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>` : dash}</td>`;
+    case "updates": return `<td data-label="Updates offen" class="num"${r.updates ? "" : ' data-card="hide"'}>${r.updates == null ? dash : r.updates ? `<span class="st-text st-warn">${r.updates}</span>` : "0"}</td>`;
+    case "alarme": return `<td data-label="Alarme offen" class="num"${r.alerts ? "" : ' data-card="hide"'}>${r.alerts == null ? dash : r.alerts ? `<span class="st-text st-warn">${r.alerts}</span>` : "0"}</td>`;
+    case "tags": return `<td data-label="Tags"${(r.tags || []).length ? "" : ' data-card="hide"'}>${(r.tags || []).length ? `<span class="tags">${r.tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</span>` : dash}</td>`;
     case "ueberwachung": {
       if (r.monitor === undefined) return `<td data-label="Überwachung" data-card="hide"><span class="muted">…</span></td>`;
       if (!r.monitor) return `<td data-label="Überwachung" data-card="hide">${dash}</td>`;
@@ -995,12 +995,12 @@ function dtCellHtml(r, key) {
     case "garantie": {
       if (!r.warranty) return `<td data-label="Garantie bis" data-card="hide">${dash}</td>`;
       const expired = new Date(r.warranty).getTime() < Date.now();
-      return `<td data-label="Garantie bis">${escapeHtml(formatDateDe(r.warranty))}${expired ? ` <span class="status-fail"><span aria-hidden="true">✕</span> abgelaufen</span>` : ""}</td>`;
+      return `<td data-label="Garantie bis">${escapeHtml(formatDateDe(r.warranty))}${expired ? ` <span class="st-text st-crit"><span aria-hidden="true">✕</span> abgelaufen</span>` : ""}</td>`;
     }
     case "alter": {
       if (r.ageYears == null) return `<td data-label="Alter" class="num" data-card="hide">${dash}</td>`;
       // Über fünf Jahre mit Zeichen und Wort, nie nur Farbe.
-      return `<td data-label="Alter" class="num">${r.older5 ? `<span class="status-warn" title="älter als 5 Jahre"><span aria-hidden="true">!</span> ${escapeHtml(r.ageYears.toFixed(1).replace(".", ","))}</span><span class="sr-only"> Jahre, älter als 5 Jahre</span>` : `${escapeHtml(r.ageYears.toFixed(1).replace(".", ","))}<span class="sr-only"> Jahre</span>`}</td>`;
+      return `<td data-label="Alter" class="num">${r.older5 ? `<span class="st-text st-warn" title="älter als 5 Jahre"><span aria-hidden="true">!</span> ${escapeHtml(r.ageYears.toFixed(1).replace(".", ","))}</span><span class="sr-only"> Jahre, älter als 5 Jahre</span>` : `${escapeHtml(r.ageYears.toFixed(1).replace(".", ","))}<span class="sr-only"> Jahre</span>`}</td>`;
     }
     default: return "<td></td>";
   }

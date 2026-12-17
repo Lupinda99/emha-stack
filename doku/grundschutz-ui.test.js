@@ -29,12 +29,12 @@ const DEVICE = {
 };
 
 test("Zustand als Zeichen und Wort; hohe Abweichung rot, sonst gelb", () => {
-  assert.equal(U.stateHtml({ state: "ok" }), '<span class="status-ok"><span aria-hidden="true">✓</span> erfüllt</span>');
-  assert.equal(U.stateHtml({ state: "deviation", severity: "medium" }), '<span class="status-warn"><span aria-hidden="true">!</span> Abweichung</span>');
-  assert.match(U.stateHtml({ state: "deviation", severity: "high" }), /^<span class="status-fail">.*! <\/span>|status-fail.*!.*Abweichung/);
-  assert.equal(U.stateHtml({ state: "unknown" }), '<span class="status-unknown"><span aria-hidden="true">–</span> unbekannt</span>');
+  assert.equal(U.stateHtml({ state: "ok" }), '<span class="st-text st-ok"><span aria-hidden="true">✓</span> erfüllt</span>');
+  assert.equal(U.stateHtml({ state: "deviation", severity: "medium" }), '<span class="st-text st-warn"><span aria-hidden="true">!</span> Abweichung</span>');
+  assert.match(U.stateHtml({ state: "deviation", severity: "high" }), /^<span class="st-text st-crit">.*! <\/span>|st-crit.*!.*Abweichung/);
+  assert.equal(U.stateHtml({ state: "unknown" }), '<span class="st-text st-none"><span aria-hidden="true">–</span> unbekannt</span>');
   assert.match(U.stateHtml({ state: "pending" }), /noch nicht geprüft/);
-  assert.equal(U.severityHtml("high"), '<span class="badge badge-danger">Schwere hoch</span>');
+  assert.equal(U.severityHtml("high"), '<span class="badge st-crit">Schwere hoch</span>');
   assert.equal(U.severityHtml("low"), '<span class="badge badge-info">Schwere niedrig</span>');
 });
 
@@ -49,9 +49,9 @@ test("Geräteseite: Regeln mit Zustand, Befund, seit, Herkunft; Übergabe in die
   assert.match(html, /Gefunden: AnyDesk 8\.0\.1 &lt;script&gt;/, "Befund maskiert");
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /<li class="st-crit">\s*<div class="feed-head"><span class="feed-glyph" aria-hidden="true">!<\/span><b>Verbotene Software<\/b>/, "Zeichen und Name");
-  assert.match(html, /<p><span class="status-fail">Abweichung<\/span> · Schwere hoch — Gefunden/, "Wort zum Zeichen");
-  assert.match(html, /<span class="status-ok">erfüllt<\/span>/);
-  assert.match(html, /<span class="status-unknown">unbekannt<\/span> — Liefert der Agent ab Version 2\.8\./);
+  assert.match(html, /<p><span class="st-text st-crit">Abweichung<\/span> · Schwere hoch — Gefunden/, "Wort zum Zeichen");
+  assert.match(html, /<span class="st-text st-ok">erfüllt<\/span>/);
+  assert.match(html, /<span class="st-text st-none">unbekannt<\/span> — Liefert der Agent ab Version 2\.8\./);
   assert.match(html, /<time datetime="2026-09-30T05:45:00\.000Z">seit 30\.09\.2026<\/time>/);
   assert.match(html, /<a href="#\/rmm\/richtlinien">Globale Einstellungen<\/a>/);
   assert.match(html, /<a href="#\/kunden\/7\/rmm\?abschnitt=richtlinie">Richtlinie Kunde Musterbau<\/a>/);
@@ -85,7 +85,7 @@ test("Geräteseite: erfüllte Regeln eingeklappt als „n erfüllt“, Abweichun
   const folded = inside(html);
   assert.match(folded, /Windows-Updates eingespielt/);
   assert.match(folded, /Systemlaufwerk verschlüsselt/);
-  assert.match(folded, /<span class="status-ok">erfüllt<\/span>/, "auch hinter dem Klappen steht das Wort");
+  assert.match(folded, /<span class="st-text st-ok">erfüllt<\/span>/, "auch hinter dem Klappen steht das Wort");
   assert.doesNotMatch(folded, /Verbotene Software|SMBv1/);
   assert.equal(count(html, /<details/g), 1, "genau eine Gruppe");
   // Zahlen und Legende bleiben die der ganzen Karte.
@@ -148,7 +148,7 @@ test("Kundenakte: Prozentwert, hohe Abweichungen, Tabelle Abweichungen mit Zeile
   const html = U.customerSectionHtml(CUSTOMER, { customerId: 7, canScript: true, canEdit: true });
   assert.match(html, /<h2>Grundschutz<\/h2>/);
   assert.match(html, /<span class="kpi-value">86 %<\/span><span class="kpi-label">Grundschutz<\/span>/);
-  assert.match(html, /class="kpi is-danger"><span class="kpi-value">2<\/span><span class="kpi-label">Abweichungen hoch<\/span>/);
+  assert.match(html, /class="kpi st-crit"><span class="kpi-value">2<\/span><span class="kpi-label">Abweichungen hoch<\/span>/);
   assert.match(html, /<span class="kpi-value">12<\/span><span class="kpi-label">Unbekannt<\/span><span class="kpi-meta">9 ab Agent 2\.8<\/span>/);
   assert.equal(count(html, /<table class="data-table/g), 2, "Abweichungen und Vorgaben");
   assert.equal(count(html, /<caption class="sr-only">/g), 2);
@@ -187,7 +187,7 @@ test("Lagebild: Abweichungen hoch als Zahl mit Zeichen, Geräte und Kunden, die 
   const html = U.overviewCardHtml({ ok: 100, deviation: 9, unknown: 30, total: 139, percent: 91, high: 3, highDevices: 2, highCustomers: 1, devices: 20, customers: 2,
     top: [{ agentId: 9, deviceId: 41, name: "PC-VOGEL", customerId: 7, customerName: "Musterbau GmbH", label: "Verbotene Software", severity: "high", since: "2026-09-30T05:45:00.000Z" }] });
   assert.match(html, /^<section class="card" id="rmm-grundschutz">/);
-  assert.match(html, /status-fail.*!.*3 Abweichungen hoch/);
+  assert.match(html, /st-crit.*!.*3 Abweichungen hoch/);
   assert.match(html, /bei 2 Geräten von 1 Kunden/);
   assert.match(html, /91&nbsp;% der geprüften Vorgaben erfüllt/);
   assert.match(html, /<a class="row-link stripe-row-name" href="#\/kunden\/7\/geraete\/41">PC-VOGEL<\/a>/);
@@ -199,7 +199,7 @@ test("Lagebild: Abweichungen hoch als Zahl mit Zeichen, Geräte und Kunden, die 
   assert.match(evil, /title="Böse &quot;GmbH&quot; &lt;b&gt; · Regel"/, "title maskiert");
   assert.doesNotMatch(evil, /<b>/);
   const calm =U.overviewCardHtml({ ok: 10, deviation: 0, unknown: 0, total: 10, percent: 100, high: 0, highDevices: 0, highCustomers: 0, devices: 2, customers: 1, top: [] });
-  assert.match(calm, /status-ok.*✓.*Keine Abweichung mit Schwere hoch/);
+  assert.match(calm, /st-ok.*✓.*Keine Abweichung mit Schwere hoch/);
   assert.match(U.overviewCardHtml({ total: 0, top: [] }), /Noch keine Soll-Vorgabe/);
 });
 

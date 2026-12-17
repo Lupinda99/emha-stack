@@ -52,7 +52,7 @@ function rmmAuthorName(name) {
 
 function rmmStatusBadge(kind, text) {
   const sign = { ok: "✓", warn: "!", danger: "✕", info: "–" }[kind] || "–";
-  const cls = { ok: "badge-ok", warn: "badge-warn", danger: "badge-danger", info: "" }[kind] || "";
+  const cls = { ok: "st-ok", warn: "st-warn", danger: "st-crit", info: "" }[kind] || "";
   return `<span class="badge ${cls}">${sign} ${escapeHtml(text)}</span>`;
 }
 

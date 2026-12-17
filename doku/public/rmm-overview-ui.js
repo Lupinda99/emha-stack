@@ -190,19 +190,19 @@
   // --- Zustände mit Zeichen und Wort ----------------------------------------------------------------
 
   const PATCH_STATUS_VIEW = {
-    pending: { st: "st-warn", cls: "status-warn", glyph: "!", word: "Ausstehend" },
-    installed: { st: "st-ok", cls: "status-ok", glyph: "✓", word: "Installiert" },
-    failed: { st: "st-crit", cls: "status-fail", glyph: "✕", word: "Fehlgeschlagen" },
+    pending: { st: "st-warn", cls: "st-text st-warn", glyph: "!", word: "Ausstehend" },
+    installed: { st: "st-ok", cls: "st-text st-ok", glyph: "✓", word: "Installiert" },
+    failed: { st: "st-crit", cls: "st-text st-crit", glyph: "✕", word: "Fehlgeschlagen" },
     rejected: { st: "st-off", cls: "muted", glyph: "○", word: "Abgelehnt" },
   };
   const APPROVAL_VIEW = {
-    Genehmigt: ["status-ok", "✓"], Automatisch: ["status-ok", "↻"], "Wartet auf Genehmigung": ["status-warn", "!"],
-    Abgelehnt: ["muted", "○"], Zurückgestellt: ["status-warn", "‖"],
+    Genehmigt: ["st-text st-ok", "✓"], Automatisch: ["st-text st-ok", "↻"], "Wartet auf Genehmigung": ["st-text st-warn", "!"],
+    Abgelehnt: ["muted", "○"], Zurückgestellt: ["st-text st-warn", "‖"],
   };
   function severityHtml(row) {
     const cvss = row.cvss != null ? ` <span class="muted">(CVSS ${esc(num1(row.cvss))})</span>` : "";
-    if (row.severity === "Critical") return `<span class="status-fail"><span aria-hidden="true">✕</span> kritisch</span>${cvss}`;
-    if (row.severity === "Important") return `<span class="status-warn"><span aria-hidden="true">!</span> wichtig</span>${cvss}`;
+    if (row.severity === "Critical") return `<span class="st-text st-crit"><span aria-hidden="true">✕</span> kritisch</span>${cvss}`;
+    if (row.severity === "Important") return `<span class="st-text st-warn"><span aria-hidden="true">!</span> wichtig</span>${cvss}`;
     if (row.severityLabel) return `${esc(row.severityLabel)}${cvss}`;
     return cvss ? cvss.trim() : `<span class="muted">–</span>`;
   }
@@ -212,9 +212,9 @@
   }
 
   const LEVEL_VIEW = {
-    ok: { st: "st-ok", cls: "status-ok", glyph: "✓", word: "Erfolgreich" },
-    warn: { st: "st-warn", cls: "status-warn", glyph: "!", word: "Warnung" },
-    crit: { st: "st-crit", cls: "status-fail", glyph: "✕", word: "Fehler" },
+    ok: { st: "st-ok", cls: "st-text st-ok", glyph: "✓", word: "Erfolgreich" },
+    warn: { st: "st-warn", cls: "st-text st-warn", glyph: "!", word: "Warnung" },
+    crit: { st: "st-crit", cls: "st-text st-crit", glyph: "✕", word: "Fehler" },
     info: { st: "st-none", cls: "muted", glyph: "·", word: "" },
   };
 
@@ -223,7 +223,7 @@
     if (!row.vulns) return `<span class="muted">–</span>`;
     const worst = row.kev || (row.cvssMax != null && row.cvssMax >= 9);
     const more = [row.cvssMax != null ? `CVSS bis ${num1(row.cvssMax)}` : "", row.kev ? "wird ausgenutzt" : ""].filter(Boolean).join(" · ");
-    return `<span class="${worst ? "status-fail" : "status-warn"}"><span aria-hidden="true">${worst ? "✕" : "!"}</span> ${row.vulns} ${row.vulns === 1 ? "Schwachstelle" : "Schwachstellen"}</span>${more ? `<span class="ov-sub">${esc(more)}</span>` : ""}`;
+    return `<span class="${worst ? "st-text st-crit" : "st-text st-warn"}"><span aria-hidden="true">${worst ? "✕" : "!"}</span> ${row.vulns} ${row.vulns === 1 ? "Schwachstelle" : "Schwachstellen"}</span>${more ? `<span class="ov-sub">${esc(more)}</span>` : ""}`;
   }
   const riskStripe = (row) => (row.kev || (row.cvssMax != null && row.cvssMax >= 9) ? "st-crit" : row.vulns || row.available ? "st-warn" : "");
 
@@ -307,7 +307,7 @@
   function availableHtml(r, aggregate) {
     if (!r.available) return `<span class="muted">aktuell</span>`;
     const n = aggregate && r.updateCount ? `<span class="ov-sub">${r.updateCount} ${r.updateCount === 1 ? "Gerät" : "Geräte"}</span>` : "";
-    return `<span class="status-warn"><span aria-hidden="true">↑</span> ${esc(r.available)}</span>${n}`;
+    return `<span class="st-text st-warn"><span aria-hidden="true">↑</span> ${esc(r.available)}</span>${n}`;
   }
   // base: Adresse der Ebene (baseHash), die Zeile öffnet die Geräteliste zum Programm (?programm=).
   function softwareRowHtml(r, scope, base, menuButton = "") {
@@ -804,7 +804,7 @@ async function ovMountSoftware(host, scope, query) {
       ovSetSegments($("ov-segs"), ovSegments(O.SOFTWARE_FILTERS, st.filter, "Programme filtern", S.counts));
       const c = S.coverage;
       $("ov-hints").innerHTML = c && c.total && c.scanned < c.total
-        ? `<div class="hint-bar is-warn"><span class="hint-bar-text"><span aria-hidden="true">!</span> Softwarebestand von ${c.scanned} von ${c.total} Geräten eingelesen — der Rest folgt mit dem nächsten Tageslauf.</span></div>` : "";
+        ? `<div class="hint-bar st-warn"><span class="hint-bar-text"><span aria-hidden="true">!</span> Softwarebestand von ${c.scanned} von ${c.total} Geräten eingelesen — der Rest folgt mit dem nächsten Tageslauf.</span></div>` : "";
       $("ov-table").innerHTML = `<caption class="sr-only">Programme ${scope.level === "global" ? "aller Kunden" : "des Kunden"}</caption>${O.softwareHeadHtml()}
         <tbody>${S.rows.length ? S.rows.map((r) => O.softwareRowHtml(r, scope, base, menu(`Aktionen für ${r.name}`))).join("")
           : `<tr><td colspan="8"><div class="empty-state"><p>${escapeHtml(O.softwareEmptyText(st))}</p></div></td></tr>`}</tbody>`;

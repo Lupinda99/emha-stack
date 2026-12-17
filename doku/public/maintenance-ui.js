@@ -17,7 +17,7 @@
   const WEEKDAYS = [[1, "Mo"], [2, "Di"], [3, "Mi"], [4, "Do"], [5, "Fr"], [6, "Sa"], [7, "So"]];
   // Dauer eines Serienfensters in Minuten (Server: 5 Minuten bis 24 Stunden).
   const DURATIONS = [[60, "1 Stunde"], [120, "2 Stunden"], [180, "3 Stunden"], [240, "4 Stunden"], [360, "6 Stunden"], [480, "8 Stunden"], [720, "12 Stunden"], [1440, "24 Stunden"]];
-  const TONE_CLASS = { warn: "badge-warn", ok: "badge-ok", info: "badge-info" };
+  const TONE_CLASS = { warn: "st-warn", ok: "st-ok", info: "badge-info" };
   // Grenzen des Servers (lib/maintenance.js MAX_DAYS, lib/maintenance-series.js MAX_DURATION_MIN): der Dialog meldet
   // sie vorab im Dialog, mit denselben Worten wie der Server (Nachbesserung Welle G; maintenance-ui.test.js prüft
   // Gleichheit der Zahlen und der Texte). Der Server prüft trotzdem alles noch einmal.
