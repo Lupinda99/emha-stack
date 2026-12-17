@@ -166,7 +166,6 @@
     --accent: #000;
     --accent-solid: #000;
   }
-  :root { background: #fff; color: #000; }
   #main { max-width: none; padding: 0; margin: 0; }
   #view { margin: 0; }
   .ops-assistant-fab, .ops-assistant-panel, .print-toolbar { display: none !important; }
