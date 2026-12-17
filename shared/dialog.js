@@ -512,9 +512,11 @@
     aborted: "Die Anfrage wurde abgebrochen.",
     server: (status) => `Der Server hat einen Fehler gemeldet (${status}). Bitte noch einmal versuchen; bleibt es dabei, Bescheid geben.`,
     other: (status) => `Die Anfrage ist fehlgeschlagen (${status}).`,
+    unexpected: "Etwas ist schiefgelaufen. Bitte die Seite neu laden; bleibt es dabei, Bescheid geben.",
   };
+  const PROGRAM_ERRORS = ["TypeError", "ReferenceError", "RangeError", "SyntaxError"];
   // Texte, die nichts sagen und deshalb ersetzt werden (aus dem Browser oder alten api()-Helfern).
-  const RAW_ERROR_RE = /^(failed to fetch|networkerror.*|load failed|network request failed|fehler|error|fehler \(\d{3}\)|http-\d{3}|session|internal server error|bad gateway|service unavailable|gateway time-?out)\.?$/i;
+  const RAW_ERROR_RE = /^(failed to fetch|fetch failed|networkerror.*|network error|load failed|network request failed|the network connection was lost|the internet connection appears to be offline|fehler|error|fehler \(\d{3}\)|http-\d{3}|session|internal server error|bad gateway|service unavailable|gateway time-?out)\.?$/i;
   function serverMessage(data) {
     if (!data || typeof data !== "object") return "";
     const m = typeof data.error === "string" ? data.error : typeof data.message === "string" ? data.message : "";
@@ -531,19 +533,27 @@
       if (status >= 502 && status <= 504) return FETCH_TEXT.restart;
       const own = serverMessage(body);
       if (own) return own;
+      // Error mit .status, aber ohne .data (`throw Object.assign(new Error(data.error), { status })`):
+      // der Servertext steckt in err.message und gewinnt ebenso vor den festen Statustexten.
+      const msg = e && typeof e.message === "string" ? e.message.trim() : "";
+      if (msg && !RAW_ERROR_RE.test(msg)) return msg;
       if (status === 0) return FETCH_TEXT.network;
       if (status === 403) return FETCH_TEXT.forbidden;
       if (status === 404) return FETCH_TEXT.notFound;
       if (status === 413) return FETCH_TEXT.tooLarge;
       if (status === 429) return FETCH_TEXT.tooMany;
       if (status >= 500) return FETCH_TEXT.server(status);
-      const msg = e && typeof e.message === "string" ? e.message.trim() : "";
-      if (msg && !RAW_ERROR_RE.test(msg)) return msg;
       return FETCH_TEXT.other(status);
     }
     if (e && e.name === "AbortError") return FETCH_TEXT.aborted;
     const msg = e && typeof e.message === "string" ? e.message.trim() : typeof e === "string" ? e.trim() : "";
-    if (!msg || RAW_ERROR_RE.test(msg) || e instanceof TypeError) return FETCH_TEXT.network;
+    if (!msg || RAW_ERROR_RE.test(msg)) return FETCH_TEXT.network;
+    // Programmfehler (z. B. „Cannot read properties of undefined“ beim Rendern) sind kein Verbindungsproblem:
+    // nicht als Netzfehler tarnen und nicht roh zeigen, sondern in die Konsole schreiben.
+    if (e && PROGRAM_ERRORS.some((name) => e.name === name)) {
+      if (root.console) root.console.error(e);
+      return FETCH_TEXT.unexpected;
+    }
     return msg;
   }
   friendlyFetchError.httpError = function httpError(res, data) {

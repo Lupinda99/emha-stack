@@ -169,11 +169,30 @@ test("TX-03: friendlyFetchError — Netz, Neustart, Sitzung, Servertext, Sonstig
   assert.equal(friendlyFetchError(own), "Kunde gesperrt.");
   assert.equal(friendlyFetchError(new Error("Fehler")), T.network, "nacktes „Fehler“ wird ersetzt");
   assert.equal(friendlyFetchError(new Error("Datei ist leer.")), "Datei ist leer.");
+  // Error mit .status ohne .data (customers, emergency): Servertext aus der Nachricht gewinnt.
+  assert.equal(friendlyFetchError(Object.assign(new Error("Nur Administratoren dürfen Pläne löschen."), { status: 403 })), "Nur Administratoren dürfen Pläne löschen.");
+  assert.equal(friendlyFetchError(Object.assign(new Error("Datei ist größer als 20 MB."), { status: 413 })), "Datei ist größer als 20 MB.");
+  assert.equal(friendlyFetchError(Object.assign(new Error("Fehler (403)"), { status: 403 })), T.forbidden, "nichtssagende Nachricht → fester Text");
+  assert.equal(friendlyFetchError(Object.assign(new Error("Server weg"), { status: 503 })), T.restart, "502–504 bleiben fest");
+  // Programmfehler sind kein Netzfehler.
+  const origError = console.error;
+  const logged = [];
+  console.error = (x) => logged.push(x);
+  try {
+    assert.equal(friendlyFetchError(new TypeError("Cannot read properties of undefined (reading 'x')")), T.unexpected);
+    assert.equal(friendlyFetchError(new ReferenceError("foo is not defined")), T.unexpected);
+  } finally {
+    console.error = origError;
+  }
+  assert.equal(logged.length, 2, "Programmfehler landen in der Konsole");
+  assert.equal(friendlyFetchError(new TypeError("Load failed")), T.network);
+  assert.equal(friendlyFetchError(new TypeError("The network connection was lost.")), T.network);
+  assert.equal(friendlyFetchError(new TypeError("fetch failed")), T.network);
   const e = friendlyFetchError.httpError({ status: 503 }, { error: "x" });
   assert.ok(e instanceof Error);
   assert.equal(e.status, 503);
   assert.equal(e.message, T.restart);
-  for (const text of [T.network, T.session, T.restart, T.server(500)]) assert.doesNotMatch(text, /^Fehler\b/, "kein nacktes „Fehler“");
+  for (const text of [T.network, T.session, T.restart, T.server(500), T.unexpected]) assert.doesNotMatch(text, /^Fehler\b/, "kein nacktes „Fehler“");
 });
 
 test("TX-14: ein Ladewort mit echtem Auslassungszeichen", () => {
