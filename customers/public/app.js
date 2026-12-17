@@ -209,7 +209,7 @@ function menuItemHtml(item) {
 
 // `extraGroups` stehen oben (z. B. „Dieser Kunde" in der Kundenakte), darunter immer dieselben
 // Einträge des Moduls. Der CSV-Export folgt dem aktuellen Filter der Liste.
-function moreMenuHtml(extraGroups = []) {
+function moreMenuHtml(extraGroups = [], manage = []) {
   const page = activeTab;
   const groups = [
     ...extraGroups,
@@ -218,6 +218,7 @@ function moreMenuHtml(extraGroups = []) {
       { href: exportHref(), download: true, id: "more-export", text: "Kundenliste als CSV", hint: filterActive() ? "mit aktuellem Filter" : "alle aktiven Kunden", hintId: "more-export-hint" },
     ] },
     { label: "Verwaltung", items: [
+      ...manage,
       ...(mayReconcile() ? [{ href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" }] : []),
       // Nur Administratoren: der Reiter „Werkzeuge" in settings ist ihnen vorbehalten.
       ...(me.isAdmin && settingsHref() ? [{ href: settingsHref(), text: "Einstellungen", hint: "zentral: Nummernkreis, Papierkorb-Frist, Tags" }] : []),
@@ -228,14 +229,14 @@ function moreMenuHtml(extraGroups = []) {
     .map((g, i) => `${i ? '<div class="menu-sep" role="separator"></div>' : ""}<div class="menu-label" role="presentation">${escapeHtml(g.label)}</div>${g.items.map(menuItemHtml).join("")}`)
     .join("");
   return `<div class="more-menu">
-      <button type="button" class="btn btn-secondary" id="more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="more-menu-list">${MORE_ICON} Mehr<span class="more-count" id="more-count"${reconcileOpen ? "" : " hidden"}>${reconcileOpen || ""}</span></button>
+      <button type="button" class="btn btn-secondary" id="more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="more-menu-list">${MORE_ICON} Mehr<span class="more-count" id="more-count"${reconcileOpen ? "" : " hidden"}>${reconcileOpen ? `${reconcileOpen} ${reconcileOpen === 1 ? "Befund" : "Befunde"}` : ""}</span></button>
       <div class="menu more-menu-list" id="more-menu-list" role="menu" aria-label="Weitere Funktionen" hidden>${body}</div>
     </div>`;
 }
 
 // opts: title, crumb (Text hinter „Kunden /"), metaHtml (neben dem H1), primary/secondary
 // (fertiges Knopf-HTML mit data-action), groups (zusätzliche Mehr-Menü-Gruppen), actions (Handler).
-function renderHead({ title, crumb = "", lead = "", metaHtml = "", primary = "", secondary = "", groups = [], actions = {} }) {
+function renderHead({ title, crumb = "", lead = "", metaHtml = "", primary = "", secondary = "", groups = [], manage = [], actions = {} }) {
   const head = document.getElementById("view-head");
   if (!head) return;
   headActions = actions;
@@ -245,7 +246,7 @@ function renderHead({ title, crumb = "", lead = "", metaHtml = "", primary = "",
       <div class="title-line"><h1 id="view-title">${escapeHtml(title)}</h1>${metaHtml}</div>
       ${lead ? `<p>${escapeHtml(lead)}</p>` : ""}
     </div>
-    <div class="head-actions no-print">${secondary}${primary}${moreMenuHtml(groups)}</div>`;
+    <div class="head-actions no-print">${secondary}${primary}${moreMenuHtml(groups, manage)}</div>`;
   updateReconcileCount(reconcileOpen);
   // Marke am Ende, wie know/handbuch.js es vormacht -- nicht hart codiert (window.stack.name).
   const brand = (window.stack && window.stack.name) || "";
@@ -395,11 +396,26 @@ async function renderCustomers() {
     primary: can("customers.anlegen") ? (dokuStarterUrl()
       ? `<a class="btn btn-primary" href="${escapeHtml(dokuStarterUrl())}" data-shortcut="new">${PLUS_ICON} Kunde anlegen</a>`
       : `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>`) : "",
-    actions: { "new-customer": () => openCustomerDialog(null) },
+    manage: can("customers.bearbeiten") ? [{ action: "groups", text: "Kundengruppen verwalten", hint: "Gruppen anlegen, umbenennen, löschen" }] : [],
+    actions: { "new-customer": () => openCustomerDialog(null), groups: () => openGroupsManager(afterGroupsManaged) },
   });
   await loadListHelpers();
+  const afterGroupsManaged = () => {
+    const sel = document.getElementById("f-group");
+    if (sel) {
+      if (filter.group && filter.group !== "-" && !groupsCache.some((g) => g.id === filter.group)) filter.group = "";
+      sel.innerHTML = groupFilterOptionsHtml(filter.group);
+    }
+    loadCustomerList();
+  };
   view.innerHTML = `
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Kunden filtern">
+      <div class="list-toolbar-search">
+        <label class="sr-only" for="f-q">Suche</label>
+        <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort …" title="Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
+      </div>
+      <button type="button" class="btn btn-secondary filter-toggle" id="f-toggle" aria-expanded="false" aria-controls="f-panel">Filter</button>
+      <div class="filter-panel" id="f-panel">
       <div class="list-toolbar-filters">
       <label class="sr-only" for="f-status">Status</label>
       <select id="f-status"><option value="">Alle Status</option>${meta.statuses.map((s) => `<option value="${s}" ${filter.status === s ? "selected" : ""}>${escapeHtml(STATUS_LABELS[s] || s)}</option>`).join("")}</select>
@@ -410,13 +426,8 @@ async function renderCustomers() {
       <label class="sr-only" for="f-group">Kundengruppe</label>
       <select id="f-group" title="Kundengruppe">${groupFilterOptionsHtml(filter.group)}</select>
       </div>
-      <div class="list-toolbar-search">
-        <label class="sr-only" for="f-q">Suche</label>
-        <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort …" title="Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
-      </div>
       <div class="list-toolbar-actions">
       <button type="button" class="btn btn-ghost btn-sm" id="f-reset"${filterActive() ? "" : " hidden"}>Zurücksetzen</button>
-      ${can("customers.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm" id="f-groups">Gruppen verwalten</button>` : ""}
       <span class="saved-filters">
         <label class="sr-only" for="f-saved">Gespeicherten Filter anwenden</label>
         <select id="f-saved">${savedFilterOptionsHtml()}</select>
@@ -424,7 +435,9 @@ async function renderCustomers() {
         <button type="button" class="btn btn-ghost btn-sm" id="f-saved-delete" hidden>Entfernen</button>
       </span>
       </div>
+      </div>
     </form>
+    <p class="callout callout-warn no-print" id="reconcile-strip" role="status" hidden><span aria-hidden="true">!</span> <span id="reconcile-strip-text"></span> · <a href="#/abgleich">ansehen</a></p>
     <div class="list-head"><p class="list-count" id="list-count" role="status"></p></div>
     ${bulkBarHtml()}
     <div id="customers-body"></div>
@@ -463,15 +476,13 @@ async function renderCustomers() {
     c.q.value = filter.q; c.status.value = filter.status; c.tag.value = filter.tag; c.owner.value = filter.owner; c.group.value = filter.group;
     loadCustomerList();
   });
-  // Gruppen verwalten: danach Katalog und Filterauswahl neu zeichnen, die Liste bleibt.
-  document.getElementById("f-groups")?.addEventListener("click", () => openGroupsManager(() => {
-    const sel = document.getElementById("f-group");
-    if (sel) {
-      if (filter.group && filter.group !== "-" && !groupsCache.some((g) => g.id === filter.group)) filter.group = "";
-      sel.innerHTML = groupFilterOptionsHtml(filter.group);
-    }
-    loadCustomerList();
-  }));
+  // Handy: die Filterfelder hinter einem Knopf „Filter (n aktiv)“ (Suche bleibt sichtbar), ab 640 px immer offen.
+  document.getElementById("f-toggle").addEventListener("click", (ev) => {
+    const panel = document.getElementById("f-panel");
+    const open = !panel.classList.contains("is-open");
+    panel.classList.toggle("is-open", open);
+    ev.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
+  });
   document.getElementById("f-save").addEventListener("click", async () => {
     const name = await stackDialog.prompt("Unter welchem Namen soll der aktuelle Filter (mit Sortierung) gespeichert werden?", { title: "Filter speichern", value: "" });
     if (!name || !name.trim()) return;
@@ -498,6 +509,7 @@ async function renderCustomers() {
     }
   });
   wireBulkBar();
+  updateReconcileCount(reconcileOpen);
   await loadCustomerList();
 }
 
@@ -520,6 +532,9 @@ async function loadCustomerList() {
   listState.page = data.page;
 
   document.getElementById("f-reset").hidden = !filterActive() && listState.sort === "name" && listState.dir === "asc";
+  const activeFilters = ["status", "tag", "owner", "group"].filter((k) => filter[k]).length;
+  const toggle = document.getElementById("f-toggle");
+  if (toggle) toggle.textContent = activeFilters ? `Filter (${activeFilters} aktiv)` : "Filter";
   document.getElementById("list-count").textContent = data.matched !== data.total
     ? `${data.matched} von ${data.total} Kunden`
     : `${data.total} ${data.total === 1 ? "Kunde" : "Kunden"}`;
@@ -1879,7 +1894,7 @@ function updateReconcileCount(open) {
   reconcileOpen = open || 0;
   const count = document.getElementById("more-count");
   if (count) {
-    count.textContent = reconcileOpen ? String(reconcileOpen) : "";
+    count.textContent = reconcileOpen ? `${reconcileOpen} ${reconcileOpen === 1 ? "Befund" : "Befunde"}` : "";
     count.hidden = !reconcileOpen;
   }
   const btn = document.getElementById("more-btn");
@@ -1889,6 +1904,13 @@ function updateReconcileCount(open) {
   }
   const hint = document.getElementById("more-abgleich-hint");
   if (hint) hint.textContent = reconcileHint();
+  // Auf der Kundenliste steht der Hinweis auch als Streifen über der Tabelle (TK-14): Wort statt nur Zahl am Mehr-Knopf.
+  const strip = document.getElementById("reconcile-strip");
+  if (strip) {
+    strip.hidden = !reconcileOpen || !mayReconcile();
+    const text = document.getElementById("reconcile-strip-text");
+    if (text) text.textContent = `${reconcileOpen} ${reconcileOpen === 1 ? "offener Befund" : "offene Befunde"} im Abgleich`;
+  }
 }
 
 async function loadReconcileCount() {

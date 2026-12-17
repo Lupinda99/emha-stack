@@ -206,3 +206,16 @@
 .onb-progress::-webkit-progress-value { background: var(--accent-solid); }
 .onb-progress::-moz-progress-bar { background: var(--accent-solid); }
 .onb-next { flex: 1 1 14rem; min-width: 0; }
+
+/* Kundenliste: ab 640 px liegen Filterfelder und Filteraktionen als normale Leiste neben der Suche
+   (display: contents); darunter hinter dem Knopf „Filter (n aktiv)“, die Suche bleibt sichtbar. */
+.filter-toggle { display: none; }
+.filter-panel { display: contents; }
+#reconcile-strip { margin: 0 0 var(--space-3); }
+#reconcile-strip[hidden] { display: none; }
+@media (max-width: 640px) {
+  .filter-toggle { display: inline-flex; align-items: center; min-height: 44px; }
+  .filter-panel { display: none; flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+  .filter-panel.is-open { display: flex; }
+  .list-toolbar .list-toolbar-search { flex: 1 1 10rem; order: 0; }
+}
