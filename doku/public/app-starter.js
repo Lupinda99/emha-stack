@@ -868,11 +868,9 @@
         return resultRowHtml(i.label || i.key, i.state, i.message, link(href, text), actions);
       }),
     ].join("");
-    return `<div class="view-header"><div>
-        <h1>${open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt"}</h1>
-        <p class="measure muted">${open
+    return `${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], ["Neuen Kunden einrichten", nav().starterHref()], open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt"], title: open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt", introHtml: `${open
           ? `${open} Punkt${open === 1 ? " ist" : "e sind"} noch nicht erledigt. Der Entwurf bleibt in der Liste, bis alles erledigt oder bewusst verworfen ist.`
-          : "Alles ist angelegt. Der Entwurf ist gelöscht."}</p></div></div>
+          : "Alles ist angelegt. Der Entwurf ist gelöscht."}`, })}
       <section class="card" id="starter-result">
         <h2>Ergebnis</h2>
         <div class="table-wrap"><table class="data-table is-cards starter-table"><caption class="sr-only">Ergebnis je Punkt</caption>
@@ -934,13 +932,8 @@
   // canCreate=false: kein Recht „Kunden anlegen“ — dann führt auch „Nur Stammdaten anlegen“ ins Leere.
   function headerHtml(withImport, canCreate = true) {
     const customersUrl = canCreate && window.stack && window.stack.url ? window.stack.url("customers") : "";
-    return `<div class="view-header"><div>
-        <h1>Neuen Kunden einrichten</h1>
-        <p class="measure muted">Alles, was du beim Kunden gesammelt hast, an einer Stelle eintragen. Pflicht ist nur der Firmenname — leere Abschnitte werden übersprungen. Erst „Alles anlegen“ schreibt in Kundenstamm, Dokumentation, Tickets und Status; bis dahin speichert sich der Entwurf von selbst.</p></div>
-      <div class="view-header-actions">
-        ${withImport ? `<button type="button" class="btn btn-ghost" id="starter-import">Aus Excel-Mappe vorbefüllen</button><input type="file" id="starter-file" accept=".xlsx" hidden aria-label="Excel-Mappe wählen">` : ""}
-        ${customersUrl ? `<a class="btn btn-ghost" href="${esc(customersUrl)}/#/kunden/neu">Nur Stammdaten anlegen</a>` : ""}
-      </div></div>`;
+    return `${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], "Neuen Kunden einrichten"], title: "Neuen Kunden einrichten", introHtml: `Alles, was du beim Kunden gesammelt hast, an einer Stelle eintragen. Pflicht ist nur der Firmenname — leere Abschnitte werden übersprungen. Erst „Alles anlegen“ schreibt in Kundenstamm, Dokumentation, Tickets und Status; bis dahin speichert sich der Entwurf von selbst.`, actions: `${withImport ? `<button type="button" class="btn btn-ghost" id="starter-import">Aus Excel-Mappe vorbefüllen</button><input type="file" id="starter-file" accept=".xlsx" hidden aria-label="Excel-Mappe wählen">` : ""}
+        ${customersUrl ? `<a class="btn btn-ghost" href="${esc(customersUrl)}/#/kunden/neu">Nur Stammdaten anlegen</a>` : ""}`, })}`;
   }
 
   function lockedPageHtml(caps) {

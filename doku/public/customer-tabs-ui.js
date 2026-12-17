@@ -85,29 +85,18 @@ function customerHeaderHtml(customer) {
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
   ];
   const page = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
-  const sep = '<span aria-hidden="true">›</span>';
   const rmmActive = customerTabsActive === "rmm";
-  return `<div class="view-header page-head customer-view-header">
-    <nav class="page-crumbs" aria-label="Pfad"><a href="#/kunden">Kunden</a>${sep}<a href="#/kunden/${id}">${escapeHtml(customer.name)}</a>${sep}<span aria-current="page">${escapeHtml(page ? page.label : "Kunde")}</span></nav>
-    <div class="page-title-row">
-      <div class="page-title">
-        <span class="page-icon">${rmmIcon("building", 20)}</span>
-        <div>
-          <div class="page-title-line">
-            <h1>${escapeHtml(customer.name)}</h1>${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
-            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
-          </div>
-          ${customer.notes ? `<p class="page-intro">${escapeHtml(customer.notes)}</p>` : ""}
-          ${customerRelatedHtml(customer)}
-        </div>
-      </div>
-      <div class="page-actions">
+  return pageHeadHtml({
+    crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${id}`], page ? page.label : "Kunde"],
+    title: customer.name, cls: "customer-view-header", icon: rmmIcon("building", 20),
+    lineHtml: `${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+            <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>`,
+    intro: customer.notes || undefined, belowHtml: customerRelatedHtml(customer),
+    actions: `
         ${can("rmm.view") ? `<a class="btn btn-ghost" href="#/kunden/${id}/rmm"${rmmActive ? ' aria-current="page"' : ""}>${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : ""}
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
-        ${toolsMenuHtml(items, { id: "ctabs" })}
-      </div>
-    </div>
-  </div>`;
+        ${toolsMenuHtml(items, { id: "ctabs" })}`,
+  });
 }
 
 function wireCustomerHeader(customer) {
@@ -202,7 +191,7 @@ function renderCustomerHeaderAndTabs() {
     const tab = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
     const title = h1 ? h1.textContent.trim() : "";
     if (title && title !== customerTabsCustomer.name && !title.startsWith(customerTabsCustomer.name) && (!tab || tab.label !== title)) {
-      const intro = h1.parentElement.querySelector(":scope > p");
+      const intro = existing.querySelector(".page-intro");
       subTitleText = title;
       subTitle = `<div class="mb-3" data-embedded-title><h2 class="mt-0 mb-1">${escapeHtml(title)}</h2>${intro ? `<p class="m-0 muted">${intro.innerHTML}</p>` : ""}</div>`;
     }
@@ -220,9 +209,8 @@ function renderCustomerHeaderAndTabs() {
   }
   const tabLabel = (window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
   // Seitentitel je Reiter bzw. eingebetteter Seite (AX-07): die H1 ist überall der Kundenname, der Titel
-  // nennt davor den Reiter oder das Gerät („Alarme · MoLe GmbH · Dokumentation · …").
-  const devTitle = view.querySelector(".dev-title");
-  syncCustomerViewTitle(subTitleText || (devTitle && devTitle.textContent.trim()) || tabLabel);
+  // nennt davor den Reiter oder den Titel der eingebetteten Seite („Alarme · MoLe GmbH · Dokumentation · …").
+  syncCustomerViewTitle(subTitleText || tabLabel);
   for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
 }

@@ -20,6 +20,8 @@
 "use strict";
 
 (function (root) {
+  // Der Kopf der „Nicht gefunden“-Seite kommt aus page-head.js: im Browser global, im Test per require.
+  const pageHeadHtml = root.pageHeadHtml || (typeof require === "function" ? require("./page-head.js").pageHeadHtml : null);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
@@ -202,7 +204,7 @@
   // Kein Gerät zum Token (unbekannt, Kunde im Papierkorb, kein Recht): immer dieselbe Seite, nie „Kein Zugriff“.
   function notFoundHtml() {
     return `
-    <div class="view-header"><div><h1>Nicht gefunden</h1><p>Zu diesem Etikett gibt es kein Gerät (mehr).</p></div></div>
+    ${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], "Nicht gefunden"], title: "Nicht gefunden", intro: "Zu diesem Etikett gibt es kein Gerät (mehr)." })}
     <div class="empty-state" id="route-error-state" data-status="404">
       <h2>Wie geht es weiter?</h2>
       <p>Das Gerät wurde vielleicht gelöscht oder mit einem anderen zusammengeführt. Über die Kundenliste findest du es wieder.</p>

@@ -8,11 +8,7 @@ async function renderTemplates() {
   view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen …");
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
-    <div class="view-header">
-      <div><h1>Geräte-Vorlagen</h1>
-        <p class="measure muted">Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.</p></div>
-      <div class="view-header-actions"><button class="btn btn-primary" id="new-template-btn">Vorlage anlegen</button></div>
-    </div>
+    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.`, actions: `<button class="btn btn-primary" id="new-template-btn">Vorlage anlegen</button>`, })}
     <div class="list">
       ${
         templates.length === 0
@@ -506,15 +502,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
   // und EIN Mehr-Menü. Vorher standen hier sechs Einzelknöpfe (Schränke, Verbindungen, Verlauf,
   // Fristen, Drucken, Werkzeuge) — die Schränke sind jetzt ein Reiter, der Rest steht im Menü.
   view.innerHTML = `
-    <div class="view-header no-print">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <span aria-current="page">${escapeHtml(customer.name)}</span></div>
-        <h1>${escapeHtml(customer.name)}${customer.number ? `<span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${
-          customer.active === false ? ` <span class="st-text st-crit kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""
-        }</h1>
-      </div>
-      <div class="cluster">
-        <span id="itdoku-primary"></span>
+    ${customerSlotHtml({ title: customer.name, cls: "no-print", actions: `<span id="itdoku-primary"></span>
         ${toolsMenuHtml(
           // Re-Review N2 (Welle 2): nur noch, was die IT-Doku selbst kann. Kundenweites (Bearbeiten,
           // Standort anlegen, Importieren, Alles exportieren, Notfallblatt, Module, Verlauf,
@@ -528,9 +516,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
             { label: "Papierkorb", id: "itdoku-trash-btn" },
           ],
           { id: "itdoku-tools", slotId: "itdoku-tab-menu" }
-        )}
-      </div>
-    </div>
+        )}`, })}
     <div class="tabs no-print" id="itdoku-tabs" role="tablist" aria-label="Bereiche der Kundendokumentation"></div>
     <div class="no-print" id="itdoku-fristen"></div>
     <div class="no-print" id="itdoku-location-bar"></div>

@@ -416,17 +416,13 @@ function renderRackView(rack, devices, connections, templates) {
   const today = new Date().toLocaleDateString("de-DE");
 
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${rack.customer_id}/it-doku">${escapeHtml(
-    rack.customer_name
-  )}</a> / <a href="#/kunden/${rack.customer_id}/it-doku?tab=racks">Schränke</a></div>
-        <h1>${escapeHtml(rack.name)} <span class="muted text-base fw-normal">· ${
-    rack.height_u
-  } HE</span></h1>
-        ${rackUsageHtml(usedU, rack.height_u)}
-      </div>
-      <div class="cluster no-print">
+    ${pageHeadHtml({
+      crumbs: [["Kunden", "#/kunden"], [rack.customer_name, `#/kunden/${rack.customer_id}/it-doku`], ["Schränke", `#/kunden/${rack.customer_id}/it-doku?tab=racks`], rack.name],
+      title: rack.name,
+      titleHtml: `${escapeHtml(rack.name)} <span class="muted text-base fw-normal">· ${rack.height_u} HE</span>`,
+      belowHtml: rackUsageHtml(usedU, rack.height_u),
+      actionsCls: "no-print",
+      actions: `
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
           { label: `Kompakt: ${compact ? "An" : "Aus"}`, id: "rack-compact-btn" },
@@ -437,9 +433,7 @@ function renderRackView(rack, devices, connections, templates) {
           ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
         ])}
-        ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}
-      </div>
-    </div>
+        ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
     <div class="rack-toolbar no-print">
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>

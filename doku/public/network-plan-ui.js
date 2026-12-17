@@ -345,14 +345,9 @@ async function renderNetworkPlan(customerId, query, opts = {}) {
   const locations = plan.locations || [];
   const activeLocation = wantedLocation && locations.some((l) => String(l.id) === String(wantedLocation)) ? wantedLocation : "";
 
-  container.innerHTML = `
-    ${opts.embedded ? `<div class="cluster no-print mb-2">` : `<div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
-        <h1>Netzwerkplan</h1>
-        <p>Automatisch aus Schränken, Verbindungen und Geräteliste erzeugt — Internet, Firewalls/Router, Switches und Endgeräte, nach Standort und Schrank gruppiert.</p>
-      </div>
-      <div class="cluster">`}
+  // Steuerung (Standort, Einpassen, Export): im Kopf der Seite, eingebettet als eigene Zeile über dem Plan.
+  const controls = `
+
         ${
           locations.length > 1
             ? `<select id="netplan-location" aria-label="Standort">
@@ -372,8 +367,13 @@ async function renderNetworkPlan(customerId, query, opts = {}) {
               ])
             : ""
         }
-      </div>
-    ${opts.embedded ? "" : "</div>"}
+
+`;
+
+  container.innerHTML = `
+    ${opts.embedded ? `<div class="cluster no-print mb-2">${controls}</div>` : pageHeadHtml({
+      crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${customerId}`], "Netzwerkplan"], title: "Netzwerkplan", viewTitle: `Netzwerkplan · ${customer.name}`,
+      intro: "Automatisch aus Schränken, Verbindungen und Geräteliste erzeugt — Internet, Firewalls/Router, Switches und Endgeräte, nach Standort und Schrank gruppiert.", actions: controls })}
     <p class="netplan-legend">
       <span><span class="dot st-ok" aria-hidden="true"></span> ✓ Online</span>
       <span><span class="dot is-stale" aria-hidden="true"></span> – Veraltet/kein Agent</span>

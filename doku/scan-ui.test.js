@@ -232,7 +232,7 @@ test("alle Werte maskiert: ein Gerätename mit HTML bleibt Text", () => {
 
 test("Nicht gefunden: .view-header mit H1, Erklärung, Weg zurück — und nie „Kein Zugriff“", () => {
   const h = S.notFoundHtml();
-  assert.match(h, /<div class="view-header">/);
+  assert.match(h, /<div class="view-header page-head">/);
   assert.match(h, /<h1>Nicht gefunden<\/h1>/);
   assert.doesNotMatch(h, /Kein Zugriff|keine Berechtigung|verboten/i);
   assert.match(h, /href="#\/kunden"/);
@@ -272,7 +272,7 @@ function browser({ scan, hash = `#/scan/${TOKEN}`, can = () => true, tickets, qu
   const els = { "scan-actions": { innerHTML: "" }, "scan-hint": { innerHTML: "" }, "scan-open-tickets": { innerHTML: "" } };
   const calls = [];
   const view = { innerHTML: "" };
-  const win = { location: { hash }, stackFormat: { dateTime: (x) => `T(${x})` }, deviceTickets: globalThis.deviceTickets };
+  const win = { location: { hash }, stackFormat: { dateTime: (x) => `T(${x})` }, deviceTickets: globalThis.deviceTickets, pageHeadHtml: require("./public/page-head.js").pageHeadHtml };
   if (related) win.stackRelated = related;
   const ctx = {
     window: win,

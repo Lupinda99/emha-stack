@@ -85,13 +85,14 @@ test("Unbekannte Kunden-Adresse: einmal geprüft, bevor die Teilansichten laden"
   assert.match(src, /!knownCustomerIds\.has\(parts\[1\]\)/);
 });
 
-test("Dokumentations-Einstellungen: Krümel wird nie neben die Überschrift in den Flex-Kopf gesetzt (Audit B, P1)", () => {
+test("Dokumentations-Einstellungen: jede Seite baut ihren Kopf über dokuSettingsHead, nichts wird nach dem Rendern umgeschrieben (DK-06)", () => {
   const src = read("public", "doku-settings-ui.js");
-  assert.match(src, /if \(h1\.parentElement === head\) \{/);
-  // Jede Einstellungsseite hat Kopf mit H1 im Innen-<div> — der Krümel wird dort davorgesetzt.
+  assert.match(src, /function dokuSettingsHead\(key,/);
+  assert.doesNotMatch(src, /h1\.parentElement|insertAdjacentHTML\("beforebegin"/, "kein DOM-Umschreiben des Kopfs mehr");
   const app = require("./test/app-source").appSource();
-  assert.match(app, /<div class="view-header">\s*<div><h1>Geräte-Vorlagen<\/h1>/);
-  assert.match(read("public", "assets-ui.js"), /<div class="view-header">\s*<div>\s*<div class="crumb"><a href="#\/kunden">Kunden<\/a><\/div>\s*<h1>Asset-Typen<\/h1>/);
+  assert.match(app, /dokuSettingsHead\("vorlagen", \{/);
+  assert.match(read("public", "assets-ui.js"), /dokuSettingsHead\("asset-typen", \{/);
+  assert.match(src, /dokuSettingsHead\("fristen", \{/);
 });
 
 test("Geräte-Vorlagen: Zeilenmenü ⋯ statt rotem Löschen-Knopf (Audit B, P3)", () => {

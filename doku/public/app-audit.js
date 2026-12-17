@@ -25,12 +25,10 @@ async function renderDuplicatesScreen(container, customerId, rt) {
   container.innerHTML = loadingHtml("Suche Doppel-Einträge …");
   const { groups } = await api(`/api/customers/${customerId}/general-devices/duplicates`);
   container.innerHTML = `
-    <div class="mt-0 view-header">
-      <div>
-        <div class="crumb"><a href="#" id="dup-back">← Zurück zur Liste</a></div>
-        <h1>Doppel-Einträge</h1>
-      </div>
+    <div class="toolbar mt-0 mb-3">
+      <a href="#" id="dup-back">← Zurück zur Liste</a>
     </div>
+    <h2 class="mt-0">Doppel-Einträge</h2>
     ${
       groups.length === 0
         ? `<div class="empty-state">
@@ -221,12 +219,7 @@ async function renderAuditLog(customerId, query) {
   const pages = Math.max(1, Math.ceil((total || 0) / AUDIT_LOG_PAGE_SIZE));
   const opt = (value, label, current) => `<option value="${escapeHtml(String(value))}"${String(value) === String(current) ? " selected" : ""}>${escapeHtml(label)}</option>`;
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        ${customer ? `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div><h1>Verlauf</h1>` : `<h1>Änderungsverlauf</h1>`}
-        <p class="measure muted">Wer hat wann was geändert — einschließlich aufgedeckter Passwörter${customer ? " bei diesem Kunden" : ""}.</p>
-      </div>
-    </div>
+    ${pageHeadHtml({ crumbs: customer ? [["Kunden", "#/kunden"], [customer.name, `#/kunden/${customerId}`], "Verlauf"] : [["Dokumentation", "#/"], "Änderungsverlauf"], title: customer ? "Verlauf" : "Änderungsverlauf", viewTitle: customer ? `Verlauf · ${customer.name}` : "Änderungsverlauf", introHtml: `Wer hat wann was geändert — einschließlich aufgedeckter Passwörter${customer ? " bei diesem Kunden" : ""}.`})}
     <form class="toolbar" id="audit-filter" role="search">
       <label for="audit-q" class="sr-only">Suchtext</label>
       <input id="audit-q" type="search" placeholder="Suche nach Name, Person, Notiz" value="${escapeHtml(f.q)}" maxlength="100">

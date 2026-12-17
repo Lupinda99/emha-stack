@@ -19,7 +19,7 @@ function page({ allowed = [] } = {}) {
     stack: { appName: (slug) => slug },
   };
   const ctx = vm.createContext({ stackIcon: require("./stack-icon-stub.js"),
-    window: win, console, escapeHtml: esc,
+    window: win, console, escapeHtml: esc, pageHeadHtml: require("../public/page-head.js").pageHeadHtml,
     can: (p) => allowed.includes(p),
     meState: { canWrite: true },
     // Wie app.js: die Kontaktangabe eines Agenten bzw. eines Doku-Geräts ohne Agent.

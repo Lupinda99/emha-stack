@@ -46,11 +46,11 @@ function loadingTextHtml(label) {
 // Every route below is dispatched through this so a failed fetch (offline, 500, timeout — anything
 // api() throws on) lands on a real error state with a retry action instead of leaving the view
 // stuck on its loading skeleton forever with a silent unhandled rejection in the console.
-// 403/404 einer Route: Seitenkopf (.view-header mit H1) wie jede Ansicht, darunter der Weg zurück
-// (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel).
+// 403/404 einer Route: Seitenkopf (pageHeadHtml mit H1) wie jede Ansicht, darunter der Weg zurück
+// (Live-Check Welle 1, B14: vorher nur die Karte ohne Titel). title und intro sind fertiges, maskiertes Markup.
 function routeNoticeHtml(status, title, intro, next, action, permission = "") {
   return `
-    <div class="view-header"><div><h1>${title}</h1><p>${intro}</p></div></div>
+    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], status === 403 ? "Kein Zugriff" : "Nicht gefunden"], titleHtml: title, introHtml: intro })}
     <div class="empty-state" id="route-error-state" data-status="${status}"${permission ? ` data-permission="${permission}"` : ""}>
       <h2>Wie geht es weiter?</h2>
       <p>${next}</p>
@@ -1010,9 +1010,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // den Text "bericht" als Geräte-ID und zeigt „nicht gefunden".
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete" && parts[3] === "bericht")
     return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderRmmReport(parts[1])));
-  // Schrankgerät ohne Doku-Datensatz (r<id>): wie bisher im Kundenrahmen.
+  // Schrankgerät ohne Doku-Datensatz (r<id>): eigene Seite mit eigenem Kopf (DK-03), nicht im Kundenrahmen — wie die Geräteseite.
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete" && /^r\d+$/.test(parts[3]))
-    return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderRackDevicePage(parts[1], parts[3].slice(1))));
+    return dispatchRoute(renderRackDevicePage(parts[1], parts[3].slice(1)));
   // Geräteseite (device-page-ui.js): eigene Seite in voller Breite, Reiter und Unterpunkt im Pfad
   // (#/kunden/:id/geraete/:dev/:reiter/:unter). Die Geräte-ID steckt im Pfad, damit ein Gerät
   // verlinkbar bleibt — „schau dir mal DC01 an" ist der häufigste Grund, sie zu öffnen. :dev ist

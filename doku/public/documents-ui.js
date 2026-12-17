@@ -524,16 +524,7 @@ async function renderDocumentPage(customerId, documentId, opts) {
 function drawDocumentPage(doc, versionCount) {
   const backHref = `#/kunden/${doc.customer_id}/it-doku?tab=dokumente`;
   view.innerHTML = `
-    <div class="view-header no-print">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${doc.customer_id}">${escapeHtml(doc.customer_name)}</a> / <a href="${backHref}">Dokumente</a></div>
-        <h1 id="doc-heading">${escapeHtml(doc.title)}</h1>
-        <p class="mt-1 mb-0 mx-0 muted">
-          ${doc.folder ? `${escapeHtml(doc.folder)} · ` : ""}Fassung ${doc.version} · zuletzt geändert ${docDateTime(doc.updated_at)}${doc.updated_by ? ` von ${escapeHtml(doc.updated_by)}` : ""}
-        </p>
-      </div>
-      <div class="cluster" id="doc-page-actions"></div>
-    </div>
+    ${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], [doc.customer_name, `#/kunden/${doc.customer_id}`], ["Dokumente", backHref], doc.title], title: doc.title, cls: "no-print", h1Attrs: 'id="doc-heading"', actionsId: "doc-page-actions", introHtml: `${doc.folder ? `${escapeHtml(doc.folder)} · ` : ""}Fassung ${doc.version} · zuletzt geändert ${docDateTime(doc.updated_at)}${doc.updated_by ? ` von ${escapeHtml(doc.updated_by)}` : ""}`})}
     ${doc.deleted_at ? `<div class="callout callout-warn no-print" role="status"><strong>Gelöscht</strong> — dieses Dokument liegt im Papierkorb (seit ${docDateTime(doc.deleted_at)}).</div>` : ""}
     <div class="doc-page">
       <aside class="doc-aside no-print" id="doc-aside"></aside>
