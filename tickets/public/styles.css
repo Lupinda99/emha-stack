@@ -44,8 +44,8 @@
 .quota { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .quota-bar { flex: 1; min-width: 6rem; height: 8px; border-radius: var(--radius-pill); background: var(--border); overflow: hidden; }
 .quota-fill { height: 100%; background: var(--ok); width: 0; }
-.quota-fill.is-warn { background: var(--warn); }
-.quota-fill.is-over { background: var(--danger); }
+.quota-fill.st-warn { background: var(--warn); }
+.quota-fill.st-crit { background: var(--danger); }
 /* Projekte: Breite über die Custom Property --pct (0–100), damit kein style="width:" nötig ist. */
 .quota-fill.is-pct { width: calc(var(--pct, 0) * 1%); }
 .quota-text { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -57,11 +57,18 @@
 .tag-gruen { --state: var(--ok); }
 .tag-gelb { --state: var(--warn); }
 .tag-rot { --state: var(--danger); }
-.tag-list { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin-left: var(--space-2); vertical-align: middle; }
+/* Die Farbe der Palette färbt das neutrale .tag aus tokens.css (Rahmen, Fläche, Schrift aus --state wie bei .badge). */
+.tags > .tag[class*="tag-"] {
+  border-color: color-mix(in srgb, var(--state) 40%, transparent);
+  background: color-mix(in srgb, var(--state) 10%, transparent);
+  color: color-mix(in srgb, var(--state) 78%, var(--text));
+  font-weight: var(--fw-semibold);
+}
+:root[data-theme="dark"] .tags > .tag[class*="tag-"] { color: var(--state); }
+.tag-list { margin-left: var(--space-2); vertical-align: middle; }
 .ticket-row td.title-cell .tag-list { margin-left: 0; margin-top: 2px; max-width: 100%; }
 .tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
-.tag-chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
-.tag-chip { padding-right: 0.25rem; }
+.tags > .tag:has(> .tag-remove) { padding-right: 0.25rem; }
 .tag-add { display: inline-flex; align-items: center; gap: var(--space-2); }
 .tag-add select { min-width: 10rem; }
 .tag-remove {
@@ -204,7 +211,7 @@
   .timer-bar #timer-ticket { flex: 1 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
   .timer-bar .timer-clock { margin-left: 0; font-size: var(--fs-base); }
   .timer-bar #timer-stop { flex: none; max-width: 7.5rem; white-space: normal; line-height: 1.15; }
-  body:has(#timer-bar:not(.hidden)) main { padding-bottom: calc(max(48px, var(--timer-bar-h, 3.5rem)) + 0.75rem + var(--space-5) + env(safe-area-inset-bottom)); }
+  .work-shell:has(#timer-bar:not(.hidden)) > .page-full, .work-shell:has(#timer-bar:not(.hidden)) > .page-work { padding-bottom: calc(max(48px, var(--timer-bar-h, 3.5rem)) + 0.75rem + var(--space-5) + env(safe-area-inset-bottom)); }
 }
 
 /* --- Reiterleiste auf schmalen Schirmen ---------------------------------------------------------
@@ -308,11 +315,10 @@
 
 /* Karten der Hauptspalte: Überschrift als h2 in Kartengröße (die Seite hat genau ein h1). */
 .card-title { margin: 0; font-size: var(--fs-md); }
-section.card > .card-title { margin-bottom: var(--space-3); }
+.card > .card-title { margin-bottom: var(--space-3); }
 .desc-clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .desc-clamp.is-open { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .comment-options { display: grid; gap: var(--space-2); }
-.file-line input { font-size: var(--fs-sm); }
 
 /* Karten „Details" und „Hilfen" der Akte. */
 .side-card { padding: var(--space-3) var(--space-4); }
@@ -353,9 +359,6 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 .subject-field .subject-select.hidden ~ .subject-text { margin-top: 0; }
 .act-submit { display: flex; padding-top: calc(var(--fs-sm) * var(--lh-snug) + 6px); }
 .act-more { margin-top: var(--space-2); }
-.act-more > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: var(--fw-medium); padding: var(--space-1) 0; }
-.act-more > summary .muted { font-weight: var(--fw-normal); }
-.act-more[open] > summary { margin-bottom: var(--space-2); }
 .act-form .hint { margin: var(--space-2) 0 0; }
 @media (max-width: 640px) {
   .act-row > .field, .act-row > .field:first-child, .subject-field, .act-submit { flex: 1 1 100%; min-width: 0; }
@@ -392,7 +395,7 @@ section.card > .card-title { margin-bottom: var(--space-3); }
    Teilt sich die Tabellenzellen-Klassen mit der Tätigkeiten-Tabelle (.act-desc-cell, .act-meta,
    .act-note, .act-actions, .act-table) — dasselbe Bild, nur eigene Spalten. */
 .mat-sum { margin: 0 0 var(--space-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-tr.is-inactive td { color: var(--muted); }
+.is-inactive td { color: var(--muted); }
 .at-table td { white-space: nowrap; }
 .cross-table tbody th[scope="row"] { font-weight: var(--fw-medium); text-align: left; text-transform: none; letter-spacing: normal; font-size: inherit; color: var(--text); background: transparent; }
 .cross-table td.num, .cross-table th.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -402,11 +405,7 @@ tr.is-inactive td { color: var(--muted); }
 .at-table .act-type { flex-wrap: nowrap; }
 
 /* --- Anlegen-Dialog ----------------------------------------------------------------------------- */
-/* Nicht mehr an Formular-Dialogen setzen: form.form-grid (shared/tokens.css) macht Dialoge mit
-   fünf oder mehr Feldern selbst bis 960px breit (shared/form-layout.js), .is-wide (640px) würde das
-   wieder einfangen. Bleibt nur für Inhalt ohne genug Felder, der trotzdem Breite braucht (Protokoll:
-   Checklisten + Unterschriftsfeld, siehe protocol.js). */
-.dialog-card.is-wide { max-width: 640px; }
+/* Breite Dialoge (.dialog-card.is-wide, 640 px) kommen zentral aus shared/tokens.css. */
 .dialog-card > .dialog-subtitle { margin: calc(-1 * var(--space-3)) 0 var(--space-4); font-size: var(--fs-sm); }
 .dialog-card .fold > summary .fold-count { font-size: var(--fs-xs); }
 .done-toggle { border: 1px dashed var(--border); border-radius: var(--radius-md); padding: var(--space-3); }
@@ -446,26 +445,11 @@ tr.is-inactive td { color: var(--muted); }
 /* Akte: Karten ein-/ausklappen kommt aus shared/fold.js + shared/tokens.css (.fold-head, .fold-toggle,
    .is-folded); seit dem Umbau 2026-09-30 haben alle Karten denselben Kopf (h2.card-title). */
 
-/* Datei-Auswahl im Stil der übrigen Knöpfe statt des nackten Browser-Knopfs. */
-.ticket-body input[type="file"]::file-selector-button {
-  font: inherit;
-  font-size: var(--fs-sm);
-  margin-right: var(--space-2);
-  padding: 0.35rem 0.8rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--text);
-  cursor: pointer;
-}
-.ticket-body input[type="file"] { color: var(--muted); font-size: var(--fs-sm); min-width: 0; max-width: 100%; }
-
 /* Strg+Klick: direkt bearbeitbare Felder. Bei gehaltener Strg-Taste gestrichelt umrandet. */
 .inline-field { border-radius: 4px; }
 .inline-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-body.ctrl-held .inline-field { outline: 1px dashed var(--accent); outline-offset: 3px; cursor: text; }
-.inline-editor { display: block; width: 100%; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 0.3rem 0.5rem; }
-textarea.inline-editor { resize: vertical; }
+.ctrl-held .inline-field { outline: 1px dashed var(--accent); outline-offset: 3px; cursor: text; }
+.inline-editor { display: block; width: 100%; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 0.3rem 0.5rem; resize: vertical; }
 .inline-hint { display: block; font-size: var(--fs-xs); font-weight: var(--fw-normal); margin-top: 4px; }
 .inline-tip { font-size: var(--fs-xs); margin-right: var(--space-3); }
 
@@ -494,7 +478,7 @@ textarea.inline-editor { resize: vertical; }
 .detail-bar[hidden] { display: none; }
 /* Läuft eine Zeitmessung, steht deren Leiste (sticky am unteren Rand) unter der Aktionsleiste —
    die Aktionsleiste rückt dann darüber, statt sie zu verdecken. */
-body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4rem); }
+.work-shell:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4rem); }
 .detail-bar-label { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; margin-right: var(--space-1); white-space: nowrap; }
 /* Das „Mehr"-Menü der Leiste öffnet sich nach OBEN statt nach unten (shared/tokens.css öffnet
    Mehr-Menüs sonst immer nach unten) — die Leiste selbst schwebt am unteren Rand, nach unten wäre
@@ -513,7 +497,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   .detail-bar-label, .detail-bar .bar-desk { display: none; }
   .detail-bar .menu-item.is-phone { display: block; }
   /* Läuft eine Zeitmessung, steht ihre Leiste fest darunter (F3) — Höhe aus --timer-bar-h (paintTimerBar). */
-  body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }
+  .work-shell:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }
 }
 
 /* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.
@@ -677,7 +661,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    darüber stehen dieselben Knöpfe im Kopf. Platz am Seitenende, damit sie nichts verdeckt. */
 @media (max-width: 1180px) {
   .ticket-body { padding-bottom: 5rem; }
-  body:has(#timer-bar:not(.hidden)) .ticket-body { padding-bottom: calc(var(--timer-bar-h, 3.5rem) + 6rem); }
+  .work-shell:has(#timer-bar:not(.hidden)) .ticket-body { padding-bottom: calc(var(--timer-bar-h, 3.5rem) + 6rem); }
 }
 @media (min-width: 1181px) {
   .detail-bar { display: none; }
@@ -694,8 +678,8 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
      den Spaltenrand (die Zeilenmenüs öffnen fest positioniert, more-menu.js — nichts wird abgeschnitten). */
   .ticket-body .table-wrap:has(> :is(.act-table, .mat-table)) { overflow-x: auto; }
   /* Läuft eine Zeitmessung, steht ihre Leiste unter dem Körper — der Körper wird um sie kürzer. */
-  body:has(#timer-bar:not(.hidden)) .work-body.is-fit { height: calc(100dvh - var(--work-top, 14rem) - var(--space-5) - 4.5rem); }
-  main.page-work > .timer-bar { margin-top: 0; }
+  .work-shell:has(#timer-bar:not(.hidden)) .work-body.is-fit { height: calc(100dvh - var(--work-top, 14rem) - var(--space-5) - 4.5rem); }
+  .page-work > .timer-bar { margin-top: 0; }
 }
 .plan-grid thead th { z-index: 2; }
 .plan-bar .plan-toolbar { margin: 0; flex-wrap: nowrap; }
@@ -734,7 +718,7 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
   .tabs, .bar-row, .list-head, .filter-more, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
-  body:has(.report-head) .view-header { display: none !important; }
+  .work-shell:has(.report-head) .view-header { display: none !important; }
   .act-form { display: none !important; }
   .card { border: 0; padding: 0; }
   .ticket-body { padding-bottom: 0; }
@@ -778,9 +762,9 @@ body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(var(--space-3) + 4r
    Seitenleiste links (shared/work-shell.js, Abschnitt 11 in tokens.css), kompakter Kopf, Reiter unter dem
    Kopf, Einstellungs-Unternavigation. Der Motor setzt je Adresse main.page-work (volle Breite: Liste, Akte,
    Board, Planung) oder main.page-full (heutige Breite). */
-main.page-work { display: flex; flex-direction: column; }
-main.page-work > #page-body { flex: 1 1 auto; min-width: 0; }
-main.page-work #page-body > #view { margin-top: 0; }
+.page-work { display: flex; flex-direction: column; }
+.page-work > #page-body { flex: 1 1 auto; min-width: 0; }
+.page-work #page-body > #view { margin-top: 0; }
 /* Einstellungen: die Pillen-Zeile unter dem Kopf-Reiter bekommt etwas Abstand zum Inhalt. */
 #settings-sub { margin: var(--space-3) 0 var(--space-4); }
 /* Die Kopf-Statuszeile ist eine Reihe von Links mit fetter Zahl (Heute geplant 4 · Heute erfasst 0:06 h). */
@@ -794,7 +778,7 @@ main.page-work #page-body > #view { margin-top: 0; }
 /* Neben der Seitenleiste ist auf den Seiten mit heutiger Breite (Abrechnung, Verträge, Berichte …) weniger Platz:
    Zahlen mit Einheit („25:37 h“, „5.573,20 €“) brechen nicht mehr mitten im Wert um. */
 @media (min-width: 641px) {
-  main.page-full .data-table td.num { white-space: nowrap; }
+  .page-full .data-table td.num { white-space: nowrap; }
 }
 
 /* Wiederkehrende Störungen (Paket D2, recurrences.js): Ticketnummer und Datum der Tabelle „Einzelfälle“

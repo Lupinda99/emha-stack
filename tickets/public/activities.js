@@ -334,11 +334,10 @@ function mayEditActivity(e) {
 }
 // Zeichen + Wort, nie nur Farbe: diese Zeile steht in einem festgeschriebenen Abrechnungslauf.
 function billedRunBadge(row) {
-  return row.billingRunId ? `<span class="badge badge-ok" title="In einem festgeschriebenen Abrechnungslauf — Änderung nur nach Storno">✓ festgeschrieben</span>` : "";
+  return row.billingRunId ? `<span class="badge st-ok" title="In einem festgeschriebenen Abrechnungslauf — Änderung nur nach Storno">✓ festgeschrieben</span>` : "";
 }
 
-const DOTS_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+const DOTS_ICON = stackIcon("more", 16);
 
 function activityTableHtml(entries) {
   if (!entries.length) return `<p class="muted act-empty">Noch keine Tätigkeit erfasst.</p>`;
@@ -391,8 +390,8 @@ function quickActivityFormHtml(t, prefill = {}) {
       ${subjectControlHtml("act")}
       <div class="act-submit"><button type="submit" class="btn btn-primary">${PLUS_ICON} Erfassen</button></div>
     </div>
-    <details class="act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="muted">Datum, Von–Bis, Mitarbeiter, interne Notiz</span></summary>
-      ${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}
+    <details class="fold act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="fold-count">Datum, Von–Bis, Mitarbeiter, interne Notiz</span></summary>
+      <div class="fold-body">${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}</div>
     </details>
     <p class="hint">Strg+Enter erfasst. <span class="autosave-status" id="act-status" role="status" aria-live="polite"></span></p>
     <p class="field-error form-error" hidden></p>
@@ -427,8 +426,8 @@ function wireQuickActivityForm(t, { onSaved }) {
   }
   const submit = async () => {
     const r = readActivity(form, "act");
-    if (r.error) { showFormError(form, r.error); return; }
-    showFormError(form, "");
+    if (r.error) { stackDialog.fieldError(form, r.error); return; }
+    stackDialog.clearFieldError(form);
     try {
       await api(`/api/tickets/${t.id}/time`, { method: "POST", body: r.value });
       draft.clear();
@@ -437,7 +436,7 @@ function wireQuickActivityForm(t, { onSaved }) {
       pendingActivityFocus = true;
       onSaved();
     } catch (err) {
-      showFormError(form, err.message);
+      stackDialog.fieldError(form, err.message);
       window.stackDialog.error(`Tätigkeit nicht erfasst: ${err.message}`);
     }
   };
@@ -493,22 +492,21 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   wireTextTemplateButton(overlay.querySelector("#actd-desc"), "activity", { ticketId }); // text-templates.js
   // Die Beschreibung ist das Feld, das beim Erfassen fehlt — dort beginnt die Eingabe.
   if (!entry) overlay.querySelector("#actd-desc").focus();
-  // Echtes Schließen (Dialog-Stapel, Fokusrückgabe) — bei fromTimer erst nach Rückfrage aufgerufen.
-  // overlay.remove() wird von openDialog selbst (Klick daneben) und der Fokusfalle (Escape) direkt
-  // aufgerufen, deshalb hier ersetzt statt zusätzlich verdrahtet.
-  const closeOverlay = overlay.remove.bind(overlay);
+  // Echtes Schließen (Fokusrückgabe) — bei fromTimer erst nach Rückfrage aufgerufen.
+  const closeOverlay = () => overlay.close("done", { force: true });
   if (fromTimer && !entry) {
-    overlay.remove = () => {
+    // Verwerfen-Knopf, Escape und Klick daneben halten den Dialog offen und fragen erst (guard).
+    overlay.guard = () => {
       confirmDialog("Gemessene Zeit verwerfen?", "Verwerfen").then((ok) => { if (ok) closeOverlay(); });
+      return false;
     };
-    // Ansichtswechsel (closeAllDialogs): ohne Rückfrage schließen, die Zeit aber als Vorbelegung
-    // der Akte aufheben (app.js setPendingTimer) — sie ist serverseitig schon gestoppt.
-    overlay.forceRemove = () => {
-      if (typeof setPendingTimer === "function" && prefill.minutes) {
+    // Ansichtswechsel (closeAllDialogs, ohne Rückfrage): die Zeit als Vorbelegung der Akte aufheben
+    // (app.js setPendingTimer) — sie ist serverseitig schon gestoppt.
+    overlay.onClosed((reason) => {
+      if (reason === "route" && typeof setPendingTimer === "function" && prefill.minutes) {
         setPendingTimer({ ticketId, minutes: prefill.minutes, activityType: prefill.activityType, workedOn: prefill.workedOn });
       }
-      closeOverlay();
-    };
+    });
   }
   // Bestehende Tätigkeit: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29, public/
   // autosave.js) — „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen.
@@ -527,7 +525,7 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   }
   wireDialogForm(overlay, "#actd-form", async () => {
     const r = readActivity(overlay, "actd");
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     // Eine vorbelegte gemessene Zeit dieses Tickets ist damit erfasst (egal über welchen Weg).
     if (typeof clearPendingTimer === "function") clearPendingTimer(ticketId);
@@ -547,7 +545,7 @@ async function renderActivityTypesPage() {
   activityTypesCache = data.activityTypes;
   activityTypesLoaded = true;
   const types = data.activityTypes;
-  const yesNo = (on, yes, no) => (on ? `<span class="status-ok">✓ ${yes}</span>` : `<span class="status-unknown">– ${no}</span>`);
+  const yesNo = (on, yes, no) => (on ? `<span class="st-text st-ok">✓ ${yes}</span>` : `<span class="st-text st-none">– ${no}</span>`);
   view.innerHTML = `
     <p class="muted page-intro">Die Zeitart einer Tätigkeit bestimmt, ob sie abgerechnet wird, ob sie das Vertragskontingent verbraucht und wie gerundet wird. Gespeichert wird immer die echte Dauer — Takt und Faktor gelten nur im Leistungsnachweis, in der Rechnungs-CSV und in den Berichten. Eine Zeitart mit Tätigkeiten lässt sich nur deaktivieren, nicht löschen.</p>
     <div class="table-wrap"><table class="data-table is-cards at-table"><caption class="sr-only">Zeitarten</caption>
@@ -567,10 +565,9 @@ async function renderActivityTypesPage() {
       </tr>`).join("")}</tbody>
     </table></div>
     ${can("stammdaten.verwalten") ? "" : `<p class="muted mt-3">Zeitarten pflegt die Administration.</p>`}
-    <p class="field-error" id="at-error" hidden></p>
+    <p class="field-error form-error" id="at-error" hidden></p>
   `;
-  const error = document.getElementById("at-error");
-  const fail = (msg) => { error.textContent = msg; error.hidden = !msg; };
+  const fail = (msg) => stackDialog.fieldError(document.getElementById("at-error").parentElement, msg);
   view.querySelectorAll(".at-edit").forEach((b) => b.addEventListener("click", () => openActivityTypeDialog(types.find((t) => t.code === b.dataset.code))));
   view.querySelectorAll(".at-toggle").forEach((b) => b.addEventListener("click", async () => {
     if (b.dataset.active === "1" && !(await stackDialog.confirm(`Zeitart „${b.dataset.code}“ deaktivieren? Sie steht dann nicht mehr zur Auswahl; bestehende Tätigkeiten bleiben erhalten.`, { title: "Zeitart deaktivieren", confirmLabel: "Deaktivieren", danger: true }))) return;

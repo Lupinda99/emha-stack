@@ -140,7 +140,7 @@ function extractFunction(src, name) {
 test("Adresse: #/abrechnung/<id> liefert die Laufkennung, #/tickets/<id> weiter die Ticketkennung, Unbekanntes bleibt harmlos", () => {
   const TABS = ["tickets", "abrechnung", "report", "board"];
   const parse = (hash) => vm.runInNewContext(`${extractFunction(appJs, "parseHash")}; parseHash()`, { TABS, location: { hash }, window: { ticketsWorkShell: require("../public/work-shell-map.js") } });
-  assert.deepEqual({ ...parse("#/abrechnung/4") }, { tab: "abrechnung", sub: "", id: 4, query: "" });
+  assert.deepEqual({ ...parse("#/abrechnung/4") }, { unknown: false, tab: "abrechnung", sub: "", id: 4, query: "" });
   assert.equal(parse("#/tickets/12").id, 12);
   assert.equal(parse("#/abrechnung?month=2026-09").id, null);
   assert.equal(parse("#/abrechnung/abc").id, null);

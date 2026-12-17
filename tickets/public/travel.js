@@ -22,8 +22,7 @@ function travelModeOptionsHtml(selected) {
   return TRAVEL_MODES.map((m) => `<option value="${m}" ${m === selected ? "selected" : ""}>${escapeHtml(travelModeLabel(m))}</option>`).join("");
 }
 
-const TRAVEL_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l1.6-4.8A2 2 0 0 1 6.5 7h11a2 2 0 0 1 1.9 1.2L21 13"></path><rect x="2" y="13" width="20" height="5" rx="1.5"></rect><circle cx="7" cy="18.5" r="1.7"></circle><circle cx="17" cy="18.5" r="1.7"></circle></svg>';
+const TRAVEL_ICON = stackIcon.svg('<path d="M3 13l1.6-4.8A2 2 0 0 1 6.5 7h11a2 2 0 0 1 1.9 1.2L21 13"/><rect x="2" y="13" width="20" height="5" rx="1.5"/><circle cx="7" cy="18.5" r="1.7"/><circle cx="17" cy="18.5" r="1.7"/>', 16);
 
 // „Von" + Dauer → „Bis", für die Von–Bis-Prüfung, die validateTimeEntry ohnehin macht. Läuft die
 // Fahrt über Mitternacht, wird Von/Bis lieber ganz weggelassen als eine falsche Uhrzeit zu senden —
@@ -138,7 +137,7 @@ async function openTravelDialog({ ticketId, ticketLabel: label = "", entry = nul
   }
   wireDialogForm(overlay, "#td-form", async () => {
     const r = readTravelActivity(overlay);
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     overlay.remove();
     if (onSaved) onSaved();

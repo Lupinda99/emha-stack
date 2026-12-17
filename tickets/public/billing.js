@@ -8,9 +8,9 @@ let billingMonth = "";
 
 const RUN_STATUS = {
   entwurf: { badge: "", sign: "–", word: "Entwurf" },
-  festgeschrieben: { badge: "badge-ok", sign: "✓", word: "festgeschrieben" },
-  uebertragen: { badge: "badge-ok", sign: "✓", word: "übertragen" },
-  storniert: { badge: "badge-danger", sign: "✕", word: "storniert" },
+  festgeschrieben: { badge: "st-ok", sign: "✓", word: "festgeschrieben" },
+  uebertragen: { badge: "st-ok", sign: "✓", word: "übertragen" },
+  storniert: { badge: "st-crit", sign: "✕", word: "storniert" },
 };
 const ITEM_KIND_LABELS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden", geraete: "Geräte-Pauschale", benutzer: "Benutzer-Pauschale" };
 
@@ -60,13 +60,13 @@ function previousMonthKey() {
 }
 function warningListHtml(warnings) {
   if (!warnings || !warnings.length) return "";
-  return `<ul class="stack">${warnings.map((w) => `<li><span class="badge ${w.blocking ? "badge-danger" : "badge-warn"}">${w.blocking ? "! muss geklärt werden" : "! Hinweis"}</span> ${w.ticketId ? `<a href="#/tickets/${w.ticketId}">${escapeHtml(w.text)}</a>` : escapeHtml(w.text)}</li>`).join("")}</ul>`;
+  return `<ul class="stack">${warnings.map((w) => `<li><span class="badge ${w.blocking ? "st-crit" : "st-warn"}">${w.blocking ? "! muss geklärt werden" : "! Hinweis"}</span> ${w.ticketId ? `<a href="#/tickets/${w.ticketId}">${escapeHtml(w.text)}</a>` : escapeHtml(w.text)}</li>`).join("")}</ul>`;
 }
 function warningBadges(warnings) {
-  if (!warnings || !warnings.length) return '<span class="status-ok">✓ keine</span>';
+  if (!warnings || !warnings.length) return '<span class="st-text st-ok">✓ keine</span>';
   const blocking = warnings.filter((w) => w.blocking).length;
   const rest = warnings.length - blocking;
-  return `<span class="cluster">${blocking ? `<span class="badge badge-danger">! ${blocking} offen</span>` : ""}${rest ? `<span class="badge badge-warn">! ${rest} Hinweis${rest === 1 ? "" : "e"}</span>` : ""}</span>`;
+  return `<span class="cluster">${blocking ? `<span class="badge st-crit">! ${blocking} offen</span>` : ""}${rest ? `<span class="badge st-warn">! ${rest} Hinweis${rest === 1 ? "" : "e"}</span>` : ""}</span>`;
 }
 
 // Entwurf verwerfen (nur Entwürfe ohne Nummer; der Server lehnt alles andere ab). Ein Entwurf hat
@@ -146,7 +146,7 @@ async function renderBillingPage(query) {
     </div>
     <section class="card">
       <h2>Offen im ${escapeHtml(fmtDay(data.from).slice(3))}</h2>
-      <p><strong>${escapeHtml(fmtEuroCents(openNet) || "0,00 €")}</strong> netto noch nicht abgerechnet${blocking ? ` · <span class="badge badge-danger">! ${blocking} Kunde${blocking === 1 ? "" : "n"} mit offenen Punkten</span>` : ""}</p>
+      <p><strong>${escapeHtml(fmtEuroCents(openNet) || "0,00 €")}</strong> netto noch nicht abgerechnet${blocking ? ` · <span class="badge st-crit">! ${blocking} Kunde${blocking === 1 ? "" : "n"} mit offenen Punkten</span>` : ""}</p>
       ${data.lateCustomers && data.lateCustomers.length ? `<p class="callout callout-warn" role="status">! Nachzügler aus schon abgerechneten Zeiträumen, noch nicht abgerechnet: ${escapeHtml(data.lateCustomers.join(", "))}. Sie kommen mit dem nächsten Lauf des Kunden.</p>` : ""}
     </section>
     <section class="card">
@@ -268,7 +268,7 @@ async function renderBillingRun(id) {
         <tr><th scope="row">Summe brutto</th><td class="num">${billingEuro(run.grossCents)}</td></tr>
         ${run.vat ? `<tr><th scope="row">Steuerfall</th><td>${escapeHtml(run.vat.label)}${run.vat.vatId ? ` · USt-ID <span class="mono">${escapeHtml(run.vat.vatId)}</span>` : ""}<br><span class="muted">${escapeHtml(run.vat.note || "")}</span></td></tr>` : ""}
         ${run.finalizedAt ? `<tr><th scope="row">Festgeschrieben</th><td>${escapeHtml(fmtDate(run.finalizedAt))}${run.finalizedBy ? ` von ${escapeHtml(run.finalizedBy)}` : ""}</td></tr>` : ""}
-        ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="status-ok">✓ stimmt</span>' : '<span class="badge badge-danger">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
+        ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="st-text st-ok">✓ stimmt</span>' : '<span class="badge st-crit">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
         ${run.exportedAt ? `<tr><th scope="row">Zuletzt exportiert</th><td>${escapeHtml(fmtDate(run.exportedAt))}${run.exportedBy ? ` von ${escapeHtml(run.exportedBy)}` : ""}</td></tr>` : ""}
         ${run.template ? `<tr><th scope="row">Exportvorlage</th><td>${escapeHtml(run.template.name)} <span class="muted">(${escapeHtml(run.template.kindLabel || run.template.kind)}, Stand beim Festschreiben)</span></td></tr>` : ""}
         ${run.externalId ? `<tr><th scope="row">Im Buchhaltungssystem</th><td>${run.externalUrl ? `<a href="${escapeHtml(run.externalUrl)}" target="_blank" rel="noopener">${escapeHtml(run.externalId)}</a>` : escapeHtml(run.externalId)}${run.externalId.startsWith("demo-") ? ' <span class="badge">– Demo-Modus</span>' : ""}${run.transferredAt ? ` · übertragen ${escapeHtml(fmtDate(run.transferredAt))}${run.transferredBy ? ` von ${escapeHtml(run.transferredBy)}` : ""}` : ""}</td></tr>` : ""}

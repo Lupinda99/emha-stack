@@ -30,7 +30,7 @@ function articleRowHtml(a, manage) {
     <td data-label="Einheit">${escapeHtml(a.unit)}</td>
     <td data-label="Einzelpreis" class="num">${!priceSeen ? '<span class="muted">—</span>' : a.unitPriceCents != null ? fmtEuroCents(a.unitPriceCents) : '<span class="muted">Preis offen</span>'}</td>
     <td data-label="USt" class="num">${escapeHtml(articleTaxLabel(a.taxRateBp))}</td>
-    <td data-label="Zustand">${a.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
+    <td data-label="Zustand">${a.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'}</td>
     ${manage ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.name}`) : ""}<div data-row-actions hidden>
       <button type="button" class="btn btn-ghost btn-sm art-toggle" data-id="${a.id}" data-active="${a.active ? 1 : 0}">${a.active ? "Deaktivieren" : "Aktivieren"}</button>
     </div></td>` : ""}
@@ -65,8 +65,7 @@ async function renderArticlesPage() {
       <p class="field-error form-error" id="art-error" hidden></p>
     </section>
   `;
-  const error = document.getElementById("art-error");
-  const fail = (msg) => { error.textContent = msg; error.hidden = !msg; };
+  const fail = (msg) => stackDialog.fieldError(document.getElementById("art-error").parentElement, msg);
   const list = document.getElementById("art-list");
   const paint = (q) => {
     list.innerHTML = articleTableHtml(articles, manage, { filtered: !!q });
@@ -152,7 +151,7 @@ function openArticleDialog(existing) {
   }
   wireDialogForm(overlay, "#art-form", async () => {
     const r = readArticle();
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api("/api/articles", { method: "POST", body: r.body });
     overlay.remove();
     flash("Artikel angelegt.");

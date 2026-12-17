@@ -68,7 +68,7 @@
 .disp-preview { position: absolute; z-index: 1; left: calc(var(--l) * 1%); width: calc(var(--w) * 1%); top: 2px; height: 3.5rem; box-sizing: border-box; border: 2px dashed var(--accent); border-radius: var(--radius-sm); background: var(--accent-wash); font-size: var(--fs-xs); font-weight: var(--fw-semibold); padding: 3px 6px; pointer-events: none; overflow: hidden; white-space: nowrap; }
 .disp-preview.has-warn { border-color: var(--warn); }
 .disp-ghost { position: fixed; z-index: 1000; max-width: 16rem; padding: var(--space-1) var(--space-2); border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow-md); font-size: var(--fs-sm); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.disp-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
+.disp-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
 
 /* Woche: Tage nebeneinander, Termine gestapelt */
 .disp-cell { min-height: 5rem; padding: var(--space-1); border-left: 1px solid var(--border); min-width: 0; }
@@ -106,8 +106,9 @@ body.disp-dragging { -webkit-user-select: none; user-select: none; cursor: grabb
   /* Karten, Listen und Einträge der Tagesliste nie breiter als die Spalte; lange Texte
      (Abwesenheit mit Vertretung, Kundennamen) brechen um statt zu überlaufen. */
   .disp-mobile-tech, .disp-mobile-list, .disp-mobile-item { grid-template-columns: minmax(0, 1fr); min-width: 0; }
-  .disp-mobile-tech :where(h3, p, .badge) { overflow-wrap: anywhere; white-space: normal; }
-  .disp-mobile-tech { display: grid; gap: var(--space-2); }
+  /* overflow-wrap erbt: Überschrift und Absätze brechen über die Karte, ohne Regel auf rohe Elemente. */
+  .disp-mobile-tech { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+  .disp-mobile-tech .badge { white-space: normal; }
   .disp-mobile-tech h3 { margin: 0; font-size: var(--fs-md); }
   .disp-mobile-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
   .disp-mobile-item { display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); }

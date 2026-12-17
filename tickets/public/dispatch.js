@@ -22,7 +22,7 @@ const DISP_LONGPRESS_MS = 350;
 const DISP_MOVE_PX = 5;
 const DISP_DEFAULT_MIN = 60;
 const DISP_KIND_SIGN = { ueberschneidung: "!", abwesend: "!", ausserhalb: "!" };
-const DISP_DUE_BADGE = { ueberfaellig: "badge-danger", bald: "badge-warn", ok: "", pausiert: "", keine: "" };
+const DISP_DUE_BADGE = { ueberfaellig: "st-crit", bald: "st-warn", ok: "", pausiert: "", keine: "" };
 const DISP_DUE_SIGN = { ueberfaellig: "!", bald: "◔", ok: "○", pausiert: "‖", keine: "–" };
 
 let dispAnchor = null; // Ankertag (JJJJ-MM-TT) der Tafel
@@ -190,7 +190,7 @@ async function renderDispatch() {
     const ab = board.absences[username];
     if (!ab || !(ab.fromMs < dispHourMs(planAddDays(toIso, 1), 0) && ab.toMs > dispHourMs(fromIso, 0))) return "";
     const who = ab.vertreterName || ab.vertreter;
-    return `<span class="badge badge-warn disp-absent-badge">! Abwesend ${DispatchCore.shortDay(ab.von)}–${DispatchCore.shortDay(ab.bis)}${who ? ` · Vertretung ${escapeHtml(who)}` : ""}</span>`;
+    return `<span class="badge st-warn disp-absent-badge">! Abwesend ${DispatchCore.shortDay(ab.von)}–${DispatchCore.shortDay(ab.bis)}${who ? ` · Vertretung ${escapeHtml(who)}` : ""}</span>`;
   };
   const chip = (key, label) => barChipHtml(key, label, counts.get(key) || 0, key === "all" ? selected.size === 0 : selected.has(key));
   const week = planIsoWeek(from);
@@ -287,7 +287,7 @@ async function renderDispatch() {
           return `<li class="disp-mobile-item is-${escapeHtml(a.status)}">
             <p><strong>${dispFmtClockSpan(a)}</strong> <span class="badge ${s.badge}">${s.sign} ${s.word}</span></p>
             <p><a href="#/tickets/${a.ticketId}"><strong>${escapeHtml(a.ticketLabel)}</strong></a> ${escapeHtml(a.customerName || "")} <span class="muted">· ${apptLocationWord(a.location)}</span></p>
-            ${w.map((x) => `<p class="disp-mobile-warn"><span class="badge badge-warn">${escapeHtml(dispWarnText(x))}</span></p>`).join("")}
+            ${w.map((x) => `<p class="disp-mobile-warn"><span class="badge st-warn">${escapeHtml(dispWarnText(x))}</span></p>`).join("")}
             ${canPlan && mayEditAppointment(a) ? `<button type="button" class="btn btn-secondary btn-sm" data-move="${a.id}">Verschieben nach…</button>` : ""}
           </li>`;
         }).join("")}</ul>` : '<p class="muted">Keine Termine.</p>'}
@@ -449,7 +449,7 @@ async function openApptMoveDialog(a, { onDone = null } = {}) {
   check();
   wireDialogForm(overlay, "#mv-form", async () => {
     const r = read();
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     const body = { startsAt: r.slot.startsAt, endsAt: r.slot.endsAt, username: r.slot.username, teamId: a.teamId, location: a.location, note: a.note || "", status: a.status };
     const res = await api(`/api/appointments/${a.id}`, { method: "PATCH", body });
     overlay.remove();
@@ -856,14 +856,14 @@ async function openFeedDialog() {
       try {
         const k = await api("/api/ical/feed", { method: "POST" });
         paintState({ exists: true, hint: k.hint, createdAt: Date.now(), lastUsedAt: null }, k);
-      } catch (err) { showFormError(overlay, err.message); }
+      } catch (err) { stackDialog.fieldError(overlay, err.message); }
     });
     stateEl.querySelector("#feed-revoke")?.addEventListener("click", async () => {
       if (!(await stackDialog.confirm("Abonnierte Kalender bekommen ab sofort keine Termine mehr.", { title: "Link widerrufen?", confirmLabel: "Widerrufen" }))) return;
       try {
         await api("/api/ical/feed", { method: "DELETE" });
         paintState({ exists: false });
-      } catch (err) { showFormError(overlay, err.message); }
+      } catch (err) { stackDialog.fieldError(overlay, err.message); }
     });
   };
   paintState(st, null);

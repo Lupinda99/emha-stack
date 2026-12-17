@@ -22,8 +22,8 @@ let mailboxCategories = [];
 const MAILBOX_KIND_LABELS = { imap: "IMAP-Postfach", central: "Zentraler Konnektor" };
 
 function mailboxStateHtml(m) {
-  const parts = [m.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'];
-  const line = (label, r) => (r ? `<div class="text-xs ${r.ok ? "" : "status-fail"}">${r.ok ? "✓" : "✕"} ${label} ${escapeHtml(fmtDate(r.at))}: ${escapeHtml(r.text)}</div>` : "");
+  const parts = [m.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'];
+  const line = (label, r) => (r ? `<div class="text-xs ${r.ok ? "" : "st-text st-crit"}">${r.ok ? "✓" : "✕"} ${label} ${escapeHtml(fmtDate(r.at))}: ${escapeHtml(r.text)}</div>` : "");
   if (m.kind === "imap") parts.push(m.lastPoll ? line("Abruf", m.lastPoll) : `<div class="muted text-xs">${m.active ? "Noch kein Abruf" : "Wird nicht abgerufen"}</div>`);
   parts.push(m.lastCheck ? line("Prüfung", m.lastCheck) : '<div class="muted text-xs">Noch nicht geprüft</div>');
   return parts.join("");
@@ -87,7 +87,7 @@ function mailRulesSectionHtml(d) {
       <td><button type="button" class="row-link rl-edit" data-id="${r.id}">${escapeHtml(r.name)}</button></td>
       <td>${escapeHtml(r.kindLabel)} „${escapeHtml(r.value)}“${r.mailboxName ? `<br><span class="muted text-xs">nur Postfach ${escapeHtml(r.mailboxName)}</span>` : ""}</td>
       <td>${escapeHtml(ruleEffectText(r))}</td>
-      <td>${r.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– aus</span>'}</td>
+      <td>${r.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– aus</span>'}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${r.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm rl-move" data-id="${r.id}" data-dir="up" ${i === 0 ? "disabled" : ""}>Nach oben</button>
         <button type="button" class="btn btn-ghost btn-sm rl-move" data-id="${r.id}" data-dir="down" ${i === last ? "disabled" : ""}>Nach unten</button>
@@ -158,7 +158,7 @@ function wireMailboxes(d) {
       flash("Postfach gelöscht.");
       render();
     } catch (err) {
-      showFormError(boxSec, err.message);
+      stackDialog.fieldError(boxSec, err.message);
     }
   }));
 
@@ -169,7 +169,7 @@ function wireMailboxes(d) {
       await api(`/api/settings/mail-rules/${b.dataset.id}/move`, { method: "POST", body: { direction: b.dataset.dir } });
       render();
     } catch (err) {
-      showFormError(ruleSec, err.message);
+      stackDialog.fieldError(ruleSec, err.message);
     }
   }));
   view.querySelectorAll(".rl-del").forEach((b) => b.addEventListener("click", async () => {
@@ -180,7 +180,7 @@ function wireMailboxes(d) {
       flash("Regel gelöscht.");
       render();
     } catch (err) {
-      showFormError(ruleSec, err.message);
+      stackDialog.fieldError(ruleSec, err.message);
     }
   }));
   ruleSec.querySelector("#rl-try-form").addEventListener("submit", async (e) => {
@@ -190,10 +190,10 @@ function wireMailboxes(d) {
       const r = await api("/api/settings/mail-rules/try", { method: "POST", body: { from: ruleSec.querySelector("#rt-from").value, subject: ruleSec.querySelector("#rt-subject").value, mailboxId: ruleSec.querySelector("#rt-box").value || null } });
       out.textContent = `${r.ruleName ? `Regel „${r.ruleName}“ greift.` : "Keine Regel greift."} Kunde: ${r.customerName ? `${r.customerName} (per Regel)` : "wie bisher über den Absender, sonst „Unzugeordnet“"}. Team: ${r.teamName || "keine"}. Kategorie: ${r.category}. Priorität: ${PRIORITY_LABELS[r.priority] || r.priority}.`;
       out.hidden = false;
-      showFormError(ruleSec, "");
+      stackDialog.clearFieldError(ruleSec);
     } catch (err) {
       out.hidden = true;
-      showFormError(ruleSec, err.message);
+      stackDialog.fieldError(ruleSec, err.message);
     }
   });
 }

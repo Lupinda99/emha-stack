@@ -85,7 +85,9 @@ test("Ablauf beim Abschließen: Zeitmessung stoppen (erfassen/verwerfen/abbreche
 
 test("Der Auswahldialog löst bei Escape/Klick daneben als „abbrechen“ auf (kein hängendes Versprechen)", () => {
   const fn = extractFunction("choiceDialog");
-  assert.match(fn, /overlay\.remove = \(\) => \{ if \(!done\) \{ done = true; resolve\("cancel"\); \} rm\(\); \};/);
+  // Escape, Klick daneben und Schließen anders als über einen Knopf lösen über onClose als „abbrechen“ auf (settle nur einmal).
+  assert.match(fn, /settle = \(value\) => \{ if \(!done\) \{ done = true; resolve\(value\); \} \};/);
+  assert.match(fn, /onClose: \(\) => settle\("cancel"\)/);
   assert.doesNotMatch(fn, /\balert\(|\bconfirm\(|\bprompt\(/);
 });
 

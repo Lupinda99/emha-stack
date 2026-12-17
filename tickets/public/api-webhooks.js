@@ -1,7 +1,7 @@
 // Verwaltungsseite „API & Webhooks“ (#/api, Welle 4). Server: lib/api-admin.js, lib/public-api.js,
 // lib/webhooks.js. Wird VOR app.js geladen; Helfer aus app.js (api, view, field, openDialog,
 // wireDialogForm, escapeHtml, rowMenuButtonHtml, wireMaskedFields, fmtDate, flash, render,
-// PLUS_ICON, EYE_ICON, COPY_ICON, showFormError, setPageHeader) werden erst beim Aufruf gebraucht.
+// PLUS_ICON, EYE_ICON, COPY_ICON, setPageHeader) werden erst beim Aufruf gebraucht.
 // Schlüssel und Webhook-Geheimnis kommen genau einmal vom Server (beim Anlegen bzw. Erneuern) und
 // werden maskiert mit Auge und Kopieren-Knopf gezeigt.
 
@@ -10,14 +10,14 @@
 let apiPageData = null;
 
 const API_KEY_STATE = {
-  aktiv: '<span class="status-ok">✓ aktiv</span>',
-  abgelaufen: '<span class="status-warn">! abgelaufen</span>',
-  widerrufen: '<span class="status-unknown">– widerrufen</span>',
+  aktiv: '<span class="st-text st-ok">✓ aktiv</span>',
+  abgelaufen: '<span class="st-text st-warn">! abgelaufen</span>',
+  widerrufen: '<span class="st-text st-none">– widerrufen</span>',
 };
 const API_DELIVERY_STATE = {
-  ok: '<span class="status-ok">✓ zugestellt</span>',
-  pending: '<span class="status-warn">… ausstehend</span>',
-  failed: '<span class="status-fail">✕ gescheitert</span>',
+  ok: '<span class="st-text st-ok">✓ zugestellt</span>',
+  pending: '<span class="st-text st-warn">… ausstehend</span>',
+  failed: '<span class="st-text st-crit">✕ gescheitert</span>',
 };
 
 function apiScopeLabel(key) {
@@ -87,9 +87,9 @@ function apiKeysHtml(d) {
 }
 
 function apiHookStateHtml(w) {
-  if (w.active) return '<span class="status-ok">✓ aktiv</span>';
-  if (w.disabledReason) return `<span class="status-fail">✕ abgeschaltet</span><br><span class="muted text-xs">${escapeHtml(w.disabledReason)}</span>`;
-  return '<span class="status-unknown">– aus</span>';
+  if (w.active) return '<span class="st-text st-ok">✓ aktiv</span>';
+  if (w.disabledReason) return `<span class="st-text st-crit">✕ abgeschaltet</span><br><span class="muted text-xs">${escapeHtml(w.disabledReason)}</span>`;
+  return '<span class="st-text st-none">– aus</span>';
 }
 function apiLastDeliveryHtml(w) {
   const l = w.lastDelivery;
@@ -185,7 +185,7 @@ function apiAuditRowsHtml(list, withKey) {
       <td>${escapeHtml(fmtDate(a.at))}</td>
       ${withKey ? `<td>${a.keyName ? escapeHtml(a.keyName) : '<span class="muted">ohne gültigen Schlüssel</span>'}</td>` : ""}
       <td class="mono">${escapeHtml(a.method)} ${escapeHtml(a.route)}</td>
-      <td>${a.status < 400 ? `<span class="status-ok">✓ ${a.status}</span>` : `<span class="status-fail">✕ ${a.status}</span>${a.errorCode ? ` <span class="muted text-xs mono">${escapeHtml(a.errorCode)}</span>` : ""}`}</td>
+      <td>${a.status < 400 ? `<span class="st-text st-ok">✓ ${a.status}</span>` : `<span class="st-text st-crit">✕ ${a.status}</span>${a.errorCode ? ` <span class="muted text-xs mono">${escapeHtml(a.errorCode)}</span>` : ""}`}</td>
       <td class="mono">${escapeHtml(a.ip || "—")}</td>
       <td>${a.durationMs != null ? `${a.durationMs} ms` : "—"}</td>
     </tr>`).join("");
@@ -230,7 +230,7 @@ function wireApiPage(d) {
       flash("Schlüssel widerrufen.");
       render();
     } catch (err) {
-      showFormError(keySec, err.message);
+      stackDialog.fieldError(keySec, err.message);
     }
   }));
   document.getElementById("apik-hide-revoked")?.addEventListener("change", (e) => { apiHideRevoked = e.target.checked; renderApiPage(); });
@@ -242,7 +242,7 @@ function wireApiPage(d) {
       flash("Schlüssel gelöscht.");
       render();
     } catch (err) {
-      showFormError(keySec, err.message);
+      stackDialog.fieldError(keySec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-new").forEach((b) => b.addEventListener("click", () => openWebhookDialog(null)));
@@ -261,7 +261,7 @@ function wireApiPage(d) {
       render();
     } catch (err) {
       b.disabled = false;
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-rotate").forEach((b) => b.addEventListener("click", async () => {
@@ -271,18 +271,16 @@ function wireApiPage(d) {
       const r = await api(`/api/settings/webhooks/${b.dataset.id}/rotate`, { method: "POST" });
       showApiSecret({ title: `Signatur-Geheimnis für ${b.dataset.name}`, label: "Signatur-Geheimnis", value: r.secret, note: "Trage es beim Empfänger ein, um die Kopfzeile X-Webhook-Signature zu prüfen." });
     } catch (err) {
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
-  view.querySelectorAll(".apiw-url-reveal").forEach((b) => b.addEventListener("click", () => {
+  // Volle Ziel-URL nur für den Besitzer: aufdecken wie ein Geheimnis (aria-pressed, nach 30 s wieder maskiert).
+  view.querySelectorAll(".apiw-url-reveal").forEach((b) => {
     const w = d.webhooks.find((x) => String(x.id) === b.dataset.id);
     const span = document.getElementById(`apiw-url-${b.dataset.id}`);
     if (!w || !span || !w.url) return;
-    const show = b.getAttribute("aria-pressed") !== "true";
-    span.textContent = show ? w.url : w.urlMasked || w.host;
-    b.setAttribute("aria-pressed", show ? "true" : "false");
-    b.title = show ? "Ziel-URL verbergen" : "Ziel-URL anzeigen";
-  }));
+    stackReveal(b, span, { load: () => w.url, mask: w.urlMasked || w.host });
+  });
   const foreignNote = (b) => (b.dataset.own ? "" : ` Er gehört ${b.dataset.owner}; diese Person bekommt eine Meldung, und die Aktion steht im Verlauf.`);
   view.querySelectorAll(".apiw-off").forEach((b) => b.addEventListener("click", async () => {
     const ok = await window.stackDialog.confirm(`Den Webhook „${b.dataset.name}“ deaktivieren? Er stellt dann nichts mehr zu; ausstehende Zustellungen verfallen. Wieder einschalten kann nur der Besitzer.${foreignNote(b)}`, { title: "Webhook deaktivieren", confirmLabel: "Deaktivieren" });
@@ -292,7 +290,7 @@ function wireApiPage(d) {
       flash("Webhook deaktiviert.");
       render();
     } catch (err) {
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
   view.querySelectorAll(".apiw-del").forEach((b) => b.addEventListener("click", async () => {
@@ -303,7 +301,7 @@ function wireApiPage(d) {
       flash("Webhook gelöscht.");
       render();
     } catch (err) {
-      showFormError(hookSec, err.message);
+      stackDialog.fieldError(hookSec, err.message);
     }
   }));
 }
@@ -465,7 +463,7 @@ async function openWebhookLog(id) {
       openWebhookLog(id);
     } catch (err) {
       b.disabled = false;
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   }));
 }

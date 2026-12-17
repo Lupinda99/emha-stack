@@ -167,7 +167,7 @@ test("Rechte: neue Kopfknöpfe hängen an denselben Rechten wie ihre Gegenstück
 
 test("Zurücksetzen und „Weitere Filter (n)“ messen am Umfang der Seitenleiste und am Kunden der Shell", () => {
   const sv = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-  const ctx = vm.createContext({ URLSearchParams, teamsCache: [] });
+  const ctx = vm.createContext({ URLSearchParams, teamsCache: [], stackIcon: Object.assign((n) => `<svg data-icon="${n}"></svg>`, { svg: () => "<svg></svg>" }) });
   vm.runInContext(
     [sv, block("const EMPTY_FILTER = {", "\n};"), fn("scopeBaseFilter"), fn("filterDiffersFromScope"), fn("customerFilterSet"),
       "let me = { username: 'a.schmidt', teamIds: [2] }; let currentQuery = ''; let contextCustomerId = ''; let ticketFilter = {};",
@@ -231,7 +231,7 @@ test("Ansicht in der Adresse gilt für Liste, Board und Planung — zentral in r
 
 test("Eigene Ansicht: Filter der Ansicht, danach weitere Angaben der Adresse; ohne Kunde der Shell gespeichert (Befunde 1, 11)", () => {
   const sv = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-  const ctx = vm.createContext({ URLSearchParams });
+  const ctx = vm.createContext({ URLSearchParams, stackIcon: Object.assign((n) => `<svg data-icon="${n}"></svg>`, { svg: () => "<svg></svg>" }) });
   vm.runInContext([sv, block("const EMPTY_FILTER = {", "\n};"), "let ticketFilter = {}; let contextCustomerId = '7';",
     "this.EF = EMPTY_FILTER; this.set = (f, views) => { ticketFilter = f; savedViews = views; }; this.get = () => ticketFilter;"].join("\n"), ctx);
   ctx.set({ ...ctx.EF, customerId: "7", sort: "title", ownView: "5", sla: "verletzt" }, [{ id: 5, name: "Meine kritischen", query: { status: "open", assignee: "anna", priority: "kritisch" } }]);
@@ -253,7 +253,7 @@ test("Eigene Ansicht: Filter der Ansicht, danach weitere Angaben der Adresse; oh
 
 test("Offboarding-Link ?assignee=: aktive Tickets der Person, Zurücksetzen führt dorthin zurück (Befund 4)", () => {
   const sv = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-  const ctx = vm.createContext({ URLSearchParams, teamsCache: [] });
+  const ctx = vm.createContext({ URLSearchParams, teamsCache: [], stackIcon: Object.assign((n) => `<svg data-icon="${n}"></svg>`, { svg: () => "<svg></svg>" }) });
   vm.runInContext([sv, block("const EMPTY_FILTER = {", "\n};"), fn("scopeBaseFilter"), fn("filterDiffersFromScope"), fn("customerFilterSet"),
     "let me = { username: 'anna', teamIds: [] }; let currentQuery = 'assignee=max'; let contextCustomerId = ''; let ticketFilter = {};",
     "this.setF = (f) => { ticketFilter = f; };"].join("\n"), ctx);
@@ -358,7 +358,7 @@ test("F2/F3/B7: Stoppuhr-Leiste und Spalten weichen dem Assistenten aus, Handy g
   const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
   assert.ok(css.includes(".timer-bar { margin-right: 60px; }"));
   assert.ok(/@media \(max-width: 640px\) \{\n  \/\*[\s\S]*?\*\/\n  \.timer-bar \{\n    position: fixed;/.test(css), "Handy: Stoppuhr fest unten");
-  assert.ok(css.includes("body:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
+  assert.ok(css.includes(".work-shell:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
   assert.ok(fn("paintTimerBar").includes('setProperty("--timer-bar-h", h)'));
   // shared/ sieht die CI der App nicht immer (vgl. w4d-fixes) — dann nur die App-Regeln.
   const tokensPath = path.join(__dirname, "..", "..", "shared", "tokens.css");

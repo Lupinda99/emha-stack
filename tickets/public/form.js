@@ -10,7 +10,7 @@ const main = document.getElementById("form-main");
 const token = location.pathname.split("/").filter(Boolean).pop();
 
 function field(labelHtml, controlHtml, hint) {
-  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint">${hint}</span>` : ""}<span class="field-error" hidden></span></div>`;
+  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
 }
 
 function renderForm(customerName, brandName) {
@@ -31,7 +31,6 @@ function renderForm(customerName, brandName) {
           <label for="f-website">Website (bitte leer lassen)</label>
           <input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off">
         </div>
-        <p class="field-error" id="form-error" hidden></p>
         <p class="muted" id="required-hint"><span aria-hidden="true">*</span> Pflichtfeld</p>
         <div class="actions"><button type="submit" class="btn btn-primary" id="submit-btn">Meldung absenden</button></div>
       </form>
@@ -41,21 +40,9 @@ function renderForm(customerName, brandName) {
   form.addEventListener("submit", onSubmit);
 }
 
-function setFieldError(input, message) {
-  const err = input.closest(".field").querySelector(".field-error");
-  if (message) {
-    input.setAttribute("aria-invalid", "true");
-    err.textContent = message;
-    err.hidden = false;
-  } else {
-    input.removeAttribute("aria-invalid");
-    err.textContent = "";
-    err.hidden = true;
-  }
-}
-
+// Fehler an den Feldern: stackDialog.fieldError (shared/dialog.js) sagt sie an, verknüpft sie mit dem
+// Feld (aria-invalid, aria-describedby) und setzt den Fokus aufs erste fehlerhafte Feld (AX-05).
 function validate() {
-  let ok = true;
   const name = document.getElementById("f-name");
   const email = document.getElementById("f-email");
   const subject = document.getElementById("f-subject");
@@ -66,23 +53,16 @@ function validate() {
     [subject, () => subject.value.trim() !== "", "Bitte geben Sie einen Betreff an."],
     [description, () => description.value.trim() !== "", "Bitte beschreiben Sie das Problem kurz."],
   ];
-  let firstBad = null;
-  for (const [input, test, msg] of checks) {
-    const good = test();
-    setFieldError(input, good ? "" : msg);
-    if (!good) {
-      ok = false;
-      if (!firstBad) firstBad = input;
-    }
-  }
-  if (firstBad) firstBad.focus();
-  return ok;
+  const problems = {};
+  for (const [input, test, msg] of checks) if (!test()) problems[input.id] = msg;
+  stackDialog.fieldError(document.getElementById("report-form"), problems);
+  return Object.keys(problems).length === 0;
 }
 
 async function onSubmit(ev) {
   ev.preventDefault();
-  const formError = document.getElementById("form-error");
-  formError.hidden = true;
+  const form = document.getElementById("report-form");
+  stackDialog.clearFieldError(form);
   if (!validate()) return;
   const btn = document.getElementById("submit-btn");
   btn.classList.add("is-busy");
@@ -96,14 +76,14 @@ async function onSubmit(ev) {
     website: document.getElementById("f-website").value,
   };
   try {
-    const res = await fetch(`/api/public/form/${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    let res;
+    try { res = await fetch(`/api/public/form/${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); } catch (e) { throw new Error(friendlyFetchError(e)); }
     const data = await res.json().catch(() => ({}));
     if (res.status === 429) throw new Error("Zu viele Meldungen in kurzer Zeit. Bitte versuchen Sie es in einer Minute erneut.");
-    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+    if (!res.ok) throw friendlyFetchError.httpError(res, data);
     renderSuccess(data.label, body.email);
   } catch (err) {
-    formError.textContent = err.message;
-    formError.hidden = false;
+    stackDialog.fieldError(form, err.message);
     btn.classList.remove("is-busy");
     btn.disabled = false;
   }
@@ -129,8 +109,9 @@ function renderSuccess(label, email) {
 
 async function init() {
   try {
-    const res = await fetch(`/api/public/form/${encodeURIComponent(token)}`);
-    if (!res.ok) throw new Error(res.status === 404 ? "Dieses Meldeformular gibt es nicht (mehr). Bitte wenden Sie sich direkt an Ihren IT-Ansprechpartner." : `Fehler (${res.status})`);
+    let res;
+    try { res = await fetch(`/api/public/form/${encodeURIComponent(token)}`); } catch (e) { throw new Error(friendlyFetchError(e)); }
+    if (!res.ok) throw res.status === 404 ? new Error("Dieses Meldeformular gibt es nicht (mehr). Bitte wenden Sie sich direkt an Ihren IT-Ansprechpartner.") : friendlyFetchError.httpError(res);
     const data = await res.json();
     renderForm(data.customerName, data.brandName);
   } catch (err) {

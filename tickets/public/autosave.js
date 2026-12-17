@@ -214,10 +214,11 @@ function deferredValues(read, keys, initial = null) {
 // delay: Zahl oder Funktion (Regeln: 2 s, solange sie aktiv sind).
 function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, afterClose = null, delay = 1000, deferred = "" }) {
   const form = overlay.querySelector(formSelector);
-  const closeOverlay = overlay.remove.bind(overlay);
+  const closeOverlay = () => overlay.close("done", { force: true });
   let changed = false;
   let closing = false;
   let deferredDirty = false;
+  let shownMsg = ""; // zuletzt am Dialog gemeldeter Prüffehler
   const saver = createAutosave({
     statusEl: overlay.querySelector(".autosave-status"),
     delay,
@@ -226,7 +227,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     ready: () => {
       const msg = validate({ final: closing });
       if (msg) showInvalid(msg);
-      else { saver.lastError = ""; showFormError(overlay, ""); }
+      else { saver.lastError = ""; clearInvalid(); }
       return !msg;
     },
     save: async () => {
@@ -235,7 +236,8 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
         if (closing) deferredDirty = false;
         changed = true;
       } catch (err) {
-        showFormError(overlay, err.message);
+        shownMsg = "";
+        window.stackDialog.fieldError(overlay, err.message);
         throw err;
       }
     },
@@ -243,10 +245,18 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
   // Ungültiger Wert: sofort am Dialog sichtbar (Feldfehler + Statuszeile mit Zeichen und Wort), nicht erst
   // wenn der Entprellzeitgeber abläuft oder der Dialog geschlossen wird.
   const statusEl = overlay.querySelector(".autosave-status");
+  // Dieselbe Meldung wird beim Weitertippen nicht erneut gesetzt: fieldError leert die Zeile und füllt sie
+  // neu (role="alert"), der Screenreader läse sie sonst nach jedem Zeichen vor.
   function showInvalid(msg) {
     saver.lastError = msg;
-    showFormError(overlay, msg);
+    if (msg === shownMsg) return;
+    shownMsg = msg;
+    window.stackDialog.fieldError(overlay, msg);
     setAutosaveStatus(statusEl, "error", `! Nicht gespeichert: ${msg}`);
+  }
+  function clearInvalid() {
+    shownMsg = "";
+    window.stackDialog.clearFieldError(overlay);
   }
   const onEdit = (ev) => {
     const hold = typeof deferred === "function" ? deferred() : deferred;
@@ -254,7 +264,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     saver.schedule();
     const msg = validate({ final: closing });
     if (msg) showInvalid(msg);
-    else showFormError(overlay, "");
+    else clearInvalid();
   };
   form.addEventListener("input", onEdit);
   form.addEventListener("change", onEdit);
@@ -275,8 +285,10 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     closeOverlay();
     if (changed && afterClose) afterClose();
   };
-  overlay.remove = () => { finish(); };
-  overlay.forceRemove = () => { saver.dispose(); closeOverlay(); };
+  // „Fertig“, Escape, Klick daneben und remove() speichern erst (guard); ein erzwungenes Schließen
+  // (Ansichtswechsel) lässt Ausstehendes fallen — in beiden Fällen endet der Zeitgeber mit dem Dialog.
+  overlay.guard = () => { finish(); return false; };
+  overlay.onClosed(() => saver.dispose());
   form.addEventListener("submit", (ev) => { ev.preventDefault(); finish(); });
   form.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); finish(); }
@@ -287,8 +299,7 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
 // Seitenformular (Einstellungen): dieselbe Mechanik ohne Dialog. Der Speichern-Knopf bleibt als
 // ausdrücklicher Weg (flush), die Statuszeile steht daneben.
 function wireAutosaveForm(form, { validate = () => "", save, statusEl = null, delay = 1200 }) {
-  const errorEl = () => form.querySelector(".form-error");
-  const showError = (msg) => { const el = errorEl(); if (el) { el.textContent = msg || ""; el.hidden = !msg; } };
+  const showError = (msg) => window.stackDialog.fieldError(form, msg || "");
   const saver = createAutosave({
     statusEl,
     delay,

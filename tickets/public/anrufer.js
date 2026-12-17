@@ -5,6 +5,7 @@
   "use strict";
   const view = document.getElementById("view");
   const intro = document.getElementById("caller-intro");
+  intro.textContent = stackText.LOADING;
   const params = new URLSearchParams(location.search);
   const number = (params.get("number") || "").trim();
   const contact = (params.get("contact") || "").trim();
@@ -68,9 +69,10 @@
     let data;
     try {
       const qs = contact ? `contact=${encodeURIComponent(contact)}` : `number=${encodeURIComponent(number)}`;
-      const res = await fetch(`/api/calls/lookup?${qs}`, { headers: { accept: "application/json" } });
+      let res;
+      try { res = await fetch(`/api/calls/lookup?${qs}`, { headers: { accept: "application/json" } }); } catch (e) { throw new Error(friendlyFetchError(e)); }
       data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
     } catch (err) {
       intro.textContent = "Die Suche ist fehlgeschlagen.";
       view.innerHTML = `<p class="callout callout-warn" role="alert">! ${esc(err.message)}</p>`;

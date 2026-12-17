@@ -110,7 +110,7 @@ function unitCountHtml(d) {
   const withPrices = can("preise.sehen");
   const c = d.count;
   const head = c
-    ? `<p>${c.provisional ? '<span class="badge badge-warn">! vorläufig</span>' : '<span class="badge badge-ok">✓ Stichtag erreicht</span>'}${c.demo ? ' <span class="badge">– Demo-Daten</span>' : ""}${c.billingRunId ? ' <span class="badge badge-ok">✓ festgeschrieben</span>' : ""}${c.lateOn ? ` <span class="badge badge-warn">! nachträglich am ${fmtDay(c.lateOn)}</span>` : ""}
+    ? `<p>${c.provisional ? '<span class="badge st-warn">! vorläufig</span>' : '<span class="badge st-ok">✓ Stichtag erreicht</span>'}${c.demo ? ' <span class="badge">– Demo-Daten</span>' : ""}${c.billingRunId ? ' <span class="badge st-ok">✓ festgeschrieben</span>' : ""}${c.lateOn ? ` <span class="badge st-warn">! nachträglich am ${fmtDay(c.lateOn)}</span>` : ""}
         Monat ${escapeHtml(c.periodStart.slice(5, 7))}/${escapeHtml(c.periodStart.slice(0, 4))}, Stichtag ${fmtDay(c.countDay)}, gezählt ${escapeHtml(fmtDate(c.takenAt))}${c.takenBy ? ` von ${escapeHtml(c.takenBy)}` : ""}${c.source === "uebernommen" ? " (aus stornierter Abrechnung übernommen)" : ""}.</p>`
     : `<p class="callout callout-warn" role="status">! Noch keine Zählung. „Jetzt zählen“ holt den Stand aus doku.</p>`;
   const lines = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Zählung je Klasse</caption>

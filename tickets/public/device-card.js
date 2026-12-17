@@ -27,16 +27,16 @@
   });
 
   const STATE_SIGNS = {
-    online: ["status-ok", "✓"],
-    delayed: ["status-warn", "!"],
-    offline: ["status-fail", "✕"],
-    never: ["status-warn", "!"],
-    quarantined: ["status-warn", "!"],
-    pending: ["status-warn", "!"],
+    online: ["st-text st-ok", "✓"],
+    delayed: ["st-text st-warn", "!"],
+    offline: ["st-text st-crit", "✕"],
+    never: ["st-text st-warn", "!"],
+    quarantined: ["st-text st-warn", "!"],
+    pending: ["st-text st-warn", "!"],
   };
-  const SEVERITY_SIGNS = { critical: ["status-fail", "!"], error: ["status-fail", "!"], warning: ["status-warn", "!"], info: ["status-unknown", "i"] };
+  const SEVERITY_SIGNS = { critical: ["st-text st-crit", "!"], error: ["st-text st-crit", "!"], warning: ["st-text st-warn", "!"], info: ["st-text st-none", "i"] };
   // Stufen des Gesundheitsscores (doku, Paket D1): Zeichen wie auf der Geräteseite in doku.
-  const HEALTH_SIGNS = { gut: ["status-ok", "✓"], beobachten: ["status-warn", "!"], kritisch: ["status-fail", "✕"] };
+  const HEALTH_SIGNS = { gut: ["st-text st-ok", "✓"], beobachten: ["st-text st-warn", "!"], kritisch: ["st-text st-crit", "✕"] };
   const WHY_NOT_ONLINE = {
     delayed: "das Gerät hat sich zuletzt vor einigen Minuten gemeldet und gilt noch nicht als online.",
     offline: "das Gerät ist offline.",
@@ -82,7 +82,7 @@
   const defaultEscape = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
   function sign(map, key, word, esc) {
-    const [cls, glyph] = map[key] || ["status-unknown", "?"];
+    const [cls, glyph] = map[key] || ["st-text st-none", "?"];
     return `<span class="${cls}"><span aria-hidden="true">${glyph}</span> ${esc(word)}</span>`;
   }
 
@@ -139,8 +139,8 @@
     if (brief.location) row("Standort", esc(brief.location));
     if (brief.os) row("System", esc(brief.os));
     if (brief.ip) row("Letzte IP", `<span class="mono">${esc(brief.ip)}</span>`);
-    if (brief.pendingReboot === true) row("Neustart", sign({ w: ["status-warn", "!"] }, "w", "ausstehend", esc));
-    else if (brief.pendingReboot === false) row("Neustart", sign({ o: ["status-ok", "✓"] }, "o", "nicht nötig", esc));
+    if (brief.pendingReboot === true) row("Neustart", sign({ w: ["st-text st-warn", "!"] }, "w", "ausstehend", esc));
+    else if (brief.pendingReboot === false) row("Neustart", sign({ o: ["st-text st-ok", "✓"] }, "o", "nicht nötig", esc));
     if (brief.credentials && brief.credentials.count) row("Zugangsdaten", `${esc(brief.credentials.count)} vorhanden`);
     let body = `<dl class="kv-list">${rows.join("")}</dl>`;
 

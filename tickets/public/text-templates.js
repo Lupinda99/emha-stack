@@ -122,7 +122,7 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
         : `${field(`<label for="rt-pick">Textbaustein</label>`, `<select id="rt-pick" data-search>${group("personal")}${group("team")}</select>`, `<span class="hint">Suchen: Auswahl öffnen und tippen — Titel, Kürzel oder Kategorie. Im Textfeld geht auch <code>/kürzel</code> und Tab.</span>`)}
       <div class="field">
         <span class="field-label" id="rt-preview-label">Vorschau</span>
-        <div class="rt-preview" id="rt-preview" role="region" aria-labelledby="rt-preview-label" aria-live="polite" tabindex="0"><span class="muted">Lädt …</span></div>
+        <div class="rt-preview" id="rt-preview" role="region" aria-labelledby="rt-preview-label" aria-live="polite" tabindex="0"><span class="muted">${stackText.LOADING}</span></div>
         <p class="hint" id="rt-problems" role="status" hidden></p>
       </div>`}
       <p class="field-error form-error" hidden></p>
@@ -143,7 +143,7 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
     const mine = ++seq;
     insertBtn.disabled = true;
     current = null;
-    preview.innerHTML = `<span class="muted">Lädt …</span>`;
+    preview.innerHTML = `<span class="muted">${stackText.LOADING}</span>`;
     problems.hidden = true;
     try {
       const r = await api(`/api/text-templates/${id}/render`, { method: "POST", body: textTemplateRequestBody(ctx) });
@@ -153,12 +153,12 @@ async function openTextTemplatePicker(textarea, kind, ctx, opts = {}) {
       const p = textTemplateProblemsHtml(r);
       problems.innerHTML = p;
       problems.hidden = !p;
-      showFormError(overlay, "");
+      stackDialog.clearFieldError(overlay);
       insertBtn.disabled = false;
     } catch (err) {
       if (mine !== seq || !overlay.isConnected) return;
       preview.innerHTML = `<span class="muted">Keine Vorschau.</span>`;
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   }
   select.addEventListener("change", paint);
@@ -217,7 +217,7 @@ function textTemplateRowHtml(t) {
     <td data-label="Kürzel">${t.shortcut ? `<code>/${escapeHtml(t.shortcut)}</code>` : "—"}</td>
     <td data-label="Text" class="tt-body">${escapeHtml(t.body.length > 140 ? `${t.body.slice(0, 140)}…` : t.body)}</td>
     <td data-label="Eingefügt" class="num">${t.usageCount}×</td>
-    <td data-label="Zustand">${t.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Stillgelegt</span>'}</td>
+    <td data-label="Zustand">${t.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
     <td class="row-menu-cell">${t.canEdit ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.title}`) : ""}<div data-row-actions hidden>
       <button type="button" class="btn btn-danger btn-sm tt-del" data-id="${t.id}">Löschen</button>
     </div>` : `<span class="muted">nur Verwaltung</span>`}</td>
@@ -334,7 +334,7 @@ function openTextTemplateDialog(existing, { kind = "reply" } = {}) {
   wireDialogForm(overlay, "#tt-form", async () => {
     const body = readTemplate();
     const problem = templateProblem(body);
-    if (problem) { showFormError(overlay, problem); return; }
+    if (problem) { stackDialog.fieldError(overlay, problem); return; }
     await saveRecord("/api/text-templates", null, body);
     overlay.remove();
     loadTextTemplates({ force: true }).catch(() => {});

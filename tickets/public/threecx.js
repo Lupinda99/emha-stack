@@ -2,7 +2,7 @@
 // „Telefonate“ in der Ticketakte samt „Als Tätigkeit buchen“ und tel:-Links (Click-to-Call: der
 // 3CX-Client übernimmt tel:). Wird VOR app.js geladen; Helfer aus app.js (api, view, field,
 // openDialog, wireDialogForm, escapeHtml, customerOptionsHtml, loadCustomers, rowMenuButtonHtml,
-// wireMaskedFields, fmtDate, flash, render, PLUS_ICON, EYE_ICON, COPY_ICON, showFormError) werden
+// wireMaskedFields, fmtDate, flash, render, PLUS_ICON, EYE_ICON, COPY_ICON) werden
 // erst beim Aufruf gebraucht. Server: lib/threecx-routes.js. Ein API-Schlüssel kommt genau einmal
 // vom Server (beim Anlegen oder Erneuern) und steht danach nur noch als Hash dort.
 
@@ -53,7 +53,7 @@ function callsCardHtml(t) {
     if (c.extension) parts.push(`Nebenstelle ${escapeHtml(c.extension)}${c.agentName ? ` (${escapeHtml(c.agentName)})` : ""}`);
     parts.push(telLinkHtml(c.number));
     let action = "";
-    if (c.booked) action = '<span class="status-ok">✓ Tätigkeit erfasst</span>';
+    if (c.booked) action = '<span class="st-text st-ok">✓ Tätigkeit erfasst</span>';
     else if (c.suggestedMinutes && can("zeiten.erfassen")) {
       action = `<button type="button" class="btn btn-ghost btn-sm" data-call-book="${c.id}" data-ticket="${t.id}" data-minutes="${c.suggestedMinutes}">Als Tätigkeit buchen (${c.suggestedMinutes} min)</button>`;
     } else if (c.suggestedMinutes) action = `<span class="muted">Vorschlag: ${c.suggestedMinutes} min</span>`;
@@ -87,7 +87,7 @@ let tcxData = null;
 function tcxSystemsHtml(d) {
   const rows = d.systems.map((s) => `<tr data-row-menu="">
       <td><button type="button" class="row-link tcx-edit" data-id="${s.id}">${escapeHtml(s.name)}</button>${s.demo ? ' <span class="badge">Demo</span>' : ""}</td>
-      <td>${s.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
+      <td>${s.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'}</td>
       <td class="mono">${escapeHtml(s.keyHint)}</td>
       <td>${escapeHtml(TCX_JOURNAL_MODES[s.journalMode] || s.journalMode)}</td>
       <td>${s.lastSeenAt ? escapeHtml(fmtDate(s.lastSeenAt)) : '<span class="muted">noch nie</span>'}</td>
@@ -181,7 +181,7 @@ function wireTelefonie(d) {
       const r = await api(`/api/settings/threecx/${b.dataset.id}/rotate`, { method: "POST" });
       showTcxKey(r.apiKey, b.dataset.name);
     } catch (err) {
-      showFormError(sec, err.message);
+      stackDialog.fieldError(sec, err.message);
     }
   }));
   view.querySelectorAll(".tcx-del").forEach((b) => b.addEventListener("click", async () => {
@@ -192,7 +192,7 @@ function wireTelefonie(d) {
       flash("Anlage gelöscht.");
       render();
     } catch (err) {
-      showFormError(sec, err.message);
+      stackDialog.fieldError(sec, err.message);
     }
   }));
 }

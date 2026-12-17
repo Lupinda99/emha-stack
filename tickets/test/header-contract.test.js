@@ -78,8 +78,8 @@ test("Einleitung und Statuszeile: intro wird escaped, introHtml/after bleiben HT
   assert.match(head({ title: "t", introHtml: '<span class="muted">x</span>' }).html, /<p class="page-intro"><span class="muted">x<\/span><\/p>/);
   assert.match(head({ title: "t", after: "<b>alt</b>" }).html, /<p class="page-intro"><b>alt<\/b><\/p>/, "alte Form after");
   assert.equal(head({ title: "t" }).html.includes("page-intro"), false);
-  const s = head({ title: "t", status: ['<span class="status-fail">✕ SLA gerissen</span>', '<a href="#/x">Kunde</a>'] }).html;
-  assert.match(s, /<p class="page-status" id="hdr-status"><span><span class="status-fail">✕ SLA gerissen<\/span><\/span><span><a href="#\/x">Kunde<\/a><\/span><\/p>/);
+  const s = head({ title: "t", status: ['<span class="st-text st-crit">✕ SLA gerissen</span>', '<a href="#/x">Kunde</a>'] }).html;
+  assert.match(s, /<p class="page-status" id="hdr-status"><span><span class="st-text st-crit">✕ SLA gerissen<\/span><\/span><span><a href="#\/x">Kunde<\/a><\/span><\/p>/);
   assert.match(head({ title: "t", status: [] }).html, /<p class="page-status" id="hdr-status" hidden><\/p>/, "leere Statuszeile bleibt für das Nachziehen da, verborgen");
   assert.equal(head({ title: "t" }).html.includes("page-status"), false, "ohne status kein Element");
 });

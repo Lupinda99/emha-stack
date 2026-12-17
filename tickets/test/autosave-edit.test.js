@@ -19,7 +19,7 @@ const { getDb } = require("../lib/db");
 
 // --- Browser-Baustein (autosave.js) im vm-Kontext -----------------------------------------------------
 function loadAutosave() {
-  const dialogs = { error: [], confirm: [] };
+  const dialogs = { error: [], confirm: [], fieldError: [], clear: 0 };
   const timers = [];
   const listeners = {};
   const window = {
@@ -27,6 +27,8 @@ function loadAutosave() {
     stackDialog: {
       error: (msg) => { dialogs.error.push(msg); },
       confirm: async (msg) => { dialogs.confirm.push(msg); return false; },
+      fieldError: (_scope, msg) => { dialogs.fieldError.push(msg); },
+      clearFieldError: () => { dialogs.clear += 1; },
     },
   };
   const ctx = vm.createContext({
@@ -34,7 +36,6 @@ function loadAutosave() {
     localStorage: null,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => {},
-    showFormError: () => {},
   });
   const src = fs.readFileSync(path.join(__dirname, "..", "public", "autosave.js"), "utf8");
   vm.runInContext(`${src}\nthis.api = { createAutosave, deferredValues, flushAllAutosaves, autosaveFailureReason, wireAutosaveDialog, autosaveActionsHtml };`, ctx);
@@ -84,7 +85,8 @@ test("Dialog schließen bei Fehler: genau eine Rückfrage mit Grund, kein Fehler
   const status = { className: "", textContent: "" };
   const overlay = {
     querySelector: (sel) => (sel === "#f" ? form : sel === ".autosave-status" ? status : null),
-    remove() {},
+    close() {},
+    onClosed() {},
   };
   api.wireAutosaveDialog(overlay, "#f", { save: async () => { throw new Error("Gruppe gesperrt"); }, delay: 5 });
   handlers.input({ target: { closest: () => null } });
@@ -99,7 +101,7 @@ test("Dialog: ungültiger Zwischenstand wird nicht gesendet, der Grund steht in 
   const { api, dialogs } = loadAutosave();
   const handlers = {};
   const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
-  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), remove() {} };
+  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), close() {}, onClosed() {} };
   let saved = 0;
   api.wireAutosaveDialog(overlay, "#f", { validate: () => "Titel: erforderlich.", save: async () => { saved += 1; }, delay: 5 });
   handlers.input({ target: { closest: () => null } });
@@ -110,11 +112,39 @@ test("Dialog: ungültiger Zwischenstand wird nicht gesendet, der Grund steht in 
   assert.match(dialogs.confirm[0], /Titel: erforderlich\./);
 });
 
+test("Dialog: dieselbe Prüfmeldung wird beim Weitertippen nicht erneut angesagt, nach Korrektur und neuem Fehler wieder", () => {
+  const { api, dialogs } = loadAutosave();
+  const handlers = {};
+  const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+  const status = { className: "", textContent: "" };
+  const overlay = {
+    querySelector: (sel) => (sel === "#f" ? form : sel === ".autosave-status" ? status : null),
+    close() {},
+    onClosed() {},
+  };
+  let msg = "Dauer ungültig.";
+  api.wireAutosaveDialog(overlay, "#f", { validate: () => msg, save: async () => {}, delay: 5 });
+  const ev = { target: { closest: () => null } };
+  handlers.input(ev);
+  handlers.input(ev);
+  handlers.input(ev);
+  assert.deepEqual(dialogs.fieldError, ["Dauer ungültig."], "nur einmal gemeldet");
+  assert.match(status.textContent, /Dauer ungültig\./);
+  msg = "Titel: erforderlich.";
+  handlers.input(ev);
+  assert.deepEqual(dialogs.fieldError, ["Dauer ungültig.", "Titel: erforderlich."], "neue Meldung kommt durch");
+  msg = "";
+  handlers.input(ev);
+  msg = "Titel: erforderlich.";
+  handlers.input(ev);
+  assert.equal(dialogs.fieldError.length, 3, "nach Korrektur wird derselbe Fehler wieder gemeldet");
+});
+
 test("Dialog mit deferred: Änderung an zurückgehaltenem Feld speichert nicht von selbst, „Fertig\" schon", async () => {
   const { api, timers } = loadAutosave();
   const handlers = {};
   const form = { addEventListener: (ev, fn) => { handlers[ev] = fn; } };
-  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), remove() {} };
+  const overlay = { querySelector: (sel) => (sel === "#f" ? form : null), close() {}, onClosed() {} };
   const finals = [];
   api.wireAutosaveDialog(overlay, "#f", { deferred: ".hold", save: async ({ final }) => { finals.push(final); }, delay: 5 });
   const before = timers.length;

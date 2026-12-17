@@ -6,13 +6,11 @@
 //
 // Wie planning.js und text-templates.js ohne Module: globale Funktionen, die app.js beim Aufbau der
 // Akte aufruft; umgekehrt nutzt diese Datei die Bausteine aus app.js (api, field, openDialog, flash,
-// showFormError, escapeHtml, fmtDate, can, templatesCache, meta …), die zur Laufzeit längst stehen.
+// escapeHtml, fmtDate, can, templatesCache, meta …), die zur Laufzeit längst stehen.
 // Aufgaben sind rein intern: das Kundenportal und der Statuslink zeigen sie nie.
 
-const TASK_UP_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg>';
-const TASK_DOWN_ICON =
-  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+const TASK_UP_ICON = stackIcon("chevron-up", 14);
+const TASK_DOWN_ICON = stackIcon("chevron-down", 14);
 
 // Fortschritt als Wort — nie nur ein Balken oder eine Farbe.
 function taskProgressWord(total, done) {
@@ -85,19 +83,19 @@ function wireTasks(view, ticket, { rerender }) {
   const form = document.getElementById("check-form");
   const box = form ? form.parentElement : null;
   const fail = (message) => {
-    if (box) showFormError(box, message);
+    if (box) stackDialog.fieldError(box, message);
     else window.stackDialog.error(message);
   };
   if (form) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = document.getElementById("check-text").value.trim();
-      if (!text) { showFormError(box, "Text erforderlich."); return; }
+      if (!text) { stackDialog.fieldError(box, "Text erforderlich."); return; }
       try {
         await api(`/api/tickets/${ticket.id}/checklist`, { method: "POST", body: { text } });
         rerender();
       } catch (err) {
-        showFormError(box, err.message);
+        stackDialog.fieldError(box, err.message);
       }
     });
   }
@@ -162,9 +160,9 @@ function openTasksFromTemplateDialog(ticket, rerender) {
   paint();
   wireDialogForm(overlay, "#tft-form", async () => {
     const tp = list.find((x) => String(x.id) === select.value);
-    if (!tp) { showFormError(overlay, "Bitte eine Vorlage wählen."); return; }
+    if (!tp) { stackDialog.fieldError(overlay, "Bitte eine Vorlage wählen."); return; }
     const room = meta.limits.checklistItems - (ticket.checklist || []).length;
-    if (tp.checklist.length > room) { showFormError(overlay, `Höchstens ${meta.limits.checklistItems} Aufgaben je Ticket — hier ist noch Platz für ${Math.max(room, 0)}, die Vorlage bringt ${tp.checklist.length} mit.`); return; }
+    if (tp.checklist.length > room) { stackDialog.fieldError(overlay, `Höchstens ${meta.limits.checklistItems} Aufgaben je Ticket — hier ist noch Platz für ${Math.max(room, 0)}, die Vorlage bringt ${tp.checklist.length} mit.`); return; }
     await api(`/api/tickets/${ticket.id}/checklist/from-template`, { method: "POST", body: { templateId: tp.id } });
     overlay.remove();
     flash(`${tp.checklist.length} ${tp.checklist.length === 1 ? "Aufgabe" : "Aufgaben"} aus „${tp.name}“ hinzugefügt.`);

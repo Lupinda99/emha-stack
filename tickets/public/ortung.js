@@ -1,23 +1,21 @@
 // Ortung, Oberfläche: „Besuche“ (#/besuche, eigene Besuche bestätigen und buchen, Handy einrichten) und die
 // Einstellungsseite „Ortung & Besuche“ (#/ortung: Büro, Regeln, Kundenorte, Geräte). Server: lib/ortung-routes.js.
 // Wird VOR app.js geladen; die Helfer aus app.js/activities.js (api, view, field, openDialog, wireDialogForm,
-// escapeHtml, fmtDate, fmtDay, flash, render, can, rowMenuButtonHtml, wireMaskedFields, showFormError, fmtHm,
+// escapeHtml, fmtDate, fmtDay, flash, render, can, rowMenuButtonHtml, wireMaskedFields, fmtHm,
 // parseDuration, PLUS_ICON, EYE_ICON, COPY_ICON) werden erst beim Aufruf gebraucht.
 //
 // Das Gerätepasswort kommt genau einmal vom Server (beim Einrichten) und steht danach nur noch als Hash dort.
 
 /* eslint-disable no-unused-vars */
 
-const PHONE_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"></rect><path d="M11 18h2"></path></svg>';
-const PIN_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"></path><circle cx="12" cy="9.5" r="2.5"></circle></svg>';
+const PHONE_ICON = stackIcon.svg('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>', 16);
+const PIN_ICON = stackIcon.svg('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 16);
 const ORT_STATUS = {
-  ok: '<span class="status-ok">✓ gefunden</span>',
-  pending: '<span class="status-unknown">… wird gesucht</span>',
-  not_found: '<span class="status-warn">! nicht gefunden</span>',
-  error: '<span class="status-warn">! Fehler bei der Suche</span>',
-  no_address: '<span class="status-unknown">– keine Adresse</span>',
+  ok: '<span class="st-text st-ok">✓ gefunden</span>',
+  pending: '<span class="st-text st-none">… wird gesucht</span>',
+  not_found: '<span class="st-text st-warn">! nicht gefunden</span>',
+  error: '<span class="st-text st-warn">! Fehler bei der Suche</span>',
+  no_address: '<span class="st-text st-none">– keine Adresse</span>',
 };
 const ORT_TRAVEL_MODES = { pkw: "PKW", firmenwagen: "Firmenwagen", oepnv: "ÖPNV/Bahn", fahrrad_fuss: "Fahrrad/zu Fuß", sonstige: "Sonstige" };
 
@@ -79,10 +77,10 @@ async function renderBesuche(query) {
 function ortVisitsTableHtml(list, done) {
   const rows = list.map((v) => {
     const when = `${escapeHtml(fmtDay(v.day))}<br><span class="muted text-xs">${escapeHtml(v.from)}–${escapeHtml(v.to || "…")} Uhr</span>`;
-    const stay = v.status === "onsite" ? '<span class="status-unknown">• noch vor Ort</span>' : `${escapeHtml(fmtHm(v.stayMinutes))} h`;
+    const stay = v.status === "onsite" ? '<span class="st-text st-none">• noch vor Ort</span>' : `${escapeHtml(fmtHm(v.stayMinutes))} h`;
     const state = v.status === "booked"
-      ? `<span class="status-ok">✓ gebucht</span>${v.ticketId ? `<br><a href="#/tickets/${v.ticketId}">${escapeHtml(v.ticketLabel || "Ticket")}</a>` : ""}`
-      : v.status === "dismissed" ? '<span class="status-unknown">– verworfen</span>' : v.status === "onsite" ? '<span class="status-unknown">• läuft</span>' : '<span class="status-warn">! zu bestätigen</span>';
+      ? `<span class="st-text st-ok">✓ gebucht</span>${v.ticketId ? `<br><a href="#/tickets/${v.ticketId}">${escapeHtml(v.ticketLabel || "Ticket")}</a>` : ""}`
+      : v.status === "dismissed" ? '<span class="st-text st-none">– verworfen</span>' : v.status === "onsite" ? '<span class="st-text st-none">• läuft</span>' : '<span class="st-text st-warn">! zu bestätigen</span>';
     const actions = done ? "" : `<td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für den Besuch bei ${v.customerName}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm ort-book" data-id="${v.id}">Buchen</button>
         <button type="button" class="btn btn-danger btn-sm ort-dismiss" data-id="${v.id}">Verwerfen</button>
@@ -209,8 +207,8 @@ function ortCopyFieldHtml(id, label, value, secret) {
 function openOrtDeviceDialog(me) {
   const d = me.device;
   const status = !d
-    ? '<span class="status-unknown">– noch nicht eingerichtet</span>'
-    : d.lastSeenAt ? `<span class="status-ok">✓ meldet sich</span> <span class="muted">zuletzt ${escapeHtml(fmtDate(d.lastSeenAt))}</span>` : '<span class="status-warn">! eingerichtet, hat sich aber noch nie gemeldet</span>';
+    ? '<span class="st-text st-none">– noch nicht eingerichtet</span>'
+    : d.lastSeenAt ? `<span class="st-text st-ok">✓ meldet sich</span> <span class="muted">zuletzt ${escapeHtml(fmtDate(d.lastSeenAt))}</span>` : '<span class="st-text st-warn">! eingerichtet, hat sich aber noch nie gemeldet</span>';
   const overlay = openDialog(`
     <h2>Handy einrichten</h2>
     <div class="stack">
@@ -223,14 +221,14 @@ function openOrtDeviceDialog(me) {
         <li>In OwnTracks den Standortzugriff <strong>„Immer“</strong> erlauben. Nur dann kommen Ankunft und Abfahrt auch bei gesperrtem Handy an.</li>
       </ol>
       <div id="ort-setup-out"></div>
-      <details class="card">
+      <details class="fold is-plain">
         <summary>Was gespeichert wird</summary>
-        <ul>
+        <div class="fold-body"><ul>
           <li>Ankunft und Abfahrt an bekannten Orten: Büro und Kunden. Daraus werden deine Besuche.</li>
           <li>Die letzte Position, nur um dem Handy die nächstgelegenen Kunden als Bereiche zu schicken. Sie wird bei jeder Meldung überschrieben, eine Bewegungsspur gibt es nicht.</li>
           <li>Die Verwaltung sieht nur, ob und wann sich dein Handy gemeldet hat, nicht wo du bist.</li>
           <li>Unbestätigte und verworfene Besuche verschwinden nach ${escapeHtml(String(me.retentionDays))} Tagen, gebuchte Zeiten bleiben am Ticket.</li>
-        </ul>
+        </ul></div>
       </details>
       ${d ? `<label class="switch-line"><input type="checkbox" role="switch" id="ort-paused" ${d.paused ? "checked" : ""}> Ortung pausieren (z. B. Feierabend, privat unterwegs)</label>` : ""}
       <p class="field-error form-error" hidden></p>
@@ -262,7 +260,7 @@ function openOrtDeviceDialog(me) {
       wireMaskedFields($("ort-setup-out"));
       $("ort-link").textContent = "Neuen Einrichtungslink erzeugen";
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
   $("ort-paused")?.addEventListener("change", async (e) => {
@@ -271,7 +269,7 @@ function openOrtDeviceDialog(me) {
       flash(e.target.checked ? "Ortung pausiert." : "Ortung läuft wieder.");
     } catch (err) {
       e.target.checked = !e.target.checked;
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
   $("ort-delete")?.addEventListener("click", async () => {
@@ -283,7 +281,7 @@ function openOrtDeviceDialog(me) {
       flash("Gerät entfernt, offene Besuche gelöscht.");
       render();
     } catch (err) {
-      showFormError(overlay, err.message);
+      stackDialog.fieldError(overlay, err.message);
     }
   });
 }
@@ -301,7 +299,7 @@ async function renderOrtungSettings() {
   const d = ortAdmin;
   const s = d.settings;
   const office = d.office;
-  const officeState = office ? `${ORT_STATUS[office.status] || ""}${office.source === "manual" ? ' <span class="muted">(von Hand)</span>' : ""}` : '<span class="status-unknown">– noch nicht gesetzt</span>';
+  const officeState = office ? `${ORT_STATUS[office.status] || ""}${office.source === "manual" ? ' <span class="muted">(von Hand)</span>' : ""}` : '<span class="st-text st-none">– noch nicht gesetzt</span>';
   const placesOk = d.places.filter((p) => p.status === "ok").length;
   const placeRows = d.places.map((p) => `<tr data-row-menu="">
       <td><button type="button" class="row-link ort-place" data-id="${p.id}">${escapeHtml(p.label)}</button>${p.active ? "" : ' <span class="badge">ausgeschlossen</span>'}</td>
@@ -318,8 +316,8 @@ async function renderOrtungSettings() {
   const deviceRows = d.devices.map((x) => `<tr data-row-menu="">
       <td>${escapeHtml(x.name)}</td>
       <td>${escapeHtml(fmtDate(x.createdAt))}</td>
-      <td>${x.lastSeenAt ? escapeHtml(fmtDate(x.lastSeenAt)) : '<span class="status-warn">! noch nie</span>'}</td>
-      <td>${x.paused ? '<span class="status-unknown">– pausiert</span>' : '<span class="status-ok">✓ aktiv</span>'}</td>
+      <td>${x.lastSeenAt ? escapeHtml(fmtDate(x.lastSeenAt)) : '<span class="st-text st-warn">! noch nie</span>'}</td>
+      <td>${x.paused ? '<span class="st-text st-none">– pausiert</span>' : '<span class="st-text st-ok">✓ aktiv</span>'}</td>
       <td>${x.openVisits}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-danger btn-sm ort-dev-del" data-user="${escapeHtml(x.username)}" data-name="${escapeHtml(x.name)}">Gerät entfernen</button>
@@ -410,7 +408,7 @@ function wireOrtungSettings() {
     } catch (err) {
       btn.disabled = false;
       btn.removeAttribute("aria-busy");
-      showFormError(placesSec, err.message);
+      stackDialog.fieldError(placesSec, err.message);
     }
   });
   view.querySelectorAll(".ort-place").forEach((b) => b.addEventListener("click", () => openOrtPlaceDialog(ortAdmin.places.find((p) => String(p.id) === b.dataset.id))));
@@ -420,7 +418,7 @@ function wireOrtungSettings() {
       flash("Ort wird wieder aus der Adresse bestimmt (beim nächsten Abgleich).");
       render();
     } catch (err) {
-      showFormError(placesSec, err.message);
+      stackDialog.fieldError(placesSec, err.message);
     }
   }));
   view.querySelectorAll(".ort-toggle").forEach((b) => b.addEventListener("click", async () => {
@@ -428,7 +426,7 @@ function wireOrtungSettings() {
       await api(`/api/settings/ortung/places/${b.dataset.id}`, { method: "PATCH", body: { active: b.dataset.active !== "1" } });
       render();
     } catch (err) {
-      showFormError(placesSec, err.message);
+      stackDialog.fieldError(placesSec, err.message);
     }
   }));
   view.querySelectorAll(".ort-dev-del").forEach((b) => b.addEventListener("click", async () => {

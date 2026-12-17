@@ -22,7 +22,7 @@ function protocolsTableHtml(list) {
       <td data-label="Arbeitsdatum">${fmtDay(p.workDate)}</td>
       <td data-label="Techniker">${escapeHtml(p.technician || "—")}</td>
       <td data-label="Unterschrift">${p.signed
-        ? `<span class="badge badge-ok">${CHECK_ICON} unterschrieben</span>${p.signerName ? ` <span class="muted">${escapeHtml(p.signerName)}</span>` : ""}`
+        ? `<span class="badge st-ok">${CHECK_ICON} unterschrieben</span>${p.signerName ? ` <span class="muted">${escapeHtml(p.signerName)}</span>` : ""}`
         : `<span class="badge">${X_ICON} ohne Unterschrift</span>`}</td>
       <td class="no-print prot-actions">
         <a class="btn btn-ghost btn-sm" href="/api/protocols/${p.id}/pdf" download>${DOWNLOAD_ICON} PDF<span class="sr-only"> ${escapeHtml(p.label)}</span></a>
@@ -59,7 +59,8 @@ function wireProtocolsCard(t, { onSaved }) {
       onSaved();
     } catch (err) {
       const el = document.getElementById("prot-error");
-      if (el) { el.textContent = err.message; el.hidden = false; }
+      if (el) stackDialog.fieldError(el.parentElement, err.message);
+      else stackDialog.error(err.message);
     }
   });
 }
@@ -306,25 +307,23 @@ function openProtocolDialog(t, onSaved) {
     hint.hidden = !noSig.checked && !pad.isEmpty();
   });
 
-  // Aufräumen, wie auch immer der Dialog zugeht (Knopf, Escape, Klick daneben).
-  const baseRemove = overlay.remove;
+  // Aufräumen, wie auch immer der Dialog zugeht (Knopf, Escape, Klick daneben, Ansichtswechsel).
   let afterClose = null;
-  overlay.remove = () => {
+  overlay.onClosed(() => {
     pad.destroy();
-    baseRemove();
     if (afterClose) { const fn = afterClose; afterClose = null; fn(); }
-  };
+  });
 
   wireDialogForm(overlay, "#prot-form", async () => {
     const workDate = dateInput.value;
-    if (!workDate) { showFormError(overlay, "Arbeitsdatum erforderlich"); return; }
+    if (!workDate) { stackDialog.fieldError(overlay, "Arbeitsdatum erforderlich"); return; }
     const signerName = overlay.querySelector("#prot-signer").value.trim();
     let signaturePng = null;
     if (!noSig.checked) {
-      if (pad.isEmpty()) { showFormError(overlay, "Bitte unterschreiben lassen — oder „ohne Unterschrift speichern“ wählen."); return; }
-      if (!signerName) { showFormError(overlay, "Name des Unterzeichners erforderlich"); return; }
+      if (pad.isEmpty()) { stackDialog.fieldError(overlay, "Bitte unterschreiben lassen — oder „ohne Unterschrift speichern“ wählen."); return; }
+      if (!signerName) { stackDialog.fieldError(overlay, "Name des Unterzeichners erforderlich"); return; }
       signaturePng = pad.toPng();
-      if (signaturePng.length > PROTOCOL_SIG_MAX_CHARS) { showFormError(overlay, "Die Unterschrift ist zu groß. Bitte löschen und neu unterschreiben."); return; }
+      if (signaturePng.length > PROTOCOL_SIG_MAX_CHARS) { stackDialog.fieldError(overlay, "Die Unterschrift ist zu groß. Bitte löschen und neu unterschreiben."); return; }
     }
     const body = {
       workDate,
@@ -341,7 +340,7 @@ function openProtocolDialog(t, onSaved) {
     afterClose = () => { flash(`Einsatzprotokoll ${saved.label} angelegt.`); onSaved(); };
     overlay.querySelector("h2").textContent = `Protokoll ${saved.label} angelegt`;
     overlay.querySelector("#prot-form").outerHTML = `<div class="stack prot-done" role="status">
-      <p><span class="badge ${signaturePng ? "badge-ok" : ""}">${signaturePng ? `${CHECK_ICON} unterschrieben` : `${X_ICON} ohne Unterschrift`}</span></p>
+      <p><span class="badge ${signaturePng ? "st-ok" : ""}">${signaturePng ? `${CHECK_ICON} unterschrieben` : `${X_ICON} ohne Unterschrift`}</span></p>
       <p>Das Protokoll ist gespeichert und lässt sich nicht mehr ändern.</p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="prot-close">Schließen</button>

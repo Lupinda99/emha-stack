@@ -74,10 +74,10 @@ test("Karte mit allen Angaben: Felder als Wörter, Zustand mit Zeichen UND Wort,
   assert.match(h, /Zentrale Ulm/);
   assert.match(h, /FreeBSD 14/);
   assert.match(h, /10\.10\.0\.77/);
-  assert.match(h, /<span class="status-ok"><span aria-hidden="true">✓<\/span> online<\/span>/);
+  assert.match(h, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> online<\/span>/);
   assert.match(h, /\[2026-10-01T11:58:00\.000Z\]/, "letzter Kontakt über fmt.dateTime");
-  assert.match(h, /<span class="status-ok"><span aria-hidden="true">✓<\/span> nicht nötig<\/span>/);
-  assert.match(h, /<span class="status-fail"><span aria-hidden="true">!<\/span> kritisch<\/span>/);
+  assert.match(h, /<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> nicht nötig<\/span>/);
+  assert.match(h, /<span class="st-text st-crit"><span aria-hidden="true">!<\/span> kritisch<\/span>/);
   assert.match(h, /Festplatte C: voll/);
   assert.match(h, /seit \[2026-10-01T10:30:00\.000Z\]/);
   assert.match(h, /Windows-Updates installiert/);
@@ -87,10 +87,10 @@ test("Karte mit allen Angaben: Felder als Wörter, Zustand mit Zeichen UND Wort,
 
 test("Zustandswörter: jedes mit eigenem Zeichen und Wort, offline und Quarantäne nie als „online“", () => {
   const word = (agent) => html(ok({ ...BRIEF, agent: { ...BRIEF.agent, ...agent } }));
-  assert.match(word({ state: "delayed", word: "verzögert", online: false }), /<span class="status-warn"><span aria-hidden="true">!<\/span> verzögert<\/span>/);
-  assert.match(word({ state: "offline", word: "offline", online: false }), /<span class="status-fail"><span aria-hidden="true">✕<\/span> offline<\/span>/);
-  assert.match(word({ state: "never", word: "noch nie gemeldet", online: false }), /status-warn[^>]*><span aria-hidden="true">!<\/span> noch nie gemeldet/);
-  assert.match(word({ state: "quarantined", word: "Quarantäne", online: false }), /status-warn[^>]*><span aria-hidden="true">!<\/span> Quarantäne/);
+  assert.match(word({ state: "delayed", word: "verzögert", online: false }), /<span class="st-text st-warn"><span aria-hidden="true">!<\/span> verzögert<\/span>/);
+  assert.match(word({ state: "offline", word: "offline", online: false }), /<span class="st-text st-crit"><span aria-hidden="true">✕<\/span> offline<\/span>/);
+  assert.match(word({ state: "never", word: "noch nie gemeldet", online: false }), /st-text st-warn[^>]*><span aria-hidden="true">!<\/span> noch nie gemeldet/);
+  assert.match(word({ state: "quarantined", word: "Quarantäne", online: false }), /st-text st-warn[^>]*><span aria-hidden="true">!<\/span> Quarantäne/);
   assert.match(word({ state: "pending", word: "wartet auf Freigabe", online: false }), /wartet auf Freigabe/);
   assert.doesNotMatch(word({ state: "offline", word: "offline", online: false }), /✓<\/span> online/);
   const none = html(ok({ ...BRIEF, agent: null, pendingReboot: null, can: { remote: false, reboot: false, script: false } }));
@@ -100,16 +100,16 @@ test("Zustandswörter: jedes mit eigenem Zeichen und Wort, offline und Quarantä
 test("Gesundheitsscore (D1): Zahl UND Stufe mit Zeichen und Wort; ohne Wert keine Zeile", () => {
   const card = (health) => html(ok({ ...BRIEF, health }));
   const crit = card({ score: 42, label: "kritisch", level: "kritisch" });
-  assert.match(crit, /<dt>Gesundheit<\/dt><dd><strong>42<\/strong> <span class="muted">von 100<\/span> · <span class="status-fail"><span aria-hidden="true">✕<\/span> kritisch<\/span><\/dd>/);
-  assert.match(card({ score: 72, label: "beobachten", level: "beobachten" }), /<strong>72<\/strong>.*<span class="status-warn"><span aria-hidden="true">!<\/span> beobachten<\/span>/);
-  assert.match(card({ score: 96, label: "gut", level: "gut" }), /<strong>96<\/strong>.*<span class="status-ok"><span aria-hidden="true">✓<\/span> gut<\/span>/);
-  assert.match(card({ score: 50, label: "", level: null }), /<strong>50<\/strong>.*<span class="status-unknown"><span aria-hidden="true">\?<\/span> unbekannt<\/span>/);
+  assert.match(crit, /<dt>Gesundheit<\/dt><dd><strong>42<\/strong> <span class="muted">von 100<\/span> · <span class="st-text st-crit"><span aria-hidden="true">✕<\/span> kritisch<\/span><\/dd>/);
+  assert.match(card({ score: 72, label: "beobachten", level: "beobachten" }), /<strong>72<\/strong>.*<span class="st-text st-warn"><span aria-hidden="true">!<\/span> beobachten<\/span>/);
+  assert.match(card({ score: 96, label: "gut", level: "gut" }), /<strong>96<\/strong>.*<span class="st-text st-ok"><span aria-hidden="true">✓<\/span> gut<\/span>/);
+  assert.match(card({ score: 50, label: "", level: null }), /<strong>50<\/strong>.*<span class="st-text st-none"><span aria-hidden="true">\?<\/span> unbekannt<\/span>/);
   assert.match(card({ score: 50, label: "<img>", level: "kritisch" }), /&lt;img&gt;/);
   assert.doesNotMatch(html(ok(BRIEF)), /Gesundheit/);
 });
 
 test("Ausstehender Neustart: ja mit Warnzeichen, unbekannt ohne Aussage", () => {
-  assert.match(html(ok({ ...BRIEF, pendingReboot: true })), /<span class="status-warn"><span aria-hidden="true">!<\/span> ausstehend<\/span>/);
+  assert.match(html(ok({ ...BRIEF, pendingReboot: true })), /<span class="st-text st-warn"><span aria-hidden="true">!<\/span> ausstehend<\/span>/);
   const unknown = html(ok({ ...BRIEF, agent: null, pendingReboot: null, can: { remote: false, reboot: false, script: false } }));
   assert.doesNotMatch(unknown, /nicht nötig|ausstehend/);
 });

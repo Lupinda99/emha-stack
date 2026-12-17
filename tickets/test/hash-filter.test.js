@@ -8,7 +8,7 @@ const path = require("path");
 const vm = require("vm");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
-const ctx = vm.createContext({ URLSearchParams });
+const ctx = vm.createContext({ URLSearchParams, stackIcon: Object.assign((n) => `<svg data-icon="${n}"></svg>`, { svg: () => "<svg></svg>" }) }); // Zeichen: shared/icons.js liegt in der App-CI nicht im Container, daher eine Attrappe
 vm.runInContext(`${src}\nthis.hashListFilter = hashListFilter;\nthis.scopeFilter = scopeFilter;`, ctx);
 const { hashListFilter, scopeFilter } = ctx;
 const plain = (v) => (v === null ? null : JSON.parse(JSON.stringify(v)));

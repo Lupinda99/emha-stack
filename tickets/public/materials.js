@@ -128,7 +128,8 @@ async function onMaterialRowAction(ev) {
     render();
   } catch (err) {
     const el = document.getElementById("mat-error");
-    if (el) { el.textContent = err.message; el.hidden = false; }
+    if (el) stackDialog.fieldError(el.parentElement, err.message);
+    else stackDialog.error(err.message);
   }
 }
 
@@ -239,7 +240,7 @@ async function openMaterialDialog({ ticketId, ticketLabel: label = "", entry = n
 
   wireDialogForm(overlay, "#matd-form", async () => {
     const r = readMaterial();
-    if (r.error) { showFormError(overlay, r.error); return; }
+    if (r.error) { stackDialog.fieldError(overlay, r.error); return; }
     await api(`/api/tickets/${ticketId}/materials`, { method: "POST", body: r.body });
     overlay.remove();
     if (onSaved) onSaved();

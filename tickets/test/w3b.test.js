@@ -122,7 +122,7 @@ test("B2: die Tafel schiebt die Seite nicht auseinander (Grid-Spuren mit minmax(
 test("B4/B5/B6: Zählungs-Dialog breit, Regel-Dialog räumt Fehler weg und startet ausgeschaltet, Link ersetzen mit Rückfrage", () => {
   assert.match(pub("unit-pricing.js"), /openDialog\(`\s*<h2>Zählung[\s\S]*?classList\.add\("is-form"\)/);
   const app = pub("app.js");
-  assert.match(app, /clearFormError = \(\) => showFormError\(overlay, ""\)/);
+  assert.match(app, /clearFormError = \(\) => stackDialog\.clearFieldError\(overlay\)/);
   assert.match(app, /addEventListener\("change", clearFormError\)/);
   assert.match(app, /id="au-active" \$\{existing && a\.active !== false \? "checked" : ""\}/, "neue Regel: Aktiv nicht vorbelegt");
   assert.match(pub("dispatch.js"), /status\.exists && !\(await stackDialog\.confirm\(/);
