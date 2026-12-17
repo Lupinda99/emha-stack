@@ -19,9 +19,9 @@ function escapeHtml(str) {
 }
 
 // Kopieren über stackCopy (Häkchen + „Kopiert“, Ansage, Fehlerdialog); danach optional die
-// Zwischenablage nach 30 s leeren.
+// Zwischenablage nach 30 s leeren, wenn dann noch derselbe Wert drinsteht (stackCopy.scheduleClear).
 async function copyToClipboard(btn, text, announce) {
-  if (await stackCopy(btn, text, { announce })) scheduleClipboardClear(text);
+  if ((await stackCopy(btn, text, { announce })) && clipboardAutoClearEnabled()) stackCopy.scheduleClear(text, 30000);
 }
 
 // --- Zwischenablage automatisch leeren (Komfort-Einstellung, per-Gerät in localStorage) ---
@@ -37,22 +37,6 @@ function setClipboardAutoClear(on) {
   try {
     localStorage.setItem(CLIPBOARD_CLEAR_KEY, on ? "true" : "false");
   } catch {}
-}
-let clipboardClearTimer = null;
-function scheduleClipboardClear(justCopied) {
-  if (!clipboardAutoClearEnabled()) return;
-  if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
-  clipboardClearTimer = setTimeout(async () => {
-    try {
-      // Nur leeren, wenn seither niemand etwas anderes kopiert hat — sonst würde man dem Nutzer
-      // ein frisches, komplett unabhängiges Clipboard-Ergebnis wegreißen.
-      const current = await navigator.clipboard.readText();
-      if (current === justCopied) await navigator.clipboard.writeText("");
-    } catch {
-      // Kein Lesezugriff auf die Zwischenablage (Berechtigung fehlt/Tab nicht fokussiert) —
-      // dann lieber nichts tun als versehentlich etwas anderes löschen.
-    }
-  }, 30000);
 }
 
 // --- Dialog: stackDialog.open (shared/dialog.js) — Fokusfalle, Escape, Hintergrundklick, Fokusrückgabe. ---

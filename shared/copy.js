@@ -7,6 +7,7 @@
 //   copyBtn.addEventListener("click", () => stackCopy(copyBtn, input.value));
 //   stackCopy(btn, () => loadSecret("copy"), { announce: "Passwort kopiert" });   // Wert erst beim Klick holen
 //   stackCopy.wire(scope);   // alle [data-copy="Text"] und [data-copy-target="#id"] im Bereich (einmalig)
+//   stackCopy.scheduleClear(text, 30000);   // Zwischenablage leeren, wenn dann noch derselbe Text drinsteht
 // Rückmeldung: Häkchen plus Wort „Kopiert“ (bei reinen Zeichenknöpfen als kleine Marke am Knopf), Ansage
 // über eine höfliche Live-Region, nach 1,5 s zurück. Fehler: stackDialog.error mit verständlichem Text.
 // Rückgabe: Promise<boolean> (true = kopiert).
@@ -188,6 +189,28 @@
     });
   }
 
+  // Zwischenablage später leeren, aber nur, wenn noch derselbe Text drinsteht (sonst risse man ein
+  // frisches, unabhängiges Kopierergebnis weg). Ein Zeitgeber für alle: ein neuer Aufruf ersetzt den alten.
+  // Ohne Lesezugriff (Berechtigung fehlt, Tab nicht fokussiert) passiert nichts. Rückgabe: Abbrechen-Funktion.
+  //   if (await stackCopy(btn, pw)) stackCopy.scheduleClear(pw, 30000);
+  let clearTimer = null;
+  function scheduleClear(text, ms) {
+    if (clearTimer) clearTimeout(clearTimer);
+    const expected = String(text == null ? "" : text);
+    const timer = setTimeout(async () => {
+      if (clearTimer === timer) clearTimer = null;
+      const nav = root && root.navigator;
+      if (!expected || !nav || !nav.clipboard || typeof nav.clipboard.readText !== "function") return;
+      try {
+        if ((await nav.clipboard.readText()) === expected) await nav.clipboard.writeText("");
+      } catch {
+        // lieber nichts tun als versehentlich etwas anderes löschen
+      }
+    }, ms === 0 ? 0 : Number(ms) || REVEAL_MS);
+    clearTimer = timer;
+    return () => { clearTimeout(timer); if (clearTimer === timer) clearTimer = null; };
+  }
+
   // --- Geheimnis aufdecken -------------------------------------------------------------------
   // Ein einziger visibilitychange-Hörer für alle Aufdeckungen: Apps zeichnen ihre Listen neu und verdrahten
   // erneut, ohne destroy() zu rufen — ein Hörer je Aufruf sammelte sich sonst an document an.
@@ -321,6 +344,7 @@
   }
 
   stackCopy.wire = wire;
+  stackCopy.scheduleClear = scheduleClear;
   stackCopy.TEXT = TEXT;
   stackReveal.MASK = MASK;
   stackReveal.MS = REVEAL_MS;

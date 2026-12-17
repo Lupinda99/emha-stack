@@ -230,6 +230,37 @@ test("stackReveal: ein einziger visibilitychange-Hörer, abgelöste Knöpfe fall
   assert.equal(mod.revealed.size, 1);
 });
 
+test("stackCopy.scheduleClear: leert nur, wenn noch derselbe Text drinsteht; neuer Aufruf ersetzt den alten; ohne Lesezugriff nichts", async () => {
+  let board = "";
+  const clip = { writeText: async (t) => { board = t; }, readText: async () => board };
+  const { mod } = setup({ clipboard: clip });
+  const sc = mod.stackCopy.scheduleClear;
+  board = "geheim";
+  sc("geheim", 10);
+  await wait(30);
+  assert.equal(board, "", "gleicher Text → geleert");
+  board = "geheim";
+  sc("geheim", 10);
+  board = "etwas anderes";
+  await wait(30);
+  assert.equal(board, "etwas anderes", "inzwischen anderes kopiert → bleibt");
+  board = "a";
+  sc("a", 10);
+  sc("b", 20);
+  await wait(40);
+  assert.equal(board, "a", "der erste Zeitgeber ist ersetzt (b steht nicht drin)");
+  board = "c";
+  const cancel = sc("c", 10);
+  cancel();
+  await wait(30);
+  assert.equal(board, "c", "abgebrochen");
+  clip.readText = async () => { throw Object.assign(new Error("denied"), { name: "NotAllowedError" }); };
+  board = "d";
+  sc("d", 5);
+  await wait(20);
+  assert.equal(board, "d", "ohne Lesezugriff nichts löschen");
+});
+
 test("Grundregeln: 30 s, Live-Region vorab, keine eigene Zeichnung", () => {
   const { mod } = setup({ clipboard: {} });
   assert.equal(mod.REVEAL_MS, 30000);
