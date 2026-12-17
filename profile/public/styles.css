@@ -4,7 +4,7 @@
    Siehe https://auth.emha.app/shared/design.html */
 
 /* Abstand zwischen den Karten von „Mein Konto". */
-main > .card + .card { margin-top: var(--space-5); }
+.page-narrow > .card + .card { margin-top: var(--space-5); }
 
 /* Abschnitte stehen seit Design-Runde 3 (2026-09-28) als Reiter (.tabs, shared/tablist.js) statt
    als Sprungleiste mit unterstrichenen Ankerlinks — .tabs selbst kommt zentral. */
