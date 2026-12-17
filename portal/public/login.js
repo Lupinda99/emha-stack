@@ -7,6 +7,7 @@
   const emailError = document.getElementById("email-error");
   const submitBtn = document.getElementById("login-submit");
   const result = document.getElementById("login-result");
+  const NETWORK_ERROR = "Die Anfrage ist fehlgeschlagen. Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.";
 
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -35,7 +36,9 @@
       // Wer die Mail am Handy öffnet, meldet sich hier mit dem Code an (Nahtstellen R3).
       showCodeForm(false);
     } catch {
-      window.stackDialog.error("Die Anfrage ist fehlgeschlagen. Bitte die Internetverbindung prüfen und erneut versuchen.");
+      // Netzfehler am Feld statt im Dialog; Fokus ins Feld (der gesperrte Knopf hat ihn verloren).
+      emailError.textContent = NETWORK_ERROR;
+      emailInput.focus();
     } finally {
       submitBtn.removeAttribute("aria-busy");
       submitBtn.disabled = false;
@@ -88,7 +91,8 @@
       codeInput.setAttribute("aria-invalid", "true");
       codeInput.focus();
     } catch {
-      window.stackDialog.error("Die Anfrage ist fehlgeschlagen. Bitte die Internetverbindung prüfen und erneut versuchen.");
+      codeError.textContent = NETWORK_ERROR;
+      codeInput.focus();
     } finally {
       codeBtn.removeAttribute("aria-busy");
       codeBtn.disabled = false;
