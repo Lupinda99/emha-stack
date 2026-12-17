@@ -17,6 +17,7 @@
   let currentSlug = null;
   let searchTimer = null;
   let showSeq = 0; // nur die jüngste Navigation füllt das Kapitel
+  stackText.loading(article); // Ladewort aus shared/dialog.js, bis das erste Kapitel steht
 
   function esc(str) {
     return String(str ?? "")
@@ -39,9 +40,14 @@
   }
 
   async function getJson(url) {
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    let res;
+    try {
+      res = await fetch(url, { headers: { Accept: "application/json" } });
+    } catch (e) {
+      throw new Error(friendlyFetchError(e));
+    }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Konnte nicht geladen werden.");
+    if (!res.ok) throw friendlyFetchError.httpError(res, data);
     return data;
   }
 

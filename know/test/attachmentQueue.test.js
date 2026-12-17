@@ -38,8 +38,8 @@ test("Status immer mit Zeichen und Wort, nie nur Farbe", () => {
     const label = queueStatusLabel({ status, error: "Speicherplatz für Anhänge ist erschöpft." });
     assert.match(label, /^[–…✓✕] \S/, `${status}: ${label}`);
   }
-  assert.equal(queueStatusTone({ status: "fertig" }), "badge-ok");
-  assert.equal(queueStatusTone({ status: "fehler" }), "badge-danger");
+  assert.equal(queueStatusTone({ status: "fertig" }), "st-ok");
+  assert.equal(queueStatusTone({ status: "fehler" }), "st-crit");
   assert.match(queueStatusLabel({ status: "zu-gross" }), /25 MB/);
 });
 

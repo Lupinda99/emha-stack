@@ -1735,7 +1735,7 @@ app.get("/api/attachments/:id/download", async (req, res) => {
     res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
   } catch (err) {
     console.error("download error", err);
-    res.status(500).send("Fehler");
+    res.status(500).send("Der Anhang konnte nicht geladen werden. Bitte noch einmal versuchen.");
   }
 });
 
@@ -1913,7 +1913,7 @@ app.get("/share/:token", shareLimiter, async (req, res) => {
     res.send(renderSharePage({ title: mdEscapeHtml(e.title), bodyHtml }));
   } catch (err) {
     console.error("share view error", err);
-    res.status(500).send(renderSharePage({ title: "Fehler", statusCode: 500, bodyHtml: `<p class="empty">Etwas ist schiefgelaufen.</p>` }));
+    res.status(500).send(renderSharePage({ title: "Seite nicht verfügbar", statusCode: 500, bodyHtml: `<p class="empty">Etwas ist schiefgelaufen. Bitte die Seite später noch einmal aufrufen.</p>` }));
   }
 });
 
@@ -1933,7 +1933,7 @@ app.get("/share/:token/attachments/:attachmentId/download", shareLimiter, async 
     res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
   } catch (err) {
     console.error("share attachment error", err);
-    res.status(500).send("Fehler");
+    res.status(500).send("Der Anhang konnte nicht geladen werden. Bitte noch einmal versuchen.");
   }
 });
 

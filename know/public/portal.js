@@ -16,19 +16,24 @@
 
   const state = { data: null, loading: null };
   const esc = (s) => window.escapeHtml(s);
-  const ICON_EXT = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>';
+  const ICON_EXT = stackIcon("external", 12);
   const KIND_LABEL = { entry: "Eintrag", link: "Link", note: "Notiz", search: "Gespeicherte Suche" };
 
   async function api(path, opts) {
     const o = opts || {};
-    const res = await fetch(path, {
-      method: o.method || "GET",
-      headers: o.body !== undefined ? { "content-type": "application/json" } : undefined,
-      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
-    });
+    let res;
+    try {
+      res = await fetch(path, {
+        method: o.method || "GET",
+        headers: o.body !== undefined ? { "content-type": "application/json" } : undefined,
+        body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+      });
+    } catch (e) {
+      throw new Error(friendlyFetchError(e));
+    }
     if (res.status === 204) return {};
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+    if (!res.ok) throw friendlyFetchError.httpError(res, data);
     return data;
   }
 
@@ -69,7 +74,7 @@
       main = `<div class="portal-note md-body">${window.renderMarkdown ? window.renderMarkdown(it.body) : esc(it.body)}</div>`;
     } else if (it.kind === "search") {
       main = `<div class="portal-search"><strong>${esc(it.label)}</strong> <span class="muted small">Suche: ${esc(it.body)}</span>
-        <ul class="plain-list portal-search-results" data-query="${esc(it.body)}"><li class="muted small">Lädt …</li></ul></div>`;
+        <ul class="plain-list portal-search-results" data-query="${esc(it.body)}"><li class="muted small">${stackText.LOADING}</li></ul></div>`;
     }
     return `<li class="portal-item portal-item-${it.kind}" data-row-menu="" data-id="${it.id}"><div class="portal-item-main">${main}</div>${menuBtn}${actions}</li>`;
   }
@@ -98,8 +103,8 @@
   }
 
   // Status nie nur per Farbe: das Wort sagt es, das Symbol (Personen/Schloss) hilft beim Überfliegen.
-  const ICON_SHARED = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>';
-  const ICON_PRIVATE = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+  const ICON_SHARED = stackIcon("users", 12);
+  const ICON_PRIVATE = stackIcon("lock", 12);
   function scopeBadge(s) {
     return s.scope === "global"
       ? `<span class="badge badge-info" title="Alle Kollegen sehen diesen Bereich">${ICON_SHARED} Geteilt</span>`
@@ -142,7 +147,7 @@
     }
     const hidden = d ? d.sections.filter((s) => s.hidden) : [];
     hiddenBar.innerHTML = hidden.length
-      ? `Ausgeblendet: ${hidden.map((s) => `<button type="button" class="link-btn" data-unhide="${s.id}">${esc(s.title)} wieder einblenden</button>`).join(" · ")}`
+      ? `Ausgeblendet: ${hidden.map((s) => `<button type="button" class="btn btn-ghost btn-sm" data-unhide="${s.id}">${esc(s.title)} wieder einblenden</button>`).join(" · ")}`
       : "";
     wire();
     loadSearches();
@@ -164,7 +169,7 @@
         const data = await api(`/api/entries?q=${encodeURIComponent(ul.dataset.query)}`);
         const hits = (data.entries || []).slice(0, 5);
         ul.innerHTML = hits.length
-          ? hits.map((e) => `<li><button type="button" class="link-btn portal-hit" data-entry="${e.id}">${esc(e.title)}</button></li>`).join("")
+          ? hits.map((e) => `<li><button type="button" class="btn btn-ghost btn-sm know-title-btn portal-hit" data-entry="${e.id}">${esc(e.title)}</button></li>`).join("")
           : '<li class="muted small">– keine Treffer</li>';
         ul.querySelectorAll(".portal-hit").forEach((b) => b.addEventListener("click", () => window.openDetail(Number(b.dataset.entry))));
       } catch {
@@ -185,44 +190,28 @@
 
   // --- Dialog für Inhalte -------------------------------------------------------------------------
   function openForm({ title, fieldsHtml, submitLabel, onOpen, onSubmit }) {
-    const overlay = document.createElement("div");
-    overlay.className = "overlay";
-    overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="portal-dlg-h">
-      <h2 id="portal-dlg-h">${esc(title)}</h2>
+    const dlg = stackDialog.open(
+      `<h2>${esc(title)}</h2>
       <form class="stack" novalidate>
         ${fieldsHtml}
-        <p class="field-error form-error" hidden></p>
         <div class="actions"><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button><button type="submit" class="btn btn-primary">${esc(submitLabel)}</button></div>
-      </form>
-    </div>`;
-    document.body.appendChild(overlay);
-    const close = () => {
-      if (window.stackDialog) window.stackDialog.release();
-      overlay.remove();
-    };
-    if (window.stackDialog) window.stackDialog.trap(overlay.querySelector(".dialog-card"), { onClose: close });
-    // Nur schließen, wenn der Klick auf dem Hintergrund begann (Markieren über den Rand hinaus).
-    let downOnBackdrop = false;
-    overlay.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === overlay; });
-    overlay.addEventListener("click", (e) => { if (downOnBackdrop && e.target === overlay) close(); });
-    overlay.querySelector("[data-cancel]").addEventListener("click", close);
-    const form = overlay.querySelector("form");
-    const err = overlay.querySelector(".form-error");
+      </form>`,
+      { initialFocus: "form input, form textarea, form select" }
+    );
+    const form = dlg.card.querySelector("form");
+    dlg.card.querySelector("[data-cancel]").addEventListener("click", () => dlg.close());
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      err.hidden = true;
+      stackDialog.clearFieldError(form);
       try {
         await onSubmit(form);
-        close();
+        dlg.close();
         await load();
       } catch (ex) {
-        err.textContent = ex.message;
-        err.hidden = false;
+        stackDialog.fieldError(form, ex.message);
       }
     });
     if (onOpen) onOpen(form);
-    const first = form.querySelector("input, textarea, select");
-    if (first) first.focus();
   }
 
   const field = (id, label, input) => `<div class="field"><label for="${id}">${label}</label>${input}</div>`;
