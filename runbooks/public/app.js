@@ -2532,12 +2532,20 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
     // das Dialoge bis 960px breit macht — is-wide (640px) würde das wieder einfangen.
   );
   overlay.querySelector("#sd-cancel").addEventListener("click", () => overlay.close());
-  overlay.querySelector("#sd-interval").addEventListener("change", (e) => {
-    const weekly = e.target.value === "woechentlich";
+  // Ausgeblendete Felder zusätzlich disabled: reportValidity() prüft sie dann nicht. Sonst blockierte
+  // ein Tag „40“ im versteckten „Tag im Monat“ den Wochen-Takt, und die Meldung stünde unsichtbar.
+  const syncIntervalRows = (value) => {
+    const weekly = value === "woechentlich";
+    const yearly = value === "jaehrlich";
     overlay.querySelector("#sd-weekday-row").hidden = !weekly;
+    overlay.querySelector("#sd-weekday").disabled = !weekly;
     overlay.querySelector("#sd-day-row").hidden = weekly;
-    overlay.querySelector("#sd-month-wrap").hidden = e.target.value !== "jaehrlich";
-  });
+    overlay.querySelector("#sd-day").disabled = weekly;
+    overlay.querySelector("#sd-month-wrap").hidden = !yearly;
+    overlay.querySelector("#sd-month").disabled = !yearly;
+  };
+  syncIntervalRows(overlay.querySelector("#sd-interval").value);
+  overlay.querySelector("#sd-interval").addEventListener("change", (e) => syncIntervalRows(e.target.value));
   overlay.querySelector("#sd-kind").addEventListener("change", (e) => {
     const isGroup = e.target.value === "group";
     overlay.querySelector("#sd-assignee-user-wrap").hidden = isGroup;
