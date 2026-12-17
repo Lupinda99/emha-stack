@@ -6,6 +6,19 @@ function escapeHtml(str) {
   return d.innerHTML;
 }
 
+// fetch mit lesbaren Fehlern (TX-03): Netz-, Sitzungs- und Neustartfehler werden zu einem Satz mit Ausweg.
+async function fetchJson(path, opts) {
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (err) {
+    throw new Error(friendlyFetchError(err));
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw friendlyFetchError.httpError(res, data);
+  return data;
+}
+
 function extractPlaceholdersClient(body) {
   const found = new Set();
   const re = /\{([^{}]+)\}/g;
@@ -127,7 +140,7 @@ function renderLoadingSkeleton() {
     <div class="view-header"><div><h1>Ansagen</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets in wenigen Minuten.</p></div></div>
     <div class="card">
       <div class="loading-state" role="status" aria-busy="true">
-        <span class="sr-only">Lädt...</span>
+        <span class="sr-only">${stackText.LOADING}</span>
         <div class="skeleton-line" style="width:35%"></div>
         <div class="skeleton-block"></div>
       </div>
@@ -139,7 +152,7 @@ function renderLoadError(err) {
   view.innerHTML = `
     <div class="view-header"><div><h1>Ansagen</h1></div></div>
     <div class="card">
-      <p class="field-error" role="alert">Laden fehlgeschlagen. ${escapeHtml(err && err.message ? err.message : "Unbekannter Fehler.")}</p>
+      <p class="field-error" role="alert">Laden fehlgeschlagen. ${escapeHtml(friendlyFetchError(err))}</p>
       <button type="button" class="btn btn-primary" id="retry-load-btn">Erneut versuchen</button>
     </div>`;
   document.getElementById("retry-load-btn").addEventListener("click", loadAll);
@@ -160,20 +173,20 @@ async function loadAll() {
   try {
     [azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes, pronRes, musicRes, meRes] =
       await Promise.all([
-        fetch("/api/azure-voices").then((r) => r.json()),
-        fetch("/api/elevenlabs-voices").then((r) => r.json()),
-        fetch("/api/elevenlabs-quota").then((r) => r.json()),
-        fetch("/api/piper-voices").then((r) => r.json()),
-        fetch("/api/library").then((r) => r.json()),
-        fetch("/api/presets").then((r) => r.json()),
-        fetch("/api/templates").then((r) => r.json()),
-        fetch("/api/customers").then((r) => r.json()),
-        fetch("/api/library/tags").then((r) => r.json()),
-        fetch("/api/pricing").then((r) => r.json()),
-        fetch("/api/holiday-states").then((r) => r.json()),
-        fetch("/api/pronunciation").then((r) => r.json()),
-        fetch("/api/music-beds").then((r) => r.json()),
-        fetch("/api/me").then((r) => r.json()),
+        fetchJson("/api/azure-voices"),
+        fetchJson("/api/elevenlabs-voices"),
+        fetchJson("/api/elevenlabs-quota"),
+        fetchJson("/api/piper-voices"),
+        fetchJson("/api/library"),
+        fetchJson("/api/presets"),
+        fetchJson("/api/templates"),
+        fetchJson("/api/customers"),
+        fetchJson("/api/library/tags"),
+        fetchJson("/api/pricing"),
+        fetchJson("/api/holiday-states"),
+        fetchJson("/api/pronunciation"),
+        fetchJson("/api/music-beds"),
+        fetchJson("/api/me"),
       ]);
   } catch (err) {
     renderLoadError(err);
@@ -225,6 +238,7 @@ async function loadAll() {
 // Verbindliche Konvention (Z5): der Parameter ist die zentrale Kunden-ID, nicht speaks eigene
 // lokale ID — beide sind zufällig gleich geformt (uuid), deshalb hier immer über den bereits
 // geladenen Kunden-Cache auflösen statt den Wert direkt zu übernehmen.
+const SECTIONS = ["erzeugen", "vorlagen", "feiertage", "zweisprachig", "bibliothek", "aussprache", "musik"];
 function resolveCustomerId(raw) {
   if (!raw) return raw;
   const match = customers.find((c) => c.centralId === raw);
@@ -239,10 +253,10 @@ function applyDeepLinkFromHash() {
   // (dieselbe Lücke wie B3 in emergency/go).
   const searchCustomer = new URLSearchParams(location.search || "").get("customer");
   const customerParam = hashCustomer || searchCustomer;
-  if (hashSection === "bibliothek" || (!hashSection && customerParam)) {
-    section = "bibliothek";
-    if (customerParam) libFilters.customerId = resolveCustomerId(customerParam);
-  }
+  if (hashSection && SECTIONS.includes(hashSection)) section = hashSection;
+  else if (hashSection && window.stackShell) window.stackShell.unknownRoute({ home: "#/erzeugen" });
+  else if (customerParam) section = "bibliothek";
+  if (section === "bibliothek" && customerParam) libFilters.customerId = resolveCustomerId(customerParam);
   // Wurzel-Query in die Hash-Form spiegeln, sonst geht der Kontext bei Neuladen/Lesezeichen
   // wieder verloren.
   if (searchCustomer && !hashCustomer) {
@@ -251,34 +265,33 @@ function applyDeepLinkFromHash() {
 }
 
 async function reloadLibrary() {
-  const res = await fetch(buildLibraryUrl());
-  library = (await res.json()).items;
+  library = (await fetchJson(buildLibraryUrl())).items;
   renderLibraryList();
 }
 async function reloadCustomers() {
-  customers = (await (await fetch("/api/customers")).json()).items;
+  customers = (await fetchJson("/api/customers")).items;
 }
 async function reloadTags() {
-  libraryTags = (await (await fetch("/api/library/tags")).json()).items;
+  libraryTags = (await fetchJson("/api/library/tags")).items;
 }
 async function reloadTemplates() {
-  const data = await (await fetch("/api/templates")).json();
+  const data = await fetchJson("/api/templates");
   templates = data.items;
   templateCategories = data.categories;
 }
 async function reloadPronunciationGlobal() {
-  const data = await (await fetch("/api/pronunciation")).json();
+  const data = await fetchJson("/api/pronunciation");
   pronunciationGlobal = data.global || [];
 }
 async function reloadMusicBedsGlobal() {
-  const data = await (await fetch("/api/music-beds")).json();
+  const data = await fetchJson("/api/music-beds");
   musicBedsGlobal = data.items || [];
 }
 // Global + (falls gewählt) die Betten dieses Kunden — für Formulare mit eigenem Kundenfeld
 // (Feiertage, Zweisprachig). Ohne Kunde liefert der Server ohnehin nur die globalen.
 async function loadMusicBedsFor(customerId) {
   const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
-  const data = await (await fetch(`/api/music-beds${qs}`)).json();
+  const data = await fetchJson(`/api/music-beds${qs}`);
   return data.items || [];
 }
 
@@ -324,7 +337,7 @@ function wirePauseInsert(container, prefix, textareaId) {
 // mischen" nicht dreimal leicht unterschiedlich implementiert ist.
 function musicFieldsHtml(prefix, beds) {
   return `
-    <details class="fold" data-fold-default="closed">
+    <details class="fold fold-music" data-fold-default="closed">
       <summary>Musikbett (optional)</summary>
       <p class="muted hint">Nur eigene oder lizenzfreie Musik verwenden — Hintergrundmusik unterliegt dem Urheberrecht (GEMA).</p>
       <label for="${prefix}-music-bed">Musikbett</label>
@@ -468,24 +481,9 @@ function updateCostEstimate() {
 // ============================== Seiten-Tabs ==============================
 
 // Leeres Pflichtfeld bei Knopf-Formularen ohne <form>: Meldung direkt am Feld (Durchklick 2026-12-08:
-// vorher brach der Klick still ab).
+// vorher brach der Klick still ab) — über den gemeinsamen Helfer, damit sie angesagt wird und das Feld aria-invalid trägt.
 function fieldMissing(input, text) {
-  let line = input.parentElement.querySelector("[data-missing-for='" + input.id + "']");
-  if (!line) {
-    line = document.createElement("p");
-    line.className = "field-error";
-    line.setAttribute("role", "alert");
-    line.dataset.missingFor = input.id;
-    input.insertAdjacentElement("afterend", line);
-    input.addEventListener("input", () => {
-      line.hidden = true;
-      input.removeAttribute("aria-invalid");
-    });
-  }
-  line.textContent = text;
-  line.hidden = false;
-  input.setAttribute("aria-invalid", "true");
-  input.focus();
+  stackDialog.fieldError(input.parentElement, text, input);
 }
 
 const PAGE_TABS = ["erzeugen", "vorlagen", "feiertage", "zweisprachig", "bibliothek"];
@@ -497,7 +495,7 @@ function render() {
       <div class="view-header-actions">
         <div class="more-menu">
           <button type="button" class="btn btn-secondary" id="speak-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="speak-more-dropdown">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+            ${stackIcon("more")}
             Mehr
           </button>
           <div class="menu more-menu-list" id="speak-more-dropdown" role="menu" aria-label="Weitere Funktionen" hidden>
@@ -508,26 +506,33 @@ function render() {
       </div>
     </div>
     <div class="tabs" role="tablist" aria-label="Bereich" id="page-tabs">
-      <button type="button" role="tab" id="ptab-erzeugen" aria-selected="${section === "erzeugen"}" aria-controls="section-view" class="tab-btn ${section === "erzeugen" ? "active" : ""}" data-section="erzeugen">Erzeugen</button>
-      <button type="button" role="tab" id="ptab-vorlagen" aria-selected="${section === "vorlagen"}" aria-controls="section-view" class="tab-btn ${section === "vorlagen" ? "active" : ""}" data-section="vorlagen">Vorlagen</button>
-      <button type="button" role="tab" id="ptab-feiertage" aria-selected="${section === "feiertage"}" aria-controls="section-view" class="tab-btn ${section === "feiertage" ? "active" : ""}" data-section="feiertage">Feiertage</button>
-      <button type="button" role="tab" id="ptab-zweisprachig" aria-selected="${section === "zweisprachig"}" aria-controls="section-view" class="tab-btn ${section === "zweisprachig" ? "active" : ""}" data-section="zweisprachig">Zweisprachig</button>
-      <button type="button" role="tab" id="ptab-bibliothek" aria-selected="${section === "bibliothek"}" aria-controls="section-view" class="tab-btn ${section === "bibliothek" ? "active" : ""}" data-section="bibliothek">Bibliothek</button>
+      <button type="button" role="tab" id="ptab-erzeugen" aria-selected="${section === "erzeugen"}" aria-controls="section-view" class="tab-btn ${section === "erzeugen" ? "active" : ""}" data-section="erzeugen" data-hash="erzeugen">Erzeugen</button>
+      <button type="button" role="tab" id="ptab-vorlagen" aria-selected="${section === "vorlagen"}" aria-controls="section-view" class="tab-btn ${section === "vorlagen" ? "active" : ""}" data-section="vorlagen" data-hash="vorlagen">Vorlagen</button>
+      <button type="button" role="tab" id="ptab-feiertage" aria-selected="${section === "feiertage"}" aria-controls="section-view" class="tab-btn ${section === "feiertage" ? "active" : ""}" data-section="feiertage" data-hash="feiertage">Feiertage</button>
+      <button type="button" role="tab" id="ptab-zweisprachig" aria-selected="${section === "zweisprachig"}" aria-controls="section-view" class="tab-btn ${section === "zweisprachig" ? "active" : ""}" data-section="zweisprachig" data-hash="zweisprachig">Zweisprachig</button>
+      <button type="button" role="tab" id="ptab-bibliothek" aria-selected="${section === "bibliothek"}" aria-controls="section-view" class="tab-btn ${section === "bibliothek" ? "active" : ""}" data-section="bibliothek" data-hash="bibliothek">Bibliothek</button>
     </div>
     <div class="card">
       <div role="tabpanel" id="section-view" ${isTab ? `aria-labelledby="ptab-${section}"` : ""}></div>
     </div>
   `;
 
-  wireTablist(view.querySelector("#page-tabs"), (tab) => {
-    section = tab.dataset.section;
-    const targetId = tab.id;
-    render();
-    document.getElementById(targetId)?.focus();
-  });
+  // Adresse „#/<bereich>“ (WZ-04): Neuladen, Zurück und Links landen im selben Reiter; beim Laden aus der
+  // Adresse (source "hash") wandert der Fokus nicht (AX-07).
+  wireTablist(
+    view.querySelector("#page-tabs"),
+    (tab, { source } = {}) => {
+      section = tab.dataset.section;
+      const targetId = tab.id;
+      render();
+      if (source !== "hash") document.getElementById(targetId)?.focus();
+    },
+    { hash: true }
+  );
   view.querySelectorAll("[data-more-section]").forEach((btn) => {
     btn.addEventListener("click", () => {
       section = btn.dataset.moreSection;
+      history.replaceState(history.state, "", `#/${section}`);
       render();
     });
   });
@@ -603,19 +608,19 @@ function renderErzeugen(panel) {
     <div id="engine-panel">
     ${engineHintHtml()}
 
-    <details class="tips-box">
+    <details class="fold is-plain speak-tips">
       <summary>Tipps für sprechfertigen Text</summary>
-      <ul>
+      <div class="fold-body"><ul>
         <li>Zahlen und Uhrzeiten ausschreiben: "8:00" → "acht Uhr", "Mo–Fr" → "Montag bis Freitag"</li>
         <li>Sinnblöcke mit Punkt statt Komma trennen, für natürlichere Pausen</li>
         <li>E-Mail-Adressen vorlesbar schreiben: "info at firma punkt d-e"</li>
         <li>Keine Bindestriche oder GROSSBUCHSTABEN zur Betonung — die Stimme interpretiert normale Satzzeichen besser</li>
-      </ul>
+      </ul></div>
     </details>
 
     <form id="speak-form">
       <label for="sp-text">Ansagetext</label>
-      <textarea id="sp-text" rows="5" maxlength="2000" placeholder="Text für die Ansage..." required>${escapeHtml(currentText)}</textarea>
+      <textarea id="sp-text" rows="5" maxlength="2000" placeholder="Text für die Ansage …" required>${escapeHtml(currentText)}</textarea>
       ${pauseInsertHtml("sp")}
       <p class="muted cost-estimate" id="cost-estimate"></p>
       <div id="sp-preview">${speechPreviewHtml(currentText)}</div>
@@ -711,6 +716,7 @@ function renderErzeugen(panel) {
 
   document.getElementById("speak-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(ev.target);
     const text = document.getElementById("sp-text").value.trim();
     const voiceId = document.getElementById("sp-voice").value;
     const speed = speedInput ? speedInput.value : "1";
@@ -724,23 +730,20 @@ function renderErzeugen(panel) {
     const resultEl = document.getElementById("speak-result");
     const submitBtn = document.getElementById("sp-submit");
     submitBtn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Erzeuge Sprachausgabe...</p>`;
+    resultEl.innerHTML = `<p class="muted">Erzeuge Sprachausgabe …</p>`;
     try {
       const res = await fetch("/api/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, name: tplName, model, ...music }),
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Fehler (${res.status})`);
-      }
+      if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
       lastGenerated = { text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, model, ...music };
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const presetInfo = presetsById[presetId] || presetsById.generic;
       resultEl.innerHTML = `
-        <p class="format-badge"><span class="badge badge-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>${escapeHtml(presetInfo.label)} · Format verifiziert</span></p>
+        <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${escapeHtml(presetInfo.label)} · Format verifiziert</span></p>
         <audio controls src="${url}" class="w-full mt-2"></audio>
         <div class="cluster mt-3">
           <a class="btn btn-ghost" id="dl-link">Herunterladen</a>
@@ -784,20 +787,18 @@ function renderErzeugen(panel) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ name, customerId: customerId || undefined, tags, ...lastGenerated }),
             });
-            if (!saveRes.ok) {
-              const err = await saveRes.json().catch(() => ({}));
-              throw new Error(err.error || "Speichern fehlgeschlagen");
-            }
+            if (!saveRes.ok) throw friendlyFetchError.httpError(saveRes, await saveRes.json().catch(() => ({})));
             window.stackDialog.notice("✓ Gespeichert");
             formEl.innerHTML = "";
             await reloadTags();
           } catch (err) {
-            formEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+            stackDialog.fieldError(formEl, friendlyFetchError(err));
           }
         });
       });
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = "";
+      stackDialog.fieldError(document.getElementById("speak-form"), friendlyFetchError(err));
     } finally {
       submitBtn.disabled = false;
     }
@@ -861,6 +862,7 @@ function renderVorlagenSection(panel) {
 
   document.getElementById("tpl-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(ev.target);
     const category = document.getElementById("tpl-category").value;
     const name = document.getElementById("tpl-name").value.trim();
     const body = document.getElementById("tpl-body").value.trim();
@@ -873,14 +875,12 @@ function renderVorlagenSection(panel) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ category, name, body }),
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Speichern fehlgeschlagen");
-      }
+      if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
       await reloadTemplates();
       renderVorlagenSection(panel);
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = "";
+      stackDialog.fieldError(document.getElementById("tpl-form"), friendlyFetchError(err));
       btn.disabled = false;
     }
   });
@@ -895,14 +895,12 @@ async function updateHolidayPreview() {
     el.innerHTML = "";
     return;
   }
-  el.innerHTML = `<p class="muted">Lade Feiertage...</p>`;
+  el.innerHTML = `<p class="muted">Lade Feiertage …</p>`;
   try {
-    const res = await fetch(`/api/holidays?state=${encodeURIComponent(holidayForm.state)}&year=${encodeURIComponent(holidayForm.year)}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Feiertage konnten nicht geladen werden");
+    const data = await fetchJson(`/api/holidays?state=${encodeURIComponent(holidayForm.state)}&year=${encodeURIComponent(holidayForm.year)}`);
     el.innerHTML = `<p class="muted">${data.items.length} Feiertage: ${data.items.map((h) => escapeHtml(h.name)).join(", ")}</p>`;
   } catch (err) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    el.innerHTML = `<p class="field-error">${escapeHtml(friendlyFetchError(err))}</p>`;
   }
 }
 
@@ -1008,10 +1006,11 @@ function renderFeiertageSection(panel) {
 
   document.getElementById("holiday-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(ev.target);
     const resultEl = document.getElementById("holiday-result");
     const btn = document.getElementById("hol-submit");
     if (!holidayForm.state) {
-      resultEl.innerHTML = `<p class="field-error">Bitte ein Bundesland wählen.</p>`;
+      stackDialog.fieldError(ev.target, "Bitte ein Bundesland wählen.", "hol-state");
       return;
     }
     const voice = document.getElementById("hol-voice").value;
@@ -1025,7 +1024,7 @@ function renderFeiertageSection(panel) {
     );
     if (!sure) return;
     btn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern...</p>`;
+    resultEl.innerHTML = `<p class="muted">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern …</p>`;
     try {
       const res = await fetch("/api/holiday-sets", {
         method: "POST",
@@ -1045,15 +1044,16 @@ function renderFeiertageSection(panel) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       resultEl.innerHTML = `
-        <p class="format-badge"><span class="badge badge-ok">${data.items.length} Ansage${data.items.length === 1 ? "" : "n"} erzeugt und in der Bibliothek gespeichert</span></p>
+        <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${data.items.length} Ansage${data.items.length === 1 ? "" : "n"} erzeugt und in der Bibliothek gespeichert</span></p>
         <div class="holiday-items">
           ${data.items.map((it) => `<div class="library-item"><div class="library-item-info"><div class="library-item-name">${escapeHtml(it.name)}</div></div></div>`).join("")}
         </div>`;
       await reloadTags();
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = "";
+      stackDialog.fieldError(document.getElementById("holiday-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
     }
@@ -1178,6 +1178,7 @@ function renderZweisprachigSection(panel) {
 
   document.getElementById("bilingual-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(ev.target);
     const resultEl = document.getElementById("bilingual-result");
     const btn = document.getElementById("bs-submit");
     const name = document.getElementById("bs-name").value.trim();
@@ -1185,12 +1186,12 @@ function renderZweisprachigSection(panel) {
     const textEn = document.getElementById("bs-text-en").value.trim();
     const translate = translateBox ? translateBox.checked : false;
     if (!textEn && !translate) {
-      resultEl.innerHTML = `<p class="field-error">Englischen Text eingeben oder automatische Übersetzung aktivieren.</p>`;
+      stackDialog.fieldError(ev.target, "Englischen Text eingeben oder automatische Übersetzung aktivieren.", "bs-text-en");
       return;
     }
     const music = readMusicFields(panel, "bs");
     btn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung)...</p>`;
+    resultEl.innerHTML = `<p class="muted">Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung) …</p>`;
     try {
       const res = await fetch("/api/bilingual-sets", {
         method: "POST",
@@ -1214,10 +1215,10 @@ function renderZweisprachigSection(panel) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       const zipLink = data.setId ? `<a class="btn btn-ghost" href="/api/library/sets/${data.setId}/zip">Als ZIP herunterladen</a>` : "";
       resultEl.innerHTML = `
-        <p class="format-badge"><span class="badge badge-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>${data.items.length} Datei${data.items.length === 1 ? "" : "en"} erzeugt und in der Bibliothek gespeichert</span></p>
+        <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${data.items.length} Datei${data.items.length === 1 ? "" : "en"} erzeugt und in der Bibliothek gespeichert</span></p>
         <div class="holiday-items">
           ${data.items
             .map(
@@ -1234,7 +1235,8 @@ function renderZweisprachigSection(panel) {
         <div class="mt-3">${zipLink}</div>`;
       await reloadTags();
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = "";
+      stackDialog.fieldError(document.getElementById("bilingual-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
     }
@@ -1278,7 +1280,7 @@ function renderAusspracheSection(panel) {
     </select>
 
     <h2 class="library-heading">Einträge</h2>
-    <div id="pron-list"><p class="muted">Lade...</p></div>
+    <div id="pron-list">${stackText.loadingHtml()}</div>
 
     <h2 class="library-heading">Eintrag hinzufügen</h2>
     <form id="pron-form">
@@ -1294,9 +1296,9 @@ function renderAusspracheSection(panel) {
 
   async function reloadList() {
     const listEl = document.getElementById("pron-list");
-    listEl.innerHTML = `<p class="muted">Lade...</p>`;
+    stackText.loading(listEl);
     const qs = ausspracheScope.customerId ? `?customerId=${encodeURIComponent(ausspracheScope.customerId)}` : "";
-    const data = await (await fetch(`/api/pronunciation${qs}`)).json();
+    const data = await fetchJson(`/api/pronunciation${qs}`);
     pronunciationGlobal = data.global || [];
     const entries = ausspracheScope.customerId ? data.customer || [] : data.global || [];
     listEl.innerHTML = pronunciationRowsHtml(entries);
@@ -1316,6 +1318,7 @@ function renderAusspracheSection(panel) {
 
   document.getElementById("pron-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(ev.target);
     const word = document.getElementById("pron-word").value.trim();
     const replacement = document.getElementById("pron-replacement").value.trim();
     const caseSensitive = document.getElementById("pron-case").checked;
@@ -1329,12 +1332,13 @@ function renderAusspracheSection(panel) {
         body: JSON.stringify({ word, replacement, caseSensitive, customerId: ausspracheScope.customerId || undefined }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Speichern fehlgeschlagen");
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       document.getElementById("pron-form").reset();
       resultEl.innerHTML = "";
       await reloadList();
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = "";
+      stackDialog.fieldError(document.getElementById("pron-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
     }
@@ -1377,7 +1381,7 @@ function renderMusikSection(panel) {
     </select>
 
     <h2 class="library-heading">Musikbetten</h2>
-    <div id="music-list"><p class="muted">Lade...</p></div>
+    <div id="music-list">${stackText.loadingHtml()}</div>
 
     <h2 class="library-heading">Musikbett hochladen</h2>
     <form id="music-upload-form">
@@ -1392,9 +1396,9 @@ function renderMusikSection(panel) {
 
   async function reloadList() {
     const listEl = document.getElementById("music-list");
-    listEl.innerHTML = `<p class="muted">Lade...</p>`;
+    stackText.loading(listEl);
     const qs = musikScope.customerId ? `?customerId=${encodeURIComponent(musikScope.customerId)}` : "";
-    const data = await (await fetch(`/api/music-beds${qs}`)).json();
+    const data = await fetchJson(`/api/music-beds${qs}`);
     const beds = musikScope.customerId ? data.items.filter((b) => b.customer_id) : data.items;
     listEl.innerHTML = musicBedRowsHtml(beds);
     if (!musikScope.customerId) musicBedsGlobal = data.items;
@@ -1414,6 +1418,7 @@ function renderMusikSection(panel) {
 
   document.getElementById("music-upload-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    stackDialog.clearFieldError(ev.target);
     const name = document.getElementById("music-name").value.trim();
     const fileInput = document.getElementById("music-file");
     const file = fileInput.files[0];
@@ -1425,16 +1430,17 @@ function renderMusikSection(panel) {
     if (musikScope.customerId) form.append("customerId", musikScope.customerId);
     form.append("file", file);
     btn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Lade hoch...</p>`;
+    resultEl.innerHTML = `<p class="muted">Lade hoch …</p>`;
     try {
       const res = await fetch("/api/music-beds", { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Hochladen fehlgeschlagen");
+      if (!res.ok) throw friendlyFetchError.httpError(res, data);
       document.getElementById("music-upload-form").reset();
       resultEl.innerHTML = "";
       await reloadList();
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = "";
+      stackDialog.fieldError(document.getElementById("music-upload-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
     }
@@ -1474,23 +1480,32 @@ function selectedCustomerCockpitLinkHtml() {
 // "Inaktive anzeigen": Kunden im Papierkorb (active = 0) tauchen nirgends sonst mehr auf (siehe
 // activeCustomers/VISIBLE_CUSTOMER_SQL) — dieser Bereich lädt sie gezielt nach, beschriftet sie
 // klar als "im Papierkorb" und verlinkt zum Kundenstamm, wo das Wiederherstellen passiert.
-async function toggleTrashedCustomers() {
+// Anzahl hinter dem Schalter „Inaktive anzeigen (n)“ (WB-10), einmal beim Aufbau der Bibliothek.
+async function countTrashedCustomers() {
+  try {
+    const data = await fetchJson("/api/customers?includeInactive=1");
+    const label = document.getElementById("lib-trashed-label");
+    if (label) label.textContent = `Inaktive anzeigen (${(data.items || []).filter((c) => c.active === 0).length})`;
+  } catch (_) {
+    /* der Schalter funktioniert auch ohne Zahl */
+  }
+}
+async function toggleTrashedCustomers(show) {
   const el = document.getElementById("lib-trashed-list");
   if (!el) return;
-  if (el.dataset.open === "1") {
+  if (!show) {
     el.dataset.open = "0";
     el.innerHTML = "";
     return;
   }
   el.dataset.open = "1";
-  el.innerHTML = `<p class="muted">Lade...</p>`;
+  stackText.loading(el);
   let items = [];
   try {
-    const res = await fetch("/api/customers?includeInactive=1");
-    const data = await res.json();
+    const data = await fetchJson("/api/customers?includeInactive=1");
     items = (data.items || []).filter((c) => c.active === 0);
-  } catch {
-    el.innerHTML = `<p class="field-error">Papierkorb konnte nicht geladen werden.</p>`;
+  } catch (err) {
+    el.innerHTML = `<p class="field-error">Papierkorb konnte nicht geladen werden. ${escapeHtml(friendlyFetchError(err))}</p>`;
     return;
   }
   if (items.length === 0) {
@@ -1518,7 +1533,7 @@ async function toggleLibraryTrash() {
     return;
   }
   el.dataset.open = "1";
-  el.innerHTML = `<p class="muted">Lade...</p>`;
+  stackText.loading(el);
   await reloadLibraryTrash();
 }
 
@@ -1558,12 +1573,12 @@ async function reloadLibraryTrash() {
     btn.addEventListener("click", async () => {
       try {
         const res = await fetch(`/api/library/${btn.dataset.id}/restore`, { method: "POST" });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Wiederherstellen fehlgeschlagen.");
+        if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
         await reloadLibraryTrash();
         await reloadLibrary();
         await reloadTags();
       } catch (err) {
-        stackDialog.error(err.message || "Wiederherstellen fehlgeschlagen.");
+        stackDialog.error(friendlyFetchError(err), { title: "Nicht wiederhergestellt" });
       }
     });
   });
@@ -1572,10 +1587,10 @@ async function reloadLibraryTrash() {
       if (!(await stackDialog.confirm("Endgültig löschen? Das kann nicht mehr zurückgeholt werden.", { title: "Endgültig löschen", confirmLabel: "Endgültig löschen" }))) return;
       try {
         const res = await fetch(`/api/library/${btn.dataset.id}/purge`, { method: "DELETE" });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Löschen fehlgeschlagen.");
+        if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
         await reloadLibraryTrash();
       } catch (err) {
-        stackDialog.error(err.message || "Löschen fehlgeschlagen.");
+        stackDialog.error(friendlyFetchError(err), { title: "Nicht gelöscht" });
       }
     });
   });
@@ -1601,18 +1616,18 @@ function renderBibliothekSection(panel) {
       </div>
     </div>
 
-    <div class="lib-actions">
-      <button type="button" class="btn btn-ghost" id="lib-new-customer-btn">+ Neuer Kunde</button>
-      <button type="button" class="btn btn-ghost" id="lib-trashed-toggle">Inaktive anzeigen</button>
+    <div class="toolbar lib-actions">
+      <button type="button" class="btn btn-ghost" id="lib-new-customer-btn">${stackIcon("plus")} Neuer Kunde</button>
       <button type="button" class="btn btn-ghost" id="lib-item-trash-toggle">Papierkorb (Ansagen)</button>
       ${libFilters.customerId && libFilters.customerId !== "none" ? `<a class="btn btn-ghost" href="/api/customers/${libFilters.customerId}/zip">Alle als ZIP herunterladen</a>` : ""}
       ${selectedCustomerCockpitLinkHtml()}
+      <label class="switch-line"><input type="checkbox" role="switch" id="lib-trashed-toggle"> <span id="lib-trashed-label">Inaktive anzeigen</span></label>
     </div>
     <div id="lib-new-customer-form"></div>
     <div id="lib-trashed-list" data-open="0"></div>
     <div id="lib-item-trash-list" data-open="0"></div>
 
-    <div id="library-list"><p class="muted">Lade...</p></div>
+    <div id="library-list">${stackText.loadingHtml()}</div>
   `;
 
   document.getElementById("lib-filter-customer").addEventListener("change", (ev) => {
@@ -1628,7 +1643,8 @@ function renderBibliothekSection(panel) {
     clearTimeout(bibSearchDebounce);
     bibSearchDebounce = setTimeout(reloadLibrary, 300);
   });
-  document.getElementById("lib-trashed-toggle").addEventListener("click", toggleTrashedCustomers);
+  document.getElementById("lib-trashed-toggle").addEventListener("change", (ev) => toggleTrashedCustomers(ev.target.checked));
+  countTrashedCustomers();
   document.getElementById("lib-item-trash-toggle").addEventListener("click", toggleLibraryTrash);
   document.getElementById("lib-new-customer-btn").addEventListener("click", () => {
     const el = document.getElementById("lib-new-customer-form");
@@ -1648,11 +1664,11 @@ function renderBibliothekSection(panel) {
           body: JSON.stringify({ name }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Anlegen fehlgeschlagen");
+        if (!res.ok) throw friendlyFetchError.httpError(res, data);
         await reloadCustomers();
         renderBibliothekSection(panel);
       } catch (err) {
-        el.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+        stackDialog.fieldError(el, friendlyFetchError(err));
       }
     });
   });
@@ -1675,7 +1691,7 @@ function renderLibraryList() {
         <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}</span>` : ""}</div>
         <div class="muted">${escapeHtml(item.text.slice(0, 80))}${item.text.length > 80 ? "…" : ""}</div>
         <div class="muted lib-meta">${escapeHtml(engineLabel(item.engine))} · ${escapeHtml((presetsById[item.preset] || {}).label || item.preset)}${item.versionCount > 1 ? ` · Version ${item.version} von ${item.versionCount}` : ""}</div>
-        ${item.tags.length ? `<div class="lib-tags">${item.tags.map((t) => `<span class="tag-chip">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
+        ${item.tags.length ? `<div class="tags lib-tags">${item.tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
       </div>
       <div class="library-item-actions">
         ${item.versionCount > 1 ? `<button type="button" class="btn btn-ghost lib-versions" data-id="${item.id}">Versionen (${item.versionCount})</button>` : ""}
@@ -1707,7 +1723,7 @@ function renderLibraryList() {
         panelEl.dataset.open = "0";
         return;
       }
-      panelEl.innerHTML = `<p class="muted">Lade...</p>`;
+      stackText.loading(panelEl);
       const res = await fetch(`/api/library/${btn.dataset.id}/versions`);
       const data = await res.json();
       panelEl.innerHTML = (data.items || [])
@@ -1745,7 +1761,7 @@ function renderLibraryList() {
         if (!text) return;
         const nvBtn = document.getElementById(`nv-confirm-${item.id}`);
         nvBtn.disabled = true;
-        resultEl.innerHTML = `<p class="muted">Erzeuge...</p>`;
+        resultEl.innerHTML = `<p class="muted">Erzeuge …</p>`;
         try {
           const res = await fetch(`/api/library/${item.id}/new-version`, {
             method: "POST",
@@ -1753,10 +1769,11 @@ function renderLibraryList() {
             body: JSON.stringify({ text, engine: item.engine, voice: item.voice, speed: item.speed, volume: item.volume, preset: item.preset, bitDepth: item.bit_depth }),
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || "Fehlgeschlagen");
+          if (!res.ok) throw friendlyFetchError.httpError(res, data);
           await reloadLibrary();
         } catch (err) {
-          resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+          resultEl.innerHTML = "";
+      stackDialog.fieldError(resultEl.parentElement, friendlyFetchError(err));
           nvBtn.disabled = false;
         }
       });
