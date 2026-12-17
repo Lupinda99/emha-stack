@@ -11,7 +11,7 @@
   <script src="/shared/theme.js"></script>
   <script src="/shared/links.js"></script>
   <link rel="stylesheet" href="/shared/app-shell.css">
-  <link rel="stylesheet" href="/dashboard.css?v=20261113-w1">
+  <link rel="stylesheet" href="/dashboard.css?v=20261217-w3">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -38,20 +38,17 @@
     </nav>
   </header>
   <main id="main" class="page-wide" tabindex="-1">
-    <div class="view-header">
+    <div class="view-header is-home">
       <div>
         <h1>Dein Arbeitsplatz</h1>
         <p>Was heute ansteht: deine Tickets, offene Probleme und alle Apps an einem Ort.</p>
-      </div>
-      <div class="view-header-actions">
-        <button type="button" class="btn btn-ghost" id="attention-open" aria-haspopup="dialog">Alle Probleme</button>
       </div>
     </div>
 
     <section class="dash-worklist" aria-labelledby="kpi-heading" aria-busy="true" id="worklist">
       <h2 class="sr-only" id="kpi-heading">Kennzahlen</h2>
       <ul class="kpi-grid" id="kpi-grid">
-        <li data-kpi="sla" data-module="tickets"><a class="kpi" href="#probleme=sla"><span class="kpi-value">…</span><span class="kpi-label">SLA gefährdet</span><span class="kpi-meta" data-loading></span></a></li>
+        <li data-kpi="sla" data-module="tickets"><a class="kpi" href="#probleme=sla"><span class="kpi-value">…</span><span class="kpi-label">SLA gefährdet oder gerissen</span><span class="kpi-meta" data-loading></span></a></li>
         <li data-kpi="alarms" data-perm="rmm.view"><a class="kpi" href="#probleme=alarms"><span class="kpi-value">…</span><span class="kpi-label">Offene Alarme</span><span class="kpi-meta" data-loading></span></a></li>
         <li data-kpi="runbooks" data-module="runbooks"><a class="kpi" href="#probleme=runbooks"><span class="kpi-value">…</span><span class="kpi-label">Runbooks fällig</span><span class="kpi-meta" data-loading></span></a></li>
         <li data-kpi="offline" data-module="doku" data-perm="rmm.view"><a class="kpi" href="#probleme=offline"><span class="kpi-value">…</span><span class="kpi-label">Geräte offline</span><span class="kpi-meta" data-loading></span></a></li>
@@ -241,7 +238,7 @@
       <div class="problems-controls">
         <label for="severity-filter">Dringlichkeit<select id="severity-filter"><option value="all">Alle Probleme</option><option value="critical">Nur kritisch</option><option value="warning">Nur Warnungen</option><option value="info">Nur Hinweise</option></select></label>
         <label for="area-filter">Bereich<select id="area-filter"><option value="all">Alle Bereiche</option></select></label>
-        <label for="preset-filter">Art<select id="preset-filter"><option value="all">Alle Arten</option><option value="mine">Meine Tickets</option><option value="sla">SLA gefährdet</option><option value="alarms">Offene Alarme</option><option value="runbooks">Runbooks fällig</option><option value="offline">Geräte offline</option></select></label>
+        <label for="preset-filter">Art<select id="preset-filter"><option value="all">Alle Arten</option><option value="mine">Meine Tickets</option><option value="sla">SLA gefährdet oder gerissen</option><option value="alarms">Offene Alarme</option><option value="runbooks">Runbooks fällig</option><option value="offline">Geräte offline</option></select></label>
         <button type="button" class="btn btn-ghost hidden" id="mine-toggle" aria-pressed="false">Meine Arbeit</button>
         <a class="btn btn-ghost hidden" id="preset-app-link" href="#">In der App öffnen</a>
         <button type="button" class="btn btn-ghost" id="attention-refresh">Aktualisieren</button>
@@ -263,6 +260,6 @@
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js?v=20261208-kke"></script>
+  <script src="/app.js?v=20261217-w3"></script>
 </body>
 </html>

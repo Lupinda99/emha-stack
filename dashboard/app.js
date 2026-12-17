@@ -93,7 +93,7 @@
   const isOffline = (i) => i.module === "doku" && i.object?.type === "Agent";
   const PRESETS = {
     mine: { label: "Meine Tickets", source: "mine", pick: (i) => i.module === "tickets" },
-    sla: { label: "SLA gefährdet", pick: (i) => i.module === "tickets" && i.kind === "sla" },
+    sla: { label: "SLA gefährdet oder gerissen", pick: (i) => i.module === "tickets" && i.kind === "sla" },
     alarms: { label: "Offene Alarme", pick: (i) => i.kind === "alarm" && !isOffline(i) },
     runbooks: { label: "Runbooks fällig", pick: (i) => i.module === "runbooks" },
     offline: { label: "Geräte offline", pick: isOffline },
@@ -127,7 +127,7 @@
       if (!queue.loaded) return; // Ladezustand steht im Markup
       const tile = li.querySelector(".kpi");
       const value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
-      tile.classList.remove("st-crit", "st-warn", "st-ok", "st-none");
+      tile.classList.remove("st-crit", "st-warn", "st-ok", "st-none", "is-quiet");
       const unavailable = !queue.available || (PRESETS[key].source === "mine" && !queue.mineAvailable);
       if (unavailable) {
         value.textContent = "–";
@@ -138,7 +138,8 @@
       const list = presetItems(key), c = countBy(list);
       value.textContent = list.length;
       meta.textContent = kpiMeta(key, list, c);
-      tile.classList.add(c.critical ? "st-crit" : list.length ? "st-warn" : "st-ok");
+      // „ok ist leise“ (ID-03): Wert 0 bekommt weder Streifen noch Farbe (.is-quiet), Farbe nur bei Wert > 0.
+      tile.classList.add(c.critical ? "st-crit" : list.length ? "st-warn" : "is-quiet");
     });
   }
 
@@ -245,6 +246,7 @@
       const tile = $(id), value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
       tile.href = ticketListUrl(umfang);
       tile.classList.toggle("st-none", myTickets.loaded && !myTickets.available);
+      tile.classList.toggle("is-quiet", myTickets.loaded && myTickets.available && !myTickets[key]);
       if (!myTickets.loaded) { value.textContent = "…"; meta.textContent = stackText.LOADING; return; }
       if (!myTickets.available) { value.textContent = "–"; meta.textContent = "Nicht verfügbar"; return; }
       value.textContent = myTickets[key];
@@ -256,7 +258,7 @@
     const tile = $("kpi-fristen");
     if (!tile) return;
     const value = tile.querySelector(".kpi-value"), meta = tile.querySelector(".kpi-meta");
-    tile.classList.remove("st-crit", "st-warn", "st-ok", "st-none");
+    tile.classList.remove("st-crit", "st-warn", "st-ok", "st-none", "is-quiet");
     // Ziel der Kachel: mit gewähltem Kunden dessen Akte (Karte „Fristen"), sonst die Fristen-Ansicht in doku
     // (nur mit Zugriff darauf; ohne bleibt die Kachel eine reine Zahl).
     const to = activeCustomer?.id ? appUrl("customers") + "/#/kunden/" + encodeURIComponent(activeCustomer.id)
@@ -270,7 +272,7 @@
     let text = !deadlines.due30 ? "Nichts in Sicht" : deadlines.overdue ? deadlines.overdue + " überfällig" : "in den nächsten 30 Tagen";
     if (partial) text += " · nicht vollständig (" + names + " nicht erreichbar)";
     meta.textContent = text;
-    tile.classList.add(deadlines.overdue ? "st-crit" : deadlines.due30 ? "st-warn" : partial ? "st-none" : "st-ok");
+    tile.classList.add(deadlines.overdue ? "st-crit" : deadlines.due30 ? "st-warn" : partial ? "st-none" : "is-quiet");
   }
   function renderPanels() {
     renderMyTickets();
@@ -427,7 +429,6 @@
     if (/^#(probleme|bereich=)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
   }
   window.addEventListener("hashchange", routeFromHash);
-  $("attention-open").addEventListener("click", () => openDialog("all"));
   $("attention-close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => { window.stackDialog?.release(); clearHash(); dialogOpener?.focus(); });
   dialog.addEventListener("click", (ev) => {
