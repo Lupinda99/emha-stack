@@ -283,6 +283,6 @@ function rmmCountLinksHtml(c) {
     ? `<a class="${cls}" href="${H.hrefFor("customer", key, { customerId: c.id })}"><span aria-hidden="true">${glyph}</span> ${n}<span class="sr-only"> ${n === 1 ? "Gerät" : "Geräte"} ${tail}</span></a>` : "");
   const parts = [link(b.critical, "st-text st-crit", "✕", "kritisch", "kritisch"), link(b.warning, "st-text st-warn", "!", "aufmerksamkeit", "mit Warnung"), link(b.offline, "st-text st-none", "○", "offline", "offline")].filter(Boolean);
   if (parts.length) return parts.join("");
-  return c.agentDevices ? `<span class="st-text st-ok"><span aria-hidden="true">✓</span><span class="sr-only"> alle Geräte in Ordnung</span></span>` : "";
+  return c.agentDevices ? `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span><span class="sr-only"> alle Geräte in Ordnung</span></span>` : "";
 }
 const rmmCustomerStripe = (c) => (c.buckets.critical ? "st-crit" : c.buckets.warning ? "st-warn" : c.buckets.offline ? "st-off" : c.agentDevices ? "st-ok" : "st-none");

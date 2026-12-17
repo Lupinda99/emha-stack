@@ -164,7 +164,7 @@ async function mountFristenEinstellungenCard(el) {
               }</td>
               <td>${
                 i.enabled
-                  ? `<span class="st-text st-ok"><span aria-hidden="true">✓</span> aktiv</span>`
+                  ? `<span class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> aktiv</span>`
                   : `<span class="st-text st-crit"><span aria-hidden="true">✕</span> abgeschaltet</span>`
               }</td>
             </tr>`

@@ -108,7 +108,7 @@ function renderUserTool(panel, agent) {
             <div class="field"><label for="rr-reason">Grund</label><input id="rr-reason" maxlength="200" required placeholder="z. B. Wartung, Updates installieren"></div>
             <div class="field"><label for="rr-defer">Erneut fragen nach</label><select id="rr-defer">${[[30, "30 Minuten"], [60, "1 Stunde"], [120, "2 Stunden"], [240, "4 Stunden"]].map(([v, l]) => `<option value="${v}" ${v === 60 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
             <div class="field"><label for="rr-deadline">Spätestens nach</label><select id="rr-deadline"><option value="">keine Frist</option>${[[4, "4 Stunden"], [8, "8 Stunden"], [24, "1 Tag"], [72, "3 Tagen"]].map(([v, l]) => `<option value="${v}" ${v === 24 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-            <button type="submit" class="btn btn-primary btn-sm">Neustart anfragen</button>
+            <button type="submit" class="btn btn-secondary btn-sm">Neustart anfragen</button>
           </form>` : ""}
         ${r.items.filter((x) => x !== open).length ? `<ul class="run-list">${r.items.filter((x) => x !== open).map((x) => `<li>${escapeHtml(window.stackFormat.dateTime(x.created_at))} · ${escapeHtml(x.reason)} · ${escapeHtml((STATUS[x.status] || ["", x.status])[1])}${x.last_answer ? ` (${escapeHtml(x.last_answer)})` : ""}</li>`).join("")}</ul>` : ""}
       </section>`;

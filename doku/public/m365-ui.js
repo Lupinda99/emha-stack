@@ -100,7 +100,7 @@
               (s) => `<li class="m365-suggestion">
                 <div><strong>${esc(s.title)}</strong><div class="muted small">${esc(s.detail)}</div></div>
                 ${data.canManage ? `<div class="cluster">
-                  <button type="button" class="btn btn-primary btn-sm" data-m365-accept="${s.id}" data-kind="${esc(s.kind)}">${s.kind === "benutzer_offboarding" ? "Checkliste öffnen" : "Übernehmen"}</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-m365-accept="${s.id}" data-kind="${esc(s.kind)}">${s.kind === "benutzer_offboarding" ? "Checkliste öffnen" : "Übernehmen"}</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-m365-ignore="${s.id}">Ignorieren</button>
                 </div>` : ""}
               </li>`

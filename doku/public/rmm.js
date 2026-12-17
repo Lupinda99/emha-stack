@@ -803,7 +803,7 @@ function unlinkedAgentRowHtml(agent, devices) {
       </select>
       <button type="button" class="btn btn-ghost btn-sm agent-link-btn" data-agent-id="${agent.id}">Zuordnen</button>
       <span class="unlinked-or">oder</span>
-      <button type="button" class="btn btn-primary btn-sm agent-create-btn"
+      <button type="button" class="btn btn-secondary btn-sm agent-create-btn"
               data-agent-id="${agent.id}" data-name="${escapeHtml(agent.hostname)}">Als neues Gerät anlegen</button>`}
     </div>
   </li>`;
@@ -1195,10 +1195,10 @@ function enrollTokenListHtml(tokens) {
             : `<span class="token-actions">
                  ${
                    t.package_available === false
-                     ? `<button type="button" class="btn btn-primary btn-sm" disabled title="${escapeHtml(t.package_reason || "Kein Paket verfügbar.")}">Paket</button>
+                     ? `<button type="button" class="btn btn-secondary btn-sm" disabled title="${escapeHtml(t.package_reason || "Kein Paket verfügbar.")}">Paket</button>
                  <button type="button" class="btn btn-ghost btn-sm" disabled title="${escapeHtml(t.package_reason || "Kein Skript verfügbar.")}">nur Skript</button>
                  <span class="token-meta" role="note">Kein Paket: ${escapeHtml(t.package_reason || "Token neu ausstellen.")}</span>`
-                     : `<a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/package" download>Paket</a>
+                     : `<a class="btn btn-secondary btn-sm" href="/api/enrollment-profiles/${t.id}/package" download>Paket</a>
                  <a class="btn btn-ghost btn-sm" href="/api/enrollment-profiles/${t.id}/script" download>nur Skript</a>`
                  }
                  <button type="button" class="btn btn-ghost btn-sm token-revoke-btn"

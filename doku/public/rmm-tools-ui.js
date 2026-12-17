@@ -53,6 +53,8 @@ function rmmAuthorName(name) {
 function rmmStatusBadge(kind, text) {
   const sign = { ok: "✓", warn: "!", danger: "✕", info: "–" }[kind] || "–";
   const cls = { ok: "st-ok", warn: "st-warn", danger: "st-crit", info: "" }[kind] || "";
+  // „ok ist leise“ (W3): der gesunde Normalzustand ist gedämpfter Text mit Zeichen und Wort, Pille und Farbe nur für Abweichungen.
+  if (kind === "ok") return `<span class="st-text st-ok is-quiet"><span aria-hidden="true">${sign}</span> ${escapeHtml(text)}</span>`;
   return `<span class="badge ${cls}">${sign} ${escapeHtml(text)}</span>`;
 }
 

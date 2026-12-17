@@ -209,7 +209,7 @@ test("Aktivitäten: Zeichen und Wort je Stufe, Links je Ebene, Zeit mit Titel", 
   const now = new Date("2026-09-30T14:00:00Z");
   const ok = O.activityItemHtml(row(), G, now);
   assert.match(ok, /^<li class="st-ok" data-kind="commands">/);
-  assert.ok(ok.includes('<span class="feed-glyph" aria-hidden="true">✓</span>') && ok.includes('<span class="st-text st-ok">Erfolgreich</span>'));
+  assert.ok(ok.includes('<span class="feed-glyph" aria-hidden="true">✓</span>') && ok.includes('<span class="st-text st-ok is-quiet">Erfolgreich</span>'));
   assert.ok(ok.includes('datetime="2026-09-30T12:16:00Z" title="30.09.2026 14:16">heute 14:16</time>'));
   assert.ok(ok.includes('<a class="row-sublink" href="#/kunden/33/geraete/513">PC-1</a>') && ok.includes('<a class="row-sublink" href="#/kunden/33">Muster GmbH</a>'));
   const cust = O.activityItemHtml(row(), C, now);

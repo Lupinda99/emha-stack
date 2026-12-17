@@ -278,7 +278,7 @@ async function renderRmmCustomers(query) {
     if (m.bkFail) return num(m.bkFail, hrefOf(c, "backup"), "fail", "Geräte mit fehlgeschlagener oder überfälliger Datensicherung");
     if (m.bkWarn) return num(m.bkWarn, hrefOf(c, "backup-warnung"), "warn", "Geräte mit Datensicherung mit Warnung");
     if (!x) return `<span class="muted">–</span>`;
-    return `<a href="#/kunden/${c.id}/rmm?abschnitt=datensicherung" class="st-text st-ok"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=datensicherung" class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${x.jobs}</a><span class="sr-only"> Jobs in Ordnung</span>`;
   };
   // Virenschutz: Geräte ohne wirksamen Schutz (✕), mit aktiver Bedrohung (✕ + Wort), sonst mit veralteten Signaturen (!), sonst „✓ n Geräte".
   const avCell = (c, m) => {
@@ -289,7 +289,7 @@ async function renderRmmCustomers(query) {
     if (hard.length) return hard.map((h) => `<div>${h}</div>`).join("");
     if (m.avOld) return num(m.avOld, hrefOf(c, "av-veraltet"), "warn", "Geräte mit veralteten Signaturen");
     if (!x) return `<span class="muted">–</span>`;
-    return `<a href="#/kunden/${c.id}/rmm?abschnitt=virenschutz" class="st-text st-ok"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
+    return `<a href="#/kunden/${c.id}/rmm?abschnitt=virenschutz" class="st-text st-ok is-quiet"><span aria-hidden="true">✓</span> ${x.devices}</a><span class="sr-only"> Geräte geschützt oder ohne Befund</span>`;
   };
   // Hardwarealter: Geräte über fünf Jahre je Kunde, die Zahl führt in die Gerätetabelle mit dem Filter. Die Spalte gibt es nur,
   // wenn irgendwo ein Anschaffungsdatum gepflegt ist; ohne Datum bei diesem Kunden steht ein Strich statt einer 0.
