@@ -1432,7 +1432,8 @@
   // zuletzt der Code selbst. Wer: „system“ und „dienst:<app>“ als Wort (W3, Protokoll in Klartext).
   const actionText = (code) => ACTION_LABELS[code] || (window.settingsProtokoll && window.settingsProtokoll.actionLabel ? window.settingsProtokoll.actionLabel(code) : code);
   const actorText = (actor) => (window.settingsProtokoll && window.settingsProtokoll.actorLabel ? window.settingsProtokoll.actorLabel(actor) : actor);
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer"], ["roles", "Rollen"], ["scope", "Kundenkreis"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["chat", "Kanäle"], ["billing", "Abrechnung"], ["notifications", "Benachrichtigungen"], ["tools", "Kundenstamm"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
+  // Filterwert ist ein Präfix (Server: action LIKE '<wert>%'): „rol“ fasst roles.* und rolle.katalog-ergaenzt.
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer"], ["rol", "Rollen"], ["scope", "Kundenkreis"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["chat", "Kanäle"], ["billing", "Abrechnung"], ["notifications", "Benachrichtigungen"], ["tools", "Kundenstamm"], ["m365", "Microsoft 365"], ["audit", "Zentrales Protokoll"]];
   // Prüfläufe der Hash-Kette („Zentrales Protokoll: Kette geprüft“) verdrängten die echten Änderungen:
   // standardmäßig ausgeblendet, per Schalter wieder da.
   let auditShowChecks = false;
