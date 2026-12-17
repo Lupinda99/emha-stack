@@ -75,7 +75,7 @@
   function wrapGroups(container, kids, groups) {
     // Verschieben nimmt einem Feld den Fokus. Der Dialog hat ihn aber schon ins erste Feld gesetzt
     // (stackDialog.open), bevor dieser Beobachter läuft — danach stand er auf <body> (doku „Zugang
-    // anlegen", „Gerät erfassen"). Also merken und zurückgeben.
+    // anlegen", „Gerät anlegen"). Also merken und zurückgeben.
     const focused = document.activeElement;
     const restore = focused && focused !== document.body && container.contains(focused) ? focused : null;
     for (const [start, end] of groups) {

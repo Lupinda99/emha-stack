@@ -400,7 +400,7 @@ async function openLabelsForDevices(customerId, deviceIds) {
 }
 
 // Anlegen/Bearbeiten-Dialog eines Datensatzes (herausgelöst aus renderRecordListSection, Abschluss-
-// Fixrunde 2): dieselbe Maske für die IT-Doku-Listen und für Kunde › Geräte („Gerät erfassen",
+// Fixrunde 2): dieselbe Maske für die IT-Doku-Listen und für Kunde › Geräte („Gerät anlegen",
 // „Bearbeiten" auf der Geräteseite). Die Auswahllisten kommen aus den Caches, die
 // loadRecordDialogCaches bzw. renderRecordListSection füllen. onSaved läuft nach dem Speichern.
 function openRecordEditDialog(rt, customerId, item, onSaved) {
@@ -688,7 +688,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   if (tabToken !== null && tabToken !== itDokuTabToken()) return;
   // Import/bulk-maintenance actions are each reached for once in a while (initial setup, an
   // occasional re-scan), not on every visit — tucked into a Werkzeuge dropdown so the header stays
-  // down to "+ Neuer Eintrag" for the record types where there'd otherwise be 3-4 buttons up top.
+  // down to "<Art> anlegen" for the record types where there'd otherwise be 3-4 buttons up top.
   // A record type with only one such action (just Excel-Import) keeps it as a plain button instead
   // — a one-item dropdown is just an extra click for no real decluttering benefit.
   const rtToolsItems = [
@@ -823,6 +823,8 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // im Mehr-Menü. Dieselben ids wie vorher — die Verdrahtung weiter unten findet sie dort per
   // getElementById, ohne zu wissen, wo sie stehen. Auf der VLAN-Seite bleibt alles, wie es war.
   const itDokuHost = !!container.closest("#itdoku-content") && !!document.getElementById("itdoku-tab-menu");
+  // Ein Wort je Aktion (Nachlauf W2): Knopf, Leerzustand und Dialogtitel sagen dasselbe „<Art> anlegen“.
+  const addLabel = ITDOKU_ADD_LABELS[rt.key] || (rt.entityLabel ? `${rt.entityLabel} anlegen` : "Eintrag anlegen");
   container.innerHTML = `
     <div class="mt-0 view-header rt-section-head">
       <div></div>
@@ -836,7 +838,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           itDokuHost
             ? ""
             : `${rtToolsItems.length > 1 ? toolsMenuHtml(rtToolsItems) : `<button class="btn btn-ghost" id="${rtToolsItems[0].id}">${escapeHtml(rtToolsItems[0].label)}</button>`}
-        <button class="btn btn-primary" id="rt-add-btn">+ Neuer Eintrag</button>`
+        <button class="btn btn-primary" id="rt-add-btn">${stackIcon("plus")} ${escapeHtml(addLabel)}</button>`
         }`
         }
       </div>
@@ -877,7 +879,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
               <h2>Noch keine ${escapeHtml(rt.tabLabel)}</h2>
               ${
                 meState.canWrite
-                  ? `<p>Leg den ersten Eintrag über „+ Neuer Eintrag" an${rt.key === "users" ? " oder importiere ihn" : ""}.</p>`
+                  ? `<p>Leg den ersten Eintrag über „${escapeHtml(addLabel)}“ an${rt.key === "users" ? " oder importiere ihn" : ""}.</p>`
                   : `<p>Hier ist noch nichts dokumentiert.</p>`
               }
             </div>`
@@ -902,7 +904,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   if (itDokuHost && meState.canWrite) {
     setItDokuTabActions({
       token: tabToken ?? undefined,
-      primary: { id: "rt-add-btn", label: ITDOKU_ADD_LABELS[rt.key] || "Eintrag anlegen" },
+      primary: { id: "rt-add-btn", label: addLabel },
       groupLabel: rt.navLabel || rt.tabLabel,
       items: rtToolsItems,
     });

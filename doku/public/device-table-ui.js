@@ -598,7 +598,7 @@ function dtToolbarHtml() {
         { label: "Doppel-Einträge finden", id: "dev-duplicates-btn" },
         { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
       ], { id: "dev-import", label: "Importieren" }) : ""}
-      ${mayWrite ? `<button type="button" class="btn btn-secondary" id="dev-add-btn">Gerät erfassen</button>` : ""}
+      ${mayWrite ? `<button type="button" class="btn btn-secondary" id="dev-add-btn">Gerät anlegen</button>` : ""}
       ${rmm && can("rmm.enrollment.manage") ? `<a class="btn btn-primary" href="#/kunden/${cid}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
       ${dtColumnCsvButtonsHtml()}
     </div>
@@ -682,7 +682,7 @@ function dtWireToolbar() {
       dtRenderTable();
     }, 250);
   });
-  // Pflege der Doku-Geräte (Abschluss-Fixrunde 2, D2): Gerät erfassen, Importe, Werkzeuge.
+  // Pflege der Doku-Geräte (Abschluss-Fixrunde 2, D2): Gerät anlegen, Importe, Werkzeuge.
   wireToolsMenu("dev-import");
   document.getElementById("dev-add-btn")?.addEventListener("click", () => openDeviceEditDialog(cid, null));
   document.getElementById("dev-scan-import-btn")?.addEventListener("click", () => dtStartFlow(renderScanImportStep1));
@@ -1047,7 +1047,7 @@ function dtRenderTable() {
       ${s.columns.map((k) => dtHeadCell(k, labels[k].label, labels[k].num)).join("")}
       <th class="row-menu-cell" scope="col"><span class="sr-only">Aktionen</span></th>
     </tr></thead>
-    <tbody>${rows.length ? rows.map(dtRowHtml).join("") : `<tr><td colspan="${colCount}"><div class="empty-state"><p>${empty}</p>${s.mode === "customer" && meState.canWrite && !s.items.length ? `<button type="button" class="btn btn-primary" data-dt-add>Erstes Gerät erfassen</button>` : ""}</div></td></tr>`}</tbody>`;
+    <tbody>${rows.length ? rows.map(dtRowHtml).join("") : `<tr><td colspan="${colCount}"><div class="empty-state"><p>${empty}</p>${s.mode === "customer" && meState.canWrite && !s.items.length ? `<button type="button" class="btn btn-primary" data-dt-add>Erstes Gerät anlegen</button>` : ""}</div></td></tr>`}</tbody>`;
   table.querySelectorAll("[data-dt-sort]").forEach((b) => b.addEventListener("click", () => dtSortBy(b.dataset.dtSort)));
   table.querySelector("[data-dt-add]")?.addEventListener("click", () => openDeviceEditDialog(s.customerId, null));
   if (s.segmentCounts) {

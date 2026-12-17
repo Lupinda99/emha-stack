@@ -189,7 +189,7 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   **Neuanmeldungen** (Freigeben oder Ablehnen) und eingegangenes **Inventar** (Prüfen oder Verwerfen).
 - **Werkzeugleiste** (beim Kunden): **Compliance-Bericht**, **Importieren** (Netzwerk-Scan / Re-Scan,
   Excel-Import, Excel-Mappe; Werkzeuge Doppel-Einträge finden und Gerätetypen aus MAC nachtragen),
-  **Gerät erfassen** und **Agent installieren**. Den kombinierten Geräte-Import (Windows/Scan/RMM)
+  **Gerät anlegen** und **Agent installieren**. Den kombinierten Geräte-Import (Windows/Scan/RMM)
   startest du im Kundenkopf unter **Mehr → Daten importieren**.
 - **Auswahlleiste**: Zeilen ankreuzen, dann steht oben „n Geräte ausgewählt“ mit den Sammelaktionen:
   **Skript oder Befehl starten …**, **Richtlinie (Geräterolle) zuweisen …**, **Tags vergeben …**,

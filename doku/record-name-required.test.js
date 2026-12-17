@@ -1,5 +1,5 @@
 "use strict";
-// Nachlauf Design-Welle 2 (Live-Prüfung): „Gerät erfassen“, „Benutzer anlegen“ und „Zugang anlegen“ dürfen
+// Nachlauf Design-Welle 2 (Live-Prüfung): „Gerät anlegen“, „Benutzer anlegen“ und „Zugang anlegen“ dürfen
 // ohne Name bzw. Bezeichnung nichts anlegen. Server: ablehnender Schritt im POST vor dem Speichern
 // (Bauregel 16); Formular: das Namensfeld ist required (Meldung am Feld über dialog.js).
 // Importe, Agent und Kunden-Starter schreiben über insertRecordRow bzw. eigene INSERTs und sind davon
