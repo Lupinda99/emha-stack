@@ -72,7 +72,7 @@ Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“
 
 In der Dokumentation bestimmt das Recht **„RMM ansehen“**, was die Seitenleiste und die Kundenseite
 zeigen: Ohne es bleiben in der Seitenleiste nur Kunden, Fristen, Favoriten, Zuletzt besucht, Änderungsverlauf und Dokumentations-Einstellungen, und
-am Kunden fehlen die Reiter Patching, Alarme und Aktivitäten sowie der Knopf RMM-Einstellungen. Der
+am Kunden fehlen die Reiter Patching, Alarme und Aktivitäten sowie der Eintrag RMM-Einstellungen im Mehr-Menü. Der
 Reiter **Software** (beim Kunden, im RMM-Dashboard und am Gerät) braucht zusätzlich „Software-Bestand
 ansehen“. Die Symbole und Menüpunkte auf der Geräteseite (Fernsteuerung, Terminal, Skripte, Dateien,
 Aufwecken, Nach Updates suchen, Nachricht an Benutzer, Neustart, Wartungsmodus …) gibt es jeweils nur

@@ -1116,7 +1116,7 @@ function moreMenuItemHtml(it) {
   if (it.group) return `<div class="menu-label" role="presentation">${escapeHtml(it.group)}</div>`;
   const cls = `menu-item${it.danger ? " is-danger" : ""}`;
   if (it.href) {
-    return `<a class="${cls}" role="menuitem" href="${escapeHtml(it.href)}"${it.id ? ` id="${it.id}"` : ""}${
+    return `<a class="${cls}" role="menuitem" href="${escapeHtml(it.href)}"${it.id ? ` id="${it.id}"` : ""}${it.current ? ` aria-current="page"` : ""}${
       it.newTab ? ` target="_blank" rel="noopener"` : ""
     }>${escapeHtml(it.label)}</a>`;
   }

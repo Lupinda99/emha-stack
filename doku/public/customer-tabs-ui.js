@@ -3,7 +3,7 @@
 //
 // Jede Kundenseite (Überblick, Geräte, Patching, Software, Alarme, Aktivitäten, IT-Doku, Tickets und die
 // RMM-Einstellungen) bekommt denselben Rahmen: EIN .page-head mit Symbol, Kundenname, Nummer, Stern,
-// Einleitung und den Knöpfen RMM-Einstellungen · Bearbeiten · ⋯ Mehr, darunter <nav class="tabs">
+// Einleitung und den Knöpfen Bearbeiten · ⋯ Mehr (darin RMM-Einstellungen), darunter <nav class="tabs">
 // aus dokuNav.CUSTOMER_TABS (mit Zahlen an Geräte und Alarme), darunter der Inhalt der jeweiligen Ansicht — die eingebettete Seite
 // baut ihren eigenen Kopf nicht mehr selbst (Vorbild withRmmTabs in rmm-fleet-ui.js, das dieselbe
 // Trennung für die RMM-Seiten schon macht; hier zusätzlich der Kundenkopf selbst, weil er für
@@ -68,13 +68,16 @@ function customerRelatedHtml(customer) {
 }
 
 // Kopf der Kundenseite (.page-head): Pfad, Symbol, Name mit Nummer und Stern, Einleitung (die Notiz),
-// rechts RMM-Einstellungen (Adresse #/kunden/:id/rmm, kein Reiter mehr), Bearbeiten und das Mehr-Menü
+// rechts Bearbeiten und das Mehr-Menü, in dem als erster Eintrag RMM-Einstellungen steht (Adresse #/kunden/:id/rmm, kein Reiter)
 // (Vertrag Punkt 3 der Welle-1-Entscheidungen: Daten importieren, Alles exportieren, Änderungsverlauf,
 // Notfallblatt, Kunde abbauen, Kunde löschen). Bereichs-Knöpfe (Geräte, Assets, Dokumente, VLANs …)
 // stehen nicht hier — das sind die Reiter selbst.
 function customerHeaderHtml(customer) {
   const id = customer.id;
+  const rmmActive = customerTabsActive === "rmm";
   const items = [
+    // Selten gebraucht, aber nur hier erreichbar (kein Reiter): Knopf-Inventar W3 – aus dem Kopf ins Mehr-Menü.
+    ...(can("rmm.view") ? [{ label: "RMM-Einstellungen", href: `#/kunden/${id}/rmm`, current: rmmActive }, { sep: true }] : []),
     // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
     ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
@@ -85,7 +88,6 @@ function customerHeaderHtml(customer) {
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
   ];
   const page = window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive);
-  const rmmActive = customerTabsActive === "rmm";
   return pageHeadHtml({
     crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${id}`], page ? page.label : "Kunde"],
     title: customer.name, cls: "customer-view-header", icon: rmmIcon("building", 20),
@@ -93,7 +95,6 @@ function customerHeaderHtml(customer) {
             <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>`,
     intro: customer.notes || undefined, belowHtml: customerRelatedHtml(customer),
     actions: `
-        ${can("rmm.view") ? `<a class="btn btn-ghost" href="#/kunden/${id}/rmm"${rmmActive ? ' aria-current="page"' : ""}>${rmmIcon("gear", 16)} RMM-Einstellungen</a>` : ""}
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
         ${toolsMenuHtml(items, { id: "ctabs" })}`,
   });
@@ -203,7 +204,7 @@ function renderCustomerHeaderAndTabs() {
   head.classList.add("customer-view-header");
   if (rescued.length) {
     const actions = head.querySelector(".page-actions");
-    // Vor den Rahmen-eigenen Aktionen (RMM-Einstellungen/Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
+    // Vor den Rahmen-eigenen Aktionen (Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
     // (Schrank/Datensatz anlegen, Richtlinie bearbeiten …) bleibt die auffälligste.
     for (let i = rescued.length - 1; i >= 0; i--) actions.prepend(rescued[i]);
   }
