@@ -342,16 +342,16 @@ untereinander.
 **Der Kopf** zeigt den Pfad (Service Desk › Umfang der zuletzt geöffneten Liste › T-1035), den
 Titel mit einem schmalen Streifen für den SLA-Zustand und dahinter den **Stern** (Favorit).
 Darunter steht die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen nur
-der nächste Schritt (**Abschließen**; bei einem gelösten Ticket **Schließen**, bei einem
+der nächste Schritt (**Lösen**; bei einem gelösten Ticket **Schließen** als Hauptknopf, bei einem
 geschlossenen **Wieder öffnen**) und das Menü **Aktionen**. Dort stehen oben **Tätigkeit
 erfassen**, **Zeit messen** und **Kommentar schreiben**, darunter alles Seltenere.
 
 **Die Spalten:**
 
 - **Links** die **Eigenschaften** (Status, Zuständig, Gruppe, Priorität, Kunde, Ansprechpartner,
-  Vertrag mit Restkontingent, Gerät, Projekt, Tags, SLA-Rest; sie speichern sofort), bei Kunden
-  mit Portal die Karte **Im Kundenportal** und die **Details** (Melder, Kategorie, Quelle,
-  Zeitpunkte) samt den SLA-Fristen.
+  Gerät, Projekt, Tags; sie speichern sofort), bei Kunden mit Portal die Karte **Im Kundenportal**
+  und die **Details** (Melder, Kategorie, Quelle, Zeitpunkte, Vertrag mit Restkontingent) samt den
+  SLA-Fristen. SLA und Vertrag stehen außerdem in der Statuszeile des Kopfs, sonst nirgends.
 - **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
   **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
 - **Rechts** bei einem Ticket mit Gerät zuerst die Karte **Gerät** (siehe [Gerät im Ticket](#geraet-im-ticket)),
@@ -376,7 +376,7 @@ Aktionsleiste mit **Tätigkeit erfassen**, **Kommentar**, dem nächsten Schritt 
 5. **Zeit erfassen**: das Formular unter **Tätigkeiten** in der Mitte, Minuten, abrechenbar ja oder
    nein, kurze Beschreibung. Oder über **Aktionen → Zeit messen** die Stoppuhr starten.
    „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst beim Absenden.
-6. **Lösen**: der Knopf **Abschließen** im Kopf. Der Melder bekommt die Lösungsmeldung, sofern
+6. **Lösen**: der Knopf **Lösen** im Kopf (Status **Gelöst**). Der Melder bekommt die Lösungsmeldung, sofern
    Mailversand eingerichtet ist.
 
 Das Menü **Aktionen** bündelt den Rest: Beobachten, Bearbeiten, Termin planen, Reisezeit, Material,
@@ -603,7 +603,7 @@ je Ticket, nur der Melder, siehe [Kundenportal einrichten](kapitel:kundenportal-
 Damit der Kunde daran erinnert wird und du die Zahlen im Blick hast, gibt es:
 
 - **Abfrage per Mail.** Unter **Kunden → Kunde bearbeiten** schaltest du je Kunde
-  **„Zufriedenheitsabfrage per Mail nach Abschluss“** ein (Vorgabe: aus). Schließt du dann ein
+  **„Zufriedenheitsabfrage per Mail nach dem Schließen“** ein (Vorgabe: aus). Schließt du dann ein
   Ticket, bekommt der Ansprechpartner des Tickets eine Mail mit Ticketnummer, Betreff und Link ins
   Portal. Bedingung: der Kunde hat das Portal, der Ansprechpartner hat Zugang und hat die Mails
   unter „Mein Profil“ nicht abgeschaltet, und das Ticket ist im Portal sichtbar. Höchstens **eine

@@ -3135,7 +3135,11 @@ function wireInlineEditing() {
 function nextStatusOf(t) {
   return t.status === "geloest" ? { status: "geschlossen", label: "Schließen" }
     : t.status === "geschlossen" ? { status: "offen", label: "Wieder öffnen" }
-    : { status: "geloest", label: "Abschließen" };
+    : { status: "geloest", label: "Lösen" };
+}
+// „Lösen“ benachrichtigt den Melder (Server: nur beim Wechsel auf „gelöst“); Unterzeile nur, wenn eine Mail wirklich ginge.
+function nextStatusHintHtml(t) {
+  return nextStatusOf(t).status === "geloest" && t.reporterEmail && meta.mail && meta.mail.outbound ? `<span class="menu-hint">Melder wird benachrichtigt</span>` : "";
 }
 function detailBarHtml(t, timerRunning) {
   const next = nextStatusOf(t);
@@ -3143,7 +3147,7 @@ function detailBarHtml(t, timerRunning) {
   // der Statusschritt wandern ins Menü (.is-phone, styles.css) — Live-Check 2026-10-01, B6.
   const moreItems = `
     <button type="button" class="menu-item is-phone" role="menuitem" data-bar="comment">${MAIL_ICON} Kommentar</button>
-    <button type="button" class="menu-item is-phone" role="menuitem" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
+    <button type="button" class="menu-item is-phone" role="menuitem" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}${nextStatusHintHtml(t)}</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
     <button type="button" class="menu-item" role="menuitem" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
@@ -3307,7 +3311,12 @@ async function renderTicketDetail(id) {
     fav: `ticket:${t.id}`,
     status: ticketStatusLineHtml(t),
     related: ticketRelatedHtml(t),
-    secondary: { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"` },
+    // Gelöst: „Schließen“ ist der eine nächste Schritt und damit die Hauptaktion; sonst bleibt „Lösen“ zweitrangig
+    // (der Hauptknopf der Akte ist „Erfassen“ im Tätigkeitsformular, Knopf-Runde 2026-12-01).
+    ...(() => {
+      const btn = { id: "hdr-close", label: next.label, icon: next.status === "offen" ? "" : CHECK_ICON, attrs: `data-status="${next.status}"${t.reporterEmail && meta.mail && meta.mail.outbound && next.status === "geloest" ? ' title="Der Melder wird benachrichtigt"' : ""}` };
+      return next.status === "geschlossen" ? { primary: btn } : { secondary: btn };
+    })(),
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning }),
     menuLabel: "Aktionen",
   });
@@ -3354,14 +3363,12 @@ async function renderTicketDetail(id) {
                 <option value="">— kein —</option>
                 ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
               </select></dd>` : ""}
-            <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
             <dt>Gerät</dt><dd class="prop-inline">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "wechseln" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</dd>
             ${projectFactHtml(t)}
             <dt id="tag-bar-label">Tags</dt><dd class="fact-tags">
               <span class="tags" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
               ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
             </dd>
-            <dt>SLA-Rest</dt><dd>${slaCell(t)}${t.sla && t.sla.calendar === "business" ? ' <span class="muted">(Geschäftszeit)</span>' : ""}</dd>
           </dl>
         </section>
         ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" data-fold="portal"${handyFold} aria-labelledby="h-portal">
@@ -3386,6 +3393,7 @@ async function renderTicketDetail(id) {
             <dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "st-text st-crit" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd>
             ${t.resolvedAt ? `<dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd>` : ""}
             ${t.closedAt ? `<dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd>` : ""}
+            <dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</dd>
             ${t.contract && t.contract.usage ? `<dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd>` : ""}
           </dl>
           <h3 class="kv-heading">SLA</h3>
@@ -3654,7 +3662,7 @@ async function renderTicketDetail(id) {
     // springt die Ansicht zur Liste, und sie fehlte im Leistungsnachweis.
     const actForm = document.getElementById("act-form");
     const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
-    if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
+    if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem " + closeVerb + "? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: `Trotzdem ${closeVerb}` }))) return false;
     // Problem-Ticket (Paket D2): offene Einzelfälle nur auf ausdrückliche Rückfrage mitlösen. „Nein“
     // bricht nicht ab — dann wird nur dieses Ticket gelöst bzw. geschlossen.
     const openChildren = (t.children || []).filter((c) => c.status !== "geloest" && c.status !== "geschlossen");
@@ -4383,7 +4391,7 @@ function openCustomerDialog(existing) {
       </div>
       ${field(`<label for="cu-notes">Notizen</label>`, `<textarea id="cu-notes" rows="3" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       ${existing ? `<div class="field">
-        <label class="switch-line"><input type="checkbox" role="switch" id="cu-csat" aria-describedby="cu-csat-hint" ${c.csatEnabled ? "checked" : ""}> <span>Zufriedenheitsabfrage per Mail nach Abschluss</span></label>
+        <label class="switch-line"><input type="checkbox" role="switch" id="cu-csat" aria-describedby="cu-csat-hint" ${c.csatEnabled ? "checked" : ""}> <span>Zufriedenheitsabfrage per Mail nach dem Schließen</span></label>
         <p class="muted text-xs" id="cu-csat-hint">Beim Schließen eines Tickets bekommt der Ansprechpartner mit Portalzugang eine Mail mit Link zur Bewertung im Kundenportal (höchstens eine je Ticket und je Kontakt in 7 Tagen). Vorgabe: aus.</p>
       </div>` : ""}
       <p class="field-error form-error" hidden></p>
