@@ -26,26 +26,34 @@ function onboardingSlotHtml() {
     </section>`;
 }
 
+// Zeilenaktionen eines Schritts: ein sichtbarer Knopf, der Rest im Zeilenmenü (siehe unten).
 function onboardingActionsHtml(s, editable) {
   if (!editable) return "";
-  const parts = [];
   const href = lifecycleHref(s.link);
-  if (s.mode === "run" && s.state !== "done") parts.push(`<button type="button" class="btn btn-secondary btn-sm" data-onb-run="${s.key}">Ausführen</button>`);
-  if (s.mode === "check" && s.state !== "done" && (s.app || s.key === "stammdaten" || s.key === "kontakte")) parts.push(`<button type="button" class="btn btn-ghost btn-sm" data-onb-run="${s.key}">Prüfen</button>`);
-  if (href) parts.push(`<a class="btn btn-ghost btn-sm" href="${escapeHtml(href)}">Öffnen</a>`);
-  else if (s.link && s.link.local && s.state !== "done") parts.push(`<button type="button" class="btn btn-ghost btn-sm" data-onb-local="${escapeHtml(s.link.local)}">${escapeHtml(s.link.label || "Öffnen")}</button>`);
-  if (s.mode !== "check" && s.state === "open") {
-    if (s.mode === "open") parts.push(`<button type="button" class="btn btn-ghost btn-sm" data-onb-mark="${s.key}" data-state="done">Abhaken</button>`);
-    if (s.skippable) parts.push(`<button type="button" class="btn btn-ghost btn-sm" data-onb-mark="${s.key}" data-state="skipped">Überspringen</button>`);
-  }
-  if (s.mode !== "check" && s.state !== "open") parts.push(`<button type="button" class="btn btn-ghost btn-sm" data-onb-mark="${s.key}" data-state="open">Wieder öffnen</button>`);
-  return `<span class="cluster">${parts.join("")}</span>`;
+  const open = s.state !== "done";
+  const cls = (c) => (c ? ` class="${c}"` : "");
+  const button = (attrs, text, lead) => ({ lead, html: (c) => `<button type="button"${cls(c)} ${attrs}>${text}</button>` });
+  const acts = [];
+  if (s.mode === "run" && open) acts.push(button(`data-onb-run="${s.key}"`, "Ausführen", "btn btn-secondary btn-sm"));
+  if (href) acts.push({ lead: open ? "btn btn-ghost btn-sm" : "", html: (c) => `<a${cls(c)} href="${escapeHtml(href)}">Öffnen</a>` });
+  else if (s.link && s.link.local && open) acts.push(button(`data-onb-local="${escapeHtml(s.link.local)}"`, escapeHtml(s.link.label || "Öffnen"), "btn btn-ghost btn-sm"));
+  if (s.mode === "check" && open && (s.app || s.key === "stammdaten" || s.key === "kontakte")) acts.push(button(`data-onb-run="${s.key}"`, "Prüfen", ""));
+  if (s.mode === "open" && s.state === "open") acts.push(button(`data-onb-mark="${s.key}" data-state="done"`, "Abhaken", ""));
+  if (s.mode !== "check" && s.state === "open" && s.skippable) acts.push(button(`data-onb-mark="${s.key}" data-state="skipped"`, "Überspringen", ""));
+  if (s.mode !== "check" && s.state !== "open") acts.push(button(`data-onb-mark="${s.key}" data-state="open"`, "Wieder öffnen", ""));
+  // Der erste Eintrag mit Stufe ist der eine sichtbare Knopf (die nächste sinnvolle Handlung); alles Seltene
+  // steht im Zeilenmenü (⋯, shared/row-menu.js). Die Knöpfe bleiben im Markup (data-row-actions, unsichtbar):
+  // die Handler in wireOnboarding gelten unverändert.
+  const lead = acts[0] && acts[0].lead ? acts[0] : null;
+  const menu = acts.filter((x) => x !== lead).map((x) => x.html(""));
+  const menuBtn = menu.length && typeof window !== "undefined" && window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Weitere Aktionen: ${s.label}`) : "";
+  return `<span class="cluster">${lead ? lead.html(lead.lead) : ""}${menu.length ? `${menuBtn}<div data-row-actions hidden>${menu.join("")}</div>` : ""}</span>`;
 }
 
 function onboardingTableHtml(v, editable) {
   return `<div class="table-wrap"><table class="data-table is-compact is-cards onboarding-table"><caption class="sr-only">Schritte der Einrichtung</caption>
       <thead><tr><th scope="col">Schritt</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${v.steps.map((s) => `<tr>
+      <tbody>${v.steps.map((s) => `<tr data-row-menu="">
         <td data-label="Schritt" data-card="title"><strong>${escapeHtml(s.label)}</strong>${s.required ? ' <span class="muted small">· Pflicht</span>' : ""}<br><span class="muted small">${escapeHtml(s.hint || "")}</span></td>
         <td data-label="Zustand"><span class="${ONB_BADGE[s.state] || "badge"}">${escapeHtml(`${s.sign} ${s.stateWord}`)}</span>${s.detail ? `<br><span class="small">${escapeHtml(s.detail)}</span>` : ""}${s.doneAt ? `<br><span class="muted small">${escapeHtml(fmtDate(s.doneAt))}${s.by ? ` · ${escapeHtml(s.by)}` : ""}</span>` : ""}</td>
         <td data-label="Aktionen" class="no-print">${onboardingActionsHtml(s, editable)}</td>
@@ -53,18 +61,32 @@ function onboardingTableHtml(v, editable) {
     </table></div>`;
 }
 
+// Offen/zu der Schrittliste überlebt das Neuzeichnen nach „Ausführen“, „Abhaken“ usw.
+let onboardingStepsOpen = false;
+
 function renderOnboarding(c, v) {
   const body = document.getElementById("onboarding-body");
   const note = document.getElementById("onboarding-note");
   if (!body) return;
   const editable = can("customers.bearbeiten");
   if (note) note.textContent = v.complete ? "" : `${v.progress.done} von ${v.progress.total} Schritten erledigt`;
+  const showSteps = v.complete ? false : onboardingStepsOpen;
+  // Eine Zeile: Fortschritt, was als Pflicht noch fehlt, ein Knopf zum Fortsetzen. Die neun Schritte klappen darunter auf.
+  const requiredOpen = v.steps.filter((x) => x.required && x.state === "open").map((x) => x.label);
   const head = v.complete
-    ? `<p><span class="badge st-ok">✓ Einrichtung abgeschlossen</span> <span class="muted small">${v.completedAt ? `am ${escapeHtml(fmtDay(v.completedAt))}` : ""}${v.completedBy ? ` · ${escapeHtml(v.completedBy)}` : ""}</span>
+    ? `<p class="onb-line"><span class="badge st-ok">✓ Einrichtung abgeschlossen</span> <span class="muted small">${v.completedAt ? `am ${escapeHtml(fmtDay(v.completedAt))}` : ""}${v.completedBy ? ` · ${escapeHtml(v.completedBy)}` : ""}</span>
         <button type="button" class="btn btn-ghost btn-sm no-print" id="onboarding-toggle" aria-expanded="false" aria-controls="onboarding-steps">Schritte anzeigen</button></p>`
-    : `<p class="muted small">Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
-       ${editable ? '<p class="no-print"><button type="button" class="btn btn-secondary btn-sm" id="onboarding-check">Alle prüfen</button></p>' : ""}`;
-  body.innerHTML = `${head}<div id="onboarding-steps"${v.complete ? " hidden" : ""}>${onboardingTableHtml(v, editable)}</div>`;
+    : `<div class="onb-line">
+        <progress class="onb-progress" max="${v.progress.total}" value="${v.progress.done}" aria-label="Fortschritt der Einrichtung">${v.progress.done} von ${v.progress.total}</progress>
+        <span class="muted small onb-next">${requiredOpen.length ? `Pflicht offen: ${requiredOpen.map(escapeHtml).join(", ")}` : "Pflichtschritte erledigt — Weiteres nach Bedarf."}</span>
+        <button type="button" class="btn btn-secondary btn-sm no-print" id="onboarding-toggle" aria-expanded="${showSteps}" aria-controls="onboarding-steps">${showSteps ? "Schritte ausblenden" : "Einrichtung fortsetzen"}</button>
+      </div>`;
+  const steps = `<div id="onboarding-steps"${showSteps ? "" : " hidden"}>
+      <p class="muted small">Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
+      ${editable && !v.complete ? '<p class="no-print"><button type="button" class="btn btn-ghost btn-sm" id="onboarding-check">Alle prüfen</button></p>' : ""}
+      ${onboardingTableHtml(v, editable)}
+    </div>`;
+  body.innerHTML = `${head}${steps}`;
   wireOnboarding(c);
 }
 
@@ -100,8 +122,10 @@ function wireOnboarding(c) {
     const steps = document.getElementById("onboarding-steps");
     const open = steps.hidden;
     steps.hidden = !open;
+    onboardingStepsOpen = open;
     ev.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
-    ev.currentTarget.textContent = open ? "Schritte ausblenden" : "Schritte anzeigen";
+    const finished = !document.querySelector(".onb-progress");
+    ev.currentTarget.textContent = open ? "Schritte ausblenden" : finished ? "Schritte anzeigen" : "Einrichtung fortsetzen";
   });
   document.getElementById("onboarding-check")?.addEventListener("click", async (ev) => {
     busy(ev.currentTarget, true);

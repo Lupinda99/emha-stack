@@ -847,6 +847,7 @@ function wireStarterInvites(c, contacts) {
 
 async function renderCustomerDetail(id) {
   fristenKpiTile = null;
+  onboardingStepsOpen = false;
   let data;
   try {
     data = await api(`/api/customers/${encodeURIComponent(id)}`);
@@ -937,7 +938,6 @@ async function renderCustomerDetail(id) {
     </section>
     <div class="detail-layout">
       <div class="stack">
-        ${paused || c.purgedAt || c.mergedInto ? "" : onboardingSlotHtml()}
         <section class="card" data-fold="contacts">
           <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt || !can("customers.kontakte") ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
@@ -955,6 +955,8 @@ async function renderCustomerDetail(id) {
               </tr>`).join("")}</tbody>
             </table></div>`}
         </section>
+
+        ${paused || c.purgedAt || c.mergedInto ? "" : onboardingSlotHtml()}
 
         ${paused ? "" : fristenCardHtml()}
 
