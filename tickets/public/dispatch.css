@@ -106,8 +106,9 @@
   /* Karten, Listen und Einträge der Tagesliste nie breiter als die Spalte; lange Texte
      (Abwesenheit mit Vertretung, Kundennamen) brechen um statt zu überlaufen. */
   .disp-mobile-tech, .disp-mobile-list, .disp-mobile-item { grid-template-columns: minmax(0, 1fr); min-width: 0; }
-  .disp-mobile-tech :where(h3), .disp-mobile-tech :where(p), .disp-mobile-tech :where(.badge) { overflow-wrap: anywhere; white-space: normal; }
-  .disp-mobile-tech { display: grid; gap: var(--space-2); }
+  /* overflow-wrap erbt: Überschrift und Absätze brechen über die Karte, ohne Regel auf rohe Elemente. */
+  .disp-mobile-tech { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
+  .disp-mobile-tech .badge { white-space: normal; }
   .disp-mobile-tech h3 { margin: 0; font-size: var(--fs-md); }
   .disp-mobile-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
   .disp-mobile-item { display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); }
