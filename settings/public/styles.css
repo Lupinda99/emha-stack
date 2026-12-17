@@ -235,3 +235,10 @@
   .su-col-email, .su-col-login, .su-col-user { display: none; }
   .su-search { flex-basis: 100%; max-width: none; }
 }
+
+/* Unternehmen › Eigene freie Tage: Beschriftung über dem Feld (Von/Bis hingen links neben dem Datumsfeld und
+   wurden überdeckt), Luft über der Gruppe und über „Freien Tag hinzufügen“. */
+fieldset.field-group:has(> #free-days) { margin-top: var(--space-5); }
+[data-free-day] { align-items: end; }
+[data-free-day] .field > label { display: grid; gap: var(--space-1); }
+#free-days + .toolbar { margin-top: var(--space-3); }
