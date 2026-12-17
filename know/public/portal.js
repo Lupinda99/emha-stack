@@ -128,7 +128,7 @@
       grid.innerHTML = `<div class="empty-state portal-empty">
         <h2>Dein Portal ist noch leer</h2>
         <p>Leg Bereiche an und sammle darin, was du oft brauchst: Einträge, Links, Notizen und gespeicherte Suchen. Beim Anlegen wählst du, ob ein Bereich nur für dich ist oder mit allen Kollegen geteilt wird.</p>
-        <button type="button" class="btn btn-primary" id="portal-empty-add">+ Bereich anlegen</button>
+        <button type="button" class="btn btn-secondary" id="portal-empty-add">${stackIcon("plus", 16)} Bereich anlegen</button>
       </div>`;
       document.getElementById("portal-empty-add").addEventListener("click", addSection);
     } else {

@@ -963,7 +963,7 @@ async function openCustomersDialog() {
   const overlay = openDialog(`
     <h2>Kunden verwalten</h2>
     <div class="toolbar">
-      <label class="switch-line"><input type="checkbox" role="switch" id="customers-show-inactive"> Inaktive anzeigen (<span id="customers-inactive-count">0</span>)</label>
+      <label class="switch-line"><input type="checkbox" role="switch" id="customers-show-inactive"> <span>Inaktive anzeigen (<span id="customers-inactive-count">0</span>)</span></label>
     </div>
     <div id="customers-list"></div>
     <form id="customer-add-form" class="field-group mt-4">
