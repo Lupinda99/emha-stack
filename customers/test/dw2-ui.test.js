@@ -47,3 +47,14 @@ test("Zustände nutzen die Leiter .st-* (SY-04)", () => {
   assert.doesNotMatch(all, /badge-(ok|warn|danger)|status-(ok|warn|fail|unknown)|is-(critical|warning)\b/);
   assert.match(read("app.js"), /TONE_STATE = \{ danger: "st-crit"/);
 });
+
+test("Review-Nachzug: Import-Aktionszeile ist Flex, Diff-Werte in Textfarbe, Druck lässt Diffs stehen, Dateifeld wird markiert", () => {
+  const css = read("styles.css");
+  assert.match(css, /\.actions-start \{ display: flex; flex-wrap: wrap;[^}]*gap: var\(--space-2\)/);
+  assert.match(css, /\.change-diff \.diff-table td \{ color: var\(--text\); \}/);
+  assert.match(css, /\.fold:not\(\[open\]\):not\(\.change-diff\) \{ display: none; \}/);
+  assert.match(read("app.js"), /fieldError\(form, "Bitte eine CSV-Datei wählen\.", "im-file"\)/);
+  assert.match(read("app.js"), /fieldError\(form, "Die Datei ist größer als 2 MB\.", "im-file"\)/);
+  assert.match(read("akte.js"), /fieldError\(form, "Bitte eine CSV-Datei wählen\.", "ci-file"\)/);
+  assert.match(read("akte.js"), /fieldError\(form, "Die Datei ist größer als 2 MB\.", "ci-file"\)/);
+});

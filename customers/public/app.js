@@ -1938,8 +1938,8 @@ async function renderImport() {
   async function send(dryRun) {
     stackDialog.clearFieldError(form);
     const file = fileInput.files && fileInput.files[0];
-    if (!file) { stackDialog.fieldError(form, "Bitte eine CSV-Datei wählen."); return; }
-    if (file.size > 2 * 1024 * 1024) { stackDialog.fieldError(form, "Die Datei ist größer als 2 MB."); return; }
+    if (!file) { stackDialog.fieldError(form, "Bitte eine CSV-Datei wählen.", "im-file"); return; }
+    if (file.size > 2 * 1024 * 1024) { stackDialog.fieldError(form, "Die Datei ist größer als 2 MB.", "im-file"); return; }
     report.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Import läuft …</span><div class="skeleton-line"></div></div>`;
     try {
       const text = await file.text();
