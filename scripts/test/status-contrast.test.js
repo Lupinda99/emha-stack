@@ -50,6 +50,13 @@ const SURFACE2 = percent(css, /--surface-2:\s*color-mix\(in srgb, var\(--text\) 
 // Eichung: die frühere doku-Pille .sev-warning (18 % Warnfarbe über der Karte) gibt es seit SY-04 nicht mehr (Schwere = .badge.st-warn).
 const PILL = 0.18;
 
+// Der Rumpf einer Regel aus tokens.css: vom Selektor am Zeilenanfang bis zur schließenden Klammer.
+const ruleBody = (selector) => {
+  const at = css.indexOf(`\n${selector} {`);
+  assert.ok(at >= 0, `Regel ${selector} nicht gefunden`);
+  return css.slice(at, css.indexOf("}", at));
+};
+
 // --- Rechnung ----------------------------------------------------------------------------------------------------------
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const channel = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
@@ -120,6 +127,33 @@ test("Weißer Text auf gefüllten Flächen bleibt lesbar: --accent-solid und --d
   }
 });
 
+// --- Etikett mit Stufe (.badge.st-warn / .badge.st-crit): Schrift auf der eigenen getönten Fläche über der Karte -----------
+// Seit SY-04 trägt die Schwere in doku (früher Pille .sev-warning) und überall sonst die Etikett-Leiter. Gelesen wird aus der
+// .badge-Regel in tokens.css: Fläche = --state mit n % über der Karte, Schrift hell = m % --state + Rest --text, dunkel = --state.
+const badgeRule = ruleBody(".badge");
+const BADGE_TINT = percent(badgeRule, /background:\s*color-mix\(in srgb, var\(--state\) (\d+)%, transparent\)/, ".badge-Fläche");
+const BADGE_TEXT_LIGHT = percent(css, /\n\.badge \{ color: color-mix\(in srgb, var\(--state\) (\d+)%, var\(--text\)\); \}/, ".badge-Schrift (hell)");
+function badgeOnCard(block, stateToken, theme) {
+  const state = rgb(token(block, stateToken));
+  const text = rgb(token(block, "text"));
+  const card = rgb(token(block, "card"));
+  const fg = theme === "hell" ? over(state, BADGE_TEXT_LIGHT, text) : state;
+  return ratio(fg, over(state, BADGE_TINT, card));
+}
+
+test("Etikett .badge.st-warn und .badge.st-crit: Schrift auf der eigenen Tönung über der Karte mindestens 4,5:1, hell und dunkel", (t) => {
+  assert.match(css, /\.badge\.st-warn[^{]*\{\s*--state:\s*var\(--warn\)/);
+  assert.match(css, /\.badge\.st-crit[^{]*\{\s*--state:\s*var\(--danger\)/);
+  assert.match(css, /:root\[data-theme="dark"\] \.badge \{ color: var\(--state\); \}/);
+  for (const theme of ["hell", "dunkel"]) {
+    for (const [cls, name] of [["st-warn", "warn"], ["st-crit", "danger"]]) {
+      const r = badgeOnCard(THEMES[theme].block, name, theme);
+      t.diagnostic(`${theme} .badge.${cls}: ${r.toFixed(2)}:1`);
+      assert.ok(r >= AA, `${theme}: .badge.${cls} (--${name}) auf Karte: ${r.toFixed(2)}:1`);
+    }
+  }
+});
+
 test("Die Befunde stehen noch dort, wo der Test sie sucht: die Regeln in der doku-CSS", () => {
   assert.match(dokuCss, /\.cmd-success \.cmd-status\s*\{\s*color:\s*var\(--success\)/);
   assert.match(dokuCss, /\.cmd-queued \.cmd-status[^{]*\{\s*color:\s*var\(--accent\)/);
@@ -143,12 +177,7 @@ const washOf = (block, name) => {
   assert.ok(m, `Token --${name} (rgba) fehlt`);
   return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha: Number(m[4]) };
 };
-// Der Rumpf einer Regel aus tokens.css: vom Selektor am Zeilenanfang bis zur schließenden Klammer.
-const ruleBody = (selector) => {
-  const at = css.indexOf(`\n${selector} {`);
-  assert.ok(at >= 0, `Regel ${selector} nicht gefunden`);
-  return css.slice(at, css.indexOf("}", at));
-};
+
 // Die Flächen, auf denen eine Zahl der Seitenleiste liegt: die Leiste (--card), der Eintrag unter dem Zeiger, der aktive Eintrag.
 function navSurfaces(block) {
   const card = rgb(token(block, "card"));
