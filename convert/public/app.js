@@ -75,6 +75,9 @@ function route() {
   const id = location.hash.replace(/^#\/?/, "");
   const tool = TOOLS.find((t) => t.id === id);
   if (tool) tool.render();
+  // Eine Werkzeug-Adresse, die es nicht gibt (Tippfehler, altes Lesezeichen): Hinweis und Rückfall auf die
+  // Übersicht (RA-01). Sprungmarken wie „#view“ (Skip-Link) sind keine Werkzeug-Adressen.
+  else if (/^#\/./.test(location.hash)) stackShell.unknownRoute({ home: "#/", render: renderHome });
   else renderHome();
 }
 
