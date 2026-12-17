@@ -224,10 +224,17 @@
    Padding des Pfades selbst liegen; negative Ränder halten die Zeilenhöhe und den Abstand zum Titel unverändert. */
 @media (max-width: 640px) {
   .view-header .crumb { padding-block: 13px; margin-block: -13px -3px; }
-  .view-header .crumb a { display: inline-block; padding-block: 13px; margin-block: -13px; }
+  /* inline statt inline-block: ein atomares Inline-Element dreht in der rtl-Pfadzeile (shared 7c) die Reihenfolge („Abgleich / Kunden“). */
+  .view-header .crumb a { padding-block: 13px; }
 }
 
 /* Einrichtung am Handy (Kartenansicht): Schritt ohne Aktion bekommt keine leere Zeile „Aktionen“. */
 @media (max-width: 640px) {
   .data-table.is-cards.onboarding-table tbody td:empty { display: none; }
+  /* Knopf und „⋯“ bleiben in einer Zeile (die Kartenansicht lässt Cluster sonst umbrechen: „⋯“ stand allein darunter). */
+  .data-table.is-cards.onboarding-table tbody td .cluster { flex-wrap: nowrap; }
+  .data-table.is-cards.onboarding-table tbody td .cluster .btn { white-space: nowrap; }
+  /* Die Beschriftung „Aktionen“ entfällt: der Knopf trägt seinen Namen, und die Zeile braucht die Breite. */
+  .data-table.is-cards.onboarding-table tbody td[data-label="Aktionen"]::before { content: none; }
+  .data-table.is-cards.onboarding-table tbody td[data-label="Aktionen"] { justify-content: flex-end; }
 }

@@ -81,7 +81,7 @@ function renderOnboarding(c, v) {
     : `<div class="onb-line">
         <progress class="onb-progress" max="${v.progress.total}" value="${v.progress.done}" aria-label="Fortschritt der Einrichtung">${v.progress.done} von ${v.progress.total}</progress>
         <span class="muted small onb-next">${requiredOpen.length ? `Pflicht offen: ${requiredOpen.map(escapeHtml).join(", ")}` : "Pflichtschritte erledigt — Weiteres nach Bedarf."}</span>
-        <button type="button" class="btn btn-secondary btn-sm no-print" id="onboarding-toggle" aria-expanded="${showSteps}" aria-controls="onboarding-steps">${showSteps ? "Schritte ausblenden" : "Einrichtung fortsetzen"}</button>
+        <button type="button" class="btn btn-secondary btn-sm no-print" id="onboarding-toggle" aria-expanded="${showSteps}" aria-controls="onboarding-steps">${showSteps ? "Schritte ausblenden" : editable ? "Einrichtung fortsetzen" : "Schritte anzeigen"}</button>
       </div>`;
   const steps = `<div id="onboarding-steps"${showSteps ? "" : " hidden"}>
       <p class="muted small">Pflichtschritte: Stammdaten, Ansprechpartner, IT-Dokumentation, Vertrag. Alles Weitere nach Bedarf — jeder Schritt lässt sich gefahrlos wiederholen.${editable ? "" : " Bearbeiten darf, wer das Recht „Kunden bearbeiten“ hat."}</p>
@@ -113,7 +113,7 @@ async function loadOnboarding(c, { check = true } = {}) {
 
 const ONB_CONFIRM = {
   portal: (c) => `Kundenportal für „${c.name}“ einschalten und den Hauptkontakt einladen? Er bekommt eine E-Mail mit dem Anmeldelink.`,
-  monitore: (c) => `Im ${window.stack.appName("status")} Domain-Ablauf und Zertifikat für „${c.website || "die Website"}“ überwachen?`,
+  monitore: (c) => `${window.appPhrases.inApp("status", true)} Domain-Ablauf und Zertifikat für „${c.website || "die Website"}“ überwachen?`,
 };
 
 function wireOnboarding(c) {
@@ -183,7 +183,7 @@ function exportFoldHtml(c) {
   return `<details class="fold" id="export-fold">
       <summary>Abbau und Export-Paket <span class="fold-count" id="export-count"></span></summary>
       <div class="fold-body">
-        <p class="muted small">Ein Paket mit den Daten dieses Kunden aus allen Apps (Tickets, IT-Dokumentation ohne Passwörter, Wissen, Runbooks, Notfallhandbuch, Freigaben, Monitoring) als ZIP mit Prüfsummen. Nur für Administratoren, 24 Stunden abrufbar, jede Erstellung und jeder Download steht im Änderungsprotokoll.${doku ? ` Die Abbau-Checkliste (Agenten, Profile, Übergabe) führt ${window.stack.appName("doku")}: <a href="${escapeHtml(doku)}">Kunde in ${window.stack.appName("doku")} öffnen</a> → „Kunde abbauen“.` : ""}</p>
+        <p class="muted small">Ein Paket mit den Daten dieses Kunden aus allen Apps (Tickets, IT-Dokumentation ohne Passwörter, Wissen, Runbooks, Notfallhandbuch, Freigaben, Monitoring) als ZIP mit Prüfsummen. Nur für Administratoren, 24 Stunden abrufbar, jede Erstellung und jeder Download steht im Änderungsprotokoll.${doku ? ` Die Abbau-Checkliste (Agenten, Profile, Übergabe) führt ${window.appPhrases.theApp("doku")}: <a href="${escapeHtml(doku)}">Kunde ${window.appPhrases.inApp("doku")} öffnen</a> → „Kunde abbauen“.` : ""}</p>
         <div id="export-body"><div class="loading-state" role="status"><span class="sr-only">Lädt Export-Pakete …</span><div class="skeleton-line"></div></div></div>
       </div>
     </details>`;

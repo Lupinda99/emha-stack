@@ -2082,12 +2082,14 @@ const boardFoldedStatuses = (sel) => (sel && sel.statuses ? [] : boardClosedOpen
 // Zahlen über dem Board mit Wort: „12 aktiv · 3 gelöst · 25 geschlossen“ (nur Gruppen mit Tickets; Spalten außerhalb der Auswahl zählen nicht).
 function boardCountParts(columns) {
   const sum = (list) => list.reduce((n, c) => n + (c.outside ? 0 : c.total), 0);
+  const active = columns.filter((c) => c.status !== "geloest" && c.status !== "geschlossen");
   const parts = [
-    { n: sum(columns.filter((c) => c.status !== "geloest" && c.status !== "geschlossen")), word: "aktiv" },
+    { n: sum(active), word: "aktiv" },
     { n: sum(columns.filter((c) => c.status === "geloest")), word: "gelöst" },
     { n: sum(columns.filter((c) => c.status === "geschlossen")), word: "geschlossen" },
-  ].filter((p) => p.n > 0);
-  return parts;
+  ];
+  // „0 aktiv“ steht, solange aktive Spalten zur Auswahl gehören (sonst wirkt ein Board nur mit Archiv wie „leer“); die anderen Gruppen nur mit Tickets.
+  return parts.filter((p) => p.n > 0 || (p.word === "aktiv" && active.some((c) => !c.outside)));
 }
 function boardCountHtml(columns) {
   const parts = boardCountParts(columns);
@@ -3073,6 +3075,9 @@ function startInlineEdit(el) {
   hint.textContent = spec.kind === "textarea" ? "Strg+Enter speichert, Escape bricht ab" : "Enter speichert, Escape bricht ab";
   el.classList.add("is-editing");
   el.hidden = true;
+  // „mehr anzeigen“ gehört zum gekürzten Text, nicht unter den geöffneten Editor.
+  const moreBtn = el.id === "desc-text" ? document.getElementById("desc-more") : null;
+  if (moreBtn) moreBtn.hidden = true;
   el.after(input, hint);
   input.focus();
   if (input.select && spec.kind !== "textarea") input.select();
@@ -3114,7 +3119,7 @@ function startInlineEdit(el) {
   let done = false;
   const close = () => {
     saver.dispose();
-    input.remove(); hint.remove(); el.hidden = false; el.classList.remove("is-editing"); el.focus();
+    input.remove(); hint.remove(); el.hidden = false; if (moreBtn) moreBtn.hidden = false; el.classList.remove("is-editing"); el.focus();
   };
   const finish = async (save) => {
     if (done) return;
@@ -3207,6 +3212,8 @@ function nextStatusHintHtml(t) {
 }
 function detailBarHtml(t, timerRunning) {
   const next = nextStatusOf(t);
+  // Der Hauptknopf der Akte ist „Erfassen“ im Tätigkeitsformular (offen) bzw. „Schließen“ im Kopf (gelöst): die Leiste wiederholt
+  // ihn nur als zweitrangigen Sprung, damit nie zwei Hauptknöpfe zugleich stehen.
   // Auf dem Handy (< 641 px) steht die Leiste in einer Zeile: „Tätigkeit erfassen" und „Mehr"; Kommentar und
   // der Statusschritt wandern ins Menü (.is-phone, styles.css) — Live-Check 2026-10-01, B6.
   const moreItems = `
@@ -3219,7 +3226,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="menu-item" role="menuitem" data-bar="top">Nach oben</button>`;
   return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}">
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
-    <button type="button" class="btn ${next.status === "geschlossen" ? "btn-secondary" : "btn-primary"} btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-secondary btn-sm bar-desk" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
@@ -3611,6 +3618,9 @@ async function renderTicketDetail(id) {
   // Statuswechsel, Zuständigkeit und Priorität werden sofort gespeichert — die Anzeige sagt das,
   // statt den Nutzer raten zu lassen, ob seine Auswahl angekommen ist.
   const autosave = document.getElementById("autosave");
+  // Der Kopf zeigt die Meldung einzeilig mit Ellipse: der volle Text steht im title (TK-04).
+  const statusLive = document.querySelector("#hdr-status > .status-live");
+  if (statusLive) new MutationObserver(() => { statusLive.title = statusLive.innerText.trim(); }).observe(statusLive, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   function setAutosave(state, text) {
     if (!autosave) return;
     autosave.className = `autosave-status${state ? ` is-${state}` : ""}`;
@@ -5697,7 +5707,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         <tbody>${rules.automations.map((a) => `<tr data-row-menu="">
           <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted text-xs">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
-          <td>${escapeHtml(a.summary)}</td>
+          <td class="cell-long">${escapeHtml(a.summary)}</td>
           <td>${a.lastRunAt ? `${escapeHtml(fmtDate(a.lastRunAt))}<br><span class="muted text-xs">${escapeHtml(AUT_OUTCOMES[a.lastOutcome] || a.lastOutcome || "")}</span>` : '<span class="muted">—</span>'}</td>
           <td>${a.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>

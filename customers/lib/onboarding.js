@@ -28,18 +28,18 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { plural } = require("@emha/stack-core/plural");
-const { appName } = require("@emha/stack-core/app-names");
+const { inApp, theApp } = require("../public/app-phrases");
 
 const STEPS = [
   { key: "stammdaten", label: "Stammdaten vollständig", required: true, mode: "check", skippable: false, hint: "Name, Straße, PLZ, Ort und E-Mail oder Telefon im Stammsatz." },
   { key: "kontakte", label: "Ansprechpartner mit E-Mail", required: true, mode: "check", skippable: false, hint: "Mindestens ein Ansprechpartner mit E-Mail-Adresse — er bekommt Portal-Einladung und Benachrichtigungen." },
-  { key: "doku", label: "Kunde in der IT-Dokumentation", required: true, mode: "check", app: "doku", skippable: false, hint: `${appName("doku")} übernimmt neue Kunden beim nächsten Abgleich (wenige Minuten).` },
-  { key: "vertrag", label: "Vertrag aus Vorlage „Standard“", required: true, mode: "open", app: "tickets", skippable: true, hint: `Vertrag im ${appName("tickets")} anlegen; gilt als erledigt, sobald der ${appName("tickets")} einen Vertrag dieses Kunden kennt.` },
+  { key: "doku", label: "Kunde in der IT-Dokumentation", required: true, mode: "check", app: "doku", skippable: false, hint: `${theApp("doku", true)} übernimmt neue Kunden beim nächsten Abgleich (wenige Minuten).` },
+  { key: "vertrag", label: "Vertrag aus Vorlage „Standard“", required: true, mode: "open", app: "tickets", skippable: true, hint: `Vertrag ${inApp("tickets")} anlegen; gilt als erledigt, sobald ${theApp("tickets")} einen Vertrag dieses Kunden kennt.` },
   { key: "portal", label: "Kundenportal und Einladung an den Hauptkontakt", required: false, mode: "run", skippable: true, hint: "Schaltet das Portal ein und lädt den Hauptkontakt ein (Zugang: eigene Tickets, falls noch keiner gesetzt)." },
-  { key: "monitore", label: "Domain- und Website-Überwachung", required: false, mode: "run", app: "status", skippable: true, hint: `Legt im ${appName("status")} Domain-Ablauf und Zertifikat für die Domain aus „Website“ an.` },
-  { key: "wissen", label: "Wissensbereich", required: false, mode: "open", app: "know", skippable: true, hint: `Der Kundenbereich in ${appName("know")} entsteht mit dem ersten Eintrag.` },
-  { key: "notfall", label: "Notfallkarte aus Vorlage", required: false, mode: "open", app: "emergency", skippable: true, hint: `Im ${appName("emergency")} die Szenarien aus der Vorlage übernehmen; erledigt, sobald das Notfallhandbuch begonnen ist.` },
-  { key: "enrollment", label: "Agent-Registrierung (Profil, 30 Tage gültig)", required: false, mode: "open", app: "doku", skippable: true, manual: true, hint: `In ${appName("doku")} unter Agenten ein Registrierungs-Profil mit Ablauf in 30 Tagen anlegen und hier abhaken.` },
+  { key: "monitore", label: "Domain- und Website-Überwachung", required: false, mode: "run", app: "status", skippable: true, hint: `Legt ${inApp("status")} Domain-Ablauf und Zertifikat für die Domain aus „Website“ an.` },
+  { key: "wissen", label: "Wissensbereich", required: false, mode: "open", app: "know", skippable: true, hint: `Der Kundenbereich entsteht ${inApp("know")} mit dem ersten Eintrag.` },
+  { key: "notfall", label: "Notfallkarte aus Vorlage", required: false, mode: "open", app: "emergency", skippable: true, hint: `${inApp("emergency", true)} die Szenarien aus der Vorlage übernehmen; erledigt, sobald das Notfallhandbuch begonnen ist.` },
+  { key: "enrollment", label: "Agent-Registrierung (Profil, 30 Tage gültig)", required: false, mode: "open", app: "doku", skippable: true, manual: true, hint: `${inApp("doku", true)} unter Agenten ein Registrierungs-Profil mit Ablauf in 30 Tagen anlegen und hier abhaken.` },
 ];
 const KEYS = STEPS.map((s) => s.key);
 const DONE_KEY = "abschluss";
@@ -63,13 +63,13 @@ function linkFor(key, customer) {
   switch (key) {
     case "stammdaten": return { local: "edit", label: "Stammdaten bearbeiten" };
     case "kontakte": return { local: "new-contact", label: "Ansprechpartner anlegen" };
-    case "doku": return { app: "doku", path: "/#/it-doku", params: { customer: id }, label: `In ${appName("doku")} öffnen` };
-    case "vertrag": return { app: "tickets", path: "/#/contracts", params: { customer: id, vorlage: "standard", from }, label: `Vertrag im ${appName("tickets")} anlegen` };
+    case "doku": return { app: "doku", path: "/#/it-doku", params: { customer: id }, label: `${inApp("doku", true)} öffnen` };
+    case "vertrag": return { app: "tickets", path: "/#/contracts", params: { customer: id, vorlage: "standard", from }, label: `Vertrag ${inApp("tickets")} anlegen` };
     case "portal": return { local: "portal", label: "Kundenportal-Karte" };
-    case "monitore": return { app: "status", path: "/#/monitors", params: { customer: id }, label: `Im ${appName("status")} öffnen` };
+    case "monitore": return { app: "status", path: "/#/monitors", params: { customer: id }, label: `${inApp("status", true)} öffnen` };
     case "wissen": return { app: "know", path: "/", params: { from, customer: id, title: `Kundenüberblick ${customer.name}` }, label: "Ersten Eintrag anlegen" };
-    case "notfall": return { app: "emergency", path: "/#/kunden", params: { customer: id, vorlage: "standard" }, label: `Notfallkarte im ${appName("emergency")} anlegen` };
-    case "enrollment": return { app: "doku", path: "/#/agent-installieren", params: { customer: id }, label: `Profil in ${appName("doku")} anlegen` };
+    case "notfall": return { app: "emergency", path: "/#/kunden", params: { customer: id, vorlage: "standard" }, label: `Notfallkarte ${inApp("emergency")} anlegen` };
+    case "enrollment": return { app: "doku", path: "/#/agent-installieren", params: { customer: id }, label: `Profil ${inApp("doku")} anlegen` };
     default: return null;
   }
 }
@@ -154,24 +154,24 @@ function interpretSummary(key, r, appLabel) {
   if (!r || r.status === 0 || r.status >= 500) return { keep: true, detail: `${appLabel} gerade nicht erreichbar` };
   if (r.status === 404) {
     return key === "doku"
-      ? { state: "open", detail: `Noch nicht in ${appName("doku")} — der Kunde wird beim nächsten Abgleich übernommen` }
+      ? { state: "open", detail: `Noch nicht ${inApp("doku")} — der Kunde wird beim nächsten Abgleich übernommen` }
       : { keep: true, detail: `${appLabel} kennt den Kunden noch nicht (Abgleich läuft)` };
   }
   if (!r.ok) return { keep: true, detail: `${appLabel} antwortet mit Fehler ${r.status}` };
   const items = summaryItems(r);
   switch (key) {
-    case "doku": return { state: "done", detail: `In ${appName("doku")} vorhanden` };
+    case "doku": return { state: "done", detail: `${inApp("doku", true)} vorhanden` };
     case "vertrag": {
       const contract = items.find((i) => i && i.kind === "contract");
-      return contract ? { state: "done", detail: `Vertrag vorhanden: ${String(contract.label || "").slice(0, 80)}` } : { keep: true, detail: `Noch kein Vertrag im ${appName("tickets")}` };
+      return contract ? { state: "done", detail: `Vertrag vorhanden: ${String(contract.label || "").slice(0, 80)}` } : { keep: true, detail: `Noch kein Vertrag ${inApp("tickets")}` };
     }
     case "monitore": {
       const n = countOf(items, "Überwachte Dienste");
-      return n > 0 ? { state: "done", detail: `${n} überwachte Dienste im ${appName("status")}` } : { keep: true, detail: `Noch kein Monitor im ${appName("status")}` };
+      return n > 0 ? { state: "done", detail: `${n} überwachte Dienste ${inApp("status")}` } : { keep: true, detail: `Noch kein Monitor ${inApp("status")}` };
     }
     case "wissen": {
       const n = countOf(items, "KB-Einträge");
-      return n > 0 ? { state: "done", detail: `${plural(n, "Eintrag", "Einträge")} in ${appName("know")}` } : { keep: true, detail: `Noch kein Eintrag in ${appName("know")}` };
+      return n > 0 ? { state: "done", detail: `${plural(n, "Eintrag", "Einträge")} ${inApp("know")}` } : { keep: true, detail: `Noch kein Eintrag ${inApp("know")}` };
     }
     case "notfall": {
       const n = countOf(items, "Notfallhandbuch");
@@ -273,7 +273,7 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
     const spec = REMOTE[key];
     if (!spec) return;
     const r = await callApp(spec.slug, `/api/internal/customers/${encodeURIComponent(customer.id)}/summary`, { fetchImpl });
-    const res = interpretSummary(key, r, appName(spec.slug));
+    const res = interpretSummary(key, r, theApp(spec.slug, true));
     const map = states(customer.id);
     const cur = map.get(key);
     if (res.keep) {
@@ -314,22 +314,22 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
   }
 
   async function runMonitors(customer, ctx) {
-    if (!ctx.isAdmin) return { status: 403, error: `Monitore anlegen dürfen nur Administratoren (wie im ${appName("status")}).` };
+    if (!ctx.isAdmin) return { status: 403, error: `Monitore anlegen dürfen nur Administratoren (wie ${inApp("status")}).` };
     const cur = states(customer.id).get("monitore");
     if (cur && cur.state === "done") return { ok: true, already: true };
     const d = domainOf(customer.website);
     if (!d) return { status: 400, error: "Im Stammsatz steht keine gültige Website — Domain fehlt." };
     const known = await callApp("status", `/api/internal/customers/${encodeURIComponent(customer.id)}/summary`, { fetchImpl });
-    if (known.status === 404) return { status: 409, error: `${appName("status")} kennt den Kunden noch nicht (Abgleich läuft). Bitte in ein paar Minuten erneut ausführen.` };
-    if (!known.ok) return { status: 503, error: `${appName("status")} ist gerade nicht erreichbar.` };
+    if (known.status === 404) return { status: 409, error: `${theApp("status", true)} kennt den Kunden noch nicht (Abgleich läuft). Bitte in ein paar Minuten erneut ausführen.` };
+    if (!known.ok) return { status: 503, error: `${theApp("status", true)} ist gerade nicht erreichbar.` };
     const made = [];
     for (const [type, host, label] of [["domain", d.domain, "Domain-Ablauf"], ["ssl", d.host, "Zertifikat"]]) {
       const r = await callApp("status", "/api/internal/monitors/from-lookup", { method: "POST", body: { type, host, customerCentralId: customer.id }, fetchImpl });
-      if (!r.ok) return { status: 502, error: `${appName("status")} hat „${label} ${host}“ abgelehnt${r.data && r.data.error ? `: ${r.data.error}` : ""}.` };
+      if (!r.ok) return { status: 502, error: `${theApp("status", true)} hat „${label} ${host}“ abgelehnt${r.data && r.data.error ? `: ${r.data.error}` : ""}.` };
       made.push(`${label} ${host}${r.data && r.data.existing ? " (schon da)" : ""}`);
     }
     save(customer.id, "monitore", { state: "done", detail: made.join(", ") }, ctx.by);
-    if (logChange) logChange(customer.id, { actor: ctx.by, summary: `Einrichtung: Überwachung im ${appName("status")} angelegt (${made.join(", ")})` });
+    if (logChange) logChange(customer.id, { actor: ctx.by, summary: `Einrichtung: Überwachung ${inApp("status")} angelegt (${made.join(", ")})` });
     return { ok: true };
   }
 
