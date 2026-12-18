@@ -90,3 +90,10 @@ test("Spalte Objekt: Name statt UUID, Nummer verständlich, gelöschter Kunde al
   assert.equal(P.objectHtml({ entityType: "rmm_intake", entityId: null, detail: { name: "Agent-Eingang" } }, names), "Datenübernahme vom Agenten · Agent-Eingang");
   assert.match(P.objectHtml({ entityType: null, entityId: null, detail: null }, names), /—/);
 });
+
+test("Spalte Objekt: ältere Kennwort-Abrufe (Tabellenname als Typ, Feldname als Name) in Worten", () => {
+  const names = new Map();
+  assert.equal(P.objectHtml({ entityType: "licenses", entityId: null, detail: { name: "bemerkung_user_passwort" } }, names), "Lizenz · Bemerkung (Benutzer/Passwort)");
+  assert.equal(P.objectHtml({ entityType: "wlans", entityId: null, detail: { name: "passwort" } }, names), "WLAN · Passwort");
+  assert.equal(P.objectHtml({ entityType: "network_overview", entityId: null, detail: { name: "domaenen_admin_passwort" } }, names), "Netzwerk-Übersicht · Domänen-Admin-Passwort");
+});

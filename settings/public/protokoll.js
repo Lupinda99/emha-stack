@@ -127,6 +127,8 @@
     rack: "Schrank", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
     general_devices: "Gerät", it_user: "Benutzer", it_users: "Benutzer", provider: "Provider", access_credentials: "Zugangsdaten",
     license: "Lizenz", vlan: "VLAN", location: "Standort", wlan: "WLAN", note: "Notiz", tag: "Tag", document_template: "Dokumentvorlage",
+    // Ältere Kennwort-Abrufe in doku trugen den Tabellennamen als Typ (licenses, wlans …), nie „Licenses“ in der Spalte.
+    licenses: "Lizenz", wlans: "WLAN", vlans: "VLAN", locations: "Standort", providers: "Provider", racks: "Schrank",
     asset_type: "Asset-Typ", relation: "Beziehung", m365: "Microsoft 365", customer_offboarding: "Kunden-Ausscheiden",
     fristen_override: "Frist", fristen_einstellung: "Fristen-Einstellung", secret_rotation_flags: "Kennwort-Erneuerung", migration: "Datenübernahme",
     rmm_alerts: "Alarm", rmm_remote_sessions: "Fernsteuerung", rmm_enrollment_profiles: "Installationsprofile", rmm_checks: "Check",
@@ -247,11 +249,14 @@
   // Spalte, sondern nur der Tooltip; eine Nummer heißt „Kunde Nr. 49“. Beim Kundenstamm steht der Kunde selbst: sein Name,
   // sonst „gelöschter Kunde“.
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  // Ältere Kennwort-Abrufe in doku trugen als Namen das verschlüsselte Feld (doku/secret-routes.js FIELD_LABELS).
+  const SECRET_FIELD = { passwort: "Passwort", bemerkung_user_passwort: "Bemerkung (Benutzer/Passwort)", domaenen_admin_passwort: "Domänen-Admin-Passwort" };
   function objectHtml(e, names) {
     const label = entityLabel(e.entityType);
     const id = e.entityId == null ? "" : String(e.entityId);
     const d = e.detail && typeof e.detail === "object" ? e.detail : {};
     let name = typeof d.name === "string" ? d.name.trim() : "";
+    if (Object.prototype.hasOwnProperty.call(SECRET_FIELD, name)) name = SECRET_FIELD[name];
     if (!name && (e.entityType === "customer" || e.entityType === "kunde")) {
       name = (names && (names.get(id) || names.get(e.customerCentralId))) || "";
       if (!name && UUID.test(id)) return `${esc(label || "Kunde")} <span class="muted">(gelöschter Kunde)</span>`;
