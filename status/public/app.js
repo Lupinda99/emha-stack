@@ -658,7 +658,11 @@ async function renderOverview() {
           <dl class="facts">${diskHtml}</dl>`}
           ${otherHealthy.length === 0 ? "" : `<h3 class="mt-5">Weitere Monitore ohne Befund</h3>
           <ul class="healthy-list">
-            ${otherHealthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
+            ${otherHealthy.map((m) => {
+              // Neu angelegt und noch nie geprüft (Zustand unknown): kein Haken, sondern „– noch nicht geprüft“ (Schlussreview W3).
+              const unchecked = !m.state || m.state.state === "unknown";
+              return `<li><span aria-hidden="true">${unchecked ? "–" : "✓"}</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}${unchecked ? " · noch nicht geprüft" : ""}</span></li>`;
+            }).join("")}
           </ul>`}
         </div>
       </details>
