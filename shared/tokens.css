@@ -1910,16 +1910,19 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 :root {
   /* Füllfarben für Streifen, Balken und Punkte. Nicht für Schrift: --warn-fill ist heller als
      jede lesbare Warnschrift, dafür gibt es --ok/--warn/--danger. */
+  /* Grafikkontrast mindestens 3:1 gegen --card UND --bg (WCAG 1.4.11, Audit AX-13, Welle 5):
+     warn 3,5:1 / 3,2:1, off 3,2:1 / 3,0:1 (vorher 2,3:1 und 2,0:1). */
   --ok-fill: var(--ok);
-  --warn-fill: #d6a21e;
+  --warn-fill: #b0800a;
   --danger-fill: var(--danger-solid);
-  --off-fill: #aeb8c2;
+  --off-fill: #80909d;
 }
 :root[data-theme="dark"] {
+  /* Dunkel: ok 4,2:1, warn 6,4:1, off 3,5:1, danger 3,3:1 gegen --card (vorher off 2,5:1, danger 2,9:1). */
   --ok-fill: #4f9361;
   --warn-fill: #caa04a;
-  --danger-fill: var(--danger-solid);
-  --off-fill: #56616d;
+  --danger-fill: #d23b49;
+  --off-fill: #6c7885;
 }
 .st-ok { --st: var(--ok-fill); --st-text: var(--ok); }
 .st-warn { --st: var(--warn-fill); --st-text: var(--warn); }

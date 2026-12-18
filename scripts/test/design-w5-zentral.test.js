@@ -36,3 +36,43 @@ test("RA-14: Seiten mit Kontomenü tragen keinen eigenen Hell/Dunkel-Knopf mehr;
   assert.match(menu, /stackTheme/);
   assert.doesNotMatch(read("shared", "app-shell.js"), /sheet-theme/, "das Menü am Handy führt den Schalter nicht mehr doppelt");
 });
+
+// --- Kontrast der Füllfarben (AX-13) -------------------------------------------------------------
+function lum(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+const ratio = (a, b) => {
+  const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+};
+
+test("AX-13: Füllfarben (--ok/--warn/--danger/--off-fill) haben in beiden Themen mindestens 3:1 gegen Karte und Seite", () => {
+  const css = read("shared", "tokens.css");
+  const light = css.slice(0, css.indexOf(':root[data-theme="dark"]'));
+  const darkStart = css.indexOf(':root[data-theme="dark"] {');
+  const dark = css.slice(darkStart, css.indexOf("\n}", darkStart));
+  const hex = (block, name) => {
+    const m = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(block);
+    return m && m[1];
+  };
+  // Die Füllfarben stehen in eigenen :root-Blöcken weiter unten; dort lesen.
+  const fillLight = /:root\s*\{[^}]*--warn-fill:[^}]*\}/.exec(css)[0];
+  const fillDark = /:root\[data-theme="dark"\]\s*\{[^}]*--warn-fill:[^}]*\}/.exec(css)[0];
+  const solid = { light: hex(light, "danger-solid"), dark: hex(dark, "danger-solid") };
+  for (const [theme, block, base, fill] of [["hell", light, light, fillLight], ["dunkel", dark, dark, fillDark]]) {
+    const card = hex(base, "card");
+    const bg = hex(base, "bg");
+    assert.ok(card && bg, `${theme}: --card/--bg gefunden`);
+    const warn = hex(fill, "warn-fill");
+    const off = hex(fill, "off-fill");
+    const okFill = hex(fill, "ok-fill") || hex(base, "ok");
+    const danger = hex(fill, "danger-fill") || solid[theme === "hell" ? "light" : "dark"];
+    for (const [name, c] of [["warn-fill", warn], ["off-fill", off], ["ok-fill", okFill], ["danger-fill", danger]]) {
+      assert.ok(c, `${theme}: ${name} gefunden`);
+      assert.ok(ratio(c, card) >= 3, `${theme}: ${name} ${c} gegen Karte ${ratio(c, card).toFixed(2)}`);
+      // Gegen die Seite genügt bei den hellen Füllungen ein Hauch weniger nicht — beide ≥ 3.
+      assert.ok(ratio(c, bg) >= 3, `${theme}: ${name} ${c} gegen Seite ${ratio(c, bg).toFixed(2)}`);
+    }
+  }
+});
