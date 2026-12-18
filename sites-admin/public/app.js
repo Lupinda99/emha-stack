@@ -243,8 +243,12 @@
           if (r.redirect) {
             parts.push(r.redirect.ok ? `${r.redirect.value}: ✓ verifiziert` : `${r.redirect.value}: ✕ ${verifyReasonText(r.redirect)}`);
           }
-          resultEl.textContent = parts.join(" · ") + (r.referenceIp ? ` (Server-IP aktuell: ${r.referenceIp})` : "");
+          const resultText = parts.join(" · ") + (r.referenceIp ? ` (Server-IP aktuell: ${r.referenceIp})` : "");
+          resultEl.textContent = resultText;
           await loadList();
+          // loadList() zeichnet das offene Panel neu (syncManage) — das Prüfergebnis soll danach stehen bleiben.
+          const freshEl = document.getElementById(`dom-verify-result-${client.slug}`);
+          if (freshEl) freshEl.textContent = resultText;
         } catch (err) {
           // Fehler als Fehlermeldung (Rolle alert, „✕“-Zeichen aus fieldError), nicht als grauer Hinweis.
           resultEl.textContent = "";
@@ -591,7 +595,9 @@
   function renderManage() {
     const client = clientsCache.find((c) => c.slug === manage.slug);
     const body = manage.panel.querySelector(".sidepanel-body");
-    const hadFocus = body.contains(document.activeElement);
+    // Auch „Fokus auf <body>“ zählt: der gedrückte Knopf (Speichern, Übernehmen …) ist während des Aufrufs gesperrt und
+    // verliert dabei den Fokus — ohne Rückholen ins Panel ginge Esc ins Leere (der Esc-Griff hängt am Panel).
+    const hadFocus = body.contains(document.activeElement) || !document.activeElement || document.activeElement === document.body;
     body.innerHTML = manageBodyHtml(client, manage.tab);
     wireDomainBlock(body.querySelector('[data-block="domain"]'), client);
     wireAccessBlock(body.querySelector('[data-block="access"]'), client);
@@ -621,7 +627,17 @@
         <button type="button" class="icon-btn manage-close" aria-label="Schließen">${stackIcon("close")}</button>
       </div>
       <div class="sidepanel-body"></div>`,
-      { drawer: true, className: "manage-panel", returnFocusTo: opener, initialFocus: false, onClose: () => { if (manage && manage.panel === panel) manage = null; } }
+      {
+        drawer: true, className: "manage-panel", returnFocusTo: opener, initialFocus: false,
+        onClose: () => {
+          if (manage && manage.panel === panel) manage = null;
+          // Nach Speichern & Co. hat loadList() die Liste neu gezeichnet, der Öffner ist weg: Fokus auf den Zeilen-Link
+          // derselben Website statt auf <body>.
+          const lost = !document.activeElement || document.activeElement === document.body;
+          const again = lost && listBody.querySelector(`.manage-open[data-slug="${CSS.escape(slug)}"]`);
+          if (again) again.focus();
+        },
+      }
     );
     manage = { slug, tab: tab || "domain", panel };
     panel.querySelector(".manage-close").addEventListener("click", () => panel.close());
