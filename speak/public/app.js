@@ -606,25 +606,36 @@ function placeholderFormHtml() {
 
 // Ergebnis eines Sets (Feiertage, Zweisprachig) im Werkzeug-Muster (WZ-02): Zähler im Kopf, „Als ZIP herunterladen“ als
 // Hauptaktion rechts, die erzeugten Dateien als Liste darunter.
+function languageLabel(language) {
+  if (language === "de+en") return "Deutsch + Englisch";
+  if (language === "en") return "Englisch";
+  return "Deutsch";
+}
 function setResultHtml(items, { zipHref, withLanguage }) {
   const n = items.length;
-  const lang = (it) => (it.language === "de+en" ? "Deutsch + Englisch" : it.language === "en" ? "Englisch" : "Deutsch");
+  const [one, many] = withLanguage ? ["Datei", "Dateien"] : ["Ansage", "Ansagen"];
   return `
     <div class="tool-result-head">
-      <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub">${stackIcon("check", 12)} ${n} ${withLanguage ? (n === 1 ? "Datei" : "Dateien") : (n === 1 ? "Ansage" : "Ansagen")} erzeugt und in der Bibliothek gespeichert</span></div>
+      <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub">${stackIcon("check", 12)} ${n} ${n === 1 ? one : many} erzeugt und in der Bibliothek gespeichert</span></div>
       ${zipHref ? `<div class="tool-result-actions"><a class="btn btn-primary" href="${escapeHtml(zipHref)}">Als ZIP herunterladen</a></div>` : ""}
     </div>
     <div class="tool-result-body">
       <ul class="tool-files">
         ${items
           .map(
-            (it) => `<li class="tool-file"><span class="tool-file-name">${escapeHtml(it.name)}</span>${withLanguage ? `<span class="tool-file-meta">${lang(it)}</span>` : ""}${
+            (it) => `<li class="tool-file"><span class="tool-file-name">${escapeHtml(it.name)}</span>${withLanguage ? `<span class="tool-file-meta">${languageLabel(it.language)}</span>` : ""}${
               it.id ? `<span class="tool-file-actions"><a class="btn-icon is-outlined is-touch" href="/api/library/${escapeHtml(it.id)}/download" aria-label="${escapeHtml(it.name)} herunterladen" title="Herunterladen">${stackIcon("download", 16)}</a></span>` : ""
             }</li>`
           )
           .join("")}
       </ul>
     </div>`;
+}
+
+// Ergebnisbereich zeigen, solange erzeugt wird: Kopf mit Überschrift, darunter der Hinweis als Status.
+function showResultPending(resultEl, title, text) {
+  resultEl.hidden = false;
+  resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>${title}</h2></div></div><div class="tool-result-body"><p class="muted" role="status">${text}</p></div>`;
 }
 
 // Feiertage/Zweisprachig behalten ihr breites Formular-Raster (kein .tool-input, das wäre eine Flex-Zeile): die zentrale
@@ -634,6 +645,11 @@ function syncSubmitEmphasis(btn, resultEl) {
   const hasPrimary = !resultEl.hidden && !!resultEl.querySelector(".tool-result-actions > .btn-primary");
   btn.classList.toggle("btn-primary", !hasPrimary);
   btn.classList.toggle("btn-secondary", hasPrimary);
+}
+
+// „⋯“ des gemeinsamen Zeilenmenüs (shared/row-menu.js); ohne das Skript bleibt die Stelle leer.
+function rowMenuButtonHtml(label) {
+  return window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "";
 }
 
 let lastObjectUrl = null;
@@ -808,8 +824,7 @@ function renderErzeugen(panel) {
     const resultEl = document.getElementById("speak-result");
     const submitBtn = document.getElementById("sp-submit");
     submitBtn.disabled = true;
-    resultEl.hidden = false;
-    resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>Ansage</h2></div></div><div class="tool-result-body"><p class="muted" role="status">Erzeuge Sprachausgabe …</p></div>`;
+    showResultPending(resultEl, "Ansage", "Erzeuge Sprachausgabe …");
     try {
       const res = await fetch("/api/speak", {
         method: "POST",
@@ -923,7 +938,7 @@ function renderVorlagenSection(panel) {
               <div class="tpl-item-name">${escapeHtml(t.name)}${t.builtin ? ` <span class="muted">(mitgeliefert)</span>` : ""}</div>
               <div class="muted tpl-item-body">${escapeHtml(t.body)}</div>
             </div>
-            ${t.builtin ? "" : `<div class="tpl-item-actions">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger tpl-delete" data-id="${t.id}">Löschen</button></div></div>`}
+            ${t.builtin ? "" : `<div class="tpl-item-actions">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden><button type="button" class="btn-danger tpl-delete" data-id="${t.id}">Löschen</button></div></div>`}
           </div>`
                 )
                 .join("")
@@ -1118,8 +1133,7 @@ function renderFeiertageSection(panel) {
     );
     if (!sure) return;
     btn.disabled = true;
-    resultEl.hidden = false;
-    resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>Ergebnis</h2></div></div><div class="tool-result-body"><p class="muted" role="status">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern …</p></div>`;
+    showResultPending(resultEl, "Ergebnis", "Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern …");
     try {
       const res = await fetch("/api/holiday-sets", {
         method: "POST",
@@ -1284,8 +1298,7 @@ function renderZweisprachigSection(panel) {
     }
     const music = readMusicFields(panel, "bs");
     btn.disabled = true;
-    resultEl.hidden = false;
-    resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>Ergebnis</h2></div></div><div class="tool-result-body"><p class="muted" role="status">Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung) …</p></div>`;
+    showResultPending(resultEl, "Ergebnis", "Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung) …");
     try {
       const res = await fetch("/api/bilingual-sets", {
         method: "POST",
@@ -1341,7 +1354,7 @@ function pronunciationRowsHtml(entries) {
               <td>${escapeHtml(e.word)}</td>
               <td>${escapeHtml(e.replacement)}</td>
               <td>${e.caseSensitive ? "✓ beachten" : "– egal"}</td>
-              <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${e.word}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger pron-delete" data-id="${e.id}">Löschen</button></div></td>
+              <td class="row-menu-cell">${rowMenuButtonHtml(`Aktionen für ${e.word}`)}<div data-row-actions hidden><button type="button" class="btn-danger pron-delete" data-id="${e.id}">Löschen</button></div></td>
             </tr>`
             )
             .join("")}
@@ -1443,7 +1456,7 @@ function musicBedRowsHtml(beds) {
         <audio controls src="/api/music-beds/${b.id}/audio" style="width:100%; max-width:320px; margin-top:var(--space-1);"></audio>
       </div>
       <div class="library-item-actions">
-        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${b.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger music-delete" data-id="${b.id}">Löschen</button></div>
+        ${rowMenuButtonHtml(`Aktionen für ${b.name}`)}<div data-row-actions hidden><button type="button" class="btn-danger music-delete" data-id="${b.id}">Löschen</button></div>
       </div>
     </div>`
     )
@@ -1643,7 +1656,7 @@ async function reloadLibraryTrash() {
       </div>
       <div class="library-item-actions">
         <button type="button" class="btn btn-secondary lib-trash-restore" data-id="${item.id}">Wiederherstellen</button>
-        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${item.name}`) : ""}
+        ${rowMenuButtonHtml(`Aktionen für ${item.name}`)}
         <div data-row-actions hidden><button type="button" class="btn-danger lib-trash-purge" data-id="${item.id}">Endgültig löschen</button></div>
       </div>
     </div>`
@@ -1781,7 +1794,7 @@ function renderLibraryList() {
       </div>
       <div class="library-item-actions">
         <a class="btn btn-secondary" href="/api/library/${item.id}/download">Herunterladen</a>
-        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${item.name}`) : ""}
+        ${rowMenuButtonHtml(`Aktionen für ${item.name}`)}
         <div data-row-actions hidden>
           ${item.versionCount > 1 ? `<button type="button" class="lib-versions" data-id="${item.id}">Versionen (${item.versionCount})</button>` : ""}
           <button type="button" class="lib-newversion" data-id="${item.id}">Neue Version</button>
