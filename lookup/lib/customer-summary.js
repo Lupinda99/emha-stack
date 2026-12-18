@@ -34,7 +34,8 @@ function buildCustomerSummary({ centralId, entries, stats, baseUrl, periodDays =
       label: "Watchlist-Einträge",
       value: entries.length,
       url: `${root}/${q}#watchlist`,
-      meta: { inStatus },
+      // Schlüssel des Dienstvertrags (Kundenakte-Fan-out, docs/module/lookup.md) — kein Anzeigetext, bleibt wie er ist.
+      meta: { "in status": inStatus },
     });
   }
   if (expiring) {

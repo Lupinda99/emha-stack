@@ -115,7 +115,7 @@ test("customer-summary: Watchlist, Ablaufwarnung nur für selbst geprüfte, Verl
   ];
   const stats = { checks: 3, findings: 1, last: { host: "a.org", type: "ssl", summary: "10 Tage gültig", timestamp: "2026-09-25T08:00:00Z" } };
   const { items } = buildCustomerSummary({ centralId: "k 1", entries, stats, baseUrl: "https://lookup.example.test/" });
-  assert.deepEqual(items[0], { kind: "count", label: "Watchlist-Einträge", value: 4, url: "https://lookup.example.test/?customer=k%201#watchlist", meta: { inStatus: 1 } });
+  assert.deepEqual(items[0], { kind: "count", label: "Watchlist-Einträge", value: 4, url: "https://lookup.example.test/?customer=k%201#watchlist", meta: { "in status": 1 } });
   assert.equal(items[1].value, 2, "a.org (10 Tage) und d.org (Fehler); b.org liegt in status");
   assert.equal(items[1].severity, "warning");
   assert.deepEqual([items[2].label, items[2].value, items[2].meta], ["Prüfungen (30 Tage)", 3, { "mit Befund": 1 }]);
