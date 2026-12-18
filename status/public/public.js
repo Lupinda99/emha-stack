@@ -53,6 +53,7 @@ function dailyNoteHtml(bars) {
 
 // Gesamtzeile oben: Zeichen + Wort in Sie-Form, Stufe wie beim Einzeldienst. Die Meldungen zu Störungen und Wartung
 // stehen darunter als eigene Hinweise.
+const OVERALL_STATE_CLASS = { danger: "st-crit", warn: "st-warn", none: "st-none", ok: "st-ok" };
 function overallHtml(data, maintenanceActive) {
   if (data.monitors.length === 0) return "";
   const down = data.monitors.filter((m) => m.state === "down").length;
@@ -61,7 +62,9 @@ function overallHtml(data, maintenanceActive) {
   let level, mark, text;
   if (down > 0 || data.incidents.length > 0) {
     level = "danger"; mark = "✕";
-    text = down === 1 ? "Ein Dienst ist gestört." : down > 1 ? `${down} Dienste sind gestört.` : "Es liegt eine Störung vor.";
+    if (down === 1) text = "Ein Dienst ist gestört.";
+    else if (down > 1) text = `${down} Dienste sind gestört.`;
+    else text = "Es liegt eine Störung vor.";
   } else if (flapping > 0) {
     level = "warn"; mark = "!";
     text = flapping === 1 ? "Ein Dienst ist instabil." : `${flapping} Dienste sind instabil.`;
@@ -74,7 +77,7 @@ function overallHtml(data, maintenanceActive) {
   } else {
     level = "ok"; mark = "✓"; text = data.monitors.length === 1 ? "Der Dienst ist betriebsbereit." : "Alle Dienste sind betriebsbereit.";
   }
-  const st = level === "danger" ? "st-crit" : level === "warn" ? "st-warn" : level === "none" ? "st-none" : "st-ok";
+  const st = OVERALL_STATE_CLASS[level];
   // „Noch unbekannt“ bekommt die neutrale Hinweiskarte, nicht die grüne – Grün hieße „in Ordnung“.
   const box = level === "none" ? "callout" : `callout callout-${level}`;
   return `<div class="${box} status-overall ${st}" role="status"><strong class="st-text ${st}"><span aria-hidden="true">${mark}</span> ${escapeHtml(text)}</strong></div>`;
