@@ -151,6 +151,8 @@ function drawItDoku(customerId, locations) {
     })
     .join("");
   contentEl.setAttribute("aria-labelledby", `itdoku-tab-${itDokuActiveTab}`);
+  // Tab-Titel nennt den Unterreiter („Zugänge · Musterbau GmbH · …“), nicht nur „IT-Doku“.
+  if (typeof window.setCustomerTabSection === "function") window.setCustomerTabSection((tabs.find((t) => t.key === itDokuActiveTab) || {}).label);
   const activate = (key) => {
     itDokuActiveTab = key;
     // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
