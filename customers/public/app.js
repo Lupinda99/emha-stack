@@ -137,7 +137,9 @@ function confirmDelete(message, confirmLabel = "Löschen") {
 // Die Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) leben seit 2026-09-23 zentral in der
 // App settings, Reiter „Werkzeuge"; die alte Adresse #/einstellungen leitet dorthin weiter.
 const TABS = ["kunden", "abgleich", "import", "einstellungen", "papierkorb"];
-const PAGE_TITLES = { abgleich: "Abgleich", import: "Import/Export", papierkorb: "Papierkorb" };
+// Wer nicht importieren darf, sieht „Export“: der Name nennt nur, was das Konto kann.
+const importPageTitle = () => (can("customers.import") ? "Import/Export" : "Export");
+const PAGE_TITLES = { abgleich: "Abgleich", get import() { return importPageTitle(); }, papierkorb: "Papierkorb" };
 
 function settingsHref(section = "werkzeuge") {
   const base = appUrl("settings");
@@ -215,7 +217,7 @@ function moreMenuHtml(extraGroups = [], manage = []) {
   const groups = [
     ...extraGroups,
     { label: "Daten", items: [
-      { href: "#/import", text: "Import/Export", hint: "CSV einlesen, Vorlage, Export", current: page === "import" },
+      { href: "#/import", text: importPageTitle(), hint: can("customers.import") ? "CSV einlesen, Vorlage, Export" : "Kundenliste und Ansprechpartner als CSV", current: page === "import" },
       { href: exportHref(), download: true, id: "more-export", text: "Kundenliste als CSV", hint: filterActive() ? "mit aktuellem Filter" : "alle aktiven Kunden", hintId: "more-export-hint" },
     ] },
     { label: "Verwaltung", items: [
