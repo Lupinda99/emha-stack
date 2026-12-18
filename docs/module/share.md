@@ -67,7 +67,10 @@ verwalten sie. Empfänger brauchen kein Konto. Rechte aus den Rollen (Einstellun
   Text + optionale central_id (kein eigener Datensatztyp) und taucht **nirgends** auf den
   öffentlichen `/d`/`/u`-Pfaden auf — deren Antworten bauen ihre eigenen, festen Feldlisten
   (`renderEntry` in server.js), die Zuordnungsfelder werden dort nie gelesen (per Integrationstest
-  geprüft, `test/integration.js`).
+  geprüft, `test/integration.js`). Dieser Integrationstest läuft bewusst nur von Hand
+  (`docker exec stack-share-1 node test/integration.js`), nicht in der CI: er braucht den laufenden
+  Server samt `/data/shares`, beide Geheimnisse und den Kundenstamm und legt echte Freigaben
+  (`__itest__`) an; die CI führt je App nur die Unit-Tests in einem Wegwerf-Container aus.
 
 ## Öffentliche Pfade und was sie preisgeben
 
