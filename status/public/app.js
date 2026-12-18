@@ -525,18 +525,21 @@ async function renderOverview() {
   const nextQuiet = expiryQuiet.find((e) => e.days != null);
 
   // Stack-Dienste samt Verfügbarkeit in EINER dichten Tabelle; Werte unter 99,9 % fallen auf, der Rest ist ruhig.
+  // Verglichen wird der angezeigte Wert (eine Nachkommastelle): „99,9 %“ gilt nie als Warnung unter der Schwelle 99,9.
   const AVAIL_LOW = 99.9;
-  const availCell = (v) => (typeof v === "number" && v < AVAIL_LOW ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
+  const availIsLow = (v) => typeof v === "number" && Math.round(v * 10) / 10 < AVAIL_LOW;
+  const availCell = (v) => (availIsLow(v) ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
   // „Ohne Befund“ heißt wirklich ohne Befund: was oben als Abweichung steht (Signalgeber ohne erstes Signal,
   // Zertifikat/Domain unter 30 Tagen), zählt und erscheint hier nicht noch einmal mit Häkchen.
   // Stack-Dienste mit Abweichung (gestört, pausiert, gemeldet) stehen als eigene Gruppe bei den Abweichungen,
   // unter „Ohne Befund“ nur, was gesund ist.
-  const internalBad = internal.filter((m) => !m.active || m.state.state !== "up" || alerted.has(m.id));
+  // Ein Stack-Dienst mit Verfügbarkeit unter der Schwelle gehört zu den Abweichungen, nicht unter „Ohne Befund“.
+  const availLow = (m) => [m.availability.h24, m.availability.d7, m.availability.d30].some(availIsLow);
+  const internalBad = internal.filter((m) => !m.active || m.state.state !== "up" || alerted.has(m.id) || availLow(m));
   const internalOk = internal.filter((m) => !internalBad.includes(m));
   const shownAbove = new Set([...hbShown.map((m) => m.id), ...expiryShown.map(({ m }) => m.id), ...internalBad.map((m) => m.id)]);
   const quietHealthy = healthy.filter((m) => !shownAbove.has(m.id));
   const otherHealthy = quietHealthy.filter((m) => m.kind !== "internal");
-  const availLowCount = internalOk.filter((m) => [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW)).length;
   const stackRowHtml = (m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td data-label="Zustand">${monitorStateBadge(m)}</td><td class="muted" data-label="Letzte Prüfung">${escapeHtml(m.state.lastDetail || "—")}</td><td class="num" data-label="24 h">${availCell(m.availability.h24)}</td><td class="num" data-label="7 d">${availCell(m.availability.d7)}</td><td class="num" data-label="30 d">${availCell(m.availability.d30)}</td></tr>`;
   const stackTableHtml = (rows, caption) => `<div class="table-wrap"><table class="data-table is-compact is-cards">
             <caption class="sr-only">${caption}</caption>
@@ -650,7 +653,7 @@ async function renderOverview() {
       <h2 id="ov-healthy">Ohne Befund</h2>
       <p class="muted">Stack-Dienste mit Verfügbarkeit, Speicher und alle weiteren unauffälligen Monitore. Was abweicht, steht weiter oben.</p>
       <details class="fold healthy-details"${healthyOpen ? " open" : ""}>
-        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}${availLowCount ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${availLowCount === 1 ? "1 Stack-Dienst" : `${availLowCount} Stack-Dienste`} unter 99,9 % Verfügbarkeit</span>` : ""}</span></summary>
+        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}</span></summary>
         <div class="fold-body">
           ${internalOk.length === 0 ? "" : `<h3>Stack-Dienste</h3>
           ${stackTableHtml(internalOk, "Stack-Dienste mit Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage")}`}
