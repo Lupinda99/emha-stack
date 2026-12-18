@@ -487,7 +487,6 @@ test("Zähler-Helfer: Farben, style-Attribute, Tabellen, Reiter in Karten", () =
 // in App-CSS ist im dunklen Thema fast immer falsch.
 const COLOR_ALLOWLIST = {
   "customers/public/styles.css": 1,
-  "dashboard/dashboard.css": 1, // Abdunklung hinter dem Dialog (Übergabe d3-dashboard)
   "doku/public/styles.css": 16, // Rest: --type-*-Kennfarben (bewusst themenunabhängig), Druck-Marken-Reset (#fff/#111/#444/#999, muss die Werte selbst definieren) und .terminal-screen (feste Konsolenfarbe)
   "emergency/public/styles.css": 11, // komplett der Druck-Marken-Reset (@media print: --bg/--card/--text/--muted/--border/--danger/--ok/--warn/--accent/--accent-solid auf #fff/#000, dazu html/body und .data-table-Rand) — analog doku
   "go/public/styles.css": 3,
@@ -504,19 +503,14 @@ test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zäh
 // (besser trotzdem das hidden-Attribut).
 const STYLE_ALLOWLIST = {
   "convert/public/index.html": 2,
-  "convert/public/shared.js": 3,
-  "convert/public/tools/charset.js": 2,
-  "convert/public/tools/pdf.js": 2,
   // Früher app.js (12, tatsächlich 10), seit Welle 3 (M7) auf die Teile verteilt:
   "doku/public/app-racks.js": 7, // Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack), keine festen Werte
   "doku/public/app-records.js": 3, // Gerätetyp-Farbpunkt aus Daten (type-dot)
   "doku/public/documents-ui.js": 1, // Baumtiefe der Dokumente (padding-left aus f.depth)
   "doku/public/rack-tools.js": 1, // Fortschrittsbalken-Breite aus Daten
   "go/public/charts.js": 2, // Diagrammfarbe/-breite pro Balken, aus Daten berechnet
-  "know/public/app.js": 4,
   "know/public/index.html": 1,
-  "labels/public/app.js": 1,
-  "lookup/public/app.js": 3,
+  "lookup/public/app.js": 2,
   "lookup/public/index.html": 2,
   "pass/public/index.html": 2,
   "pass/public/secret.js": 1,
@@ -524,11 +518,9 @@ const STYLE_ALLOWLIST = {
   "share/public/app.js": 3,
   "share/public/index.html": 2,
   "share/public/upload-request.js": 1,
-  "sites-admin/public/app.js": 2,
-  "sites-admin/public/index.html": 1,
+  "sites-admin/public/app.js": 1,
   "speak/public/app.js": 2,
   "speak/public/index.html": 1,
-  "status/public/public.js": 1, // Uptime-Segmentfarbe pro Tag, aus Daten berechnet
   "tickets/public/app.js": 1, // Fortschrittsbalken-Breite (Kontingent), aus Daten berechnet
 };
 test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zähler je Datei", (t) => {

@@ -52,17 +52,8 @@
   .trash-actions { white-space: normal; }
 }
 
-/* Zeilenmenü „⋯“ der Websites-Liste und des Papierkorbs am Handy/mit Finger (W3-Nachzug, Tippziele; seit WZ-08 liegt das
-   Löschen im ⋯ statt als eigener Papierkorb-Knopf): das „⋯“ sitzt oben rechts in der Karte und damit am Rand der .table-wrap
-   (overflow-x: auto), die die unsichtbare 44-px-Fläche aus tokens.css abschneidet; die zentrale 44-px-Regel für .row-menu-btn
-   verliert gegen die Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c, Gewicht 0,3,2). Darum hier mit Gewicht
-   0,4,2 der Knopf selbst 44 × 44 px. Desktop mit Maus unverändert. */
-@media (max-width: 640px), (pointer: coarse) {
-  .data-table tbody td.row-menu-cell > .btn-icon.row-menu-btn { min-width: 44px; min-height: 44px; }
-}
-
 /* Kopieren-Zeichen hinter dem Link: am Handy/mit Finger ebenfalls 44 px, sonst traf der Finger knapp darunter schon die Zeile
-   der nächsten Website (Live-Prüfung Welle 3). Gewicht wie beim Zeilenmenü oben. */
+   der nächsten Website (Live-Prüfung Welle 3). */
 @media (max-width: 640px), (pointer: coarse) {
   .sites-list tbody td[data-card] .link-cell > .btn-icon.copy-text-btn { min-width: 44px; min-height: 44px; }
 }

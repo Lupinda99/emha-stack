@@ -81,7 +81,7 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   Fall“, Eskalation), Anhang Änderungsprotokoll.
 - **Demo-Daten**: `node seed-demo.js` (siehe unten).
 - **doku-Übernahme** (Paket K, 2026-09-24; Kontakte korrigiert K2, 2026-09-24 Live-Test-Befund): im
-  Reiter „Handbuch" der Knopf „Aus doku übernehmen" (nur mit angebundenem Kundenstamm und einem in
+  Reiter „Handbuch" der Knopf „Aus Dokumentation übernehmen" (Anzeigename der App, nicht das Kürzel; nur mit angebundenem Kundenstamm und einem in
   doku bekannten Kunden). Holt über einen internen doku-Endpunkt (`GET /api/internal/customers/
   :centralId/emergency-facts`, Geheimnis `CUSTOMERS_INTERNAL_SECRET` — dasselbe wie beim
   Kundenstamm-Abgleich, kein neues) Ansprechpartner, kritische Systeme/Server (inkl. erkennbarer

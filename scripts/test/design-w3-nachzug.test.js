@@ -145,12 +145,17 @@ test("Handy-Karten: wirklich leere Zellen fallen weg – auch gegen die Rollen-R
   assert.match(katalog, /Wirklich leere Zellen \(<code>:empty<\/code>\) fallen auf der\n\s*Karte weg/);
 });
 
-test("Tippziele go/sites: Live-Einträge und der Papierkorb-Knopf der Websites-Liste am Handy 44 px, Desktop unverändert", () => {
+test("Tippziele go/sites: Live-Einträge und das Zeilenmenü ⋯ der Websites-Liste am Handy 44 px, Desktop unverändert", () => {
   const go = read("go", "public", "styles.css");
   assert.match(go, /@media \(max-width: 640px\), \(pointer: coarse\) \{ \.live-item\[href\] \{ min-height: 44px; \} \}/);
-  const sites = read("sites-admin", "public", "styles.css");
-  assert.match(sites, /@media \(max-width: 640px\), \(pointer: coarse\) \{\n[^\n]*\n  \.sites-list tbody td\.row-menu-cell > \.btn-icon\.delete-btn \{ min-width: 44px; min-height: 44px; \}\n\}/);
-  assert.ok(read("sites-admin", "public", "app.js").includes('<td class="row-menu-cell"><button type="button" class="btn-icon is-danger delete-btn"'));
+  // Das ⋯ der Websites-Liste (seit WZ-08 statt des Papierkorb-Knopfs): 44 × 44 px kommt zentral aus tokens.css
+  // (Handy-Karten, Gewicht 0,4,2 – schlägt die Kartenregel "[data-label] > * { min-width: 0 }"), keine App-eigene Regel mehr.
+  const card = ".data-table.is-cards tbody td.row-menu-cell > .row-menu-btn { min-width: 44px; min-height: 44px; }";
+  assert.match(mediaOf(tokens, card), /^@media \(max-width: 640px\) \{/);
+  assert.doesNotMatch(read("sites-admin", "public", "styles.css"), /row-menu-btn/);
+  assert.doesNotMatch(read("speak", "public", "styles.css"), /row-menu-btn/);
+  const app = read("sites-admin", "public", "app.js");
+  assert.ok(app.includes('<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.label}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger delete-btn"'));
 });
 
 test("Glossar „Apps“ (TX-11) in den Produkt- und Handbuch-Übersichten von docs/", () => {

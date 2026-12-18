@@ -19,13 +19,13 @@ ohne Caddy-Änderung oder Neustart je Kunde. Zwei Dienste gehören dazu:
 1. In **sites-admin** „Kunde anlegen": Bezeichnung eingeben, das Kürzel wird vorgeschlagen
    (Kleinbuchstaben, Ziffern, Bindestrich), optional ein Passwort setzen.
 2. Website veröffentlichen: entweder den gebauten `dist/`-Ordner als **ZIP direkt in sites-admin
-   hochladen** ("Verwalten" → "Veröffentlichen") oder wie bisher per `scp` in
+   hochladen** (Zeile öffnen → Reiter „Veröffentlichen“) oder wie bisher per `scp` in
    `/opt/client-sites/<kürzel>/` kopieren.
 3. Sofort erreichbar unter `https://<kürzel>.sites.<domain>`. Das Zertifikat entsteht beim ersten
    Aufruf.
 4. Passwort später setzen, ändern oder entfernen; Einträge löschen (mit Bestätigung).
 5. Optional: eine eigene Kundendomain hinterlegen und per DNS-Knopf verifizieren, ein
-   Kontaktformular aktivieren, frühere Versionen zurückrollen — alles unter "Verwalten" je Kunde.
+   Kontaktformular aktivieren, frühere Versionen zurückrollen — alles im Seitenpanel des Kunden (Klick auf die Zeile, je Bereich ein Reiter).
 
 Ohne Oberfläche geht das Anlegen weiterhin per Skript auf dem Server:
 `scripts/create-client-site.sh <kürzel> <bezeichnung> [--password <pw>] [--staging]`.
@@ -156,7 +156,7 @@ Keine; die Demo-Landingpage läuft als eigene Website.
   unter `/opt/client-sites/.inbox/<siteId>/` abgelegt (einziger beschreibbarer Mount des Gateways,
   `INBOX_DIR=/data/inbox`). Scheitert der Mail-Konnektor, bekommt der Besucher trotzdem eine
   Bestätigung und die Nachricht steht als „nicht gemailt" im Postfach der Website (sites-admin →
-  Verwalten → Kontaktformular). Aufbewahrung 90 Tage.
+  Zeile öffnen → Reiter Kontaktformular). Aufbewahrung 90 Tage.
 - **Postfach an der Website, nicht am Slug (T-S1, Tiefe-Audit T2):** der Ordnername ist die
   dauerhafte `siteId` jeder Website (UUID, einmal bei der Anlage vergeben, siehe
   `registry.js ensureSiteIds`), nicht ihr Slug — der Slug kann innerhalb der Papierkorb-Frist neu
@@ -168,6 +168,6 @@ Keine; die Demo-Landingpage läuft als eigene Website.
   überschreiben (Lost Update).
 - **„Heute“ (Attention Queue, T-S2):** ein gescheiterter Kontaktformular-Versand erscheint als
   Karte im Kundenstamm-Dashboard (`GET /api/internal/attention`, `CUSTOMERS_INTERNAL_SECRET`),
-  nicht mehr nur als Badge in der zugeklappten „Verwalten“-Zeile.
+  nicht mehr nur als Badge an der Zeile der Website in der Liste.
 - Betrieb: `/opt/client-sites/.inbox` muss dem Container-Benutzer (uid 1000) gehören, sonst kann der
   Gateway nicht ablegen (der Installer legt es so an; bestehende Server einmal von Hand).

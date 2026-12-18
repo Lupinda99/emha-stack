@@ -37,11 +37,12 @@ Rolle an, wie vor der Rollenverwaltung.
 - Patchfeld-Streifen: ein durchgehendes Band mit fortlaufender Portnummerierung (bis 96 Ports).
 - Export für Etikettendrucker: PNG (Brother/Dymo-Software, mehrere als ZIP) und ZPL für
   Zebra-Drucker (feste Formate, 203 dpi).
-- **Vorlagen**: Typ, Format, Layout, Logo und Kunde speichern, laden, duplizieren, als Datei
-  exportieren/importieren. Kunden kommen aus dem Kundenstamm (Freitext bleibt möglich); Vorlagen
+- **Vorlagen**: Typ, Format, Layout, Logo und Kunde speichern („Als Vorlage speichern“), laden, duplizieren, als Datei
+  exportieren/importieren. Laden, Duplizieren, Exportieren, Importieren und Löschen liegen im Menü „⋯“ neben der Vorlagenauswahl
+  (Löschen als letzter, roter Eintrag); gesperrte Einträge sind gedämpft. Kunden kommen aus dem Kundenstamm (Freitext bleibt möglich); Vorlagen
   von Kunden mit Status „inaktiv" oder im Papierkorb erscheinen nicht in der Auswahl, der
   Kundenname ist der aktuelle.
-- **„Aus doku übernehmen"**: Geräte eines Kunden aus der IT-Dokumentation als Asset-Tag,
+- **„Aus Dokumentation übernehmen"** (Eintrag im Mehr-Menü der Eingabe): Geräte eines Kunden aus der IT-Dokumentation als Asset-Tag,
   Seriennummer-, Geräte- oder URL-Etikett übernehmen (`GET /api/doku/devices?customerId=`). Von
   doku aus vorbelegt (`?doku=<zentrale Kunden-ID>&devices=<Geräteakte-Schlüssel, kommagetrennt>`,
   z. B. `devices=g12,r44` — seit der Geräteakte 24.09.2026; eine alte nackte Zahl gilt weiter als

@@ -173,6 +173,17 @@ test("app-kuerzel (TX-07): Kürzel nach Präposition in Text für Menschen, nich
   assert.equal(c('const t = "Pfad (tickets/api) lesen";'), 0, "Klammer mit Pfad");
   assert.equal(c('const t = `Monitoring (${stack.appName("status")})`;'), 0, "Klammer mit Anzeigename");
   assert.equal(c('const t = `In ${stack.appName("lookup")} prüfen`;'), 0, "Anzeigename über appName");
+  // Nachzug W4: der Schlüssel eines Objektliterals ist kein Text für Menschen – aber nur, wenn er allein aus „Präposition Kürzel“
+  // besteht; ein Text als Schlüssel, ein Wert, ein Ternär und eine Beschriftung zählen weiter
+  assert.equal(c('return { meta: { "in status": inStatus } };', "a/lib/x.js"), 0, "Meta-Schlüssel (lookup)");
+  assert.equal(c("const m = { 'in status': 1, 'aus doku': 2 };", "a/lib/x.js"), 0, "einfache Anführungszeichen, mehrere Schlüssel");
+  assert.equal(c('const m = {\n  "in status": 1,\n};'), 0, "Schlüssel in eigener Zeile");
+  assert.equal(c('const m = { "Vertrag in tickets anlegen": fn };'), 1, "Text als Schlüssel bleibt Text");
+  assert.equal(c('const m = { label: "in status" };'), 1, "Wert");
+  assert.equal(c('const t = ok ? "in status" : "x";'), 1, "Ternär");
+  assert.equal(c('const t = ok ? "x" : "in status";'), 1, "Ternär, zweiter Zweig");
+  assert.equal(c('x({ "in status": 1 }, "in status");'), 1, "Argument bleibt Text");
+  assert.equal(c("const m = { [`in status`]: 1 };"), 1, "Vorlagenschlüssel zählt (nie als Schlüssel erkannt)");
   assert.equal(c('x("in", "tickets");'), 0, "zwei Zeichenketten sind kein Satz");
   assert.equal(c("// Vertrag in tickets anlegen\nconst a = 1;"), 0, "Kommentar");
   assert.equal(c('console.warn(`share: Benachrichtigung über settings fehlgeschlagen`);'), 0, "Protokollzeile");
@@ -220,18 +231,29 @@ test("werkzeug-ohne-ergebnis (WZ-02): Werkzeug-App ohne <… class=\"tool-result
   assert.deepEqual(apps({ "convert/public/index.html": "<main><h1>x</h1></main>" }), ["convert"]);
   // page-narrow ohne Ergebnis in einer unbekannten App: zählt
   assert.deepEqual(apps({ "neu/public/index.html": html("<div class=\"card\"></div>") }), ["neu"]);
-  // mit echtem Ergebnisbereich (auch in einem Skript-Template, auch mit weiteren Klassen): 0
-  assert.deepEqual(apps({ "neu/public/index.html": html('<section class="tool-result"></section>') }), []);
-  assert.deepEqual(apps({ "convert/public/app.js": "el.innerHTML = `<div class=\"card tool-result is-ready\">${x}</div>`;" }), []);
+  // mit echtem Ergebnisbereich samt Kopf (auch in einem Skript-Template, auch mit weiteren Klassen): 0
+  const head = '<div class="tool-result-head"><div class="tool-result-title"><h2>Ergebnis</h2></div></div>';
+  assert.deepEqual(apps({ "neu/public/index.html": html(`<section class="tool-result">${head}</section>`) }), []);
+  assert.deepEqual(apps({ "convert/public/app.js": "el.innerHTML = `<div class=\"card tool-result is-ready\"><div class=\"tool-result-head\"></div>${x}</div>`;" }), []);
+  // Nachzug W4: ein leeres Ergebnis-Element ohne Kopf erfüllt den Zähler nicht – weder allein noch mit „Kopf“ nur als Text/Selektor/Kommentar
+  assert.deepEqual(apps({ "neu/public/index.html": html('<section class="tool-result"></section>') }), ["neu"], "leer");
+  assert.deepEqual(apps({ "convert/public/app.js": "el.innerHTML = `<div class=\"card tool-result is-ready\">${x}</div>`;" }), ["convert"], "ohne Kopf");
+  assert.deepEqual(apps({ "neu/public/index.html": html('<div class="tool-result"></div><!-- <div class="tool-result-head"> -->') }), ["neu"], "Kopf nur im Kommentar");
+  assert.deepEqual(apps({ "neu/public/index.html": html('<div class="tool-result"></div><p>tool-result-head</p>'), "neu/public/styles.css": ".tool-result-head { display: flex; }" }), ["neu"], "Kopf nur als Text/Selektor");
+  // Kopf per Skript gebaut (lookup): className-Zuweisung zählt, Kopf in einer anderen Datei der App ebenso
+  assert.deepEqual(apps({ "neu/public/index.html": html('<section class="tool-result"></section>'), "neu/public/app.js": 'h.className = "tool-result-head";' }), []);
   // Attrappen: Kommentar, Text, Selektor, ähnlicher Klassenname, Namensliste
   assert.deepEqual(apps({ "convert/public/index.html": "<!-- <section class=\"tool-result\"> -->" }), ["convert"]);
   assert.deepEqual(apps({ "convert/public/app.js": "// <section class=\"tool-result\">\nconst a = 1;" }), ["convert"]);
   assert.deepEqual(apps({ "convert/public/index.html": "<p>tool-result</p><span class=\"tool-result-actions\"></span>" }), ["convert"]);
   assert.deepEqual(apps({ "convert/public/styles.css": ".tool-result { margin: 0; }" }), ["convert"]);
   assert.deepEqual(apps({ "convert/public/app.js": "const names = ['tool-result', 'tool-result-head'];" }), ["convert"]);
+  assert.deepEqual(apps({ "convert/public/app.js": "const names = ['tool-result-head', 'x'];", "convert/public/index.html": '<section class="tool-result"></section>' }), ["convert"], "Kopf nur in einer Namensliste");
   assert.deepEqual(apps({ "convert/public/index.html": '<button class="tool-result">x</button>' }), ["convert"], "nur section/div/article");
   // Nicht-Werkzeuge mit page-narrow bleiben draußen
   assert.deepEqual(apps({ "profile/public/index.html": html("<div class=\"card\"></div>"), "dashboard/404.html": html("") }), []);
+  // Nachzug W4: die Endkunden-Seiten status und portal sind keine Werkzeuge, auch wenn sie page-narrow tragen
+  assert.deepEqual(apps({ "status/public/public.html": html("<div class=\"card\"></div>"), "portal/public/index.html": html("") }), []);
   // Ergebnis in irgendeiner Datei der App genügt (Ansichten sind auf mehrere Skripte verteilt)
-  assert.deepEqual(apps({ "pass/public/index.html": html(""), "pass/public/secret.js": 'x = `<div class="tool-result">`;' }), []);
+  assert.deepEqual(apps({ "pass/public/index.html": html(""), "pass/public/secret.js": 'x = `<div class="tool-result"><div class="tool-result-head"></div></div>`;' }), []);
 });

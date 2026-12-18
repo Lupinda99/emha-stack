@@ -44,9 +44,11 @@ const REGEX_BEFORE = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|instanceof
  *  Zeilennummer in `segs` — für Zähler, die nur Text für Menschen prüfen (humanText). */
 function scanJs(src) {
   let out = "";
-  const segs = []; // { line, text } je Zeichenkette bzw. Vorlagen-Abschnitt
+  const segs = []; // { line, text, key } je Zeichenkette bzw. Vorlagen-Abschnitt (key: Schlüssel eines Objektliterals)
   let line = 1;
-  const seg = () => segs.push({ line, text: "" });
+  // key: die Zeichenkette steht nach „{“ oder „,“ und vor „:“ ({ "in status": x }). Ein Ternär („? "a" : "b"“) und Beschriftungen
+  // als Wert ({ label: "…" }) sind keine Schlüssel. Nur ' und " – Vorlagen sind nie Schlüssel.
+  const seg = () => segs.push({ line, text: "", key: false, before: out.trimEnd().slice(-1) });
   const put = (t) => { if (segs.length) segs[segs.length - 1].text += t; };
   let i = 0;
   const n = src.length;
@@ -131,6 +133,8 @@ function scanJs(src) {
         continue;
       } else put(c);
     } else if ((mode === "sq" && c === "'") || (mode === "dq" && c === '"') || c === "\n") {
+      const sg = segs[segs.length - 1];
+      if (c !== "\n" && /^[{,]$/.test(sg.before) && /^\s*:/.test(src.slice(i + 1, i + 40))) sg.key = true;
       mode = "code";
     } else put(c);
     if (c === "\n") line++;
@@ -148,7 +152,7 @@ function humanText(src, r) {
   if (/\.m?js$/.test(r)) {
     const lines = src.split("\n");
     return scanJs(src)
-      .segs.filter((x) => !LOG_LINE.test(lines[x.line - 1] || ""))
+      .segs.filter((x) => !LOG_LINE.test(lines[x.line - 1] || "") && !(x.key && KUERZEL_SCHLUESSEL.test(x.text)))
       .map((x) => x.text.replace(/<!--[\s\S]*?-->/g, " "))
       .join("\n");
   }
@@ -368,6 +372,10 @@ const APP_KUERZEL = new RegExp(`(?<![\\w/.:#-])(?:[Ii]n|[Aa]us|[Nn]ach|[Üü]ber
 // Wort davor, Leerzeichen, Klammer auf, nur Kürzel (klein geschrieben, durch Komma/Schrägstrich getrennt), Klammer zu. Fließtext
 // in Klammern („(go live)“) und Bezeichner („(status.js)“, „(tickets/api)“) bleiben unberührt (Live-Prüfung Welle 3).
 const APP_KUERZEL_KLAMMER = new RegExp(`(?<=[\\p{L}\\d)])[ \\u00a0]\\((?:${APP_SLUGS})(?:[,/][ \\u00a0]?(?:${APP_SLUGS}))*\\)`, "gu");
+// Ein Objekt-Schlüssel, der NUR aus „<Präposition> <Kürzel>“ besteht ({ "in status": … }, Meta-Schlüssel des Dienstvertrags in
+// lookup), ist kein Text für Menschen. Ein Schlüssel mit mehr Wörtern ({ "Vertrag in tickets anlegen": … }) zählt weiter, und
+// ein Wert („label: "in status"“, Ternär, Argument) ebenso: so versteckt sich kein echter Text als Schlüssel.
+const KUERZEL_SCHLUESSEL = new RegExp(`^\\s*${APP_KUERZEL.source}\\s*$`);
 function appKuerzelCount(text) {
   return count(text, APP_KUERZEL) + count(text, APP_KUERZEL_KLAMMER);
 }
@@ -436,10 +444,17 @@ function crumbsByScript(sources, app) {
 // `page-narrow` aus einer Werkzeug-App entfernt, kommt dadurch nicht davon (die Liste zählt unabhängig vom Markup).
 const WERKZEUG_APPS = ["convert", "labels", "lookup", "pass", "share", "speak"];
 // page-narrow ohne Eingabe → Ergebnis: Formular (profile), Verwaltungsliste (sites-admin), Fehlerseite (dashboard 404,
-// packages/stack-core: sendNotFoundPage).
-const KEIN_WERKZEUG = new Set(["profile", "sites-admin", "dashboard", "packages"]);
+// packages/stack-core: sendNotFoundPage), Endkunden-Seiten mit Anzeige statt Eingabe (status: öffentliche Statusseite;
+// portal: Kundenportal).
+const KEIN_WERKZEUG = new Set(["profile", "sites-admin", "dashboard", "packages", "status", "portal"]);
 const RESULT_TAG = /class(?:Name)?\s*=\s*\\?["'`][^"'`]*(?<![\w-])tool-result(?![\w-])/;
 const hasResultMarkup = (code) => openTags(code, "section|div|article").some((t) => RESULT_TAG.test(t));
+// Kopf des Ergebnisses (Playbook 7e Punkt 8, Hinweis des Zählers: „mit .tool-result-head“): ein leeres <div class="tool-result">
+// erfüllt den Zähler nicht. Der Kopf darf in einer anderen Datei oder per Skript entstehen (lookup/share bauen ihn dynamisch),
+// also je App geprüft. Den Körper (.tool-result-body) verlangt die Prüfung bewusst NICHT: lookup setzt seine Ergebnis-Karten
+// selbst in die Sektion (Fehlalarm), und ein Körper ohne Kopf wäre kein Ergebnis im Sinn des Musters.
+const classToken = (token) => new RegExp(`class(?:Name)?\\s*=\\s*\\\\?["'\`][^"'\`]*(?<![\\w-])${token}(?![\\w-])|className\\s*=\\s*["'\`]${token}["'\`]|classList\\.add\\(\\s*["']${token}["']`);
+const RESULT_HEAD = classToken("tool-result-head");
 const NARROW_MARKUP = /class(?:Name)?\s*=\s*\\?["'`][^"'`]*(?<![\w-])page-narrow(?![\w-])|classList\.\w+\(\s*["']page-narrow["']/;
 let werkzeugCache = null;
 function werkzeugOhneErgebnisApps(sources) {
@@ -448,10 +463,11 @@ function werkzeugOhneErgebnisApps(sources) {
   for (const [r, raw] of sources) {
     if (isShared(r) || /(^|\/)seed-demo[\w-]*\.js$/.test(r)) continue;
     const app = appOf(r);
-    const e = info.get(app) || { narrow: false, result: false, file: r };
+    const e = info.get(app) || { narrow: false, result: false, head: false, file: r };
     const code = stripComments(raw, r);
     if (!e.narrow && NARROW_MARKUP.test(code)) e.narrow = true;
     if (!e.result && hasResultMarkup(code)) e.result = true;
+    if (!e.head && RESULT_HEAD.test(code)) e.head = true;
     const pub = (f) => (/^[\w-]+\/public\//.test(f) ? 0 : 1);
     if (pub(r) < pub(e.file) || (pub(r) === pub(e.file) && r < e.file)) e.file = r;
     info.set(app, e);
@@ -459,7 +475,7 @@ function werkzeugOhneErgebnisApps(sources) {
   const apps = new Map();
   for (const [app, e] of info) {
     const werkzeug = WERKZEUG_APPS.includes(app) || (e.narrow && !KEIN_WERKZEUG.has(app));
-    if (werkzeug && !e.result) apps.set(app, e.file);
+    if (werkzeug && !(e.result && e.head)) apps.set(app, e.file);
   }
   werkzeugCache = { sources, apps };
   return apps;

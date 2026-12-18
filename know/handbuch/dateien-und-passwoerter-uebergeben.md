@@ -27,7 +27,9 @@ widerrufen.
 
 Außerdem in Passwörter:
 
-- **Erzeugen**: Zufallspasswort, Passphrase oder aussprechbar, auch mehrere auf einmal.
+- **Erzeugen**: Zufallspasswort, Passphrase oder aussprechbar, auch mehrere auf einmal. Das Ergebnis hat einen eigenen Kopf:
+  links „Ergebnis“ mit der Stärke daneben, rechts **Kopieren** als Hauptknopf (bei mehreren „Alle kopieren“), dazu als
+  Symbolknöpfe „Neu erzeugen“ (Leertaste) und „Als QR-Code anzeigen“.
 - **Übergabe-Zettel**: Druckansicht mit Zugangsdaten für den Kunden, ohne dass etwas gespeichert
   wird.
 - **Prüfen**: wie stark ein Passwort ist und ob es in bekannten Datenlecks vorkommt. Das Passwort
@@ -35,15 +37,18 @@ Außerdem in Passwörter:
 
 # Dateien senden: Freigabe
 
-In [Dateiversand](app:share) → **Neue Freigabe**:
+In [Dateiversand](app:share) im Reiter **Dateien senden** (die Ablage steht oben, darunter die Angaben):
 
-1. Dateien hineinziehen, auch sehr große. Bricht der Upload ab, geht er weiter.
-2. Titel, Gültigkeit (1 Stunde bis 30 Tage), optional Passwort, Download-Obergrenze oder „nach dem
-   ersten Download löschen“.
-3. Optional **Kunde** und **Ticket** zuordnen. Die Freigabe erscheint dann im Cockpit des Kunden und
-   in der Ticketakte.
-4. Link oder QR-Code weitergeben.
-5. Optional **„Im Kundenportal anzeigen für den gewählten Kunden“**: Die Ansprechpartner des
+1. Dateien in die Ablage ziehen oder über „zum Hochladen auswählen“ wählen, auch sehr große. Die Dateien liegen zunächst nur
+   in der Ablage; hochgeladen wird erst mit dem Knopf in Schritt 4. Bricht der Upload ab, geht er weiter.
+2. Titel, optional Nachricht an den Empfänger, Ablauf (1 Stunde bis 30 Tage) und Download-Obergrenze.
+3. Unter **„Passwort, Zuordnung und Benachrichtigung“** (aufklappbar; offen, wenn Kunde oder Ticket schon vorbelegt sind):
+   optional Passwort, **Kunde** und **Ticket** zuordnen – die Freigabe erscheint dann im Cockpit des Kunden und in der
+   Ticketakte – und eine Mail, wenn heruntergeladen wird.
+4. **Freigabe erstellen** legt die Freigabe an und lädt die Dateien hoch (ein Knopf). Darunter erscheint das Ergebnis:
+   **Link kopieren** (Hauptknopf im Kopf), der Link im Feld und der Stand je Datei; bei Fehlern „Fehlgeschlagene erneut
+   hochladen“.
+5. Optional **„Im Kundenportal anzeigen für den gewählten Kunden“** (ebenfalls unter Schritt 3): Die Ansprechpartner des
    Kunden finden die Freigabe dann zusätzlich im Kundenportal unter **Dateien** und laden sie dort
    ohne Link und ohne Passwort herunter. Geht nur mit einem Kunden aus der Vorschlagsliste. In der
    aufgeklappten Freigabe schaltest du das später mit **„Im Kundenportal anzeigen“ / „Aus dem
@@ -51,10 +56,16 @@ In [Dateiversand](app:share) → **Neue Freigabe**:
 
 Aus einem Ticket geht es direkt: Karte „Hilfen“ → **„Datei sicher teilen“**.
 
+In der Liste der Freigaben stehen je Freigabe nur die häufigen Handgriffe offen: **+24 Std.**, **Deaktivieren** bzw.
+**Aktivieren** und im Papierkorb **Wiederherstellen**. Alles Seltene liegt im Menü **Mehr**: Im Kundenportal anzeigen bzw.
+Aus dem Kundenportal nehmen, **Logo…** und – als letzter, roter Eintrag – **In Papierkorb** (im Papierkorb stattdessen
+**Endgültig löschen**).
+
 # Dateien empfangen: Datei-Anfrage
 
-**Neue Datei-Anfrage**: Titel und ein Hinweistext für den Kunden („Bitte die Rechnungen als PDF
-hochladen“), Gültigkeit, optional Passwort. Der Kunde lädt über den Link hoch. Was ankommt, steht
+Reiter **Datei-Anfrage erstellen**: Titel der Anfrage und ein Hinweistext für den Kunden („Bitte die Rechnungen als PDF
+hochladen“), Ablauf, höchstens so viele Dateien, optional Passwort (unter „Passwort, Zuordnung und Benachrichtigung“).
+**Anfrage erstellen** legt sie an und zeigt den Link zum Kopieren. Der Kunde lädt über den Link hoch. Was ankommt, steht
 in **Heute** auf der Übersicht und im **Posteingang** der Glocke; mit „Bei Upload benachrichtigen“
 kommt zusätzlich eine Mail. Ungesehene Eingänge gelten nach 4 Stunden als fällig.
 Eingegangene Dateien lädst du in der aufgeklappten Anfrage über den Pfeil neben der Datei herunter;

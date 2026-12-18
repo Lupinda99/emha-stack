@@ -2732,6 +2732,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .menu-item.is-danger { color: var(--danger); }
 .account-item.is-danger:hover,
 .menu-item.is-danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+/* Gesperrter Eintrag in jedem Menü (Mehr-, Zeilen-, Vorlagenmenü): gedämpft, ohne Hover-Fläche, auch wenn er sonst rot
+   (is-danger) oder bei Hover akzentfarben wäre. Steht nach den Hover-Regeln und trägt gleiches oder höheres Gewicht. */
+.menu-item:disabled,
+.menu-item.is-danger:disabled { color: var(--muted); cursor: not-allowed; background: none; }
 
 @media (max-width: 640px) {
   .app-header {
@@ -3294,7 +3298,6 @@ button.row-link {
 .row-menu { position: fixed; min-width: 13rem; max-width: min(22rem, calc(100vw - 16px)); }
 .row-menu[hidden] { display: none; }
 .row-menu-btn { color: var(--muted); }
-.row-menu .menu-item:disabled { color: var(--muted); cursor: not-allowed; background: none; }
 .data-table tbody tr.is-menu-open > :is(td, th),
 .is-menu-open:where(.list-row, .board-card) { background: var(--accent-wash); }
 .row-menu-details { padding: var(--space-2) 0.6rem 0; margin-top: var(--space-2); border-top: 1px solid var(--border); }
@@ -3399,6 +3402,17 @@ button.row-link {
   textarea,
   select,
   :where([contenteditable]:not([contenteditable="false"])) { font-size: 16px !important; }
+
+  /* Zielhöhe 44 px für Textfelder und Auswahlfelder (WCAG 2.5.8; gemessen 42 px bei 16 px Schrift + Innenabstand, in
+     Werkzeugleisten mit eigenem Mindestmaß 40/32 px sogar weniger). Nur die Höhe, nie die Breite; mehrzeilige Felder
+     (textarea, eigene Mindesthöhe) und Kästchen/Regler/Dateifelder bleiben wie sie sind. Aus demselben Grund wie die
+     Schriftgröße darüber !important: eine Plattform-Mindestgröße, keine Gestaltung. */
+  input:where(
+      [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
+      [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
+      [type="month"], [type="week"], :not([type])
+    ),
+  select { min-height: 44px !important; }
 
   /* Ankreuzfelder etwas größer für den Finger. Über --check-size, wie es das
      Playbook verlangt; Apps mit eigener Größe (24px) setzen sie am Feld und
@@ -3515,6 +3529,9 @@ button.row-link {
   /* Werte rechtsbündig neben der Beschriftung; ein langer Wert bricht um statt
      die Karte zu sprengen. */
   .data-table.is-cards tbody :is(td, th)[data-label] > * { min-width: 0; }
+  /* Das „⋯" ist 44 × 44 px: diese Regel (0,4,2) schlägt die Kartenregel darüber (0,3,2), die sonst jedem Kind die
+     Mindestbreite nimmt (gemessen 32 px breit; sites-admin und speak halfen sich bisher selbst). */
+  .data-table.is-cards tbody td.row-menu-cell > .row-menu-btn { min-width: 44px; min-height: 44px; }
   .data-table.is-cards tbody :is(td, th)[data-label] { text-align: right; overflow-wrap: anywhere; }
   .data-table.is-cards tbody :is(td, th)[data-label]::before { text-align: left; }
   .data-table.is-cards tbody :is(td, th):has(> .row-link) { text-align: left; }
