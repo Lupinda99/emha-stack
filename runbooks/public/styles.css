@@ -206,7 +206,10 @@
   .steps-editor.is-cards .col-req { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--space-2); }
   .steps-editor.is-cards .col-req input { order: -1; }
   .steps-editor.is-cards .col-logic { align-items: flex-start; }
-  .steps-editor.is-cards :is(.col-logic, .col-tools)::before { content: none; }
+  /* mobile.js setzt data-label aus dem Tabellenkopf; der Knopf nennt „Felder & Logik“ schon selbst, die Werkzeuge brauchen kein Wort.
+     Gewicht über der Grundregel in tokens.css (.data-table.is-cards tbody :is(td, th)[data-label]::before). */
+  .steps-editor.is-cards tbody td:is(.col-logic, .col-tools)[data-label]::before,
+  .steps-editor.is-cards tbody td:is(.col-logic, .col-tools)::before { content: none; }
   .steps-editor.is-cards .col-tools { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; }
   .steps-editor.is-cards .col-title, .steps-editor.is-cards .col-desc, .steps-editor.is-cards .col-role, .steps-editor.is-cards .col-min { min-width: 0; width: auto; }
 }
