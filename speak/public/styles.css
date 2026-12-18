@@ -111,6 +111,8 @@
 /* --- Erzeugen: Vorlagen-Picker, Platzhalter, Preset, Kosten ------------------ */
 .tpl-picker label,
 #save-lib-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+/* „Anbieter“ stand ohne Abstand unter der Vorlage (Platzhalterbereich dazwischen leer, Live-Prüfung Welle 3, 375 px). */
+#engine-field { margin-top: var(--space-3); }
 .tpl-picker select,
 #save-lib-form select,
 #save-lib-form input { width: 100%; }
