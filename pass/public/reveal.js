@@ -24,7 +24,7 @@
   }
 
   if (!key) {
-    showError("Der Link ist unvollständig (fehlender Schlüssel-Teil nach dem #) — dieses Geheimnis kann nicht angezeigt werden.");
+    showError("Der Link ist unvollständig (fehlender Schlüssel-Teil nach dem #) — dieses Geheimnis kann nicht angezeigt werden. Bitten Sie den Absender, den Link noch einmal zu senden.");
     btn.disabled = true;
     return;
   }
@@ -46,7 +46,7 @@
         return;
       }
       if (!res.ok) {
-        showError("Dieser Link ist nicht mehr gültig.");
+        showError("Dieser Link ist nicht mehr gültig. Bitten Sie den Absender um einen neuen Link.");
         btn.disabled = true;
         return;
       }
@@ -65,7 +65,7 @@
     } catch (e) {
       // Decryption itself failed (falscher Schlüssel/Fragment beschädigt) — die Antwort vom
       // Server war gültig, aber der lokale Entschlüsselungsschritt ist gescheitert.
-      showError("Entschlüsselung fehlgeschlagen — der Link ist möglicherweise unvollständig kopiert worden.");
+      showError("Entschlüsselung fehlgeschlagen — der Link ist möglicherweise unvollständig kopiert worden. Bitten Sie den Absender, den Link noch einmal zu senden.");
       btn.disabled = true;
     }
   });
