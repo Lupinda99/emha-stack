@@ -28,17 +28,18 @@
     </span>
   </span>
   <nav aria-label="Kontoaktionen">
-    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>
     <span class="muted" id="portal-user-name"></span>
     <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
   </nav>
 </header>
 <main id="main">
   <div class="view-header">
-    <h1>Meine Vorgänge</h1>
-    <p>Hier sehen Sie den Stand Ihrer gemeldeten Vorgänge.</p>
-    <a class="btn btn-primary" href="/neues-ticket.html">Neues Ticket</a>
+    <div>
+      <h1>Meine Vorgänge</h1>
+      <p>Hier sehen Sie den Stand Ihrer gemeldeten Vorgänge.</p>
+    </div>
+    <div class="view-header-actions"><a class="btn btn-primary" href="/neues-ticket.html">Neues Ticket</a></div>
   </div>
 
   <ul class="kpi-grid portal-tiles" id="portal-tiles" aria-label="Ihre Bereiche" hidden></ul>
@@ -52,7 +53,7 @@
   <form class="toolbar" id="filter-form" role="search" method="get" action="/tickets.html">
     <div class="field">
       <label for="search-filter" class="sr-only">Vorgänge durchsuchen (Titel oder Nummer)</label>
-      <input id="search-filter" name="q" type="search" maxlength="100" placeholder="Titel oder Nummer suchen …">
+      <input id="search-filter" name="q" type="search" maxlength="100" placeholder="Titel oder Nummer">
     </div>
     <div class="field field-narrow">
       <label for="status-filter" class="sr-only">Status</label>

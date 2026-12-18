@@ -28,16 +28,17 @@
     </span>
   </span>
   <nav aria-label="Kontoaktionen">
-    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>
     <span class="muted" id="portal-user-name"></span>
     <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
   </nav>
 </header>
 <main id="main">
   <div class="view-header">
-    <h1>Status</h1>
-    <p>Hier sehen Sie den aktuellen Zustand der Dienste, die wir für Ihr Unternehmen überwachen.</p>
+    <div>
+      <h1>Status</h1>
+      <p>Hier sehen Sie den aktuellen Zustand der Dienste, die wir für Ihr Unternehmen überwachen.</p>
+    </div>
   </div>
 
   <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt den Status …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
@@ -45,7 +46,7 @@
 
   <section id="monitors-section" aria-labelledby="monitors-title" hidden>
     <h2 id="monitors-title">Dienste</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Überwachte Dienste mit Zustand und Verfügbarkeit</caption>
       <thead><tr><th scope="col">Dienst</th><th scope="col">Zustand</th><th scope="col">Seit</th><th scope="col" class="num">Verfügbarkeit (30 Tage)</th></tr></thead>
       <tbody id="monitors"></tbody>
@@ -54,7 +55,7 @@
 
   <section id="incidents-section" aria-labelledby="incidents-title" hidden>
     <h2 id="incidents-title">Aktuelle Störungsmeldungen</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Offene Störungsmeldungen</caption>
       <thead><tr><th scope="col">Meldung</th><th scope="col">Gemeldet</th><th scope="col">Stand</th></tr></thead>
       <tbody id="incidents"></tbody>
@@ -63,7 +64,7 @@
 
   <section id="maintenance-section" aria-labelledby="maintenance-title" hidden>
     <h2 id="maintenance-title">Wartungsfenster</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Laufende und geplante Wartungsfenster</caption>
       <thead><tr><th scope="col">Wartung</th><th scope="col">Zeitraum</th><th scope="col">Betrifft</th><th scope="col">Stand</th></tr></thead>
       <tbody id="maintenance"></tbody>

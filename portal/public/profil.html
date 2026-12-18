@@ -28,16 +28,17 @@
     </span>
   </span>
   <nav aria-label="Kontoaktionen">
-    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>
     <span class="muted" id="portal-user-name"></span>
     <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
   </nav>
 </header>
 <main id="main">
   <div class="view-header">
-    <h1>Mein Profil</h1>
-    <p>Ihre Angaben in unserem Kundenstamm und wie wir Sie benachrichtigen.</p>
+    <div>
+      <h1>Mein Profil</h1>
+      <p>Ihre Angaben in unserem Kundenstamm und wie wir Sie benachrichtigen.</p>
+    </div>
   </div>
 
   <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Profil …</span><div class="skeleton-line"></div></div>
@@ -73,6 +74,12 @@
       <div class="actions"><button type="submit" class="btn btn-primary" id="profile-submit">Speichern</button></div>
     </form>
   </div>
+
+  <section class="card stack mt-4" aria-labelledby="session-title">
+    <h2 id="session-title">Anmeldung</h2>
+    <p class="muted">Mit „Abmelden“ oben beenden Sie die Anmeldung in diesem Browser. Mit „Auf allen Geräten abmelden“ beenden Sie zusätzlich alle anderen Anmeldungen, zum Beispiel am Handy oder an einem fremden Rechner. Dort fordern Sie danach einen neuen Anmeldelink an.</p>
+    <div class="actions actions-start"><button type="button" class="btn btn-secondary" id="logout-all-btn">Auf allen Geräten abmelden</button></div>
+  </section>
   <footer class="app-footer" id="app-footer" hidden>
     <span id="app-footer-sender" hidden>Kundenportal von <span id="app-footer-name"></span></span>
     <a id="app-footer-phone" href="#" hidden></a>

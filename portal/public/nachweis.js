@@ -34,6 +34,7 @@
       tr.appendChild(C.el("td", {}, s.doneAt ? C.formatDate(s.doneAt) : "—"));
       tbody.appendChild(tr);
     }
+    C.cardTable(tbody.closest("table"), { title: "Schritt", status: "Status" });
     document.getElementById("doc").hidden = false;
   }
 

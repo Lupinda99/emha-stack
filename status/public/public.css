@@ -21,14 +21,47 @@
 }
 .public-footer .public-logo { height: 24px; }
 
+/* Balken der Tagesverfügbarkeit. Die Stufe kommt aus der Zustandsleiter (.st-ok/-warn/-crit/-none setzen --st);
+   zusätzlich zur Farbe tragen die Segmente eine Form: Tage unter 99,5 % sind höher und schraffiert, Tage ohne Daten
+   niedriger. Segmente haben keine Mindestbreite: 90 Stück passen auch bei 375 px in die Karte (vorher 24 px Überlauf). */
 .uptime-bar {
   display: flex;
-  gap: 2px;
-  height: 28px;
+  align-items: flex-end;
+  gap: 1px;
+  height: 32px;
   margin-top: var(--space-3);
 }
 .uptime-bar-seg {
-  flex: 1;
-  border-radius: 2px;
-  min-width: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 20px;
+  border-radius: 1px;
+  background: var(--st, var(--border));
 }
+.uptime-bar-seg.st-none { height: 12px; }
+.uptime-bar-seg.st-warn { height: 26px; }
+.uptime-bar-seg.st-crit { height: 32px; }
+.uptime-bar-seg.is-low,
+.uptime-key.is-low {
+  background-image: repeating-linear-gradient(135deg, transparent 0 2px, color-mix(in srgb, var(--card) 55%, transparent) 2px 3px);
+}
+.uptime-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-1);
+}
+.uptime-note { margin: var(--space-2) 0 0; color: var(--text); }
+.uptime-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.uptime-legend-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.uptime-key {
+  display: inline-block;
+  width: 10px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--st, var(--border));
+}
+.status-overall { font-size: var(--fs-base); }

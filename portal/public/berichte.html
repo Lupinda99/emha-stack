@@ -28,22 +28,23 @@
     </span>
   </span>
   <nav aria-label="Kontoaktionen">
-    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>
     <span class="muted" id="portal-user-name"></span>
     <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
   </nav>
 </header>
 <main id="main">
   <div class="view-header">
-    <h1>Berichte &amp; Nachweise</h1>
-    <p>Monatsberichte und Wartungsnachweise, die wir für Ihr Unternehmen freigegeben haben.</p>
+    <div>
+      <h1>Berichte &amp; Nachweise</h1>
+      <p>Monatsberichte und Wartungsnachweise, die wir für Ihr Unternehmen freigegeben haben.</p>
+    </div>
   </div>
 
   <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Berichte …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
   <section id="reports-section" aria-labelledby="reports-title" hidden>
     <h2 id="reports-title">Monatsberichte</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Freigegebene Monatsberichte</caption>
       <thead><tr><th scope="col">Monat</th><th scope="col">Freigegeben am</th><th scope="col"><span class="sr-only">Download</span></th></tr></thead>
       <tbody id="reports"></tbody>
@@ -52,7 +53,7 @@
   </section>
   <section id="nachweise-section" aria-labelledby="nachweise-title" hidden>
     <h2 id="nachweise-title">Wartungsnachweise</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Freigegebene Wartungsnachweise</caption>
       <thead><tr><th scope="col">Wartung</th><th scope="col">Abgeschlossen am</th><th scope="col"><span class="sr-only">Download</span></th></tr></thead>
       <tbody id="nachweise"></tbody>

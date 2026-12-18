@@ -221,7 +221,7 @@ test("geraete.html: Kopf wie alle Portalseiten, .view-header, gemeinsame Kompone
     last = at;
   }
   assert.match(html, /<html lang="de" data-app="portal" data-formal>/);
-  assert.match(html, /<div class="view-header">\s*<h1 id="page-title">Geräte<\/h1>/);
+  assert.match(html, /<div class="view-header">\s*<div>\s*<h1 id="page-title">Geräte<\/h1>/);
   assert.match(html, /class="data-table is-cards"/);
   assert.match(html, /class="empty-state"/);
   // Im Image hat der Build __BUILD__ schon durch die Kennung ersetzt; beides ist gültig.

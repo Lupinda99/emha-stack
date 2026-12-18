@@ -199,6 +199,10 @@
 
   C.requireMe().then((me) => {
     if (!me) return;
+    // Nicht freigeschaltet: nicht beim Server nachfragen (404 = rote Konsolenzeile), gleich die Hinweisseite zeigen.
+    if (!(me.sections || []).includes("devices")) {
+      return showEmpty("Geräte nicht freigeschaltet", "Dieser Bereich ist für Ihr Unternehmen gerade nicht freigeschaltet. Bei Fragen erreichen Sie uns über ein Ticket.");
+    }
     const ref = new URLSearchParams(location.search).get("ref");
     if (ref) showDetail(ref);
     else showList();

@@ -117,6 +117,29 @@ window.portalCommon = (function () {
     main.insertBefore(nav, main.firstChild);
   }
 
+  // Handy-Karten für Tabellen (shared/mobile.js lädt das Portal nicht): setzt data-label aus dem Tabellenkopf und die
+  // Kartenrollen aus tokens.css 7c (data-card). roles = { title: "Datei", status: "Zustand" } nennt die Spaltenköpfe; ohne
+  // Angabe ist die erste Spalte der Titel. Die Tabelle trägt dazu .is-cards im Markup; oberhalb 640 px ändert sich nichts.
+  function cardTable(table, roles = {}) {
+    const head = table && table.tHead && table.tHead.rows[0];
+    if (!head) return;
+    const labels = Array.from(head.cells).map((th) => {
+      const only = th.children.length === 1 && th.firstElementChild.classList.contains("sr-only");
+      return only ? "" : th.textContent.replace(/\s+/g, " ").trim();
+    });
+    const titleAt = roles.title ? labels.indexOf(roles.title) : 0;
+    const statusAt = roles.status ? labels.indexOf(roles.status) : -1;
+    for (const body of table.tBodies) {
+      for (const row of body.rows) {
+        Array.from(row.cells).forEach((cell, i) => {
+          if (labels[i] && !cell.hasAttribute("data-label")) cell.setAttribute("data-label", labels[i]);
+          if (i === titleAt) cell.setAttribute("data-card", "title");
+          else if (i === statusAt) cell.setAttribute("data-card", "status");
+        });
+      }
+    }
+  }
+
   function formatDate(ms, withTime = false) {
     if (!ms) return "";
     try {
@@ -139,12 +162,12 @@ window.portalCommon = (function () {
 
   async function logout(everywhere) {
     if (everywhere) {
-      const ok = await window.stackDialog.confirm("Auf allen Geräten abmelden? Dort muss dann neu ein Anmeldelink angefordert werden.", { title: "Überall abmelden" });
+      const ok = await window.stackDialog.confirm("Alle Anmeldungen werden beendet, auch an anderen Geräten. Dort muss dann neu ein Anmeldelink angefordert werden.", { title: "Auf allen Geräten abmelden", confirmLabel: "Auf allen Geräten abmelden" });
       if (!ok) return;
     }
     await api("POST", everywhere ? "/api/logout-all" : "/api/logout");
     location.href = "/";
   }
 
-  return { api, apiUpload, requireMe, logout, formatDate, el, me: () => me };
+  return { api, apiUpload, requireMe, logout, formatDate, el, cardTable, me: () => me };
 })();

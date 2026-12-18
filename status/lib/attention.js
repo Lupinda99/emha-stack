@@ -10,6 +10,7 @@
 "use strict";
 
 const { loadActiveWindows, isInMaintenance } = require("./maintenance");
+const { monitorDisplayName } = require("./display-name");
 const { visibleCustomerSql } = require("./customer-visibility");
 const { SYSTEM } = require("@emha/stack-core/stack-scope");
 const { loadDependencyMap, consequenceOfMap } = require("./dependencies");
@@ -174,7 +175,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null, 
       monitorId: row.id,
       kind: row.kind,
       objectType: OBJECT_TYPE_BY_KIND[row.kind] || "monitor",
-      label: row.name,
+      label: monitorDisplayName(row.kind, row.name),
       customer,
       host: hostOf(row.target),
       lastOkAt: row.last_ok_at ?? null,
