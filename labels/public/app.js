@@ -1209,11 +1209,11 @@ async function loadDokuDevices(centralId, preselectIds) {
     const res = await labelsFetch(`/api/doku/devices?customerId=${encodeURIComponent(centralId)}`);
     const data = await res.json();
     if (data.noAccess) {
-      dokuImportStatus.textContent = "Für die Übernahme aus doku fehlt dir der Zugang zu doku.";
+      dokuImportStatus.textContent = `Für die Übernahme aus ${window.stack.appName("doku")} fehlt dir der Zugang zu ${window.stack.appName("doku")}.`;
       return;
     }
     if (!data.available) {
-      dokuImportStatus.textContent = "doku ist gerade nicht erreichbar.";
+      dokuImportStatus.textContent = `${window.stack.appName("doku")} ist gerade nicht erreichbar.`;
       return;
     }
     if (data.notFound) {
