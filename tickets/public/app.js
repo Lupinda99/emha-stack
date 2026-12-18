@@ -1645,6 +1645,13 @@ function activeExtraChips() {
 
 // Ist irgendein Filter gesetzt? (Sortierung und Seite zählen nicht.) „Zurücksetzen" erscheint nur
 // dann (Spec 1, Regel 3).
+// Leere Liste ohne eigenen Filter: nur der Umfang aus der Seitenleiste ist gesetzt, dann spricht der Text von ihm.
+const EMPTY_SCOPE_TEXTS = {
+  mir: ["Dir ist nichts zugewiesen", "Alle offenen Tickets stehen unter „Alle Tickets“."],
+  gruppen: ["Deinen Teams ist nichts zugewiesen", "Alle offenen Tickets stehen unter „Alle Tickets“."],
+  unassigned: ["Alles ist zugewiesen", "Es gibt kein offenes Ticket ohne Zuständige."],
+  sla: ["Keine SLA gerissen", "Kein offenes Ticket hat seine Frist überschritten."],
+};
 function filterActive(filter) {
   return Object.entries(filter).some(([k, v]) => !["sort", "dir", "page"].includes(k) && v);
 }
@@ -1938,8 +1945,9 @@ async function renderTickets() {
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
     const filtered = filterActive(ticketFilter);
+    const own = filtered && !filterDiffersFromScope() ? EMPTY_SCOPE_TEXTS[scopeInfoOf(currentQuery).key] : null;
     body.classList.remove("is-fit");
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : `Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten.${can("tickets.anlegen") ? " Das erste legst du mit „Ticket anlegen“ oben rechts an." : ""}`}</p></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>${own ? own[0] : filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${own ? own[1] : filtered ? "Filter anpassen oder zurücksetzen." : `Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten.${can("tickets.anlegen") ? " Das erste legst du mit „Ticket anlegen“ oben rechts an." : ""}`}</p></div>`;
     return;
   }
   const pager = data.pages > 1
@@ -2067,7 +2075,7 @@ function wireBulkBar(scope) {
 // --- Board (Kanban) ------------------------------------------------------------------------------
 // Eine Spalte je Status, Karten mit Nummer, Titel, Kunde, Priorität als WORT, Zuständigem und
 // SLA-Rest. Verschieben geht per Maus (Ziehen), per Tastatur (Karte fokussieren, Pfeil links/
-// rechts wählt die Zielspalte, Enter verschiebt) und über das Menü „Verschieben nach …". Jeder
+// rechts wählt die Zielspalte, Enter verschiebt) und über das Menü „Status ändern …". Jeder
 // dieser drei Wege löst genau denselben Aufruf aus: PATCH /api/tickets/:id mit { status }.
 const BOARD_LIMIT = 50;
 // Zuständigkeit (Personen/Gruppen/niemand) teilt sich das Board mit der Liste (ticketFilter), damit
@@ -2359,11 +2367,11 @@ function wireBoard() {
 
 function openMoveDialog(ticketId, fromStatus) {
   const overlay = openDialog(`
-    <h2>Verschieben nach …</h2>
+    <h2>Status ändern …</h2>
     <form id="move-form" class="stack">
       ${field(`<label for="mv-status">Neuer Status</label>`, `<select id="mv-status">${meta.statuses.map((s) => `<option value="${s}" ${s === fromStatus ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}${s === fromStatus ? " (aktuell)" : ""}</option>`).join("")}</select>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Verschieben</button></div>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Status ändern</button></div>
     </form>
   `);
   wireDialogForm(overlay, "#move-form", () => {
@@ -2913,7 +2921,12 @@ function ticketChangedText(p) {
 
 // Verlaufstexte der Alarm-Ereignisse (lib/alerts.js) und der Portal-Aktionen (lib/portal-internal.js).
 // test/event-texts.test.js gleicht jede Ereignisart, die der Server anlegen kann, mit eventTextFor ab.
-const ALERT_SOURCE_WORDS = { status: "Monitoring (status)", "doku-rmm": "RMM (doku)", lookup: "Watchlist (lookup)", sammel: "Sammelticket" };
+const ALERT_SOURCE_WORDS = { status: "Monitoring", "doku-rmm": "Dokumentation (RMM)", lookup: "Watchlist", sammel: "Sammelticket" };
+// Melder-Namen, die Alarm-Tickets früher mit Kürzel gespeichert haben: nur Anzeige, die Daten bleiben.
+const LEGACY_REPORTER_WORDS = { "Monitoring (status)": "Monitoring", "RMM (doku)": "Dokumentation (RMM)", "Watchlist (lookup)": "Watchlist" };
+function reporterShown(name) {
+  return LEGACY_REPORTER_WORDS[name] || name;
+}
 const ALERT_SEVERITY_WORDS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
 function alertEventSuffix(p) {
   const parts = [];
@@ -3456,7 +3469,7 @@ async function renderTicketDetail(id) {
         <section class="card side-card" data-fold="side-details"${handyFold} aria-labelledby="h-details">
           <div class="card-head"><h2 class="card-title" id="h-details">Details</h2>${can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="m-edit" title="Titel, Melder, Kategorie, Fälligkeit und mehr bearbeiten">${EDIT_ICON} Bearbeiten</button>` : ""}</div>
           <dl class="kv-list">
-            <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd>
+            <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(reporterShown(t.reporterName)) : '<span class="is-empty">—</span>'}</span></dd>
             <dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd>
             ${t.contactPhones ? `<dt>Telefon</dt><dd>${t.contactPhones.phone ? telLinkHtml(t.contactPhones.phone, t.contactPhones.phoneHref) : ""}${t.contactPhones.phone && t.contactPhones.mobile ? "<br>" : ""}${t.contactPhones.mobile ? `${telLinkHtml(t.contactPhones.mobile, t.contactPhones.mobileHref)} <span class="muted">(mobil)</span>` : ""}</dd>` : ""}
             <dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd>
@@ -4426,7 +4439,7 @@ async function renderCustomers() {
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail).replace("@", "<wbr>@")}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
-      <td>${c.formEnabled ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– aus</span>`}</td>
+      <td>${c.formEnabled ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="st-text st-none">– aus</span>`}</td>
       <td class="row-menu-cell">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
@@ -4520,7 +4533,7 @@ async function openFormTokenDialog(customerId) {
     const body = overlay.querySelector("#ft-body");
     body.innerHTML = `
       <p class="muted">Über diesen Link melden Mitarbeiter des Kunden Störungen ohne Anmeldung. Der Link enthält ein Geheimnis — nur an den Kunden weitergeben.</p>
-      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– Deaktiviert</span>`}</dd></div></div>
+      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="st-text st-none">– Deaktiviert</span>`}</dd></div></div>
       ${c.formEnabled ? field(`<label for="ft-url">Formular-Link</label>`, maskedFieldHtml("ft-url", c.formUrl)) : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -4596,7 +4609,7 @@ async function renderContracts() {
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>${renewalStageHtml(c)}` : '<span class="muted">unbefristet</span>'}</td>
-          <td>${c.active ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– Inaktiv</span>`}</td>
+          <td>${c.active ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="st-text st-none">– Inaktiv</span>`}</td>
 <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table></div>
@@ -5614,8 +5627,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td><button type="button" class="row-link cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">${escapeHtml(c.name)}</button></td>
           <td class="num">${c.sortOrder}</td>
           <td class="num">${c.ticketCount}</td>
-          <td>${c.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
-          <td>${c.portalVisible ? '<span class="st-text st-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
+          <td>${c.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
+          <td>${c.portalVisible ? '<span class="st-text st-ok is-quiet">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm cat-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-count="${c.ticketCount}">Löschen</button>
           </div></td>
@@ -5667,7 +5680,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${t.teamName ? escapeHtml(t.teamName) : "—"}</td>
           <td class="num">${t.checklist.length}${t.requireChecklistBeforeClose && t.checklist.length ? `<br><span class="muted text-xs">Pflicht vor dem Schließen</span>` : ""}</td>
           <td>${t.tags.length ? tagListHtml(t.tags) : "—"}</td>
-          <td>${t.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
+          <td>${t.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tpl-del" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Löschen</button>
           </div></td>
@@ -5687,7 +5700,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(p.rhythm)}</td>
           <td class="date-cell">${fmtDate(p.nextRunAt)}</td>
           <td>${priorityBadge(p.priority)}</td>
-          <td>${p.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
+          <td>${p.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${p.title}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm rec-run" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Jetzt ausführen</button>
             <button type="button" class="btn btn-danger btn-sm rec-del" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Löschen</button>
@@ -5709,7 +5722,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td class="cell-long">${escapeHtml(a.summary)}</td>
           <td>${a.lastRunAt ? `${escapeHtml(fmtDate(a.lastRunAt))}<br><span class="muted text-xs">${escapeHtml(AUT_OUTCOMES[a.lastOutcome] || a.lastOutcome || "")}</span>` : '<span class="muted">—</span>'}</td>
-          <td>${a.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
+          <td>${a.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm aut-del" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Löschen</button>
           </div></td>
@@ -5751,7 +5764,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
-      <p>${cfg.mail.outbound.configured ? `<span class="st-text st-ok">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="st-text st-none">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
+      <p>${cfg.mail.outbound.configured ? `<span class="st-text st-ok is-quiet">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="st-text st-none">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
     </section>
 
     <section class="card admin-sec" data-sec="sig">
@@ -5919,8 +5932,8 @@ function alertSettingsHtml(a) {
   if (!a) return "";
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
-      <p class="muted">Monitoring (status), RMM (doku) und die Watchlist (lookup) legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
-      <p>${a.intake ? '<span class="st-text st-ok">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
+      ${introTextHtml("Monitoring, die Dokumentation (RMM) und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist.", "Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.")}
+      <p>${a.intake ? '<span class="st-text st-ok is-quiet">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>
           <div class="field-row">${ALERT_SEVERITIES.map(([sev, label]) => field(`<label for="al-prio-${sev}">${label}</label>`, `<select id="al-prio-${sev}">${meta.priorities.map((p) => `<option value="${p}" ${a.priorities[sev] === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)).join("")}</div>
@@ -5980,7 +5993,7 @@ async function mountTeamsAdmin(afterEl) {
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
         <td class="num"><button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}" aria-label="Mitglieder von ${escapeHtml(g.name)} bearbeiten (${g.members.length})">${g.members.length}</button></td>
-        <td>${g.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
+        <td>${g.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
           <button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}">Mitglieder</button>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>

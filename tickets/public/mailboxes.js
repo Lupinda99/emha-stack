@@ -22,7 +22,7 @@ let mailboxCategories = [];
 const MAILBOX_KIND_LABELS = { imap: "IMAP-Postfach", central: "Zentraler Konnektor" };
 
 function mailboxStateHtml(m) {
-  const parts = [m.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'];
+  const parts = [m.active ? '<span class="st-text st-ok is-quiet">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'];
   const line = (label, r) => (r ? `<div class="text-xs ${r.ok ? "" : "st-text st-crit"}">${r.ok ? "✓" : "✕"} ${label} ${escapeHtml(fmtDate(r.at))}: ${escapeHtml(r.text)}</div>` : "");
   if (m.kind === "imap") parts.push(m.lastPoll ? line("Abruf", m.lastPoll) : `<div class="muted text-xs">${m.active ? "Noch kein Abruf" : "Wird nicht abgerufen"}</div>`);
   parts.push(m.lastCheck ? line("Prüfung", m.lastCheck) : '<div class="muted text-xs">Noch nicht geprüft</div>');
@@ -59,7 +59,7 @@ function mailboxesSectionHtml(d) {
     </tr>`).join("");
   return `<section class="card admin-sec" data-sec="postfaecher">
     <div class="card-head"><h2>Postfächer</h2><span class="muted">${d.mailboxes.length}</span></div>
-    <p class="muted">Jedes Postfach hat eine eigene Adresse, eine Zielgruppe und Vorgaben für Kategorie und Priorität. Mails, die an diese Adresse gehen, landen mit diesen Vorgaben im Service Desk; die Antwort geht von diesem Postfach raus. Abruf alle ${d.pollSeconds} Sekunden, nur ungelesene Nachrichten, nie gelöscht. ${escapeHtml(central)}</p>
+    ${introTextHtml("Jedes Postfach hat eine eigene Adresse, eine Zielgruppe und Vorgaben für Kategorie und Priorität. Mails an diese Adresse landen mit diesen Vorgaben im Service Desk.", `Die Antwort geht von diesem Postfach raus. Abruf alle ${d.pollSeconds} Sekunden, nur ungelesene Nachrichten, nie gelöscht. ${escapeHtml(central)}`)}
     ${d.secretsReady ? "" : '<p class="callout callout-warn">! Schlüssel fehlt: Passwörter lassen sich nicht speichern. Bitte die Administration, den Postfach-Schlüssel einzurichten (Handbuch, „Einstellungen“).</p>'}
     ${d.mailboxes.length === 0
       ? `<div class="empty-state"><h3>Noch kein eigenes Postfach</h3><p>Ohne Postfach läuft der Eingang wie bisher über das eingerichtete Konto bzw. den zentralen Konnektor. Ein Postfach anzulegen lohnt sich, sobald Mails an mehrere Adressen (support@, rechnung@ …) in verschiedene Teams sortiert werden sollen. Mit „Postfach anlegen“ oben rechts beginnst du.</p></div>`
@@ -86,7 +86,7 @@ function mailRulesSectionHtml(d) {
       <td><button type="button" class="row-link rl-edit" data-id="${r.id}">${escapeHtml(r.name)}</button></td>
       <td>${escapeHtml(r.kindLabel)} „${escapeHtml(r.value)}“${r.mailboxName ? `<br><span class="muted text-xs">nur Postfach ${escapeHtml(r.mailboxName)}</span>` : ""}</td>
       <td>${escapeHtml(ruleEffectText(r))}</td>
-      <td>${r.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– aus</span>'}</td>
+      <td>${r.active ? '<span class="st-text st-ok is-quiet">✓ aktiv</span>' : '<span class="st-text st-none">– aus</span>'}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${r.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm rl-move" data-id="${r.id}" data-dir="up" ${i === 0 ? "disabled" : ""}>Nach oben</button>
         <button type="button" class="btn btn-ghost btn-sm rl-move" data-id="${r.id}" data-dir="down" ${i === last ? "disabled" : ""}>Nach unten</button>
@@ -102,8 +102,8 @@ function mailRulesSectionHtml(d) {
     <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm rl-new">${PLUS_ICON} Regel anlegen</button></div>
     <form id="rl-try-form" class="stack form-grid mt-4" novalidate>
       <h3 class="is-full">Regel probieren</h3>
-      ${field('<label for="rt-from">Absender</label>', '<input id="rt-from" type="email" maxlength="254" placeholder="chef@firma.de">')}
-      ${field('<label for="rt-subject">Betreff</label>', '<input id="rt-subject" maxlength="200" placeholder="Rechnung 4711">')}
+      ${field('<label for="rt-from">Absender</label>', '<input id="rt-from" type="email" maxlength="254" aria-describedby="rt-from-hint">', '<span class="hint" id="rt-from-hint">Beispiel: chef@firma.de</span>')}
+      ${field('<label for="rt-subject">Betreff</label>', '<input id="rt-subject" maxlength="200" aria-describedby="rt-subject-hint">', '<span class="hint" id="rt-subject-hint">Beispiel: Rechnung 4711</span>')}
       ${field('<label for="rt-box">Postfach</label>', `<select id="rt-box"><option value="">Keines (bisheriger Eingang)</option>${d.mailboxes.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`)}
       <div class="field is-full"><button type="submit" class="btn btn-secondary">Probieren</button></div>
       <p class="callout is-full" id="rt-result" role="status" aria-live="polite" hidden></p>

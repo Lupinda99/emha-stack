@@ -38,6 +38,7 @@
 //   • Priorität aus der Schwere (in der Verwaltung einstellbar), Kategorie „Alarm", Quelle
 //     „monitoring"; Vertrag und SLA wie bei jedem Ticket (createTicket → resolveContract).
 const { serviceFetch, canCall } = require("@emha/stack-core/service-auth");
+const { appName } = require("@emha/stack-core/app-names");
 const { PRIORITIES } = require("./sla");
 
 const SOURCES = ["status", "doku-rmm", "lookup"];
@@ -47,7 +48,7 @@ const SOURCE_OF_CALLER = { status: "status", doku: "doku-rmm", lookup: "lookup" 
 function sourceMatchesCaller(caller, source) {
   return Object.prototype.hasOwnProperty.call(SOURCE_OF_CALLER, caller || "") && SOURCE_OF_CALLER[caller] === source;
 }
-const SOURCE_LABELS = { status: "Monitoring (status)", "doku-rmm": "RMM (doku)", lookup: "Watchlist (lookup)", sammel: "Sammelticket" };
+const SOURCE_LABELS = { status: appName("status"), "doku-rmm": `${appName("doku")} (RMM)`, lookup: "Watchlist", sammel: "Sammelticket" };
 const SEVERITIES = ["critical", "error", "warning", "info"];
 const SEVERITY_LABELS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
 const STATES = ["firing", "resolved", "stale"];
@@ -519,14 +520,14 @@ function createAlertIntake(deps) {
           signal: AbortSignal.timeout(opts.timeoutMs || 5000),
         });
         out = res.ok ? await res.json().catch(() => null) : null;
-        if (!out) text = `Alarme in RMM (doku) nicht aufgelöst: doku antwortet mit HTTP ${res.status}.`;
+        if (!out) text = `Alarme in ${SOURCE_LABELS["doku-rmm"]} nicht aufgelöst: ${appName("doku")} antwortet mit HTTP ${res.status}.`;
       } catch (err) {
-        text = `Alarme in RMM (doku) nicht aufgelöst: ${err && err.name === "TimeoutError" ? "doku antwortet nicht" : (err && err.message) || String(err)}.`;
+        text = `Alarme in ${SOURCE_LABELS["doku-rmm"]} nicht aufgelöst: ${err && err.name === "TimeoutError" ? `${appName("doku")} antwortet nicht` : (err && err.message) || String(err)}.`;
       }
       if (out) {
         const skipped = Array.isArray(out.skipped) ? out.skipped : [];
         text = [
-          `Ticket ${status === "geschlossen" ? "geschlossen" : "gelöst"}: ${Number(out.resolved) || 0} Alarm(e) in RMM (doku) aufgelöst.`,
+          `Ticket ${status === "geschlossen" ? "geschlossen" : "gelöst"}: ${Number(out.resolved) || 0} Alarm(e) in ${SOURCE_LABELS["doku-rmm"]} aufgelöst.`,
           ...skipped.slice(0, 10).map((s) => `Bleibt offen: ${String(s.title || s.externalId || "").slice(0, 120)} — ${String(s.reason || "").slice(0, 200)}`),
         ].join("\n");
       }

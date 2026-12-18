@@ -29,7 +29,7 @@ function aiSuggestionCardHtml(t) {
     ${rows ? `<ul class="ai-fields">${rows}</ul>` : `<p class="muted">Der Vorschlag deckt sich mit dem, was schon am Ticket steht.</p>`}
     ${similar}
     <div class="actions ai-actions">
-      ${s.fields.length > 1 ? `<button type="button" class="btn btn-primary btn-sm" data-ai-apply="all">Alle übernehmen</button>` : ""}
+      ${s.fields.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-ai-apply="all">Alle übernehmen</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" id="ai-discard">${s.fields.length ? "Verwerfen" : "Ausblenden"}</button>
       <span class="field-error form-error" id="ai-error" hidden></span>
     </div>
@@ -74,7 +74,7 @@ function aiSettingsHtml(a) {
   return `<section class="card admin-sec" data-sec="ai">
       <h2>KI-Einordnung neuer Tickets</h2>
       <p class="muted">Bei jedem neuen Ticket (E-Mail, Kundenportal, Meldeformular, von Hand) macht eine KI im Hintergrund einen Vorschlag für Kategorie, Priorität, Team, Kunde und Gerät und fasst das Anliegen kurz zusammen. Der Vorschlag steht als Karte „KI-Vorschlag“ in der Ticketakte und ändert nichts, bis jemand auf „Übernehmen“ klickt. Schlägt die KI fehl, gibt es keinen Vorschlag — das Ticket entsteht in jedem Fall.</p>
-      <p>${a.configured ? '<span class="st-text st-ok">✓ Schlüssel vorhanden</span>' : '<span class="st-text st-none">– kein Schlüssel</span> <span class="muted">(Die Administration muss den KI-Schlüssel hinterlegen. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'} <span class="muted">Modell: <code>${escapeHtml(a.model)}</code></span></p>
+      <p>${a.configured ? '<span class="st-text st-ok is-quiet">✓ Schlüssel vorhanden</span>' : '<span class="st-text st-none">– kein Schlüssel</span> <span class="muted">(Die Administration muss den KI-Schlüssel hinterlegen. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'} <span class="muted">Modell: <code>${escapeHtml(a.model)}</code></span></p>
       <div class="callout"><p><strong>Datenschutz (DSGVO).</strong> ${escapeHtml(a.note)} Die Verarbeitung durch Anthropic ist eine Auftragsverarbeitung: Vor dem Einschalten den Auftragsverarbeitungsvertrag (AVV) mit Anthropic abschließen und die Kunden in der Datenschutzerklärung darüber informieren. Vorgabe: aus.</p></div>
       <form id="ai-form" class="stack">
         <label class="switch-line"><input type="checkbox" role="switch" id="ai-enabled" ${a.enabled ? "checked" : ""}> KI-Einordnung einschalten</label>

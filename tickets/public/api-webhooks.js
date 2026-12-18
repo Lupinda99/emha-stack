@@ -10,7 +10,7 @@
 let apiPageData = null;
 
 const API_KEY_STATE = {
-  aktiv: '<span class="st-text st-ok">✓ aktiv</span>',
+  aktiv: '<span class="st-text st-ok is-quiet">✓ aktiv</span>',
   abgelaufen: '<span class="st-text st-warn">! abgelaufen</span>',
   widerrufen: '<span class="st-text st-none">– widerrufen</span>',
 };
@@ -87,7 +87,7 @@ function apiKeysHtml(d) {
 }
 
 function apiHookStateHtml(w) {
-  if (w.active) return '<span class="st-text st-ok">✓ aktiv</span>';
+  if (w.active) return '<span class="st-text st-ok is-quiet">✓ aktiv</span>';
   if (w.disabledReason) return `<span class="st-text st-crit">✕ abgeschaltet</span><br><span class="muted text-xs">${escapeHtml(w.disabledReason)}</span>`;
   return '<span class="st-text st-none">– aus</span>';
 }

@@ -49,6 +49,7 @@
 /* Projekte: Breite über die Custom Property --pct (0–100), damit kein style="width:" nötig ist. */
 .quota-fill.is-pct { width: calc(var(--pct, 0) * 1%); }
 .quota-text { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 639px) { .quota-text { white-space: normal; min-width: 0; overflow-wrap: anywhere; } }
 
 /* Tags: feste Palette, die nur die Zustandstokens des Designsystems benutzt. Die Farbe verstärkt,
    der Name steht immer daneben — ein Tag ohne Text gibt es nicht. */
@@ -324,6 +325,10 @@
 }
 /* Rückmeldung am Feld („✓ gespeichert“ hinter dem geänderten Feld). */
 .field-state { margin-left: var(--space-2); font-size: var(--fs-xs); }
+/* In den Eigenschaften liegt sie über dem Feld rechts neben dem Wert (vor dem Pfeil), ohne eigene Zeile: die Folgefelder
+   rücken nicht (Nachlauf W3, 23 px Sprung). */
+.ticket-props > dd { position: relative; }
+.ticket-props .field-state { position: absolute; inset-block-start: 50%; inset-inline-end: 1.75rem; transform: translateY(-50%); margin: 0; padding-inline: var(--space-1); background: var(--card); pointer-events: none; white-space: nowrap; }
 
 /* Karten der Hauptspalte: Überschrift als h2 in Kartengröße (die Seite hat genau ein h1). */
 .card-title { margin: 0; font-size: var(--fs-md); }
@@ -639,7 +644,8 @@
      sonst bricht die Überschrift „Protokolle (0)" um. */
   .ticket-col .prot-add-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
-.ticket-props > dt { align-self: center; }
+/* Gestreckt statt zentriert: so liegen die Trennlinien von Beschriftung und Wert auf einer Höhe; der Text bleibt mittig. */
+.ticket-props > dt { align-self: stretch; display: flex; align-items: center; }
 .ticket-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .ticket-props .fact-select { width: 100%; min-width: 0; min-height: 32px; }
 /* Ruhige Eigenschaften (Knopf-Runde 2026-12-01): die sofort speichernden Auswahlfelder stehen wie

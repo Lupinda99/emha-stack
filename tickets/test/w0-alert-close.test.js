@@ -83,7 +83,7 @@ test("Ticket aus einem doku-Alarm lösen: doku wird aufgerufen, der Alarm gilt a
   got.length = 0;
   const t = (await alert({ source: "doku-rmm", externalId: "check:1:device:512", customerCentralId: "cent-w0", severity: "error", title: "C: unter 10 % frei" })).data.ticket.id;
   assert.equal((await call("PATCH", `/api/tickets/${t}`, { body: { status: "geloest" } })).status, 200);
-  assert.ok(await waitFor(() => comments(t).some((c) => /1 Alarm\(e\) in RMM \(doku\) aufgelöst/.test(c))), comments(t).join(" | "));
+  assert.ok(await waitFor(() => comments(t).some((c) => /1 Alarm\(e\) in Dokumentation \(RMM\) aufgelöst/.test(c))), comments(t).join(" | "));
   assert.equal(got.length, 1);
   assert.equal(got[0].url, "/api/internal/rmm/alert-ticket-closed");
   assert.match(String(got[0].auth), /^v1\./);

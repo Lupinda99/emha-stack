@@ -137,7 +137,9 @@ function confirmDelete(message, confirmLabel = "Löschen") {
 // Die Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) leben seit 2026-09-23 zentral in der
 // App settings, Reiter „Werkzeuge"; die alte Adresse #/einstellungen leitet dorthin weiter.
 const TABS = ["kunden", "abgleich", "import", "einstellungen", "papierkorb"];
-const PAGE_TITLES = { abgleich: "Abgleich", import: "Import/Export", papierkorb: "Papierkorb" };
+// Wer nicht importieren darf, sieht „Export“: der Name nennt nur, was das Konto kann.
+const importPageTitle = () => (can("customers.import") ? "Import/Export" : "Export");
+const PAGE_TITLES = { abgleich: "Abgleich", get import() { return importPageTitle(); }, papierkorb: "Papierkorb" };
 
 function settingsHref(section = "werkzeuge") {
   const base = appUrl("settings");
@@ -215,7 +217,7 @@ function moreMenuHtml(extraGroups = [], manage = []) {
   const groups = [
     ...extraGroups,
     { label: "Daten", items: [
-      { href: "#/import", text: "Import/Export", hint: "CSV einlesen, Vorlage, Export", current: page === "import" },
+      { href: "#/import", text: importPageTitle(), hint: can("customers.import") ? "CSV einlesen, Vorlage, Export" : "Kundenliste und Ansprechpartner als CSV", current: page === "import" },
       { href: exportHref(), download: true, id: "more-export", text: "Kundenliste als CSV", hint: filterActive() ? "mit aktuellem Filter" : "alle aktiven Kunden", hintId: "more-export-hint" },
     ] },
     { label: "Verwaltung", items: [
@@ -1422,8 +1424,11 @@ async function loadEvents(id, app = "") {
     const subject = e.subject && e.subject.label
       ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}">${escapeHtml(e.subject.label)}</a>` : ` ${escapeHtml(e.subject.label)}`)
       : "";
-    const who = e.actor && e.actor.name ? ` <span class="muted">· ${escapeHtml(e.actor.name)}</span>` : "";
-    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${toneHtml} ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.appLabel || e.app)}</span></span></li>`;
+    // Meldet eine App selbst (Akteur = Dienst, Name = Kürzel), steht nur ihr Anzeigename da – einmal, nicht „tickets · Service Desk“.
+    const appShown = e.appLabel || window.stack.appName(e.app);
+    const actorName = e.actor && e.actor.name ? (e.actor.kind === "user" ? e.actor.name : window.stack.appName(e.actor.name)) : "";
+    const who = actorName && actorName !== appShown ? ` <span class="muted">· ${escapeHtml(actorName)}</span>` : "";
+    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${toneHtml} ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(appShown)}</span></span></li>`;
   }).join("")}</ul>`;
 }
 
@@ -1937,10 +1942,9 @@ async function loadReconcileCount() {
 async function renderImport() {
   view.innerHTML = `
     <div class="grid-two">
-      <section class="card">
+      ${can("customers.import") ? `<section class="card">
         <div class="card-head"><h2>CSV-Import</h2></div>
         <p class="muted">Eine Liste mit Kunden einlesen. Die Kopfzeile bestimmt die Spalten (Reihenfolge egal), Trennzeichen werden erkannt (Semikolon, Komma, Tabulator). Pflichtspalte ist <strong>Name</strong>. Kunden, die es dem Namen nach schon gibt, werden übersprungen — nie überschrieben.</p>
-        ${can("customers.import") ? `
         <form id="import-form" class="stack">
           ${csvDropHtml("im-file")}
           <p class="field-error form-error" hidden></p>
@@ -1948,10 +1952,10 @@ async function renderImport() {
             <button type="submit" class="btn btn-secondary" id="im-dry">Vorschau (nichts schreiben)</button>
             <button type="button" class="btn btn-primary" id="im-go" disabled>Importieren</button>
           </div>
-        </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Apps an; dafür braucht es die Gruppe „admins“.</div>`}
+        </form>
         <p class="mt-4"><a href="/api/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a></p>
         <div id="import-report"></div>
-      </section>
+      </section>` : ""}
       <section class="card">
         <div class="card-head"><h2>CSV-Export</h2></div>
         <p class="muted">Alle aktiven Kunden mit Anschrift, Tags und Notizen — UTF-8 mit BOM und Semikolon, also direkt in Excel zu öffnen. Gelöschte und zusammengeführte Kunden sind nicht enthalten.</p>
@@ -1981,6 +1985,8 @@ async function renderImport() {
     try {
       const text = await file.text();
       const r = await api(`/api/import${dryRun ? "?dryRun=1" : ""}`, { method: "POST", body: text, contentType: "text/csv" });
+      // Eine unerwartete Antwort bekommt einen verständlichen Satz statt der Meldung des Browsers.
+      if (!r || !Array.isArray(r.messages)) throw new Error("Der Server hat eine unerwartete Antwort geschickt. Bitte lade die Seite neu und versuche es noch einmal.");
       report.innerHTML = `
         <div class="callout ${r.failed ? "callout-warn" : ""} mt-4">
           <strong>${r.dryRun ? "Prüflauf" : "Import"}: ${r.created} ${r.dryRun ? "anzulegen" : "angelegt"}, ${r.skipped} übersprungen, ${r.failed} fehlerhaft</strong>

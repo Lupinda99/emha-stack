@@ -156,6 +156,8 @@ function awaitingFirstSignal(m) {
 function monitorStateBadge(m) {
   if (m.active === false || m.active === 0) return stateBadge("paused");
   if (awaitingFirstSignal(m)) return signed("–", "wartet auf erstes Signal", "");
+  // Ein Zustand je Monitor: bei „up“ mit Warnung steht „Warnung“, nicht „ok“ und „Warnung“ zugleich.
+  if (m.state.state === "up" && m.state.lastMeta?.warn) return signed("!", "Warnung", "st-warn");
   return stateBadge(m.state.state);
 }
 function severityBadge(severity) {
@@ -438,7 +440,7 @@ function alertCardHtml(alert) {
     : `<div class="actions"><button type="button" class="btn btn-secondary" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
 
   const others = alert.others && alert.others.length
-    ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.label)).join(", ")}</p>`
+    ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.customer && o.customer.name ? `${o.label} (${o.customer.name})` : o.label)).join(", ")}</p>`
     : "";
 
   // Zeichen UND Wort, nicht nur eine andere Farbe (Bauregel 20/status.md): eine Folgestörung ist
@@ -525,18 +527,21 @@ async function renderOverview() {
   const nextQuiet = expiryQuiet.find((e) => e.days != null);
 
   // Stack-Dienste samt Verfügbarkeit in EINER dichten Tabelle; Werte unter 99,9 % fallen auf, der Rest ist ruhig.
+  // Verglichen wird der angezeigte Wert (eine Nachkommastelle): „99,9 %“ gilt nie als Warnung unter der Schwelle 99,9.
   const AVAIL_LOW = 99.9;
-  const availCell = (v) => (typeof v === "number" && v < AVAIL_LOW ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
+  const availIsLow = (v) => typeof v === "number" && Math.round(v * 10) / 10 < AVAIL_LOW;
+  const availCell = (v) => (availIsLow(v) ? `<span class="st-text st-warn"><span aria-hidden="true">!</span> ${fmtPct(v)}</span>` : fmtPct(v));
   // „Ohne Befund“ heißt wirklich ohne Befund: was oben als Abweichung steht (Signalgeber ohne erstes Signal,
   // Zertifikat/Domain unter 30 Tagen), zählt und erscheint hier nicht noch einmal mit Häkchen.
   // Stack-Dienste mit Abweichung (gestört, pausiert, gemeldet) stehen als eigene Gruppe bei den Abweichungen,
   // unter „Ohne Befund“ nur, was gesund ist.
-  const internalBad = internal.filter((m) => !m.active || m.state.state !== "up" || alerted.has(m.id));
+  // Ein Stack-Dienst mit Verfügbarkeit unter der Schwelle gehört zu den Abweichungen, nicht unter „Ohne Befund“.
+  const availLow = (m) => [m.availability.h24, m.availability.d7, m.availability.d30].some(availIsLow);
+  const internalBad = internal.filter((m) => !m.active || m.state.state !== "up" || alerted.has(m.id) || availLow(m));
   const internalOk = internal.filter((m) => !internalBad.includes(m));
   const shownAbove = new Set([...hbShown.map((m) => m.id), ...expiryShown.map(({ m }) => m.id), ...internalBad.map((m) => m.id)]);
   const quietHealthy = healthy.filter((m) => !shownAbove.has(m.id));
   const otherHealthy = quietHealthy.filter((m) => m.kind !== "internal");
-  const availLowCount = internalOk.filter((m) => [m.availability.h24, m.availability.d7, m.availability.d30].some((v) => typeof v === "number" && v < AVAIL_LOW)).length;
   const stackRowHtml = (m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td data-label="Zustand">${monitorStateBadge(m)}</td><td class="muted" data-label="Letzte Prüfung">${escapeHtml(m.state.lastDetail || "—")}</td><td class="num" data-label="24 h">${availCell(m.availability.h24)}</td><td class="num" data-label="7 d">${availCell(m.availability.d7)}</td><td class="num" data-label="30 d">${availCell(m.availability.d30)}</td></tr>`;
   const stackTableHtml = (rows, caption) => `<div class="table-wrap"><table class="data-table is-compact is-cards">
             <caption class="sr-only">${caption}</caption>
@@ -650,7 +655,7 @@ async function renderOverview() {
       <h2 id="ov-healthy">Ohne Befund</h2>
       <p class="muted">Stack-Dienste mit Verfügbarkeit, Speicher und alle weiteren unauffälligen Monitore. Was abweicht, steht weiter oben.</p>
       <details class="fold healthy-details"${healthyOpen ? " open" : ""}>
-        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}${availLowCount ? ` · <span class="st-text st-warn"><span aria-hidden="true">!</span> ${availLowCount === 1 ? "1 Stack-Dienst" : `${availLowCount} Stack-Dienste`} unter 99,9 % Verfügbarkeit</span>` : ""}</span></summary>
+        <summary><span>${quietHealthy.length === 1 ? "1 Dienst ohne Befund" : `${quietHealthy.length} Dienste ohne Befund`}</span></summary>
         <div class="fold-body">
           ${internalOk.length === 0 ? "" : `<h3>Stack-Dienste</h3>
           ${stackTableHtml(internalOk, "Stack-Dienste mit Zustand und Verfügbarkeit über 24 Stunden, 7 und 30 Tage")}`}
@@ -830,7 +835,7 @@ async function renderMonitors() {
       <th scope="row" data-label="Name"><a class="row-link" href="#/monitors?monitor=${m.id}">${escapeHtml(m.name)}</a>${m.active ? "" : ` <span class="badge">Pausiert</span>`}</th>
       <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
       <td data-label="Typ">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
-      <td data-label="Zustand">${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "st-warn")}` : ""}</td>
+      <td data-label="Zustand">${monitorStateBadge(m)}</td>
       <td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td>
       <td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td>
       <td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td>
@@ -1428,7 +1433,7 @@ async function openMonitorDetail(id) {
   const m = await api(`/api/monitors/${id}`);
   const overlay = openDialog(`
     <h2>${escapeHtml(m.name)}</h2>
-    <p>${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` <span class="badge st-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
+    <p>${monitorStateBadge(m)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
     <div class="table-wrap mt-3 mb-3 mx-0">${sparklineSvg(m.recentChecks)}</div>
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
@@ -1581,7 +1586,7 @@ async function renderHeartbeats() {
       <td data-label="Letztes Signal">${heartbeatSignalText(m)}</td>
       <td data-label="Erwartet alle">${escapeHtml(fmtDurationSec(m.config.heartbeatIntervalSec))}</td>
       <td data-label="Kulanz">${escapeHtml(fmtDurationSec(m.config.heartbeatGraceSec))}</td>
-      ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${m.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button><button type="button" class="btn btn-sm btn-danger hb-delete-btn" data-id="${m.id}">Löschen</button></div></td>` : ""}
+      ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${m.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button><button type="button" class="btn btn-sm btn-danger hb-delete-btn" data-id="${m.id}" data-name="${escapeHtml(m.name)}">Löschen</button></div></td>` : ""}
     </tr>`
       )
       .join("")}</tbody>
@@ -1589,7 +1594,7 @@ async function renderHeartbeats() {
     body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
     body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
+        if (!(await confirmDialog(`Heartbeat „${btn.dataset.name || ""}“ wirklich löschen?`))) return;
         try {
           await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
         } catch (err) {
@@ -1723,7 +1728,7 @@ async function renderAlerts() {
           <th scope="row" data-label="Name">${escapeHtml(c.name)}${c.hint ? `<div class="small muted">${escapeHtml(c.hint)}</div>` : ""}</th>
           <td data-label="Art">${escapeHtml(c.typeLabel || c.type)}</td>
           <td data-label="Zustand">${c.active ? okText("aktiv") : signed("–", "abgeschaltet", "")}</td>
-          <td data-label="Aktion"><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
+          <td data-label="Aktion"><button class="btn btn-secondary btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
         </tr>`
           )
           .join("")}

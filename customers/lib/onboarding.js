@@ -140,6 +140,14 @@ async function callApp(slug, pathname, { method = "GET", body, fetchImpl, timeou
   }
 }
 
+// Ergebnistexte, die vor der Umstellung gespeichert wurden, nennen noch das Kürzel („In doku vorhanden“, „Noch kein Eintrag in know“).
+// Beim Anzeigen übersetzt, die gespeicherten Daten bleiben unverändert.
+const LEGACY_IN = new RegExp(`(^|[^\\w/.:#-])([Ii]n) (doku|tickets|status|know|emergency)(?![\\w/#@-]|[.:][\\w/])`, "g");
+function modernDetail(text) {
+  if (typeof text !== "string" || !text) return text;
+  return text.replace(LEGACY_IN, (m, pre, word, slug) => pre + inApp(slug, word === "In"));
+}
+
 function summaryItems(r) {
   return r && r.data && Array.isArray(r.data.items) ? r.data.items : [];
 }
@@ -235,7 +243,7 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
       return {
         key: def.key, label: def.label, required: def.required, mode: def.mode, app: def.app || null, hint: def.hint,
         skippable: def.skippable, manual: !!def.manual, state, stateWord: STATE_WORDS[state], sign: STATE_SIGNS[state],
-        detail: detail || null, doneAt: state === "open" ? null : row ? row.done_at : null, by: state === "open" ? null : row ? row.by : null,
+        detail: modernDetail(detail) || null, doneAt: state === "open" ? null : row ? row.done_at : null, by: state === "open" ? null : row ? row.by : null,
         link: linkFor(def.key, customer),
       };
     });
@@ -364,4 +372,4 @@ function createOnboarding({ db, fetchImpl, logChange, emit, enablePortal, setPor
   return { view, check, run, mark, settle, states };
 }
 
-module.exports = { STEPS, KEYS, DONE_KEY, STATE_WORDS, createOnboarding, localCheck, interpretSummary, domainOf, linkFor, missingMasterData, callApp };
+module.exports = { STEPS, KEYS, DONE_KEY, STATE_WORDS, createOnboarding, localCheck, interpretSummary, domainOf, linkFor, missingMasterData, callApp, modernDetail };
