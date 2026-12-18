@@ -428,6 +428,43 @@ function crumbsByScript(sources, app) {
   return false;
 }
 
+// Werkzeug-Muster (WZ-02, Design-Welle 4, Playbook 7e): eine Werkzeug-App zeigt ihr Ergebnis in einem
+// <section|div|article class="… tool-result …">. Gezählt wird je App (1 oder 0): sie ist ein Werkzeug — eine der
+// Apps in WERKZEUG_APPS oder sonst eine, deren Markup `page-narrow` trägt, außer den benannten Nicht-Werkzeugen —
+// und hat in keiner ihrer Dateien so ein Element. Ein Wort im Kommentar, im Text, in einem Selektor oder in einer
+// Liste von Namen reicht nicht (nur das öffnende Tag mit class-Wert zählt, Kommentare sind entfernt). Wer
+// `page-narrow` aus einer Werkzeug-App entfernt, kommt dadurch nicht davon (die Liste zählt unabhängig vom Markup).
+const WERKZEUG_APPS = ["convert", "labels", "lookup", "pass", "share", "speak"];
+// page-narrow ohne Eingabe → Ergebnis: Formular (profile), Verwaltungsliste (sites-admin), Fehlerseite (dashboard 404,
+// packages/stack-core: sendNotFoundPage).
+const KEIN_WERKZEUG = new Set(["profile", "sites-admin", "dashboard", "packages"]);
+const RESULT_TAG = /class(?:Name)?\s*=\s*\\?["'`][^"'`]*(?<![\w-])tool-result(?![\w-])/;
+const hasResultMarkup = (code) => openTags(code, "section|div|article").some((t) => RESULT_TAG.test(t));
+const NARROW_MARKUP = /class(?:Name)?\s*=\s*\\?["'`][^"'`]*(?<![\w-])page-narrow(?![\w-])|classList\.\w+\(\s*["']page-narrow["']/;
+let werkzeugCache = null;
+function werkzeugOhneErgebnisApps(sources) {
+  if (werkzeugCache && werkzeugCache.sources === sources) return werkzeugCache.apps;
+  const info = new Map(); // app → { narrow, result, file }
+  for (const [r, raw] of sources) {
+    if (isShared(r) || /(^|\/)seed-demo[\w-]*\.js$/.test(r)) continue;
+    const app = appOf(r);
+    const e = info.get(app) || { narrow: false, result: false, file: r };
+    const code = stripComments(raw, r);
+    if (!e.narrow && NARROW_MARKUP.test(code)) e.narrow = true;
+    if (!e.result && hasResultMarkup(code)) e.result = true;
+    const pub = (f) => (/^[\w-]+\/public\//.test(f) ? 0 : 1);
+    if (pub(r) < pub(e.file) || (pub(r) === pub(e.file) && r < e.file)) e.file = r;
+    info.set(app, e);
+  }
+  const apps = new Map();
+  for (const [app, e] of info) {
+    const werkzeug = WERKZEUG_APPS.includes(app) || (e.narrow && !KEIN_WERKZEUG.has(app));
+    if (werkzeug && !e.result) apps.set(app, e.file);
+  }
+  werkzeugCache = { sources, apps };
+  return apps;
+}
+
 /** Jeder Zähler: (Quelltext ohne Kommentare, Pfad, roher Quelltext) → Anzahl. */
 const CHECKS = {
   "role-dialog": {
@@ -512,6 +549,11 @@ const CHECKS = {
     count: (s, r) => (isCatalog(r) || !/\.(js|html)$/.test(r) ? 0 : placeholderMeaningCount(s)),
     probe: { ext: /\.(js|html)$/, add: '\n<input placeholder="leer = alle">\n' },
   },
+  "werkzeug-ohne-ergebnis": {
+    hinweis: "Werkzeug-App ohne Ergebnisbereich: Ergebnis in <section class=\"tool-result\"> mit .tool-result-head (Kopieren/Herunterladen rechts), Playbook 7e (WZ-02)",
+    count: (s, r, raw, sources) => (sources && werkzeugOhneErgebnisApps(sources).get(appOf(r)) === r ? 1 : 0),
+    probe: { ext: /^know\/public\/[\w.-]+\.(js|html)$/, add: '\n<main class="page-narrow"><div class="card"></div></main>\n' },
+  },
   "kopf-arbeitsflaeche": {
     hinweis: "in Apps mit work-shell: jede Ansicht .view-header.page-head mit nav.page-crumbs (Playbook 1d, DK-02)",
     count: (s, r, raw, sources) => (sources && workShellFiles(sources).has(r) ? workHeadCount(s, /\.html$/.test(r) && crumbsByScript(sources, appOf(r))) : 0),
@@ -572,4 +614,4 @@ function compare(perApp, fixtures) {
   return { ueber, unter };
 }
 
-module.exports = { scanJs, humanText, appKuerzelCount, placeholderMeaningCount, workHeadCount, workShellFiles, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };
+module.exports = { werkzeugOhneErgebnisApps, WERKZEUG_APPS, scanJs, humanText, appKuerzelCount, placeholderMeaningCount, workHeadCount, workShellFiles, splitSelectors, ladetextCount, ROOT, FIXTURES, CHECKS, loadSources, countAll, loadFixtures, compare, katalogBefund, rawElementRules, openTags, stripComments, fehlerNackt, oldStateCount, strokeWidthCount };

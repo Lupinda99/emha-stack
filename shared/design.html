@@ -1077,6 +1077,58 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
 &lt;/section&gt;</code></pre>
     </div>
 
+    <h3>Ergebnis mit Dateiname, Player, Dateiliste — Herunterladen als Hauptaktion</h3>
+    <p>Kopieren und Herunterladen stehen in jedem Werkzeug an derselben Stelle: rechts im Ergebniskopf
+       (<code>.tool-result-actions</code>). Dateiname und Zähler gehören in den Ergebniskopf
+       (<code>.tool-result-sub</code> neben der Überschrift), nicht in die H1 — die bleibt der Werkzeugname. Ist das Ergebnis
+       eine Datei, ist <strong>Herunterladen die Hauptaktion</strong> (<code>.btn.btn-primary</code> im Ergebniskopf): der
+       Eingabeknopf davor gibt seine Betonung automatisch ab, solange das Ergebnis da ist (je Ansicht genau ein
+       Primärknopf). Ein Ergebnis wird nur gerendert oder eingeblendet, wenn es etwas zu zeigen gibt.</p>
+    <div class="demo block">
+      <div class="tool-input">
+        <div class="field">
+          <label for="demo-tool-text">Text</label>
+          <input id="demo-tool-text" type="text" value="Guten Tag, Sie sind mit der Praxis verbunden.">
+        </div>
+        <button type="button" class="btn btn-primary">Ansage erzeugen</button>
+      </div>
+      <section class="tool-result">
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub">ansage.wav · 14 s · 8 kHz, 16 Bit</span></div>
+          <div class="tool-result-actions">
+            <a class="btn btn-primary" href="#werkzeug-muster" download>Herunterladen</a>
+          </div>
+        </div>
+        <div class="tool-result-body">
+          <audio class="tool-player" controls aria-label="Ansage anhören"></audio>
+        </div>
+      </section>
+      <section class="tool-result">
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub">3 Dateien umgewandelt</span></div>
+          <div class="tool-result-actions">
+            <button type="button" class="btn btn-secondary">Alle als ZIP laden</button>
+          </div>
+        </div>
+        <div class="tool-result-body">
+          <ul class="tool-files">
+            <li class="tool-file"><span class="tool-file-name">Angebot Musterbau.pdf</span><span class="tool-file-meta">1,2 MB</span><span class="tool-file-actions"><a class="btn-icon is-outlined is-touch" href="#werkzeug-muster" download aria-label="Angebot Musterbau.pdf herunterladen"><span data-icon="download"></span></a></span></li>
+            <li class="tool-file"><span class="tool-file-name">Zeitplan Frühjahr mit sehr langem Dateinamen für die Ansicht auf dem Handy.pdf</span><span class="tool-file-meta">340 KB</span><span class="tool-file-actions"><a class="btn-icon is-outlined is-touch" href="#werkzeug-muster" download aria-label="Zeitplan Frühjahr herunterladen"><span data-icon="download"></span></a></span></li>
+            <li class="tool-file st-crit"><span class="tool-file-name">Scan 0003.tif</span><span class="tool-file-meta">✕ Format nicht lesbar</span></li>
+          </ul>
+        </div>
+      </section>
+      <pre><code>&lt;div class="tool-result-head"&gt;
+  &lt;div class="tool-result-title"&gt;&lt;h2&gt;Ergebnis&lt;/h2&gt;&lt;span class="tool-result-sub"&gt;ansage.wav · 14 s&lt;/span&gt;&lt;/div&gt;
+  &lt;div class="tool-result-actions"&gt;&lt;a class="btn btn-primary" download&gt;Herunterladen&lt;/a&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;audio class="tool-player" controls&gt;&lt;/audio&gt;                      Player
+&lt;ul class="tool-files"&gt;&lt;li class="tool-file"&gt;&lt;span class="tool-file-name"&gt;…&lt;/span&gt;
+  &lt;span class="tool-file-meta"&gt;1,2 MB&lt;/span&gt;&lt;span class="tool-file-actions"&gt;…&lt;/span&gt;&lt;/li&gt;&lt;/ul&gt;   Dateiliste</code></pre>
+      <p class="hint">Die CI zählt je Werkzeug-App („werkzeug-ohne-ergebnis“, Playbook 7e), ob ein <code>.tool-result</code> im Markup
+        vorkommt. Eine Datei mit Fehler trägt <code>.st-crit</code> <em>und</em> das Wort („✕ Format nicht lesbar“) — nie nur den Rahmen.</p>
+    </div>
+
     <h3>Erweitert und Verlauf</h3>
     <p>Seltene Optionen stecken in einem zentralen <code>&lt;details class="fold"&gt;</code>
        (Playbook Abschnitt 2) — nicht in einer app-eigenen Aufklapp-Kopie. Verlauf oder Vorlagen

@@ -211,3 +211,27 @@ test("kopf-arbeitsflaeche (DK-02): .view-header ohne page-head bzw. ohne Pfad z�
   assert.ok(files.has("doku/public/index.html") && files.has("doku/public/app.js") && files.has("tickets/public/app.js"));
   assert.ok(!files.has("tickets/public/anrufer.html") && !files.has("status/public/app.js"), "nur Seiten mit work-shell.js");
 });
+
+// --- Design-Welle 4: werkzeug-ohne-ergebnis (WZ-02) ----------------------------------------------------------------
+test("werkzeug-ohne-ergebnis (WZ-02): Werkzeug-App ohne <… class=\"tool-result\"> zählt 1, mit Ergebnis oder Kommentar-Attrappe richtig", () => {
+  const apps = (files) => [...L.werkzeugOhneErgebnisApps(new Map(Object.entries(files)))].map(([a]) => a).sort();
+  const html = (body) => `<main class="page-narrow stack">${body}</main>`;
+  // Liste der Werkzeug-Apps zählt auch ohne page-narrow (nicht austricksbar durch Entfernen)
+  assert.deepEqual(apps({ "convert/public/index.html": "<main><h1>x</h1></main>" }), ["convert"]);
+  // page-narrow ohne Ergebnis in einer unbekannten App: zählt
+  assert.deepEqual(apps({ "neu/public/index.html": html("<div class=\"card\"></div>") }), ["neu"]);
+  // mit echtem Ergebnisbereich (auch in einem Skript-Template, auch mit weiteren Klassen): 0
+  assert.deepEqual(apps({ "neu/public/index.html": html('<section class="tool-result"></section>') }), []);
+  assert.deepEqual(apps({ "convert/public/app.js": "el.innerHTML = `<div class=\"card tool-result is-ready\">${x}</div>`;" }), []);
+  // Attrappen: Kommentar, Text, Selektor, ähnlicher Klassenname, Namensliste
+  assert.deepEqual(apps({ "convert/public/index.html": "<!-- <section class=\"tool-result\"> -->" }), ["convert"]);
+  assert.deepEqual(apps({ "convert/public/app.js": "// <section class=\"tool-result\">\nconst a = 1;" }), ["convert"]);
+  assert.deepEqual(apps({ "convert/public/index.html": "<p>tool-result</p><span class=\"tool-result-actions\"></span>" }), ["convert"]);
+  assert.deepEqual(apps({ "convert/public/styles.css": ".tool-result { margin: 0; }" }), ["convert"]);
+  assert.deepEqual(apps({ "convert/public/app.js": "const names = ['tool-result', 'tool-result-head'];" }), ["convert"]);
+  assert.deepEqual(apps({ "convert/public/index.html": '<button class="tool-result">x</button>' }), ["convert"], "nur section/div/article");
+  // Nicht-Werkzeuge mit page-narrow bleiben draußen
+  assert.deepEqual(apps({ "profile/public/index.html": html("<div class=\"card\"></div>"), "dashboard/404.html": html("") }), []);
+  // Ergebnis in irgendeiner Datei der App genügt (Ansichten sind auf mehrere Skripte verteilt)
+  assert.deepEqual(apps({ "pass/public/index.html": html(""), "pass/public/secret.js": 'x = `<div class="tool-result">`;' }), []);
+});

@@ -4999,3 +4999,62 @@ main.page-work {
 .exit-help-key { color: var(--muted); margin-right: var(--space-1); }
 .exit-help-list a { overflow-wrap: anywhere; }
 .exit-help-portal .btn { min-height: 44px; }
+
+/* --- Werkzeug-Muster: Ergebnis mit Dateiname, Player, Dateiliste, Herunterladen als Hauptaktion (WZ-02) ----
+   Ergänzt „WERKZEUG-MUSTER“ (weiter oben): überall derselbe Ergebnisbereich, Kopieren und Herunterladen immer
+   rechts im Kopf. Dateiname und Zähler stehen im Ergebniskopf, nie in der H1 (die bleibt der Werkzeugname).
+     <section class="tool-result">
+       <div class="tool-result-head">
+         <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub">ansage.wav · 14 s</span></div>
+         <div class="tool-result-actions"><a class="btn btn-primary" download>Herunterladen</a></div>
+       </div>
+       <div class="tool-result-body"><audio class="tool-player" controls></audio></div>        Player
+       <ul class="tool-files"><li class="tool-file">…</li></ul>                                   oder Dateiliste
+     </section>
+   Hauptaktion: je Ansicht genau EIN .btn-primary. Zeigt das Ergebnis „Herunterladen“ als .btn-primary in seinen
+   Aktionen, gibt der Knopf der Eingabe (.tool-input, Geschwister davor) seine Betonung ab und sieht aus wie
+   .btn-secondary — ohne Skript, solange das Ergebnis da ist. Ein leeres Ergebnis wird nicht gerendert bzw. ist
+   [hidden]. */
+.tool-result-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); flex: 1 1 12rem; min-width: 0; }
+.tool-result-title > :where(h2, h3) { margin: 0; }
+.tool-result-sub { color: var(--muted); font-size: var(--fs-sm); min-width: 0; overflow-wrap: anywhere; }
+.tool-result-actions > .btn { white-space: nowrap; }
+.tool-input:has(~ .tool-result:not([hidden], .hidden) .tool-result-actions > .btn-primary:not([hidden], .hidden)) > .btn-primary {
+  background: var(--card);
+  border-color: var(--border);
+  color: var(--text);
+}
+.tool-input:has(~ .tool-result:not([hidden], .hidden) .tool-result-actions > .btn-primary:not([hidden], .hidden)) > .btn-primary:hover {
+  background: var(--card);
+  border-color: var(--accent-solid);
+}
+.tool-player { display: block; width: 100%; max-width: 100%; }
+.tool-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.tool-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+}
+.tool-file:where(.st-warn, .st-crit) { border-color: var(--st); }
+.tool-file-name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.tool-file-meta { flex: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.tool-file-actions { flex: none; display: flex; gap: var(--space-1); }
+@media (max-width: 640px) {
+  .tool-file { flex-wrap: wrap; }
+  .tool-file-name { flex-basis: 100%; }
+  .tool-file-meta { margin-right: auto; }
+}

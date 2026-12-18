@@ -56,3 +56,16 @@ test("Freigabe settings: portal-public nur für portal, share und pass; die ganz
   const pass = ROUTES.find((r) => r.re.test("/company") && !r.re.test("/company/portal-public"));
   assert.ok(!pass.apps.includes("pass"), "pass liest nie die ganze Firma");
 });
+
+test("WZ-02: Ergebnis-Bausteine in tokens.css und Katalog; Eingabeknopf gibt die Betonung ab, solange ein Herunterladen-Primärknopf da ist", () => {
+  const css = read("shared/tokens.css");
+  const html = read("shared/design.html");
+  for (const cls of ["tool-result-title", "tool-result-sub", "tool-player", "tool-files", "tool-file", "tool-file-name", "tool-file-meta", "tool-file-actions"]) {
+    assert.match(css, new RegExp(`\\.${cls}(?![\\w-])`), `.${cls} fehlt in tokens.css`);
+    assert.match(html, new RegExp(`class="[^"]*\\b${cls}\\b`), `.${cls} fehlt im Katalog`);
+  }
+  // Die Abgabe der Betonung ist eine Zustandsregel, kein Skript: Geschwister-Ergebnis mit Primärknopf in den Aktionen.
+  assert.match(css, /\.tool-input:has\(~ \.tool-result:not\(\[hidden\], \.hidden\) \.tool-result-actions > \.btn-primary:not\(\[hidden\], \.hidden\)\) > \.btn-primary \{\s*background: var\(--card\);/);
+  // Der Katalog zeigt genau einen Primärknopf je Beispiel mit Ergebnis (Eingabe + Herunterladen = einer sichtbar betont).
+  assert.match(html, /<a class="btn btn-primary" href="#werkzeug-muster" download>Herunterladen<\/a>/);
+});
