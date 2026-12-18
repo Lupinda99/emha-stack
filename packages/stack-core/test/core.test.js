@@ -173,6 +173,7 @@ const FUNCTIONS = {
   "billing-formats": ["normalizeConfig", "document", "renderFile", "sampleSnapshot"],
   "business-calendar": ["fromCompany", "compileCalendar", "holidayList", "addBusinessMs"],
   "stack-company": ["createCompanySource", "renderSignature", "addressLine"],
+  "customer-exit": ["createCustomerExit", "renderExit", "companyOf", "portalUrlOf"],
   "portal-context": ["sign", "verify", "hasSection"],
   http: ["headerUtf8", "appLock", "appLockHeaders", "apiPathGuard"],
   migrate: ["migrateSqlite", "migratePostgres", "listMigrations", "validateMigrations", "checksumOf"],

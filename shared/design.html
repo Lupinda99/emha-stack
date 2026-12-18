@@ -128,6 +128,7 @@
     <a href="#tabelle">Tabelle und Fakten</a>
     <a href="#arbeitslisten">Arbeitslisten</a>
     <a href="#werkzeug-muster">Werkzeug-Muster</a>
+    <a href="#endkunden">Endkunden-Seiten</a>
     <a href="#arbeitsflaeche">Arbeitsfläche</a>
     <a href="#flaechen">Flächen</a>
     <a href="#laden">Laden und Leere</a>
@@ -1135,6 +1136,44 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
 &lt;div class="card"&gt;
   &lt;section class="tool-result"&gt;…&lt;/section&gt;          Karte ist der Reiterinhalt
 &lt;/div&gt;</code></pre>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="endkunden">
+    <h2>Endkunden-Seiten — Sackgasse mit Ausweg, „gibt es nicht“, Seitentitel</h2>
+    <p>Seiten, die jemand ohne Konto öffnet (Abrufseiten von share und pass, die öffentliche Statusseite, das
+       Meldeformular und der Vorgangsstatus in tickets, das Kundenportal): <code>&lt;html data-formal&gt;</code>, Anrede
+       „Sie“, kein Kontomenü, kein Weg in den Stack, nie ein Hostname oder Markenname im Code. Eine solche Seite endet nie in
+       einer Sackgasse — sie sagt, was der nächste Schritt ist.</p>
+
+    <h3>Ausweg unter „Link nicht mehr gültig“</h3>
+    <p>Den Block liefert <code>createCustomerExit()</code> aus <code>@emha/stack-core/customer-exit</code> als fertiges,
+       entschärftes HTML: der Satz, darunter — nur wenn settings Firmendaten liefert — Telefon (tel-Link) und E-Mail, und nur
+       bei eingerichtetem Kundenportal „Zum Kundenportal“. Ohne Firmendaten bleibt der Satz allein; die Seite wartet nie auf
+       den Abruf. Das Aussehen steckt in <code>.exit-help</code> (keine Inline-Styles).</p>
+    <div class="demo block">
+      <div class="card">
+        <div class="exit-help">
+          <p class="exit-help-lead">Bitten Sie den Absender um einen neuen Link.</p>
+          <div class="exit-help-contact">
+            <p class="exit-help-title">Oder wenden Sie sich direkt an Muster IT GmbH:</p>
+            <ul class="exit-help-list">
+              <li><span class="exit-help-key">Telefon</span> <a href="tel:+497311234567">0731 123 45 67</a></li>
+              <li><span class="exit-help-key">E-Mail</span> <a href="mailto:support@muster.example">support@muster.example</a></li>
+            </ul>
+          </div>
+          <p class="exit-help-portal"><a class="btn btn-ghost" href="#endkunden">Zum Kundenportal</a></p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="exit-help">
+          <p class="exit-help-lead">Bitten Sie den Absender um einen neuen Link.</p>
+        </div>
+      </div>
+      <pre><code>const exit = createCustomerExit({ app: "share" });   // einmal je Prozess, exit.warm() beim Start
+const block = await exit.html();                    // wirft nie, wartet höchstens 1,5 s
+res.send(invalidPage({ reason, exitHtml: block })); // Block UNTER Überschrift und Begründung</code></pre>
     </div>
   </section>
 

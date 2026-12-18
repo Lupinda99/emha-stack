@@ -14,7 +14,7 @@ function pair() {
     pub: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
   };
 }
-const KEYS = Object.fromEntries(["settings", "doku", "customers", "profile", "status", "tickets", "speak", "portal"].map((a) => [a, pair()]));
+const KEYS = Object.fromEntries(["settings", "doku", "customers", "profile", "status", "tickets", "speak", "portal", "share", "pass", "lookup", "labels", "know"].map((a) => [a, pair()]));
 
 H.setup("settings-service-auth-");
 process.env.SERVICE_KEY_SETTINGS = KEYS.settings.priv;
@@ -62,6 +62,16 @@ test("Token öffnet nur die Pfade seines Absenders, ganz ohne Geheimnis", async 
   assert.equal((await call("GET", "/api/internal/company/privacy-url", { headers: T("portal") })).status, 200);
   assert.equal((await call("GET", "/api/internal/company", { headers: T("portal") })).status, 403);
   assert.equal((await call("GET", "/api/internal/company/portal-public", { headers: T("tickets") })).status, 403);
+  // share und pass lesen dieselbe schmale Antwort für den Ausweg der Abrufseiten (customer-exit) — nur sie, nie die ganze Firma.
+  for (const app of ["share", "pass"]) {
+    assert.equal((await call("GET", "/api/internal/company/portal-public", { headers: T(app) })).status, 200, app);
+    assert.equal((await call("GET", "/api/internal/company/privacy-url", { headers: T(app) })).status, 403, app);
+    assert.equal((await call("GET", "/api/internal/company/logo", { headers: T(app) })).status, 403, app);
+  }
+  // pass bekommt dadurch nicht die ganze Firma (share liest sie seit je für die Mail-Signatur, COMPANY).
+  assert.equal((await call("GET", "/api/internal/company", { headers: T("pass") })).status, 403);
+  // Wer sonst nichts mit Firmendaten zu tun hat, bleibt draußen.
+  for (const app of ["lookup", "labels", "know", "profile"]) assert.equal((await call("GET", "/api/internal/company/portal-public", { headers: T(app) })).status, 403, app);
   // Ein Token öffnet nie die Oberfläche.
   assert.equal((await call("GET", "/api/me", { headers: { ...H.ADMIN, "X-Internal-Auth": "", ...T("doku") } })).status, 403);
 });

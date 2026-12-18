@@ -4965,3 +4965,37 @@ main.page-work {
 @media screen and (min-width: 1181px) {
   .work-shell > main:not(:has(.work-body.is-fit)) { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
 }
+
+/* ============================================================================
+   12  DESIGN-WELLE 4 — Endkunden-Seiten und Werkzeug-Familie (2026-12-18)
+   ============================================================================
+   Je Baustein ein Block; Katalog: /shared/design.html (Abschnitte „Endkunden-Seiten“ und
+   „Werkzeug-Muster“), Regeln: docs/ui-playbook.md (7e, 7f). */
+
+/* --- Ausweg für Endkunden (TX-10) ------------------------------------------
+   Block unter „Link nicht mehr gültig“ und ähnlichen Sackgassen einer Endkunden-Seite
+   (share /d/ und /u/, pass /s/). Den Inhalt liefert @emha/stack-core/customer-exit: der Satz „Bitten
+   Sie den Absender um einen neuen Link.“, bei vorhandenen Firmendaten Telefon (tel-Link) und E-Mail,
+   bei eingerichtetem Portal „Zum Kundenportal“. Ohne Firmendaten steht nur der Satz.
+     <div class="exit-help">
+       <p class="exit-help-lead">Bitten Sie den Absender um einen neuen Link.</p>
+       <div class="exit-help-contact"><p class="exit-help-title">Oder wenden Sie sich direkt an …:</p>
+         <ul class="exit-help-list"><li><span class="exit-help-key">Telefon</span> <a href="tel:…">…</a></li></ul></div>
+       <p class="exit-help-portal"><a class="btn btn-ghost" href="…">Zum Kundenportal</a></p>
+     </div>                                                                                         */
+.exit-help {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: var(--fs-sm);
+}
+.exit-help > :where(p, div) { margin: 0 0 var(--space-3); }
+.exit-help > :last-child { margin-bottom: 0; }
+.exit-help-lead { color: var(--text); font-weight: var(--fw-medium); }
+.exit-help-title { color: var(--muted); }
+.exit-help-contact > .exit-help-title { margin: 0 0 var(--space-2); }
+.exit-help-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.exit-help-key { color: var(--muted); margin-right: var(--space-1); }
+.exit-help-list a { overflow-wrap: anywhere; }
+.exit-help-portal .btn { min-height: 44px; }

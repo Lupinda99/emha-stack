@@ -9,6 +9,9 @@ const PERMS = ["customers", "doku", "emergency", "go", "know", "labels", "lookup
 const MAIL = ["doku", "emergency", "go", "runbooks", "share", "sites", "status", "tickets"];
 // speak holt nur das Bundesland für die Feiertags-Vorbelegung (stack-company), sonst nichts aus MAIL.
 const COMPANY = [...MAIL, "speak"];
+// Fuß des Kundenportals und Ausweg auf den Endkunden-Seiten von share und pass (customer-exit, Design-Welle 4, TX-10):
+// nur die schmale Antwort von /company/portal-public (Name, Telefon, E-Mail, Impressum, Datenschutz), nie die ganze Firma.
+const PORTAL_PUBLIC = ["portal", "share", "pass"];
 const BRANDING = ["customers", "doku", "emergency", "go", "know", "lookup", "portal", "runbooks", "status", "tickets"];
 
 // staffOnly: diese Aufrufer bekommen von /users nur Kennung und Namen aktiver Konten.
@@ -20,8 +23,9 @@ const ROUTES = [
   { methods: ["GET"], re: /^\/company\/?$/, apps: COMPANY },
   { methods: ["GET"], re: /^\/company\/logo\/?$/, apps: BRANDING },
   { methods: ["GET"], re: /^\/company\/privacy-url\/?$/, apps: ["portal"] },
-  // Audit TK-02: Firmenname, Telefon, Impressum und Datenschutz für den Fuß des Kundenportals.
-  { methods: ["GET"], re: /^\/company\/portal-public\/?$/, apps: ["portal"] },
+  // Audit TK-02: Firmenname, Telefon, Impressum und Datenschutz für den Fuß des Kundenportals; seit Design-Welle 4 auch
+  // für den Ausweg der Abrufseiten „Link nicht mehr gültig“ (share, pass; packages/stack-core/customer-exit.js).
+  { methods: ["GET"], re: /^\/company\/portal-public\/?$/, apps: PORTAL_PUBLIC },
   { methods: ["POST"], re: /^\/portal\/login-mail\/?$/, apps: ["portal"] },
   { methods: ["POST"], re: /^\/portal\/reply-notify\/?$/, apps: ["tickets"] },
   // P16 csat: Zufriedenheitsabfrage nach dem Schließen (gleiche Seite wie reply-notify).
