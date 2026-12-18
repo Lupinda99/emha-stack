@@ -547,10 +547,14 @@ function withoutColumnName(detail) {
 }
 
 // Das Detail eines Verlaufseintrags (audit_log: action, detail) für Leute: ohne Feld-, Spalten- und Tabellennamen.
+// „gültig bis 2027-01-16“ (so gespeichert) liest sich im Verlauf als TT.MM.JJJJ – auch in Datenpflege › Verlauf (routes/search.js).
+function auditDetailDates(detail) {
+  return String(detail == null ? "" : detail).replace(/(gültig bis )(\d{4})-(\d{2})-(\d{2})\b/g, "$1$4.$3.$2");
+}
+
 function auditDetailText(row) {
   const action = String((row && row.action) || "");
-  // „gültig bis 2027-01-16“ (so gespeichert) liest sich im Verlauf als TT.MM.JJJJ.
-  const detail = String((row && row.detail) == null ? "" : row.detail).replace(/(gültig bis )(\d{4})-(\d{2})-(\d{2})\b/g, "$1$4.$3.$2");
+  const detail = auditDetailDates(row && row.detail);
   if (!detail) return detail;
   if (FIELD_CHANGE_ACTIONS.has(action)) return relabelFieldChange(detail);
   if (action === "secret-revealed" || action === "secret-copied") return withoutColumnName(detail);
@@ -677,7 +681,10 @@ function auditActivity(r) {
     const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
     const action = auditActionLabel(r.action, r.entity_type);
     const name = clean(r.entity_name, 120);
-    title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
+    // Handlung „abgelehnt“/„Fehler“ sagt schon das Ergebnis (Zusatz hier bzw. Pille im Verlauf, resultPill): nicht doppelt.
+    const actionIsResult = (r.action === "denied" || r.action === "error") && (failed || denied || r.resultPill === true);
+    if (actionIsResult) title = name ? `${entity} „${name}“` : entity;
+    else title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   }
   return {
     kind: "changes", level: failed || denied ? LEVEL.warn : LEVEL.info,
@@ -694,5 +701,5 @@ module.exports = {
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity, deviceEventActivity, DEVICE_EVENT_TITLE,
   AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
-  auditActionLabel, auditActionHeading, auditFilterOptions, AUDIT_TRASHED_ENTITIES, auditDetailText, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  auditActionLabel, auditActionHeading, auditFilterOptions, AUDIT_TRASHED_ENTITIES, auditDetailText, auditDetailDates, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };
