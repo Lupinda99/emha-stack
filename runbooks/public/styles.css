@@ -86,11 +86,13 @@
 .steps-editor th, .steps-editor td { vertical-align: middle; }
 .steps-editor td { padding: 0.3rem 0.35rem; }
 .steps-editor input, .steps-editor textarea { font-size: var(--fs-sm); padding: 0.35rem 0.5rem; }
-.steps-editor textarea { min-height: 2.2rem; resize: vertical; }
+.steps-editor textarea { min-height: 4.6rem; resize: vertical; }
+/* Die Felder füllen ihre Zelle (vorher blieben sie bei ihrer eingebauten Breite und schnitten Titel und Beschreibung ab). */
+.steps-editor :is(input:not([type="checkbox"]), textarea) { width: 100%; }
 .steps-editor .col-num { width: 2.5rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-.steps-editor .col-title { min-width: 260px; }
-.steps-editor .col-desc { min-width: 300px; }
-.steps-editor .col-role { width: 150px; }
+.steps-editor .col-title { min-width: 220px; width: 35%; }
+.steps-editor .col-desc { min-width: 240px; width: 29%; }
+.steps-editor .col-role { width: 140px; min-width: 130px; }
 .steps-editor .col-min { width: 80px; }
 .steps-editor .col-req { width: 70px; text-align: center; }
 .steps-editor .col-req input { width: 24px; height: 24px; }
@@ -191,4 +193,20 @@
   .print-report h2 { font-size: 12pt; margin: 12pt 0 4pt; }
   .print-report .print-proof { word-break: break-all; font-size: 8.5pt; }
   .print-report .print-values td { font-size: 8.5pt; border-top: 0; }
+}
+
+/* Schritt-Tabelle am Handy: eine Karte je Schritt (data-label über dem Feld), Felder in voller Kartenbreite (Nachlauf W3). */
+@media (max-width: 640px) {
+  .steps-editor.is-cards tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-3); }
+  .steps-editor.is-cards tbody td { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; padding: 0; min-width: 0; width: auto; text-align: left; }
+  .steps-editor.is-cards tbody td[data-label]::before { text-align: left; }
+  .steps-editor.is-cards .col-num { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: var(--space-2); font-weight: var(--fw-semibold); color: var(--text); }
+  .steps-editor.is-cards .col-num::after { content: none; }
+  .steps-editor.is-cards .col-title, .steps-editor.is-cards .col-desc, .steps-editor.is-cards .col-logic { grid-column: 1 / -1; }
+  .steps-editor.is-cards .col-req { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--space-2); }
+  .steps-editor.is-cards .col-req input { order: -1; }
+  .steps-editor.is-cards .col-logic { align-items: flex-start; }
+  .steps-editor.is-cards :is(.col-logic, .col-tools)::before { content: none; }
+  .steps-editor.is-cards .col-tools { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; }
+  .steps-editor.is-cards .col-title, .steps-editor.is-cards .col-desc, .steps-editor.is-cards .col-role, .steps-editor.is-cards .col-min { min-width: 0; width: auto; }
 }

@@ -1652,7 +1652,7 @@ async function renderTemplateEditor(id) {
       </fieldset>
 
       <h3>Schritte</h3>
-      <div class="table-wrap"><table class="data-table steps-editor" id="steps-table">
+      <div class="table-wrap"><table class="data-table is-cards steps-editor" id="steps-table">
         <caption class="sr-only">Schritte der Vorlage</caption>
         <thead><tr><th scope="col" class="col-num">#</th><th scope="col" class="col-title">Titel *</th><th scope="col" class="col-desc">Beschreibung</th><th scope="col" class="col-role">Rolle</th><th scope="col" class="col-min">Minuten</th><th scope="col" class="col-req">Pflicht</th><th scope="col" class="col-logic">Felder &amp; Logik</th><th scope="col" class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody id="steps-body"></tbody>
@@ -1728,12 +1728,12 @@ function renderStepsTable(readOnly, { focus } = {}) {
   body.innerHTML = editorSteps
     .map(
       (s, i) => `<tr data-index="${i}">
-      <td class="col-num">${i + 1}</td>
-      <td class="col-title"><label class="sr-only" for="st-title-${i}">Titel Schritt ${i + 1}</label><input id="st-title-${i}" data-field="title" maxlength="200" required value="${escapeHtml(s.title)}" ${dis}></td>
-      <td class="col-desc"><label class="sr-only" for="st-desc-${i}">Beschreibung Schritt ${i + 1}</label><textarea id="st-desc-${i}" data-field="description" rows="1" maxlength="2000" ${dis}>${escapeHtml(s.description)}</textarea></td>
-      <td class="col-role"><label class="sr-only" for="st-role-${i}">Rolle Schritt ${i + 1}</label><input id="st-role-${i}" data-field="role" maxlength="60" value="${escapeHtml(s.role)}" ${dis}></td>
-      <td class="col-min"><label class="sr-only" for="st-min-${i}">Minuten Schritt ${i + 1}</label><input id="st-min-${i}" data-field="estimate_minutes" type="number" min="0" max="100000" step="1" inputmode="numeric" value="${escapeHtml(String(s.estimate_minutes ?? ""))}" ${dis}></td>
-      <td class="col-req"><label class="sr-only" for="st-req-${i}">Pflicht Schritt ${i + 1}</label><input id="st-req-${i}" data-field="required" type="checkbox" ${s.required ? "checked" : ""} ${dis}></td>
+      <td class="col-num" data-label="Schritt">${i + 1}</td>
+      <td class="col-title" data-label="Titel *"><label class="sr-only" for="st-title-${i}">Titel Schritt ${i + 1}</label><input id="st-title-${i}" data-field="title" maxlength="200" required value="${escapeHtml(s.title)}" ${dis}></td>
+      <td class="col-desc" data-label="Beschreibung"><label class="sr-only" for="st-desc-${i}">Beschreibung Schritt ${i + 1}</label><textarea id="st-desc-${i}" data-field="description" rows="2" maxlength="2000" ${dis}>${escapeHtml(s.description)}</textarea></td>
+      <td class="col-role" data-label="Rolle"><label class="sr-only" for="st-role-${i}">Rolle Schritt ${i + 1}</label><input id="st-role-${i}" data-field="role" maxlength="60" value="${escapeHtml(s.role)}" ${dis}></td>
+      <td class="col-min" data-label="Minuten"><label class="sr-only" for="st-min-${i}">Minuten Schritt ${i + 1}</label><input id="st-min-${i}" data-field="estimate_minutes" type="number" min="0" max="100000" step="1" inputmode="numeric" value="${escapeHtml(String(s.estimate_minutes ?? ""))}" ${dis}></td>
+      <td class="col-req" data-label="Pflicht"><label class="sr-only" for="st-req-${i}">Pflicht Schritt ${i + 1}</label><input id="st-req-${i}" data-field="required" type="checkbox" ${s.required ? "checked" : ""} ${dis}></td>
       <td class="col-logic"><button type="button" class="btn btn-ghost btn-sm step-logic" data-index="${i}" aria-label="Felder und Logik für Schritt ${i + 1}">${escapeHtml(stepLogicSummary(s))}</button></td>
       <td class="col-tools">${readOnly ? "" : `
         <button type="button" class="btn-icon step-up" data-index="${i}" title="Nach oben" aria-label="Schritt ${i + 1} nach oben" ${i === 0 ? "disabled" : ""}>${ICON_UP}</button>
@@ -1795,7 +1795,7 @@ function stepLogicSummary(s) {
   if (s.fields && s.fields.length) parts.push(`${s.fields.length} ${s.fields.length === 1 ? "Feld" : "Felder"}`);
   if (s.condition && s.condition.ref) parts.push("Bedingung");
   if (s.role_group) parts.push(`Gruppe ${s.role_group}`);
-  return parts.length ? parts.join(" · ") : "Hinzufügen …";
+  return parts.length ? parts.join(" · ") : "Felder & Logik …";
 }
 // Für das Speichern: uid-Verweise der Bedingungen zurück in Schrittnummern; eine Bedingung auf einen
 // entfernten Schritt fällt weg.
