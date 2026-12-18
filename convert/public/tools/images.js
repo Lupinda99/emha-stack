@@ -17,8 +17,7 @@
     let activeOp = OPS[0].id;
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader("Bild-Presets & Wasserzeichen")}
+        ${toolHeader("Bild-Presets & Wasserzeichen", "Bilder für E-Mail, Web oder Doku verkleinern, mit Wasserzeichen versehen, Metadaten entfernen oder ein Favicon-Set erzeugen.", { viewTitle: `Bild-Presets & Wasserzeichen · ${OPS.find((o) => o.id === activeOp).label}` })}
         <div class="tabs" role="tablist" aria-label="Bild-Aktion" id="img-tabs">
           ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
         </div>
@@ -46,8 +45,8 @@
       if (!file) return;
       panel.innerHTML = `
         <p class="muted">${escapeHtml(file.name)} · ${formatBytes(file.size)}</p>
-        <div class="target-grid" style="flex-direction:column; align-items:stretch;">
-          ${PRESETS.map((p) => `<button type="button" class="btn btn-ghost preset-choice" data-preset="${p.id}" style="text-align:left;">${p.label} <span class="muted">— ${p.desc}</span></button>`).join("")}
+        <div class="preset-choices">
+          ${PRESETS.map((p) => `<button type="button" class="btn btn-secondary preset-choice" data-preset="${p.id}">${p.label} <span class="muted">— ${p.desc}</span></button>`).join("")}
         </div>
       `;
       panel.querySelectorAll(".preset-choice").forEach((btn) => {
@@ -55,8 +54,8 @@
           panel.innerHTML = `<p class="muted">Wandle um...</p>`;
           try {
             const res = await apiUpload("/api/images/preset", { file, fields: { preset: btn.dataset.preset } });
-            await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-" + btn.dataset.preset);
-            renderHome();
+            const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-" + btn.dataset.preset);
+            showFileResult(panel, out, { againLabel: "Weiteres Bild umwandeln", onAgain: () => renderPreset(panel) });
           } catch (err) {
             resetPanelWithError(panel, renderPreset, err);
           }
@@ -75,10 +74,7 @@
       function draw() {
         panel.innerHTML = `
           <p class="muted">${escapeHtml(file.name)}</p>
-          <div class="target-grid">
-            <button type="button" class="btn ${type === "text" ? "btn-primary" : "btn-ghost"}" data-type="text">Text</button>
-            <button type="button" class="btn ${type === "image" ? "btn-primary" : "btn-ghost"}" data-type="image">Logo-Bild</button>
-          </div>
+          ${choiceChipsHtml([{ id: "text", label: "Text" }, { id: "image", label: "Logo-Bild" }], type, { attr: "data-type", label: "Art des Wasserzeichens", cls: "" })}
           ${
             type === "text"
               ? `<div class="options-row"><label for="wm-text">Text</label><input id="wm-text" type="text" placeholder="© Firma GmbH"></div>
@@ -117,8 +113,8 @@
           panel.innerHTML = `<p class="muted">Wende Wasserzeichen an...</p>`;
           try {
             const res = await api("/api/images/watermark", { method: "POST", body: fd });
-            await downloadResponse(res, file.name);
-            renderHome();
+            const out = await downloadResponse(res, file.name);
+            showFileResult(panel, out, { againLabel: "Weiteres Bild bearbeiten", onAgain: () => renderWatermark(panel) });
           } catch (err) {
             resetPanelWithError(panel, renderWatermark, err);
           }
@@ -140,8 +136,8 @@
       panel.innerHTML = `<p class="muted">Entferne Metadaten...</p>`;
       try {
         const res = await apiUpload("/api/images/strip-exif", { file });
-        await downloadResponse(res, file.name);
-        renderHome();
+        const out = await downloadResponse(res, file.name);
+        showFileResult(panel, out, { againLabel: "Weiteres Bild bearbeiten", onAgain: () => renderExif(panel) });
       } catch (err) {
         resetPanelWithError(panel, renderExif, err);
       }
@@ -160,8 +156,8 @@
       panel.innerHTML = `<p class="muted">Erzeuge Favicon-Set...</p>`;
       try {
         const res = await apiUpload("/api/images/favicon-set", { file });
-        await downloadResponse(res, "favicon-set.zip");
-        renderHome();
+        const out = await downloadResponse(res, "favicon-set.zip");
+        showFileResult(panel, out, { againLabel: "Weiteres Set erzeugen", onAgain: () => renderFavicon(panel) });
       } catch (err) {
         resetPanelWithError(panel, renderFavicon, err);
       }

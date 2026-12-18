@@ -186,7 +186,7 @@ function appendTransferOffer(el, forMode, host) {
 // /shared/links.js aufgelöst. Weil er in dynamisch gerendertes Markup kommt, muss nach dem
 // innerHTML-Setzen applyStackLinks() laufen (links.js löst nur beim DOMContentLoaded von selbst).
 function monitoringHintHtml(reasonText) {
-  return `<p class="muted">${escapeHtml(reasonText)} Dauerhaft überwachen mit Alarm → <a href="#" data-link="app:status">Monitoring</a></p>`;
+  return `<p class="muted monitoring-hint">${escapeHtml(reasonText)} Dauerhaft überwachen mit Alarm → <a href="#" data-link="app:status">Monitoring</a></p>`;
 }
 function applyStackLinks(scope) {
   if (window.stack && typeof window.stack.apply === "function") window.stack.apply(scope || document);
@@ -325,6 +325,73 @@ function addRecentHost(host) {
 // steht das Kundenfeld über dem Formular.
 const CONTEXT_MODES = ["full", "emailsec", "dns", "ssl", "tlsdeep", "httpcheck", "whois", "blacklist"];
 
+// Kopf jeder Ansicht: H1 bleibt der Werkzeugname, der Reiter steht im Tab-Titel (data-view-title, „Gesamt-Check · Netzwerkanalyse · Marke“).
+function lookupHeader() {
+  return `<div class="view-header"><div><h1 data-view-title="${escapeHtml(TAB_LABELS[mode] || "")}">Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>`;
+}
+
+// Ein/Mehrzahl ohne „(en)“-Klammern.
+function plural(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+// „2 kritische Probleme, 1 Warnung“ — richtige Ein-/Mehrzahl statt „1 Warnung(en)“.
+function issueSummaryText(critical, warn) {
+  const crit = critical === 1 ? "1 kritisches Problem" : `${critical} kritische Probleme`;
+  const warnings = plural(warn, "Warnung", "Warnungen");
+  return critical > 0 ? `${crit}, ${warnings}` : warn > 0 ? warnings : "Keine Probleme gefunden";
+}
+
+// --- Ergebniskopf (WZ-02) ----------------------------------------------------------------------------------
+// Jede Prüfung zeichnet ihr Ergebnis selbst (render…Result); hier bekommt es danach überall denselben Kopf wie im
+// Werkzeug-Muster (shared/tokens.css): Titel links, rechts Kopieren und – wo es sie gibt – die Berichtsknöpfe.
+// Kopiert wird der Ergebnistext in Zeilen („Aussteller: …“), nicht das Markup.
+const RESULT_TEXT_SKIP = ".tool-result-head, button, script, style, .transfer-offer, .monitoring-hint";
+function collectResultText(node, out) {
+  for (const c of node.children) {
+    if (c.matches(RESULT_TEXT_SKIP)) continue;
+    if (c.matches(".result-row")) out.push(`${c.children[0] ? c.children[0].textContent.trim() : ""}: ${c.children[1] ? c.children[1].textContent.trim() : ""}`);
+    else if (c.matches("h3")) out.push("", c.textContent.trim());
+    else if (c.matches("tr")) out.push(Array.from(c.children).map((x) => x.textContent.trim()).join("  |  "));
+    else if (c.matches("li, p, pre, caption, .port-chip")) {
+      const t = c.textContent.replace(/\s+/g, " ").trim();
+      if (t) out.push(t);
+    } else if (c.children.length) collectResultText(c, out);
+    else if (c.textContent.trim()) out.push(c.textContent.trim());
+  }
+}
+function decorateResult(el) {
+  const oldRow = el.querySelector(":scope > .result-header-row");
+  const h = oldRow ? oldRow.querySelector("h2") : el.querySelector(":scope > h2");
+  if (!h) return; // Fehler und Leerzustände haben keinen Kopf
+  const title = h.textContent.trim();
+  const head = oldRow || document.createElement("div");
+  head.className = "tool-result-head";
+  const titleBox = document.createElement("div");
+  titleBox.className = "tool-result-title";
+  let actions = oldRow ? oldRow.querySelector(".result-header-actions") : null;
+  if (!actions) {
+    actions = document.createElement("div");
+    // Ein Knopf, der direkt neben der Überschrift stand (TLS, HTTP): in die Aktionen.
+    if (oldRow) Array.from(oldRow.children).filter((c) => c !== h).forEach((c) => actions.appendChild(c));
+  }
+  actions.className = "tool-result-actions";
+  if (!oldRow) h.parentNode.insertBefore(head, h);
+  titleBox.appendChild(h);
+  head.replaceChildren(titleBox, actions);
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "btn-icon is-outlined";
+  copy.setAttribute("aria-label", "Ergebnis kopieren");
+  copy.title = "Ergebnis kopieren";
+  copy.innerHTML = stackIcon("copy");
+  actions.insertBefore(copy, actions.firstChild);
+  copy.addEventListener("click", () => {
+    const lines = [title];
+    collectResultText(el, lines);
+    stackCopy(copy, lines.join("\n").replace(/\n{3,}/g, "\n\n"));
+  });
+}
+
 function render() {
   if (mode === "watchlist") {
     renderWatchlistTab();
@@ -340,7 +407,7 @@ function render() {
   }
   const recent = getRecentHosts();
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${lookupHeader()}
     ${tabsHtml()}
     <div class="card">
       ${CONTEXT_MODES.includes(mode) ? customerContextHtml() : ""}
@@ -399,7 +466,7 @@ function render() {
           : ""
       }
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
-      <section class="tool-result"><div id="lookup-result"></div></section>
+      <section class="tool-result" id="lookup-result-section" hidden><div id="lookup-result"></div></section>
       </div>
     </div>
   `;
@@ -418,6 +485,7 @@ function render() {
     const host = String(fd.get("host") || "").trim();
     lastHost = host;
     const resultEl = document.getElementById("lookup-result");
+    document.getElementById("lookup-result-section").hidden = false;
     const submitBtn = document.getElementById("lf-submit");
     submitBtn.disabled = true;
     resultEl.innerHTML = `<p class="muted">Prüfe...${
@@ -478,6 +546,7 @@ function render() {
         const data = await api("/api/subnet", { cidr: host });
         renderSubnetResult(resultEl, data);
       }
+      decorateResult(resultEl);
       if (mode !== "mac" && mode !== "subnet") addRecentHost(host);
       appendTransferOffer(resultEl, mode, host);
     } catch (err) {
@@ -595,7 +664,7 @@ function ticketRuleHtml(e) {
       return a.ticket.url && /^https?:\/\//.test(a.ticket.url) ? `<a href="${escapeHtml(a.ticket.url)}">${label}</a>` : label;
     });
   // Re-Audit R3 L-R1: Meldung wartet in der Outbox (tickets war nicht erreichbar).
-  if (Object.values(alerts).some((a) => a && a.pending)) refs.push("… Meldung an tickets wartet");
+  if (Object.values(alerts).some((a) => a && a.pending)) refs.push(`… Meldung an ${window.stack.appName("tickets")} wartet`);
   return `<label class="switch-line wl-ticket-rule"><input type="checkbox" role="switch" class="wl-ticket-toggle" data-id="${e.id}" ${e.ticketOnFinding ? "checked" : ""}> Ticket bei Befund</label>${refs.length ? ` <span class="muted">${refs.join(" · ")}</span>` : ""}`;
 }
 
@@ -638,7 +707,7 @@ function wireTransferOffer(el, groups, reload) {
     <div class="callout callout-warn transfer-offer-banner" role="note">
       <p><strong>! ${pending.length} ${pending.length === 1 ? "Eintrag wird" : "Einträge werden"} noch von ${LOOKUP_NAME} selbst geprüft.</strong>
       Dauerhafte Überwachung mit Alarm gehört nach ${STATUS_NAME} — dort gibt es Wartungsfenster, Eskalation und Verfügbarkeit.</p>
-      <button type="button" class="btn btn-primary" id="wl-transfer-all">Alle ${pending.length} nach ${STATUS_NAME} übernehmen</button>
+      <button type="button" class="btn btn-secondary" id="wl-transfer-all">Alle ${pending.length} nach ${STATUS_NAME} übernehmen</button>
     </div>`;
   const btn = document.getElementById("wl-transfer-all");
   btn.addEventListener("click", () => transferWatchlistEntries(pending.map((e) => e.id), `Alle ${pending.length} angezeigten Einträge`, btn, reload));
@@ -646,7 +715,7 @@ function wireTransferOffer(el, groups, reload) {
 
 async function renderWatchlistTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${lookupHeader()}
     ${tabsHtml()}
     <div class="card">
       ${monitoringHintHtml("Diese Watchlist prüft nur auf Zuruf.")}
@@ -711,14 +780,14 @@ async function renderWatchlistTab() {
     const totalIssues = results.reduce((sum, r) => sum + (r.digest && r.digest.issues ? r.digest.issues.length : 0), 0);
     resultEl.innerHTML = `
       <p class="${totalIssues > 0 ? "st-text st-warn" : "st-text st-ok"}">${
-      totalIssues > 0 ? `${totalIssues} Problem(e) insgesamt` : "Keine Probleme gefunden"
-    } — ${results.length} Domain(s) geprüft.</p>
+      totalIssues > 0 ? `${plural(totalIssues, "Problem", "Probleme")} insgesamt` : "Keine Probleme gefunden"
+    } — ${plural(results.length, "Domain", "Domains")} geprüft.</p>
       <ul class="result-list">
         ${results
           .map(
             (r) =>
               `<li class="mono">${escapeHtml(r.host)}: ${
-                r.digest && r.digest.error ? escapeHtml(r.digest.error) : r.digest && r.digest.issues.length > 0 ? `${r.digest.issues.length} Problem(e)` : "OK"
+                r.digest && r.digest.error ? escapeHtml(r.digest.error) : r.digest && r.digest.issues.length > 0 ? plural(r.digest.issues.length, "Problem", "Probleme") : "OK"
               }</li>`
           )
           .join("")}
@@ -1062,7 +1131,7 @@ function buildBatchCsv(results, checks) {
 
 async function renderBatchTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${lookupHeader()}
     ${tabsHtml()}
     <div class="card">
       ${customerContextHtml()}
@@ -1085,11 +1154,15 @@ async function renderBatchTab() {
           </div>
         </div>
       </details>
-      <p id="batch-progress" class="muted" role="status" style="margin-top:var(--space-3)"></p>
-      <section class="tool-result">
-        <div class="tool-result-actions">
-          <button type="button" class="btn btn-ghost hidden" id="batch-export-btn">Als CSV herunterladen</button>
-          <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach ${STATUS_NAME} übernehmen</button>
+      <p id="batch-progress" class="muted" role="status"></p>
+      <section class="tool-result" id="batch-result" hidden>
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub" id="batch-sub"></span></div>
+          <div class="tool-result-actions">
+            <button type="button" class="btn-icon is-outlined hidden" id="batch-copy-btn" aria-label="Ergebnis als CSV kopieren" title="Als CSV kopieren">${stackIcon("copy")}</button>
+            <button type="button" class="btn btn-secondary hidden" id="batch-export-btn">Als CSV herunterladen</button>
+            <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach ${STATUS_NAME} übernehmen</button>
+          </div>
         </div>
         <div id="batch-table"></div>
       </section>
@@ -1100,6 +1173,7 @@ async function renderBatchTab() {
 
   const progressEl = document.getElementById("batch-progress");
   const tableEl = document.getElementById("batch-table");
+  const copyBtn = document.getElementById("batch-copy-btn");
   const exportBtn = document.getElementById("batch-export-btn");
   const transferBtn = document.getElementById("batch-transfer-btn");
   let lastResults = [];
@@ -1131,6 +1205,9 @@ async function renderBatchTab() {
     startBtn.disabled = true;
     exportBtn.classList.add("hidden");
     transferBtn.classList.add("hidden");
+    copyBtn.classList.add("hidden");
+    document.getElementById("batch-result").hidden = false;
+    document.getElementById("batch-sub").textContent = "";
     const results = [];
     tableEl.innerHTML = "";
     for (let i = 0; i < domains.length; i++) {
@@ -1144,11 +1221,13 @@ async function renderBatchTab() {
       results.push(result);
       renderBatchTable(tableEl, results, checks);
     }
-    progressEl.textContent = `Fertig — ${domains.length} Domain(s) geprüft.`;
+    progressEl.textContent = `Fertig — ${plural(domains.length, "Domain", "Domains")} geprüft.`;
     startBtn.disabled = false;
     lastResults = results;
     lastChecks = checks;
     exportBtn.classList.remove("hidden");
+    copyBtn.classList.remove("hidden");
+    document.getElementById("batch-sub").textContent = plural(domains.length, "Domain", "Domains");
     if (canTransfer() && batchTransferItems(results, checks).length) transferBtn.classList.remove("hidden");
   });
 
@@ -1158,7 +1237,7 @@ async function renderBatchTab() {
     const items = batchTransferItems(lastResults, lastChecks);
     const hosts = new Set(items.map((i) => i.host)).size;
     const ok = await window.stackDialog.confirm(
-      `${items.length} Überwachungen für ${hosts} Domain(s) in ${STATUS_NAME} anlegen${checkCustomer ? ` (Kunde „${checkCustomer.name}“)` : " (ohne Kunde)"}? Vorhandene Monitore werden nur verknüpft.`,
+      `${plural(items.length, "Überwachung", "Überwachungen")} für ${plural(hosts, "Domain", "Domains")} in ${STATUS_NAME} anlegen${checkCustomer ? ` (Kunde „${checkCustomer.name}“)` : " (ohne Kunde)"}? Vorhandene Monitore werden nur verknüpft.`,
       { title: `Nach ${STATUS_NAME} übernehmen`, confirmLabel: "Übernehmen" }
     );
     if (!ok) return;
@@ -1172,7 +1251,7 @@ async function renderBatchTab() {
         all.transferred += part.transferred;
         all.failed += part.failed;
       }
-      progressEl.textContent = `${all.transferred} Überwachung(en) in ${STATUS_NAME}, ${all.failed} nicht übernommen.`;
+      progressEl.textContent = `${plural(all.transferred, "Überwachung", "Überwachungen")} in ${STATUS_NAME}, ${all.failed} nicht übernommen.`;
       const text = transferResultText(all);
       if (all.failed) await window.stackDialog.warn(text, { title: "Teilweise übernommen" });
       else await window.stackDialog.notice(text, { title: `In ${STATUS_NAME} überwacht` });
@@ -1183,6 +1262,7 @@ async function renderBatchTab() {
     }
   });
 
+  copyBtn.addEventListener("click", () => stackCopy(copyBtn, () => buildBatchCsv(lastResults, lastChecks)));
   exportBtn.addEventListener("click", () => {
     downloadTextFile(`batch-check-${new Date().toISOString().slice(0, 10)}.csv`, buildBatchCsv(lastResults, lastChecks));
   });
@@ -1245,7 +1325,7 @@ let historyFilter = { customer: null, type: "", host: "", user: "", offset: 0 };
 
 async function renderHistoryTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${lookupHeader()}
     ${tabsHtml()}
     <div class="card">
       <div class="history-toolbar">
@@ -1524,7 +1604,7 @@ function buildFullCheckPdfPayload(data) {
     host: data.host,
     generatedAt: new Date().toISOString(),
     summaryLine: {
-      text: critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden",
+      text: issueSummaryText(critical, warn),
       status: critical > 0 ? "fail" : warn > 0 ? "warn" : "ok",
     },
     sections: [
@@ -1582,11 +1662,7 @@ function renderFullCheckResult(el, data) {
   const warn = issues.filter((i) => i.severity === "warn").length;
   const summaryClass = critical > 0 ? "st-text st-crit" : warn > 0 ? "st-text st-warn" : "st-text st-ok";
   const summaryText =
-    critical > 0
-      ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)`
-      : warn > 0
-      ? `${warn} Warnung(en)`
-      : "Keine Probleme gefunden";
+    issueSummaryText(critical, warn);
   const anyListed = (data.blacklist.results || []).some((r) => r.listed);
 
   el.innerHTML = `
@@ -1594,7 +1670,7 @@ function renderFullCheckResult(el, data) {
       <h2>Gesamt-Check: ${escapeHtml(data.host)}</h2>
       <div class="result-header-actions">
         <button type="button" class="btn btn-ghost" id="fullcheck-export-btn">Als Text herunterladen</button>
-        <button type="button" class="btn btn-ghost" id="fullcheck-pdf-btn">Als PDF herunterladen</button>
+        <button type="button" class="btn btn-secondary" id="fullcheck-pdf-btn">Als PDF herunterladen</button>
       </div>
     </div>
     <p class="summary-line ${summaryClass}">${summaryText}</p>
@@ -1728,7 +1804,7 @@ function buildEmailSecurityPdfPayload(data) {
     host: data.host,
     generatedAt: new Date().toISOString(),
     summaryLine: {
-      text: critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden",
+      text: issueSummaryText(critical, warn),
       status: critical > 0 ? "fail" : warn > 0 ? "warn" : "ok",
     },
     sections: [
@@ -1751,14 +1827,14 @@ function renderEmailSecurityResult(el, data) {
   const critical = [data.spf, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "fail").length;
   const warn = [data.spf, data.dkim, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "warn").length;
   const summaryClass = critical > 0 ? "st-text st-crit" : warn > 0 ? "st-text st-warn" : "st-text st-ok";
-  const summaryText = critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden";
+  const summaryText = issueSummaryText(critical, warn);
 
   el.innerHTML = `
     <div class="result-header-row">
       <h2>E-Mail-Sicherheit: ${escapeHtml(data.host)}</h2>
       <div class="result-header-actions">
         <button type="button" class="btn btn-ghost" id="emailsec-export-btn">Als Text herunterladen</button>
-        <button type="button" class="btn btn-ghost" id="emailsec-pdf-btn">Als PDF herunterladen</button>
+        <button type="button" class="btn btn-secondary" id="emailsec-pdf-btn">Als PDF herunterladen</button>
       </div>
     </div>
     <p class="summary-line ${summaryClass}">${summaryText}</p>
@@ -2049,7 +2125,7 @@ function renderTlsDeepResult(el, data) {
   el.innerHTML = `
     <div class="result-header-row">
       <h2>TLS-Tiefenprüfung: ${escapeHtml(data.host)}:${data.port}</h2>
-      <button type="button" class="btn btn-ghost" id="tlsdeep-pdf-btn">Als PDF herunterladen</button>
+      <button type="button" class="btn btn-secondary" id="tlsdeep-pdf-btn">Als PDF herunterladen</button>
     </div>
     <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
     ${
@@ -2137,7 +2213,7 @@ function renderHttpCheckResult(el, data) {
   el.innerHTML = `
     <div class="result-header-row">
       <h2>HTTP-Sicherheit: ${escapeHtml(data.host)}</h2>
-      <button type="button" class="btn btn-ghost" id="httpcheck-pdf-btn">Als PDF herunterladen</button>
+      <button type="button" class="btn btn-secondary" id="httpcheck-pdf-btn">Als PDF herunterladen</button>
     </div>
     <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
     ${

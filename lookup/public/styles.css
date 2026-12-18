@@ -158,3 +158,7 @@
   .history-row > :nth-child(n+3):nth-child(-n+6) { grid-column: 2 / -1; overflow-wrap: anywhere; }
   .history-row > .history-repeat { grid-column: 3; grid-row: 1; }
 }
+
+/* Überwachen-Angebot unter dem Ergebnis: der lange Knopftext bricht um, statt am Handy aus der Karte zu laufen. */
+.transfer-offer .btn { white-space: normal; text-align: left; height: auto; min-height: var(--control-h, 2.5rem); }
+.transfer-offer-banner .btn { max-width: 100%; white-space: normal; height: auto; }

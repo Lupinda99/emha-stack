@@ -1,5 +1,7 @@
 "use strict";
 
+const { appName } = require("@emha/stack-core/app-names");
+
 // Abgleich der nach status übernommenen Watchlist-Einträge (L-9, Tiefe-Audit T1).
 // Nach der Übernahme prüft lookup einen Eintrag nicht mehr selbst (skipForRuns). Wird der Monitor
 // in status gelöscht oder pausiert, entstünde sonst eine Überwachungslücke, und die Liste zeigte
@@ -58,8 +60,8 @@ function attentionItems(entries, { baseUrl, trashed = new Set() } = {}) {
       customer: e.customerCentralId ? { id: String(e.customerCentralId), name: e.customer || null } : null,
       object: { type: "watchlist", label: `${e.host} (${kind})`, url },
       problem: lost
-        ? "Monitor in status gelöscht — lookup prüft wieder selbst, erneut übernehmen?"
-        : "Monitor in status pausiert — lookup prüft solange selbst",
+        ? `Monitor in ${appName("status")} gelöscht — ${appName("lookup")} prüft wieder selbst, erneut übernehmen?`
+        : `Monitor in ${appName("status")} pausiert — ${appName("lookup")} prüft solange selbst`,
       since: lost ? e.statusLost.at : e.statusInactiveSince,
       impact: null,
       owner: null,

@@ -12,8 +12,7 @@
     let activeOp = OPS[0].id;
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader("Zertifikate")}
+        ${toolHeader("Zertifikate", "Zertifikate prüfen, zwischen PEM und DER wechseln oder mit Schlüssel zu einer PFX-Datei zusammenführen — per openssl im Container.", { viewTitle: `Zertifikate · ${OPS.find((o) => o.id === activeOp).label}` })}
         <div class="tabs" role="tablist" aria-label="Zertifikat-Aktion" id="certs-tabs">
           ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
         </div>
@@ -42,7 +41,10 @@
       panel.innerHTML = `<p class="muted">Lese Zertifikat...</p>`;
       try {
         const info = await (await apiUpload("/api/certs/info", { file })).json();
-        panel.innerHTML = `
+        panel.innerHTML = toolResultHtml({
+          sub: file.name,
+          actions: `<button type="button" class="btn-icon is-outlined" id="cert-fp-copy" aria-label="SHA-256-Fingerabdruck kopieren" title="SHA-256-Fingerabdruck kopieren">${stackIcon("copy")}</button>`,
+          body: `
           <dl class="facts">
             <div><dt>Aussteller</dt><dd>${escapeHtml(info.issuer)}</dd></div>
             <div><dt>Inhaber</dt><dd>${escapeHtml(info.subject)}</dd></div>
@@ -51,9 +53,10 @@
             <div><dt>SANs</dt><dd>${info.subjectAltNames.length ? escapeHtml(info.subjectAltNames.join(", ")) : '<span class="is-empty">keine</span>'}</dd></div>
             <div><dt>SHA-256-Fingerabdruck</dt><dd class="mono">${escapeHtml(info.fingerprintSha256)}</dd></div>
             <div><dt>Seriennummer</dt><dd class="mono">${escapeHtml(info.serial)}</dd></div>
-          </dl>
-          <button type="button" class="btn btn-ghost mt-4" id="another-btn">Andere Datei</button>
-        `;
+          </dl>`,
+        }) + `<div class="cluster mt-4"><button type="button" class="btn btn-ghost" id="another-btn">Andere Datei</button></div>`;
+        const fpBtn = document.getElementById("cert-fp-copy");
+        fpBtn.addEventListener("click", () => stackCopy(fpBtn, info.fingerprintSha256));
         document.getElementById("another-btn").addEventListener("click", () => renderInfo(panel));
       } catch (err) {
         resetPanelWithError(panel, renderInfo, err);
@@ -86,8 +89,8 @@
         panel.innerHTML = `<p class="muted">Wandle um...</p>`;
         try {
           const res = await apiUpload("/api/certs/convert", { file, fields: { from, to } });
-          await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "." + (to === "PEM" ? "pem" : "der"));
-          renderHome();
+          const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "." + (to === "PEM" ? "pem" : "der"));
+          showFileResult(panel, out, { againLabel: "Weiteres Zertifikat umwandeln", onAgain: () => renderConvert(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderConvert, err);
         }
@@ -121,8 +124,8 @@
         if (chain) fd.append("chain", chain);
         fd.append("password", password);
         const res = await api("/api/certs/to-pfx", { method: "POST", body: fd });
-        await downloadResponse(res, "zertifikat.pfx");
-        renderHome();
+        const out = await downloadResponse(res, "zertifikat.pfx");
+        showFileResult(panel, out, { againLabel: "Weitere PFX-Datei erstellen", onAgain: () => renderToPfx(panel) });
       } catch (err) {
         resetPanelWithError(panel, renderToPfx, err);
       }
@@ -146,8 +149,8 @@
         fd.append("pfx", pfx);
         fd.append("password", document.getElementById("frompfx-pw").value);
         const res = await api("/api/certs/from-pfx", { method: "POST", body: fd });
-        await downloadResponse(res, "pfx-inhalt.zip");
-        renderHome();
+        const out = await downloadResponse(res, "pfx-inhalt.zip");
+        showFileResult(panel, out, { againLabel: "Weitere PFX-Datei zerlegen", onAgain: () => renderFromPfx(panel) });
       } catch (err) {
         resetPanelWithError(panel, renderFromPfx, err);
       }

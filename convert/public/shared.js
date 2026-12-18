@@ -51,11 +51,61 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
-async function downloadResponse(res, fallbackName) {
+// Antwort lesen: Datei samt Namen aus Content-Disposition (oder dem Ersatznamen).
+async function readDownload(res, fallbackName) {
   const disposition = res.headers.get("Content-Disposition") || "";
   const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
   const filename = match ? decodeURIComponent(match[1]) : fallbackName;
-  downloadBlob(await res.blob(), filename);
+  return { blob: await res.blob(), filename };
+}
+
+// Datei sofort laden (wie bisher) und zurückgeben, damit das Ergebnis sie nochmal anbieten kann (WZ-02).
+async function downloadResponse(res, fallbackName) {
+  const file = await readDownload(res, fallbackName);
+  downloadBlob(file.blob, file.filename);
+  return file;
+}
+
+// Ergebnisbereich (WZ-02, shared/tokens.css „Werkzeug-Muster“): Kopf mit Titel + Dateiname/Zähler links, Aktionen
+// (Herunterladen/Kopieren) immer rechts, darunter der Körper. `actions`/`body` sind fertiges HTML.
+function toolResultHtml({ sub = "", actions = "", body = "", id = "" } = {}) {
+  return `
+    <section class="tool-result"${id ? ` id="${id}"` : ""}>
+      <div class="tool-result-head">
+        <div class="tool-result-title"><h2>Ergebnis</h2>${sub ? `<span class="tool-result-sub" role="status">${escapeHtml(sub)}</span>` : ""}</div>
+        ${actions ? `<div class="tool-result-actions">${actions}</div>` : ""}
+      </div>
+      <div class="tool-result-body">${body}</div>
+    </section>`;
+}
+
+// Ergebnis einer Umwandlung, die eine Datei liefert: Herunterladen ist die Hauptaktion (lädt dieselbe Datei erneut),
+// der Körper nennt Datei und Größe. Bruch mit nur einer Datei, ein ZIP ist ebenfalls eine Datei.
+function fileResultHtml(file, { extraBody = "" } = {}) {
+  return toolResultHtml({
+    sub: "✓ Umgewandelt und heruntergeladen",
+    actions: `<button type="button" class="btn btn-primary" data-result-download>Herunterladen</button>`,
+    body: `${extraBody}<ul class="tool-files"><li class="tool-file"><span class="tool-file-name">${escapeHtml(file.filename)}</span><span class="tool-file-meta">${formatBytes(file.blob.size)}</span></li></ul>`,
+  });
+}
+
+function wireFileResult(scope, file) {
+  const btn = scope.querySelector("[data-result-download]");
+  if (btn) btn.addEventListener("click", () => downloadBlob(file.blob, file.filename));
+}
+
+// Ergebnis in einen Bereich (Reiter-Panel) setzen: Ergebnis + „weitere Datei“ als ruhiger Zweitknopf.
+function showFileResult(host, file, { againLabel = "Weitere Datei umwandeln", onAgain, extraBody = "" } = {}) {
+  host.innerHTML = `${fileResultHtml(file, { extraBody })}<div class="cluster mt-4"><button type="button" class="btn btn-ghost" data-result-again>${escapeHtml(againLabel)}</button></div>`;
+  wireFileResult(host, file);
+  host.querySelector("[data-result-again]").addEventListener("click", onAgain);
+  host.querySelector(".tool-result").scrollIntoView({ block: "nearest" });
+}
+
+// Ganze Ansicht eines Einzelwerkzeugs nach der Umwandlung: Kopf (Werkzeugname bleibt H1) + Ergebnis.
+function renderFileResultView(titleHtml, introHtml, file, opts = {}) {
+  view.innerHTML = `${toolHeader(titleHtml, introHtml, { viewTitle: opts.viewTitle })}<div class="card" id="result-host"></div>`;
+  showFileResult(document.getElementById("result-host"), file, opts);
 }
 
 function renderBusy(message) {
@@ -70,17 +120,26 @@ function resetPanelWithError(panel, renderFn, err) {
   panel.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`);
 }
 
-function toolBackLink() {
-  return `<a href="#/" class="btn btn-ghost btn-sm tool-back-link">← Zur Übersicht</a>`;
+// Seitenkopf für jede Werkzeugansicht (Bauregel 5, WZ-09): Rückweg als Brotkrume (.crumb wie in go), H1 = der
+// Werkzeugname (nie der Dateiname — der gehört in den Ergebniskopf bzw. die Einleitung) und EIN Satz darunter.
+// Gehört ÜBER die erste Karte, nie in sie hinein. `titleHtml`/`introHtml` sind fertiges HTML (escapeHtml liegt beim
+// Aufrufer). `viewTitle` (Klartext) unterscheidet den Tab-Titel eines Unterreiters („PDF-Werkzeuge · Teilen“).
+function toolHeader(titleHtml, introHtml = "", { viewTitle = "" } = {}) {
+  const vt = viewTitle ? ` data-view-title="${escapeHtml(viewTitle)}"` : "";
+  const app = window.stack && stack.appName ? stack.appName("convert") : "Umwandeln";
+  return `<div class="view-header"><div><div class="crumb"><a href="#/">${escapeHtml(app)}</a></div><h1${vt}>${titleHtml}</h1>${introHtml ? `<p class="muted">${introHtml}</p>` : ""}</div></div>`;
 }
 
-// Seitenkopf für jede Werkzeugansicht (Bauregel 5, Re-Audit R4 Paket convert-1): H1 (+ Einleitung)
-// gehört ÜBER die erste Karte, nie in sie hinein — sonst greift auf dem Handy weder das
-// .view-header-Umbruchverhalten noch die Brotkrumen-Kürzung aus shared/tokens.css. `titleHtml`/
-// `introHtml` sind bereits fertiges HTML (escapeHtml() liegt beim Aufrufer, genau wie vorher an der
-// H1/<p> selbst) — so bleibt jede Stelle unten eine reine Verschiebung ohne Änderung am Inhalt.
-function toolHeader(titleHtml, introHtml = "") {
-  return `<div class="view-header"><div><h1>${titleHtml}</h1>${introHtml ? `<p class="muted">${introHtml}</p>` : ""}</div></div>`;
+// Eine Wahl aus wenigen Werten (Zielformat, Ausgabeart): Filter-Pillen mit aria-pressed. Die Wahl trägt zusätzlich ein
+// „✓“ vor dem Wort — nie nur Farbe — und konkurriert nicht mit dem einen Hauptknopf der Ansicht (vorher waren
+// gewählter Zielknopf UND „Umwandeln“ beide .btn-primary). `attr` ist der data-Name, den die Handler lesen.
+function choiceChipsHtml(items, selected, { attr = "data-target", label = "Zielformat", cls = "target-btn" } = {}) {
+  return `<div class="chips target-grid" role="group" aria-label="${escapeHtml(label)}">${items
+    .map((it) => {
+      const on = it.id === selected;
+      return `<button type="button" class="chip ${cls}" ${attr}="${escapeHtml(it.id)}" aria-pressed="${on}">${on ? "✓ " : ""}${escapeHtml(it.label)}</button>`;
+    })
+    .join("")}</div>`;
 }
 
 // Standard dropzone wiring shared by every file-based tool: one visible drop target, one hidden
@@ -151,13 +210,14 @@ function makeReorderableFileList(initialFiles) {
 
   function html(containerId) {
     return `
-      <ul class="result-list" id="${containerId}" style="max-height:none;">
+      <ul class="tool-files reorder-list" id="${containerId}">
         ${files
           .map(
             (f, i) => `
-          <li draggable="true" data-index="${i}" style="display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); cursor:grab;">
-            <span style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(f.name)} <span class="muted">(${formatBytes(f.size)})</span></span>
-            <span style="display:flex; gap:var(--space-1); flex-shrink:0;">
+          <li class="tool-file" draggable="true" data-index="${i}">
+            <span class="tool-file-name">${escapeHtml(f.name)}</span>
+            <span class="tool-file-meta">${formatBytes(f.size)}</span>
+            <span class="tool-file-actions">
               <button type="button" class="btn-icon" data-up="${i}" aria-label="Nach oben" ${i === 0 ? "disabled" : ""}>${upSvg}</button>
               <button type="button" class="btn-icon" data-down="${i}" aria-label="Nach unten" ${i === files.length - 1 ? "disabled" : ""}>${downSvg}</button>
               <button type="button" class="btn-icon" data-remove="${i}" aria-label="Entfernen">${removeSvg}</button>

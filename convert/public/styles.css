@@ -2,7 +2,6 @@
    Seitenrahmen, Karte, Schaltflächen, Felder, Fehlertext und .muted kommen aus
    shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
-.tool-back-link { margin-bottom: var(--space-4); }
 
 /* --- Startseite: Werkzeug-Kacheln statt einspaltiger Liste (Design-Runde 3, 2026-09-28) -------- */
 .tool-group-title { margin: var(--space-6) 0 0; }
@@ -26,7 +25,10 @@
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
+/* Zielformat/Ausgabeart: Filter-Pillen (aria-pressed) statt zweier Primärknöpfe; etwas größer als im Filterband. */
 .target-btn { font-family: var(--font-mono); }
+.target-grid .chip { font-size: var(--fs-sm); padding: 0.5rem 1rem; }
+.page-chips .chip { min-width: 44px; justify-content: center; }
 
 .options-panel {
   margin-top: var(--space-4);
@@ -87,3 +89,26 @@
    (shared .list-row setzt beide Spans inline; doku loest das genauso lokal). */
 .list-row .name,
 .list-row .meta { display: block; }
+
+/* Ergebnis in einer Karte: der Abstand unten kommt von der Karte. */
+.card > .tool-result:last-child { margin-bottom: 0; }
+
+/* Bild-Presets: drei gleichwertige Wege, untereinander, Text linksbündig. */
+.preset-choices { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); margin-top: var(--space-3); }
+.preset-choice { justify-content: flex-start; text-align: left; }
+
+/* Dateiliste zum Sortieren (PDF zusammenführen, Aus Bildern): Zeilen greifbar. */
+.reorder-list { margin-top: var(--space-3); }
+.reorder-list .tool-file[draggable="true"] { cursor: grab; }
+
+/* Textvorschau (Zeichensatz). */
+.text-preview { max-height: 200px; overflow-y: auto; margin-top: 0; }
+.text-preview pre { margin: 0; padding: var(--space-3); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: pre-wrap; }
+
+/* Wert mit Kopieren-Knopf (Hash, Zeitstempel). */
+.fact-copy { display: flex; align-items: center; gap: var(--space-2); }
+.fact-copy > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fact-copy > .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+/* Hinweise im Ergebniskörper („… und 11 weitere“) in Textgröße, nicht in der großen Ergebnisschrift. */
+.tool-result-body > .muted { font-size: var(--fs-sm); }

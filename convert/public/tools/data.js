@@ -8,10 +8,12 @@
     { id: "yaml", label: "YAML" },
   ];
 
+  const TITLE = "Datenformate";
+  const INTRO = "CSV, JSON, Excel, XML oder YAML hochladen — Trennzeichen und Kodierung werden bei CSV automatisch erkannt.";
+
   function renderIdle(error) {
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader("Datenformate", "CSV, JSON, Excel, XML oder YAML hochladen — Trennzeichen und Kodierung werden bei CSV automatisch erkannt.")}
+      ${toolHeader(TITLE, INTRO)}
       <div class="card">
         ${dropzoneHtml("data-input", "Datei hierher ziehen oder klicken", "CSV, JSON, XLSX, XML, YAML")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
@@ -35,8 +37,7 @@
     const selectedCols = new Set(info.columns);
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader(escapeHtml(file.name), `${info.rowCount} Zeile${info.rowCount === 1 ? "" : "n"} · ${info.columns.length} Spalten`)}
+        ${toolHeader(TITLE, `<strong>${escapeHtml(file.name)}</strong> — ${info.rowCount} Zeile${info.rowCount === 1 ? "" : "n"} · ${info.columns.length} Spalten`)}
         <div class="card">
           ${
             info.preview.length > 0
@@ -60,11 +61,9 @@
             </div>
           </div>
           <p class="muted">In welches Format umwandeln?</p>
-          <div class="target-grid">
-            ${FORMATS.map((f) => `<button type="button" class="btn ${f.id === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${f.id}">${f.label}</button>`).join("")}
-          </div>
+          ${choiceChipsHtml(FORMATS, target)}
           <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>
-          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
+          <button type="button" class="btn btn-ghost mt-4" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => btn.addEventListener("click", () => { target = btn.dataset.target; draw(); }));
@@ -89,8 +88,8 @@
     renderBusy(`Wandle in ${target.toUpperCase()} um...`);
     try {
       const res = await apiUpload("/api/data/convert", { file, fields: { target, columns: JSON.stringify(columns) } });
-      await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "." + target);
-      renderIdle();
+      const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "." + target);
+      renderFileResultView(TITLE, INTRO, out, { onAgain: () => renderIdle() });
     } catch (err) {
       renderIdle(err.message);
     }
