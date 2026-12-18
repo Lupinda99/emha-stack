@@ -162,7 +162,9 @@ export const flows = [
       });
       const row = page.locator("tr", { hasText: name });
       await row.waitFor();
-      await row.getByRole("button", { name: "Löschen" }).click();
+      // Zeilenaktionen liegen seit dem Nachlauf der Design-Welle 3 im Zeilenmenü (Löschen rot und zuletzt).
+      await page.getByRole("button", { name: `Aktionen für ${name}` }).click();
+      await page.locator(".menu-item", { hasText: "Löschen" }).click();
       const [deleted] = await Promise.all([
         page.waitForResponse((r) => r.request().method() === "DELETE" && new URL(r.url()).pathname.endsWith(`/notification-rules/${id}`)),
         page.getByRole("button", { name: "Löschen", exact: true }).last().click(),
