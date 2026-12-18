@@ -336,9 +336,10 @@ function plural(n, one, many) {
 }
 // „2 kritische Probleme, 1 Warnung“ — richtige Ein-/Mehrzahl statt „1 Warnung(en)“.
 function issueSummaryText(critical, warn) {
-  const crit = critical === 1 ? "1 kritisches Problem" : `${critical} kritische Probleme`;
   const warnings = plural(warn, "Warnung", "Warnungen");
-  return critical > 0 ? `${crit}, ${warnings}` : warn > 0 ? warnings : "Keine Probleme gefunden";
+  if (critical > 0) return `${plural(critical, "kritisches Problem", "kritische Probleme")}, ${warnings}`;
+  if (warn > 0) return warnings;
+  return "Keine Probleme gefunden";
 }
 
 // --- Ergebniskopf (WZ-02) ----------------------------------------------------------------------------------
