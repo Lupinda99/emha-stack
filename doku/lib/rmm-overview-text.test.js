@@ -180,6 +180,17 @@ test("Doku-Verlauf: deutsch, unbekannte Codes fallen auf „geändert“ zurück
   assert.deepEqual([a.level, a.title], ["warn", "Gerät „PC-1“ geändert — abgelehnt"]);
 });
 
+test("Doku-Verlauf: abgelehnte Anfragen als Aussage statt Methode und Pfad (W3-Nachlauf)", () => {
+  const req = (entity_name, result) => t.auditActivity({ entity_type: "request", entity_name, action: "denied", result }).title;
+  assert.equal(req("POST /api/customers/40/general-devices", "ok"), "Gerät anlegen", "ohne Ergebniswort: die Pille der Zeile sagt abgelehnt");
+  assert.equal(req("POST /api/customers/40/general-devices", "denied"), "Gerät anlegen — abgelehnt");
+  assert.equal(req("DELETE /api/documents/9", "error"), "Dokument löschen — fehlgeschlagen");
+  assert.equal(req("GET /api/me", "error"), "Profil ansehen — fehlgeschlagen");
+  assert.equal(req("PUT /api/unbekannt/1", "denied"), "Zugriff — abgelehnt");
+  assert.equal(req("", "ok"), "Anfrage");
+  assert.ok(!/POST|\/api\//.test(req("POST /api/customers/40/general-devices", "denied")), "kein Pfad im Text");
+});
+
 test("Kunde › Überblick „Letzte Änderungen“ (Abnahme N1): Befehle als Satz, nie „command-created“ oder „rmm_commands“", () => {
   // So liest der Kunden-Überblick die Zeilen des Verlaufs (server.js, /api/customers/:id/dashboard → title).
   const rows = [

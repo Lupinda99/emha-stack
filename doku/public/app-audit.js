@@ -139,7 +139,7 @@ function auditRowHtml(e, showCustomer) {
   if (e.source_ip) traceParts.push(escapeHtml(e.source_ip));
   return `<div class="list-row">
     <div>
-      <div class="name">${escapeHtml(e.title || `${e.entity_name || "Eintrag"} geändert`)}${resultHtml}${
+      <div class="name"${e.entity_type === "request" && e.entity_name ? ` title="${escapeHtml(e.entity_name)}"` : ""}>${escapeHtml(e.title || `${e.entity_name || "Eintrag"} geändert`)}${resultHtml}${
     showCustomer && e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ""
   }</div>
       <div class="meta">${when} · ${escapeHtml(e.actor)}${e.detail ? " · " + escapeHtml(e.detail) : ""}${

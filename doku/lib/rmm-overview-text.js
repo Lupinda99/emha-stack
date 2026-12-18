@@ -646,14 +646,38 @@ function deviceEventActivity(r) {
   };
 }
 
+// Abgelehnte und fehlgeschlagene Anfragen (entity_type "request", entity_name "POST /api/customers/40/general-devices") als Aussage:
+// „Gerät anlegen“ statt Methode und Pfad. Das Ergebnis (abgelehnt/Fehler) trägt die Pille bzw. der Zusatz „— abgelehnt“, nicht der Text.
+// Unbekannter Pfad: nur „Zugriff“ bzw. „Anfrage“ – der Pfad bleibt als title an der Zeile (public/app-audit.js).
+const REQUEST_NOUN = {
+  customers: "Kunde", "general-devices": "Gerät", devices: "Gerät", racks: "Schrank", users: "Benutzer", "access-credentials": "Zugangsdaten",
+  licenses: "Lizenz", vlans: "VLAN", locations: "Standort", wlans: "WLAN", assets: "Asset", "asset-types": "Asset-Typ", documents: "Dokument",
+  "document-templates": "Dokumentvorlage", connections: "Verbindung", providers: "Provider", agents: "Agent", checks: "Check", scripts: "Skript",
+  me: "Profil", "audit-log": "Verlauf", offboarding: "Ausscheiden", fristen: "Frist", deadlines: "Frist",
+};
+const REQUEST_VERB = { POST: "anlegen", PUT: "ändern", PATCH: "ändern", DELETE: "löschen", GET: "ansehen" };
+function requestText(entityName, result) {
+  const m = /^([A-Z]+) (\S+)/.exec(String(entityName || "").trim());
+  const fallback = result === "denied" ? "Zugriff" : "Anfrage";
+  if (!m) return fallback;
+  const segs = m[2].split("?")[0].split("/").filter((x) => x && x !== "api" && !/^\d+$/.test(x));
+  const noun = REQUEST_NOUN[segs[segs.length - 1]];
+  const verb = REQUEST_VERB[m[1]];
+  return noun && verb ? `${noun} ${verb}` : fallback;
+}
+
 function auditActivity(r) {
   if (r.entity_type === "rmm_commands" && (r.action === "command-created" || r.action === "command-cancelled")) return commandAuditActivity(r);
-  const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
-  const action = auditActionLabel(r.action, r.entity_type);
-  const name = clean(r.entity_name, 120);
-  const title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   const failed = r.result === "error";
   const denied = r.result === "denied";
+  let title;
+  if (r.entity_type === "request") title = requestText(r.entity_name, r.result);
+  else {
+    const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
+    const action = auditActionLabel(r.action, r.entity_type);
+    const name = clean(r.entity_name, 120);
+    title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
+  }
   return {
     kind: "changes", level: failed || denied ? LEVEL.warn : LEVEL.info,
     title: failed ? `${title} — fehlgeschlagen` : denied ? `${title} — abgelehnt` : title,
