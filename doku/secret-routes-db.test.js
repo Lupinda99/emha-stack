@@ -169,6 +169,17 @@ if (!enabled) {
     assert.match(audit[0].detail, /kopiert/);
   });
 
+  test("Übergabe an einen Einmal-Link (TX-04) wird als eigener Zweck protokolliert, nie mit dem Wert", async () => {
+    const r = await call("POST", `/api/access-credentials/${fx.cred}/reveal`, { body: { purpose: "share" } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.value, PW.cred);
+    assert.equal(r.headers.get("cache-control"), "no-store");
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].action, "secret-copied");
+    assert.match(audit[0].detail, /für einen Einmal-Link an .+ übergeben/);
+    assert.ok(!JSON.stringify(audit[0]).includes(PW.cred));
+  });
+
   test("Gerät: der Verlaufseintrag trägt die Gerätekennung, WLAN den Standort", async () => {
     await call("POST", `/api/general-devices/${fx.device}/reveal`, { body: {} });
     assert.equal(audit[0].deviceId, fx.device);

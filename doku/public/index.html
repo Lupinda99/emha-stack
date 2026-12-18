@@ -111,6 +111,8 @@
        ticket-handoff.js entscheidet (nur bekannte Aktionen, nichts ohne Klick). Vor app.js. -->
   <script src="/shared/handoff.js"></script>
   <script src="/ticket-handoff.js?v=__BUILD__"></script>
+  <!-- „Per Einmal-Link teilen“ (TX-04): Handschlag mit dem pass-Fenster per postMessage, nie über die Adresse. -->
+  <script src="/shared/handover.js"></script>
   <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
        (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
        ersten Lauf darauf zu. -->
