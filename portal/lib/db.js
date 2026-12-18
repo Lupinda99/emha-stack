@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 
 -- Anmelde-Token (Spec §2.2): NUR der Hash steht hier, der Klartext existiert ausschließlich in der
--- Mail. contact_id/customer_id sind die zentralen Kennungen (customers), email_hash bindet den
+-- Mail. contact_id/customer_id sind die zentralen Kennungen (Kundenstamm), email_hash bindet den
 -- Token an die eingegebene Adresse -- ändert sie sich vor dem Einlösen, passt der Hash nicht mehr.
 CREATE TABLE IF NOT EXISTS login_tokens (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
