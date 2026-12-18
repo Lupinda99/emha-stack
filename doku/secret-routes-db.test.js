@@ -180,6 +180,21 @@ if (!enabled) {
     assert.ok(!JSON.stringify(audit[0]).includes(PW.cred));
   });
 
+  test("Zweck „share“ umgeht nichts: ohne Passwortrecht 403 ohne Wert, und er zählt in derselben Grenze", async () => {
+    const denied = await call("POST", `/api/access-credentials/${fx.cred}/reveal`, { groups: "doku-no-secrets", body: { purpose: "share" } });
+    assert.equal(denied.status, 403);
+    assert.ok(!denied.text.includes(PW.cred));
+    assert.ok(audit.every((a) => a.action === "denied"));
+    const rest = 60000 - (Date.now() % 60000);
+    if (rest < 15000) await new Promise((r) => setTimeout(r, rest + 100));
+    let last;
+    for (let i = 0; i <= secretRoutes.REVEAL_PER_MINUTE; i++) {
+      last = await call("POST", `/api/access-credentials/${fx.cred}/reveal`, { body: { purpose: "share" }, user: "teilen-schleife" });
+    }
+    assert.equal(last.status, 429);
+    assert.ok(!last.text.includes(PW.cred));
+  });
+
   test("Gerät: der Verlaufseintrag trägt die Gerätekennung, WLAN den Standort", async () => {
     await call("POST", `/api/general-devices/${fx.device}/reveal`, { body: {} });
     assert.equal(audit[0].deviceId, fx.device);
