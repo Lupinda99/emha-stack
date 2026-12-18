@@ -324,6 +324,10 @@
 }
 /* Rückmeldung am Feld („✓ gespeichert“ hinter dem geänderten Feld). */
 .field-state { margin-left: var(--space-2); font-size: var(--fs-xs); }
+/* In den Eigenschaften liegt sie über dem Feld rechts neben dem Wert (vor dem Pfeil), ohne eigene Zeile: die Folgefelder
+   rücken nicht (Nachlauf W3, 23 px Sprung). */
+.ticket-props > dd { position: relative; }
+.ticket-props .field-state { position: absolute; inset-block-start: 50%; inset-inline-end: 1.75rem; transform: translateY(-50%); margin: 0; padding-inline: var(--space-1); background: var(--card); pointer-events: none; white-space: nowrap; }
 
 /* Karten der Hauptspalte: Überschrift als h2 in Kartengröße (die Seite hat genau ein h1). */
 .card-title { margin: 0; font-size: var(--fs-md); }
