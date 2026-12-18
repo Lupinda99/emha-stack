@@ -165,7 +165,7 @@ if (!enabled) {
     assert.match(noScript.body.error, /rmm\.service\.control/);
     const global = await call("POST", "/api/rmm/automation/rules", { name: "x", trigger: { event: "alarm.raised" }, actions: [{ kind: "create_ticket" }] });
     assert.equal(global.status, 403);
-    assert.match(global.body.error, /rmm\.mass\.unlimited/);
+    assert.match(global.body.error, /Massen-Neustarts ohne Obergrenze/);
     perms.add("rmm.mass.unlimited");
     const ok = await call("POST", "/api/rmm/automation/rules", { name: "x", trigger: { event: "alarm.raised" }, actions: [{ kind: "create_ticket" }] });
     assert.equal(ok.status, 201);

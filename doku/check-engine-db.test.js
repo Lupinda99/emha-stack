@@ -337,7 +337,7 @@ if (!enabled) {
       denied = new Set(["rmm.mass.unlimited"]);
       let res = await post({ ...disk, customer_id: null });
       assert.equal(res.status, 403);
-      assert.match((await res.json()).error, /rmm\.mass\.unlimited/);
+      assert.match((await res.json()).error, /Massen-Neustarts ohne Obergrenze/);
       res = await post({ ...disk, name: "Platte Kunde", customer_id: c });
       assert.equal(res.status, 200, "kundengebunden wie bisher");
       const own = (await res.json()).id;
