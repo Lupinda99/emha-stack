@@ -90,11 +90,12 @@
 /* Die Felder füllen ihre Zelle (vorher blieben sie bei ihrer eingebauten Breite und schnitten Titel und Beschreibung ab). */
 .steps-editor :is(input:not([type="checkbox"]), textarea) { width: 100%; }
 .steps-editor .col-num { width: 2.5rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-.steps-editor .col-title { min-width: 220px; width: 35%; }
-.steps-editor .col-desc { min-width: 240px; width: 29%; }
-.steps-editor .col-role { width: 140px; min-width: 130px; }
-.steps-editor .col-min { width: 80px; }
-.steps-editor .col-req { width: 70px; text-align: center; }
+/* Titel zuerst: Schritt-Titel sind oft 40–60 Zeichen lang und bleiben einzeilig lesbar (Live-Prüfung 12-18: bei 1440 px abgeschnitten); die Beschreibung bricht ohnehin um. */
+.steps-editor .col-title { min-width: 300px; width: 48%; }
+.steps-editor .col-desc { min-width: 190px; width: 20%; }
+.steps-editor .col-role { width: 170px; min-width: 160px; }
+.steps-editor .col-min { width: 72px; }
+.steps-editor .col-req { width: 64px; text-align: center; }
 .steps-editor .col-req input { width: 24px; height: 24px; }
 .steps-editor .col-tools { white-space: nowrap; width: 1%; }
 .steps-editor .col-tools .btn-icon { min-width: 32px; min-height: 32px; }
