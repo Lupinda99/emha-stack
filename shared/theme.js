@@ -150,6 +150,30 @@
     toggle: () => setTheme(current === "dark" ? "light" : "dark"),
   };
 
+  // Vorschau „kabelblaue Kopfleiste“ (ID-R3, Welle 5): KEINE Vorgabe. ?chrome=cable an der Adresse legt das Cookie
+  // stack_chrome an (?chrome=off löscht es), <html data-chrome="cable"> schaltet die Gestaltung in app-shell.css
+  // frei. Ohne Cookie bleibt alles wie es ist. Nur so wird die Richtung angesehen, bevor entschieden wird.
+  const CHROME_COOKIE = "stack_chrome";
+  function applyChrome(value) {
+    const root = document.documentElement;
+    if (value === "cable") root.dataset.chrome = "cable";
+    else delete root.dataset.chrome;
+  }
+  function readChrome() {
+    try {
+      const q = /[?&]chrome=(cable|off)(?:&|$)/.exec(location.search || "");
+      if (q) {
+        if (q[1] === "cable") setCookie(CHROME_COOKIE, "cable");
+        else document.cookie = `${CHROME_COOKIE}=; path=/; max-age=0; samesite=lax${cookieDomain().includes(".") ? "; domain=." + cookieDomain() : ""}`;
+        return q[1] === "cable" ? "cable" : "";
+      }
+      return getCookie(CHROME_COOKIE) === "cable" ? "cable" : "";
+    } catch {
+      return "";
+    }
+  }
+  applyChrome(readChrome());
+
   function wireButton() {
     const btn = document.getElementById("theme-toggle");
     if (!btn) return;

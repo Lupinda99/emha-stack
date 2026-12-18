@@ -740,3 +740,47 @@
    es auch dann zu, wenn ein Skript der App das Attribut wieder entfernt (wie die [hidden]-Regel in
    tokens.css). */
 html[data-scope-lock="on"] main:not(#scope-lock) { display: none !important; }
+
+/* --- Vorschau-Variante: kabelblaue Kopfleiste (ID-R3, Welle 5) ----------------------------------------------------
+   KEINE Vorgabe. Nur sichtbar, wenn <html data-chrome="cable"> gesetzt ist; theme.js setzt das Attribut aus dem Cookie
+   stack_chrome, und das Cookie setzt man mit ?chrome=cable an der Adresse (?chrome=off schaltet es wieder ab). Ohne das
+   Attribut ändert sich kein Pixel. Zweck: die Richtung „Kopfleiste in beiden Themen tiefes Kabelblau mit heller Schrift“
+   ansehen, bevor entschieden wird. Eigener Token-Satz --chrome-*, Kontraste gegen --chrome-bg: Text 10,2:1 (hell) / 14,6:1
+   (dunkel), gedämpft 6,6:1 / 7,5:1, Markierung 5,9:1 / 8,4:1. Aufklappmenüs bleiben Karten in den normalen Farben. */
+html[data-chrome="cable"] {
+  --chrome-bg: #173d61;
+  --chrome-text: #f1f5f9;
+  --chrome-muted: #b9c9da;
+  --chrome-border: rgba(255, 255, 255, 0.2);
+  --chrome-wash: rgba(255, 255, 255, 0.1);
+  --chrome-mark: #8fc1ec;
+}
+html[data-chrome="cable"][data-theme="dark"] {
+  --chrome-bg: #0f2338;
+  --chrome-muted: #9fb4c9;
+}
+html[data-chrome="cable"] .app-header { background: var(--chrome-bg); border-bottom-color: var(--chrome-border); }
+html[data-chrome="cable"] .app-header .brand,
+html[data-chrome="cable"] .app-header .brand a { color: var(--chrome-text); }
+html[data-chrome="cable"] .app-header .brand .sep,
+html[data-chrome="cable"] .app-header .brand [aria-current="page"] { color: var(--chrome-muted); }
+html[data-chrome="cable"] .app-header .brand a:hover { color: var(--chrome-mark); }
+html[data-chrome="cable"] .app-header .shell-nav .shell-link { color: var(--chrome-muted); }
+html[data-chrome="cable"] .app-header .shell-nav .shell-link:hover { color: var(--chrome-text); background: var(--chrome-wash); }
+html[data-chrome="cable"] .app-header .shell-nav .shell-link[aria-current="page"] { color: var(--chrome-text); box-shadow: inset 0 -2px 0 var(--chrome-mark); background: none; }
+html[data-chrome="cable"] .app-header > .shell-bar .icon-btn,
+html[data-chrome="cable"] .app-header > nav > .icon-btn,
+html[data-chrome="cable"] .app-header .shell-search,
+html[data-chrome="cable"] .app-header .shell-customer-btn {
+  background: var(--chrome-wash);
+  border-color: var(--chrome-border);
+  color: var(--chrome-text);
+}
+html[data-chrome="cable"] .app-header .shell-search kbd { background: transparent; color: var(--chrome-muted); border-color: var(--chrome-border); }
+html[data-chrome="cable"] .app-header .shell-customer-number { color: var(--chrome-muted); }
+html[data-chrome="cable"] .app-header .shell-assistant[aria-expanded="true"] { background: var(--chrome-border); border-color: var(--chrome-mark); }
+html[data-chrome="cable"] .app-header .icon-btn:hover,
+html[data-chrome="cable"] .app-header .shell-search:hover,
+html[data-chrome="cable"] .app-header .shell-customer-btn:hover { border-color: var(--chrome-mark); }
+html[data-chrome="cable"] .account-btn { background: var(--chrome-text); color: var(--chrome-bg); }
+html[data-chrome="cable"] .account-btn[aria-current="page"]::after { background: var(--chrome-mark); }

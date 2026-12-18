@@ -352,6 +352,11 @@ vorhandenen `#theme-toggle`; gesetzt wird das Thema nur über `window.stackTheme
 Ereignis `stack:theme`). Der Knopf `#theme-toggle` bleibt nur auf Seiten ohne Kontomenü (Portal, öffentliche Status-
 und Formularseiten, Katalog).
 
+**Vorschau „kabelblaue Kopfleiste“** (ID-R3, keine Vorgabe): `?chrome=cable` an einer beliebigen Adresse setzt das Cookie
+`stack_chrome`, `theme.js` setzt daraus `<html data-chrome="cable">`, `app-shell.css` färbt die Kopfleiste in beiden Themen tiefblau
+mit heller Schrift (Token `--chrome-*`). `?chrome=off` schaltet es ab. Ohne Attribut ändert sich nichts; die Entscheidung
+steht aus.
+
 Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell selbst neben die Suche,
 sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,
 Inhalt im aria-label): **Rot nur für Fälliges** (überfällig oder heute fällig, Kritisch/Warnung), bei

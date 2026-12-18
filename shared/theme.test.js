@@ -95,3 +95,44 @@ test("window.stackTheme: get/set/toggle, Ereignis „stack:theme“ nur bei echt
   assert.equal(api.get(), "light", "unbekannter Wert fällt auf hell");
   assert.equal(document.documentElement.dataset.theme, undefined);
 });
+
+test("Vorschau ID-R3: ?chrome=cable setzt Cookie und <html data-chrome>, ?chrome=off löscht; ohne Angabe nichts", () => {
+  function load(search, cookie = "") {
+    const window = {};
+    const dataset = {};
+    // Cookie-Topf: jede Zuweisung legt einen Eintrag an oder löscht ihn (max-age=0), Lesen gibt „a=b; c=d“.
+    const jar = new Map(cookie ? [["stack_chrome", "cable"]] : []);
+    const writes = [];
+    const document = {
+      get cookie() { return [...jar].map(([k, v]) => k + "=" + v).join("; "); },
+      set cookie(v) {
+        writes.push(v);
+        const [pair, ...attrs] = v.split("; ");
+        const [k, val] = pair.split("=");
+        if (attrs.includes("max-age=0")) jar.delete(k);
+        else jar.set(k, val);
+      },
+      readyState: "complete",
+      documentElement: { dataset, hasAttribute: () => false },
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: () => ({ setAttribute() {}, addEventListener() {} }),
+      head: { appendChild() {} },
+      addEventListener() {},
+      dispatchEvent() {},
+    };
+    vm.runInNewContext(src, { window, document, location: { hostname: "app.example.test", search }, localStorage: { getItem: () => null }, CustomEvent: class {} });
+    return { dataset, document, writes };
+  }
+  const plain = load("");
+  assert.equal(plain.dataset.chrome, undefined, "ohne Angabe bleibt alles wie es ist");
+  const on = load("?x=1&chrome=cable");
+  assert.equal(on.dataset.chrome, "cable");
+  assert.match(on.document.cookie, /stack_chrome=cable/);
+  const later = load("", true);
+  assert.equal(later.dataset.chrome, "cable", "das Cookie hält die Vorschau über Seiten hinweg");
+  const off = load("?chrome=off", true);
+  assert.equal(off.dataset.chrome, undefined);
+  assert.ok(off.writes.some((w) => /^stack_chrome=; path=\/; max-age=0/.test(w)));
+  assert.doesNotMatch(off.document.cookie, /stack_chrome/);
+});
