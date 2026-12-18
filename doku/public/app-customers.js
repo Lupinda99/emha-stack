@@ -569,8 +569,8 @@ let pendingWorkbookImport = false;
 function openImportStartDialog(customerId, customerName, options) {
   const opts = options || {};
   openDialog(`
-    <h2>${escapeHtml(customerName)} — Geräte-Dokumentation</h2>
-    ${opts.locationName ? `<p class="mt-0 muted">Standort: <strong>${escapeHtml(opts.locationName)}</strong></p>` : ""}
+    <h2>Daten importieren</h2>
+    <p class="mt-0 muted">Kunde: <strong>${escapeHtml(customerName)}</strong>${opts.locationName ? ` · Standort: <strong>${escapeHtml(opts.locationName)}</strong>` : ""}</p>
     <p class="muted">
       Windows-Server-Export-Skript auf dem Server laufen lassen, optional einen Netzwerk-Scan
       (Advanced IP Scanner) oder RMM-Export dazu vorbereiten, dann alles zusammen hochladen —
@@ -587,8 +587,8 @@ function openImportStartDialog(customerId, customerName, options) {
     </p>
     <div class="mt-4 justify-end actions">
       <button type="button" class="btn btn-ghost" id="setup-doku-skip">${opts.onSkip ? "Später" : "Abbrechen"}</button>
-      <button type="button" class="btn btn-secondary" id="setup-doku-workbook">Excel-Mappe importieren</button>
-      <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte-Import starten</button>
+      <button type="button" class="btn btn-secondary" id="setup-doku-workbook">Excel-Mappe</button>
+      <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte importieren</button>
     </div>
   `);
   document.getElementById("setup-doku-skip").addEventListener("click", () => {
