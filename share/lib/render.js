@@ -8,6 +8,7 @@
 // server.js in production, or a test with a throwaway value — can pin exactly what shows up in
 // the page title, footer and upload-request copy without an env var round-trip.
 const { plural } = require("@emha/stack-core/plural");
+const { pageTitle } = require("@emha/stack-core/http");
 const DOMAIN = process.env.DOMAIN || "localhost";
 const DEFAULT_BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
@@ -44,11 +45,11 @@ const ICONS = {
 
 function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME }) {
   return `<!doctype html>
-<html lang="de" data-formal>
+<html lang="de" data-formal data-no-title>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>${escapeHtml(title)}</title>
+<title>${escapeHtml(pageTitle(title, brandName))}</title>
 <link rel="stylesheet" href="/shared/tokens.css">
 <link rel="stylesheet" href="/shared/branding/brand.css">
 <link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
@@ -99,22 +100,25 @@ function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME 
 </html>`;
 }
 
-function invalidPage({ reason, brandName = DEFAULT_BRAND_NAME }) {
+// exitHtml: Ausweg für Endkunden (@emha/stack-core/customer-exit: Satz „Bitten Sie den Absender um einen neuen Link.“,
+// Firmendaten, Kundenportal). Fertiges, schon entschärftes Markup aus dem Baustein; steht unter der Begründung.
+function invalidPage({ reason, exitHtml = "", brandName = DEFAULT_BRAND_NAME }) {
   return pageShell({
-    title: `${brandName} — nicht verfügbar`,
+    title: "Link nicht mehr gültig",
     brandName,
     body: `
       <div class="center">
         <div class="icon-big">${ICONS.lock}</div>
         <h1>Link nicht mehr gültig</h1>
         <p class="sub">${escapeHtml(reason || "Dieser Link wurde bereits verwendet, ist abgelaufen oder wurde zurückgezogen.")}</p>
-      </div>`,
+      </div>
+      ${exitHtml}`,
   });
 }
 
 function passwordPage({ entry, action, wrongPassword, brandName = DEFAULT_BRAND_NAME }) {
   return pageShell({
-    title: `${brandName} — Passwort erforderlich`,
+    title: "Passwort erforderlich",
     brandName,
     body: `
       <div class="center">
@@ -147,7 +151,7 @@ function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
     .join("");
   const totalSize = files.reduce((s, f) => s + f.size, 0);
   return pageShell({
-    title: `${brandName} — ${entry.title}`,
+    title: entry.title,
     brandName,
     wide: multi,
     body: `
@@ -171,7 +175,7 @@ function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
 function requestPage({ entry, error, senderName, message, done, brandName = DEFAULT_BRAND_NAME }) {
   if (done) {
     return pageShell({
-      title: `${brandName} — Danke`,
+      title: "Danke",
       brandName,
       body: `
         <div class="center">
@@ -182,7 +186,7 @@ function requestPage({ entry, error, senderName, message, done, brandName = DEFA
     });
   }
   return pageShell({
-    title: `${brandName} — ${entry.title}`,
+    title: entry.title,
     brandName,
     scripts: ["/chunked-upload.js", "/upload-request.js"],
     body: `
