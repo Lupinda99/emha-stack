@@ -31,11 +31,10 @@
 }
 #opt-count { width: 100%; }
 
-/* --- Ergebnis ------------------------------------------------------------
-   Das Passwort selbst ist das eine Element auf dieser Seite, das laut sein
+/* --- Ergebnis (WZ-12) -----------------------------------------------------
+   Kopf und Aktionen kommen aus .tool-result-head (tokens.css). Das Passwort selbst ist das eine Element auf dieser Seite, das laut sein
    darf: groß, monospaced, umbruchfähig. Alles andere bleibt ruhig, damit man
    es beim Ablesen am Telefon nicht suchen muss. */
-#pass-output { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border); }
 .pass-value {
   font-family: var(--font-mono);
   font-size: var(--fs-lg);
@@ -48,12 +47,10 @@
   padding: 0.9rem 1rem;
   min-height: 1.4em;
 }
-.pass-meta { margin-top: var(--space-2); font-size: var(--fs-xs); }
-.pass-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); align-items: center; }
-.pass-actions .btn { flex: 1; }
 
-/* Stärke-Anzeige: die Textangabe (".pass-meta") bleibt die eigentliche Information — dieser
+/* Stärke-Anzeige: die Textangabe ("#pass-entropy") bleibt die eigentliche Information — dieser
    Balken ist rein dekorativ (aria-hidden) und färbt sich nie allein als einziger Hinweis. */
+.tool-result-body > .hint, #pass-single > .hint { margin: var(--space-2) 0 0; }
 .pass-strength-bar {
   --fill: 0%;
   height: 4px;
@@ -86,7 +83,6 @@
   background: var(--bg);
 }
 .batch-value { word-break: break-all; }
-.batch-actions .btn { flex: 1; }
 
 /* Presets/Verlauf/Erweitert nutzen das zentrale .fold (shared/tokens.css) statt einer eigenen
    Aufklapp-Regel — Design-Runde 3, 2026-09-28. */

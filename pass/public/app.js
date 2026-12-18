@@ -11,6 +11,7 @@ const COPY_ICON = stackIcon("copy");
 const QR_ICON = stackIcon("qr");
 const TRASH_ICON = stackIcon("trash", 14);
 const EYE_ICON = stackIcon("eye");
+const REFRESH_ICON = stackIcon("refresh");
 
 function escapeHtml(str) {
   const d = document.createElement("div");
@@ -345,13 +346,15 @@ function regenerate() {
   const singleWrap = document.getElementById("pass-single");
   const batchWrap = document.getElementById("pass-batch");
   const batchActions = document.getElementById("batch-actions");
+  const singleActions = document.getElementById("pass-actions");
+  const entropyEl = document.getElementById("pass-entropy");
   if (count <= 1) {
     if (singleWrap) singleWrap.classList.remove("hidden");
+    if (singleActions) singleActions.classList.remove("hidden");
     if (batchWrap) batchWrap.classList.add("hidden");
     if (batchActions) batchActions.classList.add("hidden");
     const result = currentBatch[0] || { value: "", entropyBits: 0 };
     const valueEl = document.getElementById("pass-value");
-    const entropyEl = document.getElementById("pass-entropy");
     const barEl = document.getElementById("pass-strength-bar");
     if (valueEl) valueEl.textContent = result.value || "—";
     if (entropyEl) {
@@ -361,7 +364,9 @@ function regenerate() {
     if (result.value) recordHistory(result.value, result.entropyBits);
   } else {
     if (singleWrap) singleWrap.classList.add("hidden");
+    if (singleActions) singleActions.classList.add("hidden");
     if (batchActions) batchActions.classList.remove("hidden");
+    if (entropyEl) entropyEl.textContent = `${count} Passwörter`;
     if (batchWrap) {
       batchWrap.classList.remove("hidden");
       batchWrap.innerHTML = currentBatch
@@ -454,30 +459,40 @@ function renderGenerator() {
         .join("")}
     </div>
     <div class="card">
-      <h2>Passwort-Generator</h2>
-      <p class="muted">Erzeugt Passwörter, Passphrasen und Benutzernamen-Vorschläge direkt im Browser — nichts wird an den Server gesendet.</p>
-
+      <!-- Ergebnis (WZ-12): Kopfzeile mit dem Ergebnis links und den Aktionen rechts — Kopieren ist die eine
+           Hauptaktion, Neu erzeugen und QR sind Symbolknöpfe. Die Überschrift „Passwort-Generator“ und der Satz darunter
+           wiederholten nur die Einleitung der Ansicht und sind weg. -->
       <section class="tool-result">
-        <div id="pass-output">
+        <div class="tool-result-head">
+          <div class="tool-result-title">
+            <h2 id="pass-result-title">${mode === "username" ? "Vorschläge" : "Ergebnis"}</h2>
+            <span class="tool-result-sub" id="pass-entropy"></span>
+          </div>
+          ${
+            mode !== "username"
+              ? `
+          <div class="tool-result-actions" id="pass-actions">
+            <button type="button" class="btn btn-primary" id="copy-btn">Kopieren</button>
+            <button type="button" class="btn-icon is-outlined is-touch" id="regen-btn" title="Neu erzeugen (Leertaste)" aria-label="Neu erzeugen">${REFRESH_ICON}</button>
+            <button type="button" class="btn-icon is-outlined is-touch" id="qr-btn" title="Als QR-Code anzeigen" aria-label="Als QR-Code anzeigen">${QR_ICON}</button>
+          </div>
+          <div class="tool-result-actions batch-actions hidden" id="batch-actions">
+            <button type="button" class="btn btn-primary" id="copy-all-btn">Alle kopieren</button>
+            <button type="button" class="btn-icon is-outlined is-touch" id="regen-all-btn" title="Alle neu erzeugen" aria-label="Alle neu erzeugen">${REFRESH_ICON}</button>
+          </div>`
+              : ""
+          }
+        </div>
+        <div class="tool-result-body" id="pass-output">
           ${
             mode !== "username"
               ? `
           <div id="pass-single">
             <div class="pass-value" id="pass-value">—</div>
             <div class="pass-strength-bar" id="pass-strength-bar" aria-hidden="true"></div>
-            <div class="pass-meta muted" id="pass-entropy"></div>
-            <div class="pass-actions tool-result-actions">
-              <button type="button" class="btn btn-primary" id="copy-btn">Kopieren</button>
-              <button type="button" class="btn btn-ghost" id="regen-btn">Neu erzeugen</button>
-              <button type="button" class="btn-icon" id="qr-btn" title="Als QR-Code anzeigen" aria-label="Als QR-Code anzeigen">${QR_ICON}</button>
-            </div>
             <p class="hint">Kürzel: Leertaste = neu erzeugen, Eingabetaste = kopieren (wenn kein Eingabefeld fokussiert ist).</p>
           </div>
-          <div id="pass-batch" class="hidden"></div>
-          <div class="pass-actions batch-actions tool-result-actions hidden" id="batch-actions">
-            <button type="button" class="btn btn-primary" id="copy-all-btn">Alle kopieren</button>
-            <button type="button" class="btn btn-ghost" id="regen-all-btn">Alle neu erzeugen</button>
-          </div>`
+          <div id="pass-batch" class="hidden"></div>`
               : ""
           }
         </div>
@@ -612,7 +627,7 @@ document.addEventListener("keydown", (ev) => {
 
 // --- Router ---
 function renderTool() {
-  view.innerHTML = `<div class="view-header"><div><h1>Passwörter</h1><p>Erzeugen, prüfen und sicher übergeben — erzeugt wird im Browser, nichts davon wird gespeichert.</p></div></div>${toolTabsHtml()}<div role="tabpanel" id="tool-panel" aria-labelledby="tool-tab-${tool}"></div>`;
+  view.innerHTML = `<div class="view-header"><div><h1 data-view-title="${TOOL_LABELS[tool]}">Passwörter</h1><p>Erzeugen, prüfen und sicher übergeben — erzeugt wird im Browser, nichts davon wird gespeichert.</p></div></div>${toolTabsHtml()}<div role="tabpanel" id="tool-panel" aria-labelledby="tool-tab-${tool}"></div>`;
   // Adresse: #/?werkzeug=… (WZ-04); aus der Adresse (Laden, Zurück) kein Fokus auf den Reiter.
   wireTablist(
     view.querySelector('[role="tablist"]'),
