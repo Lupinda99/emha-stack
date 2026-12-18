@@ -69,3 +69,18 @@ test("WZ-02: Ergebnis-Bausteine in tokens.css und Katalog; Eingabeknopf gibt die
   // Der Katalog zeigt genau einen Primärknopf je Beispiel mit Ergebnis (Eingabe + Herunterladen = einer sichtbar betont).
   assert.match(html, /<a class="btn btn-primary" href="#werkzeug-muster" download>Herunterladen<\/a>/);
 });
+
+// --- Meta-Punkt: Apps mit eigener Ausnahme ziehen die neue ::after-Regel aus tokens.css nach ------------------------
+// tokens.css setzt den Trennpunkt der Handy-Karten seit Welle 4 als ::after hinter den Wert. Eine App, die bisher
+// den ::before-Punkt mit eigenen Regeln abgeschaltet hat, bekäme sonst einen Punkt am Zeilenende (emergency: Nummer
+// und Inhaltszeile stehen je auf einer eigenen Zeile).
+test("Meta-Punkt: keine App schaltet noch den alten ::before-Punkt ab, emergency nimmt Nummer und Inhaltszeile aus", () => {
+  const apps = fs.readdirSync(ROOT, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(ROOT, d.name, "public")));
+  for (const d of apps) {
+    for (const f of fs.readdirSync(path.join(ROOT, d.name, "public")).filter((n) => n.endsWith(".css"))) {
+      const css = read(`${d.name}/public/${f}`);
+      assert.doesNotMatch(css, /\[data-card="meta"\] ~ \[data-card="meta"\]::before/, `${d.name}/public/${f}: alte ::before-Regel`);
+    }
+  }
+  assert.match(read("emergency/public/styles.css"), /\.data-table\.customer-table\.is-cards tbody tr:has\(> \[data-card\]\) > \[data-card="meta"\]:is\(\.cell-counts, :nth-child\(2\)\):not\(:empty\)::after \{ content: none; \}/);
+});

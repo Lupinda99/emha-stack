@@ -54,9 +54,10 @@
 .customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts + [data-card="meta"]::before { content: none; }
 /* … und die Inhaltszeile selbst beginnt ohne Trennpunkt (die Nummer davor steht auf der Karte schon in der Zeile darüber). */
 .customer-table.is-cards tbody tr:has(> [data-card]) > .cell-counts[data-card]::before { content: none; }
-/* Trennpunkt hinter dem Wert statt davor: bricht die Meta-Zeile um, beginnt keine Zeile mit „·“ (Nachlauf W3). */
-.customer-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"] ~ [data-card="meta"]::before { content: none; }
-.customer-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"]:not(.cell-counts, :nth-child(2)):has(~ [data-card="meta"])::after { content: "·"; margin: 0 0.4em; color: var(--muted); }
+/* Den Trennpunkt setzt tokens.css seit Design-Welle 4 selbst hinter den Wert (Meta-Liste). Die Nummer und die
+   Inhaltszeile stehen auf der Karte je für sich (eigene Zeile) und bekommen keinen Punkt am Zeilenende. Gewicht
+   wie die Regel in tokens.css (+ .customer-table), steht später. */
+.data-table.customer-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"]:is(.cell-counts, :nth-child(2)):not(:empty)::after { content: none; }
 /* Die beiden Daten der Karte bekommen am Handy ein Wort davor; am Desktop erklärt die Spaltenüberschrift. */
 .card-label { display: none; }
 @media (max-width: 640px) { .customer-table.is-cards .card-label { display: inline; } }
