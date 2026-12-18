@@ -141,4 +141,4 @@ function sendNotFoundPage(res, opts = {}) {
   return res.send(html);
 }
 
-module.exports = { headerUtf8, appLock, appLockHeaders, apiPathGuard, brandNameOf, pageTitle, notFoundPageHtml, sendNotFoundPage };
+module.exports = { headerUtf8, appLock, appLockHeaders, apiPathGuard, brandNameOf, pageTitle, escapeHtml, notFoundPageHtml, sendNotFoundPage };

@@ -28,6 +28,7 @@
 //     oder Antwortinhalte.
 "use strict";
 const serviceAuth = require("./service-auth");
+const { escapeHtml } = require("./http");
 
 const SENTENCE = "Bitten Sie den Absender um einen neuen Link.";
 const OK_TTL_MS = 5 * 60 * 1000;
@@ -42,10 +43,6 @@ const PHONE_RE = /^\+?[0-9(][0-9 ()/.\-]*$/;
 // Lokaler Teil bewusst eng (keine ? # % & / = …): der Wert landet in einem mailto:-Link, ein „?“ hängte dort
 // sonst Kopfzeilen (cc, subject) an.
 const MAIL_RE = /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
-
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
 
 // Reiner Text einer Zeile: Steuerzeichen und Mehrfach-Leerraum weg, zu lang → gekürzt (nur der Name).
 function cleanName(value, max = 120) {
