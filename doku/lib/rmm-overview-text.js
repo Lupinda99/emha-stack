@@ -5,7 +5,7 @@
 // Oberfläche (Vorbild: der Reiter „Verlauf" der Geräteakte).
 const commandState = require("../rmm/command-state");
 const { explainWuError } = require("./wu-errors");
-const { relabelColumns } = require("./column-labels");
+const { relabelColumns, columnLabel, fieldLabel } = require("./column-labels");
 
 const TZ = "Europe/Berlin";
 // Installierte Updates zählen im Reiter Patching nur für diesen Zeitraum (Größe des Bestands: alle
@@ -542,7 +542,11 @@ function relabelImport(detail) {
 
 // „Passwort (general_devices.passwort) von Gerät „X" angezeigt" → ohne die Klammer mit Tabelle und Spalte.
 const REVEAL_RE = /^(.+?) \([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\) (von [\s\S]+)$/;
+// Ältere Einträge des Auto-Verlaufs: „Geheimes Feld network_overview.domaenen_admin_passwort entschlüsselt angezeigt“.
+const SECRET_FIELD_DETAIL_RE = /^Geheimes Feld ([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*) entschlüsselt angezeigt$/;
 function withoutColumnName(detail) {
+  const old = SECRET_FIELD_DETAIL_RE.exec(detail);
+  if (old) return `Geheimes Feld „${columnLabel(old[1], old[2])}“ entschlüsselt angezeigt`;
   const m = REVEAL_RE.exec(detail);
   return m ? `${m[1]} ${m[2]}` : detail;
 }
@@ -688,7 +692,9 @@ function auditActivity(r) {
   else {
     const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
     const action = auditActionLabel(r.action, r.entity_type);
-    const name = clean(r.entity_name, 120);
+    // Ältere Einträge zum Aufdecken tragen den Spaltennamen als Namen („domaenen_admin_passwort“): hier in Worten.
+    const isSecretAction = r.action === "secret-revealed" || r.action === "secret-copied";
+    const name = clean(isSecretAction ? fieldLabel(r.entity_name) : r.entity_name, 120);
     // Handlung „abgelehnt“/„Fehler“ sagt schon das Ergebnis (Zusatz hier bzw. Pille im Verlauf, resultPill): nicht doppelt.
     const actionIsResult = (r.action === "denied" || r.action === "error") && (failed || denied || r.resultPill === true);
     if (actionIsResult) title = name ? `${entity} „${name}“` : entity;

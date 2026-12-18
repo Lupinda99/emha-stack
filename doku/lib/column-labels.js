@@ -28,10 +28,23 @@ function columnLabel(table, column) {
   return ENCRYPTED_COLUMN_LABEL[key] || "verschlüsseltes Feld";
 }
 
+// Nur der Feldname (ohne Tabelle) – so steht er in älteren Verlaufseinträgen und Ereignissen („domaenen_admin_passwort“).
+const FIELD_LABEL = {
+  passwort: "Passwort",
+  bemerkung: "Bemerkung",
+  bemerkung_user_passwort: "Bemerkung (Benutzer/Passwort)",
+  domaenen_admin_passwort: "Domänen-Admin-Passwort",
+};
+/** Klartext zu einem blanken Spaltennamen; jeder andere Text (auch ein Datensatzname) kommt unverändert zurück. */
+function fieldLabel(name) {
+  const s = String(name == null ? "" : name);
+  return Object.prototype.hasOwnProperty.call(FIELD_LABEL, s) ? FIELD_LABEL[s] : s;
+}
+
 const COLUMN_IN_PARENS = /\(([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)\)/g;
 /** Ersetzt in einem Text jede bekannte „(tabelle.spalte)“-Klammer durch „(Klartext)“; Unbekanntes bleibt unberührt. */
 function relabelColumns(text) {
   return String(text == null ? "" : text).replace(COLUMN_IN_PARENS, (m, key) => (ENCRYPTED_COLUMN_LABEL[key] ? `(${ENCRYPTED_COLUMN_LABEL[key]})` : m));
 }
 
-module.exports = { ENCRYPTED_COLUMN_LABEL, columnLabel, relabelColumns };
+module.exports = { ENCRYPTED_COLUMN_LABEL, FIELD_LABEL, columnLabel, fieldLabel, relabelColumns };

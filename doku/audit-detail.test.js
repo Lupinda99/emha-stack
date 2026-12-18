@@ -175,3 +175,17 @@ test("abgebrochene Übernahme: Spaltenname wird zum Klartext (alter und neuer Wo
   const unknown = text.auditDetailText({ action: "denied", entity_type: "customer", detail: "abgebrochen (foo_tabelle.spalte)" });
   assert.equal(unknown, "abgebrochen (foo_tabelle.spalte)");
 });
+
+test("Aufdecken eines Geheimnisses (Auto-Verlauf): Feldname und Detail in Worten, auch bei alten Einträgen", () => {
+  assert.equal(
+    text.auditDetailText({ action: "secret-revealed", detail: "Geheimes Feld network_overview.domaenen_admin_passwort entschlüsselt angezeigt" }),
+    "Geheimes Feld „Domänen-Admin-Passwort der Netzwerkübersicht“ entschlüsselt angezeigt"
+  );
+  const alt = { action: "secret-revealed", entity_type: "network_overview", entity_name: "domaenen_admin_passwort", result: "ok", actor: "a" };
+  const title = text.auditActivity(alt).title;
+  assert.ok(!/domaenen_admin_passwort/.test(title), title);
+  assert.match(title, /Domänen-Admin-Passwort/);
+  // Ein echter Datensatzname bleibt stehen.
+  assert.match(text.auditActivity({ ...alt, entity_name: "Firewall Admin" }).title, /Firewall Admin/);
+  assert.match(text.auditActivity({ ...alt, entity_name: "srv_backup" }).title, /srv_backup/);
+});

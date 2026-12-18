@@ -35,6 +35,20 @@ function normalizeLimit(raw) {
   return Math.min(MAX_LIMIT, Math.floor(n));
 }
 
+// Ältere Ereignisse „Zugangsdaten eingesehen“ tragen den Spaltennamen als Betreff („domaenen_admin_passwort“); doku schreibt
+// seit der Design-Welle 4 Worte. Übersetzt wird bei der Anzeige, die gespeicherten Zeilen bleiben unverändert.
+const FIELD_WORDS = {
+  passwort: "Passwort",
+  bemerkung: "Bemerkung",
+  bemerkung_user_passwort: "Bemerkung (Benutzer/Passwort)",
+  domaenen_admin_passwort: "Domänen-Admin-Passwort",
+};
+function subjectLabel(row) {
+  const label = row.subject_label;
+  if (row.type === "credential.viewed" && Object.prototype.hasOwnProperty.call(FIELD_WORDS, label)) return FIELD_WORDS[label];
+  return label;
+}
+
 function eventOut(row) {
   let data = {};
   try {
@@ -43,7 +57,7 @@ function eventOut(row) {
     data = {};
   }
   const entry = catalogEntry(row.type);
-  const subject = { type: row.subject_type, id: row.subject_id, label: row.subject_label, url: row.subject_url };
+  const subject = { type: row.subject_type, id: row.subject_id, label: subjectLabel(row), url: row.subject_url };
   if (row.subject_ref) subject.ref = row.subject_ref;
   return {
     id: row.id,

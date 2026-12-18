@@ -35,6 +35,7 @@ const centralCustomers = require("./central-customers");
 const dokuEvents = require("./lib/doku-events");
 // Verlauf schreiben (logAudit) und Ereignisse nachreichen (flushAudits, Kunden-Starter).
 const { logAudit, flushAudits } = require("./lib/audit-log");
+const { columnLabel } = require("./lib/column-labels");
 const { createExportHandler: createAuditExport } = require("@emha/stack-core/audit-export");
 const { runDataMigrations } = require("./data-migrations");
 const { migratePostgres } = require("@emha/stack-core/migrate");
@@ -902,9 +903,10 @@ function auditSecretReveal(req, aad) {
   logAudit(pool, {
     customerId: parts.customerId,
     entityType: parts.table || "unbekannt",
-    entityName: parts.field || "",
+    // Klartext statt Spaltenname: der Name steht im Verlauf, in der Aktivitätenliste und in den Ereignissen der Kundenakte.
+    entityName: columnLabel(parts.table, parts.field),
     action: "secret-revealed",
-    detail: `Geheimes Feld ${parts.table || "?"}.${parts.field || "?"} entschlüsselt angezeigt`,
+    detail: `Geheimes Feld „${columnLabel(parts.table, parts.field)}" entschlüsselt angezeigt`,
     actor: currentUser(req),
   }).catch((e) => console.error("audit (secret-revealed):", e.message));
 }
