@@ -41,7 +41,7 @@ function buildShareExport(entries, centralId, envelope, { now = Date.now() } = {
   ]);
   const inactive = mine.length - active.length;
   if (inactive) envelope.note(`${plural(inactive, "weitere Freigabe ist", "weitere Freigaben sind")} abgelaufen oder deaktiviert — nicht aufgeführt.`);
-  envelope.note("Nur die Liste der aktiven Freigaben; Dateiinhalte und Links sind nicht im Paket. Vor der Übergabe in share deaktivieren.");
+  envelope.note("Nur die Liste der aktiven Freigaben; Dateiinhalte und Links sind nicht im Paket. Vor der Übergabe die Freigaben deaktivieren.");
 }
 
 module.exports = { buildShareExport };

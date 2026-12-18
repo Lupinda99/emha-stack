@@ -213,86 +213,99 @@ function createTabsHtml() {
     </div>`;
 }
 
+// Ablage zuerst (WZ-01): Dateien werden schon vor dem Anlegen angenommen und mit „Freigabe erstellen“
+// hochgeladen. `staged` hält die gewählten Dateien, `lastCreate` den Stand der zuletzt angelegten Freigabe
+// (Link, Dateizeilen, Fortschritt) — beides außerhalb des Markups, damit ein Wechsel des Reiters mitten im
+// Hochladen weder Dateien noch Fortschritt verliert.
 function renderCreatePanel() {
   const isSend = createKind === "send";
+  // Die Zuordnung (Kunde/Ticket) kommt oft vorbelegt (Sprung aus tickets, Übergabe): dann steht der Bereich offen.
+  const moreOpen = !!(prefill.customerName || prefill.customerCentralId || prefill.ticketNumber);
   return `
     <div id="create-panel" role="tabpanel">
-      <form id="create-options-form" class="form-grid" novalidate>
-        <div class="field">
-          <label for="opt-title" class="label">${isSend ? "Titel" : "Titel der Anfrage"}</label>
-          <input type="text" id="opt-title" required value="${escapeHtml(prefill.title)}" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
-        </div>
-        <div class="field">
-          <label for="opt-message" class="label">Nachricht ${isSend ? "an den Empfänger" : "an den Absender"} <span class="muted">(optional)</span></label>
-          <input type="text" id="opt-message" placeholder="wird auf der Seite angezeigt">
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label for="opt-ttl" class="label">Ablauf</label>
-            <select id="opt-ttl">
-              <option value="1h">1 Stunde</option>
-              <option value="24h" selected>24 Stunden</option>
-              <option value="7d">7 Tage</option>
-              <option value="30d">30 Tage</option>
-            </select>
-          </div>
-          ${
-            isSend
-              ? `<div class="field">
-                  <label for="opt-max-downloads" class="label">Max. Downloads <span class="muted">(optional)</span></label>
-                  <input type="number" id="opt-max-downloads" min="1" placeholder="unbegrenzt">
-                </div>`
-              : `<div class="field">
-                  <label for="opt-max-files" class="label">Max. Dateien</label>
-                  <input type="number" id="opt-max-files" min="1" placeholder="unbegrenzt">
-                </div>`
-          }
-        </div>
-        <div class="field">
-          <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
-          ${passwordFieldHtml("opt-password", "", "Leer lassen: der Link funktioniert ohne Passwort.")}
-        </div>
-        <p class="label mt-4">Zuordnung <span class="muted">(optional)</span></p>
-        <div class="field-row">
-          <div class="field">
-            <label for="opt-customer" class="label">Kunde</label>
-            <input type="text" id="opt-customer" list="opt-customer-datalist" placeholder="Kunde suchen…" value="${escapeHtml(prefill.customerName)}">
-            <datalist id="opt-customer-datalist"></datalist>
-          </div>
-          <div class="field">
-            <label for="opt-ticket-number" class="label">Ticketnummer</label>
-            <input type="text" id="opt-ticket-number" maxlength="20" placeholder="z. B. 1023" value="${escapeHtml(prefill.ticketNumber)}">
-          </div>
-        </div>
-        <!-- Die Ticket-URL setzt nur der Sprung aus tickets („Datei sicher teilen“); von Hand reicht die Nummer. -->
-        <input type="hidden" id="opt-ticket-url" value="${escapeHtml(prefill.ticketUrl)}">
+      <div class="tool-input">
         ${
           isSend
-            ? `<label class="switch-line"><input type="checkbox" role="switch" id="opt-portal"> Im Kundenportal anzeigen für den gewählten Kunden</label>
-               <p class="hint">Die Ansprechpartner des Kunden sehen die Freigabe dann zusätzlich im Kundenportal (Bereich „Dateien“, in der Kundenakte einzuschalten) und laden sie dort ohne Link herunter. Nur mit einem Kunden aus der Vorschlagsliste.</p>`
+            ? `<div class="create-files">
+                <label for="file-input" id="drop-zone" class="drop-zone">
+                  <span>Dateien hierher ziehen oder <span class="text-link">zum Hochladen auswählen</span></span>
+                  <input type="file" id="file-input" class="sr-only" multiple aria-label="Datei hierher ziehen oder zum Hochladen auswählen">
+                </label>
+                <ul class="file-queue" id="upload-queue" aria-label="Ausgewählte Dateien"></ul>
+                <p class="hint" id="upload-summary" hidden></p>
+                <p id="upload-announce" class="sr-only" role="status" aria-live="polite"></p>
+              </div>`
             : ""
         }
-        ${
-          me.smtpConfigured
-            ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
-            : ""
-        }
-      </form>
-      <button type="button" class="btn btn-primary mt-4 w-full" id="create-share-btn" data-perm="share.anlegen">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
-      <div id="create-result"></div>
-      ${
-        isSend
-          ? `<div id="send-files-panel" class="is-disabled">
-              <label for="file-input" id="drop-zone" class="drop-zone">
-                <span>Dateien hierher ziehen oder <span class="text-link">zum Hochladen auswählen</span></span>
-                <input type="file" id="file-input" class="sr-only" multiple disabled aria-label="Datei hierher ziehen oder zum Hochladen auswählen">
-              </label>
-              <p class="hint" id="send-files-hint">Wird aktiv, sobald die Freigabe unten erstellt ist.</p>
-              <p id="upload-announce" class="sr-only" role="status" aria-live="polite"></p>
-              <div id="upload-queue"></div>
-            </div>`
-          : ""
-      }
+        <form id="create-options-form" class="form-grid" novalidate>
+          <div class="field">
+            <label for="opt-title" class="label">${isSend ? "Titel" : "Titel der Anfrage"}</label>
+            <input type="text" id="opt-title" required value="${escapeHtml(prefill.title)}" placeholder="${isSend ? "z. B. Rechnung September" : "z. B. Bitte Logs hochladen"}">
+          </div>
+          <div class="field">
+            <label for="opt-message" class="label">Nachricht ${isSend ? "an den Empfänger" : "an den Absender"} <span class="muted">(optional)</span></label>
+            <input type="text" id="opt-message" placeholder="wird auf der Seite angezeigt">
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="opt-ttl" class="label">Ablauf</label>
+              <select id="opt-ttl">
+                <option value="1h">1 Stunde</option>
+                <option value="24h" selected>24 Stunden</option>
+                <option value="7d">7 Tage</option>
+                <option value="30d">30 Tage</option>
+              </select>
+            </div>
+            ${
+              isSend
+                ? `<div class="field">
+                    <label for="opt-max-downloads" class="label">Max. Downloads <span class="muted">(optional)</span></label>
+                    <input type="number" id="opt-max-downloads" min="1" placeholder="unbegrenzt">
+                  </div>`
+                : `<div class="field">
+                    <label for="opt-max-files" class="label">Max. Dateien</label>
+                    <input type="number" id="opt-max-files" min="1" placeholder="unbegrenzt">
+                  </div>`
+            }
+          </div>
+          <!-- Die Ticket-URL setzt nur der Sprung aus dem Service Desk („Datei sicher teilen“); von Hand reicht die Nummer. -->
+          <input type="hidden" id="opt-ticket-url" value="${escapeHtml(prefill.ticketUrl)}">
+          <details class="fold" id="create-more"${moreOpen ? " open" : ""}>
+            <summary>Passwort, Zuordnung und Benachrichtigung</summary>
+            <div class="fold-body form-grid">
+              <div class="field">
+                <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
+                ${passwordFieldHtml("opt-password", "", "Leer lassen: der Link funktioniert ohne Passwort.")}
+              </div>
+              <p class="label">Zuordnung <span class="muted">(optional)</span></p>
+              <div class="field-row">
+                <div class="field">
+                  <label for="opt-customer" class="label">Kunde</label>
+                  <input type="text" id="opt-customer" list="opt-customer-datalist" placeholder="Kunde suchen…" value="${escapeHtml(prefill.customerName)}">
+                  <datalist id="opt-customer-datalist"></datalist>
+                </div>
+                <div class="field">
+                  <label for="opt-ticket-number" class="label">Ticketnummer</label>
+                  <input type="text" id="opt-ticket-number" maxlength="20" placeholder="z. B. 1023" value="${escapeHtml(prefill.ticketNumber)}">
+                </div>
+              </div>
+              ${
+                isSend
+                  ? `<label class="switch-line"><input type="checkbox" role="switch" id="opt-portal"> Im Kundenportal anzeigen für den gewählten Kunden</label>
+                     <p class="hint">Die Ansprechpartner des Kunden sehen die Freigabe dann zusätzlich im Kundenportal (Bereich „Dateien“, in der Kundenakte einzuschalten) und laden sie dort ohne Link herunter. Nur mit einem Kunden aus der Vorschlagsliste.</p>`
+                  : ""
+              }
+              ${
+                me.smtpConfigured
+                  ? `<label class="check"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
+                  : ""
+              }
+            </div>
+          </details>
+        </form>
+        <button type="button" class="btn btn-primary" id="create-share-btn" data-perm="share.anlegen">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
+      </div>
+      <section class="tool-result" id="create-result" hidden></section>
     </div>`;
 }
 
@@ -344,6 +357,7 @@ const ICON_LOCK = stackIcon("lock", 12);
 const ICON_TRASH = stackIcon("trash", 14);
 
 const ICON_DOWNLOAD = stackIcon("download", 14);
+const ICON_MORE = stackIcon("more", 14);
 
 // Download- und Eingangsprotokoll (A7 P2, Härtung Welle 2): eingeklappt, neueste zuerst. IP ist
 // serverseitig schon gekürzt, vom Browser nur die Familie. Status nie nur per Farbe — jede Zeile
@@ -372,6 +386,27 @@ function renderEventLog(s) {
     })
     .join("");
   return `<details class="fold share-log"><summary>Protokoll <span class="fold-count">${events.length}</span></summary><ul class="fold-body share-log-list">${rows}</ul></details>`;
+}
+
+// Selteneres je Freigabe im „⋯“-Menü (shared/more-menu.js): sichtbar bleiben nur die häufigen Handgriffe
+// (+24 Std., Deaktivieren, im Papierkorb Wiederherstellen); Gefährliches steht als roter, letzter Eintrag.
+// Die Knöpfe behalten ihre data-Attribute: die Handler in wireListEvents hängen daran.
+function shareMoreMenuHtml(s) {
+  const items = [];
+  if (s.status !== "trash" && s.kind === "send" && s.customerCentralId) {
+    items.push(`<button type="button" class="menu-item" role="menuitem" data-perm="share.anlegen" data-portal-toggle="${s.id}">${s.portalVisible ? "Aus dem Kundenportal nehmen" : "Im Kundenportal anzeigen"}</button>`);
+  }
+  if (s.status !== "trash") items.push(`<button type="button" class="menu-item" role="menuitem" data-perm="share.anlegen" data-branding="${s.id}">Logo…</button>`);
+  if (items.length) items.push('<div class="menu-sep" role="separator"></div>');
+  items.push(
+    s.status === "trash"
+      ? `<button type="button" class="menu-item is-danger" role="menuitem" data-perm="share.loeschen" data-purge="${s.id}">Endgültig löschen</button>`
+      : `<button type="button" class="menu-item is-danger" role="menuitem" data-perm="share.loeschen" data-revoke="${s.id}">In Papierkorb</button>`
+  );
+  return `<div class="more-menu">
+      <button type="button" class="btn btn-ghost btn-xs" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="share-more-${s.id}">${ICON_MORE} Mehr</button>
+      <div class="menu more-menu-list" id="share-more-${s.id}" role="menu" aria-label="Weitere Aktionen" hidden>${items.join("")}</div>
+    </div>`;
 }
 
 function renderShareDetail(s) {
@@ -435,14 +470,8 @@ function renderShareDetail(s) {
       <div class="detail-actions" ${s.canManage === false ? "hidden" : ""}>
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-extend="${s.id}">+24 Std.</button>` : ""}
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-toggle-disabled="${s.id}">${s.disabled ? "Aktivieren" : "Deaktivieren"}</button>` : ""}
-        ${s.status !== "trash" && s.kind === "send" && s.customerCentralId ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-portal-toggle="${s.id}">${s.portalVisible ? "Aus dem Kundenportal nehmen" : "Im Kundenportal anzeigen"}</button>` : ""}
-        ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-branding="${s.id}">Logo…</button>` : ""}
-        ${
-          s.status === "trash"
-            ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-restore="${s.id}">Wiederherstellen</button>
-               <button type="button" class="btn btn-danger btn-xs" data-perm="share.loeschen" data-purge="${s.id}">Endgültig löschen</button>`
-            : `<button type="button" class="btn btn-danger btn-xs" data-perm="share.loeschen" data-revoke="${s.id}">In Papierkorb</button>`
-        }
+        ${s.status === "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-restore="${s.id}">Wiederherstellen</button>` : ""}
+        ${shareMoreMenuHtml(s)}
       </div>
       <input type="file" id="branding-input-${s.id}" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp">
     </div>`;
@@ -477,9 +506,19 @@ function currentQueueOptions() {
   return { kind: "request", title, message, ttl, password, maxFiles: document.getElementById("opt-max-files")?.value || null, notifyOnUpload: notifyOnDownload, ...assignment };
 }
 
+// Tab-Titel je Reiter („Datei-Anfrage · Dateiversand · Marke“): die H1 bleibt der Werkzeugname.
+function createViewTitle() {
+  return createKind === "request" ? "Datei-Anfrage" : "Dateiversand";
+}
+function updateCreateTitle() {
+  const h1 = view.querySelector(".view-header h1");
+  if (h1) h1.setAttribute("data-view-title", createViewTitle());
+  if (window.stackShell && window.stackShell.updateViewTitle) window.stackShell.updateViewTitle();
+}
+
 function render() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Dateiversand</h1><p>Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p></div></div>
+    <div class="view-header"><div><h1 data-view-title="${createViewTitle()}">Dateiversand</h1><p>Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p></div></div>
     ${createTabsHtml()}
     <div class="card">
       ${renderCreatePanel()}
@@ -550,6 +589,7 @@ function wireCreateTabs() {
     tablist,
     (tab, { source } = {}) => {
       createKind = tab.dataset.kind;
+      updateCreateTitle();
       tablist.outerHTML = createTabsHtml();
       document.getElementById("create-panel").outerHTML = renderCreatePanel();
       wirePasswordFields(view);
@@ -573,66 +613,290 @@ function wireFilterTabs() {
   });
 }
 
-// Datei auf die noch gesperrte Ablage gezogen (Freigabe noch nicht erstellt): der Browser würde die
-// Datei sonst selbst öffnen und die Seite samt Formular verlassen. Abfangen und sagen, was fehlt.
-function guardDisabledDropZone() {
-  const panel = document.getElementById("send-files-panel");
-  const zone = panel && panel.querySelector("#drop-zone");
-  if (!zone) return;
-  const locked = () => panel.classList.contains("is-disabled");
-  zone.addEventListener("dragover", (ev) => { if (locked()) ev.preventDefault(); });
-  zone.addEventListener("drop", (ev) => {
-    if (!locked()) return;
+// --- Ablage zuerst, ein Knopf legt an und lädt hoch (WZ-01) ------------------------------------
+// Der alte Ablauf hatte zwei Stufen: erst „Freigabe erstellen“, dann wurde die Ablage freigeschaltet. Die
+// Reihenfolge ist jetzt nur im Browser anders (Dateien wählen, ein Klick: anlegen, dann je Datei hochladen);
+// der Server prüft jede Datei wie bisher an der bestehenden Freigabe (Eigentümer, Größe, Speicher).
+// Schlägt etwas nach dem Anlegen fehl, bleibt die Freigabe bestehen und der Fehler steht im Ergebnis
+// (Datei für Datei, mit Zeichen und Wort) samt „Erneut hochladen“ — nie eine halbe Freigabe ohne Hinweis.
+let staged = []; // gewählte Dateien, noch nicht hochgeladen
+let lastCreate = null; // { id, kind, url, title, rows: [{ file, state, pct, speed, error }], running, noteText }
+let creating = false;
+
+window.addEventListener("beforeunload", (ev) => {
+  if (lastCreate && lastCreate.running) {
     ev.preventDefault();
-    const hint = document.getElementById("send-files-hint");
-    if (hint) hint.textContent = "Erst Freigabe erstellen — danach die Dateien hierher ziehen.";
-    if (window.stackDialog) window.stackDialog.warn("Erst Freigabe erstellen, dann Dateien hochladen.");
+    ev.returnValue = "";
+  }
+});
+// Eine Datei, die neben die Ablage fällt, würde der Browser selbst öffnen und die Seite verlassen.
+function hasFiles(ev) {
+  return !!(ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes("Files"));
+}
+document.addEventListener("dragover", (ev) => { if (hasFiles(ev)) ev.preventDefault(); });
+document.addEventListener("drop", (ev) => { if (hasFiles(ev)) ev.preventDefault(); });
+
+function maxFileSize() {
+  return me.limits && me.limits.maxFileSizeBytes;
+}
+function isTooBig(file) {
+  const max = maxFileSize();
+  return !!(max && file.size > max);
+}
+function fileKey(f) {
+  return `${f.name}|${f.size}|${f.lastModified}`;
+}
+
+function renderStaged() {
+  const list = document.getElementById("upload-queue");
+  if (!list) return;
+  list.innerHTML = staged
+    .map(
+      (f, i) => `<li${isTooBig(f) ? ' class="st-crit"' : ""}>
+        <span class="file-queue-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
+        <span class="file-queue-size">${isTooBig(f) ? `✕ zu groß (max. ${formatSize(maxFileSize())})` : formatSize(f.size)}</span>
+        <button type="button" class="btn-icon is-outlined is-touch" data-remove-staged="${i}" aria-label="${escapeHtml(f.name)} aus der Auswahl entfernen" title="Entfernen">${stackIcon("close", 14)}</button>
+      </li>`
+    )
+    .join("");
+  const summary = document.getElementById("upload-summary");
+  if (summary) {
+    const total = staged.reduce((sum, f) => sum + f.size, 0);
+    summary.textContent = staged.length ? `${plural(staged.length, "Datei", "Dateien")} · ${formatSize(total)} — werden beim Erstellen hochgeladen.` : "";
+    summary.hidden = !staged.length;
+  }
+  list.querySelectorAll("[data-remove-staged]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      staged.splice(Number(btn.dataset.removeStaged), 1);
+      renderStaged();
+      document.getElementById("drop-zone")?.querySelector("input")?.focus();
+    })
+  );
+}
+function addStaged(files) {
+  const known = new Set(staged.map(fileKey));
+  let added = 0;
+  for (const f of files) {
+    if (known.has(fileKey(f))) continue;
+    known.add(fileKey(f));
+    staged.push(f);
+    added++;
+  }
+  renderStaged();
+  const announce = document.getElementById("upload-announce");
+  if (announce && added) announce.textContent = `${plural(added, "Datei", "Dateien")} ausgewählt, insgesamt ${plural(staged.length, "Datei", "Dateien")}.`;
+}
+
+function wireDropTargets() {
+  const panel = document.getElementById("create-panel");
+  const zone = document.getElementById("drop-zone");
+  const input = document.getElementById("file-input");
+  // Die ganze Karte nimmt Dateien an, nicht nur die Fläche: wer daneben loslässt, soll nichts verlieren.
+  panel.addEventListener("dragover", (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    if (zone) zone.classList.add("drag-over");
   });
+  panel.addEventListener("dragleave", (ev) => {
+    if (zone && !panel.contains(ev.relatedTarget)) zone.classList.remove("drag-over");
+  });
+  panel.addEventListener("drop", (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    if (zone) zone.classList.remove("drag-over");
+    if (createKind !== "send") {
+      stackDialog.notice("Bei einer Datei-Anfrage lädt der Empfänger die Dateien hoch. Eigene Dateien gehören zu „Dateien senden“.");
+      return;
+    }
+    addStaged(Array.from(ev.dataTransfer.files));
+  });
+  if (input) {
+    input.addEventListener("change", () => {
+      addStaged(Array.from(input.files));
+      input.value = ""; // dieselbe Datei lässt sich nach dem Entfernen erneut wählen
+    });
+  }
+  renderStaged();
+}
+
+// --- Ergebnis: Link, Dateizeilen, Fortschritt ---------------------------------------------------
+function rowStatusText(r) {
+  if (r.state === "fertig") return "✓ fertig";
+  if (r.state === "fehler") return `✕ Fehler: ${r.error}`;
+  if (r.state === "läuft") return `${r.pct}%${r.speed ? " · " + r.speed : ""}${r.eta ? " · " + r.eta : ""}`;
+  return "wartet";
+}
+function resultNote(r) {
+  const failed = r.rows.filter((x) => x.state === "fehler").length;
+  if (r.running) {
+    const at = r.rows.findIndex((x) => x.state === "läuft");
+    return `Dateien werden hochgeladen (${at >= 0 ? at + 1 : r.rows.length} von ${r.rows.length}). Bitte diese Seite offen lassen — der Link ist erst danach vollständig.`;
+  }
+  if (failed) {
+    return `✕ ${plural(failed, "Datei", "Dateien")} konnte${failed === 1 ? "" : "n"} nicht hochgeladen werden. Die Freigabe besteht bereits; Empfänger sehen nur die angekommenen Dateien. Erneut versuchen, oder die Freigabe unten in der Liste über „⋯“ in den Papierkorb legen.`;
+  }
+  if (r.rows.length) return `✓ ${plural(r.rows.length, "Datei", "Dateien")} hochgeladen. Der Link ist bereit.`;
+  if (r.kind === "send") return "Die Freigabe hat noch keine Dateien. Dateien kannst du unten in der Liste über „Weitere Dateien hinzufügen“ ergänzen.";
+  return "Wer den Link bekommt, kann dir Dateien schicken.";
+}
+function renderCreateResult() {
+  const el = document.getElementById("create-result");
+  if (!el) return;
+  const r = lastCreate;
+  if (!r) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  const failed = r.rows.some((x) => x.state === "fehler");
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="tool-result-head">
+      <div class="tool-result-title"><h2>${r.kind === "send" ? "Freigabe erstellt" : "Anfrage erstellt"}</h2><span class="tool-result-sub">${escapeHtml(r.title)}</span></div>
+      <div class="tool-result-actions"><button type="button" class="btn btn-primary" id="copy-new-link-btn"${r.running ? " disabled" : ""}>Link kopieren</button></div>
+    </div>
+    <div class="tool-result-body">
+      <div class="share-link-row"><input type="text" readonly value="${escapeHtml(r.url)}" id="new-link-input" aria-label="Link der neuen ${r.kind === "send" ? "Freigabe" : "Anfrage"}"></div>
+      <p class="hint" id="create-result-note" role="status">${escapeHtml(resultNote(r))}</p>
+      ${
+        r.rows.length
+          ? `<ul class="tool-files" id="create-result-files">${r.rows
+              .map(
+                (row, i) => `<li class="tool-file${row.state === "fehler" ? " st-crit" : ""}" data-i="${i}">
+                  <span class="tool-file-name">${escapeHtml(row.file.name)}</span>
+                  <span class="tool-file-meta" data-role="status">${escapeHtml(rowStatusText(row))}</span>
+                  ${row.state === "läuft" ? `<div class="progress-bar"><div class="progress-bar-fill"></div></div>` : ""}
+                </li>`
+              )
+              .join("")}</ul>`
+          : ""
+      }
+      ${failed && !r.running ? `<div class="actions"><button type="button" class="btn btn-secondary" id="retry-upload-btn" data-perm="share.anlegen">Fehlgeschlagene erneut hochladen</button></div>` : ""}
+    </div>`;
+  r.rows.forEach((row, i) => {
+    const fill = el.querySelector(`[data-i="${i}"] .progress-bar-fill`);
+    if (fill) fill.style.width = row.pct + "%";
+  });
+  const copyBtn = document.getElementById("copy-new-link-btn");
+  copyBtn.addEventListener("click", () => stackCopy(copyBtn, () => document.getElementById("new-link-input").value, { announce: "Link kopiert" }));
+  const retry = document.getElementById("retry-upload-btn");
+  if (retry) retry.addEventListener("click", () => retryCreateUploads(r));
+}
+
+// „Erneut hochladen“ sperrt wie das Anlegen den Knopf „Freigabe erstellen“: sonst könnte während der Wiederholung
+// eine zweite Freigabe angelegt werden, deren Ergebnis das laufende überdeckt (Fortschritt und Warnung beim
+// Verlassen gingen verloren).
+async function retryCreateUploads(r) {
+  if (creating) return;
+  creating = true;
+  const btn = document.getElementById("create-share-btn");
+  if (btn) btn.disabled = true;
+  try {
+    await runCreateUploads(r);
+  } finally {
+    creating = false;
+    const again = document.getElementById("create-share-btn");
+    if (again) again.disabled = false;
+  }
+}
+
+async function runCreateUploads(r) {
+  r.running = true;
+  r.rows.forEach((row) => { if (row.state === "fehler") { row.state = "wartet"; row.error = ""; row.pct = 0; } });
+  renderCreateResult();
+  for (const row of r.rows) {
+    if (row.state === "fertig") continue;
+    row.state = "läuft";
+    row.pct = 0;
+    row.speed = "";
+    row.eta = "";
+    renderCreateResult();
+    try {
+      await uploadFileChunked(row.file, {
+        initUrl: `/api/shares/${r.id}/uploads`,
+        chunkUrl: (id) => `/api/shares/${r.id}/uploads/${id}`,
+        completeUrl: (id) => `/api/shares/${r.id}/uploads/${id}/complete`,
+        onProgress: ({ loaded, total, bytesPerSec }) => {
+          row.pct = Math.round((loaded / total) * 100);
+          row.speed = formatSpeed(bytesPerSec);
+          row.eta = formatEta(loaded, total, bytesPerSec); // Restzeit wie im alten Ablauf
+          const el = document.getElementById("create-result");
+          const li = el && el.querySelector(`.tool-file[data-i="${r.rows.indexOf(row)}"]`);
+          if (li) {
+            li.querySelector('[data-role="status"]').textContent = rowStatusText(row);
+            const fill = li.querySelector(".progress-bar-fill");
+            if (fill) fill.style.width = row.pct + "%";
+          }
+        },
+      });
+      row.state = "fertig";
+    } catch (e) {
+      row.state = "fehler";
+      row.error = (e && e.message) || "Unbekannter Fehler.";
+    }
+  }
+  r.running = false;
+  if (lastCreate === r) renderCreateResult();
+  loadShares().catch(() => {});
 }
 
 function wireCreateForm() {
-  guardDisabledDropZone();
+  wireDropTargets();
   // Die Optionen stehen seit dem Formular-Raster in einem <form>: Enter darf die Seite nie neu laden.
   document.getElementById("create-options-form")?.addEventListener("submit", (e) => e.preventDefault());
-  document.getElementById("create-share-btn").addEventListener("click", async () => {
-    const btn = document.getElementById("create-share-btn");
-    const resultEl = document.getElementById("create-result");
-    const panel = document.getElementById("create-panel");
-    btn.disabled = true;
-    resultEl.innerHTML = "";
-    stackDialog.clearFieldError(panel);
-    try {
-      const opts = currentQueueOptions();
-      // Durchklick 2026-12-08: ein leeres Formular legte still eine namenlose Freigabe an.
-      // Meldung direkt am Feld (role=alert, aria-invalid, Fokus): am Formularende lag sie auf dem Handy
-      // außerhalb der Sicht.
-      if (!opts.title) {
-        stackDialog.fieldError(panel, "„Titel“ fehlt.", document.getElementById("opt-title"));
-        return;
-      }
-      const created = await apiFetch("/api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts) });
-      resultEl.innerHTML = `<div class="share-result"><p class="muted">${created.kind === "send" ? "Freigabe erstellt" : "Anfrage erstellt"}:</p>
-        <div class="share-link-row"><input type="text" readonly value="${escapeHtml(created.url)}" id="new-link-input"><button type="button" class="btn btn-primary" id="copy-new-link-btn">Kopieren</button></div></div>`;
-      const copyNewBtn = document.getElementById("copy-new-link-btn");
-      copyNewBtn.addEventListener("click", () => stackCopy(copyNewBtn, () => document.getElementById("new-link-input").value, { announce: "Link kopiert" }));
-      if (created.kind === "send") {
-        const panel = document.getElementById("send-files-panel");
-        panel.classList.remove("is-disabled");
-        panel.dataset.shareId = created.id;
-        const fileInput = panel.querySelector("#file-input");
-        fileInput.disabled = false;
-        document.getElementById("send-files-hint")?.remove();
-        wireFileQueue(fileInput, panel.querySelector("#drop-zone"), panel.querySelector("#upload-queue"), created.id, panel.querySelector("#upload-announce"));
-      }
-      // Eingaben leeren: ein zweiter Klick legt sonst dieselbe Freigabe noch einmal an.
-      document.getElementById("create-options-form")?.reset();
-      loadShares();
-    } catch (e) {
-      stackDialog.fieldError(panel, e.message);
-    } finally {
-      btn.disabled = false;
-    }
-  });
+  const btn = document.getElementById("create-share-btn");
+  if (creating) btn.disabled = true;
+  renderCreateResult();
+  btn.addEventListener("click", createShare);
+}
+
+async function createShare() {
+  if (creating) return;
+  const btn = document.getElementById("create-share-btn");
+  const panel = document.getElementById("create-panel");
+  stackDialog.clearFieldError(panel);
+  const opts = currentQueueOptions();
+  // Durchklick 2026-12-08: ein leeres Formular legte still eine namenlose Freigabe an.
+  // Meldung direkt am Feld (role=alert, aria-invalid, Fokus): am Formularende lag sie auf dem Handy
+  // außerhalb der Sicht.
+  if (!opts.title) {
+    stackDialog.fieldError(panel, "„Titel“ fehlt.", document.getElementById("opt-title"));
+    return;
+  }
+  const files = createKind === "send" ? staged.slice() : [];
+  // Zu große Dateien VOR dem Anlegen abweisen: sonst entstünde eine Freigabe, die nie vollständig wird.
+  const big = files.find(isTooBig);
+  if (big) {
+    stackDialog.fieldError(panel, `„${big.name}“ ist zu groß (höchstens ${formatSize(maxFileSize())}). Bitte aus der Auswahl entfernen.`, document.getElementById("file-input"));
+    return;
+  }
+  creating = true;
+  btn.disabled = true;
+  let created;
+  try {
+    created = await apiFetch("/api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts) });
+  } catch (e) {
+    stackDialog.fieldError(panel, e.message);
+    creating = false;
+    btn.disabled = false;
+    return;
+  }
+  // Ab hier gibt es die Freigabe. Eingaben leeren: ein zweiter Klick legt sonst dieselbe noch einmal an.
+  // `creating` bleibt bis zum Ende des Hochladens gesetzt (der Knopf bleibt aus), damit nie zwei Freigaben
+  // gleichzeitig hochladen und das Ergebnis der einen das der anderen überschreibt.
+  lastCreate = { id: created.id, kind: created.kind, url: created.url, title: opts.title, running: false, rows: files.map((file) => ({ file, state: "wartet", pct: 0, speed: "", error: "" })) };
+  staged = [];
+  document.getElementById("create-options-form")?.reset();
+  renderStaged();
+  renderCreateResult();
+  loadShares().catch(() => {});
+  try {
+    if (lastCreate.rows.length) await runCreateUploads(lastCreate);
+  } finally {
+    creating = false;
+    const again = document.getElementById("create-share-btn");
+    if (again) again.disabled = false;
+  }
 }
 
 function renderQueueHtml(fileQueue) {

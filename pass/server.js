@@ -29,10 +29,17 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
-const { headerUtf8, appLock } = require("@emha/stack-core/http");
+const { headerUtf8, appLock, pageTitle } = require("@emha/stack-core/http");
+const { createCustomerExit } = require("@emha/stack-core/customer-exit");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+
+// Ausweg für Endkunden (TX-10): ein verbrauchter, abgelaufener oder zurückgezogener Link endet nicht in einer
+// Sackgasse, sondern nennt den nächsten Schritt (Satz, Firmendaten aus settings, Kundenportal). Fail-soft: ohne
+// Antwort von settings bleibt nur der Satz, die Seite hängt nie am Abruf; warm() holt die Daten schon beim Start.
+const customerExit = createCustomerExit({ app: "pass" });
+customerExit.warm();
 
 const app = express();
 
@@ -179,14 +186,16 @@ function escapeHtml(str) {
 // assistant widget. Unlike share's download page it does need a little JS (reveal.js): the
 // decryption key lives only in the URL fragment, which never reaches this server at all, so
 // only the browser can turn the ciphertext this page's script fetches into the actual secret.
-function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
+// exitHtml: fertiger Ausweg-Block (nur bei invalid), schon entschärftes Markup aus @emha/stack-core/customer-exit.
+function landingPage({ invalid, id, hasPassphrase, expiresAt, exitHtml = "" }) {
   const body = invalid
     ? `
       <div class="center">
         <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
         <h1>Link nicht mehr gültig</h1>
         <p class="sub">Dieses Geheimnis wurde bereits vollständig abgerufen, ist abgelaufen oder wurde zurückgezogen.</p>
-      </div>`
+      </div>
+      ${exitHtml}`
     : `
       <div class="center" id="reveal-start">
         <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
@@ -206,11 +215,11 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
       </div>
       <div id="reveal-root" data-id="${escapeHtml(id)}" hidden></div>`;
   return `<!doctype html>
-<html lang="de" data-formal>
+<html lang="de" data-formal data-no-title>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(BRAND_NAME)} — Geheimnis</title>
+<title>${escapeHtml(pageTitle(invalid ? "Link nicht mehr gültig" : "Geheimnis", BRAND_NAME))}</title>
 <link rel="stylesheet" href="/shared/tokens.css">
 <link rel="stylesheet" href="/shared/branding/brand.css">
 <link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
@@ -224,6 +233,7 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
   .btn { width: 100%; margin-top: 0.4rem; cursor: pointer; font-family: inherit; font-size: 0.95rem; font-weight: 600; padding: 0.7rem 1.1rem; border-radius: var(--radius-sm); border: none; }
   .btn-primary { background: var(--accent-solid); color: white; }
   .btn-primary:hover { background: var(--accent-solid-hover); }
+  .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
   .pw-input { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 0.8rem; }
   .pw-error { color: var(--danger); font-size: 0.82rem; margin: 0 0 0.6rem; }
   .pw-error:empty { display: none; }
@@ -244,10 +254,18 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
 
 const publicLimiter = rateLimiter({ windowMs: 60000, max: 30 });
 
-app.get("/s/:id", publicLimiter, (req, res) => {
+app.get("/s/:id", publicLimiter, async (req, res) => {
   const p = secrets.preview(db, req.params.id);
   res.set("X-Robots-Tag", "noindex, nofollow");
-  res.send(p ? landingPage({ id: req.params.id, hasPassphrase: p.hasPassphrase, expiresAt: p.expiresAt }) : landingPage({ invalid: true }));
+  if (p) return res.send(landingPage({ id: req.params.id, hasPassphrase: p.hasPassphrase, expiresAt: p.expiresAt }));
+  // Unbekannt, verbraucht, abgelaufen und zurückgezogen sehen von außen gleich aus (nichts verrät, ob es den Link je gab).
+  let exitHtml = "";
+  try {
+    exitHtml = await customerExit.html();
+  } catch {
+    exitHtml = "";
+  }
+  res.send(landingPage({ invalid: true, exitHtml }));
 });
 
 app.post("/s/:id/reveal", publicLimiter, (req, res) => {
