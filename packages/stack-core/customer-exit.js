@@ -16,7 +16,9 @@
 // settings/lib/internal-callers.js). Grundsatz wie stack-company: nie werfen, nie warten lassen.
 //   - Zeitgrenze (Vorgabe 1,5 s) gilt für den ganzen Abruf; die Seite hängt nie am Abruf.
 //   - Zwischengespeichert: 5 Minuten bei Erfolg, 1 Minute nach einem Fehlschlag (so bremst ein
-//     ausgefallenes settings nicht jede Seite aus); ein älterer Stand bleibt bei Fehlschlag gültig.
+//     ausgefallenes settings nicht jede Seite aus); ein älterer Stand bleibt bei Fehlschlag gültig. Ist der
+//     Stand abgelaufen, bekommt die Seite ihn trotzdem sofort, der neue kommt im Hintergrund — nur die
+//     allererste Seite nach dem Start (ohne warm()) wartet auf den Abruf.
 //   - Ohne Dienst-Schlüssel (canCall("settings") ist falsch), bei 403/404 oder Netzfehler: ohne Firmendaten,
 //     nur der Satz. Nichts davon ist für den Besucher sichtbar.
 //   - Jeder Wert wird einzeln geprüft (Telefon: Ziffern und übliche Trennzeichen, zu lange Werte fallen
@@ -37,7 +39,9 @@ const PATH = "/api/internal/company/portal-public";
 const EMPTY = Object.freeze({ name: null, phone: null, email: null });
 const DOMAIN_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 const PHONE_RE = /^\+?[0-9(][0-9 ()/.\-]*$/;
-const MAIL_RE = /^[A-Za-z0-9.!#$%&*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+// Lokaler Teil bewusst eng (keine ? # % & / = …): der Wert landet in einem mailto:-Link, ein „?“ hängte dort
+// sonst Kopfzeilen (cc, subject) an.
+const MAIL_RE = /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -138,11 +142,26 @@ function createCustomerExit({
     }
   }
 
+  // Ein Abruf endet spätestens nach timeoutMs + 250 ms — auch wenn ein fetch-Ersatz das Abbruchsignal
+  // überhört. Sonst bliebe `inflight` für immer offen und jede Seite wartete erneut bis zur Zeitgrenze.
+  async function loadBounded() {
+    let timer = null;
+    const deadline = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, reason: "zeitueberschreitung" }), timeoutMs + 250);
+      if (typeof timer.unref === "function") timer.unref();
+    });
+    try {
+      return await Promise.race([load(), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function refresh() {
     if (inflight) return inflight;
     inflight = (async () => {
       const t = now();
-      const r = await load();
+      const r = await loadBounded();
       if (r.ok) {
         cache = { at: t, retryAt: t + ttlMs, data: r.data };
         lastReason = null;
@@ -157,18 +176,18 @@ function createCustomerExit({
     return inflight;
   }
 
-  /** Firmendaten (name, phone, email; je null, wenn unbekannt). Wartet höchstens timeoutMs, wirft nie. */
+  /** Firmendaten (name, phone, email; je null, wenn unbekannt). Wirft nie. Gibt es schon einen (auch
+   *  abgelaufenen) Stand, kommt er sofort und der neue wird im Hintergrund geholt; nur der allererste
+   *  Abruf wartet, höchstens timeoutMs + 250 ms. */
   async function company() {
-    if (cache && now() < cache.retryAt) return cache.data;
-    let timer = null;
-    const deadline = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(cache ? cache.data : EMPTY), timeoutMs + 250);
-      if (typeof timer.unref === "function") timer.unref();
-    });
+    if (cache) {
+      if (now() >= cache.retryAt) refresh().catch(() => {});
+      return cache.data;
+    }
     try {
-      return await Promise.race([refresh().catch(() => EMPTY), deadline]);
-    } finally {
-      clearTimeout(timer);
+      return await refresh();
+    } catch {
+      return EMPTY;
     }
   }
 

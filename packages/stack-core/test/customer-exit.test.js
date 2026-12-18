@@ -8,6 +8,7 @@ const { createCustomerExit, renderExit, companyOf, portalUrlOf, SENTENCE, PATH }
 
 const envFor = (extra = {}) => kit.install("share", { env: { DOMAIN: "example.test", ...extra } });
 const json = (body, status = 200) => ({ ok: status < 200 || status >= 300 ? false : true, status, json: async () => body });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 const logger = () => { const lines = []; return { lines, warn: (m) => lines.push(String(m)), log() {} }; };
 
 test("renderExit: ohne Firmendaten nur der Satz, kein Kontaktblock, kein Portal-Link", () => {
@@ -56,6 +57,9 @@ test("companyOf: je Feld einzeln geprüft, zu lange Nummern verworfen statt gek�
   assert.equal(companyOf({ phone: "javascript:1" }).phone, null);
   assert.equal(companyOf({ email: "kein-mail" }).email, null);
   assert.equal(companyOf({ email: "a b@x.example" }).email, null);
+  // mailto: ein „?“ im lokalen Teil hängte Kopfzeilen an — fällt weg
+  assert.equal(companyOf({ email: "a?cc=x@y.example" }).email, null);
+  assert.equal(companyOf({ email: "vorname.name+it@firma.example" }).email, "vorname.name+it@firma.example");
   assert.equal(companyOf({ name: "N".repeat(300) }).name.length, 120);
   for (const bad of [null, undefined, "text", 5, [], [1]]) assert.deepEqual(companyOf(bad), { name: null, phone: null, email: null });
 });
@@ -103,7 +107,34 @@ test("html: nach Ablauf der Zwischenspeicherzeit wird neu geholt, mit neuem Stan
   t += 500;
   assert.match(await exit.html(), /0731 1111/);
   t += 600;
+  // Abgelaufen: der alte Stand kommt sofort, der neue wird im Hintergrund geholt.
+  assert.match(await exit.html(), /0731 1111/);
+  await exit.refresh();
   assert.match(await exit.html(), /0731 2222/);
+});
+
+test("html: abgelaufener Stand kommt sofort, auch wenn der neue Abruf hängt; der Abruf endet trotzdem", async () => {
+  const env = envFor();
+  let t = 2_000_000;
+  let hang = false;
+  let calls = 0;
+  const exit = createCustomerExit({
+    app: "share", env, log: logger(), now: () => t, ttlMs: 1000, failTtlMs: 1000, timeoutMs: 30,
+    fetchImpl: () => { calls++; return hang ? new Promise(() => {}) : Promise.resolve(json({ phone: "0731 1234" })); },
+  });
+  assert.match(await exit.html(), /0731 1234/);
+  t += 2000; hang = true;
+  const t0 = Date.now();
+  assert.match(await exit.html(), /0731 1234/);
+  assert.ok(Date.now() - t0 < 25, "wartet nicht auf den hängenden Abruf");
+  // Der hängende Abruf (fetch-Ersatz überhört das Abbruchsignal) wird nach der Zeitgrenze aufgegeben …
+  await exit.refresh();
+  assert.equal(exit.status().lastReason, "zeitueberschreitung");
+  // … und nach failTtlMs gibt es einen neuen Versuch statt eines ewig offenen.
+  t += 1500; hang = false;
+  await exit.html();
+  await exit.refresh();
+  assert.equal(calls, 3);
 });
 
 test("html: Fehlschläge (Netz, 403, 500, kaputtes JSON) → nur der Satz, kein Fehler, Protokoll nur mit Code", async () => {
@@ -141,11 +172,13 @@ test("html: nach einem Fehlschlag erst nach failTtlMs wieder versuchen; der ält
   t += 2000; mode = "fail";
   assert.match(await exit.html(), /0731 1234/, "älterer Stand bleibt bei Fehlschlag");
   assert.equal(calls, 2);
+  await settle(); // der Abruf im Hintergrund ist durch
   t += 3000;
   await exit.html();
   assert.equal(calls, 2, "innerhalb von failTtlMs kein neuer Versuch");
   t += 3000; mode = "ok";
   await exit.html();
+  await settle();
   assert.equal(calls, 3);
 });
 
