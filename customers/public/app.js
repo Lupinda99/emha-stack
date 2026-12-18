@@ -1796,10 +1796,11 @@ function appUrl(slug) {
 function mayReconcile() {
   return !(me.abilities && me.abilities.abgleich === false);
 }
-// Im Menü, am Mehr-Knopf und im Hinweisstreifen nur für Admins: Ignorieren und „Erneut prüfen“ sind serverseitig
-// Admin-Sache (requireAdmin), alle anderen fänden dort nur eine Liste ohne Handlung. Die Seite #/abgleich selbst bleibt lesbar.
+// Im Menü, am Mehr-Knopf und im Hinweisstreifen nur, wer dort handeln darf (wie serverseitig): Ignorieren und „Jetzt prüfen“
+// sind Admin-Sache (requireAdmin), Zusammenführen braucht „customers.zusammenfuehren“ (lib/permissions.js; can() schließt
+// Admins ein). Alle anderen fänden dort nur eine Liste ohne Handlung. Die Seite #/abgleich selbst bleibt lesbar.
 function reconcileShown() {
-  return mayReconcile() && !!me.isAdmin;
+  return mayReconcile() && can("customers.zusammenfuehren");
 }
 
 async function renderReconcile() {
@@ -1907,7 +1908,7 @@ function renderFindingRow(f) {
     </div>
     <span class="spacer"></span>
     ${findingActionsHtml([
-      cand.length === 2 && me.isAdmin ? { btn: true, html: (c) => `<button type="button" class="${c}rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${c ? MERGE_ICON + " " : ""}Zusammenführen</button>` } : null,
+      cand.length === 2 && can("customers.zusammenfuehren") ? { btn: true, html: (c) => `<button type="button" class="${c}rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${c ? MERGE_ICON + " " : ""}Zusammenführen</button>` } : null,
       target ? { html: (c) => (f.kind === "merge-nicht-nachgezogen" ? `<a class="${c}" href="${escapeHtml(target)}/#/uebernahme">Datensätze übernehmen</a>` : `<a class="${c}" href="${escapeHtml(target)}">${escapeHtml(window.appPhrases.inApp(f.app, true))} öffnen</a>`) } : null,
       cand.length >= 1 ? { html: (c) => `<a class="${c}" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` } : null,
       me.isAdmin ? { last: true, html: (c) => `<button type="button" class="${c}rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` } : null,
