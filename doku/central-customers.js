@@ -692,6 +692,17 @@ function deepLinkDevice(domain, index, localId, deviceId) {
     : `https://doku.${domain}/#/geraete`;
 }
 
+// Datum in Problemtexten als TT.MM.JJJJ (Schlussreview W3: stand als 2026-11-30 in der Problemübersicht des Dashboards).
+// Ein Date-Wert zählt als Berliner Kalendertag; was kein ISO-Tag ist, bleibt, wie es ist.
+function germanDay(v) {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return v.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric" });
+  }
+  const t = String(v == null ? "" : v).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : t;
+}
+
 // --- Fristen-Route (Paket P17 fristen) -----------------------------------------------------------
 //
 // GET /api/internal/deadlines?customer=<zentrale Kennung>&days=90 — alle Fristen dieses Kunden in
@@ -950,7 +961,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       module: "doku",
       customer: attentionCustomer(index, l.customer_id),
       object: { type: "Lizenz", label: l.produkt || "Lizenz", url: deepLink(domain, index, l.customer_id, "/ablauf") },
-      problem: `Lizenz läuft ab am ${String(l.ablaufdatum).slice(0, 10)}`,
+      problem: `Lizenz läuft ab am ${germanDay(l.ablaufdatum)}`,
       since: null,
       impact: daysLeft !== null && daysLeft < 0 ? "Bereits abgelaufen." : null,
       owner: null,
@@ -974,7 +985,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       module: "doku",
       customer: attentionCustomer(index, w.customer_id),
       object: { type: "Garantie", label: w.name || "Gerät", url: deepLinkDevice(domain, index, w.customer_id, w.id) },
-      problem: `Garantie läuft ab am ${String(w.warranty_until).slice(0, 10)}`,
+      problem: `Garantie läuft ab am ${germanDay(w.warranty_until)}`,
       since: null,
       impact: null,
       owner: null,
@@ -992,7 +1003,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       module: "doku",
       customer: attentionCustomer(index, a.customerId),
       object: { type: a.typeName || "Asset", label: a.title, url: deepLink(domain, index, a.customerId, "/ablauf") },
-      problem: `${a.field} läuft ab am ${String(a.date).slice(0, 10)}`,
+      problem: `${a.field} läuft ab am ${germanDay(a.date)}`,
       since: null,
       impact: null,
       owner: null,

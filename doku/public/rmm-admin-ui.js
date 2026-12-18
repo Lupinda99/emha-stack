@@ -304,7 +304,7 @@ async function renderRmmAdmin() {
         ${kpiTileHtml({ label: "Fernwartung (global)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde hat", "Kunden haben")} eine eigene Richtlinie` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
         ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "st-crit" : "is-quiet", href: rmmAdminStopHref(s.stops) })}
         ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "st-warn" : "", href: "#/rmm/agenten" })}
-        ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? `Alarme ruhen dort${s.maintenanceSeries ? ` · ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}` : s.maintenanceSeries ? plural(s.maintenanceSeries, "Serie geplant", "Serien geplant") : "keins", href: "#/rmm/wartung" })}
+        ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? `Alarme ruhen dort${s.maintenanceSeries ? ` · ${plural(s.maintenanceSeries, "Serie", "Serien")}` : ""}` : s.maintenanceSeries ? plural(s.maintenanceSeries, "Serie geplant", "Serien geplant") : "keins", tone: s.maintenanceActive ? "" : "is-quiet", href: "#/rmm/wartung" })}
       </div>
     </section>`;
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });

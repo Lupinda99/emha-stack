@@ -233,7 +233,9 @@ test("Attention: Garantie ab 30 Tagen vor Ablauf als Frist-Eintrag, danach nicht
   assert.equal(hit.severity, "warning");
   assert.equal(hit.object.type, "Garantie");
   assert.equal(hit.object.label, "Notebook Vertrieb 3");
-  assert.match(hit.problem, /^Garantie läuft ab am \d{4}-\d{2}-\d{2}$/);
+  // TT.MM.JJJJ wie überall in der Oberfläche (Schlussreview W3), nicht ISO.
+  const iso = String(day(12)).slice(0, 10);
+  assert.equal(hit.problem, `Garantie läuft ab am ${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`);
   assert.equal(hit.customer.id, CENTRAL_A);
   assert.ok(Number.isFinite(Date.parse(hit.dueAt)));
   assert.equal(items.find((i) => i.id === "doku:warranty:7").severity, "critical");
