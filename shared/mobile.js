@@ -116,15 +116,12 @@
   // (nicht bei jedem Durchlauf — sonst spränge die Leiste zurück, während man sie wischt).
   // Mehrfachauswahl-Reihen (aria-pressed) haben keinen „aktiven" Eintrag; wird so eine Reihe neu
   // gezeichnet (tickets baut die Filter nach jedem Klick neu), behält sie ihre Scrollposition.
-  // Scrollt el wirklich waagerecht (auto/scroll)? overflow: hidden (Karte mit runden Ecken) zählt nicht.
-  function scrollsX(el) {
-    const ox = getComputedStyle(el).overflowX;
-    return ox === "auto" || ox === "scroll";
-  }
   function scroller(row) {
     const parent = row.parentElement;
-    // Nur ein Wrapper, der wirklich scrollt, ist einer – sonst muss die Reihe selbst scrollen.
-    if (parent && parent.children.length === 1 && scrollsX(parent)) return parent;
+    // Nur ein Wrapper, der wirklich scrollt (auto/scroll): ein Elternteil mit overflow: hidden (Karte mit runden
+    // Ecken) ist kein Wrapper – die Reihe muss dann selbst scrollen.
+    const ox = parent ? getComputedStyle(parent).overflowX : "";
+    if (parent && parent.children.length === 1 && (ox === "auto" || ox === "scroll")) return parent;
     return row;
   }
   function rowKey(row) {
@@ -144,19 +141,15 @@
     if (left + client < width - 1) more.push("end");
     return more.join(" ");
   }
-  // Attribut nur bei Änderung schreiben (value null = entfernen), damit der Beobachter nicht unnötig anspringt.
-  function syncAttr(el, name, value) {
-    if (value == null) {
-      if (el.hasAttribute(name)) el.removeAttribute(name);
-    } else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
-  }
   function markEdges(row, el) {
     const v = scrollEdges(el.scrollLeft, el.clientWidth, el.scrollWidth);
-    syncAttr(row, "data-scroll-more", v || null);
-    if (!v) return;
-    // Der Verlauf ist ein Flex-Kind: die Lücke der Reihe (gap) käme sonst zur Scrollbreite dazu.
-    const gap = getComputedStyle(row).columnGap;
-    if (gap && gap !== "normal" && row.style.getPropertyValue("--scroll-gap") !== gap) row.style.setProperty("--scroll-gap", gap);
+    if (v) {
+      if (row.getAttribute("data-scroll-more") !== v) row.setAttribute("data-scroll-more", v);
+      // Der Verlauf ist ein Flex-Kind: die Lücke der Reihe (gap) käme sonst zur Scrollbreite dazu.
+      const gap = getComputedStyle(row).columnGap;
+      if (gap && gap !== "normal" && row.style.getPropertyValue("--scroll-gap") !== gap) row.style.setProperty("--scroll-gap", gap);
+    }
+    else if (row.hasAttribute("data-scroll-more")) row.removeAttribute("data-scroll-more");
   }
   function clearEdges() {
     for (const row of document.querySelectorAll("[data-scroll-more]")) row.removeAttribute("data-scroll-more");
@@ -166,7 +159,8 @@
   // (eine Mehrfach-/Filterauswahl hat keinen „aktiven Reiter“).
   function fitSegments() {
     for (const row of document.querySelectorAll(".segmented")) {
-      if (!scrollsX(row)) { syncAttr(row, "data-scroll-more", null); continue; }
+      const ox = getComputedStyle(row).overflowX;
+      if (ox !== "auto" && ox !== "scroll") { if (row.hasAttribute("data-scroll-more")) row.removeAttribute("data-scroll-more"); continue; }
       if (!wired.has(row)) {
         wired.add(row);
         row.addEventListener("scroll", () => markEdges(row, row), { passive: true });
@@ -183,7 +177,8 @@
       // sonst klebt ihr Rand-Verlauf an ihrem eigenen, unsichtbaren Rand statt am Rand des Wrappers
       // (tokens.css 7c: [data-scroll-wrapped] → overflow: visible). Ein data-Attribut, keine Klasse: der
       // Beobachter unten hört auf class.
-      syncAttr(row, "data-scroll-wrapped", el !== row ? "" : null);
+      if (el !== row) { if (!row.hasAttribute("data-scroll-wrapped")) row.setAttribute("data-scroll-wrapped", ""); }
+      else if (row.hasAttribute("data-scroll-wrapped")) row.removeAttribute("data-scroll-wrapped");
       const key = rowKey(row);
       if (!wired.has(el)) {
         wired.add(el);
