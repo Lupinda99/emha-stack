@@ -49,6 +49,7 @@
 /* Projekte: Breite über die Custom Property --pct (0–100), damit kein style="width:" nötig ist. */
 .quota-fill.is-pct { width: calc(var(--pct, 0) * 1%); }
 .quota-text { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 639px) { .quota-text { white-space: normal; min-width: 0; overflow-wrap: anywhere; } }
 
 /* Tags: feste Palette, die nur die Zustandstokens des Designsystems benutzt. Die Farbe verstärkt,
    der Name steht immer daneben — ein Tag ohne Text gibt es nicht. */
