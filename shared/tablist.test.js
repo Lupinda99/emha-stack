@@ -130,6 +130,9 @@ test("Pfad-Modus mit unknown: unbekannter Schlüssel → Hinweis bzw. App-Entsch
   loc.hash = "#/gibtsnicht";
   listeners.hashchange();
   assert.equal(notices.length, 2, "„#/gibtsnicht“ ist ebenfalls unbekannt");
+  loc.hash = "#/";
+  listeners.hashchange();
+  assert.equal(notices.length, 2, "die leere Route „#/“ ist der Standardreiter, keine Meldung (Nachzug W5)");
   loc.hash = "#view";
   listeners.hashchange();
   assert.equal(notices.length, 2, "Sprunglink zum Hauptinhalt bleibt unberührt");

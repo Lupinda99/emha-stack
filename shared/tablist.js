@@ -69,7 +69,9 @@
     }
     if (!path.startsWith(cfg.prefix)) return null;
     try {
-      return decodeURIComponent(path.slice(cfg.prefix.length)) || null;
+      const key = decodeURIComponent(path.slice(cfg.prefix.length));
+      // Leer oder nur Schrägstriche („#/“ bei prefix "#"): die Adresse nennt keinen Reiter, die App zeigt ihren Standard.
+      return /^\/*$/.test(key) ? null : key;
     } catch (_) {
       return null; // kaputte Prozentkodierung („#/%“): die Adresse gehört nicht zu dieser Leiste
     }
