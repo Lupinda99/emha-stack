@@ -108,7 +108,7 @@ test("firing legt ein Ticket an: Kunde, Kategorie Alarm, Quelle monitoring, Prio
 
   const detail = await call("GET", `/api/tickets/${t.id}`);
   assert.equal(detail.data.alerts.length, 1);
-  assert.equal(detail.data.alerts[0].sourceLabel, "Dokumentation (RMM)");
+  assert.equal(detail.data.alerts[0].sourceLabel, "Dokumentation");
   assert.equal(detail.data.alerts[0].state, "firing");
   assert.equal(detail.data.alerts[0].url, "https://doku.example.test/#/rmm/alarme?alert=11");
 });
@@ -355,7 +355,7 @@ test("N9 Rückkanal: Ticket von Hand gelöst → offene doku-Alarme an doku, Erg
     assert.equal(ALERTS.readSettings(db).resolveSourceOnClose, true);
     const t = await mk("alert:9002");
     assert.equal((await call("PATCH", `/api/tickets/${t}`, { body: { status: "geloest" } })).status, 200);
-    assert.ok(await waitFor(() => comments(t).some((c) => /in Dokumentation \(RMM\) aufgelöst/.test(c))), comments(t).join(" | "));
+    assert.ok(await waitFor(() => comments(t).some((c) => /in Dokumentation aufgelöst/.test(c))), comments(t).join(" | "));
     assert.equal(got.length, 1);
     assert.equal(got[0].url, "/api/internal/rmm/alert-ticket-closed");
     assert.match(String(got[0].auth), /^v1\./);
@@ -363,8 +363,8 @@ test("N9 Rückkanal: Ticket von Hand gelöst → offene doku-Alarme an doku, Erg
     assert.equal(got[0].body.status, "geloest");
     assert.equal(got[0].body.actor, "a.schmidt");
     assert.match(got[0].body.ticketLabel, /\d/);
-    const note = comments(t).find((c) => /in Dokumentation \(RMM\) aufgelöst/.test(c));
-    assert.match(note, /1 Alarm\(e\) in Dokumentation \(RMM\) aufgelöst\.\nBleibt offen: Standort offline — Standort offline: schließt von selbst/);
+    const note = comments(t).find((c) => /in Dokumentation aufgelöst/.test(c));
+    assert.match(note, /1 Alarm\(e\) in Dokumentation aufgelöst\.\nBleibt offen: Standort offline — Standort offline: schließt von selbst/);
 
     // doku nicht erreichbar → Notiz statt Fehler, Ticket bleibt gelöst.
     reply = null;

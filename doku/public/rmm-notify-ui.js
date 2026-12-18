@@ -65,7 +65,6 @@ async function renderRmmNotifications() {
           <td data-label="Ruhezeit">${escapeHtml(quiet(r))}</td>
           <td data-label="Status">${r.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")}${r.orphan ? `<div class="text-xs">${rmmStatusBadge("warn", r.orphan === "ambiguous" ? "Verantwortlicher nicht eindeutig, läuft nicht" : "verwaist, läuft nicht")}<div class="muted">${escapeHtml(r.responsible_by || "")}: Konto nicht mehr vorhanden — übernehmen oder löschen.</div></div>` : ""}${r.sms_cap_reached ? `<div class="text-xs">${rmmStatusBadge("warn", "Tagesdeckel erreicht")} <span class="muted">${r.sms_today} von ${data.smsDailyCap} heute</span></div>` : ""}</td>
           ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}<div data-row-actions hidden>
-            <button type="button" class="btn btn-ghost btn-sm" data-edit="${r.id}">Bearbeiten</button>
             <button type="button" class="btn btn-ghost btn-sm" data-test="${r.id}">Test senden</button>
             ${data.can_adopt && r.orphan ? `<button type="button" class="btn btn-ghost btn-sm" data-adopt="${r.id}">Übernehmen</button>` : ""}
             <button type="button" class="btn btn-danger btn-sm" data-del="${r.id}">Löschen</button></div></td>` : ""}
@@ -93,7 +92,7 @@ async function renderRmmNotifications() {
   wireOncallSection(view, oncallPlans, renderRmmNotifications);
   view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.del));
-    if (!await stackDialog.confirm(`Regel „${r.name}" löschen?`)) return;
+    if (!await stackDialog.confirm(`Regel „${r.name}“ löschen?`)) return;
     try { await api(`/api/rmm/notification-rules/${r.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmNotifications();
   }));
@@ -106,7 +105,7 @@ async function renderRmmNotifications() {
   view.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {
     const rule = data.items.find((x) => x.id === Number(b.dataset.test));
     const target = rule ? (NOTIFY_RECIPIENT_CHANNELS.includes(rule.channel) ? rule.recipients : rule.channel === "settings" ? rule.settings_channel_name : rule.target_host) : "";
-    if (!await stackDialog.confirm(`Testnachricht der Regel „${rule ? rule.name : ""}" jetzt senden?${target ? `
+    if (!await stackDialog.confirm(`Testnachricht der Regel „${rule ? rule.name : ""}“ jetzt senden?${target ? `
 
 Empfänger: ${target}` : ""}`, { title: "Test senden", confirmLabel: "Senden" })) return;
     b.disabled = true;

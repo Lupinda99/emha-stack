@@ -126,6 +126,16 @@ test("Statusseite: /t/<token> liefert die Seite, ohne das Token preiszugeben", a
   assert.match(res.headers.get("x-robots-tag") || "", /noindex/);
 });
 
+test("Statusseite: /t/<unbekanntes Token> ist „gibt es nicht“ (404, Sie-Form), nicht das leere Gerüst", async () => {
+  const res = await call("GET", "/t/gibtsnicht", { headers: PUBLIC, raw: true });
+  assert.equal(res.status, 404);
+  const html = await res.text();
+  assert.match(html, /Seite nicht gefunden/);
+  assert.match(html, /data-formal/);
+  assert.doesNotMatch(html, /status-main/);
+  assert.match(res.headers.get("x-robots-tag") || "", /noindex/);
+});
+
 test("Statusseite: Mail einer fremden Adresse mit Ticketnummer landet NICHT im Vorgang des Melders (Befund 3)", async () => {
   const mail = (from, text) => ({
     messageId: `<${text.length}-${Date.now()}@example.test>`,

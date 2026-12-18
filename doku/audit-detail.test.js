@@ -155,3 +155,37 @@ test("Verdrahtung: Geräte-Detail, Scan-Seite und Feed schicken das Detail durch
   assert.match(read("lib", "scan-routes.js"), /detail: auditDetailText\(r\)/);
   assert.match(read("lib", "rmm-overview-text.js"), /detail: clean\(auditDetailText\(r\), 240\)/);
 });
+
+// --- Verlauf: Fehlschläge in Klartext (Design-Welle 4) ---------------------------------------------------------------------
+
+test("interner Fehler im Verlauf: keine Klasse „TypeError“, alte Einträge lesen sich gleich", () => {
+  for (const cls of ["TypeError", "Error", "RangeError"]) {
+    assert.equal(text.auditDetailText({ action: "error", entity_type: "request", detail: cls }), "Interner Fehler, Einzelheiten im Server-Protokoll", cls);
+  }
+  // Eine andere Handlung mit einem Text, der zufällig so endet, bleibt unberührt.
+  assert.equal(text.auditDetailText({ action: "updated", entity_type: "device", detail: "TypeError" }), "TypeError");
+});
+
+test("abgebrochene Übernahme: Spaltenname wird zum Klartext (alter und neuer Wortlaut)", () => {
+  const old = "Übernahme nach \"Muster GmbH\" (#8) abgebrochen: Ein verschlüsseltes Feld (access_credentials.passwort) ließ sich nicht entschlüsseln. Die Übernahme wurde abgebrochen — es wurde nichts verändert.";
+  const out = text.auditDetailText({ action: "denied", entity_type: "customer", detail: old });
+  assert.ok(out.includes("(Passwort bei Zugängen)"), out);
+  assert.ok(!/access_credentials/.test(out), out);
+  assert.equal(text.auditDetailText({ action: "denied", entity_type: "customer", detail: out }), out);
+  const unknown = text.auditDetailText({ action: "denied", entity_type: "customer", detail: "abgebrochen (foo_tabelle.spalte)" });
+  assert.equal(unknown, "abgebrochen (foo_tabelle.spalte)");
+});
+
+test("Aufdecken eines Geheimnisses (Auto-Verlauf): Feldname und Detail in Worten, auch bei alten Einträgen", () => {
+  assert.equal(
+    text.auditDetailText({ action: "secret-revealed", detail: "Geheimes Feld network_overview.domaenen_admin_passwort entschlüsselt angezeigt" }),
+    "Geheimes Feld „Domänen-Admin-Passwort der Netzwerkübersicht“ entschlüsselt angezeigt"
+  );
+  const alt = { action: "secret-revealed", entity_type: "network_overview", entity_name: "domaenen_admin_passwort", result: "ok", actor: "a" };
+  const title = text.auditActivity(alt).title;
+  assert.ok(!/domaenen_admin_passwort/.test(title), title);
+  assert.match(title, /Domänen-Admin-Passwort/);
+  // Ein echter Datensatzname bleibt stehen.
+  assert.match(text.auditActivity({ ...alt, entity_name: "Firewall Admin" }).title, /Firewall Admin/);
+  assert.match(text.auditActivity({ ...alt, entity_name: "srv_backup" }).title, /srv_backup/);
+});

@@ -520,7 +520,7 @@ function dpHeadHtml(ctx, tab, sub) {
     `<span class="muted">${escapeHtml(facts.join(" · "))}</span>`,
   ].filter(Boolean);
   return pageHeadHtml({
-    crumbs, title: name, viewTitle: `${name} · ${tab.label} · ${ctx.customer.name}`, cls: "dp-head", attrs: `data-dp-key="${escapeHtml(ctx.key)}"`, stripe: health.st,
+    crumbs, title: name, viewTitle: `${name} · ${sub && sub.label ? `${sub.label} · ` : ""}${tab.label} · ${ctx.customer.name}`, cls: "dp-head", attrs: `data-dp-key="${escapeHtml(ctx.key)}"`, stripe: health.st,
     icon: dpIcon(kind, 20), iconTitle: kindLabel,
     lineHtml: `<button type="button" class="fav-star" data-fav="device:${escapeHtml(cid)}:${escapeHtml(ctx.dev)}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>
               ${dpQuickHtml(ctx)}`,

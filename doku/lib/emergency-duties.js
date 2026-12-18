@@ -24,7 +24,7 @@ const DEFAULT_TIMEOUT_MS = 3000;
 
 class EmergencyUnavailableError extends Error {
   constructor(message) {
-    super(message || "Das Notfallhandbuch (emergency) ist gerade nicht erreichbar.");
+    super(message || "Das Notfallhandbuch ist gerade nicht erreichbar.");
     this.name = "EmergencyUnavailableError";
     this.status = 503;
   }

@@ -27,6 +27,7 @@ const deviceSearch = require("./lib/device-search");
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
 // RMM-Abdeckung und „Geräte ohne Agent" (Inventar-Abgleich, Paket P6) — ebenfalls ohne node_modules.
 const rmmReconcile = require("./lib/rmm-reconcile");
+const { columnLabel } = require("./lib/column-labels");
 // Resttage der Fristen (daysUntil, Berliner Kalendertag) — ebenfalls ohne node_modules.
 const assets = require("./assets");
 const enrollmentExpiry = require("./lib/enrollment-expiry");
@@ -1463,7 +1464,7 @@ async function rekeyEncryptedForTakeover(client, specs, sourceId, targetId) {
       const plain = decryptField(row.v, oldAad);
       if (isDecryptFailure(plain)) {
         const err = new Error(
-          `Ein verschlüsseltes Feld (${spec.table}.${spec.column}) ließ sich nicht entschlüsseln. ` +
+          `Ein verschlüsseltes Feld (${columnLabel(spec.table, spec.column)}) ließ sich nicht entschlüsseln. ` +
             `Die Übernahme wurde abgebrochen — es wurde nichts verändert.`
         );
         err.rekeyFailed = true;

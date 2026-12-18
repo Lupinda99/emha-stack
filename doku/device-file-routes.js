@@ -28,6 +28,7 @@
 "use strict";
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { appName } = require("@emha/stack-core/app-names");
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
@@ -193,10 +194,10 @@ async function createDeviceMonitor({ statusUrl, host, deviceName, centralId, fet
       fetchImpl
     );
     const data = await res.json().catch(() => null);
-    if (!res.ok) return { ok: false, error: (data && data.error) || `status meldet Fehler (${res.status})` };
+    if (!res.ok) return { ok: false, error: (data && data.error) || `${appName("status")} meldet Fehler (${res.status})` };
     return { ok: true, monitor: data.monitor, existing: !!data.existing };
   } catch {
-    return { ok: false, error: "status ist gerade nicht erreichbar." };
+    return { ok: false, error: `${appName("status")} ist gerade nicht erreichbar.` };
   }
 }
 

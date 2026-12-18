@@ -101,3 +101,7 @@ test("protokoll.js/app.js: keine Inline-Handler, keine Popups, Unteransicht #/pr
   assert.match(app, /class="segmented" role="group" aria-label="Protokoll"/);
   assert.match(app, /aria-pressed=/);
 });
+
+test("Handlung export_csv (know) in Worten statt „Export csv“", () => {
+  assert.equal(P.actionLabel("export_csv", "know"), "Als CSV exportiert");
+});

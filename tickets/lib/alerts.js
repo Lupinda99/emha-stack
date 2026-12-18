@@ -48,7 +48,7 @@ const SOURCE_OF_CALLER = { status: "status", doku: "doku-rmm", lookup: "lookup" 
 function sourceMatchesCaller(caller, source) {
   return Object.prototype.hasOwnProperty.call(SOURCE_OF_CALLER, caller || "") && SOURCE_OF_CALLER[caller] === source;
 }
-const SOURCE_LABELS = { status: appName("status"), "doku-rmm": `${appName("doku")} (RMM)`, lookup: "Watchlist", sammel: "Sammelticket" };
+const SOURCE_LABELS = { status: appName("status"), "doku-rmm": appName("doku"), lookup: "Watchlist", sammel: "Sammelticket" };
 const SEVERITIES = ["critical", "error", "warning", "info"];
 const SEVERITY_LABELS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
 const STATES = ["firing", "resolved", "stale"];

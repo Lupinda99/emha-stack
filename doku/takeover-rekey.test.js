@@ -150,7 +150,7 @@ test("ein unlesbares Feld bricht alles ab (kein Teilzustand)", async () => {
     });
     await assert.rejects(
       () => rekeyEncryptedForTakeover(pool, [SPECS[0]], 7, 8),
-      (err) => err.rekeyFailed === true && /access_credentials\.passwort/.test(err.message)
+      (err) => err.rekeyFailed === true && /Passwort bei Zugängen/.test(err.message) && !/access_credentials/.test(err.message)
     );
     // Die erste Zeile wurde geschrieben; zurückgenommen wird das vom ROLLBACK der Transaktion in
     // server.js. Hier zählt, dass die Funktion WIRFT statt weiterzulaufen — ohne den Abbruch
