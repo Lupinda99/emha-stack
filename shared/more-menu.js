@@ -179,5 +179,7 @@
   }, true);
   window.addEventListener("resize", () => place());
 
-  window.stackMoreMenu = { close: () => close(false), placeAt };
+  // escape(): schließt das offene Menü und gibt den Fokus an den Knopf zurück; true, wenn eins offen war. Ein
+  // Dialog fragt das zuerst ab (shared/dialog.js): Esc schließt das Menü, nicht den Dialog darunter.
+  window.stackMoreMenu = { close: () => close(false), placeAt, isOpen: () => !!open, escape: () => { if (!open) return false; close(true); return true; } };
 })();

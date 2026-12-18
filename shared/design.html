@@ -1037,6 +1037,19 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
       <pre><code>&lt;td data-card="meta"&gt;T-1001&lt;/td&gt;&lt;td data-card="title"&gt;…&lt;/td&gt;&lt;td data-card="meta"&gt;Musterbau GmbH&lt;/td&gt;
 &lt;td data-card="status"&gt;&lt;span class="badge"&gt;…&lt;/span&gt;&lt;/td&gt;&lt;td data-card="hide"&gt;26.09.2026&lt;/td&gt;</code></pre>
     </div>
+
+    <h3>Meta-Liste — Werte mit „·“ dazwischen</h3>
+    <p>Mehrere gedämpfte Werte in einer Zeile (Kunde, Datum, Bearbeiter) tragen <code>.meta-list</code>. Der Trennpunkt steht
+       nur <strong>zwischen</strong> vorhandenen Werten: nie vorn, nie am Ende, auch nicht, wenn der erste Wert leer ist.
+       Die Handy-Karten (<code>data-card="meta"</code>) folgen derselben Regel. Die App schreibt keinen Punkt selbst und baut
+       keine Liste mit <code>join(" · ")</code> nach — ein fehlender Wert bleibt ein leeres Element oder fällt weg.</p>
+    <div class="demo block">
+      <p class="meta-list"><span>Musterbau GmbH</span><span>12.12.2026</span><span>Anna S.</span></p>
+      <p class="meta-list"><span></span><span>12.12.2026</span><span>Anna S.</span></p>
+      <p class="meta-list"><span>Musterbau GmbH</span><span></span><span>Anna S.</span></p>
+      <p class="meta-list"><span>Musterbau GmbH</span><span>12.12.2026</span><span></span></p>
+      <pre><code>&lt;p class="meta-list"&gt;&lt;span&gt;Musterbau GmbH&lt;/span&gt;&lt;span&gt;12.12.2026&lt;/span&gt;&lt;span&gt;Anna S.&lt;/span&gt;&lt;/p&gt;</code></pre>
+    </div>
   </section>
 
   <!-- ================================================================== -->
@@ -1647,14 +1660,26 @@ el.textContent = stackText.LOADING // das eine Ladewort; eigener Wortlaut nur, w
     <h3>Dialog</h3>
     <p>Jeder Dialog ist <code>.overlay &gt; .dialog-card</code> und wird mit <code>stackDialog.open</code> geöffnet (Fokusfalle,
        Esc, Hintergrundklick nur, wenn er dort begann, Fokusrückgabe). Kein eigenes <code>role="dialog"</code> in Apps —
-       die CI zählt es je App. Breit: <code>wide: true</code> (setzt <code>.dialog-card.is-wide</code>, 640 px; ein Formularraster macht den Dialog von selbst bis 960 px breit); langes Formular: <code>.dialog-card.is-form</code>.</p>
+       die CI zählt es je App. Breit: <code>wide: true</code> (setzt <code>.dialog-card.is-wide</code>, 640 px; ein Formularraster macht den Dialog von selbst bis 960 px breit); langes Formular: <code>.dialog-card.is-form</code>.
+       Import-Dialoge mit Vorschau-Tabelle: <code>size: "xl"</code> (<code>.dialog-card.is-xl</code>, 880 px, auf dem Handy volle Breite).
+       Stufen: 460 · wide 640 · xl 880 · Formularraster 960 · <code>.is-form</code> 1040 px. Esc bei geöffnetem Mehr- oder Zeilenmenü im Dialog schließt zuerst das Menü.</p>
     <div class="demo">
       <button type="button" class="btn btn-secondary" data-demo="open">Dialog öffnen</button>
     </div>
 <pre>const dlg = stackDialog.open(`&lt;form&gt;…&lt;div class="actions"&gt;…&lt;/div&gt;&lt;/form&gt;`, { title: "Kunde bearbeiten", wide: true, onClose });
+stackDialog.open(importHtml, { title: "Kontakte importieren", size: "xl" });   // Import mit Vorschau-Tabelle
 dlg.close();                               // oder dlg.remove() wie bisher
 stackDialog.fieldError(form, "Name fehlt.", "name");   // Serverfehler am Feld: role=alert, aria-invalid, Fokus
 stackDialog.closeAll();                    // beim Routenwechsel</pre>
+
+    <h3>Auswahlfeld mit langem Text</h3>
+    <p>Ein langer Eintrag wird einzeilig abgeschnitten und blendet vor dem Pfeil aus; der Pfeil bleibt am rechten Rand sichtbar
+       (nie vom Text aus dem Feld geschoben). Gilt für jedes <code>&lt;select&gt;</code>, auch in zwei Spalten bei 375&nbsp;px — die App
+       schreibt dafür kein eigenes <code>padding-right</code>.</p>
+    <div class="demo block">
+      <div class="field"><label for="demo-select-lang">Stimme</label>
+        <select id="demo-select-lang"><option>Anna – freundlich, ruhig, geeignet für Telefonansagen und Warteschleifen (de-DE, weiblich)</option><option>Kurz</option></select></div>
+    </div>
 
     <h3>Auswahl mit Suche, Vorschläge, Tag-Eingabe</h3>
     <p>Die aufgeklappten Listen zeichnet shared: <code>&lt;select data-search&gt;</code> → <code>.select-pop</code> mit Suchfeld
@@ -1730,7 +1755,9 @@ stackDialog.error(err.message)                           // bleibt bis zum Schli
 window.stackShell.toast("Gespeichert", "ok")             // leitet an stackDialog.toast weiter</code></pre>
       <p class="hint">Erfolg, Warnung und Fehler tragen ein Zeichen (✓ ! ✕), ein neutraler Hinweis keins; jeder Toast hat einen Schließen-Knopf mit Namen. Fehler bleiben stehen,
         bis man sie schließt; Erfolg, Hinweis und Warnung verschwinden nach 6 s und halten unter dem Zeiger oder mit dem
-        Fokus an. Angesagt wird über zwei unsichtbare Regionen in <code>#toast-region</code> (höflich bzw. <code>role="alert"</code>).</p>
+        Fokus an. Angesagt wird über zwei unsichtbare Regionen in <code>#toast-region</code> (höflich bzw. <code>role="alert"</code>).
+        Auf dem Handy erscheint der Toast bei Werkzeug-Ansichten (mit <code>.tool-input</code>) oben unter der Kopfleiste, damit er den Eingabeknopf
+        („Prüfen“) nie verdeckt; sonst unten wie bisher.</p>
     </div>
 
     <h3>Teilausfall</h3>

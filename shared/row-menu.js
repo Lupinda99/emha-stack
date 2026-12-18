@@ -305,6 +305,9 @@
     define: (kind, builder) => kinds.set(kind, builder),
     open,
     close: () => close(false),
+    isOpen: () => !!state,
+    // Esc: Menü schließen, Fokus zurück; true, wenn eins offen war (shared/dialog.js fragt das vor dem Dialog ab).
+    escape: () => { if (!state) return false; close(true); return true; },
     buttonHtml,
   });
 })();

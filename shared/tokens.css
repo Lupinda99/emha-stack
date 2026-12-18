@@ -994,7 +994,11 @@ select:where(:hover:not(:disabled)) { border-color: var(--muted); }
   select:where(:not([multiple]):not([size])) {
     /* Den Chevron zeichnet jetzt ::picker-icon, das Hintergrundbild entfällt. */
     background-image: none !important;
-    padding-right: 0.7rem !important;
+    /* Platz rechts: Zeichen (16 px) + Abstand + Innenabstand — das Zeichen liegt unten absolut, damit es auch bei sehr
+       langem Text sichtbar bleibt (Design-Welle 4; vorher schob der Text es aus dem Feld, Stimmenname in speak,
+       Fristen-Art in tickets bei 375 px). Gleiche Gesamtbreite wie mit dem Zeichen im Fluss. */
+    padding-right: calc(0.7rem + 16px + var(--space-2)) !important;
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
@@ -1002,11 +1006,27 @@ select:where(:hover:not(:disabled)) { border-color: var(--muted); }
     white-space: nowrap;
     overflow: hidden;
   }
+  /* Ein zu langer Text läuft vor dem Zeichen in die Feldfarbe aus, statt hart an dessen Rand abgeschnitten zu werden. */
+  select:where(:not([multiple]):not([size]))::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: calc(0.7rem + 16px + var(--space-2));
+    background: linear-gradient(to right, transparent, var(--bg) 0.5rem);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    pointer-events: none;
+  }
   select:where(:not([multiple]):not([size]))::picker-icon {
     content: "";
+    position: absolute;
+    right: 0.7rem;
+    top: 50%;
+    translate: 0 -50%;
+    z-index: 1;
     width: 16px;
     height: 16px;
-    margin-left: auto;
     background-color: var(--muted);
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") center / contain no-repeat;
     transition: transform var(--dur-1) var(--ease-out);
@@ -2817,6 +2837,14 @@ html:has(.save-bar:not([hidden])) .toast-region {
   html:has(.save-bar:not([hidden])) .toast-region {
     bottom: calc(2 * 44px + var(--space-2) + 2 * var(--space-3) + 3px + var(--space-3));
   }
+  /* Werkzeug-Ansichten (Design-Welle 4): Eingabeknopf und Ergebnis liegen am unteren Rand des Schirms, ein Toast dort
+     verdeckte „Prüfen“ (lookup). Auf dem Handy geht der Toast bei .tool-input nach OBEN, unter die Kopfleiste;
+     die Speichern-Leiste ist dann nicht im Weg und der untere Rand bleibt frei. */
+  html:has(.tool-input) .toast-region,
+  html:has(.tool-input):has(.save-bar:not([hidden])) .toast-region {
+    top: calc(var(--shell-header-h, var(--header-h, 64px)) + var(--space-2));
+    bottom: auto;
+  }
 }
 
 /* --- Teilausfall -----------------------------------------------------------
@@ -3558,7 +3586,9 @@ button.row-link {
   /* data-card="hide": gehört auf dem Desktop in die Spalte, auf der Karte aber nicht (leerer Wert,
      Datum der letzten Änderung …). */
   .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="hide"] { display: none; }
-  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"] ~ [data-card="meta"]::before { content: "·"; margin: 0 0.4em; color: var(--muted); }
+  /* Trennpunkt nur ZWISCHEN vorhandenen Werten (Design-Welle 4, Meta-Liste): hinter einer Zelle, auf die noch eine nicht leere
+     Meta-Zelle folgt — nie führend, auch nicht, wenn ein Wert in die nächste Zeile umbricht oder der erste Wert leer ist. */
+  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"]:not(:empty):has(~ [data-card="meta"]:not(:empty))::after { content: "·"; margin: 0 0.4em; color: var(--muted); }
   /* Leere Zellen fallen auf der Karte weg (W3-Nachzug): sonst stand eine Beschriftung ohne Wert da bzw. eine leere
      Auswahlzelle schob den Titel ein. Nur wirklich leere Zellen (:empty, auch ohne Leerzeichen) – „—“ ist ein Wert,
      den die App mit data-card="hide" ausblendet. Die zweite Zeile schlägt die Rollen-Regeln oben (gleiches Gewicht + 1). */
@@ -5058,3 +5088,22 @@ main.page-work {
   .tool-file-name { flex-basis: 100%; }
   .tool-file-meta { margin-right: auto; }
 }
+
+/* --- Meta-Liste (Handy-Karten, Listenzeilen) ----------------------------------------------------------------
+   Eine gedämpfte Zeile aus mehreren Werten („Musterbau GmbH · 12.12.2026 · Anna S.“), getrennt mit „·“ — der Punkt
+   steht nur ZWISCHEN vorhandenen Werten, nie führend, nie am Ende, auch nicht nach einem Umbruch: er hängt als
+   ::after an dem Wert VOR ihm. Ein leeres Kind (kein Text, kein Element) fällt weg samt Punkt. Gleiche Regel steckt
+   in den Handy-Karten der Tabellen (.data-table.is-cards, data-card="meta"). Beschriftungen und Zustände gehören
+   nicht hierher, sondern in ein Etikett (.badge/.st-*); eine Zahl allein ist kein Wert („—“ bleibt Sache der App).
+     <p class="meta-list"><span>Musterbau GmbH</span><span></span><span>Anna S.</span></p>      → „Musterbau GmbH · Anna S.“ */
+.meta-list { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.meta-list > * { display: inline; }
+.meta-list > :empty { display: none; }
+.meta-list > :not(:empty):has(~ :not(:empty))::after { content: "·\200b"; margin: 0 0.4em; }
+
+/* --- Dialog: Breitenstufe für Import-Dialoge (Design-Welle 4) ---------------------------------------------
+   stackDialog.open(html, { size: "xl" }) setzt .is-xl: Dateiwahl, Vorschau-Tabelle und Ergebnis eines Imports haben
+   Platz (bis 880 px, auf dem Handy volle Breite), ohne dass die App eine eigene Breite schreibt. Stufen: Standard
+   460 px · wide 640 px · xl 880 px · Formularraster 960 px · .is-form 1040 px. Steht nach den übrigen Breitenregeln;
+   `size: "xl"` ersetzt `wide` (beide zusammen ergeben xl). */
+.dialog-card.is-xl { max-width: min(880px, 100%); }

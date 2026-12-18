@@ -42,6 +42,16 @@
 
   let active = null; // { container, onClose, previouslyFocused, handler }
 
+  // Esc bei geöffnetem Menü (Mehr-Menü „⋯“, Zeilenmenü) in einem Dialog oder Seitenpanel schließt zuerst das Menü —
+  // nicht den Dialog darunter (Design-Welle 4): wer Esc drückt, will die oberste Ebene los werden. Die Menüs melden
+  // über escape(), ob eins offen war und nun zu ist (Fokus zurück an den Menüknopf).
+  function closeOpenMenu() {
+    for (const menu of [window.stackMoreMenu, window.stackRowMenu]) {
+      if (menu && typeof menu.escape === "function" && menu.escape()) return true;
+    }
+    return false;
+  }
+
   function onKeydown(ev) {
     if (!active) return;
     // Schon behandelt (z. B. Esc schließt nur die Vorschlagsliste eines Feldes, combobox.js).
@@ -49,6 +59,7 @@
     if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();
+      if (closeOpenMenu()) return;
       const onClose = active.onClose;
       if (typeof onClose === "function") onClose();
       else release();
@@ -204,6 +215,7 @@
   //   title        Überschrift, falls der Inhalt keine <h2> hat (wird zur Beschriftung)
   //   label        Name ohne sichtbare Überschrift (aria-label), selten
   //   wide         breite Karte (.dialog-card.is-wide); className: weitere Klassen an der Karte
+  //   size         "xl": noch breiter (.dialog-card.is-xl, bis 880 px) für Import-Dialoge mit Vorschau-Tabelle
   //   onClose(reason)   nach dem Schließen; reason = "escape" | "backdrop" | "close" | "remove" | "route" | eigener Wert
   //   beforeClose(reason) → false hält den Dialog offen (z. B. ungespeicherte Eingaben); gilt nicht für close(…, {force:true})
   //   initialFocus Selektor, Element oder false; sonst [autofocus], erstes Feld, erstes bedienbares Element
@@ -245,7 +257,7 @@
     const overlay = document.createElement("div");
     overlay.className = "overlay" + (o.overlayClass ? " " + o.overlayClass : "");
     const card = document.createElement("div");
-    card.className = "dialog-card" + (o.wide ? " is-wide" : "") + (o.className ? " " + o.className : "");
+    card.className = "dialog-card" + (o.size === "xl" ? " is-xl" : o.wide ? " is-wide" : "") + (o.className ? " " + o.className : "");
     card.setAttribute("role", o.role === "alertdialog" ? "alertdialog" : "dialog");
     card.setAttribute("aria-modal", "true");
     if (typeof content === "string") card.innerHTML = content;
@@ -364,6 +376,7 @@
       if (ev.key !== "Escape" || ev.defaultPrevented) return;
       ev.preventDefault();
       ev.stopPropagation();
+      if (closeOpenMenu()) return;
       close("escape");
     }
     function close(reason, closeOptions) {
