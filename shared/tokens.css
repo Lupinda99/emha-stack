@@ -1006,7 +1006,11 @@ select:where(:hover:not(:disabled)) { border-color: var(--muted); }
     white-space: nowrap;
     overflow: hidden;
   }
-  /* Ein zu langer Text läuft vor dem Zeichen in die Feldfarbe aus, statt hart an dessen Rand abgeschnitten zu werden. */
+  /* Ein zu langer Text läuft vor dem Zeichen in die Feldfarbe aus, statt hart an dessen Rand abgeschnitten zu werden.
+     Die Fläche erbt die Hintergrundfarbe des Feldes selbst (nicht fest var(--bg)): Felder mit eigener Fläche
+     (Panel, Karte) oder durchsichtige wie tickets .ticket-props .fact-select zeigen so keinen fremden Streifen; der
+     Verlauf entsteht über die Maske. Ein durchsichtiges Feld nennt die Farbe dahinter in --select-fade (sonst läuft der
+     Text unter das Zeichen), z. B. tickets .ticket-props .fact-select: --select-fade: var(--card). */
   select:where(:not([multiple]):not([size]))::after {
     content: "";
     position: absolute;
@@ -1014,7 +1018,8 @@ select:where(:hover:not(:disabled)) { border-color: var(--muted); }
     right: 0;
     bottom: 0;
     width: calc(0.7rem + 16px + var(--space-2));
-    background: linear-gradient(to right, transparent, var(--bg) 0.5rem);
+    background-color: var(--select-fade, inherit);
+    mask-image: linear-gradient(to right, transparent, #000 0.5rem);
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
     pointer-events: none;
   }

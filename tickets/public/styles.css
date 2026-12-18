@@ -657,9 +657,11 @@
   padding-inline-start: 0.5rem;
   background-color: transparent;
   border-color: transparent;
+  /* Feld ist durchsichtig auf der Karte: langer Text blendet vor dem Pfeil in die Kartenfarbe aus (tokens.css). */
+  --select-fade: var(--card);
 }
 .ticket-props .fact-select:hover:not(:disabled),
-.ticket-props .fact-select:focus-visible { background-color: var(--bg); border-color: var(--control-border); }
+.ticket-props .fact-select:focus-visible { background-color: var(--bg); border-color: var(--control-border); --select-fade: var(--bg); }
 /* Schnellwahl der Dauer: leise Zahlen statt vier Kästen. */
 .act-quick .chip { background: transparent; border-color: transparent; color: var(--muted); }
 .act-quick .chip:hover { background: var(--accent-wash); border-color: transparent; color: var(--text); }

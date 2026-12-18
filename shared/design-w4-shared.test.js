@@ -146,6 +146,10 @@ test("Auswahlfeld (base-select): Zeichen sitzt absolut rechts, Text bekommt Plat
   assert.match(block, /padding-right: calc\(0\.7rem \+ 16px \+ var\(--space-2\)\) !important/);
   assert.match(block, /::picker-icon \{[^}]*position: absolute;[^}]*right: 0\.7rem/s);
   assert.match(block, /white-space: nowrap;\s*overflow: hidden;/);
+  // Ausblendfläche in der Farbe des Feldes selbst (erbt), nie fest var(--bg): durchsichtige/andersfarbige Felder
+  // (tickets .ticket-props .fact-select) zeigten sonst einen fremden Streifen. Hook --select-fade für durchsichtige.
+  assert.match(block, /::after \{[^}]*background-color: var\(--select-fade, inherit\);[^}]*mask-image: linear-gradient/s);
+  assert.doesNotMatch(block, /linear-gradient\([^)]*var\(--bg\)/);
 });
 
 test("Toast auf dem Handy: bei Werkzeug-Ansichten (.tool-input) oben unter der Kopfleiste, nie über dem Eingabeknopf", () => {
