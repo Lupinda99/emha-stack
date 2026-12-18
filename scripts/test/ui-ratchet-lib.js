@@ -40,8 +40,8 @@ const REGEX_BEFORE = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|instanceof
 
 /** JS-Kommentare entfernen, Strings, Vorlagen (samt ${…}) und Regex-Literale bleiben unangetastet.
  *  Ein Kleinst-Tokenizer: „/*“ in einem //-Kommentar oder in einem String („/api/*“) öffnet keinen Block.
- *  Nebenbei sammelt er den Inhalt aller Zeichenketten (ohne Anführungszeichen, ohne Code in ${…}, je
- *  Zeichenkette eine Zeile) in `strings` — für Zähler, die nur Text für Menschen prüfen. */
+ *  Nebenbei sammelt er den Inhalt aller Zeichenketten (ohne Anführungszeichen, ohne Code in ${…}) samt
+ *  Zeilennummer in `segs` — für Zähler, die nur Text für Menschen prüfen (humanText). */
 function scanJs(src) {
   let out = "";
   const segs = []; // { line, text } je Zeichenkette bzw. Vorlagen-Abschnitt
@@ -137,7 +137,7 @@ function scanJs(src) {
     out += c;
     i++;
   }
-  return { code: out, segs, strings: segs.map((x) => x.text).join("\n") };
+  return { code: out, segs };
 }
 const stripJsComments = (src) => scanJs(src).code;
 // Protokollzeilen (console.*, warnOnce, log.*) richten sich an den Betrieb, nicht an Nutzer der Oberfläche.
