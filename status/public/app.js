@@ -156,6 +156,8 @@ function awaitingFirstSignal(m) {
 function monitorStateBadge(m) {
   if (m.active === false || m.active === 0) return stateBadge("paused");
   if (awaitingFirstSignal(m)) return signed("–", "wartet auf erstes Signal", "");
+  // Ein Zustand je Monitor: bei „up“ mit Warnung steht „Warnung“, nicht „ok“ und „Warnung“ zugleich.
+  if (m.state.state === "up" && m.state.lastMeta?.warn) return signed("!", "Warnung", "st-warn");
   return stateBadge(m.state.state);
 }
 function severityBadge(severity) {
@@ -833,7 +835,7 @@ async function renderMonitors() {
       <th scope="row" data-label="Name"><a class="row-link" href="#/monitors?monitor=${m.id}">${escapeHtml(m.name)}</a>${m.active ? "" : ` <span class="badge">Pausiert</span>`}</th>
       <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
       <td data-label="Typ">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
-      <td data-label="Zustand">${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "st-warn")}` : ""}</td>
+      <td data-label="Zustand">${monitorStateBadge(m)}</td>
       <td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td>
       <td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td>
       <td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td>
@@ -1431,7 +1433,7 @@ async function openMonitorDetail(id) {
   const m = await api(`/api/monitors/${id}`);
   const overlay = openDialog(`
     <h2>${escapeHtml(m.name)}</h2>
-    <p>${monitorStateBadge(m)}${m.state.lastMeta?.warn ? ` <span class="badge st-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
+    <p>${monitorStateBadge(m)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
     <div class="table-wrap mt-3 mb-3 mx-0">${sparklineSvg(m.recentChecks)}</div>
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
