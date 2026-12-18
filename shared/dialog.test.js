@@ -275,6 +275,8 @@ test("invalidMessage: kleinster/größter Wert, Schrittweite, Länge und Format 
   assert.equal(invalidMessage("Adresse", { typeMismatch: true }, { type: "url" }), "„Adresse“ braucht eine vollständige Adresse mit https://.");
   assert.equal(invalidMessage("PLZ", { patternMismatch: true }, { title: "fünf Ziffern" }), "„PLZ“: fünf Ziffern.");
   assert.equal(invalidMessage("Menge", { badInput: true }, { type: "number" }), "„Menge“ ist keine Zahl.");
+  assert.equal(invalidMessage("Beginn", { badInput: true }, { type: "time" }), "„Beginn“ ist keine gültige Uhrzeit.");
+  assert.equal(invalidMessage("Tag", { badInput: true }, { type: "date" }), "„Tag“ ist kein gültiges Datum.");
   assert.equal(invalidMessage("", { rangeUnderflow: true }, { type: "number", min: "0" }), "Die Eingabe muss mindestens 0 sein.");
   // Eigene Meldung der App gewinnt, ohne Grenzwert bleibt der allgemeine Satz.
   assert.equal(invalidMessage("Name", { customError: true }, { validationMessage: "Name ist schon vergeben." }), "Name ist schon vergeben.");

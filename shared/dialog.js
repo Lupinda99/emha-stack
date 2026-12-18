@@ -933,7 +933,10 @@
     if (v.customError && a.validationMessage) return String(a.validationMessage);
     const zeichen = (n) => (Number(n) === 1 ? "1 Zeichen" : `${n} Zeichen`);
     const jetzt = a.valueLength != null ? ` (jetzt ${a.valueLength})` : "";
-    if (v.badInput) return isTemporal(a.type) ? `${who} ist kein gültiges Datum.` : `${who} ist keine Zahl.`;
+    if (v.badInput) {
+      if (a.type === "time") return `${who} ist keine gültige Uhrzeit.`;
+      return isTemporal(a.type) ? `${who} ist kein gültiges Datum.` : `${who} ist keine Zahl.`;
+    }
     if (v.rangeUnderflow && a.min != null && a.min !== "") {
       return `${who} muss ${isTemporal(a.type) ? "frühestens" : "mindestens"} ${limitText(a.min, a.type)} sein.`;
     }
