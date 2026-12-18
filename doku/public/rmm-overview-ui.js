@@ -252,7 +252,7 @@
     const v = PATCH_STATUS_VIEW[r.status] || PATCH_STATUS_VIEW.pending;
     const patching = r.device ? deviceHref(r.customerId, r.device, "patching") : `#/kunden/${r.customerId}`;
     const rules = rulesLink("patching", scopeOf(scope.level === "global" ? null : r.customerId));
-    const ident = [r.kb, r.category].filter(Boolean).join(" · ");
+    const ident = [kbLabel(r.kb), r.category].filter(Boolean).join(" · ");
     const sub = [r.status === "installed" && r.installedAt ? `am ${dateText(r.installedAt)}` : "", r.detail === "wartet auf Freigabe" ? "" : r.detail].filter(Boolean).join(" · ");
     return `<tr class="${v.st}"${menuAttrs([
       r.device && { label: "Patching des Geräts", href: patching },
@@ -281,7 +281,7 @@
   }
 
   function patchCsv(rows, scope) {
-    const cols = [["Update", (r) => r.title], ["KB", (r) => r.kb], ["Kategorie", (r) => r.category], ["Schwere", (r) => r.severityLabel || ""],
+    const cols = [["Update", (r) => r.title], ["KB", (r) => kbLabel(r.kb)], ["Kategorie", (r) => r.category], ["Schwere", (r) => r.severityLabel || ""],
       ["CVSS", (r) => (r.cvss == null ? "" : String(r.cvss))], ["Freigabe", (r) => r.approval], ["Veröffentlicht", (r) => (r.releasedAt ? dateText(r.releasedAt) : "")],
       ["Installiert", (r) => (r.installedAt ? dateText(r.installedAt) : "")], ["Gerät", (r) => r.deviceName], ["Kunde", (r) => r.customerName],
       ["Status", (r) => (PATCH_STATUS_VIEW[r.status] || {}).word || ""], ["Hinweis", (r) => r.detail]]

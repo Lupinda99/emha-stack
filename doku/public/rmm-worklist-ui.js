@@ -415,7 +415,7 @@ async function wlOpenAlarm(id) {
         ${a.detail ? `<dt>Detail</dt><dd>${escapeHtml(a.detail)}</dd>` : ""}
         ${a.assignee ? `<dt>Zuständig</dt><dd>${escapeHtml(a.assignee)}</dd>` : ""}
         ${data.incidentId ? `<dt>Vorfall</dt><dd><a href="#/rmm/vorfaelle/${data.incidentId}">Vorfall #${data.incidentId} öffnen</a></dd>` : ""}
-        ${(data.recentPatches || []).length ? `<dt>Zuletzt installiert</dt><dd>${data.recentPatches.map((p) => `${p.kb ? `KB${escapeHtml(p.kb)}` : escapeHtml(p.title)}, ${escapeHtml(wlAgeBetween(p.installed_at, a.opened_at))} vor dem Alarm`).join("<br>")}<div class="text-xs muted">Legt ein Update Geräte lahm: in Windows Update zurückhalten bzw. die Freigabe zurückziehen.</div></dd>` : ""}
+        ${(data.recentPatches || []).length ? `<dt>Zuletzt installiert</dt><dd>${data.recentPatches.map((p) => `${p.kb ? escapeHtml(kbLabel(p.kb)) : escapeHtml(p.title)}, ${escapeHtml(wlAgeBetween(p.installed_at, a.opened_at))} vor dem Alarm`).join("<br>")}<div class="text-xs muted">Legt ein Update Geräte lahm: in Windows Update zurückhalten bzw. die Freigabe zurückziehen.</div></dd>` : ""}
         ${a.note ? `<dt>Notiz</dt><dd>${escapeHtml(a.note)}<div class="text-xs muted">${escapeHtml(a.note_by || "")} ${escapeHtml(wlDateTime(a.note_at))}</div></dd>` : ""}
       </dl>
       <h3 class="m-0">Verlauf</h3>

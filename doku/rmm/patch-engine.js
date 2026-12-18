@@ -276,7 +276,7 @@ async function evaluateGates(db, { logAudit = null, now = new Date(), opts = pat
   }
   let held = 0;
   for (const [updateId, hits] of tripped) {
-    const label = hits[0].list[0].kb ? `KB${hits[0].list[0].kb}` : hits[0].list[0].title;
+    const label = hits[0].list[0].kb ? `KB${String(hits[0].list[0].kb).replace(/^KB/i, "")}` : hits[0].list[0].title;
     // Kunden, bei denen das Tor dieses Update schon anhält, zählen für „überall anhalten“ mit.
     const alreadyHeld = new Set(allHolds.filter((h) => !h.lifted_at && h.source === "gate" && h.update_id === updateId && h.customer_id !== null).map((h) => h.customer_id));
     for (const h of hits) alreadyHeld.add(h.customerId);
