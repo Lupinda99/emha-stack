@@ -16,17 +16,16 @@
     if (root && root.stack && typeof root.stack.appName === "function") return root.stack.appName(slug);
     return require("@emha/stack-core/app-names").appName(slug);
   }
-  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  // Am Satzanfang (start = true) groß beginnen.
+  const atStart = (s, start) => (start ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
   // „in der Dokumentation“ / „im Service Desk“; mit start = true am Satzanfang („In der Dokumentation“).
   function inApp(slug, start) {
-    const s = `${IN[slug] || "in der App"} ${nameOf(slug)}`;
-    return start ? cap(s) : s;
+    return atStart(`${IN[slug] || "in der App"} ${nameOf(slug)}`, start);
   }
   // „die App Monitoring“ (Nominativ/Akkusativ, passt zu jedem Namen); start = true: „Die App Monitoring“.
   function theApp(slug, start) {
-    const s = `die App ${nameOf(slug)}`;
-    return start ? cap(s) : s;
+    return atStart(`die App ${nameOf(slug)}`, start);
   }
 
   const api = { inApp, theApp };
