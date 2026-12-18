@@ -281,7 +281,7 @@
   const TEXT = {
     blocked: () => `${sourceName("pass")} ließ sich nicht öffnen: der Browser hat das neue Fenster blockiert. Erlaube Pop-ups für diese Seite und wähle „Per Einmal-Link teilen“ noch einmal. Es wurde nichts abgerufen.`,
     unavailable: () => `Die Übergabe an ${sourceName("pass")} ist hier nicht möglich. Es wurde nichts abgerufen.`,
-    timeout: () => `${sourceName("pass")} hat sich nicht gemeldet. Zeigt das neue Fenster eine Anmeldung oder „kein Zugriff“, fehlt dir der Zugang zu ${sourceName("pass")} – frag deine Administration. Sonst das Fenster schließen und noch einmal versuchen. Es wurde nichts abgerufen.`,
+    timeout: () => `${sourceName("pass")} hat sich nicht gemeldet. Musstest du dich im neuen Fenster neu anmelden, schließ es und klick noch einmal. Zeigt es „kein Zugriff“, fehlt dir der Zugang zu ${sourceName("pass")} – frag deine Administration. Es wurde nichts abgerufen.`,
     "no-permission": () => `In ${sourceName("pass")} fehlt dir das Recht, Einmal-Links zu erzeugen. Es wurde nichts abgerufen.`,
     "refused-unavailable": () => `${sourceName("pass")} konnte deine Rechte gerade nicht prüfen. Bitte gleich noch einmal versuchen. Es wurde nichts abgerufen.`,
     closed: () => `Übergabe abgebrochen: das Fenster von ${sourceName("pass")} wurde geschlossen.`,
