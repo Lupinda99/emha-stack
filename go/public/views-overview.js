@@ -21,17 +21,27 @@
       .join("") || `<p class="muted">Noch keine Treffer.</p>`;
     document.getElementById("ov-body").innerHTML = `
       ${W.statsWidgets(stats)}
-      <h3>Top-Träger</h3>
+      <h3>Meistgeklickt</h3>
       ${top}
-      <h3>Zuletzt</h3>
+      <h3>Zuletzt <span class="muted">· im gewählten Zeitraum</span></h3>
       <div id="live-slot">${stackText.loadingHtml()}</div>`;
-    loadLivePreview(document.getElementById("live-slot"));
+    loadLivePreview(document.getElementById("live-slot"), stats.range);
   };
 
-  async function loadLivePreview(el) {
+  // „Zuletzt“ folgt demselben Zeitraum wie die Kacheln darüber (WZ-13): /api/live liefert immer die
+  // neuesten Treffer ohne Zeitraum, die Auswahl auf die gewählte Spanne passiert hier.
+  function inRange(h, range) {
+    const t = new Date(h.occurred_at).getTime();
+    if (range && range.from && t < new Date(range.from).getTime()) return false;
+    if (range && range.to && t > new Date(range.to).getTime()) return false;
+    return true;
+  }
+
+  async function loadLivePreview(el, range) {
     try {
       const { items } = await g.api("GET", `/api/live${g._bots ? "?bots=1" : ""}`);
-      el.innerHTML = liveList(items.slice(0, 15));
+      const inside = items.filter((h) => inRange(h, range)).slice(0, 15);
+      el.innerHTML = inside.length ? liveList(inside) : `<p class="muted">Keine Treffer im gewählten Zeitraum.</p>`;
     } catch (err) {
       el.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     }

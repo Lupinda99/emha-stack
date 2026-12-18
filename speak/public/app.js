@@ -489,12 +489,14 @@ function fieldMissing(input, text) {
   stackDialog.fieldError(input.parentElement, text, input);
 }
 
+// Tab-Titel je Bereich („Erzeugen · Ansagen · Marke“): die H1 heißt auf jedem Reiter „Ansagen“.
+const SECTION_TITLES = { erzeugen: "Erzeugen", vorlagen: "Vorlagen", feiertage: "Feiertage", zweisprachig: "Zweisprachig", bibliothek: "Bibliothek", aussprache: "Aussprache-Wörterbuch", musik: "Musikbett-Bibliothek" };
 const PAGE_TABS = ["erzeugen", "vorlagen", "feiertage", "zweisprachig", "bibliothek"];
 function render() {
   const isTab = PAGE_TABS.includes(section);
   view.innerHTML = `
     <div class="view-header">
-      <div><h1>Ansagen</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets im Format der gewählten Telefonanlage.</p></div>
+      <div><h1 data-view-title="${escapeHtml(SECTION_TITLES[section] || "")}">Ansagen</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets im Format der gewählten Telefonanlage.</p></div>
       <div class="view-header-actions">
         <div class="more-menu">
           <button type="button" class="btn btn-secondary" id="speak-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="speak-more-dropdown">
@@ -589,11 +591,11 @@ function placeholderFormHtml() {
   const placeholders = extractPlaceholdersClient(tpl.body);
   if (placeholders.length === 0) return `<p class="muted">Diese Vorlage hat keine Platzhalter.</p>`;
   return `
-    <div class="placeholder-grid">
+    <div class="form-grid">
       ${placeholders
         .map(
           (p) => `
-        <div>
+        <div class="field">
           <label for="ph-${escapeHtml(p)}">${escapeHtml(p)}</label>
           <input type="text" id="ph-${escapeHtml(p)}" data-placeholder="${escapeHtml(p)}" value="${escapeHtml(templatePlaceholderValues[p] || "")}">
         </div>`
@@ -602,75 +604,137 @@ function placeholderFormHtml() {
     </div>`;
 }
 
+// Ergebnis eines Sets (Feiertage, Zweisprachig) im Werkzeug-Muster (WZ-02): Zähler im Kopf, „Als ZIP herunterladen“ als
+// Hauptaktion rechts, die erzeugten Dateien als Liste darunter.
+function setResultHtml(items, { zipHref, withLanguage }) {
+  const n = items.length;
+  const lang = (it) => (it.language === "de+en" ? "Deutsch + Englisch" : it.language === "en" ? "Englisch" : "Deutsch");
+  return `
+    <div class="tool-result-head">
+      <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub">${stackIcon("check", 12)} ${n} ${withLanguage ? (n === 1 ? "Datei" : "Dateien") : (n === 1 ? "Ansage" : "Ansagen")} erzeugt und in der Bibliothek gespeichert</span></div>
+      ${zipHref ? `<div class="tool-result-actions"><a class="btn btn-primary" href="${escapeHtml(zipHref)}">Als ZIP herunterladen</a></div>` : ""}
+    </div>
+    <div class="tool-result-body">
+      <ul class="tool-files">
+        ${items
+          .map(
+            (it) => `<li class="tool-file"><span class="tool-file-name">${escapeHtml(it.name)}</span>${withLanguage ? `<span class="tool-file-meta">${lang(it)}</span>` : ""}${
+              it.id ? `<span class="tool-file-actions"><a class="btn-icon is-outlined is-touch" href="/api/library/${escapeHtml(it.id)}/download" aria-label="${escapeHtml(it.name)} herunterladen" title="Herunterladen">${stackIcon("download", 16)}</a></span>` : ""
+            }</li>`
+          )
+          .join("")}
+      </ul>
+    </div>`;
+}
+
+// Feiertage/Zweisprachig behalten ihr breites Formular-Raster (kein .tool-input, das wäre eine Flex-Zeile): die zentrale
+// Regel „Eingabeknopf wird zweitrangig, solange das Ergebnis eine Hauptaktion zeigt“ greift dort nicht. Darum hier von
+// Hand, damit „Set erzeugen“ und „Als ZIP herunterladen“ nie gleichzeitig Hauptaktion sind.
+function syncSubmitEmphasis(btn, resultEl) {
+  const hasPrimary = !resultEl.hidden && !!resultEl.querySelector(".tool-result-actions > .btn-primary");
+  btn.classList.toggle("btn-primary", !hasPrimary);
+  btn.classList.toggle("btn-secondary", hasPrimary);
+}
+
+let lastObjectUrl = null;
+function fmtSize(bytes) {
+  if (!Number.isFinite(bytes)) return "";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1).replace(".", ",") + " KB";
+  return (bytes / 1024 / 1024).toFixed(1).replace(".", ",") + " MB";
+}
+
 function renderErzeugen(panel) {
   const preset = presetsById[currentPreset] || presetsById.generic;
+  // WZ-10: drei Blöcke (Text · Stimme und Ausgabe · Erweitert) in EINEM Eingabeformular, darunter das Ergebnis
+  // (WZ-02: .tool-input → .tool-result). ids und Handler der Felder sind unverändert.
   panel.innerHTML = `
-    <div class="tpl-picker">
-      <label for="tpl-select">Vorlage</label>
-      <select id="tpl-select">${templateOptionsHtml()}</select>
-    </div>
-    <div id="placeholder-form">${placeholderFormHtml()}</div>
+    <form id="speak-form" class="tool-input" data-form-layout="off">
+      <fieldset class="field-group speak-block">
+        <legend>Text</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="tpl-select">Vorlage</label>
+            <select id="tpl-select">${templateOptionsHtml()}</select>
+          </div>
+          <div id="placeholder-form">${placeholderFormHtml()}</div>
+          <div class="field">
+            <label for="sp-text">Ansagetext</label>
+            <textarea id="sp-text" rows="5" maxlength="2000" placeholder="Text für die Ansage …" required>${escapeHtml(currentText)}</textarea>
+            ${pauseInsertHtml("sp")}
+            <p class="muted cost-estimate" id="cost-estimate"></p>
+            <div id="sp-preview">${speechPreviewHtml(currentText)}</div>
+          </div>
+          <details class="fold speak-tips">
+            <summary>Tipps für sprechfertigen Text</summary>
+            <div class="fold-body"><ul>
+              <li>Zahlen und Uhrzeiten ausschreiben: "8:00" → "acht Uhr", "Mo–Fr" → "Montag bis Freitag"</li>
+              <li>Sinnblöcke mit Punkt statt Komma trennen, für natürlichere Pausen</li>
+              <li>E-Mail-Adressen vorlesbar schreiben: "info at firma punkt d-e"</li>
+              <li>Keine Bindestriche oder GROSSBUCHSTABEN zur Betonung — die Stimme interpretiert normale Satzzeichen besser</li>
+            </ul></div>
+          </details>
+        </div>
+      </fieldset>
 
-    <div class="field" id="engine-field">
-      <label for="engine-select">Anbieter</label>
-      <select id="engine-select">
-        ${azureAvailable ? `<option value="azure" ${engine === "azure" ? "selected" : ""}>Azure</option>` : ""}
-        ${elevenlabsAvailable ? `<option value="elevenlabs" ${engine === "elevenlabs" ? "selected" : ""}>ElevenLabs</option>` : ""}
-        <option value="piper" ${engine === "piper" ? "selected" : ""}>Piper (offline)</option>
-      </select>
-    </div>
-    <div id="engine-panel">
-    ${engineHintHtml()}
+      <fieldset class="field-group speak-block">
+        <legend>Stimme und Ausgabe</legend>
+        <div class="form-grid">
+          <div class="field" id="engine-field">
+            <label for="engine-select">Anbieter</label>
+            <select id="engine-select">
+              ${azureAvailable ? `<option value="azure" ${engine === "azure" ? "selected" : ""}>Azure</option>` : ""}
+              ${elevenlabsAvailable ? `<option value="elevenlabs" ${engine === "elevenlabs" ? "selected" : ""}>ElevenLabs</option>` : ""}
+              <option value="piper" ${engine === "piper" ? "selected" : ""}>Piper (offline)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sp-voice">Stimme</label>
+            <select id="sp-voice">${voiceOptionsHtml()}</select>
+          </div>
+          ${
+            engine === "elevenlabs" && elevenlabsModels.length
+              ? `<div class="field">
+                  <label for="sp-model">Modell</label>
+                  <select id="sp-model">${elevenlabsModels.map((m) => `<option value="${escapeHtml(m.key)}" ${m.key === elevenlabsModel ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}</select>
+                </div>`
+              : ""
+          }
+          <div class="field">
+            <label for="sp-preset">Telefonanlage</label>
+            <select id="sp-preset">${presetOptionsHtmlFor(currentPreset)}</select>
+            <p class="muted preset-hint">${escapeHtml(preset.hint)}</p>
+          </div>
+          <div id="engine-panel">${engineHintHtml()}</div>
+        </div>
+      </fieldset>
 
-    <details class="fold is-plain speak-tips">
-      <summary>Tipps für sprechfertigen Text</summary>
-      <div class="fold-body"><ul>
-        <li>Zahlen und Uhrzeiten ausschreiben: "8:00" → "acht Uhr", "Mo–Fr" → "Montag bis Freitag"</li>
-        <li>Sinnblöcke mit Punkt statt Komma trennen, für natürlichere Pausen</li>
-        <li>E-Mail-Adressen vorlesbar schreiben: "info at firma punkt d-e"</li>
-        <li>Keine Bindestriche oder GROSSBUCHSTABEN zur Betonung — die Stimme interpretiert normale Satzzeichen besser</li>
-      </ul></div>
-    </details>
-
-    <form id="speak-form">
-      <label for="sp-text">Ansagetext</label>
-      <textarea id="sp-text" rows="5" maxlength="2000" placeholder="Text für die Ansage …" required>${escapeHtml(currentText)}</textarea>
-      ${pauseInsertHtml("sp")}
-      <p class="muted cost-estimate" id="cost-estimate"></p>
-      <div id="sp-preview">${speechPreviewHtml(currentText)}</div>
-
-      <label for="sp-voice">Stimme</label>
-      <select id="sp-voice">${voiceOptionsHtml()}</select>
-
-      ${
-        engine === "elevenlabs" && elevenlabsModels.length
-          ? `<label for="sp-model">Modell</label>
-             <select id="sp-model">${elevenlabsModels.map((m) => `<option value="${escapeHtml(m.key)}" ${m.key === elevenlabsModel ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}</select>`
-          : ""
-      }
-
-      <label for="sp-preset">Telefonanlage</label>
-      <select id="sp-preset">${presetOptionsHtmlFor(currentPreset)}</select>
-      <p class="muted preset-hint">${escapeHtml(preset.hint)}</p>
-
-      ${
-        engine === "piper"
-          ? `<label for="sp-speed">Geschwindigkeit <span class="muted" id="speed-val">1.0×</span></label>
-             <input id="sp-speed" type="range" min="0.5" max="2" step="0.1" value="1">`
-          : ""
-      }
-
-      <label for="sp-volume">Lautstärke <span class="muted" id="volume-val">1.0×</span></label>
-      <input id="sp-volume" type="range" min="0.2" max="3" step="0.1" value="1">
-
-      ${preset.allowBitToggle ? `<label class="checkbox-row-single"><input type="checkbox" id="sp-8bit"> 8-bit statt 16-bit (nur für ältere TK-Anlagen)</label>` : ""}
+      <details class="fold speak-advanced">
+        <summary>Erweitert <span class="fold-count">Lautstärke${engine === "piper" ? ", Geschwindigkeit" : ""}${preset.allowBitToggle ? ", Bittiefe" : ""}</span></summary>
+        <div class="fold-body">
+          <div class="form-grid">
+            ${
+              engine === "piper"
+                ? `<div class="field">
+                    <label for="sp-speed">Geschwindigkeit <span class="muted" id="speed-val">1.0×</span></label>
+                    <input id="sp-speed" type="range" min="0.5" max="2" step="0.1" value="1">
+                  </div>`
+                : ""
+            }
+            <div class="field">
+              <label for="sp-volume">Lautstärke <span class="muted" id="volume-val">1.0×</span></label>
+              <input id="sp-volume" type="range" min="0.2" max="3" step="0.1" value="1">
+            </div>
+            ${preset.allowBitToggle ? `<label class="check"><input type="checkbox" id="sp-8bit"> 8-bit statt 16-bit (nur für ältere TK-Anlagen)</label>` : ""}
+          </div>
+        </div>
+      </details>
 
       ${musicFieldsHtml("sp", musicBedsGlobal)}
 
       <button type="submit" class="btn btn-primary" id="sp-submit">Erzeugen</button>
     </form>
-    <div id="speak-result"></div>
-    </div>
+    <section class="tool-result" id="speak-result" aria-live="polite" hidden></section>
   `;
 
   panel.querySelector("#engine-select").addEventListener("change", (ev) => {
@@ -744,7 +808,8 @@ function renderErzeugen(panel) {
     const resultEl = document.getElementById("speak-result");
     const submitBtn = document.getElementById("sp-submit");
     submitBtn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Erzeuge Sprachausgabe …</p>`;
+    resultEl.hidden = false;
+    resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>Ansage</h2></div></div><div class="tool-result-body"><p class="muted" role="status">Erzeuge Sprachausgabe …</p></div>`;
     try {
       const res = await fetch("/api/speak", {
         method: "POST",
@@ -754,35 +819,49 @@ function renderErzeugen(panel) {
       if (!res.ok) throw friendlyFetchError.httpError(res, await res.json().catch(() => ({})));
       lastGenerated = { text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, model, ...music };
       const blob = await res.blob();
+      if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
       const url = URL.createObjectURL(blob);
+      lastObjectUrl = url;
       const presetInfo = presetsById[presetId] || presetsById.generic;
+      // WZ-02: Ergebnis im Muster — Name und Größe im Kopf, Herunterladen als Hauptaktion rechts (der Knopf „Erzeugen“ wird
+      // dadurch von selbst zweitrangig), Player und Formatzusage darunter.
       resultEl.innerHTML = `
-        <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${escapeHtml(presetInfo.label)} · Format verifiziert</span></p>
-        <audio controls src="${url}" class="w-full mt-2"></audio>
-        <div class="cluster mt-3">
-          <a class="btn btn-ghost" id="dl-link">Herunterladen</a>
-          <button type="button" class="btn btn-ghost" id="save-lib-btn">In Bibliothek speichern</button>
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ansage</h2><span class="tool-result-sub">ansage.wav · ${escapeHtml(fmtSize(blob.size))}</span></div>
+          <div class="tool-result-actions">
+            <button type="button" class="btn btn-secondary" id="save-lib-btn">In Bibliothek speichern</button>
+            <a class="btn btn-primary" id="dl-link" download="ansage.wav">Herunterladen</a>
+          </div>
         </div>
-        <div id="save-lib-form"></div>
+        <div class="tool-result-body">
+          <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${escapeHtml(presetInfo.label)} · Format verifiziert</span></p>
+          <audio controls src="${url}" class="tool-player"></audio>
+          <div class="form-grid" id="save-lib-form"></div>
+        </div>
       `;
-      const a = document.getElementById("dl-link");
-      a.href = url;
-      a.download = "ansage.wav";
+      document.getElementById("dl-link").href = url;
 
       document.getElementById("save-lib-btn").addEventListener("click", () => {
         const formEl = document.getElementById("save-lib-form");
         formEl.innerHTML = `
-          <label for="lib-name">Name für die Bibliothek</label>
-          <input id="lib-name" type="text" placeholder="z.B. Warteschleife Support" maxlength="100" value="${escapeHtml(tplName || "")}">
-          <label for="lib-customer">Kunde (optional)</label>
-          <select id="lib-customer">
-            <option value="">Kein Kunde</option>
-            ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
-          </select>
-          <label for="lib-tags">Tags (optional)</label>
-          <input id="lib-tags" type="text" data-tag-input placeholder="z.B. support, Enter übernimmt">
-          <button type="button" class="btn btn-primary mt-2" id="lib-save-confirm">Speichern</button>
+          <div class="field">
+            <label for="lib-name">Name für die Bibliothek</label>
+            <input id="lib-name" type="text" placeholder="z.B. Warteschleife Support" maxlength="100" value="${escapeHtml(tplName || "")}">
+          </div>
+          <div class="field">
+            <label for="lib-customer">Kunde (optional)</label>
+            <select id="lib-customer">
+              <option value="">Kein Kunde</option>
+              ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="lib-tags">Tags (optional)</label>
+            <input id="lib-tags" type="text" data-tag-input placeholder="z.B. support, Enter übernimmt">
+          </div>
+          <div class="actions"><button type="button" class="btn btn-secondary" id="lib-save-confirm">Speichern</button></div>
         `;
+        document.getElementById("lib-name").focus();
         document.getElementById("lib-save-confirm").addEventListener("click", async () => {
           const nameInput = document.getElementById("lib-name");
           const name = nameInput.value.trim();
@@ -811,6 +890,7 @@ function renderErzeugen(panel) {
         });
       });
     } catch (err) {
+      resultEl.hidden = true;
       resultEl.innerHTML = "";
       stackDialog.fieldError(document.getElementById("speak-form"), friendlyFetchError(err));
     } finally {
@@ -838,12 +918,12 @@ function renderVorlagenSection(panel) {
             : (grouped[cat] || [])
                 .map(
                   (t) => `
-          <div class="tpl-item">
+          <div class="tpl-item" ${t.builtin ? "" : 'data-row-menu=""'}>
             <div class="tpl-item-info">
               <div class="tpl-item-name">${escapeHtml(t.name)}${t.builtin ? ` <span class="muted">(mitgeliefert)</span>` : ""}</div>
               <div class="muted tpl-item-body">${escapeHtml(t.body)}</div>
             </div>
-            ${t.builtin ? "" : `<button type="button" class="btn btn-danger tpl-delete" data-id="${t.id}">Löschen</button>`}
+            ${t.builtin ? "" : `<div class="tpl-item-actions">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger tpl-delete" data-id="${t.id}">Löschen</button></div></div>`}
           </div>`
                 )
                 .join("")
@@ -984,7 +1064,7 @@ function renderFeiertageSection(panel) {
 
       <button type="submit" class="btn btn-primary" id="hol-submit">Set erzeugen</button>
     </form>
-    <div id="holiday-result"></div>
+    <section class="tool-result" id="holiday-result" aria-live="polite" hidden></section>
   `;
 
   document.getElementById("hol-state").addEventListener("change", (ev) => {
@@ -1038,7 +1118,8 @@ function renderFeiertageSection(panel) {
     );
     if (!sure) return;
     btn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern …</p>`;
+    resultEl.hidden = false;
+    resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>Ergebnis</h2></div></div><div class="tool-result-body"><p class="muted" role="status">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern …</p></div>`;
     try {
       const res = await fetch("/api/holiday-sets", {
         method: "POST",
@@ -1059,17 +1140,15 @@ function renderFeiertageSection(panel) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw friendlyFetchError.httpError(res, data);
-      resultEl.innerHTML = `
-        <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${data.items.length} Ansage${data.items.length === 1 ? "" : "n"} erzeugt und in der Bibliothek gespeichert</span></p>
-        <div class="holiday-items">
-          ${data.items.map((it) => `<div class="library-item"><div class="library-item-info"><div class="library-item-name">${escapeHtml(it.name)}</div></div></div>`).join("")}
-        </div>`;
+      resultEl.innerHTML = setResultHtml(data.items, { zipHref: data.setId ? `/api/library/sets/${data.setId}/zip` : "", withLanguage: false });
       await reloadTags();
     } catch (err) {
+      resultEl.hidden = true;
       resultEl.innerHTML = "";
       stackDialog.fieldError(document.getElementById("holiday-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
+      syncSubmitEmphasis(btn, resultEl);
     }
   });
 
@@ -1150,7 +1229,7 @@ function renderZweisprachigSection(panel) {
 
       <button type="submit" class="btn btn-primary" id="bs-submit">Set erzeugen</button>
     </form>
-    <div id="bilingual-result"></div>
+    <section class="tool-result" id="bilingual-result" aria-live="polite" hidden></section>
   `;
 
   document.getElementById("bs-text-de").addEventListener("input", (ev) => {
@@ -1205,7 +1284,8 @@ function renderZweisprachigSection(panel) {
     }
     const music = readMusicFields(panel, "bs");
     btn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung) …</p>`;
+    resultEl.hidden = false;
+    resultEl.innerHTML = `<div class="tool-result-head"><div class="tool-result-title"><h2>Ergebnis</h2></div></div><div class="tool-result-body"><p class="muted" role="status">Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung) …</p></div>`;
     try {
       const res = await fetch("/api/bilingual-sets", {
         method: "POST",
@@ -1230,29 +1310,15 @@ function renderZweisprachigSection(panel) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw friendlyFetchError.httpError(res, data);
-      const zipLink = data.setId ? `<a class="btn btn-ghost" href="/api/library/sets/${data.setId}/zip">Als ZIP herunterladen</a>` : "";
-      resultEl.innerHTML = `
-        <p class="format-badge"><span class="badge st-ok">${stackIcon("check", 12)}${data.items.length} Datei${data.items.length === 1 ? "" : "en"} erzeugt und in der Bibliothek gespeichert</span></p>
-        <div class="holiday-items">
-          ${data.items
-            .map(
-              (it) => `
-            <div class="library-item">
-              <div class="library-item-info">
-                <div class="library-item-name">${escapeHtml(it.name)} <span class="muted">· ${it.language === "de+en" ? "Deutsch + Englisch" : it.language === "en" ? "Englisch" : "Deutsch"}</span></div>
-              </div>
-              <div class="library-item-actions"><a class="btn btn-ghost" href="/api/library/${it.id}/download">Herunterladen</a></div>
-            </div>`
-            )
-            .join("")}
-        </div>
-        <div class="mt-3">${zipLink}</div>`;
+      resultEl.innerHTML = setResultHtml(data.items, { zipHref: data.setId ? `/api/library/sets/${data.setId}/zip` : "", withLanguage: true });
       await reloadTags();
     } catch (err) {
+      resultEl.hidden = true;
       resultEl.innerHTML = "";
       stackDialog.fieldError(document.getElementById("bilingual-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
+      syncSubmitEmphasis(btn, resultEl);
     }
   });
 }
@@ -1271,11 +1337,11 @@ function pronunciationRowsHtml(entries) {
           ${entries
             .map(
               (e) => `
-            <tr>
+            <tr data-row-menu="">
               <td>${escapeHtml(e.word)}</td>
               <td>${escapeHtml(e.replacement)}</td>
               <td>${e.caseSensitive ? "✓ beachten" : "– egal"}</td>
-              <td><button type="button" class="btn btn-danger pron-delete" data-id="${e.id}">Löschen</button></td>
+              <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${e.word}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger pron-delete" data-id="${e.id}">Löschen</button></div></td>
             </tr>`
             )
             .join("")}
@@ -1370,14 +1436,14 @@ function musicBedRowsHtml(beds) {
   return beds
     .map(
       (b) => `
-    <div class="library-item" data-id="${b.id}">
+    <div class="library-item" data-id="${b.id}" data-row-menu="">
       <div class="library-item-info">
         <div class="library-item-name">${escapeHtml(b.name)}</div>
         <div class="muted">${b.duration_seconds ? Math.round(b.duration_seconds) + " s" : ""}</div>
         <audio controls src="/api/music-beds/${b.id}/audio" style="width:100%; max-width:320px; margin-top:var(--space-1);"></audio>
       </div>
       <div class="library-item-actions">
-        <button type="button" class="btn btn-danger music-delete" data-id="${b.id}">Löschen</button>
+        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${b.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger music-delete" data-id="${b.id}">Löschen</button></div>
       </div>
     </div>`
     )
@@ -1488,7 +1554,7 @@ function selectedCustomerCockpitLinkHtml() {
   const c = customers.find((x) => x.id === libFilters.customerId);
   const url = c && customerCockpitUrl(c.centralId);
   if (!url) return "";
-  return `<a class="btn btn-ghost" href="${escapeHtml(url)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`;
+  return `<a class="menu-item" role="menuitem" href="${escapeHtml(url)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`;
 }
 
 // "Inaktive anzeigen": Kunden im Papierkorb (active = 0) tauchen nirgends sonst mehr auf (siehe
@@ -1570,14 +1636,15 @@ async function reloadLibraryTrash() {
   el.innerHTML = items
     .map(
       (item) => `
-    <div class="library-item" data-id="${item.id}">
+    <div class="library-item" data-id="${item.id}" data-row-menu="">
       <div class="library-item-info">
         <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}</span>` : ""}</div>
         <div class="muted">Gelöscht am ${new Date(item.deleted_at).toLocaleString("de-DE")}</div>
       </div>
       <div class="library-item-actions">
-        <button type="button" class="btn btn-ghost lib-trash-restore" data-id="${item.id}">Wiederherstellen</button>
-        <button type="button" class="btn btn-danger lib-trash-purge" data-id="${item.id}">Endgültig löschen</button>
+        <button type="button" class="btn btn-secondary lib-trash-restore" data-id="${item.id}">Wiederherstellen</button>
+        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${item.name}`) : ""}
+        <div data-row-actions hidden><button type="button" class="btn-danger lib-trash-purge" data-id="${item.id}">Endgültig löschen</button></div>
       </div>
     </div>`
     )
@@ -1631,10 +1698,15 @@ function renderBibliothekSection(panel) {
     </div>
 
     <div class="toolbar lib-actions">
-      <button type="button" class="btn btn-ghost" id="lib-new-customer-btn">${stackIcon("plus")} Neuer Kunde</button>
-      <button type="button" class="btn btn-ghost" id="lib-item-trash-toggle">Papierkorb (Ansagen)</button>
-      ${libFilters.customerId && libFilters.customerId !== "none" ? `<a class="btn btn-ghost" href="/api/customers/${libFilters.customerId}/zip">Alle als ZIP herunterladen</a>` : ""}
-      ${selectedCustomerCockpitLinkHtml()}
+      <button type="button" class="btn btn-secondary" id="lib-new-customer-btn">${stackIcon("plus")} Neuer Kunde</button>
+      <div class="more-menu">
+        <button type="button" class="btn btn-ghost" id="lib-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="lib-more-dropdown">${stackIcon("more")} Mehr</button>
+        <div class="menu more-menu-list" id="lib-more-dropdown" role="menu" aria-label="Weitere Funktionen der Bibliothek" hidden>
+          <button type="button" class="menu-item" role="menuitem" id="lib-item-trash-toggle">Papierkorb (Ansagen)</button>
+          ${libFilters.customerId && libFilters.customerId !== "none" ? `<a class="menu-item" role="menuitem" href="/api/customers/${libFilters.customerId}/zip">Alle als ZIP herunterladen</a>` : ""}
+          ${selectedCustomerCockpitLinkHtml()}
+        </div>
+      </div>
       <label class="switch-line"><input type="checkbox" role="switch" id="lib-trashed-toggle"> <span id="lib-trashed-label">Inaktive anzeigen</span></label>
     </div>
     <div id="lib-new-customer-form"></div>
@@ -1700,7 +1772,7 @@ function renderLibraryList() {
   el.innerHTML = library
     .map(
       (item) => `
-    <div class="library-item" data-id="${item.id}">
+    <div class="library-item" data-id="${item.id}" data-row-menu="">
       <div class="library-item-info">
         <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}</span>` : ""}</div>
         <div class="muted">${escapeHtml(item.text.slice(0, 80))}${item.text.length > 80 ? "…" : ""}</div>
@@ -1708,10 +1780,13 @@ function renderLibraryList() {
         ${item.tags.length ? `<div class="tags lib-tags">${item.tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
       </div>
       <div class="library-item-actions">
-        ${item.versionCount > 1 ? `<button type="button" class="btn btn-ghost lib-versions" data-id="${item.id}">Versionen (${item.versionCount})</button>` : ""}
-        <button type="button" class="btn btn-ghost lib-newversion" data-id="${item.id}">Neue Version</button>
-        <a class="btn btn-ghost" href="/api/library/${item.id}/download">Herunterladen</a>
-        <button type="button" class="btn btn-danger lib-delete" data-id="${item.id}">Löschen</button>
+        <a class="btn btn-secondary" href="/api/library/${item.id}/download">Herunterladen</a>
+        ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${item.name}`) : ""}
+        <div data-row-actions hidden>
+          ${item.versionCount > 1 ? `<button type="button" class="lib-versions" data-id="${item.id}">Versionen (${item.versionCount})</button>` : ""}
+          <button type="button" class="lib-newversion" data-id="${item.id}">Neue Version</button>
+          <button type="button" class="btn-danger lib-delete" data-id="${item.id}">Löschen</button>
+        </div>
       </div>
       <div class="lib-versions-panel" id="versions-${item.id}"></div>
       <div class="lib-newversion-panel" id="newversion-${item.id}"></div>
@@ -1769,6 +1844,8 @@ function renderLibraryList() {
         <button type="button" class="btn btn-primary mt-2" id="nv-confirm-${item.id}">Neue Version erzeugen</button>
         <div id="nv-result-${item.id}"></div>`;
       panelEl.dataset.open = "1";
+      // Aufruf kommt aus dem Zeilenmenü (⋯), der Fokus läge sonst wieder auf ⋯ statt im neuen Textfeld.
+      document.getElementById(`nv-text-${item.id}`).focus();
       document.getElementById(`nv-confirm-${item.id}`).addEventListener("click", async () => {
         const text = document.getElementById(`nv-text-${item.id}`).value.trim();
         const resultEl = document.getElementById(`nv-result-${item.id}`);

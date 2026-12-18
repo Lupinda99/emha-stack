@@ -7,22 +7,15 @@
    Original, aus dem die gemeinsame Regel entstanden ist — hier stand sie also
    doppelt. */
 
-.eleven-hint { margin: 0 0 var(--space-3); }
+.eleven-hint { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
 
-/* Aufklappbare Hinweise: Zusammengeklappt, weil sie beim zweiten Mal stören — aber sichtbar vorhanden,
-   weil sie beim ersten Mal die Frage beantworten. Aussehen kommt von .fold.is-plain (tokens.css). */
-.speak-tips { margin-bottom: var(--space-4); }
+/* Erzeugen (WZ-10): ein Eingabeformular (.tool-input aus tokens.css) mit drei Blöcken — Text, Stimme und Ausgabe,
+   Erweitert. Das Formular ist eine Flex-Zeile; die Blöcke nehmen jeweils die volle Breite, der Knopf steht darunter. */
+#speak-form { row-gap: var(--space-5); }
+#speak-form > :where(.speak-block, .fold) { flex: 1 1 100%; min-width: 0; margin: 0; }
+/* Aufklappbare Hinweise (Tipps, Erweitert, Musikbett): ein Stil, die gerahmte .fold aus tokens.css. */
 .speak-tips ul { margin: 0; padding-left: 1.1rem; }
 .speak-tips li { margin-bottom: var(--space-1); }
-
-.checkbox-row-single {
-  display: flex !important;
-  align-items: center;
-  gap: var(--space-2);
-  font-weight: var(--fw-normal) !important;
-  cursor: pointer;
-  margin-top: var(--space-3) !important;
-}
 
 /* Das erzeugte Format ist eine Zusage an die Telefonanlage (WAV, mono, 8 kHz,
    16 bit) — deshalb als Zustandsetikett und nicht als grüner Fließtext. */
@@ -33,17 +26,9 @@
    shared/tokens.css: shared/form-layout.js fasst die nackten <label>+Feld-Folgen hier zu .field
    zusammen und setzt bei fünf oder mehr Feldern .form-grid. Regler kommen zentral aus tokens.css
    („Range-Regler"). */
-#speak-form .btn { margin-top: var(--space-4); }
-
-#speak-result { margin-top: var(--space-4); }
-#save-lib-form { margin-top: var(--space-3); }
-#save-lib-form label {
-  display: block;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  margin-bottom: 5px;
-}
-#save-lib-form input { width: 100%; }
+/* Ergebnis (WZ-02): Aussehen aus .tool-result (tokens.css); hier nur Abstand zur Eingabe. */
+#speak-result, #holiday-result, #bilingual-result { margin: var(--space-5) 0 0; padding-top: var(--space-5); border-top: 1px solid var(--border); }
+#save-lib-form:not(:empty) { margin-top: var(--space-4); }
 
 /* --- Bibliothek ----------------------------------------------------------- */
 .library-heading {
@@ -103,19 +88,11 @@
 .tpl-item-info { min-width: 0; }
 .tpl-item-name { font-weight: var(--fw-semibold); }
 .tpl-item-body { font-size: var(--fs-sm); margin-top: 2px; }
-#tpl-form label,
-#speak-form + #save-lib-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+#tpl-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
 #tpl-form select, #tpl-form input, #tpl-form textarea { width: 100%; }
 #tpl-form .btn { margin-top: var(--space-4); }
 
 /* --- Erzeugen: Vorlagen-Picker, Platzhalter, Preset, Kosten ------------------ */
-.tpl-picker label,
-#save-lib-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
-/* „Anbieter“ stand ohne Abstand unter der Vorlage (Platzhalterbereich dazwischen leer, Live-Prüfung Welle 3, 375 px). */
-#engine-field { margin-top: var(--space-3); }
-.tpl-picker select,
-#save-lib-form select,
-#save-lib-form input { width: 100%; }
 .placeholder-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -131,7 +108,7 @@
 /* Beschriftung/Breite kommen aus .field (Formular-Raster, siehe #speak-form oben). */
 #holiday-form .btn { margin-top: var(--space-4); }
 #holiday-preview { margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
-.holiday-items { margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+
 
 /* --- Bibliothek: Filterleiste -------------------------------------------------- */
 .lib-filters {
@@ -160,7 +137,6 @@
 
 /* --- Musikbett-Auswahl (Erzeugen, Feiertage, Zweisprachig) -------------------- */
 .fold-music { margin: var(--space-3) 0; }
-.fold-music > summary { color: var(--accent); }
 .fold-music .hint { margin: var(--space-2) 0; }
 .fold-music label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-2) 0 5px; }
 .fold-music select, .fold-music input { width: 100%; }
@@ -174,3 +150,15 @@
 #pron-form label, #music-upload-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
 #pron-form input, #music-upload-form input { width: 100%; max-width: 420px; }
 #pron-form .check { margin-top: var(--space-3); }
+
+/* Handy (375 px): Dateifeld und „Pause einfügen“ wie die übrigen Felder/Tippziele (iOS zoomt unter 16 px, Ziel mindestens 44 px). */
+@media (max-width: 640px) {
+  #music-file { font-size: 16px; }
+  .pause-insert-row .btn { min-height: 44px; }
+}
+/* Zeilenmenü „⋯“ der Aussprache-Tabelle (dort lag vorher eine Schaltfläche „Löschen“): auf der Handy-Karte setzt die
+   Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c, Gewicht 0,3,2) die zentrale 44-px-Breite zurück – hier mit
+   Gewicht 0,4,2 wieder 44 × 44 px. */
+@media (max-width: 640px), (pointer: coarse) {
+  .data-table tbody td.row-menu-cell > .btn-icon.row-menu-btn { min-width: 44px; min-height: 44px; }
+}
