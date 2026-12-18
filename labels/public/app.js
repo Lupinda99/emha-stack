@@ -226,7 +226,7 @@ function renumberRows() {
 function fieldRowHtml(type) {
   if (type === "wifi") {
     return `
-      <input type="text" class="f-ssid" placeholder="WLAN-Name (SSID)">
+      <input type="text" class="f-ssid" placeholder="WLAN-Name">
       <div class="input-with-actions">
         <input type="password" class="f-password mono" placeholder="Passwort" autocomplete="new-password">
         <button type="button" class="btn-icon pw-reveal-btn" title="Anzeigen" aria-label="Passwort anzeigen" aria-pressed="false">${EYE_ICON}</button>
@@ -796,7 +796,13 @@ async function downloadFile(res, fallbackFilename) {
   const url = URL.createObjectURL(blob);
   pdfDownloadLink.href = url;
   pdfDownloadLink.download = filename;
-  pdfDownloadLink.textContent = `${filename} erneut herunterladen`;
+  // Ergebnisbereich (WZ-02): Dateiname + Größe + Etikettenzahl im Kopf/Körper, „Erneut herunterladen“ rechts.
+  document.getElementById("pdf-result-sub").textContent = "✓ erzeugt und heruntergeladen";
+  document.getElementById("pdf-result-name").textContent = filename;
+  document.getElementById("pdf-result-meta").textContent = [
+    Number.isFinite(count) && count > 0 ? `${count} Etikett${count === 1 ? "" : "en"}` : "",
+    blob.size >= 1024 * 1024 ? (blob.size / (1024 * 1024)).toFixed(1) + " MB" : Math.max(1, Math.round(blob.size / 1024)) + " KB",
+  ].filter(Boolean).join(" · ");
   pdfResult.classList.remove("hidden");
   pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-Viewer in jedem Chrome (Policy "immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
   formStatus.textContent =
@@ -934,7 +940,7 @@ function renderRecent() {
     return;
   }
   el.innerHTML =
-    `<p class="muted" style="margin-top:var(--space-4)">Zuletzt erzeugt:</p>` +
+    `<h2>Zuletzt erzeugt</h2>` +
     `<div class="recent-chips">${recent
       .map((r, i) => `<button type="button" class="chip" data-i="${i}">${escapeHtml(recentSummary(r))}</button>`)
       .join("")}</div>`;
@@ -1520,6 +1526,8 @@ templateSaveBtn.addEventListener("click", async () => {
     formStatus.textContent = "Fehler: " + err.message;
   }
 });
+
+document.getElementById("template-import-btn").addEventListener("click", () => templateImportFile.click());
 
 templateImportFile.addEventListener("change", async () => {
   const file = templateImportFile.files[0];

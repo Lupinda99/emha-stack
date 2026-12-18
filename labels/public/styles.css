@@ -85,11 +85,9 @@
 .recent-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
 /* --- Art (Labeltyp) --------------------------------------------------------- */
-.type-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
-.type-picker label { font-size: var(--fs-sm); color: var(--muted); }
-#type-select { min-width: 260px; }
-#codetype-wrap { display: flex; align-items: center; gap: var(--space-2); }
-#codetype-select { min-width: 140px; }
+.type-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-3); }
+.type-picker > .field { flex: 1 1 16rem; min-width: 0; }
+.type-picker > #codetype-wrap { flex: 0 1 12rem; }
 #codetype-note { margin-top: calc(-1 * var(--space-2)); margin-bottom: var(--space-3); }
 
 #patch-fields { margin-top: var(--space-3); }
@@ -117,31 +115,45 @@
 #doku-device-rows { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
 
 /* --- Format & Kalibrierung -------------------------------------------------- */
-.format-picker { margin-top: var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.format-picker label { font-size: var(--fs-sm); color: var(--muted); }
-#format-select { min-width: 260px; }
-#outputformat-wrap { display: flex; align-items: center; gap: var(--space-2); }
-#outputformat-select { min-width: 140px; }
+.format-picker { margin-top: var(--space-4); display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.format-picker > .field { flex: 1 1 16rem; min-width: 0; }
+.format-picker > #outputformat-wrap { flex: 0 1 12rem; }
 .format-picker #format-note { flex-basis: 100%; margin: 0; }
+.format-picker > .check { flex-basis: 100%; }
 #calibration-wrap { margin-top: var(--space-3); }
 #calibration-wrap .label-row { align-items: flex-end; }
 #calibration-wrap input[type="number"] { width: 80px; }
 
 /* --- Vorlagen ----------------------------------------------------------------- */
-.template-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-#template-select { min-width: 220px; }
+.template-picker { display: flex; align-items: flex-end; gap: var(--space-2); }
+.template-picker > .field { flex: 1 1 auto; min-width: 0; }
+.template-picker > .more-menu { flex: none; }
 #template-active-note { margin-top: var(--space-2); }
 #template-save-panel { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 #template-save-panel .label-row { margin-top: 0; }
 #template-logo-note { margin-top: var(--space-2); }
 
-/* --- PDF-Ergebnis ----------------------------------------------------------- */
-#pdf-result { margin-top: var(--space-4); display: flex; align-items: center; gap: var(--space-2); }
+/* --- Ergebnis (WZ-02): Abstand zur Eingabe, die Zeile kommt aus shared/tokens.css (.tool-result, .tool-files) --- */
+#pdf-result { margin-top: var(--space-5); }
 
 /* Drei und mehr Felder in einer Zeile (WLAN: SSID + Passwort + Verschlüsselung)
    schrumpfen auf schmalen Schirmen unter ihre eigene Platzhalterbreite, statt
    den Umbruchpunkt je zu erreichen. Deshalb hier ausdrücklich untereinander —
    an einem echten 390px-Gerät nachgeprüft, nicht geraten. */
+/* WLAN-Zeile (WZ-11): Name, Passwort (breiter), Verschlüsselung, „versteckt“ und Entfernen in EINER Zeile statt
+   mit dem Rest in einer zweiten — die Mindestbreiten der Flex-Felder summierten sich auf über 760 px. Das Raster
+   gilt ab 641 px; darunter bricht die Zeile wie alle anderen um. Die Kopfzeile nutzt dieselben Spalten. */
+@media (min-width: 641px) {
+  .label-row-wifi,
+  .label-row-header[data-type="wifi"] {
+    display: grid;
+    grid-template-columns: minmax(7rem, 1fr) minmax(11rem, 1.4fr) 8rem auto 44px;
+    align-items: center;
+  }
+  .label-row.label-row-wifi > * { min-width: 0; }
+  .label-row.label-row-wifi > .row-checkbox { min-width: auto; }
+  .label-row-header[data-type="wifi"] > span:nth-child(2) { min-width: 0; }
+}
 @media (max-width: 560px) {
   .label-row { flex-direction: column; align-items: stretch; }
   .label-row input,
