@@ -22,16 +22,10 @@ const path = require("path");
 const KIT = require("@emha/stack-core/customer-export-kit");
 const { serviceFetch } = require("@emha/stack-core/service-auth");
 const { createZipWriter } = require("./zip");
+const { appName } = require("@emha/stack-core/app-names");
 
-const EXPORT_APPS = [
-  { slug: "tickets", label: "Service Desk (tickets)" },
-  { slug: "doku", label: "IT-Dokumentation (doku)" },
-  { slug: "know", label: "Wissen (know)" },
-  { slug: "runbooks", label: "Runbooks" },
-  { slug: "emergency", label: "Notfallhandbuch (emergency)" },
-  { slug: "share", label: "Dateiversand (share)" },
-  { slug: "status", label: "Monitoring (status)" },
-];
+// Anzeigenamen aus @emha/stack-core/app-names; das Kürzel steht in der Paketübersicht ohnehin als Ordnername davor.
+const EXPORT_APPS = ["tickets", "doku", "know", "runbooks", "emergency", "share", "status"].map((slug) => ({ slug, label: appName(slug) }));
 const TTL_MS = 24 * 3600 * 1000;
 const FRESH_MS = 7 * 24 * 3600 * 1000;
 const APP_TIMEOUT_MS = 180 * 1000;

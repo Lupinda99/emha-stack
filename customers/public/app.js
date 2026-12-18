@@ -222,13 +222,16 @@ function moreMenuHtml(extraGroups = [], manage = []) {
     ] },
     { label: "Verwaltung", items: [
       ...manage,
-      ...(mayReconcile() ? [{ href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" }] : []),
+      ...(reconcileShown() ? [{ href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" }] : []),
       // Nur Administratoren: der Reiter „Werkzeuge" in settings ist ihnen vorbehalten.
       ...(me.isAdmin && settingsHref() ? [{ href: settingsHref("kundenstamm"), text: "Einstellungen", hint: "zentral: Nummernkreis, Papierkorb-Frist, Tags" }] : []),
-      { href: "#/papierkorb", text: "Papierkorb", current: page === "papierkorb" },
+      // Wie serverseitig: wiederherstellen dürfen Kunden „deaktivieren“ und Ansprechpartner „Kontakte“ (lib/permissions.js),
+      // endgültig löschen nur Admins. Wer nichts davon darf, findet dort nichts zu tun (die Adresse #/papierkorb bleibt lesbar).
+      ...(can("customers.deaktivieren") || can("customers.kontakte") ? [{ href: "#/papierkorb", text: "Papierkorb", current: page === "papierkorb" }] : []),
     ] },
   ];
   const body = groups
+    .filter((g) => g.items.length)
     .map((g, i) => `${i ? '<div class="menu-sep" role="separator"></div>' : ""}<div class="menu-label" role="presentation">${escapeHtml(g.label)}</div>${g.items.map(menuItemHtml).join("")}`)
     .join("");
   return `<div class="more-menu">
@@ -1793,6 +1796,11 @@ function appUrl(slug) {
 function mayReconcile() {
   return !(me.abilities && me.abilities.abgleich === false);
 }
+// Im Menü, am Mehr-Knopf und im Hinweisstreifen nur für Admins: Ignorieren und „Erneut prüfen“ sind serverseitig
+// Admin-Sache (requireAdmin), alle anderen fänden dort nur eine Liste ohne Handlung. Die Seite #/abgleich selbst bleibt lesbar.
+function reconcileShown() {
+  return mayReconcile() && !!me.isAdmin;
+}
 
 async function renderReconcile() {
   if (!mayReconcile()) {
@@ -1925,14 +1933,14 @@ function updateReconcileCount(open) {
   // Auf der Kundenliste steht der Hinweis auch als Streifen über der Tabelle (TK-14): Wort statt nur Zahl am Mehr-Knopf.
   const strip = document.getElementById("reconcile-strip");
   if (strip) {
-    strip.hidden = !reconcileOpen || !mayReconcile();
+    strip.hidden = !reconcileOpen || !reconcileShown();
     const text = document.getElementById("reconcile-strip-text");
     if (text) text.textContent = `${reconcileOpen} ${reconcileOpen === 1 ? "offener Befund" : "offene Befunde"} im Abgleich`;
   }
 }
 
 async function loadReconcileCount() {
-  if (!mayReconcile()) return;
+  if (!reconcileShown()) return;
   try {
     updateReconcileCount((await api("/api/reconcile")).open);
   } catch { /* Zähler ist Beiwerk */ }

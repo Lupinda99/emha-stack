@@ -70,7 +70,7 @@ module.exports = function scopeMap(db) {
     { method: "GET", path: "/api/groups", class: "liste", note: "Katalog lesen ja, Zähler nur über sichtbare Kunden" },
     { method: "POST", path: "/api/groups", class: "nur-unbeschraenkt", note: "Gruppen verwalten: nur Unbeschränkte" },
     { method: "PATCH,DELETE", path: "/api/groups/:id", class: "nur-unbeschraenkt", note: "Gruppen verwalten: nur Unbeschränkte" },
-    { method: "PUT", path: "/api/customers/:id/groups", class: "nur-unbeschraenkt", note: "Gruppenzugehörigkeit speist die Kundenkreise anderer Konten (settings): nur Unbeschränkte" },
+    { method: "PUT", path: "/api/customers/:id/groups", class: "nur-unbeschraenkt", note: "Gruppenzugehörigkeit speist die Kundenkreise anderer Konten (Einstellungen): nur Unbeschränkte" },
 
     // --- Kunde im Pfad (R) --------------------------------------------------------------------------
     { method: "GET", path: "/api/customers/:id/logo", class: "kunde", customer: "id" },

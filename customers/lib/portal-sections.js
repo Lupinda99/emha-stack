@@ -8,9 +8,9 @@
 "use strict";
 
 const SECTIONS = [
-  { key: "status", label: "Status", hint: "Zustand der für das Portal markierten Monitore (status)" },
-  { key: "files", label: "Dateien", hint: "Freigaben aus dem Dateiversand und „Datei an uns senden“ (share)" },
-  { key: "devices", label: "Geräte", hint: "Geräteliste des Kunden mit Zustand, Updates, Alter und Garantie (doku)" },
+  { key: "status", label: "Status", hint: "Zustand der für das Portal markierten Monitore" },
+  { key: "files", label: "Dateien", hint: "Freigaben aus dem Dateiversand und „Datei an uns senden“" },
+  { key: "devices", label: "Geräte", hint: "Geräteliste des Kunden mit Zustand, Updates, Alter und Garantie" },
 ];
 const KEYS = SECTIONS.map((s) => s.key);
 const DEFAULT_JSON = JSON.stringify(Object.fromEntries(KEYS.map((k) => [k, false])));
