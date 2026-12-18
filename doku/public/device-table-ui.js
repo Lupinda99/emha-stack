@@ -604,7 +604,10 @@ function dtToolbarHtml() {
     <div class="list-toolbar-search"><input type="search" id="dt-search" placeholder="Name, IP, MAC, Tag …" title="${rmm ? "Name, IP, MAC, Seriennummer, Tag, Benutzer" : "Name, IP, MAC, Seriennummer, Tag"}" aria-label="Geräte suchen" value="${escapeHtml(s.filter)}"></div>
     <div class="list-toolbar-actions">
       ${mayWrite ? `<button type="button" class="btn btn-primary" id="dev-add-btn">Gerät anlegen</button>` : ""}
-      ${moreItems.length ? toolsMenuHtml(moreItems, { id: "dev-import", label: "Werkzeuge" }) : ""}
+      ${moreItems.length === 1 && moreItems[0].href
+        // Ein Menü mit einem einzigen Link (Lesende: nur „Compliance-Bericht“) ist ein Umweg: direkt als Knopf.
+        ? `<a class="btn btn-ghost" href="${escapeHtml(moreItems[0].href)}">${escapeHtml(moreItems[0].label)}</a>`
+        : moreItems.length ? toolsMenuHtml(moreItems, { id: "dev-import", label: "Werkzeuge" }) : ""}
       ${dtColumnCsvButtonsHtml()}
     </div>
   </div>`;
