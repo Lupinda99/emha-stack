@@ -46,7 +46,8 @@ function showTrashToast(message) {
 function trashDateTime(value) {
   if (!value) return "";
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("de-DE");
+  // Ohne Sekunden, TT.MM.JJJJ, HH:MM (gemeinsamer Formatierer).
+  return Number.isNaN(d.getTime()) ? "" : window.stackFormat.dateTime(d);
 }
 
 // customerId: Kunde, dessen Papierkorb gezeigt wird.
@@ -56,9 +57,9 @@ async function openTrashDialog(customerId, options) {
   const onRestored = (options && options.onRestored) || null;
   openDialog(`
     <h2>Papierkorb</h2>
-    <p class="muted">Gelöschte Geräte, Benutzer, Zugänge, Lizenzen, VLANs, Standorte (mit Netzwerkdaten
-       und WLANs), WLANs, Schränke, Schrankgeräte und Verbindungen dieses Kunden.
-       Einträge werden nach 30 Tagen endgültig gelöscht.</p>
+    <p class="muted">Hier liegen die in den Papierkorb gelegten Geräte, Benutzer, Zugänge, Lizenzen, VLANs, Standorte
+       (mit Netzwerkdaten und WLANs), WLANs, Schränke, Schrankgeräte und Verbindungen dieses Kunden.
+       Nach 30 Tagen werden sie endgültig gelöscht.</p>
     <div id="trash-body">${loadingTextHtml("Lädt Papierkorb …")}</div>
     <div class="actions"><button type="button" class="btn btn-ghost" id="trash-close">Schließen</button></div>`);
   document.getElementById("trash-close").addEventListener("click", closeDialog);
@@ -80,7 +81,7 @@ async function drawTrashList(customerId, onRestored) {
   if (!Array.isArray(rows) || rows.length === 0) {
     body.innerHTML = `<div class="empty-state">
         <h2>Papierkorb ist leer</h2>
-        <p>Gelöschte Einträge erscheinen hier und lassen sich 30 Tage lang zurückholen.</p>
+        <p>Was in den Papierkorb gelegt wird, erscheint hier und lässt sich 30 Tage lang wiederherstellen.</p>
       </div>`;
     return;
   }
@@ -90,7 +91,7 @@ async function drawTrashList(customerId, onRestored) {
       <li class="rel-item trash-item" data-id="${t.id}">
         <span class="badge">${escapeHtml(t.entity_label || t.table_name || "Eintrag")}</span>
         <strong class="trash-name">${escapeHtml(t.name || "(ohne Namen)")}</strong>
-        <span class="muted trash-meta">gelöscht ${escapeHtml(trashDateTime(t.deleted_at))}${
+        <span class="muted trash-meta">in den Papierkorb gelegt am ${escapeHtml(trashDateTime(t.deleted_at))}${
         t.deleted_by ? ` von ${escapeHtml(t.deleted_by)}` : ""
       }</span>
         ${
