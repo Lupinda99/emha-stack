@@ -78,6 +78,10 @@
 @media (max-width: 640px), (pointer: coarse) {
   /* Gewicht 0,4,2: die Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c) würde die Breite sonst zurücksetzen. */
   .sites-list tbody td.row-menu-cell > .btn-icon.delete-btn { min-width: 44px; min-height: 44px; }
-  /* Kopieren-Zeichen hinter dem Link: auch 44 px, sonst traf der Finger knapp darunter schon die Zeile der nächsten Website. */
+}
+
+/* Kopieren-Zeichen hinter dem Link: am Handy/mit Finger ebenfalls 44 px, sonst traf der Finger knapp darunter schon die Zeile
+   der nächsten Website (Live-Prüfung Welle 3). Gewicht wie beim Papierkorb-Knopf oben. */
+@media (max-width: 640px), (pointer: coarse) {
   .sites-list tbody td[data-card] .link-cell > .btn-icon.copy-text-btn { min-width: 44px; min-height: 44px; }
 }
