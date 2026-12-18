@@ -794,10 +794,15 @@ async function retryCreateUploads(r) {
   try {
     await runCreateUploads(r);
   } finally {
-    creating = false;
-    const again = document.getElementById("create-share-btn");
-    if (again) again.disabled = false;
+    finishCreating();
   }
+}
+
+// Ende von Anlegen bzw. Wiederholen: den Knopf neu suchen, ein Reiterwechsel kann ihn inzwischen ersetzt haben.
+function finishCreating() {
+  creating = false;
+  const btn = document.getElementById("create-share-btn");
+  if (btn) btn.disabled = false;
 }
 
 async function runCreateUploads(r) {
@@ -893,9 +898,7 @@ async function createShare() {
   try {
     if (lastCreate.rows.length) await runCreateUploads(lastCreate);
   } finally {
-    creating = false;
-    const again = document.getElementById("create-share-btn");
-    if (again) again.disabled = false;
+    finishCreating();
   }
 }
 
