@@ -159,6 +159,7 @@ const EXPORTS = {
   "customers-sync": ["createCustomerSync", "sqliteAdapter", "pgAdapter", "CustomersUnavailableError"],
   "stack-events": ["createEventEmitter", "sqliteOutbox", "pgOutbox", "validateEvent", "EVENT_TYPES"],
   "customer-automation": ["createCustomerAutomation", "decide", "normalizeTicketMode", "ticketModeFromLegacy", "TICKET_MODES"],
+  "public-page": ["publicPageHtml"],
   "assistant-handoff": ["validateAction", "sanitizeCatalog", "promptSection", "validateParams", "buildUrl", "resolveHandoff", "isHandoffKey", "APP_SLUGS"],
 };
 for (const [lib, names] of Object.entries(EXPORTS)) {

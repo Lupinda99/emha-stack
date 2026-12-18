@@ -136,3 +136,42 @@ test("Vorschau ID-R3: ?chrome=cable setzt Cookie und <html data-chrome>, ?chrome
   assert.ok(off.writes.some((w) => /^stack_chrome=; path=\/; max-age=0/.test(w)));
   assert.doesNotMatch(off.document.cookie, /stack_chrome/);
 });
+
+test("WZ-14: <html data-theme-auto> folgt ohne Wahl der Systemeinstellung, schreibt sie nie als Wahl ins Cookie, ein Klick gilt dauerhaft", () => {
+  function load({ auto, dark, cookie = null }) {
+    const window = {};
+    const dataset = {};
+    const listeners = [];
+    let mediaDark = dark;
+    const writes = [];
+    const document = {
+      get cookie() { return cookie ? "emha_theme=" + cookie : ""; },
+      set cookie(v) { writes.push(v); const m = /^emha_theme=(\w+)/.exec(v); if (m) cookie = m[1]; },
+      readyState: "complete",
+      documentElement: { dataset, hasAttribute: (n) => n === "data-theme-auto" && auto },
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: () => ({ setAttribute() {}, addEventListener() {} }),
+      head: { appendChild() {} },
+      addEventListener() {},
+      dispatchEvent() {},
+    };
+    const matchMedia = () => ({ get matches() { return mediaDark; }, addEventListener: (_t, f) => listeners.push(f) });
+    vm.runInNewContext(src, { window, document, matchMedia, location: { hostname: "app.example.test", search: "" }, localStorage: { getItem: () => null }, CustomEvent: class {} });
+    return { window, dataset, writes, listeners, setSystem: (v) => { mediaDark = v; listeners.forEach((f) => f()); } };
+  }
+  const sys = load({ auto: true, dark: true });
+  assert.equal(sys.dataset.theme, "dark", "System dunkel, keine Wahl: dunkel");
+  assert.equal(sys.writes.filter((w) => w.startsWith("emha_theme")).length, 0, "die Systemvorgabe wird nicht als Wahl gespeichert");
+  sys.setSystem(false);
+  assert.equal(sys.dataset.theme, undefined, "folgt dem Wechsel des Systems");
+  sys.window.stackTheme.set("dark");
+  assert.equal(sys.dataset.theme, "dark");
+  sys.setSystem(false);
+  assert.equal(sys.dataset.theme, "dark", "nach einer Wahl nicht mehr dem System");
+  assert.ok(sys.writes.some((w) => w.startsWith("emha_theme=dark")));
+
+  assert.equal(load({ auto: true, dark: true, cookie: "light" }).dataset.theme, undefined, "gespeicherte Wahl schlägt das System");
+  assert.equal(load({ auto: false, dark: true }).dataset.theme, undefined, "ohne data-theme-auto bleibt es hell");
+  assert.equal(load({ auto: true, dark: false }).dataset.theme, undefined);
+});

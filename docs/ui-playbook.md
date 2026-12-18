@@ -574,6 +574,15 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
 
 ## 7f. Endkunden-Seiten: Ausweg, „Gibt es nicht“, Titel (seit Design-Welle 4)
 
+**Gerüst und Thema (Welle 5, WZ-14).** Serverseitig gerenderte Endkunden-Seiten (share, pass, weitere) bauen ihr Gerüst mit
+`publicPageHtml()` aus `@emha/stack-core/public-page`: Wortmarke ÜBER der Karte (`.public-brand`), eine gemeinsame Karte
+(`.public-card`, 380 px, `.is-wide` 480 px, Radius und Schatten der normalen `.card`), Fuß `.public-foot` — keine Inline-Kopie
+mit eigenem Radius, kein Inline-`<style>`. Endkunden-Seiten tragen `<html data-theme-auto>`: `theme.js` folgt dann ohne
+gespeicherte Wahl der Systemeinstellung (`prefers-color-scheme`, auch bei späterem Wechsel); die Systemvorgabe wird nie als Wahl
+gespeichert, ein Klick auf einen Schalter oder das Cookie der Basisdomain gilt dauerhaft. Das Portal setzt es auf jeder Seite, die
+404-Seite für Endkunden (`sendNotFoundPage({ customer: true })`) ebenfalls. Seiten mit Konto (Kontomenü) haben den Schalter
+„Dunkles Design“ im Menü (Abschnitt 7), Endkunden-Seiten brauchen keinen.
+
 Öffentliche Seiten (Portal, status, share-Empfängerseite, pass-Landung) tragen `<html data-formal>`
 (Siezen) und haben `.view-header` mit H1. Drei Regeln, damit ein Endkunde nie in eine Sackgasse läuft:
 

@@ -45,7 +45,7 @@ test("sendNotFoundPage: Status 404, HTML, nicht zwischenspeichern, nicht indexie
 
 test("sendNotFoundPage: Sie-Form für Endkunden, Titel „… · Marke“, Rahmen wie die übrigen Endkunden-Seiten", () => {
   const html = notFoundPageHtml({ customer: true, brandName: "Muster IT" });
-  assert.match(html, /<html lang="de" data-formal data-no-title>/);
+  assert.match(html, /<html lang="de" data-formal data-theme-auto data-no-title>/);
   // Interne Fassung ohne data-formal (sonst bekämen gemeinsame Texte aus dialog.js die Sie-Form)
   assert.match(notFoundPageHtml({ brandName: "Muster IT" }), /<html lang="de" data-no-title>/);
   assert.match(html, /<title>Seite nicht gefunden · Muster IT<\/title>/);

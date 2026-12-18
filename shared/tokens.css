@@ -5238,3 +5238,35 @@ main.page-work {
 @media (max-width: 640px) {
   .btn > kbd { display: none; }
 }
+
+/* --- Endkunden-Seiten (WZ-14) ---------------------------------------------------------------------------------------
+   Abrufseiten von share und pass, Kundenportal-Anmeldung, 404 für Endkunden: eine Wortmarke ÜBER der Karte (nicht mehr
+   nur ein kleiner Fußtext) und eine gemeinsame Karte statt je einer Inline-Kopie mit eigenem Radius. Gerüst serverseitig:
+   @emha/stack-core/public-page (publicPageHtml). Hell/Dunkel nach Systemeinstellung: <html data-theme-auto> (theme.js),
+   bis die Person selbst wählt. Die Karte ist die normale .card (Radius, Rand, Schatten), nur mit fester Breite:
+     <div class="public-page"><div class="public-brand">Muster IT</div><main class="public-card">…</main><footer class="public-foot">…</footer></div> */
+.public-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+.public-brand { font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text); text-align: center; overflow-wrap: anywhere; }
+.public-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-6);
+}
+.public-card.is-wide { max-width: 480px; }
+.public-foot { color: var(--muted); font-size: var(--fs-xs); text-align: center; }
+@media (max-width: 640px) {
+  .public-card { padding: var(--space-5); }
+}

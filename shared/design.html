@@ -1220,6 +1220,21 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
        „Sie“, kein Kontomenü, kein Weg in den Stack, nie ein Hostname oder Markenname im Code. Eine solche Seite endet nie in
        einer Sackgasse — sie sagt, was der nächste Schritt ist.</p>
 
+    <h3 id="endkunden-geruest">Gerüst: Wortmarke über der Karte, hell/dunkel nach System</h3>
+    <p>Serverseitig gerenderte Seiten bauen ihr Gerüst mit <code>publicPageHtml()</code> aus
+       <code>@emha/stack-core/public-page</code> statt mit einer Inline-Kopie: <code>.public-page</code> (mittig, ganze Höhe) →
+       <code>.public-brand</code> (die Marke, ausgeschrieben, ÜBER der Karte) → <code>.public-card</code> (die normale Karte,
+       380 px, <code>.is-wide</code> 480 px) → <code>.public-foot</code>. <code>&lt;html data-theme-auto&gt;</code> lässt
+       <code>theme.js</code> der Systemeinstellung (<code>prefers-color-scheme</code>) folgen, bis jemand selbst wählt; die
+       Systemvorgabe wird nie als Wahl gespeichert. Das Portal setzt <code>data-theme-auto</code> auf jeder Seite.</p>
+    <div class="demo block">
+      <div class="public-page" style="min-height:0">
+        <div class="public-brand">Muster IT GmbH</div>
+        <div class="public-card"><h1>Passwort erforderlich</h1><p class="muted">So sieht die Karte der Abrufseiten aus.</p></div>
+        <div class="public-foot">Muster IT GmbH</div>
+      </div>
+    </div>
+
     <h3>Ausweg unter „Link nicht mehr gültig“</h3>
     <p>Den Block liefert <code>createCustomerExit()</code> aus <code>@emha/stack-core/customer-exit</code> als fertiges,
        entschärftes HTML: der Satz, darunter — nur wenn settings Firmendaten liefert — Telefon (tel-Link) und E-Mail, und nur

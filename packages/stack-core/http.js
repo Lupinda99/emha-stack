@@ -94,7 +94,7 @@ function notFoundPageHtml({ customer = false, brandName, title = "Seite nicht ge
   const brand = brandName == null ? brandNameOf() : String(brandName);
   const text = lead || (customer ? NOT_FOUND_TEXT.customer : NOT_FOUND_TEXT.staff);
   return `<!doctype html>
-<html lang="de"${customer ? " data-formal" : ""} data-no-title>
+<html lang="de"${customer ? " data-formal data-theme-auto" : ""} data-no-title>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

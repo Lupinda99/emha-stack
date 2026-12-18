@@ -88,8 +88,21 @@
       cookie = null;
     }
     const stored = cookie || ls;
-    return stored === "dark" ? "dark" : "light";
+    return stored === "dark" ? "dark" : stored === "light" ? "light" : null;
   }
+
+  // Endkunden-Seiten (WZ-14, Welle 5): <html data-theme-auto> — ohne gespeicherte Wahl folgt das Thema der Systemeinstellung
+  // (prefers-color-scheme), auch wenn sie sich später ändert. Eine Wahl (Cookie, oder ein Klick auf den Schalter) gilt
+  // dann dauerhaft; die Systemvorgabe selbst wird NIE als Wahl ins Cookie geschrieben. Alle anderen Seiten bleiben hell,
+  // bis jemand von Hand umschaltet.
+  const auto = document.documentElement.hasAttribute("data-theme-auto");
+  const systemDark = () => {
+    try {
+      return !!(typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
+    } catch {
+      return false;
+    }
+  };
 
   function applyTheme(theme) {
     const root = document.documentElement;
@@ -99,9 +112,11 @@
 
   // Sofort, noch während der <head> geparst wird. Ab hier steht das Thema fest,
   // bevor der Browser das erste Pixel zeichnen kann.
-  let current = readStoredTheme();
+  const storedTheme = readStoredTheme();
+  let followsSystem = auto && storedTheme === null;
+  let current = storedTheme || (followsSystem && systemDark() ? "dark" : "light");
   applyTheme(current);
-  setCookie(COOKIE_NAME, current);
+  if (!followsSystem) setCookie(COOKIE_NAME, current);
 
   // Tabellendichte (Design-Runde 2, 2026-09-28): dieselbe Mechanik wie das Thema — Cookie auf der
   // Basisdomain, Attribut am <html> noch im <head>, damit eine kompakte Liste nicht erst luftig
@@ -139,6 +154,7 @@
     const value = next === "dark" ? "dark" : "light";
     if (value === current) return current;
     current = value;
+    followsSystem = false; // ab jetzt eine echte Wahl
     setCookie(COOKIE_NAME, current);
     applyTheme(current);
     document.dispatchEvent(new CustomEvent("stack:theme", { detail: { theme: current } }));
@@ -149,6 +165,24 @@
     set: setTheme,
     toggle: () => setTheme(current === "dark" ? "light" : "dark"),
   };
+  // Folgt die Seite dem System, folgt sie auch dessen Wechsel (Abend, Einstellung) — bis jemand selbst wählt.
+  if (followsSystem && typeof matchMedia === "function") {
+    try {
+      const mq = matchMedia("(prefers-color-scheme: dark)");
+      const onSystem = () => {
+        if (!followsSystem) return;
+        const next = mq.matches ? "dark" : "light";
+        if (next === current) return;
+        current = next;
+        applyTheme(current);
+        document.dispatchEvent(new CustomEvent("stack:theme", { detail: { theme: current } }));
+      };
+      if (typeof mq.addEventListener === "function") mq.addEventListener("change", onSystem);
+      else if (typeof mq.addListener === "function") mq.addListener(onSystem);
+    } catch {
+      // Ohne matchMedia bleibt es beim Stand beim Laden.
+    }
+  }
 
   // Vorschau „kabelblaue Kopfleiste“ (ID-R3, Welle 5): KEINE Vorgabe. ?chrome=cable an der Adresse legt das Cookie
   // stack_chrome an (?chrome=off löscht es), <html data-chrome="cable"> schaltet die Gestaltung in app-shell.css

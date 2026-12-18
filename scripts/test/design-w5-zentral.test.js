@@ -147,3 +147,17 @@ test("RA-08: Anmeldung — jedes Passwortfeld hat das Auge (stackReveal), der Hi
   assert.match(read("authbrand", "index.html"), /\/shared\/copy\.js/);
   assert.doesNotMatch(app, /recovery|Zurücksetzen/i, "kein Wiederherstellungsablauf (Entscheidung Welle 5)");
 });
+
+// --- Endkunden-Seiten (WZ-14, zentraler Teil) -------------------------------------------------------
+test("WZ-14: Portal folgt dem System (data-theme-auto auf jeder Seite); .public-* im Katalog; Gerüst in stack-core", () => {
+  const dir = path.join(root, "portal", "public");
+  const ohne = fs.readdirSync(dir).filter((f) => f.endsWith(".html") && !/<html[^>]*data-theme-auto/.test(fs.readFileSync(path.join(dir, f), "utf8")));
+  assert.deepEqual(ohne, []);
+  const css = read("shared", "tokens.css");
+  const katalog = read("shared", "design.html");
+  for (const c of ["public-page", "public-brand", "public-card", "public-foot"]) {
+    assert.ok(new RegExp(`\\.${c}\\b`).test(css), `.${c} in tokens.css`);
+    assert.ok(katalog.includes(`.${c}`) || katalog.includes(`class="${c}`), `.${c} im Katalog`);
+  }
+  assert.match(read("packages", "stack-core", "public-page.js"), /data-theme-auto/);
+});
