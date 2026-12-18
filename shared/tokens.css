@@ -737,10 +737,6 @@ html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(-
   /* Re-Audit S4: endet die letzte Ebene auf ein bidi-neutrales Zeichen („)", „?", „…"), sprang es
      in der rtl-Zeile an den linken Rand. Ein LRM am Ende bindet es an den LTR-Text davor. */
   .view-header .crumb::after { content: "\200E"; }
-  /* Trefferfläche der Pfad-Links (W3-Nachzug): overflow: hidden schnitt das 44-px-::after von .crumb a (7b.6) auf
-     die Zeilenhöhe ab (15–19 px). 13 px Polster oben und unten weiten den Schneiderand auf ≥ 44 px, die gleich großen
-     negativen Ränder nehmen die Höhe wieder heraus – Zeile, Abstand zum Titel (2 px) und Bild bleiben. */
-  .view-header .crumb { padding-block: 13px; margin-top: -13px; margin-bottom: calc(2px - 13px); }
 }
 .view-header .crumb {
   color: var(--muted);
@@ -749,6 +745,15 @@ html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(-
 }
 .view-header .crumb a { color: var(--muted); }
 .view-header .crumb a:hover { color: var(--accent); }
+/* Trefferfläche der Pfad-Links (W3-Nachzug): overflow: hidden schnitt das 44-px-::after von .crumb a (7b.6) auf
+   die Zeilenhöhe ab (15–19 px). 13 px Polster oben und unten weiten den Schneiderand auf ≥ 44 px, die gleich großen
+   negativen Ränder nehmen die Höhe wieder heraus – Zeile, Abstand zum Titel (2 px) und Bild bleiben. Der Block steht
+   bewusst NACH der Grundregel (gleiches Gewicht, sonst gewänne margin-bottom: 2px). Ein <p class="crumb"> trägt aus
+   „.view-header p" oben var(--space-2); das bleibt erhalten. */
+@media (max-width: 640px) {
+  .view-header .crumb { padding-block: 13px; margin-top: -13px; margin-bottom: calc(2px - 13px); }
+  .view-header p.crumb { margin-top: calc(var(--space-2) - 13px); }
+}
 
 
 

@@ -220,14 +220,6 @@
   .filter-panel.is-open { display: flex; }
 }
 
-/* Handy: Pfad-Link („Kunden“) mit 44 px Trefferfläche. Der Pfad kürzt mit overflow: hidden, die Fläche muss deshalb im
-   Padding des Pfades selbst liegen; negative Ränder halten die Zeilenhöhe und den Abstand zum Titel unverändert. */
-@media (max-width: 640px) {
-  .view-header .crumb { padding-block: 13px; margin-block: -13px -3px; }
-  /* inline statt inline-block: ein atomares Inline-Element dreht in der rtl-Pfadzeile (shared 7c) die Reihenfolge („Abgleich / Kunden“). */
-  .view-header .crumb a { padding-block: 13px; }
-}
-
 /* Einrichtung am Handy (Kartenansicht): Schritt ohne Aktion bekommt keine leere Zeile „Aktionen“. */
 @media (max-width: 640px) {
   .data-table.is-cards.onboarding-table tbody td:empty { display: none; }
