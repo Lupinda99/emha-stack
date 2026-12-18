@@ -323,10 +323,10 @@
   // Rückgabe: das Panel-Element mit .close(reason, {force}) und .card (= das Panel selbst).
   //   const p = stackDialog.open(`<div class="sidepanel-head"><h2>Benutzer</h2>…</div>…`, { drawer: true, onClose });
   //   stackDialog.open(document.getElementById("assistant-panel"), { drawer: true, inPlace: true, label: "KI-Assistent" });
-  const drawerHandles = new WeakMap();
+  const openDrawers = new WeakSet();
   function openDrawer(content, o) {
     const inPlace = !!(o.inPlace && content && typeof content === "object" && content.nodeType === 1);
-    if (inPlace && drawerHandles.has(content)) {
+    if (inPlace && openDrawers.has(content)) {
       const first = initialFocusIn(content, o.initialFocus);
       if (first && typeof first.focus === "function") first.focus();
       return content;
@@ -374,7 +374,7 @@
       closed = true;
       const i = openDialogs.indexOf(panel);
       if (i >= 0) openDialogs.splice(i, 1);
-      drawerHandles.delete(panel);
+      openDrawers.delete(panel);
       panel.removeEventListener("keydown", onKeydown);
       const focusInside = panel.contains(document.activeElement);
       const focusNowhere = !document.activeElement || document.activeElement === document.body;
@@ -391,14 +391,14 @@
     panel.addEventListener("keydown", onKeydown);
     panel.close = close;
     panel.card = panel;
-    if (!inPlace) panel.remove = () => { close("remove", { force: true }); };
     if (inPlace) {
       panel.hidden = false;
       panel.classList.remove("hidden");
     } else {
+      panel.remove = () => { close("remove", { force: true }); };
       (o.container || document.body).appendChild(panel);
     }
-    drawerHandles.set(panel, close);
+    openDrawers.add(panel);
     openDialogs.push(panel);
     const first = initialFocusIn(panel, o.initialFocus);
     if (first && typeof first.focus === "function") first.focus();
@@ -928,6 +928,7 @@
     const v = validity || {};
     const a = attrs || {};
     const who = name ? `„${name}“` : "Die Eingabe";
+    const fallback = name ? `„${name}“ ist ungültig.` : "Eine Eingabe ist ungültig.";
     if (v.valueMissing) return name ? `„${name}“ fehlt.` : "Ein Pflichtfeld ist leer.";
     // Eigene Prüfung der App (setCustomValidity): ihr Text sagt genauer, was zu ändern ist.
     if (v.customError && a.validationMessage) return String(a.validationMessage);
@@ -948,7 +949,7 @@
       // Zeit- und Datumsfelder zählen step in Sekunden, Tagen, Wochen bzw. Monaten – nie als bloße Zahl nennen.
       if (isTemporal(a.type)) {
         const unit = stepUnit(Number(a.step), a.type);
-        return unit ? `${who} geht nur in Schritten von ${unit}${from}.` : (name ? `„${name}“ ist ungültig.` : "Eine Eingabe ist ungültig.");
+        return unit ? `${who} geht nur in Schritten von ${unit}${from}.` : fallback;
       }
       // „ganze Zahl“ nur, wenn auch die Schrittbasis (min) ganzzahlig ist; bei min="0.5" sind 0,5 / 1,5 … gültig.
       if (/^1$/.test(String(a.step)) && (a.min == null || a.min === "" || Number.isInteger(Number(a.min)))) return `${who} muss eine ganze Zahl sein.`;
@@ -962,7 +963,7 @@
     }
     // Muster (pattern): das title-Attribut beschreibt die erwartete Form.
     if (v.patternMismatch && a.title) return `${who}: ${String(a.title).replace(/\.?$/, ".")}`;
-    return name ? `„${name}“ ist ungültig.` : "Eine Eingabe ist ungültig.";
+    return fallback;
   }
 
   // In Node (Test shared/dialog.test.js) nur die reinen Helfer, ohne DOM.
