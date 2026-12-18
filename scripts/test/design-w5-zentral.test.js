@@ -96,7 +96,8 @@ test("ID-R2: .ident ist Mono in --fs-sm ohne Laufweite, im Katalog beschrieben; 
   assert.match(css, /\nh2 \{ font-size: var\(--fs-lg\)/);
   assert.match(css, /\nh3 \{ font-size: var\(--fs-md\)/);
   assert.match(css, /\nh4 \{ font-size: var\(--fs-base\)/);
-  assert.match(css, /\.view-header\.is-home h1 \{ font-size: var\(--fs-xl\); \}/);
+  // Startseite bleibt 32 px (Entscheidung Welle 3, Review Welle 5)
+  assert.match(css, /\.view-header\.is-home h1 \{ font-size: var\(--fs-2xl\);/);
 });
 
 test("ID-R2: keine Laufweite unter -0.02em in irgendeiner CSS-Datei (der alte -0.04em-Titel kehrt nicht zurück)", () => {

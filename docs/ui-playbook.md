@@ -12,9 +12,9 @@ niemand ein Problem zum zweiten Mal löst.
    (`shared/more-menu.js`) für Seltenes (Import/Export, Papierkorb …). Die Knöpfe stehen rechts im
    **Aktionen-Slot** `<div class="view-header-actions">` (siehe 1b).
    **Titelgröße** (seit Welle 3, ID-02): eine Stufe für alle App-Ansichten, `--fs-xl` (24 px), ohne `clamp()`
-   und ohne Sonder-Laufweite. Auch die Startseite des Dashboards (`.view-header.is-home`) steht seit Welle 5 (ID-R2) auf `--fs-xl`;
+   und ohne Sonder-Laufweite. Ausnahme bleibt nur die Startseite des Dashboards (`.view-header.is-home`, `--fs-2xl` = 32 px, Welle 3);
    der kompakte Kopf der Arbeitsfläche bleibt `--fs-lg` (1d). Titelleiter insgesamt: 24 / 20 / 17 / 15 / 14 / 12 px
-   (h1 bis h5, Meta), `--fs-2xl` ist die große Zahl, kein Titel. Keine eigene `font-size` am Titel in der App-CSS.
+   (h1 bis h5, Meta), `--fs-2xl` ist die große Zahl und der Titel der Startseite. Keine eigene `font-size` am Titel in der App-CSS.
 2. Darunter höchstens fünf Reiter (`.tabs`) für Tägliches — **immer direkt unter dem
    `.view-header`** (Geschwister, kein Zwischenelement), **nie in einer `.card`**. Reiter wechseln
    die Ansicht; in einer Karte sähen sie aus wie ein Teil dieser Karte.

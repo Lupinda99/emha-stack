@@ -690,13 +690,13 @@ html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(-
 /* Eine Titelgröße für App-Ansichten (W3 ID-02): --fs-xl (24 px) aus der Leiter, Laufweite wie jedes h1.
    Bis 2026-12 stand hier clamp(1.75rem, 3vw, 2.5rem) mit -0.04em: 40 px auf dem Desktop, außerhalb der
    Leiter, rund 50 px Höhe über jeder Liste. Titelleiter seit Welle 5 (ID-R2): 24 / 20 / 17 / 15 / 14 / 12 px
-   (--fs-xl, -lg, -md, -base, -sm, -xs) — auch die Startseite (`.view-header.is-home`) steht auf 24 px; --fs-2xl
-   ist die große Zahl, kein Titel. Der kompakte Kopf der Arbeitsfläche (.page-head, 11.2) bleibt bei --fs-lg. */
+   (--fs-xl, -lg, -md, -base, -sm, -xs). Ausnahme bleibt die Startseite des Dashboards (`.view-header.is-home`):
+   --fs-2xl (32 px), Entscheidung Welle 3. Der kompakte Kopf der Arbeitsfläche (.page-head, 11.2) bleibt bei --fs-lg. */
 .view-header h1 {
   margin: 0;
   font-size: var(--fs-xl);
 }
-.view-header.is-home h1 { font-size: var(--fs-xl); }
+.view-header.is-home h1 { font-size: var(--fs-2xl); letter-spacing: -0.02em; }
 .view-header p { max-width: 60ch; margin: var(--space-2) 0 0; color: var(--muted); }
 /* Aktionen-Slot: der Platz rechts im Kopf, an dem die Primäraktion der Ansicht steht
    („<Objekt> anlegen", SVG-Plus, .btn-primary) — daneben höchstens eine Sekundäraktion
