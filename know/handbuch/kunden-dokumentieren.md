@@ -125,6 +125,9 @@ beim Wechsel in einen anderen Tab wieder verdeckt.
 - Der Ausdruck der IT-Dokumentation zeigt Passwörter nur als „hinterlegt“. Eine Fassung mit
   Passwörtern gibt es über „Alles exportieren“ oder das Notfallblatt mit Passwörtern. Dafür brauchst
   du das Exportrecht, und der Verlauf vermerkt „Export mit Passwörtern“.
+- Ein Zugang lässt sich über das Zeilenmenü mit **Per Einmal-Link teilen** direkt an
+  [Passwörter](app:pass) geben, das daraus einen Einmal-Link für den Kunden macht (siehe
+  [Dateien und Passwörter übergeben](kapitel:dateien-und-passwoerter-uebergeben)).
 - In **Dokumente** gehören keine Passwörter. Dafür sind die Zugänge da.
 
 Beim Speichern prüft die Doku einige Felder: IP-Adressen (IPv4 oder IPv6, mehrere mit Komma,

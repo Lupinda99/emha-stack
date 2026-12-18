@@ -25,6 +25,19 @@ ob er schon abgerufen wurde, und kann ihn vorher widerrufen. Wann er abgerufen o
 wurde, bleibt noch 30 Tage als Nachweis sichtbar; ein schon abgerufener Link lässt sich nicht mehr
 widerrufen.
 
+**Aus einem Zugang der Dokumentation heraus:** In der [Dokumentation](app:doku) unter Kunde › IT-Doku ›
+Zugänge im Zeilenmenü (⋯ oder Rechtsklick) **Per Einmal-Link teilen** wählen. Der Eintrag steht nur bei
+Zugängen mit hinterlegtem Passwort und nur, wenn du Passwörter aufdecken darfst. Passwörter öffnet sich in
+einem neuen Fenster im Reiter Einmal-Link: das Passwort steht verdeckt im Feld (das Auge deckt es auf), die
+Bezeichnung ist der Name des Zugangs, darüber der Hinweis „Übernommen aus Dokumentation“. Gültigkeit und
+Abrufzahl prüfen, dann **Link erzeugen**; **Verwerfen** löscht den übernommenen Wert aus der Seite.
+Das Passwort wird erst geladen, wenn sich Passwörter gemeldet hat, und geht nie über die Adresse. Im
+Änderungsverlauf des Zugangs steht der Abruf wie ein Kopieren, mit dem Zusatz „für einen Einmal-Link an
+Passwörter übergeben“. Blockiert der Browser das neue Fenster, Pop-ups für die Dokumentation erlauben und
+den Eintrag noch einmal wählen. Fehlt dir in Passwörter das Recht, Einmal-Links anzulegen, oder meldet sich
+Passwörter nicht innerhalb einer Minute, sagt die Dokumentation es – abgerufen wurde dann nichts. Aus der
+Ticketakte gibt es diesen Weg nicht; dort den Zugang in der Dokumentation öffnen.
+
 Außerdem in Passwörter:
 
 - **Erzeugen**: Zufallspasswort, Passphrase oder aussprechbar, auch mehrere auf einmal. Das Ergebnis hat einen eigenen Kopf:
