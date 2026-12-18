@@ -68,11 +68,11 @@
     unlinked: "Verknüpfung gelöst", imported: "Importiert", "revoke-agents": "Agenten gesperrt", denied: "Abgelehnt", "enroll-denied": "Registrierung abgelehnt",
     "alert-reopened": "Alarm wieder geöffnet", "alert-escalated": "Alarm eskaliert", "alert-suppressed": "Alarm unterdrückt", "alert-ticket-failed": "Alarm: Ticket fehlgeschlagen",
     "alert-opened": "Alarm geöffnet", "alert-acknowledged": "Alarm bestätigt", "alert-resolved": "Alarm aufgelöst", "alert-escalation-stage": "Alarm: Eskalationsstufe",
-    "remote-session": "Fernsteuerung", "command-created": "Befehl angelegt", "command-cancelled": "Befehl abgebrochen", "command-cancel-result": "Befehl: Abbruch gemeldet",
-    "command-success": "Befehl erledigt", "command-failed": "Befehl fehlgeschlagen", "command-warning": "Befehl mit Warnung erledigt", "command-expired": "Befehl abgelaufen",
+    "remote-session": "Fernsteuerung", "command-created": "RMM-Befehl angelegt", "command-cancelled": "RMM-Befehl abgebrochen", "command-cancel-result": "Befehl: Abbruch gemeldet",
+    "command-success": "RMM-Befehl erledigt", "command-failed": "RMM-Befehl fehlgeschlagen", "command-warning": "RMM-Befehl mit Warnung erledigt", "command-expired": "RMM-Befehl abgelaufen",
     "update-installed": "Agent-Update installiert", "update-failed": "Agent-Update fehlgeschlagen",
     "signing-key-added": "Signierschlüssel registriert", "signing-key-revoked": "Signierschlüssel widerrufen", "trustlist-uploaded": "Vertrauensliste hochgeladen",
-    "command-signed": "Befehl signiert", "command-unsigned": "Befehl ohne Signatur freigegeben", "signature-rejected": "Signatur abgelehnt", "version-signed": "Version signiert",
+    "command-signed": "RMM-Befehl signiert", "command-unsigned": "RMM-Befehl ohne Signatur freigegeben", "signature-rejected": "Signatur abgelehnt", "version-signed": "Version signiert",
     // Datenübernahme der Agenten und Betrieb im Hintergrund.
     "intake-restart": "Eingang neu gestartet", "intake-gap": "Lücke im Eingang erkannt", "intake-restored": "Eingang wiederhergestellt",
     "automation-run-started": "Automatik gestartet", "canary-triggered": "Köder-Datei ausgelöst", "check-disabled": "Check ausgeschaltet",
@@ -260,7 +260,7 @@
     if (name) return `${esc(label ? label + " · " : "")}${esc(name)}`;
     if (!id) return esc(label);
     if (UUID.test(id)) return `<span title="${esc(id)}">${esc(label || "Eintrag")}</span>`;
-    if (/^\d+$/.test(id)) return esc((label || "Eintrag") + " Nr. " + id);
+    if (/^\d+$/.test(id) && (e.entityType === "customer" || e.entityType === "kunde" || e.entityType === "contact")) return esc(label + " Nr. " + id);
     return esc([label, id].filter(Boolean).join(" · "));
   }
   function rowsHtml(entries, { fmt, customers }) {

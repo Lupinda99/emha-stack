@@ -16,12 +16,11 @@ test("sites-admin: Domain-prüfen-Fehler geht über stackDialog.fieldError, nich
   assert.doesNotMatch(block, /resultEl\.textContent = err\.message/);
 });
 
-test("sites-admin: Seitenabstand gilt für #view und die 404-Seite (#main)", () => {
+test("sites-admin: Seitenabstand kommt aus tokens.css (main) für #view und die 404-Seite (#main), keine eigene Polsterung", () => {
+  // Eine eigene Regel „#view, #main { padding … }“ ließ die Überschrift höher stehen als in den anderen Apps (Live-Prüfung W3).
   const css = read("styles.css");
-  const m = css.match(/^([^\n{}]*)\{\s*padding:\s*var\(--space-5\) var\(--space-4\);?\s*\}/m);
-  assert.ok(m, "Abstandsregel fehlt");
-  const sel = m[1].split(",").map((x) => x.trim());
-  assert.ok(sel.includes("#view") && sel.includes("#main"));
+  assert.doesNotMatch(css, /^[^\n{}]*#(?:view|main)[^\n{}]*\{[^}]*padding/m, "keine eigene Seitenpolsterung");
   assert.match(read("404.html"), /<main[^>]*id="main"/);
   assert.match(read("404.html"), /styles\.css/);
+  assert.match(read("index.html"), /<main class="page-wide" id="view">/);
 });
