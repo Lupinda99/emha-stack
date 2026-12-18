@@ -1942,10 +1942,9 @@ async function loadReconcileCount() {
 async function renderImport() {
   view.innerHTML = `
     <div class="grid-two">
-      <section class="card">
+      ${can("customers.import") ? `<section class="card">
         <div class="card-head"><h2>CSV-Import</h2></div>
         <p class="muted">Eine Liste mit Kunden einlesen. Die Kopfzeile bestimmt die Spalten (Reihenfolge egal), Trennzeichen werden erkannt (Semikolon, Komma, Tabulator). Pflichtspalte ist <strong>Name</strong>. Kunden, die es dem Namen nach schon gibt, werden übersprungen — nie überschrieben.</p>
-        ${can("customers.import") ? `
         <form id="import-form" class="stack">
           ${csvDropHtml("im-file")}
           <p class="field-error form-error" hidden></p>
@@ -1953,10 +1952,10 @@ async function renderImport() {
             <button type="submit" class="btn btn-secondary" id="im-dry">Vorschau (nichts schreiben)</button>
             <button type="button" class="btn btn-primary" id="im-go" disabled>Importieren</button>
           </div>
-        </form>` : `<div class="callout callout-warn"><strong>Nur für Administratoren.</strong> Der Import legt Kunden für alle Apps an; dafür braucht es die Gruppe „admins“.</div>`}
+        </form>
         <p class="mt-4"><a href="/api/import/template.csv" download>${DOWNLOAD_ICON} Vorlage herunterladen</a></p>
         <div id="import-report"></div>
-      </section>
+      </section>` : ""}
       <section class="card">
         <div class="card-head"><h2>CSV-Export</h2></div>
         <p class="muted">Alle aktiven Kunden mit Anschrift, Tags und Notizen — UTF-8 mit BOM und Semikolon, also direkt in Excel zu öffnen. Gelöschte und zusammengeführte Kunden sind nicht enthalten.</p>

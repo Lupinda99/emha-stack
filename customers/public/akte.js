@@ -432,6 +432,14 @@ function wireContactTrash(root) {
 
 // --- Import/Export: Ansprechpartner ---------------------------------------------------------------------
 function contactsIoCardHtml() {
+  // Ohne Import-Recht nur der Export (die Seite heißt dann „Export“): kein Hinweis auf fehlende Rechte, keine Vorlage.
+  if (!can("customers.import")) {
+    return ability("kontakteExport") ? `<section class="card" id="contacts-io">
+    <div class="card-head"><h2>Ansprechpartner (CSV)</h2></div>
+    <p class="muted">Alle Ansprechpartner der sichtbaren Kunden als CSV-Datei.</p>
+    <p><a class="btn btn-secondary" href="/api/contacts/export.csv" download>${DOWNLOAD_ICON} Alle Ansprechpartner exportieren</a></p>
+  </section>` : "";
+  }
   return `<section class="card" id="contacts-io">
     <div class="card-head"><h2>Ansprechpartner (CSV)</h2></div>
     <p class="muted">Zuordnung über die Spalte <strong>Kundennummer</strong> (sonst <strong>Kunde</strong> = Name). Doppelte erkennt der Import an der E-Mail-Adresse, ohne Adresse am Namen. Der Portalzugang kommt nie aus einer Datei; Hauptkontakte werden nur gesetzt, wo der Kunde noch keinen hat.</p>
