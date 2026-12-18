@@ -175,7 +175,8 @@ Sie uns bitte ein Ticket.
 # Abmelden und Sicherheit
 
 - Nach **drei Tagen** ohne Nutzung, spätestens nach **14 Tagen**, melden wir Sie automatisch ab.
-- **„Abmelden“** beendet die Sitzung auf diesem Gerät, **„Auf allen Geräten abmelden“** überall.
+- **„Abmelden“** (oben rechts, auf jeder Seite) beendet die Sitzung auf diesem Gerät. **„Auf allen Geräten abmelden“** beendet
+  sie überall; den Knopf finden Sie unter **Mein Profil** im Abschnitt „Anmeldung“.
 - Wir fragen Sie **niemals** per Mail oder Telefon nach einem Anmeldelink. Leiten Sie ihn nicht
   weiter.
 - Verlässt ein Mitarbeiter Ihr Unternehmen, sagen Sie uns bitte Bescheid. Wir entziehen den Zugang

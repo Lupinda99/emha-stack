@@ -1312,7 +1312,7 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   die aktiven, nicht erholten `doku-rmm`-Alarme des Tickets (höchstens 50) an
   `POST <DOKU_URL>/api/internal/rmm/alert-ticket-closed` (Geheimnis `TICKETS_ALERTS_SECRET`,
   `lib/alerts.js closeSourceAlerts`, wirft nie) und schreibt das Ergebnis als interne Notiz
-  („n Alarm(e) in RMM (doku) aufgelöst“, „Bleibt offen: …“ für Sonderalarme, oder „nicht
+  („Ticket gelöst: n Alarm(e) in Dokumentation aufgelöst.“ — der Name ist der Anzeigename der App, nicht das Kürzel; „Bleibt offen: …“ für Sonderalarme, oder „nicht
   aufgelöst: …“ bei Fehlern). Auto-Lösen (ohne Menschen) löst den Rückkanal nicht aus.
 - **Sturmschutz:** mehr als N neue Alarm-Tickets je Kunde in M Minuten (Vorgabe 5 in 5) →
   weitere Alarme dieses Kunden landen als Notiz in EINEM Sammelticket „Alarmsturm bei …“

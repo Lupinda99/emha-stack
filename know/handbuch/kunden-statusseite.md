@@ -12,13 +12,22 @@ Mailserver, Zertifikate und Datensicherung. Auf Wunsch bekommen Sie dazu eine ei
 
 # Was die Seite zeigt
 
+- Ganz oben eine **Gesamtzeile** mit einem Satz zur Lage, als Zeichen und Wort („✓ Alle Dienste sind betriebsbereit.“,
+  „! Ein Dienst ist instabil.“, „✕ Ein Dienst ist gestört.“, „– Der Zustand der Dienste ist noch nicht bekannt.“).
 - **Jeden überwachten Dienst** mit seinem aktuellen Zustand, als Wort und Zeichen.
-- Einen **Verlaufsbalken über 90 Tage**: je Tag, ob alles lief oder es Störungen gab.
+- Einen **Verlaufsbalken über 90 Tage**: je Tag, ob alles lief oder es Störungen gab. Tage unter 99,5 % Verfügbarkeit sind
+  höher und **schraffiert** dargestellt, Tage ohne Daten niedriger; ein Satz unter dem Balken nennt, wie viele Tage
+  darunter lagen und wann zuletzt. Eine **Legende** unter der Liste erklärt die Stufen: „✓ ab 99,5 %“, „! 95 % bis unter
+  99,5 %“, „✕ unter 95 %“, „– keine Daten“.
 - **Aktuelle Störungen** mit ihrem Stand: *wird untersucht*, *Ursache erkannt*, *wird beobachtet*,
   *behoben*.
 - **Geplante Wartungen**, damit Sie wissen, wann etwas kurz nicht erreichbar ist.
 
 Oben steht Ihr Logo, unten auf Wunsch, wer die Überwachung betreut.
+
+Der Link ist die Zugangsberechtigung. Ist er unbekannt, zurückgezogen oder gehört er zu einem Kunden im Papierkorb,
+zeigt die Adresse immer dieselbe Seite „Seite nicht gefunden“ – ohne Hinweis, woran es liegt. Fragen Sie in diesem
+Fall bei uns nach einem aktuellen Link.
 
 # Wie Sie die Seite nutzen
 

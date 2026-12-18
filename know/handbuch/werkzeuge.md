@@ -46,6 +46,10 @@ Gespeichert wird nichts auf Dauer: bei Bild, Audio und Video bleibt die hochgela
 Download noch kurz gewählt (höchstens 30 Minuten), damit du ein zweites Format erzeugen oder einen
 abgebrochenen Download wiederholen kannst.
 
+Jedes Werkzeug trägt über der Überschrift den Rückweg „Umwandeln“ (Klick führt zur Startseite mit der Suche). Das Ergebnis
+steht in einer eigenen Karte; „Herunterladen“ sitzt rechts in deren Kopf. Bei den Schnellwerkzeugen füllt das Feld
+„Datum/Uhrzeit“ das Feld des Unix-Zeitstempels (und umgekehrt), jedes Ergebnis lässt sich mit einem Knopf kopieren.
+
 # Ansagen
 
 [Ansagen](app:speak) erzeugt Telefonansagen aus Text, als WAV passend für Telefonanlagen:
@@ -55,7 +59,12 @@ abgebrochenen Download wiederholen kannst.
 - Stimmen: lokal (nichts verlässt den Server) oder, falls eingerichtet, Online-Stimmen in höherer
   Qualität.
 - Pausen und ein Aussprache-Wörterbuch für Firmennamen, Musik unterlegen, zweisprachige Ansagen.
-- **Kunden-Bibliothek**: Ansagen je Kunde ablegen und als ZIP herunterladen.
+- **Kunden-Bibliothek**: Ansagen je Kunde ablegen. Nach dem Erzeugen steht „Herunterladen“ als Hauptknopf im Kopf des
+  Ergebnisses, „In Bibliothek speichern“ daneben. In der Bibliothek bleibt je Ansage „Herunterladen“ sichtbar;
+  „Neue Version“, „Versionen“ und „Löschen“ (in den Papierkorb, 30 Tage wiederherstellbar) liegen im Menü „⋯“ der
+  Ansage. Oben rechts in der Bibliothek führt „Mehr“ zum Papierkorb (Ansagen), zu „Alle als ZIP herunterladen“ (sobald ein
+  Kunde gewählt ist) und zu „Im Kundenstamm öffnen“. Aussprache-Wörterbuch und Musikbett-Bibliothek erreichst du über „Mehr“
+  oben rechts auf der Seite.
 
 Die fertige Datei spielst du von Hand in die Telefonanlage ein.
 
@@ -63,8 +72,10 @@ Die fertige Datei spielst du von Hand in die Telefonanlage ein.
 
 [Etiketten](app:labels) druckt QR- und Barcode-Etiketten: Asset, Kabel, Patchfeld, Seriennummer,
 WLAN-Zugang, Visitenkarte, Text. Als Serie mit fortlaufenden Nummern, per CSV oder direkt aus der
-Geräteseite der Dokumentation (Aktionen › Etikett drucken). Ausgabe als PDF, PNG oder für Zebra-Drucker. Vorlagen lassen sich
-speichern, eine Kalibrierseite hilft beim Ausrichten.
+Geräteseite der Dokumentation (Aktionen › Etikett drucken); die Geräte eines Kunden holst du auch in Etiketten selbst über
+**Mehr › Aus Dokumentation übernehmen**. Ausgabe als PDF, PNG oder für Zebra-Drucker. Vorlagen speicherst du mit „Als Vorlage
+speichern“; Laden, Duplizieren, Exportieren, Importieren und Löschen liegen im Menü „⋯“ neben der Vorlagenauswahl. Eine
+Kalibrierseite hilft beim Ausrichten.
 
 Der QR-Code eines Geräte-Etiketts trägt nur eine kurze, nichtssagende Adresse, keinen Namen und keine
 Zugangsdaten. Wer ihn scannt, meldet sich wie immer an und sieht die **Scan-Seite** des Geräts:
@@ -78,6 +89,9 @@ früheren langen Adresse funktionieren weiter.
 UTM-Parameter), ohne fremde Tracking-Dienste. Kampagnen fassen Links zusammen, die Live-Ansicht
 zeigt Aufrufe in Echtzeit. Links können ein Passwort, ein Ablaufdatum oder ein Klick-Limit haben.
 Lange Listen lädst du mit „Weitere laden“ nach. Beim Löschen eines Links gehen seine Aufrufe mit.
+Die Übersicht gilt für den gewählten Zeitraum: Kennzahlen, „Meistgeklickt“ (die Träger mit den meisten Klicks) und „Zuletzt“,
+die neuesten Aufrufe – auch diese Liste zeigt nur Treffer aus dem gewählten Zeitraum und nennt „Keine Treffer im gewählten
+Zeitraum“, wenn es dort keine gibt. Mit „Alles“ siehst du die letzten 15 ohne Zeitgrenze.
 Wie lange IP-Adressen, genaue Standorte und die Auswertung je Mailing-Empfänger aufbewahrt werden
 und den Datenschutztext legen Administratoren in den Einstellungen fest. Neue Installationen leeren
 diese Rohdaten nach **90 Tagen**: IP, Koordinaten, Geräte-Merkmale und Seitenverlauf werden
@@ -107,12 +121,14 @@ erscheint ein Hinweis unter „Heute“. „Jetzt prüfen“ am Link wartet nich
 [Websites](app:sites) verwaltet die Websites, die wir für Kunden bauen und hosten: Adresse unter
 unserer Domain oder auf der eigenen Domain des Kunden, optionaler Passwortschutz (etwa für eine
 Vorschau), Veröffentlichen per ZIP mit Rückkehr zur vorigen Fassung, Kontaktformular. Eigene
-Domain, Passwortschutz, Kontaktformular und Veröffentlichen stehen je Website unter „Verwalten“.
+Domain, Zugriffsschutz, Kontaktformular und Veröffentlichen stehen je Website im Seitenpanel: ein Klick auf die Zeile der
+Website öffnet es, jeder Bereich hat dort seinen Reiter.
 
-- **Löschen legt in den Papierkorb**: die Website ist sofort offline, lässt sich aber 30 Tage lang
+- **Löschen legt in den Papierkorb**: der Eintrag „In den Papierkorb legen“ steht im Menü „⋯“ der Zeile (als letzter, roter Eintrag, mit
+  Rückfrage). Die Website ist sofort offline, lässt sich aber 30 Tage lang
   wiederherstellen (solange Adresse und Domain nicht neu vergeben sind). Danach ist sie endgültig weg.
 - **Postfach**: jede Nachricht aus dem Kontaktformular liegt zusätzlich 90 Tage bei der Website
-  (Verwalten → Kontaktformular) — auch wenn der Mailversand gescheitert ist. „! nicht gemailt" in
+  (Zeile öffnen → Reiter Kontaktformular) — auch wenn der Mailversand gescheitert ist. „! nicht gemailt" in
   der Liste heißt: bitte selbst nachsehen und weitergeben.
 - **Protokoll** unten auf der Seite: wer wann angelegt, veröffentlicht, gelöscht oder
   wiederhergestellt hat.
