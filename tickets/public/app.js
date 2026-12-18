@@ -5932,7 +5932,7 @@ function alertSettingsHtml(a) {
   if (!a) return "";
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
-      <p class="muted">Monitoring, die Dokumentation (RMM) und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
+      ${introTextHtml("Monitoring, die Dokumentation (RMM) und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist.", "Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.")}
       <p>${a.intake ? '<span class="st-text st-ok is-quiet">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>
