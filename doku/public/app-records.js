@@ -706,6 +706,24 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           { label: "Onboarding-Checkliste", run: (item) => createItUserChecklist(item, "onboarding") },
         ]
       : [];
+  // „Per Einmal-Link teilen" (TX-04, shared/handover.js): nur bei Zugängen mit hinterlegtem Passwort, nur für wen
+  // es aufdecken darf und Passwörter (pass) benutzen darf – Quelle wie das Werkzeugmenü; ist das unbekannt, steht
+  // der Eintrag da und pass bzw. die Anmeldung sagt es. Der Wert kommt über den protokollierten Einzelabruf
+  // (Zweck „share") erst, wenn pass sich gemeldet hat, und geht nur per postMessage an das geöffnete pass-Fenster.
+  const canShareOnce = rt.key === "access-credentials" && !!meState.canViewSecrets && !!window.stackHandover;
+  if (canShareOnce) window.stackHandover.passAvailable();
+  function shareEntry(item) {
+    if (!canShareOnce || !item.has_secret || window.stackHandover.passAllowedNow() === false) return null;
+    return {
+      label: "Per Einmal-Link teilen",
+      run: () =>
+        window.stackHandover.shareToPass({
+          from: "doku",
+          label: item[rt.nameField] || rt.entityLabel,
+          reveal: () => revealSecret(`/api/${rt.key}/${item.id}/reveal`, "share"),
+        }),
+    };
+  }
   const state = listStateFor(rt.key);
   // Columns are the visible fields plus, for a taggable type, one synthetic "Tags" column. Sorting
   // is offered on everything except password columns (their displayed value is "••••••••" for
@@ -788,7 +806,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // Ohne Schreibrecht, Detailfelder und Einzelaktionen hätte das Zeilenmenü nichts zu zeigen — dann
   // auch kein „⋯", das ins Leere klickt.
   const rowMenuHasEntries =
-    meState.canWrite || compactFields.length > 0 || rowActions.length > 0 || rt.key === "users";
+    meState.canWrite || compactFields.length > 0 || rowActions.length > 0 || rt.key === "users" || canShareOnce;
   function recordNameHtml(item) {
     const label = escapeHtml(item[rt.nameField] || rt.entityLabel || "—");
     if (rt.key === "users") return `<button type="button" class="row-link rt-row-open">${label}</button>`;
@@ -1119,6 +1137,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         items: [
           meState.canWrite && editSeparately && { label: "Bearbeiten", run: () => openRecordDialog(item) },
           ...rowActions.map((a) => ({ label: a.label, run: () => a.run(item) })),
+          shareEntry(item),
           can("doku.delete") && { label: "In den Papierkorb", danger: true, run: () => trashRecord(item) },
         ],
       };

@@ -10,6 +10,10 @@ let secretMaxReadsN = 5;
 let secretPassphrase = "";
 let secretLastResult = null;
 let secretListFilter = "";
+// Übergabe aus Dokumentation/Service Desk (TX-04, shared/handover.js): { phase: "waiting"|"received"|"ended",
+// fromName, name?, multiline?, shown?, kind?, reason? } – nur Zustand der Anzeige; der Wert selbst steht wie jede
+// Eingabe nur in secretText (Speicher dieser Seite), nie in Adresse, Web-Storage oder Log.
+let secretHandover = null;
 // Muss zu MAX_READS_CAP in lib/secrets.js passen — der Server ist die eigentliche Grenze, das
 // hier ist nur die Eingabebeschränkung im Formular.
 const PASS_MAX_READS_CAP = 20;
@@ -40,7 +44,7 @@ function renderSecret() {
     <div class="card">
       <h2>Einmal-Geheimnis-Link</h2>
       <p class="muted">Verschlüsselt hier im Browser, bevor irgendetwas den Server erreicht. Der Schlüssel steht nur im Link selbst (nach dem #) — nicht auf dem Server, nicht in dieser Liste.</p>
-      <div id="secret-create"></div>
+      <div id="secret-create" class="stack stack-sm"></div>
       <div id="secret-result"></div>
       <div class="cluster" style="justify-content:space-between; align-items:baseline;">
         <h2>Meine Links</h2>
@@ -64,7 +68,22 @@ function renderSecret() {
 
 function renderSecretForm() {
   const wrap = document.getElementById("secret-create");
+  // Übernommener Wert (TX-04): verdeckt wie jedes Passwortfeld. Einzeilig als Passwortfeld mit Auge; mehrzeilig
+  // (ein Passwortfeld verlöre die Zeilenumbrüche) erst nach „Anzeigen“ im normalen Textfeld.
+  const handed = !!secretHandover && secretHandover.phase === "received";
+  const maskedMulti = handed && secretHandover.multiline && !secretHandover.shown;
+  const textField = !handed
+    ? `<textarea id="secret-text" rows="3" class="mono">${escapeHtml(secretText)}</textarea>`
+    : maskedMulti
+      ? `<div class="cluster"><span class="mono" id="secret-text-masked">••••••••</span><span class="muted">mehrzeilig, verdeckt</span><button type="button" class="btn btn-ghost btn-sm" id="secret-text-show">Anzeigen</button></div>`
+      : secretHandover.multiline
+        ? `<textarea id="secret-text" rows="3" class="mono"></textarea>`
+        : `<div class="input-with-actions">
+            <input id="secret-text" type="password" class="mono" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+            <button type="button" class="btn-icon" id="secret-text-reveal" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
+          </div>`;
   wrap.innerHTML = `
+    <div class="callout" id="secret-handover" role="status" hidden></div>
     <div class="tool-input">
       <div class="field">
         <label for="secret-label">Bezeichnung <span aria-hidden="true">*</span></label>
@@ -72,8 +91,8 @@ function renderSecretForm() {
         <p class="hint">Damit findest du den Link später in „Meine Links" wieder — steht nicht im Link selbst und geht nicht an den Empfänger.</p>
       </div>
       <div class="field">
-        <label for="secret-text">Text / Passwort</label>
-        <textarea id="secret-text" rows="3" class="mono">${escapeHtml(secretText)}</textarea>
+        <label${maskedMulti ? "" : ' for="secret-text"'}>Text / Passwort</label>
+        ${textField}
       </div>
       <button type="button" class="btn btn-primary" id="secret-create-btn" data-perm="pass.anlegen">Link erzeugen</button>
     </div>
@@ -106,7 +125,22 @@ function renderSecretForm() {
     </details>`;
 
   document.getElementById("secret-label").addEventListener("input", (ev) => (secretLabel = ev.target.value));
-  document.getElementById("secret-text").addEventListener("input", (ev) => (secretText = ev.target.value));
+  const textEl = document.getElementById("secret-text");
+  if (textEl) {
+    if (handed) textEl.value = secretText; // als Eigenschaft, nicht ins Markup geschrieben
+    textEl.addEventListener("input", (ev) => (secretText = ev.target.value));
+  }
+  const textReveal = document.getElementById("secret-text-reveal");
+  if (textReveal && textEl) stackReveal(textReveal, textEl);
+  const textShow = document.getElementById("secret-text-show");
+  if (textShow) {
+    textShow.addEventListener("click", () => {
+      secretHandover.shown = true;
+      renderSecretForm();
+      document.getElementById("secret-text")?.focus();
+    });
+  }
+  renderHandoverNotice();
   document.getElementById("secret-ttl").addEventListener("change", (ev) => (secretTtl = ev.target.value));
   document.getElementById("secret-reads-mode").addEventListener("change", (ev) => {
     secretMaxReadsMode = ev.target.value;
@@ -153,6 +187,7 @@ async function createSecretLink() {
     secretText = "";
     secretLabel = "";
     secretPassphrase = "";
+    secretHandover = null;
     renderSecretForm();
     renderSecretResult();
     loadSecretList();
@@ -240,6 +275,122 @@ async function loadSecretList() {
   } catch (e) {
     if (listEl) listEl.innerHTML = `<p class="empty-state">Verlauf konnte nicht geladen werden.</p>`;
   }
+}
+
+// --- Übergabe aus Dokumentation/Service Desk (TX-04) ---------------------------------------------------------
+// shared/handover.js prüft Ursprung, Quelle, Nonce, Form und Länge und nimmt genau EINE Nachricht an. Hier nur die
+// Anzeige: Hinweis über dem Formular (Name als Text, nie als HTML), „Verwerfen“ löscht den Wert sofort. Ein Link
+// entsteht nur über „Link erzeugen“.
+const HANDOVER_END_TEXT = {
+  "refused:no-permission": "Dir fehlt das Recht, Einmal-Links zu erzeugen. Es wurde nichts übernommen.",
+  "refused:unavailable": "Deine Rechte ließen sich gerade nicht prüfen. Es wurde nichts übernommen – bitte die Übergabe noch einmal starten.",
+  "aborted:reveal-failed": "Das Passwort konnte dort nicht abgerufen werden. Es wurde nichts übernommen; der Grund steht im anderen Fenster.",
+  "aborted:empty": "Bei diesem Zugang ist kein Passwort hinterlegt. Es wurde nichts übernommen.",
+  "aborted:too-long": "Der Wert ist zu lang für einen Einmal-Link. Es wurde nichts übernommen.",
+  "aborted:timeout": "Die Übergabe hat zu lange gedauert. Es wurde nichts übernommen – bitte noch einmal „Per Einmal-Link teilen“ wählen.",
+  timeout: "Die Übergabe kam nicht an. Es wurde nichts übernommen – bitte noch einmal „Per Einmal-Link teilen“ wählen.",
+  "no-opener": "Diese Seite wurde nicht aus dem Fenster mit dem Zugang geöffnet. Es gibt nichts zu übernehmen – bitte dort „Per Einmal-Link teilen“ wählen.",
+};
+
+function renderHandoverNotice() {
+  const box = document.getElementById("secret-handover");
+  if (!box) return;
+  const h = secretHandover;
+  box.replaceChildren();
+  box.className = "callout";
+  if (!h) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const line = document.createElement("p");
+  line.className = "m-0";
+  if (h.phase === "waiting") {
+    line.textContent = `Übernahme aus ${h.fromName} läuft …`;
+    box.append(line);
+    return;
+  }
+  const row = document.createElement("div");
+  row.className = "cluster justify-between";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "btn btn-ghost btn-sm";
+  if (h.phase === "received") {
+    const strong = document.createElement("strong");
+    strong.textContent = h.name || "(ohne Namen)";
+    line.append(`Übernommen aus ${h.fromName}: `, strong);
+    const hint = document.createElement("p");
+    hint.className = "hint m-0";
+    hint.textContent = "Prüfe Gültigkeit und Abrufzahl, dann „Link erzeugen“. Verwerfen löscht den Wert aus dieser Seite.";
+    const text = document.createElement("div");
+    text.append(line, hint);
+    btn.id = "secret-handover-discard";
+    btn.textContent = "Verwerfen";
+    btn.addEventListener("click", discardHandover);
+    row.append(text, btn);
+    box.append(row);
+    return;
+  }
+  box.classList.add("callout-warn");
+  const key = h.reason ? `${h.kind}:${h.reason}` : h.kind;
+  line.textContent = `Nicht übernommen aus ${h.fromName}: ${HANDOVER_END_TEXT[key] || HANDOVER_END_TEXT.timeout}`;
+  btn.id = "secret-handover-dismiss";
+  btn.textContent = "Ausblenden";
+  btn.addEventListener("click", () => {
+    secretHandover = null;
+    renderHandoverNotice();
+  });
+  row.append(line, btn);
+  box.append(row);
+}
+
+function discardHandover() {
+  secretText = "";
+  secretLabel = "";
+  secretHandover = null;
+  renderSecretForm();
+  document.getElementById("secret-label")?.focus();
+  stackDialog.notice("Übernommenen Wert verworfen.");
+}
+
+function refreshHandoverView() {
+  if (document.getElementById("secret-create")) renderSecretForm();
+}
+
+if (window.stackHandover) {
+  window.stackHandover.receive({
+    // Recht „Einmal-Links anlegen“ wie der Server (POST /api/secrets); ohne Auskunft: nicht übernehmen.
+    checkPermission: async () => {
+      try {
+        const res = await fetch("/api/me");
+        if (!res.ok) return "unavailable";
+        const me = await res.json();
+        return Array.isArray(me.permissions) && me.permissions.includes("pass.anlegen") ? true : "no-permission";
+      } catch {
+        return "unavailable";
+      }
+    },
+    onWaiting: (fromName) => {
+      secretHandover = { phase: "waiting", fromName };
+      refreshHandoverView();
+    },
+    onSecret: ({ value, label, fromName }) => {
+      secretText = value;
+      secretLabel = label.slice(0, PASS_LABEL_MAX);
+      secretLastResult = null;
+      secretHandover = { phase: "received", fromName, name: label, multiline: /[\r\n]/.test(value), shown: false };
+      refreshHandoverView();
+      renderSecretResultIfShown();
+    },
+    onEnd: (kind, reason, fromName) => {
+      secretHandover = { phase: "ended", fromName, kind, reason };
+      refreshHandoverView();
+    },
+  });
+}
+
+function renderSecretResultIfShown() {
+  if (document.getElementById("secret-result")) renderSecretResult();
 }
 
 // Rechte (shared/perms-ui.js, Rechte-Katalog 2026-09-26): deaktiviert „Link erzeugen“ und

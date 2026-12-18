@@ -16,12 +16,16 @@
 
 const { decryptField, fieldAad, isDecryptFailure } = require("./crypto-fields");
 const secretHistory = require("./lib/secret-history");
+const { appName } = require("@emha/stack-core/app-names");
 
 // Zweck eines Abrufs — nur für den Verlaufseintrag. „edit" ist das Laden in ein Formularfeld.
+// „share" (TX-04): der Wert geht im Browser per postMessage an das Einmal-Link-Formular von pass
+// (shared/handover.js) — er verlässt die Oberfläche wie beim Kopieren, daher dieselbe Aktion.
 const PURPOSES = {
   reveal: { action: "secret-revealed", verb: "angezeigt" },
   copy: { action: "secret-copied", verb: "kopiert" },
   edit: { action: "secret-revealed", verb: "zum Bearbeiten geladen" },
+  share: { action: "secret-copied", verb: `für einen Einmal-Link an ${appName("pass")} übergeben` },
 };
 
 // 60 Abrufe je Nutzer und Minute: reichlich für echte Arbeit (auch Kopieren im Takt), aber eine
@@ -153,7 +157,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, registr
     if (!requirePermission(req, res, "doku.secrets")) return null;
     const purpose = parsePurpose(req.body);
     if (!purpose) {
-      res.status(400).json({ error: "Ungültiger Zweck (erlaubt: reveal, copy, edit)." });
+      res.status(400).json({ error: "Ungültiger Zweck (erlaubt: reveal, copy, edit, share)." });
       return null;
     }
     return purpose;
