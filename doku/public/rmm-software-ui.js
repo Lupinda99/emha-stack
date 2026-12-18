@@ -306,7 +306,7 @@ async function renderRmmSoftwareCatalog() {
   setHeaderPath("Softwarekatalog");
   const mayEdit = can("rmm.software.catalog");
   view.innerHTML = `
-    ${rmmAdminHead("software", { actions: `${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button>` : ""}`, })}
+    ${rmmAdminHead("software", { title: "Softwarekatalog", actions: `${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button>` : ""}`, })}
     <section class="card stack">
       <p class="m-0">Welche Programme sich mit einem Klick auf Geräte verteilen lassen (über WinGet). Nur was hier steht, kann installiert werden;
         Aktualisieren und Entfernen gehen für alles, was WinGet auf dem Gerät kennt. Zusätzlich muss die <a href="#/rmm/richtlinien">Richtlinie</a>

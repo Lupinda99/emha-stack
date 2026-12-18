@@ -353,6 +353,12 @@ async function renderRmmSoftware(query) {
   tabs.id = "rmm-subtabs-software";
   tabs.innerHTML = RMM_SOFTWARE_TABS
     .map(([k, l]) => `<button type="button" role="tab" class="tab-btn" id="swtab-${k}" data-swtab="${k}" data-hash="${k}" aria-selected="${rmmSoftwareTab === k}">${l}</button>`).join("");
+  // Zähler am Unterreiter „Katalog“ (Pakete des Softwarekatalogs); fehlt der Stand, steht der Reiter ohne Zahl.
+  rmmAdminLoadSummary().then((s) => {
+    const n = s.software.global + s.software.customers;
+    const el = tabs.querySelector("#swtab-katalog");
+    if (n && el && !el.querySelector(".tab-count")) el.insertAdjacentHTML("beforeend", ` <span class="tab-count">${n}</span>`);
+  }).catch(() => {});
   // Unter der Reiterzeile der RMM-Einstellungen, wie bei Checks und Automatik (ensureRmmAdmin setzt sie sonst davor).
   (view.querySelector(":scope > .rmm-admin-nav") || header).after(tabs);
   // Eigene Adresse je Reiter: „#/rmm/software?ansicht=bestand“ (Lesezeichen, Zurück, Link); der Katalog ist die Adresse ohne Parameter-Wert.

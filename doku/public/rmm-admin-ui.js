@@ -29,7 +29,8 @@ const RMM_ADMIN_GROUPS = () => [
     { key: "wartung", label: "Wartungsfenster", href: "#/rmm/wartung", intro: "Zeiträume, in denen Alarme der betroffenen Geräte ruhen.", count: (s) => s.maintenanceActive },
   ] },
   { key: "software", title: "Software", items: [
-    can("rmm.software.read") && { key: "software", label: "Softwarekatalog", href: "#/rmm/software", intro: "Welche Programme das RMM kennt und auf den Geräten installieren oder aktualisieren darf.", count: (s) => s.software.global + s.software.customers },
+    // Die Pille heißt „Software“ (Katalog, Bestand und Schwachstellen darunter); der Zähler gehört zum Unterreiter „Katalog“ (rmm-device-ui.js).
+    can("rmm.software.read") && { key: "software", label: "Software", href: "#/rmm/software", intro: "Welche Programme das RMM kennt und auf den Geräten installieren oder aktualisieren darf." },
     can("rmm.patch.approve") && { key: "updates", label: "Windows Update", href: "#/rmm/updates", intro: "Freigaben für Windows-Updates, Notbremse und zurückgehaltene Updates." },
   ] },
   { key: "automatisierung", title: "Automatisierung", items: [
