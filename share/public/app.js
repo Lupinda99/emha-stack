@@ -314,6 +314,10 @@ function renderList() {
   const storageEl = document.getElementById("storage-line");
   if (storageEl) storageEl.textContent = `${formatSize(storageInfo.usedBytes)} von ${formatSize(storageInfo.maxBytes)} belegt`;
   if (!el) return;
+  // Das Gerüst der Ladeanzeige trägt aria-busy und role="status": mit der Liste (oder dem Leerzustand) ist das Laden vorbei,
+  // sonst bleibt der Bereich für Vorlesegeräte dauerhaft „beschäftigt“ und jede Karte würde als Statusmeldung vorgelesen.
+  el.removeAttribute("aria-busy");
+  el.removeAttribute("role");
   if (shares.length === 0) {
     el.innerHTML = `<div class="empty-state">
       <h2>${filters.status === "trash" ? "Papierkorb ist leer" : "Keine Freigaben gefunden"}</h2>
@@ -556,7 +560,9 @@ function render() {
     window.__shareSearchDebounce = setTimeout(loadShares, 250);
   });
   loadShares().catch((e) => {
-    document.getElementById("share-list").innerHTML = `<p class="field-error">${escapeHtml(e.message)}</p>`;
+    const list = document.getElementById("share-list");
+    list.removeAttribute("aria-busy");
+    list.innerHTML = `<p class="field-error">${escapeHtml(e.message)}</p>`;
   });
 }
 
