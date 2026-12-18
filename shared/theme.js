@@ -23,7 +23,7 @@
 // diesem Zeitpunkt naturgemäß noch nicht.
 //
 // Markup unverändert:
-//   <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+//   <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>   (theme.js setzt Name und aria-pressed selbst)
 (function () {
   const COOKIE_NAME = "emha_theme";
   // Sonne/Mond aus dem gemeinsamen Satz shared/icons.js (SY-09). theme.js steht im Kopf vor dialog.js; auf
@@ -142,6 +142,9 @@
       if (g) btn.innerHTML = g;
     };
     withIcons(paint);
+    // Fester deutscher Name, der Zustand steht in aria-pressed („Dunkles Design umschalten, gedrückt“). Das Markup der Apps trägt
+    // noch den alten englischen Namen („Dark Mode umschalten“); er wird hier einmal für alle überschrieben.
+    btn.setAttribute("aria-label", "Dunkles Design umschalten");
     btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     btn.addEventListener("click", () => {
       current = current === "dark" ? "light" : "dark";
