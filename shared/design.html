@@ -1731,6 +1731,16 @@ stackDialog.error(friendlyFetchError(err))
 &lt;html data-formal&gt;                                       Endkundenseiten: friendlyFetchError siezt (TEXT_FORMAL)
 stackShell.unknownRoute({ home: "#/" })                   unbekannte Adresse: Hinweis + Startansicht
 &lt;html data-no-current&gt;                                   Seite ohne Bereich (Fehlerseite 404): nichts als aktueller Ort markiert</pre>
+    <h3>Übergabe an Passwörter (handover.js)</h3>
+    <p>Ein Geheimnis geht von einer App an das Einmal-Link-Formular von Passwörter nur über <code>stackHandover</code>
+       (Design-Welle 4, TX-04): Fenster zu Fenster per <code>postMessage</code>, Abruf erst, wenn Passwörter „bereit“
+       gemeldet hat, nie über die Adresse, Storage oder die Zwischenablage. Heute nur aus der Dokumentation
+       (Zugänge, Zeilenmenü „Per Einmal-Link teilen“); eine weitere Herkunft braucht ein eigenes Sicherheitsreview.</p>
+<pre>&lt;script src="/shared/handover.js"&gt;&lt;/script&gt;       beim Öffner und beim Empfänger, vor den App-Skripten, die es nutzen
+stackHandover.passAvailable()                             einmal je Seite: fragt die Konsole, ob Passwörter freigegeben ist
+stackHandover.passAllowedNow()                            true | false | null (unbekannt) – Menüeintrag nur, wenn nicht false
+stackHandover.shareToPass({ from: "doku", label, reveal }) synchron im Klick: öffnet Passwörter, reveal() läuft erst nach „bereit“
+stackHandover.receive({ checkPermission, onWaiting, onSecret, onEnd })   nur Passwörter: nimmt genau eine Übergabe an</pre>
   </section>
 
   <!-- ================================================================== -->
