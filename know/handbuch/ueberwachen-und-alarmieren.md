@@ -29,9 +29,12 @@ Die Übersicht ist nach Dringlichkeit sortiert, nicht nach Technik:
    Signalgeber von Kunden und wie viele stackintern sind.
 4. **Zertifikate & Domains**: nur was einen Befund hat oder in weniger als 30 Tagen abläuft; der Rest steht als
    eine Zeile mit dem nächsten Ablauf.
-5. **Ohne Befund**: alles, was läuft, zugeklappt: die Stack-Dienste mit Zustand und Verfügbarkeit (24 Stunden, 7 und
-   30 Tage) in einer Tabelle, der Speicher und die übrigen unauffälligen Monitore. Hat ein Stack-Dienst weniger als
-   99,9 % Verfügbarkeit oder ist die Festplatte zu 75 % voll, klappt der Bereich von selbst auf.
+5. **Stack-Dienste mit Abweichung**: gestörte Dienste unseres eigenen Stacks mit Zustand und Verfügbarkeit (24 Stunden,
+   7 und 30 Tage) und der Speicher, sobald die Festplatte zu 75 % voll ist. Die Karte fehlt, solange alles läuft.
+6. **Ohne Befund**: immer zugeklappt. Darin die gesunden Stack-Dienste mit Zustand und Verfügbarkeit in einer Tabelle,
+   der Speicher (solange er unauffällig ist) und die übrigen unauffälligen Monitore. Liegt ein gesunder Stack-Dienst
+   unter 99,9 % Verfügbarkeit, steht das als Warnung „! n Stack-Dienste unter 99,9 % Verfügbarkeit“ in der Zeile zum
+   Aufklappen.
 
 Was in Ordnung ist, steht ruhig und grau als „✓ ok“ ohne Pille. Pille und Farbe tragen nur Abweichungen.
 
@@ -171,7 +174,7 @@ fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des
 einmal ansehen oder den Heartbeat löschen: **⋯** am Zeilenende (Löschen steht zuletzt, rot). „Erwartet alle“ und
 „Kulanz“ stehen lesbar („3 Tage“, „1 Std. 30 Min.“).
 
-Ein Heartbeat, der noch nie etwas gemeldet hat, zeigt „– wartet auf erstes Signal“ und „noch keins“. Gestört wird er
+Ein Heartbeat, der noch nie etwas gemeldet hat, zeigt „– wartet auf erstes Signal“ und „noch kein Signal“. Gestört wird er
 erst, wenn Intervall plus Kulanz seit dem Anlegen verstrichen sind. Unter der Liste stehen die **stackinternen
 Signalgeber** (etwa „Tägliches Backup“): nur lesbar, aber in der Übersicht mitgezählt.
 

@@ -26,7 +26,8 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
    du unter **Mehr › Kunde bearbeiten**. Oben stehen der Hauptknopf **Notfallkarte drucken** und das
    Menü **Mehr**; darunter die Reiter Kontakte, Systeme, Geschäftsprozesse, Szenarien, Alarmierung,
    Meldepflichten, Übungen und Handbuch. Jeder Reiter hat eine eigene Adresse (`?tab=…`): du kannst
-   ihn als Lesezeichen setzen, und **Zurück** im Browser führt in den Reiter, aus dem du kamst.
+   ihn als Lesezeichen setzen. Kehrst du aus der Notfallkarte oder dem Handbuch mit **Zurück** zurück, landest du
+   wieder im Reiter, aus dem du kamst. Der Wechsel zwischen den Reitern selbst legt keinen eigenen Schritt im Verlauf an.
 2. Im Reiter **Handbuch** auf **„Aus Dokumentation übernehmen“** klicken. Das holt aus der
    Dokumentation: Ansprechpartner aus dem Kundenstamm, kritische Systeme und Server, Firewall,
    Internetanschluss, Backup, Microsoft 365 und Dienstleister. **Passwörter werden nie
