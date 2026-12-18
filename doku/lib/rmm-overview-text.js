@@ -660,7 +660,7 @@ const REQUEST_VERB = { POST: "anlegen", PUT: "ändern", PATCH: "ändern", DELETE
 function requestText(entityName, result) {
   const m = /^([A-Z]+) (\S+)/.exec(String(entityName || "").trim());
   const fallback = result === "denied" ? "Zugriff" : "Anfrage";
-  if (!m) return fallback;
+  if (!m) return clean(entityName, 80) || fallback;   // schon ein Klartext („Fernsteuerung (remote)“)
   const segs = m[2].split("?")[0].split("/").filter((x) => x && x !== "api" && !/^\d+$/.test(x));
   const noun = REQUEST_NOUN[segs[segs.length - 1]];
   const verb = REQUEST_VERB[m[1]];

@@ -193,6 +193,7 @@ test("Doku-Verlauf: abgelehnte Anfragen als Aussage statt Methode und Pfad (W3-N
   assert.equal(req("GET /api/me", "error"), "Profil ansehen — fehlgeschlagen");
   assert.equal(req("PUT /api/unbekannt/1", "denied"), "Zugriff — abgelehnt");
   assert.equal(req("", "ok"), "Anfrage");
+  assert.equal(req("Fernsteuerung (remote)", "ok"), "Fernsteuerung (remote)", "Klartext bleibt");
   assert.ok(!/POST|\/api\//.test(req("POST /api/customers/40/general-devices", "denied")), "kein Pfad im Text");
 });
 
