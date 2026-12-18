@@ -745,7 +745,10 @@
   const submitBtn = document.getElementById("create-submit");
   let slugTouched = false;
 
-  document.getElementById("f-password-field").insertAdjacentHTML("beforeend", passwordInputHtml("f-password", "leer = offen"));
+  // Bedeutung von „leer“ als Hinweis, nicht im Platzhalter (AX-02, Schlussreview W3): der verschwindet beim Tippen.
+  document.getElementById("f-password-field").insertAdjacentHTML("beforeend", passwordInputHtml("f-password") +
+    '<span class="hint" id="f-password-hint">Leer lassen: die Seite ist ohne Passwort erreichbar.</span>');
+  document.getElementById("f-password").setAttribute("aria-describedby", "f-password-hint");
   wirePasswordInputs(document.getElementById("f-password-field"));
 
   labelInput.addEventListener("input", () => {
