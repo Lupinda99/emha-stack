@@ -93,13 +93,14 @@ function wireFolds() {
 // — der Menüpunkt verlinkt deshalb auf genau diesen vorhandenen Reiter, statt die Funktion hier
 // zu duplizieren (Bauregel: keine App-eigenen Kopien gemeinsamer Bausteine).
 // small: in einer Knopfreihe aus .btn-sm (Kopf der Geräteansicht) gleich hoch wie die Nachbarn.
-function moreMenuHtml(items, { small = false } = {}) {
+// `actions`: Beschriftung „Aktionen“ mit Pfeil wie am Agent-Gerät (DK-03), sonst „⋮ Mehr“.
+function moreMenuHtml(items, { small = false, actions = false } = {}) {
   const id = "device-file-more-list";
   return `
     <div class="more-menu">
       <button type="button" class="btn btn-secondary${small ? " btn-sm" : ""}" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}">
-        ${stackIcon.svg('<circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle>', 16)}
-        Mehr
+        ${actions ? `Aktionen ${stackIcon.svg('<path d="M6 9l6 6 6-6"/>', 14)}` : `${stackIcon.svg('<circle cx="12" cy="5" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="12" cy="19" r="1.4"></circle>', 16)}
+        Mehr`}
       </button>
       <div class="menu more-menu-list" id="${id}" role="menu" hidden>
         ${items
@@ -200,10 +201,10 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         ${moreMenuHtml([
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
           centralId ? { label: "Etikett drucken", action: "labels" } : null,
-          { label: "Bearbeiten", href: `#/schrank/${d.rack_id}?geraet=${d.id}` },
+          meState.canWrite ? { label: "Bearbeiten", href: `#/schrank/${d.rack_id}?geraet=${d.id}` } : null,
           // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
-        ])}` })}
+        ], { actions: true })}` })}
 
     <div class="device-file-grid">
       <section class="card" data-fold="stammdaten">
