@@ -1841,7 +1841,7 @@ async function openHistory(entry) {
   }
   detailContent.innerHTML = `
     <h2>Verlauf</h2>
-    ${rowsHtml || '<p class="muted">Noch keine Bearbeitungen -- der Eintrag ist unverändert seit der Erstellung.</p>'}
+    ${rowsHtml || '<p class="muted">Noch keine Bearbeitungen – der Eintrag ist unverändert seit der Erstellung.</p>'}
     <p class="muted">Ursprünglich erstellt von ${escapeHtml(authorName(entry.created_by) || "unbekannt")} am ${new Date(entry.created_at).toLocaleDateString("de-DE")}.</p>
     <div class="actions"><button type="button" class="btn btn-ghost" id="history-back-btn">Zurück</button></div>
   `;
@@ -2011,7 +2011,12 @@ function editEntry(e) {
     const form = document.getElementById("edit-form");
     if (form && editEntryId === snapshotFor) editInitial = formSnapshot(form);
   }, 0);
-  document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
+  // Wie Zurück: bei geänderten Feldern erst fragen (editGuard), „Weiter bearbeiten“ lässt alles stehen.
+  document.getElementById("edit-cancel-btn").addEventListener("click", async () => {
+    if (editFormDirty() && !(await mayDiscard({ dirty: true, ask: askDiscardEdit }))) return;
+    editInitial = null;
+    openDetail(e.id);
+  });
   document.getElementById("edit-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const customerName = document.getElementById("edit-customer").value.trim();
@@ -2314,6 +2319,13 @@ function closeToolsMenu() {
   const btn = document.getElementById("more-btn");
   if (btn) btn.focus();
 }
+
+// Esc bei offenem Mehr-Menü schließt nur das Menü: das Menü liegt im Eintrags-Dialog, dessen Esc-Handler
+// (Panel, vor dem Dokument) sonst im selben Tastendruck auch den Eintrag schließt. Capture-Phase, nur
+// preventDefault – der Dialog überspringt behandelte Esc, more-menu.js schließt das Menü danach selbst.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !ev.defaultPrevented && document.querySelector('[data-more-menu][aria-expanded="true"]')) ev.preventDefault();
+}, true);
 
 // Rückmeldung nach einem Import: auch fehlerhafte Zeilen mit Grund (Validierung vor dem Speichern).
 function importSummary(data) {
