@@ -54,7 +54,7 @@ function register(app, { express, db, internalAuthOk, getQ, createRun, runDetail
     }
     const by = String(body.requestedBy || "emergency").slice(0, 120);
     const runId = createRun(
-      { customerId: customer.id, title, subject: "", assignee: "", dueAt, notes: "Notfallübung aus dem Notfallhandbuch (emergency). Ergebnis und Maßnahmen dort als Nachweis eintragen." },
+      { customerId: customer.id, title, subject: "", assignee: "", dueAt, notes: "Notfallübung aus dem Notfallhandbuch. Ergebnis und Maßnahmen dort als Nachweis eintragen." },
       template, by, { source: "emergency", ticketRef: exerciseUrl }
     );
     const detail = runDetail(runId);
