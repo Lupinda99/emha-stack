@@ -181,3 +181,12 @@ test("domainOf / interpretSummary: Grenzfälle", () => {
   assert.deepEqual(ONB.interpretSummary("doku", { ok: false, status: 0 }, "doku").keep, true);
   assert.equal(ONB.interpretSummary("notfall", { ok: true, status: 200, data: { items: [{ label: "Notfallhandbuch", value: "35 %" }] } }, "emergency").state, "done");
 });
+
+test("Nachlauf W3: vor der Umstellung gespeicherte Ergebnistexte erscheinen mit Anzeigenamen, ohne Kürzel", () => {
+  assert.equal(ONB.modernDetail("In doku vorhanden"), "In der Dokumentation vorhanden");
+  assert.equal(ONB.modernDetail("Noch kein Eintrag in know"), "Noch kein Eintrag im Bereich Wissen");
+  assert.equal(ONB.modernDetail("3 überwachte Dienste in status"), "3 überwachte Dienste im Monitoring");
+  assert.equal(ONB.modernDetail("Noch kein Vertrag im Service Desk"), "Noch kein Vertrag im Service Desk", "neue Texte bleiben");
+  assert.equal(ONB.modernDetail("Datei in doku.js"), "Datei in doku.js", "Dateinamen bleiben");
+  assert.equal(ONB.modernDetail(null), null);
+});
