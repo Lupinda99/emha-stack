@@ -156,6 +156,11 @@ test("app-kuerzel (TX-07): Kürzel nach Präposition in Text für Menschen, nich
   assert.equal(c('const t = `Vorlage in emergency: <a href="/x">öffnen</a>`;'), 1, "Doppelpunkt vor Leerzeichen");
   assert.equal(c('const t = "Fehler bei tickets und settings";'), 1, "„bei“");
   assert.equal(c('const t = "Übergabe an know geht";'), 1, "„an“");
+  // Live-Prüfung Welle 3: das Kürzel in Klammern hinter dem Anzeigenamen („RMM (doku)“) zählt ebenso
+  assert.equal(c('const t = "Alarme in RMM (doku) nicht aufgelöst";'), 1, "Klammer hinter dem Anzeigenamen");
+  assert.equal(c('el.innerHTML = `<p class="muted">Monitoring (status), RMM (doku) und die Watchlist (lookup)</p>`;'), 3, "drei Klammern in einem Satz");
+  assert.equal(c('const t = "Dienste (tickets, doku) fehlen";'), 1, "mehrere Kürzel in einer Klammer");
+  assert.equal(c("<p>Service Desk (tickets)</p>", "a/public/index.html"), 1, "HTML-Text");
   // keine Treffer:
   assert.equal(c('if ("open" in status) x();'), 0, "Code: in-Operator");
   assert.equal(c('fetch("/api/status/in"); const u = "in /tickets/1";'), 0, "Pfade");
@@ -163,6 +168,10 @@ test("app-kuerzel (TX-07): Kürzel nach Präposition in Text für Menschen, nich
   assert.equal(c('const t = "Feld in customers.merged_into";'), 0, "Spaltenname");
   assert.equal(c('const t = "Siehe in doku:/pfad";'), 0, "Doppelpunkt vor Pfad");
   assert.equal(c('const t = "Recht tickets.view";'), 0, "Rechteschlüssel ohne Präposition");
+  assert.equal(c('const t = "Dann (go live) weiter";'), 0, "Klammer mit Fließtext");
+  assert.equal(c('const t = "Datei (status.js) lesen";'), 0, "Klammer mit Dateiname");
+  assert.equal(c('const t = "Pfad (tickets/api) lesen";'), 0, "Klammer mit Pfad");
+  assert.equal(c('const t = `Monitoring (${stack.appName("status")})`;'), 0, "Klammer mit Anzeigename");
   assert.equal(c('const t = `In ${stack.appName("lookup")} prüfen`;'), 0, "Anzeigename über appName");
   assert.equal(c('x("in", "tickets");'), 0, "zwei Zeichenketten sind kein Satz");
   assert.equal(c("// Vertrag in tickets anlegen\nconst a = 1;"), 0, "Kommentar");
