@@ -29,7 +29,7 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("@emha/stack-core/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
-const { headerUtf8, appLock, pageTitle } = require("@emha/stack-core/http");
+const { headerUtf8, appLock, pageTitle, sendNotFoundPage } = require("@emha/stack-core/http");
 const { createCustomerExit } = require("@emha/stack-core/customer-exit");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -254,7 +254,12 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt, exitHtml = "" }) {
 
 const publicLimiter = rateLimiter({ windowMs: 60000, max: 30 });
 
+// Eine Kennung, die der Form nach nie eine war (Leerzeichen, Umlaute, zu lang): wie jeder unbekannte Pfad "gibt es nicht"
+// (404, Seite ohne Ausweg wie bei share). Wohlgeformte Kennungen werden unten gleich beantwortet, ob es sie gab oder nicht.
+const OPAQUE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
 app.get("/s/:id", publicLimiter, async (req, res) => {
+  if (!OPAQUE_ID_RE.test(req.params.id)) return sendNotFoundPage(res, { customer: true, brandName: BRAND_NAME });
   const p = secrets.preview(db, req.params.id);
   res.set("X-Robots-Tag", "noindex, nofollow");
   if (p) return res.send(landingPage({ id: req.params.id, hasPassphrase: p.hasPassphrase, expiresAt: p.expiresAt }));
