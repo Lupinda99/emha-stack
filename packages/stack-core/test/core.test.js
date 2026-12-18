@@ -175,7 +175,7 @@ const FUNCTIONS = {
   "stack-company": ["createCompanySource", "renderSignature", "addressLine"],
   "customer-exit": ["createCustomerExit", "renderExit", "companyOf", "portalUrlOf"],
   "portal-context": ["sign", "verify", "hasSection"],
-  http: ["headerUtf8", "appLock", "appLockHeaders", "apiPathGuard"],
+  http: ["headerUtf8", "appLock", "appLockHeaders", "apiPathGuard", "sendNotFoundPage", "pageTitle", "brandNameOf"],
   migrate: ["migrateSqlite", "migratePostgres", "listMigrations", "validateMigrations", "checksumOf"],
   "stack-scope": ["createScope", "scopeLock", "compileScopeMap", "classifyRoute", "scopeEnforce"],
   "stack-perms": ["permissionsFor", "createGuard", "scopeEnforce", "normalizeScope", "effectiveScope"],

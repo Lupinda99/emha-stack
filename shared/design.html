@@ -1175,6 +1175,35 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
 const block = await exit.html();                    // wirft nie, wartet höchstens 1,5 s
 res.send(invalidPage({ reason, exitHtml: block })); // Block UNTER Überschrift und Begründung</code></pre>
     </div>
+
+    <h3>„Gibt es nicht“ für öffentliche Pfade</h3>
+    <p>Ein öffentlicher Pfad ohne gültiges Token (status <code>/p/…</code>, tickets <code>/f/…</code> und <code>/t/…</code>)
+       liefert nicht das leere Gerüst der App, sondern Status 404 und diese Seite:
+       <code>sendNotFoundPage(res, { customer: true })</code> aus <code>@emha/stack-core/http</code>. Optik der 404-Seite des
+       Dashboards (Kopf mit Marke, <code>.view-header</code> „Seite nicht gefunden“ und ein Satz), aber in Sie-Form und ohne
+       Kontomenü oder Weg in den Stack. Die Marke kommt aus der Umgebung (<code>BRAND_NAME</code>), nie aus dem Code.</p>
+    <div class="demo block">
+      <div class="card">
+        <div class="view-header">
+          <div>
+            <h1>Seite nicht gefunden</h1>
+            <p>Der Link ist nicht vollständig, abgelaufen oder wurde zurückgezogen. Bitte fragen Sie bei Ihrem Ansprechpartner nach einem neuen Link.</p>
+          </div>
+        </div>
+      </div>
+      <pre><code>app.get("/p/:token", (req, res) =&gt; {
+  if (!pageByToken(req.params.token)) return sendNotFoundPage(res, { customer: true });
+  res.sendFile(…);
+});</code></pre>
+    </div>
+
+    <h3>Seitentitel: „&lt;Seitentitel&gt; · &lt;Marke&gt;“</h3>
+    <p>Jede Endkunden-Seite hat einen eigenen Tab-Titel in einer Form: Seitentitel, Trennpunkt, Marke —
+       „Freigabe Q3 · Muster IT“, „Seite nicht gefunden · Muster IT“. Serverseitig
+       <code>pageTitle(title, brand)</code> aus <code>@emha/stack-core/http</code> (Marke aus <code>BRAND_NAME</code>), im Browser
+       <code>stack.setPageTitle(title)</code> aus <code>shared/links.js</code>; beide hängen die Marke nicht doppelt an. Eine
+       Seite, die ihren Titel selbst setzt, trägt <code>&lt;html data-no-title&gt;</code>, damit <code>links.js</code> ihn nicht
+       durch „App · Marke“ ersetzt.</p>
   </section>
 
   <!-- ================================================================== -->

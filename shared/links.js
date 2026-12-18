@@ -142,7 +142,21 @@
     else if (app) document.title = `${appName(app)} · ${name}`;
   }
 
-  window.stack = Object.freeze({ domain, name, wordmark, tagline, url, auth, links: LINKS, apply, applyTitle, appNames: APP_NAMES, appName });
+  // Titel öffentlicher Seiten (Playbook 7f): „<Seitentitel> · <Marke>“ — dieselbe Regel wie pageTitle() aus
+  // @emha/stack-core/http für serverseitig gerenderte Seiten. Ohne Titel nur die Marke; steht die Marke schon
+  // am Ende, wird sie nicht doppelt angehängt. Eine Seite, die ihren Titel selbst setzt, trägt data-no-title.
+  function pageTitle(title) {
+    const t = String(title == null ? "" : title).replace(/\s+/g, " ").trim();
+    if (!t) return name;
+    if (t === name || t.endsWith(" · " + name)) return t;
+    return t + " · " + name;
+  }
+  function setPageTitle(title) {
+    document.title = pageTitle(title);
+    return document.title;
+  }
+
+  window.stack = Object.freeze({ domain, name, wordmark, tagline, url, auth, links: LINKS, apply, applyTitle, pageTitle, setPageTitle, appNames: APP_NAMES, appName });
 
   function init() {
     apply(document);
