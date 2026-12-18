@@ -26,8 +26,9 @@
   // Ganze Schlüssel zuerst, sonst Wort für Wort; Unbekanntes bleibt lesbar (Bindestriche → Leerzeichen).
   const ACTION_FULL = {
     assignee: "Zuständigkeit geändert", status: "Status geändert", priority: "Priorität geändert", change: "Geändert",
-    denied: "Zugriff verweigert", kunde: "Kundendaten geändert", kontakt: "Ansprechpartner geändert",
+    denied: "Zugriff verweigert",
     create: "Angelegt", created: "Angelegt", update: "Geändert", updated: "Geändert", delete: "Gelöscht", deleted: "Gelöscht",
+    msi_downloaded: "Installationspaket geladen", "notifications.defaults": "Benachrichtigungs-Vorgaben geändert",
     "secret-revealed": "Geheimnis angezeigt", "secret-copied": "Geheimnis kopiert",
     "automation.ausgefuehrt": "Automatik ausgeführt", "command-created": "RMM-Befehl angelegt",
     "automation-rule-created": "Automatikregel angelegt", "automation-rule-deleted": "Automatikregel gelöscht",
@@ -36,8 +37,25 @@
     run_created: "Durchlauf angelegt", run_deleted: "Durchlauf gelöscht", time_deleted: "Zeiteintrag gelöscht", appointment_deleted: "Termin gelöscht",
     "alarm.deleted": "Alarm gelöscht", "scope.user": "Kundenkreis eines Benutzers geändert", "scope.role": "Kundenkreis einer Rolle geändert",
     "chat.channel.import": "Kanal aus einer App übernommen", "handbuch.revision": "Handbuch geändert", abgerechnet: "Abgerechnet",
-    portal: "Im Portal geändert", system: "Vom System geändert", automatik: "Durch Automatik geändert",
     "pruefung.ssl": "SSL-Prüfung", "pruefung.emailsec": "E-Mail-Sicherheitsprüfung", "pruefung.full": "Vollständige Prüfung",
+  };
+  // Je App, wo ein Schlüssel dort etwas anderes heißt als allgemein (Schlussreview W3). customers liefert den Bereich der
+  // Kundenakte (changes.kind), keine Tat und keinen Urheber: „automatik“ = jemand hat die Automatik-Einstellungen geändert,
+  // „portal“ = das Team hat Portal-Felder geändert, „system“ = alte Einträge ohne Bereich, „kunde“/„kontakt“ auch Anlegen,
+  // Papierkorb, Anonymisieren und Datenauskunft. Deshalb nur der Bereich; was genau geschah, steht im Detail.
+  // tickets liefert die Art des Ticket-Ereignisses (tickets/lib/audit-source.js KIND_ALLOW).
+  const APP_ACTION = {
+    customers: {
+      kunde: "Kundenakte", kontakt: "Ansprechpartner", portal: "Kundenakte: Portalzugang", system: "Kundenakte (ohne Bereich)",
+      automatik: "Kundenakte: Automatik-Einstellungen", abrechnung: "Kundenakte: Abrechnung", felder: "Kundenakte: Weitere Angaben",
+      change: "Kundenakte",
+    },
+    tickets: {
+      customer: "Kunde gewechselt", team: "Team geändert", merge: "Tickets zusammengeführt", ticket_changed: "Ticket geändert",
+      material_deleted: "Material gelöscht", protocol_deleted: "Arbeitsnachweis gelöscht", abrechnung_storniert: "Abrechnung storniert",
+      portal_visible: "Sichtbarkeit im Portal geändert", portal_mode: "Portal-Modus geändert",
+      attachment_visibility: "Sichtbarkeit eines Anhangs geändert", kontakt_anonymisiert: "Ansprechpartner anonymisiert",
+    },
   };
   const WORDS = {
     created: "angelegt", create: "angelegt", updated: "geändert", update: "geändert", deleted: "gelöscht", delete: "gelöscht",
@@ -49,6 +67,8 @@
     denied: "verweigert", transferred: "übergeben", responsible: "Zuständigkeit", time: "Zeiteintrag", appointment: "Termin", run: "Durchlauf",
     alarm: "Alarm", pruefung: "Prüfung", ssl: "SSL", full: "vollständig", scope: "Kundenkreis", change: "Änderung", changed: "geändert",
     verify: "geprüft", test: "Test", redact: "geschwärzt", reset: "zurückgesetzt", activate: "aktiviert", deactivate: "deaktiviert",
+    rmm: "RMM", requested: "angefordert", merged: "zusammengeführt", merge: "Zusammenführung", roles: "Rollen", visible: "sichtbar",
+    team: "Team", portal: "Portal", material: "Material", wipe: "Löschung", notifications: "Benachrichtigungen", defaults: "Vorgaben",
   };
   const ENTITY_FULL = {
     rmm_commands: "RMM-Befehl", rmm_devices: "Gerät", tickets: "Ticket", customers: "Kunde", users: "Benutzer", agents: "Agent",
@@ -61,8 +81,10 @@
   function words(key) {
     return String(key || "").split(/[._\s-]+/).filter(Boolean).map((t) => WORDS[t.toLowerCase()] || t.toLowerCase());
   }
-  function actionLabel(key) {
+  function actionLabel(key, app) {
     const k = String(key || "");
+    const own = APP_ACTION[String(app || "")];
+    if (own && own[k]) return own[k];
     if (ACTION_FULL[k]) return ACTION_FULL[k];
     const w = words(k);
     return w.length ? capital(w.join(" ")) : "—";
@@ -167,7 +189,7 @@
           : '<span class="muted">—</span>';
         const object = [entityLabel(e.entityType), e.entityId].filter(Boolean).map(esc).join(" · ") || '<span class="muted">—</span>';
         return `<tr><td class="nowrap">${esc(fmt(e.ts))}</td><td>${esc(appLabel(e.app))}</td><td>${who}</td><td>${customer}</td>` +
-          `<td><span title="${esc(e.action)}">${esc(actionLabel(e.action))}</span></td><td>${object}</td><td>${detailHtml(e)}</td></tr>`;
+          `<td><span title="${esc(e.action)}">${esc(actionLabel(e.action, e.app))}</span></td><td>${object}</td><td>${detailHtml(e)}</td></tr>`;
       })
       .join("");
   }

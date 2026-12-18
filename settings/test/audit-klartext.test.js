@@ -42,7 +42,7 @@ test("zentrales Protokoll: Codes der Apps in Klartext, kein roher Schlüssel", (
   const cases = {
     denied: "Zugriff verweigert", "scope.user": "Kundenkreis eines Benutzers geändert", "pruefung.ssl": "SSL-Prüfung",
     "automation-rule-enabled": "Automatikregel eingeschaltet", responsible_transferred: "Zuständigkeit übergeben",
-    "alarm.deleted": "Alarm gelöscht", run_created: "Durchlauf angelegt", kontakt: "Ansprechpartner geändert",
+    "alarm.deleted": "Alarm gelöscht", run_created: "Durchlauf angelegt",
   };
   for (const [code, text] of Object.entries(cases)) assert.equal(P.actionLabel(code), text, code);
   assert.equal(P.actionLabel("unbekannt.ereignis.gesendet"), "Unbekannt ereignis gesendet");
@@ -55,4 +55,26 @@ test("Wer: system und Dienste als Wort, Personen bleiben unverändert", () => {
   assert.equal(P.actorLabel("e2e-admin"), "e2e-admin");
   assert.equal(P.actorLabel("dienst:customers"), "Dienst customers"); // ohne Browser-Namensliste bleibt das Kürzel
   assert.equal(P.actorLabel(null), "");
+});
+
+test("Schlussreview W3: customers-Bereiche heißen Bereich, nicht Tat oder Urheber; tickets-Arten in Klartext", () => {
+  const kinds = { kunde: "Kundenakte", kontakt: "Ansprechpartner", portal: "Kundenakte: Portalzugang",
+    system: "Kundenakte (ohne Bereich)", automatik: "Kundenakte: Automatik-Einstellungen", change: "Kundenakte" };
+  for (const [k, t] of Object.entries(kinds)) assert.equal(P.actionLabel(k, "customers"), t, k);
+  // Die kinds, die customers wirklich schreibt (server.js, contacts.js, lib/changes.js).
+  const csrc = fs.readFileSync(path.join(root, "..", "customers", "lib", "changes.js"), "utf8");
+  const ckinds = JSON.parse(/const KINDS = (\[[^\]]*\]);/.exec(csrc)[1]);
+  assert.ok(ckinds.length >= 7);
+  for (const k of ckinds) assert.match(P.actionLabel(k, "customers"), /^(Kundenakte|Ansprechpartner)/, `customers-kind ohne Bereich: ${k}`);
+  // Alle Arten, die tickets ins zentrale Protokoll gibt, haben ein eigenes Wort.
+  const tsrc = fs.readFileSync(path.join(root, "..", "tickets", "lib", "audit-source.js"), "utf8");
+  const block = /const KIND_ALLOW = \{([\s\S]*?)\n\};/.exec(tsrc)[1];
+  const tkinds = [...block.matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1]);
+  assert.ok(tkinds.length > 10);
+  for (const k of tkinds) {
+    const t = P.actionLabel(k, "tickets");
+    assert.ok(!/[_]/.test(t) && !/visible|merge\b|mode\b|deleted/.test(t), `${k} → ${t}`);
+  }
+  assert.equal(P.actionLabel("merge", "tickets"), "Tickets zusammengeführt");
+  assert.equal(P.actionLabel("kunde"), "Kunde");
 });
