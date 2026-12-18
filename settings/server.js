@@ -628,15 +628,18 @@ function createApp(options = {}) {
     res.json({ url: getCompany(db).privacyUrl || null });
   });
 
-  // Audit TK-02: Absender im Fuß des Kundenportals. Nur portal (lib/internal-callers.js), und
-  // AUSSCHLIESSLICH diese vier Felder -- Adresse, E-Mail, USt-ID, Signatur, Geschäftszeiten bleiben
-  // verschlossen. Leere Firmendaten liefern leere Werte (null), nie einen Fehler.
+  // Audit TK-02: Absender im Fuß des Kundenportals; seit Design-Welle 4 auch der Ausweg der Abrufseiten
+  // von share und pass (TX-10, @emha/stack-core/customer-exit). Nur diese Aufrufer (lib/internal-callers.js),
+  // und AUSSCHLIESSLICH diese fünf Felder: Firmenname, Telefon und E-Mail der Firma (stehen ohnehin im
+  // Impressum und auf jedem Angebot) sowie die beiden Rechtslinks -- Adresse, USt-ID, Signatur,
+  // Geschäftszeiten bleiben verschlossen. Leere Firmendaten liefern leere Werte (null), nie einen Fehler.
   app.get("/api/internal/company/portal-public", (req, res) => {
     const c = getCompany(db);
     res.set("Cache-Control", "no-store");
     res.json({
       name: c.name || null,
       phone: c.phone || null,
+      email: c.email || null,
       imprintUrl: c.imprintUrl || null,
       privacyUrl: c.privacyUrl || null,
     });

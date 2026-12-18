@@ -21,6 +21,10 @@ App-Sperre Caddy → App (`<APP>_INTERNAL_SECRET`), Caddy → customers (`CUSTOM
 - doku `/api/internal/rmm/api/*` (öffentliche API, RMM-Teil, Paket api-rmm) nimmt NUR ein Token von
   tickets an, weil der Aufrufer dort den handelnden Nutzer (`X-Api-Actor`) nennt. Fehlt `SERVICE_KEY_TICKETS`, antworten die
   RMM-Routen der öffentlichen API mit `503 upstream_unavailable`.
+- settings `GET /api/internal/company/portal-public` (nur Name, Telefon, E-Mail, Impressum, Datenschutz der Firma)
+  nimmt Tokens von portal (Fuß des Kundenportals), **share → settings** und **pass → settings** an (Ausweg der
+  Abrufseiten „Link nicht mehr gültig“, `@emha/stack-core/customer-exit`, Design-Welle 4). Fehlt `SERVICE_KEY_SHARE`
+  bzw. `SERVICE_KEY_PASS` oder `SERVICE_PUBKEYS`, zeigt die Seite still nur den Hinweissatz, ohne Kontaktdaten.
 - Code: `packages/stack-core/service-auth.js`, in den Apps `require("@emha/stack-core/service-auth")`
   (keine Kopien mehr seit M1, 2026-11-19; Wächter `scripts/test/service-auth-env.test.js`). Nur `node:crypto`, kein Token-Dienst.
 
