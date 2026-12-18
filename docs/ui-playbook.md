@@ -335,7 +335,8 @@ sprang beim App-Wechsel):
 | bis 640 px | eine Zeile mit Menü (Hamburger), siehe unten |
 
 Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben, oberhalb 640 px ohne
-Zeichen davor — nie Zeichen ohne Wort. Wer der Kopfleiste etwas Breites hinzufügt (ein neuer
+Zeichen davor — nie Zeichen ohne Wort. Der aktive Bereich (`aria-current="page"`) steht halbfett mit 2-px-Akzentkante an der Unterkante —
+kein Kasten, kein Rahmen, keine Fläche (ID-09, Welle 5). Wer der Kopfleiste etwas Breites hinzufügt (ein neuer
 Bereich, ein Knopf in der Konto-nav), misst bei 1280 px nach: der Platzplan steht im Kopfkommentar
 von `shared/app-shell.css`. Unter 640 px übernimmt das Menü (Hamburger):
 die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" steht im Menü. `.shell-bar` (Suche, Glocke, Menü) wächst/schrumpft dort NICHT

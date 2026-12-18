@@ -141,15 +141,20 @@
 .shell-link:hover { color: var(--text-primary); background: var(--accent-wash); }
 .shell-link svg { flex-shrink: 0; }
 
-/* Der aktive Bereich. Nicht nur Farbe: das Wort steht halbfett und trägt eine
-   Unterkante — wer den Blauton nicht unterscheidet, sieht trotzdem, wo er ist.
+/* Der aktive Bereich (ID-09, Welle 5). Nicht nur Farbe: das Wort steht halbfett und trägt eine 2-px-
+   Akzentkante an der Unterkante — wer den Blauton nicht unterscheidet, sieht trotzdem, wo er ist.
+   Kein Kasten, kein Rahmen, keine Fläche: der Kasten konkurrierte mit den Knöpfen darunter. Das ist
+   dieselbe Sprache wie die Reiter (tablist) und der Konto-Balken unten (.account-btn[aria-current]).
+   Die Kante ist ein innerer Schatten, dadurch ändert sich die Höhe nicht.
    aria-current="page" setzt app-shell.js aus <html data-app>. */
 .shell-link[aria-current="page"] {
   color: var(--text-primary);
   font-weight: var(--fw-semibold);
-  background: var(--accent-wash-strong);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
+.shell-link[aria-current="page"]:hover { background: var(--accent-wash); }
 /* Profil und Einstellungen liegen im Kontomenü: dort markiert ein Balken unter dem Konto-Knopf den Ort
    (Form, nicht nur Farbe; Design-Audit RA-02). Bewusst kein Ring: ein Ring sähe aus wie der
    Tastaturfokus (tokens.css, outline 2 px in Akzentfarbe) — der Knopf wirkte dauernd fokussiert, und
