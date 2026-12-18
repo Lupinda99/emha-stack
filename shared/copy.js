@@ -77,33 +77,28 @@
     return root && root.stackIcon ? root.stackIcon(name, size) : "";
   }
 
-  // Linker Rand, an dem die Marke noch sichtbar ist: der Fensterrand oder der nächste Vorfahr, der
-  // waagrecht abschneidet (z. B. .table-wrap mit overflow-x:auto), je nachdem, was weiter rechts liegt.
-  function visibleLeft(el) {
-    let left = 0;
+  // Nächster Vorfahr, der waagrecht abschneidet (z. B. .table-wrap mit overflow-x:auto), sonst null.
+  function clippingAncestor(el) {
     const cs = root && typeof root.getComputedStyle === "function" ? root.getComputedStyle : null;
     for (let p = el && el.parentElement; cs && p && p.nodeType === 1; p = p.parentElement) {
       const ox = cs(p).overflowX;
-      if (ox && ox !== "visible") {
-        left = Math.max(left, p.getBoundingClientRect().left);
-        break;
-      }
+      if (ox && ox !== "visible") return p;
     }
-    return left;
+    return null;
+  }
+
+  // Linker Rand, an dem die Marke noch sichtbar ist: der Fensterrand oder der abschneidende Vorfahr,
+  // je nachdem, was weiter rechts liegt.
+  function visibleLeft(el) {
+    const clip = clippingAncestor(el);
+    return clip ? Math.max(0, clip.getBoundingClientRect().left) : 0;
   }
 
   // Rechter Rand, an dem die Marke noch sichtbar ist (Gegenstück zu visibleLeft).
   function visibleRight(el) {
-    let right = root && typeof root.innerWidth === "number" ? root.innerWidth : Infinity;
-    const cs = root && typeof root.getComputedStyle === "function" ? root.getComputedStyle : null;
-    for (let p = el && el.parentElement; cs && p && p.nodeType === 1; p = p.parentElement) {
-      const ox = cs(p).overflowX;
-      if (ox && ox !== "visible") {
-        right = Math.min(right, p.getBoundingClientRect().right);
-        break;
-      }
-    }
-    return right;
+    const right = root && typeof root.innerWidth === "number" ? root.innerWidth : Infinity;
+    const clip = clippingAncestor(el);
+    return clip ? Math.min(right, clip.getBoundingClientRect().right) : right;
   }
 
   // Wohin mit der Marke „✓ Kopiert“ (W3 Punkt 4)? Sie ist breiter als ein Zeichenknopf und lag bisher immer
@@ -118,7 +113,7 @@
     const edgeR = (bounds && Number.isFinite(bounds.right) ? bounds.right : Infinity) - 4;
     const hits = (l, r) => (obstacles || []).some((o) => o && o.right - 0.5 > l && o.left + 0.5 < r && o.bottom - 0.5 > btn.top && o.top + 0.5 < btn.bottom);
     // links: rechtsbündig am Knopf, am linken Rand nach rechts geschoben
-    let l = btn.right - width;
+    const l = btn.right - width;
     const shiftL = l < edgeL ? edgeL - l : 0;
     if (!hits(l + shiftL, btn.right + shiftL)) return { side: "left", shift: shiftL };
     // rechts: linksbündig am Knopf, am rechten Rand nach links geschoben
