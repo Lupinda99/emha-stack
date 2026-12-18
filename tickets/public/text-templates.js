@@ -217,7 +217,7 @@ function textTemplateRowHtml(t) {
     <td data-label="Kürzel">${t.shortcut ? `<code>/${escapeHtml(t.shortcut)}</code>` : "—"}</td>
     <td data-label="Text" class="tt-body">${escapeHtml(t.body.length > 140 ? `${t.body.slice(0, 140)}…` : t.body)}</td>
     <td data-label="Eingefügt" class="num">${t.usageCount}×</td>
-    <td data-label="Zustand">${t.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
+    <td data-label="Zustand">${t.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
     <td class="row-menu-cell">${t.canEdit ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.title}`) : ""}<div data-row-actions hidden>
       <button type="button" class="btn btn-danger btn-sm tt-del" data-id="${t.id}">Löschen</button>
     </div>` : `<span class="muted">nur Verwaltung</span>`}</td>

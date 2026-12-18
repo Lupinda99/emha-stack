@@ -22,7 +22,7 @@ let mailboxCategories = [];
 const MAILBOX_KIND_LABELS = { imap: "IMAP-Postfach", central: "Zentraler Konnektor" };
 
 function mailboxStateHtml(m) {
-  const parts = [m.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'];
+  const parts = [m.active ? '<span class="st-text st-ok is-quiet">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'];
   const line = (label, r) => (r ? `<div class="text-xs ${r.ok ? "" : "st-text st-crit"}">${r.ok ? "✓" : "✕"} ${label} ${escapeHtml(fmtDate(r.at))}: ${escapeHtml(r.text)}</div>` : "");
   if (m.kind === "imap") parts.push(m.lastPoll ? line("Abruf", m.lastPoll) : `<div class="muted text-xs">${m.active ? "Noch kein Abruf" : "Wird nicht abgerufen"}</div>`);
   parts.push(m.lastCheck ? line("Prüfung", m.lastCheck) : '<div class="muted text-xs">Noch nicht geprüft</div>');
@@ -86,7 +86,7 @@ function mailRulesSectionHtml(d) {
       <td><button type="button" class="row-link rl-edit" data-id="${r.id}">${escapeHtml(r.name)}</button></td>
       <td>${escapeHtml(r.kindLabel)} „${escapeHtml(r.value)}“${r.mailboxName ? `<br><span class="muted text-xs">nur Postfach ${escapeHtml(r.mailboxName)}</span>` : ""}</td>
       <td>${escapeHtml(ruleEffectText(r))}</td>
-      <td>${r.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– aus</span>'}</td>
+      <td>${r.active ? '<span class="st-text st-ok is-quiet">✓ aktiv</span>' : '<span class="st-text st-none">– aus</span>'}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${r.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-ghost btn-sm rl-move" data-id="${r.id}" data-dir="up" ${i === 0 ? "disabled" : ""}>Nach oben</button>
         <button type="button" class="btn btn-ghost btn-sm rl-move" data-id="${r.id}" data-dir="down" ${i === last ? "disabled" : ""}>Nach unten</button>

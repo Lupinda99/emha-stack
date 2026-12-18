@@ -4431,7 +4431,7 @@ async function renderCustomers() {
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail).replace("@", "<wbr>@")}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
-      <td>${c.formEnabled ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– aus</span>`}</td>
+      <td>${c.formEnabled ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="st-text st-none">– aus</span>`}</td>
       <td class="row-menu-cell">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
@@ -4525,7 +4525,7 @@ async function openFormTokenDialog(customerId) {
     const body = overlay.querySelector("#ft-body");
     body.innerHTML = `
       <p class="muted">Über diesen Link melden Mitarbeiter des Kunden Störungen ohne Anmeldung. Der Link enthält ein Geheimnis — nur an den Kunden weitergeben.</p>
-      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– Deaktiviert</span>`}</dd></div></div>
+      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="st-text st-none">– Deaktiviert</span>`}</dd></div></div>
       ${c.formEnabled ? field(`<label for="ft-url">Formular-Link</label>`, maskedFieldHtml("ft-url", c.formUrl)) : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -4601,7 +4601,7 @@ async function renderContracts() {
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>${renewalStageHtml(c)}` : '<span class="muted">unbefristet</span>'}</td>
-          <td>${c.active ? `<span class="st-text st-ok">✓ Aktiv</span>` : `<span class="st-text st-none">– Inaktiv</span>`}</td>
+          <td>${c.active ? `<span class="st-text st-ok is-quiet">✓ Aktiv</span>` : `<span class="st-text st-none">– Inaktiv</span>`}</td>
 <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table></div>
@@ -5619,8 +5619,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td><button type="button" class="row-link cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">${escapeHtml(c.name)}</button></td>
           <td class="num">${c.sortOrder}</td>
           <td class="num">${c.ticketCount}</td>
-          <td>${c.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
-          <td>${c.portalVisible ? '<span class="st-text st-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
+          <td>${c.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
+          <td>${c.portalVisible ? '<span class="st-text st-ok is-quiet">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm cat-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-count="${c.ticketCount}">Löschen</button>
           </div></td>
@@ -5672,7 +5672,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${t.teamName ? escapeHtml(t.teamName) : "—"}</td>
           <td class="num">${t.checklist.length}${t.requireChecklistBeforeClose && t.checklist.length ? `<br><span class="muted text-xs">Pflicht vor dem Schließen</span>` : ""}</td>
           <td>${t.tags.length ? tagListHtml(t.tags) : "—"}</td>
-          <td>${t.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
+          <td>${t.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Stillgelegt</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tpl-del" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Löschen</button>
           </div></td>
@@ -5692,7 +5692,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(p.rhythm)}</td>
           <td class="date-cell">${fmtDate(p.nextRunAt)}</td>
           <td>${priorityBadge(p.priority)}</td>
-          <td>${p.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
+          <td>${p.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${p.title}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm rec-run" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Jetzt ausführen</button>
             <button type="button" class="btn btn-danger btn-sm rec-del" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Löschen</button>
@@ -5714,7 +5714,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td class="cell-long">${escapeHtml(a.summary)}</td>
           <td>${a.lastRunAt ? `${escapeHtml(fmtDate(a.lastRunAt))}<br><span class="muted text-xs">${escapeHtml(AUT_OUTCOMES[a.lastOutcome] || a.lastOutcome || "")}</span>` : '<span class="muted">—</span>'}</td>
-          <td>${a.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
+          <td>${a.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm aut-del" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Löschen</button>
           </div></td>
@@ -5756,7 +5756,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
-      <p>${cfg.mail.outbound.configured ? `<span class="st-text st-ok">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="st-text st-none">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
+      <p>${cfg.mail.outbound.configured ? `<span class="st-text st-ok is-quiet">✓ Versand eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}${cfg.mail.inbound.configured ? ` · eigener Eingang ${escapeHtml(cfg.mail.inbound.user || "")}` : ""}</span>` : '<span class="st-text st-none">– Versand nicht eingerichtet</span>'} · <a href="${escapeHtml(settingsHref("#/email"))}">E-Mail-Konnektor ↗</a></p>
     </section>
 
     <section class="card admin-sec" data-sec="sig">
@@ -5925,7 +5925,7 @@ function alertSettingsHtml(a) {
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
       <p class="muted">Monitoring, die Dokumentation (RMM) und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
-      <p>${a.intake ? '<span class="st-text st-ok">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
+      <p>${a.intake ? '<span class="st-text st-ok is-quiet">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>
           <div class="field-row">${ALERT_SEVERITIES.map(([sev, label]) => field(`<label for="al-prio-${sev}">${label}</label>`, `<select id="al-prio-${sev}">${meta.priorities.map((p) => `<option value="${p}" ${a.priorities[sev] === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)).join("")}</div>
@@ -5985,7 +5985,7 @@ async function mountTeamsAdmin(afterEl) {
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
         <td class="num"><button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}" aria-label="Mitglieder von ${escapeHtml(g.name)} bearbeiten (${g.members.length})">${g.members.length}</button></td>
-        <td>${g.active ? '<span class="st-text st-ok">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
+        <td>${g.active ? '<span class="st-text st-ok is-quiet">✓ Aktiv</span>' : '<span class="st-text st-none">– Inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
           <button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}">Mitglieder</button>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>

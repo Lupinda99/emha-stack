@@ -30,7 +30,7 @@ function articleRowHtml(a, manage) {
     <td data-label="Einheit">${escapeHtml(a.unit)}</td>
     <td data-label="Einzelpreis" class="num">${!priceSeen ? '<span class="muted">—</span>' : a.unitPriceCents != null ? fmtEuroCents(a.unitPriceCents) : '<span class="muted">Preis offen</span>'}</td>
     <td data-label="USt" class="num">${escapeHtml(articleTaxLabel(a.taxRateBp))}</td>
-    <td data-label="Zustand">${a.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'}</td>
+    <td data-label="Zustand">${a.active ? '<span class="st-text st-ok is-quiet">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'}</td>
     ${manage ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.name}`) : ""}<div data-row-actions hidden>
       <button type="button" class="btn btn-ghost btn-sm art-toggle" data-id="${a.id}" data-active="${a.active ? 1 : 0}">${a.active ? "Deaktivieren" : "Aktivieren"}</button>
     </div></td>` : ""}

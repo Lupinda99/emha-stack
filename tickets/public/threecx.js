@@ -87,7 +87,7 @@ let tcxData = null;
 function tcxSystemsHtml(d) {
   const rows = d.systems.map((s) => `<tr data-row-menu="">
       <td><button type="button" class="row-link tcx-edit" data-id="${s.id}">${escapeHtml(s.name)}</button>${s.demo ? ' <span class="badge">Demo</span>' : ""}</td>
-      <td>${s.active ? '<span class="st-text st-ok">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'}</td>
+      <td>${s.active ? '<span class="st-text st-ok is-quiet">✓ aktiv</span>' : '<span class="st-text st-none">– inaktiv</span>'}</td>
       <td class="mono">${escapeHtml(s.keyHint)}</td>
       <td>${escapeHtml(TCX_JOURNAL_MODES[s.journalMode] || s.journalMode)}</td>
       <td>${s.lastSeenAt ? escapeHtml(fmtDate(s.lastSeenAt)) : '<span class="muted">noch nie</span>'}</td>

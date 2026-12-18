@@ -319,7 +319,7 @@ async function renderOrtungSettings() {
       <td>${escapeHtml(x.name)}</td>
       <td>${escapeHtml(fmtDate(x.createdAt))}</td>
       <td>${x.lastSeenAt ? escapeHtml(fmtDate(x.lastSeenAt)) : '<span class="st-text st-warn">! noch nie</span>'}</td>
-      <td>${x.paused ? '<span class="st-text st-none">– pausiert</span>' : '<span class="st-text st-ok">✓ aktiv</span>'}</td>
+      <td>${x.paused ? '<span class="st-text st-none">– pausiert</span>' : '<span class="st-text st-ok is-quiet">✓ aktiv</span>'}</td>
       <td>${x.openVisits}</td>
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${x.name}`)}<div data-row-actions hidden>
         <button type="button" class="btn btn-danger btn-sm ort-dev-del" data-user="${escapeHtml(x.username)}" data-name="${escapeHtml(x.name)}">Gerät entfernen</button>
