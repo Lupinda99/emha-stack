@@ -35,11 +35,11 @@ Oben rechts, der Kreis mit deinem Anfangsbuchstaben. Das Menü ist in jeder App 
   Profil unter „Benachrichtigungen“ fest.
 - **Passwort ändern**
 - **Admin-Panel**: nur für Administratoren, die Benutzerverwaltung der Anmeldung selbst.
+- **Dunkles Design**: Schalter zwischen hellem und dunklem Aussehen. Die Wahl gilt für alle
+  Apps und bleibt gespeichert.
+- **Kompakte Tabellen**: Schalter für dichtere Tabellenzeilen.
 - **Handbuch**: dieses Handbuch.
 - **Abmelden**: meldet dich aus allen Apps gleichzeitig ab.
-
-Daneben schaltet das Mond-Symbol zwischen hellem und dunklem Aussehen um. Die Wahl gilt für alle
-Apps und bleibt gespeichert.
 
 # Navigation
 

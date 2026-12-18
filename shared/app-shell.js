@@ -1989,25 +1989,6 @@
       });
       body.appendChild(recSec);
     }
-
-    // Hell/Dunkel: auf dem Telefon steht der Knopf nicht in der Kopfleiste (kein Platz, siehe
-    // app-shell.css), also hier. Er löst den vorhandenen #theme-toggle aus — theme.js bleibt die
-    // einzige Stelle, die das Thema setzt und im Cookie ablegt.
-    const themeBtn = document.getElementById("theme-toggle");
-    if (themeBtn) {
-      const dark = document.documentElement.getAttribute("data-theme") === "dark";
-      const sec = el('<div class="sheet-section"><div class="section-label">Darstellung</div></div>');
-      const item = el('<button type="button" class="sheet-item sheet-theme">' + icon(dark ? "sun" : "moon", 18) + "<span></span></button>");
-      item.querySelector("span").textContent = dark ? "Helles Design" : "Dunkles Design";
-      item.addEventListener("click", () => {
-        themeBtn.click();
-        renderSheetBody();
-        const again = sheetEl.querySelector(".sheet-theme");
-        if (again) again.focus();
-      });
-      sec.appendChild(item);
-      body.appendChild(sec);
-    }
   }
 
   // ==========================================================================

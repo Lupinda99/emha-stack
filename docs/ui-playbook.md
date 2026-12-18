@@ -338,12 +338,17 @@ Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben,
 Zeichen davor — nie Zeichen ohne Wort. Wer der Kopfleiste etwas Breites hinzufügt (ein neuer
 Bereich, ein Knopf in der Konto-nav), misst bei 1280 px nach: der Platzplan steht im Kopfkommentar
 von `shared/app-shell.css`. Unter 640 px übernimmt das Menü (Hamburger):
-die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" und
-Hell/Dunkel stehen im Menü. `.shell-bar` (Suche, Glocke, Menü) wächst/schrumpft dort NICHT
+die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" steht im Menü. `.shell-bar` (Suche, Glocke, Menü) wächst/schrumpft dort NICHT
 (Re-Audit R4: mit der Glocke reichte „darf schrumpfen" nicht mehr, der Menüknopf lief bei sehr
 schmalen Screens aus dem Bild) — allein der App-Name kürzt mit „…". Eine Brotkrume (`.crumb`)
 kürzt unter 640 px ebenfalls einzeilig, aber von VORNE („… letzte Ebene") statt vom Rand
 abgeschnitten zu werden — nur die letzte Ebene bleibt sichtbar und anklickbar.
+
+**Hell/Dunkel** ist ein Schalter „Dunkles Design" im Kontomenü (neben „Kompakte Tabellen"), in jeder Breite
+(RA-14, Welle 5): kein eigener Kopfleisten-Knopf mehr. `account-menu.js` legt ihn selbst an und entfernt einen noch
+vorhandenen `#theme-toggle`; gesetzt wird das Thema nur über `window.stackTheme.get/set/toggle` (`theme.js`,
+Ereignis `stack:theme`). Der Knopf `#theme-toggle` bleibt nur auf Seiten ohne Kontomenü (Portal, öffentliche Status-
+und Formularseiten, Katalog).
 
 Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell selbst neben die Suche,
 sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,

@@ -46,20 +46,25 @@ export const flows = [
     async run(t) {
       const page = await t.page({ theme: "light" });
       const theme = () => page.evaluate(() => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"));
+      // Seit Welle 5 (RA-14) wohnt der Schalter im Kontomenü: Menü öffnen, Schalter „Dunkles Design“ anklicken.
+      const toggle = async () => {
+        await page.locator("#account-btn").click();
+        await page.locator(".account-theme").click();
+      };
       await page.goto(`https://${t.cfg.domain}/`, { waitUntil: "domcontentloaded" });
-      await page.locator("#theme-toggle").waitFor();
+      await page.locator("#account-btn").waitFor();
       assert((await theme()) === "light", "Start nicht hell");
-      await page.locator("#theme-toggle").click();
+      await toggle();
       assert((await theme()) === "dark", "Umschalten auf dunkel wirkt nicht");
       for (const slug of ["doku", "tickets", "status"]) {
         await page.goto(`${t.origin(slug)}/`, { waitUntil: "domcontentloaded" });
-        await page.locator("#theme-toggle").waitFor();
+        await page.locator("#account-btn").waitFor();
         assert((await theme()) === "dark", `${slug}: Theme nicht dunkel (Cookie der Basisdomain?)`);
       }
-      await page.locator("#theme-toggle").click();
+      await toggle();
       assert((await theme()) === "light", "status: Zurückschalten auf hell wirkt nicht");
       await page.goto(`https://${t.cfg.domain}/`, { waitUntil: "domcontentloaded" });
-      await page.locator("#theme-toggle").waitFor();
+      await page.locator("#account-btn").waitFor();
       assert((await theme()) === "light", "Übersicht nicht wieder hell");
     },
   },

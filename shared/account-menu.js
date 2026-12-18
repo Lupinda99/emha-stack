@@ -15,7 +15,7 @@
 //     </div>
 //   </div>
 //
-// Selbst eingehängt (kein Markup nötig): „Handbuch" und der Schalter „Kompakte Tabellen".
+// Selbst eingehängt (kein Markup nötig): „Handbuch" und die Schalter „Dunkles Design" und „Kompakte Tabellen".
 //
 // The hrefs are resolved at runtime by shared/links.js from the stack's base domain (data-link),
 // so no hostname lives in any app's markup. User info source: the hidden #user-data element
@@ -45,24 +45,47 @@
       else accountDropdown.append(help);
     }
 
-    // „Kompakte Tabellen" (Design-Runde 2): ein Schalter für die Dichte aller Tabellen in allen
-    // Apps. Wert und Cookie verwaltet theme.js (window.stackDensity) — der Schalter erscheint nur,
-    // wenn es geladen ist. Der Klick darauf schließt das Menü nicht (Zustand soll sichtbar bleiben).
-    const density = window.stackDensity;
-    if (density && !accountDropdown.querySelector(".account-switch")) {
+    // Schalter im Kontomenü (Zustand bleibt sichtbar, der Klick schließt das Menü nicht): vor „Handbuch“ bzw.
+    // „Abmelden“, in der Reihenfolge, in der sie hier angelegt werden.
+    function addSwitch(cls, label, checked, onChange) {
+      if (accountDropdown.querySelector("." + cls)) return null;
       const line = document.createElement("label");
-      line.className = "switch-line account-switch";
+      line.className = "switch-line account-switch " + cls;
       const box = document.createElement("input");
       box.type = "checkbox";
       box.setAttribute("role", "switch");
-      box.checked = density.get() === "compact";
-      box.addEventListener("change", () => density.set(box.checked ? "compact" : "comfortable"));
-      line.append(box, document.createTextNode("Kompakte Tabellen"));
+      box.checked = checked;
+      box.addEventListener("change", () => onChange(box.checked));
+      line.append(box, document.createTextNode(label));
       line.addEventListener("click", (ev) => ev.stopPropagation());
       const before = accountDropdown.querySelector('[data-link="help"]') || accountDropdown.querySelector('[data-link="logout"]');
       if (before) before.before(line);
       else accountDropdown.append(line);
+      return box;
     }
+
+    // „Dunkles Design“ (RA-14, Welle 5): der Hell/Dunkel-Schalter wohnt hier statt als eigener Knopf in der
+    // Kopfleiste. Wert und Cookie verwaltet theme.js (window.stackTheme); wechselt das Thema von anderer Stelle,
+    // folgt der Schalter („stack:theme“). Ein noch vorhandener Kopfleisten-Knopf wird entfernt — es gibt genau
+    // einen Ort.
+    const themeApi = window.stackTheme;
+    if (themeApi) {
+      const old = document.getElementById("theme-toggle");
+      if (old) old.remove();
+      const box = addSwitch("account-theme", "Dunkles Design", themeApi.get() === "dark", (on) => themeApi.set(on ? "dark" : "light"));
+      if (box) {
+        box.id = "theme-switch";
+        document.addEventListener("stack:theme", () => {
+          box.checked = themeApi.get() === "dark";
+        });
+      }
+    }
+
+    // „Kompakte Tabellen" (Design-Runde 2): ein Schalter für die Dichte aller Tabellen in allen
+    // Apps. Wert und Cookie verwaltet theme.js (window.stackDensity) — der Schalter erscheint nur,
+    // wenn es geladen ist.
+    const density = window.stackDensity;
+    if (density) addSwitch("account-density", "Kompakte Tabellen", density.get() === "compact", (on) => density.set(on ? "compact" : "comfortable"));
 
     function render(data) {
       const displayName = (data.name && data.name.trim()) || data.email || "Unbekannt";

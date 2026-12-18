@@ -131,6 +131,25 @@
     },
   };
 
+  // Schnittstelle fürs Kontomenü (RA-14, Welle 5): der Hell/Dunkel-Schalter steht in jeder App mit Konto-
+  // menü dort (account-menu.js, „Dunkles Design“), nicht mehr als eigener Knopf in der Kopfleiste. Der Knopf
+  // #theme-toggle bleibt nur auf Seiten ohne Kontomenü (öffentliche Status-, Formular- und Portalseiten).
+  // Alles Setzen läuft über diese eine Stelle; wer den Zustand zeigt, hört auf „stack:theme“.
+  function setTheme(next) {
+    const value = next === "dark" ? "dark" : "light";
+    if (value === current) return current;
+    current = value;
+    setCookie(COOKIE_NAME, current);
+    applyTheme(current);
+    document.dispatchEvent(new CustomEvent("stack:theme", { detail: { theme: current } }));
+    return current;
+  }
+  window.stackTheme = {
+    get: () => current,
+    set: setTheme,
+    toggle: () => setTheme(current === "dark" ? "light" : "dark"),
+  };
+
   function wireButton() {
     const btn = document.getElementById("theme-toggle");
     if (!btn) return;
@@ -146,13 +165,16 @@
     // denselben Namen (seit dem Nachzug Welle 4 überall); gesetzt wird er hier trotzdem, damit eine Seite ohne ihn nicht stumm bleibt.
     btn.setAttribute("aria-label", "Dunkles Design umschalten");
     btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
-    btn.addEventListener("click", () => {
-      current = current === "dark" ? "light" : "dark";
-      setCookie(COOKIE_NAME, current);
-      applyTheme(current);
+    const sync = () => {
       paint();
       btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
+    };
+    btn.addEventListener("click", () => {
+      window.stackTheme.toggle();
+      sync();
     });
+    // Das Thema kann auch von anderer Stelle wechseln (Kontomenü): Zeichen und Zustand folgen.
+    document.addEventListener("stack:theme", sync);
   }
 
   if (document.readyState === "loading") {

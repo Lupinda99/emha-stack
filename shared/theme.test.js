@@ -63,3 +63,35 @@ test("Theme-Schalter: deutscher fester Name, der Zustand steht in aria-pressed (
   t.click();
   assert.equal(t.btn.attrs["aria-pressed"], "false");
 });
+
+test("window.stackTheme: get/set/toggle, Ereignis „stack:theme“ nur bei echtem Wechsel (RA-14)", () => {
+  const events = [];
+  const window = {};
+  const document = {
+    cookie: "",
+    readyState: "complete",
+    documentElement: { dataset: {}, hasAttribute: () => false },
+    getElementById: () => null,
+    querySelector: () => null,
+    createElement: () => ({ setAttribute() {}, addEventListener() {} }),
+    head: { appendChild() {} },
+    addEventListener() {},
+    dispatchEvent: (ev) => events.push(ev),
+  };
+  const ctx = { window, document, location: { hostname: "app.example.test" }, localStorage: { getItem: () => null }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } } };
+  vm.runInNewContext(src, ctx);
+  const api = window.stackTheme;
+  assert.equal(api.get(), "light");
+  api.set("light");
+  assert.equal(events.length, 0, "kein Ereignis ohne Wechsel");
+  api.toggle();
+  assert.equal(api.get(), "dark");
+  assert.equal(document.documentElement.dataset.theme, "dark");
+  assert.match(document.cookie, /emha_theme=dark/);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "stack:theme");
+  assert.equal(events[0].detail.theme, "dark");
+  api.set("quatsch");
+  assert.equal(api.get(), "light", "unbekannter Wert fällt auf hell");
+  assert.equal(document.documentElement.dataset.theme, undefined);
+});
