@@ -2067,7 +2067,7 @@ function wireBulkBar(scope) {
 // --- Board (Kanban) ------------------------------------------------------------------------------
 // Eine Spalte je Status, Karten mit Nummer, Titel, Kunde, Priorität als WORT, Zuständigem und
 // SLA-Rest. Verschieben geht per Maus (Ziehen), per Tastatur (Karte fokussieren, Pfeil links/
-// rechts wählt die Zielspalte, Enter verschiebt) und über das Menü „Verschieben nach …". Jeder
+// rechts wählt die Zielspalte, Enter verschiebt) und über das Menü „Status ändern …". Jeder
 // dieser drei Wege löst genau denselben Aufruf aus: PATCH /api/tickets/:id mit { status }.
 const BOARD_LIMIT = 50;
 // Zuständigkeit (Personen/Gruppen/niemand) teilt sich das Board mit der Liste (ticketFilter), damit
@@ -2359,11 +2359,11 @@ function wireBoard() {
 
 function openMoveDialog(ticketId, fromStatus) {
   const overlay = openDialog(`
-    <h2>Verschieben nach …</h2>
+    <h2>Status ändern …</h2>
     <form id="move-form" class="stack">
       ${field(`<label for="mv-status">Neuer Status</label>`, `<select id="mv-status">${meta.statuses.map((s) => `<option value="${s}" ${s === fromStatus ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}${s === fromStatus ? " (aktuell)" : ""}</option>`).join("")}</select>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Verschieben</button></div>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Status ändern</button></div>
     </form>
   `);
   wireDialogForm(overlay, "#move-form", () => {
