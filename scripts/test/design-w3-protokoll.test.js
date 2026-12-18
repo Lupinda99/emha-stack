@@ -26,3 +26,13 @@ test("tickets: jede Art aus lib/audit-source.js hat ein eigenes Wort", () => {
     assert.ok(!/[_]/.test(t) && !/visible|merge\b|mode\b|deleted/.test(t), `${k} → ${t}`);
   }
 });
+
+// Nachlauf Welle 3 (Live-Prüfung): doku liefert Objekt-Typen und Handlungen ins zentrale Protokoll. Was doku selbst deutsch
+// benennt (AUDIT_ENTITY / AUDIT_ACTION), muss settings auch benennen – sonst steht dort „RMM intake“ oder „Intake restart“.
+test("doku: jeder Objekt-Typ und jede Handlung aus rmm-overview-text.js hat in settings ein deutsches Wort", () => {
+  const text = require(path.join(root, "doku", "lib", "rmm-overview-text.js"));
+  const missingEntity = Object.keys(text.AUDIT_ENTITY).filter((k) => !P.ENTITY_FULL[k]);
+  assert.deepEqual(missingEntity, [], "ENTITY_FULL in settings/public/protokoll.js ergänzen");
+  const missingAction = Object.keys(text.AUDIT_ACTION).filter((k) => !P.DOKU_ACTION[k]);
+  assert.deepEqual(missingAction, [], "DOKU_ACTION in settings/public/protokoll.js ergänzen");
+});

@@ -59,10 +59,34 @@ test("Wer: system und Dienste als Wort, Personen bleiben unverändert", () => {
 
 test("Schlussreview W3: customers-Bereiche heißen Bereich, nicht Tat oder Urheber; tickets-Arten in Klartext", () => {
   const kinds = { kunde: "Kundenakte", kontakt: "Ansprechpartner", portal: "Kundenakte: Portalzugang",
-    system: "Kundenakte (ohne Bereich)", automatik: "Kundenakte: Automatik-Einstellungen", change: "Kundenakte" };
+    system: "Kundenakte: ältere Änderung", automatik: "Kundenakte: Automatik-Einstellungen", change: "Kundenakte" };
   for (const [k, t] of Object.entries(kinds)) assert.equal(P.actionLabel(k, "customers"), t, k);
   // Der Abgleich mit den Quelltexten von customers und tickets steht in scripts/test/design-w3-protokoll.test.js:
   // im settings-Image (CI) gibt es die Nachbar-Apps nicht.
   assert.equal(P.actionLabel("merge", "tickets"), "Tickets zusammengeführt");
   assert.equal(P.actionLabel("kunde"), "Kunde");
+});
+
+test("zentrales Protokoll: doku-Ereignisse und Objekte in Klartext, nie roh (Live-Prüfung Welle 3)", () => {
+  assert.equal(P.actionLabel("intake-restart", "doku"), "Eingang neu gestartet");
+  assert.equal(P.actionLabel("created", "doku"), "Angelegt");
+  assert.equal(P.entityLabel("rmm_intake"), "Datenübernahme vom Agenten");
+  assert.equal(P.entityLabel("rmm_enrollment_profiles"), "Installationsprofile");
+  assert.equal(P.entityLabel("rmm_demo_hardware"), "Demo-Daten: Hardware");
+  assert.equal(P.entityLabel("rmm_demo_unbekannt"), "Demo-Daten");
+  assert.equal(P.entityLabel("rmm_demo"), "Demo-Daten");
+});
+
+test("Spalte Objekt: Name statt UUID, Nummer verständlich, gelöschter Kunde als Wort", () => {
+  const uuid = "b54e5b98-c3aa-408d-bb69-e39ee710288a";
+  const names = new Map([[uuid, "Musterbau GmbH"]]);
+  assert.equal(P.objectHtml({ entityType: "customer", entityId: uuid, customerCentralId: uuid, detail: {} }, names), "Kunde · Musterbau GmbH");
+  assert.equal(P.objectHtml({ entityType: "customer", entityId: "49", customerCentralId: null, detail: {} }, names), "Kunde Nr. 49");
+  const gone = P.objectHtml({ entityType: "customer", entityId: "11111111-2222-3333-4444-555555555555", customerCentralId: null, detail: {} }, names);
+  assert.match(gone, /gelöschter Kunde/);
+  assert.ok(!gone.includes("11111111"), "die UUID steht nie in der Spalte");
+  const contact = P.objectHtml({ entityType: "contact", entityId: uuid, detail: { zusammenfassung: "x" } }, names);
+  assert.match(contact, /^<span title="b54e5b98[^"]*">Ansprechpartner<\/span>$/);
+  assert.equal(P.objectHtml({ entityType: "rmm_intake", entityId: null, detail: { name: "Agent-Eingang" } }, names), "Datenübernahme vom Agenten · Agent-Eingang");
+  assert.match(P.objectHtml({ entityType: null, entityId: null, detail: null }, names), /—/);
 });
