@@ -7,7 +7,7 @@ const serviceAuth = require("@emha/stack-core/service-auth");
 const { serviceFetch } = serviceAuth;
 class RunbooksUnavailableError extends Error {
   constructor(message) {
-    super(message || "Prozesse (runbooks) sind gerade nicht erreichbar.");
+    super(message || "Prozesse sind gerade nicht erreichbar.");
     this.name = "RunbooksUnavailableError";
   }
 }
@@ -16,7 +16,7 @@ function createRunbooksClient({ baseUrl, fetchImpl = globalThis.fetch, timeoutMs
   const enabled = !!baseUrl && serviceAuth.canCall("runbooks");
 
   async function call(method, path, body, { timeout = timeoutMs } = {}) {
-    if (!enabled) throw new RunbooksUnavailableError("Prozesse (runbooks) sind nicht angebunden.");
+    if (!enabled) throw new RunbooksUnavailableError("Prozesse sind nicht angebunden.");
     let res;
     try {
       res = await serviceFetch("runbooks", `${baseUrl.replace(/\/+$/, "")}${path}`, {
