@@ -155,3 +155,23 @@ test("Verdrahtung: Geräte-Detail, Scan-Seite und Feed schicken das Detail durch
   assert.match(read("lib", "scan-routes.js"), /detail: auditDetailText\(r\)/);
   assert.match(read("lib", "rmm-overview-text.js"), /detail: clean\(auditDetailText\(r\), 240\)/);
 });
+
+// --- Verlauf: Fehlschläge in Klartext (Design-Welle 4) ---------------------------------------------------------------------
+
+test("interner Fehler im Verlauf: keine Klasse „TypeError“, alte Einträge lesen sich gleich", () => {
+  for (const cls of ["TypeError", "Error", "RangeError"]) {
+    assert.equal(text.auditDetailText({ action: "error", entity_type: "request", detail: cls }), "Interner Fehler, Einzelheiten im Server-Protokoll", cls);
+  }
+  // Eine andere Handlung mit einem Text, der zufällig so endet, bleibt unberührt.
+  assert.equal(text.auditDetailText({ action: "updated", entity_type: "device", detail: "TypeError" }), "TypeError");
+});
+
+test("abgebrochene Übernahme: Spaltenname wird zum Klartext (alter und neuer Wortlaut)", () => {
+  const old = "Übernahme nach \"Muster GmbH\" (#8) abgebrochen: Ein verschlüsseltes Feld (access_credentials.passwort) ließ sich nicht entschlüsseln. Die Übernahme wurde abgebrochen — es wurde nichts verändert.";
+  const out = text.auditDetailText({ action: "denied", entity_type: "customer", detail: old });
+  assert.ok(out.includes("(Passwort bei Zugängen)"), out);
+  assert.ok(!/access_credentials/.test(out), out);
+  assert.equal(text.auditDetailText({ action: "denied", entity_type: "customer", detail: out }), out);
+  const unknown = text.auditDetailText({ action: "denied", entity_type: "customer", detail: "abgebrochen (foo_tabelle.spalte)" });
+  assert.equal(unknown, "abgebrochen (foo_tabelle.spalte)");
+});
