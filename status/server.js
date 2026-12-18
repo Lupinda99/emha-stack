@@ -52,7 +52,8 @@ const { buildStatusExport } = require("./lib/customer-export");
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
 const { createBranding, drawLogos } = require("@emha/stack-core/stack-branding");
-const { headerUtf8, appLock } = require("@emha/stack-core/http");
+const { headerUtf8, appLock, sendNotFoundPage } = require("@emha/stack-core/http");
+const { monitorDisplayName } = require("./lib/display-name");
 const branding = createBranding({ app: "status" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}`;
@@ -581,7 +582,7 @@ function createApp() {
     return {
       id: row.id,
       kind: row.kind,
-      name: row.name,
+      name: monitorDisplayName(row.kind, row.name),
       customerId: row.customer_id,
       target: row.target,
       config: JSON.parse(row.config || "{}"),
@@ -1725,7 +1726,7 @@ function createApp() {
         // erscheint nie auf einer Kundenseite.
         if (page.customer_id != null && m.customer_id != null && m.customer_id !== page.customer_id) return null;
         const s = getState.get(m.id);
-        return { name: l.displayName || m.name, state: s ? s.state : "unknown", availability: summarizeMonitor(db, m.id), dailyBars: dailySeries(db, m.id, 90) };
+        return { name: l.displayName || monitorDisplayName(m.kind, m.name), state: s ? s.state : "unknown", availability: summarizeMonitor(db, m.id), dailyBars: dailySeries(db, m.id, 90) };
       })
       .filter(Boolean);
     const customerIncidents = page.customer_id
@@ -1749,7 +1750,13 @@ function createApp() {
       operatorLogoUrl: page.show_operator_logo ? `${PUBLIC_BASE_URL}/p/${page.token}/operator-logo` : null,
     });
   });
+  // Die Seite gibt es nur mit gültiger Kennung: eine unbekannte, widerrufene oder zu einem Papierkorb-Kunden
+  // gehörende Kennung verhält sich wie jeder unbekannte Pfad (404 mit der gemeinsamen „Seite nicht gefunden“-Seite,
+  // Sie-Form) statt des leeren Gerüsts, das erst im Browser „gibt es nicht“ meldet. Ohne Unterschied zwischen
+  // „nie vergeben“ und „widerrufen“ – die Antwort verrät nichts.
   app.get("/p/:token", publicPageLimiter, (req, res) => {
+    const page = db.prepare("SELECT customer_id, revoked_at FROM public_pages WHERE token = ?").get(req.params.token);
+    if (!page || page.revoked_at || !isCustomerVisible(db, page.customer_id)) return sendNotFoundPage(res, { customer: true });
     res.sendFile(path.join(__dirname, "public", "public.html"));
   });
 
@@ -1788,7 +1795,7 @@ function createApp() {
         .prepare("SELECT started_at as startedAt, resolved_at as resolvedAt, cause, consequence_of_id as consequenceOfId FROM incidents WHERE monitor_id = ? AND started_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY started_at ASC")
         .all(id, toTs, fromTs)
         .map((inc) => ({ startedAt: inc.startedAt, resolvedAt: inc.resolvedAt, cause: inc.cause, isConsequence: inc.consequenceOfId != null }));
-      monitors.push({ name: m.name, availabilityPercent, incidents });
+      monitors.push({ name: monitorDisplayName(m.kind, m.name), availabilityPercent, incidents });
     }
     return monitors;
   }

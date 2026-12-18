@@ -225,7 +225,10 @@ test("öffentliche Statusseite, Heartbeat und Konstanten bleiben für alle errei
   assert.equal(pubPage.status, 404);
   assert.deepEqual(jsonOf(pubPage), { error: "Nicht gefunden" });
   assert.equal((await bare("/h/scope-token-unbekannt")).status, 404);
-  assert.equal((await bare("/p/scope-token-unbekannt")).status, 200, "Seiten-HTML");
+  // Ohne gültigen Token gibt es die Seite nicht (404 mit der gemeinsamen Seite); die Rechte-Abfrage bleibt aus.
+  const unknownPage = await bare("/p/scope-token-unbekannt");
+  assert.equal(unknownPage.status, 404, "Seite zu unbekanntem Token: 404");
+  assert.match(unknownPage.headers["content-type"], /text\/html/);
   assert.equal(stub.calls.length, callsBefore, "ohne Benutzer keine Rechte-Abfrage");
   for (const p of ["/api/kinds", "/api/stack-extra", "/api/me", "/api/alerts/email-available", "/api/assistant/profile"]) {
     assert.equal((await call("nurA", "GET", p)).status, 200, p);
