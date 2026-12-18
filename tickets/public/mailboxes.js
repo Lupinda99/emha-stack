@@ -102,8 +102,8 @@ function mailRulesSectionHtml(d) {
     <div class="toolbar mt-3"><button type="button" class="btn btn-ghost btn-sm rl-new">${PLUS_ICON} Regel anlegen</button></div>
     <form id="rl-try-form" class="stack form-grid mt-4" novalidate>
       <h3 class="is-full">Regel probieren</h3>
-      ${field('<label for="rt-from">Absender</label>', '<input id="rt-from" type="email" maxlength="254" placeholder="chef@firma.de">')}
-      ${field('<label for="rt-subject">Betreff</label>', '<input id="rt-subject" maxlength="200" placeholder="Rechnung 4711">')}
+      ${field('<label for="rt-from">Absender</label>', '<input id="rt-from" type="email" maxlength="254" aria-describedby="rt-from-hint">', '<span class="hint" id="rt-from-hint">Beispiel: chef@firma.de</span>')}
+      ${field('<label for="rt-subject">Betreff</label>', '<input id="rt-subject" maxlength="200" aria-describedby="rt-subject-hint">', '<span class="hint" id="rt-subject-hint">Beispiel: Rechnung 4711</span>')}
       ${field('<label for="rt-box">Postfach</label>', `<select id="rt-box"><option value="">Keines (bisheriger Eingang)</option>${d.mailboxes.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`)}
       <div class="field is-full"><button type="submit" class="btn btn-secondary">Probieren</button></div>
       <p class="callout is-full" id="rt-result" role="status" aria-live="polite" hidden></p>
