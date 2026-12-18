@@ -12,8 +12,7 @@
 
   function renderIdle(error) {
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader("Bild, Audio & Video umwandeln", "Datei(en) hochladen (auch mehrere auf einmal) — passende Zielformate werden automatisch vorgeschlagen. Dateien werden direkt auf dem Server verarbeitet und spätestens 30 Minuten nach dem Hochladen gelöscht.")}
+      ${toolHeader("Bild, Audio & Video umwandeln", "Datei(en) hochladen und ein Zielformat wählen — die Dateien werden auf dem Server verarbeitet und spätestens 30 Minuten nach dem Hochladen gelöscht.")}
       <div class="card">
         ${dropzoneHtml("file-input", "Datei(en) hierher ziehen oder klicken", "Bilder: JPG, PNG, WebP, AVIF, TIFF, GIF, HEIC · Audio: MP3, WAV, OGG, FLAC, AAC, M4A · Video: MP4, MOV, AVI, MKV, WebM", "multiple")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
@@ -158,44 +157,40 @@
   function renderReady(job, notice) {
     let selectedTarget = notice && notice.target ? notice.target : null;
     let applyPreset3cx = false;
+    let resultSeen = false; // nur beim ersten Zeichnen zum Ergebnis scrollen, nicht bei jedem Formatwechsel
 
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
         ${toolHeader(
-          escapeHtml(job.originalName),
-          `${CATEGORY_LABELS[job.category]} erkannt (.${job.sourceExt}) · ${formatBytes(job.size)}${
+          "Bild, Audio & Video umwandeln",
+          `<strong>${escapeHtml(job.originalName)}</strong> — ${CATEGORY_LABELS[job.category]} erkannt (.${escapeHtml(job.sourceExt)}) · ${formatBytes(job.size)}${
             job.dimensions ? ` · ${job.dimensions.width}×${job.dimensions.height}px` : ""
           }`
         )}
         <div class="card">
           ${notice && notice.error ? `<p class="callout callout-danger" role="alert"><strong>Fehler:</strong> ${escapeHtml(notice.error)}</p>` : ""}
-          ${notice && notice.ok ? `<p class="callout callout-ok" role="status"><strong>✓ Heruntergeladen.</strong> Weiteres Format wählen oder eine andere Datei nehmen.</p>` : ""}
           ${
             job.category === "audio"
               ? `<button type="button" class="btn btn-ghost mb-4" id="preset-3cx-btn">3CX-Ansage (WAV, 8 kHz, Mono, 8 Bit)</button>`
               : ""
           }
           <p class="muted">In welches Format umwandeln?</p>
-          <div class="target-grid">
-            ${job.targets
-              .map(
-                (t) =>
-                  `<button type="button" class="btn ${t === selectedTarget ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t}">${
-                    FORMAT_LABELS[t] || t.toUpperCase()
-                  }</button>`
-              )
-              .join("")}
-          </div>
+          ${choiceChipsHtml(job.targets.map((t) => ({ id: t, label: FORMAT_LABELS[t] || t.toUpperCase() })), selectedTarget)}
           ${
             selectedTarget
               ? `${optionsPanelHtml(job, selectedTarget)}
-                 <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>`
+                 <button type="button" class="btn ${notice && notice.file ? "btn-secondary" : "btn-primary"} mt-4" id="go-btn">Umwandeln</button>`
               : ""
           }
-          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
+          <button type="button" class="btn btn-ghost mt-4" id="cancel-btn">Andere Datei wählen</button>
         </div>
+        ${notice && notice.file ? `<div class="card">${fileResultHtml(notice.file)}</div>` : ""}
       `;
+      if (notice && notice.file) {
+        wireFileResult(view, notice.file);
+        if (!resultSeen) view.querySelector(".tool-result").scrollIntoView({ block: "nearest" });
+        resultSeen = true;
+      }
       view.querySelectorAll(".target-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           selectedTarget = btn.dataset.target;
@@ -315,23 +310,13 @@
 
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader(`${batch.jobs.length} Dateien (${CATEGORY_LABELS[batch.category]})`)}
+        ${toolHeader("Bild, Audio & Video umwandeln", `${batch.jobs.length} Dateien (${CATEGORY_LABELS[batch.category]}) gewählt — ein Zielformat für alle, das Ergebnis kommt als ZIP.`)}
         <div class="card">
           <ul class="result-list mb-4">
             ${batch.jobs.map((j) => `<li>${escapeHtml(j.originalName)}</li>`).join("")}
           </ul>
-          <p class="muted">In welches Format umwandeln? (gilt für alle Dateien, Ergebnis als ZIP)</p>
-          <div class="target-grid">
-            ${batch.targets
-              .map(
-                (t) =>
-                  `<button type="button" class="btn ${t === selectedTarget ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t}">${
-                    FORMAT_LABELS[t] || t.toUpperCase()
-                  }</button>`
-              )
-              .join("")}
-          </div>
+          <p class="muted">In welches Format umwandeln?</p>
+          ${choiceChipsHtml(batch.targets.map((t) => ({ id: t, label: FORMAT_LABELS[t] || t.toUpperCase() })), selectedTarget)}
           ${
             selectedTarget
               ? `${optionsPanelHtml({ category: batch.category, dimensions: null, isBatch: true }, selectedTarget)}
@@ -342,7 +327,7 @@
                  <button type="button" class="btn btn-primary mt-4" id="go-btn">Alle umwandeln</button>`
               : ""
           }
-          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Dateien wählen</button>
+          <button type="button" class="btn btn-ghost mt-4" id="cancel-btn">Andere Dateien wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => {
@@ -397,8 +382,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(options),
       });
-      await downloadResponse(res, "umgewandelt.zip");
-      renderIdle();
+      const file = await downloadResponse(res, "umgewandelt.zip");
+      renderFileResultView("Bild, Audio & Video umwandeln", `${options.jobIds.length} Dateien umgewandelt, das Ergebnis ist ein ZIP.`, file, { againLabel: "Weitere Dateien umwandeln", onAgain: () => renderIdle() });
     } catch (err) {
       renderIdle(err.message);
     }
@@ -413,8 +398,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(options),
       });
-      await downloadResponse(res, job.originalName.replace(/\.[^./]+$/, "") + "." + target);
-      renderReady(job, { ok: true });
+      const file = await downloadResponse(res, job.originalName.replace(/\.[^./]+$/, "") + "." + target);
+      renderReady(job, { file, target });
     } catch (err) {
       // Job abgelaufen (404) → zurück zum Hochladen, sonst bleibt die Datei gewählt.
       if (/abgelaufen|nicht gefunden/i.test(err.message)) renderIdle(err.message);

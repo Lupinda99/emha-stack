@@ -3,10 +3,12 @@
 (function () {
   const LABELS = { pdf: "PDF", docx: "Word (.docx)", odt: "OpenDocument Text (.odt)", xlsx: "Excel (.xlsx)", ods: "OpenDocument Tabelle (.ods)", pptx: "PowerPoint (.pptx)", odp: "OpenDocument Präsentation (.odp)" };
 
+  const TITLE = "Dokumente umwandeln";
+  const INTRO = "Word, Excel, PowerPoint, OpenDocument oder RTF hochladen — läuft lokal über LibreOffice im Container, nichts verlässt den Server.";
+
   function renderIdle(error) {
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader("Dokumente umwandeln", "Word, Excel, PowerPoint, OpenDocument oder RTF hochladen — läuft lokal über LibreOffice im Container, nichts verlässt den Server.")}
+      ${toolHeader(TITLE, INTRO)}
       <div class="card">
         ${dropzoneHtml("doc-input", "Datei hierher ziehen oder klicken", "DOCX, DOC, ODT, RTF, XLSX, XLS, ODS, PPTX, PPT, ODP, PDF")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
@@ -32,15 +34,12 @@
     let target = info.targets[0];
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader(escapeHtml(file.name), `${info.label} erkannt · ${formatBytes(file.size)}`)}
+        ${toolHeader(TITLE, `<strong>${escapeHtml(file.name)}</strong> — ${escapeHtml(info.label)} erkannt · ${formatBytes(file.size)}`)}
         <div class="card">
           <p class="muted">In welches Format umwandeln?</p>
-          <div class="target-grid">
-            ${info.targets.map((t) => `<button type="button" class="btn ${t === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t}">${LABELS[t] || t.toUpperCase()}</button>`).join("")}
-          </div>
+          ${choiceChipsHtml(info.targets.map((t) => ({ id: t, label: LABELS[t] || t.toUpperCase() })), target)}
           <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>
-          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
+          <button type="button" class="btn btn-ghost mt-4" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => btn.addEventListener("click", () => { target = btn.dataset.target; draw(); }));
@@ -54,8 +53,8 @@
     renderBusy(`Wandle in ${LABELS[target] || target.toUpperCase()} um... das kann bei größeren Dateien etwas dauern.`);
     try {
       const res = await apiUpload("/api/documents/convert", { file, fields: { target } });
-      await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "." + target);
-      renderIdle();
+      const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "." + target);
+      renderFileResultView(TITLE, INTRO, out, { onAgain: () => renderIdle() });
     } catch (err) {
       renderIdle(err.message);
     }

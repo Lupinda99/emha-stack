@@ -5,13 +5,21 @@
   const PREVIEW_COLS = ["FirstName", "LastName", "Company", "Mobile", "Business", "Email"];
   const COL_LABELS = { FirstName: "Vorname", LastName: "Nachname", Company: "Firma", Mobile: "Mobil", Business: "Geschäftlich", Email: "E-Mail" };
 
+  const TITLE = "Kontakte für 3CX";
+  const INTRO = "CSV oder Excel-Datei hochladen — sie wird ins 3CX-Import-Format gebracht.";
+
   function renderIdle(error) {
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader("Kontakte für 3CX", "CSV oder Excel-Datei hochladen (Outlook-Export, alte TK-Anlage, CRM, eigene Tabelle) — wird ins 3CX-Import-Format gebracht: Umlaute vereinheitlicht, Anrede/Titel vom Namen getrennt, Rufnummern bereinigt (Amtsholung entfernt, Auslandsnummern erhalten), Mobilnummer immer an erster Stelle.")}
+      ${toolHeader(TITLE, INTRO)}
       <div class="card">
         ${dropzoneHtml("contacts-file-input", "Datei hierher ziehen oder klicken", "CSV, XLSX, XLS", 'accept=".csv,.xlsx,.xls,.xlsm"')}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
+        <details class="fold mt-4">
+          <summary>Was wird angepasst?</summary>
+          <div class="fold-body">
+            <p class="muted">Quelle kann ein Outlook-Export, eine alte TK-Anlage, ein CRM oder eine eigene Tabelle sein. Umlaute werden vereinheitlicht, Anrede und Titel vom Namen getrennt, Rufnummern bereinigt (Amtsholung entfernt, Auslandsnummern erhalten) und die Mobilnummer steht immer an erster Stelle.</p>
+          </div>
+        </details>
       </div>
     `;
     const dropzone = document.getElementById("contacts-file-input-zone");
@@ -33,12 +41,14 @@
   function renderResult(data, originalName) {
     const downloadName = originalName.replace(/\.[^./]+$/, "") + "_3cx.csv";
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader(`${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt`, "Kurz gegenprüfen — Namen sauber getrennt? Mobilnummer gefüllt?")}
+      ${toolHeader(TITLE, INTRO)}
       <div class="card">
-        ${
+        ${toolResultHtml({
+          sub: `${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt · ${downloadName}`,
+          actions: `<button type="button" class="btn btn-primary" id="dl-btn" ${data.count === 0 ? "disabled" : ""}>3CX-CSV herunterladen</button>`,
+          body:
           data.preview.length > 0
-            ? `<div class="table-scroll">
+            ? `<p class="muted">Kurz gegenprüfen — Namen sauber getrennt? Mobilnummer gefüllt?</p><div class="table-scroll">
                  <table class="data-table no-cards">
                    <thead><tr>${PREVIEW_COLS.map((c) => `<th>${escapeHtml(COL_LABELS[c])}</th>`).join("")}</tr></thead>
                    <tbody>
@@ -49,10 +59,9 @@
                  </table>
                </div>
                ${data.count > data.preview.length ? `<p class="muted">… und ${data.count - data.preview.length} weitere.</p>` : ""}`
-            : `<p class="field-error">Keine verwertbaren Kontakte gefunden — passt das Dateiformat?</p>`
-        }
-        <button type="button" class="btn btn-primary mt-4" id="dl-btn" ${data.count === 0 ? "disabled" : ""}>3CX-CSV herunterladen</button>
-        <button type="button" class="btn btn-ghost mt-3" id="another-btn">Andere Datei</button>
+            : `<p class="field-error">Keine verwertbaren Kontakte gefunden — passt das Dateiformat?</p>`,
+        })}
+        <div class="cluster mt-4"><button type="button" class="btn btn-ghost" id="another-btn">Andere Datei</button></div>
       </div>
     `;
     const dlBtn = document.getElementById("dl-btn");

@@ -9,10 +9,12 @@
     { id: "ldif", label: "LDIF" },
   ];
 
+  const TITLE = "Kontakte umwandeln";
+  const INTRO = "vCard (auch mehrere in einer Datei), Google- oder Outlook-CSV-Export, Excel-Tabelle oder LDIF hochladen — Namen, Firma, Telefonnummern und E-Mails werden erkannt.";
+
   function renderIdle(error) {
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader("Kontakte umwandeln", "vCard (auch mehrere in einer Datei), Google- oder Outlook-CSV-Export, Excel-Tabelle oder LDIF hochladen — Namen, Firma, Telefonnummern und E-Mails werden erkannt.")}
+      ${toolHeader(TITLE, INTRO)}
       <div class="card">
         ${dropzoneHtml("contacts-gen-input", "Datei hierher ziehen oder klicken", "vCard (.vcf), CSV, XLSX, LDIF", 'accept=".vcf,.vcard,.csv,.xlsx,.xls,.xlsm,.ldif"')}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
@@ -27,13 +29,10 @@
     let target = "vcard";
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader(escapeHtml(file.name), formatBytes(file.size))}
+        ${toolHeader(TITLE, `<strong>${escapeHtml(file.name)}</strong> — ${formatBytes(file.size)}`)}
         <div class="card">
           <p class="muted">In welches Format umwandeln?</p>
-          <div class="target-grid">
-            ${TARGETS.map((t) => `<button type="button" class="btn ${t.id === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t.id}">${t.label}</button>`).join("")}
-          </div>
+          ${choiceChipsHtml(TARGETS, target)}
           ${
             target === "vcard"
               ? `<div class="options-row mt-4">
@@ -47,7 +46,7 @@
             <label for="opt-dedupe">Dubletten zusammenführen (gleicher Name + Firma)</label>
           </div>
           <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>
-          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
+          <button type="button" class="btn btn-ghost mt-4" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => btn.addEventListener("click", () => { target = btn.dataset.target; draw(); }));
@@ -80,10 +79,12 @@
       phone: (r.phones || [])[0] ? (r.phones[0].number + " (" + r.phones[0].type + ")") : "—",
     }));
     view.innerHTML = `
-      ${toolBackLink()}
-      ${toolHeader(`${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt`, data.mergedCount > 0 ? `${data.mergedCount} Dublette${data.mergedCount === 1 ? "" : "n"} zusammengeführt.` : "")}
+      ${toolHeader(TITLE, INTRO)}
       <div class="card">
-        ${
+        ${toolResultHtml({
+          sub: `${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt${data.mergedCount > 0 ? ` · ${data.mergedCount} Dublette${data.mergedCount === 1 ? "" : "n"} zusammengeführt` : ""}`,
+          actions: `<button type="button" class="btn btn-primary" id="dl-btn" ${data.count === 0 ? "disabled" : ""}>Herunterladen</button>`,
+          body:
           rows.length > 0
             ? `<div class="table-scroll">
                  <table class="data-table no-cards">
@@ -92,10 +93,9 @@
                  </table>
                </div>
                ${data.count > rows.length ? `<p class="muted">… und ${data.count - rows.length} weitere.</p>` : ""}`
-            : `<p class="field-error">Keine verwertbaren Kontakte gefunden.</p>`
-        }
-        <button type="button" class="btn btn-primary mt-4" id="dl-btn" ${data.count === 0 ? "disabled" : ""}>Herunterladen</button>
-        <button type="button" class="btn btn-ghost mt-3" id="another-btn">Andere Datei</button>
+            : `<p class="field-error">Keine verwertbaren Kontakte gefunden.</p>`,
+        })}
+        <div class="cluster mt-4"><button type="button" class="btn btn-ghost" id="another-btn">Andere Datei</button></div>
       </div>
     `;
     const dlBtn = document.getElementById("dl-btn");

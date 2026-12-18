@@ -9,11 +9,11 @@
   ];
 
   function renderHome() {
+    stackCopy.wire(view); // data-copy-Knöpfe der Ergebnisse (Hash, Zeitstempel)
     let activeOp = OPS[0].id;
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader("Schnellwerkzeuge")}
+        ${toolHeader("Schnellwerkzeuge", "Base64, URL-Kodierung, Hashwerte und Zeitstempel — alles läuft im Browser, nichts wird hochgeladen.", { viewTitle: `Schnellwerkzeuge · ${OPS.find((o) => o.id === activeOp).label}` })}
         <div class="tabs" role="tablist" aria-label="Werkzeug" id="quick-tabs">
           ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
         </div>
@@ -33,90 +33,104 @@
     draw();
   }
 
-  function copyButtonHtml(id) {
-    return `<button type="button" class="btn-icon" id="${id}" aria-label="Kopieren">${stackIcon("copy")}</button>`;
+  function copyButtonHtml(id, label = "Ergebnis kopieren") {
+    return `<button type="button" class="btn-icon is-outlined" id="${id}" aria-label="${escapeHtml(label)}" title="Kopieren">${stackIcon("copy")}</button>`;
   }
   function wireCopy(btnId, getText) {
     const btn = document.getElementById(btnId);
     if (btn) btn.addEventListener("click", () => stackCopy(btn, getText));
   }
+  // Kopieren-Knopf je Wert (data-copy, von stackCopy.wire(view) bedient) — für Hash und Zeitstempel.
+  function copyValueHtml(value, label) {
+    return `<button type="button" class="btn-icon is-outlined" data-copy="${escapeHtml(value)}" aria-label="${escapeHtml(label)} kopieren" title="Kopieren">${stackIcon("copy")}</button>`;
+  }
+  function factRowHtml(label, value, mono) {
+    return `<div><dt>${escapeHtml(label)}</dt><dd class="fact-copy"><span${mono ? ' class="mono"' : ""}>${escapeHtml(value)}</span>${copyValueHtml(value, label)}</dd></div>`;
+  }
 
-  function renderBase64(panel) {
-    panel.innerHTML = `
-      <div class="options-row"><label for="b64-in">Text</label><textarea class="w-full mono" id="b64-in" rows="4"></textarea></div>
-      <div class="cluster mt-3">
-        <button type="button" class="btn btn-primary" id="b64-enc">Kodieren →</button>
-        <button type="button" class="btn btn-ghost" id="b64-dec">← Dekodieren</button>
+  // Ein Umkodier-Werkzeug (Base64, URL): Eingabe → Ergebnis. Das Ergebnis erscheint erst, wenn es etwas zu zeigen gibt.
+  function codecPanelHtml(prefix, { encLabel, decLabel, error }) {
+    return `
+      <div class="tool-input">
+        <div class="field"><label for="${prefix}-in">Text</label><textarea class="mono" id="${prefix}-in" rows="4"></textarea></div>
+        <button type="button" class="btn btn-primary" id="${prefix}-enc">${encLabel}</button>
+        <button type="button" class="btn btn-secondary" id="${prefix}-dec">${decLabel}</button>
       </div>
-      <div class="options-row mt-4">
-        <label for="b64-out">Ergebnis</label>
-        <div class="cluster"><textarea class="w-full mono" id="b64-out" rows="4" readonly></textarea>${copyButtonHtml("b64-copy")}</div>
-      </div>
-      <p class="field-error" id="b64-err" style="display:none;"></p>
+      <p class="field-error" id="${prefix}-err" role="alert" hidden>${error}</p>
+      <section class="tool-result" id="${prefix}-result" hidden>
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub" id="${prefix}-sub"></span></div>
+          <div class="tool-result-actions">${copyButtonHtml(`${prefix}-copy`)}</div>
+        </div>
+        <div class="tool-result-body"><textarea class="w-full mono" id="${prefix}-out" rows="4" readonly aria-label="Ergebnis"></textarea></div>
+      </section>
     `;
-    const err = document.getElementById("b64-err");
-    document.getElementById("b64-enc").addEventListener("click", () => {
-      err.style.display = "none";
-      document.getElementById("b64-out").value = btoa(unescape(encodeURIComponent(document.getElementById("b64-in").value)));
-    });
-    document.getElementById("b64-dec").addEventListener("click", () => {
+  }
+  function wireCodec(prefix, encode, decode, decodeError) {
+    const err = document.getElementById(`${prefix}-err`);
+    const result = document.getElementById(`${prefix}-result`);
+    const out = document.getElementById(`${prefix}-out`);
+    const sub = document.getElementById(`${prefix}-sub`);
+    function show(text, what) {
+      err.hidden = true;
+      out.value = text;
+      sub.textContent = what;
+      result.hidden = false;
+    }
+    document.getElementById(`${prefix}-enc`).addEventListener("click", () => show(encode(document.getElementById(`${prefix}-in`).value), "kodiert"));
+    document.getElementById(`${prefix}-dec`).addEventListener("click", () => {
       try {
-        document.getElementById("b64-out").value = decodeURIComponent(escape(atob(document.getElementById("b64-in").value)));
-        err.style.display = "none";
+        show(decode(document.getElementById(`${prefix}-in`).value), "dekodiert");
       } catch {
-        err.textContent = "Ungültiges Base64.";
-        err.style.display = "block";
+        result.hidden = true;
+        err.textContent = decodeError;
+        err.hidden = false;
       }
     });
-    wireCopy("b64-copy", () => document.getElementById("b64-out").value);
+    wireCopy(`${prefix}-copy`, () => out.value);
+  }
+
+  function renderBase64(panel) {
+    panel.innerHTML = codecPanelHtml("b64", { encLabel: "Kodieren →", decLabel: "← Dekodieren", error: "Ungültiges Base64." });
+    wireCodec("b64", (t) => btoa(unescape(encodeURIComponent(t))), (t) => decodeURIComponent(escape(atob(t))), "Ungültiges Base64.");
   }
 
   function renderUrl(panel) {
-    panel.innerHTML = `
-      <div class="options-row"><label for="url-in">Text</label><textarea class="w-full mono" id="url-in" rows="4"></textarea></div>
-      <div class="cluster mt-3">
-        <button type="button" class="btn btn-primary" id="url-enc">Kodieren →</button>
-        <button type="button" class="btn btn-ghost" id="url-dec">← Dekodieren</button>
-      </div>
-      <div class="options-row mt-4">
-        <label for="url-out">Ergebnis</label>
-        <div class="cluster"><textarea class="w-full mono" id="url-out" rows="4" readonly></textarea>${copyButtonHtml("url-copy")}</div>
-      </div>
-    `;
-    document.getElementById("url-enc").addEventListener("click", () => {
-      document.getElementById("url-out").value = encodeURIComponent(document.getElementById("url-in").value);
-    });
-    document.getElementById("url-dec").addEventListener("click", () => {
-      try {
-        document.getElementById("url-out").value = decodeURIComponent(document.getElementById("url-in").value);
-      } catch {
-        document.getElementById("url-out").value = "";
-      }
-    });
-    wireCopy("url-copy", () => document.getElementById("url-out").value);
+    panel.innerHTML = codecPanelHtml("url", { encLabel: "Kodieren →", decLabel: "← Dekodieren", error: "Ungültige URL-Kodierung." });
+    wireCodec("url", encodeURIComponent, decodeURIComponent, "Ungültige URL-Kodierung.");
   }
 
   function renderHash(panel) {
     panel.innerHTML = `
-      <div class="options-row"><label for="hash-text">Text</label><textarea class="w-full mono" id="hash-text" rows="3"></textarea></div>
-      ${dropzoneHtml("hash-input", "…oder eine Datei hierher ziehen", "beliebige Datei — Hash läuft im Browser, nichts wird hochgeladen")}
-      <p class="muted" id="hash-file-name"></p>
-      <div class="cluster mt-3">
+      <div class="tool-input">
+        <div class="field">
+          <label for="hash-text">Text</label>
+          <textarea class="mono" id="hash-text" rows="3"></textarea>
+          ${dropzoneHtml("hash-input", "…oder eine Datei hierher ziehen", "beliebige Datei — der Hash läuft im Browser, nichts wird hochgeladen")}
+          <p class="muted" id="hash-file-name"></p>
+        </div>
         <button type="button" class="btn btn-primary" id="hash-go">Berechnen</button>
       </div>
-      <dl class="facts mt-4" id="hash-results"></dl>
+      <section class="tool-result" id="hash-result" hidden>
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub" id="hash-sub"></span></div>
+          <div class="tool-result-actions"><button type="button" class="btn-icon is-outlined" id="hash-copy-all" aria-label="Alle Hashwerte kopieren" title="Alle kopieren">${stackIcon("copy")}</button></div>
+        </div>
+        <div class="tool-result-body"><dl class="facts" id="hash-results"></dl></div>
+      </section>
     `;
     let fileBytes = null;
+    let fileLabel = "";
+    let allText = "";
     wireDropzone(document.getElementById("hash-input-zone"), document.getElementById("hash-input"), async (files) => {
       const file = files[0];
       if (!file) return;
       document.getElementById("hash-file-name").textContent = `Datei: ${file.name} (${formatBytes(file.size)})`;
+      fileLabel = file.name;
       fileBytes = await file.arrayBuffer();
     });
     document.getElementById("hash-go").addEventListener("click", async () => {
       const bytes = fileBytes || new TextEncoder().encode(document.getElementById("hash-text").value);
-      const results = document.getElementById("hash-results");
-      results.innerHTML = `<div><dt colspan="1">Berechne...</dt><dd></dd></div>`;
       const algos = [["MD5", null], ["SHA-1", "SHA-1"], ["SHA-256", "SHA-256"]];
       const rows = [];
       for (const [label, subtleName] of algos) {
@@ -127,8 +141,12 @@
           rows.push([label, md5Hex(bytes)]);
         }
       }
-      results.innerHTML = rows.map(([label, hex]) => `<div><dt>${label}</dt><dd class="mono">${hex}</dd></div>`).join("");
+      allText = rows.map(([label, hex]) => `${label}: ${hex}`).join("\n");
+      document.getElementById("hash-results").innerHTML = rows.map(([label, hex]) => factRowHtml(label, hex, true)).join("");
+      document.getElementById("hash-sub").textContent = fileBytes ? fileLabel : "Text";
+      document.getElementById("hash-result").hidden = false;
     });
+    wireCopy("hash-copy-all", () => allText);
   }
 
   // Minimal, dependency-free MD5 (Web Crypto has no MD5) — only used for this display-only hash
@@ -182,33 +200,50 @@
   function renderTimestamp(panel) {
     const now = Math.floor(Date.now() / 1000);
     panel.innerHTML = `
-      <div class="options-row"><label for="ts-in">Unix-Zeitstempel (Sekunden)</label><input id="ts-in" type="number" value="${now}"></div>
-      <button type="button" class="btn btn-ghost mb-3" id="ts-now">Jetzt einsetzen</button>
-      <dl class="facts" id="ts-out"></dl>
-      <div class="options-row mt-4">
-        <label for="dt-in">…oder Datum/Uhrzeit</label>
-        <input id="dt-in" type="datetime-local">
+      <div class="tool-input">
+        <div class="field"><label for="ts-in">Unix-Zeitstempel (Sekunden)</label><input id="ts-in" type="number" value="${now}"></div>
+        <div class="field"><label for="dt-in">…oder Datum/Uhrzeit</label><input id="dt-in" type="datetime-local"></div>
+        <button type="button" class="btn btn-secondary" id="ts-now">Jetzt einsetzen</button>
       </div>
-      <p class="muted" id="dt-out"></p>
+      <section class="tool-result" id="ts-result">
+        <div class="tool-result-head">
+          <div class="tool-result-title"><h2>Ergebnis</h2><span class="tool-result-sub" id="ts-sub"></span></div>
+        </div>
+        <div class="tool-result-body"><dl class="facts" id="ts-out"></dl></div>
+      </section>
     `;
     function drawFromTimestamp() {
       const v = Number(document.getElementById("ts-in").value);
-      if (!Number.isFinite(v)) return;
+      const result = document.getElementById("ts-result");
+      if (!Number.isFinite(v) || document.getElementById("ts-in").value === "") {
+        result.hidden = true;
+        return;
+      }
       const d = new Date(v * 1000);
-      document.getElementById("ts-out").innerHTML = `
-        <div><dt>ISO 8601</dt><dd class="mono">${d.toISOString()}</dd></div>
-        <div><dt>Lokal</dt><dd>${d.toLocaleString("de-DE")}</dd></div>
-        <div><dt>UTC</dt><dd>${d.toUTCString()}</dd></div>
-      `;
+      if (Number.isNaN(d.getTime())) {
+        result.hidden = true;
+        return;
+      }
+      document.getElementById("ts-sub").textContent = `Zeitstempel ${v}`;
+      document.getElementById("ts-out").innerHTML = [
+        factRowHtml("Unix-Zeitstempel", String(v), true),
+        factRowHtml("ISO 8601", d.toISOString(), true),
+        factRowHtml("Lokal", d.toLocaleString("de-DE"), false),
+        factRowHtml("UTC", d.toUTCString(), false),
+      ].join("");
+      result.hidden = false;
     }
     document.getElementById("ts-in").addEventListener("input", drawFromTimestamp);
     document.getElementById("ts-now").addEventListener("click", () => {
       document.getElementById("ts-in").value = Math.floor(Date.now() / 1000);
       drawFromTimestamp();
     });
+    // Datum → Zeitstempel: füllt das Zeitstempel-Feld, das Ergebnis darunter folgt (vorher eigene Zeile „Unix-Zeitstempel: …“).
     document.getElementById("dt-in").addEventListener("input", (ev) => {
       const ts = Math.floor(new Date(ev.target.value).getTime() / 1000);
-      document.getElementById("dt-out").textContent = Number.isFinite(ts) ? `Unix-Zeitstempel: ${ts}` : "";
+      if (!Number.isFinite(ts)) return;
+      document.getElementById("ts-in").value = ts;
+      drawFromTimestamp();
     });
     drawFromTimestamp();
   }

@@ -21,8 +21,7 @@
 
     function draw() {
       view.innerHTML = `
-        ${toolBackLink()}
-        ${toolHeader("PDF-Werkzeuge")}
+        ${toolHeader("PDF-Werkzeuge", "PDFs zusammenführen, teilen, drehen, komprimieren oder mit Passwort schützen — oben die Aktion wählen, Datei hochladen, fertig.", { viewTitle: `PDF-Werkzeuge · ${OPS.find((o) => o.id === activeOp).label}` })}
         <div class="tabs is-pills" role="tablist" aria-label="PDF-Aktion" id="pdf-tabs">
           ${GROUPS.map(
             (g) => `
@@ -97,8 +96,8 @@
         busyPanel("Führe zusammen...");
         try {
           const res = await apiUpload("/api/pdf/merge", { files: list.getFiles() });
-          await downloadResponse(res, "zusammengefuehrt.pdf");
-          renderHome();
+          const out = await downloadResponse(res, "zusammengefuehrt.pdf");
+          showFileResult(panel, out, { onAgain: () => renderMerge(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderMerge, err);
         }
@@ -126,8 +125,8 @@
         busyPanel("Erstelle PDF...");
         try {
           const res = await apiUpload("/api/pdf/from-images", { files: list.getFiles() });
-          await downloadResponse(res, "bilder.pdf");
-          renderHome();
+          const out = await downloadResponse(res, "bilder.pdf");
+          showFileResult(panel, out, { onAgain: () => renderFromImages(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderFromImages, err);
         }
@@ -159,8 +158,8 @@
           busyPanel("Teile PDF...");
           try {
             const res = await apiUpload("/api/pdf/split", { file, fields: { ranges } });
-            await downloadResponse(res, "geteilt.zip");
-            renderHome();
+            const out = await downloadResponse(res, "geteilt.zip");
+            showFileResult(panel, out, { onAgain: () => renderSplit(panel) });
           } catch (err) {
             resetPanelWithError(panel, renderSplit, err);
           }
@@ -184,8 +183,8 @@
         function draw() {
           panel.innerHTML = `
             <p class="muted">${escapeHtml(file.name)} · welche Seiten entfernen?</p>
-            <div class="preset-grid" style="flex-wrap:wrap;">
-              ${pages.map((sel, i) => `<button type="button" class="btn ${sel ? "btn-primary" : "btn-ghost"} page-btn" data-i="${i}" style="min-width:44px;">${i + 1}</button>`).join("")}
+            <div class="chips page-chips" role="group" aria-label="Seiten zum Entfernen">
+              ${pages.map((sel, i) => `<button type="button" class="chip page-btn" data-i="${i}" aria-pressed="${sel}" aria-label="Seite ${i + 1}${sel ? ", wird entfernt" : ""}">${sel ? "✕ " : ""}${i + 1}</button>`).join("")}
             </div>
             <button type="button" class="btn btn-primary mt-4" id="remove-go" ${pages.every((p) => !p) ? "disabled" : ""}>Ausgewählte entfernen</button>
           `;
@@ -202,8 +201,8 @@
               busyPanel("Entferne Seiten...");
               try {
                 const res = await apiUpload("/api/pdf/remove-pages", { file, fields: { pages: JSON.stringify(toRemove) } });
-                await downloadResponse(res, file.name);
-                renderHome();
+                const out = await downloadResponse(res, file.name);
+                showFileResult(panel, out, { onAgain: () => renderRemove(panel) });
               } catch (err) {
                 resetPanelWithError(panel, renderRemove, err);
               }
@@ -244,8 +243,8 @@
             file,
             fields,
           });
-          await downloadResponse(res, "seiten.zip");
-          renderHome();
+          const out = await downloadResponse(res, "seiten.zip");
+          showFileResult(panel, out, { onAgain: () => renderToImages(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderToImages, err);
         }
@@ -266,8 +265,8 @@
         function draw() {
           panel.innerHTML = `
             <p class="muted">${escapeHtml(file.name)} · auf eine Seite klicken, um sie um 90° zu drehen</p>
-            <div class="preset-grid" style="flex-wrap:wrap;">
-              ${rotations.map((deg, i) => `<button type="button" class="btn ${deg ? "btn-primary" : "btn-ghost"} page-btn" data-i="${i}" style="min-width:60px;">${i + 1}${deg ? ` (${deg}°)` : ""}</button>`).join("")}
+            <div class="chips page-chips" role="group" aria-label="Seiten zum Drehen">
+              ${rotations.map((deg, i) => `<button type="button" class="chip page-btn" data-i="${i}" aria-pressed="${deg > 0}" aria-label="Seite ${i + 1}${deg ? `, ${deg} Grad gedreht` : ""}">${i + 1}${deg ? ` ↻ ${deg}°` : ""}</button>`).join("")}
             </div>
             <button type="button" class="btn btn-primary mt-4" id="rotate-go" ${rotations.every((d) => !d) ? "disabled" : ""}>Drehung anwenden</button>
           `;
@@ -286,8 +285,8 @@
               busyPanel("Drehe Seiten...");
               try {
                 const res = await apiUpload("/api/pdf/rotate", { file, fields: { rotations: JSON.stringify(map) } });
-                await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-gedreht.pdf");
-                renderHome();
+                const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-gedreht.pdf");
+                showFileResult(panel, out, { onAgain: () => renderRotate(panel) });
               } catch (err) {
                 resetPanelWithError(panel, renderRotate, err);
               }
@@ -324,8 +323,8 @@
         busyPanel("Komprimiere...");
         try {
           const res = await apiUpload("/api/pdf/compress", { file, fields: { level } });
-          await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-komprimiert.pdf");
-          renderHome();
+          const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-komprimiert.pdf");
+          showFileResult(panel, out, { onAgain: () => renderCompress(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderCompress, err);
         }
@@ -364,8 +363,8 @@
           busyPanel("Speichere...");
           try {
             const res = await apiUpload("/api/pdf/metadata/set", { file, fields });
-            await downloadResponse(res, file.name);
-            renderHome();
+            const out = await downloadResponse(res, file.name);
+            showFileResult(panel, out, { onAgain: () => renderMetadata(panel) });
           } catch (err) {
             resetPanelWithError(panel, renderMetadata, err);
           }
@@ -374,8 +373,8 @@
           busyPanel("Entferne Metadaten...");
           try {
             const res = await apiUpload("/api/pdf/strip-metadata", { file });
-            await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-ohne-metadaten.pdf");
-            renderHome();
+            const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-ohne-metadaten.pdf");
+            showFileResult(panel, out, { onAgain: () => renderMetadata(panel) });
           } catch (err) {
             resetPanelWithError(panel, renderMetadata, err);
           }
@@ -404,8 +403,8 @@
         busyPanel("Verschlüssele...");
         try {
           const res = await apiUpload("/api/pdf/protect", { file, fields: { password } });
-          await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-geschuetzt.pdf");
-          renderHome();
+          const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-geschuetzt.pdf");
+          showFileResult(panel, out, { onAgain: () => renderProtect(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderProtect, err);
         }
@@ -430,8 +429,8 @@
         busyPanel("Entschlüssele...");
         try {
           const res = await apiUpload("/api/pdf/unprotect", { file, fields: { password } });
-          await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-entsperrt.pdf");
-          renderHome();
+          const out = await downloadResponse(res, file.name.replace(/\.[^./]+$/, "") + "-entsperrt.pdf");
+          showFileResult(panel, out, { onAgain: () => renderUnprotect(panel) });
         } catch (err) {
           resetPanelWithError(panel, renderUnprotect, err);
         }
