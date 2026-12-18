@@ -180,6 +180,15 @@ test("platzhalter-bedeutung (AX-02): „leer = …“ im Platzhalter zählt, im 
   assert.equal(n(`<input placeholder="z. B. Buchhaltung (leer = alle)">`), 1);
   assert.equal(n(`<input aria-label="Vertritt (leer = alle)" placeholder="alle">`), 0);
   assert.equal(n(`<input placeholder="z. B. 120"><span class="hint">Leer lassen: keine Pauschale.</span>`), 0);
+  // Schlussreview W3: „leer lassen“, groß geschrieben, und der Platzhalter als Argument eines Bausteins der Datei.
+  assert.equal(n(`<input placeholder="gespeichert — leer lassen, um ihn zu behalten">`), 1);
+  assert.equal(n(`<input placeholder="Leer = kein Passwort">`), 1);
+  const helper = 'function pwHtml(id, placeholder = "x") { return `<input id="${id}" placeholder="${placeholder}">`; }\n';
+  assert.equal(n(helper + 'a = pwHtml("p1", "Leer = kein Passwort");'), 1);
+  assert.equal(n(helper + 'a = pwHtml("p1", "leer lassen = offen");'), 1);
+  assert.equal(n(helper + 'a = pwHtml("p1");'), 0);
+  const hintHelper = 'function fieldHtml(id, label, hint) { return `<input id="${id}"><span class="hint">${hint}</span>`; }\n';
+  assert.equal(n(hintHelper + 'a = fieldHtml("p1", "Passwort", "Leer lassen = bleibt");'), 0, "Hinweis-Argument zählt nicht");
 });
 
 test("kopf-arbeitsflaeche (DK-02): .view-header ohne page-head bzw. ohne Pfad zählt nur auf Arbeitsflächen-Seiten", () => {

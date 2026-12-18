@@ -369,8 +369,22 @@ function appKuerzelCount(text) {
 }
 // Platzhalter tragen keine Bedeutung (AX-02): „leer = keine“ im Platzhalter ist weg, sobald man tippt. Aus
 // ui-conventions.test.js (PLACEHOLDER_MEANING_ALLOWLIST) übernommen, damit die Apps je App senken.
+// Schlussreview W3: auch „leer lassen …“ und der Platzhalter als Argument eines Bausteins derselben Datei, dessen
+// Parameter „placeholder“ heißt (share: passwordFieldHtml("id", "Leer = kein Passwort")). Ein Argument, das der
+// Baustein als Hinweis einsetzt, zählt nicht.
+const LEER_MEANING = /^\s*["'`]\s*leer\s*(?:=|lassen\b)/i;
 function placeholderMeaningCount(src) {
-  return count(src, /placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*=/gi);
+  let n = count(src, /placeholder\s*[=:]\s*\\?["'`][^"'`]*\bleer\s*(?:=|lassen\b)/gi);
+  for (const def of src.matchAll(/function\s+(\w+)\s*\(([^)]*)\)/g)) {
+    const idx = def[2].split(",").map((p) => p.trim().replace(/\s*=.*$/, "")).indexOf("placeholder");
+    if (idx < 0) continue;
+    for (const call of src.matchAll(new RegExp(`(?<![\\w.])${def[1]}\\s*\\(([^()]*)\\)`, "g"))) {
+      if (call.index === def.index + def[0].indexOf(def[1])) continue; // die Definition selbst
+      const arg = call[1].split(",")[idx];
+      if (arg && LEER_MEANING.test(arg)) n++;
+    }
+  }
+  return n;
 }
 // Kopf der Arbeitsfläche (DK-02, Playbook 1d): in Apps mit work-shell trägt jede Ansicht .view-header.page-head
 // mit .page-crumbs. Gezählt in den Skripten, die die index.html der App lädt (und in ihr selbst), je
