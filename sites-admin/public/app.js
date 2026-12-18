@@ -92,12 +92,12 @@
       <button type="button" class="btn-icon copy-text-btn" data-copy-text="${escapeHtml(link)}" title="Link kopieren" aria-label="Link kopieren">${stackIcon("copy", 14)}</button></span>`;
   }
 
-  // Domain-Zelle der Liste: eigene Kundendomain (falls hinterlegt) mit demselben Status-Badge wie im
-  // Verwalten-Panel, sonst ein Gedankenstrich -- die Basisadresse steht schon in der Link-Spalte.
-  function domainCellHtml(client) {
+  // Adress-Zelle der Liste (WZ-08): Link und – falls hinterlegt – die eigene Kundendomain mit demselben Status-Badge
+  // wie im Verwalten-Panel in EINER Spalte (vorher zwei, die Domain-Spalte war fast immer leer).
+  function addressCellHtml(client) {
     const cd = client.customDomain;
-    if (!cd) return `<span class="muted">–</span>`;
-    return `<span class="mono">${escapeHtml(cd.host)}</span> ${verifyBadge(cd.hostVerified)}`;
+    const domain = cd ? `<div class="site-domain"><span class="mono">${escapeHtml(cd.host)}</span> ${verifyBadge(cd.hostVerified)}</div>` : "";
+    return linkCellHtml(client.link) + domain;
   }
 
   // Ein Kopieren-Knopf fuer beliebigen Text ueber `data-copy-text` (statt einer Eingabefeld-ID wie
@@ -561,31 +561,84 @@
     }
   }
 
-  function manageBlockHtml(client) {
+  // --- Verwalten im Seitenpanel (WZ-08) ------------------------------------------------------------
+  // Die ganze Zeile öffnet das Panel (vorher eine zweite Tabellenzeile „Verwalten“ je Website, bei sieben Websites
+  // vierzehn Zeilen). Vier Reiter statt vier Blöcke untereinander; die Blöcke selbst und ihre ids sind unverändert.
+  let clientsCache = [];
+  let manage = null; // { slug, tab, panel }
+  const MANAGE_TABS = [["domain", "Domain"], ["access", "Zugriffsschutz"], ["contact", "Kontaktformular"], ["publish", "Veröffentlichen"]];
+
+  // Hinweis auf Nachrichten, die Aufmerksamkeit brauchen (stand vorher am Kopf der Verwalten-Zeile).
+  function inboxFlagHtml(client) {
     const ib = client.inbox || {};
-    const flag = ib.failed
-      ? ` <span class="badge st-crit">! ${ib.failed} nicht gemailt</span>`
-      : ib.unread ? ` <span class="badge badge-info">● ${ib.unread} neu</span>` : "";
-    return `<details class="fold">
-      <summary>Verwalten <span class="fold-count">Domain · Zugriffsschutz · Kontaktformular · Veröffentlichen</span>${flag}</summary>
-      <div class="fold-body manage-grid">
-        <section class="manage-block" data-block="domain">${domainBlockHtml(client)}</section>
-        <section class="manage-block" data-block="access">${accessBlockHtml(client)}</section>
-        <section class="manage-block" data-block="contact">${contactBlockHtml(client)}</section>
-        <section class="manage-block" data-block="publish">${publishBlockHtml(client)}</section>
-      </div>
-    </details>`;
+    if (ib.failed) return `<span class="badge st-crit">! ${ib.failed} nicht gemailt</span>`;
+    if (ib.unread) return `<span class="badge badge-info">● ${ib.unread} neu</span>`;
+    return "";
   }
 
-  function wireManageBlock(rowEl, client) {
-    wireDomainBlock(rowEl.querySelector('[data-block="domain"]'), client);
-    wireAccessBlock(rowEl.querySelector('[data-block="access"]'), client);
-    wireContactBlock(rowEl.querySelector('[data-block="contact"]'), client);
-    wirePublishBlock(rowEl.querySelector('[data-block="publish"]'), client);
+  function manageBodyHtml(client, tab) {
+    const blocks = { domain: domainBlockHtml, access: accessBlockHtml, contact: contactBlockHtml, publish: publishBlockHtml };
+    const tabs = MANAGE_TABS.map(([key, label]) => {
+      const on = key === tab;
+      return `<button type="button" role="tab" id="mt-${key}" class="tab-btn${on ? " active" : ""}" aria-selected="${on}" aria-controls="mp-${key}" data-tab="${key}">${label}${key === "contact" ? " " + inboxFlagHtml(client) : ""}</button>`;
+    }).join("");
+    const panels = MANAGE_TABS.map(([key]) =>
+      `<section class="manage-block" role="tabpanel" id="mp-${key}" aria-labelledby="mt-${key}" data-block="${key}" ${key === tab ? "" : "hidden"}>${blocks[key](client)}</section>`
+    ).join("");
+    return `<div class="tabs" role="tablist" aria-label="Verwalten" id="manage-tabs">${tabs}</div>${panels}`;
+  }
+
+  function renderManage() {
+    const client = clientsCache.find((c) => c.slug === manage.slug);
+    const body = manage.panel.querySelector(".sidepanel-body");
+    const hadFocus = body.contains(document.activeElement);
+    body.innerHTML = manageBodyHtml(client, manage.tab);
+    wireDomainBlock(body.querySelector('[data-block="domain"]'), client);
+    wireAccessBlock(body.querySelector('[data-block="access"]'), client);
+    wireContactBlock(body.querySelector('[data-block="contact"]'), client);
+    wirePublishBlock(body.querySelector('[data-block="publish"]'), client);
+    wireTablist(body.querySelector("#manage-tabs"), (tab) => {
+      manage.tab = tab.dataset.tab;
+      body.querySelectorAll('[role="tab"]').forEach((t) => {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        t.classList.toggle("active", on);
+        t.tabIndex = on ? 0 : -1;
+      });
+      body.querySelectorAll('[role="tabpanel"]').forEach((p) => { p.hidden = p.dataset.block !== manage.tab; });
+      tab.focus();
+    });
+    if (hadFocus) body.querySelector('[role="tab"][aria-selected="true"]').focus();
+  }
+
+  function openManage(slug, tab, opener) {
+    const client = clientsCache.find((c) => c.slug === slug);
+    if (!client) return;
+    if (manage) manage.panel.close("replace", { force: true });
+    const panel = stackDialog.open(
+      `<div class="sidepanel-head">
+        <h2>${escapeHtml(client.label)} <span class="muted">verwalten</span></h2>
+        <button type="button" class="icon-btn manage-close" aria-label="Schließen">${stackIcon("close")}</button>
+      </div>
+      <div class="sidepanel-body"></div>`,
+      { drawer: true, className: "manage-panel", returnFocusTo: opener, initialFocus: false, onClose: () => { if (manage && manage.panel === panel) manage = null; } }
+    );
+    manage = { slug, tab: tab || "domain", panel };
+    panel.querySelector(".manage-close").addEventListener("click", () => panel.close());
+    renderManage();
+    panel.querySelector('[role="tab"][aria-selected="true"]').focus();
+  }
+
+  // Nach jedem Neuladen der Liste (Speichern, Prüfen, Veröffentlichen …) zeigt ein offenes Panel den neuen Stand;
+  // ist die Website inzwischen weg (Papierkorb), schließt es.
+  function syncManage() {
+    if (!manage) return;
+    if (!clientsCache.some((c) => c.slug === manage.slug)) manage.panel.close("gone", { force: true });
+    else renderManage();
   }
 
   async function loadList() {
-    listBody.innerHTML = `<div class="loading-state" role="status" aria-busy="true"><span class="sr-only">${stackText.LOADING}</span><div class="skeleton-line" style="width:35%"></div><div class="skeleton-block"></div></div>`;
+    listBody.innerHTML = `<div class="loading-state" role="status" aria-busy="true"><span class="sr-only">${stackText.LOADING}</span><div class="skeleton-line w-35"></div><div class="skeleton-block"></div></div>`;
     let clients;
     try {
       clients = await api("/api/clients");
@@ -594,30 +647,35 @@
       return;
     }
     if (!clients.length) {
+      clientsCache = [];
+      syncManage();
       listBody.innerHTML = `<div class="empty-state"><h2>Noch keine Websites</h2><p>Oben die erste Website anlegen.</p></div>`;
       return;
     }
+    clientsCache = clients;
     const rows = clients
       .map((c) => {
-        return `<tr data-slug="${escapeHtml(c.slug)}">
-          <td data-card="title">${escapeHtml(c.label)}</td>
-          <td data-card="${c.customDomain ? "meta" : "hide"}">${domainCellHtml(c)}</td>
-          <td data-card="meta">${linkCellHtml(c.link)}</td>
+        const flag = inboxFlagHtml(c);
+        return `<tr data-slug="${escapeHtml(c.slug)}" data-row-menu="">
+          <td data-card="title"><button type="button" class="row-link manage-open" data-slug="${escapeHtml(c.slug)}">${escapeHtml(c.label)}</button>${flag ? " " + flag : ""}</td>
+          <td data-card="meta">${addressCellHtml(c)}</td>
           <td data-card="status">${statusBadge(c.hasPassword)}</td>
           <td data-card="hide">${fmtDate(c.createdAt)}</td>
-          <td class="row-menu-cell"><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${stackIcon("trash")}</button></td>
-        </tr>
-        <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
+          <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.label}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}">In den Papierkorb legen</button></div></td>
+        </tr>`;
       })
       .join("");
     listBody.innerHTML = `<div class="table-wrap"><table class="data-table sites-list">
-      <caption class="sr-only">Websites</caption>
-      <thead><tr><th scope="col">Website</th><th scope="col">Domain</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col">Angelegt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <caption class="sr-only">Websites — Zeile öffnet die Verwaltung der Website</caption>
+      <thead><tr><th scope="col">Website</th><th scope="col">Adresse</th><th scope="col">Status</th><th scope="col">Angelegt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 
     wireCopyTextButtons(listBody);
-    listBody.querySelectorAll("tr.detail-row").forEach((row, i) => wireManageBlock(row, clients[i]));
+    listBody.querySelectorAll(".manage-open").forEach((btn) => {
+      btn.addEventListener("click", () => openManage(btn.dataset.slug, "domain", btn));
+    });
+    syncManage();
 
     listBody.querySelectorAll(".delete-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -652,13 +710,13 @@
     trashBody.innerHTML = `<div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Papierkorb</caption>
       <thead><tr><th scope="col">Website</th><th scope="col">Gelöscht</th><th scope="col">Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${items.map((t) => `<tr data-id="${escapeHtml(t.id)}" data-slug="${escapeHtml(t.slug)}" data-label="${escapeHtml(t.label)}">
+      <tbody>${items.map((t) => `<tr data-id="${escapeHtml(t.id)}" data-slug="${escapeHtml(t.slug)}" data-label="${escapeHtml(t.label)}" data-row-menu="">
         <td>${escapeHtml(t.label)} <span class="mono muted">${escapeHtml(t.slug)}</span>${t.customDomain ? `<br><span class="muted">${escapeHtml(t.customDomain)}</span>` : ""}</td>
         <td>${fmtDateTime(t.deletedAt)}${t.deletedBy ? ` · ${escapeHtml(t.deletedBy)}` : ""}</td>
         <td>endgültig weg ab ${fmtDate(t.purgeAfter)}</td>
-        <td class="trash-actions">
-          <button type="button" class="btn btn-sm btn-ghost trash-restore-btn">Wiederherstellen</button>
-          <button type="button" class="btn btn-sm btn-ghost is-danger trash-purge-btn">Endgültig löschen</button>
+        <td class="trash-actions row-menu-cell">
+          <button type="button" class="btn btn-sm btn-secondary trash-restore-btn">Wiederherstellen</button>
+          ${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.label}`) : ""}<div data-row-actions hidden><button type="button" class="btn-danger trash-purge-btn">Endgültig löschen</button></div>
         </td>
       </tr>`).join("")}</tbody>
     </table></div>`;

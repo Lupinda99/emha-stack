@@ -20,36 +20,17 @@
 /* Link als Text + Kopieren-Icon in der Listenzeile (statt Eingabefeld-Attrappe). */
 .link-cell { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; word-break: break-all; }
 
-/* Verwalten-Zeile je Kunde (Ziel 1-4, zuletzt Zugriffsschutz in Design-Runde 2 aus der Listenzeile
-   hierher verschoben): vier Bloecke (Domain, Zugriffsschutz, Kontaktformular, Veroeffentlichen)
-   nebeneinander, auf schmalen Bildschirmen gestapelt. Die .fold/.field/.switch-line/.check/.hint/
-   .badge/.data-table-Bausteine selbst kommen aus shared/tokens.css -- hier nur das Rasterlayout,
-   keine eigene Kopie dieser Komponenten. auto-fit statt einer festen Spaltenzahl, damit ein
-   viertes Feld nicht in eine eigene, halb leere Reihe faellt. */
-.sites-list > tbody > .detail-row > td { padding: 0; border-top: none; }
-.manage-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--space-5);
-  align-items: start;
-}
+/* Verwalten im Seitenpanel (WZ-08, vorher eine zweite Tabellenzeile je Website): vier Reiter (Domain, Zugriffsschutz,
+   Kontaktformular, Veröffentlichen) mit je einem Block. Die .fold/.field/.switch-line/.check/.hint/.badge/.data-table-
+   Bausteine selbst kommen aus shared/tokens.css -- hier nur Abstände, keine eigene Kopie dieser Komponenten. */
+.sidepanel.manage-panel { width: min(580px, 100vw); }
 .manage-block h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 /* Felder und Knöpfe eines Blocks stehen mit demselben Abstand untereinander wie im Anlegen-Formular (stack); ohne ihn klebte
    „Übernehmen“ am Passwortfeld. */
 .manage-block > :where(.field, .field-row, .actions, .input-with-actions, .switch-line, .check, .table-wrap) { margin-top: var(--space-3); }
 .manage-block .hint { margin: 0 0 var(--space-3); }
-@media (max-width: 900px) {
-  .manage-grid { grid-template-columns: 1fr; }
-}
-
-/* Handy: die Websites-Liste wird über die zentralen Kartenrollen (data-card title/meta/status/hide,
-   tokens.css 7c) zur Karte; hier nur das Verwalten-Raster einspaltig. */
-@media (max-width: 640px) {
-  .manage-grid { grid-template-columns: minmax(0, 1fr); }
-  /* „Verwalten" gehört sichtbar zur Karte darüber: eng daran, dann Luft bis zur nächsten Website. */
-  .sites-list.is-cards > tbody > tr.detail-row { margin-top: var(--space-1); }
-  .sites-list.is-cards > tbody > tr.detail-row + tr { margin-top: var(--space-5); }
-}
+/* Eigene Kundendomain unter dem Link, in derselben Spalte (WZ-08). */
+.site-domain { margin-top: var(--space-1); font-size: var(--fs-sm); }
 
 /* Papierkorb, Protokoll und Kontaktformular-Postfach (Re-Audit S4). Nur Abstände und das
    Nachrichtenlayout -- Badges, .fold, .data-table, .hint kommen aus tokens.css. */
@@ -71,17 +52,14 @@
   .trash-actions { white-space: normal; }
 }
 
-/* Papierkorb-Knopf der Websites-Liste am Handy/mit Finger (W3-Nachzug, Tippziele): er sitzt oben rechts in der Karte
-   und damit am Rand der .table-wrap (overflow-x: auto), die die unsichtbare 44-px-Fläche aus tokens.css abschneidet.
-   Darum wird der Knopf selbst 44 px groß – wie das zentrale „⋯“ (.row-menu-btn) an derselben Stelle. Desktop mit Maus
-   unverändert. */
-@media (max-width: 640px), (pointer: coarse) {
-  /* Gewicht 0,4,2: die Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c) würde die Breite sonst zurücksetzen. */
-  .sites-list tbody td.row-menu-cell > .btn-icon.delete-btn { min-width: 44px; min-height: 44px; }
-}
-
 /* Kopieren-Zeichen hinter dem Link: am Handy/mit Finger ebenfalls 44 px, sonst traf der Finger knapp darunter schon die Zeile
    der nächsten Website (Live-Prüfung Welle 3). Gewicht wie beim Papierkorb-Knopf oben. */
 @media (max-width: 640px), (pointer: coarse) {
   .sites-list tbody td[data-card] .link-cell > .btn-icon.copy-text-btn { min-width: 44px; min-height: 44px; }
+}
+
+/* Handy (375 px): Dateifeld (ZIP) mit 16 px, Zeichenknöpfe am Passwortfeld 44 px hoch und breit (Tippziel). */
+@media (max-width: 640px) {
+  .manage-block input[type="file"] { font-size: 16px; }
+  .input-with-actions > .btn-icon { min-width: 44px; min-height: 44px; }
 }
