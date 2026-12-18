@@ -25,7 +25,9 @@
 
   const TYPE = "emha-handover";
   const VERSION = 1;
-  const SOURCES = ["doku", "tickets"];
+  // Nur Öffner, die es wirklich gibt (Sicherheitsreview TX-04): jede weitere Herkunft wäre ein weiterer Ursprung, dessen
+  // Skripte pass einen Wert „aus <App>“ unterschieben könnten. tickets kommt erst mit einem eigenen Sender (und Review) dazu.
+  const SOURCES = ["doku"];
   const NONCE_RE = /^[0-9a-f]{32}$/;
   const LIMITS = Object.freeze({ value: 8192, label: 200 });
   const TIMEOUTS = Object.freeze({ ready: 60000, receive: 90000, poll: 500 });
@@ -88,6 +90,12 @@
     const own = Object.keys(obj);
     return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(obj, k));
   }
+  // Der Name erscheint in pass als „Übernommen aus …: <Name>“: ohne Steuer- und Richtungszeichen (U+202E u. a.
+  // könnten die Zeile optisch umdrehen), damit dort genau der Text steht, den doku zeigt.
+  const LABEL_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+  function plainLabel(s) {
+    return String(s).replace(LABEL_STRIP_RE, "").trim();
+  }
   function header(d, nonce) {
     return isPlainObject(d) && d.type === TYPE && d.v === VERSION && typeof d.nonce === "string" && d.nonce === nonce;
   }
@@ -117,7 +125,7 @@
       if (d.from !== ctx.from) return null;
       if (typeof d.value !== "string" || d.value.length < 1 || d.value.length > LIMITS.value) return null;
       if (typeof d.label !== "string" || d.label.length > LIMITS.label) return null;
-      return { step: "secret", value: d.value, label: d.label };
+      return { step: "secret", value: d.value, label: plainLabel(d.label) };
     }
     if (d.step === "abort" && hasExactKeys(d, ["type", "v", "step", "nonce", "reason"]) && ABORT_REASONS.indexOf(d.reason) >= 0) {
       return { step: "abort", reason: d.reason };

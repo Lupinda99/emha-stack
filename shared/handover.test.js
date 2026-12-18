@@ -78,6 +78,8 @@ test("Adresse von pass trägt nur Reiter, Nonce und Herkunft – nie den Wert; r
   assert.equal(H.readTicket(`#/?uebernahme=${NONCE}&von=share`), null);
   assert.equal(H.readTicket(`#/?uebernahme=${NONCE.toUpperCase()}&von=doku`), null);
   assert.equal(H.readTicket("#/?werkzeug=secret"), null);
+  assert.equal(H.readTicket(`#/?uebernahme=${NONCE}&von=tickets`), null, "tickets hat (noch) keinen Sender – keine erlaubte Herkunft");
+  assert.deepEqual(H.SOURCES, ["doku"]);
   assert.equal(H.hashWithoutTicket(hash), "#/?werkzeug=secret");
   assert.equal(H.hashWithoutTicket(`#/?uebernahme=x&von=doku`), "#/");
   assert.equal(H.hashWithoutTicket("#/?werkzeug=checker"), "#/?werkzeug=checker");
@@ -256,4 +258,160 @@ test("Quelltext: kein \"*\" als Ziel, kein Speicher, kein window.name, kein Log,
   assert.ok(!/postMessage\([^)]*["']\*["']/.test(code));
   assert.ok(!/localStorage|sessionStorage|document\.cookie|BroadcastChannel|\.name\s*=|console\.|clipboard/.test(code));
   assert.ok(!/noopener/.test(code.replace(/OHNE „noopener“/g, "")));
+});
+
+// --- Browser-Anbindung (receive/shareToPass) mit Attrappen auf globalThis (Sicherheitsreview TX-04) ---------------
+function fakeTarget() {
+  const ls = new Set();
+  return {
+    add: (_type, fn) => ls.add(fn),
+    remove: (_type, fn) => ls.delete(fn),
+    dispatch: (ev) => Promise.all([...ls].map((fn) => fn(ev))),
+    size: () => ls.size,
+  };
+}
+async function withGlobals(g, fn) {
+  const saved = {};
+  for (const k of Object.keys(g)) {
+    saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+    globalThis[k] = g[k];
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const k of Object.keys(g)) {
+      if (saved[k]) Object.defineProperty(globalThis, k, saved[k]);
+      else delete globalThis[k];
+    }
+  }
+}
+const fakeStack = { url: (s) => `https://${s}.example.test`, appName: (s) => (s === "doku" ? "Dokumentation" : s) };
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("pass: Name ohne Steuer- und Richtungszeichen (kein optisch umgedrehter Hinweis)", () => {
+  const x = receiver();
+  x.r.start(true);
+  assert.equal(x.r.handle(msg(offer({ label: "\u202eFirewall\u0000 Admin\u2066" }), DOKU, x.op)), true);
+  assert.equal(x.got[0].label, "Firewall Admin");
+});
+
+test("Browser, pass: receive() säubert die Adresse, meldet nur an doku, nimmt genau eine Nachricht an und löst den Öffner", async () => {
+  const t = fakeTarget();
+  const op = fakeWin();
+  const replaced = [];
+  const got = [];
+  await withGlobals({
+    location: { hash: `#/?werkzeug=secret&uebernahme=${NONCE}&von=doku`, pathname: "/", search: "" },
+    history: { state: null, replaceState: (_s, _t, url) => replaced.push(url) },
+    opener: op, stack: fakeStack, addEventListener: t.add, removeEventListener: t.remove,
+  }, async () => {
+    assert.ok(H.receive({ checkPermission: async () => true, onSecret: (s) => got.push(s) }));
+    assert.deepEqual(replaced, ["#/?werkzeug=secret"], "Nonce und Herkunft sofort aus der Adresse");
+    await tick();
+    assert.deepEqual(op.sent, [{ msg: ready(), target: DOKU }]);
+    for (const origin of [EVIL, PASS, "http://doku.example.test", "https://doku.example.test:8443", "https://sites.example.test", "null"]) {
+      await t.dispatch(msg(offer(), origin, op));
+    }
+    await t.dispatch(msg(offer(), DOKU, fakeWin()));
+    assert.equal(got.length, 0, "nur exakt der doku-Ursprung und der Öffner");
+    await t.dispatch(msg(offer(), DOKU, op));
+    assert.deepEqual(got, [{ value: "s3cr3t!", label: "Firewall Admin", from: "doku", fromName: "Dokumentation" }]);
+    assert.equal(globalThis.opener, null, "Verbindung zum Öffner gelöst");
+    assert.equal(t.size(), 0, "Hörer entfernt");
+  });
+});
+
+test("Browser, pass: von einer fremden Seite geöffnet (Öffner ≠ doku) oder ohne Öffner → nichts angenommen", async () => {
+  for (const op of [null, fakeWin()]) {
+    const t = fakeTarget();
+    const ends = [];
+    const got = [];
+    await withGlobals({
+      location: { hash: `#/?werkzeug=secret&uebernahme=${NONCE}&von=doku`, pathname: "/", search: "" },
+      history: { state: null, replaceState: () => {} },
+      opener: op, stack: fakeStack, addEventListener: t.add, removeEventListener: t.remove,
+    }, async () => {
+      H.receive({ checkPermission: async () => true, onSecret: (s) => got.push(s), onEnd: (k) => ends.push(k) });
+      await tick();
+      // Ein fremder Öffner bekommt „bereit“ nur mit targetOrigin = doku – der Browser stellt es ihm nicht zu.
+      if (op) assert.deepEqual(op.sent.map((s) => s.target), [DOKU]);
+      await t.dispatch(msg(offer(), "https://evil.test", op));
+      assert.equal(got.length, 0);
+      if (!op) assert.deepEqual(ends, ["no-opener"]);
+      // Aufräumen (sonst liefe die 90-s-Zeitgrenze über das Testende hinaus).
+      else await t.dispatch(msg(ready({ step: "abort", reason: "timeout" }), DOKU, op));
+      assert.equal(t.size(), 0);
+    });
+  }
+});
+
+test("Browser, pass: Herkunft tickets oder kaputte Nonce → kein Empfang, Adresse trotzdem gesäubert", async () => {
+  for (const hash of [`#/?werkzeug=secret&uebernahme=${NONCE}&von=tickets`, "#/?werkzeug=secret&uebernahme=zz&von=doku"]) {
+    const t = fakeTarget();
+    const replaced = [];
+    await withGlobals({
+      location: { hash, pathname: "/", search: "" },
+      history: { state: null, replaceState: (_s, _t, url) => replaced.push(url) },
+      opener: fakeWin(), stack: fakeStack, addEventListener: t.add, removeEventListener: t.remove,
+    }, async () => {
+      assert.equal(H.receive({ checkPermission: async () => true }), null);
+      assert.deepEqual(replaced, ["#/?werkzeug=secret"]);
+      assert.equal(t.size(), 0);
+    });
+  }
+});
+
+test("Browser, doku: shareToPass öffnet pass ohne Wert in der Adresse, ruft erst nach „bereit“ ab, sendet nur an pass", async () => {
+  const t = fakeTarget();
+  const win = fakeWin();
+  const opened = [];
+  let reveals = 0;
+  const notes = [];
+  const dialog = { error: (m) => notes.push(m), notice: (m) => notes.push(m), warn: (m) => notes.push(m) };
+  await withGlobals({
+    stack: fakeStack, stackDialog: dialog, addEventListener: t.add, removeEventListener: t.remove,
+    open: (url, name) => { opened.push([url, name]); return win; },
+  }, async () => {
+    const p = H.shareToPass({ from: "doku", label: "Firewall Admin", reveal: async () => { reveals++; return "s3cr3t!"; } });
+    assert.equal(opened.length, 1);
+    const [url, name] = opened[0];
+    assert.equal(name, "_blank");
+    assert.ok(url.startsWith(`${PASS}/#/?werkzeug=secret&uebernahme=`));
+    assert.ok(!url.includes("s3cr3t") && !url.includes("Firewall"), "weder Wert noch Name in der Adresse");
+    const nonce = H.readTicket(new URL(url).hash).nonce;
+    const r = { type: H.TYPE, v: H.VERSION, step: "ready", nonce };
+    await t.dispatch(msg(r, "https://pass.example.test.evil.test", win));
+    await t.dispatch(msg(r, "http://pass.example.test", win));
+    await t.dispatch(msg(r, PASS, fakeWin()));
+    await t.dispatch(msg({ ...r, nonce: NONCE }, PASS, win));
+    assert.equal(reveals, 0, "kein Abruf ohne echtes „bereit“");
+    await t.dispatch(msg(r, PASS, win));
+    assert.deepEqual(await p, { result: "sent" });
+    assert.equal(reveals, 1);
+    assert.equal(win.sent.length, 1);
+    assert.equal(win.sent[0].target, PASS);
+    assert.equal(win.sent[0].msg.value, "s3cr3t!");
+    assert.equal(t.size(), 0, "Hörer entfernt");
+  });
+});
+
+test("Browser, doku: Pop-up blockiert, keine Adresse von pass oder unbekannte Herkunft → kein Abruf, klare Meldung", async () => {
+  let reveals = 0;
+  const reveal = async () => { reveals++; return "s3cr3t!"; };
+  const cases = [
+    [{ stack: fakeStack, open: () => null }, "doku", "blocked"],
+    [{ stack: undefined, open: () => fakeWin() }, "doku", "unavailable"],
+    [{ stack: fakeStack, open: () => fakeWin() }, "tickets", "unavailable"],
+  ];
+  for (const [g, from, expected] of cases) {
+    const t = fakeTarget();
+    const notes = [];
+    await withGlobals({ ...g, stackDialog: { error: (m) => notes.push(m) }, addEventListener: t.add, removeEventListener: t.remove }, async () => {
+      assert.deepEqual(await H.shareToPass({ from, label: "X", reveal }), { result: expected });
+      assert.equal(notes.length, 1);
+      assert.match(notes[0], /nichts abgerufen/);
+      assert.equal(t.size(), 0);
+    });
+  }
+  assert.equal(reveals, 0);
 });

@@ -25,7 +25,8 @@ test("Empfang: Recht pass.anlegen wie der Server, ohne Auskunft keine Übernahme
 });
 
 test("Übernommener Wert: verdeckt (Passwortfeld mit Auge), als Eigenschaft gesetzt, nie ins Markup; Name nur als Text", () => {
-  assert.match(secretJs, /<input id="secret-text" type="password"/);
+  assert.match(secretJs, /<input id="secret-text" type="password" class="mono" autocomplete="off"[^>]*data-1p-ignore data-lpignore="true" data-bwignore/,
+    "kein Passwortmanager-Angebot für den Wert eines Kunden");
   assert.match(secretJs, /stackReveal\(textReveal, textEl\)/);
   assert.match(secretJs, /if \(handed\) textEl\.value = secretText;/);
   assert.match(secretJs, /strong\.textContent = h\.name/);

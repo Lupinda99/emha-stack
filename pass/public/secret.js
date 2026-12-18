@@ -79,7 +79,7 @@ function renderSecretForm() {
       : secretHandover.multiline
         ? `<textarea id="secret-text" rows="3" class="mono"></textarea>`
         : `<div class="input-with-actions">
-            <input id="secret-text" type="password" class="mono" autocomplete="off" spellcheck="false">
+            <input id="secret-text" type="password" class="mono" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
             <button type="button" class="btn-icon" id="secret-text-reveal" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
           </div>`;
   wrap.innerHTML = `
