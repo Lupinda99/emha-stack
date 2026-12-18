@@ -101,6 +101,11 @@ test("public status page: customer logo, operator logo, and no ID ever leaks", a
   assert.ok(!JSON.stringify(rWith).includes("central-with-logo"), "central_id darf nie im öffentlichen JSON stehen");
   assert.equal(rWith.operatorLogoUrl, `https://status.example.test/p/${pageWithLogo.token}/operator-logo`);
 
+  // Kunde ohne hinterlegtes Logo: keine Adresse, sonst fragt der Browser ein Bild an, das mit 404 antwortet (Nachzug W5).
+  const rWithout = await pub(base, `/api/public/${pageWithoutLogo.token}`).then((r) => r.json());
+  assert.equal(rWithout.logoUrl, null, "ohne Logo keine Adresse");
+  assert.equal(rWithout.operatorLogoUrl, `https://status.example.test/p/${pageWithoutLogo.token}/operator-logo`);
+
   const rNoCustomer = await pub(base, `/api/public/${pageNoCustomer.token}`).then((r) => r.json());
   assert.equal(rNoCustomer.logoUrl, null, "ohne Kunden gibt es keine Kundenlogo-Adresse");
   assert.equal(rNoCustomer.operatorLogoUrl, `https://status.example.test/p/${pageNoCustomer.token}/operator-logo`, "IT-Logo ist unabhängig vom Kunden");

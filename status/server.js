@@ -1738,17 +1738,23 @@ function createApp() {
       .filter((w) => (page.customer_id != null && w.monitorId == null && w.customerId === page.customer_id) || (w.monitorId != null && monitorLinks.some((l) => l.monitorId === w.monitorId)))
       .map((w) => ({ title: w.title, active: windowIsActive(w, Date.now()) }));
     const customerCentral = page.customer_id ? db.prepare("SELECT central_id FROM customers WHERE id = ?").get(page.customer_id) : null;
-    res.json({
-      title: page.title,
-      monitors,
-      incidents: customerIncidents,
-      maintenance,
-      // Immer die Adresse mitgeben, nie ob wirklich ein Logo hinterlegt ist — das Bild bleibt schlicht
-      // weg, wenn keins da ist (404 auf der Bild-Route), aber die Existenz einer Kundenlogo-Route
-      // verrät für sich genommen nichts (jede Seite hat sie, ob mit oder ohne Logo).
-      logoUrl: customerCentral && customerCentral.central_id ? `${PUBLIC_BASE_URL}/p/${page.token}/logo` : null,
-      operatorLogoUrl: page.show_operator_logo ? `${PUBLIC_BASE_URL}/p/${page.token}/operator-logo` : null,
-    });
+    // Eine Adresse nur, wenn es das Bild wirklich gibt: sonst fragte der Browser ein Logo an, das mit 404 antwortet (rote
+    // Zeile in der Konsole, leeres Bildelement). Verraten wird damit nichts – das Logo steht, wenn es da ist, ohnehin
+    // sichtbar auf der Seite. Beide Abfragen sind je 5 Minuten zwischengespeichert (lib/stack-branding.js) und fail-soft:
+    // ohne Antwort von settings/customers bleibt die Seite ohne Logo, statt zu hängen.
+    Promise.all([
+      customerCentral && customerCentral.central_id ? branding.customerLogo(customerCentral.central_id).catch(() => null) : null,
+      page.show_operator_logo ? branding.companyLogo().catch(() => null) : null,
+    ]).then(([customerLogo, operatorLogo]) =>
+      res.json({
+        title: page.title,
+        monitors,
+        incidents: customerIncidents,
+        maintenance,
+        logoUrl: customerLogo ? `${PUBLIC_BASE_URL}/p/${page.token}/logo` : null,
+        operatorLogoUrl: operatorLogo ? `${PUBLIC_BASE_URL}/p/${page.token}/operator-logo` : null,
+      })
+    );
   });
   // Die Seite gibt es nur mit gültiger Kennung: eine unbekannte, widerrufene oder zu einem Papierkorb-Kunden
   // gehörende Kennung verhält sich wie jeder unbekannte Pfad (404 mit der gemeinsamen „Seite nicht gefunden“-Seite,
