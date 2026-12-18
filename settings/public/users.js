@@ -146,7 +146,7 @@
     });
     if (ctx.actionsEl) {
       ctx.actionsEl.innerHTML = '<button type="button" class="btn btn-primary" id="su-new-hdr" data-shortcut="new">' + stackIcon("plus") + " Benutzer anlegen</button>";
-      ctx.actionsEl.querySelector("#su-new-hdr").addEventListener("click", (e) => openPanel(null, e.currentTarget));
+      ctx.actionsEl.querySelector("#su-new-hdr").addEventListener("click", (e) => switchPanel(null, e.currentTarget));
     }
 
     function moduleLabel(slug) {
@@ -255,7 +255,7 @@
       list.querySelectorAll(".su-open").forEach((btn) => {
         btn.addEventListener("click", () => {
           const u = state.data.users.find((x) => String(x.pk) === btn.dataset.pk);
-          if (u) openPanel(u, btn);
+          if (u) switchPanel(u, btn);
         });
       });
     }
@@ -369,15 +369,22 @@
     // bedienbar, Esc schließt, solange der Fokus im Panel steht. Ungespeicherte Änderungen (gemeinsame
     // Speichern-Leiste) werden beim Schließen erst nachgefragt.
     const isDirty = () => !!(panel && panel.saveBar && panel.saveBar.isDirty());
-    async function confirmDiscard() {
-      return window.stackDialog.confirm("Die Änderungen an diesem Benutzer sind noch nicht gespeichert. Panel trotzdem schließen?", { title: "Änderungen verwerfen?", confirmLabel: "Verwerfen und schließen" });
+    async function confirmDiscard(switching) {
+      return window.stackDialog.confirm(`Die Änderungen an diesem Benutzer sind noch nicht gespeichert. ${switching ? "Trotzdem wechseln?" : "Panel trotzdem schließen?"}`, { title: "Änderungen verwerfen?", confirmLabel: switching ? "Verwerfen und wechseln" : "Verwerfen und schließen" });
     }
     async function closePanel() {
       if (!panel) return;
       if (isDirty() && !(await confirmDiscard())) return;
       if (panel) panel.el.close("close", { force: true });
     }
-    // Sofort entfernen, ohne Nachfrage (Neuaufbau nach dem Speichern, Wechsel zu einem anderen Benutzer).
+    // Wechsel zu einem anderen Benutzer oder zu „Benutzer anlegen“ aus der weiter bedienbaren Liste: offene Änderungen
+    // erst nachfragen (Schlussreview W3), sonst wären sie still verworfen. Die internen Neuaufbauten nach dem Speichern
+    // und „Verwerfen“ rufen openPanel direkt auf.
+    async function switchPanel(user, opener) {
+      if (isDirty() && !(await confirmDiscard(true))) return;
+      openPanel(user, opener);
+    }
+    // Sofort entfernen, ohne Nachfrage (Neuaufbau nach dem Speichern, nach bestätigtem Wechsel).
     function removePanel() {
       if (!panel) return;
       panel.el.close("remove", { force: true });
@@ -521,7 +528,7 @@
                     ${user.active ? (isSelf ? "" : '<button type="button" class="btn btn-danger su-toggle">Deaktivieren</button>') : '<button type="button" class="btn btn-secondary su-toggle">Aktivieren</button>'}
                   </div>
                   <p class="hint">${isSelf ? "Das eigene Konto lässt sich hier nicht deaktivieren." : user.active ? "Deaktivieren sperrt die Anmeldung sofort und beendet laufende Sitzungen. Gelöscht wird niemand." : "Das Konto ist gesperrt. Aktivieren erlaubt die Anmeldung wieder."}</p>
-                  ${isSelf ? "" : `<p class="hint">Scheidet jemand aus: Fernwartungs-Zugänge entziehen, Jobs, Zuständigkeiten übergeben, aufgedeckte Kennwörter zum Wechseln markieren. Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist, müssen übergeben oder gelöscht werden, sonst laufen sie nach dem Ausscheiden nicht mehr (verwaist). Erst das Ausscheiden dort abschließen, dann das Konto hier deaktivieren. Endgültig löschen lässt sich ein Konto nur im Admin-Panel (Authentik) — <a class="su-offboard" href="#" target="_blank" rel="noopener">Ausscheiden vorbereiten (öffnet doku)</a>.</p>`}
+                  ${isSelf ? "" : `<p class="hint">Scheidet jemand aus: Fernwartungs-Zugänge entziehen, Jobs, Zuständigkeiten übergeben, aufgedeckte Kennwörter zum Wechseln markieren. Alarm- und Automatik-Regeln, für die das Konto verantwortlich ist, müssen übergeben oder gelöscht werden, sonst laufen sie nach dem Ausscheiden nicht mehr (verwaist). Erst das Ausscheiden dort abschließen, dann das Konto hier deaktivieren. Endgültig löschen lässt sich ein Konto nur im Admin-Panel (Authentik) — <a class="su-offboard" href="#" target="_blank" rel="noopener">Ausscheiden vorbereiten (öffnet ${esc(window.stack && typeof window.stack.appName === "function" ? window.stack.appName("doku") : "doku")})</a>.</p>`}
                 </div>`
                 }`
           }
