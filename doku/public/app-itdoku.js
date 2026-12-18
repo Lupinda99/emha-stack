@@ -8,7 +8,7 @@ async function renderTemplates() {
   view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen …");
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
-    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.`, actions: `<button class="btn btn-primary" id="new-template-btn">Vorlage anlegen</button>`, })}
+    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.`, actions: `<button type="button" class="btn btn-primary" id="new-template-btn">${PLUS_ICON} Vorlage anlegen</button>`, })}
     <div class="list">
       ${
         templates.length === 0
