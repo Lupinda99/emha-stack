@@ -196,7 +196,7 @@
        oder am Telefon durchgibt — Adressen, Prüfsummen, Messwerte, Portnummern, Befehlszeilen.
        Mono als Gestaltungsmittel für Beschriftungen wäre Dekoration und ist hier nicht gemeint.</p>
     <div class="demo block">
-      <div class="scale-row"><span class="tok">--fs-2xl</span><span style="font-size:var(--fs-2xl)">Die eine große Zahl</span></div>
+      <div class="scale-row"><span class="tok">--fs-2xl</span><span style="font-size:var(--fs-2xl)">Die eine große Zahl (kein Titel)</span></div>
       <div class="scale-row"><span class="tok">--fs-xl</span><span style="font-size:var(--fs-xl)">Seitentitel</span></div>
       <div class="scale-row"><span class="tok">--fs-lg</span><span style="font-size:var(--fs-lg)">Abschnitt</span></div>
       <div class="scale-row"><span class="tok">--fs-md</span><span style="font-size:var(--fs-md)">Unterabschnitt</span></div>
@@ -206,6 +206,14 @@
       <div class="scale-row"><span class="tok">--fs-2xs</span><span style="font-size:var(--fs-2xs)">Portnummern, Mikro-Beschriftung</span></div>
       <div class="scale-row"><span class="tok">--fs-3xs</span><span style="font-size:var(--fs-3xs)">Blenden- und Etikettenbeschriftung — nur zum Abzählen, nicht zum Lesen</span></div>
       <div class="scale-row"><span class="tok">--font-mono</span><span class="mono num">A8:5E:45:2F:0C:A7 &nbsp; 192.168.10.254</span></div>
+    </div>
+    <h3 id="kennung">Kennungen — <code>.ident</code></h3>
+    <p>Ticketnummer, Kundennummer, Gerätename, Seriennummer: alles, was man abtippt oder vorliest, steht in Plex Mono, <code>--fs-sm</code>,
+       mittelstark, mit tabellarischen Ziffern — überall gleich, in jeder App. Keine eigene Farbe, keine Laufweite.
+       Im Browser: <code>stackFormat.ident("T-1011")</code> liefert das Markup (maskiert, leer = „—“), <code>stackFormat.identEl()</code> das Element.</p>
+    <div class="demo block">
+      <p><span class="ident">T-1011</span> Drucker im Empfang druckt nicht &nbsp; <span class="ident">K-1006</span> Musterbau GmbH &nbsp; <span class="ident">SRV-DC01</span></p>
+      <h3 style="margin:0"><span class="ident">T-1011</span> Titel mit Kennung</h3>
     </div>
     <div class="callout">
       <code>.num</code> setzt tabellarische Ziffern. Alles, was untereinander verglichen wird oder
@@ -236,7 +244,7 @@
       <thead><tr><th>Kopf</th><th>Größe</th><th>Wo</th></tr></thead>
       <tbody>
         <tr><td><code>.view-header h1</code></td><td><code>--fs-xl</code> (24 px)</td><td>jede App-Ansicht (Listen, Einstellungen, Einzelwerkzeuge)</td></tr>
-        <tr><td><code>.view-header.is-home h1</code></td><td><code>--fs-2xl</code> (32 px)</td><td>nur die Startseite des Dashboards</td></tr>
+        <tr><td><code>.view-header.is-home h1</code></td><td><code>--fs-xl</code> (24 px)</td><td>die Startseite des Dashboards (seit Welle 5 wie jede Ansicht)</td></tr>
         <tr><td><code>.view-header.page-head h1</code></td><td><code>--fs-lg</code> (20 px)</td><td>kompakter Kopf der Arbeitsfläche (doku, tickets)</td></tr>
       </tbody>
     </table>
@@ -1960,7 +1968,7 @@ window.stackDialog.release();                          // beim Schließen, gibt 
 
     <p>Bausteine, die die Shell selbst setzt und keine App nachbaut: Kontomenü <code>.account-menu</code> mit
        <code>.account-dropdown</code> (<code>.account-info</code>: <code>.account-name</code>, <code>.account-email</code>;
-       Einträge <code>.account-item</code>), Bereichsleiste <code>.shell-nav</code>, Assistent <code>.ops-assistant-fab</code>
+       Einträge <code>.account-item</code>), Bereichsleiste <code>.shell-nav</code>, Assistent-Knopf <code>.shell-assistant</code> (Platz <code>.shell-assistant-slot</code>; Rückfall <code>.ops-assistant-fab</code>)
        / <code>.ops-assistant-panel</code>, Schublade der Arbeitsfläche mit Abdunklung <code>.work-side-backdrop</code>.
        Brotkrume über der H1: <code>.view-header .crumb</code>.</p>
 

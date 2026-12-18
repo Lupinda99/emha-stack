@@ -259,7 +259,7 @@ zurück.
 
 # Assistent
 
-In den meisten Apps sitzt unten rechts ein **Assistent** (Blitz-Symbol). Du schreibst, was du
+In den meisten Apps sitzt oben in der Kopfleiste, neben der Suche, der **Assistent** (Sprechblasen-Symbol). Du schreibst, was du
 willst („Ticket für Musterbau: Drucker druckt nicht“), er schlägt die Aktion vor, und erst wenn du
 bestätigst, wird sie ausgeführt. Er tut nie etwas ohne deine Bestätigung. Gehört die Aktion in eine
 andere App, öffnet er diese mit vorbefüllten Feldern, siehe

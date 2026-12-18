@@ -1,4 +1,4 @@
-// Shared cross-app "ops assistant" widget — a floating button + chat panel that any emha.app
+// Shared cross-app "ops assistant" widget — a header icon button (Kopfleiste, ID-10) + chat panel that any emha.app
 // surface can add with a single <script> tag. It talks to THIS ORIGIN's own
 // `/api/assistant/interpret` endpoint (relative path, no cross-origin calls, no CORS needed).
 // On a surface that doesn't implement that endpoint, the button is not rendered at all (see
@@ -29,8 +29,10 @@
 // keinen Katalog mehr mit (ein Feld `assistantCatalog` würde ignoriert).
 //
 // Deliberately not added to know.emha.app — it already has its own distinct KI-Assistent FAB
-// (💬, bottom-right) for KB question-answering; a second competing floating button in the same
-// corner would clash. Add this script to every OTHER new app from the start.
+// (bottom-right) for KB question-answering. Add this script to every OTHER new app from the start.
+//
+// Die Gestaltung (Knopf in der Kopfleiste, Panel, Karten) steht in shared/tokens.css, Abschnitt „Assistent“;
+// das Skript setzt nur Markup und Klassen — kein <style> mehr zur Laufzeit.
 //
 // A host page MAY define `window.opsAssistantContext` (a plain object, or a function returning
 // one) describing what the user is currently looking at, e.g. `{customerId: 3}` — kept generic
@@ -38,95 +40,6 @@
 // on every request so a backend that wants to scope down what it hands the model (rather than
 // always sending its full dataset) can, without every host page needing widget changes.
 (function () {
-  const STYLE = `
-    .ops-assistant-fab {
-      position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
-      width: 52px; height: 52px; border-radius: 50%;
-      background: var(--accent-solid); color: white; border: none;
-      display: flex; align-items: center; justify-content: center;
-      box-shadow: var(--shadow-elevated); cursor: pointer;
-    }
-    .ops-assistant-fab:hover { background: var(--accent-solid-hover); }
-    .ops-assistant-panel {
-      position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
-      width: min(400px, calc(100vw - 2rem)); height: min(540px, calc(100vh - 4rem));
-      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-elevated); display: flex; flex-direction: column; overflow: hidden;
-      animation: ops-panel-in 0.16s cubic-bezier(0.2, 0.7, 0.3, 1);
-    }
-    .ops-assistant-panel.hidden { display: none; }
-    /* Handy: fast bildschirmfüllend, mit Abstand zur Home-Leiste (safe-area) und dvh statt vh —
-       sonst liegt „Senden" hinter der Browserleiste. Knopf etwas kleiner und näher am Rand. */
-    @media (max-width: 640px) {
-      .ops-assistant-fab { width: 48px; height: 48px; right: 0.75rem; bottom: calc(0.75rem + env(safe-area-inset-bottom)); }
-      .ops-assistant-panel {
-        left: 0.5rem; right: 0.5rem; bottom: calc(0.5rem + env(safe-area-inset-bottom));
-        width: auto; height: calc(100dvh - 1rem - env(safe-area-inset-bottom));
-      }
-    }
-    @keyframes ops-panel-in {
-      from { opacity: 0; transform: translateY(10px) scale(0.97); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .ops-assistant-panel { animation: none; }
-    }
-    .ops-assistant-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0.9rem 1rem; border-bottom: 1px solid var(--border);
-    }
-    .ops-assistant-header strong { font-size: 0.95rem; }
-    .ops-assistant-close {
-      background: none; border: none; color: var(--muted); font-size: 1.3rem; cursor: pointer;
-      width: 44px; height: 44px; flex-shrink: 0;
-      display: flex; align-items: center; justify-content: center;
-    }
-    .ops-assistant-messages { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.7rem; }
-    .ops-assistant-msg { padding: 0.6rem 0.8rem; border-radius: var(--radius-sm); font-size: 0.88rem; line-height: 1.4; max-width: 90%; white-space: pre-wrap; }
-    .ops-assistant-msg-user { background: var(--accent-solid); color: white; align-self: flex-end; }
-    .ops-assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
-    .ops-assistant-msg a { overflow-wrap: anywhere; }
-    .ops-assistant-intro { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
-    .ops-assistant-examples { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0 1rem 0.8rem; }
-    .ops-assistant-examples:empty { display: none; }
-    .ops-assistant-proposal { background: var(--bg); border: 1px solid var(--accent-solid); border-radius: var(--radius-sm); padding: 0.7rem 0.8rem; align-self: flex-start; max-width: 92%; }
-    .ops-assistant-proposal.is-critical { border-color: var(--danger); }
-    .ops-assistant-proposal .desc { font-size: 0.88rem; margin-bottom: 0.5rem; }
-    /* Risiko als Wort, nicht als Farbe: wer den Rotton nicht unterscheidet, muss
-       trotzdem lesen können, ob hier etwas gelöscht wird. */
-    .ops-assistant-risk {
-      display: inline-flex; align-items: center; gap: 5px; margin-bottom: 0.5rem;
-      font-size: 0.75rem; font-weight: 600; color: var(--muted);
-    }
-    .ops-assistant-risk.is-write { color: var(--warn); }
-    .ops-assistant-risk.is-critical { color: var(--danger); }
-    .ops-assistant-affected { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.8rem; color: var(--text); }
-    .ops-assistant-affected li { margin: 1px 0; }
-    .ops-assistant-gate { margin-bottom: 0.6rem; }
-    .ops-assistant-gate label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.2rem; }
-    .ops-assistant-gate input { margin: 0; font-family: var(--font-mono); text-transform: uppercase; }
-    .ops-assistant-proposal .call { margin-bottom: 0.6rem; font-size: 0.78rem; }
-    .ops-assistant-proposal .call summary { cursor: pointer; color: var(--muted); }
-    .ops-assistant-proposal .call summary code { font-size: 0.78rem; word-break: break-all; }
-    .ops-assistant-proposal .call pre {
-      margin: 0.4rem 0 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border);
-      border-radius: var(--radius-sm); max-height: 11rem; overflow: auto; white-space: pre-wrap; word-break: break-all;
-    }
-    .ops-assistant-handoff .ops-assistant-intro { margin-bottom: 0.6rem; font-size: 0.78rem; }
-    .ops-assistant-proposal .actions { display: flex; gap: 0.5rem; }
-    .ops-assistant-proposal button { font-size: 0.82rem; padding: 0.35rem 0.7rem; }
-    .ops-assistant-form { display: flex; gap: 0.5rem; padding: 0.8rem; border-top: 1px solid var(--border); flex-wrap: wrap; }
-    .ops-assistant-form input { flex: 1; min-width: 0; margin: 0; }
-    .ops-assistant-form .btn { margin: 0; white-space: nowrap; }
-    .ops-assistant-typing { color: var(--muted); font-style: italic; font-size: 0.85rem; }
-    /* Below ~360px the input + "Senden" side by side leaves too little room to type comfortably —
-       stack them instead of letting the input shrink toward unusable/clipped-feeling width. */
-    @media (max-width: 380px) {
-      .ops-assistant-form input { flex-basis: 100%; }
-      .ops-assistant-form .btn { flex: 1; }
-    }
-  `;
-
   function el(html) {
     const t = document.createElement("template");
     t.innerHTML = html.trim();
@@ -236,7 +149,7 @@
     const glyph = make("span", "", "→");
     glyph.setAttribute("aria-hidden", "true");
     risk.append(glyph, make("span", "risk-word", "Öffnet " + name));
-    const desc = make("div", "desc");
+    const desc = make("div", "ops-assistant-desc");
     desc.append(make("strong", "", data.title), make("br"), data.description);
     // Was wirklich vorbefüllt wird, sagt der Server (prefilled) — nicht der Modelltext (Live-Check
     // 2026-10-02: „Beschreibung vorbefüllt“ bei leerer Beschreibung). Ältere Server ohne Angabe: keine Zeile.
@@ -248,7 +161,7 @@
     const notice = typeof data.notice === "string" ? data.notice.replace(/\s+/g, " ").trim().slice(0, 300) : "";
     if (notice) extras.push(make("div", "ops-assistant-intro", notice));
     const hint = make("div", "ops-assistant-intro", "Du bestätigst dort selbst — hier wird nichts gespeichert.");
-    const details = make("details", "call");
+    const details = make("details", "ops-assistant-call");
     const summary = make("summary");
     summary.append(make("code", "", describeTarget(data.url)));
     details.append(summary, make("pre", "", JSON.stringify(maskParams(data.params), null, 2)));
@@ -485,15 +398,28 @@
       .slice(0, 12);
   }
 
+  // Der Platz in der Kopfleiste (app-shell.js, buildShell). Die Shell baut ihre Leiste beim DOMContentLoaded; ist die
+  // Seite noch beim Laden, wird darauf gewartet. Gibt es danach keinen Platz, ist die Seite ohne Shell-Leiste.
+  async function shellSlot() {
+    const find = () => document.querySelector("header.app-header .shell-assistant-slot");
+    if (find()) return find();
+    if (document.readyState === "loading") await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+    return find();
+  }
+
   async function init() {
     if (!(await backendAvailable())) return;
     const profile = await loadProfile();
 
-    const style = document.createElement("style");
-    style.textContent = STYLE;
-    document.head.appendChild(style);
-
-    const fab = el(`<button class="ops-assistant-fab" aria-label="Assistent öffnen">${window.stackIcon ? window.stackIcon("zap", 20) : ""}</button>`);
+    // Der Knopf sitzt als Symbolknopf in der Kopfleiste (ID-10, Welle 5): app-shell.js hält dafür den Platz
+    // .shell-assistant-slot bereit. Nur eine Seite ohne Shell-Leiste bekommt den schwebenden Knopf als Rückfall.
+    // Das Aussehen steht in shared/tokens.css (Abschnitt „Assistent“), nicht mehr hier.
+    const slot = await shellSlot();
+    const chatIcon = window.stackIcon ? window.stackIcon("chat", 20) : "";
+    const fab = slot
+      ? el(`<button type="button" class="icon-btn shell-assistant" aria-label="Assistent öffnen" aria-haspopup="dialog" aria-expanded="false">${chatIcon}</button>`)
+      : el(`<button type="button" class="ops-assistant-fab" aria-label="Assistent öffnen" aria-haspopup="dialog" aria-expanded="false">${chatIcon}</button>`);
+    fab.setAttribute("title", "Assistent");
     const panel = el(`
       <div class="ops-assistant-panel hidden" role="dialog" aria-label="Assistent">
         <div class="ops-assistant-header">
@@ -509,7 +435,8 @@
         </form>
       </div>
     `);
-    document.body.appendChild(fab);
+    if (slot) slot.appendChild(fab);
+    else document.body.appendChild(fab);
     document.body.appendChild(panel);
 
     const messagesEl = panel.querySelector(".ops-assistant-messages");
@@ -523,6 +450,7 @@
     panel.querySelector(".ops-assistant-title").textContent = profile.title;
     panel.setAttribute("aria-label", profile.title);
     fab.setAttribute("aria-label", profile.title + " öffnen");
+    fab.setAttribute("title", profile.title);
     input.setAttribute("placeholder", profile.placeholder);
     input.setAttribute("title", profile.placeholder); // der Platzhalter kann in einem schmalen Feld abgeschnitten sein
 
@@ -572,6 +500,7 @@
       previouslyFocused = document.activeElement;
       renderExamples();
       panel.classList.remove("hidden");
+      fab.setAttribute("aria-expanded", "true");
       if (!greeted) {
         greeted = true;
         const intro = el(`<div class="ops-assistant-intro"></div>`);
@@ -582,6 +511,7 @@
     }
     function close() {
       panel.classList.add("hidden");
+      fab.setAttribute("aria-expanded", "false");
       // Return focus to whatever opened the panel (normally the FAB) rather than leaving it on a
       // now-hidden element, which would otherwise drop focus back to <body>.
       const target = previouslyFocused && document.contains(previouslyFocused) ? previouslyFocused : fab;
@@ -643,9 +573,9 @@
             <span aria-hidden="true">${risk === "critical" ? "●" : risk === "write" ? "!" : "i"}</span>
             <span class="risk-word"></span>
           </div>
-          <div class="desc">${escapeHtml(data.description)}</div>
+          <div class="ops-assistant-desc">${escapeHtml(data.description)}</div>
           <ul class="ops-assistant-affected"></ul>
-          <details class="call">
+          <details class="ops-assistant-call">
             <summary><code>${escapeHtml(method)} ${escapeHtml(data.api.path)}</code></summary>
             <pre>${escapeHtml(paramsJson || "(kein Inhalt)")}</pre>
           </details>

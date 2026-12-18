@@ -685,13 +685,14 @@ html:has(.save-bar:not([hidden])) { scroll-padding-bottom: calc(44px + 2 * var(-
 }
 /* Eine Titelgröße für App-Ansichten (W3 ID-02): --fs-xl (24 px) aus der Leiter, Laufweite wie jedes h1.
    Bis 2026-12 stand hier clamp(1.75rem, 3vw, 2.5rem) mit -0.04em: 40 px auf dem Desktop, außerhalb der
-   Leiter, rund 50 px Höhe über jeder Liste. Nur die Startseite des Dashboards (`.view-header.is-home`)
-   trägt --fs-2xl; der kompakte Kopf der Arbeitsfläche (.page-head, 11.2) bleibt bei --fs-lg. */
+   Leiter, rund 50 px Höhe über jeder Liste. Titelleiter seit Welle 5 (ID-R2): 24 / 20 / 17 / 15 / 14 / 12 px
+   (--fs-xl, -lg, -md, -base, -sm, -xs) — auch die Startseite (`.view-header.is-home`) steht auf 24 px; --fs-2xl
+   ist die große Zahl, kein Titel. Der kompakte Kopf der Arbeitsfläche (.page-head, 11.2) bleibt bei --fs-lg. */
 .view-header h1 {
   margin: 0;
   font-size: var(--fs-xl);
 }
-.view-header.is-home h1 { font-size: var(--fs-2xl); letter-spacing: -0.02em; }
+.view-header.is-home h1 { font-size: var(--fs-xl); }
 .view-header p { max-width: 60ch; margin: var(--space-2) 0 0; color: var(--muted); }
 /* Aktionen-Slot: der Platz rechts im Kopf, an dem die Primäraktion der Ansicht steht
    („<Objekt> anlegen", SVG-Plus, .btn-primary) — daneben höchstens eine Sekundäraktion
@@ -2836,13 +2837,12 @@ html:has(.save-bar:not([hidden])) .toast-region {
 @media (prefers-reduced-motion: no-preference) {
   .toast { animation: fade-in var(--dur-2) var(--ease-out); }
 }
-/* Der Kundenchip sitzt auf schmalen Schirmen unter der Kopfleiste, die
-   Assistenten-Schaltfläche unten rechts — der Toast weicht ihr aus. */
+/* Der Kundenchip sitzt auf schmalen Schirmen unter der Kopfleiste; der Toast nimmt die volle Breite. Der Assistent
+   steht seit Welle 5 in der Kopfleiste und braucht unten keinen Platz mehr. */
 @media (max-width: 640px) {
   .toast-region {
     left: var(--space-3);
     right: var(--space-3);
-    bottom: calc(1.5rem + 52px + var(--space-3));
     max-width: none;
   }
   /* Auf dem Handy bricht die Speichern-Leiste in zwei Zeilen um (Text, dann Knöpfe). */
@@ -3627,12 +3627,6 @@ button.row-link {
   /* Das „⋯" oben rechts: Platz daneben lassen — am Etikett, sonst an der Überschrift. */
   .data-table.is-cards tbody tr:has(> td.row-menu-cell) > [data-card="status"] { margin-right: 36px; }
   .data-table.is-cards tbody tr:has(> td.row-menu-cell):not(:has(> [data-card="status"])) > [data-card="title"] { padding-right: 40px; }
-
-  /* Der Assistent schwebt unten rechts (48px + 0.75rem, assistant-widget.js).
-     Ohne Luft unter dem Inhalt läge das letzte Feld einer Seite für immer unter
-     ihm. :root davor, damit eine App-Regel `main { padding: … }` die Luft nicht
-     wieder wegnimmt. */
-  :root main { padding-bottom: calc(0.75rem + 48px + var(--space-5) + env(safe-area-inset-bottom)); }
 
   /* Tastenhinweise (Strg+K) gibt es auf dem Telefon nicht. */
   .search-control > kbd { display: none; }
@@ -4999,30 +4993,6 @@ main.page-work {
   /* W3 Tippziele: 44 statt 40 px – Segment und Knöpfe der dichten Leiste sind am Handy Fingerziele. */
   .list-toolbar.is-dense .seg-btn, .list-toolbar.is-dense :where(.btn) { min-height: 44px; }
 }
-/* Unten rechts schwebt der Assistent (shared/assistant-widget.js: 52 px, 1,5 rem vom Rand). Die rechte Spalte
-   einer Arbeitsfläche endet über ihm (3,75 rem kürzer) — so liegt kein Klappknopf ihrer Karten je unter dem Knopf,
-   auch nicht vor dem ersten Scrollen (Live-Check tickets 2026-10-01, B7). Eine Tabelle mit fester Höhe bekommt
-   stattdessen unten Luft, ihr letztes „⋯" scrollt unter ihm hervor. */
-@media (min-width: 1181px) {
-  .work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }
-  .work-body.is-fit > .table-wrap.is-fill { padding-bottom: 4.5rem; }
-}
-/* Seiten, bei denen das Fenster scrollt (doku-Listen mit Pager, Einstellungen, Auswertung), bekommen unten Luft für den
-   Assistenten: der letzte Knopf der Seite („Weiter" im Pager, „⋯" der letzten Zeile) scrollt über ihn, statt darunter zu
-   enden (Live-Check tickets 2026-10-01, R1). Bis 1180 px scrollt jede Seite im Fenster; darüber nur die ohne feste
-   Arbeitsfläche — .is-fit hat ihre Luft oben schon und würde mit weiterem Rand höher als das Fenster. Auf dem Handy gilt
-   dieselbe Luft wie die Regel `:root main` weiter oben; `main.page-work { padding }` (gleiche Gewichtung, später im
-   Blatt) nahm sie dort den Arbeitsseiten von doku und tickets wieder weg. Nur am Bildschirm (kein Rand im Druck). */
-@media screen and (max-width: 640px) {
-  .work-shell > main { padding-bottom: calc(0.75rem + 48px + var(--space-5) + env(safe-area-inset-bottom)); }
-}
-@media screen and (min-width: 641px) and (max-width: 1180px) {
-  .work-shell > main { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
-}
-@media screen and (min-width: 1181px) {
-  .work-shell > main:not(:has(.work-body.is-fit)) { padding-bottom: calc(52px + 1.5rem + var(--space-3)); }
-}
-
 /* ============================================================================
    12  DESIGN-WELLE 4 — Endkunden-Seiten und Werkzeug-Familie (2026-12-18)
    ============================================================================
@@ -5134,3 +5104,120 @@ main.page-work {
    460 px · wide 640 px · xl 880 px · Formularraster 960 px · .is-form 1040 px. Steht nach den übrigen Breitenregeln;
    `size: "xl"` ersetzt `wide` (beide zusammen ergeben xl). */
 .dialog-card.is-xl { max-width: min(880px, 100%); }
+
+
+/* ============================================================================
+   13  DESIGN-WELLE 5 — Identität, Kopfleiste, Endkunden-Seiten (2026-12-19)
+   ============================================================================ */
+
+/* --- Assistent (ID-10) ---------------------------------------------------------------------------------------------
+   Der Knopf sitzt als Symbolknopf (.icon-btn.shell-assistant) in der Kopfleiste, im Platz .shell-assistant-slot, den
+   app-shell.js neben Glocke und Suche hält; shared/assistant-widget.js hängt ihn ein. Er schwebt nicht mehr über dem
+   Inhalt, darum gibt es unten keine reservierte Luft mehr. Nur eine Seite OHNE Shell-Leiste bekommt den schwebenden Knopf
+   (.ops-assistant-fab) als Rückfall. Das Panel schwebt unten rechts. Das CSS stand vorher als Text im Skript. */
+.shell-assistant-slot { display: contents; }
+.shell-assistant[aria-expanded="true"] { background: var(--accent-wash-strong); border-color: var(--accent-solid); color: var(--text-primary); }
+.ops-assistant-fab {
+  position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
+  width: 52px; height: 52px; border-radius: 50%;
+  background: var(--accent-solid); color: white; border: none;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow-elevated); cursor: pointer;
+}
+.ops-assistant-fab:hover { background: var(--accent-solid-hover); }
+.ops-assistant-panel {
+  position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
+  width: min(400px, calc(100vw - 2rem)); height: min(540px, calc(100vh - 4rem));
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-elevated); display: flex; flex-direction: column; overflow: hidden;
+  animation: ops-panel-in 0.16s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.ops-assistant-panel.hidden { display: none; }
+/* Handy: fast bildschirmfüllend, mit Abstand zur Home-Leiste (safe-area) und dvh statt vh —
+   sonst liegt „Senden" hinter der Browserleiste. Knopf etwas kleiner und näher am Rand. */
+@media (max-width: 640px) {
+  .ops-assistant-fab { width: 48px; height: 48px; right: 0.75rem; bottom: calc(0.75rem + env(safe-area-inset-bottom)); }
+  .ops-assistant-panel {
+    left: 0.5rem; right: 0.5rem; bottom: calc(0.5rem + env(safe-area-inset-bottom));
+    width: auto; height: calc(100dvh - 1rem - env(safe-area-inset-bottom));
+  }
+}
+@keyframes ops-panel-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ops-assistant-panel { animation: none; }
+}
+.ops-assistant-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0.9rem 1rem; border-bottom: 1px solid var(--border);
+}
+.ops-assistant-header strong { font-size: 0.95rem; }
+.ops-assistant-close {
+  background: none; border: none; color: var(--muted); font-size: 1.3rem; cursor: pointer;
+  width: 44px; height: 44px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.ops-assistant-messages { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.7rem; }
+.ops-assistant-msg { padding: 0.6rem 0.8rem; border-radius: var(--radius-sm); font-size: 0.88rem; line-height: 1.4; max-width: 90%; white-space: pre-wrap; }
+.ops-assistant-msg-user { background: var(--accent-solid); color: white; align-self: flex-end; }
+.ops-assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
+.ops-assistant-msg a { overflow-wrap: anywhere; }
+.ops-assistant-intro { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
+.ops-assistant-examples { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0 1rem 0.8rem; }
+.ops-assistant-examples:empty { display: none; }
+.ops-assistant-proposal { background: var(--bg); border: 1px solid var(--accent-solid); border-radius: var(--radius-sm); padding: 0.7rem 0.8rem; align-self: flex-start; max-width: 92%; }
+.ops-assistant-proposal.is-critical { border-color: var(--danger); }
+.ops-assistant-proposal .ops-assistant-desc { font-size: 0.88rem; margin-bottom: 0.5rem; }
+/* Risiko als Wort, nicht als Farbe: wer den Rotton nicht unterscheidet, muss
+   trotzdem lesen können, ob hier etwas gelöscht wird. */
+.ops-assistant-risk {
+  display: inline-flex; align-items: center; gap: 5px; margin-bottom: 0.5rem;
+  font-size: 0.75rem; font-weight: 600; color: var(--muted);
+}
+.ops-assistant-risk.is-write { color: var(--warn); }
+.ops-assistant-risk.is-critical { color: var(--danger); }
+.ops-assistant-affected { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.8rem; color: var(--text); }
+.ops-assistant-affected li { margin: 1px 0; }
+.ops-assistant-gate { margin-bottom: 0.6rem; }
+.ops-assistant-gate label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.2rem; }
+.ops-assistant-gate input { margin: 0; font-family: var(--font-mono); text-transform: uppercase; }
+.ops-assistant-proposal .ops-assistant-call { margin-bottom: 0.6rem; font-size: 0.78rem; }
+.ops-assistant-proposal .ops-assistant-call summary { cursor: pointer; color: var(--muted); }
+.ops-assistant-proposal .ops-assistant-call summary code { font-size: 0.78rem; word-break: break-all; }
+.ops-assistant-proposal .ops-assistant-call pre {
+  margin: 0.4rem 0 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); max-height: 11rem; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.ops-assistant-handoff .ops-assistant-intro { margin-bottom: 0.6rem; font-size: 0.78rem; }
+.ops-assistant-proposal .actions { display: flex; gap: 0.5rem; }
+.ops-assistant-proposal button { font-size: 0.82rem; padding: 0.35rem 0.7rem; }
+.ops-assistant-form { display: flex; gap: 0.5rem; padding: 0.8rem; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.ops-assistant-form input { flex: 1; min-width: 0; margin: 0; }
+.ops-assistant-form .btn { margin: 0; white-space: nowrap; }
+.ops-assistant-typing { color: var(--muted); font-style: italic; font-size: 0.85rem; }
+/* Below ~360px the input + "Senden" side by side leaves too little room to type comfortably —
+   stack them instead of letting the input shrink toward unusable/clipped-feeling width. */
+@media (max-width: 380px) {
+  .ops-assistant-form input { flex-basis: 100%; }
+  .ops-assistant-form .btn { flex: 1; }
+}
+
+/* --- Kennungen (ID-R2, Präzision) ---------------------------------------------------------------------------------
+   Alles, was man abtippt, vorliest oder an einer Stelle wiederfindet — Ticketnummer (T-1011), Kundennummer (K-1006),
+   Gerätename, Seriennummer, Rechnungsnummer — steht überall in Plex Mono, --fs-sm, mittelstark, mit tabellarischen
+   Ziffern und ohne Laufweite: <span class="ident">T-1011</span>. Vorher stand dieselbe Nummer mal in Sans, mal in .mono
+   (xs), mal fett. Keine Farbe: die Kennung erbt sie (Link, gedämpft in Meta-Zeilen). In einer Überschrift schrumpft sie
+   auf 0,8 em, damit sie neben dem Titel nicht winzig wirkt (Titel 24 px → Kennung rund 19 px, Mono wirkt dort größer).
+   Hilfe im Browser: stackFormat.ident(wert) (shared/format.js). Gleiche Gewichtung wie .mono, daher steht der Block
+   nach den Mono-Regeln. */
+.ident {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+:where(h1, h2, h3, h4) .ident { font-size: 0.8em; }

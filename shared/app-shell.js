@@ -652,6 +652,8 @@
       '<div class="shell-customer-slot"></div>' +
       // Platz für die Glocke (shared/bell.js baut den Knopf hinein, sobald die API antwortet).
       '<div class="shell-bell-slot"></div>' +
+      // Platz für den Assistenten-Knopf (shared/assistant-widget.js hängt ihn hier ein, ID-10).
+      '<div class="shell-assistant-slot"></div>' +
       // title: unter 1600px steht die Suche nur als Zeichen (app-shell.css) — der Tooltip
       // verrät dann Namen und Kürzel, die sonst auf dem Knopf stehen.
       '<button type="button" class="shell-search" aria-label="Suchen (Strg + K)" title="Suchen (Strg + K)">' +

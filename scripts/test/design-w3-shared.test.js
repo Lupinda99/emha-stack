@@ -36,11 +36,12 @@ const rule = (sel) => {
   assert.ok(m, `Regel ${sel} fehlt`);
   return m[1];
 };
-test("Titel: .view-header h1 = --fs-xl ohne clamp/Sonder-Laufweite, nur .is-home --fs-2xl, page-head bleibt --fs-lg", () => {
+test("Titel: .view-header h1 = --fs-xl ohne clamp/Sonder-Laufweite, auch .is-home --fs-xl (Welle 5, ID-R2), page-head bleibt --fs-lg", () => {
   const h1 = rule(".view-header h1");
   assert.match(h1, /font-size: var\(--fs-xl\);/);
   assert.doesNotMatch(h1, /clamp\(|letter-spacing/);
-  assert.match(rule(".view-header.is-home h1"), /font-size: var\(--fs-2xl\);/);
+  assert.match(rule(".view-header.is-home h1"), /font-size: var\(--fs-xl\);/);
+  assert.doesNotMatch(rule(".view-header.is-home h1"), /letter-spacing/);
   assert.match(tokens, /\.view-header\.page-head h1 \{[^}]*font-size: var\(--fs-lg\)/);
   // keine App setzt die Titelgröße selbst – auch nicht dashboard, dessen Stylesheet ohne public/ liegt (dashboard/dashboard.css)
   const root = path.join(__dirname, "..", "..");

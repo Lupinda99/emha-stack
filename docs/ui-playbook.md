@@ -12,8 +12,9 @@ niemand ein Problem zum zweiten Mal löst.
    (`shared/more-menu.js`) für Seltenes (Import/Export, Papierkorb …). Die Knöpfe stehen rechts im
    **Aktionen-Slot** `<div class="view-header-actions">` (siehe 1b).
    **Titelgröße** (seit Welle 3, ID-02): eine Stufe für alle App-Ansichten, `--fs-xl` (24 px), ohne `clamp()`
-   und ohne Sonder-Laufweite. Nur die Startseite des Dashboards trägt `.view-header.is-home` (`--fs-2xl`),
-   der kompakte Kopf der Arbeitsfläche bleibt `--fs-lg` (1d). Keine eigene `font-size` am Titel in der App-CSS.
+   und ohne Sonder-Laufweite. Auch die Startseite des Dashboards (`.view-header.is-home`) steht seit Welle 5 (ID-R2) auf `--fs-xl`;
+   der kompakte Kopf der Arbeitsfläche bleibt `--fs-lg` (1d). Titelleiter insgesamt: 24 / 20 / 17 / 15 / 14 / 12 px
+   (h1 bis h5, Meta), `--fs-2xl` ist die große Zahl, kein Titel. Keine eigene `font-size` am Titel in der App-CSS.
 2. Darunter höchstens fünf Reiter (`.tabs`) für Tägliches — **immer direkt unter dem
    `.view-header`** (Geschwister, kein Zwischenelement), **nie in einer `.card`**. Reiter wechseln
    die Ansicht; in einer Karte sähen sie aus wie ein Teil dieser Karte.
@@ -428,8 +429,11 @@ darunter eine kleinere Feldschrift (nachgemessen 2026-12-17, alle Apps).
    Keine eigene Blende, keine Maske.
 3. **Eingabefelder** haben auf dem Handy 16 px Schrift (sonst zoomt iOS beim Antippen),
    Ankreuzfelder 20 px, Beschriftungen als Klickfläche 44 px hoch — zentral, nicht je App.
-4. **Unten rechts schwebt der Assistent.** `main` hat deshalb auf dem Handy unten Luft; eigene
-   feste Leisten unten müssen ihm ausweichen.
+4. **Der Assistent sitzt in der Kopfleiste** (Symbolknopf „Sprechblase“ neben der Suche, seit Welle 5, ID-10): er
+   schwebt nicht mehr über dem Inhalt, `main` und feste Leisten unten brauchen keine Luft für ihn. Nur sein Panel
+   schwebt bei geöffnetem Assistenten unten rechts. Das CSS steht in tokens.css („Assistent“), nicht im Skript;
+   eine Seite ohne Shell-Leiste bekommt den schwebenden Knopf `.ops-assistant-fab` als Rückfall (know hat seinen
+   eigenen Assistenten und bleibt Ausnahme).
 5. Prüfen bei 375 px hell und dunkel; Desktop vorher/nachher vergleichen (Werkzeug
    `emha-visual`: `desktop-check.sh`).
 6. **Trefferfläche** (seit Welle 3, AX-12): kleine Ziele bekommen zentral eine unsichtbare Fläche bis

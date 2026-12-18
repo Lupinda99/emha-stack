@@ -70,3 +70,11 @@ test("relative(): grobe Angabe relativ zu einem festen Zeitpunkt", () => {
   assert.equal(stackFormat.relative(new Date(Date.UTC(2026, 8, 28, 11, 55, 0)), now), "vor 5 Minuten");
   assert.equal(stackFormat.relative(null, now), "—");
 });
+
+test("ident(): Kennung als Mono-Markup, maskiert; leer -> \"—\" (ID-R2)", () => {
+  assert.equal(stackFormat.ident("T-1011"), '<span class="ident">T-1011</span>');
+  assert.equal(stackFormat.ident(" K-1006 "), '<span class="ident">K-1006</span>');
+  assert.equal(stackFormat.ident('<img src=x onerror="1">'), '<span class="ident">&lt;img src=x onerror=&quot;1&quot;&gt;</span>');
+  assert.equal(stackFormat.ident(42), '<span class="ident">42</span>');
+  for (const leer of [null, undefined, "", "  "]) assert.equal(stackFormat.ident(leer), "—");
+});

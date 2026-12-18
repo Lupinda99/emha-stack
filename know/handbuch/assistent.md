@@ -5,7 +5,7 @@ reihenfolge: 5
 kurz: Wie der Assistent Aktionen anderer Apps vorbereitet — Wissenseintrag aus einem Ticket, Etikett für ein Gerät, Runbook starten, Freigabe erstellen — und warum du am Ende immer selbst speicherst.
 ---
 
-In den meisten Apps sitzt unten rechts der **Assistent** (Blitz-Symbol). Er kennt die Aktionen
+In den meisten Apps sitzt oben in der Kopfleiste, neben der Suche, der **Assistent** (Sprechblasen-Symbol). Er kennt die Aktionen
 seiner eigenen App und, seit der Übergabe, auch die der anderen. Du musst nicht wissen, in
 welcher App etwas liegt: du schreibst, was du erreichen willst, der Assistent sagt, wo es geht.
 

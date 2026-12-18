@@ -109,5 +109,25 @@
     return dateTime(value);
   }
 
-  window.stackFormat = { date, dateTime, dateTimeSeconds, number, percent, relative };
+  // Kennung als Markup (ID-R2, Welle 5): <span class="ident">T-1011</span>. Der Wert wird maskiert (HTML-sicher);
+  // leer → „—“. Wer ein Element braucht: identEl().
+  function escapeHtml(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function ident(value) {
+    if (value == null || String(value).trim() === "") return DASH;
+    return '<span class="ident">' + escapeHtml(String(value).trim()) + "</span>";
+  }
+  function identEl(value) {
+    const el = document.createElement("span");
+    if (value == null || String(value).trim() === "") {
+      el.textContent = DASH;
+      return el;
+    }
+    el.className = "ident";
+    el.textContent = String(value).trim();
+    return el;
+  }
+
+  window.stackFormat = { date, dateTime, dateTimeSeconds, number, percent, relative, ident, identEl };
 })();

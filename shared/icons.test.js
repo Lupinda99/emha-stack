@@ -12,7 +12,7 @@ const REQUIRED = [
   "eye", "eye-off", "eyeOff", "copy", "plus", "close", "check", "trash", "edit", "search", "more",
   "arrow-up", "arrow-down", "arrow-left", "arrow-right", "chevron-up", "chevron-down", "chevron-left", "chevron-right",
   "warn", "plug", "mail", "users", "user", "print", "clipboard", "phone", "book", "lock", "file", "upload", "download",
-  "check-circle", "external", "merge", "link", "bell", "zap", "star", "clock", "gear", "tool", "building", "devices",
+  "check-circle", "chat", "external", "merge", "link", "bell", "zap", "star", "clock", "gear", "tool", "building", "devices",
   "dashboard", "grid", "inbox", "activity", "checklist", "bulb", "moon", "sun", "menu", "panel-left", "logout", "qr", "key",
   "app-customers", "app-tickets", "app-doku", "app-know", "app-runbooks", "app-status", "app-emergency", "app-pass",
   "app-share", "app-convert", "app-lookup", "app-speak", "app-go", "app-labels", "app-sites", "app-profile", "app-settings",

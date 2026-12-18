@@ -76,3 +76,41 @@ test("AX-13: Füllfarben (--ok/--warn/--danger/--off-fill) haben in beiden Theme
     }
   }
 });
+
+// --- Identität „Präzision“ (ID-R2) ----------------------------------------------------------------
+test("ID-R2: .ident ist Mono in --fs-sm ohne Laufweite, im Katalog beschrieben; Titelleiter 24/20/17/15/14", () => {
+  const css = read("shared", "tokens.css");
+  const m = /\n\.ident \{([^}]*)\}/.exec(css);
+  assert.ok(m, ".ident fehlt in tokens.css");
+  assert.match(m[1], /font-family: var\(--font-mono\)/);
+  assert.match(m[1], /font-size: var\(--fs-sm\)/);
+  assert.match(m[1], /letter-spacing: 0/);
+  const katalog = read("shared", "design.html");
+  assert.ok(katalog.includes('id="kennung"') && katalog.includes("<code>.ident</code>"));
+  const px = (name) => {
+    const v = new RegExp(`--fs-${name}:\\s*([0-9.]+)rem`).exec(css);
+    return Math.round(parseFloat(v[1]) * 16);
+  };
+  assert.deepEqual(["xl", "lg", "md", "base", "sm"].map(px), [24, 20, 17, 15, 14].map((n) => n));
+  assert.match(css, /\nh1 \{ font-size: var\(--fs-xl\)/);
+  assert.match(css, /\nh2 \{ font-size: var\(--fs-lg\)/);
+  assert.match(css, /\nh3 \{ font-size: var\(--fs-md\)/);
+  assert.match(css, /\nh4 \{ font-size: var\(--fs-base\)/);
+  assert.match(css, /\.view-header\.is-home h1 \{ font-size: var\(--fs-xl\); \}/);
+});
+
+test("ID-R2: keine Laufweite unter -0.02em in irgendeiner CSS-Datei (der alte -0.04em-Titel kehrt nicht zurück)", () => {
+  const bad = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name === ".git" || (dir === root && ["docs", "scripts"].includes(e.name))) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.css$/.test(e.name)) {
+        for (const m of fs.readFileSync(p, "utf8").matchAll(/letter-spacing:\s*(-[0-9.]+)em/g)) if (parseFloat(m[1]) < -0.02) bad.push(`${path.relative(root, p)}: ${m[1]}em`);
+      }
+    }
+  };
+  walk(root);
+  assert.deepEqual(bad, []);
+});
