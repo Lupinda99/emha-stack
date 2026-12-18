@@ -77,7 +77,7 @@ const { registerBillingRoutes } = require("./lib/billing-routes");
 const QUOTES = require("./lib/quotes");
 const QUOTE_ROUTES = require("./lib/quotes-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
-const { headerUtf8, appLock } = require("@emha/stack-core/http");
+const { headerUtf8, appLock, sendNotFoundPage } = require("@emha/stack-core/http");
 const { createScope, SYSTEM } = require("@emha/stack-core/stack-scope");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null, unitPricing: null };
@@ -6992,6 +6992,8 @@ function createApp(options = {}) {
   }
 
   app.get("/f/:token", formPageLimiter, (req, res) => {
+    // Ohne gültiges Token verhält sich der Pfad wie jeder unbekannte: „gibt es nicht“ in Sie-Form, kein leeres Gerüst.
+    if (!customerByToken(req.params.token)) return sendNotFoundPage(res, { customer: true });
     res.set("X-Robots-Tag", "noindex, nofollow");
     res.sendFile(path.join(__dirname, "public", "form.html"));
   });
@@ -7047,6 +7049,8 @@ function createApp(options = {}) {
   }
 
   app.get("/t/:token", statusPageLimiter, (req, res) => {
+    // Unbekanntes Token oder Kunde im Papierkorb: dieselbe „gibt es nicht“-Seite wie bei jedem anderen Pfad.
+    if (!ticketByPublicToken(req.params.token)) return sendNotFoundPage(res, { customer: true });
     // Der Statuslink ist ein Geheimnis: keine Suchmaschine soll ihn aufnehmen.
     res.set("X-Robots-Tag", "noindex, nofollow");
     res.sendFile(path.join(__dirname, "public", "status.html"));

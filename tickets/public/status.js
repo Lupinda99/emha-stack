@@ -7,6 +7,8 @@ function escapeHtml(str) {
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// Titel „<Seitentitel> · <Marke>“ (Playbook 7f); die Seite trägt data-no-title und setzt ihn selbst.
+function setTitle(t) { return window.stack && window.stack.setPageTitle ? window.stack.setPageTitle(t) : (document.title = t); }
 const main = document.getElementById("status-main");
 const token = location.pathname.split("/").filter(Boolean).pop();
 
@@ -18,7 +20,7 @@ function fmtDate(ts) {
 const STATUS_SIGN = { neu: "•", offen: "›", wartet_kunde: "…", geloest: "✓", geschlossen: "–" };
 
 function render(data) {
-  document.title = `${data.label} — Stand Ihrer Anfrage`;
+  setTitle(`Stand Ihrer Anfrage ${data.label}`);
   // Verborgenes Ticket (tickets.portal_hidden): nur Nummer und ein neutraler Hinweis.
   if (data.hidden) {
     main.innerHTML = `<div class="empty-state"><h1>${escapeHtml(data.label)}</h1><p>${escapeHtml(data.message || "")}</p></div>`;
@@ -114,7 +116,7 @@ async function init({ flash } = {}) {
     render(await res.json());
     if (flash) main.insertAdjacentHTML("afterbegin", `<p class="callout callout-ok" role="status">${escapeHtml(flash)}</p>`);
   } catch (err) {
-    document.title = "Vorgang nicht verfügbar";
+    setTitle("Vorgang nicht verfügbar");
     main.innerHTML = `<div class="empty-state"><h2>Vorgang nicht verfügbar</h2><p>${escapeHtml(err.message)}</p></div>`;
   }
 }

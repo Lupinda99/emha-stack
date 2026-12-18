@@ -228,6 +228,13 @@ test("Öffentliches Formular: unbekannt 404, deaktiviert 404, Honeypot 200 ohne 
   const page = await call("GET", `/f/${token}`, { headers: NOAUTH, raw: true });
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type"), /text\/html/);
+  // Ohne gültiges Token „gibt es nicht“ (Sie-Form), nicht das leere Formular-Gerüst.
+  const unknownPage = await call("GET", "/f/gibtsnicht", { headers: NOAUTH, raw: true });
+  assert.equal(unknownPage.status, 404);
+  const unknownHtml = await unknownPage.text();
+  assert.match(unknownHtml, /Seite nicht gefunden/);
+  assert.match(unknownHtml, /data-formal/);
+  assert.doesNotMatch(unknownHtml, /form-main/);
 
   const before = (await call("GET", "/api/tickets")).data.total;
   const hp = await call("POST", `/api/public/form/${token}`, { headers: NOAUTH, body: { name: "Bot", email: "bot@example", subject: "Spam", description: "x", website: "http://spam" } });
@@ -256,6 +263,7 @@ test("Öffentliches Formular: unbekannt 404, deaktiviert 404, Honeypot 200 ohne 
   const disabled = await call("POST", `/api/customers/${customerId}/form-token`, { body: { action: "disable" } });
   assert.equal(disabled.data.formToken, null);
   assert.equal((await call("GET", `/api/public/form/${token2}`, { headers: NOAUTH })).status, 404);
+  assert.equal((await call("GET", `/f/${token2}`, { headers: NOAUTH, raw: true })).status, 404, "deaktiviert: auch die Seite gibt es nicht");
   assert.equal((await call("POST", `/api/public/form/${token2}`, { headers: NOAUTH, body: { name: "x" } })).status, 404);
 
   // Rate-Limit: 10 POSTs je Minute und IP (die vier oben zählen mit).

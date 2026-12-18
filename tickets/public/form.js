@@ -7,6 +7,8 @@ function escapeHtml(str) {
 }
 
 const main = document.getElementById("form-main");
+// Titel „<Seitentitel> · <Marke>“ (Playbook 7f); die Seite trägt data-no-title und setzt ihn selbst.
+function setTitle(t) { return window.stack && window.stack.setPageTitle ? window.stack.setPageTitle(t) : (document.title = t); }
 const token = location.pathname.split("/").filter(Boolean).pop();
 
 function field(labelHtml, controlHtml, hint) {
@@ -14,7 +16,7 @@ function field(labelHtml, controlHtml, hint) {
 }
 
 function renderForm(customerName, brandName) {
-  document.title = `Störung melden — ${customerName}`;
+  setTitle(`Störung melden für ${customerName}`);
   main.innerHTML = `
     <h1>Störung oder Anfrage melden</h1>
     <div class="card">
@@ -115,7 +117,7 @@ async function init() {
     const data = await res.json();
     renderForm(data.customerName, data.brandName);
   } catch (err) {
-    document.title = "Meldeformular nicht verfügbar";
+    setTitle("Meldeformular nicht verfügbar");
     main.innerHTML = `<div class="empty-state"><h2>Formular nicht verfügbar</h2><p>${escapeHtml(err.message)}</p></div>`;
   }
 }
