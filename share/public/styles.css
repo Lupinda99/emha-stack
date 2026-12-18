@@ -10,10 +10,19 @@
    .drop-zone/.drop-zone-sm (auch der gesperrte Zustand) stehen seit 2026-09-29 zentral in
    shared/tokens.css. */
 
-/* Der Dateiwähler steht von Anfang an im Sendeformular (Design-Runde 3, 2026-09-28) statt erst
-   nach dem Erstellen aufzutauchen — er kann aber erst nach dem Anlegen tatsächlich hochladen
-   (Dateien hängen serverseitig an einer bereits erzeugten Freigabe). Bis dahin nur gedämpft. */
-#send-files-panel:not(.is-disabled) #send-files-hint { display: none; }
+/* Ablage zuerst (WZ-01): die Dateiauswahl steht am Anfang der Karte, darunter die Optionen, ganz unten der eine
+   Knopf. .tool-input (tokens.css) ist hier ein Raster aus einer Spalte über die volle Breite (als Flex-Spalte mit
+   Umbruch dehnte das Formularraster seine Zeilen); die gewählten Dateien stehen als
+   zentrale .file-queue unter der Ablage. */
+#create-panel .tool-input { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; margin-bottom: 0; }
+#create-panel .tool-input > .btn { width: 100%; }
+.create-files > .drop-zone { margin-top: 0; }
+.create-files > .hint { margin: var(--space-2) 0 0; }
+.file-queue > li.st-crit .file-queue-size { color: var(--danger); font-weight: var(--fw-semibold); }
+#create-result { margin: var(--space-5) 0 0; padding-top: var(--space-5); border-top: 1px solid var(--border); }
+#create-result .tool-result-body > * + * { margin-top: var(--space-3); }
+#create-result .tool-result-body { font-size: var(--fs-base); }
+#create-result .progress-bar { flex: 1 1 100%; }
 
 /* --- Freigabe einstellen -------------------------------------------------- */
 #create-panel select,
@@ -21,20 +30,11 @@
 #create-panel input[type="number"],
 #create-panel input[type="search"] { width: 100%; }
 
-.checkbox-row-single {
-  display: flex !important;
-  align-items: center;
-  gap: var(--space-2);
-  font-weight: var(--fw-normal) !important;
-  cursor: pointer;
-  margin-top: var(--space-3);
-}
-
 /* Passwort-Feld: zentral .input-with-actions + .btn-icon (shared/tokens.css), Verhalten stackReveal/stackCopy. */
 
 /* --- Fortschritt ----------------------------------------------------------
    Bewegung, die eine Frage beantwortet ("wie lange noch"), nicht dekoriert. */
-#create-result, #upload-queue, [id^="add-queue-"] { margin-top: var(--space-3); }
+[id^="add-queue-"] { margin-top: var(--space-3); }
 .progress-bar {
   height: 8px;
   border-radius: var(--radius-pill);
@@ -105,3 +105,7 @@
 /* Protokoll je Freigabe (Härtung Welle 2): Liste im zentralen .fold, nur Abstände. */
 .share-log-list { list-style: none; margin: 0; font-size: var(--fs-sm); }
 .share-log-list li { padding: 0.2rem 0; overflow-wrap: anywhere; }
+
+/* Fehlerzeile einer Datei im Ergebnis: der Grund darf umbrechen (sonst bleibt er am Handy abgeschnitten). */
+#create-result .tool-file.st-crit .tool-file-meta { flex: 1 1 100%; white-space: normal; color: var(--text); }
+#create-result-note { max-width: none; }
