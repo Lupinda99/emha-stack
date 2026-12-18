@@ -195,8 +195,10 @@ rawInput.addEventListener("input", () => {
 // Navigationsschutz: ohne ihn geht ein Entwurf beim versehentlichen Schließen des Tabs verloren,
 // ohne dass es vorher einen gab (Auftrag: "dieselbe Prüfung wie ... beforeunload ..., sonst neu zu
 // ergänzen").
+// Auch ein geändertes Bearbeiten-Formular (Neuladen, Tab schließen, Zurück nach einem Direktlink /?entry=…, der keinen
+// eigenen Verlaufseintrag hat): Schlussreview W3.
 window.addEventListener("beforeunload", (ev) => {
-  if (!composerHasUnsavedInput()) return;
+  if (!composerHasUnsavedInput() && !editFormDirty()) return;
   ev.preventDefault();
   ev.returnValue = "";
 });
@@ -1426,12 +1428,16 @@ function entryParamFromLocation() {
   const v = new URLSearchParams(location.search).get("entry");
   return v && /^\d+$/.test(v) ? Number(v) : null;
 }
+// Adresse mit ?entry=<id>, alle übrigen Parameter (?customer=…) bleiben. entryLinkUrl dagegen ist der Link zum Teilen.
+function entryPathWith(id) {
+  const u = new URL(location.href);
+  u.searchParams.set("entry", String(id));
+  return u.pathname + u.search + u.hash;
+}
 function syncEntryUrl(id, wasOpen) {
   const current = entryParamFromLocation();
   if (current === id) return;
-  const u = new URL(location.href);
-  u.searchParams.set("entry", String(id));
-  const next = u.pathname + u.search + u.hash;
+  const next = entryPathWith(id);
   if (wasOpen || current != null) history.replaceState({ entry: id }, "", next);
   else {
     history.pushState({ entry: id }, "", next);
@@ -1485,7 +1491,7 @@ window.addEventListener("popstate", async () => {
     discardAsking = false;
     if (!ok) {
       if (editEntryId != null && detailDlg) {
-        history.pushState({ entry: editEntryId }, "", entryLinkUrl(editEntryId).replace(location.origin, ""));
+        history.pushState({ entry: editEntryId }, "", entryPathWith(editEntryId));
         entryPushed = true;
       }
       return;
