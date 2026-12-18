@@ -1740,7 +1740,7 @@ function createApp() {
     const customerCentral = page.customer_id ? db.prepare("SELECT central_id FROM customers WHERE id = ?").get(page.customer_id) : null;
     // Eine Adresse nur, wenn es das Bild wirklich gibt: sonst fragte der Browser ein Logo an, das mit 404 antwortet (rote
     // Zeile in der Konsole, leeres Bildelement). Verraten wird damit nichts – das Logo steht, wenn es da ist, ohnehin
-    // sichtbar auf der Seite. Beide Abfragen sind je 5 Minuten zwischengespeichert (lib/stack-branding.js) und fail-soft:
+    // sichtbar auf der Seite. Beide Abfragen sind je 5 Minuten zwischengespeichert (@emha/stack-core/stack-branding) und fail-soft:
     // ohne Antwort von settings/customers bleibt die Seite ohne Logo, statt zu hängen.
     Promise.all([
       customerCentral && customerCentral.central_id ? branding.customerLogo(customerCentral.central_id).catch(() => null) : null,
