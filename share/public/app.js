@@ -57,13 +57,14 @@ async function apiFetch(url, opts) {
 // --- Passwort-Feld: maskiert + Auge + Kopieren (Standard fuer Zugangsdaten im ganzen Stack) -----
 // Aufdecken und Kopieren laufen ueber stackReveal/stackCopy (shared/copy.js): aria-pressed, Ansage,
 // nach 30 s und beim Tab-Wechsel wieder maskiert.
-function passwordFieldHtml(id, placeholder) {
+// hint: Bedeutung des Felds (z. B. was „leer“ heißt) als Hinweis mit aria-describedby, nie im Platzhalter (AX-02).
+function passwordFieldHtml(id, placeholder, hint) {
   return `
     <div class="input-with-actions">
-      <input type="password" id="${id}" placeholder="${escapeHtml(placeholder)}" autocomplete="new-password">
+      <input type="password" id="${id}"${placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : ""}${hint ? ` aria-describedby="${id}-hint"` : ""} autocomplete="new-password">
       <button type="button" class="btn-icon pw-toggle" data-for="${id}" aria-label="Passwort anzeigen" title="Anzeigen">${stackIcon("eye")}</button>
       <button type="button" class="btn-icon pw-copy" data-for="${id}" aria-label="Passwort kopieren" title="Kopieren">${stackIcon("copy")}</button>
-    </div>`;
+    </div>${hint ? `<span class="hint" id="${id}-hint">${escapeHtml(hint)}</span>` : ""}`;
 }
 function wirePasswordFields(root) {
   root.querySelectorAll(".pw-toggle").forEach((btn) => {
@@ -249,7 +250,7 @@ function renderCreatePanel() {
         </div>
         <div class="field">
           <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
-          ${passwordFieldHtml("opt-password", "Leer = kein Passwort")}
+          ${passwordFieldHtml("opt-password", "", "Leer lassen: der Link funktioniert ohne Passwort.")}
         </div>
         <p class="label mt-4">Zuordnung <span class="muted">(optional)</span></p>
         <div class="field-row">
