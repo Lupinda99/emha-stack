@@ -2172,7 +2172,22 @@ function createApp() {
     const rows = db
       .prepare(`SELECT * FROM audit_log WHERE entity IN (${entities.map(() => "?").join(",")}) ORDER BY at DESC, id DESC LIMIT ?`)
       .all(...entities, limit);
-    res.json({ events: rows.map((e) => ({ ...eventRow(e, new Map()), entity: e.entity, entityId: e.entity_id })) });
+    // Namen statt Nummern: die Vorlage (bei Zeitplan und Regeln die, auf die sie zeigen); gelöschte Einträge bleiben bei der Nummer.
+    const tplName = db.prepare("SELECT name FROM templates WHERE id = ?");
+    const tplOf = {
+      template: db.prepare("SELECT name FROM templates WHERE id = ?"),
+      schedule: db.prepare("SELECT t.name FROM schedules s JOIN templates t ON t.id = s.template_id WHERE s.id = ?"),
+      rule: db.prepare("SELECT t.name FROM automation_rules r JOIN templates t ON t.id = r.template_id WHERE r.id = ?"),
+      customer_rule: db.prepare("SELECT t.name FROM customer_rules r JOIN templates t ON t.id = r.template_id WHERE r.id = ?"),
+    };
+    const nameOf = (e, ev) => {
+      const row = tplOf[e.entity] && tplOf[e.entity].get(e.entity_id);
+      if (row) return row.name;
+      const tid = (ev.after && ev.after.templateId) || (ev.before && ev.before.templateId);
+      const byTpl = tid ? tplName.get(Number(tid)) : null;
+      return byTpl ? byTpl.name : (ev.after && ev.after.name) || (ev.before && ev.before.name) || "";
+    };
+    res.json({ events: rows.map((e) => { const ev = eventRow(e, new Map()); return { ...ev, entity: e.entity, entityId: e.entity_id, entityName: nameOf(e, ev) }; }) });
   });
 
   // --- Zeitplan-Job: fällige Zeitpläne automatisch starten (Auftrag Z1) ----------------------------

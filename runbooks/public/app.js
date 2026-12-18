@@ -110,10 +110,12 @@ function statusBadge(run) {
   // Flex-Kontext, ohne Hülle überlappten sich Status- und Überfällig-Badge beim Zeilenumbruch
   // (Nutzer-Befund 2026-09-23, Übersicht „Überfällig" + Durchläufe-Liste).
   // Erledigt ist der Normalfall am Ende: leiser Text ohne Pille („ok ist leise“), Pillen nur für offene und abweichende Zustände.
-  let html = s === "erledigt"
-    ? `<span class="st-text st-ok is-quiet">${STATUS_MARK[s]} ${STATUS_LABELS[s]}</span>`
-    : `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
-  if (run.overdue) html += `<span class="badge st-warn">! Überfällig</span>`;
+  // Ein Durchlauf, ein Zustand: überfällig ersetzt die Pille des Status, der Status steht als Wort dahinter.
+  const html = run.overdue && s !== "erledigt" && s !== "abgebrochen"
+    ? `<span class="badge st-warn">! Überfällig · ${STATUS_LABELS[s] || s}</span>`
+    : s === "erledigt"
+      ? `<span class="st-text st-ok is-quiet">${STATUS_MARK[s]} ${STATUS_LABELS[s]}</span>`
+      : `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
   return `<span class="badges">${html}</span>`;
 }
 function progressHtml(p, { large = false } = {}) {
@@ -2413,6 +2415,12 @@ const AUDIT_ACTION_LABELS = {
   customer_rule_created: "angelegt", customer_rule_updated: "geändert", customer_rule_enabled: "aktiviert",
   customer_rule_disabled: "deaktiviert", customer_rule_deleted: "gelöscht",
 };
+// „Vorlage „Onboarding“ archiviert“ statt „Vorlage #6 archiviert“; ohne Namen (gelöscht) bleibt die Nummer.
+function auditSubject(e) {
+  const kind = AUDIT_ENTITY_LABELS[e.entity] || e.entity;
+  if (!e.entityName) return `${kind} #${e.entityId}`;
+  return e.entity === "template" ? `${kind} „${e.entityName}“` : `${kind} für „${e.entityName}“`;
+}
 async function loadAutomationLog() {
   const body = document.getElementById("auto-log-body");
   if (!body) return;
@@ -2422,7 +2430,7 @@ async function loadAutomationLog() {
       ? `<div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Protokoll der Automatisierung</caption>
         <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead>
-        <tbody>${events.map((e) => `<tr><td>${fmtDate(e.at)}</td><td>${escapeHtml(e.actor || "—")}</td><td>${escapeHtml(AUDIT_ENTITY_LABELS[e.entity] || e.entity)} #${e.entityId} ${escapeHtml(AUDIT_ACTION_LABELS[e.action] || e.action)}${auditDiffHtml(e)}</td></tr>`).join("")}</tbody>
+        <tbody>${events.map((e) => `<tr><td>${fmtDate(e.at)}</td><td>${escapeHtml(e.actor || "—")}</td><td>${escapeHtml(auditSubject(e))} ${escapeHtml(AUDIT_ACTION_LABELS[e.action] || e.action)}${auditDiffHtml(e)}</td></tr>`).join("")}</tbody>
       </table></div>`
       : `<p class="muted">Noch keine Änderungen protokolliert.</p>`;
   } catch (err) {
