@@ -143,7 +143,7 @@
     };
     withIcons(paint);
     // Fester deutscher Name, der Zustand steht in aria-pressed („Dunkles Design umschalten, gedrückt“). Das Markup der Apps trägt
-    // noch den alten englischen Namen („Dark Mode umschalten“); er wird hier einmal für alle überschrieben.
+    // denselben Namen (seit dem Nachzug Welle 4 überall); gesetzt wird er hier trotzdem, damit eine Seite ohne ihn nicht stumm bleibt.
     btn.setAttribute("aria-label", "Dunkles Design umschalten");
     btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     btn.addEventListener("click", () => {
