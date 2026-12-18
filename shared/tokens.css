@@ -5207,6 +5207,14 @@ main.page-work {
   .ops-assistant-form input { flex-basis: 100%; }
   .ops-assistant-form .btn { flex: 1; }
 }
+/* Wo noch ein Knopf unten rechts schwebt — know (eigener KI-Knopf .assistant-fab, 52 px, --space-5 vom Rand) und der
+   Rückfall .ops-assistant-fab auf Seiten ohne Shell-Leiste —, behält das Handy unten Luft, sonst endet das letzte Feld
+   bzw. der Pager unter dem Knopf; der Toast weicht ihm aus (nicht bei sichtbarer Speichern-Leiste, die hat eine eigene
+   Regel). Seiten mit dem Assistenten in der Kopfleiste bekommen keine Luft mehr (Review Welle 5). */
+@media screen and (max-width: 640px) {
+  :root:has(.assistant-fab, .ops-assistant-fab) main { padding-bottom: calc(52px + var(--space-5) + var(--space-3) + env(safe-area-inset-bottom)); }
+  html:has(.assistant-fab, .ops-assistant-fab):not(:has(.save-bar:not([hidden]))) .toast-region { bottom: calc(52px + var(--space-5) + var(--space-3)); }
+}
 
 /* --- Kennungen (ID-R2, Präzision) ---------------------------------------------------------------------------------
    Alles, was man abtippt, vorliest oder an einer Stelle wiederfindet — Ticketnummer (T-1011), Kundennummer (K-1006),

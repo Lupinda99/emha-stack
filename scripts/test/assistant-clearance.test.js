@@ -21,6 +21,16 @@ test("keine reservierte Luft mehr für einen schwebenden Assistenten (weder Seit
   assert.doesNotMatch(tokens, /bottom: calc\(1\.5rem \+ 52px/);
 });
 
+test("Handy: Luft unten nur noch, wo ein Knopf weiter schwebt (know .assistant-fab, Rückfall .ops-assistant-fab)", () => {
+  assert.match(
+    tokens,
+    /:root:has\(\.assistant-fab, \.ops-assistant-fab\) main \{ padding-bottom: calc\(52px \+ var\(--space-5\) \+ var\(--space-3\) \+ env\(safe-area-inset-bottom\)\); \}/
+  );
+  // keine andere, unbedingte Luft auf main
+  assert.doesNotMatch(tokens, /\n\s*:root main \{ padding-bottom/);
+  assert.match(tokens, /html:has\(\.assistant-fab, \.ops-assistant-fab\):not\(:has\(\.save-bar:not\(\[hidden\]\)\)\) \.toast-region \{ bottom:/);
+});
+
 test("die Shell hält den Platz bereit, das Widget hängt den Knopf dort ein und fällt nur ohne Leiste auf den schwebenden zurück", () => {
   assert.match(shell, /class="shell-assistant-slot"/);
   assert.match(widget, /header\.app-header \.shell-assistant-slot/);
