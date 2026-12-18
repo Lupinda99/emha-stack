@@ -154,8 +154,12 @@
   --measure: 68ch;
 
   /* --- Abstände ------------------------------------------------------------
-     4 · 8 · 12 · 16 · 24 · 32 · 48 · 64. Keine krummen Zwischenwerte. */
+     4 · 8 · 12 · 16 · 24 · 32 · 48 · 64. Keine krummen Zwischenwerte (außer den Feinstufen 2 und 6 px). */
+  /* Zwei Zwischenstufen (SY-13, Welle 5): 2 px und 6 px standen 77- bzw. 45-mal roh im Bestand, auch in tokens.css
+     selbst. Nur als Token angelegt — kein Massenersatz; neuer Code nimmt sie statt Rohwerten, alter zieht beim Anfassen nach. */
+  --space-0-5: 2px;
   --space-1: 4px;
+  --space-1-5: 6px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;

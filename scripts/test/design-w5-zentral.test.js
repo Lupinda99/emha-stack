@@ -161,3 +161,12 @@ test("WZ-14: Portal folgt dem System (data-theme-auto auf jeder Seite); .public-
   }
   assert.match(read("packages", "stack-core", "public-page.js"), /data-theme-auto/);
 });
+
+test("SY-13: zwei Abstandsstufen --space-0-5 (2 px) und --space-1-5 (6 px) liegen in der Leiter und im Katalog", () => {
+  const css = read("shared", "tokens.css");
+  assert.match(css, /--space-0-5: 2px;/);
+  assert.match(css, /--space-1-5: 6px;/);
+  const order = ["--space-0-5:", "--space-1:", "--space-1-5:", "--space-2:"].map((n) => css.indexOf(n));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "aufsteigend notiert");
+  assert.ok(read("shared", "design.html").includes("--space-1-5"));
+});
