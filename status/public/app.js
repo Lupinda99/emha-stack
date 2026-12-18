@@ -438,7 +438,7 @@ function alertCardHtml(alert) {
     : `<div class="actions"><button type="button" class="btn btn-secondary" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
 
   const others = alert.others && alert.others.length
-    ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.label)).join(", ")}</p>`
+    ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.customer && o.customer.name ? `${o.label} (${o.customer.name})` : o.label)).join(", ")}</p>`
     : "";
 
   // Zeichen UND Wort, nicht nur eine andere Farbe (Bauregel 20/status.md): eine Folgestörung ist
