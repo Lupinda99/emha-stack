@@ -1846,3 +1846,11 @@
 @media (max-width: 640px) {
   .data-table:not(.is-cards) td.row-menu-cell { padding-right: 2px; }
 }
+
+/* Handy (W3-Nachlauf): Filterleisten in voller Breite, Beschriftung direkt über ihrem Feld. */
+@media (max-width: 640px) {
+  .ablauf-filter { flex-direction: column; align-items: stretch; gap: var(--space-1); }
+  .ablauf-filter select { width: 100%; }
+  .ablauf-filter label:not(:first-child) { margin-top: var(--space-2); }
+  #audit-filter > :where(input, select) { flex: 1 1 100%; width: 100%; min-width: 0; }
+}

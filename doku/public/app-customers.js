@@ -159,6 +159,7 @@ async function renderCustomerList() {
     const fail = `<span class="muted">– nicht abrufbar</span>`;
     const scoreCell = scoresFailed ? fail : r.score === undefined ? KUNDEN_PENDING : r.score === null ? `<span class="muted">–</span>` : completenessBadgeHtml(r.score);
     const changed = risk && risk.lastActivityAt ? window.stackFormat.date(risk.lastActivityAt) : risk ? `<span class="muted">–</span>` : risksFailed ? fail : KUNDEN_PENDING;
+    // Handy: der Doku-Stand steht in der Meta-Zeile (nicht als „status“ neben dem Titel), damit der Titel die volle Kartenbreite hat.
     return `<tr data-row-menu="doku-customer" data-customer-id="${r.id}" data-central="${escapeHtml(r.central || "")}">
       <td data-card="title" class="kunden-name-cell">
         <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
@@ -167,7 +168,7 @@ async function renderCustomerList() {
         ${kundenHintsHtml(risk)}
       </td>
       <td data-card="meta" class="muted">${r.number ? escapeHtml(r.number) : "–"}</td>
-      <td data-card="status">${scoreCell}</td>
+      <td data-card="meta">${scoreCell}</td>
       <td data-card="meta">${risksFailed ? fail : kundenDevicesCell(risk)}</td>
       <td data-card="meta">${risksFailed ? fail : kundenAlertsCell(risk)}</td>
       <td data-card="meta" class="kunden-changed">${changed}</td>
