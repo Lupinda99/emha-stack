@@ -16,7 +16,10 @@ Passwort in jede App, für die er freigeschaltet ist.
    weiter.
 3. Ab dann: Benutzername oder E-Mail, Passwort, sechsstelliger Code aus der App.
 
-> [!warnung] Einen Link „Passwort vergessen“ gibt es bewusst nicht. Hast du dein Passwort
+Das Passwortfeld hat ein **Auge**: ein Klick zeigt das Passwort kurz an, damit du dich nicht vertippst.
+
+> [!warnung] Einen Link „Passwort vergessen“ gibt es bewusst nicht; unter dem Anmelden-Knopf steht
+> stattdessen der Hinweis „Wende dich an deine Administration“. Hast du dein Passwort
 > vergessen, schickt dir ein Administrator unter Einstellungen → Benutzer & Rechte einen neuen Link
 > zum Passwortsetzen. Ist das Handy mit der Authenticator-App weg, sag ebenfalls sofort einem
 > Administrator Bescheid.

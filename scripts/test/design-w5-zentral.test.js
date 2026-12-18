@@ -134,3 +134,16 @@ test("RA-07: der Arbeitsplatz bindet kein totes Assistenten-Skript ein (kein End
   assert.doesNotMatch(html, /<script[^>]*assistant-widget\.js/);
   assert.doesNotMatch(html, /name="stack-assistant"/);
 });
+
+// --- Login (RA-08) -----------------------------------------------------------------------------------
+test("RA-08: Anmeldung — jedes Passwortfeld hat das Auge (stackReveal), der Hinweis „Passwort vergessen?“ steht bei Passwort und Kennwortschritt", () => {
+  const app = read("authbrand", "app.js");
+  // Kein nacktes <input … type="password"> mehr außerhalb des Bausteins passwordField().
+  const nackt = app.split("\n").filter((l) => /type="password"/.test(l) && !/function passwordField|<div class="input-with-actions">/.test(l));
+  assert.deepEqual(nackt, []);
+  assert.match(app, /window\.stackReveal\(btn, input\)/);
+  assert.match(app, /Passwort vergessen\? Wende dich an deine Administration\./);
+  assert.equal((app.match(/FORGOT_HINT/g) || []).length >= 3, true);
+  assert.match(read("authbrand", "index.html"), /\/shared\/copy\.js/);
+  assert.doesNotMatch(app, /recovery|Zurücksetzen/i, "kein Wiederherstellungsablauf (Entscheidung Welle 5)");
+});

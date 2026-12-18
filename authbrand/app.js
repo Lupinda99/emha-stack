@@ -242,6 +242,21 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     app.appendChild(node);
   }
 
+  // Passwortfeld mit Auge (Bauregel 4, RA-08): maskiert, mit Knopf zum Aufdecken (stackReveal aus shared/copy.js; deckt nach
+  // kurzer Zeit oder beim Wechsel des Tabs wieder zu). Kein Kopieren-Knopf: ein Anmeldefeld ist kein Wert zum Weitergeben.
+  function passwordField(attrs) {
+    return `<div class="input-with-actions"><input type="password" ${attrs}><button type="button" class="btn-icon" data-reveal-pw aria-label="Passwort anzeigen" aria-pressed="false">${stackIcon("eye")}</button></div>`;
+  }
+  function wireRevealButtons(root) {
+    if (!window.stackReveal) return;
+    root.querySelectorAll("[data-reveal-pw]").forEach((btn) => {
+      const input = btn.parentElement.querySelector("input");
+      if (input) window.stackReveal(btn, input);
+    });
+  }
+  // Hinweis ohne Wiederherstellungsweg (Entscheidung Welle 5): wer sein Passwort vergessen hat, wendet sich an die Administration.
+  const FORGOT_HINT = `<p class="sub-text is-spaced">Passwort vergessen? Wende dich an deine Administration.</p>`;
+
   function renderIdentification(data) {
     app.innerHTML = "";
     const wantsPassword = !!data.password_fields;
@@ -257,14 +272,16 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
           ${fieldErrors(data, "uid_field")}
           ${
             wantsPassword
-              ? `<label for="field-password">Passwort</label><input name="password" id="field-password" type="password" autocomplete="current-password" required${fieldA11yAttrs(data, "password")}>${fieldErrors(data, "password")}`
+              ? `<label for="field-password">Passwort</label>${passwordField(`name="password" id="field-password" autocomplete="current-password" required${fieldA11yAttrs(data, "password")}`)}${fieldErrors(data, "password")}`
               : ""
           }
           <button type="submit" class="btn btn-primary">Weiter</button>
         </form>
+        ${wantsPassword ? FORGOT_HINT : ""}
       </div>
     `)
     );
+    wireRevealButtons(app);
     document.getElementById("id-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
@@ -289,13 +306,15 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
         ${nonFieldErrors(data)}
         <form id="pw-form">
           <label for="field-password">Passwort</label>
-          <input name="password" id="field-password" type="password" autocomplete="current-password" autofocus required${fieldA11yAttrs(data, "password")}>
+          ${passwordField(`name="password" id="field-password" autocomplete="current-password" autofocus required${fieldA11yAttrs(data, "password")}`)}
           ${fieldErrors(data, "password")}
           <button type="submit" class="btn btn-primary">Anmelden</button>
         </form>
+        ${FORGOT_HINT}
       </div>
     `)
     );
+    wireRevealButtons(app);
     document.getElementById("pw-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
@@ -430,12 +449,13 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     const inputType = { password: "password", email: "email", number: "number", text: "text" }[f.type] || "text";
     const fieldData = { response_errors: currentPromptData.response_errors };
     const fieldId = `field-${escapeHtml(f.field_key)}`;
-    return `
-      <label for="${fieldId}">${escapeHtml(f.label)}</label>
-      <input name="${escapeHtml(f.field_key)}" id="${fieldId}" type="${inputType}" ${f.required ? "required" : ""}${fieldA11yAttrs(
+    const inputAttrs = `name="${escapeHtml(f.field_key)}" id="${fieldId}" ${f.required ? "required" : ""}${fieldA11yAttrs(
       fieldData,
       f.field_key
-    )} placeholder="${escapeHtml(f.placeholder || "")}" value="${escapeHtml(f.initial_value || "")}">
+    )} placeholder="${escapeHtml(f.placeholder || "")}" value="${escapeHtml(f.initial_value || "")}"`;
+    return `
+      <label for="${fieldId}">${escapeHtml(f.label)}</label>
+      ${inputType === "password" ? passwordField(inputAttrs) : `<input type="${inputType}" ${inputAttrs}>`}
       ${f.sub_text ? `<div class="sub-text">${escapeHtml(f.sub_text)}</div>` : ""}
       ${fieldErrors(fieldData, f.field_key)}
     `;
@@ -456,6 +476,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       </div>
     `)
     );
+    wireRevealButtons(app);
     document.getElementById("prompt-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
