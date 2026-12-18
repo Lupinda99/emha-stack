@@ -1645,6 +1645,13 @@ function activeExtraChips() {
 
 // Ist irgendein Filter gesetzt? (Sortierung und Seite zählen nicht.) „Zurücksetzen" erscheint nur
 // dann (Spec 1, Regel 3).
+// Leere Liste ohne eigenen Filter: nur der Umfang aus der Seitenleiste ist gesetzt, dann spricht der Text von ihm.
+const EMPTY_SCOPE_TEXTS = {
+  mir: ["Dir ist nichts zugewiesen", "Alle offenen Tickets stehen unter „Alle Tickets“."],
+  gruppen: ["Deinen Teams ist nichts zugewiesen", "Alle offenen Tickets stehen unter „Alle Tickets“."],
+  unassigned: ["Alles ist zugewiesen", "Es gibt kein offenes Ticket ohne Zuständige."],
+  sla: ["Keine SLA gerissen", "Kein offenes Ticket hat seine Frist überschritten."],
+};
 function filterActive(filter) {
   return Object.entries(filter).some(([k, v]) => !["sort", "dir", "page"].includes(k) && v);
 }
@@ -1938,8 +1945,9 @@ async function renderTickets() {
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
     const filtered = filterActive(ticketFilter);
+    const own = filtered && !filterDiffersFromScope() ? EMPTY_SCOPE_TEXTS[scopeInfoOf(currentQuery).key] : null;
     body.classList.remove("is-fit");
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : `Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten.${can("tickets.anlegen") ? " Das erste legst du mit „Ticket anlegen“ oben rechts an." : ""}`}</p></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>${own ? own[0] : filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${own ? own[1] : filtered ? "Filter anpassen oder zurücksetzen." : `Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten.${can("tickets.anlegen") ? " Das erste legst du mit „Ticket anlegen“ oben rechts an." : ""}`}</p></div>`;
     return;
   }
   const pager = data.pages > 1
