@@ -215,3 +215,45 @@ test("footer.js: Seite ohne Fuss-Gerüst wirft nicht", () => {
 test("common.js: die Kundenhülle im Kopf erscheint nur mit Kundennamen (kein einzelner Schrägstrich)", () => {
   assert.match(read("common.js"), /customerWrap\.hidden = !me\.customerName;/);
 });
+
+test("header.js (Welle 5, Portal-Kopf): Firmenname aus den Firmendaten ersetzt BRAND_NAME im Kopf, Rückfall bei fehlender Antwort", async () => {
+  const withCompany = setup({ brand: { name: "Muster IT" }, logo: "broken" });
+  withCompany.ctx.fetch = () => Promise.resolve({ ok: true, json: async () => ({ name: "Muster IT GmbH & Co. KG" }) });
+  run("header.js", withCompany.ctx);
+  assert.equal(withCompany.nameEl.textContent, "Muster IT", "bis die Antwort da ist: Name der Umgebung");
+  await settle();
+  assert.equal(withCompany.nameEl.textContent, "Muster IT GmbH & Co. KG");
+  assert.equal(withCompany.nameEl.hidden, false);
+  assert.equal(await withCompany.ctx.window.portalBrand.config().then((d) => d.name), "Muster IT GmbH & Co. KG", "eine Antwort für Kopf und Fuss");
+
+  const logoFirst = setup({ brand: { name: "Muster IT" } });
+  logoFirst.ctx.fetch = () => Promise.resolve({ ok: true, json: async () => ({ name: "Muster IT GmbH" }) });
+  run("header.js", logoFirst.ctx);
+  logoFirst.logoEl.listeners.load();
+  await settle();
+  assert.equal(logoFirst.logoEl.alt, "Muster IT GmbH", "der Firmenname ist auch der Name zum Logo");
+  assert.equal(logoFirst.nameEl.hidden, true);
+
+  const logoFails = setup({ brand: { name: "Muster IT" } });
+  logoFails.ctx.fetch = () => Promise.resolve({ ok: true, json: async () => ({ name: "Muster IT GmbH" }) });
+  run("header.js", logoFails.ctx);
+  await settle();
+  logoFails.logoEl.listeners.error();
+  assert.equal(logoFails.nameEl.textContent, "Muster IT GmbH");
+  assert.equal(logoFails.nameEl.hidden, false);
+
+  const noCompany = setup({ brand: { name: "Muster IT" }, logo: "broken" });
+  noCompany.ctx.fetch = () => Promise.reject(new Error("settings weg"));
+  run("header.js", noCompany.ctx);
+  await settle();
+  assert.equal(noCompany.nameEl.textContent, "Muster IT", "Rückfall BRAND_NAME");
+  assert.equal(noCompany.nameEl.hidden, false);
+
+  const noBrand = setup({ brand: undefined, hostname: "localhost", logo: "broken" });
+  noBrand.ctx.fetch = () => Promise.resolve({ ok: true, json: async () => ({ name: "Muster IT GmbH" }) });
+  run("header.js", noBrand.ctx);
+  assert.equal(noBrand.nameEl.hidden, true);
+  await settle();
+  assert.equal(noBrand.nameEl.hidden, false, "ohne BRAND_NAME trägt der Firmenname den Kopf");
+  assert.equal(noBrand.sep.hidden, false);
+});

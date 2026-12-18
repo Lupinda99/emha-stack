@@ -52,8 +52,11 @@
     footer.hidden = !any;
   }
 
-  fetch("/api/public-config", { headers: { Accept: "application/json" } })
-    .then((res) => (res.ok ? res.json() : null))
-    .catch(() => null) // settings/Portal nicht erreichbar -- nur der Absender aus der Umgebung bleibt.
+  // Die Antwort holt header.js einmal je Seite (window.portalBrand.config); ohne header.js eine eigene Anfrage.
+  const shared = window.portalBrand && typeof window.portalBrand.config === "function" ? window.portalBrand.config() : null;
+  (shared ||
+    fetch("/api/public-config", { headers: { Accept: "application/json" } })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null)) // settings/Portal nicht erreichbar -- nur der Absender aus der Umgebung bleibt.
     .then(render);
 })();
