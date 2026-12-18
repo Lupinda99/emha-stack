@@ -252,7 +252,9 @@
     const v = PATCH_STATUS_VIEW[r.status] || PATCH_STATUS_VIEW.pending;
     const patching = r.device ? deviceHref(r.customerId, r.device, "patching") : `#/kunden/${r.customerId}`;
     const rules = rulesLink("patching", scopeOf(scope.level === "global" ? null : r.customerId));
-    const ident = [r.kb, r.category].filter(Boolean).join(" · ");
+    // Windows-Titel tragen die KB-Nummer meist schon („… (KB5034123)“): dann nicht noch einmal in der Zeile darunter.
+    const kbShown = r.kb && !String(r.title || "").toUpperCase().includes(String(r.kb).toUpperCase());
+    const ident = [kbShown ? r.kb : "", r.category].filter(Boolean).join(" · ");
     const sub = [r.status === "installed" && r.installedAt ? `am ${dateText(r.installedAt)}` : "", r.detail === "wartet auf Freigabe" ? "" : r.detail].filter(Boolean).join(" · ");
     return `<tr class="${v.st}"${menuAttrs([
       r.device && { label: "Patching des Geräts", href: patching },

@@ -1887,7 +1887,7 @@ function createApp() {
   // Übung als runbooks-Durchlauf starten — nur auf Klick, verknüpft beide Seiten (Rückverweis im
   // Durchlauf auf die Übung, Durchlauf-Link an der Übung).
   app.post("/api/customers/:id/exercises/:eid/run", loadCustomer, childOf(exerciseQ.one, "eid", "Übung"), async (req, res) => {
-    if (!req.customer.central_id || !runbooks.enabled) return res.status(409).json({ error: "Prozesse (runbooks) sind für diesen Kunden nicht angebunden" });
+    if (!req.customer.central_id || !runbooks.enabled) return res.status(409).json({ error: "Prozesse sind für diesen Kunden nicht angebunden" });
     if (req.child.run_id) return res.status(409).json({ error: "Für diese Übung läuft schon ein Durchlauf" });
     const templateId = Number(req.body && req.body.templateId);
     if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });

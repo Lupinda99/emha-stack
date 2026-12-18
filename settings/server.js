@@ -973,7 +973,9 @@ function createApp(options = {}) {
     const own = local ? { app: "settings", label: "Einstellungen", source: local.enabled === false ? "off" : "live", pending: local.pending, dead: local.dead, lastError: local.lastError || null, lastDeadAt: local.lastDeadAt || null, at: Date.now() } : null;
     if (r.status !== 200) return res.json({ ok: false, error: (r.data && r.data.error) || "Kundenstamm nicht erreichbar.", producers: own ? [own] : [], subscriptions: [], rejects: { last24h: 0, items: [] } });
     const producers = (r.data.producers || []).map((p) => (p.app === "settings" && own ? { ...own, retryRequestedAt: p.retryRequestedAt || null } : p));
-    res.json({ ok: true, ...r.data, producers });
+    // Abgewiesene Ereignisse: der Typ bekommt seinen Titel aus dem Ereigniskatalog (die Oberfläche zeigt den Code nur als Zusatz).
+    const rej = r.data.rejects && Array.isArray(r.data.rejects.items) ? { ...r.data.rejects, items: r.data.rejects.items.map((x) => ({ ...x, typeLabel: settingsEvents.eventTitle(x && x.type) })) } : r.data.rejects;
+    res.json({ ok: true, ...r.data, rejects: rej, producers });
   });
 
   app.post("/api/events/retry", requireAdmin, async (req, res) => {

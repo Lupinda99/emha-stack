@@ -133,7 +133,8 @@ test("Patching-Zeile: Zeichen und Wort je Zustand, ganze Zeile führt auf die Ge
   const html = O.patchRowHtml(patch(), G);
   assert.match(html, /<th scope="row" class="cell-wrap" data-card="title"><a class="row-link" href="#\/kunden\/33\/geraete\/513\/patching">/);
   assert.ok(html.includes("✕</span> kritisch") && html.includes("Genehmigt"));
-  assert.ok(html.includes('<span class="ov-sub">KB5043050 · Sicherheitsupdates</span>'), "KB und Kategorie unter dem Titel");
+  assert.ok(html.includes('<span class="ov-sub">Sicherheitsupdates</span>'), "der Titel nennt die KB-Nummer schon: darunter nur die Kategorie, nicht noch einmal KB");
+  assert.ok(O.patchRowHtml(patch({ title: "Kumulatives Update 2026-09" }), G).includes('<span class="ov-sub">KB5043050 · Sicherheitsupdates</span>'), "ohne KB im Titel steht sie unter dem Titel");
   const noAgent = O.patchRowHtml(patch({ device: "agent-9" }), G);
   assert.ok(noAgent.includes('href="#/kunden/33/geraete/agent-9/patching"'));
 });

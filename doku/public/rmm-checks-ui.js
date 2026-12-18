@@ -99,7 +99,6 @@ async function renderRmmChecks() {
           <td data-label="Ticket">${ckTicketCellHtml(c)}${c.ignore_maintenance ? `<div class="text-xs muted">meldet auch in Wartung</div>` : ""}</td>
           <td data-label="Offen" class="num">${c.open_alerts ? `<a href="#/rmm/alarme?q=${encodeURIComponent(c.name)}">${c.open_alerts}</a>` : ""}</td>
           <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
-            <button type="button" class="btn btn-ghost btn-sm" data-ck-edit="${c.id}">Bearbeiten</button>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-dup="${c.id}">Duplizieren</button>
             ${meta.types[c.type]?.snmp ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-ck-ovr="${c.id}">Ausnahmen je Gerät …</button>`}
             <button type="button" class="btn btn-ghost btn-sm" data-ck-toggle="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>

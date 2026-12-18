@@ -72,4 +72,10 @@ async function retryLocal() {
   return n;
 }
 
-module.exports = { start, useForTests, emitter, roleChanged, localStatus, retryLocal };
+// Klartext-Titel eines Ereignistyps aus dem Ereigniskatalog („Kunde angelegt“ statt customer.created); unbekannt → null.
+function eventTitle(type) {
+  const entry = lib && typeof lib.catalogEntry === "function" ? lib.catalogEntry(type) : null;
+  return entry && entry.title ? entry.title : null;
+}
+
+module.exports = { start, useForTests, emitter, roleChanged, localStatus, retryLocal, eventTitle };

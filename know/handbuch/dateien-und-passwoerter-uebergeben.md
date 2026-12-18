@@ -35,7 +35,7 @@ Das Passwort wird erst geladen, wenn sich Passwörter gemeldet hat, und geht nie
 Änderungsverlauf des Zugangs steht der Abruf wie ein Kopieren, mit dem Zusatz „für einen Einmal-Link an
 Passwörter übergeben“. Blockiert der Browser das neue Fenster, Pop-ups für die Dokumentation erlauben und
 den Eintrag noch einmal wählen. Fehlt dir in Passwörter das Recht, Einmal-Links anzulegen, oder meldet sich
-Passwörter nicht innerhalb einer Minute, sagt die Dokumentation es – abgerufen wurde dann nichts. Aus der
+Passwörter nicht innerhalb einer Minute, sagt die Dokumentation es – abgerufen wurde dann nichts. Das passiert auch, wenn du dich im neuen Fenster erst neu anmelden musstest: dann den Eintrag noch einmal wählen. Aus der
 Ticketakte gibt es diesen Weg nicht; dort den Zugang in der Dokumentation öffnen.
 
 Außerdem in Passwörter:

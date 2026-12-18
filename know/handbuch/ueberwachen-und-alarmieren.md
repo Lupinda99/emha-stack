@@ -389,7 +389,7 @@ Schritten durch:
    siehe „Alarme als Tickets“), Melden im Wartungsfenster und
    eine automatische Behebung (Dienst starten oder ein Skript aus der Bibliothek).
 
-Ein Klick auf den Namen oder **Bearbeiten** im Zeilenmenü öffnet denselben Dialog mit allen drei
+Ein Klick auf den Namen oder **Öffnen** im Zeilenmenü öffnet denselben Dialog mit allen drei
 Abschnitten untereinander; dort lässt sich jeder Check auch **duplizieren** oder abschalten.
 
 - **Geltungsbereich**: Kunde, dazu wahlweise eine **Geräterolle** (etwa „alle Server“), eine
@@ -552,7 +552,7 @@ verliert dafür keine Punkte.
 Checks mit dem Schalter **„Auch im Wartungsfenster melden“** öffnen ihren Alarm und benachrichtigen
 auch während der Wartung. Die Vorlagen „Sicherheit“ und „Backup-Überwachung“ setzen ihn für alle
 ihre Checks, die Grundschutz-Vorlagen für „Defender aus“ und „Firewall aus“; ein neuer Check dieser
-beiden Arten hat ihn von Anfang an. Du kannst ihn am Check (Bearbeiten) ab- oder für eigene Checks
+beiden Arten hat ihn von Anfang an. Du kannst ihn im Check-Dialog (Klick auf den Namen) ab- oder für eigene Checks
 anschalten; die Checkliste zeigt „meldet auch in Wartung“. Ebenso melden **Vorfälle** und
 **Hilfe-Anfragen** vom Gerät immer. Eine automatische Behebung startet in der Wartung trotzdem nicht.
 

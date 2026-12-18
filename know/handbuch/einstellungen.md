@@ -69,7 +69,9 @@ Danach **„Verbindung testen“** und **„Testmail an mich“**. Meldet der Se
 deutscher Satz (zum Beispiel „Der Empfänger wurde abgelehnt“); die Originalmeldung klappt darunter auf.
 
 - Passwörter und Clientschlüssel werden verschlüsselt gespeichert und nie wieder angezeigt. Unter
-  **System → Schlüsselrotation → „Verschlüsselung der Geheimnisse“** siehst du, ob alles in Ordnung ist. Nach einem
+  **System → Schlüsselrotation → „Verschlüsselung der Geheimnisse“** siehst du, ob alles in Ordnung ist: Bei Entwarnung
+  steht dort leise **„✓ verschlüsselt mit Schlüssel …“** (dahinter der Name des aktiven Schlüssels), sonst ein Hinweis mit
+  Ausrufezeichen („! Werte unlesbar“, „! Umschlüsselung ausstehend“, „! Problem“) und der Bereich ist aufgeklappt. Nach einem
   Schlüsseltausch durch den Betrieb bringt der Dienst beim Neustart alle Werte selbst unter den
   neuen Schlüssel; „Jetzt umschlüsseln“ macht dasselbe von Hand.
 - Meldet die Seite **„Schlüssel passt nicht“**, gib nichts neu ein, sondern sag dem Betrieb
@@ -251,7 +253,7 @@ die Zeitleiste in der Kundenakte und die Webhooks des Service Desks. Die Tabelle
 wie viele Ereignisse noch unterwegs sind und wie viele **nicht zugestellt** wurden (nach acht
 Versuchen aufgegeben oder abgewiesen), dazu den letzten Fehler und den Stand. Darunter die
 Zustellung vom Kundenstamm an seine Abonnenten und, aufklappbar, die abgewiesenen Ereignisse der
-letzten 24 Stunden mit Grund. **Erneut zustellen** erscheint nur, wenn es nicht zugestellte gibt;
+letzten 24 Stunden mit Grund (App und Ereignis stehen mit ihrem Namen da, etwa „Gerät offline“; der technische Code folgt nur als Zusatz in Klammern). **Erneut zustellen** erscheint nur, wenn es nicht zugestellte gibt;
 bei Passwörtern und Kundenportal wird die Wiederholung vorgemerkt und greift bei der nächsten
 Meldung (spätestens nach fünf Minuten). Liegen nicht zugestellte Ereignisse, steht für Admins
 außerdem „Ereignisse nicht zugestellt: n“ in **Heute**.

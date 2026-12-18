@@ -1471,7 +1471,7 @@ async function startExerciseRun(customer, ex) {
     return;
   }
   if (!t.available || t.templates.length === 0) {
-    stackDialog.warn(t.available ? "In den Prozessen gibt es keine Vorlage mit „Übung“ im Namen (z. B. „Notfallübung Ransomware“)." : "Die Prozesse (runbooks) sind gerade nicht erreichbar.");
+    stackDialog.warn(t.available ? "In den Prozessen gibt es keine Vorlage mit „Übung“ im Namen (z. B. „Notfallübung Ransomware“)." : "Die Prozesse sind gerade nicht erreichbar.");
     return;
   }
   formDialog({
