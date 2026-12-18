@@ -86,6 +86,11 @@ test("TX-10: server.js nutzt den Baustein und antwortet ohne Freigabe mit der 40
   assert.equal(direct.length, 2, "nur die beiden Helfer (sendUnavailable, sendPlainInvalid) rufen invalidPage auf: " + direct.join("|"));
   // Passwort-Aufforderung ist keine Sackgasse: dort kein „neuer Link“
   assert.match(server, /sendPlainInvalid\(res, 401/);
+  // Kein Existenz-Orakel: unbekanntes und abgelaufenes Token antworten gleich; die 404-Seite nur für formal falsche Token
+  assert.equal((server.match(/return notFoundPublic\(res\)/g) || []).length, 1, "notFoundPublic nur im Token-Formcheck");
+  assert.match(server, /app\.param\("token"[\s\S]{0,120}notFoundPublic\(res\)/);
+  assert.match(server, /function denyToken\(res\) \{\s*return sendUnavailable\(res, 404\);/);
+  assert.doesNotMatch(server, /missing: true/);
 });
 
 test("Titel öffentlicher Seiten: „<Seitentitel> · <Marke>“", () => {

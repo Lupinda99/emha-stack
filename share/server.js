@@ -79,12 +79,14 @@ const render = {
 // bleibt nur der Satz, die Seite hängt nie am Abruf. warm() holt die Firmendaten schon beim Start.
 const customerExit = createCustomerExit({ app: "share" });
 customerExit.warm();
-// Token-Pfad ohne passende Freigabe (unbekannt, falsche Art, ungültige Form): wie jeder unbekannte Pfad „gibt es nicht“.
+// Token, das der Form nach nie eins sein kann: wie jeder unbekannte Pfad „gibt es nicht“ (verrät nichts über Bestand).
 function notFoundPublic(res) {
   return sendNotFoundPage(res, { customer: true, brandName: BRAND_NAME });
 }
-// Freigabe gibt es, ist aber nicht (mehr) abrufbar (abgelaufen, zurückgezogen, gesperrt, Limit erreicht):
-// die Seite mit Ausweg. Wirft nie; ohne Firmendaten bleibt nur der Satz.
+// Wohlgeformtes Token ohne abrufbare Freigabe der erwarteten Art — unbekannt, falsche Art, abgelaufen, zurückgezogen,
+// gesperrt, im Papierkorb, endgültig gelöscht: EINE Antwort (404, Seite mit Ausweg), damit sich von außen nicht
+// ablesen lässt, ob es ein Token je gab (Review dw4). Limit erreicht/Datei weg: eigene Begründung wie bisher.
+// Wirft nie; ohne Firmendaten bleibt nur der Satz.
 async function sendUnavailable(res, status, opts = {}) {
   let exitHtml = "";
   try {
@@ -99,9 +101,8 @@ async function sendUnavailable(res, status, opts = {}) {
 function sendPlainInvalid(res, status, reason) {
   return res.status(status).send(render.invalidPage({ reason }));
 }
-// Eine Antwort für „Token führt nicht zu einer abrufbaren Freigabe der erwarteten Art“.
-function denyToken(res, entry, kind) {
-  if (!entry || entry.kind !== kind) return notFoundPublic(res);
+// Eine Antwort für „Token führt nicht zu einer abrufbaren Freigabe der erwarteten Art“ (siehe oben).
+function denyToken(res) {
   return sendUnavailable(res, 404);
 }
 
@@ -1206,7 +1207,7 @@ app.post("/api/shares/:id/uploads/:uploadId/complete", async (req, res) => {
 app.get("/d/:token", rateLimit(publicGetLimiter), (req, res) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
   res.set("X-Robots-Tag", "noindex, nofollow");
-  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return denyToken(res, entry, "send");
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return denyToken(res);
   const renderEntry = { token: entry.token, title: entry.title, message: entry.message, expiresAt: entry.expiresAt, senderName: entry.createdByName, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash, maxDownloads: entry.maxDownloads };
   if (!hasGrant(req, entry)) return res.send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock` }));
   res.send(render.downloadPage({ entry: renderEntry, files: publicFileList(entry) }));
@@ -1214,7 +1215,7 @@ app.get("/d/:token", rateLimit(publicGetLimiter), (req, res) => {
 
 app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), async (req, res) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
-  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return denyToken(res, entry, "send");
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return denyToken(res);
   if (!verifyPassword(req.body.password, entry)) {
     await bumpPasswordAttempts(entry.id, req);
     const renderEntry = { token: entry.token, title: entry.title, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash, maxDownloads: entry.maxDownloads };
@@ -1241,11 +1242,7 @@ async function reserveDownload(req, res, selectFileIds, { preview = false } = {}
   let reservedFileIds = null;
   const entry = await store.mutate((items) => {
     const target = shareByToken(items, req.params.token);
-    if (!target || target.kind !== "send") {
-      outcome = { status: 404, missing: true };
-      return store.UNCHANGED;
-    }
-    if (!isPubliclyServable(target)) {
+    if (!target || target.kind !== "send" || !isPubliclyServable(target)) {
       outcome = { status: 404 };
       return store.UNCHANGED;
     }
@@ -1281,7 +1278,7 @@ async function reserveDownload(req, res, selectFileIds, { preview = false } = {}
     }
     return { entry, fileIds: reservedFileIds };
   }
-  if (!outcome || outcome.missing) notFoundPublic(res);
+  if (!outcome || outcome.status === 404) await denyToken(res);
   else if (outcome.status === 401) sendPlainInvalid(res, 401, outcome.reason);
   else await sendUnavailable(res, outcome.status, { reason: outcome.reason });
   return null;
@@ -1327,7 +1324,7 @@ function cleanupIfLimitReached(shareId) {
 async function guardDownload(req, res) {
   const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) {
-    await denyToken(res, entry, "send");
+    await denyToken(res);
     return null;
   }
   if (!hasGrant(req, entry)) {
@@ -1480,7 +1477,7 @@ app.get("/d/:token/qr.png", rateLimit(publicGetLimiter), async (req, res) => {
 async function guardRequest(req, res, { needPassword } = {}) {
   const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) {
-    await denyToken(res, entry, "request");
+    await denyToken(res);
     return null;
   }
   if (needPassword && !verifyPassword((req.body || {}).password, entry)) {
@@ -1494,7 +1491,7 @@ async function guardRequest(req, res, { needPassword } = {}) {
 app.get("/u/:token", rateLimit(publicGetLimiter), (req, res) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
   res.set("X-Robots-Tag", "noindex, nofollow");
-  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return denyToken(res, entry, "request");
+  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return denyToken(res);
   const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash, maxFiles: entry.maxFiles, maxTotalSize: entry.maxTotalSize };
   res.send(render.requestPage({ entry: renderEntry }));
 });
@@ -1615,7 +1612,7 @@ function simpleUploadFits(items, bytes) {
 // No-JS-Fallback: ein einfacher <form multipart> reicht fuer kleinere Dateien ohne Chunking/Fortschritt.
 app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
-  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return denyToken(res, entry, "request");
+  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return denyToken(res);
   // `entry` stammt von VOR dem Multipart-Parse; jede Aenderung am Index unten laeuft deshalb ueber
   // store.mutate auf dem frischen Stand (genau hier ging frueher ein parallel abgeschlossener
   // Chunk-Upload derselben Anfrage verloren).

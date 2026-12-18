@@ -78,11 +78,14 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.equal(await dl.text(), "hallo welt");
   });
 
-  await t("public: unknown token answers like any unknown path (404 page, not a stack trace)", async () => {
+  await t("public: unknown token answers exactly like an unavailable one (no existence oracle), not a stack trace", async () => {
     const r = await fetch(BASE + `/d/does-not-exist`, { headers: PUB() });
     assert.equal(r.status, 404);
     const html = await r.text();
-    assert.match(html, /Seite nicht gefunden/);
+    assert.match(html, /nicht mehr gültig/);
+    const bad = await fetch(BASE + `/d/${encodeURIComponent("kein token!")}`, { headers: PUB() });
+    assert.equal(bad.status, 404);
+    assert.match(await bad.text(), /Seite nicht gefunden/);
   });
 
   let reqId, reqToken;
