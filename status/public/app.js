@@ -1586,7 +1586,7 @@ async function renderHeartbeats() {
       <td data-label="Letztes Signal">${heartbeatSignalText(m)}</td>
       <td data-label="Erwartet alle">${escapeHtml(fmtDurationSec(m.config.heartbeatIntervalSec))}</td>
       <td data-label="Kulanz">${escapeHtml(fmtDurationSec(m.config.heartbeatGraceSec))}</td>
-      ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${m.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button><button type="button" class="btn btn-sm btn-danger hb-delete-btn" data-id="${m.id}">Löschen</button></div></td>` : ""}
+      ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${m.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button><button type="button" class="btn btn-sm btn-danger hb-delete-btn" data-id="${m.id}" data-name="${escapeHtml(m.name)}">Löschen</button></div></td>` : ""}
     </tr>`
       )
       .join("")}</tbody>
@@ -1594,7 +1594,7 @@ async function renderHeartbeats() {
     body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
     body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
+        if (!(await confirmDialog(`Heartbeat „${btn.dataset.name || ""}“ wirklich löschen?`))) return;
         try {
           await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
         } catch (err) {
@@ -1728,7 +1728,7 @@ async function renderAlerts() {
           <th scope="row" data-label="Name">${escapeHtml(c.name)}${c.hint ? `<div class="small muted">${escapeHtml(c.hint)}</div>` : ""}</th>
           <td data-label="Art">${escapeHtml(c.typeLabel || c.type)}</td>
           <td data-label="Zustand">${c.active ? okText("aktiv") : signed("–", "abgeschaltet", "")}</td>
-          <td data-label="Aktion"><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
+          <td data-label="Aktion"><button class="btn btn-secondary btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${escapeHtml(c.id)}">Test</button></td>
         </tr>`
           )
           .join("")}
