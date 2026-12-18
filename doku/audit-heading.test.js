@@ -101,3 +101,20 @@ test("Server: Geräte-Detail und Scan-Seite schicken die Überschrift aus dersel
   assert.match(read("lib", "device-detail-routes.js"), /audit: audit\.map\(\(r\) => \(\{ \.\.\.r, label: auditActionHeading\(r\.action, r\.entity_type\), detail: auditDetailText\(r\) \}\)\)/);
   assert.match(read("lib", "scan-routes.js"), /label: auditActionHeading\(r\.action, r\.entity_type\)/);
 });
+
+test("Schlussreview W3: jede Handlung der früheren Browser-Tabelle hat ein eigenes Wort, nie „geändert“, und steht im Filter", () => {
+  // Stand 1751e43a, doku/public/app-audit.js AUDIT_ACTION_LABELS / AUDIT_ENTITY_LABELS.
+  const oldActions = ["created", "updated", "deleted", "exported", "denied", "error", "enrolled", "received", "reviewed", "discarded",
+    "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoke-agents", "revoked"];
+  const oldEntities = ["customer", "rack", "device", "connection", "network_overview", "general_device", "user", "provider",
+    "access_credential", "license", "vlan", "location", "wlan", "note", "tag"];
+  for (const a of oldActions) if (a !== "updated") assert.notEqual(text.auditActionLabel(a), "geändert", a);
+  const opts = text.auditFilterOptions();
+  const actions = new Set(opts.actions.map((o) => o.value));
+  const entities = new Set(opts.entities.map((o) => o.value));
+  for (const a of oldActions) assert.ok(actions.has(a), `Filter-Handlung fehlt: ${a}`);
+  for (const e of oldEntities) assert.ok(entities.has(e), `Filter-Gegenstand fehlt: ${e}`);
+  assert.equal(text.auditActivity({ entity_type: "rmm_enrollment_profiles", entity_name: "P1", action: "revoke-agents" }).title,
+    "Installationsprofil „P1“ Agenten gesperrt");
+  assert.equal(text.auditActionLabel("denied"), "abgelehnt");
+});

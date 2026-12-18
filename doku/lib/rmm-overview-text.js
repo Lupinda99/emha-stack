@@ -409,6 +409,8 @@ const AUDIT_ACTION = {
   "bedenkzeit-on": "Bedenkzeit eingeschaltet", "alert-noted": "Notiz ergänzt", "alert-ticket": "Ticket angelegt", "help-requested": "Hilfe angefordert",
   "secret-revealed": "Kennwort angesehen", "secret-copied": "Kennwort kopiert", trashed: "in den Papierkorb gelegt", merged: "zusammengeführt",
   unlinked: "Verknüpfung gelöst", imported: "importiert",
+  // Massenwiderruf eines Installationsprofils (AP-8) und abgelehnte Anfragen: sicherheitsrelevant, nie „geändert“ (Schlussreview W3).
+  "revoke-agents": "Agenten gesperrt", denied: "abgelehnt", "enroll-denied": "Registrierung abgelehnt",
   // Nur auf einem Gerät (was dort nicht schon als eigene Zeile steht): Alarm-Zustände, Fernsteuerung, Befehle, Agent.
   "alert-reopened": "wieder geöffnet", "alert-escalated": "eskaliert", "alert-suppressed": "unterdrückt", "alert-ticket-failed": "Ticket fehlgeschlagen",
   "alert-opened": "geöffnet", "alert-acknowledged": "bestätigt", "alert-resolved": "aufgelöst",
@@ -457,9 +459,9 @@ function auditActionHeading(action, entityType) {
 // Auswahl der Filter auf der Verlaufsseite: Gegenstände und Handlungen mit denselben Wörtern wie im Feed (eine Quelle, kein
 // Abbild im Browser). „deleted“ steht hier für beides, weil der Filter nach dem Schlüssel sucht.
 const AUDIT_FILTER_ENTITIES = ["customer", "rack", "device", "connection", "general_device", "user", "provider", "access_credential", "license", "vlan",
-  "location", "wlan", "note", "tag", "document", "asset"];
+  "location", "wlan", "note", "tag", "document", "asset", "network_overview"];
 const AUDIT_FILTER_ACTIONS = ["created", "updated", "deleted", "trashed", "restored", "purged", "exported", "denied", "error", "enrolled", "received",
-  "reviewed", "discarded", "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoked"];
+  "reviewed", "discarded", "msi_downloaded", "deregistered", "secret-revealed", "secret-copied", "revoked", "revoke-agents"];
 function auditFilterOptions() {
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   return {
