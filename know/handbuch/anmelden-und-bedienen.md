@@ -54,6 +54,8 @@ Die [Übersicht](app:dashboard) ist die Startseite für den Arbeitstag, **Dein A
 Sie hat dieselbe Kopfleiste wie jede App (Kunde wählen, Glocke, Suche) und zeigt von oben nach
 unten:
 
+- **Kopfzeile des Arbeitsplatzes**: der Knopf **Ticket anlegen** (nur mit Zugriff auf den Service Desk) und der
+  Hinweisknopf **Suchen oder Befehl … Strg K**, der dieselbe Suche öffnet wie die Kopfleiste.
 - **Kennzahlen**: Meine Tickets (deine Tickets mit drängender Frist oder SLA), SLA gefährdet oder gerissen
   (bald fällig oder schon überschritten), Offene Alarme, Runbooks fällig und Geräte offline. Ein Klick auf
   eine Kachel öffnet genau diese Einträge in der Liste „Offene Probleme“. Kacheln für Apps, die

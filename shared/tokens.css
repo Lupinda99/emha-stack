@@ -5221,3 +5221,20 @@ main.page-work {
   white-space: nowrap;
 }
 :where(h1, h2, h3, h4) .ident { font-size: 0.8em; }
+
+/* --- Tastenhinweis im Knopf (RA-05) ---------------------------------------------------------------------------------
+   <button class="btn btn-secondary">Suchen oder Befehl … <kbd aria-hidden="true">Strg K</kbd></button>: das Kürzel steht
+   als kleine Taste im Knopf (Mono, gedämpft). Auf dem Handy (keine Tastatur) entfällt es. */
+.btn > kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: var(--space-2);
+  color: var(--text-secondary);
+  background: var(--surface);
+}
+@media (max-width: 640px) {
+  .btn > kbd { display: none; }
+}

@@ -114,3 +114,23 @@ test("ID-R2: keine Laufweite unter -0.02em in irgendeiner CSS-Datei (der alte -0
   walk(root);
   assert.deepEqual(bad, []);
 });
+
+// --- Arbeitsplatz (RA-05/ID-11, RA-07) ---------------------------------------------------------------
+test("RA-05: Arbeitsplatz hat genau eine Hauptaktion „Ticket anlegen“ und den Hinweisknopf Strg+K, keinen Ghost-Link „Alle Probleme“", () => {
+  const html = read("dashboard", "index.html");
+  const head = /<div class="view-header is-home">[\s\S]*?<\/div>\s*<\/div>/.exec(html);
+  assert.ok(head, "Kopf des Arbeitsplatzes");
+  assert.equal((head[0].match(/btn-primary/g) || []).length, 1);
+  assert.match(head[0], /id="dash-new-ticket"[^>]*#\/new/);
+  assert.match(head[0], /id="dash-palette"[^>]*aria-keyshortcuts="Control\+K"/);
+  assert.doesNotMatch(head[0], /Alle Probleme/);
+  const app = read("dashboard", "app.js");
+  assert.match(app, /dash-palette[\s\S]{0,120}shell-search/);
+  assert.match(app, /dash-new-ticket"\)\.hidden = !moduleAllowed\("tickets"\)/);
+});
+
+test("RA-07: der Arbeitsplatz bindet kein totes Assistenten-Skript ein (kein Endpunkt, keine Meta-Angabe)", () => {
+  const html = read("dashboard", "index.html");
+  assert.doesNotMatch(html, /<script[^>]*assistant-widget\.js/);
+  assert.doesNotMatch(html, /name="stack-assistant"/);
+});

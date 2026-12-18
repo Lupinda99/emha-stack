@@ -244,6 +244,11 @@
     row.append(name, counts);
     return row;
   }
+  // Hauptaktion des Arbeitsplatzes (RA-05): „Ticket anlegen“ nur, wenn die Person den Service Desk nutzen darf;
+  // „Suchen oder Befehl“ öffnet die Palette der Kopfleiste (Strg+K) — Hinweis und Knopf in einem.
+  function renderHeadActions() {
+    $("dash-new-ticket").hidden = !moduleAllowed("tickets");
+  }
   function renderMyTickets() {
     $("mine-panel").hidden = !moduleAllowed("tickets");
     [["mine-assigned", "assigned", "mir"], ["mine-groups", "groups", "gruppen"]].forEach(([id, key, umfang]) => {
@@ -329,7 +334,7 @@
     $("mine-calm").hidden = !mineQuiet;
     if (mineQuiet) $("mine-calm").textContent = "✓ Nichts, das drängt: Dir ist nichts zugewiesen" + (myTickets.hasGroups ? ", und in deinen Gruppen ist nichts offen." : ".");
   }
-  function renderWorklist() { renderKpis(); renderPanels(); }
+  function renderWorklist() { renderKpis(); renderPanels(); renderHeadActions(); }
 
   // --- Dialog „Offene Probleme" ------------------------------------------------------------------
   function selectedItems() {
@@ -564,6 +569,8 @@
   }
   filters.forEach((button) => button.addEventListener("click", () => { category = button.dataset.filter; applyFilter(); }));
   $("module-search").addEventListener("input", applyFilter);
+  // „Suchen oder Befehl“ im Kopf: gleicher Weg wie der Suchknopf der Kopfleiste (die Shell besitzt die Palette).
+  $("dash-palette").addEventListener("click", () => document.querySelector("header.app-header .shell-search")?.click());
   $("module-reset").addEventListener("click", () => { category = "all"; $("module-search").value = ""; applyFilter(); $("module-search").focus(); });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || dialogOpen() || window.stackDialog?.isOpen()) return;
