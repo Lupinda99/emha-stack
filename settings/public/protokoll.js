@@ -29,7 +29,7 @@
     denied: "Zugriff verweigert",
     create: "Angelegt", created: "Angelegt", update: "Geändert", updated: "Geändert", delete: "Gelöscht", deleted: "Gelöscht",
     msi_downloaded: "Installationspaket geladen", "notifications.defaults": "Benachrichtigungs-Vorgaben geändert",
-    "secret-revealed": "Geheimnis angezeigt", "secret-copied": "Geheimnis kopiert",
+    "secret-revealed": "Geheimnis angezeigt", "secret-copied": "Geheimnis kopiert", export_csv: "Als CSV exportiert",
     "automation.ausgefuehrt": "Automatik ausgeführt", "command-created": "RMM-Befehl angelegt",
     "automation-rule-created": "Automatikregel angelegt", "automation-rule-deleted": "Automatikregel gelöscht",
     "automation-rule-enabled": "Automatikregel eingeschaltet", "automation-rule-disabled": "Automatikregel ausgeschaltet",
