@@ -180,6 +180,11 @@ test("Doku-Verlauf: deutsch, unbekannte Codes fallen auf „geändert“ zurück
   assert.deepEqual([a.level, a.title], ["warn", "Gerät „PC-1“ geändert — abgelehnt"]);
 });
 
+test("Doku-Verlauf: gespeichertes ISO-Datum „gültig bis“ erscheint als TT.MM.JJJJ", () => {
+  assert.equal(t.auditDetailText({ action: "created", detail: "Enrollment-Token ausgestellt, 30 Tage gültig bis 2027-01-16; neue Agenten warten auf Freigabe" }),
+    "Enrollment-Token ausgestellt, 30 Tage gültig bis 16.01.2027; neue Agenten warten auf Freigabe");
+});
+
 test("Doku-Verlauf: abgelehnte Anfragen als Aussage statt Methode und Pfad (W3-Nachlauf)", () => {
   const req = (entity_name, result) => t.auditActivity({ entity_type: "request", entity_name, action: "denied", result }).title;
   assert.equal(req("POST /api/customers/40/general-devices", "ok"), "Gerät anlegen", "ohne Ergebniswort: die Pille der Zeile sagt abgelehnt");

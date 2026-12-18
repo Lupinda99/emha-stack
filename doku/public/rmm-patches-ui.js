@@ -289,7 +289,7 @@ async function renderRmmUpdates() {
         <tbody>${data.items.map((u) => `<tr data-row-menu="">
           ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="upd-select" data-id="${escapeHtml(u.update_id)}" aria-label="${escapeHtml(u.title)} auswählen"></td>` : ""}
           <th scope="row" data-label="Update"><button type="button" class="row-link" data-devices="${escapeHtml(u.update_id)}">${escapeHtml(u.title)}</button>
-            <div class="text-xs fw-normal muted">${u.kb ? `${escapeHtml(kbLabel(u.kb))} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(new Date(u.released_at).toLocaleDateString("de-DE"))}` : ""}</div></th>
+            <div class="text-xs fw-normal muted">${u.kb ? `${escapeHtml(kbLabel(u.kb))} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(window.stackFormat.date(u.released_at))}` : ""}</div></th>
           <td data-label="Schwere">${u.severity ? escapeHtml(SEVERITY_DE[u.severity] || u.severity) : '<span class="muted">–</span>'}</td>
           <td data-label="Fehlt" class="num">${u.missing}</td>
           <td data-label="Fehlgeschl." class="num">${u.failed ? rmmStatusBadge("danger", String(u.failed)) : "0"}</td>

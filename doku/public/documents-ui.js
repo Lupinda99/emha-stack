@@ -54,7 +54,7 @@ function docDateTime(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime())
     ? "—"
-    : `${d.toLocaleDateString("de-DE")} ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+    : window.stackFormat.dateTime(d);
 }
 
 function docQuery(state) {

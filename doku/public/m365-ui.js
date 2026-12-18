@@ -39,7 +39,7 @@
   const filterState = new Map(); // customerId → Filterschlüssel (nur für diese Sitzung)
 
   function dateDe(v) {
-    return v ? new Date(v).toLocaleDateString("de-DE") : "—";
+    return v ? window.stackFormat.date(v) : "—";
   }
   function signInText(v) {
     if (!v) return "—";
@@ -121,7 +121,7 @@
             <thead><tr><th scope="col">Wann</th><th scope="col">Auslöser</th><th scope="col">Ergebnis</th><th scope="col" class="num">Benutzer</th><th scope="col" class="num">Abos</th><th scope="col" class="num">Neue Vorschläge</th></tr></thead>
             <tbody>${runs
               .map(
-                (r) => `<tr><td class="nowrap">${esc(new Date(r.started_at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }))}</td>
+                (r) => `<tr><td class="nowrap">${esc(window.stackFormat.dateTime(r.started_at))}</td>
                   <td>${r.trigger === "taeglich" ? "täglich" : esc(r.started_by || "manuell")}</td>
                   <td>${RUN_STATUS[r.status] || esc(r.status)}${r.error ? `<div class="small muted">${esc(r.error)}</div>` : ""}</td>
                   <td class="num">${r.users_count}</td><td class="num">${r.subscriptions_count}</td><td class="num">${r.suggestions_created}</td></tr>`

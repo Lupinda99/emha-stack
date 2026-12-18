@@ -411,7 +411,8 @@ function externalLinkHtml(value) {
 
 function formatDateDe(dateStr) {
   if (!dateStr) return "";
-  return new Date(dateStr).toLocaleDateString("de-DE");
+  // Gemeinsamer Formatierer: TT.MM.JJJJ mit führender Null (nicht „5.11.2026“).
+  return window.stackFormat.date(dateStr);
 }
 
 // Same day-based severity coloring convention lookup.emha.app uses for SSL-Zertifikat expiry.

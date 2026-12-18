@@ -459,7 +459,7 @@ async function renderTakeoverView() {
                     <td>${escapeHtml(f.name)}</td>
                     <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="st-text st-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
                     <td>${f.rows}</td>
-                    <td>${f.seenAt ? escapeHtml(new Date(f.seenAt).toLocaleDateString("de-DE")) : "—"}</td>
+                    <td>${f.seenAt ? escapeHtml(window.stackFormat.date(f.seenAt)) : "—"}</td>
                     <td>${
                       meState.isAdmin && f.targetLocalId
                         ? `<button type="button" class="btn btn-ghost btn-sm takeover-btn" data-source="${f.localId}" data-target="${f.targetLocalId}">Datensätze übernehmen</button>`

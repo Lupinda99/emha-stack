@@ -549,7 +549,8 @@ function withoutColumnName(detail) {
 // Das Detail eines Verlaufseintrags (audit_log: action, detail) für Leute: ohne Feld-, Spalten- und Tabellennamen.
 function auditDetailText(row) {
   const action = String((row && row.action) || "");
-  const detail = String((row && row.detail) == null ? "" : row.detail);
+  // „gültig bis 2027-01-16“ (so gespeichert) liest sich im Verlauf als TT.MM.JJJJ.
+  const detail = String((row && row.detail) == null ? "" : row.detail).replace(/(gültig bis )(\d{4})-(\d{2})-(\d{2})\b/g, "$1$4.$3.$2");
   if (!detail) return detail;
   if (FIELD_CHANGE_ACTIONS.has(action)) return relabelFieldChange(detail);
   if (action === "secret-revealed" || action === "secret-copied") return withoutColumnName(detail);

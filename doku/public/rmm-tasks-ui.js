@@ -52,7 +52,7 @@ function renderTasksTool(panel, agent) {
     const q = state.filter.trim().toLowerCase();
     const list = state.items.filter((t) => !q || `${t.path} ${t.action} ${t.runAs} ${t.trigger}`.toLowerCase().includes(q));
     const failing = state.items.filter((t) => /^Fehler/.test(t.resultText)).length;
-    const fmt = (iso) => (iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–");
+    const fmt = (iso) => (iso ? window.stackFormat.dateTime(iso) : "–");
     panel.innerHTML = `
       <div class="toolbar">
         <input type="search" class="tool-search" aria-label="Aufgaben durchsuchen" placeholder="Name, Programm, Konto" value="${escapeHtml(state.filter)}">

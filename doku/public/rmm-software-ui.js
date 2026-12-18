@@ -421,7 +421,7 @@ const ADOPT_TYPES = ["PC", "Notebook", "Server", "Drucker", "Switch", "Router", 
 // Legt über die normale Geräte-Route ein Gerät an (Audit, Pflichtprüfungen wie beim Anlegen von Hand).
 async function adoptScannedDevice(agent, d, scan) {
   const suggestedName = (d.name || d.snmpName || "").split(".")[0] || d.ip;
-  const note = [`Gefunden per Netzwerksuche am ${new Date(scan.created_at).toLocaleDateString("de-DE")}`,
+  const note = [`Gefunden per Netzwerksuche am ${window.stackFormat.date(scan.created_at)}`,
     d.vendor ? `Hersteller laut MAC: ${d.vendor}` : "", d.snmpDescr ? `SNMP: ${d.snmpDescr}` : ""].filter(Boolean).join("\n");
   return rmmDialog(`
     <h2>Gerät übernehmen</h2>

@@ -50,7 +50,7 @@ function renderCertsTool(panel, agent) {
   function draw() {
     const q = state.filter.trim().toLowerCase();
     const list = state.items.filter((c) => !q || `${c.subject} ${c.issuer} ${c.friendlyName || ""} ${(c.dnsNames || []).join(" ")} ${c.thumbprint}`.toLowerCase().includes(q));
-    const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString("de-DE") : "–");
+    const fmt = (iso) => (iso ? window.stackFormat.date(iso) : "–");
     panel.innerHTML = `
       <div class="toolbar">
         <label class="sr-only" for="cert-store">Speicher</label>

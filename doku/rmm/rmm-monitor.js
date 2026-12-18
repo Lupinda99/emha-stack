@@ -62,7 +62,7 @@ function resetIntake(processStartedAt = new Date(), preStartLast) {
 }
 
 const SITE_ALERT_TITLE = "Standort offline";
-const berlinTime = (d) => new Date(d).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const berlinTime = (d) => new Date(d).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 
 // Sammelalarm je stillem Standort (P0-2, Szenario 13). Geöffnet nur, wenn dort wirklich ein
