@@ -147,7 +147,9 @@
   .label-row-wifi,
   .label-row-header[data-type="wifi"] {
     display: grid;
-    grid-template-columns: minmax(7rem, 1fr) minmax(11rem, 1.4fr) 8rem auto 44px;
+    /* Spalte 4 („versteckt“) fest statt auto: die Kopfzeile hat dort keinen Inhalt, sonst teilten Kopf und Zeilen
+       den Rest verschieden auf und „Passwort“ stünde ~30 px neben seinem Feld. */
+    grid-template-columns: minmax(7rem, 1fr) minmax(11rem, 1.4fr) 8rem minmax(max-content, 6rem) 44px;
     align-items: center;
   }
   .label-row.label-row-wifi > * { min-width: 0; }
