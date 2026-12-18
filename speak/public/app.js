@@ -627,6 +627,15 @@ function setResultHtml(items, { zipHref, withLanguage }) {
     </div>`;
 }
 
+// Feiertage/Zweisprachig behalten ihr breites Formular-Raster (kein .tool-input, das wäre eine Flex-Zeile): die zentrale
+// Regel „Eingabeknopf wird zweitrangig, solange das Ergebnis eine Hauptaktion zeigt“ greift dort nicht. Darum hier von
+// Hand, damit „Set erzeugen“ und „Als ZIP herunterladen“ nie gleichzeitig Hauptaktion sind.
+function syncSubmitEmphasis(btn, resultEl) {
+  const hasPrimary = !resultEl.hidden && !!resultEl.querySelector(".tool-result-actions > .btn-primary");
+  btn.classList.toggle("btn-primary", !hasPrimary);
+  btn.classList.toggle("btn-secondary", hasPrimary);
+}
+
 let lastObjectUrl = null;
 function fmtSize(bytes) {
   if (!Number.isFinite(bytes)) return "";
@@ -1139,6 +1148,7 @@ function renderFeiertageSection(panel) {
       stackDialog.fieldError(document.getElementById("holiday-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
+      syncSubmitEmphasis(btn, resultEl);
     }
   });
 
@@ -1308,6 +1318,7 @@ function renderZweisprachigSection(panel) {
       stackDialog.fieldError(document.getElementById("bilingual-form"), friendlyFetchError(err));
     } finally {
       btn.disabled = false;
+      syncSubmitEmphasis(btn, resultEl);
     }
   });
 }
@@ -1833,6 +1844,8 @@ function renderLibraryList() {
         <button type="button" class="btn btn-primary mt-2" id="nv-confirm-${item.id}">Neue Version erzeugen</button>
         <div id="nv-result-${item.id}"></div>`;
       panelEl.dataset.open = "1";
+      // Aufruf kommt aus dem Zeilenmenü (⋯), der Fokus läge sonst wieder auf ⋯ statt im neuen Textfeld.
+      document.getElementById(`nv-text-${item.id}`).focus();
       document.getElementById(`nv-confirm-${item.id}`).addEventListener("click", async () => {
         const text = document.getElementById(`nv-text-${item.id}`).value.trim();
         const resultEl = document.getElementById(`nv-result-${item.id}`);

@@ -137,7 +137,6 @@
 
 /* --- Musikbett-Auswahl (Erzeugen, Feiertage, Zweisprachig) -------------------- */
 .fold-music { margin: var(--space-3) 0; }
-.fold-music > summary { color: var(--accent); }
 .fold-music .hint { margin: var(--space-2) 0; }
 .fold-music label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-2) 0 5px; }
 .fold-music select, .fold-music input { width: 100%; }
@@ -156,4 +155,10 @@
 @media (max-width: 640px) {
   #music-file { font-size: 16px; }
   .pause-insert-row .btn { min-height: 44px; }
+}
+/* Zeilenmenü „⋯“ der Aussprache-Tabelle (dort lag vorher eine Schaltfläche „Löschen“): auf der Handy-Karte setzt die
+   Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c, Gewicht 0,3,2) die zentrale 44-px-Breite zurück – hier mit
+   Gewicht 0,4,2 wieder 44 × 44 px. */
+@media (max-width: 640px), (pointer: coarse) {
+  .data-table tbody td.row-menu-cell > .btn-icon.row-menu-btn { min-width: 44px; min-height: 44px; }
 }
