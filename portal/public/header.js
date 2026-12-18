@@ -17,7 +17,29 @@
   // Sie-Fassung der Fehlertexte (friendlyFetchError): <html data-formal> auf jeder Portalseite, shared/dialog.js wählt sie.
 
   const name = brandName();
-  window.portalBrand = Object.freeze({ name });
+
+  // Titelschema „<Seitentitel> · <Marke>“ (Playbook 7f): /shared/links.js (stack.pageTitle) steht dem Portal nicht zur Verfügung,
+  // deshalb dieselbe Regel hier. Die Seiten setzen ihren Titel wie bisher (statisch im Markup oder per document.title = …);
+  // header.js hängt die Marke an, auch bei später gesetzten Titeln – nie doppelt, ohne Marke bleibt der Titel unverändert.
+  function pageTitle(title) {
+    const t = String(title == null ? "" : title).replace(/\s+/g, " ").trim();
+    if (!name) return t;
+    if (!t) return name;
+    if (t === name || t.endsWith(" · " + name)) return t;
+    return t + " · " + name;
+  }
+  window.portalBrand = Object.freeze({ name, pageTitle });
+  if (typeof document.querySelector === "function" && typeof MutationObserver === "function") {
+    const titleEl = document.querySelector("title");
+    const apply = () => {
+      const next = pageTitle(document.title);
+      if (next && next !== document.title) document.title = next;
+    };
+    if (titleEl) {
+      apply();
+      new MutationObserver(apply).observe(titleEl, { childList: true, characterData: true, subtree: true });
+    }
+  }
 
   document.querySelectorAll("[data-brand=\"name\"]").forEach((node) => { node.textContent = name; });
 
