@@ -2921,11 +2921,14 @@ function ticketChangedText(p) {
 
 // Verlaufstexte der Alarm-Ereignisse (lib/alerts.js) und der Portal-Aktionen (lib/portal-internal.js).
 // test/event-texts.test.js gleicht jede Ereignisart, die der Server anlegen kann, mit eventTextFor ab.
-const ALERT_SOURCE_WORDS = { status: "Monitoring", "doku-rmm": "Dokumentation (RMM)", lookup: "Watchlist", sammel: "Sammelticket" };
-// Melder-Namen, die Alarm-Tickets früher mit Kürzel gespeichert haben: nur Anzeige, die Daten bleiben.
-const LEGACY_REPORTER_WORDS = { "Monitoring (status)": "Monitoring", "RMM (doku)": "Dokumentation (RMM)", "Watchlist (lookup)": "Watchlist" };
+const ALERT_SOURCE_WORDS = { status: "Monitoring", "doku-rmm": "Dokumentation", lookup: "Watchlist", sammel: "Sammelticket" };
+// Melder-Namen, die Alarm-Tickets früher mit Kürzel („<Name> (<Kürzel>)“) oder als „Dokumentation (RMM)“ gespeichert haben:
+// nur Anzeige, die Daten bleiben. Das Kürzel in der Klammer bestimmt die Quelle.
+const LEGACY_REPORTER_RE = /^(?:Monitoring|RMM|Dokumentation|Watchlist) \((status|doku|lookup|RMM)\)$/;
+const LEGACY_REPORTER_SOURCE = { status: "status", doku: "doku-rmm", RMM: "doku-rmm", lookup: "lookup" };
 function reporterShown(name) {
-  return LEGACY_REPORTER_WORDS[name] || name;
+  const m = LEGACY_REPORTER_RE.exec(String(name || ""));
+  return m ? ALERT_SOURCE_WORDS[LEGACY_REPORTER_SOURCE[m[1]]] : name;
 }
 const ALERT_SEVERITY_WORDS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
 function alertEventSuffix(p) {
@@ -5932,7 +5935,7 @@ function alertSettingsHtml(a) {
   if (!a) return "";
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
-      ${introTextHtml("Monitoring, die Dokumentation (RMM) und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist.", "Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.")}
+      ${introTextHtml("Monitoring, die Dokumentation und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist.", "Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.")}
       <p>${a.intake ? '<span class="st-text st-ok is-quiet">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>

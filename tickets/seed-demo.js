@@ -892,7 +892,7 @@ function seedRecurrence(db, { contractsByCustomer, now, dryRun, summary }) {
       if (!dryRun && link) {
         const [first, ...again] = a.firedDaysAgo.map((d) => now - d * DAY);
         db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES ('Alarm', 50, 1, ?)").run(now);
-        const id = create(a, { createdAt: first, status: "offen", category: "Alarm", source: "monitoring", assignee: null, reporter: { name: "RMM (doku)", email: null }, hidden: true });
+        const id = create(a, { createdAt: first, status: "offen", category: "Alarm", source: "monitoring", assignee: null, reporter: { name: "Dokumentation", email: null }, hidden: true });
         db.prepare(
           `INSERT INTO ticket_alerts (ticket_id, source, external_id, grouped, severity, title, ref_label, url, state, fire_count, first_at, last_at, active)
            VALUES (?, 'doku-rmm', ?, 0, 'warning', ?, ?, NULL, 'firing', ?, ?, ?, 1)`

@@ -97,9 +97,13 @@ test("Der Rückfall zeigt nie den rohen Schlüssel", () => {
 test("Alarm- und Portal-Ereignisse lesen sich auf Deutsch", () => {
   const consts = appJs.slice(appJs.indexOf("const ALERT_SOURCE_WORDS"), appJs.indexOf("function eventTextFor("));
   const sandbox = {};
-  vm.runInNewContext(`${consts}\n${eventTextBody()}\nthis.eventTextFor = eventTextFor;`, sandbox);
+  vm.runInNewContext(`${consts}\n${eventTextBody()}\nthis.eventTextFor = eventTextFor; this.reporterShown = reporterShown;`, sandbox);
   const text = (kind, payload) => sandbox.eventTextFor({ kind, payload });
-  assert.equal(text("alarm", { quelle: "doku-rmm", alarm: "check:1:device:512", schwere: "error" }), "Alarm eingegangen (Quelle Dokumentation (RMM), Schwere Fehler)");
+  assert.equal(text("alarm", { quelle: "doku-rmm", alarm: "check:1:device:512", schwere: "error" }), "Alarm eingegangen (Quelle Dokumentation, Schwere Fehler)");
+  // Alte Melder-Namen bleiben lesbar (nur Anzeige): mit Kürzel oder als „Dokumentation (RMM)“ gespeichert.
+  for (const [alt, neu] of [["Monitoring (status)", "Monitoring"], ["RMM (doku)", "Dokumentation"], ["Watchlist (lookup)", "Watchlist"], ["Dokumentation (RMM)", "Dokumentation"], ["Max Muster", "Max Muster"]]) {
+    assert.equal(sandbox.reporterShown(alt), neu, alt);
+  }
   assert.match(text("alarm_erneut", { quelle: "status", anzahl: 3 }), /^Alarm erneut ausgelöst \(3×\), Quelle Monitoring/);
   assert.match(text("alarm_erholt", { quelle: "lookup" }), /^Alarm hat sich erholt/);
   assert.match(text("alarm_aufgeloest", { quelle: "doku-rmm" }), /^Alarm wurde aufgelöst/);
