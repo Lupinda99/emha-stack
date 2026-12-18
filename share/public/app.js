@@ -655,7 +655,7 @@ function renderStaged() {
       (f, i) => `<li${isTooBig(f) ? ' class="st-crit"' : ""}>
         <span class="file-queue-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
         <span class="file-queue-size">${isTooBig(f) ? `✕ zu groß (max. ${formatSize(maxFileSize())})` : formatSize(f.size)}</span>
-        <button type="button" class="btn-icon" data-remove-staged="${i}" aria-label="${escapeHtml(f.name)} aus der Auswahl entfernen" title="Entfernen">${stackIcon("close", 14)}</button>
+        <button type="button" class="btn-icon is-outlined is-touch" data-remove-staged="${i}" aria-label="${escapeHtml(f.name)} aus der Auswahl entfernen" title="Entfernen">${stackIcon("close", 14)}</button>
       </li>`
     )
     .join("");
@@ -723,7 +723,7 @@ function wireDropTargets() {
 function rowStatusText(r) {
   if (r.state === "fertig") return "✓ fertig";
   if (r.state === "fehler") return `✕ Fehler: ${r.error}`;
-  if (r.state === "läuft") return `${r.pct}%${r.speed ? " · " + r.speed : ""}`;
+  if (r.state === "läuft") return `${r.pct}%${r.speed ? " · " + r.speed : ""}${r.eta ? " · " + r.eta : ""}`;
   return "wartet";
 }
 function resultNote(r) {
@@ -733,7 +733,7 @@ function resultNote(r) {
     return `Dateien werden hochgeladen (${at >= 0 ? at + 1 : r.rows.length} von ${r.rows.length}). Bitte diese Seite offen lassen — der Link ist erst danach vollständig.`;
   }
   if (failed) {
-    return `✕ ${plural(failed, "Datei", "Dateien")} konnte${failed === 1 ? "" : "n"} nicht hochgeladen werden. Die Freigabe besteht bereits; Empfänger sehen nur die angekommenen Dateien. Erneut versuchen, oder die Freigabe unten in der Liste in den Papierkorb legen.`;
+    return `✕ ${plural(failed, "Datei", "Dateien")} konnte${failed === 1 ? "" : "n"} nicht hochgeladen werden. Die Freigabe besteht bereits; Empfänger sehen nur die angekommenen Dateien. Erneut versuchen, oder die Freigabe unten in der Liste über „⋯“ in den Papierkorb legen.`;
   }
   if (r.rows.length) return `✓ ${plural(r.rows.length, "Datei", "Dateien")} hochgeladen. Der Link ist bereit.`;
   if (r.kind === "send") return "Die Freigabe hat noch keine Dateien. Dateien kannst du unten in der Liste über „Weitere Dateien hinzufügen“ ergänzen.";
@@ -780,7 +780,24 @@ function renderCreateResult() {
   const copyBtn = document.getElementById("copy-new-link-btn");
   copyBtn.addEventListener("click", () => stackCopy(copyBtn, () => document.getElementById("new-link-input").value, { announce: "Link kopiert" }));
   const retry = document.getElementById("retry-upload-btn");
-  if (retry) retry.addEventListener("click", () => runCreateUploads(r));
+  if (retry) retry.addEventListener("click", () => retryCreateUploads(r));
+}
+
+// „Erneut hochladen“ sperrt wie das Anlegen den Knopf „Freigabe erstellen“: sonst könnte während der Wiederholung
+// eine zweite Freigabe angelegt werden, deren Ergebnis das laufende überdeckt (Fortschritt und Warnung beim
+// Verlassen gingen verloren).
+async function retryCreateUploads(r) {
+  if (creating) return;
+  creating = true;
+  const btn = document.getElementById("create-share-btn");
+  if (btn) btn.disabled = true;
+  try {
+    await runCreateUploads(r);
+  } finally {
+    creating = false;
+    const again = document.getElementById("create-share-btn");
+    if (again) again.disabled = false;
+  }
 }
 
 async function runCreateUploads(r) {
@@ -792,6 +809,7 @@ async function runCreateUploads(r) {
     row.state = "läuft";
     row.pct = 0;
     row.speed = "";
+    row.eta = "";
     renderCreateResult();
     try {
       await uploadFileChunked(row.file, {
@@ -801,6 +819,7 @@ async function runCreateUploads(r) {
         onProgress: ({ loaded, total, bytesPerSec }) => {
           row.pct = Math.round((loaded / total) * 100);
           row.speed = formatSpeed(bytesPerSec);
+          row.eta = formatEta(loaded, total, bytesPerSec); // Restzeit wie im alten Ablauf
           const el = document.getElementById("create-result");
           const li = el && el.querySelector(`.tool-file[data-i="${r.rows.indexOf(row)}"]`);
           if (li) {
