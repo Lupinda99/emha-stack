@@ -1422,8 +1422,11 @@ async function loadEvents(id, app = "") {
     const subject = e.subject && e.subject.label
       ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}">${escapeHtml(e.subject.label)}</a>` : ` ${escapeHtml(e.subject.label)}`)
       : "";
-    const who = e.actor && e.actor.name ? ` <span class="muted">· ${escapeHtml(e.actor.name)}</span>` : "";
-    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${toneHtml} ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.appLabel || e.app)}</span></span></li>`;
+    // Meldet eine App selbst (Akteur = Dienst, Name = Kürzel), steht nur ihr Anzeigename da – einmal, nicht „tickets · Service Desk“.
+    const appShown = e.appLabel || window.stack.appName(e.app);
+    const actorName = e.actor && e.actor.name ? (e.actor.kind === "user" ? e.actor.name : window.stack.appName(e.actor.name)) : "";
+    const who = actorName && actorName !== appShown ? ` <span class="muted">· ${escapeHtml(actorName)}</span>` : "";
+    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${toneHtml} ${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(appShown)}</span></span></li>`;
   }).join("")}</ul>`;
 }
 
