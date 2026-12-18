@@ -99,7 +99,7 @@ test("Alarm- und Portal-Ereignisse lesen sich auf Deutsch", () => {
   const sandbox = {};
   vm.runInNewContext(`${consts}\n${eventTextBody()}\nthis.eventTextFor = eventTextFor;`, sandbox);
   const text = (kind, payload) => sandbox.eventTextFor({ kind, payload });
-  assert.equal(text("alarm", { quelle: "doku-rmm", alarm: "check:1:device:512", schwere: "error" }), "Alarm eingegangen (Quelle RMM (doku), Schwere Fehler)");
+  assert.equal(text("alarm", { quelle: "doku-rmm", alarm: "check:1:device:512", schwere: "error" }), "Alarm eingegangen (Quelle Dokumentation (RMM), Schwere Fehler)");
   assert.match(text("alarm_erneut", { quelle: "status", anzahl: 3 }), /^Alarm erneut ausgelöst \(3×\), Quelle Monitoring/);
   assert.match(text("alarm_erholt", { quelle: "lookup" }), /^Alarm hat sich erholt/);
   assert.match(text("alarm_aufgeloest", { quelle: "doku-rmm" }), /^Alarm wurde aufgelöst/);

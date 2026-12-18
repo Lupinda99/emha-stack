@@ -2913,7 +2913,12 @@ function ticketChangedText(p) {
 
 // Verlaufstexte der Alarm-Ereignisse (lib/alerts.js) und der Portal-Aktionen (lib/portal-internal.js).
 // test/event-texts.test.js gleicht jede Ereignisart, die der Server anlegen kann, mit eventTextFor ab.
-const ALERT_SOURCE_WORDS = { status: "Monitoring (status)", "doku-rmm": "RMM (doku)", lookup: "Watchlist (lookup)", sammel: "Sammelticket" };
+const ALERT_SOURCE_WORDS = { status: "Monitoring", "doku-rmm": "Dokumentation (RMM)", lookup: "Watchlist", sammel: "Sammelticket" };
+// Melder-Namen, die Alarm-Tickets früher mit Kürzel gespeichert haben: nur Anzeige, die Daten bleiben.
+const LEGACY_REPORTER_WORDS = { "Monitoring (status)": "Monitoring", "RMM (doku)": "Dokumentation (RMM)", "Watchlist (lookup)": "Watchlist" };
+function reporterShown(name) {
+  return LEGACY_REPORTER_WORDS[name] || name;
+}
 const ALERT_SEVERITY_WORDS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
 function alertEventSuffix(p) {
   const parts = [];
@@ -3456,7 +3461,7 @@ async function renderTicketDetail(id) {
         <section class="card side-card" data-fold="side-details"${handyFold} aria-labelledby="h-details">
           <div class="card-head"><h2 class="card-title" id="h-details">Details</h2>${can("tickets.bearbeiten") ? `<button type="button" class="btn btn-ghost btn-sm no-print" id="m-edit" title="Titel, Melder, Kategorie, Fälligkeit und mehr bearbeiten">${EDIT_ICON} Bearbeiten</button>` : ""}</div>
           <dl class="kv-list">
-            <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd>
+            <dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(reporterShown(t.reporterName)) : '<span class="is-empty">—</span>'}</span></dd>
             <dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd>
             ${t.contactPhones ? `<dt>Telefon</dt><dd>${t.contactPhones.phone ? telLinkHtml(t.contactPhones.phone, t.contactPhones.phoneHref) : ""}${t.contactPhones.phone && t.contactPhones.mobile ? "<br>" : ""}${t.contactPhones.mobile ? `${telLinkHtml(t.contactPhones.mobile, t.contactPhones.mobileHref)} <span class="muted">(mobil)</span>` : ""}</dd>` : ""}
             <dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd>
@@ -5919,7 +5924,7 @@ function alertSettingsHtml(a) {
   if (!a) return "";
   return `<section class="card admin-sec" data-sec="alerts">
       <h2>Alarme als Tickets</h2>
-      <p class="muted">Monitoring (status), RMM (doku) und die Watchlist (lookup) legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
+      <p class="muted">Monitoring, die Dokumentation (RMM) und die Watchlist legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
       <p>${a.intake ? '<span class="st-text st-ok">✓ Eingang bereit</span>' : '<span class="st-text st-none">– Eingang aus</span> <span class="muted">(Die Administration muss die Verbindung zu Monitoring und RMM einrichten. Die Schritte stehen im Handbuch unter „Einstellungen“.)</span>'}</p>
       <form id="alerts-form" class="stack">
         <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>

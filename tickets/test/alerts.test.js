@@ -108,7 +108,7 @@ test("firing legt ein Ticket an: Kunde, Kategorie Alarm, Quelle monitoring, Prio
 
   const detail = await call("GET", `/api/tickets/${t.id}`);
   assert.equal(detail.data.alerts.length, 1);
-  assert.equal(detail.data.alerts[0].sourceLabel, "RMM (doku)");
+  assert.equal(detail.data.alerts[0].sourceLabel, "Dokumentation (RMM)");
   assert.equal(detail.data.alerts[0].state, "firing");
   assert.equal(detail.data.alerts[0].url, "https://doku.example.test/#/rmm/alarme?alert=11");
 });
