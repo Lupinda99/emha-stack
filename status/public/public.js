@@ -75,7 +75,9 @@ function overallHtml(data, maintenanceActive) {
     level = "ok"; mark = "✓"; text = data.monitors.length === 1 ? "Der Dienst ist betriebsbereit." : "Alle Dienste sind betriebsbereit.";
   }
   const st = level === "danger" ? "st-crit" : level === "warn" ? "st-warn" : level === "none" ? "st-none" : "st-ok";
-  return `<div class="callout callout-${level === "none" ? "ok" : level} status-overall ${st}" role="status"><strong class="st-text ${st}"><span aria-hidden="true">${mark}</span> ${escapeHtml(text)}</strong></div>`;
+  // „Noch unbekannt“ bekommt die neutrale Hinweiskarte, nicht die grüne – Grün hieße „in Ordnung“.
+  const box = level === "none" ? "callout" : `callout callout-${level}`;
+  return `<div class="${box} status-overall ${st}" role="status"><strong class="st-text ${st}"><span aria-hidden="true">${mark}</span> ${escapeHtml(text)}</strong></div>`;
 }
 
 function legendHtml() {
