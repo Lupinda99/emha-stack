@@ -125,6 +125,10 @@ test("Kundenliste (SQL): devices_total zählt dieselben Zeilen wie der Reiter Ge
   assert.match(block, /FROM general_devices g WHERE g\.customer_id = c\.id/, "Doku-Geräte");
   assert.match(block, /FROM devices d JOIN racks r ON r\.id = d\.rack_id[\s\S]*gd2\.linked_device_id = d\.id::text/, "Schrankgeräte ohne Doku-Datensatz");
   assert.match(block, /FROM rmm_agents a2[\s\S]*a2\.general_device_id IS NULL AND a2\.status NOT IN \('revoked', 'disabled'\)/, "Agenten ohne Gerät");
+  // Agenten ohne Gerät nur mit rmm.view, wie am Reiter (includeAlarme): Schlussreview W3.
+  assert.match(risks, /const withAgents = [^\n]*hasPermission\(req, "rmm\.view"\)/);
+  assert.match(block, /\$\{withAgents \? `\+ \(SELECT count\(\*\)::int FROM rmm_agents a2/);
+  assert.match(tabs, /\$\{includeAlarme \? `, \(SELECT count\(\*\)::int FROM rmm_agents a WHERE/);
   for (const frag of ["gd2.linked_device_id = d.id::text", "a.general_device_id IS NULL", "a.status NOT IN ('revoked', 'disabled')"]) {
     assert.ok(tabs.includes(frag), `customer-tab-counts.js: ${frag}`);
   }

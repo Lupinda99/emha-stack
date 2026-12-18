@@ -32,7 +32,7 @@ const NAME_LIMIT_BODY = { error: "Zu viele Namensänderungen in kurzer Zeit. Ver
 
 module.exports = function register(app, deps) {
   const { SERVICE_READY, CUSTOMERS_URL, CustomersUnavailableError, UPLOAD_DIR, currentUser,
-    deleteAttachmentsFor, isAdminReq, logAudit, pool, requirePermission, sync } = deps;
+    deleteAttachmentsFor, hasPermission, isAdminReq, logAudit, pool, requirePermission, sync } = deps;
   // Kunden anlegen/umbenennen wirkt zentral im ganzen Stack — dafür gelten die Rechte des Kundenstamms,
   // nicht nur doku.write (Audit C9; wie der Kunden-Starter, lib/starter-run.js).
   const centralPermission = createCentralPermission(deps);
@@ -99,6 +99,9 @@ module.exports = function register(app, deps) {
   // soll sofort da sein, die Risikozeile darf nachwachsen. Sie liefert nur Zahlen und Zeitpunkte —
   // kein Gerätename, kein Feldwert, kein Geheimnis.
   app.get("/api/customer-risks", async (req, res) => {
+    // Agenten ohne Gerät zählen nur mit rmm.view mit – wie der Reiter Geräte (computeTabCounts, includeAlarme), sonst
+    // nennte die Liste wieder eine andere Zahl als der Reiter (Schlussreview W3).
+    const withAgents = typeof hasPermission === "function" ? hasPermission(req, "rmm.view") : true;
     const { rows } = await pool.query(
       `SELECT c.id,
             (SELECT count(*)::int FROM rmm_agents a
@@ -115,8 +118,8 @@ module.exports = function register(app, deps) {
               + (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
                   WHERE r.customer_id = c.id
                     AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = c.id AND gd2.linked_device_id = d.id::text))
-              + (SELECT count(*)::int FROM rmm_agents a2
-                  WHERE a2.customer_id = c.id AND a2.general_device_id IS NULL AND a2.status NOT IN ('revoked', 'disabled'))
+              ${withAgents ? `+ (SELECT count(*)::int FROM rmm_agents a2
+                  WHERE a2.customer_id = c.id AND a2.general_device_id IS NULL AND a2.status NOT IN ('revoked', 'disabled'))` : ""}
                                                                                                      AS devices_total,
             (SELECT count(*)::int FROM rmm_alerts al
               WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged'))                  AS open_alerts,
