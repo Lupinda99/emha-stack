@@ -2,7 +2,8 @@
    .btn/.btn-icon/.badge/.data-table/.dialog-card kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-#view, #main { padding: var(--space-5) var(--space-4); }
+/* Seitenrand und Kopfabstand kommen aus tokens.css (main); eine eigene Polsterung ließ die Überschrift höher stehen als in
+   Dateiversand und Passwörter (Live-Prüfung Welle 3). */
 
 .lede { margin-bottom: var(--space-6); }
 .lede h1 { font-size: var(--fs-xl); margin: 0 0 var(--space-1); }
@@ -33,6 +34,9 @@
   align-items: start;
 }
 .manage-block h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
+/* Felder und Knöpfe eines Blocks stehen mit demselben Abstand untereinander wie im Anlegen-Formular (stack); ohne ihn klebte
+   „Übernehmen“ am Passwortfeld. */
+.manage-block > :where(.field, .field-row, .actions, .input-with-actions, .switch-line, .check, .table-wrap) { margin-top: var(--space-3); }
 .manage-block .hint { margin: 0 0 var(--space-3); }
 @media (max-width: 900px) {
   .manage-grid { grid-template-columns: 1fr; }
@@ -74,4 +78,10 @@
 @media (max-width: 640px), (pointer: coarse) {
   /* Gewicht 0,4,2: die Kartenregel „[data-label] > * { min-width: 0 }“ (tokens.css 7c) würde die Breite sonst zurücksetzen. */
   .sites-list tbody td.row-menu-cell > .btn-icon.delete-btn { min-width: 44px; min-height: 44px; }
+}
+
+/* Kopieren-Zeichen hinter dem Link: am Handy/mit Finger ebenfalls 44 px, sonst traf der Finger knapp darunter schon die Zeile
+   der nächsten Website (Live-Prüfung Welle 3). Gewicht wie beim Papierkorb-Knopf oben. */
+@media (max-width: 640px), (pointer: coarse) {
+  .sites-list tbody td[data-card] .link-cell > .btn-icon.copy-text-btn { min-width: 44px; min-height: 44px; }
 }

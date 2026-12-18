@@ -221,6 +221,9 @@
           if (!loaded) throw Object.assign(new Error(TEXT.nothing), { nothing: true });
           return new Blob([loaded], { type: "text/plain" });
         });
+        // Das Versprechen geht an ClipboardItem; lehnt der Browser clipboard.write ab, bevor er es liest (Chrome bei leerem
+        // Wert), blieb seine Ablehnung unbehandelt und löste einen pageerror aus – behandelt wird sie unten über write()/await.
+        blob.catch(() => {});
         try {
           await nav.clipboard.write([new root.ClipboardItem({ "text/plain": blob })]);
           return;

@@ -332,3 +332,21 @@ test("Grundregeln: 30 s, Live-Region vorab, keine eigene Zeichnung", () => {
   assert.doesNotMatch(src, /<svg viewBox/);
   delete global.document; delete global.stackDialog; delete global.stackIcon;
 });
+
+test("stackCopy: leerer Wert über ClipboardItem meldet „nichts zu kopieren“ ohne unbehandelte Ablehnung (share „Passwort kopieren“)", async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // Wie Chrome: clipboard.write lehnt ab, ohne das Versprechen des ClipboardItem je zu lesen.
+    const { mod, errors } = setup({ clipboard: { write: async () => { throw Object.assign(new Error("Document is not focused."), { name: "NotAllowedError" }); } } });
+    global.ClipboardItem = function ClipboardItem(items) { this.items = items; };
+    assert.equal(await mod.stackCopy(fakeEl("BUTTON"), () => ""), false);
+    assert.equal(errors[0], mod.TEXT.nothing);
+    await wait(30);
+    assert.deepEqual(unhandled.map((e) => e && e.message), [], "keine unbehandelte Ablehnung (pageerror)");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    delete global.ClipboardItem;
+  }
+});

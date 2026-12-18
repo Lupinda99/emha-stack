@@ -3448,6 +3448,11 @@ button.row-link {
   }
   :where(.card) { --scroll-fade: var(--card); }
   :where(.segmented) { --scroll-fade: var(--card); }
+  /* Segmentleiste (dashboard Apps-Filter): die Beschriftungen stehen eng am Rand, bei 2rem blendete der Verlauf nur
+     ein, zwei Buchstaben ab und wirkte wie ein harter Anschnitt („vice & Prozesse“, Live-Prüfung Welle 3). Breiter und
+     früher deckend – beidseitig gleich. */
+  .segmented[data-scroll-more~="end"]::after { flex-basis: 3rem; margin-left: calc(-3rem - var(--scroll-gap, 0px)); background: linear-gradient(to right, transparent, var(--scroll-fade, var(--card)) 70%); }
+  .segmented[data-scroll-more~="start"]::before { flex-basis: 3rem; margin-right: calc(-3rem - var(--scroll-gap, 0px)); background: linear-gradient(to left, transparent, var(--scroll-fade, var(--card)) 70%); }
 
   /* Karten aus Tabellen (.is-cards, von Hand oder von mobile.js gesetzt):
      Die Zelle mit dem Zeilenlink ist der Titel der Karte — ohne Beschriftung,

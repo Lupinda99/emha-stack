@@ -18,6 +18,7 @@
 
 .actions { margin-top: var(--space-5); display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 #absence-now { margin: var(--space-3) 0; }
+.actions + .hint { margin-top: var(--space-3); }
 
 /* Ereignistabelle der Benachrichtigungen (wie in settings „Mein Konto"). */
 .notify-table .group-row th {

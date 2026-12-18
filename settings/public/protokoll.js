@@ -39,17 +39,64 @@
     "chat.channel.import": "Kanal aus einer App übernommen", "handbuch.revision": "Handbuch geändert", abgerechnet: "Abgerechnet",
     "pruefung.ssl": "SSL-Prüfung", "pruefung.emailsec": "E-Mail-Sicherheitsprüfung", "pruefung.full": "Vollständige Prüfung",
   };
+  // doku liefert die Handlung des Prüfprotokolls (doku/lib/rmm-overview-text.js AUDIT_ACTION, hier mit großem Anfang und mit
+  // dem Gegenstand im Wort); der Abgleich steht in scripts/test/design-w3-protokoll.test.js.
+  const DOKU_ACTION = {
+    created: "Angelegt", create: "Angelegt", updated: "Geändert", update: "Geändert", deleted: "Gelöscht", delete: "Gelöscht",
+    exported: "Exportiert", export: "Exportiert", error: "Fehlgeschlagen", enrolled: "Registriert", received: "Eingegangen",
+    reviewed: "Geprüft", discarded: "Verworfen", msi_downloaded: "Installationspaket geladen", deregistered: "Abgemeldet",
+    revoked: "Widerrufen", restored: "Wiederhergestellt", purged: "Endgültig gelöscht", archive: "Archiviert", retired: "Außer Dienst genommen",
+    quarantined: "In Quarantäne gesetzt", linked: "Verknüpft", approved: "Freigegeben", declined: "Abgelehnt", deferred: "Zurückgestellt",
+    reset: "Zurückgesetzt", replace: "Ersetzt", reopen: "Wieder geöffnet", "role-set": "Rolle gesetzt", scan: "Suche gestartet",
+    "remote-revoke": "Fernsteuerung entzogen", "patch-held": "Update zurückgehalten", "patch-hold-lifted": "Update-Halt aufgehoben",
+    "credential-rotated": "Zugangsschlüssel erneuert", "override-set": "Ausnahme gesetzt", "override-removed": "Ausnahme entfernt",
+    "reboot-requested": "Neustart angefragt", "reboot-cancelled": "Neustart abgebrochen", "maintenance-started": "Wartung gestartet",
+    "maintenance-ended": "Wartung beendet", "maintenance-series-created": "Wartungsserie angelegt", "maintenance-series-ended": "Wartungsserie beendet",
+    "maintenance-series-updated": "Wartungsserie geändert", "maintenance-series-deleted": "Wartungsserie gelöscht",
+    "job-started": "Job gestartet", "job-paused": "Job pausiert", "job-cancelled": "Job abgebrochen",
+    "incident-opened": "Vorfall eröffnet", "incident-closed": "Vorfall abgeschlossen", "incident-release": "Vorfall: Gerät freigegeben",
+    "incident-isolate": "Vorfall: Gerät isoliert", "incident-evidence": "Vorfall: Beweis gesichert", "incident-duties-assessed": "Vorfall: Pflichten bewertet",
+    "incident-duty-logged": "Vorfall: Pflicht vermerkt", "incident-rollback-script": "Vorfall: Rückrollskript",
+    "hold-create": "In Bedenkzeit gestellt", "hold-cancel": "In der Bedenkzeit abgebrochen", "hold-release": "Nach der Bedenkzeit ausgeführt",
+    "uninstall-started": "Deinstallation gestartet", "laps-rotated": "Admin-Kennwort erneuert", "rollout-stopped": "Verteilung gestoppt",
+    "rollout-released": "Verteilung freigegeben", "template-applied": "Vorlage angewendet", "library-version-adopted": "Bibliotheksversion übernommen",
+    "adopted-from-library": "Aus der Bibliothek übernommen", "version-published": "Version veröffentlicht", published: "Veröffentlicht",
+    "suggestion-accepted": "Vorschlag übernommen", "suggestion-ignored": "Vorschlag ignoriert", "link-suggested": "Verknüpfung vorgeschlagen",
+    "reenroll-requested": "Neuanmeldung angefordert", "mass-power": "Massen-Neustart", "cpe-mapped": "Software zugeordnet", "cpe-ignored": "Software ausgeschlossen",
+    "bedenkzeit-on": "Bedenkzeit eingeschaltet", "alert-noted": "Alarm: Notiz ergänzt", "alert-ticket": "Alarm: Ticket angelegt", "help-requested": "Hilfe angefordert",
+    "secret-revealed": "Kennwort angesehen", "secret-copied": "Kennwort kopiert", trashed: "In den Papierkorb gelegt", merged: "Zusammengeführt",
+    unlinked: "Verknüpfung gelöst", imported: "Importiert", "revoke-agents": "Agenten gesperrt", denied: "Abgelehnt", "enroll-denied": "Registrierung abgelehnt",
+    "alert-reopened": "Alarm wieder geöffnet", "alert-escalated": "Alarm eskaliert", "alert-suppressed": "Alarm unterdrückt", "alert-ticket-failed": "Alarm: Ticket fehlgeschlagen",
+    "alert-opened": "Alarm geöffnet", "alert-acknowledged": "Alarm bestätigt", "alert-resolved": "Alarm aufgelöst", "alert-escalation-stage": "Alarm: Eskalationsstufe",
+    "remote-session": "Fernsteuerung", "command-created": "RMM-Befehl angelegt", "command-cancelled": "RMM-Befehl abgebrochen", "command-cancel-result": "Befehl: Abbruch gemeldet",
+    "command-success": "RMM-Befehl erledigt", "command-failed": "RMM-Befehl fehlgeschlagen", "command-warning": "RMM-Befehl mit Warnung erledigt", "command-expired": "RMM-Befehl abgelaufen",
+    "update-installed": "Agent-Update installiert", "update-failed": "Agent-Update fehlgeschlagen",
+    "signing-key-added": "Signierschlüssel registriert", "signing-key-revoked": "Signierschlüssel widerrufen", "trustlist-uploaded": "Vertrauensliste hochgeladen",
+    "command-signed": "RMM-Befehl signiert", "command-unsigned": "RMM-Befehl ohne Signatur freigegeben", "signature-rejected": "Signatur abgelehnt", "version-signed": "Version signiert",
+    // Datenübernahme der Agenten und Betrieb im Hintergrund.
+    "intake-restart": "Eingang neu gestartet", "intake-gap": "Lücke im Eingang erkannt", "intake-restored": "Eingang wiederhergestellt",
+    "automation-run-started": "Automatik gestartet", "canary-triggered": "Köder-Datei ausgelöst", "check-disabled": "Check ausgeschaltet",
+    "decommission-completed": "Außerbetriebnahme abgeschlossen", "decommission-uninstall": "Außerbetriebnahme: Deinstallation",
+    "mesh-grant-closed": "Fernsteuerungs-Freigabe beendet", "mesh-reset-stuck": "Fernsteuerung: Zurücksetzen hängt",
+    "mesh-share-stuck": "Fernsteuerung: Freigabe hängt", "mesh-share-uncheckable": "Fernsteuerung: Freigabe nicht prüfbar",
+    "mesh-user-deleted": "Fernsteuerungs-Benutzer gelöscht", "mesh-user-stuck": "Fernsteuerungs-Benutzer hängt",
+    "rotation-cleared": "Kennwort-Erneuerung erledigt", "rotation-flagged": "Kennwort-Erneuerung vorgemerkt", "rotation-stalled": "Kennwort-Erneuerung ins Stocken geraten",
+    "offboarding-complete": "Ausscheiden abgeschlossen", "responsible-adopted": "Zuständigkeit übernommen", "link-conflict": "Verknüpfung widerspricht sich",
+    "conflict-kept": "Abweichung beibehalten", "m365-accepted": "Microsoft-365-Vorschlag übernommen", "m365-ignored": "Microsoft-365-Vorschlag ignoriert",
+    "m365-sync": "Microsoft 365 abgeglichen", seeded: "Demo-Daten angelegt",
+  };
   // Je App, wo ein Schlüssel dort etwas anderes heißt als allgemein (Schlussreview W3). customers liefert den Bereich der
   // Kundenakte (changes.kind), keine Tat und keinen Urheber: „automatik“ = jemand hat die Automatik-Einstellungen geändert,
-  // „portal“ = das Team hat Portal-Felder geändert, „system“ = alte Einträge ohne Bereich, „kunde“/„kontakt“ auch Anlegen,
+  // „portal“ = das Team hat Portal-Felder geändert, „system“ = ältere Einträge, deren Bereich nicht erfasst ist, „kunde“/„kontakt“ auch Anlegen,
   // Papierkorb, Anonymisieren und Datenauskunft. Deshalb nur der Bereich; was genau geschah, steht im Detail.
   // tickets liefert die Art des Ticket-Ereignisses (tickets/lib/audit-source.js KIND_ALLOW).
   const APP_ACTION = {
     customers: {
-      kunde: "Kundenakte", kontakt: "Ansprechpartner", portal: "Kundenakte: Portalzugang", system: "Kundenakte (ohne Bereich)",
+      kunde: "Kundenakte", kontakt: "Ansprechpartner", portal: "Kundenakte: Portalzugang", system: "Kundenakte: ältere Änderung",
       automatik: "Kundenakte: Automatik-Einstellungen", abrechnung: "Kundenakte: Abrechnung", felder: "Kundenakte: Weitere Angaben",
       change: "Kundenakte",
     },
+    doku: DOKU_ACTION,
     tickets: {
       customer: "Kunde gewechselt", team: "Team geändert", merge: "Tickets zusammengeführt", ticket_changed: "Ticket geändert",
       material_deleted: "Material gelöscht", protocol_deleted: "Arbeitsnachweis gelöscht", abrechnung_storniert: "Abrechnung storniert",
@@ -76,6 +123,30 @@
     access_credential: "Zugangsdaten", rmm_notification_rules: "Benachrichtigungsregel", rmm_automation_rules: "Automatikregel",
     rmm_snmp_profiles: "SNMP-Profil", rmm_oncall_plans: "Bereitschaftsplan", offboarding: "Ausscheiden", request: "Anfrage",
     run: "Durchlauf", monitor: "Monitor", domain: "Domain", scope: "Kundenkreis",
+    // doku (doku/lib/rmm-overview-text.js AUDIT_ENTITY; Abgleich in scripts/test/design-w3-protokoll.test.js)
+    rack: "Schrank", device: "Gerät im Schrank", connection: "Verbindung", network_overview: "Netzwerk-Übersicht",
+    general_devices: "Gerät", it_user: "Benutzer", it_users: "Benutzer", provider: "Provider", access_credentials: "Zugangsdaten",
+    license: "Lizenz", vlan: "VLAN", location: "Standort", wlan: "WLAN", note: "Notiz", tag: "Tag", document_template: "Dokumentvorlage",
+    // Ältere Kennwort-Abrufe in doku trugen den Tabellennamen als Typ (licenses, wlans …), nie „Licenses“ in der Spalte.
+    licenses: "Lizenz", wlans: "WLAN", vlans: "VLAN", locations: "Standort", providers: "Provider", racks: "Schrank",
+    asset_type: "Asset-Typ", relation: "Beziehung", m365: "Microsoft 365", customer_offboarding: "Kunden-Ausscheiden",
+    fristen_override: "Frist", fristen_einstellung: "Fristen-Einstellung", secret_rotation_flags: "Kennwort-Erneuerung", migration: "Datenübernahme",
+    rmm_alerts: "Alarm", rmm_remote_sessions: "Fernsteuerung", rmm_enrollment_profiles: "Installationsprofile", rmm_checks: "Check",
+    rmm_scripts: "Skript", rmm_jobs: "Job", rmm_incidents: "Vorfall", rmm_patch_holds: "Update-Halt", rmm_patch_approvals: "Update-Freigabe",
+    rmm_device_secrets: "Gerätekennwort", rmm_software_catalog: "Softwarekatalog", rmm_software_cpe: "Software-Zuordnung", rmm_report: "RMM-Bericht",
+    rmm_holds: "Bedenkzeit", rmm_feature_flags: "Funktionsschalter", rmm_device_groups: "Gerätegruppe", rmm_snmp_targets: "SNMP-Gerät",
+    rmm_reboot_requests: "Neustart-Rückfrage", rmm_maintenance: "Wartungsfenster", rmm_inventory_uploads: "Inventar",
+    rmm_agent_releases: "Agent-Version", rmm_terminal_sessions: "Live-Terminal", rmm_sync_field_rules: "Abgleich-Regel",
+    rmm_swupdate_state: "Software-Updates", rmm_swupdate_approvals: "Software-Update-Freigabe", rmm_policies: "Richtlinie",
+    rmm_mesh_users: "Fernsteuerungs-Benutzer", rmm_intake: "Datenübernahme vom Agenten", rmm_hold_settings: "Bedenkzeit-Einstellung",
+    rmm_file_transfers: "Dateiübertragung", rmm_backup_jobs: "Sicherungsjob", rmm_backup_agents: "Sicherung", rmm_av_agents: "Virenschutz",
+    rmm_agent_versions: "Versionsmatrix", rmm_signing_keys: "Signierschlüssel", rmm_trustlist: "Vertrauensliste",
+    rmm_canary_hits: "Köder-Datei", rmm_demo: "Demo-Daten", rmm_agents: "Agent", user: "Benutzer",
+  };
+  // Demo-Daten tragen ihren Bereich im Typ (rmm_demo_hardware …): „Demo-Daten: Hardware“, nie der Rohname.
+  const DEMO_PART = {
+    hardware: "Hardware", timeline: "Verlauf", signatur: "Signatur", automation: "Automatik", av: "Virenschutz", backups: "Sicherungen",
+    bereitschaft: "Bereitschaft", grundschutz: "Grundschutz", health: "Zustand", maintenance: "Wartung", reconcile: "Abgleich", swupdates: "Software-Updates",
   };
   const capital = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
   function words(key) {
@@ -102,6 +173,8 @@
   function entityLabel(type) {
     const k = String(type || "");
     if (ENTITY_FULL[k]) return ENTITY_FULL[k];
+    const demo = /^rmm_demo_([a-z0-9_]+)$/.exec(k);
+    if (demo) return "Demo-Daten" + (DEMO_PART[demo[1]] ? ": " + DEMO_PART[demo[1]] : "");
     const w = words(k);
     return w.length ? capital(w.join(" ")) : "";
   }
@@ -172,6 +245,29 @@
     return '<details class="fold is-plain"><summary>Details</summary><div class="fold-body"><div class="audit-diff"><pre>' + esc(JSON.stringify(d, null, 2)) + "</pre>" +
       `<div class="small muted">Quelle ${esc(e.sourceId || "")} · Hash <span class="mono">${esc(shortHash(e.hash))}</span></div></div></div></details>`;
   }
+  // Spalte „Objekt“: Gegenstand in Worten, dazu der Name (aus dem Datensatz oder dem Kundenstamm). Eine UUID nennt nie die
+  // Spalte, sondern nur der Tooltip; eine Nummer heißt „Kunde Nr. 49“. Beim Kundenstamm steht der Kunde selbst: sein Name,
+  // sonst „gelöschter Kunde“.
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  // Ältere Kennwort-Abrufe in doku trugen als Namen das verschlüsselte Feld (doku/secret-routes.js FIELD_LABELS).
+  const SECRET_FIELD = { passwort: "Passwort", bemerkung_user_passwort: "Bemerkung (Benutzer/Passwort)", domaenen_admin_passwort: "Domänen-Admin-Passwort" };
+  function objectHtml(e, names) {
+    const label = entityLabel(e.entityType);
+    const id = e.entityId == null ? "" : String(e.entityId);
+    const d = e.detail && typeof e.detail === "object" ? e.detail : {};
+    let name = typeof d.name === "string" ? d.name.trim() : "";
+    if (Object.prototype.hasOwnProperty.call(SECRET_FIELD, name)) name = SECRET_FIELD[name];
+    if (!name && (e.entityType === "customer" || e.entityType === "kunde")) {
+      name = (names && (names.get(id) || names.get(e.customerCentralId))) || "";
+      if (!name && UUID.test(id)) return `${esc(label || "Kunde")} <span class="muted">(gelöschter Kunde)</span>`;
+    }
+    if (!label && !id && !name) return '<span class="muted">—</span>';
+    if (name) return `${esc(label ? label + " · " : "")}${esc(name)}`;
+    if (!id) return esc(label);
+    if (UUID.test(id)) return `<span title="${esc(id)}">${esc(label || "Eintrag")}</span>`;
+    if (/^\d+$/.test(id) && (e.entityType === "customer" || e.entityType === "kunde" || e.entityType === "contact")) return esc(label + " Nr. " + id);
+    return esc([label, id].filter(Boolean).join(" · "));
+  }
   function rowsHtml(entries, { fmt, customers }) {
     const names = customers || new Map();
     return (entries || [])
@@ -187,7 +283,7 @@
             ? esc(names.get(e.customerCentralId))
             : `<span class="muted" title="${esc(e.customerCentralId)}">gelöschter Kunde</span>`
           : '<span class="muted">—</span>';
-        const object = [entityLabel(e.entityType), e.entityId].filter(Boolean).map(esc).join(" · ") || '<span class="muted">—</span>';
+        const object = objectHtml(e, names);
         return `<tr><td class="nowrap">${esc(fmt(e.ts))}</td><td>${esc(appLabel(e.app))}</td><td>${who}</td><td>${customer}</td>` +
           `<td><span title="${esc(e.action)}">${esc(actionLabel(e.action, e.app))}</span></td><td>${object}</td><td>${detailHtml(e)}</td></tr>`;
       })
@@ -314,7 +410,7 @@
     paint();
   }
 
-  const exported = { esc, appLabel, actionLabel, actorLabel, entityLabel, verifyText, verifyBadge, sourceBadge, queryString, filterFormHtml, rowsHtml, sourcesHtml, chainFactsHtml, render };
+  const exported = { esc, appLabel, actionLabel, actorLabel, entityLabel, objectHtml, DOKU_ACTION, ENTITY_FULL, verifyText, verifyBadge, sourceBadge, queryString, filterFormHtml, rowsHtml, sourcesHtml, chainFactsHtml, render };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   else root.settingsProtokoll = exported;
 })(typeof window !== "undefined" ? window : globalThis);

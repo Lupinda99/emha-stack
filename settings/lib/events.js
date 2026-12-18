@@ -42,7 +42,7 @@ const EVENTS = [
   // „Mein Konto“ (notify.listForUser blendet das Ereignis aus); der Admin schaltet die Mail hier global
   // ab oder an, je Kunde entscheidet der Schalter „Zufriedenheitsabfrage“ im Service Desk. Nur Mail,
   // nie Posteingang.
-  { event: "tickets.csat_request", app: "tickets", label: "Zufriedenheitsabfrage an den Kunden (Mail nach Abschluss)", audience: "Kontakt des Tickets mit Portalzugang (Kunde, nicht Mitarbeiter)", mail: true, inapp: false, external: true },
+  { event: "tickets.csat_request", app: "tickets", label: "Zufriedenheitsabfrage an den Kunden (Mail nach dem Schließen)", audience: "Kontakt des Tickets mit Portalzugang (Kunde, nicht Mitarbeiter)", mail: true, inapp: false, external: true },
   { event: "status.outage", app: "status", label: "Monitor ausgefallen", audience: "Alle mit Zugriff auf das Monitoring", mail: true, inapp: true },
   { event: "status.recovered", app: "status", label: "Monitor wieder erreichbar", audience: "Alle mit Zugriff auf das Monitoring", mail: false, inapp: false },
   { event: "doku.deadlines_weekly", app: "doku", label: "Wöchentliche Fristen-Übersicht", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },

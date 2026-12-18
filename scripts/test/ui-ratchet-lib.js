@@ -364,8 +364,12 @@ const OLD_CLASS = new RegExp(
 // zählen nicht. Anzeigename über stack.appName(slug) bzw. appName(slug) aus @emha/stack-core/app-names.
 const APP_SLUGS = "tickets|status|know|emergency|doku|customers|runbooks|lookup|pass|share|speak|convert|labels|go|sites|portal|settings|dashboard|profile";
 const APP_KUERZEL = new RegExp(`(?<![\\w/.:#-])(?:[Ii]n|[Aa]us|[Nn]ach|[Üü]ber|[Ii]m|[Vv]on|[Zz]u|[Aa]n|[Bb]ei)[ \\u00a0]+(?:${APP_SLUGS})(?![\\w/#@-]|[.:][\\w/])`, "g");
+// Auch das Kürzel in Klammern hinter einem Anzeigenamen („RMM (doku)“, „Monitoring (status)“, „Kunden (customers, tickets)“): ein
+// Wort davor, Leerzeichen, Klammer auf, nur Kürzel (klein geschrieben, durch Komma/Schrägstrich getrennt), Klammer zu. Fließtext
+// in Klammern („(go live)“) und Bezeichner („(status.js)“, „(tickets/api)“) bleiben unberührt (Live-Prüfung Welle 3).
+const APP_KUERZEL_KLAMMER = new RegExp(`(?<=[\\p{L}\\d)])[ \\u00a0]\\((?:${APP_SLUGS})(?:[,/][ \\u00a0]?(?:${APP_SLUGS}))*\\)`, "gu");
 function appKuerzelCount(text) {
-  return count(text, APP_KUERZEL);
+  return count(text, APP_KUERZEL) + count(text, APP_KUERZEL_KLAMMER);
 }
 // Platzhalter tragen keine Bedeutung (AX-02): „leer = keine“ im Platzhalter ist weg, sobald man tippt. Aus
 // ui-conventions.test.js (PLACEHOLDER_MEANING_ALLOWLIST) übernommen, damit die Apps je App senken.

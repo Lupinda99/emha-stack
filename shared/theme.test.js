@@ -52,3 +52,14 @@ test("Mit geladenem Satz wechselt das Zeichen bei jedem Klick", () => {
   t.click();
   assert.equal(t.btn.innerHTML, '<svg data-i="sun"></svg>');
 });
+
+test("Theme-Schalter: deutscher fester Name, der Zustand steht in aria-pressed (Live-Prüfung Welle 3)", () => {
+  const t = run({ icons: true });
+  assert.equal(t.btn.attrs["aria-label"], "Dunkles Design umschalten");
+  assert.equal(t.btn.attrs["aria-pressed"], "false");
+  t.click();
+  assert.equal(t.btn.attrs["aria-label"], "Dunkles Design umschalten", "der Name bleibt, nur der Zustand wechselt");
+  assert.equal(t.btn.attrs["aria-pressed"], "true");
+  t.click();
+  assert.equal(t.btn.attrs["aria-pressed"], "false");
+});

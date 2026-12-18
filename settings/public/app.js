@@ -563,7 +563,7 @@
     if (e.level === "error") return '<span class="badge st-crit">! Problem</span>';
     if (e.locked) return '<span class="badge st-warn">! Werte unlesbar</span>';
     if (e.rotationPending) return '<span class="badge st-warn">! Umschlüsselung ausstehend</span>';
-    return '<span class="st-text st-ok is-quiet">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
+    return '<span class="st-text st-ok is-quiet">✓ verschlüsselt</span> <span class="muted small">mit Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
   }
   function encryptionCallout(e) {
     if (!e || e.level === "ok") return "";

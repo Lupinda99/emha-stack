@@ -145,3 +145,39 @@ test("settings hat eine byte-identische Kopie, docs/betrieb/secrets.md trägt di
   assert.ok(doc.includes(block(manifest)), "Tabelle veraltet: node scripts/secrets/manifest-table.js --write");
   for (const name of Object.keys(S)) assert.ok(doc.includes(`\`${name}\``), `docs/betrieb/secrets.md: ${name}`);
 });
+
+// Der Zweck steht in settings unter „Schlüsselrotation“ und liest sich dort für Menschen (W3 RA-11, TX-07): ein Satz in
+// Klartext mit dem Anzeigenamen der App, ohne Dateinamen, URL-Pfade, Header-Namen, Variablennamen und App-Kürzel.
+// Gilt für alle Zeilen, auch die, die der Standardfilter ausblendet.
+const { APP_NAMES } = require(path.join(root, "packages", "stack-core", "app-names.js"));
+const ZWECK_VERBOTEN = [
+  [/\.(?:ya?ml|json|js|sh|env|conf|md|sql|html|css|txt)\b/i, "Dateiendung"],
+  [/\/api\//i, "URL-Pfad /api/"],
+  [/\bX-[A-Za-z]/, "Header-Name X-…"],
+  [/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/, "Variablenname"],
+  [/\b(?:Snippet|Blueprint|meshctrl)\b/i, "internes Werkzeug"],
+];
+const APP_KUERZEL = [...Object.keys(APP_NAMES), "sites-admin", "sites-gateway"];
+function zweckProbleme(zweck) {
+  const found = ZWECK_VERBOTEN.filter(([re]) => re.test(zweck)).map(([, what]) => what);
+  for (const slug of APP_KUERZEL) if (new RegExp(`(?<![\\w-])${slug}(?![\\w-])`).test(zweck)) found.push(`App-Kürzel „${slug}“`);
+  return found;
+}
+
+test("Zweck-Texte der Schlüssel: Klartext ohne Dateinamen, Pfade, Header und App-Kürzel", () => {
+  const bad = Object.entries(S).map(([name, e]) => [name, zweckProbleme(e.zweck)]).filter(([, p]) => p.length);
+  assert.deepEqual(bad, [], "Zweck in scripts/secrets/manifest.json umschreiben (Anzeigenamen aus packages/stack-core/app-names.js), dann Kopie und Tabelle nachziehen");
+});
+
+test("Zweck-Prüfung erkennt die Fehler, die die Live-Prüfung fand", () => {
+  for (const z of [
+    "API-Token (Blueprint settings-service-account.yaml legt ihn an)",
+    "Caddy stempelt /api/console/* mit X-Console-Auth an Kunden",
+    "Privater Schlüssel von doku (Header X-Service-Token)",
+    "App-Sperre von convert, im Container als INTERNAL_SECRET",
+    "Azure-Sprachausgabe in speak",
+    "Monitoring-Mails von status",
+    "Kennwort der Steuerung per meshctrl, steht in .env",
+  ]) assert.ok(zweckProbleme(z).length > 0, z);
+  for (const z of ["Zugang zur Azure-Sprachausgabe für die Ansagen.", "Passwort des Service-Desk-Postfachs beim Mailserver."]) assert.deepEqual(zweckProbleme(z), [], z);
+});

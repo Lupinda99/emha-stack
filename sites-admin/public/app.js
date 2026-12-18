@@ -447,7 +447,7 @@
         </div>
       </div>
       <div class="actions">
-        <button type="button" class="btn btn-sm btn-primary publish-btn" data-slug="${client.slug}">${stackIcon("upload", 14)} Veröffentlichen</button>
+        <button type="button" class="btn btn-sm btn-secondary publish-btn" data-slug="${client.slug}">${stackIcon("upload", 14)} Veröffentlichen</button>
       </div>
       ${versions.length ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Versionen</caption>
         <thead><tr><th scope="col">Version</th><th scope="col">Veröffentlicht</th><th scope="col">Umfang</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
