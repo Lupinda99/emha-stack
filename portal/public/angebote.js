@@ -72,6 +72,8 @@
     }
     const q = r.data;
     document.title = `${q.number} · Kundenportal`;
+    // Zurück-Verweis wie auf den anderen Detailseiten (Vorgang, Anleitung, Nachweis): über dem Titel im Kopf.
+    $("detail-crumb").hidden = false;
     $("page-title").textContent = `Angebot ${q.number}`;
     $("page-intro").textContent = q.subject || "";
     $("detail-title").textContent = q.subject || q.number;
