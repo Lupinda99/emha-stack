@@ -186,7 +186,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       `${incidents.KINDS[inc.kind]} auf ${device.name}, gemeldet von ${currentUser(req)}.`,
       inc.summary ? `Beobachtung: ${inc.summary}` : "",
       `Vorfall mit Zeitleiste: ${link}`,
-      handbook ? `Notfallhandbuch des Kunden: ${handbook}` : "Notfallhandbuch: im Kundenstamm hinterlegen (emergency).",
+      handbook ? `Notfallhandbuch des Kunden: ${handbook}` : "Notfallhandbuch: im Kundenstamm hinterlegen.",
       "Automatik für das Gerät ist angehalten (Jobs, Patches, Prüfskripte).",
     ].filter(Boolean).join("\n");
     const alert = (await pool.query(
@@ -474,7 +474,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // nur mit rmm.incident; ein abgeschlossener Altfall zeigt „nicht erfasst“.
   function dutiesError(res, err) {
     const status = err.status === 400 || err.status === 409 ? err.status : 503;
-    res.status(status).json({ error: err.message || "Das Notfallhandbuch (emergency) ist gerade nicht erreichbar." });
+    res.status(status).json({ error: err.message || "Das Notfallhandbuch ist gerade nicht erreichbar." });
   }
 
   app.get("/api/rmm/incidents/:id/duties", async (req, res) => {

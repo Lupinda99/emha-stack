@@ -171,7 +171,7 @@ function createScopeMap({ pool, attachmentCustomer, scanCustomer, ownerSql }) {
     U("DELETE", "/api/rmm/flags/:id"),
 
     // --- Kunden: übergreifende Verwaltung ----------------------------------------------------------
-    L("GET", "/api/customers", "Kundenliste (routes/customers.js); ohne Identität (go) SYSTEM"),
+    L("GET", "/api/customers", "Kundenliste (routes/customers.js); ohne Identität nur für go, dann SYSTEM"),
     U("POST", "/api/customers", "neuer Kunde liegt nie im Kreis"),
     U("*", "/api/customers/anbindbar", "Auswahl aus dem Kundenstamm"),
     U("*", "/api/customers/anbinden"),

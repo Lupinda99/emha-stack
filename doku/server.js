@@ -597,7 +597,7 @@ const sync = createCustomerSync({
           );
         } catch (err) {
           // Der Abgleich darf an der Notiz nicht scheitern — sie ist Anzeige, nicht Datenbestand.
-          console.warn(`customers-sync (doku): Merge-Notiz konnte nicht geschrieben werden: ${err.message}`);
+          console.warn(`customers-sync: Merge-Notiz konnte nicht geschrieben werden: ${err.message}`);
         }
       },
     };
@@ -621,14 +621,14 @@ async function pollCentralCustomers(reason) {
     await groupsSync.pull();
     if (result && result.merges > 0) {
       console.warn(
-        `customers-sync (doku): ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
+        `customers-sync: ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
           `Fremdschlüssel bleiben unverändert (refs: []), die Quellzeile ist jetzt inaktiv. ` +
           `Der Befund steht ab jetzt zusätzlich in customers.merged_into_central_id (Migration 019): ` +
           `unter "Verwaltung → Abgleich" nachziehen, GET /api/internal/reconcile meldet ihn.`
       );
     }
   } catch (err) {
-    console.warn(`customers-sync (doku): Abgleich fehlgeschlagen (${reason}): ${err.message}`);
+    console.warn(`customers-sync: Abgleich fehlgeschlagen (${reason}): ${err.message}`);
   }
 }
 async function startCentralCustomerSync() {
