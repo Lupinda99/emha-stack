@@ -2362,12 +2362,12 @@ async function renderAutomation() {
       <div id="auto-schedules-body">${scheduleTableHtml(schedData.schedules, { showTemplate: true })}</div>
     </section>
     <section class="card mt-5">
-      <div class="card-head"><h2>Bei neuem Kunden</h2><button type="button" class="btn btn-secondary btn-sm" id="auto-add-customer-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
+      <div class="card-head"><h2>Bei neuem Kunden</h2><button type="button" class="btn btn-secondary btn-sm" id="auto-add-customer-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel für neue Kunden</button></div>
       <p class="hint mt-0">Sobald ein Kunde neu angelegt ist, startet automatisch ein Durchlauf dieser Vorlage (z. B. Neukunden-Onboarding). Er steht beim Kunden in der Kundenakte und in „Heute“ als offen, bis er erledigt ist. Bestandskunden bekommen nichts nachträglich.</p>
       <div id="auto-customer-rules-body">${customerRuleTableHtml(customerRuleData.rules)}</div>
     </section>
     <section class="card mt-5">
-      <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-secondary btn-sm" id="auto-add-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
+      <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-secondary btn-sm" id="auto-add-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel für Kategorie</button></div>
       <p class="hint mt-0">Passt die Kategorie eines Tickets, schlägt ${escapeHtml(window.stack.appName("tickets"))} in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
       <div id="auto-rules-body">${ruleTableHtml(ruleData.rules)}</div>
     </section>
