@@ -55,7 +55,7 @@ turnusmäßig.
    Die zweite Zeile ist hier nur eine Warnung und erwartet. Ein **Fehler** sähe so aus:
    `… nicht lesbar` mit einer Zahl größer 0. Dann den Schlüssel in `_RETIRED` prüfen, die
    Werte sind unverändert stehen geblieben.
-6. In der Oberfläche unter E-Mail: „Verschlüsselung der Geheimnisse“ zeigt „✓ in Ordnung“,
+6. In der Oberfläche unter E-Mail: „Verschlüsselung der Geheimnisse“ zeigt „✓ verschlüsselt mit Schlüssel …“,
    0 ausstehend. „Verbindung testen“ klicken. Danach die Rotation vermerken:
    `scripts/secrets/rotation-log.sh SETTINGS_ENCRYPTION_KEY` (Einstellungen → System,
    `docs/betrieb/secrets.md`).

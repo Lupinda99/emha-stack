@@ -189,7 +189,8 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
 - **Werkzeugleiste** (beim Kunden): **Gerät anlegen** als Hauptknopf und das Menü **Werkzeuge** mit
   **Agent installieren**, **Compliance-Bericht**, **Importieren** (Netzwerk-Scan / Re-Scan, Excel-Import,
   Excel-Mappe) und **Aufräumen** (Doppel-Einträge finden, Gerätetypen aus MAC nachtragen). Den kombinierten Geräte-Import (Windows/Scan/RMM)
-  startest du im Kundenkopf unter **Mehr → Daten importieren**.
+  startest du im Kundenkopf unter **Mehr → Daten importieren**. Wer nur lesen darf, sieht statt Hauptknopf
+  und Menü direkt den Knopf **Compliance-Bericht**.
 - **Auswahlleiste**: Zeilen ankreuzen, dann steht oben „n Geräte ausgewählt“ mit den Sammelaktionen:
   **Skript oder Befehl starten …**, **Richtlinie (Geräterolle) zuweisen …**, **Tags vergeben …**,
   **Standort zuweisen …** (Entfernen der Zuordnung nur ausdrücklich), **Etiketten drucken**,
@@ -230,7 +231,8 @@ Agent-Version. Rechts oben stehen **Ticket anlegen** (das Gerät ist schon gewä
   im Monitoring überwachen · Im Netzwerkplan zeigen; Nach Updates suchen · Nachricht an Benutzer … ·
   Neustart … · Herunterfahren …; Wartung jetzt (2 h) … · Wartungsmodus … · Vorfall melden …. Neustart und Herunterfahren
   fragen vorher nach und laufen ohne Rückfrage an den Benutzer; mit Rückfrage geht es über
-  Details › Benutzer und Anmeldungen › Neustart anfragen. Was nicht geht, steht ausgegraut mit dem
+  Details › Benutzer und Anmeldungen › Neustart anfragen. Auch die Seite eines Schrankgeräts hat das Menü
+  **Aktionen**; wer nur lesen darf, findet dort kein **Bearbeiten**. Was nicht geht, steht ausgegraut mit dem
   Grund daneben. Was Vorfall, Wartungsmodus und Notaus bedeuten, steht unter
   [Überwachen und alarmieren](kapitel:ueberwachen-und-alarmieren#checks-auf-geraeten-mit-agent).
 - **Der QR-Code vom Etikett** (Aktionen › Etikett drucken) führt auf die **Scan-Seite** des Geräts, gebaut
