@@ -29,7 +29,7 @@ function aiSuggestionCardHtml(t) {
     ${rows ? `<ul class="ai-fields">${rows}</ul>` : `<p class="muted">Der Vorschlag deckt sich mit dem, was schon am Ticket steht.</p>`}
     ${similar}
     <div class="actions ai-actions">
-      ${s.fields.length > 1 ? `<button type="button" class="btn btn-primary btn-sm" data-ai-apply="all">Alle übernehmen</button>` : ""}
+      ${s.fields.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-ai-apply="all">Alle übernehmen</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" id="ai-discard">${s.fields.length ? "Verwerfen" : "Ausblenden"}</button>
       <span class="field-error form-error" id="ai-error" hidden></span>
     </div>
