@@ -93,6 +93,7 @@
       tr.appendChild(C.el("td", { className: "num cell-nowrap" }, percent(m.availability30d)));
       body.appendChild(tr);
     }
+    C.cardTable(body.closest("table"), { title: "Dienst", status: "Zustand" });
     document.getElementById("monitors-section").hidden = list.length === 0;
   }
 
@@ -119,6 +120,7 @@
       tr.appendChild(state);
       body.appendChild(tr);
     }
+    C.cardTable(body.closest("table"), { title: "Meldung", status: "Stand" });
     document.getElementById("incidents-section").hidden = list.length === 0;
   }
 
@@ -135,6 +137,7 @@
       tr.appendChild(state);
       body.appendChild(tr);
     }
+    C.cardTable(body.closest("table"), { title: "Wartung", status: "Stand" });
     document.getElementById("maintenance-section").hidden = list.length === 0;
   }
 
@@ -175,6 +178,14 @@
   }
 
   C.requireMe().then((me) => {
-    if (me) load();
+    if (!me) return;
+    // Bereich für den Kunden nicht freigeschaltet (Adresse von Hand aufgerufen): gar nicht erst fragen – der Server
+    // antwortet dort mit 404, und das stünde als rote Zeile in der Browser-Konsole.
+    if (!(me.sections || []).includes("status")) {
+      document.getElementById("loading").hidden = true;
+      document.getElementById("off").hidden = false;
+      return;
+    }
+    load();
   });
 })();

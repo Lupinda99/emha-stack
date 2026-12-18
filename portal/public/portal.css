@@ -46,6 +46,8 @@
 /* Abstand zwischen „Anmeldelink anfordern" und „Code eingeben" (Live-Befund Welle B: klebte direkt darunter). */
 #code-toggle-line { margin-top: var(--space-4); }
 .card-narrow { min-width: 0; }
+/* Suchfeld der Vorgangsliste: nimmt den freien Platz der Filterzeile, damit der Platzhalter nicht abgeschnitten wird. */
+#filter-form > .field:first-child { flex: 1 1 14rem; min-width: 0; }
 .field-narrow { max-width: 220px; }
 .pre-wrap { white-space: pre-wrap; }
 
@@ -69,6 +71,9 @@
    Zufriedenheit, große Telefonnummern auf der Notfallkarte. Nur Anordnung -- Farben, Kästchen und
    Reiter kommen unverändert aus tokens.css. */
 .portal-nav { margin-bottom: var(--space-5); }
+/* Neun Bereiche in einer Zeile: mit dem Standardabstand (16 px) reichen sie bei 1280 px um rund 30 px nicht, „Mein Profil“
+   stand allein in Zeile 2. Mit 10 px Abstand passen sie ab etwa 720 px Breite in eine Zeile; darunter scrollt die Leiste. */
+.portal-nav { column-gap: calc(var(--space-2) + 2px); }
 .actions-start { justify-content: flex-start; }
 .rating-scale {
   display: grid;
@@ -97,3 +102,7 @@
 @media (max-width: 640px) {
   .brand .sep { display: none; }
 }
+
+/* Handy-Karten (common.js cardTable): in der Titelzelle bleiben Zusatzzeilen (Meldungstext, Hinweis) normal stark. */
+.data-table td[data-card="title"] > div { font-weight: var(--fw-normal); }
+.data-table td[data-card="title"] > .badge { margin-left: var(--space-2); }

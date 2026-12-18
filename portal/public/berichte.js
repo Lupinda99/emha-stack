@@ -46,6 +46,8 @@
       tr.appendChild(downloadCell(`/api/wartung/${encodeURIComponent(n.ref)}/pdf`, "PDF"));
       nachweiseEl.appendChild(tr);
     }
+    C.cardTable(reportsEl.closest("table"), { title: "Monat" });
+    C.cardTable(nachweiseEl.closest("table"), { title: "Wartung" });
     document.getElementById("reports-empty").hidden = reports.length > 0;
     document.getElementById("nachweise-empty").hidden = nachweise.length > 0;
     document.getElementById("reports-section").hidden = false;

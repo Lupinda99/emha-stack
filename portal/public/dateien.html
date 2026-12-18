@@ -28,23 +28,24 @@
     </span>
   </span>
   <nav aria-label="Kontoaktionen">
-    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>
     <span class="muted" id="portal-user-name"></span>
     <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
   </nav>
 </header>
 <main id="main">
   <div class="view-header">
-    <h1>Dateien</h1>
-    <p>Hier finden Sie Dateien, die wir für Sie bereitgestellt haben, und können uns selbst sicher eine Datei schicken.</p>
+    <div>
+      <h1>Dateien</h1>
+      <p>Hier finden Sie Dateien, die wir für Sie bereitgestellt haben, und können uns selbst sicher eine Datei schicken.</p>
+    </div>
   </div>
 
   <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Ihre Dateien …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
 
   <section id="shares-section" aria-labelledby="shares-title" hidden>
     <h2 id="shares-title">Für Sie bereitgestellt</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Für Sie bereitgestellte Dateien</caption>
       <thead><tr><th scope="col">Datei</th><th scope="col" class="num">Größe</th><th scope="col">Verfügbar bis</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Herunterladen</span></th></tr></thead>
       <tbody id="shares"></tbody>
@@ -58,9 +59,8 @@
     <form id="send-form" class="stack" method="post" novalidate>
       <div class="field">
         <label for="send-file">Datei</label>
-        <label for="send-file" class="drop-zone" id="send-drop-zone"><span>Datei hierher ziehen oder hier klicken</span><input id="send-file" name="file" type="file" class="sr-only" aria-describedby="send-error"></label>
+        <label for="send-file" class="drop-zone" id="send-drop-zone"><span>Datei hierher ziehen oder hier klicken</span><input id="send-file" name="file" type="file" class="sr-only"></label>
         <ul class="file-queue" id="send-queue" aria-live="polite"></ul>
-        <p class="field-error" id="send-error" role="alert"></p>
       </div>
       <div class="actions actions-start">
         <button type="submit" class="btn btn-primary" id="send-submit" disabled>Datei senden</button>
@@ -70,7 +70,7 @@
     <p id="send-closed" class="callout callout-warn" hidden>Der Versand ist gerade nicht möglich. Bitte melden Sie sich über <a href="/neues-ticket.html">ein Ticket</a> bei uns.</p>
     <div id="sent-wrap" hidden>
       <h3>Bereits gesendet</h3>
-      <div class="table-wrap"><table class="data-table">
+      <div class="table-wrap"><table class="data-table is-cards">
         <caption class="sr-only">Dateien, die an uns gesendet wurden</caption>
         <thead><tr><th scope="col">Datei</th><th scope="col" class="num">Größe</th><th scope="col">Gesendet</th><th scope="col">Von</th></tr></thead>
         <tbody id="sent"></tbody>

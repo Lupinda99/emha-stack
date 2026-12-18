@@ -83,7 +83,7 @@
     for (const it of q.items) {
       const tr = C.el("tr");
       tr.appendChild(td(String(it.position), { className: "num", "data-label": "Pos." }));
-      const name = td("", { "data-label": "Bezeichnung" });
+      const name = td("", { "data-label": "Bezeichnung", "data-card": "title" });
       name.appendChild(C.el("strong", {}, it.name));
       if (it.optional) name.appendChild(C.el("span", { className: "badge" }, q.status === "angenommen" ? (it.selected ? "optional · gewählt" : "optional · nicht gewählt") : "optional"));
       if (it.articleNo) name.appendChild(C.el("div", { className: "muted" }, `Art.-Nr. ${it.articleNo}`));
@@ -131,7 +131,7 @@
       }
       $("optional-box").hidden = false;
     }
-    const error = $("decision-error");
+    const form = $("decision-form");
     const chosen = () => [...document.querySelectorAll("#optional-list input[type=checkbox]")].filter((b) => b.checked).map((b) => b.dataset.key);
 
     async function send(action, extra) {
@@ -139,8 +139,8 @@
         action, name: $("decision-name").value.trim() || (me && me.name) || "", confirm: true, optional: action === "annehmen" ? chosen() : [], version: q.version, ...extra,
       });
       if (!r.ok) {
-        await window.stackDialog.error(r.error);
-        if (r.status === 409) location.reload();
+        // 409: das Angebot hat sich inzwischen geändert – Hinweis und neu laden; sonst steht der Fehler in der Formularzeile.
+        if (r.status === 409) { await window.stackDialog.error(r.error); location.reload(); } else window.stackDialog.fieldError(form, r.error);
         return;
       }
       await window.stackDialog.notice(action === "annehmen" ? "Vielen Dank, Sie haben das Angebot angenommen. Wir melden uns mit dem weiteren Vorgehen." : "Vielen Dank für Ihre Rückmeldung. Das Angebot ist als abgelehnt vermerkt.");
@@ -149,10 +149,10 @@
 
     $("decision-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      error.textContent = "";
+      window.stackDialog.clearFieldError(form);
       const name = $("decision-name").value.trim();
-      if (name.length < 2) { error.textContent = "Bitte geben Sie Ihren vollständigen Namen an."; $("decision-name").focus(); return; }
-      if (!$("decision-confirm").checked) { error.textContent = "Bitte bestätigen Sie, dass Sie zur Annahme berechtigt sind."; return; }
+      if (name.length < 2) { window.stackDialog.fieldError(form, "Bitte geben Sie Ihren vollständigen Namen an.", $("decision-name")); return; }
+      if (!$("decision-confirm").checked) { window.stackDialog.fieldError(form, "Bitte bestätigen Sie, dass Sie zur Annahme berechtigt sind.", $("decision-confirm")); return; }
       const ok = await window.stackDialog.confirm(`Möchten Sie das Angebot ${q.number} verbindlich annehmen?`, { title: "Angebot annehmen", confirmLabel: "Ja, annehmen" });
       if (ok) send("annehmen");
     });

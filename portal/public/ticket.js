@@ -20,6 +20,7 @@
   const replyBody = document.getElementById("rp-body");
   const replyFiles = document.getElementById("rp-files");
   const replySubmit = document.getElementById("reply-submit");
+  const ratingSubmit = document.getElementById("rating-submit");
   const replyClosedHint = document.getElementById("reply-closed-hint");
   const resolutionCard = document.getElementById("resolution-card");
   const resolutionText = document.getElementById("resolution-text");
@@ -55,7 +56,7 @@
     head.appendChild(von);
     head.appendChild(when);
     const body = document.createElement("p");
-    body.style.whiteSpace = "pre-wrap";
+    body.className = "pre-wrap";
     body.textContent = m.body;
     card.appendChild(head);
     card.appendChild(body);
@@ -129,6 +130,12 @@
       : "Hat sich Ihr Anliegen erledigt? Dann können Sie den Vorgang hier selbst schließen.";
     resolutionCard.hidden = !(t.canConfirm || t.canClose);
     ratingCard.hidden = !t.canRate;
+    // Höchstens EIN Hauptknopf je Ansicht: erst die Bestätigung („Problem ist behoben“), dann die Bewertung, sonst die Antwort.
+    const main = t.canConfirm ? confirmBtn : t.canRate ? ratingSubmit : replySubmit;
+    for (const b of [ratingSubmit, replySubmit]) {
+      b.classList.toggle("btn-primary", b === main);
+      b.classList.toggle("btn-secondary", b !== main);
+    }
     if (t.rating) {
       ratingDoneText.textContent = RATING.doneText(t.rating);
       ratingDone.hidden = false;
@@ -164,12 +171,12 @@
 
   ratingCard.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    setError("rating-error", "");
+    window.stackDialog.clearFieldError(ratingCard);
     const picked = ratingCard.querySelector("input[name=score]:checked");
     const answer = { score: picked ? Number(picked.value) : null, comment: ratingComment.value.trim() };
     const problem = RATING.check(answer);
     if (problem) {
-      setError("rating-error", problem);
+      window.stackDialog.fieldError(ratingCard, problem, null, { focus: false });
       // Ohne Auswahl springt der Fokus auf die erste Stufe, bei zu langem Kommentar ins Feld.
       if (!picked) ratingCard.querySelector("input[name=score]").focus();
       else ratingComment.focus();
@@ -184,7 +191,7 @@
       // Dankeseite: Screenreader und Tastatur landen dort, nicht im verschwundenen Formular.
       if (!ratingDone.hidden) ratingDone.focus();
     } catch (err) {
-      setError("rating-error", err.message);
+      window.stackDialog.fieldError(ratingCard, err.message, null, { focus: false });
     } finally {
       submit.disabled = false;
     }
@@ -193,12 +200,6 @@
   ratingComment.addEventListener("input", () => {
     ratingCount.textContent = RATING.counterText(ratingComment.value.length);
   });
-
-  function setError(id, message) {
-    const el = document.getElementById(id);
-    el.textContent = message || "";
-    el.hidden = !message;
-  }
 
   async function onReplySubmit(ev) {
     ev.preventDefault();

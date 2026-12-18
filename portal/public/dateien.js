@@ -84,6 +84,7 @@
       tr.appendChild(action);
       body.appendChild(tr);
     }
+    C.cardTable(body.closest("table"), { title: "Datei", status: "Zustand" });
     document.getElementById("shares-empty").hidden = shares.length > 0;
     document.getElementById("shares-section").hidden = false;
   }
@@ -99,6 +100,7 @@
       tr.appendChild(C.el("td", {}, u.by || "–"));
       body.appendChild(tr);
     }
+    C.cardTable(body.closest("table"), { title: "Datei" });
     document.getElementById("sent-wrap").hidden = list.length === 0;
   }
 
@@ -106,7 +108,9 @@
   const fileEl = document.getElementById("send-file");
   const dropZone = document.getElementById("send-drop-zone");
   const queue = document.getElementById("send-queue");
-  const errorEl = document.getElementById("send-error");
+  const sendForm = document.getElementById("send-form");
+  // Fehlerzeile über den gemeinsamen Helfer (shared/dialog.js): „message“ leer setzt sie zurück.
+  const showError = (message) => window.stackDialog.fieldError(sendForm, message || "", null, { focus: false });
   const submit = document.getElementById("send-submit");
   const done = document.getElementById("send-done");
   let chosen = null;
@@ -114,7 +118,7 @@
   function choose(file) {
     chosen = file || null;
     queue.textContent = "";
-    errorEl.textContent = "";
+    showError("");
     done.hidden = true;
     if (!chosen) {
       submit.disabled = true;
@@ -125,7 +129,7 @@
     li.appendChild(C.el("span", { className: "file-queue-size", id: "send-progress" }, size(chosen.size)));
     queue.appendChild(li);
     const problem = precheck(chosen, limits);
-    errorEl.textContent = problem || "";
+    showError(problem);
     submit.disabled = !!problem;
   }
   fileEl.addEventListener("change", () => choose(fileEl.files && fileEl.files[0]));
@@ -172,14 +176,14 @@
     if (!chosen) return;
     const problem = precheck(chosen, limits);
     if (problem) {
-      errorEl.textContent = problem;
+      showError(problem);
       return;
     }
     submit.disabled = true;
-    errorEl.textContent = "";
+    showError("");
     const r = await sendFile(chosen);
     if (!r.ok) {
-      errorEl.textContent = r.error;
+      showError(r.error);
       if (r.status === 409) document.getElementById("send-closed").hidden = false;
       submit.disabled = false;
       return;
@@ -217,6 +221,13 @@
   }
 
   C.requireMe().then((me) => {
-    if (me) load();
+    if (!me) return;
+    // Nicht freigeschaltet: nicht beim Server nachfragen (404 = rote Konsolenzeile), gleich die Hinweisseite zeigen.
+    if (!(me.sections || []).includes("files")) {
+      document.getElementById("loading").hidden = true;
+      document.getElementById("off").hidden = false;
+      return;
+    }
+    load();
   });
 })();

@@ -28,22 +28,23 @@
     </span>
   </span>
   <nav aria-label="Kontoaktionen">
-    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dunkles Design umschalten"></button>
     <span class="muted" id="portal-user-name"></span>
     <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
-    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
   </nav>
 </header>
 <main id="main">
   <div class="view-header">
-    <p class="crumb"><a href="/berichte.html">&larr; Berichte &amp; Nachweise</a></p>
-    <h1 id="doc-title">Wartungsnachweis</h1>
-    <p id="doc-meta" class="muted"></p>
+    <div>
+      <p class="crumb"><a href="/berichte.html">&lrm;&larr; Berichte &amp; Nachweise</a></p>
+      <h1 id="doc-title">Wartungsnachweis</h1>
+      <p id="doc-meta" class="muted"></p>
+    </div>
   </div>
 
   <div id="doc" class="stack" hidden>
     <div class="actions actions-start"><a class="btn btn-primary" id="doc-pdf" href="#">PDF herunterladen</a></div>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap"><table class="data-table is-cards">
       <caption class="sr-only">Arbeitsschritte</caption>
       <thead><tr><th scope="col" class="num">Nr.</th><th scope="col">Schritt</th><th scope="col">Status</th><th scope="col">Datum</th></tr></thead>
       <tbody id="steps"></tbody>
