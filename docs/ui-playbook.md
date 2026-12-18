@@ -534,6 +534,48 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
    Ab 641 px Beschriftung links in fester Spalte, darunter über der Reihe. Eine Leiste, eine
    Pfeiltasten-Reihenfolge. Zwei, drei Betriebsarten sind Unterstrich-Reiter, keine Pillen.
    Katalog: `/shared/design.html#reiter`.
+8. **Ergebnis hat Form (WZ-02, seit Design-Welle 4).** Jedes Werkzeug zeigt sein Ergebnis in einem
+   `<section class="tool-result">` mit `.tool-result-head` — auch wenn es nur eine Datei oder einen
+   Player gibt:
+   - **Dateiname/Zähler** stehen im Ergebniskopf: `.tool-result-title` (Überschrift) mit
+     `.tool-result-sub` („ansage.wav · 14 s“), nie in der H1.
+   - **Player**: `<audio class="tool-player" controls>` im `.tool-result-body`, volle Breite.
+   - **Dateiliste**: `<ul class="tool-files">` > `li.tool-file` mit `.tool-file-name`,
+     `.tool-file-meta`, `.tool-file-actions` (`.btn-icon.is-outlined.is-touch`); ein Fehler an einer Datei
+     trägt `.st-crit` UND das Wort („✕ Format nicht lesbar“).
+   - **Herunterladen als Hauptaktion**: ist das Ergebnis eine Datei, steht „Herunterladen“ als
+     `.btn.btn-primary` in `.tool-result-actions`. Der Eingabeknopf (`.tool-input > .btn-primary`) sieht dann
+     von selbst wie `.btn-secondary` aus, solange das Ergebnis da ist (nur CSS) — je Ansicht bleibt ein
+     Primärknopf sichtbar betont. Ein leeres Ergebnis wird nicht gerendert oder ist `[hidden]`.
+   - Zähler `werkzeug-ohne-ergebnis` (Abschnitt 8): eine Werkzeug-App ohne `class="tool-result"` im
+     Markup zählt 1; Ziel der App-Pakete ist 0.
+9. **Meta-Liste** (`.meta-list`, Handy-Karten `data-card="meta"`): mehrere gedämpfte Werte mit „·“ dazwischen. Der
+   Punkt steht nur ZWISCHEN vorhandenen Werten, nie vorn — die App baut ihn nicht selbst (kein `join(" · ")`).
+10. **Import-Dialoge** mit Vorschau-Tabelle: `stackDialog.open(html, { size: "xl" })` (880 px) statt eigener
+    Breite. Esc bei offenem Mehr-/Zeilenmenü im Dialog schließt zuerst das Menü.
+11. **Toast auf dem Handy** geht bei Werkzeug-Ansichten (`.tool-input` auf der Seite) nach oben unter die
+    Kopfleiste — er verdeckt den Eingabeknopf nicht. Nichts in der App zu tun.
+
+## 7f. Endkunden-Seiten: Ausweg, „Gibt es nicht“, Titel (seit Design-Welle 4)
+
+Öffentliche Seiten (Portal, status, share-Empfängerseite, pass-Landung) tragen `<html data-formal>`
+(Siezen) und haben `.view-header` mit H1. Drei Regeln, damit ein Endkunde nie in eine Sackgasse läuft:
+
+1. **Ausweg unter „Link nicht mehr gültig“ (TX-10).** Wer einen abgelaufenen oder ungültigen Link öffnet,
+   bekommt nicht nur den Satz, sondern einen Weg weiter: Ansprechpartner (Name, Telefon, E-Mail der
+   Firma) und, wenn das Kundenportal angebunden ist, „Zum Kundenportal“. Server-Baustein
+   `createCustomerExit` aus `@emha/stack-core/customer-exit` (share, pass): holt die öffentlichen
+   Firmendaten per `serviceFetch("settings", "/api/internal/company/portal-public")`, fail-soft
+   (Zeitgrenze 1,5 s, Cache 5 min, bei Fehler nur der Satz), alles escaped, nichts davon im Log.
+   Markup `.exit-help` (Katalog: `#endkunden`). Der Link-Satz selbst bleibt in der App.
+2. **„Gibt es nicht“ für öffentliche Pfade ohne gültigen Token (404).** Ein Pfad, der nur mit gültigem
+   Token existiert, antwortet bei falschem Token mit derselben Seite wie bei unbekanntem Pfad:
+   `sendNotFoundPage(res, { customer, brandName })` aus `@emha/stack-core/http` — Status 404, kein
+   Hinweis, ob der Token existierte, `noindex`, `no-store`, Marke aus der Umgebung.
+3. **Seitentitel „<Seitentitel> · <Marke>“.** Browser: `stack.pageTitle(titel)` / `stack.setPageTitle(titel)`
+   (`shared/links.js`); Server-Seiten: `pageTitle(titel, brandNameOf(env))` aus `@emha/stack-core/http`.
+   Ohne Titel nur die Marke, nie doppelt. Seiten mit eigenem Titel setzen `<html data-no-title>`, dann
+   überschreibt `links.js` ihn nicht. Die Marke kommt aus `BRAND_NAME`, nie aus dem Code.
 
 ## 8. Automatisch geprüft
 
@@ -580,6 +622,7 @@ senkt den Wert im selben Commit, der Test meldet gesunkene Werte als Hinweis):
 | `app-kuerzel` | internes App-Kürzel nach einer Präposition in Text für Menschen („Vertrag in tickets anlegen“, „Aus doku übernehmen“) — Anzeigename über `stack.appName(slug)` (Browser, `shared/links.js`) bzw. `appName(slug)` aus `@emha/stack-core/app-names` (Server). Gezählt nur im Inhalt von Zeichenketten und im HTML-Text; Pfade, Dateinamen, Code (`key in status`), Kommentare, Protokollzeilen (`console.*`) und `seed-demo*.js` nicht |
 | `platzhalter-bedeutung` | Platzhalter mit Bedeutung („leer = alle“) — die Bedeutung gehört in `<span class="hint" id="…-hint">` mit `aria-describedby`, im Platzhalter höchstens ein Beispiel (AX-02; bis Welle 2 eine Allowlist je Datei in ui-conventions.test.js) |
 | `kopf-arbeitsflaeche` | in Apps mit `shared/work-shell.js` (doku, tickets): jeder Kopf `.view-header` ohne `page-head` oder ohne `nav.page-crumbs` — gezählt in der index.html und den Skripten, die sie lädt; ein fester Kopf mit id, den ein Skript mit Pfad füllt (tickets `#view-head`), zählt nicht (1d, DK-02) |
+| `werkzeug-ohne-ergebnis` | je Werkzeug-App (convert, labels, lookup, pass, share, speak und jede App mit `page-narrow`, außer profile/sites-admin/dashboard) 1, wenn kein Element mit `class="… tool-result …"` im Markup vorkommt — Kommentare, Selektoren und Namenslisten zählen nicht (7e Punkt 8, WZ-02; Stand Welle 4: convert, share, speak je 1, Ziel 0) |
 | `katalog` | Klassen aus tokens.css, die zwei Apps nutzen, aber der Katalog nicht zeigt — und Katalog-Klassen, die es nicht (mehr) gibt |
 
 Jeder Zähler hat einen Selbsttest, der einen Verstoß im Speicher einspielt und Rot erwartet.
