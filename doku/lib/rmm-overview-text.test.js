@@ -180,6 +180,33 @@ test("Doku-Verlauf: deutsch, unbekannte Codes fallen auf „geändert“ zurück
   assert.deepEqual([a.level, a.title], ["warn", "Gerät „PC-1“ geändert — abgelehnt"]);
 });
 
+test("Doku-Verlauf: gespeichertes ISO-Datum „gültig bis“ erscheint als TT.MM.JJJJ", () => {
+  assert.equal(t.auditDetailText({ action: "created", detail: "Enrollment-Token ausgestellt, 30 Tage gültig bis 2027-01-16; neue Agenten warten auf Freigabe" }),
+    "Enrollment-Token ausgestellt, 30 Tage gültig bis 16.01.2027; neue Agenten warten auf Freigabe");
+});
+
+test("Doku-Verlauf: abgelehnte Anfragen als Aussage statt Methode und Pfad (W3-Nachlauf)", () => {
+  const req = (entity_name, result) => t.auditActivity({ entity_type: "request", entity_name, action: "denied", result }).title;
+  assert.equal(req("POST /api/customers/40/general-devices", "ok"), "Gerät anlegen", "ohne Ergebniswort: die Pille der Zeile sagt abgelehnt");
+  assert.equal(req("POST /api/customers/40/general-devices", "denied"), "Gerät anlegen — abgelehnt");
+  assert.equal(req("DELETE /api/documents/9", "error"), "Dokument löschen — fehlgeschlagen");
+  assert.equal(req("GET /api/me", "error"), "Profil ansehen — fehlgeschlagen");
+  assert.equal(req("PUT /api/unbekannt/1", "denied"), "Zugriff — abgelehnt");
+  assert.equal(req("", "ok"), "Anfrage");
+  assert.equal(req("Fernsteuerung (remote)", "ok"), "Fernsteuerung (remote)", "Klartext bleibt");
+  assert.ok(!/POST|\/api\//.test(req("POST /api/customers/40/general-devices", "denied")), "kein Pfad im Text");
+});
+
+test("Doku-Verlauf: Handlung „abgelehnt“ steht nicht doppelt neben dem Ergebnis (W3-Nachlauf-Review)", () => {
+  const row = { entity_type: "customer", entity_name: "Muster GmbH", action: "denied", detail: "Notfallblatt mit Passwörtern — Recht fehlt" };
+  assert.equal(t.auditActivity({ ...row, result: "denied" }).title, "Kunde „Muster GmbH“ — abgelehnt");
+  // Datenpflege › Verlauf: Ergebnis als Pille (routes/search.js gibt result "ok" und resultPill mit).
+  assert.equal(t.auditActivity({ ...row, result: "ok", resultPill: true }).title, "Kunde „Muster GmbH“");
+  // Alte Zeile ohne Ergebnis: das Wort bleibt, sonst stünde nirgends, dass abgelehnt wurde.
+  assert.equal(t.auditActivity({ ...row, result: "ok" }).title, "Kunde „Muster GmbH“ abgelehnt");
+  assert.equal(t.auditDetailDates("gültig bis 2027-01-16"), "gültig bis 16.01.2027");
+});
+
 test("Kunde › Überblick „Letzte Änderungen“ (Abnahme N1): Befehle als Satz, nie „command-created“ oder „rmm_commands“", () => {
   // So liest der Kunden-Überblick die Zeilen des Verlaufs (server.js, /api/customers/:id/dashboard → title).
   const rows = [

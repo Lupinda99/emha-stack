@@ -11,6 +11,11 @@ const PATCH_DECISION = {
   approved: ["ok", "freigegeben"], declined: ["danger", "abgelehnt"], deferred: ["info", "zurückgestellt"], pending: ["info", "wartet auf Freigabe"],
 };
 const SEVERITY_DE = { Critical: "kritisch", Important: "wichtig", Moderate: "mittel", Low: "gering" };
+// KB-Nummer mit genau einem „KB“: der Agent liefert Ziffern, ältere Daten und Demo-Daten tragen das Präfix schon.
+function kbLabel(kb) {
+  const n = String(kb == null ? "" : kb).trim().replace(/^KB/i, "");
+  return n ? `KB${n}` : "";
+}
 const patchBadge = (map, key) => { const [k, t] = map[key] || ["info", key]; return rmmStatusBadge(k, t); };
 
 function patchPolicyText(p) {
@@ -47,7 +52,7 @@ function renderUpdatesTool(panel, agent) {
           <tbody>${data.items.map((p) => `<tr>
             ${mayInstall ? `<td data-label="Auswahl">${p.status === "detected" || p.status === "failed" ? `<input type="checkbox" data-upd="${escapeHtml(p.update_id)}" aria-label="${escapeHtml(p.title)} auswählen" ${p.decision === "approved" ? "checked" : ""}>` : ""}</td>` : ""}
             <th scope="row" data-label="Update">${escapeHtml(p.title)}
-              <div class="text-xs fw-normal muted">${p.kb ? `KB${escapeHtml(p.kb)} · ` : ""}${escapeHtml((p.categories || []).join(", "))}${p.size_mb ? ` · ${p.size_mb} MB` : ""}${p.last_result && p.status === "failed" ? ` · ${escapeHtml(p.last_result)}` : ""}</div></th>
+              <div class="text-xs fw-normal muted">${p.kb ? `${escapeHtml(kbLabel(p.kb))} · ` : ""}${escapeHtml((p.categories || []).join(", "))}${p.size_mb ? ` · ${p.size_mb} MB` : ""}${p.last_result && p.status === "failed" ? ` · ${escapeHtml(p.last_result)}` : ""}</div></th>
             <td data-label="Schwere">${p.severity ? escapeHtml(SEVERITY_DE[p.severity] || p.severity) : '<span class="muted">–</span>'}</td>
             <td data-label="Stand">${patchBadge(PATCH_STATUS, p.status)}</td>
             <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` ${rmmStatusBadge("info", "wartet")} <span class="text-xs muted">${escapeHtml(p.waitReason || "wartet auf Ring")}</span>` : ""}${p.gateNote ? ` <span class="text-xs muted">${escapeHtml(p.gateNote)}</span>` : ""}</td>
@@ -206,7 +211,7 @@ function patchBrakeHtml(brake, mayApprove) {
       ${holds.length ? `<h3 class="mt-2 mb-0 mx-0">Zurückgehaltene Updates</h3>
         <ul class="plain-list">${holds.map((h) => `<li>
           <div class="items-baseline cluster">${rmmStatusBadge(h.source === "gate" ? "danger" : "warn", SOURCE[h.source] || h.source)}
-            <strong>${h.kb ? `KB${escapeHtml(h.kb)}` : ""} ${escapeHtml(h.title)}</strong> <span class="muted">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"} · ${escapeHtml(window.stackFormat.dateTime(h.heldAt))} · ${escapeHtml(h.heldBy)}</span>
+            <strong>${h.kb ? `${escapeHtml(kbLabel(h.kb))}` : ""} ${escapeHtml(h.title)}</strong> <span class="muted">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"} · ${escapeHtml(window.stackFormat.dateTime(h.heldAt))} · ${escapeHtml(h.heldBy)}</span>
             ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-hold-release="${escapeHtml(h.updateId)}" data-hold-customer="${h.customerId || ""}">Halt aufheben …</button>` : ""}</div>
           <div class="text-sm">${escapeHtml(h.reason)}</div></li>`).join("")}</ul>` : ""}
     </section>`;
@@ -284,7 +289,7 @@ async function renderRmmUpdates() {
         <tbody>${data.items.map((u) => `<tr data-row-menu="">
           ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="upd-select" data-id="${escapeHtml(u.update_id)}" aria-label="${escapeHtml(u.title)} auswählen"></td>` : ""}
           <th scope="row" data-label="Update"><button type="button" class="row-link" data-devices="${escapeHtml(u.update_id)}">${escapeHtml(u.title)}</button>
-            <div class="text-xs fw-normal muted">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(new Date(u.released_at).toLocaleDateString("de-DE"))}` : ""}</div></th>
+            <div class="text-xs fw-normal muted">${u.kb ? `${escapeHtml(kbLabel(u.kb))} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(window.stackFormat.date(u.released_at))}` : ""}</div></th>
           <td data-label="Schwere">${u.severity ? escapeHtml(SEVERITY_DE[u.severity] || u.severity) : '<span class="muted">–</span>'}</td>
           <td data-label="Fehlt" class="num">${u.missing}</td>
           <td data-label="Fehlgeschl." class="num">${u.failed ? rmmStatusBadge("danger", String(u.failed)) : "0"}</td>
@@ -426,7 +431,7 @@ async function openPatchDevices(u) {
   openDialog(`
     <h2>${escapeHtml(u.title)}</h2>
     <div class="stack">
-      <p class="m-0 muted">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${data.items.length} ${data.items.length === 1 ? "Gerät" : "Geräte"} kennen dieses Update.</p>
+      <p class="m-0 muted">${u.kb ? `${escapeHtml(kbLabel(u.kb))} · ` : ""}${data.items.length} ${data.items.length === 1 ? "Gerät" : "Geräte"} kennen dieses Update.</p>
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-compact no-cards">
         <caption class="sr-only">Geräte zu diesem Update</caption>
         <thead><tr>${mayInstall ? `<th class="select-cell"><input type="checkbox" id="pd-all" aria-label="Alle ausstehenden Geräte auswählen"></th>` : ""}<th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Stand</th><th scope="col">Fehler</th></tr></thead>

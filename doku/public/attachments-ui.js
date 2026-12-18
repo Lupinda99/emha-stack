@@ -38,7 +38,7 @@ function formatAttachmentSize(bytes) {
 function attachmentDateText(value) {
   if (!value) return "";
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("de-DE");
+  return Number.isNaN(d.getTime()) ? "" : window.stackFormat.date(d);
 }
 
 // el: Zielelement (wird komplett ersetzt). Optionen:

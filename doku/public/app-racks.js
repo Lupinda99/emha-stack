@@ -376,6 +376,10 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
 // Beschriftungsabfrage beim ersten Klick, die jetzt entfällt). `aria-live` sagt Screenreadern
 // auch ohne Fokuswechsel, dass jetzt ein Zielport gefragt ist.
 function rackHintHtml(pendingInfo) {
+  if (!pendingInfo && !meState.canWrite) {
+    // Lesende Konten: nur das, was sie tun können (kein Verbinden, kein Verschieben).
+    return `<p class="muted no-print">Klick auf einen belegten Port zeigt die Verbindung.</p>`;
+  }
   if (!pendingInfo) {
     return `<p class="muted no-print">Klick auf einen freien Port markiert ihn als Startpunkt, Klick auf einen zweiten freien Port verbindet beide. Klick auf einen belegten Port zeigt die Verbindung. Geräte lassen sich per Drag &amp; Drop verschieben.</p>`;
   }

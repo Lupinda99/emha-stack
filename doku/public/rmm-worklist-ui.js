@@ -415,7 +415,7 @@ async function wlOpenAlarm(id) {
         ${a.detail ? `<dt>Detail</dt><dd>${escapeHtml(a.detail)}</dd>` : ""}
         ${a.assignee ? `<dt>Zuständig</dt><dd>${escapeHtml(a.assignee)}</dd>` : ""}
         ${data.incidentId ? `<dt>Vorfall</dt><dd><a href="#/rmm/vorfaelle/${data.incidentId}">Vorfall #${data.incidentId} öffnen</a></dd>` : ""}
-        ${(data.recentPatches || []).length ? `<dt>Zuletzt installiert</dt><dd>${data.recentPatches.map((p) => `${p.kb ? `KB${escapeHtml(p.kb)}` : escapeHtml(p.title)}, ${escapeHtml(wlAgeBetween(p.installed_at, a.opened_at))} vor dem Alarm`).join("<br>")}<div class="text-xs muted">Legt ein Update Geräte lahm: in Windows Update zurückhalten bzw. die Freigabe zurückziehen.</div></dd>` : ""}
+        ${(data.recentPatches || []).length ? `<dt>Zuletzt installiert</dt><dd>${data.recentPatches.map((p) => `${p.kb ? escapeHtml(kbLabel(p.kb)) : escapeHtml(p.title)}, ${escapeHtml(wlAgeBetween(p.installed_at, a.opened_at))} vor dem Alarm`).join("<br>")}<div class="text-xs muted">Legt ein Update Geräte lahm: in Windows Update zurückhalten bzw. die Freigabe zurückziehen.</div></dd>` : ""}
         ${a.note ? `<dt>Notiz</dt><dd>${escapeHtml(a.note)}<div class="text-xs muted">${escapeHtml(a.note_by || "")} ${escapeHtml(wlDateTime(a.note_at))}</div></dd>` : ""}
       </dl>
       <h3 class="m-0">Verlauf</h3>
@@ -635,7 +635,7 @@ async function renderRmmMaintenance(query) {
   const may = can("rmm.alerts.ack");
   const ctx = { may, fmt: { dateTime: wlDateTime }, rowMenuButton: (label) => (window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "") };
   view.innerHTML = `
-    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".`, })}
+    ${rmmAdminHead("wartung", { introHtml: `Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Ein Fenster gilt einmalig oder als wöchentliche Serie (z. B. Sonntag 02:00–05:00), auf Wunsch mit „Patches bevorzugt“. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".`, actions: may ? `<button type="button" class="btn btn-primary" id="mw-new-head">${RMM_ICON_PLUS}Wartung anlegen</button>` : "", })}
     <div class="toolbar">
       <label class="check"><input type="checkbox" id="mw-all"${all ? " checked" : ""}> Auch beendete anzeigen</label>
       ${kunde ? `<span class="muted">Nur die Fenster dieses Kunden · <a href="#/rmm/wartung${all ? "?alle=1" : ""}">alle Kunden anzeigen</a></span>` : ""}
@@ -654,7 +654,7 @@ async function renderRmmMaintenance(query) {
           <div class="field"><label for="mw-cust">Kunde</label><select id="mw-cust" required><option value="">Kunde wählen …</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
           <div class="field"><label for="mw-loc">Standort</label><select id="mw-loc"><option value="">ganzer Kunde</option></select></div>
         </div>
-        <div class="cluster"><button type="submit" class="btn btn-primary">Weiter …</button></div>
+        <div class="cluster"><button type="submit" class="btn btn-secondary">Weiter …</button></div>
       </form>
     </section>` : ""}`;
   // Review Welle 2 M3: vorhandene Query (z. B. ?kunde=) behalten, nur „alle" setzen oder löschen.
@@ -674,6 +674,12 @@ async function renderRmmMaintenance(query) {
     if (done) renderRmmMaintenance(query);
   }));
   const form = document.getElementById("mw-new");
+  // Hauptknopf im Kopf: springt zum Formular „Kunde oder Standort in Wartung setzen“ unter der Liste.
+  document.getElementById("mw-new-head")?.addEventListener("click", () => {
+    const box = view.querySelector(".mw-worklist-form");
+    if (box) box.scrollIntoView({ block: "start" });
+    document.getElementById("mw-cust")?.focus();
+  });
   if (form) {
     const cust = form.querySelector("#mw-cust");
     const loc = form.querySelector("#mw-loc");

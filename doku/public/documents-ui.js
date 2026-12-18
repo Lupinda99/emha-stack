@@ -54,7 +54,7 @@ function docDateTime(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime())
     ? "—"
-    : `${d.toLocaleDateString("de-DE")} ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+    : window.stackFormat.dateTime(d);
 }
 
 function docQuery(state) {
@@ -297,7 +297,7 @@ function docTagsHtml(tags, state) {
 function docListHtml(items, customerId, state) {
   if (items.length === 0) {
     if (state.showDeleted) {
-      return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Dokumente erscheinen hier und lassen sich wiederherstellen.</p></div>`;
+      return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Was in den Papierkorb gelegt wird, erscheint hier und lässt sich wiederherstellen.</p></div>`;
     }
     if (state.q.length >= 2 || state.folder || state.tag) {
       return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Dokument passt zu diesem Filter. Suchbegriff oder Ordner ändern.</p><button type="button" class="btn btn-ghost" id="doc-filter-reset">Filter zurücksetzen</button></div>`;
@@ -327,7 +327,7 @@ function docListHtml(items, customerId, state) {
         ${d.excerpt ? `<p class="doc-item-excerpt muted">${escapeHtml(d.excerpt)}</p>` : ""}
         <p class="doc-item-meta muted">
           Fassung ${d.version} · zuletzt geändert ${docDateTime(d.updated_at)}${d.updated_by ? ` von ${escapeHtml(d.updated_by)}` : ""}
-          ${state.showDeleted ? ` · gelöscht ${docDateTime(d.deleted_at)}${d.deleted_by ? ` von ${escapeHtml(d.deleted_by)}` : ""}` : ""}
+          ${state.showDeleted ? ` · in den Papierkorb gelegt am ${docDateTime(d.deleted_at)}${d.deleted_by ? ` von ${escapeHtml(d.deleted_by)}` : ""}` : ""}
         </p>
         ${
           state.showDeleted && meState.canWrite

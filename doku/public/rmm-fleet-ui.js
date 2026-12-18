@@ -210,6 +210,7 @@ function rmmBucketCardHtml(sum, { scope = "global", customerId = null } = {}) {
     <p class="health-figure m-0">${pct(b.ok)}&nbsp;% gesund <span class="muted text-xs fw-normal">· ${total} ${total === 1 ? "Gerät" : "Geräte"} mit Agent${docsOnly}</span></p>
     <div class="health-bar" role="img" aria-label="${escapeHtml(label)}">${bar}</div>
     <ul class="health-legend">${legend}</ul>
+    ${scope === "customer" && customerId ? `<p class="mt-3 mb-0 muted text-xs">Gezählt werden dokumentierte Geräte; Schrankgeräte ohne Doku-Datensatz und Agenten ohne Gerät fehlen hier und stehen in der <a href="#/kunden/${escapeHtml(customerId)}/geraete">Geräteliste</a>.</p>` : ""}
   </section>`;
 }
 

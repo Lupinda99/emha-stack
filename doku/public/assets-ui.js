@@ -104,7 +104,7 @@ function assetDateTime(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime())
     ? "—"
-    : `${d.toLocaleDateString("de-DE")} ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+    : window.stackFormat.dateTime(d);
 }
 
 // Zustand immer als WORT, die Farbe kommt nur dazu (Barrierefreiheits-Regel: nie nur Farbe).
@@ -288,7 +288,7 @@ function assetListHtml(data, customerId, state, activeType) {
   const items = data.items;
   if (items.length === 0) {
     if (state.showDeleted) {
-      return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Assets erscheinen hier und lassen sich wiederherstellen.</p></div>`;
+      return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Was in den Papierkorb gelegt wird, erscheint hier und lässt sich wiederherstellen.</p></div>`;
     }
     if (state.q.length >= 2 || state.typeId || state.tag) {
       return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Asset passt zu diesem Filter. Suchbegriff oder Art ändern.</p><button type="button" class="btn btn-ghost" id="asset-filter-reset">Filter zurücksetzen</button></div>`;
@@ -344,7 +344,7 @@ function assetListHtml(data, customerId, state, activeType) {
         </div>
         <p class="doc-item-meta muted">
           zuletzt geändert ${escapeHtml(assetDateTime(a.updated_at))}${a.updated_by ? ` von ${escapeHtml(a.updated_by)}` : ""}
-          ${state.showDeleted ? ` · gelöscht ${escapeHtml(assetDateTime(a.deleted_at))}${a.deleted_by ? ` von ${escapeHtml(a.deleted_by)}` : ""}` : ""}
+          ${state.showDeleted ? ` · in den Papierkorb gelegt am ${escapeHtml(assetDateTime(a.deleted_at))}${a.deleted_by ? ` von ${escapeHtml(a.deleted_by)}` : ""}` : ""}
         </p>
         ${
           state.showDeleted && meState.canWrite
@@ -981,7 +981,7 @@ async function renderAssetTypesView() {
   view.innerHTML = `
     ${dokuSettingsHead("asset-typen", { introHtml: `Ein Typ gilt für ALLE Kunden. Wer hier ein Feld ändert, ändert es überall
           — bestehende Werte bleiben erhalten, auch wenn ihr Feld verschwindet.`, actions: `
-        ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">+ Neuer Typ</button>` : ""}`, })}
+        ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">${stackIcon("plus", 16)} Typ anlegen</button>` : ""}`, })}
     ${data.canEdit ? "" : `<div class="callout" role="status">Ansehen darf jeder, ändern nur Administratoren.</div>`}
     <div class="list">
       ${data.items

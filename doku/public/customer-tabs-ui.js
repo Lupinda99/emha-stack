@@ -17,6 +17,8 @@ let customerTabsId = null;
 let customerTabsCustomer = null;
 let customerTabsCounts = null;   // { geraete, alarme } aus /api/customers/:id/tab-counts (null = keine Zähler)
 let customerTabsObserver = null;
+// Unterreiter der IT-Doku (Netzwerk, Zugänge …): steht im Tab-Titel statt nur „IT-Doku“ (W3-Nachlauf).
+let customerTabsSection = "";
 // Fix-Runde 1 (C1): jeder Routenwechsel (routeAfterCustomer) zählt hoch und ruft resetCustomerTabs
 // — withCustomerTabs merkt sich den Stand VOR seinem Ladevorgang und setzt den Rahmen nach dem
 // Laden nur noch ein, wenn währenddessen kein neuerer Routenwechsel dazwischenkam. Ohne das würde
@@ -34,6 +36,7 @@ function resetCustomerTabs() {
   customerTabsId = null;
   customerTabsCustomer = null;
   customerTabsCounts = null;
+  customerTabsSection = "";
   if (customerTabsObserver) {
     customerTabsObserver.disconnect();
     customerTabsObserver = null;
@@ -163,6 +166,13 @@ function mergeEmbeddedMenu(headMenuList, embeddedMenu, groupLabel) {
 
 // Seitentitel je Reiter bzw. Gerät (AX-07): die H1 ist auf jedem Kundenreiter der Kundenname; der
 // Tab-Titel nennt davor, was man sieht („Alarme · MoLe GmbH", „Patchfeld 24 · MoLe GmbH").
+// Der IT-Doku-Rahmen meldet seinen gewählten Unterreiter (drawItDoku); "" nimmt ihn zurück.
+function setCustomerTabSection(label) {
+  customerTabsSection = label || "";
+  if (customerTabsActive === "it-doku") syncCustomerViewTitle(customerTabsSection || "IT-Doku");
+}
+window.setCustomerTabSection = setCustomerTabSection;
+
 function syncCustomerViewTitle(what) {
   const h1 = customerTabsCustomer && view.querySelector(":scope > .customer-view-header h1");
   if (!h1) return;
@@ -217,7 +227,7 @@ function renderCustomerHeaderAndTabs() {
   const tabLabel = (window.dokuNav.CUSTOMER_PAGES.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
   // Seitentitel je Reiter bzw. eingebetteter Seite (AX-07): die H1 ist überall der Kundenname, der Titel
   // nennt davor den Reiter oder den Titel der eingebetteten Seite („Alarme · MoLe GmbH · Dokumentation · …").
-  syncCustomerViewTitle(subTitleText || tabLabel);
+  syncCustomerViewTitle(subTitleText || (customerTabsActive === "it-doku" && customerTabsSection) || tabLabel);
   for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
 }

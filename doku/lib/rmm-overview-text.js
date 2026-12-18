@@ -547,9 +547,14 @@ function withoutColumnName(detail) {
 }
 
 // Das Detail eines Verlaufseintrags (audit_log: action, detail) für Leute: ohne Feld-, Spalten- und Tabellennamen.
+// „gültig bis 2027-01-16“ (so gespeichert) liest sich im Verlauf als TT.MM.JJJJ – auch in Datenpflege › Verlauf (routes/search.js).
+function auditDetailDates(detail) {
+  return String(detail == null ? "" : detail).replace(/(gültig bis )(\d{4})-(\d{2})-(\d{2})\b/g, "$1$4.$3.$2");
+}
+
 function auditDetailText(row) {
   const action = String((row && row.action) || "");
-  const detail = String((row && row.detail) == null ? "" : row.detail);
+  const detail = auditDetailDates(row && row.detail);
   if (!detail) return detail;
   if (FIELD_CHANGE_ACTIONS.has(action)) return relabelFieldChange(detail);
   if (action === "secret-revealed" || action === "secret-copied") return withoutColumnName(detail);
@@ -646,14 +651,41 @@ function deviceEventActivity(r) {
   };
 }
 
+// Abgelehnte und fehlgeschlagene Anfragen (entity_type "request", entity_name "POST /api/customers/40/general-devices") als Aussage:
+// „Gerät anlegen“ statt Methode und Pfad. Das Ergebnis (abgelehnt/Fehler) trägt die Pille bzw. der Zusatz „— abgelehnt“, nicht der Text.
+// Unbekannter Pfad: nur „Zugriff“ bzw. „Anfrage“ – der Pfad bleibt als title an der Zeile (public/app-audit.js).
+const REQUEST_NOUN = {
+  customers: "Kunde", "general-devices": "Gerät", devices: "Gerät", racks: "Schrank", users: "Benutzer", "access-credentials": "Zugangsdaten",
+  licenses: "Lizenz", vlans: "VLAN", locations: "Standort", wlans: "WLAN", assets: "Asset", "asset-types": "Asset-Typ", documents: "Dokument",
+  "document-templates": "Dokumentvorlage", connections: "Verbindung", providers: "Provider", agents: "Agent", checks: "Check", scripts: "Skript",
+  me: "Profil", "audit-log": "Verlauf", offboarding: "Ausscheiden", fristen: "Frist", deadlines: "Frist",
+};
+const REQUEST_VERB = { POST: "anlegen", PUT: "ändern", PATCH: "ändern", DELETE: "löschen", GET: "ansehen" };
+function requestText(entityName, result) {
+  const m = /^([A-Z]+) (\S+)/.exec(String(entityName || "").trim());
+  const fallback = result === "denied" ? "Zugriff" : "Anfrage";
+  if (!m) return clean(entityName, 80) || fallback;   // schon ein Klartext („Fernsteuerung (remote)“)
+  const segs = m[2].split("?")[0].split("/").filter((x) => x && x !== "api" && !/^\d+$/.test(x));
+  const noun = REQUEST_NOUN[segs[segs.length - 1]];
+  const verb = REQUEST_VERB[m[1]];
+  return noun && verb ? `${noun} ${verb}` : fallback;
+}
+
 function auditActivity(r) {
   if (r.entity_type === "rmm_commands" && (r.action === "command-created" || r.action === "command-cancelled")) return commandAuditActivity(r);
-  const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
-  const action = auditActionLabel(r.action, r.entity_type);
-  const name = clean(r.entity_name, 120);
-  const title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
   const failed = r.result === "error";
   const denied = r.result === "denied";
+  let title;
+  if (r.entity_type === "request") title = requestText(r.entity_name, r.result);
+  else {
+    const entity = AUDIT_ENTITY[r.entity_type] || "Eintrag";
+    const action = auditActionLabel(r.action, r.entity_type);
+    const name = clean(r.entity_name, 120);
+    // Handlung „abgelehnt“/„Fehler“ sagt schon das Ergebnis (Zusatz hier bzw. Pille im Verlauf, resultPill): nicht doppelt.
+    const actionIsResult = (r.action === "denied" || r.action === "error") && (failed || denied || r.resultPill === true);
+    if (actionIsResult) title = name ? `${entity} „${name}“` : entity;
+    else title = name ? `${entity} „${name}“ ${action}` : `${entity} ${action}`;
+  }
   return {
     kind: "changes", level: failed || denied ? LEVEL.warn : LEVEL.info,
     title: failed ? `${title} — fehlgeschlagen` : denied ? `${title} — abgelehnt` : title,
@@ -669,5 +701,5 @@ module.exports = {
   installDateIso, compareVersions, maxVersion,
   UPDATE_COMMAND_TYPES, activityCommandTypes, commandActivity, swupdateActivity, alertActivity, remoteActivity, auditActivity, deviceEventActivity, DEVICE_EVENT_TITLE,
   AUDIT_EXCLUDED_ENTITIES, AUDIT_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ACTIONS, AUDIT_DEVICE_EXCLUDED_ENTITIES, AUDIT_DEVICE_COVERED_SQL, rebootRequestActivity,
-  auditActionLabel, auditActionHeading, auditFilterOptions, AUDIT_TRASHED_ENTITIES, auditDetailText, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
+  auditActionLabel, auditActionHeading, auditFilterOptions, AUDIT_TRASHED_ENTITIES, auditDetailText, auditDetailDates, AUDIT_ENTITY, AUDIT_ACTION, minutesText,
 };

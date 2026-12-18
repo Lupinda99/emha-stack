@@ -174,7 +174,7 @@ function buildTimeline({ events = [], alerts = [], commands = [], patches = [], 
     items.push({ at: c.created_at, source: "command", kind: "command", title: c.type, detail: c.created_by ? `von ${c.created_by}${c.source && c.source !== "manual" ? ` (${c.source})` : ""}` : "", status: c.status, id: `c${c.id}` });
   }
   for (const p of patches) {
-    items.push({ at: p.installed_at, source: "patch", kind: "patch", title: `Update installiert: ${p.kb ? `KB${p.kb}` : p.title}`, detail: p.kb ? p.title : "", status: p.status, id: `p${p.update_id}` });
+    items.push({ at: p.installed_at, source: "patch", kind: "patch", title: `Update installiert: ${p.kb ? `KB${String(p.kb).replace(/^KB/i, "")}` : p.title}`, detail: p.kb ? p.title : "", status: p.status, id: `p${p.update_id}` });
   }
   for (const h of canary) {
     const t = canaryLib.timelineText(h);

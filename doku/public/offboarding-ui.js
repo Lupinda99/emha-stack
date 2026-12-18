@@ -9,7 +9,7 @@
 "use strict";
 
 function obDate(iso) {
-  return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "—";
+  return iso ? window.stackFormat.dateTime(iso) : "—";
 }
 function obBadge(kind, text) {
   return typeof rmmStatusBadge === "function" ? rmmStatusBadge(kind, text) : `<span class="badge">${escapeHtml(text)}</span>`;

@@ -54,7 +54,7 @@ function renderLocalUsersTool(panel, agent) {
   }
 
   const groupName = (sid) => (state.groups.find((g) => g.sid === sid) || {}).name || sid;
-  const fmt = (iso) => (iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–");
+  const fmt = (iso) => (iso ? window.stackFormat.dateTime(iso) : "–");
 
   function draw() {
     const q = state.filter.trim().toLowerCase();

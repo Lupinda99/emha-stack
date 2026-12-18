@@ -159,6 +159,7 @@ async function renderCustomerList() {
     const fail = `<span class="muted">– nicht abrufbar</span>`;
     const scoreCell = scoresFailed ? fail : r.score === undefined ? KUNDEN_PENDING : r.score === null ? `<span class="muted">–</span>` : completenessBadgeHtml(r.score);
     const changed = risk && risk.lastActivityAt ? window.stackFormat.date(risk.lastActivityAt) : risk ? `<span class="muted">–</span>` : risksFailed ? fail : KUNDEN_PENDING;
+    // Handy: der Doku-Stand steht in der Meta-Zeile (nicht als „status“ neben dem Titel), damit der Titel die volle Kartenbreite hat.
     return `<tr data-row-menu="doku-customer" data-customer-id="${r.id}" data-central="${escapeHtml(r.central || "")}">
       <td data-card="title" class="kunden-name-cell">
         <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
@@ -167,7 +168,7 @@ async function renderCustomerList() {
         ${kundenHintsHtml(risk)}
       </td>
       <td data-card="meta" class="muted">${r.number ? escapeHtml(r.number) : "–"}</td>
-      <td data-card="status">${scoreCell}</td>
+      <td data-card="meta">${scoreCell}</td>
       <td data-card="meta">${risksFailed ? fail : kundenDevicesCell(risk)}</td>
       <td data-card="meta">${risksFailed ? fail : kundenAlertsCell(risk)}</td>
       <td data-card="meta" class="kunden-changed">${changed}</td>
@@ -459,7 +460,7 @@ async function renderTakeoverView() {
                     <td>${escapeHtml(f.name)}</td>
                     <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="st-text st-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
                     <td>${f.rows}</td>
-                    <td>${f.seenAt ? escapeHtml(new Date(f.seenAt).toLocaleDateString("de-DE")) : "—"}</td>
+                    <td>${f.seenAt ? escapeHtml(window.stackFormat.date(f.seenAt)) : "—"}</td>
                     <td>${
                       meState.isAdmin && f.targetLocalId
                         ? `<button type="button" class="btn btn-ghost btn-sm takeover-btn" data-source="${f.localId}" data-target="${f.targetLocalId}">Datensätze übernehmen</button>`
@@ -569,8 +570,8 @@ let pendingWorkbookImport = false;
 function openImportStartDialog(customerId, customerName, options) {
   const opts = options || {};
   openDialog(`
-    <h2>${escapeHtml(customerName)} — Geräte-Dokumentation</h2>
-    ${opts.locationName ? `<p class="mt-0 muted">Standort: <strong>${escapeHtml(opts.locationName)}</strong></p>` : ""}
+    <h2>Daten importieren</h2>
+    <p class="mt-0 muted">Kunde: <strong>${escapeHtml(customerName)}</strong>${opts.locationName ? ` · Standort: <strong>${escapeHtml(opts.locationName)}</strong>` : ""}</p>
     <p class="muted">
       Windows-Server-Export-Skript auf dem Server laufen lassen, optional einen Netzwerk-Scan
       (Advanced IP Scanner) oder RMM-Export dazu vorbereiten, dann alles zusammen hochladen —
@@ -587,8 +588,8 @@ function openImportStartDialog(customerId, customerName, options) {
     </p>
     <div class="mt-4 justify-end actions">
       <button type="button" class="btn btn-ghost" id="setup-doku-skip">${opts.onSkip ? "Später" : "Abbrechen"}</button>
-      <button type="button" class="btn btn-secondary" id="setup-doku-workbook">Excel-Mappe importieren</button>
-      <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte-Import starten</button>
+      <button type="button" class="btn btn-secondary" id="setup-doku-workbook">Excel-Mappe</button>
+      <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte importieren</button>
     </div>
   `);
   document.getElementById("setup-doku-skip").addEventListener("click", () => {

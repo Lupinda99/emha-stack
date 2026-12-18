@@ -56,19 +56,19 @@ async function renderRmmNotifications() {
     <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Alarmregeln</caption>
-        <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
-        <tbody>${data.items.map((r) => `<tr data-customer-id="${r.customer_id || ""}">
-          <th scope="row" data-label="Regel"><div>${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.channel === "settings" ? r.settings_channel_name : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}${r.responsible_by && r.responsible_by !== r.created_by ? ` · verantwortlich: ${escapeHtml(r.responsible_by)}` : ""}</div>${(r.stages || []).length ? `<div class="text-xs fw-normal">${escapeHtml(oncallStageSummary(r.stages))}</div>` : ""}</div></th>
+        <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
+        <tbody>${data.items.map((r) => `<tr data-row-menu="" data-customer-id="${r.customer_id || ""}">
+          <th scope="row" data-label="Regel"><div>${mayEdit ? `<button type="button" class="row-link" data-edit="${r.id}">${escapeHtml(r.name)}</button>` : escapeHtml(r.name)}<div class="text-xs fw-normal muted">${[r.channel === "settings" ? "" : escapeHtml(NOTIFY_RECIPIENT_CHANNELS.includes(r.channel) ? r.recipients : r.target_host)].filter(Boolean).join("")}${r.repeat_minutes ? `${r.channel === "settings" ? "" : " · "}Erinnerung alle ${r.channel === "sms" ? Math.max(r.repeat_minutes, 360) : r.repeat_minutes} min` : ""}${r.responsible_by && r.responsible_by !== r.created_by ? ` · verantwortlich: ${escapeHtml(r.responsible_by)}` : ""}</div>${(r.stages || []).length ? `<div class="text-xs fw-normal">${escapeHtml(oncallStageSummary(r.stages))}</div>` : ""}</div></th>
           <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}${r.channel === "settings" ? `<div class="text-xs">${escapeHtml(r.settings_channel_name || "")}</div>` : ""}${r.channel === "sms" ? `<div class="text-xs">${data.smsConfigured ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "nicht eingerichtet")}</div>` : ""}</td>
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
           <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
           <td data-label="Ruhezeit">${escapeHtml(quiet(r))}</td>
           <td data-label="Status">${r.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")}${r.orphan ? `<div class="text-xs">${rmmStatusBadge("warn", r.orphan === "ambiguous" ? "Verantwortlicher nicht eindeutig, läuft nicht" : "verwaist, läuft nicht")}<div class="muted">${escapeHtml(r.responsible_by || "")}: Konto nicht mehr vorhanden — übernehmen oder löschen.</div></div>` : ""}${r.sms_cap_reached ? `<div class="text-xs">${rmmStatusBadge("warn", "Tagesdeckel erreicht")} <span class="muted">${r.sms_today} von ${data.smsDailyCap} heute</span></div>` : ""}</td>
-          ${mayEdit ? `<td data-label="Aktionen"><div class="cluster">
-            ${data.can_adopt && r.orphan ? `<button type="button" class="btn btn-secondary btn-sm" data-adopt="${r.id}">Übernehmen</button>` : ""}
-            <button type="button" class="btn btn-ghost btn-sm" data-test="${r.id}">Test senden</button>
+          ${mayEdit ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-edit="${r.id}">Bearbeiten</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-del="${r.id}">Löschen</button></div></td>` : ""}
+            <button type="button" class="btn btn-ghost btn-sm" data-test="${r.id}">Test senden</button>
+            ${data.can_adopt && r.orphan ? `<button type="button" class="btn btn-ghost btn-sm" data-adopt="${r.id}">Übernehmen</button>` : ""}
+            <button type="button" class="btn btn-danger btn-sm" data-del="${r.id}">Löschen</button></div></td>` : ""}
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`}

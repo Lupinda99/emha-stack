@@ -313,7 +313,7 @@ module.exports = function register(app, deps) {
     // source_ip nur fuer Admins (Kap. 163: Herkunftsdaten sind personenbeziehbar).
     if (!isAdminReq(req)) for (const r of rows) r.source_ip = "";
     // Zeilentext und Filterwörter kommen vom Server (lib/rmm-overview-text.js, eine Quelle): „in den Papierkorb gelegt“ statt „gelöscht“ (TX-12).
-    const entries = rows.map((r) => ({ ...r, title: overviewText.auditActivity({ ...r, result: "ok" }).title }));
+    const entries = rows.map((r) => ({ ...r, title: overviewText.auditActivity({ ...r, result: "ok", resultPill: r.result === "denied" || r.result === "error" }).title, detail: r.detail == null ? r.detail : overviewText.auditDetailDates(r.detail) }));
     res.json({ entries, hasMore: offset + rows.length < total, total, pageSize: AUDIT_LOG_PAGE_SIZE, offset, filters: overviewText.auditFilterOptions() });
   });
 

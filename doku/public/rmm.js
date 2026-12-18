@@ -466,7 +466,7 @@ function notausBannerHtml(flagState) {
 // sonst sähe man nur, dass keine Offline-Alarme kommen, aber nicht warum.
 function intakeBannerHtml(intake) {
   if (!intake) return "";
-  const time = (iso) => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const time = (iso) => window.stackFormat.dateTime(iso);   // mit Jahr: „17.12.2026, 23:38“
   const link = `<a href="#/rmm/agenten?ansicht=lebenszyklus">Wiederanlauf prüfen</a>`;
   const parts = [];
   if (intake.gap) {

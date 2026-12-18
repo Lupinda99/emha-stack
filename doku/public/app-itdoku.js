@@ -8,7 +8,7 @@ async function renderTemplates() {
   view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen …");
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
-    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.`, actions: `<button class="btn btn-primary" id="new-template-btn">Vorlage anlegen</button>`, })}
+    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.`, actions: `<button type="button" class="btn btn-primary" id="new-template-btn">${PLUS_ICON} Vorlage anlegen</button>`, })}
     <div class="list">
       ${
         templates.length === 0
@@ -411,7 +411,8 @@ function externalLinkHtml(value) {
 
 function formatDateDe(dateStr) {
   if (!dateStr) return "";
-  return new Date(dateStr).toLocaleDateString("de-DE");
+  // Gemeinsamer Formatierer: TT.MM.JJJJ mit führender Null (nicht „5.11.2026“).
+  return window.stackFormat.date(dateStr);
 }
 
 // Same day-based severity coloring convention lookup.emha.app uses for SSL-Zertifikat expiry.

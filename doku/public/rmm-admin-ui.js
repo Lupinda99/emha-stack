@@ -26,10 +26,11 @@ const RMM_ADMIN_GROUPS = () => [
     { key: "richtlinien", label: "Richtlinien", href: "#/rmm/richtlinien", intro: "Was der Agent auf den Geräten darf und wie Windows-Updates laufen — für alle, je Rolle, Kunde, Standort oder Gerät.", count: (s) => s.policy.customers + s.policy.locations + s.policy.devices + s.policy.roles },
     can("rmm.checks.edit") && { key: "checks", label: "Checks", href: "#/rmm/checks", intro: "Prüfungen, die Geräte überwachen und bei einer Abweichung einen Alarm auslösen.", count: (s) => s.checks.global + s.checks.customers },
     can("rmm.notifications.edit") && { key: "benachrichtigungen", label: "Benachrichtigungen", href: "#/rmm/benachrichtigungen", intro: "Wer bei welchem Alarm eine Nachricht bekommt.", count: (s) => s.notifications.global + s.notifications.customers },
-    { key: "wartung", label: "Wartungsfenster", href: "#/rmm/wartung", intro: "Zeiträume, in denen Alarme der betroffenen Geräte ruhen.", count: (s) => s.maintenanceActive },
+    { key: "wartung", label: "Wartungsfenster", href: "#/rmm/wartung", intro: "Zeiträume, in denen Alarme der betroffenen Geräte ruhen.", count: (s) => s.maintenanceActive, countUnit: "aktiv" },
   ] },
   { key: "software", title: "Software", items: [
-    can("rmm.software.read") && { key: "software", label: "Softwarekatalog", href: "#/rmm/software", intro: "Welche Programme das RMM kennt und auf den Geräten installieren oder aktualisieren darf.", count: (s) => s.software.global + s.software.customers },
+    // Die Pille heißt „Software“ (Katalog, Bestand und Schwachstellen darunter); der Zähler gehört zum Unterreiter „Katalog“ (rmm-device-ui.js).
+    can("rmm.software.read") && { key: "software", label: "Software", href: "#/rmm/software", intro: "Welche Programme das RMM kennt und auf den Geräten installieren oder aktualisieren darf." },
     can("rmm.patch.approve") && { key: "updates", label: "Windows Update", href: "#/rmm/updates", intro: "Freigaben für Windows-Updates, Notbremse und zurückgehaltene Updates." },
   ] },
   { key: "automatisierung", title: "Automatisierung", items: [
@@ -90,7 +91,8 @@ async function rmmAdminFillCounts(nav) {
     if (!i.count) continue;
     const el = nav.querySelector(`[data-nav="${i.key}"] .tab-count`);
     const v = i.count(s);
-    if (el) el.textContent = v ? String(v) : "";
+    // countUnit: die Zahl zählt nur einen Teil der Liste („1 aktiv“ bei Wartungsfenstern: geplante und Serien stehen in der Liste).
+    if (el) el.textContent = v ? (i.countUnit ? `${v} ${i.countUnit}` : String(v)) : "";
   }
   // Ein Notaus in „Erweitert" darf nicht unter dem geschlossenen Reiter verschwinden (Zeichen + Wort, nicht nur Farbe).
   const stops = nav.querySelector('[data-group-count="erweitert"]');
