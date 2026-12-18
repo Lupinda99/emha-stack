@@ -1986,6 +1986,8 @@ async function renderImport() {
     try {
       const text = await file.text();
       const r = await api(`/api/import${dryRun ? "?dryRun=1" : ""}`, { method: "POST", body: text, contentType: "text/csv" });
+      // Eine unerwartete Antwort bekommt einen verständlichen Satz statt der Meldung des Browsers.
+      if (!r || !Array.isArray(r.messages)) throw new Error("Der Server hat eine unerwartete Antwort geschickt. Bitte lade die Seite neu und versuche es noch einmal.");
       report.innerHTML = `
         <div class="callout ${r.failed ? "callout-warn" : ""} mt-4">
           <strong>${r.dryRun ? "Prüflauf" : "Import"}: ${r.created} ${r.dryRun ? "anzulegen" : "angelegt"}, ${r.skipped} übersprungen, ${r.failed} fehlerhaft</strong>
