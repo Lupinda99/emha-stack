@@ -89,6 +89,8 @@ test("Karte Ereignisse: Zustand aus dem Kundenstamm, settings selbst live; nur f
   assert.equal(by.settings.source, "live", "die eigene Outbox fragt settings selbst");
   assert.equal(by.settings.dead, 0);
   assert.equal(r.data.rejects.last24h, 1);
+  assert.equal(r.data.rejects.items[0].type, "device.offline", "der Code bleibt als Zusatz");
+  assert.ok(r.data.rejects.items[0].typeLabel && !/\./.test(r.data.rejects.items[0].typeLabel), "Titel aus dem Ereigniskatalog statt des Codes");
 
   overviewReply = { status: 502, data: { error: "Kundenstamm nicht erreichbar." } };
   const down = await call("GET", "/api/events");

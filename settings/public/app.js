@@ -1497,7 +1497,7 @@
     const rejectsHtml = rejects.length
       ? '<details class="fold"><summary>Abgewiesen in den letzten 24 Stunden: ' + ((data.rejects && data.rejects.last24h) || 0) + "</summary>" +
         '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Wann</th><th scope="col">App</th><th scope="col">Typ</th><th scope="col">Grund</th></tr></thead><tbody>' +
-        rejects.map((r) => '<tr><td class="nowrap">' + fmtDateSeconds(r.at) + "</td><td>" + escapeHtml(r.app) + "</td><td><code>" + escapeHtml(r.type || "—") + "</code></td><td>" + escapeHtml(r.reason) + (r.count > 1 ? " (" + r.count + ")" : "") + "</td></tr>").join("") +
+        rejects.map((r) => '<tr><td class="nowrap">' + fmtDateSeconds(r.at) + "</td><td>" + escapeHtml(appDisplayName(r.app)) + "</td><td>" + (r.typeLabel ? escapeHtml(r.typeLabel) + ' <span class="muted small">(<code>' + escapeHtml(r.type) + "</code>)</span>" : "<code>" + escapeHtml(r.type || "—") + "</code>") + "</td><td>" + escapeHtml(r.reason) + (r.count > 1 ? " (" + r.count + ")" : "") + "</td></tr>").join("") +
         "</tbody></table></div></details>"
       : "";
     return (
