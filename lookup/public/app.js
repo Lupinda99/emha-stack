@@ -245,6 +245,12 @@ function tabsHtml() {
       ).join("")}
     </div>`;
 }
+// Am Handy springt der Fokus nicht ins Feld: er öffnet die Tastatur und scrollt den Kopf mit der Werkzeugwahl aus dem Bild
+// (Live-Prüfung Welle 3, 375 px). Am Rechner bleibt das Feld beim Laden vorbelegt wie bisher.
+function hostAutofocus() {
+  const narrow = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(max-width: 640px), (pointer: coarse)").matches;
+  return narrow ? "" : " autofocus";
+}
 function wireTabs() {
   const tablist = view.querySelector('[role="tablist"]');
   // Adresse „#<diagnoseart>“ (WZ-04): die alten Sprünge #watchlist und #history aus Ticket und Kundenakte
@@ -343,7 +349,7 @@ function render() {
           <label for="lf-host">${mode === "mac" ? "MAC-Adresse" : mode === "subnet" ? "IP-Adresse / Prefix (CIDR)" : "Host / Domain / IP"}</label>
           <input id="lf-host" name="host" type="text" required placeholder="${
             mode === "mac" ? "z.B. AA:BB:CC:DD:EE:FF" : mode === "subnet" ? "z.B. 192.168.1.10/24" : "z.B. example.com"
-          }" value="${mode === "mac" || mode === "subnet" ? "" : escapeHtml(lastHost)}" autofocus>
+          }" value="${mode === "mac" || mode === "subnet" ? "" : escapeHtml(lastHost)}"${hostAutofocus()}>
         </div>
         ${
           mode === "dns"
