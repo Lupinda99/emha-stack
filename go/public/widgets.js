@@ -32,10 +32,10 @@
     const t = stats.totals;
     const tiles = `
       <div class="stat-grid">
-        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.hits)}</div><div class="muted">Treffer</div></div>
-        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.unique_visitors)}</div><div class="muted">Eindeutige Besucher</div></div>
-        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.conversions)}</div><div class="muted">Conversions</div></div>
-        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.bot_count)}</div><div class="muted">Bots/Scanner (gefiltert)</div></div>
+        <div class="stat-tile${Number(t.hits) ? "" : " is-quiet"}"><div class="stat-num">${window.go.fmtNum(t.hits)}</div><div class="muted">Treffer</div></div>
+        <div class="stat-tile${Number(t.unique_visitors) ? "" : " is-quiet"}"><div class="stat-num">${window.go.fmtNum(t.unique_visitors)}</div><div class="muted">Eindeutige Besucher</div></div>
+        <div class="stat-tile${Number(t.conversions) ? "" : " is-quiet"}"><div class="stat-num">${window.go.fmtNum(t.conversions)}</div><div class="muted">Conversions</div></div>
+        <div class="stat-tile${Number(t.bot_count) ? "" : " is-quiet"}"><div class="stat-num">${window.go.fmtNum(t.bot_count)}</div><div class="muted">Bots/Scanner (gefiltert)</div></div>
       </div>`;
     const cols = [
       ["Länder", stats.by_country], ["Städte", stats.by_city], ["Referrer", stats.by_referrer_host],
@@ -73,7 +73,7 @@
     // Zeile bleibt über .row-link::after klickbar, ohne Zuhörer auf <tr>.
     const cells = [
       `<button type="button" class="row-link hit-toggle" aria-expanded="false">${window.go.formatDate(h.occurred_at)}</button>`, esc(h.event), esc(h.country || "—") + (h.city ? " · " + esc(h.city) : ""),
-      esc(h.ip || "—"), esc(h.ip_org || "—"), esc((h.os || "—") + " · " + (h.browser || "")), esc(h.email_client || "—"),
+      esc(h.ip || "—"), esc(h.ip_org || "—"), esc([h.os, h.browser].filter(Boolean).join(" · ") || "—"), esc(h.email_client || "—"),
       esc(h.recipient_id ? "#" + h.recipient_id : "—"), flags.join(" ") || "—",
     ];
     return `<tr class="hit-row" data-id="${h.id}"><td>${cells.join("</td><td>")}</td></tr>`;

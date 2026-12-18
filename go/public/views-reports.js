@@ -19,10 +19,10 @@
     const t = r.totals;
     const tiles = `
       <div class="stat-grid">
-        <div class="stat-tile"><div class="stat-num">${g.fmtNum(t.hits)}</div><div class="muted">Treffer</div></div>
-        <div class="stat-tile"><div class="stat-num">${g.fmtNum(t.unique_visitors)}</div><div class="muted">Eindeutige Besucher</div></div>
-        <div class="stat-tile"><div class="stat-num">${g.fmtNum(t.conversions)}</div><div class="muted">Conversions${t.conversion_value ? ` · Wert ${g.fmtNum(t.conversion_value)}` : ""}</div></div>
-        <div class="stat-tile"><div class="stat-num">${g.fmtNum(t.carriers)}</div><div class="muted">Träger</div></div>
+        <div class="stat-tile${Number(t.hits) ? "" : " is-quiet"}"><div class="stat-num">${g.fmtNum(t.hits)}</div><div class="muted">Treffer</div></div>
+        <div class="stat-tile${Number(t.unique_visitors) ? "" : " is-quiet"}"><div class="stat-num">${g.fmtNum(t.unique_visitors)}</div><div class="muted">Eindeutige Besucher</div></div>
+        <div class="stat-tile${Number(t.conversions) ? "" : " is-quiet"}"><div class="stat-num">${g.fmtNum(t.conversions)}</div><div class="muted">Conversions${t.conversion_value ? ` · Wert ${g.fmtNum(t.conversion_value)}` : ""}</div></div>
+        <div class="stat-tile${Number(t.carriers) ? "" : " is-quiet"}"><div class="stat-num">${g.fmtNum(t.carriers)}</div><div class="muted">Träger</div></div>
       </div>`;
     const events = table(["Ereignis", "Anzahl"], r.events.map((e) => [esc(e.label), g.fmtNum(e.count)]));
     const carriers = r.carriers.length

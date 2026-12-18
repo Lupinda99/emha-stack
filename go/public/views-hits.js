@@ -36,11 +36,11 @@
     }
     const v = data.visitor;
     const timeline = data.hits.length
-      ? data.hits.map((h) => `<a class="live-item" href="#/hit/${h.id}"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.carrier_type)}/${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")}</span>${h.is_bot ? g.badge("Bot", "bot") : ""}</a>`).join("")
+      ? data.hits.map((h) => `<a class="live-item" href="#/hit/${h.id}"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.carrier_type)}/${esc(h.event)}</span><span class="muted">${esc(g.hitPlace(h))}</span>${h.is_bot ? g.badge("Bot", "bot") : ""}</a>`).join("")
       : `<p class="muted">Keine Treffer.</p>`;
     document.getElementById("d").innerHTML = `<h2>Besucher</h2>
       <div class="stat-grid">
-        <div class="stat-tile"><div class="stat-num">${g.fmtNum(v.hit_count)}</div><div class="muted">Treffer gesamt</div></div>
+        <div class="stat-tile${Number(v.hit_count) ? "" : " is-quiet"}"><div class="stat-num">${g.fmtNum(v.hit_count)}</div><div class="muted">Treffer gesamt</div></div>
         <div class="stat-tile"><div class="stat-num">${g.formatDate(v.first_seen)}</div><div class="muted">Erster Kontakt</div></div>
         <div class="stat-tile"><div class="stat-num">${g.formatDate(v.last_seen)}</div><div class="muted">Letzter Kontakt</div></div>
       </div>

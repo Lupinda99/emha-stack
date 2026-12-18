@@ -131,6 +131,9 @@
   line-height: var(--lh-tight);
   font-variant-numeric: tabular-nums;
 }
+/* Wert 0 ist leise (W3 ID-03, wie .kpi.is-quiet in tokens.css): ohne Akzentstreifen, Zahl grau. */
+.stat-tile.is-quiet { border-left-color: var(--border); }
+.stat-tile.is-quiet .stat-num { color: var(--muted); }
 
 /* Verlaufsbalken. Eine Farbe, weil die Aufgabe "wie viele" heißt und nicht
    "welcher ist welcher". */

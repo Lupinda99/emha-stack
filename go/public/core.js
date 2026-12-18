@@ -10,6 +10,12 @@
   function fmtNum(n) {
     return (n ?? 0).toLocaleString("de-DE");
   }
+  // Ort und Technik eines Treffers für die Live-Einträge: „DE · Berlin · Windows Chrome[ · Outlook]“. Leere Teile fallen
+  // weg, statt ein hängendes „·“ zu hinterlassen (Schlussreview W3).
+  function hitPlace(h, withClient) {
+    const tech = [h.os, h.browser].filter(Boolean).join(" ");
+    return [h.country || "—", h.city, tech, withClient ? h.email_client : ""].filter(Boolean).join(" · ");
+  }
   function formatDate(iso) {
     if (!iso) return "—";
     return new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -109,7 +115,7 @@
 
   window.go = {
     view: document.getElementById("view"),
-    api, announce, escapeHtml, formatDate, fmtNum, badge, pageHead, setDocTitle,
+    api, announce, escapeHtml, formatDate, fmtNum, hitPlace, badge, pageHead, setDocTitle,
     _range: "30d", _from: null, _to: null, _bots: false,
     _timers: [],
     clearTimers() {

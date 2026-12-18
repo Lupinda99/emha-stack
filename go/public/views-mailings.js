@@ -150,7 +150,7 @@
     const r = data.recipient;
     g.setDocTitle(r.pseudonymized_at ? "" : r.email);
     const timeline = data.hits.length
-      ? data.hits.map((h) => `<div class="live-item"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")} · ${esc(h.email_client || "")}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</div>`).join("")
+      ? data.hits.map((h) => `<div class="live-item"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(g.hitPlace(h, true))}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</div>`).join("")
       : `<p class="muted">Noch keine Aktivität.</p>`;
     document.getElementById("d").innerHTML = `
       <h2>${r.pseudonymized_at ? "Empfänger (pseudonymisiert nach Aufbewahrungsfrist)" : esc(r.email)}</h2>

@@ -40,7 +40,7 @@
   function liveList(items) {
     if (!items.length) return `<p class="muted">Noch keine Treffer.</p>`;
     return `<div class="live-feed">${items
-      .map((h) => `<a class="live-item" href="#/hit/${h.id}"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</a>`)
+      .map((h) => `<a class="live-item" href="#/hit/${h.id}"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(g.hitPlace(h))}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</a>`)
       .join("")}</div>`;
   }
 
