@@ -34,7 +34,7 @@ function buildCustomerSummary({ centralId, entries, stats, baseUrl, periodDays =
       label: "Watchlist-Einträge",
       value: entries.length,
       url: `${root}/${q}#watchlist`,
-      meta: { "in status": inStatus },
+      meta: { inStatus },
     });
   }
   if (expiring) {

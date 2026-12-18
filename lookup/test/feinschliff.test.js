@@ -109,7 +109,7 @@ test("L-9: Kundenakte zählt einen in status pausierten Monitor als eigene Prüf
   const items = s.items || s;
   const row = items.find((i) => i.label === "Watchlist-Einträge");
   assert.equal(row.value, 2);
-  assert.equal(row.meta["in status"], 1);
+  assert.equal(row.meta.inStatus, 1);
 });
 
 // --- L-10 -------------------------------------------------------------------------------------
