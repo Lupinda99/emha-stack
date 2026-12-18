@@ -48,7 +48,7 @@ function scriptArgsFieldsHtml(parameters, prefix, values = {}, stored = []) {
     const id = `${prefix}-${p.name}`;
     const label = `${escapeHtml(p.label || p.name)}${p.required ? " *" : ""}`;
     const v = values[p.name] !== undefined ? values[p.name] : p.default !== undefined ? p.default : "";
-    const hint = `<p class="hint">Im Skript als <code>${p.type === "secret" ? "" : "$"}${escapeHtml(p.type === "secret" ? `$env:EMHA_${p.name.toUpperCase()}` : p.name)}</code>${p.type === "secret" ? " — wird verschlüsselt übertragen und nirgends angezeigt" : ""}</p>`;
+    const hint = `<p class="hint" id="${id}-hint">Im Skript als <code>${p.type === "secret" ? "" : "$"}${escapeHtml(p.type === "secret" ? `$env:EMHA_${p.name.toUpperCase()}` : p.name)}</code>${p.type === "secret" ? " — wird verschlüsselt übertragen und nirgends angezeigt" : ""}${p.type === "secret" && stored.includes(p.name) ? ". Ein Wert ist gespeichert; leer lassen, um ihn zu behalten." : ""}</p>`;
     if (p.type === "boolean") {
       return `<div class="field"><label class="check"><input type="checkbox" id="${id}" data-arg="${escapeHtml(p.name)}" data-type="boolean" ${v === true ? "checked" : ""}> ${label}</label>${hint}</div>`;
     }
@@ -59,8 +59,8 @@ function scriptArgsFieldsHtml(parameters, prefix, values = {}, stored = []) {
     if (p.type === "secret") {
       return `<div class="field"><label for="${id}">${label}</label>
         <div class="cluster secret-field" style="flex-wrap:nowrap;">
-          <input id="${id}" type="password" autocomplete="off" data-arg="${escapeHtml(p.name)}" data-type="secret" style="flex:1;"
-                 ${stored.includes(p.name) ? 'placeholder="gespeichert — leer lassen, um ihn zu behalten"' : ""}>
+          <input id="${id}" type="password" autocomplete="off" data-arg="${escapeHtml(p.name)}" data-type="secret" style="flex:1;" aria-describedby="${id}-hint"
+                 ${stored.includes(p.name) ? 'placeholder="gespeichert"' : ""}>
           <button type="button" class="icon-btn" data-reveal="${id}" aria-label="Wert anzeigen" aria-pressed="false">${EYE_ICON}</button>
           <button type="button" class="icon-btn" data-copy="${id}" aria-label="Wert kopieren">${COPY_ICON}</button>
         </div>${hint}</div>`;
