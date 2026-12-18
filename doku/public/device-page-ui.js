@@ -1634,10 +1634,22 @@ async function renderRackDevicePage(customerId, rackDeviceId) {
   let detail;
   try {
     detail = await api(`/api/devices/${rackDeviceId}/detail`);
-  } catch {
+  } catch (err) {
     if (dpRouteMoved(token)) return;
-    view.innerHTML = `<div class="empty-state"><h2>Gerät nicht gefunden</h2><p>Dieses Schrankgerät gibt es nicht (mehr).</p>
-      <a class="btn btn-primary" href="#/kunden/${escapeHtml(customerId)}/geraete">Zur Geräteliste</a></div>`;
+    // Eigene Seite ohne Kundenrahmen (DK-03): Kopf mit H1 aus routeNoticeHtml, 403 getrennt von „gibt es nicht“ (Schlussreview W3).
+    if (err && err.status === 403) { view.innerHTML = accessOrMissingHtml(err); return; }
+    const missing = !err || err.status === 404;
+    const list = `#/kunden/${escapeHtml(customerId)}/geraete`;
+    view.innerHTML = `${pageHeadHtml({
+      crumbs: [["Kunden", "#/kunden"], ["Geräte", list], missing ? "Nicht gefunden" : "Fehler"],
+      titleHtml: missing ? "Gerät nicht gefunden" : "Gerät konnte nicht geladen werden",
+      introHtml: missing ? "Dieses Schrankgerät gibt es nicht (mehr)." : escapeHtml(err.message || "Die Anfrage ist fehlgeschlagen."),
+    })}
+      <div class="empty-state" id="route-error-state" data-status="${missing ? 404 : escapeHtml(String(err.status || ""))}">
+        <h2>Wie geht es weiter?</h2>
+        <p>${missing ? "Die Adresse ist veraltet oder das Gerät wurde entfernt. In der Geräteliste des Kunden findest du weiter." : "Lade die Seite neu oder versuch es später noch einmal."}</p>
+        <a class="btn btn-primary" href="${list}">Zur Geräteliste</a>
+      </div>`;
     return;
   }
   if (dpRouteMoved(token)) return;
