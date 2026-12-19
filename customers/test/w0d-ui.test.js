@@ -33,5 +33,5 @@ test("Portal-Aktivität wird nur mit dem Recht customers.portal abgerufen (kein 
 test("Kundenkontext-Menü führt zu den Doku-Kontextrouten des Kunden", () => {
   const api = fs.readFileSync(path.join(__dirname, "..", "console-api.js"), "utf8");
   assert.match(api, /"Dokumentation", `\$\{moduleUrl\("doku", env\)\}\/\?customer=\$\{id\}#\/kunde`/);
-  assert.match(api, /"Zugangsdaten", `\$\{moduleUrl\("doku", env\)\}\/\?customer=\$\{id\}#\/zugangsdaten`/);
+  assert.match(api, /"Zugänge", `\$\{moduleUrl\("doku", env\)\}\/\?customer=\$\{id\}#\/zugangsdaten`/);
 });

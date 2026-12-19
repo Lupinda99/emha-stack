@@ -23,3 +23,15 @@ test("TX-06: Einstieg der Kundenliste heißt wie in doku „Neuen Kunden einrich
   assert.match(read("lifecycle.js"), /die eine Checkliste für „Kunde fertig eingerichtet“/);
   assert.match(read("lifecycle.js"), /Reifegrad in der Dokumentation misst nur/);
 });
+
+test("TX-09: sichtbare Texte sagen Zugang (Objekt) und Passwort (Feld), nicht Zugangsdaten", () => {
+  const api = fs.readFileSync(path.join(__dirname, "..", "console-api.js"), "utf8");
+  assert.match(api, /add\("credentials", "doku", "Zugänge",/);
+  assert.match(read("fristen.js"), /credential: "Zugang",/);
+  assert.match(read("app.js"), /nie Zugänge, Passwörter, Notizen/);
+  const pack = fs.readFileSync(path.join(__dirname, "..", "lib", "export-package.js"), "utf8");
+  assert.match(pack, /Passwörter im Klartext sind aus Tickets/);
+  for (const f of ["app.js", "akte.js", "lifecycle.js", "groups.js", "fristen.js", "kpi.js"]) {
+    assert.doesNotMatch(read(f), /Zugangsdaten|Kennwort/, `${f}: altes Wort in einem sichtbaren Text`);
+  }
+});

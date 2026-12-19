@@ -755,7 +755,7 @@ function portalSectionsFieldHtml(c) {
       ${can("customers.portal")
         ? keys.map((key) => `<div class="cluster"><label class="switch-line"><input type="checkbox" role="switch" class="portal-section-toggle" data-section="${key}" ${c.portalSections[key] ? "checked" : ""}> ${escapeHtml(PORTAL_SECTION_LABELS[key])}</label>${state(key)}</div>`).join("")
         : `<ul class="list">${keys.map((key) => `<li class="list-row"><span>${escapeHtml(PORTAL_SECTION_LABELS[key])}</span><span class="spacer"></span>${state(key)}</li>`).join("")}</ul>`}
-      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich ${window.appPhrases.inApp("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugangsdaten, Notizen, IP oder Seriennummer).</p>
+      <p class="muted small">Vorgabe: aus. Sichtbar wird nur, was zusätzlich ${window.appPhrases.inApp("status")} („Im Kundenportal zeigen“) bzw. im Dateiversand („Im Kundenportal anzeigen“) für diesen Kunden markiert ist. „Geräte“ zeigt alle dokumentierten Geräte des Kunden, nur mit Name, Typ, Zustand, Updates, Alter und Garantie (nie Zugänge, Passwörter, Notizen, IP oder Seriennummer).</p>
     </div>`;
 }
 

@@ -11,7 +11,7 @@
   const KIND_LABELS = {
     contract: "Vertrag",
     license: "Lizenz",
-    credential: "Zugangsdaten",
+    credential: "Zugang",
     asset: "Asset",
     m365: "Microsoft 365",
     warranty: "Garantie",

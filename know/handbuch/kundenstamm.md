@@ -81,14 +81,14 @@ Sie fragt dieselben Apps wie das Cockpit und zeigt nur, was du dort auch sehen d
 | Art | Quelle |
 |---|---|
 | Vertrag | Service Desk: Verträge mit Ablaufdatum |
-| Lizenz, Zugangsdaten, Asset, Microsoft 365, Garantie | Dokumentation: Ablaufdaten, fällige Erneuerungen, Garantieende der Geräte |
+| Lizenz, Zugang, Asset, Microsoft 365, Garantie | Dokumentation: Ablaufdaten, fällige Erneuerungen, Garantieende der Geräte |
 | Domain, Zertifikat | Monitoring: Ablauf laut letzter Prüfung |
 | Notfallkarte, Notfallhandbuch, Notfallübung | Notfallhandbuch: jährliche Prüfung, „Gültig bis“, jährliche Übung |
 
 Die Tabelle ist nach Fälligkeit sortiert und nennt die **Resttage in Worten**: „in 12 Tagen“, „morgen“, „heute“,
 „überfällig seit 3 Tagen“. Kritisches (bis 7 Tage oder überfällig) trägt ein ✕, Warnungen (bis 30 Tage) ein !. Ein
 Klick auf den Titel öffnet die Stelle in der jeweiligen App, im selben Tab. Oben wählst du die **Art** und den
-**Zeitraum** (30, 90 oder 365 Tage). Zugangsdaten erscheinen nur mit dem Dienst, nie mit Benutzername oder Passwort;
+**Zeitraum** (30, 90 oder 365 Tage). Zugänge erscheinen nur mit dem Dienst, nie mit Benutzername oder Passwort;
 wer „Dokumentation ohne Passwörter“ hat, sieht sie gar nicht. Antwortet eine App nicht, steht sie in Worten unter
 der Tabelle („nicht erreichbar — die Liste ist nicht vollständig“), nie als stille Leere.
 
@@ -217,7 +217,7 @@ erstellen** holt die Daten dieses Kunden aus allen Apps und packt sie in ein ZIP
 - `manifest.json` mit Zeitpunkt, Versionen, Zustand je App und einer Prüfsumme je Datei, dazu
   `LIESMICH.txt`.
 
-Zugangsdaten im Klartext (etwa „Passwort: …“ in einem Ticket oder Anmeldedaten und Token in der
+Passwörter im Klartext (etwa „Passwort: …“ in einem Ticket oder Anmeldedaten und Token in der
 Adresse eines Monitors) stehen im Paket als „[entfernt]“,
 interne Kommentare fehlen. Antwortet eine App nicht, entsteht das Paket trotzdem; die Liste zeigt
 je App ✓ enthalten, – keine Daten oder ✕ fehlt mit Grund. Ein Paket ist **24 Stunden** abrufbar,
