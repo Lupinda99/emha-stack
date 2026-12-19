@@ -1,9 +1,10 @@
-// rmm-fleet-ui.js — Kopf und Reiter des RMM-Dashboards und die gemeinsamen Karten der Gerätegesundheit
+// rmm-fleet-ui.js — Kopf und Reiter des RMM-Lagebilds und die gemeinsamen Karten der Gerätegesundheit
 // (Ninja-Umbau Welle 2, Paket C, 2026-09-30).
 //
-// Kopf: jede Seite des RMM-Dashboards (Überblick · Kunden · Geräte · Patching · Software · Alarme ·
-// Aktivitäten · Berichte) baut ihren Kopf selbst über rmmDashHead (Pfad RMM › Dashboard › Reiter, H1 = Name des Bereichs,
-// Design-Welle 3 DK-06) — der Rahmen setzt nur noch die Reiter darunter und trägt die Zahlen an ihnen nach. Die
+// Kopf: jede Seite des RMM-Lagebilds (Überblick · Kunden · Geräte · Patching · Software · Alarme ·
+// Aktivitäten · Berichte) baut ihren Kopf selbst über rmmDashHead (Pfad RMM › RMM-Lagebild › Seite, H1 = Name der Seite,
+// Design-Welle 3 DK-06) — der Rahmen setzt nur noch die Reiter darunter, und zwar nur für Überblick, Patching, Software,
+// Aktivitäten und Berichte; Kunden, Geräte und Alarme stehen in der Seitenleiste (Design-Welle 5, DK-01). Die
 // Konfigurationsseiten (rmm-admin-ui.js) bauen ihren Kopf über rmmAdminHead.
 //
 // Karten: Geräte-Betriebszustand, Gerätegesundheit und Ausgeführte Aktionen. Sie stehen im RMM-Dashboard
@@ -35,7 +36,7 @@ function rmmFleetSummary(customerId = null, force = false) {
   return promise;
 }
 // Nach einer Aktion oder „Neu laden": Speicher im Browser leeren und die nächste Anfrage frisch stellen (Server: höchstens alle 5 s neu).
-function rmmClearSummary() { rmmSummaryCache = null; rmmSummaryFresh = true; rmmTabCountsCache = null; }
+function rmmClearSummary() { rmmSummaryCache = null; rmmSummaryFresh = true; }
 // Karte statt Zahlen, wenn die Auswertung ausfällt — die übrigen Karten (Bedenkzeit, Neu gemeldet) bleiben nutzbar.
 function rmmSummaryFailedHtml(what) {
   return `<section class="card"><div class="callout callout-danger" role="alert"><p class="m-0"><span aria-hidden="true">✕</span> ${escapeHtml(what)} konnte nicht geladen werden. Die Auswertung ist gerade nicht erreichbar.</p>
@@ -46,75 +47,55 @@ function rmmClock(iso) {
   return new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 }
 
-// --- Kopf und Reiter ------------------------------------------------------------------------------
-const RMM_DASH_TABS = [
-  { key: "lagebild", label: "Überblick", href: "#/rmm" },
-  { key: "kunden", label: "Kunden", href: "#/rmm/kunden", count: "customers" },
-  { key: "geraete", label: "Geräte", href: "#/rmm/geraete", count: "devices" },
-  { key: "patching", label: "Patching", href: "#/rmm/patching" },
-  { key: "programme", label: "Software", href: "#/rmm/programme", perm: "rmm.software.read" },
-  { key: "alarme", label: "Alarme", href: "#/rmm/alarme", count: "alerts" },
-  { key: "aktivitaeten", label: "Aktivitäten", href: "#/rmm/aktivitaeten" },
+/// --- Kopf und Reiter ------------------------------------------------------------------------------
+// Seiten unter „RMM-Lagebild": der Überblick, Kunden mit Agent, Geräte, Patching, Software, Alarme, Aktivitäten und Berichte.
+// Reiter (tab: true) bekommen nur die Seiten, die zum Lagebild gehören; Kunden, Geräte und Alarme haben ihren Platz in der
+// Seitenleiste (Design-Welle 5, DK-01: sie standen vorher doppelt, in Leiste UND Reiterzeile, beide gleichzeitig aktiv).
+// Ihre Adressen bleiben (#/rmm/kunden, #/rmm/geraete, #/rmm/alarme), sie haben nur keine Reiterzeile mehr.
+const RMM_DASH_PAGES = [
+  { key: "lagebild", label: "Überblick", href: "#/rmm", tab: true },
+  { key: "kunden", label: "Kunden mit Agent", href: "#/rmm/kunden" },
+  { key: "geraete", label: "Geräte", href: "#/rmm/geraete" },
+  { key: "patching", label: "Patching", href: "#/rmm/patching", tab: true },
+  { key: "programme", label: "Software", href: "#/rmm/programme", perm: "rmm.software.read", tab: true },
+  { key: "alarme", label: "Alarme", href: "#/rmm/alarme" },
+  { key: "aktivitaeten", label: "Aktivitäten", href: "#/rmm/aktivitaeten", tab: true },
   // Monatsberichte (Audit B, Q5): sind keine Einstellung, sondern ein Bericht — bis 2026-11-13 unter Konfiguration.
-  { key: "berichte", label: "Berichte", href: "#/rmm/monatsberichte" },
+  { key: "berichte", label: "Berichte", href: "#/rmm/monatsberichte", tab: true },
 ];
+const RMM_DASH_TABS = RMM_DASH_PAGES.filter((t) => t.tab);
 const RMM_DASH_DEFAULT_INTRO = "Alle Kunden auf einen Blick. Jede Zahl führt zur passenden Geräteliste.";
 // Schlüssel, unter denen die Seiten withRmmTabs rufen (Überblick heißt „lagebild", Software „programme").
 const rmmTabKey = (active) => ({ ueberblick: "lagebild", software: "programme" }[active] || active);
 
-// Zahlen an den Reitern: Kunden mit Agent, Geräte, offene Alarme — je die Länge der Liste dahinter (eigene leichte Abfrage
-// /api/rmm/tab-counts, 20 s im Browser; Review N2). Fehlt sie, stehen die Reiter ohne Zahl.
-let rmmTabCountsCache = null;   // { at, promise }
-function rmmTabCountsFetch() {
-  if (rmmTabCountsCache && Date.now() - rmmTabCountsCache.at < 20000) return rmmTabCountsCache.promise;
-  const promise = api("/api/rmm/tab-counts");
-  rmmTabCountsCache = { at: Date.now(), promise };
-  promise.catch(() => { if (rmmTabCountsCache && rmmTabCountsCache.promise === promise) rmmTabCountsCache = null; });
-  return promise;
-}
-function rmmTabsHtml(active, counts = {}) {
+function rmmTabsHtml(active) {
   const key = rmmTabKey(active);
   const tabs = RMM_DASH_TABS.filter((t) => !t.perm || can(t.perm));
-  return `<nav class="tabs rmm-tabs" aria-label="Dashboard-Bereiche">${tabs.map((t) => {
+  return `<nav class="tabs rmm-tabs" aria-label="Bereiche des RMM-Lagebilds">${tabs.map((t) => {
     const on = t.key === key;
-    const n = t.count ? counts[t.count] : null;
-    const show = n != null && !(t.count === "alerts" && n === 0);
-    return `<a class="tab-btn${on ? " active" : ""}" href="${t.href}" data-rmm-tab="${t.key}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}${show ? ` <span class="tab-count">${n}</span>` : ""}</a>`;
+    return `<a class="tab-btn${on ? " active" : ""}" href="${t.href}" data-rmm-tab="${t.key}"${on ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`;
   }).join("")}</nav>`;
 }
-// Zähler nachtragen, sobald die Zahlen da sind (ohne den Kopf neu zu bauen).
-function rmmApplyTabCounts(counts) {
-  if (!counts) return;
-  for (const t of RMM_DASH_TABS) {
-    if (!t.count) continue;
-    const a = view.querySelector(`.rmm-tabs [data-rmm-tab="${t.key}"]`);
-    if (!a) continue;
-    const n = counts[t.count];
-    const want = n != null && !(t.count === "alerts" && n === 0) ? String(n) : "";
-    let span = a.querySelector(".tab-count");
-    if (!want) { if (span) span.remove(); continue; }
-    if (!span) { a.insertAdjacentHTML("beforeend", ` <span class="tab-count"></span>`); span = a.querySelector(".tab-count"); }
-    if (span.textContent !== want) span.textContent = want;
-  }
-}
 
-// Kopf einer Seite des RMM-Dashboards. key = Reiter (lagebild · kunden · geraete · patching · programme · alarme · aktivitaeten ·
-// berichte); title überschreibt den Namen des Reiters (Monatsberichte, Vorfälle), tail hängt Unterseiten an den Pfad
-// (ein Vorfall, eine Gerätegruppe). Der Knopf „RMM-Einstellungen" steht nicht mehr in jedem Kopf: er sitzt in der
-// Seitenleiste unter „Konfiguration" (Inventar doku-a).
+// Kopf einer Seite des RMM-Lagebilds. key = Seite (lagebild · kunden · geraete · patching · programme · alarme · aktivitaeten ·
+// berichte); title überschreibt den Namen der Seite (Monatsberichte, Vorfälle), tail hängt Unterseiten an den Pfad
+// (ein Vorfall, eine Gerätegruppe). Der Knopf „RMM-Einstellungen" steht nicht in jedem Kopf: er sitzt in der
+// Seitenleiste unter „RMM-Einstellungen (alle Kunden)" (Inventar doku-a).
 function rmmDashHead(key, { title, intro, introHtml, tail = [], actions = "", cls } = {}) {
-  const tab = RMM_DASH_TABS.find((t) => t.key === rmmTabKey(key)) || RMM_DASH_TABS[0];
+  const tab = RMM_DASH_PAGES.find((t) => t.key === rmmTabKey(key)) || RMM_DASH_PAGES[0];
   const overview = tab.key === "lagebild";
-  const name = title || (overview ? "Dashboard" : tab.label);
+  const name = title || (overview ? "RMM-Lagebild" : tab.label);
   const crumbs = [["RMM", "#/rmm"]];
   if (tail.length) {
-    crumbs.push(["Dashboard", "#/rmm"]);
-    if (!overview) crumbs.push([tab.label, tab.href]);
+    if (tab.tab && !overview) crumbs.push(["RMM-Lagebild", "#/rmm"], [tab.label, tab.href]);
+    else if (tab.tab) crumbs.push(["RMM-Lagebild", "#/rmm"]);
+    else crumbs.push([tab.label, tab.href]);
     crumbs.push(...tail);
   } else if (overview) {
     crumbs.push(name);
   } else {
-    crumbs.push(["Dashboard", "#/rmm"], name);
+    if (tab.tab) crumbs.push(["RMM-Lagebild", "#/rmm"]);
+    crumbs.push(name);
   }
   const last = tail.length ? tail[tail.length - 1] : name;
   const text = Array.isArray(last) ? last[0] : last;
@@ -128,7 +109,7 @@ function rmmDashHead(key, { title, intro, introHtml, tail = [], actions = "", cl
 
 let rmmTabsActive = null;
 let rmmTabsObserver = null;
-// Die Reiter unter den Kopf der Seite setzen (nach jedem Neuzeichnen, auch wenn nur Teile der Seite neu kamen).
+// Die Reiter unter den Kopf der Seite setzen (nur Seiten mit Reiter; nach jedem Neuzeichnen, auch wenn nur Teile der Seite neu kamen).
 function ensureRmmTabs() {
   if (rmmTabsActive === null || !window.location.hash.startsWith("#/rmm")) return;
   // Ohne RMM-Recht gibt es keinen Kopf mit Reitern (die Seite sagt selbst, dass das Recht fehlt).
@@ -136,15 +117,13 @@ function ensureRmmTabs() {
   // Konfiguration: eigener Kopf (rmmAdminHead) und eigene Reiterzeilen (rmm-admin-ui.js).
   if (!RMM_DASH_TABS.some((t) => t.key === rmmTabKey(rmmTabsActive))) return;
   if (view.querySelector(":scope > nav.rmm-tabs")) return;
-  const html = rmmTabsHtml(rmmTabsActive, {});
+  const html = rmmTabsHtml(rmmTabsActive);
   const head = view.querySelector(":scope > .view-header");
   if (head) head.insertAdjacentHTML("afterend", html);
   else view.insertAdjacentHTML("afterbegin", html);
-  // Zähler an den Reitern: eine leichte Abfrage, unabhängig von der schweren Auswertung der Karten.
-  rmmTabCountsFetch().then(rmmApplyTabCounts).catch(() => {});
 }
 
-// Setzt die Reiter unter jede Seite des RMM-Dashboards. route() meldet den aktiven Reiter; der Beobachter setzt sie auch
+// Setzt die Reiter unter jede Seite des RMM-Lagebilds, die einen Reiter hat. route() meldet den aktiven Reiter; der Beobachter setzt sie auch
 // nach einem Neuzeichnen der Seite (Alarm bestätigt, Filter geändert) wieder ein — so braucht keine der Ansichten
 // eine eigene Änderung.
 function withRmmTabs(active, rendering) {

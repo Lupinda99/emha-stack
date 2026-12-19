@@ -1,4 +1,4 @@
-// rmm-dashboard-ui.js — RMM › Dashboard: Überblick (#/rmm) und Kunden (#/rmm/kunden)
+// rmm-dashboard-ui.js — RMM › RMM-Lagebild: Überblick (#/rmm) und Kunden mit Agent (#/rmm/kunden)
 // (Ninja-Umbau Welle 2, Paket C, 2026-09-30).
 //
 // Überblick, drei Spalten (`.work-body.is-fit`, `.work-cols.cols-3`): links die Kundenliste (schlimmste
@@ -31,7 +31,8 @@ function rmmCustomerListCardHtml(sum) {
     ${list.length > RMM_CUST_SEARCH_MIN ? `<div class="card-tools"><label class="sr-only" for="rmm-cust-q">Nach Kunden suchen</label><input id="rmm-cust-q" type="search" placeholder="Nach Kunden suchen" autocomplete="off"></div>` : ""}
     <div class="card-scroll">${list.length
       ? `<ul class="stripe-list" id="rmm-cust-list">${list.map(rmmCustomerListRowHtml).join("")}</ul><p class="muted text-sm m-0" id="rmm-cust-none" hidden>Kein Kunde passt zur Suche.</p>`
-      : `<div class="empty-state"><p>Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter RMM-Einstellungen › Agent installieren.</p><a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a></div>`}</div>
+      : `<div class="empty-state"><p>Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter „RMM für diesen Kunden“ › Agent installieren.</p><a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a></div>`}</div>
+    ${list.length ? `<p class="text-sm m-0"><a class="row-link" href="#/rmm/kunden">Alle Zahlen je Kunde nebeneinander</a></p>` : ""}
   </section>`;
 }
 
@@ -63,7 +64,7 @@ function rmmFleetEmpty(sum) {
 function rmmFirstAgentCardHtml() {
   return `<section class="card" id="rmm-first-agent">
     <div class="card-head"><h2>Noch kein Gerät mit Agent</h2></div>
-    <p class="mt-0">Das Dashboard füllt sich, sobald der erste Rechner meldet. So kommt er hierher:</p>
+    <p class="mt-0">Das RMM-Lagebild füllt sich, sobald der erste Rechner meldet. So kommt er hierher:</p>
     <ol class="measure">
       <li>Kunden öffnen und den Kunden wählen.</li>
       <li>Im Reiter Geräte unter „Werkzeuge“ den Punkt „Agent installieren“ wählen und das Installationspaket laden.</li>
@@ -136,11 +137,11 @@ function rmmWireDashboard(root) {
 
 async function renderRmmOverview() {
   if (!can("rmm.view")) {
-    view.innerHTML = rmmNoAccessHtml("Dashboard");
+    view.innerHTML = rmmNoAccessHtml("RMM-Lagebild");
     return;
   }
   const token = dpRouteToken();
-  view.innerHTML = loadingHtml("Lädt Dashboard …");
+  view.innerHTML = loadingHtml("Lädt RMM-Lagebild …");
   // Die Auswertung (fleet-summary) und die Übersicht dürfen ausfallen: dann sagt es die Seite auf Deutsch, und die Karten
   // Bedenkzeit (der einzige Ort zum Abbrechen) und Neu gemeldet bleiben nutzbar (Review M5).
   const [sum, o, flagState, actions, pending, holds, health, grundschutz] = await Promise.all([
@@ -200,7 +201,7 @@ function rmmCustomersCsv(rows, head) {
 
 async function renderRmmCustomers(query) {
   if (!can("rmm.view")) {
-    view.innerHTML = rmmNoAccessHtml("Kunden");
+    view.innerHTML = rmmNoAccessHtml("Kunden mit Agent");
     return;
   }
   const token = dpRouteToken();
@@ -357,9 +358,9 @@ async function renderRmmCustomers(query) {
         <caption class="sr-only">Kunden mit Agent</caption>
         <thead><tr><th class="st-cell" scope="col"><span class="sr-only">Zustandsfarbe</span></th>${cols.map((c) => `<th scope="col"${numCol.has(c) ? ' class="num dt-th-wrap"' : ""}>${headHtml(c)}</th>`).join("")}</tr></thead>
         <tbody>${customers.map((c, i) => rowHtml(c, i)).join("")}</tbody></table></div>`
-    : `<div class="empty-state"><p>${filterKey ? "Bei keinem Kunden trifft dieser Filter zu." : "Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter RMM-Einstellungen › Agent installieren."}</p>${filterKey ? "" : `<a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a>`}</div>`;
+    : `<div class="empty-state"><p>${filterKey ? "Bei keinem Kunden trifft dieser Filter zu." : "Noch kein Kunde mit Agent. Einen Agenten installierst du beim Kunden unter „RMM für diesen Kunden“ › Agent installieren."}</p>${filterKey ? "" : `<a class="btn btn-secondary" href="#/kunden">Kunden öffnen</a>`}</div>`;
   view.innerHTML = `
-    ${rmmDashHead("kunden", { introHtml: `Alle Kunden mit Agent und ihre Zahlen nebeneinander — dieselben wie auf dem Dashboard. Jede Zahl führt in die passende Liste des Kunden.`, })}
+    ${rmmDashHead("kunden", { introHtml: `Alle Kunden mit Agent und ihre Zahlen nebeneinander — dieselben wie im RMM-Lagebild. Jede Zahl führt in die passende Liste des Kunden.`, })}
     <div class="work-body dt-body">
       ${filterKey ? rmmCustomersFilterHtml(filterKey, !sum) : ""}
       <div class="list-toolbar dt-toolbar" role="search">
