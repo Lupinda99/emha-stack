@@ -744,7 +744,7 @@ async function openEditDeviceDialog(device, rack) {
         <label for="rn-ports">Anzahl Ports (RJ45)</label>
         <input id="rn-ports" name="port_count" type="number" min="0" max="96" required value="${device.port_count}">
         <label for="rn-sfp">Anzahl SFP/SFP+ Ports</label>
-        <input id="rn-sfp" name="sfp_port_count" type="number" min="0" max="16" required value="${device.sfp_port_count}">
+        <input id="rn-sfp" name="sfp_port_count" type="number" min="0" max="64" required value="${device.sfp_port_count}">
         <div class="checkbox-row">
           <input id="rn-poe" name="poe" type="checkbox" ${device.poe ? "checked" : ""}>
           <label for="rn-poe">PoE</label>
@@ -1345,7 +1345,7 @@ function openAddDeviceDialog(rack, devices, templates) {
         <label for="d-ports">Anzahl Ports (RJ45)</label>
         <input id="d-ports" name="port_count" type="number" min="0" max="96" value="24" required>
         <label for="d-sfp">Anzahl SFP/SFP+ Ports</label>
-        <input id="d-sfp" name="sfp_port_count" type="number" min="0" max="16" value="0" required>
+        <input id="d-sfp" name="sfp_port_count" type="number" min="0" max="64" value="0" required>
         <div class="checkbox-row">
           <input id="d-poe" name="poe" type="checkbox">
           <label for="d-poe">PoE</label>

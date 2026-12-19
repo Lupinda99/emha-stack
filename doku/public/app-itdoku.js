@@ -60,7 +60,7 @@ async function renderTemplates() {
           <label for="t-ports">Anzahl Ports (RJ45)</label>
           <input id="t-ports" name="port_count" type="number" min="0" max="96" value="48" required>
           <label for="t-sfp">Anzahl SFP/SFP+ Ports</label>
-          <input id="t-sfp" name="sfp_port_count" type="number" min="0" max="16" value="4" required>
+          <input id="t-sfp" name="sfp_port_count" type="number" min="0" max="64" value="4" required>
           <div class="checkbox-row">
             <input id="t-poe" name="poe" type="checkbox">
             <label for="t-poe">PoE</label>
