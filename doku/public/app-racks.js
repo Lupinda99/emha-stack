@@ -1304,6 +1304,7 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
       ${bFound ? `${escapeHtml(bFound.device.name)}, ${escapeHtml(RM.portDisplay(bFound.port, bFound.device))}` : escapeHtml(bText || "anderer Schrank")}</p>
     <form id="conn-form">
       ${rackConnPurposeFieldsHtml("conn", null, { power: aPower })}
+      <div id="conn-net-fields"${aPower ? " hidden" : ""}>
       <div class="checkbox-row">
         <input id="conn-trunk" name="trunk" type="checkbox">
         <label for="conn-trunk">Trunk (mehrere VLANs)</label>
@@ -1330,6 +1331,7 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
       <select id="conn-speed" name="speed">${selectOptions(SPEED_OPTIONS)}</select>
       <label for="conn-cable">Kabeltyp <span class="muted">(optional)</span></label>
       <select id="conn-cable" name="cable_type">${selectOptions(CABLE_TYPES, "Cat7")}</select>
+      </div>
       <label for="conn-note">Notiz <span class="muted">(optional)</span></label>
       <input id="conn-note" name="note" type="text" placeholder="z.B. Access Point Flur 2">
       <div id="conn-error" class="form-error field-error"></div>
@@ -1393,12 +1395,14 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
           port_a_id: aId,
           port_b_id: bId,
           ...extras,
-          vlan: fd.get("vlan"),
-          speed: fd.get("speed"),
-          cable_type: fd.get("cable_type"),
+          // Ein Stromkabel hat weder VLAN noch Geschwindigkeit noch Netzwerk-Kabeltyp (die Felder sind dann
+          // ausgeblendet, die Vorgabe „Cat7" soll nicht an einem Stromkabel landen).
+          vlan: aPower ? "" : fd.get("vlan"),
+          speed: aPower ? "" : fd.get("speed"),
+          cable_type: aPower ? "" : fd.get("cable_type"),
           note: fd.get("note"),
-          trunk: fd.get("trunk") === "on",
-          tagged_vlans: fd.get("tagged_vlans"),
+          trunk: !aPower && fd.get("trunk") === "on",
+          tagged_vlans: aPower ? "" : fd.get("tagged_vlans"),
         }),
       });
       pendingPortId = null;
