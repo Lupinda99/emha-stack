@@ -58,9 +58,10 @@ const MODULES = [
   { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: true, capabilities: ["summary", "attention"] },
   { slug: "pass", label: "Passwörter", group: "toolbox", authGroup: "tool-pass", policy: "group", customerAware: false, capabilities: [] },
   // Ausbau-Runde 2026-09-24 "Rückverweise": share bekam eine summary-Route (Zahl aktiver
-  // Freigaben je Kunde). customerAware bleibt false -- share zeigt bewusst keinen Kundenchip in
-  // der Shell (`data-shell-customer="off"`, public/index.html), die Zuordnung ist rein optional
-  // pro Freigabe, nicht "diese ganze Ansicht gehört zu einem Kunden".
+  // Freigaben je Kunde). customerAware bleibt false: seit Design-Welle 5 (WZ-07) zeigt share den
+  // Kundenchip und das Feld „Kunde“ der neuen Freigabe folgt ihm (public/app.js), aber ein
+  // ?customer= in der Adresse heißt in share „Liste filtern“ (Kundenstamm-Kachel) — die
+  // Navigation soll die Liste nicht still auf den Chip-Kunden einschränken.
   // Re-Audit S4: dazu attention (Kunden-Uploads als kind "eingang", ablaufende leere Anfragen als
   // "frist") und search (Titel, Dateinamen, Kunde, Ticket) — beide mit der Sichtbarkeit der Liste.
   { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary", "attention", "search", "related", "assistant"] },
