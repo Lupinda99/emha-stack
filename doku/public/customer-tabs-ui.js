@@ -95,7 +95,7 @@ function customerHeaderHtml(customer) {
   return pageHeadHtml({
     crumbs: [["Kunden", "#/kunden"], [customer.name, `#/kunden/${id}`], page ? page.label : "Kunde"],
     title: customer.name, cls: "customer-view-header", icon: rmmIcon("building", 20),
-    lineHtml: `${customer.number ? `<span class="page-tag">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+    lineHtml: `${customer.number ? `<span class="page-tag ident">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? `<span class="st-text st-crit page-tag"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
             <button type="button" class="fav-star" data-fav="customer:${id}" aria-pressed="false" title="Zu Favoriten" aria-label="Zu Favoriten">${dpIcon("star", 18)}</button>`,
     intro: customer.notes || undefined, belowHtml: customerRelatedHtml(customer),
     actions: `

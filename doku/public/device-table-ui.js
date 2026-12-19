@@ -1025,7 +1025,7 @@ function dtRowHtml(r) {
       data-device-id="${r.deviceId != null ? r.deviceId : ""}" data-agent="${r.agentId != null ? "1" : ""}" data-name="${escapeHtml(r.name)}">
     <td class="st-cell" data-card="hide"></td>
     <td class="select-cell">${pick}</td>
-    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}${r.matchReason ? `<span class="dt-origin">${escapeHtml(window.dokuDeviceTable.matchHint(r.matchReason))}</span>` : ""}</th>
+    <th scope="row" data-card="title"><a class="row-link cell-name" href="${href}" title="${escapeHtml(r.name)}">${dtIcon(r.rowKind === "agent" ? "agent" : r.rowKind === "rack" ? "rack" : r.kind)}<span class="dt-clip dt-clip-name ident">${escapeHtml(r.name)}</span></a>${r.origin ? `<span class="dt-origin">${escapeHtml(r.origin)}</span>` : ""}${r.matchReason ? `<span class="dt-origin">${escapeHtml(window.dokuDeviceTable.matchHint(r.matchReason))}</span>` : ""}</th>
     ${s.columns.map((k) => dtCellHtml(r, k)).join("")}
     <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
   </tr>`;

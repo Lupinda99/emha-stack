@@ -1188,7 +1188,7 @@ function dpInfoCardHtml(ctx) {
   const general = d ? [
     dpKv("Betriebssystem", d.os || inv.os),
     dpKv("Hersteller / Modell", [inv.manufacturer, inv.model].filter(Boolean).join(" ")),
-    dpKv("Seriennummer", d.serial || inv.serialNumber, { mono: true }),
+    dpKv("Seriennummer", d.serial || inv.serialNumber ? `<span class="ident">${escapeHtml(d.serial || inv.serialNumber)}</span>` : "", { html: true }),
     dpKv("Gerätetyp", d.geraetetyp),
     dpKv("Kunde", `<a href="#/kunden/${cid}">${escapeHtml(ctx.customer.name)}</a>`, { html: true }),
     dpKv("Standort", [d.location_name, d.standort && d.standort !== d.location_name ? d.standort : ""].filter(Boolean).join(" · ")),

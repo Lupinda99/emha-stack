@@ -167,7 +167,7 @@ async function renderCustomerList() {
         ${kundenNoteHtml(r)}
         ${kundenHintsHtml(risk)}
       </td>
-      <td data-card="meta" class="muted">${r.number ? escapeHtml(r.number) : "–"}</td>
+      <td data-card="meta" class="muted">${r.number ? `<span class="ident">${escapeHtml(r.number)}</span>` : "–"}</td>
       <td data-card="meta">${scoreCell}</td>
       <td data-card="meta">${risksFailed ? fail : kundenDevicesCell(risk)}</td>
       <td data-card="meta">${risksFailed ? fail : kundenAlertsCell(risk)}</td>
@@ -344,7 +344,7 @@ function openLinkCustomerDialog() {
       .map(
         (c) => `<li class="gap-3 flex-wrap rel-item">
           <strong>${escapeHtml(c.name)}</strong>
-          <span class="text-xs muted">${escapeHtml(c.number || "ohne Nummer")} · ${
+          <span class="text-xs muted">${c.number ? `<span class="ident">${escapeHtml(c.number)}</span>` : "ohne Nummer"} · ${
             c.device_count + c.rack_count > 0 ? `${c.device_count} Geräte, ${c.rack_count} Schränke dokumentiert` : "noch nichts dokumentiert"
           }${c.active === false ? " · im Kundenstamm inaktiv" : ""}</span>
           <button type="button" class="ml-auto btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}" data-name="${escapeHtml(c.name)}"

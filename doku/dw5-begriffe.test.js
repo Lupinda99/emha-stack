@@ -65,3 +65,13 @@ test("Anführungszeichen: ein deutsches Paar „…“ endet nie mit einem gerad
   }
   assert.deepEqual(hits, []);
 });
+
+test("ID-R2: Kundennummer, Gerätename in der Tabelle und Seriennummer stehen als Kennung (.ident), nicht als .mono", () => {
+  const read = (f) => fs.readFileSync(path.join(PUBLIC, f), "utf8");
+  assert.match(read("device-table-ui.js"), /dt-clip dt-clip-name ident/);
+  assert.match(read("customer-tabs-ui.js"), /class="page-tag ident"/);
+  assert.match(read("app-customers.js"), /<span class="ident">\$\{escapeHtml\(r\.number\)\}<\/span>/);
+  const dp = read("device-page-ui.js");
+  assert.match(dp, /dpKv\("Seriennummer", [^\n]*<span class="ident">/);
+  assert.doesNotMatch(dp, /dpKv\("Seriennummer"[^\n]*mono: true/);
+});
