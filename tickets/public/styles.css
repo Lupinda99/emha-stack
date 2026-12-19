@@ -43,9 +43,9 @@
 /* Kontingentbalken: Prozent steht als Text daneben, die Füllfarbe ist nur Verstärkung. */
 .quota { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .quota-bar { flex: 1; min-width: 6rem; height: 8px; border-radius: var(--radius-pill); background: var(--border); overflow: hidden; }
-.quota-fill { height: 100%; background: var(--ok); width: 0; }
-.quota-fill.st-warn { background: var(--warn); }
-.quota-fill.st-crit { background: var(--danger); }
+.quota-fill { height: 100%; background: var(--ok-fill); width: 0; }
+.quota-fill.st-warn { background: var(--warn-fill); }
+.quota-fill.st-crit { background: var(--danger-fill); }
 /* Projekte: Breite über die Custom Property --pct (0–100), damit kein style="width:" nötig ist. */
 .quota-fill.is-pct { width: calc(var(--pct, 0) * 1%); }
 .quota-text { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
