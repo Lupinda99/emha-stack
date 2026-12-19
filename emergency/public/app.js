@@ -1602,7 +1602,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
             ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
             <div class="field is-full"><span><button type="button" class="btn btn-ghost btn-sm" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></span></div>
           </div>
-          ${fieldFull(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
+          ${fieldFull(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<textarea id="mf-storage" rows="2" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett">${escapeHtml(m.storage_note || "")}</textarea>`)}
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
           <p id="meta-error" class="form-error field-error" hidden></p>
           <div class="mt-3 cluster">
@@ -1922,7 +1922,7 @@ async function renderCard(id, format) {
         <span>Version ${escapeHtml(hb.meta.version || "—")}</span>
         <span>Stand ${fmtDay(hb.meta.last_reviewed_at || hb.generatedAt)}</span>
         <span>Gültig bis ${fmtIsoDay(hb.meta.valid_until)}</span>
-        ${hb.meta.storage_note ? `<span class="dl-hide">Handbuch: ${escapeHtml(hb.meta.storage_note)}</span>` : ""}
+        ${hb.meta.storage_note ? `<span class="dl-hide prewrap">Handbuch: ${escapeHtml(hb.meta.storage_note)}</span>` : ""}
         ${hb.brandName ? `<span class="dl-hide">Erstellt von ${escapeHtml(hb.brandName)}</span>` : ""}
       </p>
     </article>
@@ -2010,7 +2010,7 @@ async function renderHandbook(id) {
           <div><dt>Gültig bis</dt><dd>${fmtIsoDay(m.valid_until)}</dd></div>
           <div><dt>Freigegeben durch</dt><dd class="${m.approved_by ? "" : "is-empty"}">${escapeHtml(m.approved_by || "nicht hinterlegt")}</dd></div>
           <div><dt>Freigabestatus</dt><dd>${releaseStatusHtml(hb.release)}</dd></div>
-          <div><dt>Aufbewahrung</dt><dd class="${m.storage_note ? "" : "is-empty"}">${escapeHtml(m.storage_note || "nicht hinterlegt")}</dd></div>
+          <div><dt>Aufbewahrung</dt><dd class="${m.storage_note ? "prewrap" : "is-empty"}">${escapeHtml(m.storage_note || "nicht hinterlegt")}</dd></div>
           ${hb.brandName ? `<div><dt>Erstellt von</dt><dd>${escapeHtml(hb.brandName)}</dd></div>` : ""}
         </dl>
         ${m.custom_intro ? `<p class="mt-5 prewrap">${escapeHtml(m.custom_intro)}</p>` : ""}

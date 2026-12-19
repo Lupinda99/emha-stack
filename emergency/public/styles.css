@@ -120,6 +120,7 @@
 .emergency-card .call-phone { font-family: var(--font-mono); font-size: 20pt; font-weight: var(--fw-semibold); letter-spacing: 0.02em; line-height: 1.2; white-space: nowrap; }
 .emergency-card .call-alt { font-family: var(--font-mono); font-size: 14pt; white-space: nowrap; }
 .emergency-card .call-avail { font-size: 11pt; color: var(--muted); }
+.emergency-card .prewrap { white-space: pre-line; }
 .emergency-card .card-footer {
   margin-top: var(--space-3);
   font-size: 9pt;
@@ -129,11 +130,11 @@
   gap: var(--space-1) var(--space-4);
 }
 
-/* DIN lang (99 × 210 mm, ein Drittel A4): einspaltig, Schrift bleibt ≥ 14 pt. Bei mehr als drei
 /* Ernstfall-Ansicht am Bildschirm: Fristen-Karte in Blattbreite, Nummern gut antippbar. */
 .ernstfall { max-width: 210mm; margin: var(--space-4) auto 0; }
 .emergency-card .call-phone .tel-link, .emergency-card .call-alt .tel-link { display: inline-block; padding: var(--space-1) 0; }
 
+/* DIN lang (99 × 210 mm, ein Drittel A4): einspaltig, Schrift bleibt ≥ 14 pt. Bei mehr als drei
    Kontakten läuft die Liste auf die Rückseite (doppelseitig drucken); ein Eintrag wird nie geteilt. */
 .emergency-card.is-dl { max-width: 99mm; padding: var(--space-4); page: card-dl; line-height: 1.25; }
 .emergency-card.is-dl .card-title { font-size: 18pt; }
