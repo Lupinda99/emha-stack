@@ -17,6 +17,9 @@ let vlanColorMode = localStorage.getItem("doku_vlan_mode") === "1";
 // Vorder- oder Rückansicht (Schrank Stufe 1): steht in der Adresse (#/schrank/<id>?seite=hinten),
 // renderRackEditor übernimmt sie von dort.
 let rackViewSide = "front";
+// 3D-Ansicht (Schrank Stufe 3): Reiter neben Vorn/Hinten, Adresse #/schrank/<id>?seite=3d[&blick=…].
+// rackViewSide bleibt die zuletzt gezeigte 2D-Seite (dorthin führt „In 2D öffnen").
+let rackView3d = false;
 
 // Deterministic so the same VLAN always gets the same color across renders/devices, without
 // needing to store a color anywhere.
@@ -249,8 +252,14 @@ async function fillRackLocationSelect(rack) {
 // Schrank).
 // `side` ('front'|'rear') kommt aus der Adresse (?seite=hinten); fehlt es (Neuladen nach dem
 // Speichern), bleibt die gerade gezeigte Seite.
-async function renderRackEditor(rackId, { openDeviceId = null, side } = {}) {
-  if (side === "front" || side === "rear") rackViewSide = side;
+async function renderRackEditor(rackId, { openDeviceId = null, side, view3d } = {}) {
+  if (side === "front" || side === "rear") {
+    rackViewSide = side;
+    rackView3d = false;
+  } else if (side === "3d") {
+    rackView3d = true;
+    if (view3d !== undefined) rack3dViewKey = rack3dViewFrom(view3d);
+  }
   view.innerHTML = loadingHtml("Lädt Schrank …");
   const [{ rack, devices, connections }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
@@ -270,7 +279,10 @@ async function renderRackEditor(rackId, { openDeviceId = null, side } = {}) {
   // Deep-Link auf ein hinten eingebautes Gerät: gleich die Rückseite zeigen.
   if (openDeviceId) {
     const target = devices.find((d) => String(d.id) === String(openDeviceId));
-    if (target) rackViewSide = window.dokuRackModel.sideOf(target);
+    if (target) {
+      rackViewSide = window.dokuRackModel.sideOf(target);
+      rackView3d = false;
+    }
   }
   renderRackView(rack, devices, connections, templates);
   if (autoOpenAddDeviceForRack === rack.id) {
@@ -279,6 +291,34 @@ async function renderRackEditor(rackId, { openDeviceId = null, side } = {}) {
   } else if (openDeviceId && meState.canWrite) {
     const device = devices.find((d) => String(d.id) === String(openDeviceId));
     if (device) openEditDeviceDialog(device, rack);
+  }
+}
+
+// „In 2D öffnen" aus der 3D-Ansicht: zur Seite des Geräts (bzw. des Kabelendes) wechseln, Gerät oder Port
+// in den Blick holen und fokussieren. Bearbeitet wird dort wie gewohnt.
+function rackShowIn2d(sel, rack, devices, connections, templates) {
+  if (!sel) return;
+  const RM = window.dokuRackModel;
+  let device = null;
+  let port = null;
+  if (sel.type === "device") device = devices.find((d) => d.id === sel.id) || null;
+  else {
+    const c = connections.find((x) => x.id === sel.id);
+    if (!c) return;
+    const local = findPort(devices, c.port_a_id) ? c.port_a_id : c.port_b_id;
+    device = devices.find((d) => d.ports.some((p) => p.id === local)) || null;
+    port = device ? device.ports.find((p) => p.id === local) : null;
+    rackSelectedCableId = sel.id;
+  }
+  if (!device) return;
+  rackView3d = false;
+  rackViewSide = port ? window.dokuRackLibrary.portRackFace(device, port) : RM.sideOf(device);
+  history.replaceState(null, "", `#/schrank/${rack.id}${rackViewSide === "rear" ? "?seite=hinten" : ""}`);
+  renderRackView(rack, devices, connections, templates);
+  const target = port ? view.querySelector(`.port[data-port-id="${port.id}"]`) : view.querySelector(`.device-more-btn[data-device-id="${device.id}"]`) || view.querySelector(`.device[data-device-id="${device.id}"]`);
+  if (target) {
+    target.scrollIntoView({ block: "center" });
+    if (typeof target.focus === "function") target.focus({ preventScroll: true });
   }
 }
 
@@ -409,6 +449,7 @@ function rackHintHtml(pendingInfo) {
 }
 
 function renderRackView(rack, devices, connections, templates) {
+  rack3dClose();
   const RM = window.dokuRackModel;
   // Vorder-/Rückansicht (Stufe 1): voll gezeichnet werden die Geräte der gezeigten Seite, die der
   // anderen Seite nur angedeutet — mit den Ports, die zu dieser Seite zeigen (Netzteile eines vorn
@@ -487,7 +528,7 @@ function renderRackView(rack, devices, connections, templates) {
         ])}
         ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
     <div class="rack-toolbar no-print">
-      ${rackSideSwitchHtml(devices, side)}
+      ${rackSideSwitchHtml(devices, side, rackView3d)}
       ${rackCableLegendHtml(connections)}
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
@@ -496,7 +537,7 @@ function renderRackView(rack, devices, connections, templates) {
   }</button>
       </div>
     </div>
-    ${rackHintHtml(pendingPortId !== null ? findPort(devices, pendingPortId) : null)}
+    ${rackView3d ? "" : rackHintHtml(pendingPortId !== null ? findPort(devices, pendingPortId) : null)}
     <div class="rack-print-header">
       <div>
         <strong>${escapeHtml(rack.customer_name)} · ${escapeHtml(rack.name)}</strong>
@@ -504,7 +545,7 @@ function renderRackView(rack, devices, connections, templates) {
       </div>
       <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code" width="88" height="88">
     </div>
-    <div class="rack-layout">
+    ${rackView3d ? rack3dPanelHtml(rack, devices, connections) : `<div class="rack-layout">
       <div class="rack-elevation">
         <div class="rack-ruler" style="height:${rack.height_u * u}px">
           ${Array.from({ length: rack.height_u }, (_, i) => {
@@ -542,7 +583,7 @@ function renderRackView(rack, devices, connections, templates) {
                 .join("")
         }
       </div>
-    </div>
+    </div>`}
     ${
       typesUsed.length > 0
         ? `<div class="rack-legend">${typesUsed
@@ -671,14 +712,18 @@ function renderRackView(rack, devices, connections, templates) {
     });
   });
 
-  setupDragAndDrop(rack, devices);
+  if (!rackView3d) setupDragAndDrop(rack, devices);
   wireRackSideSwitch(view, rack, (next) => {
-    rackViewSide = next;
+    if (next === "3d") rackView3d = true;
+    else {
+      rackViewSide = next;
+      rackView3d = false;
+    }
     renderRackView(rack, devices, connections, templates);
   });
   // Kabel in 2D (Stufe 1): nach dem Zeichnen ausmessen. Klick auf ein Kabel oder eine Zeile der
   // Kabelliste öffnet die Verbindung über ihr Ende in diesem Schrank.
-  wireRackCables(view, rack, devices, connections, {
+  if (!rackView3d) wireRackCables(view, rack, devices, connections, {
     onOpen: (connId) => {
       const c = connections.find((x) => x.id === connId);
       if (!c) return;
@@ -687,6 +732,23 @@ function renderRackView(rack, devices, connections, templates) {
     },
     onToggle: () => renderRackView(rack, devices, connections, templates),
   });
+  // 3D (Stufe 3): Szene laden, Auswahl und Sprung in die 2D-Ansicht. Kabelnetz und Legende verdrahtet die 3D-Oberfläche selbst.
+  if (rackView3d) {
+    wireRack3d(view, rack, devices, connections, {
+      onTo2d: (sel) => rackShowIn2d(sel, rack, devices, connections, templates),
+      onTo2dView: () => {
+        rackView3d = false;
+        history.replaceState(null, "", `#/schrank/${rack.id}${rackViewSide === "rear" ? "?seite=hinten" : ""}`);
+        renderRackView(rack, devices, connections, templates);
+      },
+      onOpenConnection: (connId) => {
+        const c = connections.find((x) => x.id === connId);
+        if (!c) return;
+        const local = findPort(devices, c.port_a_id) ? c.port_a_id : c.port_b_id;
+        onPortClick(local, rack, devices, connections, templates);
+      },
+    });
+  }
   // Schnell-Hinzufügen (Stufe 1): freie HE anklicken oder mit Enter wählen.
   wireRackSlots(view, (u) =>
     openRackQuickAdd(rack, devices, {

@@ -9,12 +9,14 @@ const path = require("node:path");
 const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
 
 test("Adresse merkt die Ansicht: ?seite=hinten wird gelesen und beim Umschalten geschrieben", () => {
-  assert.match(read("public/app.js"), /side: query\.get\("seite"\) === "hinten" \? "rear" : "front"/);
+  assert.match(read("public/app.js"), /side: seite === "hinten" \? "rear" : seite === "3d" \? "3d" : "front"/);
+  assert.match(read("public/app.js"), /view3d: query\.get\("blick"\)/, "?seite=3d&blick=… (Stufe 3)");
   const ui = read("public/racks-view-ui.js");
   assert.match(ui, /\?seite=hinten/);
   assert.match(ui, /history\.replaceState/);
   assert.match(ui, /class="segmented" role="group"/);
-  assert.match(ui, /aria-pressed="\$\{side === s\}"/);
+  assert.match(ui, /aria-pressed="\$\{on\}"/);
+  assert.match(ui, /\?seite=3d/, "dritter Reiter 3D");
 });
 
 test("Schrankansicht: andere Seite angedeutet, nur zugewandte Ports, Geräte der Seite voll", () => {

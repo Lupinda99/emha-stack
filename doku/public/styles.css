@@ -2081,3 +2081,69 @@
 .rack-power-row > span:first-child { min-width: 4.5rem; }
 .rack-power-w { font-family: var(--font-mono); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
 .rack-power .st-text { flex-basis: 100%; font-size: var(--fs-xs); }
+
+/* 3D-Ansicht des Schranks (Stufe 3): Leiste mit Blickrichtungen, Bühne links, Geräte- und Kabelliste rechts
+   (dieselben Daten wie 2D), darunter die Auswahlleiste. Die Szene färbt sich selbst aus den Variablen. */
+.rack-3d { display: grid; gap: var(--space-3); }
+.rack-3d-bar { display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; }
+.rack-3d-bar .hint { margin: 0; flex: 1 1 18rem; }
+.rack-3d-layout { display: flex; gap: var(--space-4); align-items: flex-start; flex-wrap: wrap; }
+.rack-3d-stage {
+  position: relative;
+  flex: 1 1 28rem;
+  min-width: 0;
+  height: clamp(22rem, 64vh, 46rem);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.rack-3d-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rack-3d-stage.is-pick { cursor: pointer; }
+.rack-3d-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.rack-3d-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; }
+.rack-3d-side { width: 18rem; max-width: 100%; max-height: 46rem; overflow-y: auto; }
+.rack-3d-side h2 + .rack-3d-list, .rack-3d-side h2 + .rack-cable-rows { margin-bottom: var(--space-3); }
+.rack-3d-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.rack-3d-item {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.rack-3d-item .muted { font-size: var(--fs-xs); }
+.rack-3d-item:hover, .rack-3d-item:focus-visible, .rack-3d-side .rack-cable-row:hover { background: var(--accent-wash); }
+.rack-3d-item[aria-pressed="true"], .rack-3d-side .rack-cable-row[aria-pressed="true"] {
+  background: var(--accent-wash-strong);
+  border-color: var(--accent);
+}
+.rack-3d-side .rack-cable-rows { max-height: none; }
+.rack-3d-side .rack-cable-row { border: 1px solid transparent; }
+.rack-3d-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+}
+.rack-3d-info p { margin: 0; }
+.rack-3d-info-text { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+.rack-3d-notice:empty { display: none; }
+@media (max-width: 640px) {
+  .rack-3d-stage { flex-basis: 100%; height: 22rem; }
+  .rack-3d-side { width: 100%; max-height: none; }
+}

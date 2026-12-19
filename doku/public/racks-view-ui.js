@@ -20,23 +20,28 @@ function rackSlotsHtml(rack, devices, side) {
     .join("");
 }
 
-// Umschalter Vorderansicht/Rückansicht (.segmented aus tokens.css, zwei Werte). Die Zahl nennt,
+// Umschalter Vorderansicht/Rückansicht/3D (.segmented aus tokens.css). Die Zahl nennt,
 // wie viele Geräte auf der Seite eingebaut sind.
-function rackSideSwitchHtml(devices, side) {
+function rackSideSwitchHtml(devices, side, mode3d) {
   const M = window.dokuRackModel;
   const count = (s) => devices.filter((d) => M.sideOf(d) === s).length;
-  const btn = (s, label) =>
-    `<button type="button" class="seg-btn${side === s ? " is-active" : ""}" aria-pressed="${side === s}" data-rack-side="${s}">${label} <span class="chip-count">${count(s)}</span></button>`;
-  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorderseite")}${btn("rear", "Rückseite")}</div>`;
+  const btn = (s, label) => {
+    const on = !mode3d && side === s;
+    return `<button type="button" class="seg-btn${on ? " is-active" : ""}" aria-pressed="${on}" data-rack-side="${s}">${label} <span class="chip-count">${count(s)}</span></button>`;
+  };
+  // Dritter Reiter: 3D (Stufe 3) — eine Ansicht derselben Daten, bearbeitet wird in 2D.
+  const btn3d = `<button type="button" class="seg-btn${mode3d ? " is-active" : ""}" aria-pressed="${!!mode3d}" data-rack-side="3d" title="Schrank räumlich ansehen">3D</button>`;
+  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorderseite")}${btn("rear", "Rückseite")}${btn3d}</div>`;
 }
 
-// Seite wechseln: die Adresse merkt sich die Ansicht (?seite=hinten), ohne den Schrank neu zu laden
+// Seite wechseln: die Adresse merkt sich die Ansicht (?seite=hinten bzw. ?seite=3d), ohne den Schrank neu zu laden
 // (replaceState löst kein hashchange aus). `onSwitch` zeichnet neu.
 function wireRackSideSwitch(container, rack, onSwitch) {
   container.querySelectorAll("[data-rack-side]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const next = btn.dataset.rackSide === "rear" ? "rear" : "front";
-      const hash = `#/schrank/${rack.id}${next === "rear" ? "?seite=hinten" : ""}`;
+      const next = btn.dataset.rackSide === "rear" ? "rear" : btn.dataset.rackSide === "3d" ? "3d" : "front";
+      const query = next === "rear" ? "?seite=hinten" : next === "3d" ? "?seite=3d" : "";
+      const hash = `#/schrank/${rack.id}${query}`;
       if (window.location.hash !== hash) history.replaceState(null, "", hash);
       onSwitch(next);
       document.querySelector(`[data-rack-side="${next}"]`)?.focus();

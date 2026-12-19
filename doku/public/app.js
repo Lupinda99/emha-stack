@@ -827,6 +827,8 @@ function route() {
     rackEscHandler = null;
   }
   window.opsAssistantContext = null;
+  // Offene 3D-Szene des Schranks freigeben (racks-3d-ui.js), bevor irgendeine andere Ansicht gezeichnet wird.
+  if (typeof rack3dClose === "function") rack3dClose();
   // Scan-Token aus der Adresse (Paket P11): go leitet auf …/?scan=<token>#/scan/<token>. Bei der Anmeldung geht
   // der #-Teil verloren, die Query kommt mit zurück — fehlt der Hash, wird daraus wieder #/scan/<token>.
   {
@@ -1044,8 +1046,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"), query.get("filter"))));
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
-    // ?seite=hinten: Rückansicht (Schrank Stufe 1), sonst Vorderseite.
-    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: query.get("seite") === "hinten" ? "rear" : "front" }));
+    // ?seite=hinten: Rückansicht (Schrank Stufe 1), ?seite=3d[&blick=…]: 3D (Stufe 3), sonst Vorderseite.
+    const seite = query.get("seite");
+    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: seite === "hinten" ? "rear" : seite === "3d" ? "3d" : "front", view3d: query.get("blick") || undefined }));
   }
   // Unbekannte Adresse (RA-01): Hinweis „Diese Ansicht gibt es nicht“ und zurück zur Startansicht (Kundenliste).
   stackShell.unknownRoute({ home: "#/" });
