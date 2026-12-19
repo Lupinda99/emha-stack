@@ -231,12 +231,11 @@ function rateLimitKey(req) {
 }
 
 app.get("/api/me", (req, res) => {
-  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   res.json({
     user: currentUser(req),
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
-    isAdmin: groups.includes("admins"),
+    isAdmin: isAdminReq(req),
     // Ob "Automatisch übersetzen" bei zweisprachigen Sets angeboten werden kann (ANTHROPIC_API_KEY
     // gesetzt) — billig genug, um hier mitzuschicken statt einer eigenen Route, siehe
     // lib/anthropicGuard.js.
@@ -309,7 +308,13 @@ app.get("/api/elevenlabs-voices", async (req, res) => {
 // key restricted to voices/text-to-speech only (as this account's currently is) gets a plain 401
 // here even though synthesis itself works fine. Degrades to a clear explanation rather than
 // silently hiding the quota line in that case.
+// Nur Administratoren sehen das Kontingent (Nutzerentscheidung Welle 5): die Entscheidung fällt hier, nicht im Browser. Alle anderen
+// bekommen weder Zahlen noch Tarif noch einen Hinweis auf fehlende API-Key-Rechte, und ElevenLabs wird für sie gar nicht gefragt.
+function isAdminReq(req) {
+  return headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins");
+}
 app.get("/api/elevenlabs-quota", async (req, res) => {
+  if (!isAdminReq(req)) return res.json({ available: false, reason: "admin_only" });
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) return res.json({ available: false, reason: "no_key" });
   try {

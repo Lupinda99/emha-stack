@@ -461,18 +461,15 @@ function voiceOptionsHtml() {
 // subscription needs, so this usually can't show a live number — but it says so explicitly
 // instead of just omitting the line, with the fix (which permission to add) spelled out.
 function elevenlabsQuotaHtml() {
-  if (!elevenlabsQuota) return "";
+  // Kontingent und Hinweise dazu sind Sache der Administration (der Server schickt anderen ohnehin nichts, WZ/Welle 5).
+  if (!elevenlabsQuota || !isAdmin) return "";
   if (elevenlabsQuota.available && Number.isFinite(elevenlabsQuota.characterCount) && Number.isFinite(elevenlabsQuota.characterLimit)) {
     const used = elevenlabsQuota.characterCount.toLocaleString("de-DE");
     const limit = elevenlabsQuota.characterLimit.toLocaleString("de-DE");
     const tier = elevenlabsQuota.tier ? ` · Tarif: ${escapeHtml(elevenlabsQuota.tier)}` : "";
     return `<p class="muted eleven-hint">ElevenLabs-Kontingent: ${used} von ${limit} Zeichen genutzt${tier}</p>`;
   }
-  // Nur Admins können die fehlende API-Key-Berechtigung überhaupt beheben (ElevenLabs-
-  // Kontoeinstellungen) — für alle anderen wäre der Hinweis nur eine unverständliche Fehlermeldung
-  // im Formular (Design-Runde 3, 2026-09-28).
   if (elevenlabsQuota.reason === "permission") {
-    if (!isAdmin) return "";
     return `<p class="callout callout-warn">ElevenLabs-Kontingent nicht abrufbar — der API-Key hat keine „user_read"-Berechtigung (in den ElevenLabs-Kontoeinstellungen ergänzen, um die Anzeige zu aktivieren).</p>`;
   }
   if (!elevenlabsQuota.available) {
