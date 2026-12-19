@@ -72,7 +72,8 @@ function drawRackCables(rack, devices, connections, { onOpen }) {
     const dr = devEl.getBoundingClientRect();
     byPort.set(Number(el.dataset.portId), {
       x: r.left + r.width / 2 - origin.left,
-      y: r.top + r.height / 2 - origin.top,
+      // Kabelende am unteren Rand des Ports, damit der Punkt die Portnummer nicht verdeckt.
+      y: r.top + Math.max(r.height / 2, r.height - 4) - origin.top,
       // Bündellinie knapp über der Unterkante der Blende — unter den Ports, nicht durch sie hindurch.
       yRoute: Math.max(r.bottom - origin.top + 1, dr.bottom - origin.top - 3),
       top: dr.top - origin.top,
