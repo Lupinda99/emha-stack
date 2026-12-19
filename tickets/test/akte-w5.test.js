@@ -59,6 +59,20 @@ test("TK-01: Kommunikation offen und vor den Tätigkeiten, Segment statt Kästch
   assert.match(app, /\{ cls: "st-text st-warn", html: `! Neue Antwort vom Kunden /, "Zeichen und Wort im Kopf");
 });
 
+test("TK-01: ein Entwurf behält seine Art — eine begonnene interne Notiz kommt nach Neuladen nicht als Antwort zurück", () => {
+  const detail = /async function renderTicketDetail[\s\S]*?\n}\n/.exec(app)[0];
+  // Speichern: die Art steht neben dem Text, Löschen räumt beides.
+  assert.match(detail, /localStorage\.setItem\(`\$\{draftKey\}\.mode`, commentMode\)/);
+  assert.match(detail, /localStorage\.removeItem\(`\$\{draftKey\}\.mode`\)/);
+  // Wiederherstellen: Art aus dem Entwurf, nur „internal“ oder die Vorgabe.
+  assert.match(detail, /if \(restored\) \{\n\s+bodyEl\.value = restored;\n\s+commentMode = readDraftMode\(\);/);
+  assert.match(detail, /=== "internal" \? "internal" : "public"/);
+  assert.ok(detail.indexOf("let commentMode") < detail.indexOf("const restored = readDraft()"), "Art steht vor dem Wiederherstellen fest");
+  assert.match(detail, /if \(commentMode !== "public"\) updateCommentForm\(\);/, "Segment, Knopfwort und Versand-Kästchen folgen dem Entwurf");
+  // Umschalten sichert die Art eines vorhandenen Entwurfs mit.
+  assert.match(detail, /commentMode = b\.dataset\.mode;\n\s+updateCommentForm\(\);\n\s+if \(bodyEl\.value\.trim\(\)\) draftSaver\.schedule\(\);/);
+});
+
 test("TK-01: customerReplyAt steht, solange die letzte öffentliche Nachricht vom Kunden ist", async () => {
   const customerId = Number(db.prepare("INSERT INTO customers (name, contact_email, central_id, number, active, created_at) VALUES (?, ?, ?, ?, 1, ?)")
     .run("Akte GmbH", "it@akte.example.test", "kunde-akte", "K-9002", Date.now()).lastInsertRowid);

@@ -41,6 +41,10 @@ export const flows = [
         page.getByRole("button", { name: "Notiz speichern" }).click(),
       ]);
       await page.locator("#comments-list", { hasText: "e2e-netz-kommentar" }).waitFor();
+      // Beim Server nachsehen: die Nachricht ist wirklich intern (nicht nur das Knopfwort).
+      const saved = await pageFetch(page, "GET", `/api/tickets/${id}`);
+      const note = ((saved.json && saved.json.comments) || []).find((c) => c.body === "e2e-netz-kommentar");
+      assert(note && note.internal === true, "Kommentar ist nicht als interne Notiz gespeichert");
 
       // Erst lösen, dann schließen (zwei Bestätigungen).
       const isPatch = (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname.endsWith(`/tickets/${id}`);

@@ -4030,12 +4030,29 @@ async function renderTicketDetail(id) {
   function readDraft() {
     try { return localStorage.getItem(draftKey) || ""; } catch { return ""; }
   }
+  // Die Art (Antwort/Notiz, TK-01) gehört zum Entwurf: eine als „Interne Notiz“ begonnene Nachricht darf
+  // nach Neuladen nicht als Antwort an den Kunden wiederkommen.
   function writeDraft(value) {
-    try { if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey); } catch { /* privates Fenster */ }
+    try {
+      if (value) {
+        localStorage.setItem(draftKey, value);
+        localStorage.setItem(`${draftKey}.mode`, commentMode);
+      } else {
+        localStorage.removeItem(draftKey);
+        localStorage.removeItem(`${draftKey}.mode`);
+      }
+    } catch { /* privates Fenster */ }
   }
+  function readDraftMode() {
+    try { return localStorage.getItem(`${draftKey}.mode`) === "internal" ? "internal" : "public"; } catch { return "public"; }
+  }
+  // Segment „Antwort an Kunde / Interne Notiz“ (TK-01). Vorgabe „Antwort an Kunde“ wie früher das leere
+  // Kästchen; ein wiederhergestellter Entwurf bringt seine Art mit.
+  let commentMode = "public";
   const restored = readDraft();
   if (restored) {
     bodyEl.value = restored;
+    commentMode = readDraftMode();
     draftNote.classList.remove("hidden");
   }
   document.getElementById("draft-discard")?.addEventListener("click", () => {
@@ -4059,7 +4076,6 @@ async function renderTicketDetail(id) {
   bodyEl.addEventListener("input", () => draftSaver.schedule());
 
   // Segment „Antwort an Kunde / Interne Notiz“ (TK-01): bei einer Notiz verschwindet „An Melder senden“.
-  let commentMode = "public";
   const sendBox = document.getElementById("cf-send");
   const updateCommentForm = () => {
     const spec = COMMENT_MODES[commentMode];
@@ -4074,8 +4090,13 @@ async function renderTicketDetail(id) {
     document.getElementById("cf-send-line").hidden = commentMode === "internal";
     document.getElementById("cf-submit").textContent = commentSubmitLabel(commentMode, sendBox.checked && !sendBox.disabled);
   };
-  document.querySelectorAll("#cf-mode .seg-btn").forEach((b) => b.addEventListener("click", () => { commentMode = b.dataset.mode; updateCommentForm(); }));
+  document.querySelectorAll("#cf-mode .seg-btn").forEach((b) => b.addEventListener("click", () => {
+    commentMode = b.dataset.mode;
+    updateCommentForm();
+    if (bodyEl.value.trim()) draftSaver.schedule(); // Art des Entwurfs mitsichern
+  }));
   sendBox.addEventListener("change", updateCommentForm);
+  if (commentMode !== "public") updateCommentForm();
 
   const submitComment = async () => {
     const body = document.getElementById("cf-body").value.trim();
