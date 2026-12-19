@@ -55,7 +55,7 @@
 .list-count { margin: 0; white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); }
 
 /* Kundenliste: die ganze Zeile führt in die Akte. */
-.customer-row .num-cell { white-space: nowrap; font-size: var(--fs-xs); }
+.customer-row .num-cell { white-space: nowrap; }
 
 /* Kundenakte: Kacheln oben, darunter zwei Spalten (Ansprechpartner/Stammdaten links, Tätigkeiten
    und Ereignisse rechts), zuletzt die eingeklappten seltenen Abschnitte. */

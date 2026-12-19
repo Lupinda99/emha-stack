@@ -35,3 +35,24 @@ test("TX-09: sichtbare Texte sagen Zugang (Objekt) und Passwort (Feld), nicht Zu
     assert.doesNotMatch(read(f), /Zugangsdaten|Kennwort/, `${f}: altes Wort in einem sichtbaren Text`);
   }
 });
+
+test("ID-R2: Kennungen (Kundennummer, USt-ID, Debitorennummer, Ticketnummer) stehen als .ident, nicht als .mono", () => {
+  const app = read("app.js");
+  const akte = read("akte.js");
+  assert.match(app, /function identHtml\(value\) \{\s*return window\.stackFormat\.ident\(value\);/);
+  assert.match(app, /<td class="num-cell" data-card="\$\{c\.number \? "meta" : "hide"\}">\$\{identHtml\(c\.number\)\}<\/td>/);
+  assert.match(app, /\["Kundennummer", identHtml\(c\.number\)\]/);
+  assert.match(app, /crumbHtml: c\.number \? identHtml\(c\.number\)/);
+  assert.match(app, /identHtml\(m\.ticket\)/);
+  assert.doesNotMatch(app, /class="mono[^"]*">\$\{escapeHtml\((c|m|p\.target)\.number/);
+  for (const key of ["debtorNumber", "datevAccount", "vatId", "lexofficeId", "sevdeskId"]) {
+    assert.match(akte, new RegExp(`b\\.${key} \\? window\\.stackFormat\\.ident\\(b\\.${key}\\)`), key);
+  }
+  assert.doesNotMatch(akte + app, /<span class="mono">\$\{escapeHtml\((b\.|c\.vatId|c\.number)/);
+  // Telefonnummern und Adressen bleiben Mono (keine Kennungen).
+  assert.match(akte, /class="mono nowrap" href="\$\{escapeHtml\(telHref\(k\.phone\)\)\}"/);
+  // Das Skript wird vor app.js geladen.
+  const html = read("index.html");
+  assert.ok(html.indexOf("/shared/format.js") > 0 && html.indexOf("/shared/format.js") < html.indexOf("/app.js"));
+  assert.doesNotMatch(read("styles.css"), /\.num-cell \{[^}]*font-size/);
+});
