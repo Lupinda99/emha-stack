@@ -8,13 +8,8 @@
 
 const PERMS = require("@emha/stack-core/stack-perms");
 
-// Rechte dieser App, die der zentrale Katalog (packages/stack-core/stack-perms.js) noch nicht kennt
-// (Design-Welle 5: „Tickets löschen“, nicht im Standard). Admins bekommen sie trotzdem — sonst sperrte
-// ein noch fehlender Katalogeintrag auch die Admins aus. Steht der Schlüssel im Katalog, ist diese
-// Liste wirkungslos (Menge) und kann weg.
-const LOCAL_ADMIN_KEYS = [["tickets.loeschen", "Tickets löschen (Papierkorb)"]];
-const LABELS = new Map([...LOCAL_ADMIN_KEYS, ...PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label])))]);
-const ADMIN_KEYS = [...new Set([...PERMS.ALL_KEYS, ...LOCAL_ADMIN_KEYS.map(([k]) => k)])];
+const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));
+const ADMIN_KEYS = PERMS.ALL_KEYS;
 const WRITE = /^(POST|PUT|PATCH|DELETE)$/;
 
 // Reihenfolge zählt: die erste passende Zeile entscheidet.

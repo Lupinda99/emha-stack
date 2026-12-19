@@ -64,6 +64,7 @@ const CATALOG = [
           { key: "tickets.planen", label: "Termine planen", standard: true },
           { key: "tickets.anhaenge-fremde", label: "Anhänge anderer freigeben oder löschen", standard: false },
           { key: "tickets.protokolle-loeschen", label: "Einsatzprotokolle löschen", standard: false },
+          { key: "tickets.loeschen", label: "Tickets löschen (Papierkorb)", hint: "In den Papierkorb legen, wiederherstellen und endgültig löschen", standard: false },
         ],
       },
       {

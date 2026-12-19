@@ -154,8 +154,9 @@ für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
 
 - Jede größere Karte einer Detailansicht ist einklappbar: `section.card[data-fold="key"]` +
   `stackFold.wire(view, { storageKey: "<app>.folds" })` aus `shared/fold.js`. Zustand je Browser.
-- Selten Gebrauchtes startet eingeklappt: `data-fold-default="closed"` (z. B. Kommunikation im
-  Ticket, WLAN in der Doku, Protokolle).
+- Selten Gebrauchtes startet eingeklappt: `data-fold-default="closed"` (z. B. WLAN in der Doku,
+  Protokolle). Ausnahme seit Welle 5: Die Kommunikation in der Ticketakte steht offen unter der Beschreibung,
+  mit dem Umschalter „Antwort an Kunde / Interne Notiz“ – das Knopfwort folgt der Wahl.
 - Kleine Unterabschnitte in einer Karte („Erweitert", Checkliste): `<details class="fold">`.
   Schlichte Hinweise im Textfluss („Tipps für gute Ergebnisse“): `<details class="fold is-plain">`
   (ohne Rahmen, Akzentzeile, SY-10). Jedes `<details>` ist eines von beiden — die CI zählt die übrigen.

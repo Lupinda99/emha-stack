@@ -11,7 +11,7 @@ Erstgespräch oder der Bestandsaufnahme vor Ort erfährst, und mit **Alles anleg
 in Kundenstamm, Dokumentation, Service Desk und Monitoring schreibt.
 
 Du erreichst es über den Hauptknopf **Neuen Kunden einrichten** auf der Startseite der
-Dokumentation oder über **Kunde anlegen** in [Kunden](app:customers). Starten darf, wer im
+Dokumentation oder über **Neuen Kunden einrichten** in [Kunden](app:customers). Starten darf, wer im
 Kundenstamm Kunden anlegen und in der Dokumentation schreiben darf; sonst steht dort ein Hinweis
 statt des Formulars.
 
