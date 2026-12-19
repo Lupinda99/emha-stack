@@ -479,7 +479,7 @@ function openNewRackDialog(customerId, locations) {
   openDialog(`
     <h2>Neuer Schrank</h2>
     <form id="rack-form">
-      <label for="r-name">Name / Standort im Schrank</label>
+      <label for="r-name">Name / Standort im Gebäude</label>
       <input id="r-name" name="name" type="text" required autofocus placeholder="z.B. Serverraum EG">
       ${
         locations.length > 1
