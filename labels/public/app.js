@@ -1189,7 +1189,7 @@ function renderDokuDeviceRows(preselectIds) {
       const checked = preselect ? preselect.has(key) : true;
       return `<label class="check doku-device-row">
         <input type="checkbox" class="doku-device-check" value="${escapeHtml(key)}" ${checked ? "checked" : ""}>
-        <span>${escapeHtml(d.name)}${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
+        <span><span class="ident">${escapeHtml(d.name)}</span>${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
       </label>`;
     })
     .join("");

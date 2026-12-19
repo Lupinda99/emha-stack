@@ -56,3 +56,8 @@ test("WZ-07: share zeigt den Kundenchip und das Kundenfeld folgt ihm ohne Neulad
   // Eine Vorbelegung aus Übergabe/Adresse wird vom Start-Chip nicht überschrieben.
   assert.match(js, /if \(!prefill\.customerName && !prefill\.customerCentralId && window\.stackShell/);
 });
+
+test("ID-R2: Ticketnummern in den Freigaben stehen als Kennung (.ident)", () => {
+  const js = read("public", "app.js");
+  assert.equal((js.match(/<span class="ident">\$\{escapeHtml\(s\.ticketNumber\)\}<\/span>/g) || []).length, 3);
+});

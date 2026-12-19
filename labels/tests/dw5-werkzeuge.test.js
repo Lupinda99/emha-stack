@@ -26,3 +26,7 @@ test("Ungespeicherte Eingaben werden nie stillschweigend überschrieben: Rückfr
   assert.match(fn, /cancelLabel: "Eingaben behalten"/);
   assert.match(fn, /templateSelect\.value = activeTemplateId \|\| ""/);
 });
+
+test("ID-R2: Gerätenamen in der doku-Auswahl stehen als Kennung (.ident)", () => {
+  assert.match(js, /<span class="ident">\$\{escapeHtml\(d\.name\)\}<\/span>/);
+});

@@ -370,7 +370,7 @@ function renderShareCard(s) {
           <div class="muted">${plural(s.fileCount, "Datei", "Dateien")} · ${formatSize(s.size)} · ${s.status === "active" ? formatRelativeExpiry(s.expiresAt) : statusLabel(s.status)} · ${s.downloadCount}× heruntergeladen</div>
           ${
             s.customerName || s.ticketNumber
-              ? `<div class="muted">${[s.customerName ? `Kunde: ${escapeHtml(s.customerName)}` : "", s.ticketNumber ? `Ticket ${escapeHtml(s.ticketNumber)}` : ""].filter(Boolean).join(" · ")}</div>`
+              ? `<div class="muted">${[s.customerName ? `Kunde: ${escapeHtml(s.customerName)}` : "", s.ticketNumber ? `Ticket <span class="ident">${escapeHtml(s.ticketNumber)}</span>` : ""].filter(Boolean).join(" · ")}</div>`
               : ""
           }
         </div>
@@ -460,9 +460,9 @@ function renderShareDetail(s) {
       ${s.message ? `<p class="muted"><em>${escapeHtml(s.message)}</em></p>` : ""}
       ${
         s.ticketNumber && s.ticketUrl
-          ? `<p class="muted">Ticket: <a href="${escapeHtml(s.ticketUrl)}" target="_blank" rel="noopener">${escapeHtml(s.ticketNumber)}</a></p>`
+          ? `<p class="muted">Ticket: <a href="${escapeHtml(s.ticketUrl)}" target="_blank" rel="noopener"><span class="ident">${escapeHtml(s.ticketNumber)}</span></a></p>`
           : s.ticketNumber
-          ? `<p class="muted">Ticket: ${escapeHtml(s.ticketNumber)}</p>`
+          ? `<p class="muted">Ticket: <span class="ident">${escapeHtml(s.ticketNumber)}</span></p>`
           : ""
       }
       ${
