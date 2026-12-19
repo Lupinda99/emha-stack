@@ -16,7 +16,7 @@
 //                         erledigt, sobald know Einträge zählt
 //   notfall               Deep-Link in emergency (Szenarien aus Vorlage), erledigt, sobald das
 //                         Notfallhandbuch > 0 % hat
-//   enrollment            Deep-Link in doku (Kunde › RMM › Installation: Registrierungs-Profil,
+//   enrollment            „Agent installieren“: Deep-Link in doku (Kunde › RMM › Installation: Registrierungs-Profil,
 //                         30 Tage; Route /agent-installieren in doku/public/deep-link.js) — doku
 //                         meldet Profile nicht nach außen, deshalb von Hand abhaken
 // Pflicht sind stammdaten, kontakte, doku, vertrag (vertrag darf übersprungen werden). Sind alle
@@ -39,7 +39,7 @@ const STEPS = [
   { key: "monitore", label: "Domain- und Website-Überwachung", required: false, mode: "run", app: "status", skippable: true, hint: `Legt ${inApp("status")} Domain-Ablauf und Zertifikat für die Domain aus „Website“ an.` },
   { key: "wissen", label: "Wissensbereich", required: false, mode: "open", app: "know", skippable: true, hint: `Der Kundenbereich entsteht ${inApp("know")} mit dem ersten Eintrag.` },
   { key: "notfall", label: "Notfallkarte aus Vorlage", required: false, mode: "open", app: "emergency", skippable: true, hint: `${inApp("emergency", true)} die Szenarien aus der Vorlage übernehmen; erledigt, sobald das Notfallhandbuch begonnen ist.` },
-  { key: "enrollment", label: "Agent-Registrierung (Profil, 30 Tage gültig)", required: false, mode: "open", app: "doku", skippable: true, manual: true, hint: `${inApp("doku", true)} unter Agenten ein Registrierungs-Profil mit Ablauf in 30 Tagen anlegen und hier abhaken.` },
+  { key: "enrollment", label: "Agent installieren", required: false, mode: "open", app: "doku", skippable: true, manual: true, hint: `${inApp("doku", true)} bei „Agent installieren“ die Installationsdatei des Standorts erzeugen (Registrierungsprofil, 30 Tage gültig) und hier abhaken.` },
 ];
 const KEYS = STEPS.map((s) => s.key);
 const DONE_KEY = "abschluss";
@@ -69,7 +69,7 @@ function linkFor(key, customer) {
     case "monitore": return { app: "status", path: "/#/monitors", params: { customer: id }, label: `${inApp("status", true)} öffnen` };
     case "wissen": return { app: "know", path: "/", params: { from, customer: id, title: `Kundenüberblick ${customer.name}` }, label: "Ersten Eintrag anlegen" };
     case "notfall": return { app: "emergency", path: "/#/kunden", params: { customer: id, vorlage: "standard" }, label: `Notfallkarte ${inApp("emergency")} anlegen` };
-    case "enrollment": return { app: "doku", path: "/#/agent-installieren", params: { customer: id }, label: `Profil ${inApp("doku")} anlegen` };
+    case "enrollment": return { app: "doku", path: "/#/agent-installieren", params: { customer: id }, label: `Agent installieren ${inApp("doku")}` };
     default: return null;
   }
 }

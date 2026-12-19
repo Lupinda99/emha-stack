@@ -407,10 +407,10 @@ async function renderCustomers() {
   renderHead({
     title: "Kunden",
     lead: "Alle Kunden mit Status und Ansprechpartnern. Suche oder filtere und öffne die Kundenakte.",
-    // „Kunde anlegen“ führt in den Kunden-Starter der Dokumentation (alles auf einmal einrichten). Das schlanke
+    // „Neuen Kunden einrichten“ (wie der Einstieg in doku) führt in den Kunden-Starter der Dokumentation (alles auf einmal einrichten). Das schlanke
     // Anlegeformular bleibt über dessen Link „Nur Stammdaten anlegen“ (#/kunden/neu) erreichbar.
     primary: can("customers.anlegen") ? (dokuStarterUrl()
-      ? `<a class="btn btn-primary" href="${escapeHtml(dokuStarterUrl())}" data-shortcut="new">${PLUS_ICON} Kunde anlegen</a>`
+      ? `<a class="btn btn-primary" href="${escapeHtml(dokuStarterUrl())}" data-shortcut="new">${PLUS_ICON} Neuen Kunden einrichten</a>`
       : `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>`) : "",
     manage: can("customers.bearbeiten") ? [{ action: "groups", text: "Kundengruppen verwalten", hint: "Gruppen anlegen, umbenennen, löschen" }] : [],
     actions: { "new-customer": () => openCustomerDialog(null), groups: () => openGroupsManager(afterGroupsManaged) },
