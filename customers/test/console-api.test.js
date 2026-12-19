@@ -51,7 +51,7 @@ const fakeFetch = async (url, opts) => {
   if (u.includes("//tickets:") && u.includes("/my-tickets")) {
     const actor = opts.headers["X-Console-Actor"];
     if (actor === "k.kaputt") return new Response(JSON.stringify({ assigned: "viele" }), { headers: { "content-type": "application/json" } });
-    return new Response(JSON.stringify({ assigned: 4, groups: u.includes("customer=") ? 1 : 7, hasGroups: true, extra: "weg" }), { headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ assigned: 4, groups: u.includes("customer=") ? 1 : 7, hasGroups: true, canCreate: true, extra: "weg" }), { headers: { "content-type": "application/json" } });
   }
   if (u.includes("//tickets:") && u.includes("/search")) {
     return new Response(JSON.stringify({ results: [{ type: "ticket", label: "T-42 Drucker", sub: "offen", url: "https://tickets.beispiel.test/#/tickets/42", score: 9 }, { type: "ticket", label: "ohne Link" }] }), { headers: { "content-type": "application/json" } });
@@ -446,9 +446,9 @@ test("my-tickets reicht Aufrufer und Kunde an tickets durch und liefert nur die 
   asked.length = 0;
   const r = await call("GET", "/api/console/my-tickets", { headers: me });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { assigned: 4, groups: 7, hasGroups: true });
+  assert.deepEqual(r.data, { assigned: 4, groups: 7, hasGroups: true, canCreate: true });
   const scoped = await call("GET", `/api/console/my-tickets?customer=${customerId}`, { headers: me });
-  assert.deepEqual(scoped.data, { assigned: 4, groups: 1, hasGroups: true });
+  assert.deepEqual(scoped.data, { assigned: 4, groups: 1, hasGroups: true, canCreate: true });
   assert.ok(asked.some((u) => u.includes("//tickets:") && u.includes(`/api/internal/my-tickets?customer=${customerId}`)));
 });
 

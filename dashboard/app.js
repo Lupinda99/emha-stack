@@ -48,7 +48,7 @@
   const initialCustomerId = new URLSearchParams(location.search).get("customer");
   if (!activeCustomer && initialCustomerId) activeCustomer = { id: initialCustomerId };
   const queue = { items: [], mine: [], degraded: [], restricted: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", preset: "all", area: "all", loaded: false };
-  const myTickets = { loaded: false, available: false, assigned: 0, groups: 0, hasGroups: false };
+  const myTickets = { loaded: false, available: false, assigned: 0, groups: 0, hasGroups: false, canCreate: false };
   let requestNumber = 0, currentRequest = null, dialogOpener = null, ticketsRequest = 0, deadlinesRequest = 0;
   // Fristen ≤ 30 Tage (Paket P17 fristen): Zahl über alle Kunden (oder den gewählten) aus doku, status,
   // tickets und emergency. Eigene Abfrage, weil die Zahl ein Kalender ist, keine Meldung der Queue.
@@ -247,8 +247,9 @@
   // Hauptaktion des Arbeitsplatzes (RA-05): „Ticket anlegen“ nur, wenn die Person den Service Desk nutzen darf;
   // „Suchen oder Befehl“ öffnet die Palette der Kopfleiste (Strg+K) — Hinweis und Knopf in einem.
   function renderHeadActions() {
-    // Erst nach der Antwort der Rechte zeigen: sonst blitzt der Knopf für Personen ohne Service Desk kurz auf.
-    $("dash-new-ticket").hidden = !navDone || !moduleAllowed("tickets");
+    // Erst zeigen, wenn der Service Desk das Recht „Tickets anlegen“ bestätigt hat: sonst blitzt der Knopf
+    // kurz auf oder führt Lesende ins Leere.
+    $("dash-new-ticket").hidden = !navDone || !moduleAllowed("tickets") || !myTickets.canCreate;
   }
   function renderMyTickets() {
     $("mine-panel").hidden = !moduleAllowed("tickets");
@@ -465,13 +466,13 @@
       const data = await json("/api/console/my-tickets" + (params.size ? "?" + params : ""));
       if (id !== ticketsRequest) return;
       const ok = Number.isInteger(data.assigned) && Number.isInteger(data.groups);
-      Object.assign(myTickets, { loaded: true, available: ok, assigned: ok ? data.assigned : 0, groups: ok ? data.groups : 0, hasGroups: data.hasGroups === true });
+      Object.assign(myTickets, { loaded: true, available: ok, assigned: ok ? data.assigned : 0, groups: ok ? data.groups : 0, hasGroups: data.hasGroups === true, canCreate: data.canCreate === true });
     } catch {
       if (id !== ticketsRequest) return;
-      Object.assign(myTickets, { loaded: true, available: false });
+      Object.assign(myTickets, { loaded: true, available: false, canCreate: false });
     }
     $("mine-panel").setAttribute("aria-busy", "false");
-    renderMyTickets(); renderCalm();
+    renderMyTickets(); renderHeadActions(); renderCalm();
   }
 
   async function loadDeadlines() {

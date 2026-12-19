@@ -393,7 +393,10 @@ function createApp(options = {}) {
     const sc = await consoleScopeOr503(req, res);
     if (!sc) return undefined;
     const visible = await consoleVisibility(req);
-    return res.json(CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible, scope: sc }));
+    // canCreate: die Startseite zeigt „Ticket anlegen“ nur mit dem Recht dazu (sonst Knopf ins Leere).
+    const groups = consoleHeader(req, "X-Console-Groups").split("|").filter(Boolean);
+    const canCreate = groups.includes("admins") || (await PERMISSIONS.PERMS.permissionsFor(actor, consoleUid(req))).permissions.has("tickets.anlegen");
+    return res.json({ ...CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible, scope: sc }), canCreate });
   });
 
   app.get("/api/internal/search", async (req, res) => {

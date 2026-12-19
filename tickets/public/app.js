@@ -536,7 +536,7 @@ const PAGES = {
   telefonie: { title: "Telefonie (3CX)", group: "Eingang", perm: "einstellungen.verwalten" },
   // Ortung (public/ortung.js): eigene Besuche für alle, die Verwaltung unter Einstellungen.
   besuche: { title: "Besuche", group: "Service Desk", intro: "Ankunft und Abfahrt bei Kunden, erkannt vom Handy. Prüfen, Ticket wählen, buchen." },
-  papierkorb: { title: "Papierkorb", group: "Service Desk", perm: "tickets.loeschen", intro: "Gelöschte Tickets. Wiederherstellen holt ein Ticket mit allem zurück, endgültig Löschen entfernt es samt Anhängen." },
+  papierkorb: { title: "Papierkorb", group: "Service Desk", perm: "tickets.loeschen", intro: "Gelöschte Tickets. Wiederherstellen holt ein Ticket mit allem zurück, endgültiges Löschen entfernt es samt Anhängen." },
   ortung: { title: "Ortung & Besuche", group: "Ortung", perm: "einstellungen.verwalten" },
   api: { title: "API & Webhooks", group: "Erweitert", perm: "einstellungen.verwalten" },
 };

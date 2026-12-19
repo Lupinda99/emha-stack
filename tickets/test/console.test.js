@@ -557,13 +557,13 @@ test("my-tickets: zählt offene Tickets mir zugewiesen und in meinen aktiven Gru
 
   const r = await call("GET", "/api/internal/my-tickets", { headers: ME });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { assigned: 3, groups: 2, hasGroups: true });
+  assert.deepEqual(r.data, { assigned: 3, groups: 2, hasGroups: true, canCreate: true });
 
   const scoped = await call("GET", `/api/internal/my-tickets?customer=${CENTRAL}`, { headers: ME });
-  assert.deepEqual(scoped.data, { assigned: 2, groups: 2, hasGroups: true });
+  assert.deepEqual(scoped.data, { assigned: 2, groups: 2, hasGroups: true, canCreate: true });
 
   const lonely = await call("GET", "/api/internal/my-tickets", { headers: { ...CONSOLE_AUTH, "X-Console-Actor": "n.niemand" } });
-  assert.deepEqual(lonely.data, { assigned: 0, groups: 0, hasGroups: false });
+  assert.deepEqual(lonely.data, { assigned: 0, groups: 0, hasGroups: false, canCreate: true });
 });
 
 test("devices/tickets: filtert nach den Rechten des Aufrufers (X-Console-Actor/-Groups)", async () => {

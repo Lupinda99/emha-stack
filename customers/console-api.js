@@ -235,7 +235,7 @@ function createConsoleRouter({ db, consoleSecret, fetchImpl, timeoutMs, env = pr
     const d = r.ok && r.data && typeof r.data === "object" ? r.data : null;
     const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
     if (!d || count(d.assigned) === null || count(d.groups) === null) return res.status(502).json({ error: "Service Desk nicht erreichbar" });
-    const out = { assigned: d.assigned, groups: d.groups, hasGroups: d.hasGroups === true };
+    const out = { assigned: d.assigned, groups: d.groups, hasGroups: d.hasGroups === true, canCreate: d.canCreate === true };
     cache.set(key, out, MY_TICKETS_TTL_MS);
     res.json(out);
   }));
