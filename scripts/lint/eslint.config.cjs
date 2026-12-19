@@ -56,6 +56,7 @@ module.exports = [
       // Fremdcode, unverändert eingebunden
       "authbrand/qrcode.js",
       "pass/public/lib/**",
+      "*/public/vendor/**", // gebündeltes three.js (doku/public/vendor/three), nicht unser Code
       "shared/fonts/**",
       // Erzeugte Kunden-Websites und Vorlagen
       "sites/sites/**",
@@ -97,6 +98,12 @@ module.exports = [
     files: BROWSER,
     ignores: BROWSER_TESTS,
     languageOptions: { ecmaVersion: 2024, sourceType: "script", globals: { ...globals.browser } },
+    rules: { ...BASE_RULES, "no-undef": "warn" },
+  },
+  // ES-Module im Browser (dynamischer import() beim Öffnen der 3D-Ansicht): sourceType module statt script.
+  {
+    files: ["doku/public/racks-3d.js"],
+    languageOptions: { ecmaVersion: 2024, sourceType: "module", globals: { ...globals.browser } },
     rules: { ...BASE_RULES, "no-undef": "warn" },
   },
   // Universelle Module (Node per module.exports, Browser per window.*): object-ref.js liegt als
