@@ -360,6 +360,14 @@ test("Demo-Schrank vorn/hinten: Plätze, Ports und Kabelzwecke halten die Regeln
     assert.ok(!M.deviceExtrasFrom(d).error, `${d.name}: ${M.deviceExtrasFrom(d).error}`);
   }
   assert.ok(devices.some((d) => d.mount_side === "rear") && devices.some((d) => d.mount_side === "front"));
+  // Bibliotheksmodelle (Stufe 2): jedes Gerät hat ein bekanntes Modell, und seine Ports passen hinein.
+  const LIB = require("./public/racks-library.js");
+  for (const d of r.devices) {
+    assert.ok(LIB.findModel(d.library_model), `${d.name}: Modell ${d.library_model}`);
+    const ports = seed.demoSchrankPorts(d).map((p, i) => ({ id: i + 1, ...p }));
+    const layout = LIB.portPositions({ ...d, id: 1, ports });
+    assert.equal(layout.source, "library", `${d.name}: Ports passen nicht ins Modell`);
+  }
   const kinds = new Map();
   for (const d of r.devices) for (const p of seed.demoSchrankPorts(d)) kinds.set(`${d.name}#${p.port_number}`, p.kind);
   const used = new Set();

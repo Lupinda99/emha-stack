@@ -324,10 +324,34 @@ Ports an. Die Dosen zeigen zu der Seite, auf der sie eingebaut ist.
 ## Gerät schnell einbauen
 
 Fahre über eine freie Höheneinheit oder gehe mit der Tabulatortaste hinein (Pfeiltasten wechseln die
-Höheneinheit) und wähle sie mit Klick oder Enter. Im Dialog suchst du in den Gerätevorlagen und in
-den Geräten des Kunden, die noch in keinem Schrank stehen. Die Vorschau sagt sofort, ob das Gerät
+Höheneinheit) und wähle sie mit Klick oder Enter. Im Dialog suchst du in den Geräten des Kunden, die noch in keinem Schrank stehen, in den
+Gerätevorlagen und in der Modellbibliothek. Die Vorschau sagt sofort, ob das Gerät
 an dieser Stelle passt („✓ Passt: HE 3–4, vorn.“) oder woran es scheitert („✕ Passt nicht: …“).
 Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüpft.
+
+## Modellbibliothek und Port-Raster
+
+Die Bibliothek bringt rund 40 gängige, bewusst **generische** Modelle mit (Switch 8 bis 48 Port mit und
+ohne PoE, Firewall, Router, Server 1 bis 4 HE, NAS, USV, Steckdosenleisten, Patchfelder,
+Kabelführung, Fachböden, Blindblenden), jeweils mit Höhe, Breite (19 Zoll oder halbe Breite),
+Einbautiefe, typischer Leistung und der Lage der Anschlüsse an Front und Rückseite. Maße und Leistung
+sind Richtwerte und stehen als Text da, es gibt keine Herstellerlogos; stimmt ein Wert nicht, trägst du
+ihn am Gerät ein.
+
+- **Beim Einbauen**: Im Dialog „Gerät einbauen“ erscheinen die Modelle nach deinen Inventargeräten und
+  Vorlagen. Mit den Filtern **Art** und **Hersteller** grenzt du die Liste ein; „Eigene“ zeigt nur
+  Vorlagen und Inventar. Ein Modell, zu dem du schon eine Vorlage hast, steht nicht doppelt da.
+- **Als Vorlage**: Unter Einstellungen › Geräte-Vorlagen legt **Aus Bibliothek …** eine Vorlage mit einem
+  Klick an. Bestehende Vorlagen bleiben unverändert gültig.
+- **Modell nachträglich zuordnen**: Im Gerätedialog wählst du unter **Modell aus der Bibliothek** das
+  passende Modell (oder „keins“). Höhe, Tiefe und Portanzahl bleiben, wie sie dort stehen.
+- **Ports an ihrem Platz**: Hat ein Gerät ein Modell, sitzen seine Ports in der Schrankansicht an der
+  Stelle, an der sie am Gerät sitzen, und die Kabel enden genau dort. Ein Server zeigt seine
+  Netzwerkanschlüsse und Netzteile auf der Rückseite, ein Switch seine Ports vorn. Hat ein Gerät kein
+  Modell oder mehr Ports, als das Modell kennt, ordnet die Ansicht die Ports gleichmäßig an. Die
+  Beschriftung eines Ports steht bei Geräten mit Modell nur im Tooltip und in der Kabelliste.
+- **Belegt**: Ein belegter Port ist gefüllt und trägt zusätzlich ein „•“; im Tooltip steht „verbunden“
+  mit der Gegenstelle.
 
 ## Kabel und Kabelzweck
 

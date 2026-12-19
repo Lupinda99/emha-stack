@@ -1661,24 +1661,25 @@ const DEMO_SCHRANK = {
   depth_mm: 800,
   location: "Zentrale Ulm",
   devices: [
-    { name: "Patchfeld Büro 1. OG", type: "patchpanel", position_u: 1, height_u: 1, mount_side: "front", depth_mm: 120, port_count: 24 },
-    { name: "Switch Büro 1. OG", type: "switch", position_u: 2, height_u: 1, mount_side: "front", depth_mm: 250, power_w: 45, port_count: 24, sfp_port_count: 2, poe: true, power_port_count: 1 },
-    { name: "Switch Management", type: "switch", position_u: 3, height_u: 1, mount_side: "front", depth_mm: 200, power_w: 15, port_count: 8, power_port_count: 1 },
-    { name: "Server HV-02 (Hyper-V)", type: "server", position_u: 5, height_u: 2, mount_side: "front", depth_mm: 650, power_w: 320, port_count: 4, sfp_port_count: 2, power_port_count: 2 },
-    { name: "NAS-02 (Replikat)", type: "server", position_u: 8, height_u: 2, mount_side: "front", depth_mm: 500, port_count: 2, power_port_count: 1 },
-    { name: "Steckdosenleiste A", type: "other", position_u: 11, height_u: 1, mount_side: "rear", depth_mm: 60, power_port_count: 8 },
-    { name: "Steckdosenleiste B", type: "other", position_u: 12, height_u: 1, mount_side: "rear", depth_mm: 60, power_port_count: 8 },
-    { name: "Patchfeld Glasfaser", type: "patchpanel", position_u: 1, height_u: 1, mount_side: "rear", depth_mm: 100, port_count: 12 },
+    // library_model (Stufe 2): Modell der Bibliothek, bestimmt die Lage der Ports in der Ansicht.
+    { name: "Patchfeld Büro 1. OG", type: "patchpanel", position_u: 1, height_u: 1, mount_side: "front", depth_mm: 120, port_count: 24, library_model: "generic-patch-24" },
+    { name: "Switch Büro 1. OG", type: "switch", position_u: 2, height_u: 1, mount_side: "front", depth_mm: 250, power_w: 45, port_count: 24, sfp_port_count: 2, poe: true, power_port_count: 1, library_model: "generic-switch-24-poe" },
+    { name: "Switch Management", type: "switch", position_u: 3, height_u: 1, mount_side: "front", depth_mm: 200, power_w: 15, port_count: 8, power_port_count: 1, library_model: "generic-switch-8" },
+    { name: "Server HV-02 (Hyper-V)", type: "server", position_u: 5, height_u: 2, mount_side: "front", depth_mm: 650, power_w: 320, port_count: 5, sfp_port_count: 2, power_port_count: 2, library_model: "generic-server-2u" },
+    { name: "NAS-02 (Replikat)", type: "server", position_u: 8, height_u: 2, mount_side: "front", depth_mm: 500, port_count: 2, power_port_count: 1, library_model: "generic-nas-2u-12bay" },
+    { name: "Steckdosenleiste A", type: "other", position_u: 11, height_u: 1, mount_side: "rear", depth_mm: 60, power_port_count: 8, library_model: "generic-pdu-8-c13" },
+    { name: "Steckdosenleiste B", type: "other", position_u: 12, height_u: 1, mount_side: "rear", depth_mm: 60, power_port_count: 8, library_model: "generic-pdu-8-c13" },
+    { name: "Patchfeld Glasfaser", type: "patchpanel", position_u: 1, height_u: 1, mount_side: "rear", depth_mm: 100, port_count: 12, library_model: "generic-patch-12" },
   ],
   connections: [
     { a: ["Patchfeld Büro 1. OG", 1], b: ["Switch Büro 1. OG", 1], purpose: "", vlan: 10, cable_type: "Cat6a", length_cm: 30, note: "Büro 1.01" },
     { a: ["Patchfeld Büro 1. OG", 2], b: ["Switch Büro 1. OG", 2], purpose: "", vlan: 20, cable_type: "Cat6a", length_cm: 30, note: "Telefon 1.01" },
-    { a: ["Switch Büro 1. OG", 25], b: ["Server HV-02 (Hyper-V)", 5], purpose: "uplink", cable_type: "DAC", speed: "10 Gbit/s", length_cm: 100, trunk: true, tagged_vlans: "10,20" },
+    { a: ["Switch Büro 1. OG", 25], b: ["Server HV-02 (Hyper-V)", 6], purpose: "uplink", cable_type: "DAC", speed: "10 Gbit/s", length_cm: 100, trunk: true, tagged_vlans: "10,20" },
     { a: ["Switch Büro 1. OG", 26], b: ["Patchfeld Glasfaser", 1], purpose: "uplink", cable_type: "LWL", speed: "10 Gbit/s", length_cm: 150, note: "Uplink Serverschrank Technikraum" },
-    { a: ["Switch Management", 1], b: ["Server HV-02 (Hyper-V)", 4], purpose: "management", vlan: 99, cable_type: "Cat6a", length_cm: 100, note: "iDRAC" },
-    { a: ["Server HV-02 (Hyper-V)", 6], b: ["NAS-02 (Replikat)", 1], purpose: "storage", cable_type: "Cat6a", speed: "1 Gbit/s", length_cm: 100, note: "iSCSI" },
-    { a: ["Server HV-02 (Hyper-V)", 7], b: ["Steckdosenleiste A", 1], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 150 },
-    { a: ["Server HV-02 (Hyper-V)", 8], b: ["Steckdosenleiste B", 1], purpose: "strom_b", cable_type: "Kaltgeräte C13/C14", length_cm: 150 },
+    { a: ["Switch Management", 1], b: ["Server HV-02 (Hyper-V)", 5], purpose: "management", vlan: 99, cable_type: "Cat6a", length_cm: 100, note: "iDRAC" },
+    { a: ["Server HV-02 (Hyper-V)", 7], b: ["NAS-02 (Replikat)", 1], purpose: "storage", cable_type: "Cat6a", speed: "1 Gbit/s", length_cm: 100, note: "iSCSI" },
+    { a: ["Server HV-02 (Hyper-V)", 8], b: ["Steckdosenleiste A", 1], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 150 },
+    { a: ["Server HV-02 (Hyper-V)", 9], b: ["Steckdosenleiste B", 1], purpose: "strom_b", cable_type: "Kaltgeräte C13/C14", length_cm: 150 },
     { a: ["Switch Büro 1. OG", 27], b: ["Steckdosenleiste A", 2], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
     { a: ["Switch Management", 9], b: ["Steckdosenleiste B", 2], purpose: "strom_b", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
     { a: ["NAS-02 (Replikat)", 3], b: ["Steckdosenleiste A", 3], purpose: "strom_a", cable_type: "Kaltgeräte C13/C14", length_cm: 100 },
@@ -1708,7 +1709,17 @@ async function runSchrankDemo(pool) {
   const customerId = own.rows[0].id;
   const exists = await pool.query(`SELECT id FROM racks WHERE customer_id = $1 AND name = $2 LIMIT 1`, [customerId, DEMO_SCHRANK.name]);
   if (exists.rows.length) {
-    console.log(`Schrank vorn/hinten: "${DEMO_SCHRANK.name}" gibt es schon (unverändert).`);
+    // Nachzug Stufe 2: den schon vorhandenen Demo-Geräten ihr Bibliotheksmodell geben, wo noch keins
+    // steht. Idempotent: ein schon gesetztes Modell (auch ein von Hand geändertes) bleibt unberührt.
+    let linked = 0;
+    for (const d of DEMO_SCHRANK.devices) {
+      const r = await pool.query(
+        `UPDATE devices SET library_model = $1 WHERE rack_id = $2 AND name = $3 AND library_model IS NULL`,
+        [d.library_model, exists.rows[0].id, d.name]
+      );
+      linked += r.rowCount;
+    }
+    console.log(`Schrank vorn/hinten: "${DEMO_SCHRANK.name}" gibt es schon (${linked ? `${linked} Geräten ein Bibliotheksmodell gegeben` : "unverändert"}).`);
     return;
   }
   const client = await pool.connect();
@@ -1724,10 +1735,11 @@ async function runSchrankDemo(pool) {
     for (const d of DEMO_SCHRANK.devices) {
       const devRes = await client.query(
         `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url,
-                              power_source, scan_token, mount_side, depth_mm, power_w, power_port_count)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', '', $9, $10, $11, $12, $13) RETURNING id`,
+                              power_source, scan_token, mount_side, depth_mm, power_w, power_port_count, library_model)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', '', $9, $10, $11, $12, $13, $14) RETURNING id`,
         [rackId, d.name, d.type, d.position_u, d.height_u, d.port_count || 0, d.sfp_port_count || 0, !!d.poe,
-         demoScanToken(MUSTERBAU.name, d.name, "rack"), d.mount_side, d.depth_mm ?? null, d.power_w ?? null, d.power_port_count || 0]
+         demoScanToken(MUSTERBAU.name, d.name, "rack"), d.mount_side, d.depth_mm ?? null, d.power_w ?? null, d.power_port_count || 0,
+         d.library_model || null]
       );
       const deviceId = devRes.rows[0].id;
       for (const p of demoSchrankPorts(d)) {
