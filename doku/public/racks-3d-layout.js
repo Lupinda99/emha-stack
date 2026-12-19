@@ -414,7 +414,7 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
   // `pal` = { muted, ... } aus den CSS-Variablen, `dark` = dunkles Theme.
   function deviceTones(typeHex, pal, dark) {
     const grey = mixHex(pal.muted, typeHex, 0.2);
-    const chassis = dark ? mixHex(grey, BLACK, 0.38) : mixHex(grey, "#ffffff", 0.12);
+    const chassis = dark ? mixHex(grey, BLACK, 0.18) : mixHex(grey, "#ffffff", 0.12);
     const front = dark ? mixHex(typeHex, BLACK, 0.7) : mixHex(typeHex, BLACK, 0.66);
     const ink = contrast(INK_LIGHT, front) >= contrast(INK_DARK, front) ? INK_LIGHT : INK_DARK;
     return {
