@@ -242,7 +242,10 @@
     // mehr als zwei Anschlüsse hat oder als „Sonstiges" ohne Datenports mehrere versorgt.
     const dataPorts = (d) => (d.port_count || 0) + (d.sfp_port_count || 0);
     const distributes = (d) => d.power_port_count > 2 || (d.type === "other" && dataPorts(d) === 0 && powerLinks.get(d.id) > 1);
-    const needsPower = (d) => d.type !== "patchpanel" && !distributes(d);
+    // Passives Zubehör (Kabelführung, Fachboden, Blindblende): „Sonstiges" ohne Netz- und ohne
+    // Stromanschlüsse, ohne Stromkabel — braucht keine Leistungsangabe.
+    const passive = (d) => d.type === "other" && dataPorts(d) === 0 && !(d.power_port_count > 0) && !powerLinks.has(d.id);
+    const needsPower = (d) => d.type !== "patchpanel" && !distributes(d) && !passive(d);
     const sum = (ids) => list.filter((d) => ids.has(d.id) && hasW(d)).reduce((s, d) => s + d.power_w, 0);
     const missingIn = (ids) => list.filter((d) => ids.has(d.id) && !hasW(d) && needsPower(d)).length;
     // Am Kreis zählen die Verbraucher, nicht die Leiste, an der sie hängen.

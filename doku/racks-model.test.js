@@ -132,6 +132,15 @@ test("powerSummary: Summe, ohne Angabe, Kreise A/B (redundant zählt doppelt)", 
   assert.equal(M.powerSummary([], []).hasCircuits, false);
 });
 
+test("powerSummary: Kabelführung ohne Anschlüsse braucht keine Leistungsangabe", () => {
+  const devices = [
+    { id: 1, name: "Kabelführung", type: "other", power_w: null, power_port_count: 0, port_count: 0, sfp_port_count: 0, ports: [] },
+    { id: 2, name: "srv", type: "server", power_w: null, power_port_count: 1, port_count: 4, ports: [{ id: 21, kind: "power" }] },
+  ];
+  const s = M.powerSummary(devices, []);
+  assert.equal(s.withoutPower, 1, "nur der Server");
+});
+
 test("portDisplay: RJ45 mit Nummer, SFP und Strom je Art ab 1", () => {
   const dev = { ports: [{ id: 1, kind: "rj45", port_number: 1 }, { id: 2, kind: "sfp", port_number: 2 }, { id: 3, kind: "power", port_number: 3 }, { id: 4, kind: "power", port_number: 4 }] };
   assert.equal(M.portDisplay(dev.ports[0], dev), "Port 1");
