@@ -34,6 +34,9 @@
   const STUB_OUT_MM = 90; // Stummel eines Kabels nach außerhalb ragt so weit über die Außenwand
   const MM_TO_SCENE = 0.001;
   const GAP_MM = 1; // Fuge zwischen zwei Geräten
+  const CABLE_R_MM = 4; // halbe Kantenlänge des Kabelquerschnitts (Kabel = Balken mit quadratischem Querschnitt)
+  const HIT_R_MM = 8; // unsichtbarer, dickerer Balken zum Anklicken
+  const DASH_UNIT_MM = 8; // eine Einheit des Strichmusters (PURPOSE_DASH) in Millimetern
 
   const VIEWS = [
     { key: "iso", label: "Iso" },
@@ -282,6 +285,89 @@
     });
   }
 
+  // ---------------------------------------------------------------- Kabel als Balken
+
+  // Strichmuster ("8 3 2 3") als Zahlenliste; ungerade Länge wird wiederholt (wie bei SVG).
+  function parseDash(str) {
+    const list = String(str || "").split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    return list.length % 2 ? list.concat(list) : list;
+  }
+
+  // Der Kabelweg (achsparallele Strecken) als Liste von Balken { min, max } mit Kantenlänge 2·r. Mit
+  // Strichmuster nur die „an"-Stücke, das Muster läuft über Ecken hinweg durch. An Ecken und Enden ragt
+  // der Balken um r über den Punkt, damit die Stücke ohne Lücke aneinanderstoßen.
+  function cableBoxes(points, r, dash, unit) {
+    const pattern = parseDash(dash);
+    const u = unit || DASH_UNIT_MM;
+    const boxes = [];
+    let phase = 0;
+    let remaining = pattern.length ? pattern[0] * u : Infinity;
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i - 1];
+      const q = points[i];
+      const len = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+      if (len < 1e-9) continue;
+      const dir = { x: (q.x - p.x) / len, y: (q.y - p.y) / len, z: (q.z - p.z) / len };
+      let t = 0;
+      while (t < len - 1e-9) {
+        const step = Math.min(remaining, len - t);
+        if (!pattern.length || phase % 2 === 0) {
+          const t0 = t === 0 ? -r : t;
+          const t1 = t + step >= len - 1e-9 ? len + r : t + step;
+          const a = { x: p.x + dir.x * t0, y: p.y + dir.y * t0, z: p.z + dir.z * t0 };
+          const b = { x: p.x + dir.x * t1, y: p.y + dir.y * t1, z: p.z + dir.z * t1 };
+          const grow = (axis) => (Math.abs(dir[axis]) > 0.5 ? 0 : r);
+          boxes.push({
+            min: { x: r2(Math.min(a.x, b.x) - grow("x")), y: r2(Math.min(a.y, b.y) - grow("y")), z: r2(Math.min(a.z, b.z) - grow("z")) },
+            max: { x: r2(Math.max(a.x, b.x) + grow("x")), y: r2(Math.max(a.y, b.y) + grow("y")), z: r2(Math.max(a.z, b.z) + grow("z")) },
+          });
+        }
+        t += step;
+        if (pattern.length) {
+          remaining -= step;
+          if (remaining <= 1e-9) {
+            phase = (phase + 1) % pattern.length;
+            remaining = pattern[phase] * u;
+          }
+        }
+      }
+    }
+    return boxes;
+  }
+
+  // Balken → Dreiecksnetz (je Balken 24 Ecken mit Normalen, 36 Indizes), reine Zahlenfelder.
+  function boxesToMesh(boxes) {
+    const positions = new Float32Array(boxes.length * 72);
+    const normals = new Float32Array(boxes.length * 72);
+    const indices = new Uint32Array(boxes.length * 36);
+    const faces = [
+      // Normale, vier Ecken (gegen den Uhrzeigersinn von außen gesehen)
+      [[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]],
+      [[-1, 0, 0], [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]]],
+      [[0, 1, 0], [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]],
+      [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]],
+      [[0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]],
+      [[0, 0, -1], [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]],
+    ];
+    boxes.forEach((b, bi) => {
+      faces.forEach(([n, corners], fi) => {
+        const v0 = bi * 24 + fi * 4;
+        corners.forEach((c, ci) => {
+          const o = (v0 + ci) * 3;
+          positions[o] = c[0] ? b.max.x : b.min.x;
+          positions[o + 1] = c[1] ? b.max.y : b.min.y;
+          positions[o + 2] = c[2] ? b.max.z : b.min.z;
+          normals[o] = n[0];
+          normals[o + 1] = n[1];
+          normals[o + 2] = n[2];
+        });
+        const i0 = bi * 36 + fi * 6;
+        indices.set([v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3], i0);
+      });
+    });
+    return { positions, normals, indices };
+  }
+
   // ---------------------------------------------------------------- Szene
 
   function buildScene(rack, devices, connections) {
@@ -436,6 +522,7 @@
   }
 
   const api = {
+    CABLE_R_MM, HIT_R_MM, DASH_UNIT_MM, parseDash, cableBoxes, boxesToMesh,
     UNIT_MM, FACE_W_MM, RACK_W_MM, FRAME_MM, SETBACK_MM, LEAD_MM, MM_TO_SCENE, DEFAULT_RACK_DEPTH_MM, DEFAULT_DEVICE_DEPTH_MM, VIEWS,
     rackFrame, unitBottomMm, deviceBox, devicePortPoints, assignLanes, simplify, polylineLength, routeCables, buildScene,
     fitDistance, cameraPose, largestGap, faceTexture, hePart, deviceSummary, deviceList, cableSummary,

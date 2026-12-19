@@ -255,6 +255,65 @@ test("Kabel zwischen Vorder- und Rückseite laufen über beide Kanalebenen", () 
   assert.ok([...zs].some((z) => z > 0) && [...zs].some((z) => z < 0), "Strecke reicht von vorn nach hinten");
 });
 
+test("cableBoxes: Vollstrich deckt den Weg lückenlos, Strichmuster lässt Lücken, Muster läuft über Ecken", () => {
+  const p = (x, y, z) => ({ x, y, z });
+  const path = [p(0, 0, 0), p(100, 0, 0), p(100, 50, 0)];
+  const solid = Lay.cableBoxes(path, 4, "");
+  assert.equal(solid.length, 2);
+  assert.deepEqual(solid[0].min, { x: -4, y: -4, z: -4 });
+  assert.deepEqual(solid[0].max, { x: 104, y: 4, z: 4 });
+  assert.deepEqual(solid[1].min, { x: 96, y: -4, z: -4 });
+  assert.deepEqual(solid[1].max, { x: 104, y: 54, z: 4 });
+  assert.deepEqual(Lay.parseDash("8 3 2"), [8, 3, 2, 8, 3, 2], "ungerade Muster wird wiederholt");
+  assert.deepEqual(Lay.parseDash(""), []);
+  // "2 3" bei Einheit 10: 20 an, 30 aus → auf 100 mm: an 0–20, 50–70, 100…
+  const dashed = Lay.cableBoxes([p(0, 0, 0), p(100, 0, 0)], 2, "2 3", 10);
+  const spans = dashed.map((b) => [b.min.x, b.max.x]);
+  assert.deepEqual(spans[0], [-2, 20]);
+  assert.deepEqual(spans[1], [50, 70]);
+  assert.equal(spans.length, 2, "danach beginnt die nächste Lücke erst bei 70 und endet bei 100 = Wegende");
+  for (const [a, b] of spans.slice(1)) assert.ok(b > a);
+  // Muster läuft über die Ecke weiter: nach 20 an/30 aus bei 100 mm Länge beginnt in der zweiten Strecke an
+  const corner = Lay.cableBoxes([p(0, 0, 0), p(40, 0, 0), p(40, 100, 0)], 2, "2 3", 10);
+  assert.ok(corner.some((b) => b.max.y > 40), "Stücke auch nach der Ecke");
+  assert.ok(Lay.cableBoxes(path, 4, "").every((b) => b.max.x - b.min.x >= 8 && b.max.y - b.min.y >= 8));
+  assert.deepEqual(Lay.cableBoxes([p(0, 0, 0)], 4, ""), [], "ein Punkt ist kein Weg");
+});
+
+test("cableBoxes: jeder Weg der Beispielszene ist von Balken abgedeckt, jedes Muster ergibt Stücke", () => {
+  const { scene } = scene3();
+  for (const k of scene.cables) {
+    for (const dash of Object.values(M.PURPOSE_DASH)) {
+      const boxes = Lay.cableBoxes(k.points, Lay.CABLE_R_MM, dash, Lay.DASH_UNIT_MM);
+      assert.ok(boxes.length >= 1, `Kabel ${k.id} (${dash || "durchgezogen"}) hat Stücke`);
+      for (const b of boxes) assert.ok(b.max.x > b.min.x && b.max.y > b.min.y && b.max.z > b.min.z);
+    }
+    const solid = Lay.cableBoxes(k.points, Lay.CABLE_R_MM, "");
+    assert.equal(solid.length, k.points.length - 1);
+    // erster und letzter Punkt liegen in einem Balken
+    const inBox = (pnt) => solid.some((b) => pnt.x >= b.min.x && pnt.x <= b.max.x && pnt.y >= b.min.y && pnt.y <= b.max.y && pnt.z >= b.min.z && pnt.z <= b.max.z);
+    assert.ok(inBox(k.points[0]) && inBox(k.points[k.points.length - 1]));
+  }
+});
+
+test("boxesToMesh: Normalen zeigen nach außen, Indizes im Bereich", () => {
+  const mesh = Lay.boxesToMesh([{ min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 4, z: 6 } }, { min: { x: 10, y: 10, z: 10 }, max: { x: 11, y: 11, z: 11 } }]);
+  assert.equal(mesh.positions.length, 2 * 24 * 3);
+  assert.equal(mesh.normals.length, mesh.positions.length);
+  assert.equal(mesh.indices.length, 2 * 36);
+  assert.ok(Math.max(...mesh.indices) < 48);
+  for (let t = 0; t < mesh.indices.length; t += 3) {
+    const [i, j, k] = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]];
+    const v = (n) => [mesh.positions[n * 3], mesh.positions[n * 3 + 1], mesh.positions[n * 3 + 2]];
+    const a = v(i), b = v(j), c = v(k);
+    const e1 = b.map((x, n) => x - a[n]), e2 = c.map((x, n) => x - a[n]);
+    const cross = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const nrm = [mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2]];
+    assert.ok(cross[0] * nrm[0] + cross[1] * nrm[1] + cross[2] * nrm[2] > 0, "Dreieck dreht sich um die Normale (Vorderseite außen)");
+  }
+  assert.deepEqual(Lay.boxesToMesh([]).indices.length, 0);
+});
+
 test("bounds und Kameraposen: jede Ansicht blickt auf die Mitte, Richtung stimmt", () => {
   const { scene } = scene3();
   const { min, max, center } = scene.bounds;
