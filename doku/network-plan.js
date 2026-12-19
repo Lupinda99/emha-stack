@@ -209,6 +209,8 @@ function buildTopology(data, opts) {
     const portA = portById.get(c.port_a_id);
     const portB = portById.get(c.port_b_id);
     if (!portA || !portB) continue; // eine Seite liegt außerhalb der einbezogenen Standorte
+    // Stromkabel (Stromanschlüsse, Schrank-Stufe 1) sind kein Netz — sie gehören in die Schrankansicht.
+    if (portA.kind === "power" || portB.kind === "power") continue;
     const nodeAId = rackDeviceNodeId.get(portA.device_id);
     const nodeBId = rackDeviceNodeId.get(portB.device_id);
     if (!nodeAId || !nodeBId || nodeAId === nodeBId) continue;

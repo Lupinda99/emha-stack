@@ -140,6 +140,20 @@ test("generische Kundenregel: jeder Pfad, den REF_PATH trifft, löst über refFo
   }
 });
 
+// Schrank- und Kabelverwaltung Stufe 1: die neuen Routen hängen am Kunden ihres Schranks bzw. ihrer
+// Verbindung (REF_PATH über racks/connections) — für Beschränkte also nur im eigenen Kundenkreis.
+test("Schrank Stufe 1: Schnell-Hinzufügen und Verbindung ändern sind kundengebunden", async () => {
+  for (const [method, p] of [["GET", "/api/racks/:id/quick-add"], ["PATCH", "/api/connections/:id"]]) {
+    const r = CLASSIFIED.find((x) => x.method === method && x.path === p);
+    assert.ok(r, `${method} ${p} fehlt im Quelltext`);
+    assert.equal(r.hit.cls, "kunde", `${method} ${p}`);
+    assert.ok(REF_PATH.test(sample(p, 1)), `${method} ${p}: nicht über REF_PATH`);
+    assert.deepEqual(refFor(sample(p, 7)).key, p.split("/")[2]);
+    assert.equal((await call(GUARD, method, sample(p, 1), "nurA", 1)).next, true, "eigener Kunde");
+    kit.assertSame404(await call(GUARD, method, sample(p, 2), "nurA", 2), await call(GUARD, method, sample(p, 999), "nurA", 999));
+  }
+});
+
 test("nicht eingeordnete /api-Route: für Beschränkte 404, für Unbeschränkte weiter", async () => {
   const probe = "/api/gibt-es-nicht/1";
   kit.assertSame404(await call(GUARD, "GET", probe, "nurA", 1), await call(GUARD, "GET", "/api/customers/999", "nurA", 999));

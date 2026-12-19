@@ -22,6 +22,9 @@ const documentsRoutes = require("./documents-routes");
 // Papierkorb für Schrank, Rack-Gerät und Verbindung (Tiefen-Audit A1, Befund 5): vorher endgültig,
 // samt Anhang-DATEIEN. Jetzt wandern Zeile und Kinder nach record_trash (siehe trash.js CHILDREN).
 const trash = require("./trash");
+// Einbauseite, Tiefe, Leistung, Kabelzweck (Schrank- und Kabelverwaltung, Stufe 1): dieselben Regeln
+// prüft die Oberfläche für ihre Vorschau — ein Modul für beide Seiten.
+const rackModel = require("./public/racks-model");
 
 // Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
 // je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
@@ -49,7 +52,29 @@ const DEVICE_FIELD_LABELS = {
   poe: "PoE",
   know_url: "Anleitung",
   power_source: "Stromquelle",
+  mount_side: "Einbauseite",
+  depth_mm: "Einbautiefe",
+  power_w: "Leistung",
+  power_port_count: "Stromanschlüsse",
 };
+
+const CONNECTION_FIELD_LABELS = {
+  purpose: "Zweck",
+  length_cm: "Länge",
+  vlan: "VLAN",
+  trunk: "Trunk",
+  tagged_vlans: "Getaggte VLANs",
+  speed: "Geschwindigkeit",
+  cable_type: "Kabeltyp",
+  note: "Notiz",
+};
+
+// Gemeinsame Prüfung für VLAN-Angaben (Anlegen und Ändern einer Verbindung).
+function vlanFrom(raw) {
+  const vlan = raw === "" || raw == null ? null : parseInt(raw, 10);
+  if (vlan !== null && (!Number.isInteger(vlan) || vlan < 1 || vlan > 4094)) return { error: "VLAN muss eine Zahl zwischen 1 und 4094 sein" };
+  return { value: vlan };
+}
 
 module.exports = function registerRackRoutes(app, deps) {
   const {
@@ -64,7 +89,15 @@ module.exports = function registerRackRoutes(app, deps) {
   // den RJ45-Ports weiter. Ein INSERT statt einem je Port: bei 48 Ports war die Schleife 48
   // Roundtrips in einer offenen Transaktion, und genau diese Schleife machte eine grosse Zahl so
   // teuer. Leere Bereiche (bis < von) tun nichts.
-  async function createPorts(client, deviceId, { rj45From = 1, rj45To = 0, sfpFrom = 1, sfpTo = 0 } = {}) {
+  // Stromanschlüsse (kind 'power', Stufe 1) zählen hinter RJ45 und SFP weiter.
+  async function createPorts(client, deviceId, { rj45From = 1, rj45To = 0, sfpFrom = 1, sfpTo = 0, powerFrom = 1, powerTo = 0 } = {}) {
+    if (powerTo >= powerFrom) {
+      await client.query(
+        `INSERT INTO ports (device_id, port_number, kind)
+         SELECT $1, n, 'power' FROM generate_series($2::int, $3::int) AS n`,
+        [deviceId, powerFrom, powerTo]
+      );
+    }
     if (rj45To >= rj45From) {
       await client.query(
         `INSERT INTO ports (device_id, port_number, kind)
@@ -97,19 +130,29 @@ module.exports = function registerRackRoutes(app, deps) {
     };
   }
 
+  // Platzkonflikt im Schrank nach den Regeln aus racks-model.js (Stufe 1): dieselbe HE ist nur
+  // erlaubt, wenn ein Gerät vorn und eines hinten sitzt und beide (soweit bekannt) hintereinander
+  // in die Schranktiefe passen. Rückgabe: Meldung oder "".
   // `db`: ein Client in einer offenen Transaktion sieht auch dort eben angelegte Geräte (Kunden-Starter).
-  async function overlaps(rackId, positionU, heightU, excludeDeviceId, db = pool) {
+  async function slotConflictMessage(rackId, rackDepthMm, cand, db = pool) {
     const { rows } = await db.query(
-      `SELECT id FROM devices WHERE rack_id = $1::int AND id <> COALESCE($4::int, 0)
-         AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
-      [rackId, positionU, heightU, excludeDeviceId || null]
+      `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices
+        WHERE rack_id = $1::int AND id <> COALESCE($2::int, 0)
+          AND position_u < ($3::int + $4::int) AND $3::int < position_u + height_u`,
+      [rackId, cand.id || null, cand.position_u, cand.height_u]
     );
-    return rows.length > 0;
+    const conflict = rackModel.slotConflict(cand, rows, rackDepthMm);
+    return conflict ? rackModel.conflictMessage(conflict, cand, rackDepthMm) : "";
+  }
+
+  // Für den Kunden-Starter (lib/starter-commit.js): legt nur Geräte vorn an, ohne Tiefe.
+  async function overlaps(rackId, positionU, heightU, excludeDeviceId, db = pool) {
+    return !!(await slotConflictMessage(rackId, null, { id: excludeDeviceId, position_u: positionU, height_u: heightU, mount_side: "front" }, db));
   }
 
   async function rackCustomerContext(rackId) {
     const { rows } = await pool.query(
-      `SELECT r.height_u, r.customer_id, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
+      `SELECT r.height_u, r.depth_mm, r.customer_id, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [rackId]
     );
     return rows[0] || null;
@@ -119,7 +162,7 @@ module.exports = function registerRackRoutes(app, deps) {
   // Summe der Gerätehöhen, nicht die Zahl der Geräte: ein 4-HE-Server belegt vier Höheneinheiten.
   async function racksForCustomer(customerId) {
     const { rows } = await pool.query(
-      `SELECT r.id, r.name, r.height_u, r.created_at, r.location_id,
+      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.created_at, r.location_id,
               count(d.id)::int AS device_count,
               COALESCE(sum(d.height_u), 0)::int AS used_u
          FROM racks r LEFT JOIN devices d ON d.rack_id = r.id
@@ -136,6 +179,8 @@ module.exports = function registerRackRoutes(app, deps) {
     const heightU = parseInt(req.body.height_u, 10);
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige HE-Höhe" });
+    const depth = rackModel.rackDepthFrom(req.body, null);
+    if (depth.error) return res.status(400).json({ error: depth.error });
     const customerRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
     if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
 
@@ -146,8 +191,9 @@ module.exports = function registerRackRoutes(app, deps) {
     if (!locationId) return res.status(400).json({ error: "Bitte einen Standort auswählen." });
 
     const { rows } = await pool.query(
-      `INSERT INTO racks (customer_id, name, height_u, location_id) VALUES ($1, $2, $3, $4) RETURNING id, name, height_u, created_at, location_id`,
-      [req.params.id, name, heightU, locationId]
+      `INSERT INTO racks (customer_id, name, height_u, location_id, depth_mm) VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, name, height_u, depth_mm, created_at, location_id`,
+      [req.params.id, name, heightU, locationId, depth.value]
     );
     const rack = rows[0];
     await logAudit(pool, {
@@ -165,14 +211,16 @@ module.exports = function registerRackRoutes(app, deps) {
   // rack+devices+ports+connections shape either way, only the caller differs in what it does with it.
   async function getRackFullData(rackId) {
     const rackRes = await pool.query(
-      `SELECT r.id, r.name, r.height_u, r.customer_id, c.name AS customer_name
+      `SELECT r.id, r.name, r.height_u, r.depth_mm, r.customer_id, c.name AS customer_name
        FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [rackId]
     );
     if (rackRes.rows.length === 0) return null;
 
     const devicesRes = await pool.query(
-      `SELECT id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source FROM devices WHERE rack_id = $1 ORDER BY position_u`,
+      `SELECT id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
+              mount_side, depth_mm, power_w, power_port_count
+         FROM devices WHERE rack_id = $1 ORDER BY position_u, mount_side`,
       [rackId]
     );
     const deviceIds = devicesRes.rows.map((d) => d.id);
@@ -213,7 +261,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const connectionsRes = await pool.query(
       `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
-              conn.trunk, conn.tagged_vlans
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm
        FROM connections conn
        WHERE conn.port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($1))
           OR conn.port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($1))`,
@@ -235,7 +283,7 @@ module.exports = function registerRackRoutes(app, deps) {
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige HE-Höhe" });
     const before = await pool.query(
-      `SELECT r.name, r.customer_id, r.location_id, c.name AS customer_name,
+      `SELECT r.name, r.customer_id, r.location_id, r.depth_mm, c.name AS customer_name,
               (SELECT max(position_u + height_u - 1) FROM devices WHERE rack_id = r.id) AS max_bottom
        FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
       [req.params.id]
@@ -243,6 +291,17 @@ module.exports = function registerRackRoutes(app, deps) {
     if (before.rows.length === 0) return res.status(404).json({ error: "Schrank nicht gefunden" });
     if (before.rows[0].max_bottom && heightU < before.rows[0].max_bottom) {
       return res.status(400).json({ error: "Neue Höhe ist kleiner als die Position des untersten Geräts" });
+    }
+    // Tiefe (Stufe 1): fehlt sie im Rumpf, bleibt sie. Wird sie kleiner, darf kein Gerät tiefer als
+    // der Schrank werden und kein Paar vorn/hinten mehr ineinanderragen.
+    const depth = rackModel.rackDepthFrom(req.body, before.rows[0].depth_mm);
+    if (depth.error) return res.status(400).json({ error: depth.error });
+    if (depth.value && depth.value !== before.rows[0].depth_mm) {
+      const { rows: inRack } = await pool.query(
+        `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices WHERE rack_id = $1 ORDER BY position_u`, [req.params.id]
+      );
+      const problem = rackModel.rackDepthProblem(inRack, depth.value);
+      if (problem) return res.status(409).json({ error: problem });
     }
     let locationId = before.rows[0].location_id;
     if (req.body.location_id !== undefined) {
@@ -254,17 +313,21 @@ module.exports = function registerRackRoutes(app, deps) {
       locationId = wanted;
     }
     const { rows } = await pool.query(
-      `UPDATE racks SET name = $1, height_u = $2, location_id = $3 WHERE id = $4 RETURNING id, name, height_u, customer_id, location_id`,
-      [name, heightU, locationId, req.params.id]
+      `UPDATE racks SET name = $1, height_u = $2, location_id = $3, depth_mm = $4 WHERE id = $5
+       RETURNING id, name, height_u, depth_mm, customer_id, location_id`,
+      [name, heightU, locationId, depth.value, req.params.id]
     );
     const rack = rows[0];
+    const detailParts = [];
+    if (before.rows[0].name !== name) detailParts.push(`Umbenannt von "${before.rows[0].name}"`);
+    if ((before.rows[0].depth_mm || null) !== (depth.value || null)) detailParts.push(`Tiefe: ${depth.value ? depth.value + " mm" : "ohne Angabe"}`);
     await logAudit(pool, {
       customerId: rack.customer_id,
       customerName: before.rows[0].customer_name,
       entityType: "rack",
       entityName: rack.name,
       action: "updated",
-      detail: before.rows[0].name !== name ? `Umbenannt von "${before.rows[0].name}"` : "",
+      detail: detailParts.join(" · "),
       actor: currentUser(req),
     });
     res.json({ rack });
@@ -345,9 +408,13 @@ module.exports = function registerRackRoutes(app, deps) {
     // sie ueber den Umweg Vorlage umgehbar.
     const tplPortError = portCountError(portCount, sfpPortCount);
     if (tplPortError) return res.status(400).json({ error: tplPortError });
+    // Tiefe, Leistung, Stromanschlüsse (Stufe 1) — die Einbauseite gehört zum Einbau, nicht zur Vorlage.
+    const extras = rackModel.deviceExtrasFrom({ ...req.body, mount_side: "front" });
+    if (extras.error) return res.status(400).json({ error: extras.error });
     const { rows } = await pool.query(
-      `INSERT INTO device_templates (name, type, height_u, port_count, sfp_port_count, poe) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [name, type, heightU, portCount, sfpPortCount, !!req.body.poe]
+      `INSERT INTO device_templates (name, type, height_u, port_count, sfp_port_count, poe, depth_mm, power_w, power_port_count)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [name, type, heightU, portCount, sfpPortCount, !!req.body.poe, extras.depth_mm, extras.power_w, extras.power_port_count]
     );
     res.status(201).json({ template: rows[0] });
   });
@@ -355,6 +422,31 @@ module.exports = function registerRackRoutes(app, deps) {
   app.delete("/api/device-templates/:id", async (req, res) => {
     await pool.query(`DELETE FROM device_templates WHERE id = $1`, [req.params.id]);
     res.status(204).end();
+  });
+
+  // Quellen für das Schnell-Hinzufügen (Stufe 1): alle Gerätevorlagen und die Inventargeräte des
+  // Kunden, die noch in keinem Schrank stecken. Bewusst schlank (kein Passwort, keine Zugangsdaten)
+  // und an den Schrank gebunden, damit der Kundenkreis-Riegel den Kunden aus dem Pfad kennt.
+  app.get("/api/racks/:id/quick-add", async (req, res) => {
+    const rackRes = await pool.query(`SELECT customer_id FROM racks WHERE id = $1`, [req.params.id]);
+    if (rackRes.rows.length === 0) return res.status(404).json({ error: "Schrank nicht gefunden" });
+    const customerId = rackRes.rows[0].customer_id;
+    const [templates, inventory] = await Promise.all([
+      pool.query(
+        `SELECT id, name, type, height_u, port_count, sfp_port_count, poe, depth_mm, power_w, power_port_count
+           FROM device_templates ORDER BY name`
+      ),
+      pool.query(
+        `SELECT g.id, g.name, g.geraetetyp, g.ip_adresse
+           FROM general_devices g
+          WHERE g.customer_id = $1
+            AND NOT EXISTS (SELECT 1 FROM devices d WHERE g.linked_device_id <> '' AND d.id::text = g.linked_device_id)
+          ORDER BY lower(g.name), g.id
+          LIMIT 1000`,
+        [customerId]
+      ),
+    ]);
+    res.json({ templates: templates.rows, inventory: inventory.rows });
   });
 
   // --- Devices ------------------------------------------------------------------------------------
@@ -384,23 +476,50 @@ module.exports = function registerRackRoutes(app, deps) {
     if (positionU + heightU - 1 > rackHeight) {
       return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
     }
-    if (await overlaps(req.params.id, positionU, heightU, null)) {
-      return res.status(409).json({ error: "Position überschneidet sich mit einem anderen Gerät" });
+    const extras = rackModel.deviceExtrasFrom(req.body);
+    if (extras.error) return res.status(400).json({ error: extras.error });
+    const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
+    if (tooDeep) return res.status(400).json({ error: tooDeep });
+    const cand = { name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm };
+    const conflict = await slotConflictMessage(req.params.id, rackCtx.depth_mm, cand);
+    if (conflict) return res.status(409).json({ error: conflict });
+
+    // Schnell-Hinzufügen aus dem Inventar (Stufe 1): das neue Schrankgerät wird in derselben
+    // Transaktion mit dem Inventargerät verknüpft. Nur ein noch nicht eingebautes Gerät desselben
+    // Kunden — ein fremdes oder unbekanntes ist schlicht „nicht gefunden".
+    let inventoryId = null;
+    if (req.body.general_device_id !== undefined && req.body.general_device_id !== null && req.body.general_device_id !== "") {
+      inventoryId = parseInt(req.body.general_device_id, 10);
+      if (!Number.isInteger(inventoryId) || inventoryId <= 0) return res.status(400).json({ error: "Ungültiges Inventargerät" });
+      const { rows: inv } = await pool.query(
+        `SELECT g.id, g.linked_device_id,
+                EXISTS (SELECT 1 FROM devices d WHERE g.linked_device_id <> '' AND d.id::text = g.linked_device_id) AS mounted
+           FROM general_devices g WHERE g.id = $1 AND g.customer_id = $2`,
+        [inventoryId, rackCtx.customer_id]
+      );
+      if (inv.length === 0) return res.status(404).json({ error: "Inventargerät nicht gefunden" });
+      if (inv[0].mounted) return res.status(409).json({ error: "Dieses Inventargerät ist schon in einem Schrank eingebaut." });
     }
 
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const deviceRes = await client.query(
-        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
-        [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource]
+        `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
+                              mount_side, depth_mm, power_w, power_port_count)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+        [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
+          extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count]
       );
       const device = deviceRes.rows[0];
       await createPorts(client, device.id, {
         rj45From: 1, rj45To: portCount,
         sfpFrom: portCount + 1, sfpTo: portCount + sfpPortCount,
+        powerFrom: portCount + sfpPortCount + 1, powerTo: portCount + sfpPortCount + extras.power_port_count,
       });
+      if (inventoryId) {
+        await client.query(`UPDATE general_devices SET linked_device_id = $1 WHERE id = $2`, [String(device.id), inventoryId]);
+      }
       await client.query("COMMIT");
       await logAudit(pool, {
         customerId: rackCtx.customer_id,
@@ -408,6 +527,10 @@ module.exports = function registerRackRoutes(app, deps) {
         entityType: "device",
         entityName: device.name,
         action: "created",
+        detail: viaAssistant(req, [
+          `${rackModel.SIDE_LABELS[device.mount_side]}, HE ${device.position_u}`,
+          inventoryId ? "aus dem Inventar eingebaut" : "",
+        ].filter(Boolean).join(" · ")),
         actor: currentUser(req),
       });
       res.status(201).json({ device });
@@ -446,24 +569,33 @@ module.exports = function registerRackRoutes(app, deps) {
     const portError = portCountError(portCount, sfpPortCount);
     if (portError) return res.status(400).json({ error: portError });
 
+    const extras = rackModel.deviceExtrasFrom(req.body, device);
+    if (extras.error) return res.status(400).json({ error: extras.error });
+    const powerPortCount = extras.power_port_count;
+
     const rackCtx = await rackCustomerContext(device.rack_id);
     if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
     if (positionU + heightU - 1 > rackCtx.height_u) {
       return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
     }
-    if (await overlaps(device.rack_id, positionU, heightU, device.id)) {
-      return res.status(409).json({ error: "Position überschneidet sich mit einem anderen Gerät" });
-    }
+    const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
+    if (tooDeep) return res.status(400).json({ error: tooDeep });
+    const conflict = await slotConflictMessage(device.rack_id, rackCtx.depth_mm, {
+      id: device.id, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm,
+    });
+    if (conflict) return res.status(409).json({ error: conflict });
 
     // Wegfallende Ports: die obersten Nummern je Art. Ist einer davon verkabelt, wird nichts
     // geändert — die Verbindung ist die Dokumentation, die hier auf dem Spiel steht, und ein
     // stilles Löschen wäre genau der Datenverlust, den diese Route verhindern soll.
+    // Arten: 'rj45', 'power' (Stromanschluss, Stufe 1), alles andere zählt wie bisher als SFP.
     const existingPorts = (await pool.query(
       `SELECT id, port_number, kind FROM ports WHERE device_id = $1 ORDER BY port_number`, [device.id]
     )).rows;
     const rj45 = existingPorts.filter((p) => p.kind === "rj45");
-    const sfp = existingPorts.filter((p) => p.kind !== "rj45");
-    const dropped = [...rj45.slice(portCount), ...sfp.slice(sfpPortCount)];
+    const power = existingPorts.filter((p) => p.kind === "power");
+    const sfp = existingPorts.filter((p) => p.kind !== "rj45" && p.kind !== "power");
+    const dropped = [...rj45.slice(portCount), ...sfp.slice(sfpPortCount), ...power.slice(powerPortCount)];
     if (dropped.length > 0) {
       const { rows: belegt } = await pool.query(
         `SELECT p.port_number FROM ports p
@@ -480,6 +612,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const keptRj45 = Math.min(rj45.length, portCount);
     const keptSfp = Math.min(sfp.length, sfpPortCount);
+    const keptPower = Math.min(power.length, powerPortCount);
 
     const client = await pool.connect();
     let updated;
@@ -487,9 +620,11 @@ module.exports = function registerRackRoutes(app, deps) {
       await client.query("BEGIN");
       const { rows } = await client.query(
         `UPDATE devices SET name = $1, type = $2, position_u = $3, height_u = $4, port_count = $5,
-                            sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9
-          WHERE id = $10 RETURNING *`,
-        [name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource, device.id]
+                            sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9,
+                            mount_side = $10, depth_mm = $11, power_w = $12, power_port_count = $13
+          WHERE id = $14 RETURNING *`,
+        [name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
+          extras.mount_side, extras.depth_mm, extras.power_w, powerPortCount, device.id]
       );
       updated = rows[0];
 
@@ -513,8 +648,9 @@ module.exports = function registerRackRoutes(app, deps) {
       // andere PATCH (Umbenennen, Position, PoE, Know-Link …) schrieb bisher jede SFP-Zeile des
       // Geräts zweimal um und vergab am Ende exakt dieselben Nummern — Schreiblast auf genau den
       // Zeilen, an denen Verbindungen und Beschriftungen hängen, ohne jede Wirkung.
-      const portCountsChanged = portCount !== device.port_count || sfpPortCount !== device.sfp_port_count;
-      if (portCountsChanged && sfp.length > 0) {
+      const portCountsChanged = portCount !== device.port_count || sfpPortCount !== device.sfp_port_count
+        || powerPortCount !== (device.power_port_count || 0);
+      if (portCountsChanged && sfp.length + power.length > 0) {
         // SFP zählt hinter RJ45 weiter — ändert sich die RJ45-Anzahl, müssen die bleibenden
         // SFP-Ports umnummeriert werden. Zwischenschritt ins Negative, weil UNIQUE(device_id,
         // port_number) sofort und zeilenweise prüft: ohne ihn kollidierte 25 → 49 mit einem noch
@@ -526,18 +662,31 @@ module.exports = function registerRackRoutes(app, deps) {
           await client.query(
             `UPDATE ports p SET port_number = $2::int + o.rn
                FROM (SELECT id, row_number() OVER (ORDER BY port_number DESC) AS rn
-                       FROM ports WHERE device_id = $1 AND kind <> 'rj45') o
+                       FROM ports WHERE device_id = $1 AND kind <> 'rj45' AND kind <> 'power') o
               WHERE p.id = o.id`,
             [device.id, portCount]
           );
         }
+        // Stromanschlüsse zählen hinter RJ45 und SFP weiter — derselbe Schritt eine Stufe dahinter.
+        if (keptPower > 0) {
+          await client.query(
+            `UPDATE ports p SET port_number = $2::int + o.rn
+               FROM (SELECT id, row_number() OVER (ORDER BY port_number DESC) AS rn
+                       FROM ports WHERE device_id = $1 AND kind = 'power') o
+              WHERE p.id = o.id`,
+            [device.id, portCount + sfpPortCount]
+          );
+        }
       }
-      // Die beiden createPorts-Aufrufe bleiben ungeschützt: bei unveränderten Anzahlen ist
+      // Die createPorts-Aufrufe bleiben ungeschützt: bei unveränderten Anzahlen ist
       // generate_series() leer (von > bis), sie kosten also nichts — füllen aber eine Lücke auf,
       // falls einem Gerät einmal Port-Zeilen fehlen.
       await createPorts(client, device.id, { rj45From: keptRj45 + 1, rj45To: portCount });
       await createPorts(client, device.id, {
         sfpFrom: portCount + keptSfp + 1, sfpTo: portCount + sfpPortCount,
+      });
+      await createPorts(client, device.id, {
+        powerFrom: portCount + sfpPortCount + keptPower + 1, powerTo: portCount + sfpPortCount + powerPortCount,
       });
       await client.query("COMMIT");
     } catch (err) {
@@ -727,7 +876,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const { rows } = await pool.query(
       `SELECT p.port_number AS nr, p.kind, p.label,
-              conn.vlan, conn.speed, conn.cable_type,
+              conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm,
               pp.port_number AS peer_port, pp.label AS peer_label,
               pd.name AS peer_device, pr.name AS peer_rack
          FROM ports p
@@ -754,6 +903,8 @@ module.exports = function registerRackRoutes(app, deps) {
         vlan: p.vlan === undefined ? null : p.vlan,
         speed: p.speed || "",
         cable_type: p.cable_type || "",
+        purpose: p.peer_port === null || p.peer_port === undefined ? "" : rackModel.effectivePurpose(p),
+        length_cm: p.length_cm === undefined ? null : p.length_cm,
       })),
     });
   });
@@ -850,7 +1001,7 @@ module.exports = function registerRackRoutes(app, deps) {
     }
 
     const portsRes = await pool.query(
-      `SELECT p.id, d.rack_id, r.customer_id
+      `SELECT p.id, p.kind, d.rack_id, r.customer_id
        FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
        WHERE p.id = ANY($1)`,
       [[portAId, portBId]]
@@ -859,6 +1010,9 @@ module.exports = function registerRackRoutes(app, deps) {
     if (portsRes.rows[0].customer_id !== portsRes.rows[1].customer_id) {
       return res.status(400).json({ error: "Ports gehören zu unterschiedlichen Kunden" });
     }
+    // Zweck und Länge (Stufe 1); Strom nur zwischen Stromanschlüssen.
+    const extras = rackModel.connectionExtrasFrom(req.body, {}, portsRes.rows.map((p) => p.kind));
+    if (extras.error) return res.status(400).json({ error: extras.error });
 
     const existing = await pool.query(
       `SELECT id FROM connections WHERE port_a_id = ANY($1) OR port_b_id = ANY($1)`,
@@ -868,16 +1022,15 @@ module.exports = function registerRackRoutes(app, deps) {
       return res.status(409).json({ error: "Mindestens ein Port ist bereits belegt" });
     }
 
-    const vlan = req.body.vlan === "" || req.body.vlan == null ? null : parseInt(req.body.vlan, 10);
     const trunk = !!req.body.trunk;
     // Audit 2026-09-23: ein nicht numerisches VLAN wurde NaN und endete als 500 aus Postgres.
-    if (vlan !== null && (!Number.isInteger(vlan) || vlan < 1 || vlan > 4094)) {
-      return res.status(400).json({ error: "VLAN muss eine Zahl zwischen 1 und 4094 sein" });
-    }
+    const vlanRes = vlanFrom(req.body.vlan);
+    if (vlanRes.error) return res.status(400).json({ error: vlanRes.error });
+    const vlan = vlanRes.value;
     const taggedVlans = trunk ? parseVlanList(req.body.tagged_vlans) : "";
     const { rows } = await pool.query(
-      `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans, purpose, length_cm)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
       [
         portAId,
         portBId,
@@ -888,6 +1041,8 @@ module.exports = function registerRackRoutes(app, deps) {
         currentUser(req),
         trunk,
         taggedVlans,
+        extras.purpose,
+        extras.length_cm,
       ]
     );
 
@@ -912,6 +1067,70 @@ module.exports = function registerRackRoutes(app, deps) {
       });
     }
     res.status(201).json({ connection: rows[0] });
+  });
+
+  // Eine Verbindung ändern (Stufe 1): bis hierher ließ sich eine Verbindung nur anlegen und trennen
+  // — wer Zweck, Länge, VLAN oder Notiz nachtragen wollte, musste trennen und neu verbinden und
+  // verlor dabei den Verlauf. Die Enden (Ports) sind bewusst NICHT änderbar: ein anderes Ende ist
+  // eine andere Verbindung. Fehlende Felder bleiben, wie sie sind; geprüft wird vollständig, bevor
+  // geschrieben wird.
+  app.patch("/api/connections/:id", async (req, res) => {
+    const { rows: found } = await pool.query(
+      `SELECT conn.*, pa.kind AS kind_a, pb.kind AS kind_b,
+              r.customer_id, c.name AS customer_name, da.name AS device_a_name, db.name AS device_b_name
+         FROM connections conn
+         JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id
+         JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
+         JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id
+        WHERE conn.id = $1`,
+      [req.params.id]
+    );
+    if (found.length === 0) return res.status(404).json({ error: "Verbindung nicht gefunden" });
+    const before = found[0];
+    const b = req.body || {};
+
+    const extras = rackModel.connectionExtrasFrom(b, before, [before.kind_a, before.kind_b]);
+    if (extras.error) return res.status(400).json({ error: extras.error });
+    let vlan = before.vlan;
+    if (b.vlan !== undefined) {
+      const v = vlanFrom(b.vlan);
+      if (v.error) return res.status(400).json({ error: v.error });
+      vlan = v.value;
+    }
+    const trunk = b.trunk === undefined ? before.trunk : !!b.trunk;
+    let taggedVlans = b.tagged_vlans === undefined ? before.tagged_vlans : parseVlanList(b.tagged_vlans);
+    if (!trunk) taggedVlans = "";
+    const text = (key, max) => (b[key] === undefined ? before[key] : String(b[key] || "").trim().slice(0, max));
+    const next = {
+      purpose: extras.purpose,
+      length_cm: extras.length_cm,
+      vlan,
+      trunk,
+      tagged_vlans: taggedVlans,
+      speed: text("speed", 100),
+      cable_type: text("cable_type", 100),
+      note: text("note", 2000),
+    };
+
+    const { rows } = await pool.query(
+      `UPDATE connections SET purpose = $1, length_cm = $2, vlan = $3, trunk = $4, tagged_vlans = $5,
+                              speed = $6, cable_type = $7, note = $8
+        WHERE id = $9 RETURNING *`,
+      [next.purpose, next.length_cm, next.vlan, next.trunk, next.tagged_vlans, next.speed, next.cable_type, next.note, before.id]
+    );
+    const changed = Object.keys(CONNECTION_FIELD_LABELS).filter((f) => String(before[f] ?? "") !== String(next[f] ?? ""));
+    if (changed.length > 0) {
+      await logAudit(pool, {
+        customerId: before.customer_id,
+        customerName: before.customer_name,
+        entityType: "connection",
+        entityName: `${before.device_a_name} ↔ ${before.device_b_name}`,
+        action: "updated",
+        detail: viaAssistant(req, `Geändert: ${changed.map((f) => CONNECTION_FIELD_LABELS[f]).join(", ")}`),
+        actor: currentUser(req),
+      });
+    }
+    res.json({ connection: rows[0] });
   });
 
   app.delete("/api/connections/:id", async (req, res) => {
@@ -949,11 +1168,11 @@ module.exports = function registerRackRoutes(app, deps) {
   app.get("/api/customers/:id/connections", async (req, res) => {
     const { rows } = await pool.query(
       `SELECT conn.id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
-              conn.trunk, conn.tagged_vlans,
-              pa.id AS port_a_id, pa.port_number AS port_a_number, pa.label AS port_a_label,
-              da.name AS device_a_name, ra.name AS rack_a_name,
-              pb.id AS port_b_id, pb.port_number AS port_b_number, pb.label AS port_b_label,
-              db.name AS device_b_name, rb.name AS rack_b_name
+              conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm,
+              pa.id AS port_a_id, pa.port_number AS port_a_number, pa.label AS port_a_label, pa.kind AS port_a_kind,
+              da.id AS device_a_id, da.name AS device_a_name, ra.id AS rack_a_id, ra.name AS rack_a_name,
+              pb.id AS port_b_id, pb.port_number AS port_b_number, pb.label AS port_b_label, pb.kind AS port_b_kind,
+              db.id AS device_b_id, db.name AS device_b_name, rb.id AS rack_b_id, rb.name AS rack_b_name
        FROM connections conn
        JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
        JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id JOIN racks rb ON rb.id = db.rack_id

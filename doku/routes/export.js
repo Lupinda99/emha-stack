@@ -6,6 +6,7 @@ const { decryptField, fieldAad } = require("../crypto-fields");
 const rateLimit = require("../rate-limit");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
+const rackModel = require("../public/racks-model");
 
 module.exports = function register(app, deps) {
   const { DOMAIN, branding, currentUser, decryptIfAllowed, drawLogos, getPermissions, getRackFullData,
@@ -517,7 +518,8 @@ module.exports = function register(app, deps) {
       ],
       rows: devices.map((d) => ({
         cells: [
-          d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u),
+          (d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u)) +
+            (d.mount_side === "rear" ? " hinten" : ""),
           d.name,
           d.type,
           String(d.port_count || 0) + (d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""),
@@ -536,8 +538,9 @@ module.exports = function register(app, deps) {
         : "";
       return {
         cells: [
-          a ? `${a.device.name} · Port ${a.port.port_number}` : "—",
-          b ? `${b.device.name} · Port ${b.port.port_number}` : "—",
+          a ? `${a.device.name} · ${rackModel.portDisplay(a.port, a.device)}` : "—",
+          b ? `${b.device.name} · ${rackModel.portDisplay(b.port, b.device)}` : "—",
+          rackModel.PURPOSE_LABELS[rackModel.effectivePurpose(c)],
           vlanInfo,
           c.speed,
           c.cable_type,
@@ -551,6 +554,7 @@ module.exports = function register(app, deps) {
       columns: [
         { label: "Von", weight: 1.4 },
         { label: "Nach", weight: 1.4 },
+        { label: "Zweck", weight: 0.9 },
         { label: "VLAN", weight: 1.3 },
         { label: "Geschw.", weight: 0.9 },
         { label: "Kabel", weight: 0.9 },
