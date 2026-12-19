@@ -149,6 +149,18 @@ module.exports = function registerRackRoutes(app, deps) {
     return conflict ? rackModel.conflictMessage(conflict, cand, rackDepthMm) : "";
   }
 
+  // Wettlauf zweier Einbauten auf dieselbe HE (Review 2026-12-19): die Prüfung oben läuft vor der
+  // Transaktion. In der Transaktion wird deshalb der Schrank gesperrt (FOR UPDATE, eigene Anweisung)
+  // und danach — mit frischem Schnappschuss — noch einmal geprüft. Ein zweiter Einbau wartet auf die
+  // Sperre und sieht dann das eben eingebaute Gerät. Rückgabe: Meldung oder "".
+  async function lockedSlotConflict(client, rackId, cand) {
+    const { rows } = await client.query(`SELECT depth_mm FROM racks WHERE id = $1 FOR UPDATE`, [rackId]);
+    if (rows.length === 0) return "Schrank nicht gefunden";
+    const tooDeep = rackModel.depthProblem(cand, rows[0].depth_mm);
+    if (tooDeep) return tooDeep;
+    return slotConflictMessage(rackId, rows[0].depth_mm, cand, client);
+  }
+
   // Für den Kunden-Starter (lib/starter-commit.js): legt nur Geräte vorn an, ohne Tiefe.
   async function overlaps(rackId, positionU, heightU, excludeDeviceId, db = pool) {
     return !!(await slotConflictMessage(rackId, null, { id: excludeDeviceId, position_u: positionU, height_u: heightU, mount_side: "front" }, db));
@@ -516,6 +528,25 @@ module.exports = function registerRackRoutes(app, deps) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      const lateConflict = await lockedSlotConflict(client, req.params.id, cand);
+      if (lateConflict) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: lateConflict });
+      }
+      if (inventoryId) {
+        // Dasselbe für das Inventargerät: Zeile sperren, dann mit frischem Schnappschuss prüfen,
+        // ob es inzwischen ein anderer Einbau verknüpft hat.
+        await client.query(`SELECT id FROM general_devices WHERE id = $1 FOR UPDATE`, [inventoryId]);
+        const { rows: lateInv } = await client.query(
+          `SELECT EXISTS (SELECT 1 FROM devices d WHERE g.linked_device_id <> '' AND d.id::text = g.linked_device_id) AS mounted
+             FROM general_devices g WHERE g.id = $1 AND g.customer_id = $2`,
+          [inventoryId, rackCtx.customer_id]
+        );
+        if (lateInv.length === 0 || lateInv[0].mounted) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: "Dieses Inventargerät ist schon in einem Schrank eingebaut." });
+        }
+      }
       const deviceRes = await client.query(
         `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
                               mount_side, depth_mm, power_w, power_port_count, library_model)
@@ -633,6 +664,13 @@ module.exports = function registerRackRoutes(app, deps) {
     let updated;
     try {
       await client.query("BEGIN");
+      const lateConflict = await lockedSlotConflict(client, device.rack_id, {
+        id: device.id, name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm,
+      });
+      if (lateConflict) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: lateConflict });
+      }
       const { rows } = await client.query(
         `UPDATE devices SET name = $1, type = $2, position_u = $3, height_u = $4, port_count = $5,
                             sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9,

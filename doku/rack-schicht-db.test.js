@@ -241,6 +241,17 @@ if (!enabled) {
     assert.ok(!danach.body.inventory.some((g) => g.id === frei));
   });
 
+  test("Wettlauf: zwei Einbauten auf dieselbe HE bzw. mit demselben Inventargerät — genau einer gewinnt", async () => {
+    const rack = (await json("POST", `/api/customers/${f.kunde}/racks`, { name: "Wettlauf", height_u: 12 })).body.rack.id;
+    const zwei = await Promise.all([1, 2].map((n) => json("POST", `/api/racks/${rack}/devices`, { name: `sw${n}`, type: "switch", position_u: 3 })));
+    assert.deepEqual(zwei.map((r) => r.status).sort(), [201, 409]);
+    const inv = (await db.pool.query(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'race01') RETURNING id`, [f.kunde])).rows[0].id;
+    const beide = await Promise.all([6, 8].map((u) => json("POST", `/api/racks/${rack}/devices`, { name: "race01", type: "server", position_u: u, general_device_id: inv })));
+    assert.deepEqual(beide.map((r) => r.status).sort(), [201, 409]);
+    const { rows } = await db.pool.query(`SELECT count(*)::int AS n FROM devices WHERE rack_id = $1 AND name = 'race01'`, [rack]);
+    assert.equal(rows[0].n, 1);
+  });
+
   test("Vorlage mit Tiefe, Leistung und Stromanschlüssen anlegen", async () => {
     const t = await json("POST", "/api/device-templates", { name: "Server 2 HE", type: "server", height_u: 2, depth_mm: 650, power_w: 350, power_port_count: 2 });
     assert.equal(t.status, 201);
