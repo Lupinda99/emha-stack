@@ -9,14 +9,18 @@
 function rackSheetElevationHtml(rack, devices, side) {
   const M = window.dokuRackModel;
   const rows = Array.from({ length: rack.height_u }, (_, i) => `<span class="rs-u" style="--row: ${i + 1}">${i + 1}</span>`).join("");
-  // Geräte der anderen Seite zuerst, damit ein Gerät dieser Seite auf derselben HE darüber liegt.
-  const ordered = [...devices].sort((a, b) => (M.sideOf(a) === side) - (M.sideOf(b) === side));
+  // Geräte der anderen Seite zuerst. Teilt sich eines eine HE mit einem Gerät dieser Seite (vorn + hinten
+  // auf derselben HE), bleibt es hier weg — sonst stehen zwei Namen übereinander; es steht auf der
+  // Ansicht seiner eigenen Seite.
+  const own = devices.filter((d) => M.sideOf(d) === side);
+  const hidden = (d) => M.sideOf(d) !== side && own.some((o) => M.overlapsU(o, d));
+  const ordered = devices.filter((d) => !hidden(d)).sort((a, b) => (M.sideOf(a) === side) - (M.sideOf(b) === side));
   const boxes = ordered
     .map((d) => {
-      const own = M.sideOf(d) === side;
+      const isOwn = M.sideOf(d) === side;
       const facts = [TYPE_LABELS[d.type] || d.type, Number.isInteger(d.power_w) ? `${d.power_w} W` : ""].filter(Boolean).join(" · ");
-      return `<div class="rs-dev${own ? "" : " is-other"}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
-        <strong>${escapeHtml(d.name)}</strong> <span class="rs-facts">${own ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>
+      return `<div class="rs-dev${isOwn ? "" : " is-other"}" style="--row: ${d.position_u}; --span: ${d.height_u}; --type-color: var(--type-${d.type})">
+        <strong>${escapeHtml(d.name)}</strong> <span class="rs-facts">${isOwn ? escapeHtml(facts) : `von ${M.SIDE_LABELS[M.sideOf(d)]}`}</span>
       </div>`;
     })
     .join("");
