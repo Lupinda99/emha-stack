@@ -514,7 +514,7 @@ Die Knöpfe der Karte führen in die IT-Dokumentation; **ausgeführt wird dort, 
 **Fernzugriff** (nur mit dem Recht „Fernsteuerung“ und nur, wenn das Gerät online ist; sonst steht der Knopf
 gesperrt da und nennt den Grund), **Neustart anfragen**, **Skript ausführen** und **Zur Geräteakte**. Wie es
 dort weitergeht, steht unter
-[Aus dem Ticket handeln](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien).
+[Aus dem Ticket handeln](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien).
 
 **Gerät zuordnen oder wechseln:** in den Eigenschaften bei **Gerät** auf **zuordnen** bzw. **wechseln**. Die
 Liste zeigt die Geräte dieses Kunden; einfach lostippen, um zu suchen. Ein Gerät eines anderen Kunden lässt

@@ -2,7 +2,7 @@
 titel: Überwachen und alarmieren
 teil: ablaeufe
 reihenfolge: 5
-kurz: Monitore und Heartbeats anlegen, Alarme richtig zustellen, Alarmkarten abarbeiten, Wartungsfenster, Statusseiten für Kunden und das RMM mit Dashboard, Gerätegesundheit und Richtlinien.
+kurz: Monitore und Heartbeats anlegen, Alarme richtig zustellen, Alarmkarten abarbeiten, Wartungsfenster, Statusseiten für Kunden und das RMM mit Lagebild, Gerätegesundheit und Richtlinien.
 ---
 
 Das [Monitoring](app:status) prüft dauerhaft, ob die Dienste unserer Kunden und unser eigener
@@ -357,7 +357,7 @@ entsteht daraus ein Alarm:
 
 - **Nach einem Ausfall oder Neustart des Servers** zählt „Agent offline" erst ab dem Moment, ab
   dem wir wieder zuhören. Die ersten drei Minuten öffnet sich gar kein Offline-Alarm; die
-  das RMM-Dashboard zeigt oben „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
+  das RMM-Lagebild zeigt oben „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
   nach der üblichen Schwelle (etwa 15 Minuten) ab dem Neustart.
 - **Kommt bei uns nichts mehr an** (Zertifikat, Netz des Servers), obwohl der Server läuft, gibt
   es keine Offline-Alarme je Gerät, sondern eine Meldung „Agent-Eingang gestört" an die Alarmregeln
@@ -465,7 +465,7 @@ einem Vorfall **Vorfall öffnen**. Alles andere (Unterdrücken, Ticket anlegen, 
 Notiz und Verlauf) steht im Menü **⋯** daneben. Alarme lassen sich in der Alarmliste ankreuzen
 und gemeinsam bestätigen, unterdrücken oder auflösen.
 
-**Alarme** in der Seitenleiste (derselbe Ort wie der Reiter Alarme im RMM-Dashboard; die Zeilen
+**Alarme** in der Seitenleiste (derselbe Ort wie der Reiter Alarme im RMM-Lagebild; die Zeilen
 „Kritische Alarme und Fehler“, „Warnungen“ und „Hinweise“ der Gerätegesundheit führen nach Schwere
 gefiltert dorthin) listet alle Alarme aller Kunden in drei Teilen: **Offen**, **Vorfälle** und
 **Erledigt**. Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen
@@ -758,7 +758,7 @@ einen ausgelösten Köder nach einer Stunde neu; die veränderte Datei bleibt al
 
 - **Notbremse** (RMM-Einstellungen → Software → Windows Update, oben): hält jede Update-Installation sofort an —
   automatisch wie von Hand — für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät
-  ziehst du sie beim Kunden unter RMM-Einstellungen → Notaus. Wo immer sie gezogen wird: Wartende
+  ziehst du sie beim Kunden unter RMM für diesen Kunden → Notaus. Wo immer sie gezogen wird: Wartende
   Installationen werden abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
   frei; installiert wird dann im nächsten Wartungsfenster.
 - **Gesundheits-Tor** (je Kunde): scheitern bei einem Kunden nach einem Update mindestens zwei
@@ -814,7 +814,7 @@ oder Gerät):
 Paket-IDs stehen so, wie WinGet sie nennt (`Google.Chrome`, `7zip.7zip`), mit Komma getrennt.
 Andere Zeichen lehnt das Formular ab.
 
-**Ansehen und freigeben**: Kunde → **RMM-Einstellungen** → Abschnitt **Software-Updates**. Oben
+**Ansehen und freigeben**: Kunde → **RMM für diesen Kunden** → Abschnitt **Software-Updates**. Oben
 Modus, Fenster, Ringe, Listen und Notbremse; darunter drei Ansichten:
 
 - **Nach Paket**: wie viele Geräte ausstehen, fehlgeschlagen oder aktualisiert sind, und was die
@@ -831,10 +831,10 @@ Modus, Fenster, Ringe, Listen und Notbremse; darunter drei Ansichten:
   Hand am Gerät.
 
 **Jetzt suchen** holt die WinGet-Liste sofort von allen erreichbaren Geräten; sonst meldet jedes
-Gerät sie einmal am Tag. Im RMM-Dashboard zeigt die Zeile **Ausstehende Software-Updates** der
-Gerätegesundheit die Summe (Gerät × Paket), die Tabelle im Reiter Kunden eine Spalte je Kunde; die
+Gerät sie einmal am Tag. Im RMM-Lagebild zeigt die Zeile **Ausstehende Software-Updates** der
+Gerätegesundheit die Summe (Gerät × Paket), die Tabelle „Kunden mit Agent“ eine Spalte je Kunde; die
 Zeile **Fehlgeschlagene Software-Updates** führt in die Geräte mit Fehlern. Am Gerät stehen sie unter
-Patching › Software-Updates (WinGet), beim Kunden und im Dashboard zeigt der Reiter **Software** die
+Patching › Software-Updates (WinGet), beim Kunden und im RMM-Lagebild zeigt der Reiter **Software** die
 Programme mit verfügbaren Updates.
 
 **Sicherheitsnetze**: Die **Patch-Notbremse** hält auch die Software-Updates an (auch von Hand am
@@ -861,7 +861,7 @@ schickt der Server im eingestellten Abstand ein fest eingebautes, nur lesendes P
 ändert nichts. Fehlt ein Sicherungsprogramm, steht es als **nicht installiert** da — das ist kein
 Fehler.
 
-**Ansehen**: Kunde → **RMM-Einstellungen** → Abschnitt **Datensicherung**
+**Ansehen**: Kunde → **RMM für diesen Kunden** → Abschnitt **Datensicherung**
 (`#/kunden/<id>/rmm?abschnitt=datensicherung`). Jede Zeile ist ein Job mit:
 
 - **Stand** als Wort mit Zeichen: *Erfolgreich* (✓), *Warnung* (!), *Fehler* (✕), *Überfällig*
@@ -877,9 +877,9 @@ Unter **Sicherungsprogramme je Gerät** steht, was auf jedem Gerät gefunden wur
 abgefragt wurde und warum eine Abfrage nicht lief (etwa „Richtlinie erlaubt das nicht“).
 **Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten (Recht „Inventar und
 Messwerte abrufen“). Am **Gerät** steht derselbe Abschnitt unter Details › Datensicherung, sobald
-dort ein Sicherungsprogramm gefunden wurde (im Überblick ein Kurzstatus); im **RMM-Dashboard** zeigen
+dort ein Sicherungsprogramm gefunden wurde (im Überblick ein Kurzstatus); im **RMM-Lagebild** zeigen
 die Zeilen **Datensicherung fehlgeschlagen oder überfällig** und **Datensicherung mit Warnung** der
-Gerätegesundheit die Summen, die Tabelle im Reiter Kunden eine Spalte **Datensicherung**. Der **Monatsbericht** hat einen
+Gerätegesundheit die Summen, die Tabelle „Kunden mit Agent“ eine Spalte **Datensicherung**. Der **Monatsbericht** hat einen
 Abschnitt Datensicherung mit Läufen, Erfolgsquote und Stand je Job.
 
 **So wird bewertet**:
@@ -969,9 +969,9 @@ Je Gerät eine Zeile mit:
 Die Kennzahlen oben filtern die Liste (*Ohne wirksamen Virenschutz*, *Signaturen veraltet*,
 *Bedrohungen*, *Geschützt*). **Jetzt abfragen** holt den Stand sofort von allen erreichbaren Geräten
 (Recht „Inventar und Messwerte abrufen“). Am **Gerät** steht derselbe Abschnitt unter
-Details › Virenschutz; im **RMM-Dashboard** zeigen die Zeilen **Ohne wirksamen Virenschutz**,
+Details › Virenschutz; im **RMM-Lagebild** zeigen die Zeilen **Ohne wirksamen Virenschutz**,
 **Virenschutz: aktive Bedrohungen** und **Virenschutz-Signaturen veraltet** der Gerätegesundheit die
-Summen, die Tabelle im Reiter Kunden eine Spalte **Virenschutz**. Der **Monatsbericht** hat einen Abschnitt Virenschutz: wie viele Geräte
+Summen, die Tabelle „Kunden mit Agent“ eine Spalte **Virenschutz**. Der **Monatsbericht** hat einen Abschnitt Virenschutz: wie viele Geräte
 wirksam geschützt sind, Stand und Signaturen je Gerät und die Erkennungen im Monat.
 
 **So wird bewertet**:
@@ -1030,21 +1030,21 @@ der Kundenschalter „Automatische Vorgänge“ entscheidet, aus heißt: nie).
 > [!hinweis] Bei Demo-Kunden wandern alle Zeitpunkte mit (Signaturen, letzter Scan, Funde), damit die
 > Vorführung nicht veraltet; die absichtlich veralteten Demo-Signaturen bleiben veraltet.
 
-# RMM: Dashboard, Geräte und Richtlinien
+# RMM: Lagebild, Geräte und Richtlinien
 
 Das RMM steckt in der [Dokumentation](app:doku). Du erreichst es über die **Seitenleiste** (siehe
-[Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)): **Dashboard**,
-**Geräte**, **Alarme** und **RMM-Einstellungen** gelten für alle Kunden, was nur einen Kunden betrifft,
-steht bei diesem Kunden. Dafür brauchst du das Recht „RMM ansehen“.
+[Seitenleiste](kapitel:anmelden-und-bedienen#seitenleiste-in-der-dokumentation)): **RMM-Lagebild**,
+**Geräte**, **Alarme** und **RMM-Einstellungen (alle Kunden)** gelten für alle Kunden, was nur einen Kunden betrifft,
+steht bei diesem Kunden unter **RMM für diesen Kunden**. Dafür brauchst du das Recht „RMM ansehen“.
 
-## Das Dashboard
+## Das RMM-Lagebild
 
-Das **Dashboard** zeigt den Zustand aller Kunden auf einen Blick. **Jede Zahl ist ein Link** auf die
+Das **RMM-Lagebild** zeigt den Zustand aller Kunden auf einen Blick. **Jede Zahl ist ein Link** auf die
 Liste, aus der sie stammt, mit demselben Filter; die Zahl und die Zeilen der Liste stimmen überein. Im
-Kopf steht der Pfad (RMM › Dashboard), darunter die Reiter; die RMM-Einstellungen öffnest du über die Seitenleiste.
+Kopf steht der Pfad (RMM › RMM-Lagebild), darunter die Reiter; die RMM-Einstellungen öffnest du über die Seitenleiste.
 Über den Spalten erscheinen bei Bedarf Hinweise: ein gezogener Notaus, die „Schonfrist nach
 Wiederanlauf“ oder ein gestörter Agent-Eingang (siehe „Wenn wir selbst weg waren oder ein ganzer
-Standort ausfällt“). Solange noch kein Gerät einen Agenten hat, zeigt das Dashboard stattdessen die Karte „Noch kein Gerät mit Agent“ mit den drei Schritten bis zum ersten Agenten. Drei Spalten, jede scrollt für sich:
+Standort ausfällt“). Solange noch kein Gerät einen Agenten hat, zeigt das RMM-Lagebild stattdessen die Karte „Noch kein Gerät mit Agent“ mit den drei Schritten bis zum ersten Agenten. Drei Spalten, jede scrollt für sich:
 
 - **Links, Kunden**: alle Kunden mit Agent, die mit den meisten Problemen zuerst, dazu ab sechs Kunden das Suchfeld
   „Nach Kunden suchen“. Jede Zeile nennt die Geräte, davon mit Agent und online, und die Zähler
@@ -1094,19 +1094,21 @@ in seine Geräte), „Checks aktiv“ und „Gerätegruppen“ in die RMM-Einste
 Fällt die Auswertung einmal aus, steht an ihrer Stelle „… konnte nicht geladen werden“ mit **Erneut
 versuchen**; Bedenkzeit und Neu gemeldet bleiben trotzdem bedienbar.
 
-## Die Reiter des Dashboards
+## Die Reiter des RMM-Lagebilds
 
-| Reiter | Zeigt |
+Reiter hat das Lagebild nur für Überblick, Patching, Software, Aktivitäten und Berichte. **Kunden mit Agent**, **Geräte** und **Alarme** öffnest du über die Seitenleiste (Kunden mit Agent außerdem über „Alle Zahlen je Kunde nebeneinander“ in der Kundenkarte des Überblicks); sie stehen deshalb ohne Reiterzeile da.
+
+| Seite | Zeigt |
 |---|---|
-| Überblick | das Dashboard selbst |
-| Kunden | die Tabelle aller Kunden mit Agent: Agenten, Offline, Hinweise, Warnungen, Fehler/Kritisch, Updates ausstehend, Software-Updates, Datensicherung, Virenschutz, Ohne Gerät und Compliance (die Spalten, für die es Daten gibt). Jede Zahl führt in die passende Liste des Kunden. Mit Suche „Kunde suchen“ und CSV-Export; kommst du über eine Zahl des Dashboards, zeigt sie nur die Kunden, bei denen es zutrifft, und **Filter entfernen** zeigt wieder alle |
-| Geräte | die Gerätetabelle über alle Kunden, siehe [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite) |
+| Überblick | das RMM-Lagebild selbst |
+| Kunden mit Agent | die Tabelle aller Kunden mit Agent: Agenten, Offline, Hinweise, Warnungen, Fehler/Kritisch, Updates ausstehend, Software-Updates, Datensicherung, Virenschutz, Ohne Gerät und Compliance (die Spalten, für die es Daten gibt). Jede Zahl führt in die passende Liste des Kunden. Mit Suche „Kunde suchen“ und CSV-Export; kommst du über eine Zahl des Dashboards, zeigt sie nur die Kunden, bei denen es zutrifft, und **Filter entfernen** zeigt wieder alle |
+| Geräte (Seitenleiste) | die Gerätetabelle über alle Kunden, siehe [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite) |
 | Patching | die Windows-Updates aller Geräte, je Zeile Update, Schwere, Freigabe, Veröffentlicht, Gerät, Kunde und Status. Umschalter Ausstehend · Installiert · Fehlgeschlagen · Abgelehnt, dazu Kategorie, Suche nach KB-Nummer oder Name und CSV-Export. Freigeben und Ablehnen gibt es hier nicht: **Freigaben und Regeln** führt in die Konfiguration (Windows Update) bzw. zu den RMM-Einstellungen des Kunden |
 | Software | die Programme aller Kunden, zusammengefasst: Programm, Versionen, Verfügbar, Schwachstellen, WinGet-ID, Geräte. Filter Alle · Update verfügbar · Mit Schwachstellen; die Gerätezahl öffnet die Geräte mit diesem Programm, **Softwarekatalog** führt in die RMM-Einstellungen. Nur mit dem Recht „Software-Bestand ansehen“ |
-| Alarme | die Alarmliste, siehe „RMM-Alarme abarbeiten“; die Zahl am Reiter zählt die offenen |
+| Alarme (Seitenleiste) | die Alarmliste, siehe „RMM-Alarme abarbeiten“; die Zahl an der Seitenleiste zählt die offenen |
 | Aktivitäten | was zuletzt geschah: Befehle und Skripte, Alarme, Updates, was die Geräte selbst melden, Änderungen an der Dokumentation, Fernsteuerungen. Umschalter Alle · Befehle und Skripte · Alarme · Updates · Gerät · Änderungen · Fernsteuerung, Zeitraum von 24 Stunden bis 90 Tage (Vorgabe 7 Tage), **Mehr laden** |
 
-Die Zahlen an den Reitern Kunden, Geräte und Alarme zählen die Zeilen der Liste dahinter. Dieselben
+Die Zahl an „Alarme“ in der Seitenleiste zählt die offenen Alarme. Dieselben
 Listen Patching, Software und Aktivitäten gibt es beim Kunden als gleichnamige Reiter (nur dieser
 Kunde) und am Gerät (nur dieses Gerät).
 
@@ -1165,7 +1167,7 @@ Problem wird etwas abgezogen, nie unter 0. Die Stufe steht immer als Zeichen und
 - **Kunde › Überblick**, Karte **Gesundheitsscore**: der Mittelwert über alle aktiven Geräte des Kunden,
   der Trend gegenüber der Vorwoche (**▲ besser**, **▼ schlechter**, **– unverändert**), wie viele Geräte
   je Stufe, der Verlauf und die Geräte, die Pflege brauchen.
-- **RMM › Dashboard**: Verteilung über alle Kunden und die schlechtesten 10 Geräte (siehe oben).
+- **RMM › RMM-Lagebild**: Verteilung über alle Kunden und die schlechtesten 10 Geräte (siehe oben).
 - **Kundenakte im Kundenstamm**: die Zeile **Gesundheitsscore** in der Kachel der Dokumentation (Wert,
   Wort, Trend, kritische Geräte); ein kritischer Wert steht auch in der Risikoliste.
 
@@ -1191,14 +1193,14 @@ darf (auch mit Nur-Lesen-Recht).
   **Automatisierung** (Skriptbibliothek, Jobs, Automatik); **Geräte** (Dynamische Gruppen,
   Agent-Freigaben); **Erweitert** (Funktionsschalter und Notaus, Agent-Versionen, Signierschlüssel,
   Agent-Lebenszyklus — ein ✕ am Reiter zeigt einen aktiven Notaus). Die **Monatsberichte** stehen
-  nicht mehr in den Einstellungen, sondern im Dashboard unter dem Reiter **Berichte** (gleiche Adresse
+  nicht mehr in den Einstellungen, sondern im RMM-Lagebild unter dem Reiter **Berichte** (gleiche Adresse
   wie bisher). Ein Bereich heißt in der Reiterzeile genauso wie seine Überschrift. Der **Überblick** beginnt mit **„So richtest du das RMM ein“** — vier
   Schritte mit Zustand und Link: Globale Einstellungen prüfen, Checks per Vorlage anlegen,
   Benachrichtigungen einrichten, Agent beim Kunden installieren. Darunter der Stand jedes Bereichs:
   Stufe der Fernwartung, ob ein Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet,
   laufende Wartungsfenster.
 
-Was nur für einen Kunden gilt, steht **beim Kunden unter Mehr → RMM-Einstellungen** (erster Eintrag
+Was nur für einen Kunden gilt, steht **beim Kunden unter Mehr → RMM für diesen Kunden** (erster Eintrag
 im Mehr-Menü des Kundenkopfs): seine Richtlinie
 mit der Spalte **Woher** je Einstellung (dort **Richtlinie anlegen …** bzw. **Richtlinie bearbeiten
 …**), die Richtlinien seiner Standorte und Geräte, **Agent installieren** (Installationsdatei je
@@ -1341,7 +1343,7 @@ Windows-Updates, BitLocker, LAPS und das Taskleistensymbol laufen. Es gibt nur d
 
 Gibt es mehrere, gewinnt die genaueste: **Gerät vor Standort vor Kunde vor Geräterolle vor Globale
 Einstellungen**. Auf der Geräteseite zeigt Einstellungen › **Richtlinie** für jede Einstellung Wert und Herkunft
-(„an diesem Gerät eingestellt“ oder „geerbt von …“), beim Kunden unter RMM-Einstellungen dasselbe
+(„an diesem Gerät eingestellt“ oder „geerbt von …“), beim Kunden unter RMM für diesen Kunden dasselbe
 für den Kunden.
 
 **Richtlinie anlegen** (RMM-Einstellungen → Regeln → Richtlinien, beim Kunden „Richtlinie anlegen
@@ -1510,17 +1512,17 @@ Privat nicht gemeldet“). „Alle an“ gilt nur, wenn alle drei Profile gemeld
   Abweichung führt **Skript
   ausführen** in die Skripte dieses Geräts — ausgeführt wird erst, was du dort wählst, mit Bedenkzeit
   und Rechten wie immer.
-- **Kunde › RMM-Einstellungen › Grundschutz**: **Grundschutz n %** (erfüllte Regeln über alle aktiven
+- **Kunde › RMM für diesen Kunden › Grundschutz**: **Grundschutz n %** (erfüllte Regeln über alle aktiven
   Geräte; unbekannt zählt nicht), die Abweichungen mit Schwere hoch, die Tabelle **Abweichungen** (Gerät,
   Vorgabe, seit, Schwere, Befund) und je Vorgabe die Zahl der Geräte. **Soll-Vorgaben bearbeiten …**
   öffnet den Editor der Kundenrichtlinie auf dem Reiter.
-- **RMM › Dashboard**: Karte **Grundschutz** mit den Abweichungen hoch über alle Kunden. Die Zeile
+- **RMM › RMM-Lagebild**: Karte **Grundschutz** mit den Abweichungen hoch über alle Kunden. Die Zeile
   „Kunde · Vorgabe · seit“ bricht bei langen Namen um, statt abgeschnitten zu werden.
 - **Kundenakte im Kundenstamm**: die Zeile **Grundschutz n %** in der Kachel der Dokumentation; Geräte
   mit verbotener Software stehen in der Aufgabenliste („n Geräte mit verbotener Software“).
 - **Gesundheitsscore**: verbotene Software −15, fehlende Pflicht-Software −10, fehlende Verschlüsselung −10.
 
-**Nachweis**: **Nachweis als PDF** (Kunde › RMM-Einstellungen › Grundschutz) erzeugt eine Seite für den
+**Nachweis**: **Nachweis als PDF** (Kunde › RMM für diesen Kunden › Grundschutz) erzeugt eine Seite für den
 NIS2-Fragebogen oder die Cyber-Versicherung: Datum, Richtlinie, Prozentwert, je Vorgabe die Geräteanzahl
 erfüllt/abweichend/unbekannt, die Abweichungen und der Hinweis, was „unbekannt“ heißt. Der Abruf steht im
 Verlauf des Kunden. Der Monatsbericht (RMM-Monatsbericht und Kundenbericht im Service Desk) hat dazu den
@@ -1663,7 +1665,7 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   und erst danach, falls er noch als geplante Aufgabe läuft, dass die Werkzeuge einen Dienst brauchen. Für einen geplanten Rollout
   lässt sich ein Zugang unter „Zugänge verwalten“ auf **Sofort aktivieren** stellen; Zugänge von
   vor diesem Update laufen weiter wie bisher (sofort aktiv).
-- **Token geleakt?** Unter Kunde → RMM-Einstellungen → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
+- **Token geleakt?** Unter Kunde → RMM für diesen Kunden → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
   gesperrt, alle seit dem angegebenen Zeitpunkt darüber registrierten Agenten warten wieder auf
   Freigabe, ihre wartenden Befehle werden zurückgezogen. Echte Geräte gibst du danach wieder frei.
 - **Jeder Zugang läuft ab** (Registrierung): höchstens 90 Tage nach dem Ausstellen, unbefristete gibt
@@ -1697,7 +1699,7 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   RMM-Einstellungen → Notaus). Im Notaus werden offene
   Terminal-Sitzungen und Dateiübertragungen beendet, und es gibt keine Agent-Updates. **Aufheben**
   darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins).
-- **Bedenkzeit für riskante Aktionen** (je Kunde, Standard aus; Kunde → RMM-Einstellungen → Karte
+- **Bedenkzeit für riskante Aktionen** (je Kunde, Standard aus; Kunde → RMM für diesen Kunden → Karte
   „Bedenkzeit für riskante Aktionen“, Recht „Funktionsschalter“): Ist sie an, laufen riskante Aktionen,
   die ein Mensch anstößt, erst nach **10 Minuten**. Riskant heißt: PowerShell, CMD oder Terminal
   auf einem Server, Neustart oder Herunterfahren eines Servers, ein Skript in einer Version, die bei
@@ -1705,8 +1707,8 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   20 Geräten (auch „Update auf vielen Geräten installieren“), ein Update mit Neustart oder eine
   Neustart-Rückfrage an einen Server, Agent sperren, außer Betrieb nehmen oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
   Admins und das doku-Team (auch wer die Aktion ausgelöst hat) bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
-  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten und im RMM-Dashboard in der
-  Karte **Bedenkzeit** (die Karte beim Kunden nennt die Zahl und verlinkt dorthin); im Dashboard kann
+  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten und im RMM-Lagebild in der
+  Karte **Bedenkzeit** (die Karte beim Kunden nennt die Zahl und verlinkt dorthin); im RMM-Lagebild kann
   jeder mit dem passenden Recht sie **abbrechen**. Eine
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.

@@ -72,7 +72,7 @@ dokumentierten Geräte, gezählt ab dem Tag der Erstellung (Berliner Ortszeit), 
 Ist bei keinem Gerät des Kunden ein Datum gepflegt, steht nur der Satz **„Keine Anschaffungsdaten
 gepflegt.“**. Geräte ohne Datum zählen nirgends mit, das Alter wird nie geschätzt. Das Datum pflegst du im
 Geräteformular, über den Excel-Import oder den kombinierten Geräte-Import; siehe
-[Kunden dokumentieren](kapitel:kunden-dokumentieren). Im RMM-Dashboard (Reiter Kunden) steht dazu die Spalte
+[Kunden dokumentieren](kapitel:kunden-dokumentieren). Auf der Seite „Kunden mit Agent“ des RMM-Lagebilds steht dazu die Spalte
 **> 5 Jahre**, sobald irgendwo ein Datum steht; die Zahl führt in die Gerätetabelle des Kunden mit dem Filter
 „Älter als 5 Jahre“.
 

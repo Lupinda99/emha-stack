@@ -25,8 +25,8 @@ Kundennummer und dem **Stern** (macht den Kunden zum Favoriten, siehe
 Notiz zum Kunden. Rechts im Kopf:
 
 - **Bearbeiten** (mit Schreibrecht): Stammdaten des Kunden.
-- **Mehr**: **RMM-Einstellungen** (mit dem Recht „RMM ansehen“; alles, was nur für diesen Kunden gilt, siehe
-  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien)), Daten importieren, Alles exportieren, Änderungsverlauf, Notfallblatt, der Sprung in die
+- **Mehr**: **RMM für diesen Kunden** (mit dem Recht „RMM ansehen“; alles, was nur für diesen Kunden gilt, siehe
+  [RMM](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)), Daten importieren, Alles exportieren, Änderungsverlauf, Notfallblatt, der Sprung in die
   Kundenakte sowie Kunde abbauen (Kündigung) und Kunde löschen (nur Administratoren).
 
 Darunter stehen die Reiter:
@@ -43,9 +43,9 @@ Darunter stehen die Reiter:
 | IT-Doku | die eigentliche Dokumentation, unterteilt wie in der Tabelle darunter |
 | Tickets | der Sprung in den Service Desk zu den Tickets dieses Kunden |
 
-Patching, Software, Alarme und Aktivitäten zeigen dieselben Listen wie im RMM-Dashboard, nur für
+Patching, Software, Alarme und Aktivitäten zeigen dieselben Listen wie im RMM-Lagebild, nur für
 diesen einen Kunden (Beschreibung unter
-[RMM](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien)). Ohne das Recht „RMM
+[RMM](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)). Ohne das Recht „RMM
 ansehen“ fehlen diese Reiter.
 
 ## Der Überblick
@@ -57,7 +57,7 @@ Der Überblick hat drei Spalten, die einzeln scrollen:
   Verbindung; ein Klick öffnet die Geräteseite. **Tabelle** oben in der Karte führt in die
   Gerätetabelle.
 - **Mitte, Zustand**: **Geräte-Betriebszustand** und **Gerätegesundheit** dieses Kunden, aufgebaut wie im
-  RMM-Dashboard; jede Zahl führt in die passend gefilterte Gerätetabelle des Kunden. Darunter
+  RMM-Lagebild; jede Zahl führt in die passend gefilterte Gerätetabelle des Kunden. Darunter
   **Geräte nach Typ** mit den häufigsten Tags. Hat der Kunde noch keinen Agenten, steht stattdessen
   die Karte „Geräte-Betriebszustand“ mit dem Satz „Keine Geräte mit Agent“ und dem Knopf **Agent installieren**.
 - **Rechts, Aktionen und Dokumentation**: **Ausgeführte Aktionen** der letzten 7 Tage (jede Zahl
@@ -167,12 +167,12 @@ einen Zustandsstreifen; der Zustand steht zusätzlich mit Zeichen und Wort in de
   **„Treffer: Hostname“**; bei Name und IP steht nichts. Dieselben Merkmale gelten in der Suche der
   Dokumentation und in der Strg+K-Palette (dort mit Kunde und Grund in einer Zeile). Suche und Filter stehen
   in der Adresse, eine gefilterte Tabelle lässt sich also als Lesezeichen ablegen. Die Zahlen des
-  [RMM-Dashboards](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien) führen mit
+  [RMM-Lagebilds](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien) führen mit
   einem solchen Filter hierher; die Hinweisleiste „Filter: …“ über der Tabelle hat dafür **Filter
   entfernen**.
 - **Älter als 5 Jahre**: ein Schalter neben den Filtern, sobald bei irgendeinem Gerät ein Anschaffungsdatum
   steht. Er zeigt nur Geräte, die **mehr als fünf Jahre** alt sind (genau fünf Jahre zählen noch nicht);
-  Geräte ohne Datum fehlen dann. In der Adresse steht `alter=5`, die Spalte „> 5 Jahre“ im RMM-Dashboard
+  Geräte ohne Datum fehlen dann. In der Adresse steht `alter=5`, die Spalte „> 5 Jahre“ im RMM-Lagebild
   (Reiter Kunden) führt mit diesem Filter hierher.
 - **Sortieren**: Klick auf eine Spaltenüberschrift. Die Vorgabe „Zustand“ stellt die dringendsten
   Geräte nach oben (kritisch, Warnung, offline, in Ordnung, ohne Agent).
@@ -269,7 +269,7 @@ mit Agent (und Recht), Alarme, Aktivitäten und Dokumentation nur bei dokumentie
 | Software | die installierten Programme, live vom Agenten abgefragt, mit Aktualisierungen prüfen |
 | Werkzeuge | Zugriff: Fernsteuerung, Terminal, Dateien, Registry, Schlüssel (BitLocker, LAPS) · System: Prozesse, Dienste, Ereignisse, Geplante Aufgaben (ab Agent 2.9) · Automatisierung: Skripte, Befehl |
 | Alarme | die offenen Alarme des Geräts (erledigte stehen beim Kunden) |
-| Aktivitäten | was mit dem Gerät geschah, neueste zuerst: Befehle und Skripte, Alarme, Updates, Gerät (was der Agent selbst meldet: + installiert, − entfernt, ↻ aktualisiert, ⟲ Neustart, ≠ geändert, siehe [RMM: Dashboard, Geräte und Richtlinien](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien), Abschnitt „Was das Gerät selbst meldet“), Änderungen, Fernsteuerung; „Alle Änderungen des Kunden“ führt in den Änderungsverlauf |
+| Aktivitäten | was mit dem Gerät geschah, neueste zuerst: Befehle und Skripte, Alarme, Updates, Gerät (was der Agent selbst meldet: + installiert, − entfernt, ↻ aktualisiert, ⟲ Neustart, ≠ geändert, siehe [RMM: Dashboard, Geräte und Richtlinien](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien), Abschnitt „Was das Gerät selbst meldet“), Änderungen, Fernsteuerung; „Alle Änderungen des Kunden“ führt in den Änderungsverlauf |
 | Dokumentation | Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung, Wissen, Dokumente und Verknüpfungen (siehe [So hängt alles zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)) |
 | Einstellungen | Allgemein (Daten der Dokumentation, Bearbeiten, Standort zuweisen, Tags) · Richtlinie (Wert und Herkunft jeder Einstellung) · Agent (Inventar und Messwerte jetzt, Dienst neu starten, Quarantäne, Sperren, Deinstallieren, Befehle) · Wartung (Wartungsmodus, Neustart) |
 

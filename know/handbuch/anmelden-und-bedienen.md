@@ -111,11 +111,11 @@ In der [Dokumentation](app:doku) steht links eine **Seitenleiste**. Sie bringt d
 
 | Eintrag | Führt zu |
 |---|---|
-| **Dashboard** | dem Zustand aller Geräte aller Kunden ([RMM-Dashboard](kapitel:ueberwachen-und-alarmieren#rmm-dashboard-geraete-und-richtlinien)) |
+| **RMM-Lagebild** | dem Zustand aller Geräte aller Kunden ([RMM-Lagebild](kapitel:ueberwachen-und-alarmieren#rmm-lagebild-geraete-und-richtlinien)) |
 | **Geräte** | allen Geräten aller Kunden in einer Tabelle |
 | **Alarme** | allen Alarmen. Die Zahl daneben zählt offene und bestätigte Alarme (unterdrückte nicht), ab 100 steht „99+“; sie frischt sich höchstens einmal je Minute auf |
 | **Kunden** | der Kundenliste |
-| **RMM-Einstellungen** | allem, was im RMM für alle Kunden gilt (Richtlinien, Checks, Skripte …), in sechs Reitern |
+| **RMM-Einstellungen (alle Kunden)** | allem, was im RMM für alle Kunden gilt (Richtlinien, Checks, Skripte …), in sechs Reitern |
 | **Favoriten** | den Kunden und Geräten, die du mit dem **Stern** markiert hast |
 | **Zuletzt besucht** | den zehn Kunden und Geräten, die du zuletzt geöffnet hast, neueste oben |
 | **Fristen** | allem, was bei allen Kunden demnächst abläuft (Lizenzen, Garantien, Zugangsdaten, Ablauffelder) |
