@@ -25,6 +25,9 @@ const trash = require("./trash");
 // Einbauseite, Tiefe, Leistung, Kabelzweck (Schrank- und Kabelverwaltung, Stufe 1): dieselben Regeln
 // prüft die Oberfläche für ihre Vorschau — ein Modul für beide Seiten.
 const rackModel = require("./public/racks-model");
+// Modellbibliothek (Stufe 2): die Kennung eines Modells wird gegen die Liste geprüft, bevor sie
+// gespeichert wird; Vorlagen aus der Bibliothek bekommen ihre Felder von dort.
+const rackLibrary = require("./public/racks-library");
 
 // Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
 // je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
@@ -56,6 +59,7 @@ const DEVICE_FIELD_LABELS = {
   depth_mm: "Einbautiefe",
   power_w: "Leistung",
   power_port_count: "Stromanschlüsse",
+  library_model: "Bibliotheksmodell",
 };
 
 const CONNECTION_FIELD_LABELS = {
@@ -219,7 +223,7 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const devicesRes = await pool.query(
       `SELECT id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
-              mount_side, depth_mm, power_w, power_port_count
+              mount_side, depth_mm, power_w, power_port_count, library_model
          FROM devices WHERE rack_id = $1 ORDER BY position_u, mount_side`,
       [rackId]
     );
@@ -397,11 +401,17 @@ module.exports = function registerRackRoutes(app, deps) {
   });
 
   app.post("/api/device-templates", async (req, res) => {
-    const name = (req.body.name || "").trim();
-    const type = req.body.type;
-    const heightU = parseInt(req.body.height_u, 10) || 1;
-    const portCount = parseInt(req.body.port_count, 10) || 0;
-    const sfpPortCount = parseInt(req.body.sfp_port_count, 10) || 0;
+    // Vorlage aus der Bibliothek (Stufe 2): `library_model` füllt alles aus, was der Rumpf nicht selbst
+    // nennt (Name, Typ, Höhe, Portanzahlen, PoE, Tiefe, Leistung). Ein ausdrücklich gesendeter Wert gewinnt.
+    const libraryModel = rackLibrary.modelIdFrom(req.body);
+    if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
+    const fromLibrary = libraryModel.value ? rackLibrary.toTemplateFields(rackLibrary.findModel(libraryModel.value)) : {};
+    const body = { ...fromLibrary, ...Object.fromEntries(Object.entries(req.body || {}).filter(([, v]) => v !== undefined && v !== null && v !== "")) };
+    const name = (body.name || "").trim();
+    const type = body.type;
+    const heightU = parseInt(body.height_u, 10) || 1;
+    const portCount = parseInt(body.port_count, 10) || 0;
+    const sfpPortCount = parseInt(body.sfp_port_count, 10) || 0;
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
     // Eine Vorlage ist der Bauplan fuer spaetere Geraete — dieselbe Grenze wie dort, sonst waere
@@ -409,12 +419,12 @@ module.exports = function registerRackRoutes(app, deps) {
     const tplPortError = portCountError(portCount, sfpPortCount);
     if (tplPortError) return res.status(400).json({ error: tplPortError });
     // Tiefe, Leistung, Stromanschlüsse (Stufe 1) — die Einbauseite gehört zum Einbau, nicht zur Vorlage.
-    const extras = rackModel.deviceExtrasFrom({ ...req.body, mount_side: "front" });
+    const extras = rackModel.deviceExtrasFrom({ ...body, mount_side: "front" });
     if (extras.error) return res.status(400).json({ error: extras.error });
     const { rows } = await pool.query(
-      `INSERT INTO device_templates (name, type, height_u, port_count, sfp_port_count, poe, depth_mm, power_w, power_port_count)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [name, type, heightU, portCount, sfpPortCount, !!req.body.poe, extras.depth_mm, extras.power_w, extras.power_port_count]
+      `INSERT INTO device_templates (name, type, height_u, port_count, sfp_port_count, poe, depth_mm, power_w, power_port_count, library_model)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      [name, type, heightU, portCount, sfpPortCount, !!body.poe, extras.depth_mm, extras.power_w, extras.power_port_count, libraryModel.value]
     );
     res.status(201).json({ template: rows[0] });
   });
@@ -433,7 +443,7 @@ module.exports = function registerRackRoutes(app, deps) {
     const customerId = rackRes.rows[0].customer_id;
     const [templates, inventory] = await Promise.all([
       pool.query(
-        `SELECT id, name, type, height_u, port_count, sfp_port_count, poe, depth_mm, power_w, power_port_count
+        `SELECT id, name, type, height_u, port_count, sfp_port_count, poe, depth_mm, power_w, power_port_count, library_model
            FROM device_templates ORDER BY name`
       ),
       pool.query(
@@ -478,6 +488,8 @@ module.exports = function registerRackRoutes(app, deps) {
     }
     const extras = rackModel.deviceExtrasFrom(req.body);
     if (extras.error) return res.status(400).json({ error: extras.error });
+    const libraryModel = rackLibrary.modelIdFrom(req.body);
+    if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
     const tooDeep = rackModel.depthProblem({ name, depth_mm: extras.depth_mm }, rackCtx.depth_mm);
     if (tooDeep) return res.status(400).json({ error: tooDeep });
     const cand = { name, position_u: positionU, height_u: heightU, mount_side: extras.mount_side, depth_mm: extras.depth_mm };
@@ -506,10 +518,10 @@ module.exports = function registerRackRoutes(app, deps) {
       await client.query("BEGIN");
       const deviceRes = await client.query(
         `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source,
-                              mount_side, depth_mm, power_w, power_port_count)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+                              mount_side, depth_mm, power_w, power_port_count, library_model)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
         [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
-          extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count]
+          extras.mount_side, extras.depth_mm, extras.power_w, extras.power_port_count, libraryModel.value]
       );
       const device = deviceRes.rows[0];
       await createPorts(client, device.id, {
@@ -572,6 +584,9 @@ module.exports = function registerRackRoutes(app, deps) {
     const extras = rackModel.deviceExtrasFrom(req.body, device);
     if (extras.error) return res.status(400).json({ error: extras.error });
     const powerPortCount = extras.power_port_count;
+    // Fehlt das Feld, bleibt das Modell; leer löst es (dann Ersatzraster).
+    const libraryModel = rackLibrary.modelIdFrom(req.body, device.library_model);
+    if (libraryModel.error) return res.status(400).json({ error: libraryModel.error });
 
     const rackCtx = await rackCustomerContext(device.rack_id);
     if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
@@ -621,10 +636,11 @@ module.exports = function registerRackRoutes(app, deps) {
       const { rows } = await client.query(
         `UPDATE devices SET name = $1, type = $2, position_u = $3, height_u = $4, port_count = $5,
                             sfp_port_count = $6, poe = $7, know_url = $8, power_source = $9,
-                            mount_side = $10, depth_mm = $11, power_w = $12, power_port_count = $13
-          WHERE id = $14 RETURNING *`,
+                            mount_side = $10, depth_mm = $11, power_w = $12, power_port_count = $13,
+                            library_model = $14
+          WHERE id = $15 RETURNING *`,
         [name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource,
-          extras.mount_side, extras.depth_mm, extras.power_w, powerPortCount, device.id]
+          extras.mount_side, extras.depth_mm, extras.power_w, powerPortCount, libraryModel.value, device.id]
       );
       updated = rows[0];
 
