@@ -108,7 +108,7 @@ function unplannedTickets(db, req, { now, calendar, ticketLabel, username, q = "
       `SELECT t.*, c.name AS customer_name, tm.name AS team_name,
               COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, t.sla_resolve_due_at) AS open_due
          FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id
-        WHERE ${where.join(" AND ")}
+        WHERE t.deleted_at IS NULL AND ${where.join(" AND ")}
         ORDER BY (open_due IS NULL) ASC, open_due ASC, t.created_at ASC, t.id ASC LIMIT ${UNPLANNED_LIMIT}`
     )
     .all(...params);
@@ -128,7 +128,7 @@ async function technicians(db, { from, to, me, permsFor, isLocked, names }) {
   const rows = db
     .prepare(
       `SELECT u.username, u.name,
-              (EXISTS (SELECT 1 FROM tickets WHERE assignee = u.username)
+              (EXISTS (SELECT 1 FROM tickets WHERE deleted_at IS NULL AND assignee = u.username)
                OR EXISTS (SELECT 1 FROM time_entries WHERE author = u.username)
                OR EXISTS (SELECT 1 FROM ticket_comments WHERE author = u.username)) AS works,
               EXISTS (SELECT 1 FROM ticket_appointments WHERE username = u.username AND starts_at < ? AND ends_at > ?) AS planned
@@ -211,7 +211,7 @@ function registerDispatchRoutes(app, deps) {
       const appts = username
         ? db.prepare(
             `SELECT a.id, a.username, a.starts_at, a.ends_at, a.status, t.number
-               FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
+               FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
               WHERE a.username = ? AND a.status <> 'abgesagt' AND a.starts_at < ? AND a.ends_at > ? AND ${VIS.activeCustomerSql("t.customer_id", VIS.SYSTEM)}
               ORDER BY a.starts_at ASC LIMIT 20`
           ).all(username, endsAt, startsAt)
@@ -224,7 +224,7 @@ function registerDispatchRoutes(app, deps) {
       const visibleIds = new Set();
       if (filtered && appts.length) {
         const ids = appts.map((a) => a.id);
-        const rows = db.prepare(`SELECT a.id FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id WHERE a.id IN (${ids.map(() => "?").join(",")}) AND ${req.scope.sql("t.customer_id")}${vis ? ` AND ${vis.sql}` : ""}`).all(...ids, ...(vis ? vis.values : []));
+        const rows = db.prepare(`SELECT a.id FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL WHERE a.id IN (${ids.map(() => "?").join(",")}) AND ${req.scope.sql("t.customer_id")}${vis ? ` AND ${vis.sql}` : ""}`).all(...ids, ...(vis ? vis.values : []));
         for (const row of rows) visibleIds.add(row.id);
       }
       const ctxAppts = appts.map((a) => ({

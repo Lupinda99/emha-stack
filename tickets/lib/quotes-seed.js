@@ -63,7 +63,7 @@ function seedQuotes(db, { now = Date.now(), dryRun = false, customerName = "Must
     if (dryRun) continue;
     const created = now - def.daysAgo * DAY;
     const items = Q.validateItems(def.items).value;
-    const ticket = def.linkedTicket ? db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND title = ?").get(customer.id, def.linkedTicket) : null;
+    const ticket = def.linkedTicket ? db.prepare("SELECT id FROM tickets /* mit Papierkorb: Demo-Seed legt gelöschte Demo-Tickets nicht neu an */ WHERE customer_id = ? AND title = ?").get(customer.id, def.linkedTicket) : null;
     const id = Q.createQuote(db, {
       customerId: customer.id, ticketId: ticket ? ticket.id : null, demo: true, actor: "a.schmidt", now: created, items,
       header: { subject: def.subject, ...person, validUntil: Q.addDays(Q.dayIso(created), Q.VALID_DAYS_DEFAULT) },

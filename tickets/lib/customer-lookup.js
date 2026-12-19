@@ -93,7 +93,7 @@ async function lookupCustomerByEmail(db, email, opts = {}) {
     .prepare(
       `SELECT t.customer_id AS id, c.name AS name, t.reporter_name AS contact_name
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.reporter_email IS NOT NULL AND LOWER(t.reporter_email) = ?
+        WHERE t.deleted_at IS NULL AND t.reporter_email IS NOT NULL AND LOWER(t.reporter_email) = ?
         ORDER BY t.created_at DESC, t.id DESC LIMIT 1`
     )
     .get(addr);

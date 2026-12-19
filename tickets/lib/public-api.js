@@ -326,7 +326,7 @@ function install(app, deps) {
   function visibleTicket(req, rawId) {
     const id = idParam(rawId);
     if (!id) return null;
-    const row = db.prepare("SELECT * FROM tickets WHERE id = ?").get(id);
+    const row = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(id);
     if (!row || !req.apiKey.scope.has(row.customer_id) || !VIS.isActiveCustomerId(db, row.customer_id)) return null;
     if (!PERMISSIONS.ticketVisible(permReq(req), row, req.apiKey.owner)) return null;
     return row;
@@ -404,7 +404,7 @@ function install(app, deps) {
       if (cur.value) { conds.push("t.id < ?"); params.push(cur.value.i); }
       orderSql = "t.id DESC";
     }
-    const rows = db.prepare(`SELECT t.* FROM tickets t WHERE ${conds.join(" AND ")} ORDER BY ${orderSql} LIMIT ?`).all(...params, limit + 1);
+    const rows = db.prepare(`SELECT t.* FROM tickets t WHERE t.deleted_at IS NULL AND ${conds.join(" AND ")} ORDER BY ${orderSql} LIMIT ?`).all(...params, limit + 1);
     const more = rows.length > limit;
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
@@ -469,7 +469,7 @@ function install(app, deps) {
     if (!cid || !visibleCustomer(req, cid)) return fail(res, 400, "validation_error", "customerId: unbekannter oder gelöschter Kunde.");
     const r = await dispatcher.call({ method: "POST", path: "/api/tickets", body, user: ownerUser(req) });
     if (r.status !== 201 || !r.data || !r.data.id) return internalError(res, r);
-    const row = db.prepare("SELECT * FROM tickets WHERE id = ?").get(r.data.id);
+    const row = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(r.data.id);
     res.set("Location", `${apiRoot}/tickets/${r.data.id}`);
     return res.status(201).json({ data: dto.ticket(row) });
   });
@@ -482,7 +482,7 @@ function install(app, deps) {
     if (!STATUSES.includes(b.status)) return fail(res, 400, "validation_error", `status: ${STATUSES.join(", ")}.`);
     const r = await dispatcher.call({ method: "PATCH", path: `/api/tickets/${row.id}`, body: { status: b.status }, user: ownerUser(req) });
     if (r.status !== 200) return internalError(res, r);
-    return res.json({ data: dto.ticket(db.prepare("SELECT * FROM tickets WHERE id = ?").get(row.id)) });
+    return res.json({ data: dto.ticket(db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(row.id)) });
   });
 
   // Aufgabe abhaken (oder mit { "done": false } wieder öffnen). Läuft über die Route der Oberfläche
@@ -498,7 +498,7 @@ function install(app, deps) {
     if (b.done !== undefined && typeof b.done !== "boolean") return fail(res, 400, "validation_error", "done: true oder false.");
     const r = await dispatcher.call({ method: "PATCH", path: `/api/checklist/${task.id}`, body: { done: b.done !== false }, user: ownerUser(req) });
     if (r.status !== 200) return internalError(res, r);
-    const fresh = db.prepare("SELECT * FROM tickets WHERE id = ?").get(row.id);
+    const fresh = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(row.id);
     const all = dto.tasks(fresh);
     return res.json({ data: all.data.find((t) => t.id === task.id), summary: all.summary });
   });
@@ -545,7 +545,7 @@ function install(app, deps) {
   function openCounts(req, ids) {
     if (!ids.length) return new Map();
     const vis = PERMISSIONS.visibilityCondition(permReq(req), req.apiKey.owner);
-    const rows = db.prepare(`SELECT t.customer_id AS id, COUNT(*) AS n FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen')
+    const rows = db.prepare(`SELECT t.customer_id AS id, COUNT(*) AS n FROM tickets t WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen')
         AND t.customer_id IN (${ids.map(() => "?").join(",")})${vis ? ` AND ${vis.sql}` : ""} GROUP BY t.customer_id`)
       .all(...ids, ...(vis ? vis.values : []));
     return new Map(rows.map((r) => [r.id, r.n]));

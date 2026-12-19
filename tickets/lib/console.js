@@ -162,7 +162,7 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
     .prepare(
       `SELECT t.*, c.name AS customer_name, c.central_id AS customer_central_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id", scope)}
+        WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY t.updated_at DESC`
     )
     .all();
@@ -218,7 +218,7 @@ function floodAttentionItems(db, { now = Date.now(), baseUrl, scope } = {}) {
       `SELECT f.*, c.name AS customer_name, c.central_id AS customer_central_id, t.number AS storm_number
          FROM alert_floods f
          JOIN customers c ON c.id = f.customer_id
-         JOIN tickets t ON t.id = f.storm_ticket_id
+         JOIN tickets t ON t.id = f.storm_ticket_id AND t.deleted_at IS NULL
         WHERE f.last_at >= ? AND t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("f.customer_id", scope)}
           AND f.id = (SELECT f2.id FROM alert_floods f2 WHERE f2.customer_id = f.customer_id AND f2.source = f.source
                        ORDER BY f2.last_at DESC, f2.id DESC LIMIT 1)
@@ -289,7 +289,7 @@ function myTicketCounts(db, { username, customerCentralId = null, visible = null
     .prepare(
       `SELECT t.id, t.assignee, t.team_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id", scope)}
+        WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id", scope)}
           ${customerCentralId ? "AND c.central_id = ?" : ""}`
     )
     .all(...(customerCentralId ? [customerCentralId] : []))
@@ -320,7 +320,7 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now(), scope } =
       `SELECT t.id, t.number, t.title, t.status, t.priority, t.reporter_name, t.updated_at,
               c.name AS customer_name, c.central_id AS customer_central_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE (t.title LIKE ? ESCAPE '\\' OR t.reporter_name LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) = ?)
+        WHERE t.deleted_at IS NULL AND (t.title LIKE ? ESCAPE '\\' OR t.reporter_name LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) = ?)
           AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY (CAST(t.number AS TEXT) = ?) DESC, t.updated_at DESC
         LIMIT ?`
@@ -381,8 +381,8 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
   const contractsUrl = absUrl(baseUrl, "/#/contracts", centralId);
   const items = [];
 
-  const openTotal = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(customer.id).n;
-  const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(customer.id).n;
+  const openTotal = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(customer.id).n;
+  const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND customer_id = ?").get(customer.id).n;
   const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC").all(customer.id);
   items.push({ kind: "count", label: "Offene Tickets", value: openTotal, url: listUrl });
   items.push({ kind: "count", label: "Tickets gesamt", value: totalTickets, url: listUrl });
@@ -393,7 +393,7 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
   const open = db
     .prepare(
       `SELECT * FROM tickets
-        WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')
+        WHERE deleted_at IS NULL AND customer_id = ? AND status NOT IN ('geloest','geschlossen')
         ORDER BY updated_at DESC LIMIT ?`
     )
     .all(customer.id, ticketLimit);
@@ -436,7 +436,7 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
       `SELECT e.id, e.minutes, e.description, e.worked_on, e.activity_type, e.billable, e.author, u.name AS author_name,
               t.id AS ticket_id, t.number
          FROM time_entries e
-         JOIN tickets t ON t.id = e.ticket_id
+         JOIN tickets t ON t.id = e.ticket_id AND t.deleted_at IS NULL
          LEFT JOIN users_seen u ON u.username = e.author
         WHERE e.customer_id = ?
         ORDER BY e.worked_on DESC, e.created_at DESC, e.id DESC

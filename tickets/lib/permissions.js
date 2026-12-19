@@ -8,7 +8,13 @@
 
 const PERMS = require("@emha/stack-core/stack-perms");
 
-const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));
+// Rechte dieser App, die der zentrale Katalog (packages/stack-core/stack-perms.js) noch nicht kennt
+// (Design-Welle 5: „Tickets löschen“, nicht im Standard). Admins bekommen sie trotzdem — sonst sperrte
+// ein noch fehlender Katalogeintrag auch die Admins aus. Steht der Schlüssel im Katalog, ist diese
+// Liste wirkungslos (Menge) und kann weg.
+const LOCAL_ADMIN_KEYS = [["tickets.loeschen", "Tickets löschen (Papierkorb)"]];
+const LABELS = new Map([...LOCAL_ADMIN_KEYS, ...PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label])))]);
+const ADMIN_KEYS = [...new Set([...PERMS.ALL_KEYS, ...LOCAL_ADMIN_KEYS.map(([k]) => k)])];
 const WRITE = /^(POST|PUT|PATCH|DELETE)$/;
 
 // Reihenfolge zählt: die erste passende Zeile entscheidet.
@@ -56,6 +62,11 @@ const RULES = [
   // (Aufgaben inklusive). Die Zuordnung eines Tickets prüft server.js zusätzlich im PATCH.
   [WRITE, /^\/api\/(projects(\/\d+(\/tasks)?)?|project-tasks\/\d+)$/, "projekte.bearbeiten"],
   [/^GET$/, /^\/api\/projects(\/|$)/, "projekte.sehen"],
+  // Papierkorb (Design-Welle 5): Löschen, Wiederherstellen, endgültig Löschen und die Liste nur mit
+  // „Tickets löschen“ — nicht im Standard, also nur Admins, bis ein Admin es einer Rolle gibt.
+  [/^DELETE$/, /^\/api\/tickets\/\d+$/, "tickets.loeschen"],
+  [/^POST$/, /^\/api\/tickets\/\d+\/(restore|purge)$/, "tickets.loeschen"],
+  [/^GET$/, /^\/api\/ticket-trash$/, "tickets.loeschen"],
   [/^POST$/, /^\/api\/tickets\/bulk$/, "tickets.massenaktionen"],
   [/^POST$/, /^\/api\/ortung\/visits\/\d+\/book$/, "zeiten.erfassen"],
   [/^POST$/, /^\/api\/tickets$/, "tickets.anlegen"],
@@ -141,7 +152,7 @@ function permissionMiddleware(authUser) {
       const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username, PERMS.uidOf(req));
       // Dieselbe Antwort nutzt der Kundenkreis (stack-scope liest req.permAnswer).
       if (answer) req.permAnswer = answer;
-      req.perms = answer ? answer.permissions : new Set(PERMS.ALL_KEYS);
+      req.perms = answer ? answer.permissions : new Set(ADMIN_KEYS);
       const locked = PERMS.isLocked(answer);
       for (const key of ruleFor(req.method, p)) if (!req.perms.has(key)) return deny(res, key, locked);
       for (const need of exportNeeds(p, req.query)) if (!req.perms.has(need)) return deny(res, need, locked);
@@ -204,17 +215,17 @@ function ticketIdForPath(db, path) {
 // Kunden-ID; Kind-Objekte gehen über ihr Ticket, Projektaufgaben über ihr Projekt. Ungültige oder
 // unbekannte IDs → null (der Riegel antwortet dann wie bei einem fremden Kunden: 404).
 const CUSTOMER_LOOKUPS = {
-  ticket: "SELECT customer_id AS c FROM tickets WHERE id = ?",
-  attachment: "SELECT t.customer_id AS c FROM attachments x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
-  protocol: "SELECT t.customer_id AS c FROM ticket_protocols x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
-  appointment: "SELECT t.customer_id AS c FROM ticket_appointments x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
-  checklist: "SELECT t.customer_id AS c FROM ticket_checklist x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  ticket: "SELECT customer_id AS c FROM tickets /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ WHERE id = ?",
+  attachment: "SELECT t.customer_id AS c FROM attachments x JOIN tickets t /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ ON t.id = x.ticket_id WHERE x.id = ?",
+  protocol: "SELECT t.customer_id AS c FROM ticket_protocols x JOIN tickets t /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ ON t.id = x.ticket_id WHERE x.id = ?",
+  appointment: "SELECT t.customer_id AS c FROM ticket_appointments x JOIN tickets t /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ ON t.id = x.ticket_id WHERE x.id = ?",
+  checklist: "SELECT t.customer_id AS c FROM ticket_checklist x JOIN tickets t /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ ON t.id = x.ticket_id WHERE x.id = ?",
   // Zeit und Material tragen einen eigenen (Abrechnungs-)Kunden; wird das Ticket ohne Mitnahme zu
   // einem anderen Kunden verschoben, gehören sie zu zwei Kunden. Dann gilt der Eintrag für Beschränkte
   // als unbekannt (NULL → 404), damit weder Nummer/Titel des fremden Tickets noch ein Verlaufseintrag
   // dort erreichbar sind (Review Welle 1 Nr. 2).
-  time: "SELECT CASE WHEN x.customer_id = t.customer_id THEN t.customer_id END AS c FROM time_entries x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
-  material: "SELECT CASE WHEN x.customer_id = t.customer_id THEN t.customer_id END AS c FROM ticket_materials x JOIN tickets t ON t.id = x.ticket_id WHERE x.id = ?",
+  time: "SELECT CASE WHEN x.customer_id = t.customer_id THEN t.customer_id END AS c FROM time_entries x JOIN tickets t /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ ON t.id = x.ticket_id WHERE x.id = ?",
+  material: "SELECT CASE WHEN x.customer_id = t.customer_id THEN t.customer_id END AS c FROM ticket_materials x JOIN tickets t /* mit Papierkorb: Pfad → Kunde, Papierkorb prüft server.js danach */ ON t.id = x.ticket_id WHERE x.id = ?",
   contract: "SELECT customer_id AS c FROM contracts WHERE id = ?",
   project: "SELECT customer_id AS c FROM projects WHERE id = ?",
   projectTask: "SELECT p.customer_id AS c FROM project_tasks x JOIN projects p ON p.id = x.project_id WHERE x.id = ?",

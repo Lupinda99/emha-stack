@@ -15,7 +15,7 @@ const crypto = require("crypto");
 const BATCH = 200;
 
 function createStackRelay({ db, getEmitter, ticketUrl, ticketLabel, log = console, now = () => Date.now() } = {}) {
-  const ticketStmt = () => db.prepare("SELECT t.*, c.central_id AS customer_central_id FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.id = ?");
+  const ticketStmt = () => db.prepare("SELECT t.*, c.central_id AS customer_central_id FROM tickets t LEFT JOIN customers c ON c.id = t.customer_id WHERE t.deleted_at IS NULL AND t.id = ?");
 
   function cursor() {
     let c = db.prepare("SELECT * FROM stack_event_cursor WHERE id = 1").get();

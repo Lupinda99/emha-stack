@@ -74,7 +74,7 @@ function ticketsByCustomerMonth(db, { start, end }, scope) {
     .prepare(
       `SELECT t.customer_id AS customerId, c.name AS customerName, t.created_at AS createdAt
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}`
+        WHERE t.deleted_at IS NULL AND t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}`
     )
     .all(start, end);
   const months = new Set();
@@ -107,7 +107,7 @@ function cycleTime(db, { start, end }, customerId, scope) {
     .prepare(
       `SELECT t.priority, t.created_at AS createdAt, COALESCE(t.resolved_at, t.closed_at) AS doneAt
          FROM tickets t
-        WHERE COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
+        WHERE t.deleted_at IS NULL AND COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
           AND COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?
           AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`
     )
@@ -142,7 +142,7 @@ function responseTime(db, { start, end }, customerId, scope) {
     .prepare(
       `SELECT t.created_at AS createdAt, t.first_response_at AS firstResponseAt
          FROM tickets t
-        WHERE COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
+        WHERE t.deleted_at IS NULL AND COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
           AND COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?
           AND t.first_response_at IS NOT NULL
           AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`
@@ -162,7 +162,7 @@ function responseTime(db, { start, end }, customerId, scope) {
 function slaQuote(db, { start, end }, now, customerId, scope) {
   if (now == null) now = Date.now();
   const rows = db
-    .prepare(`SELECT t.* FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`)
+    .prepare(`SELECT t.* FROM tickets t WHERE t.deleted_at IS NULL AND t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}${customerId ? " AND t.customer_id = ?" : ""}`)
     .all(...(customerId ? [start, end, customerId] : [start, end]));
   const tally = { response: { met: 0, missed: 0 }, resolve: { met: 0, missed: 0 } };
   const calendar = settings.slaCalendar(db);
@@ -274,7 +274,7 @@ function topCategories(db, { start, end }, limit, scope) {
   const rows = db
     .prepare(
       `SELECT COALESCE(t.category, '') AS category, COUNT(*) AS count
-         FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}
+         FROM tickets t WHERE t.deleted_at IS NULL AND t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER(scope)}
         GROUP BY COALESCE(t.category, '') ORDER BY count DESC, category ASC`
     )
     .all(start, end);

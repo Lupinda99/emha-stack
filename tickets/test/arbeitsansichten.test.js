@@ -134,13 +134,15 @@ test("Liste: keine Kacheln, kein Umfang-Umschalter, kein Segment im Körper; dic
 test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Statuszeile, Aktionen)", () => {
   const body = fn("renderTicketDetail");
   const head = body.slice(body.indexOf("setHeader({\n    crumbs,"), body.indexOf("document.title"));
-  assert.ok(body.includes("const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];"), "Pfad Service Desk › Umfang der letzten Liste › T-…");
+  assert.ok(body.includes("const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label, labelHtml: stackFormat.ident(t.label) }];"), "Pfad Service Desk › Umfang der letzten Liste › T-… (Kennung als .ident, ID-R2)");
   for (const k of ["crumbs,", "stripe:", "fav: `ticket:${t.id}`", "status: ticketStatusLineHtml(t)", 'id: "hdr-close"', 'menuLabel: "Aktionen"', "menuHtml: ticketMenuItemsHtml"]) {
     assert.ok(head.includes(k), `${k} fehlt im Kopf`);
   }
   // Ein Hauptknopf je Ansicht: der Kopf hat weder Hauptknopf noch Schnellsymbole, die drei Wege stehen im Menü.
   // TK-12: nur bei einem gelösten Ticket ist „Schließen“ der Hauptknopf im Kopf (dann ist „Erfassen“ im Formular zweitrangig).
-  assert.ok(!head.includes("quick:") && !/primary: (?!btn)/.test(head.replace("{ primary: btn }", "")), "Kopf ohne Schnellsymbole und ohne festen Hauptknopf");
+  // Einzige Ausnahme (Design-Welle 5): der Stift „Titel bearbeiten“ gehört zum Titel wie der Stern, er ist kein Arbeitsweg.
+  const TITLE_PEN = 'quick: can("tickets.bearbeiten") ? [{ id: "title-edit", label: "Titel bearbeiten", icon: EDIT_ICON }] : null,';
+  assert.ok(!head.replace(TITLE_PEN, "").includes("quick:") && !/primary: (?!btn)/.test(head.replace("{ primary: btn }", "")), "Kopf ohne Schnellsymbole und ohne festen Hauptknopf");
   assert.ok(head.includes("next.status === \"geschlossen\" ? { primary: btn } : { secondary: btn }"), "Schließen (gelöst) primär, sonst Lösen/Wieder öffnen zweitrangig");
   assert.ok(fs.readFileSync(path.join(__dirname, "..", "public", "activities.js"), "utf8").includes('t.status === "geloest" ? "btn-secondary" : "btn-primary"'), "höchstens ein Hauptknopf je Akte");
   for (const id of ["hdr-activity", "hdr-timer", "hdr-comment"]) {
@@ -357,13 +359,16 @@ test("N2: Woche/Monat nennen abgesagte Termine, die Tafel die ausgelassenen", ()
   assert.ok(disp.includes("(ohne ${cancelledCount} abgesagte)"));
 });
 
-test("F2/F3/B7: Stoppuhr-Leiste und Spalten weichen dem Assistenten aus, Handy gestapelt", () => {
+test("F2/F3/B7/B8: Stoppuhr-Leiste und Aktionsleiste ohne Platz für einen schwebenden Assistenten, Handy gestapelt", () => {
   const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
-  assert.ok(css.includes(".timer-bar { margin-right: 60px; }"));
+  // Design-Welle 5: der Assistent sitzt in der Kopfleiste — keine Reservierung mehr rechts oder unten.
+  assert.ok(!css.includes(".timer-bar { margin-right: 60px; }"));
+  assert.ok(!/right: calc\(48px \+ 0\.75rem/.test(css), "Leisten am Handy volle Breite");
+  assert.ok(!/padding-bottom: 4\.5rem/.test(css), "keine Luft unten für den schwebenden Knopf");
   assert.ok(/@media \(max-width: 640px\) \{\n  \/\*[\s\S]*?\*\/\n  \.timer-bar \{\n    position: fixed;/.test(css), "Handy: Stoppuhr fest unten");
   assert.ok(css.includes(".work-shell:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
   assert.ok(fn("paintTimerBar").includes('setProperty("--timer-bar-h", h)'));
   // shared/ sieht die CI der App nicht immer (vgl. w4d-fixes) — dann nur die App-Regeln.
   const tokensPath = path.join(__dirname, "..", "..", "shared", "tokens.css");
-  if (fs.existsSync(tokensPath)) assert.ok(fs.readFileSync(tokensPath, "utf8").includes(".work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }"));
+  if (fs.existsSync(tokensPath)) assert.ok(!fs.readFileSync(tokensPath, "utf8").includes(".work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }"), "zentral ebenfalls entfernt");
 });

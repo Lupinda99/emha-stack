@@ -94,7 +94,7 @@ function summary(db, { customerId = null, startMs, endMs, names = new Map(), sco
   const ratings = db
     .prepare(
       `SELECT r.score, r.assignee
-         FROM ticket_ratings r JOIN tickets t ON t.id = r.ticket_id
+         FROM ticket_ratings r JOIN tickets t ON t.id = r.ticket_id AND t.deleted_at IS NULL
         WHERE r.created_at >= ? AND r.created_at < ? AND ${activeCustomerSql("t.customer_id", scope)}${customerSql}`
     )
     .all(startMs, endMs, ...customerParams);
@@ -125,7 +125,7 @@ function summary(db, { customerId = null, startMs, endMs, names = new Map(), sco
     .prepare(
       `SELECT COUNT(*) AS requests,
               COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM ticket_ratings r WHERE r.ticket_id = q.ticket_id) THEN 1 ELSE 0 END), 0) AS answered
-         FROM csat_requests q JOIN tickets t ON t.id = q.ticket_id
+         FROM csat_requests q JOIN tickets t ON t.id = q.ticket_id AND t.deleted_at IS NULL
         WHERE q.sent_at >= ? AND q.sent_at < ? AND ${activeCustomerSql("t.customer_id", scope)}${customerSql}`
     )
     .get(startMs, endMs, ...customerParams);
@@ -186,7 +186,7 @@ function badRatings(db, { now = Date.now(), limit = 50, scope } = {}) {
               t.number, t.title, t.assignee,
               c.name AS customer_name, c.central_id AS customer_central_id
          FROM ticket_ratings r
-         JOIN tickets t ON t.id = r.ticket_id
+         JOIN tickets t ON t.id = r.ticket_id AND t.deleted_at IS NULL
          JOIN customers c ON c.id = t.customer_id
         WHERE r.score <= ? AND r.created_at >= ? AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY r.created_at DESC, r.id DESC

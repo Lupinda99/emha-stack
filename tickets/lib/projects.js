@@ -76,7 +76,7 @@ function usageFor(db, projectIds) {
     return contracts.get(cid);
   };
   const rows = db
-    .prepare(`SELECT t.project_id AS project_id, t.contract_id AS ticket_contract_id, e.* FROM time_entries e JOIN tickets t ON t.id = e.ticket_id WHERE t.project_id IN (${ids.map(() => "?").join(",")})`)
+    .prepare(`SELECT t.project_id AS project_id, t.contract_id AS ticket_contract_id, e.* FROM time_entries e JOIN tickets t ON t.id = e.ticket_id AND t.deleted_at IS NULL WHERE t.project_id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids);
   for (const e of rows) {
     const u = out.get(e.project_id);
@@ -267,7 +267,7 @@ function projectsForTickets(db, ticketIds) {
   const ids = [...new Set(ticketIds.filter((id) => Number.isInteger(id)))];
   if (!ids.length) return out;
   const rows = db
-    .prepare(`SELECT t.id AS ticket_id, p.id AS id, p.name AS name FROM tickets t JOIN projects p ON p.id = t.project_id WHERE t.id IN (${ids.map(() => "?").join(",")})`)
+    .prepare(`SELECT t.id AS ticket_id, p.id AS id, p.name AS name FROM tickets t JOIN projects p ON p.id = t.project_id WHERE t.deleted_at IS NULL AND t.id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids);
   for (const r of rows) out.set(r.ticket_id, { id: r.id, name: r.name });
   return out;
@@ -319,7 +319,7 @@ function registerProjectRoutes(app, deps) {
     const usage = usageFor(db, ids);
     const tasks = taskCountsFor(db, ids);
     const names = userDisplayNames();
-    const ticketCounts = new Map(db.prepare(`SELECT project_id, COUNT(*) AS n FROM tickets WHERE project_id IN (${ids.map(() => "?").join(",") || "NULL"}) GROUP BY project_id`).all(...ids).map((r) => [r.project_id, r.n]));
+    const ticketCounts = new Map(db.prepare(`SELECT project_id, COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND project_id IN (${ids.map(() => "?").join(",") || "NULL"}) GROUP BY project_id`).all(...ids).map((r) => [r.project_id, r.n]));
     const projects = rows
       .map((r) => ({ ...projectRow(r, { usage: usage.get(r.id), tasks: tasks.get(r.id), names, withPrices: canPrice(req) }), ticketCount: ticketCounts.get(r.id) || 0 }))
       .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (a.endDate || "9999").localeCompare(b.endDate || "9999") || a.name.localeCompare(b.name, "de"));
@@ -354,7 +354,7 @@ function registerProjectRoutes(app, deps) {
       .prepare(
         `SELECT t.id, t.number, t.title, t.status, t.assignee, t.priority,
                 COALESCE((SELECT SUM(e.minutes) FROM time_entries e WHERE e.ticket_id = t.id), 0) AS minutes
-           FROM tickets t WHERE t.project_id = ?${cond ? ` AND ${cond.sql}` : ""} ORDER BY t.number DESC`
+           FROM tickets t WHERE t.deleted_at IS NULL AND t.project_id = ?${cond ? ` AND ${cond.sql}` : ""} ORDER BY t.number DESC`
       )
       .all(row.id, ...(cond ? cond.values : []))
       .map((t) => ({ id: t.id, number: t.number, label: ticketLabel(t.number), title: t.title, status: t.status, priority: t.priority, assignee: t.assignee || null, assigneeName: t.assignee ? names.get(t.assignee) || t.assignee : null, minutes: t.minutes }));
@@ -362,7 +362,7 @@ function registerProjectRoutes(app, deps) {
     const appointments = db
       .prepare(
         `SELECT a.id, a.starts_at, a.ends_at, a.location, a.username, t.id AS ticket_id, t.number, t.title
-           FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
+           FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
           WHERE t.project_id = ? AND a.status = 'geplant' AND a.ends_at > ?${cond ? ` AND ${cond.sql}` : ""}
           ORDER BY a.starts_at ASC LIMIT 5`
       )
@@ -378,7 +378,7 @@ function registerProjectRoutes(app, deps) {
     if (v.error) return res.status(v.forbidden ? 403 : 400).json({ error: v.error });
     const val = v.value;
     if (val.customerId !== undefined && val.customerId !== row.customer_id) {
-      const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE project_id = ?").get(row.id).n;
+      const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND project_id = ?").get(row.id).n;
       if (tickets) return res.status(400).json({ error: "Der Kunde lässt sich nicht ändern, solange Tickets zum Projekt gehören. Erst die Tickets herauslösen." });
       req.scope.require(val.customerId);
       if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -402,7 +402,7 @@ function registerProjectRoutes(app, deps) {
     const u = authUser(req);
     const now = Date.now();
     db.transaction(() => {
-      const tickets = db.prepare("SELECT id FROM tickets WHERE project_id = ?").all(row.id);
+      const tickets = db.prepare("SELECT id FROM tickets WHERE deleted_at IS NULL AND project_id = ?").all(row.id);
       db.prepare("UPDATE tickets SET project_id = NULL WHERE project_id = ?").run(row.id);
       for (const t of tickets) addEvent(t.id, u.username, "project", { from: row.name, to: null, deleted: true }, now);
       db.prepare("DELETE FROM projects WHERE id = ?").run(row.id);
@@ -420,7 +420,7 @@ function registerProjectRoutes(app, deps) {
     const rows = db
       .prepare(
         `SELECT t.id, t.number, t.title, t.status FROM tickets t
-          WHERE t.customer_id = ? AND t.project_id IS NULL${cond ? ` AND ${cond.sql}` : ""}
+          WHERE t.deleted_at IS NULL AND t.customer_id = ? AND t.project_id IS NULL${cond ? ` AND ${cond.sql}` : ""}
             ${text ? "AND (t.title LIKE ? ESCAPE '\\' OR ('T-' || t.number) LIKE ? ESCAPE '\\')" : ""}
           ORDER BY t.number DESC LIMIT 50`
       )

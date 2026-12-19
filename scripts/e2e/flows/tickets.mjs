@@ -32,15 +32,19 @@ export const flows = [
       });
       await page.getByRole("heading", { level: 1, name: new RegExp(title) }).waitFor();
 
-      // Kommentar: nur als interne Notiz, der Melder bekommt nie etwas.
-      await page.getByRole("button", { name: "Kommunikation ein- oder ausklappen" }).click();
+      // Kommentar: nur als interne Notiz, der Melder bekommt nie etwas. Kommunikation ist offen (TK-01), das
+      // Segment „Interne Notiz“ macht aus dem Knopf „Notiz speichern“.
+      await page.getByRole("button", { name: "Interne Notiz", exact: true }).click();
       await page.locator("#cf-body").fill("e2e-netz-kommentar");
-      await page.locator("#cf-internal").check();
       await Promise.all([
         page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(`/tickets/${id}/comments`)),
-        page.getByRole("button", { name: "Kommentar speichern" }).click(),
+        page.getByRole("button", { name: "Notiz speichern" }).click(),
       ]);
       await page.locator("#comments-list", { hasText: "e2e-netz-kommentar" }).waitFor();
+      // Beim Server nachsehen: die Nachricht ist wirklich intern (nicht nur das Knopfwort).
+      const saved = await pageFetch(page, "GET", `/api/tickets/${id}`);
+      const note = ((saved.json && saved.json.comments) || []).find((c) => c.body === "e2e-netz-kommentar");
+      assert(note && note.internal === true, "Kommentar ist nicht als interne Notiz gespeichert");
 
       // Erst lösen, dann schließen (zwei Bestätigungen).
       const isPatch = (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname.endsWith(`/tickets/${id}`);

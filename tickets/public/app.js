@@ -536,6 +536,7 @@ const PAGES = {
   telefonie: { title: "Telefonie (3CX)", group: "Eingang", perm: "einstellungen.verwalten" },
   // Ortung (public/ortung.js): eigene Besuche für alle, die Verwaltung unter Einstellungen.
   besuche: { title: "Besuche", group: "Service Desk", intro: "Ankunft und Abfahrt bei Kunden, erkannt vom Handy. Prüfen, Ticket wählen, buchen." },
+  papierkorb: { title: "Papierkorb", group: "Service Desk", perm: "tickets.loeschen", intro: "Gelöschte Tickets. Wiederherstellen holt ein Ticket mit allem zurück, endgültig Löschen entfernt es samt Anhängen." },
   ortung: { title: "Ortung & Besuche", group: "Ortung", perm: "einstellungen.verwalten" },
   api: { title: "API & Webhooks", group: "Erweitert", perm: "einstellungen.verwalten" },
 };
@@ -1107,6 +1108,9 @@ async function renderPage(tab, query) {
     await renderArticlesPage(); // articles.js
   } else if (tab === "besuche") {
     await renderBesuche(query); // ortung.js, setzt den Kopf selbst
+  } else if (tab === "papierkorb") {
+    setPageHeader(tab);
+    await renderTicketTrash();
   } else if (tab === "ortung") {
     setPageHeader(tab);
     await renderOrtungSettings(); // ortung.js
@@ -1416,7 +1420,7 @@ function ticketCellHtml(col, t) {
   if (col.key === "time") {
     return t.totalMinutes == null ? "—" : t.totalMinutes ? `${fmtHm(t.totalMinutes)} h` : '<span class="muted">0:00 h</span>';
   }
-  if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link">${escapeHtml(t.label)}</a>`;
+  if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link ident">${escapeHtml(t.label)}</a>`;
   if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}${nextAppointmentHtml(t)}`;
   if (col.key === "customer") return escapeHtml(t.customerName || "—");
   if (col.key === "status") return statusBadge(t.status);
@@ -2113,7 +2117,7 @@ function boardCardHtml(t) {
     <article class="board-card" tabindex="0" draggable="${can("tickets.bearbeiten")}" data-id="${t.id}" data-status="${t.status}" data-row-menu="ticket"
       aria-label="${escapeHtml(t.label)}, ${escapeHtml(t.title)}, Priorität ${PRIORITY_LABELS[t.priority] || t.priority}, Status ${STATUS_LABELS[t.status] || t.status}">
       <div class="board-card-head">
-        <span class="ticket-number">${escapeHtml(t.label)}</span>
+        <span class="ticket-number ident">${escapeHtml(t.label)}</span>
         ${priorityBadge(t.priority)}
         <span class="no-print board-card-menu">${rowMenuButtonHtml(`Aktionen für ${t.label}`)}</span>
       </div>
@@ -2941,6 +2945,8 @@ function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
   if (e.kind === "call") return `Anruf ${p.richtung === "ausgehend" ? "an" : "von"} ${p.nummer || "unbekannt"} (${({ Inbound: "eingehend", Outbound: "ausgehend", Missed: "verpasst", Notanswered: "nicht angenommen" })[p.art] || p.art}${p.dauerSekunden ? `, ${Math.floor(p.dauerSekunden / 60)}:${String(p.dauerSekunden % 60).padStart(2, "0")} min` : ""}${p.nebenstelle ? `, Nebenstelle ${p.nebenstelle}` : ""}) protokolliert`;
+  if (e.kind === "geloescht") return "In den Papierkorb gelegt";
+  if (e.kind === "wiederhergestellt") return "Aus dem Papierkorb wiederhergestellt";
   if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}${p.offeneAufgaben ? ` – trotz ${p.offeneAufgaben} offener ${p.offeneAufgaben === 1 ? "Aufgabe" : "Aufgaben"}` : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
@@ -3291,7 +3297,8 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning = false }) 
     ${knowEntryItem || knowUrl || runbooksUrl ? '<div class="menu-sep" role="separator"></div>' : ""}
     ${knowEntryItem}
     ${knowUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(knowUrl)}">Aus Ticket dokumentieren<span class="menu-hint">neuer Wissenseintrag, von Hand</span></a>` : ""}
-    ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}`;
+    ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}
+    ${can("tickets.loeschen") ? '<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="m-trash">In den Papierkorb …<span class="menu-hint">wiederherstellbar</span></button>' : ""}`;
 }
 
 // Projekt unter den Eigenschaften der Akte (Migration 43): mit „Projekte bearbeiten“ eine Auswahl,
@@ -3307,6 +3314,17 @@ function projectFactHtml(t) {
   return `<dt><label for="td-project">Projekt</label></dt><dd><select id="td-project" class="fact-select"><option value="">— keins —</option>${options}</select>${t.project ? `<a class="btn btn-ghost btn-sm no-print prop-open" href="#/projekte/${t.project.id}">öffnen</a>` : ""}</dd>`;
 }
 
+// Kommentarformular der Akte (TK-01, Design-Welle 5): ein Segment wählt „Antwort an Kunde“ oder „Interne Notiz“
+// (früher ein Kästchen), Beschriftung, Hinweis und Knopfwort folgen der Wahl.
+const COMMENT_MODES = {
+  public: { label: "Antwort an den Kunden", placeholder: "Antwort an den Melder", hint: "Der Kunde sieht die Antwort im Portal und über den Statuslink; sie zählt als Reaktion." },
+  internal: { label: "Interne Notiz", placeholder: "Notiz fürs Team", hint: "Nur fürs Team: zählt nicht als Reaktion, der Melder sieht sie nie." },
+};
+function commentSubmitLabel(mode, sendMail) {
+  if (mode === "internal") return "Notiz speichern";
+  return sendMail ? "Antwort senden" : "Antwort speichern";
+}
+
 // Statuszeile im Kopf der Akte (Kopf-Vertrag, Paket R): Status · Kunde · Zuständig · SLA · Vertrag,
 // jedes Stück fertiges, escaptes HTML mit Zeichen und Wort.
 function ticketStatusLineHtml(t) {
@@ -3314,6 +3332,8 @@ function ticketStatusLineHtml(t) {
   const who = t.assignee ? escapeHtml(userLabel(t.assignee)) : team ? "" : '<span class="muted">niemand</span>';
   return [
     statusBadge(t.status),
+    // TK-01: letzte öffentliche Nachricht ist die des Kunden (Server: customerReplyAt) — Zeichen und Wort, nicht nur Farbe.
+    ...(t.customerReplyAt ? [{ cls: "st-text st-warn", html: `! Neue Antwort vom Kunden <span class="muted">${fmtDate(t.customerReplyAt)}</span>` }] : []),
     `<span>${customerLinkHtml(t)}</span>`,
     `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Team ${escapeHtml(team)}` : ""}</span>`,
     `<span>SLA ${t.sla && t.sla.worst ? slaCell(t) : '<span class="muted">keins</span>'}</span>`,
@@ -3355,7 +3375,8 @@ async function renderTicketDetail(id) {
   } catch (err) {
     if (stale()) return false;
     setHeader({ crumbs: [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: "Ticket nicht gefunden" }], title: "Ticket nicht gefunden" });
-    view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+    const inTrash = err.message === "Ticket im Papierkorb" && can("tickets.loeschen");
+    view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p>${inTrash ? '<a class="btn btn-secondary" href="#/papierkorb">Zum Papierkorb</a> ' : ""}<a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
   if (stale()) return false;
@@ -3390,7 +3411,7 @@ async function renderTicketDetail(id) {
   // bewusst keinen Hauptknopf und keine Schnellsymbole mehr (Knopf-Runde 2026-12-01): der einzige
   // Hauptknopf der Akte ist „Erfassen" im Tätigkeitsformular direkt darunter; „Tätigkeit erfassen",
   // „Zeit messen" und „Kommentar schreiben" stehen oben im Menü „Aktionen" (Kennungen unverändert).
-  const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label }];
+  const crumbs = [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: t.label, labelHtml: stackFormat.ident(t.label) }]; // ID-R2: Kennung im Pfad
   const next = nextStatusOf(t);
   setHeader({
     crumbs,
@@ -3398,6 +3419,8 @@ async function renderTicketDetail(id) {
     titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,
     stripe: ticketRowState(t).cls,
     fav: `ticket:${t.id}`,
+    // Titel-Stift (Design-Welle 5): sichtbarer Weg zum Umbenennen neben Strg+Klick/F2 am Titel.
+    quick: can("tickets.bearbeiten") ? [{ id: "title-edit", label: "Titel bearbeiten", icon: EDIT_ICON }] : null,
     status: ticketStatusLineHtml(t),
     related: ticketRelatedHtml(t),
     // Gelöst: „Schließen“ ist der eine nächste Schritt und damit die Hauptaktion; sonst bleibt „Lösen“ zweitrangig
@@ -3506,16 +3529,9 @@ async function renderTicketDetail(id) {
           ${t.descriptionFolded ? foldedTextHtml(t.descriptionFolded) : ""}
         </section>
 
-        <!-- Direkt nach der Beschreibung (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz"):
-             die breite Mittelspalte. -->
-        <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
-          <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
-          ${activitySummaryHtml(t)}
-          ${quickActivityFormHtml(t, timerPrefill)}
-          ${activityTableHtml(t.timeEntries)}
-        </section>
-
-        <section class="card" data-fold="comm" data-fold-default="closed" aria-labelledby="h-comm">
+        <!-- TK-01 (Design-Welle 5): Kommunikation offen direkt unter der Beschreibung — die Antwort an den Kunden ist
+             neben den Tätigkeiten die häufigste Arbeit in der Akte (löst die Playbook-Regel „Kommunikation eingeklappt“ ab). -->
+        <section class="card" data-fold="comm" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
@@ -3527,20 +3543,33 @@ async function renderTicketDetail(id) {
           </div>
           <form id="comment-form" class="stack no-print mt-4">
             <p class="callout hidden" id="draft-note" role="status">Ein nicht abgeschickter Entwurf von diesem Rechner wurde wiederhergestellt. <button type="button" class="btn btn-ghost btn-sm" id="draft-discard">Entwurf verwerfen</button></p>
-            ${field(`<label for="cf-body">Neuer Kommentar</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="Antwort an den Melder oder interne Notiz"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
+            <div class="segmented" role="group" aria-label="Art der Nachricht" id="cf-mode">
+              <button type="button" class="seg-btn is-active" aria-pressed="true" data-mode="public">Antwort an Kunde</button>
+              <button type="button" class="seg-btn" aria-pressed="false" data-mode="internal">Interne Notiz</button>
+            </div>
+            <p class="hint" id="cf-mode-hint">${COMMENT_MODES.public.hint}</p>
+            ${field(`<label for="cf-body">${COMMENT_MODES.public.label}</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="${COMMENT_MODES.public.placeholder}"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
             <div class="comment-options">
-              <label class="check-line"><input type="checkbox" id="cf-internal"> Interne Notiz (zählt nicht als Reaktion, der Melder sieht sie nie)</label>
-              <label class="check-line"${canReply ? "" : ' title="' + escapeHtml(replyHint) + '"'}><input type="checkbox" id="cf-send" ${canReply ? "" : "disabled"}> ${MAIL_ICON} An Melder senden${canReply ? ` (${escapeHtml(t.reporterEmail)})` : ` — ${escapeHtml(replyHint)}`}</label>
+              <label class="check-line" id="cf-send-line"${canReply ? "" : ' title="' + escapeHtml(replyHint) + '"'}><input type="checkbox" id="cf-send" ${canReply ? "" : "disabled"}> ${MAIL_ICON} An Melder senden${canReply ? ` (${escapeHtml(t.reporterEmail)})` : ` — ${escapeHtml(replyHint)}`}</label>
               ${!canReply && t.reporterEmail && me.isAdmin && mailSetupUrl ? `<p class="hint">Den Versand richtet die Administration unter <a href="${escapeHtml(mailSetupUrl)}">Einstellungen → E-Mail</a> ein (SMTP oder Microsoft 365).</p>` : ""}
               <label class="drop-zone drop-zone-sm"><span class="drop-zone-title">Dateien anhängen</span> (optional) — hierher ziehen oder wählen<input id="cf-files" type="file" multiple class="sr-only"></label>
               <ul class="file-queue" id="cf-files-list" aria-live="polite"></ul>
             </div>
             <div class="toolbar">
               <span class="spacer"></span>
-              <button type="submit" class="btn btn-primary btn-sm">Kommentar speichern</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="cf-submit">${commentSubmitLabel("public", false)}</button>
             </div>
             <p class="field-error form-error" hidden></p>
           </form>
+        </section>
+
+        <!-- Nach Beschreibung und Kommunikation (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz"):
+             die breite Mittelspalte. -->
+        <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
+          <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
+          ${activitySummaryHtml(t)}
+          ${quickActivityFormHtml(t, timerPrefill)}
+          ${activityTableHtml(t.timeEntries)}
         </section>
 
         ${materialsCardHtml(t)}
@@ -3577,7 +3606,7 @@ async function renderTicketDetail(id) {
         ${foldCardHtml("fold-links", "Verknüpfte Tickets", t.links.length, `
           ${t.links.length === 0 ? "" : `<ul class="link-list">${t.links.map((l) => `<li class="link-item">
             <span class="badge">${escapeHtml(l.word)}</span>
-            <a href="#/tickets/${l.otherId}" class="mono">${escapeHtml(l.label)}</a>
+            <a href="#/tickets/${l.otherId}" class="ident">${escapeHtml(l.label)}</a>
             <span class="link-title">${escapeHtml(l.title)}</span>
             ${statusBadge(l.status)}
             <button type="button" class="btn-icon link-del no-print" data-id="${l.id}" title="Verknüpfung lösen" aria-label="Verknüpfung zu ${escapeHtml(l.label)} lösen">${TRASH_ICON}</button>
@@ -3885,6 +3914,7 @@ async function renderTicketDetail(id) {
   });
   document.getElementById("m-edit")?.addEventListener("click", () => openTicketDialog(t));
   // Eingeklappte Karte erst öffnen — sonst stünde das Eingabefeld unsichtbar im verborgenen Kartenkörper.
+  document.getElementById("title-edit")?.addEventListener("click", () => { const el = document.querySelector("h1 [data-inline=title]"); if (el) startInlineEdit(el); });
   document.getElementById("desc-edit")?.addEventListener("click", () => { window.stackFold.open("desc", view); const el = document.querySelector("[data-inline=description]"); if (el) startInlineEdit(el); });
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
@@ -3892,6 +3922,7 @@ async function renderTicketDetail(id) {
   document.getElementById("m-merge")?.addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-quote")?.addEventListener("click", () => createQuoteFromTicket(t)); // quotes.js
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
+  document.getElementById("m-trash")?.addEventListener("click", () => moveTicketToTrash(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-link").addEventListener("click", () => {
     window.stackFold.open("fold-links");
@@ -3999,12 +4030,29 @@ async function renderTicketDetail(id) {
   function readDraft() {
     try { return localStorage.getItem(draftKey) || ""; } catch { return ""; }
   }
+  // Die Art (Antwort/Notiz, TK-01) gehört zum Entwurf: eine als „Interne Notiz“ begonnene Nachricht darf
+  // nach Neuladen nicht als Antwort an den Kunden wiederkommen.
   function writeDraft(value) {
-    try { if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey); } catch { /* privates Fenster */ }
+    try {
+      if (value) {
+        localStorage.setItem(draftKey, value);
+        localStorage.setItem(`${draftKey}.mode`, commentMode);
+      } else {
+        localStorage.removeItem(draftKey);
+        localStorage.removeItem(`${draftKey}.mode`);
+      }
+    } catch { /* privates Fenster */ }
   }
+  function readDraftMode() {
+    try { return localStorage.getItem(`${draftKey}.mode`) === "internal" ? "internal" : "public"; } catch { return "public"; }
+  }
+  // Segment „Antwort an Kunde / Interne Notiz“ (TK-01). Vorgabe „Antwort an Kunde“ wie früher das leere
+  // Kästchen; ein wiederhergestellter Entwurf bringt seine Art mit.
+  let commentMode = "public";
   const restored = readDraft();
   if (restored) {
     bodyEl.value = restored;
+    commentMode = readDraftMode();
     draftNote.classList.remove("hidden");
   }
   document.getElementById("draft-discard")?.addEventListener("click", () => {
@@ -4027,6 +4075,29 @@ async function renderTicketDetail(id) {
   });
   bodyEl.addEventListener("input", () => draftSaver.schedule());
 
+  // Segment „Antwort an Kunde / Interne Notiz“ (TK-01): bei einer Notiz verschwindet „An Melder senden“.
+  const sendBox = document.getElementById("cf-send");
+  const updateCommentForm = () => {
+    const spec = COMMENT_MODES[commentMode];
+    document.querySelectorAll("#cf-mode .seg-btn").forEach((b) => {
+      const on = b.dataset.mode === commentMode;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    document.getElementById("cf-mode-hint").textContent = spec.hint;
+    document.querySelector('label[for="cf-body"]').textContent = spec.label;
+    bodyEl.placeholder = spec.placeholder;
+    document.getElementById("cf-send-line").hidden = commentMode === "internal";
+    document.getElementById("cf-submit").textContent = commentSubmitLabel(commentMode, sendBox.checked && !sendBox.disabled);
+  };
+  document.querySelectorAll("#cf-mode .seg-btn").forEach((b) => b.addEventListener("click", () => {
+    commentMode = b.dataset.mode;
+    updateCommentForm();
+    if (bodyEl.value.trim()) draftSaver.schedule(); // Art des Entwurfs mitsichern
+  }));
+  sendBox.addEventListener("change", updateCommentForm);
+  if (commentMode !== "public") updateCommentForm();
+
   const submitComment = async () => {
     const body = document.getElementById("cf-body").value.trim();
     if (!body) { stackDialog.fieldError(commentForm, "Kommentartext erforderlich."); return; }
@@ -4039,7 +4110,7 @@ async function renderTicketDetail(id) {
       if (files.length) attachmentIds = (await apiUpload(`/api/tickets/${t.id}/attachments`, files)).attachments.map((a) => a.id);
       const result = await api(`/api/tickets/${t.id}/comments`, {
         method: "POST",
-        body: { body, internal: document.getElementById("cf-internal").checked, sendMail: document.getElementById("cf-send").checked, attachmentIds },
+        body: { body, internal: commentMode === "internal", sendMail: commentMode === "public" && sendBox.checked, attachmentIds },
       });
       // Direkt stackDialog.error statt flash(..., "warn") (Review-Nachbesserung): der Melder hat
       // die erwartete Mail nicht bekommen — das darf nicht im 6-Sekunden-Toast der Warnung
@@ -4437,7 +4508,7 @@ async function renderCustomers() {
   body.innerHTML = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Kundenliste</caption>
     <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Kontakt</th><th scope="col" class="num">Offene Tickets</th><th scope="col" class="num">Aktive Verträge</th><th scope="col">Meldeformular</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows.map((c) => `<tr data-row-menu="ticket-customer" data-id="${c.id}">
-      <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
+      <td>${stackFormat.ident(c.number)}</td>
       <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="st-text st-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted text-xs">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted text-xs">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail).replace("@", "<wbr>@")}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
@@ -4626,6 +4697,75 @@ async function renderContracts() {
       render();
     } catch (err) {
       body.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+    }
+  }));
+}
+
+// --- Papierkorb (Design-Welle 5) --------------------------------------------------------------------
+// „In den Papierkorb“ im Menü „Aktionen“ der Akte (nur mit „Tickets löschen“). Der Server lehnt ab, wenn
+// Zeiten, Material, Protokolle, eine laufende Zeitmessung oder eingehängte Tickets daran hängen — die
+// Meldung nennt, was.
+async function moveTicketToTrash(t) {
+  const ok = await stackDialog.confirm(`${t.label} „${t.title}“ in den Papierkorb legen? Es verschwindet aus Listen, Suche, Berichten und dem Kundenportal. Im Papierkorb lässt es sich wiederherstellen.`, { title: "Ticket löschen", confirmLabel: "In den Papierkorb", danger: true });
+  if (!ok) return;
+  try {
+    await api(`/api/tickets/${t.id}`, { method: "DELETE" });
+    flash(`${t.label} liegt im Papierkorb.`);
+    backToList();
+  } catch (err) {
+    stackDialog.error(err.message);
+  }
+}
+
+async function renderTicketTrash() {
+  view.innerHTML = `<section class="card"><div class="table-wrap" id="trash-body" aria-busy="true"><p class="muted">${stackText.LOADING}</p></div></section>`;
+  const body = document.getElementById("trash-body");
+  let items;
+  try {
+    items = (await api("/api/ticket-trash")).items;
+  } catch (err) {
+    body.removeAttribute("aria-busy");
+    body.innerHTML = `<p class="field-error">Papierkorb konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  body.removeAttribute("aria-busy");
+  if (!items.length) {
+    body.innerHTML = `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Tickets landen hier. Löschen geht in der Ticketakte über „Aktionen“ → „In den Papierkorb“.</p></div>`;
+    return;
+  }
+  const names = new Map(items.map((i) => [String(i.id), i]));
+  body.innerHTML = `<table class="data-table"><caption class="sr-only">Tickets im Papierkorb</caption>
+    <thead><tr><th scope="col">Ticket</th><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Gelöscht</th><th scope="col">Anhänge</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${items.map((i) => `<tr data-row-menu="" data-id="${i.id}">
+      <td>${stackFormat.ident(i.label)}</td>
+      <td>${escapeHtml(i.title)}</td>
+      <td>${escapeHtml(i.customerName || "")}</td>
+      <td>${fmtDate(i.deletedAt)}${i.deletedBy ? ` <span class="muted">von ${escapeHtml(i.deletedBy)}</span>` : ""}</td>
+      <td>${i.attachmentCount ? escapeHtml(String(i.attachmentCount)) : '<span class="muted">—</span>'}</td>
+      <td class="row-menu-cell no-print"><button type="button" class="btn btn-secondary btn-sm trash-restore" data-id="${i.id}">Wiederherstellen</button>${rowMenuButtonHtml(`Aktionen für ${i.label}`)}<div data-row-actions hidden><button type="button" class="btn btn-danger btn-sm trash-purge" data-id="${i.id}">Endgültig löschen</button></div></td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+  body.querySelectorAll(".trash-restore").forEach((b) => b.addEventListener("click", async () => {
+    const it = names.get(b.dataset.id);
+    try {
+      await api(`/api/tickets/${it.id}/restore`, { method: "POST" });
+      flash(`${it.label} ist wiederhergestellt.`);
+      renderTicketTrash();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  }));
+  body.querySelectorAll(".trash-purge").forEach((b) => b.addEventListener("click", async () => {
+    const it = names.get(b.dataset.id);
+    const files = it.attachmentCount ? ` samt ${it.attachmentCount} ${it.attachmentCount === 1 ? "Anhang" : "Anhängen"}` : "";
+    const ok = await stackDialog.confirm(`${it.label} „${it.title}“ endgültig löschen${files}? Kommentare, Verlauf und Dateien sind danach weg, das lässt sich nicht rückgängig machen.`, { title: "Endgültig löschen", confirmLabel: "Endgültig löschen", danger: true });
+    if (!ok) return;
+    try {
+      await api(`/api/tickets/${it.id}/purge`, { method: "POST" });
+      flash(`${it.label} ist endgültig gelöscht.`);
+      renderTicketTrash();
+    } catch (err) {
+      stackDialog.error(err.message);
     }
   }));
 }
@@ -4900,7 +5040,7 @@ async function loadReport({ focusInvoice = false } = {}) {
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col">Mitarbeiter</th><th scope="col">Betrifft</th><th scope="col">Ort</th><th scope="col">Beschreibung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
         ${groups.map((g) => `<tbody>
           <tr class="group-row"><th scope="rowgroup" colspan="6">${activityPillHtml(g.code, { label: g.label })} <span class="muted">${g.billable ? "abrechenbar" : "ohne Berechnung"}</span></th><td class="num"><strong>${fmtHm(g.minutes)}</strong></td><td class="num"><strong>${g.billable ? fmtHm(g.billedMinutes) : "—"}</strong></td></tr>
-          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="mono">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(locationLabel(e.location))}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
+          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="ident">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(locationLabel(e.location))}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
         </tbody>`).join("")}
         <tfoot><tr><th scope="row" colspan="6">Summe</th><td class="num"><strong>${fmtHm(r.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(r.totals.billedMinutes)}</strong></td></tr></tfoot>
       </table></div>`}
@@ -4909,7 +5049,7 @@ async function loadReport({ focusInvoice = false } = {}) {
       <h3>Materialien</h3>
       <div class="table-wrap"><table class="data-table report-table"><caption class="sr-only">Materialien im Zeitraum</caption>
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col" class="num">Menge</th><th scope="col">Einheit</th><th scope="col">Bezeichnung</th><th scope="col">Seriennr.</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Summe</th></tr></thead>
-        <tbody>${r.materials.map((m) => `<tr><td>${fmtDay(m.usedOn)}</td><td><a href="#/tickets/${m.ticketId}" class="mono">T-${m.ticketNumber}</a></td><td class="num">${fmtQty(m.quantity)}</td><td>${escapeHtml(m.unit)}</td><td class="act-desc-cell">${escapeHtml(m.name)}${m.articleNo ? `<span class="act-meta">Art.-Nr. ${escapeHtml(m.articleNo)}</span>` : ""}</td><td>${m.serialNo ? escapeHtml(m.serialNo) : "—"}</td><td class="num">${m.unitPriceCents != null ? fmtEuroCents(m.unitPriceCents) : "Preis offen"}</td><td class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : "—"}</td></tr>`).join("")}</tbody>
+        <tbody>${r.materials.map((m) => `<tr><td>${fmtDay(m.usedOn)}</td><td><a href="#/tickets/${m.ticketId}" class="ident">T-${m.ticketNumber}</a></td><td class="num">${fmtQty(m.quantity)}</td><td>${escapeHtml(m.unit)}</td><td class="act-desc-cell">${escapeHtml(m.name)}${m.articleNo ? `<span class="act-meta">Art.-Nr. ${escapeHtml(m.articleNo)}</span>` : ""}</td><td>${m.serialNo ? escapeHtml(m.serialNo) : "—"}</td><td class="num">${m.unitPriceCents != null ? fmtEuroCents(m.unitPriceCents) : "Preis offen"}</td><td class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : "—"}</td></tr>`).join("")}</tbody>
         <tfoot><tr><th scope="row" colspan="7">Summe netto</th><td class="num"><strong>${fmtEuroCents(r.materialsTotalCents)}</strong></td></tr></tfoot>
       </table></div>
     </section>` : ""}
@@ -4988,7 +5128,7 @@ const MB_REASONS = {
   "kein-secret": "die Verbindung zur Quelle ist nicht eingerichtet",
 };
 const MB_MONITOR_KINDS = { http: "Website (HTTP)", tcp: "TCP-Port", ping: "Ping", dns: "DNS", smtp: "Mailserver (SMTP)" };
-const MB_DEADLINE_KINDS = { contract: "Vertrag", license: "Lizenz", credential: "Zugangsdaten", warranty: "Garantie", domain: "Domain", certificate: "Zertifikat", tls: "Zertifikat", asset: "Asset" };
+const MB_DEADLINE_KINDS = { contract: "Vertrag", license: "Lizenz", credential: "Zugang", warranty: "Garantie", domain: "Domain", certificate: "Zertifikat", tls: "Zertifikat", asset: "Asset" };
 const MB_SEVERITY_WORDS = { critical: "kritisch", warning: "Warnung", error: "Fehler", info: "Hinweis" };
 function mbPct(v, digits = 1) {
   return v == null ? "keine Daten" : `${v.toLocaleString("de-DE", { maximumFractionDigits: digits })} %`;
@@ -5155,7 +5295,7 @@ async function loadMonatsbericht() {
       <h3>Tickets im Monat</h3>
       ${t.list.length === 0 ? `<p class="muted">Keine Tickets im Monat.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets im Berichtsmonat</caption>
         <thead><tr><th scope="col">Ticket</th><th scope="col">Kategorie</th><th scope="col">Priorität</th><th scope="col">Status</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
-        <tbody>${t.list.map((tk) => `<tr><td><a href="#/tickets/${tk.ticketId}" class="mono">T-${tk.number}</a> ${escapeHtml(tk.title)}</td><td>${tk.category ? escapeHtml(tk.category) : "—"}</td><td>${priorityBadge(tk.priority)}</td><td>${statusBadge(tk.status)}</td><td class="num">${fmtHm(tk.minutes)}</td><td class="num">${fmtHm(tk.billableMinutes)}</td></tr>`).join("")}</tbody>
+        <tbody>${t.list.map((tk) => `<tr><td><a href="#/tickets/${tk.ticketId}" class="ident">T-${tk.number}</a> ${escapeHtml(tk.title)}</td><td>${tk.category ? escapeHtml(tk.category) : "—"}</td><td>${priorityBadge(tk.priority)}</td><td>${statusBadge(tk.status)}</td><td class="num">${fmtHm(tk.minutes)}</td><td class="num">${fmtHm(tk.billableMinutes)}</td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>
     <section class="card mt-4">

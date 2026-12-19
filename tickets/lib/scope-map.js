@@ -63,6 +63,7 @@ module.exports = function scopeMap(db) {
 
     // --- Tickets -----------------------------------------------------------------------------------
     { method: "GET,POST", path: "/api/tickets", class: "liste", note: "POST: Kunde im Rumpf req.scope.require()" },
+    { method: "GET", path: "/api/ticket-trash", class: "liste", note: "Papierkorb: Liste mit req.scope (lib/ticket-trash.js)" },
     { method: "POST", path: "/api/tickets/bulk", class: "liste", note: "alle Tickets und der Zielkunde müssen im Kreis liegen, sonst ganze Anfrage 404" },
     { path: "/api/tickets/:id", class: "kunde", customer: ticket },
     { path: "/api/tickets/:id/*", class: "kunde", customer: ticket, note: "Unterpfade mit zweiter Ticket-ID (Links, Zusammenführen, Eltern) prüft der Handler" },

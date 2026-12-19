@@ -60,7 +60,7 @@ async function buildTicketsExport(db, centralId, envelope, { brandName = "" } = 
     `SELECT t.id, t.number, t.title, t.description, t.status, t.priority, t.category, t.assignee, t.reporter_name, t.reporter_email,
             t.source, t.created_at, t.updated_at, t.resolved_at, t.closed_at, t.due_at, c.name AS contract_name
        FROM tickets t LEFT JOIN contracts c ON c.id = t.contract_id
-      WHERE t.customer_id = ? ORDER BY t.number`
+      WHERE t.customer_id = ? AND t.deleted_at IS NULL ORDER BY t.number`
   ).all(customer.id);
   const commentsOf = db.prepare("SELECT author, body, created_at FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY id");
   const ticketsOut = tickets.map((t) => scrub({
@@ -91,7 +91,7 @@ async function buildTicketsExport(db, centralId, envelope, { brandName = "" } = 
 
   const times = db.prepare(
     `SELECT e.worked_on, e.minutes, e.billable, e.author, e.description, e.activity_type, e.km, t.number AS ticket_number, c.name AS contract_name
-       FROM time_entries e LEFT JOIN tickets t ON t.id = e.ticket_id LEFT JOIN contracts c ON c.id = e.contract_id
+       FROM time_entries e LEFT JOIN tickets t ON t.id = e.ticket_id AND t.deleted_at IS NULL LEFT JOIN contracts c ON c.id = e.contract_id
       WHERE e.customer_id = ? ORDER BY e.worked_on, e.id`
   ).all(customer.id).map((e) => scrub({
     datum: e.worked_on, minutes: e.minutes, abrechenbar: !!e.billable, techniker: e.author, taetigkeit: e.activity_type || null,
@@ -136,7 +136,7 @@ async function buildTicketsExport(db, centralId, envelope, { brandName = "" } = 
   ]);
 
   const protocols = db.prepare(
-    `SELECT p.*, t.number AS ticket_number FROM ticket_protocols p JOIN tickets t ON t.id = p.ticket_id
+    `SELECT p.*, t.number AS ticket_number FROM ticket_protocols p JOIN tickets t ON t.id = p.ticket_id AND t.deleted_at IS NULL
       WHERE t.customer_id = ? ORDER BY p.id LIMIT ?`
   ).all(customer.id, MAX_PROTOCOLS + 1);
   for (const p of protocols.slice(0, MAX_PROTOCOLS)) {

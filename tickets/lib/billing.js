@@ -143,7 +143,7 @@ function computeDraft(db, { customerId, from, to, billing = null, billingUnknown
   // Tätigkeiten (nur abrechenbare Zeitarten; „ohne Berechnung" bleibt offen und frei).
   const times = db.prepare(
     `SELECT e.*, t.number AS ticket_number, t.title AS ticket_title, t.status AS ticket_status, u.name AS author_name
-       FROM time_entries e JOIN tickets t ON t.id = e.ticket_id LEFT JOIN users_seen u ON u.username = e.author
+       FROM time_entries e JOIN tickets t ON t.id = e.ticket_id AND t.deleted_at IS NULL LEFT JOIN users_seen u ON u.username = e.author
       WHERE e.customer_id = ? AND e.billing_run_id IS NULL AND e.worked_on >= ? AND e.worked_on <= ?
       ORDER BY e.worked_on ASC, e.id ASC`
   ).all(customerId, lower, to);
@@ -179,7 +179,7 @@ function computeDraft(db, { customerId, from, to, billing = null, billingUnknown
   // Material.
   const mats = db.prepare(
     `SELECT m.*, t.number AS ticket_number, t.title AS ticket_title, t.status AS ticket_status, t.contract_id AS ticket_contract_id
-       FROM ticket_materials m JOIN tickets t ON t.id = m.ticket_id
+       FROM ticket_materials m JOIN tickets t ON t.id = m.ticket_id AND t.deleted_at IS NULL
       WHERE m.customer_id = ? AND m.billing_run_id IS NULL AND m.used_on >= ? AND m.used_on <= ?
       ORDER BY m.used_on ASC, m.id ASC`
   ).all(customerId, lower, to);
@@ -256,7 +256,7 @@ function computeDraft(db, { customerId, from, to, billing = null, billingUnknown
     items.push(...UP.draftItems(db, c, from, to, { money: m, warn }));
   }
 
-  const timers = db.prepare("SELECT t.number FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE t.customer_id = ?").all(customerId);
+  const timers = db.prepare("SELECT t.number FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id AND t.deleted_at IS NULL WHERE t.customer_id = ?").all(customerId);
   for (const t of timers) warn("timer_laeuft", `Auf ${label(t.number)} läuft noch eine Zeitmessung`, { once: `timer:${t.number}` });
 
   // Steuerfall des Kunden (R-C1).
@@ -335,7 +335,7 @@ function nextRunNo(db, periodTo) {
 }
 
 function addEvent(db, ticketId, actor, kind, payload, now) {
-  if (!db.prepare("SELECT 1 FROM tickets WHERE id = ?").get(ticketId)) return;
+  if (!db.prepare("SELECT 1 FROM tickets WHERE deleted_at IS NULL AND id = ?").get(ticketId)) return;
   db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)").run(ticketId, actor || null, kind, JSON.stringify(payload), now);
 }
 
@@ -533,7 +533,7 @@ const DEMO_TICKET_MARK = "Demo-Ticket: Beschreibung des gemeldeten Problems";
 function isDemoCustomer(db, customerId) {
   const c = db.prepare("SELECT name FROM customers WHERE id = ?").get(customerId);
   if (!c || !DEMO_CUSTOMER_NAMES.includes(c.name)) return false;
-  return !!db.prepare("SELECT 1 FROM tickets WHERE customer_id = ? AND instr(description, ?) > 0 LIMIT 1").get(customerId, DEMO_TICKET_MARK);
+  return !!db.prepare("SELECT 1 FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND instr(description, ?) > 0 LIMIT 1").get(customerId, DEMO_TICKET_MARK);
 }
 
 module.exports = {

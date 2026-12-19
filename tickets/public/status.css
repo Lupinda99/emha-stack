@@ -16,7 +16,7 @@
 
 .status-head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
 .status-head h1 { margin: 0; font-size: var(--fs-xl); }
-.status-head .ticket-number { font-family: var(--font-mono); color: var(--muted); }
+.status-head .ticket-number { color: var(--muted); } /* Schrift: .ident (tokens.css, ID-R2) */
 
 .status-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 

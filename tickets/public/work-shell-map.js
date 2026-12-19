@@ -100,7 +100,7 @@
     return (first || area.tabs[0]).page;
   }
   const isSettingsArea = (key) => AREA_KEYS.includes(key);
-  const PLAIN_KEYS = ["projekte", "angebote", "contracts", "besuche"];
+  const PLAIN_KEYS = ["projekte", "angebote", "contracts", "besuche", "papierkorb"];
   const ALIASES = { verwaltung: "report" };
   const PAGE_KEYS = new Set([...EVAL_KEYS, ...SETTINGS_KEYS, ...AREA_KEYS, ...Object.keys(LEGACY_SETTINGS), ...PLAIN_KEYS, ...Object.keys(ALIASES)]);
   const pageKeyOf = (seg) => ALIASES[seg] || seg;
@@ -192,6 +192,7 @@
     if (page === "angebote") return { key: "angebote", exact: parts.length === 1 && !query.get("id") };
     if (page === "contracts") return { key: "contracts", exact: true };
     if (page === "besuche") return { key: "besuche", exact: !query.get("status") };
+    if (page === "papierkorb") return { key: "papierkorb", exact: true };
     if (EVAL_KEYS.includes(page)) return { key: "auswertung", exact: !(page === "abrechnung" && b) };
     return { key: "settings", exact: true };
   }
@@ -264,7 +265,10 @@
     const evalFirst = firstAllowed(EVAL_KEYS, allowed);
     if (evalFirst) main.push({ key: "auswertung", label: "Auswertung", href: `#/${evalFirst}`, icon: "chart", current: current("auswertung") });
     const settingsFirst = firstAllowed(SETTINGS_KEYS, allowed);
-    const bottom = settingsFirst ? [{ key: "settings", label: "Einstellungen", href: settingsHref(settingsFirst), icon: "gear", current: current("settings") }] : [];
+    const bottom = [];
+    // Papierkorb (Design-Welle 5): nur mit „Tickets löschen“ (PAGES.papierkorb.perm), unten über den Einstellungen.
+    if (allowed("papierkorb")) bottom.push({ key: "papierkorb", label: "Papierkorb", href: "#/papierkorb", icon: "trash", current: current("papierkorb") });
+    if (settingsFirst) bottom.push({ key: "settings", label: "Einstellungen", href: settingsHref(settingsFirst), icon: "gear", current: current("settings") });
     return { main, bottom };
   }
 

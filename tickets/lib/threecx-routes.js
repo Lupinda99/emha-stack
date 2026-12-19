@@ -88,7 +88,7 @@ function install(app, deps) {
     const tickets = [];
     for (const cid of customerIds) {
       const rows = db
-        .prepare("SELECT * FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC LIMIT 30")
+        .prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC LIMIT 30")
         .all(cid);
       for (const r of rows) {
         if (PERMISSIONS && req.perms && !PERMISSIONS.ticketVisible(req, r, u.username)) continue;

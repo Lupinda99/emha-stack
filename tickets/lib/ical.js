@@ -198,7 +198,7 @@ function eventsFor(db, username, { now, ticketLabel, ticketUrl, scope }) {
     .prepare(
       `SELECT a.id, a.ticket_id, a.starts_at, a.ends_at, a.location, a.updated_at, t.number, t.title, c.name AS customer_name
          FROM ticket_appointments a
-         JOIN tickets t ON t.id = a.ticket_id
+         JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
          JOIN customers c ON c.id = t.customer_id
         WHERE a.username = ? AND a.status <> 'abgesagt' AND a.ends_at > ? AND a.starts_at < ? AND ${activeCustomerSql("t.customer_id", scope)}
         ORDER BY a.starts_at ASC, a.id ASC LIMIT 2000`

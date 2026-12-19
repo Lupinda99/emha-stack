@@ -370,7 +370,7 @@ const MIGRATIONS = [
         ALTER TABLE tickets ADD COLUMN device_ref_json TEXT;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_public_token ON tickets(public_token);
       `);
-      const rows = db.prepare("SELECT id FROM tickets WHERE public_token IS NULL").all();
+      const rows = db.prepare("SELECT id FROM tickets /* mit Papierkorb: Migration füllt alle Zeilen */ WHERE public_token IS NULL").all();
       const update = db.prepare("UPDATE tickets SET public_token = ? WHERE id = ?");
       for (const row of rows) update.run(newPublicToken(), row.id);
     },
@@ -609,7 +609,7 @@ const MIGRATIONS = [
         CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_portal_ref ON attachments(portal_ref);
         CREATE INDEX IF NOT EXISTS idx_tickets_contact_central ON tickets(contact_central_id);
       `);
-      const tRows = db.prepare("SELECT id FROM tickets WHERE portal_ref IS NULL").all();
+      const tRows = db.prepare("SELECT id FROM tickets /* mit Papierkorb: Migration füllt alle Zeilen */ WHERE portal_ref IS NULL").all();
       const tUpdate = db.prepare("UPDATE tickets SET portal_ref = ? WHERE id = ?");
       for (const row of tRows) tUpdate.run(crypto.randomUUID(), row.id);
       const aRows = db.prepare("SELECT id FROM attachments WHERE portal_ref IS NULL").all();
@@ -925,7 +925,7 @@ const MIGRATIONS = [
     up: (db) => {
       const pairs = db.prepare("SELECT tg.id AS tagId, tm.id AS teamId FROM tags tg JOIN teams tm ON tm.name = tg.name COLLATE NOCASE").all();
       const assign = db.prepare("UPDATE tickets SET team_id = ? WHERE team_id IS NULL AND id IN (SELECT ticket_id FROM ticket_tags WHERE tag_id = ?)");
-      const unlink = db.prepare("DELETE FROM ticket_tags WHERE tag_id = ? AND ticket_id IN (SELECT id FROM tickets WHERE team_id = ?)");
+      const unlink = db.prepare("DELETE FROM ticket_tags WHERE tag_id = ? AND ticket_id IN (SELECT id FROM tickets /* mit Papierkorb: Migration räumt alle Zeilen */ WHERE team_id = ?)");
       for (const p of pairs) {
         assign.run(p.teamId, p.tagId);
         unlink.run(p.tagId, p.teamId);
@@ -1352,7 +1352,7 @@ const MIGRATIONS = [
       if (!hasColumn("customers", "csat_enabled")) db.exec("ALTER TABLE customers ADD COLUMN csat_enabled INTEGER NOT NULL DEFAULT 0");
       if (!hasColumn("ticket_ratings", "assignee")) db.exec("ALTER TABLE ticket_ratings ADD COLUMN assignee TEXT");
       db.exec(`
-        UPDATE ticket_ratings SET assignee = (SELECT t.assignee FROM tickets t WHERE t.id = ticket_ratings.ticket_id) WHERE assignee IS NULL;
+        UPDATE ticket_ratings SET assignee = (SELECT t.assignee FROM tickets t /* mit Papierkorb: Migration füllt alle Zeilen */ WHERE t.id = ticket_ratings.ticket_id) WHERE assignee IS NULL;
         CREATE TABLE IF NOT EXISTS csat_requests (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id) ON DELETE CASCADE,
@@ -1527,8 +1527,14 @@ function getDb() {
 
 // Fortlaufende Ticketnummer ab 1001 (angezeigt als T-1001). Innerhalb der Transaktion des
 // Aufrufers lesen, damit zwei gleichzeitige Anlagen nicht dieselbe Nummer bekommen.
+// Endgültig gelöschte Tickets (Papierkorb, Design-Welle 5) fehlen in `tickets`, ihre Nummer steht aber
+// in ticket_trash_log — ohne sie bekäme das nächste Ticket die Nummer eines endgültig gelöschten
+// höchsten Tickets wieder, und eine alte Kundenmail mit „[T-…]“ im Betreff landete am neuen Vorgang.
 function nextTicketNumber(db) {
-  const row = db.prepare("SELECT COALESCE(MAX(number), 1000) + 1 AS n FROM tickets").get();
+  const row = db.prepare(
+    `SELECT MAX(COALESCE((SELECT MAX(number) FROM tickets /* mit Papierkorb: eine Nummer wird nie zweimal vergeben */), 1000),
+                COALESCE((SELECT MAX(ticket_number) FROM ticket_trash_log), 1000)) + 1 AS n`
+  ).get();
   return row.n;
 }
 

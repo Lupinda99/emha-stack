@@ -467,7 +467,7 @@ function createOrtung({ db, fetchImpl, geocoderUrl, geocoderAgent, customersFetc
       const rows = db.prepare(
         `SELECT c.central_id AS cid, SUM(CASE WHEN t.assignee = ? THEN 2 ELSE 1 END) AS score
            FROM tickets t JOIN customers c ON c.id = t.customer_id
-          WHERE t.status NOT IN ('geloest','geschlossen') AND c.central_id IS NOT NULL GROUP BY c.central_id`
+          WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND c.central_id IS NOT NULL GROUP BY c.central_id`
       ).all(device.username);
       for (const r of rows) rank.set(r.cid, r.score);
       customers.sort((a, b) => (rank.get(b.central_id) || 0) - (rank.get(a.central_id) || 0) || a.label.localeCompare(b.label, "de"));

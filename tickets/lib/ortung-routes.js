@@ -190,7 +190,7 @@ function install(app, deps) {
     if (!v) return undefined;
     const u = authUser(req);
     const rows = db.prepare(
-      "SELECT * FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY CASE WHEN assignee = ? THEN 0 ELSE 1 END, updated_at DESC LIMIT 100"
+      "SELECT * FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY CASE WHEN assignee = ? THEN 0 ELSE 1 END, updated_at DESC LIMIT 100"
     ).all(v.customer_id, u.username);
     res.json({
       tickets: rows.filter((t) => PERMISSIONS.ticketVisible(req, t, u.username)).map((t) => ({ id: t.id, label: ticketLabel(t.number), title: t.title, status: t.status, mine: t.assignee === u.username })),

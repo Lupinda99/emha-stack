@@ -37,7 +37,7 @@
     if (!rec) return "";
     const fmt = fmtOf(opts);
     const incidents = (rec.incidents || []).map((i) => `<li class="link-item">
-        <a href="${ticketHref(i.id)}" class="mono">${esc(i.label)}</a>
+        <a href="${ticketHref(i.id)}" class="ident">${esc(i.label)}</a>
         <span class="link-title">${esc(i.title)}</span>
         <span class="muted">${esc(fmt(i.createdAt))} — ${esc(i.statusWord || i.status)}</span>
       </li>`).join("");
@@ -83,7 +83,7 @@
     if (!list.length) return "";
     const fmt = fmtOf(opts);
     const rows = list.map((c) => `<tr>
-        <th scope="row"><a class="row-link mono ticket-number" href="${ticketHref(c.id)}">${esc(c.label)}</a></th>
+        <th scope="row"><a class="row-link ident ticket-number" href="${ticketHref(c.id)}">${esc(c.label)}</a></th>
         <td>${esc(c.title)}</td>
         <td>${esc(c.statusWord || c.status)}</td>
         <td class="cell-date">${esc(fmt(c.createdAt))}</td>

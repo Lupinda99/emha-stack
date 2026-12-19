@@ -77,7 +77,7 @@ const TICKET_COLS = "t.id, t.number, t.title, t.status, t.updated_at, t.resolved
 function forCustomer(db, ref, o) {
   const c = db.prepare("SELECT id, central_id FROM customers WHERE central_id = ? AND active = 1").get(ref.id);
   if (!c) return [];
-  const rows = db.prepare(`SELECT ${TICKET_COLS} FROM tickets t WHERE t.customer_id = ?`).all(c.id).filter((r) => !o.visible || o.visible(r.id));
+  const rows = db.prepare(`SELECT ${TICKET_COLS} FROM tickets t WHERE t.deleted_at IS NULL AND t.customer_id = ?`).all(c.id).filter((r) => !o.visible || o.visible(r.id));
   const groups = [];
   const t = ticketsGroup(rows, { ...o, centralId: c.central_id, moreUrl: absUrl(o.baseUrl, "/#/tickets", c.central_id) });
   if (t) groups.push(t);
@@ -107,7 +107,7 @@ function forDevice(db, ref, o) {
   const rows = db
     .prepare(
       `SELECT ${TICKET_COLS}, c.central_id FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE COALESCE(NULLIF(json_extract(t.device_ref_json, '$.key'), ''), 'g' || json_extract(t.device_ref_json, '$.deviceId')) = ?
+        WHERE t.deleted_at IS NULL AND COALESCE(NULLIF(json_extract(t.device_ref_json, '$.key'), ''), 'g' || json_extract(t.device_ref_json, '$.deviceId')) = ?
           AND c.active = 1${customerFilter}`
     )
     .all(...args)
@@ -121,7 +121,7 @@ function forTicket(db, ref, o) {
   const row = db
     .prepare(
       `SELECT t.id, t.number, t.device_ref_json, t.project_id, c.central_id, c.name AS customer_name, c.active
-         FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.id = ?`
+         FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.deleted_at IS NULL AND t.id = ?`
     )
     .get(Number(ref.id));
   if (!row || !row.active || (o.visible && !o.visible(row.id))) return [];
@@ -168,7 +168,7 @@ function forTicket(db, ref, o) {
 
 function forKnowEntry(db, ref, o) {
   const rows = db
-    .prepare(`SELECT ${TICKET_COLS}, c.central_id FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.know_entry_id = ? AND c.active = 1`)
+    .prepare(`SELECT ${TICKET_COLS}, c.central_id FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.deleted_at IS NULL AND t.know_entry_id = ? AND c.active = 1`)
     .all(Number(ref.id))
     .filter((r) => !o.visible || o.visible(r.id));
   const t = ticketsGroup(rows, { ...o, centralId: o.customer, countAll: true });

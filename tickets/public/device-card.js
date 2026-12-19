@@ -141,7 +141,7 @@
     if (brief.ip) row("Letzte IP", `<span class="mono">${esc(brief.ip)}</span>`);
     if (brief.pendingReboot === true) row("Neustart", sign({ w: ["st-text st-warn", "!"] }, "w", "ausstehend", esc));
     else if (brief.pendingReboot === false) row("Neustart", sign({ o: ["st-text st-ok", "✓"] }, "o", "nicht nötig", esc));
-    if (brief.credentials && brief.credentials.count) row("Zugangsdaten", `${esc(brief.credentials.count)} vorhanden`);
+    if (brief.credentials && brief.credentials.count) row("Zugänge", `${esc(brief.credentials.count)} vorhanden`);
     let body = `<dl class="kv-list">${rows.join("")}</dl>`;
 
     if (brief.alerts) {

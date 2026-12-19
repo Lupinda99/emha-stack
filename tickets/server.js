@@ -43,6 +43,7 @@ const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddres
 const { leistungsnachweis, toCsv, validateRange, materialCents } = require("./lib/report");
 const settings = require("./lib/settings");
 const A = require("./lib/attachments");
+const TRASH = require("./lib/ticket-trash");
 const { lookupCustomerByEmail, GENERIC_DOMAINS } = require("./lib/customer-lookup");
 const inbound = require("./lib/mail-inbound");
 const MB = require("./lib/mailboxes");
@@ -296,7 +297,7 @@ function createApp(options = {}) {
     if (!actor || groups.includes("admins")) return null;
     const perms = (await PERMISSIONS.PERMS.permissionsFor(actor, consoleUid(req))).permissions;
     if (perms.has("tickets.alle-sehen")) return null;
-    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
+    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ? AND deleted_at IS NULL");
     return (id) => PERMISSIONS.ticketVisible({ perms }, row.get(Number(id)), actor);
   }
 
@@ -329,7 +330,7 @@ function createApp(options = {}) {
   // als unsichtbar. Für unbeschränkte Kreise und SYSTEM bleibt `visible` unverändert.
   function scopedVisible(visible, sc) {
     if (!sc.restricted) return visible;
-    const stmt = db.prepare("SELECT customer_id FROM tickets WHERE id = ?");
+    const stmt = db.prepare("SELECT customer_id FROM tickets WHERE id = ? AND deleted_at IS NULL");
     return (id) => {
       const row = stmt.get(Number(id));
       return !!row && sc.has(row.customer_id) && (!visible || visible(id));
@@ -597,7 +598,7 @@ function createApp(options = {}) {
         WHERE (t.contact_central_id = @id
            OR (@email != '' AND lower(t.reporter_email) = @email)
            OR EXISTS (SELECT 1 FROM ticket_comments c WHERE c.ticket_id = t.id AND c.origin_contact_id = @id))
-          AND ${sc.sql("t.customer_id")}
+          AND ${sc.sql("t.customer_id")} /* mit Papierkorb: Auskunft (Art. 15) nennt alles Gespeicherte */
         ORDER BY t.number ASC LIMIT 1000`
     ).all({ id, email });
     return res.json({
@@ -638,7 +639,7 @@ function createApp(options = {}) {
     const rows = db
       .prepare(
         `SELECT id, number, title, status, updated_at, resolved_at, closed_at FROM tickets
-          WHERE customer_id = ?
+          WHERE customer_id = ? AND deleted_at IS NULL
             AND COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) = ?
           ORDER BY updated_at DESC`
       )
@@ -734,7 +735,7 @@ function createApp(options = {}) {
       .prepare(
         `SELECT t.id, t.number, t.title, t.status, t.updated_at, c.name AS customer_name FROM tickets t
            LEFT JOIN customers c ON c.id = t.customer_id
-          WHERE lower(t.assignee) = lower(?) AND ${sc.sql("t.customer_id")} ORDER BY t.updated_at DESC`
+          WHERE lower(t.assignee) = lower(?) AND t.deleted_at IS NULL AND ${sc.sql("t.customer_id")} ORDER BY t.updated_at DESC`
       )
       .all(user)
       .filter((r) => !DEVICE_TICKET_CLOSED.has(r.status));
@@ -800,7 +801,7 @@ function createApp(options = {}) {
         `SELECT id, COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) AS device_key,
                 status
            FROM tickets
-          WHERE customer_id = ?
+          WHERE customer_id = ? AND deleted_at IS NULL
             AND COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) IN (${placeholders})`
       )
       .all(customer.id, ...keys);
@@ -826,7 +827,7 @@ function createApp(options = {}) {
     const entryId = Number(req.params.entryId);
     if (!Number.isInteger(entryId) || entryId <= 0) return res.status(404).end();
     logConsoleCaller(req, "tickets/by-know-entry");
-    const rows = db.prepare(`SELECT id, number, title, status FROM tickets WHERE know_entry_id = ?`).all(entryId);
+    const rows = db.prepare(`SELECT id, number, title, status FROM tickets WHERE know_entry_id = ? AND deleted_at IS NULL`).all(entryId);
     const tickets = rows.map((r) => ({
       id: r.id,
       number: r.number,
@@ -1137,7 +1138,9 @@ function createApp(options = {}) {
     if (!req.perms || req.perms.has("tickets.alle-sehen")) return next();
     const ticketId = PERMISSIONS.ticketIdForPath(db, req.path);
     if (ticketId == null) return next();
-    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?").get(ticketId);
+    // Auch ein gelöschtes fremdes Ticket bleibt „Nicht gefunden“: Wiederherstellen und endgültig Löschen
+    // gehen nur mit Sicht darauf, und „im Papierkorb“ verrät nichts über fremde Tickets.
+    const row = db.prepare("SELECT assignee, created_by FROM tickets /* mit Papierkorb: Sichtprüfung auch für Papierkorb-Schritte */ WHERE id = ?").get(ticketId);
     if (row && !PERMISSIONS.ticketVisible(req, row, authUser(req).username)) return res.status(404).json({ error: "Nicht gefunden" });
     next();
   });
@@ -1168,11 +1171,31 @@ function createApp(options = {}) {
   app.scopeGuard = scopes.guard(require("./lib/scope-map")(db));
   app.use(app.scopeGuard);
 
+  // Papierkorb (Design-Welle 5): ein gelöschtes Ticket und alles, was über eigene Kennungen daran hängt
+  // (Anhang, Protokoll, Termin, Aufgabe, Zeit, Material), ist für jeden Pfad weg — 404 mit klarer
+  // Meldung, auch für Admins und auch beim Schreiben. Durch dürfen nur die Papierkorb-Schritte selbst
+  // (Löschen liefert dann 409 „liegt schon im Papierkorb", Wiederherstellen, endgültig löschen). Hinter
+  // dem Kundenkreis-Riegel, damit ein fremdes Ticket nie „im Papierkorb" meldet.
+  app.use((req, res, next) => {
+    const p = PERMISSIONS.normPath(req.path);
+    if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/public/")) return next();
+    const trashStep = (req.method === "DELETE" && /^\/api\/tickets\/\d+$/.test(p)) || (req.method === "POST" && /^\/api\/tickets\/\d+\/(restore|purge)$/.test(p));
+    if (trashStep) return next();
+    const ticketId = PERMISSIONS.ticketIdForPath(db, p);
+    if (ticketId == null) return next();
+    const row = db.prepare("SELECT deleted_at FROM tickets /* mit Papierkorb: Prüfung selbst */ WHERE id = ?").get(ticketId);
+    if (row && row.deleted_at) return res.status(404).json({ error: TRASH.TRASH_MESSAGE });
+    return next();
+  });
+
   // --- Statements ---------------------------------------------------------------------------------
   const q = {
     customer: db.prepare("SELECT * FROM customers WHERE id = ?"),
     contract: db.prepare("SELECT * FROM contracts WHERE id = ?"),
-    ticket: db.prepare("SELECT * FROM tickets WHERE id = ?"),
+    // Papierkorb (Design-Welle 5): Handler sehen ein gelöschtes Ticket nicht; nur die Papierkorb-Routen
+    // (Wiederherstellen, endgültig löschen) lesen es über ticketAny.
+    ticket: db.prepare("SELECT * FROM tickets WHERE id = ? AND deleted_at IS NULL"),
+    ticketAny: db.prepare("SELECT * FROM tickets /* mit Papierkorb: nur Papierkorb-Routen */ WHERE id = ?"),
     team: db.prepare("SELECT * FROM teams WHERE id = ?"),
     recurring: db.prepare("SELECT * FROM recurring_tickets WHERE id = ?"),
     automation: db.prepare("SELECT * FROM automations WHERE id = ?"),
@@ -1209,12 +1232,12 @@ function createApp(options = {}) {
         QUOTES.purgeDraftsOf(db, localId);
         db.prepare("DELETE FROM device_counts WHERE customer_ref = ? AND billing_run_id IS NULL").run(localId);
         const paths = db
-          .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
+          .prepare("SELECT a.path FROM attachments a JOIN tickets t /* mit Papierkorb: Kunden-Purge räumt alles */ ON t.id = a.ticket_id WHERE t.customer_id = ?")
           .all(localId)
           .map((r) => r.path);
         // Mail-Protokoll: ticket_id wird beim Löschen der Tickets NULL (ON DELETE SET NULL) — Absender
         // und Betreff gehen vorher mit, nur die Message-ID bleibt zur Dublettenerkennung (Audit E3).
-        db.prepare("UPDATE mail_messages SET from_email = NULL, subject = NULL WHERE ticket_id IN (SELECT id FROM tickets WHERE customer_id = ?)").run(localId);
+        db.prepare("UPDATE mail_messages SET from_email = NULL, subject = NULL WHERE ticket_id IN (SELECT id FROM tickets /* mit Papierkorb: Kunden-Purge räumt alles */ WHERE customer_id = ?)").run(localId);
         const result = adapter.purge(localId);
         for (const p of paths) {
           try {
@@ -1381,6 +1404,15 @@ function createApp(options = {}) {
     const t = q.team.get(teamId);
     return t && t.active ? null : "Gruppe nicht gefunden";
   }
+  // Kommentar des Kunden (TK-01): Portal, unverifizierte Mail, der Melder selbst oder eine Mailadresse, die kein
+  // Mitarbeiter ist — dieselbe Unterscheidung wie senderLabel der Statusseite und des Portals.
+  function isCustomerComment(c, names) {
+    if (c.origin === "portal" || c.origin === "mail_unverified") return true;
+    const a = String(c.author || "").trim().toLowerCase();
+    if (a === "melder") return true;
+    return a.includes("@") && !names.has(c.author);
+  }
+
   function userDisplayNames() {
     const map = new Map();
     for (const u of db.prepare("SELECT username, name FROM users_seen").all()) map.set(u.username, u.name || u.username);
@@ -1833,7 +1865,7 @@ function createApp(options = {}) {
       setImmediate(() => {
         // Lief setStatus in einer Transaktion, die zurückgerollt wurde, steht der alte Status noch
         // in der Datenbank: dann nichts melden.
-        const now = db.prepare("SELECT status FROM tickets WHERE id = ?").get(row.id);
+        const now = db.prepare("SELECT status FROM tickets WHERE id = ? AND deleted_at IS NULL").get(row.id);
         if (!now || now.status !== status) return;
         alertIntake.closeSourceAlerts(row, status, actor, {
           baseUrl: process.env.DOKU_URL || "http://doku:3000",
@@ -2228,7 +2260,7 @@ function createApp(options = {}) {
     const fields = AI.pendingFields(stored, row, parseJsonObject(row.device_ref_json), { team: teamName, customer: customerName })
       .filter((f) => f.key !== "customer" || !s.customer || req.scope.has(s.customer.id));
     const similar = (Array.isArray(s.similar) ? s.similar : [])
-      .map((x) => db.prepare("SELECT id, number, title, status, customer_id, assignee, created_by FROM tickets WHERE id = ? AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
+      .map((x) => db.prepare("SELECT id, number, title, status, customer_id, assignee, created_by FROM tickets WHERE id = ? AND deleted_at IS NULL AND status NOT IN ('geloest','geschlossen')").get(Number(x && x.id)))
       // Nur Tickets, die der Nutzer auch sonst sehen dürfte (ohne „Alle Tickets sehen“ kein Fremdtitel).
       .filter((r) => r && VIS.isActiveCustomerId(db, r.customer_id) && req.scope.has(r.customer_id) && PERMISSIONS.ticketVisible(req, r, authUser(req).username))
       .map((r) => ({ id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status }));
@@ -2820,7 +2852,7 @@ function createApp(options = {}) {
   async function runTimedAutomations(now = Date.now()) {
     const rules = [...activeRules("inaktiv"), ...activeRules("zeit")];
     if (rules.length === 0) return [];
-    const open = db.prepare(`SELECT t.id FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`).all();
+    const open = db.prepare(`SELECT t.id FROM tickets t WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`).all();
     const ranRows = db.prepare("SELECT ticket_id FROM automation_runs WHERE automation_id = ?");
     const done = [];
     const applied = [];
@@ -2862,7 +2894,7 @@ function createApp(options = {}) {
         let why = null;
         if (!rule.active) why = "die Regel ist ausgeschaltet";
         else if (ticket.status === "geschlossen" || ticket.status === "geloest") why = ticket.status === "geloest" ? "Ticket gelöst" : "Ticket geschlossen";
-        else if (!db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`).get(ticket.id)) why = "der Kunde liegt im Papierkorb";
+        else if (!db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND t.deleted_at IS NULL AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`).get(ticket.id)) why = "der Kunde liegt im Papierkorb";
         else if (!AU.matches(rule, ticket, automationCtx(ticket, now, { commentBody: d.comment_body || "", ignoreDays: true }))) why = "die Bedingung gilt nicht mehr";
         if (why) {
           db.transaction(() => recordRun(rule, ticket.id, d.trigger, "abgebrochen", [`Wartezeit vorbei, aber ${why} — weitere Schritte nicht ausgeführt`], now))();
@@ -3088,7 +3120,7 @@ function createApp(options = {}) {
     const rows = db
       .prepare(
         `SELECT t.* FROM tickets t
-          WHERE t.status NOT IN ('geloest','geschlossen') AND t.sla_paused_at IS NULL
+          WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND t.sla_paused_at IS NULL
             AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`
       )
       .all();
@@ -3138,7 +3170,7 @@ function createApp(options = {}) {
     const rows = db
       .prepare(
         `SELECT t.* FROM tickets t
-          WHERE t.status NOT IN ('geloest','geschlossen')
+          WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen')
             AND ${VIS.activeCustomerSql("t.customer_id", SYSTEM)}`
       )
       .all();
@@ -3335,7 +3367,7 @@ function createApp(options = {}) {
                 t.id AS otherId, t.number, t.title, t.status
            FROM ticket_links l
            JOIN tickets t ON t.id = CASE WHEN l.a_id = ? THEN l.b_id ELSE l.a_id END
-          WHERE (l.a_id = ? OR l.b_id = ?) AND ${scope.sql("t.customer_id")}
+          WHERE (l.a_id = ? OR l.b_id = ?) AND t.deleted_at IS NULL AND ${scope.sql("t.customer_id")}
           ORDER BY l.created_at ASC, l.id ASC`
       )
       .all(ticketId, ticketId, ticketId);
@@ -3372,9 +3404,9 @@ function createApp(options = {}) {
     const work = new Map();
     const add = (rows) => { for (const r of rows) if (r.k) work.set(r.k, (work.get(r.k) || 0) + r.n); };
     // Kundenkreis: gezählt wird nur Arbeit an Kunden im Kreis (Zähler verraten sonst fremde Bestände).
-    add(db.prepare(`SELECT assignee AS k, COUNT(*) AS n FROM tickets WHERE ${req.scope.sql("customer_id")} GROUP BY assignee`).all());
+    add(db.prepare(`SELECT assignee AS k, COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND ${req.scope.sql("customer_id")} GROUP BY assignee`).all());
     add(db.prepare(`SELECT author AS k, COUNT(*) AS n FROM time_entries WHERE ${req.scope.sql("customer_id")} GROUP BY author`).all());
-    add(db.prepare(`SELECT c.author AS k, COUNT(*) AS n FROM ticket_comments c JOIN tickets t ON t.id = c.ticket_id WHERE ${req.scope.sql("t.customer_id")} GROUP BY c.author`).all());
+    add(db.prepare(`SELECT c.author AS k, COUNT(*) AS n FROM ticket_comments c JOIN tickets t ON t.id = c.ticket_id WHERE t.deleted_at IS NULL AND ${req.scope.sql("t.customer_id")} GROUP BY c.author`).all());
     const rows = db.prepare("SELECT username, name, email, last_seen_at AS lastSeenAt FROM users_seen ORDER BY name COLLATE NOCASE ASC, username ASC").all();
     // Abwesenheit aus „Mein Konto" (profile): die Auswahl „Zuständig" zeigt sie als Hinweis. Ist
     // profile nicht erreichbar, fehlt der Hinweis — die Liste selbst kommt immer.
@@ -3386,7 +3418,7 @@ function createApp(options = {}) {
   app.get("/api/teams", (req, res) => {
     const rows = db.prepare(
       `SELECT tm.id, tm.name, tm.active, tm.sort_order AS sortOrder,
-         (SELECT COUNT(*) FROM tickets t WHERE t.team_id = tm.id AND ${req.scope.sql("t.customer_id")}) AS ticketCount
+         (SELECT COUNT(*) FROM tickets t WHERE t.team_id = tm.id AND t.deleted_at IS NULL AND ${req.scope.sql("t.customer_id")}) AS ticketCount
        FROM teams tm ORDER BY tm.sort_order ASC, tm.name COLLATE NOCASE ASC`
     ).all();
     // Mitglieder je Team dazuholen (eigene Abfrage statt GROUP_CONCAT: bleibt eine saubere Liste
@@ -3440,7 +3472,7 @@ function createApp(options = {}) {
   app.delete("/api/teams/:id", (req, res) => {
     const row = q.team.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE team_id = ?").get(row.id).n;
+    const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE team_id = ? AND deleted_at IS NULL").get(row.id).n;
     if (used) return res.status(409).json({ error: `Die Gruppe hängt an ${used} Ticket(s) — statt zu löschen bitte deaktivieren.` });
     db.prepare("DELETE FROM teams WHERE id = ?").run(row.id);
     res.json({ ok: true });
@@ -3486,7 +3518,7 @@ function createApp(options = {}) {
   // --- Verwaltung: Kategorien ---------------------------------------------------------------------
   app.get("/api/categories", (req, res) => {
     const rows = db.prepare("SELECT id, name, sort_order AS sortOrder, active, portal_visible AS portalVisible FROM categories ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
-    const used = db.prepare(`SELECT category, COUNT(*) AS n FROM tickets WHERE category IS NOT NULL AND ${req.scope.sql("customer_id")} GROUP BY category`).all();
+    const used = db.prepare(`SELECT category, COUNT(*) AS n FROM tickets WHERE category IS NOT NULL AND deleted_at IS NULL AND ${req.scope.sql("customer_id")} GROUP BY category`).all();
     const counts = new Map(used.map((r) => [r.category, r.n]));
     res.json({ categories: rows.map((r) => ({ ...r, active: !!r.active, portalVisible: !!r.portalVisible, ticketCount: counts.get(r.name) || 0 })) });
   });
@@ -3525,7 +3557,7 @@ function createApp(options = {}) {
   app.delete("/api/categories/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE category = ?").get(row.name).n;
+    const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE category = ? AND deleted_at IS NULL").get(row.name).n;
     // Tickets behalten ihren Kategorietext; gelöscht wird nur der Eintrag in der Auswahlliste.
     // Bei benutzten Kategorien ist „deaktivieren" der ehrlichere Weg, deshalb der Hinweis.
     if (used > 0 && req.query.force !== "1") {
@@ -3538,7 +3570,7 @@ function createApp(options = {}) {
   // --- Verwaltung: Tags ---------------------------------------------------------------------------
   app.get("/api/tags", (req, res) => {
     const rows = db
-      .prepare(`SELECT t.*, (SELECT COUNT(*) FROM ticket_tags tt JOIN tickets tk ON tk.id = tt.ticket_id WHERE tt.tag_id = t.id AND ${req.scope.sql("tk.customer_id")}) AS ticket_count FROM tags t ORDER BY t.name COLLATE NOCASE ASC`)
+      .prepare(`SELECT t.*, (SELECT COUNT(*) FROM ticket_tags tt JOIN tickets tk ON tk.id = tt.ticket_id WHERE tt.tag_id = t.id AND tk.deleted_at IS NULL AND ${req.scope.sql("tk.customer_id")}) AS ticket_count FROM tags t ORDER BY t.name COLLATE NOCASE ASC`)
       .all();
     res.json({ tags: rows.map(tagRow), colors: V.TAG_COLORS });
   });
@@ -3939,7 +3971,7 @@ function createApp(options = {}) {
     const rows = db.prepare(`SELECT * FROM customers WHERE ${req.scope.sql("id")} ORDER BY name COLLATE NOCASE ASC`).all();
     // Die Zähler zählen nur Datensätze sichtbarer Kunden — ein Kunde im Papierkorb steht damit
     // überall auf 0, auch wenn seine Zeilen bis zum endgültigen Löschen noch in der Datei liegen.
-    const openCount = db.prepare(`SELECT t.customer_id, COUNT(*) AS n FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id", req.scope)} GROUP BY t.customer_id`).all();
+    const openCount = db.prepare(`SELECT t.customer_id, COUNT(*) AS n FROM tickets t WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id", req.scope)} GROUP BY t.customer_id`).all();
     const contractCount = db.prepare(`SELECT customer_id, COUNT(*) AS n FROM contracts WHERE active = 1 AND ${VIS.activeCustomerSql("customer_id", req.scope)} GROUP BY customer_id`).all();
     const open = new Map(openCount.map((r) => [r.customer_id, r.n]));
     const contracts = new Map(contractCount.map((r) => [r.customer_id, r.n]));
@@ -4021,8 +4053,8 @@ function createApp(options = {}) {
   app.delete("/api/customers/:id", async (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(row.id).n;
-    if (tickets > 0) return res.status(409).json({ error: `Kunde hat ${tickets} Ticket(s) und kann nicht gelöscht werden` });
+    const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets /* mit Papierkorb: auch gelöschte Tickets hängen am Kunden (RESTRICT) */ WHERE customer_id = ?").get(row.id).n;
+    if (tickets > 0) return res.status(409).json({ error: `Kunde hat ${tickets} Ticket(s) (auch im Papierkorb) und kann nicht gelöscht werden` });
     if (!CENTRAL_READY) {
       db.prepare("DELETE FROM customers WHERE id = ?").run(row.id);
       return res.json({ ok: true });
@@ -4270,7 +4302,7 @@ function createApp(options = {}) {
       const hits = db.prepare(
         `SELECT t.id, t.created_at, t.resolved_at, t.closed_at, t.first_response_at, t.sla_response_due_at, t.sla_resolve_due_at,
                 t.sla_paused_at, t.sla_paused_ms, t.sla_base_at, t.sla_base_paused_ms, t.sla_calendar
-           FROM tickets t WHERE ${where.join(" AND ")}`
+           FROM tickets t WHERE t.deleted_at IS NULL AND ${where.join(" AND ")}`
       ).all(...slaValues).filter((r) => wanted.includes(ticketSla(r, nowMs, calendar).worst)).map((r) => Number(r.id));
       cond("other", hits.length ? `t.id IN (${hits.join(",")})` : "0 = 1");
     }
@@ -4314,7 +4346,7 @@ function createApp(options = {}) {
       const used = conds.filter((c) => c.dim !== skipDim);
       return {
         sql: `FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id
-         WHERE ${used.map((c) => c.sql).join(" AND ")}`,
+         WHERE ${["t.deleted_at IS NULL", ...used.map((c) => c.sql)].join(" AND ")}`,
         params: used.flatMap((c) => c.values),
       };
     };
@@ -4469,7 +4501,11 @@ function createApp(options = {}) {
     // origin (Migration 17): die Mitarbeiter-Oberfläche kennzeichnet einen Portal-Kommentar damit
     // mit dem WORT „über Kundenportal" (Befund 8) -- nicht nur über eine Farbe.
     t.comments = db.prepare("SELECT id, author, origin, body, body_folded AS bodyFolded, body_full IS NOT NULL AS hasFull, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
-      .map((c) => ({ ...c, hasFull: !!c.hasFull, internal: !!c.internal, authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
+      .map((c) => ({ ...c, hasFull: !!c.hasFull, internal: !!c.internal, fromCustomer: !c.internal && isCustomerComment(c, names), authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
+    // TK-01 (Design-Welle 5): steht als letzte öffentliche Nachricht eine des Kunden da, zeigt der Kopf der Akte
+    // „! Neue Antwort vom Kunden“, bis das Team öffentlich antwortet.
+    const lastPublic = [...t.comments].reverse().find((c) => !c.internal);
+    t.customerReplyAt = lastPublic && lastPublic.fromCustomer ? lastPublic.createdAt : null;
     t.tags = tagsForTickets([row.id]).get(row.id) || [];
     t.checklist = checklistFor(row.id, names);
     t.checklistDone = t.checklist.filter((i) => i.done).length;
@@ -4915,6 +4951,56 @@ function createApp(options = {}) {
     }
   });
 
+  // --- Papierkorb (Design-Welle 5) -------------------------------------------------------------------
+  // Recht „tickets.loeschen“ prüft lib/permissions.js (nicht im Standard; Admins haben jedes Recht), den
+  // Kundenkreis der Riegel (/api/tickets/:id, /api/ticket-trash als Liste mit req.scope). Ablehnende
+  // Prüfung in lib/ticket-trash.js validateDelete, bevor etwas geändert wird.
+  app.delete("/api/tickets/:id", (req, res) => {
+    const row = q.ticketAny.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
+    const bad = TRASH.validateDelete(db, row);
+    if (bad) return res.status(bad.status).json({ error: bad.error, blockers: bad.blockers });
+    TRASH.moveToTrash(db, row, { actor: authUser(req).username, addEvent });
+    return res.json({ ok: true, label: ticketLabel(row.number) });
+  });
+  app.post("/api/tickets/:id/restore", (req, res) => {
+    const row = q.ticketAny.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
+    const bad = TRASH.restore(db, row, { actor: authUser(req).username, addEvent });
+    if (bad) return res.status(bad.status).json({ error: bad.error });
+    return res.json({ ok: true, id: row.id, label: ticketLabel(row.number) });
+  });
+  app.post("/api/tickets/:id/purge", (req, res) => {
+    const row = q.ticketAny.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res, req.scope)) return undefined;
+    const bad = TRASH.purge(db, row, {
+      actor: authUser(req).username,
+      removeFile: (p) => {
+        try {
+          A.removeFile(ATTACHMENTS_DIR, p);
+        } catch (err) {
+          console.error("tickets: Anhangdatei konnte nach dem endgültigen Löschen nicht entfernt werden:", err.message);
+        }
+      },
+    });
+    if (bad) return res.status(bad.status).json({ error: bad.error });
+    return res.json({ ok: true, label: ticketLabel(row.number) });
+  });
+  app.get("/api/ticket-trash", (req, res) => {
+    const names = userDisplayNames();
+    const me = authUser(req).username;
+    const items = TRASH.listTrash(db, req.scope, { visible: (r) => PERMISSIONS.ticketVisible(req, r, me) }).map((r) => ({
+      id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status,
+      customerId: r.customer_id, customerName: r.customer_name,
+      deletedAt: r.deleted_at, deletedBy: r.deleted_by ? names.get(r.deleted_by) || r.deleted_by : "",
+      attachmentCount: r.attachment_count,
+    }));
+    res.json({ items });
+  });
+
   app.post("/api/tickets/:id/comments", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -5062,7 +5148,7 @@ function createApp(options = {}) {
     const now = Date.now();
     // Ohne „Alle Tickets sehen" nur sichtbare Tickets (lib/permissions.js) — sonst ließen sich fremde
     // Tickets über ihre Nummer blind ändern.
-    const invisible = ticketIds.filter((id) => !PERMISSIONS.ticketVisible(req, db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?").get(id), u.username));
+    const invisible = ticketIds.filter((id) => !PERMISSIONS.ticketVisible(req, db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ? AND deleted_at IS NULL").get(id), u.username));
     if (invisible.length) return res.status(404).json({ error: "Ticket nicht gefunden", ids: invisible });
 
     if (changes.customerId != null && !q.customer.get(changes.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -5079,7 +5165,7 @@ function createApp(options = {}) {
     // Tickets eines Kunden im Papierkorb sind für die Massenaktion nicht vorhanden — sie fehlen
     // dann in `rows` und die Aktion scheitert insgesamt, statt die Hälfte zu ändern.
     const rows = db
-      .prepare(`SELECT t.* FROM tickets t WHERE t.id IN (${ticketIds.map(() => "?").join(",")}) AND ${VIS.activeCustomerSql("t.customer_id", req.scope)}`)
+      .prepare(`SELECT t.* FROM tickets t WHERE t.id IN (${ticketIds.map(() => "?").join(",")}) AND t.deleted_at IS NULL AND ${VIS.activeCustomerSql("t.customer_id", req.scope)}`)
       .all(...ticketIds);
     if (rows.length !== ticketIds.length) {
       const found = new Set(rows.map((r) => r.id));
@@ -5864,7 +5950,7 @@ function createApp(options = {}) {
   function scopedNotifications(req, username) {
     if (req.scope.all) return { notifications: N.list(db, username), unread: N.unreadCount(db, username) };
     if (!username) return { notifications: [], unread: 0 };
-    const inScope = `EXISTS (SELECT 1 FROM tickets st WHERE st.id = n.ticket_id AND ${VIS.activeCustomerSql("st.customer_id", req.scope)})`;
+    const inScope = `EXISTS (SELECT 1 FROM tickets st WHERE st.id = n.ticket_id AND st.deleted_at IS NULL AND ${VIS.activeCustomerSql("st.customer_id", req.scope)})`;
     const notifications = N.list(db, username, { limit: 200 })
       .filter((r) => r.ticketId != null && req.scope.has((q.ticket.get(r.ticketId) || {}).customer_id))
       .slice(0, 50); // wie LIST_LIMIT in lib/notify.js
@@ -5898,7 +5984,7 @@ function createApp(options = {}) {
     const vis = PERMISSIONS.visibilityCondition(req, authUser(req).username);
     if (vis) { where.push(vis.sql); params.push(...vis.values); }
     const rows = db
-      .prepare(`SELECT e.*, t.number, t.title FROM time_entries e JOIN tickets t ON t.id = e.ticket_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY e.worked_on DESC, e.id DESC LIMIT 500`)
+      .prepare(`SELECT e.*, t.number, t.title FROM time_entries e JOIN tickets t ON t.id = e.ticket_id AND t.deleted_at IS NULL ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY e.worked_on DESC, e.id DESC LIMIT 500`)
       .all(...params);
     const names = userDisplayNames();
     const types = AT.typeMap(db);
@@ -5916,7 +6002,7 @@ function createApp(options = {}) {
     if (!username) return null;
     const row = db.prepare(
       `SELECT tt.username, tt.ticket_id AS ticketId, tt.started_at AS startedAt, t.number, t.title, t.customer_id
-         FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE tt.username = ?`
+         FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id AND t.deleted_at IS NULL WHERE tt.username = ?`
     ).get(username);
     if (!row || !scope.has(row.customer_id)) return null;
     return { ticketId: row.ticketId, startedAt: row.startedAt, number: row.number, label: ticketLabel(row.number), title: row.title, elapsedMs: Date.now() - row.startedAt };
@@ -6410,7 +6496,7 @@ function createApp(options = {}) {
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
     const rows = db.prepare(
       `SELECT l.id, l."trigger", l.outcome, l.detail_json, l.created_at, l.ticket_id, t.number AS ticket_number, t.title AS ticket_title
-         FROM automation_log l LEFT JOIN tickets t ON t.id = l.ticket_id WHERE l.automation_id = ? ORDER BY l.id DESC LIMIT ?`
+         FROM automation_log l LEFT JOIN tickets t ON t.id = l.ticket_id AND t.deleted_at IS NULL WHERE l.automation_id = ? ORDER BY l.id DESC LIMIT ?`
     ).all(row.id, limit);
     const pending = db.prepare("SELECT COUNT(*) AS n FROM automation_delayed WHERE automation_id = ?").get(row.id).n;
     res.json({
@@ -6441,7 +6527,7 @@ function createApp(options = {}) {
       if (RMM_RULES.isRmmTrigger(rule.trigger)) return res.status(400).json({ error: "Den Probelauf gibt es nur für Ticket-Regeln" });
     }
     const number = Number(String(b.ticket == null ? "" : b.ticket).replace(/\D+/g, ""));
-    const ticket = number ? db.prepare("SELECT * FROM tickets WHERE number = ?").get(number) : null;
+    const ticket = number ? db.prepare("SELECT * FROM tickets WHERE number = ? AND deleted_at IS NULL").get(number) : null;
     if (!ticket) return res.status(404).json({ error: "Ticket nicht gefunden (Nummer wie T-1001 oder 1001 angeben)" });
     const now = Date.now();
     const lastCustomerComment = db.prepare("SELECT body FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY id DESC LIMIT 1").get(ticket.id);
@@ -6714,7 +6800,7 @@ function createApp(options = {}) {
     const enabledAt = info && Number.isFinite(Number(info.enabledAt)) && info.enabledAt != null ? Number(info.enabledAt) : null;
     const rows = db.prepare(
       `SELECT id FROM tickets WHERE id IN (${ids.map(() => "?").join(",")})
-         AND (COALESCE(portal_hidden, 0) = 1 OR (COALESCE(portal_visible, 0) = 0 AND (? IS NULL OR created_at < ?)))`
+         AND (deleted_at IS NOT NULL OR COALESCE(portal_hidden, 0) = 1 OR (COALESCE(portal_visible, 0) = 0 AND (? IS NULL OR created_at < ?)))`
     ).all(...ids, enabledAt, enabledAt);
     return new Set(rows.map((r) => r.id));
   }
@@ -6838,15 +6924,15 @@ function createApp(options = {}) {
     // direkt in der Bedingung).
     const scopeCustomer = Number.isInteger(Number(req.query.customerId)) && Number(req.query.customerId) > 0 ? Number(req.query.customerId) : null;
     const visible = `${VIS.activeCustomerSql("t.customer_id", req.scope)}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}${PERMISSIONS.visibilitySqlInline(req, u.username)}`;
-    for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
-    const openRows = db.prepare(`SELECT t.*, c.name AS customer_name, tm.name AS team_name FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
+    for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE t.deleted_at IS NULL AND ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
+    const openRows = db.prepare(`SELECT t.*, c.name AS customer_name, tm.name AS team_name FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id WHERE t.deleted_at IS NULL AND t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
     const open = openRows.map((r) => ticketRow(r, now, names));
     const slaViolated = open.filter((t) => t.sla.worst === "verletzt");
     const slaSoon = open.filter((t) => t.sla.worst === "bald_faellig");
     const mine = open.filter((t) => t.assignee && t.assignee === u.username);
     const overdue = open.filter((t) => t.dueAt && t.dueAt < now);
     const unassigned = open.filter((t) => !t.assignee && !t.teamId);
-    const resolvedLast7 = db.prepare(`SELECT COUNT(*) AS n FROM tickets t WHERE resolved_at >= ? AND ${visible}`).get(now - 7 * 24 * 3600 * 1000).n;
+    const resolvedLast7 = db.prepare(`SELECT COUNT(*) AS n FROM tickets t WHERE resolved_at >= ? AND t.deleted_at IS NULL AND ${visible}`).get(now - 7 * 24 * 3600 * 1000).n;
     // Neu UND niemandem zugewiesen (weder Person noch Gruppe) — die Eingangsliste der Übersicht.
     const newUnassigned = open.filter((t) => t.status === "neu" && !t.assignee && !t.teamId);
     // „Heute erfasst": Minuten des Angemeldeten am heutigen Tag. `today` ist der Tag des Servers;
@@ -6865,7 +6951,7 @@ function createApp(options = {}) {
     const dayEnd = dayStart + 24 * 3600 * 1000;
     const todayPlannedCount = db.prepare(
       `SELECT COUNT(*) AS n FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
-        WHERE a.status = 'geplant' AND a.starts_at < ? AND a.ends_at > ? AND ${visible}`
+        WHERE a.status = 'geplant' AND a.starts_at < ? AND a.ends_at > ? AND t.deleted_at IS NULL AND ${visible}`
     ).get(dayEnd, dayStart).n;
     // SLA verletzt zuerst, dann bald fällig — beide in einer Liste, die dringendsten oben.
     const slaAttention = [...slaViolated, ...slaSoon.sort((a, b) => (a.sla.remainingMs ?? 0) - (b.sla.remainingMs ?? 0))];
@@ -7043,7 +7129,7 @@ function createApp(options = {}) {
   // nicht mehr — dieselbe 404 wie bei einem unbekannten Token.
   function ticketByPublicToken(token) {
     if (!token || token.length > 128) return null;
-    const row = db.prepare("SELECT * FROM tickets WHERE public_token = ?").get(token) || null;
+    const row = db.prepare("SELECT * FROM tickets WHERE public_token = ? AND deleted_at IS NULL").get(token) || null;
     if (!row || !VIS.isActiveCustomerId(db, row.customer_id)) return null;
     return row;
   }
@@ -7175,7 +7261,7 @@ function createApp(options = {}) {
       .prepare(
         `SELECT t.id, t.number, t.title, t.status FROM tickets t
           WHERE (t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
-            AND ${VIS.activeCustomerSql("t.customer_id", scope)}${visibleSql || ""}
+            AND t.deleted_at IS NULL AND ${VIS.activeCustomerSql("t.customer_id", scope)}${visibleSql || ""}
           ORDER BY t.updated_at DESC LIMIT 20`
       )
       .all(like, like, like, numeric);
@@ -7217,7 +7303,7 @@ function createApp(options = {}) {
     // und das Laden einzelner Tickets laufen durch dieselbe Sichtbarkeitsregel.
     const username = authUser(req).username;
     const visibleSql = PERMISSIONS.visibilitySqlInline(req, username);
-    const visibleRow = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
+    const visibleRow = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ? AND deleted_at IS NULL");
     // Kundenkreis (Spec 4.5): Kundenliste, Tickets, Suche und das Laden einzelner Tickets nur aus dem
     // Kreis des Nutzers. Vorgeschlagene Handlungen laufen danach über die normalen Routen (Riegel).
     const scope = req.scope;
@@ -7265,7 +7351,7 @@ function createApp(options = {}) {
     // dieses Ticket — die Mail landet stattdessen als neuer Vorgang beim Sammelkunden und damit
     // vor Augen, statt einen gelöschten Kunden stillschweigend weiterzuführen.
     findTicketByNumber: (number) => {
-      const row = db.prepare("SELECT * FROM tickets WHERE number = ?").get(number) || null;
+      const row = db.prepare("SELECT * FROM tickets WHERE number = ? AND deleted_at IS NULL").get(number) || null;
       return row && VIS.isActiveCustomerId(db, row.customer_id) ? row : null;
     },
     // Review 2026-09-24, Befund 3: "gehört der Absender zu diesem Ticket/Kunden?" -- Melder selbst,
