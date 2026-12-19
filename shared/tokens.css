@@ -4437,6 +4437,9 @@ main.page-work {
 }
 :root[data-theme="dark"] .work-nav-link[aria-current] { box-shadow: inset 2px 0 0 var(--accent); }
 .work-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Ein Hauptpunkt ohne Zusatzzeile bricht um, statt hinten abgeschnitten zu werden („RMM-Einstellungen (alle Kunden)“ verlor sonst gerade den
+   unterscheidenden Teil). Einträge mit .work-nav-meta (Zuletzt besucht, Favoriten) bleiben einzeilig. */
+.work-nav-link:not(:has(.work-nav-meta)) .work-nav-label { white-space: normal; overflow-wrap: anywhere; }
 .work-nav-meta { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-2xs); font-weight: var(--fw-normal); }
 /* Zahl am Eintrag: neutral (grau), die Bezeichnung steht daneben. `.is-danger` nur für das, was Aufmerksamkeit
    braucht (offene Alarme, gerissene SLA) — dort steht zusätzlich ein Zeichen (✕) in der Zahl, nie nur die Farbe.
