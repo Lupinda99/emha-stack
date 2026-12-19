@@ -3406,6 +3406,8 @@ async function renderTicketDetail(id) {
     titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,
     stripe: ticketRowState(t).cls,
     fav: `ticket:${t.id}`,
+    // Titel-Stift (Design-Welle 5): sichtbarer Weg zum Umbenennen neben Strg+Klick/F2 am Titel.
+    quick: can("tickets.bearbeiten") ? [{ id: "title-edit", label: "Titel bearbeiten", icon: EDIT_ICON }] : null,
     status: ticketStatusLineHtml(t),
     related: ticketRelatedHtml(t),
     // Gelöst: „Schließen“ ist der eine nächste Schritt und damit die Hauptaktion; sonst bleibt „Lösen“ zweitrangig
@@ -3893,6 +3895,7 @@ async function renderTicketDetail(id) {
   });
   document.getElementById("m-edit")?.addEventListener("click", () => openTicketDialog(t));
   // Eingeklappte Karte erst öffnen — sonst stünde das Eingabefeld unsichtbar im verborgenen Kartenkörper.
+  document.getElementById("title-edit")?.addEventListener("click", () => { const el = document.querySelector("h1 [data-inline=title]"); if (el) startInlineEdit(el); });
   document.getElementById("desc-edit")?.addEventListener("click", () => { window.stackFold.open("desc", view); const el = document.querySelector("[data-inline=description]"); if (el) startInlineEdit(el); });
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));

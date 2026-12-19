@@ -346,7 +346,8 @@ Breite scrollt jede Spalte für sich, der Kopf bleibt stehen; auf dem Handy steh
 untereinander.
 
 **Der Kopf** zeigt den Pfad (Service Desk › Umfang der zuletzt geöffneten Liste › T-1035), den
-Titel mit einem schmalen Streifen für den SLA-Zustand und dahinter den **Stern** (Favorit).
+Titel mit einem schmalen Streifen für den SLA-Zustand und dahinter den **Stern** (Favorit) und den
+**Stift**: er macht den Titel direkt im Kopf bearbeitbar (Enter speichert, Escape bricht ab).
 Darunter steht die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen nur
 der nächste Schritt (**Lösen**; bei einem gelösten Ticket **Schließen** als Hauptknopf, bei einem
 geschlossenen **Wieder öffnen**) und das Menü **Aktionen**. Dort stehen oben **Tätigkeit
