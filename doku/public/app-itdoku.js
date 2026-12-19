@@ -8,7 +8,7 @@ async function renderTemplates() {
   view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen …");
   const { templates } = await api("/api/device-templates");
   view.innerHTML = `
-    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.`, actions: `<button type="button" class="btn btn-primary" id="new-template-btn">${PLUS_ICON} Vorlage anlegen</button>`, })}
+    ${dokuSettingsHead("vorlagen", { introHtml: `Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist. Gängige Geräte liegen fertig in der Bibliothek.`, actions: `${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="library-template-btn">Aus Bibliothek …</button>` : ""}<button type="button" class="btn btn-primary" id="new-template-btn">${PLUS_ICON} Vorlage anlegen</button>`, })}
     <div class="list">
       ${
         templates.length === 0
@@ -21,7 +21,7 @@ async function renderTemplates() {
             <div class="name">${escapeHtml(t.name)}</div>
             <div class="meta">${TYPE_LABELS[t.type] || t.type} · ${t.height_u} HE · ${t.port_count} Ports${
                   t.sfp_port_count ? " + " + t.sfp_port_count + " SFP" : ""
-                }${t.poe ? " · PoE" : ""}</div>
+                }${t.poe ? " · PoE" : ""}${t.library_model && window.dokuRackLibrary.findModel(t.library_model) ? " · aus der Bibliothek" : ""}</div>
           </div>
           <div class="actions">${window.stackRowMenu.buttonHtml(`Aktionen für ${t.name}`)}</div>
         </div>
@@ -46,6 +46,9 @@ async function renderTemplates() {
       },
     },
   ]);
+  document.getElementById("library-template-btn")?.addEventListener("click", () => {
+    openRackLibraryPicker(templates, { onChange: renderTemplates });
+  });
   document.getElementById("new-template-btn").addEventListener("click", () => {
     openDialog(`
       <h2>Neue Vorlage</h2>

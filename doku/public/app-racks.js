@@ -752,6 +752,7 @@ async function openEditDeviceDialog(device, rack) {
         <div class="hint">Werden Ports weniger, fallen die obersten Nummern weg — hat einer davon eine Verbindung, lehnt der Server die Änderung ab und nennt die Ports.</div>
       </fieldset>
       ${rackDeviceExtraFieldsHtml("rn", device, rack)}
+      ${rackLibraryModelFieldHtml("rn", device)}
       ${
         inventoryItems
           ? `<label for="rn-inventory">Inventargerät <span class="muted">(optional)</span></label>
@@ -809,6 +810,7 @@ async function openEditDeviceDialog(device, rack) {
           poe: fd.get("poe") === "on",
           know_url: fd.get("know_url"),
           power_source: fd.get("power_source"),
+          library_model: fd.get("library_model") || "",
           ...rackDeviceExtraValues(fd),
         }),
       });
@@ -1333,7 +1335,9 @@ function openAddDeviceDialog(rack, devices, templates) {
       <label for="d-template">Aus Vorlage <span class="muted">(optional)</span></label>
       <select id="d-template">
         <option value="">— manuell eingeben —</option>
-        ${templates.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}
+        ${templates.length ? `<optgroup label="Eigene Vorlagen">${templates.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</optgroup>` : ""}
+        <optgroup label="Bibliothek (generische Modelle)">${window.dokuRackLibrary.MODELS.filter((m) => !templates.some((t) => t.library_model === m.id))
+          .map((m) => `<option value="lib:${m.id}">${escapeHtml(m.name)}</option>`).join("")}</optgroup>
       </select>
       <label for="d-name">Name</label>
       <input id="d-name" name="name" type="text" required autofocus placeholder="z.B. Switch Rack 1">
@@ -1397,8 +1401,17 @@ function openAddDeviceDialog(rack, devices, templates) {
   });
   togglePortlessFields(typeSelect, portsFieldset);
 
+  // Gewähltes Bibliotheksmodell (aus einer Vorlage mit Modell oder direkt aus der Bibliothek): wird
+  // mit dem Gerät gespeichert und bestimmt die Lage der Ports in der Ansicht.
+  let libraryModel = "";
   document.getElementById("d-template").addEventListener("change", (ev) => {
-    const t = templates.find((t) => String(t.id) === ev.target.value);
+    const LIB = window.dokuRackLibrary;
+    let t = templates.find((t) => String(t.id) === ev.target.value);
+    if (!t && ev.target.value.startsWith("lib:")) {
+      const m = LIB.findModel(ev.target.value.slice(4));
+      t = m ? LIB.toTemplateFields(m) : null;
+    }
+    libraryModel = t && t.library_model ? t.library_model : "";
     if (!t) return;
     document.getElementById("d-name").value = t.name;
     typeSelect.value = t.type;
@@ -1429,6 +1442,7 @@ function openAddDeviceDialog(rack, devices, templates) {
           sfp_port_count: portless ? 0 : fd.get("sfp_port_count"),
           poe: fd.get("poe") === "on",
           position_u: fd.get("position_u"),
+          ...(libraryModel ? { library_model: libraryModel } : {}),
           ...rackDeviceExtraValues(fd),
         }),
       });

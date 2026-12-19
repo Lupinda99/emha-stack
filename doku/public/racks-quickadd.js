@@ -8,6 +8,7 @@
 
 (function (root) {
   const M = typeof module !== "undefined" && module.exports ? require("./racks-model.js") : root.dokuRackModel;
+  const LIB = typeof module !== "undefined" && module.exports ? require("./racks-library.js") : root.dokuRackLibrary;
 
   // Gerätetyp im Schrank (server.js DEVICE_TYPES) aus dem Freitext „Gerätetyp" bzw. dem Namen eines
   // Inventargeräts. Nur ein Vorschlag — im Dialog änderbar.
@@ -30,9 +31,17 @@
     return `${n} HE`;
   }
 
+  // Art (Filter) eines Gerätetyps der App — für Inventar und Vorlagen ohne Bibliotheksmodell.
+  const CATEGORY_OF_TYPE = { switch: "switch", firewall: "firewall", router: "router", server: "server", ups: "usv", patchpanel: "patchpanel" };
+  const OWN_VENDOR = "eigene";
+  const KIND_RANK = { inventory: 0, template: 1, library: 2, manual: 3 };
+
   // Einträge für die Trefferliste. Inventargeräte zuerst (das sind die echten Geräte des Kunden),
-  // dann Vorlagen; innerhalb: Name beginnt mit dem Suchwort vor „enthält", dann alphabetisch.
-  function candidates(sources, query, limit = 30) {
+  // dann Vorlagen, dann — wenn `sources.library` übergeben wird — die Modelle der Bibliothek (nur die,
+  // zu denen es noch keine Vorlage gibt); innerhalb: Name beginnt mit dem Suchwort vor „enthält", dann
+  // alphabetisch. `filter`: { category, vendor } (Art und Hersteller; Hersteller „eigene" = alles,
+  // was nicht aus der Bibliothek kommt).
+  function candidates(sources, query, limit = 30, filter = {}) {
     const src = sources || {};
     const items = [];
     for (const g of src.inventory || []) {
@@ -50,10 +59,16 @@
         port_count: 0,
         sfp_port_count: 0,
         poe: false,
+        library_model: null,
+        category: CATEGORY_OF_TYPE[type] || "",
+        vendor: "",
         sub: ["Inventar", g.geraetetyp, g.ip_adresse].filter(Boolean).join(" · "),
       });
     }
+    const adopted = new Set();
     for (const t of src.templates || []) {
+      const lib = LIB && t.library_model ? LIB.findModel(t.library_model) : null;
+      if (lib) adopted.add(lib.id);
       items.push({
         kind: "template",
         key: `t${t.id}`,
@@ -67,7 +82,32 @@
         port_count: t.port_count || 0,
         sfp_port_count: t.sfp_port_count || 0,
         poe: !!t.poe,
+        library_model: lib ? lib.id : null,
+        category: lib ? lib.category : CATEGORY_OF_TYPE[t.type] || "",
+        vendor: lib ? lib.vendor : "",
         sub: ["Vorlage", TYPE_WORDS[t.type] || t.type, heOf(t.height_u || 1), t.power_w != null ? `${t.power_w} W` : ""].filter(Boolean).join(" · "),
+      });
+    }
+    for (const m of (LIB && src.library) || []) {
+      if (adopted.has(m.id)) continue;
+      const counts = LIB.modelCounts(m);
+      items.push({
+        kind: "library",
+        key: `l${m.id}`,
+        id: m.id,
+        name: m.name,
+        type: m.type,
+        height_u: m.height_u,
+        depth_mm: m.depth_mm,
+        power_w: m.power_w,
+        power_port_count: counts.power_port_count,
+        port_count: counts.port_count,
+        sfp_port_count: counts.sfp_port_count,
+        poe: m.poe,
+        library_model: m.id,
+        category: m.category,
+        vendor: m.vendor,
+        sub: ["Bibliothek", m.vendor, LIB.categoryLabel(m.category), LIB.sizeText(m), m.power_w != null ? `${m.power_w} W` : "", m.depth_mm ? `${m.depth_mm} mm tief` : ""].filter(Boolean).join(" · "),
       });
     }
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -78,14 +118,18 @@
       if (name.includes(tokens[0])) return 1;
       return 2;
     };
+    const wantCategory = (filter && filter.category) || "";
+    const wantVendor = (filter && filter.vendor) || "";
     return items
+      .filter((it) => !wantCategory || it.category === wantCategory)
+      .filter((it) => !wantVendor || (wantVendor === OWN_VENDOR ? it.vendor === "" : it.vendor === wantVendor))
       .filter((it) => {
         if (!tokens.length) return true;
         const hay = `${it.name} ${it.sub} ${TYPE_WORDS[it.type] || ""}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
       })
       .map((it) => ({ it, r: rank(it) }))
-      .sort((a, b) => a.r - b.r || (a.it.kind === b.it.kind ? 0 : a.it.kind === "inventory" ? -1 : 1) || a.it.name.localeCompare(b.it.name, "de"))
+      .sort((a, b) => a.r - b.r || KIND_RANK[a.it.kind] - KIND_RANK[b.it.kind] || a.it.name.localeCompare(b.it.name, "de"))
       .slice(0, limit)
       .map((x) => x.it);
   }
@@ -160,10 +204,11 @@
     if (cand.depth_mm != null) body.depth_mm = cand.depth_mm;
     if (cand.power_w != null) body.power_w = cand.power_w;
     if (cand.kind === "inventory") body.general_device_id = cand.id;
+    if (cand.library_model) body.library_model = cand.library_model;
     return body;
   }
 
-  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, TYPE_WORDS };
+  const api = { guessType, candidates, manualCandidate, previewAt, previewRows, requestBody, TYPE_WORDS, OWN_VENDOR };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuRackQuickAdd = api;
 })(typeof window !== "undefined" ? window : globalThis);

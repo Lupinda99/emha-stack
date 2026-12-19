@@ -9,10 +9,10 @@
 async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
   const Q = window.dokuRackQuickAdd;
   const M = window.dokuRackModel;
-  let sources = { templates: [], inventory: [] };
+  let sources = { templates: [], inventory: [], library: window.dokuRackLibrary.MODELS };
   let loadError = "";
   try {
-    sources = await api(`/api/racks/${rack.id}/quick-add`);
+    sources = { ...(await api(`/api/racks/${rack.id}/quick-add`)), library: window.dokuRackLibrary.MODELS };
   } catch (err) {
     loadError = err.message;
   }
@@ -25,9 +25,10 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
       <div class="field">
         <label for="qa-search">Vorlage, Inventargerät oder neuer Name</label>
         <input id="qa-search" type="search" autocomplete="off" placeholder="z.B. Switch" aria-describedby="qa-search-hint" aria-controls="qa-results">
-        <span class="hint" id="qa-search-hint">Sucht in den Gerätevorlagen und in den Inventargeräten dieses Kunden, die noch in keinem Schrank stecken. Enter nimmt den ersten Treffer.</span>
+        <span class="hint" id="qa-search-hint">Sucht in den Inventargeräten dieses Kunden, die noch in keinem Schrank stecken, in den Gerätevorlagen und in der Modellbibliothek. Enter nimmt den ersten Treffer.</span>
       </div>
       ${loadError ? `<p class="field-error">Vorlagen und Inventar konnten nicht geladen werden: ${escapeHtml(loadError)} Ein neues Gerät lässt sich trotzdem anlegen.</p>` : ""}
+      ${rackLibraryFilterHtml("qa-f", { withOwn: true })}
       <div id="qa-results" class="list rack-qa-results" aria-label="Treffer"></div>
       <fieldset id="qa-choice" class="fieldset-plain" hidden>
         <legend id="qa-choice-legend">Auswahl</legend>
@@ -82,7 +83,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
 
   function renderHits() {
     const q = search.value.trim();
-    hits = Q.candidates(sources, q, 25);
+    hits = Q.candidates(sources, q, 60, rackLibraryFilterValue("qa-f"));
     // Ein eigener Name ist immer möglich — als letzter Treffer, damit Enter zuerst Vorhandenes nimmt.
     if (q && !hits.some((h) => h.name.toLowerCase() === q.toLowerCase())) hits.push(Q.manualCandidate(q));
     results.innerHTML = hits.length
@@ -94,7 +95,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
             </button>`
           )
           .join("")
-      : `<p class="muted">Noch keine Vorlagen und kein freies Inventargerät — tippe einen Namen für ein neues Gerät.</p>`;
+      : `<p class="muted">Nichts gefunden — Filter lockern oder einen Namen für ein neues Gerät tippen.</p>`;
   }
 
   function choose(hit) {
@@ -151,6 +152,7 @@ async function openRackQuickAdd(rack, devices, { positionU, side, onDone }) {
     if (btn) choose(hits[Number(btn.dataset.hit)]);
   });
   search.addEventListener("input", renderHits);
+  ["qa-f-cat", "qa-f-vendor"].forEach((id) => document.getElementById(id).addEventListener("change", renderHits));
   search.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {
       ev.preventDefault();

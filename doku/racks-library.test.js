@@ -252,3 +252,79 @@ test("Modellkennung: fehlend = unverändert, leer = ohne Modell, unbekannt wird 
     assert.ok(L.modelIdFrom({ library_model: bad }, null).error, String(bad));
   }
 });
+
+// --- Schnell-Hinzufügen mit Bibliothek -------------------------------------------------------
+
+const Q = require("./public/racks-quickadd");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const quickSources = {
+  templates: [
+    { id: 1, name: "Mein Core-Switch", type: "switch", height_u: 1, port_count: 24, sfp_port_count: 4, poe: true, depth_mm: 300, power_w: 90, power_port_count: 1, library_model: "generic-switch-24-poe" },
+    { id: 2, name: "Eigene Vorlage ohne Modell", type: "server", height_u: 2, port_count: 2 },
+  ],
+  inventory: [{ id: 10, name: "fw-zentrale", geraetetyp: "Firewall", ip_adresse: "" }],
+  library: L.MODELS,
+};
+
+test("Schnell-Hinzufügen: Bibliothek erscheint nur, wenn sie übergeben wird; Reihenfolge Inventar, Vorlage, Modell", () => {
+  const ohne = Q.candidates({ ...quickSources, library: undefined }, "", 200);
+  assert.deepEqual(ohne.map((c) => c.kind), ["inventory", "template", "template"]);
+  const mit = Q.candidates(quickSources, "", 200);
+  assert.deepEqual(mit.slice(0, 3).map((c) => c.kind), ["inventory", "template", "template"]);
+  assert.ok(mit.slice(3).every((c) => c.kind === "library"));
+  // Ein Modell, zu dem es schon eine Vorlage gibt, steht nicht doppelt da.
+  assert.ok(!mit.some((c) => c.key === "lgeneric-switch-24-poe"));
+  assert.equal(mit.length, 3 + L.MODELS.length - 1);
+});
+
+test("Schnell-Hinzufügen: Filter nach Art und Hersteller, Suche über Maße und Besonderheiten", () => {
+  const keys = (q, filter) => Q.candidates(quickSources, q, 200, filter).map((c) => c.key);
+  assert.ok(keys("", { category: "usv" }).every((k) => k.startsWith("lgeneric-usv")));
+  assert.deepEqual(keys("", { category: "firewall" })[0], "g10", "Inventar-Firewall (Typ geraten) kommt mit");
+  assert.ok(keys("", { category: "switch" }).includes("t1"), "Vorlage mit Modell hat die Art des Modells");
+  assert.ok(keys("", { category: "server" }).includes("t2"), "Vorlage ohne Modell: Art aus dem Typ");
+  assert.deepEqual(keys("", { vendor: Q.OWN_VENDOR }), ["g10", "t2"], "Eigene = nicht aus der Bibliothek");
+  assert.ok(!keys("", { vendor: L.VENDOR }).includes("g10"));
+  assert.ok(keys("", { vendor: L.VENDOR }).includes("t1"), "Vorlage aus der Bibliothek zählt zum Hersteller des Modells");
+  assert.deepEqual(keys("48 poe", { category: "switch" }), ["lgeneric-switch-48-poe"]);
+  assert.deepEqual(keys("halbe breite", { category: "router" }), ["lgeneric-router-lte-half"]);
+  assert.deepEqual(keys("gibtsnicht"), []);
+});
+
+test("Schnell-Hinzufügen: Anfragerumpf eines Modells trägt Maße, Ports, Leistung und Kennung", () => {
+  const cand = Q.candidates(quickSources, "server", 200).find((c) => c.key === "lgeneric-server-2u");
+  assert.equal(cand.kind, "library");
+  const b = Q.requestBody(cand, { name: "HV-01", positionU: 4, side: "front" });
+  assert.deepEqual(b, {
+    name: "HV-01", type: "server", position_u: 4, height_u: 2, mount_side: "front",
+    port_count: 5, sfp_port_count: 2, poe: false, power_port_count: 2, depth_mm: 700, power_w: 450, library_model: "generic-server-2u",
+  });
+  assert.ok(!("general_device_id" in b));
+  // Eine Vorlage mit Modell reicht das Modell weiter, eine ohne nicht.
+  const [tpl] = Q.candidates(quickSources, "Mein Core");
+  assert.equal(Q.requestBody(tpl, { name: "Core", positionU: 1 }).library_model, "generic-switch-24-poe");
+  const [alt] = Q.candidates(quickSources, "Eigene Vorlage");
+  assert.ok(!("library_model" in Q.requestBody(alt, { name: "X", positionU: 1 })));
+  // Die Vorschau am Zielplatz benutzt Tiefe und Höhe des Modells.
+  const p = Q.previewAt(cand, { devices: [], rackHeight: 4, rackDepth: 600, side: "front", positionU: 1 });
+  assert.equal(p.fits, false);
+  assert.match(p.message, /700 mm/);
+});
+
+test("Oberfläche: Bibliothek geladen, im Schnell-Hinzufügen und auf der Vorlagenseite verdrahtet", () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8");
+  const html = read("public/index.html");
+  const order = ["racks-model.js", "racks-library.js", "racks-quickadd.js", "racks-quickadd-ui.js", "racks-library-ui.js", "app-racks.js"].map((f) => html.indexOf(`/${f}?v=__BUILD__`));
+  assert.ok(order.every((i) => i > 0), "Skript fehlt in index.html");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "Ladereihenfolge");
+  const qa = read("public/racks-quickadd-ui.js");
+  assert.match(qa, /rackLibraryFilterHtml\("qa-f"/);
+  assert.match(qa, /library: window\.dokuRackLibrary\.MODELS/);
+  assert.match(read("public/app-itdoku.js"), /openRackLibraryPicker\(templates/);
+  const ui = read("public/racks-library-ui.js");
+  assert.doesNotMatch(ui, /onclick=|<script|alert\(|confirm\(|prompt\(/);
+  assert.match(ui, /\/api\/device-templates/);
+  assert.match(ui, /aria-live="polite"/);
+});
