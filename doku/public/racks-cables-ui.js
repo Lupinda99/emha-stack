@@ -99,7 +99,7 @@ function drawRackCables(rack, devices, connections, { onOpen }) {
     const otherId = a ? c.port_b_id : c.port_a_id;
     const inRack = deviceOfPort.get(otherId);
     const text = inRack
-      ? `${M.SIDE_LABELS[M.portFace(inRack.d, inRack.p)]}: ${inRack.d.name}, ${M.portDisplay(inRack.p, inRack.d)}`
+      ? `${M.SIDE_LABELS[window.dokuRackLibrary.portRackFace(inRack.d, inRack.p)]}: ${inRack.d.name}, ${M.portDisplay(inRack.p, inRack.d)}`
       : rackPeerText(localId) || "anderer Schrank";
     cables.push({ id: c.id, purpose, a: local, b: null, target: { text: `→ ${text}`, group: local.deviceId, top: local.top, bottom: local.bottom } });
   }

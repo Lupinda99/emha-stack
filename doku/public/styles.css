@@ -489,6 +489,7 @@
   justify-content: center;
   line-height: 1.15;
   overflow: hidden;
+  position: relative;
 }
 /* Die Beschriftung unter der Portnummer (Spec Runde 3 §5.2). Sie wird gekürzt — der volle Text
    steht im `title` und in der Kabelliste. */
@@ -549,6 +550,34 @@
 .port.power { border-radius: 50%; }
 .port-rows-power { margin-left: auto; }
 .port-divider { width: 1px; align-self: stretch; background: var(--border); flex-shrink: 0; }
+
+/* Belegt (Stufe 2): neben der Füllfarbe ein „•" in der Ecke — der Zustand steht nie nur in der Farbe
+   (zusätzlich im title als Wort „verbunden"). */
+.port.connected::after {
+  content: "•";
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  font-size: 10px;
+  line-height: 1;
+}
+.rack-body.compact .port.connected::after { right: 1px; bottom: -2px; font-size: 8px; }
+
+/* Port-Plätze (Schrank Stufe 2): ein Gerät mit Bibliotheksmodell zeigt seine Ports an der Stelle, an
+   der sie am Gerät sitzen. Die Blende ist das Bezugsrechteck, --px/--py sind der Mittelpunkt, --pw/--ph
+   die Größe als Anteil davon (racks-library.js portPositions). Größer als die Rastermaße (--port-w/-h)
+   werden die Kästchen nie. Die Kabel messen die Ports aus und enden daher an genau diesen Plätzen. */
+.port-area.is-layout { display: block; position: relative; padding: 0; }
+.port.is-placed {
+  position: absolute;
+  left: calc(var(--px) * 100%);
+  top: calc(var(--py) * 100%);
+  width: min(var(--port-w, 22px), calc(var(--pw) * 100%));
+  height: min(var(--port-h, 22px), calc(var(--ph) * 100%));
+  transform: translate(-50%, -50%);
+}
+.rack-lib-filter { margin-top: var(--space-2); }
+.rack-lib-results { max-height: 22rem; }
 
 /* --- Verbindungsübersicht neben dem Schrank ------------------------------
    stretch statt flex-start: bei einem niedrigen Schrank blieb sonst unter der

@@ -19,10 +19,11 @@ test("Adresse merkt die Ansicht: ?seite=hinten wird gelesen und beim Umschalten 
 
 test("Schrankansicht: andere Seite angedeutet, nur zugewandte Ports, Geräte der Seite voll", () => {
   const src = read("public/app-racks.js");
-  assert.match(src, /ghostDevices\.map\(\(d\) => renderDevice\(d, connections, rack, false, \{ ghost: true, ports: facing\(d\) \}\)\)/);
+  assert.match(src, /ghostDevices\.map\(\(d\) => renderDevice\(d, connections, rack, false, \{ ghost: true, ports: facing\(d\), layout: layouts\.get\(d\.id\), face: side \}\)\)/);
   assert.match(src, /shownDevices\.map\(\(d\) => renderDevice\(/);
   assert.ok(src.indexOf("ghostDevices.map(") < src.indexOf("shownDevices.map("), "angedeutete Geräte liegen unter den vollen");
-  assert.match(src, /RM\.portFace\(d, p\) === side/);
+  // Seit Stufe 2 entscheidet portPositions (ohne Modell dieselbe Regel wie RM.portFace, getestet in racks-library.test.js).
+  assert.match(src, /pl\.rackFace === side/);
   assert.match(src, /von vorn eingebaut/);
   assert.match(src, /Strom " \+ displayLabel\.slice\(1\)/, "Stromanschluss im title als Wort");
   const css = read("public/styles.css");

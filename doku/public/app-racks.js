@@ -417,7 +417,17 @@ function renderRackView(rack, devices, connections, templates) {
   const side = rackViewSide;
   const shownDevices = devices.filter((d) => RM.sideOf(d) === side);
   const ghostDevices = devices.filter((d) => RM.sideOf(d) !== side);
-  const facing = (d) => d.ports.filter((p) => RM.portFace(d, p) === side);
+  // Port-Plätze (Stufe 2): jedes Gerät bekommt seine Lage je Port — nach Bibliotheksmodell, sonst als
+  // Ersatzraster (racks-library.js). Welche Ports auf die gezeigte Seite zeigen, entscheidet dasselbe
+  // Ergebnis; ohne Modell ist das genau die Regel aus Stufe 1 (portFace in racks-model.js).
+  const LIB = window.dokuRackLibrary;
+  const layouts = new Map(devices.map((d) => [d.id, LIB.portPositions(d)]));
+  const isLayout = (d) => layouts.get(d.id).source === "library";
+  const placedOnSide = (d) => layouts.get(d.id).ports.filter((pl) => pl.rackFace === side);
+  const facing = (d) => {
+    const ids = new Set(placedOnSide(d).map((pl) => pl.portId));
+    return d.ports.filter((p) => ids.has(p.id));
+  };
   const typesUsed = [...new Set(devices.map((d) => d.type))];
   setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
   // Real 1U hardware with >24 ports (e.g. a 48-port switch) is physically two rows of ports, not
@@ -432,10 +442,13 @@ function renderRackView(rack, devices, connections, templates) {
   // Beschriftung nur im `title` — dort ist keine zweite Zeile mehr übrig. Die Zahlen hier und die
   // in styles.css (--port-w) gehören zusammen.
   const compact = rackCompactEnabled();
-  const deviceHasLabels = (d) => !compact && d.ports.some((p) => p.label);
+  // Geräte mit Modell zeigen die Beschriftung nur im Tooltip und in der Kabelliste: ihre zwei Portreihen
+  // haben in einer HE keine Zeile für den Text.
+  const deviceHasLabels = (d) => !compact && !isLayout(d) && d.ports.some((p) => p.label);
   const portStepFor = (d) => (compact ? 20 : deviceHasLabels(d) ? 46 : 24);
   const u = rackUnitPx();
   const rowWidth = (d) => {
+    if (isLayout(d)) return 12 + LIB.layoutMinWidth(placedOnSide(d), portStepFor(d));
     const ports = facing(d);
     const n = (kind) => ports.filter((p) => p.kind === kind).length;
     const rj45 = ports.length - n("sfp") - n("power");
@@ -503,8 +516,8 @@ function renderRackView(rack, devices, connections, templates) {
     rack.height_u * u
   }px; width:${bodyWidth}px">
           ${rackSlotsHtml(rack, devices, side)}
-          ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d) })).join("")}
-          ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d) })).join("")}
+          ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d), layout: layouts.get(d.id), face: side })).join("")}
+          ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d), layout: layouts.get(d.id), face: side })).join("")}
         </div>
       </div>
       <div class="device-summary">
@@ -942,7 +955,9 @@ async function printDeviceLabel(deviceId) {
 }
 
 // `opts.ports`: die Ports, die zur gezeigten Seite zeigen (Stufe 1, racks-model.js portFace);
-// `opts.ghost`: Gerät der anderen Seite, nur angedeutet (nicht ziehbar, nur seine Ports klickbar).
+// `opts.ghost`: Gerät der anderen Seite, nur angedeutet (nicht ziehbar, nur seine Ports klickbar);
+// `opts.layout` + `opts.face`: Port-Plätze (racks-library.js portPositions) und gezeigte Schrankseite —
+// hat das Gerät ein Bibliotheksmodell, sitzen die Ports an ihren Plätzen statt in Reihen (Stufe 2).
 function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const u = rackUnitPx();
   const top = (device.position_u - 1) * u;
@@ -956,14 +971,15 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const visiblePower = powerPorts.filter((p) => visiblePorts.includes(p));
   const sideWord = window.dokuRackModel.SIDE_LABELS[window.dokuRackModel.sideOf(device)];
 
-  function portButton(p, displayLabel) {
+  function portButton(p, displayLabel, placed) {
     const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
     const isPending = !conn && p.id === pendingPortId;
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", conn ? "connected" : isPending ? "pending" : ""]
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", placed ? "is-placed" : "", conn ? "connected" : isPending ? "pending" : ""]
       .filter(Boolean)
       .join(" ");
-    const kindLabel =
+    const kindWord =
       p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : p.kind === "power" ? "Strom " + displayLabel.slice(1) : "Port " + displayLabel;
+    const kindLabel = placed && placed.group ? `${kindWord} (${placed.group})` : kindWord;
     const vlanInfo = conn
       ? conn.trunk
         ? `Trunk, native ${conn.vlan || "—"}${conn.tagged_vlans ? ", getaggt " + conn.tagged_vlans : ""}`
@@ -981,7 +997,9 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
       : isPending
       ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — Startpunkt, jetzt Zielport wählen (Esc bricht ab)`
       : `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — frei`;
-    const style = vlanColorMode && conn && conn.vlan ? ` style="background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}"` : "";
+    const vlanStyle = vlanColorMode && conn && conn.vlan ? `background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}` : "";
+    const styleAttr = [placed ? placed.place : "", vlanStyle].filter(Boolean).join(";");
+    const style = styleAttr ? ` style="${styleAttr}"` : "";
     // Die Beschriftung steht unter der Nummer (Spec §5.2) und wird per text-overflow gekürzt; im
     // Kompakt-Modus bleibt sie im title, weil in 44 px HE keine zweite Zeile mehr Platz hat.
     const labelLine = showPortLabels
@@ -1056,7 +1074,9 @@ function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
         }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen">${stackIcon("more", 13)}</button>
       </div>
       ${
-        visiblePorts.length > 0
+        visiblePorts.length > 0 && opts.layout && opts.layout.source === "library"
+          ? `<div class="port-area is-layout">${rackLibraryPortsHtml(device, opts.layout, opts.face, portButton)}</div>`
+          : visiblePorts.length > 0
           ? `<div class="port-area">
                ${rj45Html ? `<div class="port-rows">${rj45Html}</div>` : ""}
                ${sfpHtml ? `${rj45Html ? `<div class="port-divider"></div>` : ""}<div class="port-rows">${sfpHtml}</div>` : ""}

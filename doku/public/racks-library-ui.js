@@ -137,7 +137,7 @@ function rackLibraryPortsHtml(device, layout, face, portButton) {
       const port = byId.get(pl.portId);
       if (!port) return "";
       const label = pl.kind === "sfp" ? `S${pl.index + 1}` : pl.kind === "power" ? `P${pl.index + 1}` : String(pl.portNumber);
-      const place = `--px:${pl.x};--py:${pl.y}`;
+      const place = `--px:${pl.x};--py:${pl.y};--pw:${pl.w};--ph:${pl.h}`;
       return portButton(port, label, { place, group: pl.groupLabel });
     })
     .join("");
