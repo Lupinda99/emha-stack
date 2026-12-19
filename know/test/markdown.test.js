@@ -61,8 +61,8 @@ test("renderMarkdown: \"#\" im Text wird zu h2 abgestuft, \"##\" zu h3, tiefer z
   const out = renderMarkdown(src);
   assert.match(out, /<h2 class="md-heading">Vorbereitung<\/h2>/);
   assert.match(out, /<p>Text<\/p>/);
-  assert.match(out, /<h3 class="md-heading">Details<\/h3>/);
-  assert.match(out, /<h4 class="md-heading">Ganz tief<\/h4>/);
+  assert.match(out, /<h3 class="md-heading is-sub">Details<\/h3>/);
+  assert.match(out, /<h4 class="md-heading is-sub">Ganz tief<\/h4>/);
   assert.ok(!/<h1/.test(out));
   assert.equal(src.split("\n")[0], "# Vorbereitung");
 });

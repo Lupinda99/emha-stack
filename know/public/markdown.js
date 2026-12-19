@@ -96,7 +96,7 @@ function renderMarkdown(text, opts) {
     const heading = MD_HEADING_RE.exec(line);
     if (heading) {
       const level = mdHeadingLevel(heading[1]);
-      parts.push(`<h${level} class="md-heading">${renderInlineMd(heading[2].replace(/[ \t]+#+$/, ""), opts)}</h${level}>`);
+      parts.push(`<h${level} class="md-heading${level > 2 ? " is-sub" : ""}">${renderInlineMd(heading[2].replace(/[ \t]+#+$/, ""), opts)}</h${level}>`);
       i++;
       continue;
     }
