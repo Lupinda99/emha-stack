@@ -319,12 +319,12 @@ Höheneinheit teilen, wenn eines vorn und eines hinten sitzt und ihre Tiefen zus
 passen; fehlt eine Tiefe, wird nur die Seite geprüft.
 
 Eine **Steckdosenleiste** legst du als Gerät vom Typ „Sonstiges“ mit Stromanschlüssen und ohne
-Ports an. Die Dosen zeigen zu der Seite, auf der sie eingebaut ist.
+Ports an. Die Dosen zeigen zu der Seite, auf der sie eingebaut ist. Liegt in der **Rückansicht** auf derselben Höheneinheit ein hinten eingebautes Gerät (z. B. die Steckdosenleiste) vor den Netzteil-Anschlüssen eines vorn eingebauten Servers, erreichst du diese Anschlüsse über das Menü **⋯** der Steckdosenleiste: „Anschlüsse von „Server“ (vorn eingebaut) …“ listet sie mit Zustand auf und öffnet die Verbindung bzw. wählt den Anschluss als Startpunkt.
 
 ## Gerät schnell einbauen
 
 Fahre über eine freie Höheneinheit oder gehe mit der Tabulatortaste hinein (Pfeiltasten wechseln die
-Höheneinheit) und wähle sie mit Klick oder Enter. Im Dialog suchst du in den Geräten des Kunden, die noch in keinem Schrank stehen, in den
+Höheneinheit) und wähle sie mit Klick oder Enter. Per Tastatur kommst du mit **Tab** zuerst auf die Sprungmarke „Zu den freien Höheneinheiten springen“ (sie erscheint erst bei Fokus; davor steht nur „Zum Hauptinhalt“), **Enter** setzt den Fokus in die Spalte der freien Höheneinheiten. Die Spalte ist **ein einziger Tab-Stopp**: Pfeil hoch und runter wechseln die Höheneinheit, **Enter** öffnet das Schnell-Hinzufügen, **Tab** verlässt die Spalte wieder. Ein frisch angelegter Schrank öffnet leer mit dem Hinweis „Freie HE anklicken …“ und dem Fokus auf der ersten freien Höheneinheit. Im Dialog suchst du in den Geräten des Kunden, die noch in keinem Schrank stehen, in den
 Gerätevorlagen und in der Modellbibliothek. Die Vorschau sagt sofort, ob das Gerät
 an dieser Stelle passt („✓ Passt: HE 3–4, vorn.“) oder woran es scheitert („✕ Passt nicht: …“).
 Ein Gerät aus dem Bestand wird beim Einbauen gleich mit seinem Eintrag verknüpft.
@@ -376,12 +376,13 @@ bei Ausfall eines Kreises der andere alles trägt.
 ## 3D-Ansicht
 
 Neben **Vorderseite** und **Rückseite** gibt es den dritten Reiter **3D**. Er zeigt denselben Schrank
-räumlich: Rahmen mit Höheneinheiten, jedes Gerät als Quader in seiner Höhe und Tiefe, Vorderseite und
-Rückseite mit Beschriftung und Ports (belegte Ports mit Punkt), die Kabel entlang der seitlichen
+räumlich: Rahmen mit Schienen, Lochraster und Höheneinheiten, jedes Gerät als Quader mit abgeflachten Kanten in seiner Höhe und Tiefe (Gehäuse in einem gedeckten Ton je Geräteart, die Frontblende dunkler mit dem Namen; ist die Blende zu schmal, wird die Schrift kleiner und zuletzt mit „…“ gekürzt), Vorderseite und
+Rückseite mit Buchsen (frei = hohle Mulde, belegt = gefüllt in der Farbe des Kabelzwecks mit Punkt), die Kabel als runde Röhren entlang der seitlichen
 Kabelwege. 3D ist nur eine Ansicht: bearbeitet wird weiter in 2D, alles, was die Szene zeigt, steht
 auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
 
-- **Blickrichtung**: Iso, Vorn, Hinten, Seite und Oben über die Knöpfe über der Szene. Ziehen mit der
+- **Ausschnitt**: Die Szene passt sich zuerst genau auf den **bestückten Bereich** ein, wenn der deutlich kleiner ist als der Schrank; **Ganzer Schrank** zeigt den ganzen Rahmen (die Knöpfe erscheinen nur, wenn der Unterschied etwas bringt).
+- **Blickrichtung**: Iso, Vorn, Hinten, Seite und Oben über die Knöpfe über der Szene. In „Oben“ stehen die Namen aufrecht auf den Oberseiten der Geräte. Ziehen mit der
   Maus dreht, das Mausrad zoomt, Ziehen mit der rechten Taste verschiebt (am Handy: ein Finger dreht,
   zwei Finger zoomen und verschieben). Die Adresse merkt sich die Ansicht (`?seite=3d`, dazu
   `&blick=front` usw.).
@@ -393,8 +394,8 @@ auch in der **Geräteliste** und der **Kabelliste** neben der Szene.
   Fokus auf das Gerät bzw. den Port; **Verbindung ansehen** öffnet bei einem Kabel die Verbindung.
 - **Kabel nach Zweck**: Die Legende über der Szene ist dieselbe wie in 2D und blendet Zwecke ein
   und aus. Der Zweck steht wie in 2D mehrfach da: Farbe, Strichmuster (durchgezogen, gestrichelt,
-  gepunktet …) und Kurzzeichen in der Liste und der Auswahlleiste. Kabel nach außerhalb enden als
-  Stummel mit einem kleinen Block.
+  gepunktet …) und Kurzzeichen: eine kleine Marke mit dem Kurzzeichen sitzt am Kabel, dazu steht es in der Liste und der Auswahlleiste. Kabel nach außerhalb enden als
+  Stummel mit einem dickeren Ende. Das gewählte Gerät bekommt eine kräftige Umrisslinie.
 - **Maße**: Die Geräte stehen mit ihrer Einbautiefe im Schrank, vorn eingebaute an der vorderen
   Schiene, hinten eingebaute an der hinteren. Fehlt die Tiefe, nimmt die Ansicht 350 mm für das
   Gerät und 1000 mm für den Schrank an und sagt es; unter **Schrank bearbeiten** und im
