@@ -400,9 +400,9 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
             .join(" · ");
           return `<div class="list-row">
             <div>
-              <div class="name">${escapeHtml(a.device.name)} Port ${a.port.port_number} ↔ ${escapeHtml(
+              <div class="name">${escapeHtml(a.device.name)} ${escapeHtml(window.dokuRackModel.portDisplay(a.port, a.device))} ↔ ${escapeHtml(
             b.device.name
-          )} Port ${b.port.port_number}</div>
+          )} ${escapeHtml(window.dokuRackModel.portDisplay(b.port, b.device))}</div>
               ${meta ? `<div class="meta">${meta}</div>` : ""}
             </div>
             <button type="button" class="btn btn-danger" data-disconnect-id="${c.id}">Trennen</button>
@@ -441,7 +441,7 @@ function rackHintHtml(pendingInfo) {
     return `<p class="muted no-print">Klick auf einen freien Port markiert ihn als Startpunkt, Klick auf einen zweiten freien Port verbindet beide. Klick auf einen belegten Port zeigt die Verbindung. Geräte lassen sich per Drag &amp; Drop verschieben.</p>`;
   }
   return `<p class="muted no-print rack-hint-pending" role="status" aria-live="polite">
-    › Startpunkt: <strong>${escapeHtml(pendingInfo.device.name)}, Port ${pendingInfo.port.port_number}</strong> —
+    › Startpunkt: <strong>${escapeHtml(pendingInfo.device.name)}, ${escapeHtml(window.dokuRackModel.portDisplay(pendingInfo.port, pendingInfo.device))}</strong> —
     jetzt Zielport wählen. Esc oder Klick auf den Startport bricht ab.
     <button type="button" class="btn btn-ghost btn-sm" id="rack-hint-cross">Gegenstelle in anderem Schrank…</button>
     <button type="button" class="btn btn-ghost btn-sm" id="rack-hint-cancel">Abbrechen</button>
@@ -1204,7 +1204,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       <h3>Beschriftung</h3>
       ${rackPortLabelFieldHtml(
         "pl-a",
-        `Diese Seite (Port ${found.port.port_number})`,
+        `Diese Seite (${window.dokuRackModel.portDisplay(found.port, found.device)})`,
         found.port.label || "",
         meState.canWrite
       )}
@@ -1213,7 +1213,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
           ? rackPortLabelFieldHtml(
               "pl-b",
               other
-                ? `Gegenstelle (Port ${other.port.port_number})`
+                ? `Gegenstelle (${window.dokuRackModel.portDisplay(other.port, other.device)})`
                 : `Gegenstelle (${peer.rack} / ${peer.device}, Port ${peer.port})`,
               otherLabel,
               meState.canWrite
@@ -1342,10 +1342,10 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
       meState.canWrite
         ? `<hr>
     <h3>Beschriftung</h3>
-    ${rackPortLabelFieldHtml("cl-a", `Diese Seite (Port ${aFound.port.port_number})`, aFound.port.label || "", true)}
+    ${rackPortLabelFieldHtml("cl-a", `Diese Seite (${RM.portDisplay(aFound.port, aFound.device)})`, aFound.port.label || "", true)}
     ${rackPortLabelFieldHtml(
       "cl-b",
-      bFound ? `Gegenstelle (Port ${bFound.port.port_number})` : "Gegenstelle",
+      bFound ? `Gegenstelle (${RM.portDisplay(bFound.port, bFound.device)})` : "Gegenstelle",
       bFound ? bFound.port.label || "" : "",
       true
     )}`

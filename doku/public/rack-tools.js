@@ -279,7 +279,7 @@ async function openRackTargetPicker(customerId, opts) {
     .map((r) => ({
       rack: r.rack,
       devices: r.devices
-        .map((d) => ({ ...d, ports: d.ports.filter((p) => !p.connected && p.id !== excludePortId) }))
+        .map((d) => ({ ...d, all: d.ports, ports: d.ports.filter((p) => !p.connected && p.id !== excludePortId) }))
         .filter((d) => d.ports.length > 0),
     }))
     .filter((r) => r.devices.length > 0);
@@ -328,16 +328,17 @@ async function openRackTargetPicker(customerId, opts) {
       .map((d, i) => `<option value="${i}">${escapeHtml(d.name)} · HE ${d.position_u}</option>`).join("");
     fillPorts();
   }
+  // Wie in der Schrankansicht: SFP und Strom je Art ab 1 gezählt („SFP 2", „Strom 1"), nicht mit der
+  // durchlaufenden Portnummer der Datenbank („SFP 26").
+  function portName(d, p) {
+    const asPort = (x) => ({ id: x.id, kind: x.kind, port_number: x.nr });
+    return window.dokuRackModel.portDisplay(asPort(p), { ports: d.all.map(asPort) });
+  }
   function fillPorts() {
     const r = usable[Number(rackSel.value)];
     const d = r.devices[Number(deviceSel.value)];
     portSel.innerHTML = d.ports
-      .map(
-        (p) =>
-          `<option value="${p.id}">${p.kind === "sfp" ? "SFP " : p.kind === "power" ? "Strom Nr. " : "Port "}${p.nr}${
-            p.label ? " · " + escapeHtml(p.label) : ""
-          }</option>`
-      )
+      .map((p) => `<option value="${p.id}">${escapeHtml(portName(d, p))}${p.label ? " · " + escapeHtml(p.label) : ""}</option>`)
       .join("");
   }
   rackSel.addEventListener("change", fillDevices);
@@ -354,7 +355,7 @@ async function openRackTargetPicker(customerId, opts) {
     const portId = Number(portSel.value);
     const port = d.ports.find((p) => p.id === portId);
     closeDialog();
-    opts.onPick(portId, `${r.rack.name} / ${d.name}, Port ${port ? port.nr : ""}`);
+    opts.onPick(portId, `${r.rack.name} / ${d.name}, ${port ? portName(d, port) : "Port"}`);
   });
 }
 
