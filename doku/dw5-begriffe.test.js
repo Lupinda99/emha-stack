@@ -39,3 +39,11 @@ test("„Geheimnis“ steht nur noch bei Einmal-Links, nie an Passwörtern der G
   assert.doesNotMatch(dev, /Geheimnis/);
   assert.doesNotMatch(fs.readFileSync(path.join(PUBLIC, "offboarding-ui.js"), "utf8"), /Geheimnis/);
 });
+
+test("TX-06: eine Checkliste im Kundenstamm, ein Wort „Agent installieren“, Reifegrad nur als Qualitätsmaß", () => {
+  const starter = fs.readFileSync(path.join(PUBLIC, "app-starter.js"), "utf8");
+  assert.match(starter, /Einrichtung im Kundenstamm öffnen/);
+  assert.match(starter, /Karte „Einrichtung“ im Kundenstamm/);
+  assert.doesNotMatch(starter + fs.readFileSync(path.join(PUBLIC, "starter-fields.js"), "utf8"), /RMM-Installationspaket/);
+  assert.match(fs.readFileSync(path.join(PUBLIC, "customer-overview-ui.js"), "utf8"), /Der Reifegrad misst nur, wie gut die Dokumentation gepflegt ist/);
+});

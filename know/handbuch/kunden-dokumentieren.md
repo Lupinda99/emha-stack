@@ -337,7 +337,7 @@ der Kundenakte, siehe [Fristen der Kundenakte](kapitel:kundenstamm#fristen-der-k
 
 # Werkzeuge aus dem Bestand
 
-- **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist, mit Prüfliste in der Karte Dokumentation im Überblick.
+- **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist, mit Prüfliste in der Karte Dokumentation im Überblick. Der Reifegrad misst nur die Qualität der Dokumentation (Schrankgeräte zählen als Geräte); was bei der Einrichtung des Kunden fehlt, steht in der Karte **Einrichtung** im Kundenstamm.
 - **Notfallblatt**: druckbare Übersicht mit oder ohne Passwörter. Wer es mit Passwörtern druckt,
   steht im Verlauf. Das ausführliche Notfallhandbuch liegt in einer eigenen App (siehe
   [IT-Notfall](kapitel:it-notfall)).

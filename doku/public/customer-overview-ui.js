@@ -237,6 +237,7 @@ async function coMountCompleteness(customerId, token) {
     <details class="fold is-plain reifegrad-details">
       <summary>${summaryText(false)}</summary>
       <ul class="reifegrad-list">${checks.map(item).join("")}</ul>
+      <p class="muted text-sm m-0">Der Reifegrad misst nur, wie gut die Dokumentation gepflegt ist. Was bei der Einrichtung des Kunden fehlt, steht in der Karte „Einrichtung“ im Kundenstamm.</p>
     </details>`;
   // Die Beschriftung sagt, was der nächste Klick tut — nicht, was gerade zu sehen ist.
   const details = box.querySelector(".reifegrad-details");

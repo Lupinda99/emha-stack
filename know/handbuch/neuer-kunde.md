@@ -35,7 +35,7 @@ springt hin. Auf dem Handy wird die Leiste zur waagrechten Zeile oben.
 | Zugangsdaten | Wofür, Adresse, Benutzer, Passwort; vorgeschlagen sind Router/Firewall, Domänen-Admin und Microsoft-365-Admin | Zugänge, verschlüsselt |
 | Schränke | Name, Standort, Höheneinheiten, Raum | Schränke |
 | Geräte | Name, Typ, Hersteller/Modell, IP, Schrank, HE (einzeln wie `7` oder als Bereich wie `10–14`) | im Schrank als Schrank-Gerät, sonst als Gerät ohne Schrank |
-| Vertrag & Dienste | Vertrag (oder „später“), bei Stundenpaket die Stunden, SLA, Kundengruppe; Ankreuzfelder „RMM-Installationspaket erzeugen“ und „Website und Mail-Domain überwachen“ | Service Desk, Kundenstamm, Dokumentation (Agenten), Monitoring |
+| Vertrag & Dienste | Vertrag (oder „später“), bei Stundenpaket die Stunden, SLA, Kundengruppe; Ankreuzfelder „Agent installieren: Paket bereitstellen“ und „Website und Mail-Domain überwachen“ | Service Desk, Kundenstamm, Dokumentation (Agenten), Monitoring |
 | Prüfen & anlegen | Zählübersicht, Fehler und Hinweise, Knopf **Alles anlegen** | – |
 
 Fehlt dir ein Recht für einen Abschnitt (etwa „Passwörter ändern“ für die Passwörter oder
@@ -104,7 +104,7 @@ gespeichert**; ein Klick auf den Fehler springt zum Feld. Hinweise halten nicht 
    - Vertrag im Service Desk (wenn gewählt; leere SLA-Fristen nehmen den Standard),
    - Überwachung im Monitoring: Zertifikat der Website und E-Mail-Sicherheit der Mail-Domain
      (wenn angekreuzt),
-   - RMM-Installationspaket: ein Registrierungsprofil mit 30 Tagen Ablauf (wenn angekreuzt),
+   - Agent installieren (Paket): ein Registrierungsprofil mit 30 Tagen Ablauf (wenn angekreuzt),
    - Portal-Einladungen (wenn gewünscht, siehe unten).
 
 Das **Ergebnis** zeigt je Punkt ✓ erledigt oder ✕ Fehler mit dem Grund und einem Link zum
@@ -120,7 +120,7 @@ Schlägt ein Nebendienst fehl (etwa weil eine App den neuen Kunden noch nicht ke
 trotzdem angelegt. Der Entwurf bleibt mit dem Hinweis **Nacharbeit offen** in der Liste stehen.
 Öffne ihn und klicke beim betroffenen Punkt **Erneut versuchen**, meist klappt es nach ein, zwei
 Minuten. Brauchst du einen Punkt nicht, nimm **Verwerfen**; nach einer Rückfrage ist er erledigt.
-Sind alle Punkte erledigt oder verworfen, verschwindet der Entwurf.
+Sind alle Punkte erledigt oder verworfen, verschwindet der Entwurf. Die eine Checkliste für alles, was bei einem Kunden noch fehlt, ist die Karte **Einrichtung** in der Kundenakte im Kundenstamm (siehe [Kundenstamm](kapitel:kundenstamm)); das Ergebnis des Starters verlinkt dorthin mit **Einrichtung im Kundenstamm öffnen**.
 
 # Portal-Einladungen
 

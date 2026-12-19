@@ -160,7 +160,7 @@ const SIDE_SERVICES = {
     done: (ctx, responses) => ({ message: `${responses.length} Monitor${responses.length === 1 ? "" : "e"}`, link: ctx.links.status }),
   },
   enrollment: {
-    label: "RMM-Installationspaket",
+    label: "Agent installieren (Paket)",
     local: true,
     permission: "rmm.enrollment.manage",
     plan: (ctx) => (obj(ctx.payload.vertrag).rmmPaket === true ? {} : null),

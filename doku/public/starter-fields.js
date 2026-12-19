@@ -163,7 +163,7 @@
           { value: "standard", label: "Standard (8 h)", responseHours: 8 },
           { value: "premium", label: "Premium (4 h)", responseHours: 4 }] },
         { key: "gruppe", label: "Kundengruppe", type: "select", optionsFrom: "kundengruppen", emptyLabel: "– keine –" },
-        { key: "rmmPaket", label: "RMM-Installationspaket für diesen Kunden erzeugen (Link zum Agent-Download)", type: "checkbox" },
+        { key: "rmmPaket", label: "Agent installieren: Paket für diesen Kunden bereitstellen (Link zum Download)", type: "checkbox" },
         { key: "monitore", label: "Website und Mail-Domain in „status“ überwachen", type: "checkbox" },
       ],
     },

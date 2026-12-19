@@ -335,7 +335,7 @@
         .map((f) => `<div class="field">${controlHtml(`vertrag.${f.key}`, f, p.vertrag, { locked: f.key === "rmmPaket" && noEnroll })}</div>`)
         .join("");
       return `<div class="form-grid">${grid}</div><div class="form-grid">${checks}</div>
-        ${noEnroll ? lockNote("Das RMM-Installationspaket braucht das Recht „RMM-Zugänge verwalten“.") : ""}`;
+        ${noEnroll ? lockNote("Das Agent-Paket braucht das Recht „RMM-Zugänge verwalten“.") : ""}`;
     }
     return "";
   }
@@ -856,7 +856,7 @@
     const link = (href, text) => (href ? `<a class="btn btn-ghost btn-sm" href="${esc(href)}">${esc(text)}</a>` : "");
     const rows = [
       resultRowHtml("Kundenstamm", "ok", `${c.name || "Kunde"}${c.number ? `, Nr. ${c.number}` : ""} ${S.payload.uebernehmen ? "übernommen" : "angelegt"}`,
-        customersUrl && c.centralId ? link(`${customersUrl}/#/kunden/${encodeURIComponent(c.centralId)}`, "Im Kundenstamm öffnen") : "", ""),
+        customersUrl && c.centralId ? link(`${customersUrl}/#/kunden/${encodeURIComponent(c.centralId)}`, "Einrichtung im Kundenstamm öffnen") : "", ""),
       resultRowHtml("Dokumentation", "ok", "Standorte, Netzwerk, Zugänge, Schränke und Geräte gespeichert", c.localId ? link(`#/kunden/${c.localId}`, "Kunde öffnen") : "", ""),
       ...items.map((i) => {
         const actions = [
@@ -871,7 +871,7 @@
       }),
     ].join("");
     return `${pageHeadHtml({ crumbs: [["Kunden", "#/kunden"], ["Neuen Kunden einrichten", nav().starterHref()], open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt"], title: open ? "Kunde angelegt — Nacharbeit offen" : "Kunde angelegt", introHtml: `${open
-          ? `${open} Punkt${open === 1 ? " ist" : "e sind"} noch nicht erledigt. Der Entwurf bleibt in der Liste, bis alles erledigt oder bewusst verworfen ist.`
+          ? `${open} Punkt${open === 1 ? " ist" : "e sind"} noch nicht erledigt. Der Entwurf bleibt in der Liste, bis alles erledigt oder bewusst verworfen ist. Die eine Checkliste für alles, was bei diesem Kunden noch fehlt, ist die Karte „Einrichtung“ im Kundenstamm.`
           : "Alles ist angelegt. Der Entwurf ist gelöscht."}`, })}
       <section class="card" id="starter-result">
         <h2>Ergebnis</h2>
