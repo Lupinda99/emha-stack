@@ -575,6 +575,18 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
     Breite. Esc bei offenem Mehr-/Zeilenmenü im Dialog schließt zuerst das Menü.
 11. **Toast auf dem Handy** geht bei Werkzeug-Ansichten (`.tool-input` auf der Seite) nach oben unter die
     Kopfleiste — er verdeckt den Eingabeknopf nicht. Nichts in der App zu tun.
+12. **Kundenchip (WZ-07, seit Design-Welle 5).** Ein Werkzeug mit Kundenfeld zeigt den Kundenchip der Kopfzeile und
+    sein Feld folgt ihm sofort, ohne Neuladen: auf `stack:customer` hören und beim Start `window.stackShell.customer`
+    übernehmen (gesetzt erst nach `DOMContentLoaded` — das Feld deshalb im Handler selbst nachschlagen, keine
+    weiter unten deklarierte `const` benutzen). Eine Vorbelegung aus Übergabe oder Adresse geht vor; wird der Chip
+    geleert, räumt die App nur ein Feld, das sie selbst aus dem Chip gefüllt hat. Ein Werkzeug ohne Kundenfeld
+    (pass, convert, sites) trägt `<html data-shell-customer="off">` — kein Chip. Ob ein `?customer=` in den
+    Navigationslinks mitläuft (`customerAware`), ist davon getrennt: nur wenn die App die Adresse als Kontext
+    liest, nicht als Listenfilter (share bleibt deshalb `false`).
+13. **Vorlage lädt beim Auswählen (seit Design-Welle 5).** Eine Vorlagen-Auswahl lädt bei `change`; kein eigener
+    „Laden“-Knopf. Stehen schon getippte Eingaben im Formular, fragt die App vorher
+    (`stackDialog.confirm`, „Vorlage laden“ / „Eingaben behalten“); bei Abbruch springt die Auswahl auf die
+    geladene Vorlage zurück. Beispiel: labels.
 
 ## 7f. Endkunden-Seiten: Ausweg, „Gibt es nicht“, Titel (seit Design-Welle 4)
 
