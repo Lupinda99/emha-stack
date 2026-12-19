@@ -806,3 +806,10 @@
 @media (max-width: 640px) {
   .dialog-card :where(.btn-sm, .btn-xs) { min-height: 44px; }
 }
+
+/* Papierkorb am Handy: die Aktionszelle („Wiederherstellen“ + „⋯“) ist breiter als das Menüfeld oben rechts und
+   überdeckte dort den Wert der ersten Zeile (die Ticketnummer). Sie steht deshalb als letzte Zeile der Karte. */
+@media (max-width: 640px) {
+  #trash-body .data-table.is-cards tbody td.row-menu-cell { position: static; justify-content: flex-end; padding-top: var(--space-2); }
+  #trash-body .data-table.is-cards tbody tr:has(> td.row-menu-cell) > :first-child { padding-right: 0; min-height: 0; }
+}
