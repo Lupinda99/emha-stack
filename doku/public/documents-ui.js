@@ -13,7 +13,7 @@
 
 // In Dokumenten stehen keine Geheimnisse — das ist eine Produktentscheidung (siehe Migration 014)
 // und muss dort stehen, wo jemand gerade tippt, nicht in einer Anleitung.
-const DOC_SECRET_HINT = "Keine Passwörter in Dokumente — dafür Zugangsdaten verwenden.";
+const DOC_SECRET_HINT = "Keine Passwörter in Dokumente — dafür Zugänge verwenden.";
 
 const DOC_ICON_PIN =
   stackIcon.svg('<path d="M12 17v5"></path><path d="M9 10.76V5h6v5.76l2.5 3.24H6.5z"></path>', 14);

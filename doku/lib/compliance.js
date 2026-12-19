@@ -121,7 +121,7 @@ const RULE_KINDS = Object.freeze({
   // Agent 2.9 (Inventar-Tiefe, Migration 080): Zustand aus dem Block hardware (lib/hardware-inventory.js).
   tpm_ready: {
     label: "TPM 2.0 vorhanden und bereit", group: "System", severity: "medium", agentNote: "Liefert der Agent ab Version 2.9. Bis dahin steht der Zustand auf „unbekannt“.",
-    help: "Ein TPM 2.0 ist vorhanden, eingeschaltet und aktiviert — Voraussetzung für Windows 11, BitLocker ohne Kennwort und Windows Hello.",
+    help: "Ein TPM 2.0 ist vorhanden, eingeschaltet und aktiviert — Voraussetzung für Windows 11, BitLocker ohne Passwort und Windows Hello.",
     fields: {},
   },
   secure_boot_on: {

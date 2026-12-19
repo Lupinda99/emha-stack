@@ -153,7 +153,7 @@ function whenWord(daysLeft) {
 
 function typeLabel(kind, typeName) {
   if (kind === "license") return "Lizenz";
-  if (kind === "credential") return "Zugangsdaten";
+  if (kind === "credential") return "Zugang";
   if (kind === "m365") return "Microsoft 365";
   if (kind === "warranty") return "Garantie";
   return typeName || "Asset";

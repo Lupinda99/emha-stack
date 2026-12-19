@@ -48,7 +48,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     await logAudit(pool, {
       customerId: row.customer_id, entityType: "rmm_device_secrets", entityName: row.hostname, action: "secret-revealed",
       agentId: row.agent_id, deviceId: row.general_device_id || undefined,
-      detail: `${row.kind === "bitlocker" ? "BitLocker-Schlüssel" : "LAPS-Kennwort"} ${row.label}${row.key_id ? ` (${row.key_id})` : ""} angezeigt`,
+      detail: `${row.kind === "bitlocker" ? "BitLocker-Schlüssel" : "LAPS-Passwort"} ${row.label}${row.key_id ? ` (${row.key_id})` : ""} angezeigt`,
       actor: currentUser(req),
       recordTable: "rmm_device_secrets", recordId: row.id,
     });

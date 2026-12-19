@@ -26,7 +26,7 @@ const LINK_TYPES = ["device", "general_device", "credential", "license", "locati
 const LINK_TARGETS = {
   device: { table: "devices", nameColumn: "name", label: "Rack-Gerät" },
   general_device: { table: "general_devices", nameColumn: "name", label: "Gerät" },
-  credential: { table: "access_credentials", nameColumn: "anwendung", label: "Zugangsdaten" },
+  credential: { table: "access_credentials", nameColumn: "anwendung", label: "Zugang" },
   license: { table: "licenses", nameColumn: "produkt", label: "Lizenz" },
   location: { table: "locations", nameColumn: "name", label: "Standort" },
   document: { table: "documents", nameColumn: "title", label: "Dokument" },

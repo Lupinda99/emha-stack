@@ -189,12 +189,12 @@ test("Karte RMM-Status: Agent, Verbindung, letzter Kontakt und offene Alarme als
 test("Karte Verknüpft: Zugangsdaten nur als Zahl, offene Tickets, Platzhalter für den Verknüpft-Chip", () => {
   const h = html(DATA);
   assert.match(h, /<h2>Verknüpft<\/h2>/);
-  assert.match(text(h), /Zugangsdaten/);
+  assert.match(text(h), /Zugänge/);
   assert.match(text(h), /3 vorhanden/);
   assert.match(text(h), /Offene Tickets/);
   assert.match(h, /<div class="scan-related" data-related-ref="emha:doku:device:g12"><\/div>/);
   assert.match(html(RACK), /data-related-ref="emha:doku:device:r4"/);
-  assert.match(text(html({ ...DATA, credentials: { count: 0 } })), /Zugangsdaten[^.]*keine/);
+  assert.match(text(html({ ...DATA, credentials: { count: 0 } })), /Zugänge[^.]*keine/);
   // Nie ein Wert: nur Wort und Zahl, kein Passwort-Feld, kein Aufdecken-Knopf.
   assert.doesNotMatch(h, /<input|type="password"|reveal|aufdecken/i);
 });

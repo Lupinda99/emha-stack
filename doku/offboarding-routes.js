@@ -635,7 +635,7 @@ function register(app, {
       const agent = (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [id])).rows[0];
       const out = await commandQueue.enqueue(pool, {
         agent, type: "LAPS_ROTATE", createdBy: currentUser(req), source: "offboarding", logAudit,
-        auditDetail: `Offboarding ${p.label}: LAPS-Kennwort neu setzen (war aufgedeckt)`,
+        auditDetail: `Offboarding ${p.label}: LAPS-Passwort neu setzen (war aufgedeckt)`,
       });
       results.push({ agentId: id, hostname: agent ? agent.hostname : "", ok: !out.error, error: out.error || "", commandId: out.id || null });
     }

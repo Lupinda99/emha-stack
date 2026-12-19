@@ -246,7 +246,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
         <h2>Agenten dieses Zugangs sperren</h2>
         <p class="text-sm measure muted">
           <strong>${preview.agents} ${preview.agents === 1 ? "Agent ist" : "Agenten sind"} betroffen</strong>
-          (Zugang „${escapeHtml(preview.profile.name)}"). Gesperrt heißt: das Credential ist sofort
+          (Zugang „${escapeHtml(preview.profile.name)}"). Gesperrt heißt: der Agent-Schlüssel ist sofort
           ungültig, wartende Befehle werden abgebrochen. Entsperren ist nicht vorgesehen — ein
           gesperrtes Gerät muss neu registriert werden.
         </p>
@@ -988,7 +988,7 @@ function wireAgentsView(customerId, reload, root = view) {
 
   root.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig (beim Kunden mit Bedenkzeit erst nach deren Ablauf). Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
+      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDer Agent-Schlüssel wird sofort ungültig (beim Kunden mit Bedenkzeit erst nach deren Ablauf). Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
       try {
         rmmHoldNotice(await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" }));
       } catch (err) {
@@ -1026,7 +1026,7 @@ function wireAgentsView(customerId, reload, root = view) {
     btn.addEventListener("click", async () => {
       const name = btn.dataset.name;
       const typed = await stackDialog.prompt(
-        `Den Agenten auf „${name}“ vollständig entfernen?\n\nDienst, geplante Aufgaben, Registry-Einträge, Credential und Programmdateien werden gelöscht; danach meldet sich der Agent ab. Das Gerät bleibt in der Dokumentation. Zurück geht es nur mit einer neuen Installation.\n\nZur Bestätigung den Rechnernamen eingeben:`,
+        `Den Agenten auf „${name}“ vollständig entfernen?\n\nDienst, geplante Aufgaben, Registry-Einträge, Agent-Schlüssel und Programmdateien werden gelöscht; danach meldet sich der Agent ab. Das Gerät bleibt in der Dokumentation. Zurück geht es nur mit einer neuen Installation.\n\nZur Bestätigung den Rechnernamen eingeben:`,
         { title: "Agent deinstallieren", confirmLabel: "Deinstallieren", value: "" });
       if (!typed) return;
       btn.disabled = true;

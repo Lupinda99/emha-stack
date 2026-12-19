@@ -1,8 +1,8 @@
 // Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8) — offboarding-routes.js.
 //   #/ausscheiden[?user=<Anmeldename>]  Techniker scheidet aus (nur Admins). Einstieg: settings › Benutzer (Personen) —
-//   die Oberfläche bleibt hier, weil jede Aktion die doku-API (Fernsteuerung, Jobs, Regeln, Kennwörter) braucht.
+//   die Oberfläche bleibt hier, weil jede Aktion die doku-API (Fernsteuerung, Jobs, Regeln, Passwörter) braucht.
 //   #/kunden/<id>/abbau                             Kunde kündigt: Checkliste + Massenaktion (nur Admins)
-// Außerdem „Rotieren empfohlen" an Kennwortfeldern (decorateRotationFlags, aus app.js aufgerufen).
+// Außerdem „Rotieren empfohlen" an Passwortfeldern (decorateRotationFlags, aus app.js aufgerufen).
 //
 // Geladen nach app.js (api, escapeHtml, view, setHeaderPath, loadingHtml, meState, wireExportAllButton,
 // confirmDeleteCustomer) und rmm-tools-ui.js (rmmStatusBadge).
@@ -66,7 +66,7 @@ async function renderOffboarding(query) {
       : `<p class="m-0">${obBadge("ok", "nichts offen")}</p>`;
 
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: [obUsersCrumb(), ["Ausscheiden", "#/ausscheiden"], `${who} scheidet aus`], title: `${who} scheidet aus`, introHtml: `Alles, was in der ${window.stack.appName("doku")} an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.`, actions: `<a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a>`, })}
+    ${pageHeadHtml({ crumbs: [obUsersCrumb(), ["Ausscheiden", "#/ausscheiden"], `${who} scheidet aus`], title: `${who} scheidet aus`, introHtml: `Alles, was in der ${window.stack.appName("doku")} an dieser Person hängt — entziehen, übergeben, Passwörter wechseln. Jede Aktion steht im Änderungsverlauf.`, actions: `<a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a>`, })}
     <section class="card" data-fold="ob-account">
       <h2>1. Anmeldung sperren</h2>
       <p>${account} <span class="muted">${escapeHtml([p.username, p.email].filter(Boolean).join(" · "))}</span></p>
@@ -122,13 +122,13 @@ async function renderOffboarding(query) {
       </ul><p class="muted">Laufen von selbst aus bzw. bleiben fachlich gültig — prüfen, nicht übergeben. <a href="#/rmm/wartung">Wartungsfenster</a> · <a href="#/rmm/checks">Checks</a></p>` : obEmpty("Keine laufenden Wartungsfenster oder Ausnahmen von ihm.")}
     </section>
     <section class="mt-4 card" data-fold="ob-secrets">
-      <h2>7. Kennwörter, die er kannte</h2>
+      <h2>7. Passwörter, die er kannte</h2>
       <p class="muted">In den letzten ${s.days} Tagen aufgedeckt oder kopiert (Änderungsverlauf). Markierte zeigen in der Doku „Rotieren empfohlen“, bis ein neuer Wert gespeichert ist.</p>
-      ${s.records.length ? obTable("secrets", "Aufgedeckte Kennwörter", ["Datensatz", "Kunde", "wie oft", "zuletzt", "Zustand"], s.records.map((r) => ({
+      ${s.records.length ? obTable("secrets", "Aufgedeckte Passwörter", ["Datensatz", "Kunde", "wie oft", "zuletzt", "Zustand"], s.records.map((r) => ({
         id: `${r.table}:${r.recordId}`, cells: [`${escapeHtml(r.label)} „${escapeHtml(r.name)}“`, escapeHtml(r.customer || "—"), String(r.count), escapeHtml(obDate(r.lastAt)), r.flagged ? obBadge("warn", "rotieren empfohlen") : obBadge("info", "nicht markiert")],
-      }))) + `<div class="mt-3 cluster"><button type="button" class="btn btn-primary" data-ob-act="secrets">„Rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Kennwörter aus der Doku aufgedeckt.")}
+      }))) + `<div class="mt-3 cluster"><button type="button" class="btn btn-primary" data-ob-act="secrets">„Rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Passwörter aus der Doku aufgedeckt.")}
       <h3>LAPS und BitLocker</h3>
-      ${s.devices.length ? obTable("laps", "Aufgedeckte Geräte-Geheimnisse", ["Gerät", "Kunde", "Art", "zuletzt", "LAPS neu setzen"], s.devices.map((x) => ({
+      ${s.devices.length ? obTable("laps", "Aufgedeckte Geräte-Passwörter", ["Gerät", "Kunde", "Art", "zuletzt", "LAPS neu setzen"], s.devices.map((x) => ({
         id: x.agentId, cells: [escapeHtml(x.hostname), escapeHtml(x.customer || "—"), escapeHtml(x.kinds.map((k) => (k === "laps" ? "LAPS" : "BitLocker")).join(", ")), escapeHtml(obDate(x.lastAt)),
           x.lapsRotatable ? obBadge("ok", "möglich") : x.kinds.includes("laps") ? obBadge("warn", x.lapsReason || "nicht möglich") : obBadge("info", "BitLocker: Schlüssel am Gerät neu erzeugen")],
       }))) + `<div class="mt-3 cluster"><button type="button" class="btn btn-secondary" data-ob-act="laps">LAPS für Ausgewählte neu setzen</button></div>` : obEmpty("Keine LAPS- oder BitLocker-Werte aufgedeckt.")}
@@ -212,10 +212,10 @@ async function renderOffboarding(query) {
     }
     if (what === "secrets") {
       const records = ids.map((k) => { const [table, id] = k.split(":"); return { table, recordId: Number(id) }; });
-      return run(async () => `${(await api("/api/offboarding/flag-secrets", { method: "POST", body: body({ records }) })).flagged} Kennwort/Kennwörter markiert.`);
+      return run(async () => `${(await api("/api/offboarding/flag-secrets", { method: "POST", body: body({ records }) })).flagged} Passwort/Passwörter markiert.`);
     }
     if (what === "laps") {
-      if (!(await stackDialog.confirm(`LAPS-Kennwort auf ${ids.length} Gerät(en) neu setzen?`, { title: "LAPS neu setzen", confirmLabel: "Neu setzen" }))) return;
+      if (!(await stackDialog.confirm(`LAPS-Passwort auf ${ids.length} Gerät(en) neu setzen?`, { title: "LAPS neu setzen", confirmLabel: "Neu setzen" }))) return;
       return run(async () => {
         const r = await api("/api/offboarding/laps-rotate", { method: "POST", body: body({ agentIds: ids.map(Number) }) });
         const bad = r.results.filter((x) => !x.ok);
@@ -230,7 +230,7 @@ async function renderOffboardingPick() {
   view.innerHTML = loadingHtml("Lädt Benutzer …");
   const d = await api("/api/offboarding/people");
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: [obUsersCrumb(), "Ausscheiden"], title: "Ausscheiden", introHtml: `Scheidet jemand aus, zeigt diese Seite alles, was in der ${window.stack.appName("doku")} an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.`, })}
+    ${pageHeadHtml({ crumbs: [obUsersCrumb(), "Ausscheiden"], title: "Ausscheiden", introHtml: `Scheidet jemand aus, zeigt diese Seite alles, was in der ${window.stack.appName("doku")} an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Passwörter, die er gesehen hat.`, })}
     <section class="card">
       ${d.directoryAvailable ? (d.people.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Benutzer</caption>
@@ -286,7 +286,7 @@ async function renderDecommission(customerId) {
     const done = Boolean(s.done_at);
     const extra = {
       export: dcExportExtra(s),
-      handover: `<span class="muted">Kennwörter, LAPS- und BitLocker-Werte übergibt ihr von Hand (Übergabeprotokoll) — ein Schlüsselpaket gibt es noch nicht.</span>`,
+      handover: `<span class="muted">Passwörter, LAPS- und BitLocker-Werte übergibt ihr von Hand (Übergabeprotokoll) — ein Schlüsselpaket gibt es noch nicht.</span>`,
       billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird im ${escapeHtml(window.stack.appName("tickets"))} (Abrechnung).</span>`,
       agents: `<span class="muted">${active.length} aktive Agenten, ${withMesh} mit Fernsteuerung.</span>`,
       profiles: d.openProfiles ? `<button type="button" class="btn btn-secondary btn-sm" id="dc-profiles">${d.openProfiles} Profil(e) widerrufen</button>` : `<span class="muted">Keine offenen Profile.</span>`,
@@ -363,7 +363,7 @@ async function renderDecommission(customerId) {
   });
 }
 
-// --- „Rotieren empfohlen" an Kennwortfeldern --------------------------------------------------------
+// --- „Rotieren empfohlen" an Passwortfeldern --------------------------------------------------------
 // Aus wireSensitiveDisplays (app.js): EIN Abruf je Bereich für alle sichtbaren Einzelabruf-Pfade.
 async function decorateRotationFlags(scopeEl) {
   if (!meState.canViewSecrets || !scopeEl) return;

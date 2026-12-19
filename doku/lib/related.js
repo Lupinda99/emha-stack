@@ -56,7 +56,7 @@ function alertsGroup(rows, url) {
 
 function credentialsGroup(n, url) {
   if (!(n > 0)) return null;
-  return { key: "credentials", title: "Zugangsdaten", count: n, summary: "Zugangsdaten vorhanden", detail: `${n} vorhanden`, items: [], moreUrl: url };
+  return { key: "credentials", title: "Zugänge", count: n, summary: "Zugänge vorhanden", detail: `${n} vorhanden`, items: [], moreUrl: url };
 }
 
 function agentWord(agent, now) {
@@ -113,7 +113,7 @@ async function forCustomer(pool, centralId, { domain, perms, scope }) {
 }
 
 async function forDevice(pool, key, customer, { domain, perms, now, scope }) {
-  if (!key.startsWith("g")) return []; // Schrankgeräte haben weder Agent noch Alarme noch Kennwort
+  if (!key.startsWith("g")) return []; // Schrankgeräte haben weder Agent noch Alarme noch Passwort
   if (!perms.has("rmm.view") && !perms.has("doku.secrets")) return [];
   const deviceId = Number(key.slice(1));
   const { rows: found } = await pool.query(

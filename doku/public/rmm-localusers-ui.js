@@ -1,6 +1,6 @@
-// Lokale Benutzer am Gerät (Agent 2.9, Abgleich Nr. 32): auflisten, anlegen, sperren/entsperren, Kennwort
+// Lokale Benutzer am Gerät (Agent 2.9, Abgleich Nr. 32): auflisten, anlegen, sperren/entsperren, Passwort
 // setzen, Gruppenmitgliedschaft. Befehle LOCALUSER_* (doku/rmm/command-state.js), alle über die eigene Route
-// POST /api/agents/:id/localusers (rmm/localusers-routes.js) — nur dort darf das Kennwort mitgehen. Ausgeführt
+// POST /api/agents/:id/localusers (rmm/localusers-routes.js) — nur dort darf das Passwort mitgehen. Ausgeführt
 // vom Agenten (Tools/LocalUserTools.cs). Geladen NACH rmm-tools-ui.js (rmmDialog, rmmStatusBadge, rmmAgentAtLeast).
 //
 // Recht rmm.localusers.manage (Vorgabe: nur Admins). Jede Änderung ist signaturpflichtig; die Signatur
@@ -72,14 +72,14 @@ function renderLocalUsersTool(panel, agent) {
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Lokale Benutzer auf diesem Gerät</caption>
         <thead><tr><th scope="col">Benutzer</th><th scope="col">Status</th><th scope="col">Gruppen</th><th scope="col">Letzte Anmeldung</th>
-          <th scope="col">Kennwort läuft ab</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+          <th scope="col">Passwort läuft ab</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>
           ${list.map((u) => {
             const status = u.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "gesperrt");
             const admin = u.admin ? ` ${rmmStatusBadge("warn", "Administrator")}` : "";
             const actions = u.protected
               ? `<span class="text-xs muted">geschützt: ${escapeHtml(u.protectedReason || "")}</span>`
-              : `<button type="button" class="btn btn-ghost btn-sm" data-lu="password" data-sid="${escapeHtml(u.sid)}">Kennwort setzen …</button>
+              : `<button type="button" class="btn btn-ghost btn-sm" data-lu="password" data-sid="${escapeHtml(u.sid)}">Passwort setzen …</button>
                  <button type="button" class="btn btn-ghost btn-sm" data-lu="${u.enabled ? "disable" : "enable"}" data-sid="${escapeHtml(u.sid)}">${u.enabled ? "Sperren" : "Entsperren"}</button>
                  <button type="button" class="btn btn-ghost btn-sm" data-lu="group" data-sid="${escapeHtml(u.sid)}">Gruppen …</button>`;
             return `<tr>
@@ -88,7 +88,7 @@ function renderLocalUsersTool(panel, agent) {
               <td data-label="Status">${cardCellHtml(status + admin)}</td>
               <td data-label="Gruppen" class="text-sm">${escapeHtml((u.groups || []).map(groupName).join(", ") || "–")}</td>
               <td data-label="Letzte Anmeldung" class="text-sm">${escapeHtml(fmt(u.lastLogon))}</td>
-              <td data-label="Kennwort läuft ab" class="text-sm">${escapeHtml(u.passwordExpires ? fmt(u.passwordExpires) : "nie")}</td>
+              <td data-label="Passwort läuft ab" class="text-sm">${escapeHtml(u.passwordExpires ? fmt(u.passwordExpires) : "nie")}</td>
               <td data-label="Aktionen"><div class="cluster">${actions}</div></td>
             </tr>`;
           }).join("")}
@@ -135,7 +135,7 @@ function renderLocalUsersTool(panel, agent) {
     }
     if (action === "password") {
       const answer = await luPasswordDialog(user);
-      if (answer) send({ action: "password", sid: user.sid, ...answer }, "Kennwort gesetzt.");
+      if (answer) send({ action: "password", sid: user.sid, ...answer }, "Passwort gesetzt.");
       return;
     }
     if (action === "group") {
@@ -159,14 +159,14 @@ function renderLocalUsersTool(panel, agent) {
   load();
 }
 
-// Kennwortfeld wie überall (app.js passwordInputHtml: maskiert, Auge, Kopieren, Erzeugen).
+// Passwortfeld wie überall (app.js passwordInputHtml: maskiert, Auge, Kopieren, Erzeugen).
 function luPasswordFieldHtml(id) {
-  return `<div class="field"><label for="${id}">Kennwort</label>${passwordInputHtml(id, "password", "")}
-    <p class="hint">8 bis 127 Zeichen; die Kennwortrichtlinie des Geräts gilt zusätzlich. Das Kennwort wird nur an das Gerät übertragen und danach nirgends gespeichert — vorher kopieren, wenn es jemand bekommen soll.</p></div>`;
+  return `<div class="field"><label for="${id}">Passwort</label>${passwordInputHtml(id, "password", "")}
+    <p class="hint">8 bis 127 Zeichen; die Passwortrichtlinie des Geräts gilt zusätzlich. Das Passwort wird nur an das Gerät übertragen und danach nirgends gespeichert — vorher kopieren, wenn es jemand bekommen soll.</p></div>`;
 }
 
 function luPasswordError(pw) {
-  return pw.length < 8 || pw.length > 127 || /[\u0000-\u001f\u007f]/.test(pw) ? "Kennwort: 8 bis 127 Zeichen, keine Steuerzeichen." : "";
+  return pw.length < 8 || pw.length > 127 || /[\u0000-\u001f\u007f]/.test(pw) ? "Passwort: 8 bis 127 Zeichen, keine Steuerzeichen." : "";
 }
 
 function luCreateDialog(groups) {
@@ -180,7 +180,7 @@ function luCreateDialog(groups) {
         <div class="field"><label for="lu-full">Voller Name <span class="muted">(optional)</span></label><input id="lu-full" maxlength="100" autocomplete="off"></div>
       </div>
       ${luPasswordFieldHtml("lu-pw")}
-      <label class="check"><input type="checkbox" id="lu-must" checked> Kennwort bei der ersten Anmeldung ändern</label>
+      <label class="check"><input type="checkbox" id="lu-must" checked> Passwort bei der ersten Anmeldung ändern</label>
       <fieldset class="stack"><legend>Zusätzliche Gruppen <span class="muted">(„Benutzer“ setzt Windows selbst)</span></legend>${groupChecks || '<p class="muted">Keine Gruppen gemeldet.</p>'}</fieldset>
       <p class="form-error field-error" id="lu-error" role="alert" hidden></p>
       <div class="cluster">
@@ -209,13 +209,13 @@ function luCreateDialog(groups) {
 
 function luPasswordDialog(user) {
   return rmmDialog(`
-    <h2>Kennwort für „${escapeHtml(user.name)}“ setzen</h2>
+    <h2>Passwort für „${escapeHtml(user.name)}“ setzen</h2>
     <form id="lu-pw-form" class="stack" novalidate>
       ${luPasswordFieldHtml("lu-pw-new")}
-      <label class="check"><input type="checkbox" id="lu-pw-must"> Kennwort bei der nächsten Anmeldung ändern</label>
+      <label class="check"><input type="checkbox" id="lu-pw-must"> Passwort bei der nächsten Anmeldung ändern</label>
       <p class="form-error field-error" id="lu-pw-error" role="alert" hidden></p>
       <div class="cluster">
-        <button type="submit" class="btn btn-primary">Kennwort setzen</button>
+        <button type="submit" class="btn btn-primary">Passwort setzen</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
       </div>
     </form>`, "lu-pw-form", (form) => {

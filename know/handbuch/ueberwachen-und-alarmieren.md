@@ -368,8 +368,8 @@ entsteht daraus ein Alarm:
 - **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM-Einstellungen → Erweitert → Agent-Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
   über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
   4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
-  Ab Agent 2.7 kommen viele Agenten nach einem Restore von selbst zurück: sie behalten das
-  vorherige Zugangs-Credential 48 Stunden und versuchen es damit, wenn der Server das neue nicht
+  Ab Agent 2.7 kommen viele Agenten nach einem Restore von selbst zurück: sie behalten den
+  vorherigen Agent-Schlüssel 48 Stunden und versuchen es damit, wenn der Server den neuen nicht
   kennt. Wer auch damit abgelehnt wird, fragt nur noch einmal pro Stunde nach.
 
 ## Checks anlegen und eingrenzen
@@ -1291,8 +1291,8 @@ etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale 
   Ordnerrechten), steht bei der Aufgabe **„Programm inzwischen beschreibbar“** — dann die Rechte am Ordner
   richten oder die Aufgabe ausschalten.
 - **Werkzeuge › Lokale Benutzer** (Recht „Lokale Benutzer verwalten“, ab Werk nur Admins): lokale Konten des
-  Geräts mit Status, Gruppen, letzter Anmeldung und Kennwortablauf; **Benutzer anlegen …**, **Kennwort setzen …**,
-  **Sperren/Entsperren**, **Gruppen …** — jeweils mit einer Unterschrift. Das Kennwort geht nur an das Gerät und
+  Geräts mit Status, Gruppen, letzter Anmeldung und Passwortablauf; **Benutzer anlegen …**, **Passwort setzen …**,
+  **Sperren/Entsperren**, **Gruppen …** — jeweils mit einer Unterschrift. Das Passwort geht nur an das Gerät und
   wird danach nirgends gespeichert; wer es weitergeben muss, kopiert es vorher (Kopieren-Knopf am Feld). Nicht
   geändert werden das eingebaute Administratorkonto (dafür gibt es LAPS), Gast, DefaultAccount,
   WDAGUtilityAccount und Konten, unter denen ein Dienst läuft; das letzte aktive lokale Administratorkonto lässt
@@ -1674,7 +1674,7 @@ Software aus dem Katalog und Windows-Updates brauchen keine.
   „Enrollment verwalten“ hat — nicht nur die Administratorgruppe. Die Liste nennt die Restzeit als Wort („läuft ab in 12 Tagen“, „läuft
   morgen ab“); sieben Tage vorher steht der Zugang in der Aufmerksamkeit („Rollout-Paket erneuern“).
   Danach lehnt der Server neue Installationen damit ab — bereits registrierte Geräte melden weiter,
-  ihr Agent hat ein eigenes Credential. Zugänge, die vor dem Update unbefristet waren, gelten seitdem
+  ihr Agent hat einen eigenen Agent-Schlüssel. Zugänge, die vor dem Update unbefristet waren, gelten seitdem
   bis 90 Tage nach dem Ausstellen, mindestens aber noch 7 Tage ab dem Update (Eintrag im Verlauf).
 - **Seriennummer**: Ein neuer Agent wird nur über MachineGuid, SMBIOS-UUID oder das AD-Konto
   automatisch einem Gerät zugeordnet — nie über die Seriennummer allein (sie steht auf dem

@@ -17,7 +17,7 @@ const ENCRYPTED_COLUMN_LABEL = {
   "rmm_job_runs.secret_args": "geheime Parameter eines Job-Laufs",
   "rmm_automation_rules.secret_args": "geheime Parameter einer Automatikregel",
   "rmm_notification_rules.target_secret": "Zieladresse einer Alarmregel",
-  "rmm_device_secrets.secret_enc": "Geheimnis eines Geräts (BitLocker/LAPS)",
+  "rmm_device_secrets.secret_enc": "Passwort oder Schlüssel eines Geräts (BitLocker/LAPS)",
   "rmm_snmp_targets.community_enc": "SNMP-Community",
   "secret_history.value_enc": "früheres Passwort",
 };

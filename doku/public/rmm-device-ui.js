@@ -169,8 +169,8 @@ function renderKeysTool(panel, agent) {
       <td data-label="Status">${rmmStatusBadge(...(STATE[s.state] || ["info", s.state]))}</td>
       <td data-label="Seit">${escapeHtml(window.stackFormat.dateTime(s.confirmed_at || s.created_at))}</td>
       <td data-label="Wert">${mayReveal ? `<span class="sensitive-wrap" data-field="sec-${s.id}"><span class="mono sensitive-value" id="sec-${s.id}" data-revealed="false">••••••••••••</span>
-        <button type="button" class="btn-icon" data-reveal="${s.id}" title="Anzeigen" aria-label="Geheimnis anzeigen" aria-pressed="false">${EYE_ICON}</button>
-        <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren" aria-label="Geheimnis kopieren">${COPY_ICON}</button></span>` : '<span class="muted">nur mit Recht auf Kennwörter</span>'}</td>
+        <button type="button" class="btn-icon" data-reveal="${s.id}" title="Anzeigen" aria-label="Passwort anzeigen" aria-pressed="false">${EYE_ICON}</button>
+        <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button></span>` : '<span class="muted">nur mit Recht auf Passwörter</span>'}</td>
     </tr>`;
     const table = (kind, caption, rows) => rows.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
       <caption class="sr-only">${caption}</caption>
@@ -186,9 +186,9 @@ function renderKeysTool(panel, agent) {
         ${table("bitlocker", "BitLocker-Schlüssel", bl) || `<p class="m-0 muted">Noch nichts gesichert. Der Agent sendet die Schlüssel, sobald BitLocker aktiv ist und die Richtlinie es erlaubt (Standard: an).</p>`}
       </section>
       <section class="mt-4 card stack">
-        <div class="toolbar"><h3 class="m-0">Lokales Admin-Kennwort (LAPS)</h3><span class="spacer"></span>
+        <div class="toolbar"><h3 class="m-0">Lokales Admin-Passwort (LAPS)</h3><span class="spacer"></span>
           ${can("rmm.secrets.backup") ? `<button type="button" class="btn btn-ghost btn-sm" data-laps>Jetzt neu setzen</button>` : ""}</div>
-        ${table("laps", "LAPS-Kennwörter", laps) || `<p class="m-0 muted">Nicht eingerichtet. In der Richtlinie „Lokales Admin-Kennwort verwalten (LAPS)“ einschalten.</p>`}
+        ${table("laps", "LAPS-Passwörter", laps) || `<p class="m-0 muted">Nicht eingerichtet. In der Richtlinie „Lokales Admin-Passwort verwalten (LAPS)“ einschalten.</p>`}
       </section>
       <p class="hint">Jedes Anzeigen steht mit Name und Zeit im Verlauf des Geräts.</p>`;
     // Jedes Aufdecken und Kopieren ist ein eigener, protokollierter Abruf; aufgedeckte Werte werden nach
@@ -202,14 +202,14 @@ function renderKeysTool(panel, agent) {
     panel.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => {
       const id = b.dataset.copy;
       const known = reveals.get(id);
-      stackCopy(b, () => (known && known.value !== null ? known.value : fetchSecret(id)), { announce: "Kennwort kopiert", iconSize: 14 });
+      stackCopy(b, () => (known && known.value !== null ? known.value : fetchSecret(id)), { announce: "Passwort kopiert", iconSize: 14 });
     }));
     panel.querySelector("[data-bl]")?.addEventListener("click", async () => {
       try { const c = await rmmRun(agent.id, "BITLOCKER_BACKUP", {}); state.message = c.status === "success" ? c.output : rmmFailureText(c); } catch (err) { state.message = err.message; }
       load();
     });
     panel.querySelector("[data-laps]")?.addEventListener("click", async () => {
-      if (!await stackDialog.confirm("Das lokale Admin-Kennwort jetzt neu setzen? Das bisherige gilt danach nicht mehr.")) return;
+      if (!await stackDialog.confirm("Das lokale Admin-Passwort jetzt neu setzen? Das bisherige gilt danach nicht mehr.")) return;
       try { const c = await rmmRun(agent.id, "LAPS_ROTATE", {}, { rounds: 4 }); state.message = c.status === "success" ? c.output : rmmFailureText(c); } catch (err) { state.message = err.message; }
       load();
     });

@@ -929,7 +929,7 @@ function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
       <td class="row-menu-cell">${a.mesh_ready && mayRemote && rec.meshConfigured ? `<button type="button" class="btn btn-ghost btn-sm" data-rc-terminal="${a.id}">Terminal öffnen</button>` : ""}</td>
     </tr>`).join("");
   const fails = rec.failures.map((f) => `<tr>
-      <td data-label="Credential" class="mono">${escapeHtml(f.hashPrefix)}…</td>
+      <td data-label="Agent-Schlüssel" class="mono">${escapeHtml(f.hashPrefix)}…</td>
       <td data-label="Herkunft" class="mono">${escapeHtml(f.sourceIp || "—")}</td>
       <td data-label="Vermutlich">${f.customers.length ? escapeHtml(f.customers.join(", ")) : `<span class="muted">unbekannt</span>`}</td>
       <td data-label="Versuche" class="num">${f.count}</td>
@@ -961,10 +961,10 @@ function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
           <tbody>${rows}</tbody></table></div>`
         : `<p class="m-0 muted">✓ Alle Agenten, die vor dem Stichtag da waren, haben sich wieder gemeldet.</p>`}
       <h3 class="mt-4 mb-1 mx-0">Abgewiesene Zugänge (24 h)</h3>
-      <p class="mt-0 mb-2 mx-0 text-sm measure muted">Vorgelegte, aber unbekannte Agent-Credentials — gezeigt wird nur der Anfang ihres Hashwerts. „Vermutlich" nennt die Kunden, deren Agenten von derselben Adresse aus erfolgreich melden.${rec.failureTotal > rec.failures.length ? ` Gezeigt: ${rec.failures.length} von ${rec.failureTotal}.` : ""}</p>
+      <p class="mt-0 mb-2 mx-0 text-sm measure muted">Vorgelegte, aber unbekannte Agent-Schlüssel — gezeigt wird nur der Anfang ihres Hashwerts. „Vermutlich" nennt die Kunden, deren Agenten von derselben Adresse aus erfolgreich melden.${rec.failureTotal > rec.failures.length ? ` Gezeigt: ${rec.failures.length} von ${rec.failureTotal}.` : ""}</p>
       ${fails ? `<div class="table-scroll"><table class="data-table is-cards is-compact">
-        <caption class="sr-only">Abgewiesene Agent-Credentials</caption>
-        <thead><tr><th scope="col">Credential</th><th scope="col">Herkunft</th><th scope="col">Vermutlich</th><th scope="col" class="num">Versuche</th><th scope="col">Zuletzt</th></tr></thead>
+        <caption class="sr-only">Abgewiesene Agent-Schlüssel</caption>
+        <thead><tr><th scope="col">Agent-Schlüssel</th><th scope="col">Herkunft</th><th scope="col">Vermutlich</th><th scope="col" class="num">Versuche</th><th scope="col">Zuletzt</th></tr></thead>
         <tbody>${fails}</tbody></table></div>` : `<p class="m-0 muted">✓ Keine.</p>`}
     </section>`;
 }
@@ -975,7 +975,7 @@ function lcShowRecoveryScripts(out) {
       <h2>Neu registrieren über MeshCentral</h2>
       <p class="text-sm measure muted">Je Kunde ein Einmal-Token, gültig 4 Stunden, nur für die gewählten Agenten. Er wird
         <strong>nicht noch einmal angezeigt</strong>. Skript in MeshCentral als PowerShell ausführen — im Terminal des Geräts
-        oder über „Befehle ausführen" für mehrere Geräte. Der Token geht nicht über die Kommandozeile; das bisherige Credential wird beiseitegelegt und bei einem Fehlschlag zurückgelegt. Ist PowerShell-ScriptBlock-Logging aktiv, steht das Skript samt Token im Ereignisprotokoll — der Token taugt aber nur für diese Agenten und 4 Stunden.</p>
+        oder über „Befehle ausführen" für mehrere Geräte. Der Token geht nicht über die Kommandozeile; der bisherige Agent-Schlüssel wird beiseitegelegt und bei einem Fehlschlag zurückgelegt. Ist PowerShell-ScriptBlock-Logging aktiv, steht das Skript samt Token im Ereignisprotokoll — der Token taugt aber nur für diese Agenten und 4 Stunden.</p>
       ${out.groups.map((g, i) => `
         <h3 class="enroll-step">${escapeHtml(g.customerName)} · ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"}</h3>
         <p class="mt-0 mb-1 mx-0 text-sm muted">${escapeHtml(g.agents.map((a) => a.hostname + (a.meshReady ? "" : " (ohne MeshCentral)")).join(", "))}</p>
@@ -1015,7 +1015,7 @@ function wireLcRecovery(rec, query) {
     view.querySelectorAll(".rc-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
   });
   document.getElementById("rc-reenroll")?.addEventListener("click", async () => {
-    const ok = await stackDialog.confirm(`Für ${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} je Kunde einen Einmal-Token (4 h) ausstellen? Die Wiederanmeldung behält Gerät, Verlauf und Checks; nur das Credential wird getauscht.`,
+    const ok = await stackDialog.confirm(`Für ${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} je Kunde einen Einmal-Token (4 h) ausstellen? Die Wiederanmeldung behält Gerät, Verlauf und Checks; nur der Agent-Schlüssel wird getauscht.`,
       { title: "Neu registrieren", confirmLabel: "Token ausstellen" });
     if (!ok) return;
     try {
@@ -1205,7 +1205,7 @@ async function renderRmmAgentLifecycle(query) {
     view.querySelectorAll(`[data-group="${all.dataset.for}"] .lc-select`).forEach((cb) => { if (cb.checked !== all.checked) { cb.checked = all.checked; cb.dispatchEvent(new Event("change")); } });
   }));
   document.getElementById("lc-retire")?.addEventListener("click", async () => {
-    const reason = await stackDialog.prompt(`${selected.size} ${selected.size === 1 ? "Agent" : "Agenten"} außer Betrieb nehmen? Das Credential ist sofort ungültig, wartende Befehle werden abgebrochen. ${data.retireDays} Tage lang lässt sich das rückgängig machen (der Agent kommt dann in Quarantäne).\n\nGrund (optional):`,
+    const reason = await stackDialog.prompt(`${selected.size} ${selected.size === 1 ? "Agent" : "Agenten"} außer Betrieb nehmen? Der Agent-Schlüssel ist sofort ungültig, wartende Befehle werden abgebrochen. ${data.retireDays} Tage lang lässt sich das rückgängig machen (der Agent kommt dann in Quarantäne).\n\nGrund (optional):`,
       { title: "Außer Betrieb nehmen", value: "", confirmLabel: "Außer Betrieb nehmen", required: false });
     if (reason === null) return;
     try {

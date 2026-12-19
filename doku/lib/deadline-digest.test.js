@@ -92,7 +92,7 @@ test("Inhalt: je Kunde, mit Links, ohne Geheimnisse (keine Lizenzschlüssel, kei
   assert.match(text, /Lizenz „Veeam“ — 20\.09\.2026 \(seit 8 Tagen überfällig\)/);
   assert.match(text, /Lizenz „Microsoft 365 Business“ — 01\.10\.2026 \(in 3 Tagen\)/);
   assert.match(text, /Firewall „FW-01“: Wartungsvertrag bis — 05\.10\.2026 \(in 7 Tagen\)/);
-  assert.match(text, /Zugangsdaten: 2 Erneuerungen fällig, früheste 10\.10\.2026 \(in 12 Tagen\)/);
+  assert.match(text, /Zugänge: 2 Erneuerungen fällig, früheste 10\.10\.2026 \(in 12 Tagen\)/);
   assert.match(text, /Ansehen: https:\/\/doku\.example\/#\/ablauf\?tage=30&kunde=1/);
   assert.match(text, /Alle Fristen: https:\/\/doku\.example\/#\/ablauf\?tage=30/);
   for (const secretText of ["GEHEIM-LIZENZSCHLUESSEL-123", "XYZ", "Domänen-Admin", "WLAN-Router"]) {

@@ -253,11 +253,11 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
      passiert nichts und die Meldung nennt die Regeln.
    - **Alarme, Tickets, Runbook-Durchläufe** umhängen. Tickets und Durchläufe öffnen gefiltert in
      ihrer App; dort alle auswählen und per Sammelaktion neu zuweisen.
-   - **Kennwörter, die sie kannte**: alles, was sie in den letzten 90 Tagen aufgedeckt oder kopiert
-     hat, als „Rotieren empfohlen“ markieren. Die Markierung steht dann am Kennwortfeld, bis jemand
-     einen neuen Wert speichert. Für Geräte, deren LAPS-Kennwort sie gesehen hat, setzt ein Knopf das
-     Kennwort neu (wenn die Richtlinie LAPS erlaubt). BitLocker-Schlüssel erzeugst du am Gerät neu.
-3. Kennwörter, die nicht über die Dokumentation laufen (etwa privat notierte Provider-Zugänge),
+   - **Passwörter, die sie kannte**: alles, was sie in den letzten 90 Tagen aufgedeckt oder kopiert
+     hat, als „Rotieren empfohlen“ markieren. Die Markierung steht dann am Passwortfeld, bis jemand
+     einen neuen Wert speichert. Für Geräte, deren LAPS-Passwort sie gesehen hat, setzt ein Knopf das
+     Passwort neu (wenn die Richtlinie LAPS erlaubt). BitLocker-Schlüssel erzeugst du am Gerät neu.
+3. Passwörter, die nicht über die Dokumentation laufen (etwa privat notierte Provider-Zugänge),
    trotzdem wechseln.
 
 Ganz unten steht **„8. Ausscheiden abschließen“**. Der Knopf **Ausscheiden abschließen** bleibt gesperrt

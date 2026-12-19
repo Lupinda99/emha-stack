@@ -51,7 +51,7 @@ const RELATION_TARGETS = {
   general_device: { label: "Gerät", table: "general_devices", nameColumn: "name" },
   device: { label: "Rack-Gerät", table: "devices", nameColumn: "name" },
   asset: { label: "Asset", table: "assets", nameColumn: "name" },
-  credential: { label: "Zugangsdaten", table: "access_credentials", nameColumn: "anwendung" },
+  credential: { label: "Zugang", table: "access_credentials", nameColumn: "anwendung" },
   license: { label: "Lizenz", table: "licenses", nameColumn: "produkt" },
   document: { label: "Dokument", table: "documents", nameColumn: "title" },
   location: { label: "Standort", table: "locations", nameColumn: "name" },

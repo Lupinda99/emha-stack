@@ -34,7 +34,7 @@
   };
   const ADD_LABEL = { kontakte: "Ansprechpartner", standorte: "Standort", vlans: "VLAN", wlans: "WLAN", zugaenge: "Zugang", schraenke: "Schrank", geraete: "Gerät" };
   const COUNT_LABEL = {
-    kontakte: "Ansprechpartner", standorte: "Standorte", vlans: "VLANs", wlans: "WLANs", zugaenge: "Zugangsdaten", schraenke: "Schränke", geraete: "Geräte", monitore: "Überwachungen",
+    kontakte: "Ansprechpartner", standorte: "Standorte", vlans: "VLANs", wlans: "WLANs", zugaenge: "Zugänge", schraenke: "Schränke", geraete: "Geräte", monitore: "Überwachungen",
   };
   const ITEM_STATE = {
     ok: { cls: "st-ok", text: "✓ erledigt" },
@@ -319,7 +319,7 @@
     if (s.key === "netzwerk") return netzwerkBody(s);
     if (s.key === "zugaenge") {
       const locked = secretsLocked();
-      return `${locked ? lockNote(`Dir fehlt das Recht „Passwörter ändern“. Zugangsdaten lassen sich hier nicht eintragen; sie ergänzt jemand mit dem Recht. ${askAdminHtml()}`, "doku.secrets-edit") : ""}
+      return `${locked ? lockNote(`Dir fehlt das Recht „Passwörter ändern“. Zugänge lassen sich hier nicht eintragen; sie ergänzt jemand mit dem Recht. ${askAdminHtml()}`, "doku.secrets-edit") : ""}
         <fieldset class="fieldset-plain"${locked ? " disabled" : ""}>${tableHtml({ arrPath: "zugaenge", fields: s.fields, key: "zugaenge", caption: "Zugang", lockSecrets: locked })}</fieldset>`;
     }
     if (s.key === "schraenke") return tableHtml({ arrPath: "schraenke", fields: s.fields, key: "schraenke", caption: "Schrank" });
@@ -675,7 +675,7 @@
       setSaveState(`Aus Excel-Mappe vorbefüllt und gespeichert · ${timeLabel(new Date())}`);
       const a = obj(data.added);
       const skipped = list(data.skippedSheets);
-      const lines = [`${a.geraete || 0} Geräte, ${a.zugaenge || 0} Zugangsdaten und ${a.netzwerk || 0} Netzwerkangaben übernommen — vorhandene Eingaben blieben unverändert.`];
+      const lines = [`${a.geraete || 0} Geräte, ${a.zugaenge || 0} Zugänge und ${a.netzwerk || 0} Netzwerkangaben übernommen — vorhandene Eingaben blieben unverändert.`];
       if (a.passwoerterOhneRecht) lines.push(`${a.passwoerterOhneRecht} Passwörter nicht übernommen: dafür fehlt dir das Recht „Passwörter ändern“.`);
       if (skipped.length) lines.push(`Nicht übernommen: ${skipped.map((x) => `Blatt „${x.sheet}“ (${x.reason})`).join("; ")}.`);
       const note = document.getElementById("starter-import-note");
@@ -857,7 +857,7 @@
     const rows = [
       resultRowHtml("Kundenstamm", "ok", `${c.name || "Kunde"}${c.number ? `, Nr. ${c.number}` : ""} ${S.payload.uebernehmen ? "übernommen" : "angelegt"}`,
         customersUrl && c.centralId ? link(`${customersUrl}/#/kunden/${encodeURIComponent(c.centralId)}`, "Im Kundenstamm öffnen") : "", ""),
-      resultRowHtml("Dokumentation", "ok", "Standorte, Netzwerk, Zugangsdaten, Schränke und Geräte gespeichert", c.localId ? link(`#/kunden/${c.localId}`, "Kunde öffnen") : "", ""),
+      resultRowHtml("Dokumentation", "ok", "Standorte, Netzwerk, Zugänge, Schränke und Geräte gespeichert", c.localId ? link(`#/kunden/${c.localId}`, "Kunde öffnen") : "", ""),
       ...items.map((i) => {
         const actions = [
           i.state === "fehler" ? `<button type="button" class="btn btn-secondary btn-sm" data-retry="${esc(i.key)}">Erneut versuchen</button>` : "",

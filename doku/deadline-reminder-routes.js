@@ -50,7 +50,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
     const byFristart = new Map(settings.rows.map((r) => [r.fristart, r]));
     const base = [
       { fristart: "license", label: "Lizenzen", icon: "file-text" },
-      { fristart: "credential", label: "Zugangsdaten-Erneuerung", icon: "lock" },
+      { fristart: "credential", label: "Zugänge erneuern", icon: "lock" },
       { fristart: "m365", label: "Microsoft-365-Verlängerungen", icon: "file-text" },
       { fristart: "warranty", label: "Garantie (Geräte)", icon: "shield" },
       ...types.rows.map((t) => ({ fristart: fristartKey("asset", t.id), label: t.name, icon: t.icon })),

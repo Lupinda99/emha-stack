@@ -13,7 +13,7 @@
 
 // In einem Asset steht kein Passwort — dieselbe Produktentscheidung wie bei den Dokumenten
 // (Migration 015), und sie muss dort stehen, wo jemand gerade tippt.
-const ASSET_SECRET_HINT = "Keine Passwörter in Assets — dafür Zugangsdaten verwenden.";
+const ASSET_SECRET_HINT = "Keine Passwörter in Assets — dafür Zugänge verwenden.";
 
 // Zwölf Symbole, derselbe Strichstil wie die übrigen Icons dieser App. Keine Emojis (Hausregel),
 // kein fremder Host. Die Namen müssen zu ASSET_ICONS in assets.js passen.
@@ -50,7 +50,7 @@ const RELATION_SOURCES = {
   general_device: { label: "Gerät", path: (c) => `/api/customers/${c}/general-devices-list`, name: (r) => r.name },
   device: { label: "Rack-Gerät", path: (c) => `/api/customers/${c}/rack-devices`, name: (r) => `${r.rack_name} · ${r.name}` },
   asset: { label: "Asset", path: (c) => `/api/customers/${c}/assets`, name: (r) => `${r.name} (${r.type_name})` },
-  credential: { label: "Zugangsdaten", path: (c) => `/api/customers/${c}/access-credentials`, name: (r) => r.anwendung || r.portal || `#${r.id}` },
+  credential: { label: "Zugang", path: (c) => `/api/customers/${c}/access-credentials`, name: (r) => r.anwendung || r.portal || `#${r.id}` },
   license: { label: "Lizenz", path: (c) => `/api/customers/${c}/licenses`, name: (r) => r.produkt || `#${r.id}` },
   document: { label: "Dokument", path: (c) => `/api/customers/${c}/documents`, name: (r) => r.title },
   location: { label: "Standort", path: (c) => `/api/customers/${c}/locations`, name: (r) => r.name },
@@ -875,7 +875,7 @@ async function renderAblaufView(query) {
 
   view.innerHTML = `
     ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Fristen"], title: "Fristen", introHtml: `Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
-          Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugangsdaten und das Garantieende der Geräte, über alle Kunden.`, actions: `${meState.isAdmin ? `<a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a>` : ""}`, })}
+          Ablaufdaten der Lizenzen, fällige Erneuerungen von Zugängen und das Garantieende der Geräte, über alle Kunden.`, actions: `${meState.isAdmin ? `<a class="btn btn-ghost" href="#/einstellungen/fristen">Erinnerungen einstellen</a>` : ""}`, })}
 
     <form class="toolbar ablauf-filter" id="ablauf-filter">
       <label for="ablauf-tage">Zeitraum</label>
@@ -891,10 +891,10 @@ async function renderAblaufView(query) {
       </select>
       <label for="ablauf-art">Art</label>
       <select id="ablauf-art">
-        <option value="" ${art === "" ? "selected" : ""}>Assets, Lizenzen, Zugangsdaten und Garantien</option>
+        <option value="" ${art === "" ? "selected" : ""}>Assets, Lizenzen, Zugänge und Garantien</option>
         <option value="asset" ${art === "asset" ? "selected" : ""}>nur Assets</option>
         <option value="license" ${art === "license" ? "selected" : ""}>nur Lizenzen</option>
-        <option value="credential" ${art === "credential" ? "selected" : ""}>nur Zugangsdaten</option>
+        <option value="credential" ${art === "credential" ? "selected" : ""}>nur Zugänge</option>
         <option value="m365" ${art === "m365" ? "selected" : ""}>nur Microsoft-365-Verlängerungen</option>
         <option value="warranty" ${art === "warranty" ? "selected" : ""}>nur Garantien (Geräte)</option>
       </select>

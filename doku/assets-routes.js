@@ -255,7 +255,7 @@ async function collectAblaufItems(pool, { days, customerId, kind, expiringLicens
       typeId: null,
       customerId: c.customer_id,
       customer: c.customer_name,
-      typeName: "Zugangsdaten",
+      typeName: "Zugang",
       icon: "lock",
       title: c.anwendung || "(ohne Anwendung)",
       field: "Erneuerung fällig",

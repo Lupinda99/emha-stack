@@ -38,7 +38,7 @@ springt hin. Auf dem Handy wird die Leiste zur waagrechten Zeile oben.
 | Vertrag & Dienste | Vertrag (oder „später“), bei Stundenpaket die Stunden, SLA, Kundengruppe; Ankreuzfelder „RMM-Installationspaket erzeugen“ und „Website und Mail-Domain überwachen“ | Service Desk, Kundenstamm, Dokumentation (Agenten), Monitoring |
 | Prüfen & anlegen | Zählübersicht, Fehler und Hinweise, Knopf **Alles anlegen** | – |
 
-Fehlt dir ein Recht für einen Abschnitt (etwa „Geheimnisse bearbeiten“ für die Passwörter oder
+Fehlt dir ein Recht für einen Abschnitt (etwa „Passwörter ändern“ für die Passwörter oder
 „Agent-Registrierung verwalten“ für das RMM-Paket), ist dieser Abschnitt gesperrt und sagt dir,
 welches Recht fehlt.
 
@@ -52,7 +52,7 @@ Mappe, die auch **Excel-Mappe (alle Blätter)** in der
 [Dokumentation](kapitel:kunden-dokumentieren) liest), lädst du sie
 über den Link oben. Sie ergänzt Geräte (gleicher Name und IP werden übersprungen), Zugänge und das
 Netz von Standort 1, aber nur in leere Felder; was du schon eingetragen hast, bleibt. Passwörter
-übernimmt sie nur mit dem Recht „Geheimnisse bearbeiten“. Blätter, die der Starter nicht abfragt
+übernimmt sie nur mit dem Recht „Passwörter ändern“. Blätter, die der Starter nicht abfragt
 (Benutzer, Provider, Lizenzen), nennt die Zusammenfassung; die importierst du danach wie gewohnt in
 der Dokumentation.
 

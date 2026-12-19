@@ -132,7 +132,7 @@ function renderAccessCard(d) {
       ${defRow("Benutzername", d.username)}
       <div class="def-row"><dt>Passwort</dt><dd class="mono">${sensitiveWrapHtml("passwort", !!d.has_secret, `/api/general-devices/${d.id}/reveal`)}</dd></div>
     </dl>
-    ${!d.username && !d.has_secret ? `<p class="muted">Keine Zugangsdaten am Gerät hinterlegt.</p>` : ""}
+    ${!d.username && !d.has_secret ? `<p class="muted">Kein Zugang am Gerät hinterlegt.</p>` : ""}
   `;
 }
 // Der Wert kommt über data-reveal-url am Element (wireSensitiveDisplays), nicht aus `d`.

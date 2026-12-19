@@ -24,6 +24,8 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Signierschlüssel | Der eigene Schlüssel eines Technikers zum Unterschreiben (RMM › RMM-Einstellungen › Erweitert › Signierschlüssel). Immer zwei: Arbeitsplatz und Ersatz. |
 | Vertrauensliste | Die Liste der Signierschlüssel, denen die Agenten glauben, samt Mindestmodus für signierte Befehle. Nur offline mit dem Release-Schlüssel signierbar; ein Admin lädt sie in doku hoch. |
 | Gerätetabelle | Die Liste der Geräte eines Kunden (Reiter Geräte) oder aller Kunden (Seitenleiste Geräte) mit Filtern, Suche, Spaltenwahl, CSV-Export, Auswahlleiste und Zeilenmenü. |
+| Passwort | Ein Feld, kein Objekt: das Passwort steht in einem Zugang, an einem Gerät (LAPS) oder in einem WLAN. Es heißt überall „Passwort“, nicht Kennwort. |
+| Agent-Schlüssel | Der Anmeldeschlüssel, mit dem sich ein Agent beim Server ausweist (früher Credential). |
 | Zugänge | Reiter der Kundenseite mit den Zugangsdaten und Providern eines Kunden. Ein Zugang ist das Objekt, das Passwort ein Feld darin; Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
 | Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |
 | Ticketakte | Die Seite eines Tickets: drei Spalten (Eigenschaften, Arbeit, Planung und Hilfen), im Kopf Stern, der nächste Statusschritt und das Menü Aktionen. |

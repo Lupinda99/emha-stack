@@ -316,7 +316,7 @@ function renderWorkbookImportStep1(container, customerId, rt) {
       <a href="#" id="wb-import-back">← Zurück zur Liste</a>
     </div>
     <h2>Excel-Mappe importieren</h2>
-    <p class="muted">Liest alle Blätter der Datei auf einmal: Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen
+    <p class="muted">Liest alle Blätter der Datei auf einmal: Geräte, Benutzer, Provider, Zugänge, Lizenzen
       und die Netzwerkangaben oben im Geräteblatt (Gateway, DNS, Domäne …). Leere Vorlagezeilen werden
       übersprungen. Die Datei wird nur auf diesem Server gelesen, nichts geht an externe Dienste.
       Gespeichert wird erst nach deiner Bestätigung in der Vorschau.</p>

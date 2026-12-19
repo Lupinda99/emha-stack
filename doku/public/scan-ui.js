@@ -135,7 +135,7 @@
     return `<section class="card">
       <div class="card-head"><h2>Verknüpft</h2></div>
       <dl class="kv-list is-spread">
-        <dt>Zugangsdaten</dt><dd class="num">${esc(creds)}</dd>
+        <dt>Zugänge</dt><dd class="num">${esc(creds)}</dd>
         <dt>Offene Tickets</dt><dd class="num" id="scan-open-tickets">${esc(openTicketsWord(env.tickets))}</dd>
       </dl>
       <div class="scan-related" data-related-ref="${esc(ref)}">${chip}</div>

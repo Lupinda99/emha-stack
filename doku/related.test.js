@@ -47,7 +47,7 @@ test("Kunde: Geräte, Alarme, Standorte, Zugangsdaten als Zahl — mit allen Rec
   assert.equal(by.locations.count, 2);
   assert.equal(by.locations.items[0].ref, "emha:doku:location:3");
   assert.equal(by.credentials.count, 4);
-  assert.equal(by.credentials.summary, "Zugangsdaten vorhanden");
+  assert.equal(by.credentials.summary, "Zugänge vorhanden");
   assert.equal(by.credentials.detail, "4 vorhanden");
   assert.deepEqual(by.credentials.items, [], "nie Namen oder Inhalte von Zugangsdaten");
   // Die Zugangsdaten-Abfrage zählt nur — sie liest keine Spalte mit Inhalt.

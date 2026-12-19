@@ -444,7 +444,7 @@ async function renderTakeoverView() {
   const findings = data.mergedSourcesWithData || [];
   const customersUrl = window.stack && window.stack.url ? `${window.stack.url("customers")}/#/abgleich` : "";
   view.innerHTML = `
-    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Datensätze übernehmen"], title: "Datensätze übernehmen", introHtml: `Führt der Kundenstamm zwei Kunden zusammen, bleiben Geräte, Dokumente und Zugangsdaten in der Dokumentation beim bisherigen Kunden stehen. Das ist Absicht: ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was nachzuziehen ist.`, actions: `${customersUrl ? `<a class="btn btn-ghost" href="${escapeHtml(customersUrl)}">Zum Abgleich im Kundenstamm</a>` : ""}`, })}
+    ${pageHeadHtml({ crumbs: [["Dokumentation", "#/"], "Datensätze übernehmen"], title: "Datensätze übernehmen", introHtml: `Führt der Kundenstamm zwei Kunden zusammen, bleiben Geräte, Dokumente und Zugänge in der Dokumentation beim bisherigen Kunden stehen. Das ist Absicht: ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was nachzuziehen ist.`, actions: `${customersUrl ? `<a class="btn btn-ghost" href="${escapeHtml(customersUrl)}">Zum Abgleich im Kundenstamm</a>` : ""}`, })}
     <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
         <span class="${findings.length > 0 ? "st-text st-warn" : "st-text st-ok is-quiet"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>

@@ -121,7 +121,7 @@ function buildDigest(items, { baseUrl, brandName, now = Date.now() }) {
     if (named.length > MAX_LINES_PER_CUSTOMER) lines.push(`- … und ${named.length - MAX_LINES_PER_CUSTOMER} weitere`);
     if (credentials.length) {
       const first = credentials[0];
-      lines.push(`- Zugangsdaten: ${credentials.length} Erneuerung${credentials.length === 1 ? "" : "en"} fällig, früheste ${germanDate(first.date)} (${whenWord(first.daysLeft)})`);
+      lines.push(`- Zugänge: ${credentials.length} Erneuerung${credentials.length === 1 ? "" : "en"} fällig, früheste ${germanDate(first.date)} (${whenWord(first.daysLeft)})`);
     }
     if (baseUrl) lines.push(`  Ansehen: ${baseUrl}/#/ablauf?tage=${WINDOW_DAYS}&kunde=${id}`);
   }

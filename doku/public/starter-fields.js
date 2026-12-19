@@ -117,7 +117,7 @@
       ],
     },
     {
-      key: "zugaenge", title: "Zugangsdaten", kind: "table",
+      key: "zugaenge", title: "Zugänge", kind: "table",
       lead: "Werden verschlüsselt in der Doku abgelegt. Häufige Einträge sind schon vorgeschlagen – leere Zeilen werden ignoriert.",
       fields: [
         { key: "wofuer", label: "Wofür", type: "text", placeholder: "Switch, NAS, Provider-Portal …" },
