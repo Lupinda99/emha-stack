@@ -134,11 +134,11 @@
       submitBtn.textContent = "Erneut versuchen";
       return;
     }
-    document.querySelector(".card").innerHTML = `
-      <div class="center">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg></div>
+    document.querySelector(".public-card").innerHTML = `
+      <div class="public-center">
+        <div class="public-icon"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg></div>
         <h1>Danke, Upload abgeschlossen</h1>
-        <p class="sub">Die Dateien wurden übertragen. Dieses Fenster kann geschlossen werden.</p>
+        <p class="public-sub">Die Dateien wurden übertragen. Dieses Fenster kann geschlossen werden.</p>
       </div>`;
   }
 })();

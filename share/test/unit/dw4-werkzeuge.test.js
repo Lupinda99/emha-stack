@@ -60,11 +60,11 @@ test("Knopf-Inventar: Seltenes je Freigabe im ⋯-Menü, die Handler-Attribute b
   assert.match(read("public", "index.html"), /\/shared\/more-menu\.js/);
 });
 
-test("Titel je Reiter und Wortlaut des Theme-Knopfs", () => {
+test("Titel je Reiter, kein eigener Theme-Knopf in der Kopfzeile", () => {
   assert.match(app, /data-view-title="\$\{createViewTitle\(\)\}"/);
   assert.match(app, /"Datei-Anfrage"/);
-  assert.match(read("public", "index.html"), /aria-label="Dunkles Design umschalten"/);
-  assert.doesNotMatch(read("public", "index.html"), /Dark Mode umschalten/);
+  // Der Schalter sitzt seit Welle 5 (RA-14) im Kontomenü, nicht mehr als eigener Knopf in der Kopfzeile.
+  assert.doesNotMatch(read("public", "index.html"), /theme-toggle|Dark Mode umschalten|Dunkles Design umschalten/);
 });
 
 test("TX-10: invalidPage zeigt den Ausweg unter der Begründung, escaped nichts doppelt", () => {
@@ -72,7 +72,7 @@ test("TX-10: invalidPage zeigt den Ausweg unter der Begründung, escaped nichts 
   assert.ok(html.indexOf("Grund") < html.indexOf("exit-help"));
   assert.match(html, /Bitten Sie den Absender um einen neuen Link\./);
   assert.match(html, /<title>Link nicht mehr gültig · Muster IT<\/title>/);
-  assert.match(html, /<html lang="de" data-formal data-no-title>/);
+  assert.match(html, /<html lang="de" data-formal data-no-title data-theme-auto>/);
   assert.doesNotMatch(render.invalidPage({ brandName: "Muster IT" }), /exit-help/, "ohne Baustein bleibt die Seite wie vorher");
 });
 

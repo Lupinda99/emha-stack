@@ -22,9 +22,10 @@ test("WZ-12: der Generator hat einen Ergebniskopf, keine Zwischenüberschrift un
   assert.match(app, /id="qr-btn"[^>]*aria-label=/);
 });
 
-test("Titel je Reiter und Wortlaut des Theme-Knopfs", () => {
+test("Titel je Reiter, kein eigener Theme-Knopf in der Kopfzeile", () => {
   assert.match(app, /data-view-title="\$\{TOOL_LABELS\[tool\]\}"/);
-  assert.match(read("public", "index.html"), /aria-label="Dunkles Design umschalten"/);
+  // Der Schalter sitzt seit Welle 5 (RA-14) im Kontomenü.
+  assert.doesNotMatch(read("public", "index.html"), /theme-toggle|Dunkles Design umschalten/);
 });
 
 test("TX-10: ungültiger Link zeigt den Ausweg, die Seite hängt nie am Abruf", () => {
@@ -38,7 +39,7 @@ test("TX-10: ungültiger Link zeigt den Ausweg, die Seite hängt nie am Abruf", 
 });
 
 test("Titel öffentlicher Seiten nach Schema, Abrufwortlaut mit nächstem Schritt", () => {
-  assert.match(server, /pageTitle\(invalid \? "Link nicht mehr gültig" : "Geheimnis", BRAND_NAME\)/);
-  assert.match(server, /data-no-title/);
+  assert.match(server, /publicPageHtml\(\{ title: invalid \? "Link nicht mehr gültig" : "Geheimnis"/);
+  assert.match(server, /require\("@emha\/stack-core\/public-page"\)/);
   assert.match(read("public", "reveal.js"), /Bitten Sie den Absender um einen neuen Link\./);
 });
