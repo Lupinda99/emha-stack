@@ -507,6 +507,7 @@ function renderRackView(rack, devices, connections, templates) {
         </div>
       </div>
       <div class="device-summary">
+        ${rackPowerHtml(devices, connections)}
         ${rackCableListHtml(devices, connections)}
         <h2>Verbindungsübersicht</h2>
         ${

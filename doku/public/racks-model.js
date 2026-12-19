@@ -228,7 +228,7 @@
     }
     // Ohne Angabe zählen nur Geräte, die Strom brauchen: ein Patchfeld ist passiv, und eine
     // Steckdosenleiste ohne eigene Leistung verteilt nur (erkennbar an mehr als zwei
-    // Stromanschlüssen — ein Server hat ein oder zwei Netzteile — oder mehr als einem belegten).
+    // Stromanschlüssen — ein Server hat ein oder zwei Netzteile).
     const powerLinks = new Map();
     for (const c of connections || []) {
       if (c.purpose !== "strom_a" && c.purpose !== "strom_b") continue;
@@ -238,16 +238,22 @@
       }
     }
     const hasW = (d) => Number.isInteger(d.power_w);
-    const needsPower = (d) => d.type !== "patchpanel" && !(powerLinks.get(d.id) > 1) && !(d.power_port_count > 2);
+    // Ein redundantes Gerät hat auch zwei belegte Anschlüsse — als Verteiler gilt deshalb nur, was
+    // mehr als zwei Anschlüsse hat oder als „Sonstiges" ohne Datenports mehrere versorgt.
+    const dataPorts = (d) => (d.port_count || 0) + (d.sfp_port_count || 0);
+    const distributes = (d) => d.power_port_count > 2 || (d.type === "other" && dataPorts(d) === 0 && powerLinks.get(d.id) > 1);
+    const needsPower = (d) => d.type !== "patchpanel" && !distributes(d);
     const sum = (ids) => list.filter((d) => ids.has(d.id) && hasW(d)).reduce((s, d) => s + d.power_w, 0);
     const missingIn = (ids) => list.filter((d) => ids.has(d.id) && !hasW(d) && needsPower(d)).length;
+    // Am Kreis zählen die Verbraucher, nicht die Leiste, an der sie hängen.
+    const consumers = (ids) => list.filter((d) => ids.has(d.id) && needsPower(d)).length;
     return {
       totalW: list.filter(hasW).reduce((s, d) => s + d.power_w, 0),
       withPower: list.filter(hasW).length,
       withoutPower: list.filter((d) => !hasW(d) && needsPower(d)).length,
       devices: list.length,
-      circuitA: { w: sum(circuits.strom_a), devices: circuits.strom_a.size, withoutPower: missingIn(circuits.strom_a) },
-      circuitB: { w: sum(circuits.strom_b), devices: circuits.strom_b.size, withoutPower: missingIn(circuits.strom_b) },
+      circuitA: { w: sum(circuits.strom_a), devices: consumers(circuits.strom_a), withoutPower: missingIn(circuits.strom_a) },
+      circuitB: { w: sum(circuits.strom_b), devices: consumers(circuits.strom_b), withoutPower: missingIn(circuits.strom_b) },
       hasCircuits: circuits.strom_a.size + circuits.strom_b.size > 0,
     };
   }

@@ -2018,3 +2018,10 @@
 @media print {
   .rack-cable-legend, .rack-cable-list { display: none; }
 }
+
+/* Stromsumme in der Seitenleiste des Schranks (Stufe 1). Zeile: Bezeichnung, Watt, Zahl, Hinweis. */
+.rack-power { margin-bottom: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+.rack-power-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--fs-sm); padding: 2px 0; }
+.rack-power-row > span:first-child { min-width: 4.5rem; }
+.rack-power-w { font-family: var(--font-mono); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums; }
+.rack-power .st-text { flex-basis: 100%; font-size: var(--fs-xs); }

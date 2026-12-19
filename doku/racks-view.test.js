@@ -29,3 +29,27 @@ test("Schrankansicht: andere Seite angedeutet, nur zugewandte Ports, Geräte der
   assert.match(css, /\.device\.is-ghost \{[^}]*pointer-events: none/);
   assert.match(css, /\.device\.is-ghost :where\(\.device-name, \.device-more-btn, \.device-know-link, \.port\) \{ pointer-events: auto; \}/);
 });
+
+test("Stromsumme: Summe, ohne Angabe mit Zeichen und Wort, Kreise erst mit Stromkabeln", () => {
+  const vm = require("node:vm");
+  const ctx = { window: { dokuRackModel: require("./public/racks-model.js") }, document: {}, history: {} };
+  vm.createContext(ctx);
+  vm.runInContext(read("public/racks-view-ui.js"), ctx);
+  const power = (id) => ({ id, port_number: id, kind: "power" });
+  const devices = [
+    { id: 1, name: "srv", type: "server", power_w: 1200, power_port_count: 2, ports: [power(11), power(12)] },
+    { id: 2, name: "sw", type: "switch", power_w: null, ports: [] },
+    { id: 3, name: "pp", type: "patchpanel", power_w: null, ports: [] },
+    { id: 4, name: "PDU A", type: "other", power_port_count: 8, ports: [power(41)] },
+  ];
+  const html = ctx.rackPowerHtml(devices, []);
+  assert.match(html, /1\.200 W/);
+  assert.match(html, /1 von 2 mit Angabe/, "Patchfeld und Leiste zählen nicht als Verbraucher");
+  assert.match(html, /st-warn">! 1 Gerät ohne Angabe/);
+  assert.match(html, /Kreis A\/B erscheint/);
+  const withA = ctx.rackPowerHtml(devices, [{ port_a_id: 11, port_b_id: 41, purpose: "strom_a" }]);
+  assert.match(withA, /Kreis A<\/span><span class="rack-power-w">1\.200 W<\/span><span class="muted">1 Gerät/);
+  assert.match(withA, /Kreis B<\/span><span class="muted">nichts zugeordnet/);
+  assert.equal(ctx.rackPowerHtml([], []), "");
+  assert.match(read("public/app-racks.js"), /\$\{rackPowerHtml\(devices, connections\)\}/);
+});

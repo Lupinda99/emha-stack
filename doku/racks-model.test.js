@@ -127,8 +127,8 @@ test("powerSummary: Summe, ohne Angabe, Kreise A/B (redundant zählt doppelt)", 
   assert.equal(s.withPower, 2);
   assert.equal(s.withoutPower, 1, "nur srv2 — Patchfeld und Steckdosenleisten brauchen keine Angabe");
   assert.equal(s.hasCircuits, true);
-  assert.deepEqual(s.circuitA, { w: 300, devices: 3, withoutPower: 1 });
-  assert.deepEqual(s.circuitB, { w: 300, devices: 2, withoutPower: 0 });
+  assert.deepEqual(s.circuitA, { w: 300, devices: 2, withoutPower: 1 });
+  assert.deepEqual(s.circuitB, { w: 300, devices: 1, withoutPower: 0 });
   assert.equal(M.powerSummary([], []).hasCircuits, false);
 });
 
@@ -150,4 +150,20 @@ test("portFace: Datenports auf der Einbauseite, Netzteile gegenüber, Steckdosen
   assert.equal(M.portFace(pdu, power), "rear", "Dosen einer hinten eingebauten Leiste zeigen nach hinten");
   assert.equal(M.portFace({ type: "ups", mount_side: "front", port_count: 0 }, power), "rear", "USV: Dosen hinten");
   assert.equal(M.portFace({ type: "switch" }, rj), "front", "ohne Seite = vorn");
+});
+
+test("powerSummary: redundant versorgter Server ohne Angabe ist kein Verteiler", () => {
+  const p = (id) => ({ id, port_number: id, kind: "power" });
+  const devices = [
+    { id: 1, type: "server", power_w: null, power_port_count: 2, port_count: 4, ports: [p(11), p(12)] },
+    { id: 2, type: "other", power_port_count: 8, ports: [p(21)] },
+    { id: 3, type: "other", power_port_count: 8, ports: [p(31)] },
+  ];
+  const s = M.powerSummary(devices, [
+    { port_a_id: 11, port_b_id: 21, purpose: "strom_a" },
+    { port_a_id: 12, port_b_id: 31, purpose: "strom_b" },
+  ]);
+  assert.equal(s.withoutPower, 1);
+  assert.deepEqual(s.circuitA, { w: 0, devices: 1, withoutPower: 1 });
+  assert.deepEqual(s.circuitB, { w: 0, devices: 1, withoutPower: 1 });
 });

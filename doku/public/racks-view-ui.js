@@ -92,3 +92,31 @@ function wireRackSlots(container, onPick) {
     });
   });
 }
+
+// Stromsumme des Schranks (Stufe 1): Summe der eingetragenen Leistung, wie viele Verbraucher ohne
+// Angabe sind, und — sobald Stromkabel mit Zweck Strom A/B dokumentiert sind — je Kreis. Ein
+// redundant versorgtes Gerät zählt auf beiden Kreisen voll (fällt ein Kreis aus, trägt der andere).
+function rackPowerHtml(devices, connections) {
+  const s = window.dokuRackModel.powerSummary(devices, connections);
+  if (!s.devices) return "";
+  const w = (n) => `${n.toLocaleString("de-DE")} W`;
+  const missing = (n) =>
+    n > 0 ? `<span class="st-text st-warn">! ${n} ${n === 1 ? "Gerät" : "Geräte"} ohne Angabe</span>` : "";
+  const circuit = (label, c) =>
+    c.devices > 0
+      ? `<div class="rack-power-row"><span>${label}</span><span class="rack-power-w">${w(c.w)}</span><span class="muted">${c.devices} ${
+          c.devices === 1 ? "Gerät" : "Geräte"
+        }</span>${missing(c.withoutPower)}</div>`
+      : `<div class="rack-power-row"><span>${label}</span><span class="muted">nichts zugeordnet</span></div>`;
+  return `<section class="rack-power" aria-label="Stromsumme">
+    <h2>Strom</h2>
+    <div class="rack-power-row"><span>Summe</span><span class="rack-power-w">${w(s.totalW)}</span><span class="muted">${s.withPower} von ${
+      s.withPower + s.withoutPower
+    } mit Angabe</span>${missing(s.withoutPower)}</div>
+    ${
+      s.hasCircuits
+        ? `${circuit("Kreis A", s.circuitA)}${circuit("Kreis B", s.circuitB)}`
+        : `<p class="hint">Kreis A/B erscheint, sobald Stromkabel mit Zweck „Strom A“ oder „Strom B“ eingetragen sind.</p>`
+    }
+  </section>`;
+}
