@@ -282,3 +282,17 @@ test("Gerüst: index.html hat Leiste, Schubladenknopf, Reiter-Container und die 
   assert.ok(at("/work-shell-ui.js") > at("/app.js"), "Konfiguration nach app.js");
   assert.ok(at("/shared/dialog.js") < at("/shared/app-shell.js") && at("/shared/app-shell.js") < at("/shared/assistant-widget.js"), "Head-Reihenfolge der Shell bleibt");
 });
+
+test("Löschen eines Tickets lädt Favoriten und „Zuletzt besucht“ der Leiste neu (kein Geisterticket bis zum Neuladen)", () => {
+  const ui = fs.readFileSync(path.join(__dirname, "..", "public", "work-shell-ui.js"), "utf8");
+  assert.match(ui, /shell\.reloadLists\(\)/);
+  // dieselben Adressen wie die Papierkorb-Wege in app.js
+  const m = ui.match(/const gone = (.*);\n/);
+  assert.ok(m, "Bedingung gone");
+  const gone = new Function("method", "url", `return ${m[1]};`);
+  assert.equal(gone("DELETE", "/api/tickets/12"), true);
+  assert.equal(gone("POST", "/api/tickets/12/purge"), true);
+  assert.equal(gone("POST", "/api/tickets/12/restore"), false);
+  assert.equal(gone("PATCH", "/api/tickets/12"), false);
+  assert.equal(gone("DELETE", "/api/tickets/12/comments/3"), false);
+});

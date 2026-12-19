@@ -704,8 +704,8 @@ export function open3d(host, data, opts = {}) {
   }
 
   // fit: "focus" = auf den bestückten Bereich einpassen, "all" = ganzer Schrank; Vorgabe: Bereich, wenn er deutlich kleiner ist
-  const focusUseful = !!(model.scene.focus && model.scene.focus.useful);
-  let fit = data.fit === "all" || data.fit === "focus" ? data.fit : focusUseful ? "focus" : "all";
+  const focusUseful = !!(model.scene.focus && model.scene.focus.effective);
+  let fit = data.fit === "all" || data.fit === "focus" ? data.fit : model.scene.focus && model.scene.focus.useful ? "focus" : "all";
   function setView(key) {
     const pose = Lay.cameraPose(key, model.scene, { aspect: camera.aspect, fov: camera.fov, focus: fit === "focus" });
     const S = Lay.MM_TO_SCENE;

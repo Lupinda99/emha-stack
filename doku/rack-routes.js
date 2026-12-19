@@ -161,6 +161,19 @@ module.exports = function registerRackRoutes(app, deps) {
     return slotConflictMessage(rackId, rows[0].depth_mm, cand, client);
   }
 
+  // Ablehnender Schritt vor dem Speichern einer neuen Schranktiefe: nennt ALLE eingebauten Geräte, die bei dieser Tiefe
+  // zu tief wären oder mit ihrem Gegenüber (vorn/hinten auf derselben HE) nicht mehr hintereinander passen.
+  // Rückgabe: deutsche Meldung oder "".
+  async function depthChangeProblem(db, rackId, depthMm) {
+    const { rows } = await db.query(
+      `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices WHERE rack_id = $1 ORDER BY position_u, id`,
+      [rackId]
+    );
+    const problems = rackModel.rackDepthProblems(rows, depthMm);
+    if (!problems.length) return "";
+    return `Die Tiefe ${depthMm} mm passt nicht zu den eingebauten Geräten: ${problems.join(" ")} Bitte zuerst die Geräte anpassen oder eine größere Tiefe wählen.`;
+  }
+
   // Für den Kunden-Starter (lib/starter-commit.js): legt nur Geräte vorn an, ohne Tiefe.
   async function overlaps(rackId, positionU, heightU, excludeDeviceId, db = pool) {
     return !!(await slotConflictMessage(rackId, null, { id: excludeDeviceId, position_u: positionU, height_u: heightU, mount_side: "front" }, db));
@@ -309,16 +322,10 @@ module.exports = function registerRackRoutes(app, deps) {
       return res.status(400).json({ error: "Neue Höhe ist kleiner als die Position des untersten Geräts" });
     }
     // Tiefe (Stufe 1): fehlt sie im Rumpf, bleibt sie. Wird sie kleiner, darf kein Gerät tiefer als
-    // der Schrank werden und kein Paar vorn/hinten mehr ineinanderragen.
+    // der Schrank werden und kein Paar vorn/hinten mehr ineinanderragen. Die Prüfung ist ein eigener,
+    // ablehnender Schritt (siehe depthChangeProblem) und läuft unten unter der Schranksperre noch einmal.
     const depth = rackModel.rackDepthFrom(req.body, before.rows[0].depth_mm);
     if (depth.error) return res.status(400).json({ error: depth.error });
-    if (depth.value && depth.value !== before.rows[0].depth_mm) {
-      const { rows: inRack } = await pool.query(
-        `SELECT id, name, position_u, height_u, mount_side, depth_mm FROM devices WHERE rack_id = $1 ORDER BY position_u`, [req.params.id]
-      );
-      const problem = rackModel.rackDepthProblem(inRack, depth.value);
-      if (problem) return res.status(409).json({ error: problem });
-    }
     let locationId = before.rows[0].location_id;
     if (req.body.location_id !== undefined) {
       const wanted = parseInt(req.body.location_id, 10) || null;
@@ -328,12 +335,38 @@ module.exports = function registerRackRoutes(app, deps) {
       }
       locationId = wanted;
     }
-    const { rows } = await pool.query(
-      `UPDATE racks SET name = $1, height_u = $2, location_id = $3, depth_mm = $4 WHERE id = $5
-       RETURNING id, name, height_u, depth_mm, customer_id, location_id`,
-      [name, heightU, locationId, depth.value, req.params.id]
-    );
-    const rack = rows[0];
+    // Schrank sperren (wie beim Einbau eines Geräts), Tiefe gegen die eingebauten Geräte prüfen, dann speichern:
+    // ein gleichzeitiger Einbau sieht entweder die alte Tiefe vor dem Speichern oder die neue danach.
+    let rack;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const locked = await client.query(`SELECT depth_mm FROM racks WHERE id = $1 FOR UPDATE`, [req.params.id]);
+      if (locked.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Schrank nicht gefunden" });
+      }
+      if (depth.value && depth.value !== locked.rows[0].depth_mm) {
+        const problem = await depthChangeProblem(client, req.params.id, depth.value);
+        if (problem) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: problem });
+        }
+      }
+      const { rows } = await client.query(
+        `UPDATE racks SET name = $1, height_u = $2, location_id = $3, depth_mm = $4 WHERE id = $5
+         RETURNING id, name, height_u, depth_mm, customer_id, location_id`,
+        [name, heightU, locationId, depth.value, req.params.id]
+      );
+      await client.query("COMMIT");
+      rack = rows[0];
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      console.error("rack update error", err);
+      return res.status(500).json({ error: "Schrank konnte nicht gespeichert werden" });
+    } finally {
+      client.release();
+    }
     const detailParts = [];
     if (before.rows[0].name !== name) detailParts.push(`Umbenannt von "${before.rows[0].name}"`);
     if ((before.rows[0].depth_mm || null) !== (depth.value || null)) detailParts.push(`Tiefe: ${depth.value ? depth.value + " mm" : "ohne Angabe"}`);
@@ -931,7 +964,8 @@ module.exports = function registerRackRoutes(app, deps) {
     const { rows } = await pool.query(
       `SELECT p.port_number AS nr, p.kind, p.label,
               conn.vlan, conn.speed, conn.cable_type, conn.purpose, conn.length_cm,
-              pp.port_number AS peer_port, pp.label AS peer_label,
+              pp.port_number AS peer_port, pp.label AS peer_label, pp.kind AS peer_kind,
+              (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pp.device_id AND px.kind = pp.kind AND px.port_number <= pp.port_number) AS peer_ordinal,
               pd.name AS peer_device, pr.name AS peer_rack
          FROM ports p
          LEFT JOIN connections conn ON conn.port_a_id = p.id OR conn.port_b_id = p.id
@@ -953,7 +987,7 @@ module.exports = function registerRackRoutes(app, deps) {
         label: p.label,
         peer: p.peer_port === null || p.peer_port === undefined
           ? null
-          : { rack: p.peer_rack, device: p.peer_device, port: p.peer_port, label: p.peer_label },
+          : { rack: p.peer_rack, device: p.peer_device, port: p.peer_port, kind: p.peer_kind, ordinal: p.peer_ordinal, label: p.peer_label },
         vlan: p.vlan === undefined ? null : p.vlan,
         speed: p.speed || "",
         cable_type: p.cable_type || "",
@@ -1224,8 +1258,10 @@ module.exports = function registerRackRoutes(app, deps) {
       `SELECT conn.id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
               conn.trunk, conn.tagged_vlans, conn.purpose, conn.length_cm,
               pa.id AS port_a_id, pa.port_number AS port_a_number, pa.label AS port_a_label, pa.kind AS port_a_kind,
+              (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pa.device_id AND px.kind = pa.kind AND px.port_number <= pa.port_number) AS port_a_ordinal,
               da.id AS device_a_id, da.name AS device_a_name, ra.id AS rack_a_id, ra.name AS rack_a_name,
               pb.id AS port_b_id, pb.port_number AS port_b_number, pb.label AS port_b_label, pb.kind AS port_b_kind,
+              (SELECT COUNT(*)::int FROM ports px WHERE px.device_id = pb.device_id AND px.kind = pb.kind AND px.port_number <= pb.port_number) AS port_b_ordinal,
               db.id AS device_b_id, db.name AS device_b_name, rb.id AS rack_b_id, rb.name AS rack_b_name
        FROM connections conn
        JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id

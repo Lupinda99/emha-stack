@@ -491,10 +491,13 @@ function openNewRackDialog(customerId, locations) {
       }
       <label for="r-height">Höhe (HE)</label>
       <input id="r-height" name="height_u" type="number" min="1" max="60" value="42" required>
+      <label for="r-depth">Innentiefe in mm <span class="muted">(optional)</span></label>
+      <input id="r-depth" name="depth_mm" type="number" min="100" max="2000" step="1" aria-describedby="r-depth-hint">
+      <span class="hint" id="r-depth-hint">Damit prüft die Ansicht, ob ein Gerät vorn und eines hinten auf derselben HE hintereinander passen.</span>
       <div id="r-error" class="form-error field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="r-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Anlegen</button>
+        <button type="submit" class="btn btn-primary" id="r-submit">Anlegen</button>
       </div>
     </form>
   `);
@@ -502,10 +505,14 @@ function openNewRackDialog(customerId, locations) {
   document.getElementById("rack-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
+    // Ein zweiter Klick (oder Enter) während der Anfrage würde einen zweiten, gleichnamigen Schrank anlegen.
+    const submit = document.getElementById("r-submit");
+    if (submit.disabled) return;
+    submit.disabled = true;
     try {
       const { rack } = await api(`/api/customers/${customerId}/racks`, {
         method: "POST",
-        body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), location_id: fd.get("location_id") }),
+        body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), depth_mm: fd.get("depth_mm"), location_id: fd.get("location_id") }),
       });
       closeDialog();
       // Frischer Schrank ist leer: Er öffnet mit dem Hinweis „Freie HE anklicken …“, der Fokus liegt auf der ersten
@@ -513,6 +520,7 @@ function openNewRackDialog(customerId, locations) {
       focusFirstSlotForRack = rack.id;
       window.location.hash = `#/schrank/${rack.id}`;
     } catch (err) {
+      submit.disabled = false;
       stackDialog.fieldError(errorScope(document.getElementById("r-error")), err.message);
     }
   });

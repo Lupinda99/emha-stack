@@ -265,6 +265,8 @@
     if (name) return `${esc(label ? label + " · " : "")}${esc(name)}`;
     if (!id) return esc(label);
     if (UUID.test(id)) return `<span title="${esc(id)}">${esc(label || "Eintrag")}</span>`;
+    // Ticket-Einträge tragen die Ticketnummer als Kennung (tickets/lib/audit-source.js): wie in tickets „T-1072“.
+    if (/^\d+$/.test(id) && (e.entityType === "ticket" || e.entityType === "tickets")) return esc(label + " · T-" + id);
     if (/^\d+$/.test(id) && (e.entityType === "customer" || e.entityType === "kunde" || e.entityType === "contact")) return esc(label + " Nr. " + id);
     return esc([label, id].filter(Boolean).join(" · "));
   }

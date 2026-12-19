@@ -481,6 +481,11 @@
   z-index: 50;
 }
 .assistant-fab:hover { background: var(--accent-solid-hover); }
+/* Der Knopf (52px, 24px über dem unteren Rand) ragt 76px in die Seite; das untere Polster von <main> (64px) ließ unter
+   1280px, wo der Inhalt bis an den Rand reicht, 12px der letzten Zeile darunter liegen. Polster = Knopf + Abstand + Luft. */
+@media (max-width: 1279px) {
+  #main { padding-bottom: calc(var(--space-5) + 52px + var(--space-3)); }
+}
 
 .assistant-panel {
   position: fixed;

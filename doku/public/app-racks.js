@@ -1271,7 +1271,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
               "pl-b",
               other
                 ? `Gegenstelle (${window.dokuRackModel.portDisplay(other.port, other.device)})`
-                : `Gegenstelle (${peer.rack} / ${peer.device}, Port ${peer.port})`,
+                : `Gegenstelle (${peer.rack} / ${peer.device}, ${peer.portText || `Port ${peer.port}`})`,
               otherLabel,
               meState.canWrite
             )

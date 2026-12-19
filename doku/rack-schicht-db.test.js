@@ -109,6 +109,10 @@ if (!enabled) {
   test("Schranktiefe verkleinern: abgelehnt, wenn ein Paar nicht mehr passt", async () => {
     const eng = await json("PATCH", `/api/racks/${f.rack}`, { name: "Serverschrank", height_u: 24, depth_mm: 700 });
     assert.equal(eng.status, 409);
+    assert.match(eng.body.error, /Die Tiefe 700 mm passt nicht/);
+    assert.match(eng.body.error, /„Server 1“ \(vorn, 600 mm\) und „Patch hinten“ \(hinten, 120 mm\)/, "nennt die kollidierenden Geräte");
+    const unverandert = await json("GET", `/api/racks/${f.rack}`);
+    assert.equal(unverandert.body.rack.depth_mm, 1000, "abgelehnt heißt: nichts gespeichert");
     const ok = await json("PATCH", `/api/racks/${f.rack}`, { name: "Serverschrank", height_u: 24, depth_mm: 800 });
     assert.equal(ok.status, 200);
     assert.equal(ok.body.rack.depth_mm, 800);

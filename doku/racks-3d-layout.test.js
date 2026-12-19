@@ -601,6 +601,12 @@ test("Bestückter Bereich: nur nützlich, wenn deutlich kleiner als der Schrank;
   const full = Lay.buildScene({ ...f, height_u: 4 }, [dev(3, { position_u: 1, height_u: 4 })], []);
   assert.equal(full.focus.useful, false);
   assert.equal(Lay.buildScene(f, [], []).focus, null);
+  // großer, fast voller Schrank: Bereich ist nicht die Vorgabe (useful false), der Ausschnitt wirkt aber noch (effective) -> Knöpfe bleiben
+  const bigDev = [dev(4, { position_u: 2, height_u: 40, depth_mm: 400 })];
+  const big = Lay.buildScene(f, bigDev, []);
+  assert.equal(big.focus.useful, false);
+  assert.equal(big.focus.effective, true, "Tiefe nur bis zu den Geräten: der Ausschnitt bewirkt etwas");
+  assert.equal(sc.focus.effective, true);
   // Kamera: Ziel = Mitte des Bereichs, näher als beim ganzen Schrank, jede Ecke des Bereichs im Sichtfeld
   const fov = 38;
   for (const view of ["iso", "front", "rear", "side", "top"]) {

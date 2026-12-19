@@ -26,6 +26,15 @@ test("--dry-run nennt alle drei Demo-Kunden und schreibt nichts", () => {
   }
 });
 
+test("--dry-run nennt den Demo-Schrank vorn/hinten mit Geräten und Kabeln, direkt unter der Summe", () => {
+  const out = runSeed(["--dry-run"]);
+  const sc = seed.DEMO_SCHRANK;
+  assert.ok(out.includes(`Schrank "${sc.name}" mit ${sc.devices.length} Geräten`), "Name und Gerätezahl des Demo-Schranks");
+  assert.ok(out.includes(`${sc.connections.length} Kabeln`));
+  assert.ok(out.indexOf("Gesamt:") < out.indexOf(sc.name), "steht nach der Summe der Kunden");
+  assert.equal(out.split(sc.name).length - 1, 1, "genau einmal genannt");
+});
+
 test("--dry-run zeigt die Gesamtzahlen der Datenstruktur", () => {
   const out = runSeed(["--dry-run"]);
   const sum = seed.totals(seed.DEMO_CUSTOMERS);

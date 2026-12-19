@@ -734,6 +734,15 @@
   .shell-bell-foot .muted { display: none; }
   .shell-bell-actions .btn-sm { min-height: 40px; }
 }
+/* Schmale Telefone (375px und darunter): vier 44px-Knöpfe rechts lassen dem App-Namen nur rund 150px, „Dokumentation"
+   wurde mit „…" abgeschnitten (Live-Prüfung 12-19). Die Knöpfe bleiben 44px groß (Touch-Ziel); Luft zwischen ihnen
+   und am Rand sowie eine Stufe kleinere Schrift der Marke schaffen die fehlenden Pixel. Desktop und Tablet unberührt. */
+@media (max-width: 400px) {
+  .app-header { gap: 2px; padding-inline: var(--space-2); }
+  .app-header > nav,
+  .shell-tools { gap: 2px; }
+  .app-header .brand { font-size: var(--fs-sm); }
+}
 
 /* Kundenkreis-Sperre (app-shell.js, showScopeLock): die App ist für das Konto gesperrt, an der Stelle
    ihres <main> steht die Sperrseite #scope-lock. Das <main> der App trägt `hidden`; diese Regel hält

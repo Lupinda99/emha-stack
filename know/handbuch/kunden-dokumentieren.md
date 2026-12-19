@@ -316,7 +316,9 @@ die zu dieser Seite zeigen: die Netzteile eines vorn eingebauten Servers siehst 
 Im Gerätedialog stehen dafür **Einbauseite**, **Einbautiefe** (mm), **Leistung** (Watt) und
 **Stromanschlüsse**; im Schrankdialog die **Schranktiefe**. Zwei Geräte dürfen sich eine
 Höheneinheit teilen, wenn eines vorn und eines hinten sitzt und ihre Tiefen zusammen in den Schrank
-passen; fehlt eine Tiefe, wird nur die Seite geprüft.
+passen; fehlt eine Tiefe, wird nur die Seite geprüft. Die Schranktiefe lässt sich schon beim Anlegen
+angeben. Wird sie später verkleinert, lehnt doku das ab, solange eingebaute Geräte dann nicht mehr
+passen, und nennt alle betroffenen Geräte beim Namen.
 
 Eine **Steckdosenleiste** legst du als Gerät vom Typ „Sonstiges“ mit Stromanschlüssen und ohne
 Ports an. Die Dosen zeigen zu der Seite, auf der sie eingebaut ist. Liegt in der **Rückansicht** auf derselben Höheneinheit ein hinten eingebautes Gerät (z. B. die Steckdosenleiste) vor den Netzteil-Anschlüssen eines vorn eingebauten Servers, erreichst du diese Anschlüsse über das Menü **⋯** der Steckdosenleiste: „Anschlüsse von „Server“ (vorn eingebaut) …“ listet sie mit Zustand auf und öffnet die Verbindung bzw. wählt den Anschluss als Startpunkt.

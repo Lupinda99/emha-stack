@@ -82,6 +82,7 @@ test("Spalte Objekt: Name statt UUID, Nummer verständlich, gelöschter Kunde al
   const names = new Map([[uuid, "Musterbau GmbH"]]);
   assert.equal(P.objectHtml({ entityType: "customer", entityId: uuid, customerCentralId: uuid, detail: {} }, names), "Kunde · Musterbau GmbH");
   assert.equal(P.objectHtml({ entityType: "customer", entityId: "49", customerCentralId: null, detail: {} }, names), "Kunde Nr. 49");
+  assert.equal(P.objectHtml({ entityType: "ticket", entityId: "1072", customerCentralId: null, detail: {} }, names), "Ticket · T-1072", "Ticketnummer wie in tickets");
   const gone = P.objectHtml({ entityType: "customer", entityId: "11111111-2222-3333-4444-555555555555", customerCentralId: null, detail: {} }, names);
   assert.match(gone, /gelöschter Kunde/);
   assert.ok(!gone.includes("11111111"), "die UUID steht nie in der Spalte");

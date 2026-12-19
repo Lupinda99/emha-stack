@@ -410,7 +410,20 @@
       });
     })();
 
-    return { render, refreshCounts, recheckCounts: checkCountsKey, refreshStars, state };
+    // Favoriten und „Zuletzt besucht“ neu vom Server holen (der löst nur auf, was es noch gibt): nach dem Löschen eines
+    // Eintrags soll die Leiste ihn nicht bis zum nächsten Laden der Seite weiter zeigen.
+    async function reloadLists() {
+      const [fav, rec] = await Promise.all([
+        request("GET", endpoints.favorites).catch(() => null),
+        request("GET", endpoints.recent).catch(() => null),
+      ]);
+      if (fav && Array.isArray(fav.items)) state.favorites = fav.items;
+      if (rec && Array.isArray(rec.items)) state.recent = rec.items;
+      render();
+      refreshStars();
+    }
+
+    return { render, refreshCounts, recheckCounts: checkCountsKey, refreshStars, reloadLists, state };
   }
 
   const api = { init, ICONS, countLabel, markup: { countHtml, navLinkHtml, itemHtml, groupHtml, svgHtml } };

@@ -94,6 +94,21 @@ test("rackDepthProblem: Gerät tiefer als der Schrank, Paar zu tief", () => {
   assert.equal(M.rackDepthProblem(devs, null), "");
 });
 
+test("rackDepthProblems: alle betroffenen Geräte mit Namen, nichts bei passender oder fehlender Tiefe", () => {
+  const devs = [
+    { id: 1, name: "Server 1", position_u: 1, height_u: 2, mount_side: "front", depth_mm: 600 },
+    { id: 2, name: "Patch hinten", position_u: 2, height_u: 1, mount_side: "rear", depth_mm: 120 },
+    { id: 3, name: "Riese", position_u: 10, height_u: 2, mount_side: "front", depth_mm: 900 },
+  ];
+  assert.deepEqual(M.rackDepthProblems(devs, 1000), []);
+  assert.deepEqual(M.rackDepthProblems(devs, null), []);
+  const eng = M.rackDepthProblems(devs, 700);
+  assert.equal(eng.length, 2, "ein zu tiefes Gerät und ein Paar");
+  assert.match(eng[0], /„Riese“ ist mit 900 mm tiefer als der Schrank \(700 mm\)/);
+  assert.match(eng[1], /„Server 1“ \(vorn, 600 mm\) und „Patch hinten“ \(hinten, 120 mm\)/);
+  assert.match(eng[1], /700 mm/);
+});
+
 test("nextFreeSlot / freeUnits je Seite", () => {
   const devs = [
     { id: 1, position_u: 1, height_u: 2, mount_side: "front" },
@@ -146,6 +161,11 @@ test("portDisplay: RJ45 mit Nummer, SFP und Strom je Art ab 1", () => {
   assert.equal(M.portDisplay(dev.ports[0], dev), "Port 1");
   assert.equal(M.portDisplay(dev.ports[1], dev), "SFP 1");
   assert.equal(M.portDisplay(dev.ports[3], dev), "Strom 2");
+  // Gegenstelle ohne bekanntes Gerät (anderer Schrank): Art, Portnummer und Nummer innerhalb der Art vom Server
+  assert.equal(M.portKindText("power", 26, 2), "Strom 2");
+  assert.equal(M.portKindText("sfp", 26, 2), "SFP 2");
+  assert.equal(M.portKindText("rj45", 7, 7), "Port 7");
+  assert.equal(M.portKindText(undefined, 7), "Port 7");
 });
 
 test("portFace: Datenports auf der Einbauseite, Netzteile gegenüber, Steckdosenleiste auf der Einbauseite", () => {

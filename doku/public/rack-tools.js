@@ -85,6 +85,7 @@ function buildRackPeerIndex(connections) {
       rack: c.rack_b_name,
       device: c.device_b_name,
       port: c.port_b_number,
+      portText: window.dokuRackModel.portKindText(c.port_b_kind, c.port_b_number, c.port_b_ordinal),
       label: c.port_b_label || "",
     });
     rackPeerIndex.set(c.port_b_id, {
@@ -92,6 +93,7 @@ function buildRackPeerIndex(connections) {
       rack: c.rack_a_name,
       device: c.device_a_name,
       port: c.port_a_number,
+      portText: window.dokuRackModel.portKindText(c.port_a_kind, c.port_a_number, c.port_a_ordinal),
       label: c.port_a_label || "",
     });
   }
@@ -107,7 +109,7 @@ function rackPeerFor(portId) {
 function rackPeerText(portId) {
   const peer = rackPeerFor(portId);
   if (!peer) return "";
-  return `${peer.rack} / ${peer.device}, Port ${peer.port}${peer.label ? ` (${peer.label})` : ""}`;
+  return `${peer.rack} / ${peer.device}, ${peer.portText || `Port ${peer.port}`}${peer.label ? ` (${peer.label})` : ""}`;
 }
 
 // --- Kleines Popover am Element -----------------------------------------------------------------
@@ -401,7 +403,7 @@ async function printRackPatchlist(deviceId) {
             <td>${escapeHtml(p.label || "")}</td>
             <td>${
               p.peer
-                ? escapeHtml(`${p.peer.rack} / ${p.peer.device}, Port ${p.peer.port}${p.peer.label ? " (" + p.peer.label + ")" : ""}`)
+                ? escapeHtml(`${p.peer.rack} / ${p.peer.device}, ${window.dokuRackModel.portKindText(p.peer.kind, p.peer.port, p.peer.ordinal)}${p.peer.label ? " (" + p.peer.label + ")" : ""}`)
                 : "frei"
             }</td>
             <td>${p.purpose ? escapeHtml(window.dokuRackModel.PURPOSE_LABELS[p.purpose] || "") : ""}</td>

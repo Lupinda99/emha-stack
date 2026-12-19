@@ -94,6 +94,10 @@ test("cableRows: von–nach je Schrank, Zweck mit Zeichen, Strom, Länge, Gegens
   assert.equal(rows[2].to.text, "PDU A, Strom 1");
   assert.equal(rows[2].purposeLabel, "Strom A");
   assert.equal(rows[2].length, "1,5 m");
+  // Gegenstelle im anderen Schrank mit Art: Strom/SFP nach ihrer Art, nicht als „Port 2"
+  const ext = C.cableRows(devices, conns, (id) => (id === 12 ? { rack: "Keller", device: "PDU", port: 26, portText: "Strom 2" } : null));
+  assert.equal(ext[1].to.text, "Keller / PDU, Strom 2");
+  assert.equal(ext[1].to.port, "Strom 2");
   assert.equal(C.cableRows(devices, [{ id: 9, port_a_id: 11, port_b_id: 998 }], null)[0].to.text, "anderer Schrank");
 });
 

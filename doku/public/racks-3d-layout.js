@@ -740,7 +740,9 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
   // ---------------------------------------------------------------- Szene
 
   // Bestückter Bereich: von der obersten bis zur untersten belegten HE (je eine HE Luft), Breite und Tiefe
-  // wie der ganze Schrank. `useful` = der Bereich ist deutlich kleiner als der Schrank (sonst bringt er nichts).
+  // wie der ganze Schrank. `useful` = der Bereich ist deutlich kleiner als der Schrank (dann ist er die Vorgabe).
+  // `effective` = der Ausschnitt unterscheidet sich überhaupt spürbar vom ganzen Schrank (Höhe oder Tiefe): dann bleiben
+  // die Einpassen-Knöpfe sichtbar, auch wenn der Bereich nicht mehr die Vorgabe ist (z. B. großer, fast voller Schrank).
   function occupiedBounds(frame, boxes, bounds) {
     if (!boxes.length) return null;
     let lo = Infinity;
@@ -760,7 +762,15 @@ const OUTLINE_MM = 2; // halbe Dicke der Umrisslinie einer Auswahl
     z1 = Math.min(bounds.max.z, z1 + 50);
     const min = { x: bounds.min.x, y: r2(lo), z: r2(z0) };
     const max = { x: bounds.max.x, y: r2(hi), z: r2(z1) };
-    return { min, max, center: pt((min.x + max.x) / 2, (lo + hi) / 2, (z0 + z1) / 2), useful: hi - lo < frame.heightMm * 0.8 };
+    const smallerH = hi - lo < frame.heightMm * 0.97;
+    const smallerD = z1 - z0 < (bounds.max.z - bounds.min.z) * 0.9;
+    return {
+      min,
+      max,
+      center: pt((min.x + max.x) / 2, (lo + hi) / 2, (z0 + z1) / 2),
+      useful: hi - lo < frame.heightMm * 0.8,
+      effective: smallerH || smallerD,
+    };
   }
 
   function buildScene(rack, devices, connections) {

@@ -218,6 +218,12 @@
   .filter-panel.is-open { display: flex; }
 }
 
+/* Fristen am Handy: Art und Zeitraum nebeneinander ließen „nächste 90 Tage“ im halben Feld umbrechen bzw. abschneiden
+   (375px). Jedes Auswahlfeld bekommt die volle Breite, eins unter dem anderen. */
+@media (max-width: 640px) {
+  #deadlines-filter select { flex: 1 1 100%; min-width: 0; }
+}
+
 /* Einrichtung am Handy (Kartenansicht): Schritt ohne Aktion bekommt keine leere Zeile „Aktionen“. */
 @media (max-width: 640px) {
   .data-table.is-cards.onboarding-table tbody td:empty { display: none; }

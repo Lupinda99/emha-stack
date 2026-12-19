@@ -84,8 +84,11 @@
       const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
       const url = String(typeof input === "string" ? input : (input && input.url) || "").replace(location.origin, "");
       if (method !== "GET" && method !== "HEAD" && COUNT_PATHS.test(url) && !hasHeader(init && init.headers, "X-Autosave")) {
+        // Ticket in den Papierkorb gelegt oder endgültig gelöscht: Favoriten und „Zuletzt besucht“ zeigen es nicht weiter.
+        const gone = (method === "DELETE" && /^\/api\/tickets\/\d+(\?|$)/.test(url)) || (method === "POST" && /^\/api\/tickets\/\d+\/purge(\?|$)/.test(url));
         p.then((res) => {
           if (!res || !res.ok) return;
+          if (gone && typeof shell.reloadLists === "function") shell.reloadLists();
           clearTimeout(bumpTimer);
           bumpTimer = setTimeout(() => shell.refreshCounts(true), 1200);
         }, () => {});

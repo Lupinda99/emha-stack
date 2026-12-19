@@ -47,10 +47,11 @@ function rack3dViewButtonsHtml() {
   ).join("");
 }
 
-// Ausschnitt: bestückter Bereich oder ganzer Schrank. Nur dort, wo der Bereich deutlich kleiner ist als der Schrank.
+// Ausschnitt: bestückter Bereich oder ganzer Schrank. Immer da, wo der Ausschnitt etwas bewirkt (Höhe oder Tiefe kleiner);
+// als Vorgabe gilt der Bereich nur, wenn er deutlich kleiner ist als der Schrank (focus.useful).
 function rack3dFitButtonsHtml(scene) {
-  if (!scene.focus || !scene.focus.useful) return "";
-  const fit = rack3dFit || "focus";
+  if (!scene.focus || !scene.focus.effective) return "";
+  const fit = rack3dFit || (scene.focus.useful ? "focus" : "all");
   const btn = (key, label, title) =>
     `<button type="button" class="seg-btn${fit === key ? " is-active" : ""}" aria-pressed="${fit === key}" data-rack3d-fit="${key}" title="${title}">${label}</button>`;
   return `<div class="segmented" role="group" aria-label="Ausschnitt">${btn("focus", "Bestückter Bereich", "Auf die belegten HE einpassen")}${btn("all", "Ganzer Schrank", "Den ganzen Schrank zeigen")}</div>`;

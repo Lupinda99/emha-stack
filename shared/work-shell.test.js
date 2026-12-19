@@ -450,3 +450,9 @@ test("DK-11/TK-09/ID-07: Knopf der Schublade bekommt eigenes Zeichen (Leiste lin
     assert.equal(env.opener.innerHTML, again, "zweites init baut nichts doppelt");
   });
 });
+
+test("Leiste: reloadLists holt Favoriten und Verlauf neu (nach dem Löschen eines Eintrags)", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "work-shell.js"), "utf8");
+  assert.match(src, /async function reloadLists\(\)/);
+  assert.match(src, /return \{ render, refreshCounts, recheckCounts: checkCountsKey, refreshStars, reloadLists, state \}/);
+});

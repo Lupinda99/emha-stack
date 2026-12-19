@@ -192,6 +192,37 @@
     return "";
   }
 
+  // Wie rackDepthProblem, aber mit ALLEN Geräten, die bei dieser Schranktiefe nicht mehr passen (je Gerät bzw. Paar
+  // eine Zeile). Für die Meldung beim Ändern der Schranktiefe: wer kollidiert, steht darin mit Namen.
+  function rackDepthProblems(devices, rackDepthMm) {
+    if (!rackDepthMm) return [];
+    const list = devices || [];
+    const out = [];
+    const tooDeep = new Set();
+    for (const d of list) {
+      const own = depthProblem(d, rackDepthMm);
+      if (own) {
+        out.push(own);
+        tooDeep.add(d);
+      }
+    }
+    for (let i = 0; i < list.length; i++) {
+      if (tooDeep.has(list[i])) continue;
+      for (let j = i + 1; j < list.length; j++) {
+        if (tooDeep.has(list[j])) continue;
+        const c = slotConflict(list[i], [list[j]], rackDepthMm);
+        if (c && c.reason === "depth") {
+          const a = list[i];
+          const b = list[j];
+          out.push(
+            `„${a.name || "Gerät"}“ (${SIDE_LABELS[sideOf(a)]}, ${a.depth_mm} mm) und „${b.name || "Gerät"}“ (${SIDE_LABELS[sideOf(b)]}, ${b.depth_mm} mm) stehen auf derselben HE und passen zusammen nicht hintereinander in ${rackDepthMm} mm.`
+          );
+        }
+      }
+    }
+    return out;
+  }
+
   // Erster freier Platz für eine Höhe auf einer Seite (Schnell-Hinzufügen, Vorschlag im Dialog).
   function nextFreeSlot(devices, heightU, rackHeight, side = "front") {
     for (let pos = 1; pos + heightU - 1 <= rackHeight; pos++) {
@@ -280,16 +311,24 @@
     if (port.kind === "sfp" || port.kind === "power") {
       const same = ((device && device.ports) || []).filter((p) => p.kind === port.kind).sort((a, b) => a.port_number - b.port_number);
       const idx = same.findIndex((p) => p.id === port.id);
-      const n = idx >= 0 ? idx + 1 : port.port_number;
-      return port.kind === "sfp" ? `SFP ${n}` : `Strom ${n}`;
+      return portKindText(port.kind, port.port_number, idx >= 0 ? idx + 1 : null);
     }
-    return `Port ${port.port_number}`;
+    return portKindText(port.kind, port.port_number, null);
+  }
+
+  // Dieselbe Benennung für Gegenstellen, deren Gerät die Oberfläche nicht kennt (anderer Schrank): der Server liefert
+  // Art, Portnummer und die Nummer innerhalb der Art (`ordinal`, ab 1). Ohne Art/Nummer bleibt es bei „Port N".
+  function portKindText(kind, portNumber, ordinal) {
+    const n = ordinal || portNumber;
+    if (kind === "sfp") return `SFP ${n}`;
+    if (kind === "power") return `Strom ${n}`;
+    return `Port ${portNumber}`;
   }
 
   const api = {
     MOUNT_SIDES, SIDE_LABELS, CABLE_PURPOSES, PURPOSE_LABELS, PURPOSE_MARKS, PURPOSE_DASH, POWER_PURPOSES, LIMITS,
     optionalInt, metersToCm, rackDepthFrom, deviceExtrasFrom, connectionExtrasFrom, effectivePurpose, sideOf,
-    overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, nextFreeSlot, freeUnits,
+    portKindText, overlapsU, slotConflict, conflictMessage, depthProblem, rackDepthProblem, rackDepthProblems, nextFreeSlot, freeUnits,
     powerSummary, portDisplay, portFace,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

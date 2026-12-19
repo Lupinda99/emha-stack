@@ -1128,6 +1128,13 @@ function formatCounts(counts, indent) {
     .join("\n");
 }
 
+// Der Demo-Schrank vorn/hinten kommt einmalig bei Musterbau dazu (runSchrankDemo) und steht nicht in den Zählwerken je Kunde.
+function schrankDemoLine() {
+  const rear = DEMO_SCHRANK.devices.filter((d) => d.mount_side === "rear").length;
+  const purposes = [...new Set(DEMO_SCHRANK.connections.map((c) => c.purpose || "daten"))].join(", ");
+  return `Zusätzlich, einmalig und nicht in der Summe oben (bei "${MUSTERBAU.name}"): Schrank "${DEMO_SCHRANK.name}" mit ${DEMO_SCHRANK.devices.length} Geräten, davon ${rear} hinten, und ${DEMO_SCHRANK.connections.length} Kabeln (${purposes}).`;
+}
+
 function dryRunReport(customers) {
   const lines = [
     "doku Demo-Seed — Vorschau (--dry-run). Es wird nichts geschrieben.",
@@ -1142,6 +1149,8 @@ function dryRunReport(customers) {
   }
   lines.push("Gesamt:");
   lines.push(formatCounts(totals(customers), "  "));
+  lines.push("");
+  lines.push(schrankDemoLine());
   lines.push("");
   lines.push(`Hardwarealter: ${customers.reduce((n, c) => n + c.devices.length, 0)} Geräte bekommen ein Anschaffungsdatum (0,5 bis 7 Jahre zurück, je Gerätename fest), `
     + `dazu die Tags ${SEARCH_TAGS.map((t) => `"${t.name}" (${t.customer})`).join(" und ")} für die Suche.`);
@@ -2616,7 +2625,6 @@ async function main(argv) {
     console.log(await bereinigungDryRunReport());
     console.log("");
     const demoPlan = demoOncallPlan();
-    console.log(`Schrank vorn/hinten (einmal, bei "${MUSTERBAU.name}"): "${DEMO_SCHRANK.name}" mit ${DEMO_SCHRANK.devices.length} Geräten, davon ${DEMO_SCHRANK.devices.filter((d) => d.mount_side === "rear").length} hinten, und ${DEMO_SCHRANK.connections.length} Kabeln (${[...new Set(DEMO_SCHRANK.connections.map((c) => c.purpose || "daten"))].join(", ")}).`);
     console.log(`Bereitschaft (einmal, bei "${MUSTERBAU.name}"): Plan "${demoPlan.name}" mit ${demoPlan.shifts.length} Schichten, ${demoPlan.overrides.length} Vertretung und Rückfall-Empfänger; Regel "${DEMO_ONCALL_RULE.name}" mit ${demoOncallStages(0).length} Eskalationsstufen (sendet nichts: Demo-Kunde).`);
     return 0;
   }

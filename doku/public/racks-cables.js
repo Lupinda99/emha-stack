@@ -169,8 +169,9 @@
       if (b) to = end(b);
       else {
         const peer = peerFor ? peerFor(localId) : null;
-        const text = peer ? `${peer.rack} / ${peer.device}, Port ${peer.port}` : "anderer Schrank";
-        to = { text, device: peer ? `${peer.rack} / ${peer.device}` : "anderer Schrank", port: peer ? `Port ${peer.port}` : "", side: null, inRack: false };
+        const peerPort = peer ? peer.portText || `Port ${peer.port}` : "";
+        const text = peer ? `${peer.rack} / ${peer.device}, ${peerPort}` : "anderer Schrank";
+        to = { text, device: peer ? `${peer.rack} / ${peer.device}` : "anderer Schrank", port: peerPort, side: null, inRack: false };
       }
       const purpose = M.effectivePurpose(c);
       rows.push({
