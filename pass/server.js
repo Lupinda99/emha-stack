@@ -83,9 +83,6 @@ app.use(express.json({ limit: "256kb" }));
 app.use(perms.middleware(PERM_RULES));
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
-// Stylesheet der Empfängerseite (WZ-14). Liegt unter /s/, weil Caddy nur /s/*, /reveal.js und /lib/crypto-envelope.js ohne
-// Anmeldung durchlässt; eine Kennung kann nie „public-page.css“ heißen (OPAQUE_ID_RE kennt keinen Punkt).
-app.use("/s", express.static(path.join(__dirname, "public", "pages"), { index: false, maxAge: "5m" }));
 
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
@@ -219,11 +216,8 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt, exitHtml = "" }) {
       </div>
       <div id="reveal-root" data-id="${escapeHtml(id)}" hidden></div>`;
   const scripts = invalid ? [] : ["/shared/icons.js", "/shared/dialog.js", "/shared/copy.js", "/lib/crypto-envelope.js", "/reveal.js"];
-  // Gerüst aus @emha/stack-core/public-page (WZ-14); die Inhaltsklassen stehen in public/pages/public-page.css (unter /s/ ausgeliefert).
-  return publicPageHtml({ title: invalid ? "Link nicht mehr gültig" : "Geheimnis", body, brandName: BRAND_NAME, scripts }).replace(
-    "</head>",
-    '<link rel="stylesheet" href="/s/public-page.css">\n</head>'
-  );
+  // Gerüst aus @emha/stack-core/public-page (WZ-14); die Inhaltsklassen (.public-center, .public-icon …) stehen in shared/tokens.css.
+  return publicPageHtml({ title: invalid ? "Link nicht mehr gültig" : "Geheimnis", body, brandName: BRAND_NAME, scripts });
 }
 
 const publicLimiter = rateLimiter({ windowMs: 60000, max: 30 });

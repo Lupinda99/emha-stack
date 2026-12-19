@@ -12,7 +12,8 @@ test("WZ-14: Gerüst aus stack-core, kein Inline-Style, Skripte nur relativ und 
   assert.match(page, /publicPageHtml\(\{ title: invalid/);
   assert.doesNotMatch(page, /<style|<script>/);
   assert.match(page, /"\/lib\/crypto-envelope\.js", "\/reveal\.js"/);
-  assert.match(server, /app\.use\("\/s", express\.static\(path\.join\(__dirname, "public", "pages"\)/);
+  // Die Inhaltsklassen kommen aus shared/tokens.css: kein eigenes Stylesheet, keine zusätzliche anonyme Auslieferung unter /s/.
+  assert.doesNotMatch(server, /public-page\.css|express\.static\([^)]*"pages"/);
 });
 
 test("WZ-14: Entschlüsselung bleibt im Browser, die Seite kennt weiter nur Kennung, Passphrase-Feld und Fehlerzeile", () => {
@@ -20,11 +21,6 @@ test("WZ-14: Entschlüsselung bleibt im Browser, die Seite kennt weiter nur Kenn
   assert.match(page, /id="reveal-root" data-id=/);
   assert.match(page, /<label for="reveal-passphrase">Zusätzliche Passphrase<\/label>/);
   assert.match(page, /id="reveal-error" role="alert" hidden/);
-});
-
-test("WZ-14: Stylesheet nur mit Token", () => {
-  const css = read("public", "pages", "public-page.css");
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
 });
 
 test("TX-09: sichtbare Texte nennen das Objekt „Zugang“ und das Feld „Passwort“, nicht Zugangsdaten/Kennwort/Credential", () => {

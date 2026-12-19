@@ -163,6 +163,15 @@ test("WZ-14: Portal folgt dem System (data-theme-auto auf jeder Seite); .public-
   assert.match(read("packages", "stack-core", "public-page.js"), /data-theme-auto/);
 });
 
+test("WZ-14 Schluss: Karteninhalt der Endkunden-Seiten (.public-center …) steht einmal in tokens.css, nicht als Kopie in share/pass", () => {
+  const css = read("shared", "tokens.css");
+  const shared = ["public-center", "public-icon", "public-logo", "public-sub", "public-msg", "public-full", "public-link"];
+  for (const c of shared) assert.match(css, new RegExp(`^\\.${c} \\{`, "m"), `.${c} in tokens.css`);
+  const shareCss = read("share", "public", "pages", "public-page.css");
+  for (const c of shared) assert.doesNotMatch(shareCss, new RegExp(`^\\.${c}\\b`, "m"), `share wiederholt .${c}`);
+  assert.ok(!fs.existsSync(path.join(root, "pass", "public", "pages", "public-page.css")), "pass braucht kein eigenes Stylesheet mehr");
+});
+
 test("SY-13: zwei Abstandsstufen --space-0-5 (2 px) und --space-1-5 (6 px) liegen in der Leiter und im Katalog", () => {
   const css = read("shared", "tokens.css");
   assert.match(css, /--space-0-5: 2px;/);

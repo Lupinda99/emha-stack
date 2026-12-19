@@ -1228,11 +1228,14 @@ tile.classList.toggle("is-quiet", n === 0)              Kennzahl 0: grau, kein S
        <code>.public-brand</code> (die Marke, ausgeschrieben, ÜBER der Karte) → <code>.public-card</code> (die normale Karte,
        380 px, <code>.is-wide</code> 480 px) → <code>.public-foot</code>. <code>&lt;html data-theme-auto&gt;</code> lässt
        <code>theme.js</code> der Systemeinstellung (<code>prefers-color-scheme</code>) folgen, bis jemand selbst wählt; die
-       Systemvorgabe wird nie als Wahl gespeichert. Das Portal setzt <code>data-theme-auto</code> auf jeder Seite.</p>
+       Systemvorgabe wird nie als Wahl gespeichert. Das Portal setzt <code>data-theme-auto</code> auf jeder Seite.
+       Inhalt der Karte: <code>.public-center</code> (zentrierter Kopf; Formulare darin linksbündig) mit
+       <code>.public-icon</code> oder <code>.public-logo</code>, <code>.public-sub</code> (Untertitel), <code>.public-msg</code>
+       (Nachricht des Absenders), <code>.public-full</code> (Knopf über die ganze Breite), <code>.public-link</code>.</p>
     <div class="demo block">
       <div class="public-page" style="min-height:0">
         <div class="public-brand">Muster IT GmbH</div>
-        <div class="public-card"><h1>Passwort erforderlich</h1><p class="muted">So sieht die Karte der Abrufseiten aus.</p></div>
+        <div class="public-card"><div class="public-center"><h1>Passwort erforderlich</h1><p class="public-sub">So sieht die Karte der Abrufseiten aus.</p></div><div class="public-msg">Nachricht des Absenders</div><button type="button" class="btn btn-primary public-full">Weiter</button><p class="muted">Oder <span class="public-link">neuen Link anfordern</span>.</p></div>
         <div class="public-foot">Muster IT GmbH</div>
       </div>
     </div>
