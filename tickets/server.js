@@ -1138,7 +1138,9 @@ function createApp(options = {}) {
     if (!req.perms || req.perms.has("tickets.alle-sehen")) return next();
     const ticketId = PERMISSIONS.ticketIdForPath(db, req.path);
     if (ticketId == null) return next();
-    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ? AND deleted_at IS NULL").get(ticketId);
+    // Auch ein gelöschtes fremdes Ticket bleibt „Nicht gefunden“: Wiederherstellen und endgültig Löschen
+    // gehen nur mit Sicht darauf, und „im Papierkorb“ verrät nichts über fremde Tickets.
+    const row = db.prepare("SELECT assignee, created_by FROM tickets /* mit Papierkorb: Sichtprüfung auch für Papierkorb-Schritte */ WHERE id = ?").get(ticketId);
     if (row && !PERMISSIONS.ticketVisible(req, row, authUser(req).username)) return res.status(404).json({ error: "Nicht gefunden" });
     next();
   });
@@ -4989,7 +4991,8 @@ function createApp(options = {}) {
   });
   app.get("/api/ticket-trash", (req, res) => {
     const names = userDisplayNames();
-    const items = TRASH.listTrash(db, req.scope).map((r) => ({
+    const me = authUser(req).username;
+    const items = TRASH.listTrash(db, req.scope, { visible: (r) => PERMISSIONS.ticketVisible(req, r, me) }).map((r) => ({
       id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status,
       customerId: r.customer_id, customerName: r.customer_name,
       deletedAt: r.deleted_at, deletedBy: r.deleted_by ? names.get(r.deleted_by) || r.deleted_by : "",

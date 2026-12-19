@@ -107,15 +107,17 @@ function purge(db, row, { actor, now = Date.now(), removeFile }) {
 }
 
 // Liste des Papierkorbs (neueste zuerst), im Kundenkreis und ohne Kunden im Kundenstamm-Papierkorb.
-function listTrash(db, scope, { limit = 500 } = {}) {
+// visible(row): Sichtregel ohne „Alle Tickets sehen“ (lib/permissions.js ticketVisible) — der Papierkorb
+// zeigt keine Titel fremder Tickets.
+function listTrash(db, scope, { limit = 500, visible = () => true } = {}) {
   VIS.requireScope(scope, "listTrash");
   return db.prepare(
-    `SELECT t.id, t.number, t.title, t.status, t.deleted_at, t.deleted_by, t.customer_id, c.name AS customer_name,
+    `SELECT t.id, t.number, t.title, t.status, t.deleted_at, t.deleted_by, t.customer_id, t.assignee, t.created_by, c.name AS customer_name,
             (SELECT COUNT(*) FROM attachments a WHERE a.ticket_id = t.id) AS attachment_count
        FROM tickets t JOIN customers c ON c.id = t.customer_id
       WHERE t.deleted_at IS NOT NULL AND ${VIS.activeCustomerSql("t.customer_id", scope)}
       ORDER BY t.deleted_at DESC, t.id DESC LIMIT ?`
-  ).all(limit);
+  ).all(limit).filter((r) => visible(r));
 }
 
 module.exports = { TRASH_MESSAGE, blockers, validateDelete, moveToTrash, restore, purge, listTrash };

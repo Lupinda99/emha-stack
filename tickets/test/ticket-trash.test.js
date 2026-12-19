@@ -194,6 +194,25 @@ test("Endgültig löschen: Zeile, Kinddaten und Anhangdatei weg, Protokoll bleib
   assert.ok(next.number > busy.number);
 });
 
+test("Ohne „Alle Tickets sehen“: Papierkorb-Liste und -Schritte nur für sichtbare Tickets", async () => {
+  const TRASH = require("../lib/ticket-trash");
+  const { SYSTEM } = require("../lib/visibility");
+  const PERMISSIONS = require("../lib/permissions");
+  const own = (await call("POST", "/api/tickets", { body: { customerId, title: "Eigenes Ticket", assignee: "t.berg" } })).data;
+  const foreign = (await call("POST", "/api/tickets", { body: { customerId, title: "Fremdes Ticket", assignee: "x.fremd" } })).data;
+  for (const t of [own, foreign]) assert.equal((await call("DELETE", `/api/tickets/${t.id}`)).status, 200);
+  const req = { perms: new Set(["tickets.loeschen"]) }; // Recht zum Löschen, aber ohne „Alle Tickets sehen“
+  const listed = TRASH.listTrash(db, SYSTEM, { visible: (r) => PERMISSIONS.ticketVisible(req, r, "t.berg") }).map((r) => r.id);
+  assert.ok(listed.includes(own.id));
+  assert.ok(!listed.includes(foreign.id), "fremder Titel bleibt verborgen");
+  assert.deepEqual(TRASH.listTrash(db, SYSTEM).map((r) => r.id).sort(), [own.id, foreign.id].sort(), "Vorgabe ohne Filter: alle");
+  // Sicht-Riegel in server.js liest auch gelöschte Tickets (sonst wären Wiederherstellen/Endgültig fremder Tickets offen).
+  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  assert.match(src, /SELECT assignee, created_by FROM tickets \/\* mit Papierkorb: Sichtprüfung auch für Papierkorb-Schritte \*\/ WHERE id = \?"\)\.get\(ticketId\);\n\s+if \(row && !PERMISSIONS\.ticketVisible/);
+  assert.match(src, /TRASH\.listTrash\(db, req\.scope, \{ visible: \(r\) => PERMISSIONS\.ticketVisible\(req, r, me\) \}\)/);
+  for (const t of [own, foreign]) assert.equal((await call("POST", `/api/tickets/${t.id}/restore`)).status, 200);
+});
+
 test("Nummer des endgültig gelöschten HÖCHSTEN Tickets wird nicht wieder vergeben", async () => {
   const top = (await call("POST", "/api/tickets", { body: { customerId, title: "Höchste Nummer" } })).data;
   assert.equal(top.number, db.prepare("SELECT MAX(number) AS n FROM tickets").get().n, "Vorbedingung: höchste Nummer");
