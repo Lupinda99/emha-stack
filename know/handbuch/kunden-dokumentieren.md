@@ -64,7 +64,7 @@ Der Überblick hat drei Spalten, die einzeln scrollen:
   führt in die Liste), die Karte **Dokumentation**, **Standorte** (mit **Importieren** je Standort),
   **Ablaufende Lizenzen** und **Letzte Änderungen**. Die Karte Dokumentation zeigt oben den
   **Doku-Reifegrad**: die Lücken stehen offen da, jede führt zu dem Bereich, der sie schließt;
-  höchstens drei stehen offen da („○ offen“), „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Darunter stehen die Zahlen zu Geräten,
+  höchstens drei stehen offen da („○ offen“), „Alle … Prüfungen anzeigen“ klappt die volle Prüfliste auf. Geräte, die nur im Schrank stehen, zählen als Geräte mit; für Standort und IP-Adresse müssen sie erst als Gerät übernommen werden, das sagt der Hinweis der Prüfung. Darunter stehen die Zahlen zu Geräten,
   erkannten Änderungen (Vorschläge des Agenten), Benutzern, MFA, Lizenzen, Schränken und Abläufen in
   90 Tagen, jede mit Link. Jede Zahl führt auf eine Liste mit genau so vielen Einträgen oder nennt
   daneben ihre Einheit: **Geräte** ist die Länge der Geräteliste (dokumentierte Geräte, dazu Geräte

@@ -39,7 +39,8 @@ function coDeviceRows({ devices, agents, fileItems, fleetItems, customerId, rmm 
     const conn = !rmm ? { dot: "is-never", label: "" } : a ? agentContact(a) : d ? deviceStatus(d, null) : { dot: "is-never", label: "" };
     const os = (fleet && fleet.os) || (d && d.os) || (a && a.os) || "";
     return {
-      key: r.key, name: r.name, health, os, type: r.type || "",
+      // Typname statt Schlüssel („Patchfeld“ statt „patchpanel“, Design-Welle 5 TX-05); der Schlüssel bleibt für das Symbol (kind).
+      key: r.key, name: r.name, health, os, type: typeof typeLabel === "function" ? typeLabel(r.type) : r.type || "",
       kind: P.kindOf(r.type, os),
       dev: r.deviceId != null ? String(r.deviceId) : r.agentId != null ? `agent-${r.agentId}` : `r${r.rackDeviceId}`,
       rowKind: r.deviceId != null ? "device" : rack ? "rack" : "agent",

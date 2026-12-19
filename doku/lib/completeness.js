@@ -57,6 +57,10 @@ function assess(facts) {
 
   const providers = Number(f.providers) || 0;
   const devices = Number(f.devices) || 0;
+  // Schrankgeräte ohne Doku-Datensatz (Design-Welle 5, TX-05): sie sind Geräte und zählen mit. Standort und IP kennen sie nicht;
+  // die Quoten bleiben deshalb auf den dokumentierten Geräten, und der Hinweis sagt, was zu tun ist.
+  const rackOnly = Number(f.rack_only_devices) || 0;
+  const rackOnlyHint = `${rackOnly} ${rackOnly === 1 ? "Schrankgerät ist" : "Schrankgeräte sind"} vorhanden, aber noch nicht als Gerät übernommen`;
   const users = Number(f.users) || 0;
   const licenses = Number(f.licenses) || 0;
   const documents = Number(f.documents) || 0;
@@ -76,6 +80,7 @@ function assess(facts) {
     locations.length > 0 ||
     providers > 0 ||
     devices > 0 ||
+    rackOnly > 0 ||
     users > 0 ||
     licenses > 0 ||
     documents > 0 ||
@@ -118,7 +123,7 @@ function assess(facts) {
     {
       key: "devices",
       label: "Geräte dokumentiert",
-      ok: devices >= 1,
+      ok: devices + rackOnly >= 1,
       weight: WEIGHTS.devices,
       hint: "Mindestens ein Gerät anlegen",
       tab: "general-devices",
@@ -128,7 +133,7 @@ function assess(facts) {
       label: "Geräte mit Standort verknüpft",
       ok: devicesLocationQuota !== null && devicesLocationQuota >= LOCATION_QUOTA,
       weight: WEIGHTS.devicesLocation,
-      hint: devices === 0 ? "noch keine Geräte" : "Mindestens 90 % der Geräte einem Standort zuordnen",
+      hint: devices === 0 ? (rackOnly > 0 ? rackOnlyHint : "noch keine Geräte") : "Mindestens 90 % der Geräte einem Standort zuordnen",
       tab: "general-devices",
     },
     {
@@ -136,7 +141,7 @@ function assess(facts) {
       label: "Geräte mit IP-Adresse",
       ok: devicesIpQuota !== null && devicesIpQuota >= IP_QUOTA,
       weight: WEIGHTS.devicesIp,
-      hint: devices === 0 ? "noch keine Geräte" : "Mindestens 80 % der Geräte mit IP-Adresse pflegen",
+      hint: devices === 0 ? (rackOnly > 0 ? rackOnlyHint : "noch keine Geräte") : "Mindestens 80 % der Geräte mit IP-Adresse pflegen",
       tab: "general-devices",
     },
     {

@@ -118,3 +118,21 @@ test("Verdrahtung Kunde › Geräte: dieselbe Regel in dtCustomerRows (Zustand, 
     "alerts: d && rmm ? d.open_alerts || 0 : null",
   ]) assert.ok(body.includes(part), part);
 });
+
+test("TX-05: die Zeile eines Schrankgeräts nennt den Typnamen („Patchfeld“), nicht den Schlüssel „patchpanel“", () => {
+  const TYPE_LABELS = { patchpanel: "Patchfeld", switch: "Switch" };
+  const c = vm.createContext({
+    escapeHtml: esc,
+    typeLabel: (k) => TYPE_LABELS[String(k || "").toLowerCase()] || String(k || ""), toMergeAgent: (a) => a, dpIcon: () => "",
+    window: {
+      dokuDeviceListMerge: { mergeDeviceRows: (_d, _a, racks) => racks.map((r) => ({ key: `r${r.id}`, name: r.name, type: r.kind, rackDeviceId: r.id, deviceId: null, agentId: null })) },
+      dokuDevicePage: { kindOf: (t) => t, healthOf: () => ({}) },
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "public", "customer-overview-ui.js"), "utf8"), c, { filename: "customer-overview-ui.js" });
+  const rows = vm.runInContext("coDeviceRows", c)({ devices: [], agents: [], fileItems: [{ source: "rack", key: "r7", name: "Patchfeld 24", kind: "patchpanel", location: "", rackName: "" }], fleetItems: [], customerId: 3, rmm: false });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].type, "Patchfeld");
+  assert.equal(rows[0].kind, "patchpanel", "das Symbol bleibt am Schlüssel");
+  assert.match(vm.runInContext("coDeviceRowHtml", c)(rows[0]), /<span class="stripe-row-sub">Patchfeld<\/span>/);
+});

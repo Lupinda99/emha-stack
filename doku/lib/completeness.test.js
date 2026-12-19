@@ -170,3 +170,22 @@ test("Score ist immer eine ganze Zahl zwischen 0 und 100", () => {
   assert.ok(Number.isInteger(result.score));
   assert.ok(result.score >= 0 && result.score <= 100);
 });
+
+test("TX-05: Schrankgeräte ohne Doku-Datensatz zählen als Geräte; die Quoten sagen ehrlich, was fehlt", () => {
+  const ohne = assess(completeFacts({ devices: 0, devices_with_location: 0, devices_with_ip: 0, rack_only_devices: 0 }));
+  assert.equal(ohne.checks.find((c) => c.key === "devices").ok, false);
+  assert.equal(ohne.checks.find((c) => c.key === "devices-location").hint, "noch keine Geräte");
+  const mit = assess(completeFacts({ devices: 0, devices_with_location: 0, devices_with_ip: 0, rack_only_devices: 2 }));
+  assert.equal(mit.checks.find((c) => c.key === "devices").ok, true, "zwei Schrankgeräte sind Geräte");
+  assert.ok(mit.score > ohne.score);
+  for (const key of ["devices-location", "devices-ip"]) {
+    const c = mit.checks.find((x) => x.key === key);
+    assert.equal(c.ok, false);
+    assert.match(c.hint, /^2 Schrankgeräte sind vorhanden, aber noch nicht als Gerät übernommen$/);
+    assert.doesNotMatch(c.hint, /noch keine Geräte/);
+  }
+  assert.match(assess(completeFacts({ devices: 0, rack_only_devices: 1 })).checks.find((c) => c.key === "devices-ip").hint, /^1 Schrankgerät ist vorhanden/);
+  // ein leerer Kunde mit nur einem Schrankgerät hat „etwas erfasst“: die Frist-Prüfung bleibt nicht geschenkt
+  const nurRack = assess({ rack_only_devices: 1 });
+  assert.equal(nurRack.checks.find((c) => c.key === "overdue").ok, true);
+});
