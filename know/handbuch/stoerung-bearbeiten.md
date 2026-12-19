@@ -348,7 +348,9 @@ untereinander.
 **Der Kopf** zeigt den Pfad (Service Desk › Umfang der zuletzt geöffneten Liste › T-1035), den
 Titel mit einem schmalen Streifen für den SLA-Zustand und dahinter den **Stern** (Favorit) und den
 **Stift**: er macht den Titel direkt im Kopf bearbeitbar (Enter speichert, Escape bricht ab).
-Darunter steht die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Rechts stehen nur
+Darunter steht die Statuszeile mit Status, Kunde, Zuständigem, SLA und Vertrag. Ist die letzte
+öffentliche Nachricht eine des Kunden (Mail oder Portal), steht dort zusätzlich
+**„! Neue Antwort vom Kunden“**, bis das Team öffentlich antwortet. Rechts stehen nur
 der nächste Schritt (**Lösen**; bei einem gelösten Ticket **Schließen** als Hauptknopf, bei einem
 geschlossenen **Wieder öffnen**) und das Menü **Aktionen**. Dort stehen oben **Tätigkeit
 erfassen**, **Zeit messen** und **Kommentar schreiben**, darunter alles Seltenere.
@@ -364,8 +366,8 @@ erfassen**, **Zeit messen** und **Kommentar schreiben**, darunter alles Seltener
   und Details bearbeitest du über **Bearbeiten** an der Karte **Beschreibung** (direkt im Feld)
   bzw. **Details** (Dialog mit allen Stammfeldern), mit Strg+Klick oder F2 auf dem Feld, am Handy
   durch Antippen.
-- **In der Mitte** die Arbeit: **Beschreibung**, **Tätigkeiten**, **Kommunikation**,
-  **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
+- **In der Mitte** die Arbeit: **Beschreibung**, direkt darunter die **Kommunikation** (immer offen),
+  dann **Tätigkeiten**, **Materialien**, der **Verlauf** und, mit 3CX, die Telefonate.
 - **Rechts** bei einem Ticket mit Gerät zuerst die Karte **Gerät** (siehe [Gerät im Ticket](#geraet-im-ticket)),
   dann **Planung** (Termine), **Aufgaben**, **Anhänge**, **Verknüpfte Tickets**, **Protokolle** und **Hilfen**.
 
@@ -382,9 +384,11 @@ Aktionsleiste mit **Tätigkeit erfassen**, **Kommentar**, dem nächsten Schritt 
    wird verlinkt.
 3. In der Karte **Hilfen** (rechts, zunächst eingeklappt) unter **„Passendes Wissen“** nachsehen.
    Oft gibt es die Lösung schon.
-4. **Antworten**: *öffentlich* sieht der Kunde (und das stellt die Reaktion her), *intern* ist eine
-   Notiz fürs Team. Mit „An Melder senden“ geht der Kommentar zusätzlich per Mail raus. Das
-   Eintrag **Kommentar schreiben** im Menü **Aktionen** springt zum Formular.
+4. **Antworten**: in der Karte **Kommunikation** oben wählen, was du schreibst. **Antwort an Kunde**
+   sieht der Kunde (und das stellt die Reaktion her), **Interne Notiz** ist nur fürs Team. Mit
+   „An Melder senden“ geht die Antwort zusätzlich per Mail raus; der Knopf heißt dann
+   **Antwort senden**, sonst **Antwort speichern** bzw. **Notiz speichern**. Der Eintrag
+   **Kommentar schreiben** im Menü **Aktionen** springt zum Formular.
 5. **Zeit erfassen**: das Formular unter **Tätigkeiten** in der Mitte, Minuten, abrechenbar ja oder
    nein, kurze Beschreibung. Oder über **Aktionen → Zeit messen** die Stoppuhr starten.
    „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst beim Absenden.

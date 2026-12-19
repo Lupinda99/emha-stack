@@ -140,7 +140,9 @@ test("Akte: Kopf nach Vertrag (Pfad, Streifen, Stern, Statuszeile, Aktionen)", (
   }
   // Ein Hauptknopf je Ansicht: der Kopf hat weder Hauptknopf noch Schnellsymbole, die drei Wege stehen im Menü.
   // TK-12: nur bei einem gelösten Ticket ist „Schließen“ der Hauptknopf im Kopf (dann ist „Erfassen“ im Formular zweitrangig).
-  assert.ok(!head.includes("quick:") && !/primary: (?!btn)/.test(head.replace("{ primary: btn }", "")), "Kopf ohne Schnellsymbole und ohne festen Hauptknopf");
+  // Einzige Ausnahme (Design-Welle 5): der Stift „Titel bearbeiten“ gehört zum Titel wie der Stern, er ist kein Arbeitsweg.
+  const TITLE_PEN = 'quick: can("tickets.bearbeiten") ? [{ id: "title-edit", label: "Titel bearbeiten", icon: EDIT_ICON }] : null,';
+  assert.ok(!head.replace(TITLE_PEN, "").includes("quick:") && !/primary: (?!btn)/.test(head.replace("{ primary: btn }", "")), "Kopf ohne Schnellsymbole und ohne festen Hauptknopf");
   assert.ok(head.includes("next.status === \"geschlossen\" ? { primary: btn } : { secondary: btn }"), "Schließen (gelöst) primär, sonst Lösen/Wieder öffnen zweitrangig");
   assert.ok(fs.readFileSync(path.join(__dirname, "..", "public", "activities.js"), "utf8").includes('t.status === "geloest" ? "btn-secondary" : "btn-primary"'), "höchstens ein Hauptknopf je Akte");
   for (const id of ["hdr-activity", "hdr-timer", "hdr-comment"]) {

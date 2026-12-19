@@ -1402,6 +1402,15 @@ function createApp(options = {}) {
     const t = q.team.get(teamId);
     return t && t.active ? null : "Gruppe nicht gefunden";
   }
+  // Kommentar des Kunden (TK-01): Portal, unverifizierte Mail, der Melder selbst oder eine Mailadresse, die kein
+  // Mitarbeiter ist — dieselbe Unterscheidung wie senderLabel der Statusseite und des Portals.
+  function isCustomerComment(c, names) {
+    if (c.origin === "portal" || c.origin === "mail_unverified") return true;
+    const a = String(c.author || "").trim().toLowerCase();
+    if (a === "melder") return true;
+    return a.includes("@") && !names.has(c.author);
+  }
+
   function userDisplayNames() {
     const map = new Map();
     for (const u of db.prepare("SELECT username, name FROM users_seen").all()) map.set(u.username, u.name || u.username);
@@ -4490,7 +4499,11 @@ function createApp(options = {}) {
     // origin (Migration 17): die Mitarbeiter-Oberfläche kennzeichnet einen Portal-Kommentar damit
     // mit dem WORT „über Kundenportal" (Befund 8) -- nicht nur über eine Farbe.
     t.comments = db.prepare("SELECT id, author, origin, body, body_folded AS bodyFolded, body_full IS NOT NULL AS hasFull, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
-      .map((c) => ({ ...c, hasFull: !!c.hasFull, internal: !!c.internal, authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
+      .map((c) => ({ ...c, hasFull: !!c.hasFull, internal: !!c.internal, fromCustomer: !c.internal && isCustomerComment(c, names), authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
+    // TK-01 (Design-Welle 5): steht als letzte öffentliche Nachricht eine des Kunden da, zeigt der Kopf der Akte
+    // „! Neue Antwort vom Kunden“, bis das Team öffentlich antwortet.
+    const lastPublic = [...t.comments].reverse().find((c) => !c.internal);
+    t.customerReplyAt = lastPublic && lastPublic.fromCustomer ? lastPublic.createdAt : null;
     t.tags = tagsForTickets([row.id]).get(row.id) || [];
     t.checklist = checklistFor(row.id, names);
     t.checklistDone = t.checklist.filter((i) => i.done).length;

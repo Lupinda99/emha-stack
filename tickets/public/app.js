@@ -3314,6 +3314,17 @@ function projectFactHtml(t) {
   return `<dt><label for="td-project">Projekt</label></dt><dd><select id="td-project" class="fact-select"><option value="">— keins —</option>${options}</select>${t.project ? `<a class="btn btn-ghost btn-sm no-print prop-open" href="#/projekte/${t.project.id}">öffnen</a>` : ""}</dd>`;
 }
 
+// Kommentarformular der Akte (TK-01, Design-Welle 5): ein Segment wählt „Antwort an Kunde“ oder „Interne Notiz“
+// (früher ein Kästchen), Beschriftung, Hinweis und Knopfwort folgen der Wahl.
+const COMMENT_MODES = {
+  public: { label: "Antwort an den Kunden", placeholder: "Antwort an den Melder", hint: "Der Kunde sieht die Antwort im Portal und über den Statuslink; sie zählt als Reaktion." },
+  internal: { label: "Interne Notiz", placeholder: "Notiz fürs Team", hint: "Nur fürs Team: zählt nicht als Reaktion, der Melder sieht sie nie." },
+};
+function commentSubmitLabel(mode, sendMail) {
+  if (mode === "internal") return "Notiz speichern";
+  return sendMail ? "Antwort senden" : "Antwort speichern";
+}
+
 // Statuszeile im Kopf der Akte (Kopf-Vertrag, Paket R): Status · Kunde · Zuständig · SLA · Vertrag,
 // jedes Stück fertiges, escaptes HTML mit Zeichen und Wort.
 function ticketStatusLineHtml(t) {
@@ -3321,6 +3332,8 @@ function ticketStatusLineHtml(t) {
   const who = t.assignee ? escapeHtml(userLabel(t.assignee)) : team ? "" : '<span class="muted">niemand</span>';
   return [
     statusBadge(t.status),
+    // TK-01: letzte öffentliche Nachricht ist die des Kunden (Server: customerReplyAt) — Zeichen und Wort, nicht nur Farbe.
+    ...(t.customerReplyAt ? [{ cls: "st-text st-warn", html: `! Neue Antwort vom Kunden <span class="muted">${fmtDate(t.customerReplyAt)}</span>` }] : []),
     `<span>${customerLinkHtml(t)}</span>`,
     `<span>Zuständig: ${who}${team ? `${who ? " · " : ""}Team ${escapeHtml(team)}` : ""}</span>`,
     `<span>SLA ${t.sla && t.sla.worst ? slaCell(t) : '<span class="muted">keins</span>'}</span>`,
@@ -3516,16 +3529,9 @@ async function renderTicketDetail(id) {
           ${t.descriptionFolded ? foldedTextHtml(t.descriptionFolded) : ""}
         </section>
 
-        <!-- Direkt nach der Beschreibung (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz"):
-             die breite Mittelspalte. -->
-        <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
-          <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
-          ${activitySummaryHtml(t)}
-          ${quickActivityFormHtml(t, timerPrefill)}
-          ${activityTableHtml(t.timeEntries)}
-        </section>
-
-        <section class="card" data-fold="comm" data-fold-default="closed" aria-labelledby="h-comm">
+        <!-- TK-01 (Design-Welle 5): Kommunikation offen direkt unter der Beschreibung — die Antwort an den Kunden ist
+             neben den Tätigkeiten die häufigste Arbeit in der Akte (löst die Playbook-Regel „Kommunikation eingeklappt“ ab). -->
+        <section class="card" data-fold="comm" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
@@ -3537,20 +3543,33 @@ async function renderTicketDetail(id) {
           </div>
           <form id="comment-form" class="stack no-print mt-4">
             <p class="callout hidden" id="draft-note" role="status">Ein nicht abgeschickter Entwurf von diesem Rechner wurde wiederhergestellt. <button type="button" class="btn btn-ghost btn-sm" id="draft-discard">Entwurf verwerfen</button></p>
-            ${field(`<label for="cf-body">Neuer Kommentar</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="Antwort an den Melder oder interne Notiz"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
+            <div class="segmented" role="group" aria-label="Art der Nachricht" id="cf-mode">
+              <button type="button" class="seg-btn is-active" aria-pressed="true" data-mode="public">Antwort an Kunde</button>
+              <button type="button" class="seg-btn" aria-pressed="false" data-mode="internal">Interne Notiz</button>
+            </div>
+            <p class="hint" id="cf-mode-hint">${COMMENT_MODES.public.hint}</p>
+            ${field(`<label for="cf-body">${COMMENT_MODES.public.label}</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="${COMMENT_MODES.public.placeholder}"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
             <div class="comment-options">
-              <label class="check-line"><input type="checkbox" id="cf-internal"> Interne Notiz (zählt nicht als Reaktion, der Melder sieht sie nie)</label>
-              <label class="check-line"${canReply ? "" : ' title="' + escapeHtml(replyHint) + '"'}><input type="checkbox" id="cf-send" ${canReply ? "" : "disabled"}> ${MAIL_ICON} An Melder senden${canReply ? ` (${escapeHtml(t.reporterEmail)})` : ` — ${escapeHtml(replyHint)}`}</label>
+              <label class="check-line" id="cf-send-line"${canReply ? "" : ' title="' + escapeHtml(replyHint) + '"'}><input type="checkbox" id="cf-send" ${canReply ? "" : "disabled"}> ${MAIL_ICON} An Melder senden${canReply ? ` (${escapeHtml(t.reporterEmail)})` : ` — ${escapeHtml(replyHint)}`}</label>
               ${!canReply && t.reporterEmail && me.isAdmin && mailSetupUrl ? `<p class="hint">Den Versand richtet die Administration unter <a href="${escapeHtml(mailSetupUrl)}">Einstellungen → E-Mail</a> ein (SMTP oder Microsoft 365).</p>` : ""}
               <label class="drop-zone drop-zone-sm"><span class="drop-zone-title">Dateien anhängen</span> (optional) — hierher ziehen oder wählen<input id="cf-files" type="file" multiple class="sr-only"></label>
               <ul class="file-queue" id="cf-files-list" aria-live="polite"></ul>
             </div>
             <div class="toolbar">
               <span class="spacer"></span>
-              <button type="submit" class="btn btn-primary btn-sm">Kommentar speichern</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="cf-submit">${commentSubmitLabel("public", false)}</button>
             </div>
             <p class="field-error form-error" hidden></p>
           </form>
+        </section>
+
+        <!-- Nach Beschreibung und Kommunikation (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz"):
+             die breite Mittelspalte. -->
+        <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
+          <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
+          ${activitySummaryHtml(t)}
+          ${quickActivityFormHtml(t, timerPrefill)}
+          ${activityTableHtml(t.timeEntries)}
         </section>
 
         ${materialsCardHtml(t)}
@@ -4039,6 +4058,25 @@ async function renderTicketDetail(id) {
   });
   bodyEl.addEventListener("input", () => draftSaver.schedule());
 
+  // Segment „Antwort an Kunde / Interne Notiz“ (TK-01): bei einer Notiz verschwindet „An Melder senden“.
+  let commentMode = "public";
+  const sendBox = document.getElementById("cf-send");
+  const updateCommentForm = () => {
+    const spec = COMMENT_MODES[commentMode];
+    document.querySelectorAll("#cf-mode .seg-btn").forEach((b) => {
+      const on = b.dataset.mode === commentMode;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    document.getElementById("cf-mode-hint").textContent = spec.hint;
+    document.querySelector('label[for="cf-body"]').textContent = spec.label;
+    bodyEl.placeholder = spec.placeholder;
+    document.getElementById("cf-send-line").hidden = commentMode === "internal";
+    document.getElementById("cf-submit").textContent = commentSubmitLabel(commentMode, sendBox.checked && !sendBox.disabled);
+  };
+  document.querySelectorAll("#cf-mode .seg-btn").forEach((b) => b.addEventListener("click", () => { commentMode = b.dataset.mode; updateCommentForm(); }));
+  sendBox.addEventListener("change", updateCommentForm);
+
   const submitComment = async () => {
     const body = document.getElementById("cf-body").value.trim();
     if (!body) { stackDialog.fieldError(commentForm, "Kommentartext erforderlich."); return; }
@@ -4051,7 +4089,7 @@ async function renderTicketDetail(id) {
       if (files.length) attachmentIds = (await apiUpload(`/api/tickets/${t.id}/attachments`, files)).attachments.map((a) => a.id);
       const result = await api(`/api/tickets/${t.id}/comments`, {
         method: "POST",
-        body: { body, internal: document.getElementById("cf-internal").checked, sendMail: document.getElementById("cf-send").checked, attachmentIds },
+        body: { body, internal: commentMode === "internal", sendMail: commentMode === "public" && sendBox.checked, attachmentIds },
       });
       // Direkt stackDialog.error statt flash(..., "warn") (Review-Nachbesserung): der Melder hat
       // die erwartete Mail nicht bekommen — das darf nicht im 6-Sekunden-Toast der Warnung
