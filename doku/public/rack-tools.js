@@ -334,7 +334,7 @@ async function openRackTargetPicker(customerId, opts) {
     portSel.innerHTML = d.ports
       .map(
         (p) =>
-          `<option value="${p.id}">${p.kind === "sfp" ? "SFP " : "Port "}${p.nr}${
+          `<option value="${p.id}">${p.kind === "sfp" ? "SFP " : p.kind === "power" ? "Strom Nr. " : "Port "}${p.nr}${
             p.label ? " · " + escapeHtml(p.label) : ""
           }</option>`
       )
@@ -396,7 +396,7 @@ async function printRackPatchlist(deviceId) {
             .map(
               (p) => `<tr>
             <td>${p.nr}</td>
-            <td>${p.kind === "sfp" ? "SFP" : "RJ45"}</td>
+            <td>${p.kind === "sfp" ? "SFP" : p.kind === "power" ? "Strom" : "RJ45"}</td>
             <td>${escapeHtml(p.label || "")}</td>
             <td>${
               p.peer

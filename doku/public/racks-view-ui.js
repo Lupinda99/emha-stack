@@ -20,6 +20,30 @@ function rackSlotsHtml(rack, devices, side) {
     .join("");
 }
 
+// Umschalter Vorderansicht/Rückansicht (.segmented aus tokens.css, zwei Werte). Die Zahl nennt,
+// wie viele Geräte auf der Seite eingebaut sind.
+function rackSideSwitchHtml(devices, side) {
+  const M = window.dokuRackModel;
+  const count = (s) => devices.filter((d) => M.sideOf(d) === s).length;
+  const btn = (s, label) =>
+    `<button type="button" class="seg-btn${side === s ? " is-active" : ""}" aria-pressed="${side === s}" data-rack-side="${s}">${label} <span class="chip-count">${count(s)}</span></button>`;
+  return `<div class="segmented" role="group" aria-label="Ansicht des Schranks">${btn("front", "Vorderseite")}${btn("rear", "Rückseite")}</div>`;
+}
+
+// Seite wechseln: die Adresse merkt sich die Ansicht (?seite=hinten), ohne den Schrank neu zu laden
+// (replaceState löst kein hashchange aus). `onSwitch` zeichnet neu.
+function wireRackSideSwitch(container, rack, onSwitch) {
+  container.querySelectorAll("[data-rack-side]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.rackSide === "rear" ? "rear" : "front";
+      const hash = `#/schrank/${rack.id}${next === "rear" ? "?seite=hinten" : ""}`;
+      if (window.location.hash !== hash) history.replaceState(null, "", hash);
+      onSwitch(next);
+      document.querySelector(`[data-rack-side="${next}"]`)?.focus();
+    });
+  });
+}
+
 // Zusatzfelder im Dialog „Gerät hinzufügen/bearbeiten": Einbauseite, Einbautiefe, Leistung,
 // Stromanschlüsse. `p` = Präfix der Feldkennungen, `d` = Gerät (oder Vorgaben).
 function rackDeviceExtraFieldsHtml(p, d, rack) {

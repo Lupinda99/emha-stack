@@ -138,3 +138,16 @@ test("portDisplay: RJ45 mit Nummer, SFP und Strom je Art ab 1", () => {
   assert.equal(M.portDisplay(dev.ports[1], dev), "SFP 1");
   assert.equal(M.portDisplay(dev.ports[3], dev), "Strom 2");
 });
+
+test("portFace: Datenports auf der Einbauseite, Netzteile gegenüber, Steckdosenleiste auf der Einbauseite", () => {
+  const power = { kind: "power" };
+  const rj = { kind: "rj45" };
+  const server = { type: "server", mount_side: "front", port_count: 2 };
+  assert.equal(M.portFace(server, rj), "front");
+  assert.equal(M.portFace(server, power), "rear", "Netzteil eines vorn eingebauten Servers liegt hinten");
+  assert.equal(M.portFace({ ...server, mount_side: "rear" }, power), "front");
+  const pdu = { type: "other", mount_side: "rear", port_count: 0, sfp_port_count: 0, power_port_count: 8 };
+  assert.equal(M.portFace(pdu, power), "rear", "Dosen einer hinten eingebauten Leiste zeigen nach hinten");
+  assert.equal(M.portFace({ type: "ups", mount_side: "front", port_count: 0 }, power), "rear", "USV: Dosen hinten");
+  assert.equal(M.portFace({ type: "switch" }, rj), "front", "ohne Seite = vorn");
+});

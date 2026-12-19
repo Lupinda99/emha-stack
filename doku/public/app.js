@@ -1044,7 +1044,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"), query.get("filter"))));
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
-    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet") }));
+    // ?seite=hinten: Rückansicht (Schrank Stufe 1), sonst Vorderseite.
+    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet"), side: query.get("seite") === "hinten" ? "rear" : "front" }));
   }
   // Unbekannte Adresse (RA-01): Hinweis „Diese Ansicht gibt es nicht“ und zurück zur Startansicht (Kundenliste).
   stackShell.unknownRoute({ home: "#/" });

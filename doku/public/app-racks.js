@@ -55,12 +55,15 @@ function openFreePortDialog(devices, connections) {
     <div class="list">
       ${entries
         .map((entry) => {
-          const rj45 = entry.free.filter((p) => p.kind !== "sfp").map((p) => p.port_number);
+          const rj45 = entry.free.filter((p) => p.kind !== "sfp" && p.kind !== "power").map((p) => p.port_number);
           const sfp = entry.free.filter((p) => p.kind === "sfp");
+          const power = entry.free.filter((p) => p.kind === "power");
           const parts = [];
           if (rj45.length) parts.push(`${rj45.length} frei: ${rj45.join(", ")}`);
-          else parts.push("keine RJ45 frei");
+          else if (entry.device.port_count > 0) parts.push("keine RJ45 frei");
           if (sfp.length) parts.push(`${sfp.length} SFP frei`);
+          if (power.length) parts.push(`${power.length} Stromanschl. frei`);
+          if (!parts.length) parts.push("nichts frei");
           return `<div class="list-row">
             <div>
               <div class="name">${escapeHtml(entry.device.name)}</div>
@@ -244,7 +247,10 @@ async function fillRackLocationSelect(rack) {
 // eigenen Datensatz wie die Geräte der IT-Doku — „Bearbeiten" aus der Geräteakte führt deshalb in
 // den Schrank und öffnet dort gleich den Bearbeiten-Dialog dieses Geräts (ohne Schreibrecht nur den
 // Schrank).
-async function renderRackEditor(rackId, { openDeviceId = null } = {}) {
+// `side` ('front'|'rear') kommt aus der Adresse (?seite=hinten); fehlt es (Neuladen nach dem
+// Speichern), bleibt die gerade gezeigte Seite.
+async function renderRackEditor(rackId, { openDeviceId = null, side } = {}) {
+  if (side === "front" || side === "rear") rackViewSide = side;
   view.innerHTML = loadingHtml("Lädt Schrank …");
   const [{ rack, devices, connections }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
@@ -261,6 +267,11 @@ async function renderRackEditor(rackId, { openDeviceId = null } = {}) {
     buildRackPeerIndex([]);
   }
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
+  // Deep-Link auf ein hinten eingebautes Gerät: gleich die Rückseite zeigen.
+  if (openDeviceId) {
+    const target = devices.find((d) => String(d.id) === String(openDeviceId));
+    if (target) rackViewSide = window.dokuRackModel.sideOf(target);
+  }
   renderRackView(rack, devices, connections, templates);
   if (autoOpenAddDeviceForRack === rack.id) {
     autoOpenAddDeviceForRack = null;
@@ -398,6 +409,15 @@ function rackHintHtml(pendingInfo) {
 }
 
 function renderRackView(rack, devices, connections, templates) {
+  const RM = window.dokuRackModel;
+  // Vorder-/Rückansicht (Stufe 1): voll gezeichnet werden die Geräte der gezeigten Seite, die der
+  // anderen Seite nur angedeutet — mit den Ports, die zu dieser Seite zeigen (Netzteile eines vorn
+  // eingebauten Servers erscheinen hinten). Angedeutete Geräte liegen im DOM vor den vollen, damit
+  // ein Gerät auf derselben HE sie überdeckt.
+  const side = rackViewSide;
+  const shownDevices = devices.filter((d) => RM.sideOf(d) === side);
+  const ghostDevices = devices.filter((d) => RM.sideOf(d) !== side);
+  const facing = (d) => d.ports.filter((p) => RM.portFace(d, p) === side);
   const typesUsed = [...new Set(devices.map((d) => d.type))];
   setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
   // Real 1U hardware with >24 ports (e.g. a 48-port switch) is physically two rows of ports, not
@@ -415,12 +435,20 @@ function renderRackView(rack, devices, connections, templates) {
   const deviceHasLabels = (d) => !compact && d.ports.some((p) => p.label);
   const portStepFor = (d) => (compact ? 20 : deviceHasLabels(d) ? 46 : 24);
   const u = rackUnitPx();
-  const rowWidth = (d) =>
-    40 +
-    rj45PerRow(d.port_count) * portStepFor(d) +
-    (d.sfp_port_count > 0 ? 16 + Math.ceil(d.sfp_port_count / sfpRows(d)) * portStepFor(d) : 0);
+  const rowWidth = (d) => {
+    const ports = facing(d);
+    const n = (kind) => ports.filter((p) => p.kind === kind).length;
+    const rj45 = ports.length - n("sfp") - n("power");
+    return 40 +
+      rj45PerRow(rj45) * portStepFor(d) +
+      (n("sfp") > 0 ? 16 + Math.ceil(n("sfp") / sfpRows(d)) * portStepFor(d) : 0) +
+      (n("power") > 0 ? 16 + n("power") * portStepFor(d) : 0);
+  };
   const bodyWidth = Math.max(280, devices.reduce((max, d) => Math.max(max, rowWidth(d)), 0));
-  const usedU = devices.reduce((sum, d) => sum + (d.height_u || 0), 0);
+  // Belegte HE: eine HE zählt, sobald vorn ODER hinten etwas steckt.
+  const occupied = new Set();
+  for (const d of devices) for (let i = 0; i < (d.height_u || 0); i++) occupied.add(d.position_u + i);
+  const usedU = occupied.size;
   const pairs = devicePairSummary(devices, connections);
   const vlansInUse = usedVlans(connections);
   const today = new Date().toLocaleDateString("de-DE");
@@ -445,6 +473,7 @@ function renderRackView(rack, devices, connections, templates) {
         ])}
         ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}` })}
     <div class="rack-toolbar no-print">
+      ${rackSideSwitchHtml(devices, side)}
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
         <button class="btn btn-ghost" id="vlan-mode-btn" aria-pressed="${vlanColorMode}">VLAN-Ansicht ${
@@ -471,8 +500,9 @@ function renderRackView(rack, devices, connections, templates) {
         <div class="rack-body${compact ? " compact" : ""}" id="rack-body" style="height:${
     rack.height_u * u
   }px; width:${bodyWidth}px">
-          ${rackSlotsHtml(rack, devices, rackViewSide)}
-          ${devices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d))).join("")}
+          ${rackSlotsHtml(rack, devices, side)}
+          ${ghostDevices.map((d) => renderDevice(d, connections, rack, false, { ghost: true, ports: facing(d) })).join("")}
+          ${shownDevices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d), { ports: facing(d) })).join("")}
         </div>
       </div>
       <div class="device-summary">
@@ -625,6 +655,10 @@ function renderRackView(rack, devices, connections, templates) {
   });
 
   setupDragAndDrop(rack, devices);
+  wireRackSideSwitch(view, rack, (next) => {
+    rackViewSide = next;
+    renderRackView(rack, devices, connections, templates);
+  });
   // Schnell-Hinzufügen (Stufe 1): freie HE anklicken oder mit Enter wählen.
   wireRackSlots(view, (u) =>
     openRackQuickAdd(rack, devices, {
@@ -889,20 +923,29 @@ async function printDeviceLabel(deviceId) {
   window.addEventListener("afterprint", cleanup);
 }
 
-function renderDevice(device, connections, rack, showPortLabels) {
+// `opts.ports`: die Ports, die zur gezeigten Seite zeigen (Stufe 1, racks-model.js portFace);
+// `opts.ghost`: Gerät der anderen Seite, nur angedeutet (nicht ziehbar, nur seine Ports klickbar).
+function renderDevice(device, connections, rack, showPortLabels, opts = {}) {
   const u = rackUnitPx();
   const top = (device.position_u - 1) * u;
   const height = device.height_u * u - 1;
-  const rj45Ports = device.ports.filter((p) => p.kind !== "sfp");
+  const ghost = !!opts.ghost;
+  const visiblePorts = opts.ports || device.ports;
+  const rj45Ports = visiblePorts.filter((p) => p.kind !== "sfp" && p.kind !== "power");
   const sfpPorts = device.ports.filter((p) => p.kind === "sfp");
+  const powerPorts = device.ports.filter((p) => p.kind === "power");
+  const visibleSfp = sfpPorts.filter((p) => visiblePorts.includes(p));
+  const visiblePower = powerPorts.filter((p) => visiblePorts.includes(p));
+  const sideWord = window.dokuRackModel.SIDE_LABELS[window.dokuRackModel.sideOf(device)];
 
   function portButton(p, displayLabel) {
     const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
     const isPending = !conn && p.id === pendingPortId;
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", conn ? "connected" : isPending ? "pending" : ""]
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", p.kind === "power" ? "power" : "", conn ? "connected" : isPending ? "pending" : ""]
       .filter(Boolean)
       .join(" ");
-    const kindLabel = p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : "Port " + displayLabel;
+    const kindLabel =
+      p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : p.kind === "power" ? "Strom " + displayLabel.slice(1) : "Port " + displayLabel;
     const vlanInfo = conn
       ? conn.trunk
         ? `Trunk, native ${conn.vlan || "—"}${conn.tagged_vlans ? ", getaggt " + conn.tagged_vlans : ""}`
@@ -937,8 +980,8 @@ function renderDevice(device, connections, rack, showPortLabels) {
     .map((row) => `<div class="port-row">${row.map((p) => portButton(p, String(p.port_number))).join("")}</div>`)
     .join("");
 
-  const sfpRowCount = sfpPorts.length > 0 && rj45Rows.length > 1 ? 2 : 1;
-  const sfpRows = splitIntoRows(sfpPorts, sfpRowCount);
+  const sfpRowCount = visibleSfp.length > 0 && rj45Rows.length > 1 ? 2 : 1;
+  const sfpRows = splitIntoRows(visibleSfp, sfpRowCount);
   const sfpHtml = sfpRows
     .map(
       (row) =>
@@ -947,18 +990,32 @@ function renderDevice(device, connections, rack, showPortLabels) {
           .join("")}</div>`
     )
     .join("");
+  // Stromanschlüsse als eigene Gruppe am rechten Rand: „P1", „P2" … (im title „Strom 1").
+  const powerHtml = visiblePower.length
+    ? `<div class="port-row">${visiblePower.map((p) => portButton(p, `P${powerPorts.indexOf(p) + 1}`)).join("")}</div>`
+    : "";
+  const facts = [
+    TYPE_LABELS[device.type] || device.type,
+    device.poe ? "PoE" : "",
+    Number.isInteger(device.power_w) ? `${device.power_w} W` : "",
+    device.power_source ? escapeHtml(device.power_source) : "",
+  ].filter(Boolean);
+  const titleBits = [`Einbau ${sideWord}`, device.depth_mm ? `${device.depth_mm} mm tief` : ""].filter(Boolean).join(", ");
 
   return `
-    <div class="device${showPortLabels ? " has-port-labels" : ""}" data-device-id="${
+    <div class="device${showPortLabels ? " has-port-labels" : ""}${ghost ? " is-ghost" : ""}" data-device-id="${
     device.id
   }" style="top:${top}px; height:${height}px; --type-color:var(--type-${device.type})">
       <div class="device-header">
-        <span class="device-name device-handle" draggable="true" title="Ziehen zum Verschieben, Klick zum Bearbeiten">${escapeHtml(
-          device.name
-        )}</span>
-        <span class="device-type">${TYPE_LABELS[device.type] || device.type}${device.poe ? " · PoE" : ""}${
-    device.power_source ? " · " + escapeHtml(device.power_source) : ""
-  }</span>
+        ${
+          ghost
+            ? `<span class="device-name" title="${escapeHtml(`${device.name} — eingebaut ${sideWord}; Klick zum Bearbeiten`)}">${escapeHtml(device.name)}</span>
+               <span class="device-side-mark">${sideWord === "vorn" ? "von vorn eingebaut" : "von hinten eingebaut"}</span>`
+            : `<span class="device-name device-handle" draggable="true" title="${escapeHtml(`Ziehen zum Verschieben, Klick zum Bearbeiten · ${titleBits}`)}">${escapeHtml(
+                device.name
+              )}</span>
+        <span class="device-type">${facts.join(" · ")}</span>`
+        }
         ${
           device.inventory
             ? `<span class="device-ip" title="${escapeHtml(inventoryTitle(device.inventory))}">${escapeHtml(
@@ -981,10 +1038,11 @@ function renderDevice(device, connections, rack, showPortLabels) {
         }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen">${stackIcon("more", 13)}</button>
       </div>
       ${
-        device.ports.length > 0
+        visiblePorts.length > 0
           ? `<div class="port-area">
-               <div class="port-rows">${rj45Html}</div>
-               ${sfpHtml ? `<div class="port-divider"></div><div class="port-rows">${sfpHtml}</div>` : ""}
+               ${rj45Html ? `<div class="port-rows">${rj45Html}</div>` : ""}
+               ${sfpHtml ? `${rj45Html ? `<div class="port-divider"></div>` : ""}<div class="port-rows">${sfpHtml}</div>` : ""}
+               ${powerHtml ? `<div class="port-divider"></div><div class="port-rows port-rows-power">${powerHtml}</div>` : ""}
              </div>`
           : ""
       }
