@@ -359,13 +359,16 @@ test("N2: Woche/Monat nennen abgesagte Termine, die Tafel die ausgelassenen", ()
   assert.ok(disp.includes("(ohne ${cancelledCount} abgesagte)"));
 });
 
-test("F2/F3/B7: Stoppuhr-Leiste und Spalten weichen dem Assistenten aus, Handy gestapelt", () => {
+test("F2/F3/B7/B8: Stoppuhr-Leiste und Aktionsleiste ohne Platz für einen schwebenden Assistenten, Handy gestapelt", () => {
   const css = fs.readFileSync(path.join(__dirname, "..", "public", "styles.css"), "utf8");
-  assert.ok(css.includes(".timer-bar { margin-right: 60px; }"));
+  // Design-Welle 5: der Assistent sitzt in der Kopfleiste — keine Reservierung mehr rechts oder unten.
+  assert.ok(!css.includes(".timer-bar { margin-right: 60px; }"));
+  assert.ok(!/right: calc\(48px \+ 0\.75rem/.test(css), "Leisten am Handy volle Breite");
+  assert.ok(!/padding-bottom: 4\.5rem/.test(css), "keine Luft unten für den schwebenden Knopf");
   assert.ok(/@media \(max-width: 640px\) \{\n  \/\*[\s\S]*?\*\/\n  \.timer-bar \{\n    position: fixed;/.test(css), "Handy: Stoppuhr fest unten");
   assert.ok(css.includes(".work-shell:has(#timer-bar:not(.hidden)) .detail-bar { bottom: calc(0.75rem + env(safe-area-inset-bottom) + var(--timer-bar-h, 3.5rem) + var(--space-2)); }"));
   assert.ok(fn("paintTimerBar").includes('setProperty("--timer-bar-h", h)'));
   // shared/ sieht die CI der App nicht immer (vgl. w4d-fixes) — dann nur die App-Regeln.
   const tokensPath = path.join(__dirname, "..", "..", "shared", "tokens.css");
-  if (fs.existsSync(tokensPath)) assert.ok(fs.readFileSync(tokensPath, "utf8").includes(".work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }"));
+  if (fs.existsSync(tokensPath)) assert.ok(!fs.readFileSync(tokensPath, "utf8").includes(".work-body.is-fit .work-cols > .work-col.is-scroll:last-child { margin-bottom: 3.75rem; }"), "zentral ebenfalls entfernt");
 });

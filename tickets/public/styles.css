@@ -185,17 +185,16 @@
 .timer-bar .timer-dot { width: 10px; height: 10px; border-radius: var(--radius-pill); background: var(--accent); flex: 0 0 10px; }
 .timer-bar .timer-text { font-size: var(--fs-sm); }
 .timer-clock { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-lg); margin-left: auto; }
-/* Rechts endet die Leiste vor dem schwebenden Assistenten (52 px, 1,5 rem vom Rand) — sonst lag er über
-   „Stoppen und erfassen" (Abnahme 2026-10-01, F2). */
-.timer-bar { margin-right: 60px; }
+/* Der Assistent sitzt seit Design-Welle 5 in der Kopfleiste: die Leiste braucht rechts keinen Platz mehr für
+   einen schwebenden Knopf (früher margin-right 60 px, Abnahme 2026-10-01 F2). */
 @media (max-width: 640px) {
-  /* Handy: fest am unteren Rand neben dem Assistenten, eine Zeile (Wort „Zeitmessung läuft" nur für
+  /* Handy: fest am unteren Rand über die ganze Breite, eine Zeile (Wort „Zeitmessung läuft" nur für
      Vorlesehilfen, Ticket gekürzt, „Stoppen und erfassen" darf zweizeilig sein); die Aktionsleiste der Akte
      steht darüber, nicht darauf (F3) — ihre Höhe kennt sie aus --timer-bar-h (paintTimerBar). */
   .timer-bar {
     position: fixed;
     left: var(--space-2);
-    right: calc(48px + 0.75rem + var(--space-2));
+    right: var(--space-2);
     bottom: calc(0.75rem + env(safe-area-inset-bottom));
     margin: 0;
     flex-wrap: nowrap;
@@ -507,8 +506,8 @@
   /* Kein overflow-x: das würde auch senkrecht beschneiden und das nach oben öffnende Mehr-Menü kappen. */
   /* Handy: EINE Zeile — „Tätigkeit erfassen" und „Mehr" (darin Kommentar und Abschließen; umbrechen statt
      abschneiden bleibt als Sicherung, Nachtest F3); vorher vier Zeilen
-     (174 px), die am Seitenende die letzte Karte verdeckten. Rechts bleibt Platz für den Assistenten-Knopf. */
-  .detail-bar { left: var(--space-2); right: calc(48px + 0.75rem + var(--space-2)); margin-inline: 0; width: auto; max-width: none; flex-wrap: wrap; padding-inline: 10px; }
+     (174 px), die am Seitenende die letzte Karte verdeckten. Volle Breite: der Assistent sitzt in der Kopfleiste (B8). */
+  .detail-bar { left: var(--space-2); right: var(--space-2); margin-inline: 0; width: auto; max-width: none; flex-wrap: wrap; padding-inline: 10px; }
   .detail-bar .btn, .detail-bar .more-menu { flex: none; }
   .detail-bar > .btn-primary { flex: 1 1 auto; justify-content: center; min-width: 0; }
   .detail-bar-label, .detail-bar .bar-desk { display: none; }
@@ -687,10 +686,8 @@
   .work-body.is-fit > .board { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); padding-bottom: 0; }
   .work-body.is-fit .board-col { display: flex; flex-direction: column; min-height: 0; }
   .work-body.is-fit .board-list { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; align-content: start; padding: 2px; margin: -2px; }
-  /* Letzte Spalte, Kalender: unten Luft für den schwebenden Assistenten (wie tokens.css 11.8). */
-  .work-body.is-fit .board-col:last-child .board-list { padding-bottom: 4.5rem; }
   /* Planung: der Kalender füllt den Rest, die Tageszeile klebt oben. */
-  .work-body.is-fit > :is(.plan-scroll, .plan-month) { flex: 1 1 0; min-height: 0; overflow: auto; padding-bottom: 4.5rem; }
+  .work-body.is-fit > :is(.plan-scroll, .plan-month) { flex: 1 1 0; min-height: 0; overflow: auto; }
   .plan-month .plan-month-weekdays { position: sticky; top: 0; z-index: 2; background: var(--bg); }
   /* Die Tätigkeiten- und Materialtabelle in der Mittelspalte: waagerecht im eigenen Rahmen statt über
      den Spaltenrand (die Zeilenmenüs öffnen fest positioniert, more-menu.js — nichts wird abgeschnitten). */
