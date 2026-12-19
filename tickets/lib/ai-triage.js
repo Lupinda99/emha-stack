@@ -172,7 +172,7 @@ function similarOpenTickets(db, ticket, { unassignedId, limit = 3 } = {}) {
   const mine = significantTokens(`${ticket.title} ${String(ticket.description || "").slice(0, 600)}`);
   if (mine.size < 2) return [];
   const rows = db.prepare(
-    "SELECT id, number, title, description FROM tickets WHERE customer_id = ? AND id != ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC LIMIT 200"
+    "SELECT id, number, title, description FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND id != ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC LIMIT 200"
   ).all(ticket.customer_id, ticket.id);
   const scored = [];
   for (const r of rows) {
@@ -345,7 +345,7 @@ function createTriage(deps) {
     const cfg = readSettings(db);
     if (!cfg.enabled && !force) return { status: "aus" };
     if (!deps.isConfigured()) return { status: "nicht-konfiguriert" };
-    const ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(ticketId);
+    const ticket = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(ticketId);
     if (!ticket) return { status: "kein-ticket" };
     if (!SOURCES.includes(ticket.source)) return { status: "quelle" };
     if (ticket.status === "geloest" || ticket.status === "geschlossen") return { status: "erledigt" };
@@ -408,7 +408,7 @@ function createTriage(deps) {
       return { status: "abgelehnt" };
     }
     // Das Ticket kann inzwischen weg sein (Rollback der Anlage, Löschung).
-    if (!db.prepare("SELECT 1 FROM tickets WHERE id = ?").get(ticketId)) return { status: "kein-ticket" };
+    if (!db.prepare("SELECT 1 FROM tickets WHERE deleted_at IS NULL AND id = ?").get(ticketId)) return { status: "kein-ticket" };
     valid.similar = similarOpenTickets(db, ticket, { unassignedId });
     const at = Date.now();
     db.transaction(() => {

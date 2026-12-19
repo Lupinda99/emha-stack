@@ -99,7 +99,7 @@ nächsten täglichen Aufräumen nachgeholt.
 | Wo | Was beim Löschen passiert |
 |---|---|
 | Dokumentation | Jeder Datensatz (Gerät, Zugang, Lizenz, Dokument …) liegt 30 Tage im Papierkorb der Dokumentation. Auch Standorte mit Netzwerkdaten und WLANs, Schränke mit ihren Geräten und Verbindungen sowie beim Zusammenführen doppelter Geräte die entfernten Einträge. Wer löschen oder zusammenführen darf, regelt das Recht „Einträge in den Papierkorb legen“. |
-| Service Desk | Tickets werden nicht gelöscht, nur geschlossen. Zeitbuchungen löscht nur, wer sie angelegt hat, oder ein Administrator, mit Eintrag im Verlauf. |
+| Service Desk | Erledigtes wird geschlossen, nicht gelöscht. Fehlerhafte Tickets (Spam, Dubletten, Tests) legen Administratoren über **Aktionen → In den Papierkorb**; von dort lassen sie sich wiederherstellen oder endgültig löschen (samt Anhängen). Tickets mit Zeiten, Material oder Einsatzprotokollen lassen sich nicht löschen. Zeitbuchungen löscht nur, wer sie angelegt hat, oder ein Administrator, mit Eintrag im Verlauf. |
 | Wissen | Einträge löscht nur, wer sie angelegt hat, oder ein Administrator. Das ist endgültig. |
 | Runbooks | Durchläufe löschen nur Administratoren, weil der Nachweis mitgeht. |
 | Dateiversand | Gelöschte Freigaben liegen im Papierkorb der App, abgelaufene werden regelmäßig entfernt. |

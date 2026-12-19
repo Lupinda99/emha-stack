@@ -63,7 +63,7 @@ function bool(v, fallback) {
 // --- Postfächer ----------------------------------------------------------------------------------
 
 function rowToPublic(db, row) {
-  const count = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE mailbox_id = ?").get(row.id).n;
+  const count = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND mailbox_id = ?").get(row.id).n;
   const team = row.team_id ? db.prepare("SELECT name FROM teams WHERE id = ?").get(row.team_id) : null;
   return {
     id: row.id,
@@ -220,7 +220,7 @@ function update(db, id, value, now = Date.now()) {
 }
 
 function remove(db, id) {
-  const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE mailbox_id = ?").get(id).n;
+  const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND mailbox_id = ?").get(id).n;
   if (used > 0) return { error: `${used} Ticket(s) sind über dieses Postfach eingegangen — bitte deaktivieren statt löschen.`, used };
   db.prepare("DELETE FROM mailboxes WHERE id = ?").run(id);
   return { ok: true };

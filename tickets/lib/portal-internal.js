@@ -247,7 +247,7 @@ function registerPortalRoutes(
     const search = String(req.query.q || "").trim().slice(0, SEARCH_MAX);
 
     const params = [ctx.localCustomerId, ...statusIn, ctx.portalEnabledAt];
-    let sql = `SELECT t.* FROM tickets t WHERE t.customer_id = ? AND t.status IN (${statusIn.map(() => "?").join(",")}) AND ${VISIBLE_SQL}`;
+    let sql = `SELECT t.* FROM tickets t WHERE t.deleted_at IS NULL AND t.customer_id = ? AND t.status IN (${statusIn.map(() => "?").join(",")}) AND ${VISIBLE_SQL}`;
     if (ctx.scope === "own" || req.query.mine === "1") {
       sql += " AND t.contact_central_id = ?";
       params.push(ctx.contactId);
@@ -285,7 +285,7 @@ function registerPortalRoutes(
   function ticketByRef(ref, ctx) {
     if (!ref || String(ref).length > 100) return null;
     const row = db
-      .prepare(`SELECT t.* FROM tickets t WHERE t.portal_ref = ? AND t.customer_id = ? AND ${VISIBLE_SQL}`)
+      .prepare(`SELECT t.* FROM tickets t WHERE t.deleted_at IS NULL AND t.portal_ref = ? AND t.customer_id = ? AND ${VISIBLE_SQL}`)
       .get(ref, ctx.localCustomerId, ctx.portalEnabledAt);
     if (!row) return null;
     if (ctx.scope === "own" && row.contact_central_id !== ctx.contactId) return null;
@@ -352,7 +352,7 @@ function registerPortalRoutes(
       .prepare(
         `SELECT a.*, t.customer_id AS ticket_customer_id, t.contact_central_id AS ticket_contact_central_id
            FROM attachments a
-           JOIN tickets t ON t.id = a.ticket_id
+           JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
            LEFT JOIN ticket_comments c ON c.id = a.comment_id
           WHERE a.portal_ref = ? AND a.public = 1 AND (a.comment_id IS NULL OR c.internal = 0) AND ${VISIBLE_SQL}`
       )
@@ -525,7 +525,7 @@ function registerPortalRoutes(
       if (stored && stored.id) db.prepare("UPDATE attachments SET public = 1 WHERE id = ?").run(stored.id);
     }
 
-    const updated = db.prepare("SELECT * FROM tickets WHERE id = ?").get(targetId);
+    const updated = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(targetId);
     if (reply.followUp) {
       // Ein neuer (Folge-)Vorgang meldet sich wie jedes neue Ticket (Zuständiger, sonst Gruppe).
       announceNewTicket(targetId, null);
@@ -636,7 +636,7 @@ function registerPortalRoutes(
   });
 
   function q1(id) {
-    return db.prepare("SELECT * FROM tickets WHERE id = ?").get(id);
+    return db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(id);
   }
 
   // ================================================================================================

@@ -1,5 +1,5 @@
 // Zentrales Protokoll (P12 „protokoll"): Quellen für GET /api/internal/audit-export
-// (lib/audit-export.js, byte-identische Kopie aus settings/client). Vier Tabellen:
+// (lib/audit-export.js, byte-identische Kopie aus settings/client). Fünf Tabellen:
 //   ticket_events      nur Arten mit Änderungscharakter (Liste KIND_ALLOW: Status, Zuweisung,
 //                      Löschen, Zusammenführen, Abrechnung, Einstellungen am Ticket) — je Art eine
 //                      eigene Feld-Allowlist. Bei ticket_changed nur die Namen der Felder (die Werte
@@ -9,6 +9,7 @@
 //   api_audit          Zugriffe über die öffentliche API (Methode, Route, Status, IP nur als /24)
 //   webhook_admin_log  Webhook angelegt/geändert/gelöscht
 //   automation_log     Ausführungen der Workflow-Regeln (nur Regel, Auslöser, Ergebnis, Schrittzahl)
+//   ticket_trash_log   Papierkorb: gelöscht, wiederhergestellt, endgültig gelöscht (Design-Welle 5)
 "use strict";
 const L = require("@emha/stack-core/audit-export");
 
@@ -62,7 +63,7 @@ function auditSources(db, { now = () => Date.now() } = {}) {
   const marks = KINDS.map(() => "?").join(", ");
   const events = db.prepare(
     `SELECT e.id, e.ticket_id, e.actor, e.kind, e.payload, e.created_at, t.number, c.central_id
-       FROM ticket_events e LEFT JOIN tickets t ON t.id = e.ticket_id LEFT JOIN customers c ON c.id = t.customer_id
+       FROM ticket_events e LEFT JOIN tickets t /* mit Papierkorb: Protokoll ist Geschichte */ ON t.id = e.ticket_id LEFT JOIN customers c ON c.id = t.customer_id
       WHERE e.id > ? AND e.kind IN (${marks}) ORDER BY e.id LIMIT ?`
   );
   const api = db.prepare(
@@ -72,10 +73,11 @@ function auditSources(db, { now = () => Date.now() } = {}) {
   const hooks = db.prepare("SELECT * FROM webhook_admin_log WHERE id > ? ORDER BY id LIMIT ?");
   const autos = db.prepare(
     `SELECT l.id, l.automation_id, l.ticket_id, l."trigger" AS trig, l.outcome, l.detail_json, l.created_at, a.name AS rule_name, t.number, c.central_id
-       FROM automation_log l LEFT JOIN automations a ON a.id = l.automation_id LEFT JOIN tickets t ON t.id = l.ticket_id
+       FROM automation_log l LEFT JOIN automations a ON a.id = l.automation_id LEFT JOIN tickets t /* mit Papierkorb: Protokoll ist Geschichte */ ON t.id = l.ticket_id
        LEFT JOIN customers c ON c.id = t.customer_id
       WHERE l.id > ? ORDER BY l.id LIMIT ?`
   );
+  const trash = db.prepare("SELECT * FROM ticket_trash_log WHERE id > ? ORDER BY id LIMIT ?");
   return [
     {
       table: "ticket_events",
@@ -152,6 +154,24 @@ function auditSources(db, { now = () => Date.now() } = {}) {
           detail: { regel: r.rule_name || null, ausloeser: r.trig, ticket: r.number || null, schritte: Array.isArray(steps) ? steps.length : 0 },
         };
       },
+    },
+    {
+      // Papierkorb (Design-Welle 5): Löschen, Wiederherstellen, endgültig Löschen. Eigene Tabelle ohne
+      // Fremdschlüssel, damit der Eintrag das endgültige Löschen überlebt; nur Nummer und Kunde.
+      table: "ticket_trash_log",
+      start: 0,
+      fetch: (after, room) => trash.all(Number(after) || 0, room),
+      cursorOf: (r) => r.id,
+      map: (r) => ({
+        sourceId: `ticket_trash_log:${r.id}`,
+        ts: r.created_at,
+        actorRaw: r.actor,
+        customerCentralId: r.customer_central_id,
+        entityType: "ticket",
+        entityId: String(r.ticket_number),
+        action: `ticket.${r.action}`,
+        detail: { ticket: r.ticket_number },
+      }),
     },
   ];
 }

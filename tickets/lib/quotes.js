@@ -731,7 +731,7 @@ function createOrder(db, id, { createTicket, insertMaterial, addEvent = () => {}
   try {
     const result = db.transaction(() => {
       // Ticket: das Ursprungsticket, solange es offen ist und zum selben Kunden gehört; sonst ein neues.
-      let ticket = quote.ticket_id ? db.prepare("SELECT * FROM tickets WHERE id = ?").get(quote.ticket_id) : null;
+      let ticket = quote.ticket_id ? db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(quote.ticket_id) : null;
       if (ticket && (ticket.customer_id !== quote.customer_ref || ["geloest", "geschlossen"].includes(ticket.status))) ticket = null;
       let created = false;
       if (!ticket) {

@@ -135,7 +135,7 @@ function createStore(db, { activeCustomerSql }) {
       return db.prepare(
         `SELECT t.id, t.number, t.title, t.customer_id, t.assignee, t.created_by, c.name AS customer_name
            FROM tickets t JOIN customers c ON c.id = t.customer_id
-          WHERE t.id IN (${ids.map(() => "?").join(",")}) AND ${activeCustomerSql("t.customer_id", SYSTEM)}`
+          WHERE t.deleted_at IS NULL AND t.id IN (${ids.map(() => "?").join(",")}) AND ${activeCustomerSql("t.customer_id", SYSTEM)}`
       ).all(...ids);
     },
   };

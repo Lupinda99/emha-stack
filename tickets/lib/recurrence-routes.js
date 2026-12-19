@@ -21,7 +21,7 @@ function posInt(v) {
 function createRecurrenceApi(deps) {
   const { db, authUser, ticketLabel, statusWord, PERMISSIONS, VIS, LIMITS } = deps;
   const q = {
-    ticket: db.prepare("SELECT * FROM tickets WHERE id = ?"),
+    ticket: db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?"),
     customer: db.prepare("SELECT * FROM customers WHERE id = ?"),
     setParent: db.prepare("UPDATE tickets SET parent_id = ?, updated_at = ? WHERE id = ?"),
     setProblem: db.prepare("UPDATE ticket_recurrences SET problem_ticket_id = ?, updated_at = ? WHERE id = ?"),

@@ -144,7 +144,7 @@ function ticketList(db, customerId, bounds, days) {
            SELECT ticket_id, SUM(minutes) AS minutes, SUM(CASE WHEN billable THEN minutes ELSE 0 END) AS billableMinutes
              FROM time_entries WHERE customer_id = ? AND worked_on >= ? AND worked_on < ? GROUP BY ticket_id
          ) m ON m.ticket_id = t.id
-        WHERE t.customer_id = ?
+        WHERE t.customer_id = ? AND t.deleted_at IS NULL
           AND ((t.created_at >= ? AND t.created_at < ?)
             OR (COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?)
             OR m.ticket_id IS NOT NULL)
@@ -160,14 +160,14 @@ function ticketList(db, customerId, bounds, days) {
 }
 
 function ticketCounts(db, customerId, bounds) {
-  const newCount = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND created_at >= ? AND created_at < ?").get(customerId, bounds.start, bounds.end).n;
+  const newCount = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND created_at >= ? AND created_at < ?").get(customerId, bounds.start, bounds.end).n;
   const closedCount = db
-    .prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND COALESCE(resolved_at, closed_at) >= ? AND COALESCE(resolved_at, closed_at) < ?")
+    .prepare("SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND COALESCE(resolved_at, closed_at) >= ? AND COALESCE(resolved_at, closed_at) < ?")
     .get(customerId, bounds.start, bounds.end).n;
   // "Offen" ist ein Schnappschuss zum Erstellungszeitpunkt des Berichts (Stand: jetzt), kein
   // Monatswert — ein rückwirkender Bericht kann den Ticketbestand an einem vergangenen Tag nicht
   // rekonstruieren, ohne eine eigene Statushistorie zu führen (die es hier nicht gibt).
-  const openNow = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN (${OPEN_STATES.map(() => "?").join(",")})`).get(customerId, ...OPEN_STATES).n;
+  const openNow = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND status NOT IN (${OPEN_STATES.map(() => "?").join(",")})`).get(customerId, ...OPEN_STATES).n;
   return { new: newCount, closed: closedCount, openNow };
 }
 

@@ -48,7 +48,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
               e.activity_type, e.started_at, e.ended_at, e.location, e.subject_kind, e.subject_ref_json, e.km,
               t.number, t.title, t.status, t.category, t.customer_id AS ticket_customer_id, u.name AS author_name
        FROM time_entries e
-       JOIN tickets t ON t.id = e.ticket_id
+       JOIN tickets t ON t.id = e.ticket_id AND t.deleted_at IS NULL
        LEFT JOIN users_seen u ON u.username = e.author
        WHERE e.customer_id = ? AND e.worked_on >= ? AND e.worked_on <= ?${ticketSql}
        ORDER BY e.worked_on ASC, e.id ASC`
@@ -110,7 +110,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
       `SELECT m.id, m.ticket_id, m.name, m.article_no, m.quantity, m.unit, m.unit_price_cents, m.serial_no, m.used_on, m.created_by,
               t.number, t.title, t.customer_id AS ticket_customer_id, u.name AS created_by_name
        FROM ticket_materials m
-       JOIN tickets t ON t.id = m.ticket_id
+       JOIN tickets t ON t.id = m.ticket_id AND t.deleted_at IS NULL
        LEFT JOIN users_seen u ON u.username = m.created_by
        WHERE m.customer_id = ? AND m.used_on >= ? AND m.used_on <= ?${matTicketSql}
        ORDER BY m.used_on ASC, m.id ASC`

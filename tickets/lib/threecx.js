@@ -211,7 +211,7 @@ function createThreecx(deps) {
   }
 
   function openTicketCount(where, arg) {
-    return db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE ${where} AND status NOT IN ('geloest','geschlossen')`).get(arg).n;
+    return db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND ${where} AND status NOT IN ('geloest','geschlossen')`).get(arg).n;
   }
 
   function describe({ contact, customer }, quality, query) {
@@ -363,7 +363,7 @@ function createThreecx(deps) {
       if (wantsTicket && system.journal_mode !== "off" && (customer || system.journal_unknown === "ticket")) {
         if (customer && (system.journal_mode === "append" || system.journal_mode === "append_only")) {
           const open = db
-            .prepare("SELECT id FROM tickets WHERE contact_central_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC, id DESC LIMIT 1")
+            .prepare("SELECT id FROM tickets WHERE deleted_at IS NULL AND contact_central_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY updated_at DESC, id DESC LIMIT 1")
             .get(String(contact.id));
           if (open) {
             ticketId = open.id;
@@ -375,7 +375,7 @@ function createThreecx(deps) {
           const key = num.e164 || numberRaw;
           const open = db
             .prepare(
-              `SELECT p.ticket_id AS id FROM phone_calls p JOIN tickets t ON t.id = p.ticket_id
+              `SELECT p.ticket_id AS id FROM phone_calls p JOIN tickets t ON t.id = p.ticket_id AND t.deleted_at IS NULL
                 WHERE COALESCE(p.number_e164, p.number_raw) = ? AND p.customer_id IS NULL AND t.status NOT IN ('geloest','geschlossen')
                 ORDER BY p.started_at DESC, p.id DESC LIMIT 1`
             )
@@ -521,7 +521,7 @@ function createThreecx(deps) {
     return db
       .prepare(
         `SELECT p.*, t.number AS ticket_number, s.name AS system_name FROM phone_calls p
-           LEFT JOIN tickets t ON t.id = p.ticket_id LEFT JOIN threecx_systems s ON s.id = p.system_id ORDER BY p.started_at DESC, p.id DESC LIMIT ?`
+           LEFT JOIN tickets t ON t.id = p.ticket_id AND t.deleted_at IS NULL LEFT JOIN threecx_systems s ON s.id = p.system_id ORDER BY p.started_at DESC, p.id DESC LIMIT ?`
       )
       .all(limit)
       .map((r) => callOut(r));

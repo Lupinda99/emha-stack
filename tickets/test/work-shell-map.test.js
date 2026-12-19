@@ -125,7 +125,8 @@ test("navModel: Einträge, Zahlen (neutral, SLA gerissen rot mit Zeichen), aktiv
   assert.deepEqual(m.main.find((i) => i.key === "mir").href, "#/tickets?umfang=mir");
   assert.equal(m.main.find((i) => i.key === "unassigned").href, "#/tickets?umfang=alle&unassigned=1");
   assert.equal(m.main.find((i) => i.key === "sla").href, "#/tickets?umfang=alle&sla=gerissen");
-  assert.deepEqual(m.bottom.map((i) => [i.key, i.href]), [["settings", "#/service-level/zeiten"]]);
+  assert.deepEqual(m.bottom.map((i) => [i.key, i.href]), [["papierkorb", "#/papierkorb"], ["settings", "#/service-level/zeiten"]]);
+  assert.equal(M.navModel({ hash: "#/papierkorb", counts, allowed: ALL }).bottom[0].current, "page", "Papierkorb aktiv");
   // SLA gerissen 0 bleibt neutral
   const zero = M.navModel({ hash: "", counts: { ...counts, slaViolatedCount: 0 }, allowed: ALL });
   assert.equal(zero.main.find((i) => i.key === "sla").tone, undefined);
@@ -256,7 +257,7 @@ test("Zuordnung ist vollständig: jede Seite aus PAGES (app.js) gehört zu Reite
   // Wo jede Seite steht, ist in der Breite und im aktiven Eintrag gleich: keine Arbeitsansicht, ein Leisteneintrag
   for (const k of keys) {
     assert.equal(M.isWorkRoute(`#/${k}`), false, k);
-    assert.ok(["projekte", "angebote", "contracts", "besuche", "auswertung", "settings"].includes(M.activeNav(`#/${k}`, {}).key), k);
+    assert.ok(["projekte", "angebote", "contracts", "besuche", "papierkorb", "auswertung", "settings"].includes(M.activeNav(`#/${k}`, {}).key), k);
   }
 });
 

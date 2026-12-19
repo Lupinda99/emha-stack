@@ -640,7 +640,23 @@ Hat ein Kunde dieselbe Störung zweimal gemeldet: **Zusammenführen** über das 
 der Ticketakte. Die Vorschau zeigt, was wandert (Kommentare, Zeiten, Anhänge …), bevor du
 bestätigst. Zusammenhängende, aber verschiedene Tickets werden stattdessen **verknüpft**.
 
-Tickets werden nicht gelöscht. Erledigtes wird geschlossen.
+Erledigtes wird geschlossen, nicht gelöscht.
+
+# Tickets löschen (Papierkorb)
+
+Für Tickets, die es nie hätte geben sollen (Spam, doppelt angelegt, Test), gibt es den
+**Papierkorb**. Löschen dürfen nur Administratoren (Recht „Tickets löschen“).
+
+1. In der Ticketakte **Aktionen → In den Papierkorb …** wählen und bestätigen.
+2. Das Ticket verschwindet aus Listen, Zählern, Suche, Berichten, dem Kundenportal, dem Statuslink
+   und den Verknüpfungen in anderen Apps. Automatische Regeln und SLA-Erinnerungen laufen nicht mehr.
+3. In der Seitenleiste unten steht der **Papierkorb**. Dort holt **Wiederherstellen** das Ticket
+   mit allem zurück; **⋯ → Endgültig löschen** entfernt es samt Kommentaren, Verlauf und Anhängen.
+
+Nicht löschen lässt sich ein Ticket, an dem Tätigkeiten, Material oder Einsatzprotokolle hängen,
+eine Zeitmessung läuft oder andere Tickets eingehängt sind. Die Meldung nennt, was. Die Nummer
+eines gelöschten Tickets wird nie wieder vergeben. Löschen, Wiederherstellen und endgültiges
+Löschen stehen im Protokoll der Einstellungen.
 
 # Wiederkehrende Störungen und Problem-Tickets
 

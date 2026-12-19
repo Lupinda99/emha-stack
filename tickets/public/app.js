@@ -536,6 +536,7 @@ const PAGES = {
   telefonie: { title: "Telefonie (3CX)", group: "Eingang", perm: "einstellungen.verwalten" },
   // Ortung (public/ortung.js): eigene Besuche für alle, die Verwaltung unter Einstellungen.
   besuche: { title: "Besuche", group: "Service Desk", intro: "Ankunft und Abfahrt bei Kunden, erkannt vom Handy. Prüfen, Ticket wählen, buchen." },
+  papierkorb: { title: "Papierkorb", group: "Service Desk", perm: "tickets.loeschen", intro: "Gelöschte Tickets. Wiederherstellen holt ein Ticket mit allem zurück, endgültig Löschen entfernt es samt Anhängen." },
   ortung: { title: "Ortung & Besuche", group: "Ortung", perm: "einstellungen.verwalten" },
   api: { title: "API & Webhooks", group: "Erweitert", perm: "einstellungen.verwalten" },
 };
@@ -1107,6 +1108,9 @@ async function renderPage(tab, query) {
     await renderArticlesPage(); // articles.js
   } else if (tab === "besuche") {
     await renderBesuche(query); // ortung.js, setzt den Kopf selbst
+  } else if (tab === "papierkorb") {
+    setPageHeader(tab);
+    await renderTicketTrash();
   } else if (tab === "ortung") {
     setPageHeader(tab);
     await renderOrtungSettings(); // ortung.js
@@ -2941,6 +2945,8 @@ function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
   if (e.kind === "call") return `Anruf ${p.richtung === "ausgehend" ? "an" : "von"} ${p.nummer || "unbekannt"} (${({ Inbound: "eingehend", Outbound: "ausgehend", Missed: "verpasst", Notanswered: "nicht angenommen" })[p.art] || p.art}${p.dauerSekunden ? `, ${Math.floor(p.dauerSekunden / 60)}:${String(p.dauerSekunden % 60).padStart(2, "0")} min` : ""}${p.nebenstelle ? `, Nebenstelle ${p.nebenstelle}` : ""}) protokolliert`;
+  if (e.kind === "geloescht") return "In den Papierkorb gelegt";
+  if (e.kind === "wiederhergestellt") return "Aus dem Papierkorb wiederhergestellt";
   if (e.kind === "call_booked") return `Tätigkeit aus Anruf erfasst (${p.minutes} Minuten)`;
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}${p.offeneAufgaben ? ` – trotz ${p.offeneAufgaben} offener ${p.offeneAufgaben === 1 ? "Aufgabe" : "Aufgaben"}` : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
@@ -3291,7 +3297,8 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl, timerRunning = false }) 
     ${knowEntryItem || knowUrl || runbooksUrl ? '<div class="menu-sep" role="separator"></div>' : ""}
     ${knowEntryItem}
     ${knowUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(knowUrl)}">Aus Ticket dokumentieren<span class="menu-hint">neuer Wissenseintrag, von Hand</span></a>` : ""}
-    ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}`;
+    ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}
+    ${can("tickets.loeschen") ? '<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="m-trash">In den Papierkorb …<span class="menu-hint">wiederherstellbar</span></button>' : ""}`;
 }
 
 // Projekt unter den Eigenschaften der Akte (Migration 43): mit „Projekte bearbeiten“ eine Auswahl,
@@ -3355,7 +3362,8 @@ async function renderTicketDetail(id) {
   } catch (err) {
     if (stale()) return false;
     setHeader({ crumbs: [SERVICE_DESK_CRUMB, listScopeCrumb(), { label: "Ticket nicht gefunden" }], title: "Ticket nicht gefunden" });
-    view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+    const inTrash = err.message === "Ticket im Papierkorb" && can("tickets.loeschen");
+    view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p>${inTrash ? '<a class="btn btn-secondary" href="#/papierkorb">Zum Papierkorb</a> ' : ""}<a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
   if (stale()) return false;
@@ -3892,6 +3900,7 @@ async function renderTicketDetail(id) {
   document.getElementById("m-merge")?.addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-quote")?.addEventListener("click", () => createQuoteFromTicket(t)); // quotes.js
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
+  document.getElementById("m-trash")?.addEventListener("click", () => moveTicketToTrash(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-link").addEventListener("click", () => {
     window.stackFold.open("fold-links");
@@ -4626,6 +4635,75 @@ async function renderContracts() {
       render();
     } catch (err) {
       body.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+    }
+  }));
+}
+
+// --- Papierkorb (Design-Welle 5) --------------------------------------------------------------------
+// „In den Papierkorb“ im Menü „Aktionen“ der Akte (nur mit „Tickets löschen“). Der Server lehnt ab, wenn
+// Zeiten, Material, Protokolle, eine laufende Zeitmessung oder eingehängte Tickets daran hängen — die
+// Meldung nennt, was.
+async function moveTicketToTrash(t) {
+  const ok = await stackDialog.confirm(`${t.label} „${t.title}“ in den Papierkorb legen? Es verschwindet aus Listen, Suche, Berichten und dem Kundenportal. Im Papierkorb lässt es sich wiederherstellen.`, { title: "Ticket löschen", confirmLabel: "In den Papierkorb", danger: true });
+  if (!ok) return;
+  try {
+    await api(`/api/tickets/${t.id}`, { method: "DELETE" });
+    flash(`${t.label} liegt im Papierkorb.`);
+    backToList();
+  } catch (err) {
+    stackDialog.error(err.message);
+  }
+}
+
+async function renderTicketTrash() {
+  view.innerHTML = `<section class="card"><div class="table-wrap" id="trash-body" aria-busy="true"><p class="muted">${stackText.LOADING}</p></div></section>`;
+  const body = document.getElementById("trash-body");
+  let items;
+  try {
+    items = (await api("/api/ticket-trash")).items;
+  } catch (err) {
+    body.removeAttribute("aria-busy");
+    body.innerHTML = `<p class="field-error">Papierkorb konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  body.removeAttribute("aria-busy");
+  if (!items.length) {
+    body.innerHTML = `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Tickets landen hier. Löschen geht in der Ticketakte über „Aktionen“ → „In den Papierkorb“.</p></div>`;
+    return;
+  }
+  const names = new Map(items.map((i) => [String(i.id), i]));
+  body.innerHTML = `<table class="data-table"><caption class="sr-only">Tickets im Papierkorb</caption>
+    <thead><tr><th scope="col">Ticket</th><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Gelöscht</th><th scope="col">Anhänge</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${items.map((i) => `<tr data-row-menu="" data-id="${i.id}">
+      <td>${window.stackFormat ? stackFormat.ident(i.label) : escapeHtml(i.label)}</td>
+      <td>${escapeHtml(i.title)}</td>
+      <td>${escapeHtml(i.customerName || "")}</td>
+      <td>${fmtDate(i.deletedAt)}${i.deletedBy ? ` <span class="muted">von ${escapeHtml(i.deletedBy)}</span>` : ""}</td>
+      <td>${i.attachmentCount ? escapeHtml(String(i.attachmentCount)) : '<span class="muted">—</span>'}</td>
+      <td class="row-menu-cell no-print"><button type="button" class="btn btn-secondary btn-sm trash-restore" data-id="${i.id}">Wiederherstellen</button>${rowMenuButtonHtml(`Aktionen für ${i.label}`)}<div data-row-actions hidden><button type="button" class="btn btn-danger btn-sm trash-purge" data-id="${i.id}">Endgültig löschen</button></div></td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+  body.querySelectorAll(".trash-restore").forEach((b) => b.addEventListener("click", async () => {
+    const it = names.get(b.dataset.id);
+    try {
+      await api(`/api/tickets/${it.id}/restore`, { method: "POST" });
+      flash(`${it.label} ist wiederhergestellt.`);
+      renderTicketTrash();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  }));
+  body.querySelectorAll(".trash-purge").forEach((b) => b.addEventListener("click", async () => {
+    const it = names.get(b.dataset.id);
+    const files = it.attachmentCount ? ` samt ${it.attachmentCount} ${it.attachmentCount === 1 ? "Anhang" : "Anhängen"}` : "";
+    const ok = await stackDialog.confirm(`${it.label} „${it.title}“ endgültig löschen${files}? Kommentare, Verlauf und Dateien sind danach weg, das lässt sich nicht rückgängig machen.`, { title: "Endgültig löschen", confirmLabel: "Endgültig löschen", danger: true });
+    if (!ok) return;
+    try {
+      await api(`/api/tickets/${it.id}/purge`, { method: "POST" });
+      flash(`${it.label} ist endgültig gelöscht.`);
+      renderTicketTrash();
+    } catch (err) {
+      stackDialog.error(err.message);
     }
   }));
 }

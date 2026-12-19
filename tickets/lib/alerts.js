@@ -220,7 +220,7 @@ function createAlertIntake(deps) {
   const { db } = deps;
   const q = {
     openFor: db.prepare(
-      `SELECT a.*, t.status AS ticket_status FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+      `SELECT a.*, t.status AS ticket_status FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
         WHERE a.source = ? AND a.external_id = ? AND a.active = 1 AND t.status NOT IN ('geloest', 'geschlossen')
         ORDER BY a.id DESC LIMIT 1`
     ),
@@ -240,15 +240,15 @@ function createAlertIntake(deps) {
     bump: db.prepare("UPDATE ticket_alerts SET fire_count = fire_count + 1, last_at = ? WHERE id = ?"),
     comment: db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)"),
     touch: db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?"),
-    ticket: db.prepare("SELECT * FROM tickets WHERE id = ?"),
+    ticket: db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?"),
     customerByCentral: db.prepare("SELECT id, active FROM customers WHERE central_id = ?"),
     customer: db.prepare("SELECT id, name FROM customers WHERE id = ?"),
     stormCount: db.prepare(
-      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
         WHERE t.customer_id = ? AND a.grouped = 0 AND a.source <> 'sammel' AND a.first_at >= ?`
     ),
     stormCountBySource: db.prepare(
-      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
         WHERE t.customer_id = ? AND a.grouped = 0 AND a.source = ? AND a.first_at >= ?`
     ),
     ensureCategory: db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES (?, 50, 1, ?)"),
@@ -259,11 +259,11 @@ function createAlertIntake(deps) {
     unresolvedFor: db.prepare("SELECT external_id FROM ticket_alerts WHERE ticket_id = ? AND source = ? AND active = 1 AND state IN ('firing', 'stale') ORDER BY id LIMIT 50"),
     // P7 Obergrenze: Einzeltickets bzw. alle Alarme (auch gesammelte) je Kunde und Quelle seit …
     hourTickets: db.prepare(
-      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
         WHERE t.customer_id = ? AND a.source = ? AND a.grouped = 0 AND a.first_at >= ?`
     ),
     hourAlerts: db.prepare(
-      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
         WHERE t.customer_id = ? AND a.source = ? AND a.first_at >= ?`
     ),
     floodFind: db.prepare("SELECT id FROM alert_floods WHERE customer_id = ? AND source = ? AND hour_key = ? ORDER BY id DESC LIMIT 1"),
@@ -271,7 +271,7 @@ function createAlertIntake(deps) {
     floodUpdate: db.prepare("UPDATE alert_floods SET alert_count = MAX(alert_count, ?), storm_ticket_id = ?, last_at = ? WHERE id = ?"),
     // P7 Auto-Lösen je Kunde: der Kunde des Tickets, an dem der offene Alarm hängt.
     openTicketCentral: db.prepare(
-      `SELECT c.central_id FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id JOIN customers c ON c.id = t.customer_id
+      `SELECT c.central_id FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL JOIN customers c ON c.id = t.customer_id
         WHERE a.source = ? AND a.external_id = ? AND a.active = 1 AND t.status NOT IN ('geloest', 'geschlossen')
         ORDER BY a.id DESC LIMIT 1`
     ),

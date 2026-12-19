@@ -218,11 +218,11 @@ function list(db, username, { limit = LIST_LIMIT } = {}) {
     .prepare(
       // Papierkorb: Meldungen zu Tickets eines gelöschten Kunden fallen aus der Glocke — der Link
       // führte ohnehin auf eine 404 (siehe lib/visibility.js). Eine Meldung ohne Ticket
-      // (gelöschtes Ticket) bleibt sichtbar.
+      // (endgültig gelöschtes Ticket) bleibt sichtbar; Meldungen zu Tickets im Papierkorb fallen heraus.
       `SELECT n.id, n.ticket_id AS ticketId, n.kind, n.text, n.read, n.created_at AS createdAt, t.number, t.title
          FROM notifications n LEFT JOIN tickets t ON t.id = n.ticket_id
         WHERE n.username = ?
-          AND (t.id IS NULL OR EXISTS (SELECT 1 FROM customers vc_ WHERE vc_.id = t.customer_id AND COALESCE(vc_.active, 1) = 1))
+          AND (t.id IS NULL OR (t.deleted_at IS NULL AND EXISTS (SELECT 1 FROM customers vc_ WHERE vc_.id = t.customer_id AND COALESCE(vc_.active, 1) = 1)))
         ORDER BY n.created_at DESC, n.id DESC LIMIT ?`
     )
     .all(username, Math.min(Number(limit) || LIST_LIMIT, 200))

@@ -582,7 +582,7 @@ function createWebhooks(opts) {
         const local = customerByCentral(e.customer_id);
         if (local && !VIS.isActiveCustomerId(db, local.id)) continue;
         const ticketRow = entry.producer === "tickets" && e.subject.type === "ticket" && /^\d+$/.test(String(e.subject.id || ""))
-          ? db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(e.subject.id)) : null;
+          ? db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(Number(e.subject.id)) : null;
         // Kunde des Ereignisses (lokal); eine zentrale Kennung, die hier unbekannt ist, zählt als fremd.
         const localId = eventCustomerId(ticketRow, local, e.customer_id);
         for (const c of ctx) {
@@ -683,7 +683,7 @@ function createWebhooks(opts) {
     const ticketCache = new Map();
     const ticketRow = (id) => {
       if (!ticketCache.has(id)) {
-        const row = db.prepare("SELECT * FROM tickets WHERE id = ?").get(id);
+        const row = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(id);
         ticketCache.set(id, row && VIS.isActiveCustomerId(db, row.customer_id) ? row : null);
       }
       return ticketCache.get(id);

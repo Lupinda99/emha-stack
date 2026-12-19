@@ -432,7 +432,7 @@ function findContract(db, customerId, name) {
   return db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND name = ?").get(customerId, name);
 }
 function findTicket(db, customerId, title) {
-  return db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ?").get(customerId, title);
+  return db.prepare("SELECT * FROM tickets /* mit Papierkorb: Demo-Seed legt gelöschte Demo-Tickets nicht neu an */ WHERE customer_id = ? AND title = ?").get(customerId, title);
 }
 
 function run({ dryRun = false, contacts = null, devices = null, knowEntries = null } = {}) {
@@ -642,7 +642,7 @@ function run({ dryRun = false, contacts = null, devices = null, knowEntries = nu
   summary.portalReleased = 0;
   if (portalLink) {
     const where = "customer_id = ? AND title = ? AND description = ? AND portal_visible = 0 AND COALESCE(portal_hidden, 0) = 0";
-    const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE ${where}`);
+    const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND ${where}`);
     const release = db.prepare(`UPDATE tickets SET portal_visible = 1 WHERE ${where}`);
     // Auch die Verlaufs-Tickets des Vormonats (Kundenbericht): das Demo-Portal zeigt den Monatsbericht
     // mit den Tickets, die darin stehen.
@@ -735,7 +735,7 @@ function run({ dryRun = false, contacts = null, devices = null, knowEntries = nu
   const demoLink = contractsByCustomer.get(PORTAL_DEMO_CUSTOMER);
   if (demoLink || dryRun) {
     const demoCustomerId = demoLink ? demoLink.customerId : null;
-    const demoTicket = (title) => (demoCustomerId ? db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ? AND description = ?").get(demoCustomerId, title, demoDescription(title)) : null);
+    const demoTicket = (title) => (demoCustomerId ? db.prepare("SELECT * FROM tickets /* mit Papierkorb: Demo-Seed legt gelöschte Demo-Tickets nicht neu an */ WHERE customer_id = ? AND title = ? AND description = ?").get(demoCustomerId, title, demoDescription(title)) : null);
     const insertMaterial = db.prepare(
       `INSERT INTO ticket_materials (ticket_id, customer_id, name, article_no, quantity, unit, unit_price_cents, serial_no, note, used_on, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -943,7 +943,7 @@ function linkDemoDevices(db, devices, dryRun, summary) {
   const byName = new Map(devices.map((d) => [d.name, d]));
   const find = db.prepare(
     `SELECT t.id, c.central_id FROM tickets t JOIN customers c ON c.id = t.customer_id
-      WHERE c.name = ? AND t.title = ? AND t.device_ref_json IS NULL AND c.central_id IS NOT NULL`
+      WHERE t.deleted_at IS NULL AND c.name = ? AND t.title = ? AND t.device_ref_json IS NULL AND c.central_id IS NOT NULL`
   );
   for (const spec of DEMO_DEVICE_TICKETS) {
     const row = find.get(spec.customer, spec.title);
@@ -979,7 +979,7 @@ function linkDemoKnowEntries(db, entries, dryRun, summary) {
   }
   const find = db.prepare(
     `SELECT t.id, t.know_entry_id FROM tickets t JOIN customers c ON c.id = t.customer_id
-      WHERE c.name = ? AND t.title = ? AND t.description = ?`
+      WHERE t.deleted_at IS NULL AND c.name = ? AND t.title = ? AND t.description = ?`
   );
   for (const spec of DEMO_KNOW_TICKETS) {
     const ticket = find.get(spec.customer, spec.title, demoDescription(spec.title));
@@ -1006,7 +1006,7 @@ function linkDemoContacts(db, contacts, dryRun, summary) {
   const tickets = db.prepare(
     `SELECT t.id, t.title, t.description, t.reporter_email, c.central_id
        FROM tickets t JOIN customers c ON c.id = t.customer_id
-      WHERE t.contact_central_id IS NULL AND c.central_id IS NOT NULL AND t.reporter_email IS NOT NULL`
+      WHERE t.deleted_at IS NULL AND t.contact_central_id IS NULL AND c.central_id IS NOT NULL AND t.reporter_email IS NOT NULL`
   ).all();
   for (const t of tickets) {
     if (t.description !== demoDescription(t.title)) continue;
@@ -1087,7 +1087,7 @@ function seedAiSuggestions(db, now, dryRun, summary) {
   summary.aiSuggestionsCreated = 0;
   const customer = db.prepare("SELECT id FROM customers WHERE name = ?").get(PORTAL_DEMO_CUSTOMER);
   for (const d of DEMO_AI_SUGGESTIONS) {
-    const ticket = customer ? db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND title = ? AND description = ?").get(customer.id, d.title, demoDescription(d.title)) : null;
+    const ticket = customer ? db.prepare("SELECT id FROM tickets /* mit Papierkorb: Demo-Seed legt gelöschte Demo-Tickets nicht neu an */ WHERE customer_id = ? AND title = ? AND description = ?").get(customer.id, d.title, demoDescription(d.title)) : null;
     if (!ticket) {
       // Trockenlauf ohne die Demo-Tickets: zählt, was der echte Lauf anlegen würde.
       if (dryRun && !customer) summary.aiSuggestionsCreated++;
@@ -1188,7 +1188,7 @@ function seedTelefonie(db, now, dryRun, summary) {
   }
   const customer = db.prepare("SELECT id FROM customers WHERE name = ?").get(DEMO_BILLING_CUSTOMER);
   const ticket = customer
-    ? db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY id LIMIT 1").get(customer.id)
+    ? db.prepare("SELECT id FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND status NOT IN ('geloest','geschlossen') ORDER BY id LIMIT 1").get(customer.id)
     : null;
   if (!ticket) return;
   for (const c of DEMO_3CX_CALLS) {
@@ -1348,7 +1348,7 @@ function seedProjects(db, { tx, summary, contractsByCustomer, today, now, dryRun
   // Kundenportal-Vorführung wie bei den Standard-Tickets: die Projekt-Tickets des Demo-Kunden geben
   // sich frei (ein ausdrücklich verborgenes bleibt verborgen). Zählt in portalReleased mit.
   const where = "customer_id = ? AND title = ? AND description = ? AND portal_visible = 0 AND COALESCE(portal_hidden, 0) = 0";
-  const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE ${where}`);
+  const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE deleted_at IS NULL AND ${where}`);
   const release = db.prepare(`UPDATE tickets SET portal_visible = 1 WHERE ${where}`);
   for (const title of DEMO_PROJECT.tickets) {
     const args = [customer.id, title, demoDescription(title)];
@@ -1374,7 +1374,7 @@ function seedProjects(db, { tx, summary, contractsByCustomer, today, now, dryRun
   for (const title of DEMO_PROJECT.tickets) assign.run(project.id, customer.id, title, demoDescription(title));
   // Ein Termin am zweiten Ticket („Nächste Termine“ auf der Projektseite).
   const appt = DEMO_PROJECT.appointment;
-  const ticket = db.prepare("SELECT id FROM tickets WHERE customer_id = ? AND title = ? AND description = ?").get(customer.id, appt.title, demoDescription(appt.title));
+  const ticket = db.prepare("SELECT id FROM tickets /* mit Papierkorb: Demo-Seed legt gelöschte Demo-Tickets nicht neu an */ WHERE customer_id = ? AND title = ? AND description = ?").get(customer.id, appt.title, demoDescription(appt.title));
   if (ticket && !db.prepare("SELECT 1 FROM ticket_appointments WHERE ticket_id = ? AND note = ?").get(ticket.id, appt.note)) {
     const day = zonedDayStart(addDays(today, appt.dayOffset));
     db.prepare(

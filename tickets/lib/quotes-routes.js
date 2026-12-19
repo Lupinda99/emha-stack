@@ -83,7 +83,7 @@ function createQuoteService(deps) {
   // Hinweis am verknüpften Ursprungsticket (Verlauf) — nur wenn es das Ticket noch gibt.
   function noteOnTicket(quote, kind, text, actor) {
     if (!quote.ticket_id) return;
-    const t = db.prepare("SELECT id FROM tickets WHERE id = ?").get(quote.ticket_id);
+    const t = db.prepare("SELECT id FROM tickets WHERE deleted_at IS NULL AND id = ?").get(quote.ticket_id);
     if (t) addEvent(t.id, actor || null, kind, { text, quote: Q.hasNumber(quote) ? quote.number : null, quoteId: quote.id }, now());
   }
 
@@ -153,7 +153,7 @@ function registerQuoteRoutes(app, deps) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     let ticket = null;
     if (body.ticketId != null && body.ticketId !== "") {
-      ticket = db.prepare("SELECT * FROM tickets WHERE id = ?").get(Number(body.ticketId) || 0);
+      ticket = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(Number(body.ticketId) || 0);
       // Ohne Sichtrecht auf das Ticket wie „gibt es nicht" (sonst landen Titel und Melder-Mail im Angebot).
       if (!ticket || !req.scope.has(ticket.customer_id) || !PERMISSIONS.ticketVisible(req, ticket, u.username)) return res.status(404).json({ error: "Ticket nicht gefunden" });
     }
@@ -198,7 +198,7 @@ function registerQuoteRoutes(app, deps) {
     data.contacts = contactsOf(quote.customer_ref);
     // Verknüpfte Tickets nur zeigen, wenn der Aufrufer sie sehen darf (sonst kein Titel, kein Link).
     const ticketOf = (id) => {
-      const t = id ? db.prepare("SELECT id, number, title, status, assignee, created_by FROM tickets WHERE id = ?").get(id) : null;
+      const t = id ? db.prepare("SELECT id, number, title, status, assignee, created_by FROM tickets WHERE deleted_at IS NULL AND id = ?").get(id) : null;
       if (!t || !PERMISSIONS.ticketVisible(req, t, authUser(req).username)) return null;
       return { id: t.id, label: `T-${t.number}`, title: t.title, status: t.status };
     };
@@ -460,7 +460,7 @@ function portalExtension(deps, svc) {
       let order = null;
       if (accept) order = svc.ensureOrder(quote.id);
       if (quote.ticket_id) {
-        const t = db.prepare("SELECT * FROM tickets WHERE id = ?").get(quote.ticket_id);
+        const t = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?").get(quote.ticket_id);
         if (t) {
           addEvent(t.id, null, accept ? "quote_accepted" : "quote_declined", { text: `Angebot ${quote.number} im Kundenportal ${accept ? "angenommen" : "abgelehnt"} von ${name}`, quote: quote.number }, now());
           notifyStaff(t, `Angebot ${quote.number} im Kundenportal ${accept ? "angenommen" : "abgelehnt"}`);

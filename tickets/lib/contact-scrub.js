@@ -43,9 +43,9 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
   const hash = wantHash && /^[0-9a-f]{64}$/.test(String(wantHash)) ? String(wantHash) : null;
   return db.transaction(() => {
     // Betroffene Tickets und die Namen/Adressen, unter denen der Kontakt dort steht.
-    const byContact = db.prepare("SELECT id, reporter_name, reporter_email FROM tickets WHERE contact_central_id = ?").all(id);
+    const byContact = db.prepare("SELECT id, reporter_name, reporter_email FROM tickets /* mit Papierkorb: Anonymisieren erfasst jede gespeicherte Zeile */ WHERE contact_central_id = ?").all(id);
     const byMail = hash
-      ? db.prepare("SELECT id, reporter_name, reporter_email FROM tickets WHERE reporter_email IS NOT NULL AND reporter_email != ''").all().filter((t) => emailHash(t.reporter_email) === hash)
+      ? db.prepare("SELECT id, reporter_name, reporter_email FROM tickets /* mit Papierkorb: Anonymisieren erfasst jede gespeicherte Zeile */ WHERE reporter_email IS NOT NULL AND reporter_email != ''").all().filter((t) => emailHash(t.reporter_email) === hash)
       : [];
     const reported = new Map([...byContact, ...byMail].map((t) => [t.id, t]));
     const commentRows = db.prepare("SELECT id, ticket_id, author, body, internal FROM ticket_comments WHERE origin_contact_id = ?").all(id);
@@ -175,7 +175,7 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
             if (next !== c.body) db.prepare("UPDATE ticket_comments SET body = ? WHERE id = ?").run(next, c.id);
           }
         }
-        for (const t of db.prepare("SELECT id, title, description FROM tickets WHERE source = 'telefon' AND contact_central_id = ?").all(id)) {
+        for (const t of db.prepare("SELECT id, title, description FROM tickets /* mit Papierkorb: Anonymisieren erfasst jede gespeicherte Zeile */ WHERE source = 'telefon' AND contact_central_id = ?").all(id)) {
           const title = String(t.title).replace(re, ANONYMIZED);
           const description = t.description == null ? null : String(t.description).replace(re, ANONYMIZED);
           if (title !== t.title || description !== t.description) db.prepare("UPDATE tickets SET title = ?, description = ? WHERE id = ?").run(title, description, t.id);

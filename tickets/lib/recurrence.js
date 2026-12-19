@@ -141,7 +141,7 @@ function detectAlarmPatterns(db, { now = Date.now(), source = null, externalId =
         WHERE e.kind = 'alarm_erneut' AND e.created_at >= ?${one ? " AND json_extract(e.payload, '$.quelle') = ? AND json_extract(e.payload, '$.alarm') = ?" : ""}`
     )
     .all(...(one ? [since, source, externalId, since, source, externalId] : [since, since]));
-  const ticketQ = db.prepare(`SELECT id, customer_id, device_ref_json FROM tickets t WHERE id = ? AND ${activeCustomerSql("t.customer_id", SYSTEM)}`); // Erkennung = Hintergrundarbeit (System)
+  const ticketQ = db.prepare(`SELECT id, customer_id, device_ref_json FROM tickets t WHERE t.deleted_at IS NULL AND id = ? AND ${activeCustomerSql("t.customer_id", SYSTEM)}`); // Erkennung = Hintergrundarbeit (System)
   const titleQ = db.prepare("SELECT title FROM ticket_alerts WHERE source = ? AND external_id = ? ORDER BY id DESC LIMIT 1");
   const skip = unassignedId(db);
   const ticketCache = new Map();
@@ -190,7 +190,7 @@ function detectDeskPatterns(db, { now = Date.now(), customerId = null, category 
   const rows = db
     .prepare(
       `SELECT t.id, t.customer_id, COALESCE(t.category, '') AS category, t.title, t.created_at, t.device_ref_json FROM tickets t
-        WHERE ${where.join(" AND ")} ORDER BY t.customer_id, category, t.created_at, t.id`
+        WHERE t.deleted_at IS NULL AND ${where.join(" AND ")} ORDER BY t.customer_id, category, t.created_at, t.id`
     )
     .all(...params);
   // Je Kunde und Kategorie: der Reihe nach in Gruppen, deren erstes Ticket der Vergleichstitel ist.
@@ -288,7 +288,7 @@ function runAll(db, opts = {}) {
 // Beim Anlegen eines Tickets: nur Kunde + Kategorie dieses Tickets. Alarm-Tickets laufen über
 // checkAlarm (die Alarmzeile entsteht erst nach dem Ticket).
 function checkTicket(db, ticketId, opts = {}) {
-  const t = db.prepare("SELECT id, customer_id, category, source FROM tickets WHERE id = ?").get(ticketId);
+  const t = db.prepare("SELECT id, customer_id, category, source FROM tickets WHERE deleted_at IS NULL AND id = ?").get(ticketId);
   if (!t || t.source === "monitoring" || (t.category || "") === PROBLEM_CATEGORY) return { created: 0, changed: 0 };
   const now = opts.now || Date.now();
   return apply(db, detectDeskPatterns(db, { now, customerId: t.customer_id, category: t.category || "" }), { ...opts, now });
@@ -349,9 +349,9 @@ function viewRecurrence(db, row, ctx = {}) {
   const ids = parseIds(row.ticket_ids_json);
   const incidents = (ids.length
     // Nur Vorfälle beim Kunden des Musters (ein Ticket kann inzwischen umgehängt worden sein).
-    ? db.prepare(`SELECT id, number, title, status, created_at, parent_id, assignee, created_by FROM tickets WHERE customer_id = ? AND id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC, id DESC`).all(row.customer_id, ...ids)
+    ? db.prepare(`SELECT id, number, title, status, created_at, parent_id, assignee, created_by FROM tickets WHERE deleted_at IS NULL AND customer_id = ? AND id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC, id DESC`).all(row.customer_id, ...ids)
     : []).filter((t) => typeof ctx.visible !== "function" || ctx.visible(t));
-  const problemRow = row.problem_ticket_id ? db.prepare("SELECT id, number, title, status FROM tickets WHERE id = ?").get(row.problem_ticket_id) : null;
+  const problemRow = row.problem_ticket_id ? db.prepare("SELECT id, number, title, status FROM tickets WHERE deleted_at IS NULL AND id = ?").get(row.problem_ticket_id) : null;
   const customer = db.prepare("SELECT name, central_id FROM customers WHERE id = ?").get(row.customer_id) || {};
   return {
     id: row.id, kind: row.kind, kindWord: KIND_WORDS[row.kind] || row.kind, title: row.title, normalizedTitle: normalizeTitle(row.title),
@@ -384,7 +384,7 @@ function restore(db, id, { now = Date.now() } = {}) {
 // --- Eltern/Kind -------------------------------------------------------------------------------------
 
 function childrenOf(db, parentId) {
-  return db.prepare("SELECT * FROM tickets WHERE parent_id = ? ORDER BY created_at ASC, id ASC").all(parentId);
+  return db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND parent_id = ? ORDER BY created_at ASC, id ASC").all(parentId);
 }
 
 // Darf `child` Einzelfall von `parent` werden? { ok: true } oder { error, status }.
@@ -395,11 +395,11 @@ function checkParent(db, child, parent) {
   if (child.customer_id !== parent.customer_id) return { error: "Problem-Ticket und Einzelfall müssen zum selben Kunden gehören", status: 400 };
   if (child.parent_id === parent.id) return { ok: true };
   if (parent.parent_id) return { error: `T-${parent.number} ist selbst ein Einzelfall und kann kein Problem-Ticket sein`, status: 400 };
-  if (db.prepare("SELECT 1 FROM tickets WHERE parent_id = ? LIMIT 1").get(child.id)) {
+  if (db.prepare("SELECT 1 FROM tickets WHERE deleted_at IS NULL AND parent_id = ? LIMIT 1").get(child.id)) {
     return { error: `T-${child.number} hat selbst Einzelfälle und kann kein Einzelfall werden`, status: 400 };
   }
   // Weg nach oben (Altbestand): käme der Einzelfall dort vor, entstünde ein Zyklus.
-  const up = db.prepare("SELECT id, parent_id FROM tickets WHERE id = ?");
+  const up = db.prepare("SELECT id, parent_id FROM tickets WHERE deleted_at IS NULL AND id = ?");
   let cur = parent;
   for (let depth = 0; cur && cur.parent_id && depth < 50; depth++) {
     if (cur.parent_id === child.id) return { error: "Das ergäbe einen Kreis aus Problem-Tickets", status: 400 };
@@ -415,7 +415,7 @@ function problemChoices(db, customerId) {
   return db
     .prepare(
       `SELECT t.* FROM tickets t
-        WHERE t.customer_id = ? AND t.parent_id IS NULL AND t.status NOT IN ('geloest', 'geschlossen')
+        WHERE t.deleted_at IS NULL AND t.customer_id = ? AND t.parent_id IS NULL AND t.status NOT IN ('geloest', 'geschlossen')
           AND (COALESCE(t.category, '') = ? OR EXISTS (SELECT 1 FROM tickets k WHERE k.parent_id = t.id))
         ORDER BY t.updated_at DESC LIMIT 100`
     )

@@ -193,7 +193,7 @@ function conflictsFor(db, { username, startsAt, endsAt, excludeId = null, scope 
   const rows = db
     .prepare(
       `SELECT a.*, t.number AS ticket_number, t.title AS ticket_title, t.customer_id AS ticket_customer_id
-         FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
+         FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
         WHERE a.username = ? AND a.status <> 'abgesagt' AND a.starts_at < ? AND a.ends_at > ? AND a.id <> ?
           AND ${VIS.activeCustomerSql("t.customer_id", VIS.SYSTEM)}
         ORDER BY a.starts_at ASC LIMIT 20`
@@ -275,7 +275,7 @@ function futurePlannedCount(db, ticketId, now) {
 
 function registerAppointmentRoutes(app, deps) {
   const { db, authUser, addEvent, addMergedEvent, userDisplayNames, ticketLabel, ticketUrl } = deps;
-  const getTicket = db.prepare("SELECT * FROM tickets WHERE id = ?");
+  const getTicket = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?");
   const getAppointment = db.prepare("SELECT a.*, tm.name AS team_name FROM ticket_appointments a LEFT JOIN teams tm ON tm.id = a.team_id WHERE a.id = ?");
   const touchTicket = db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?");
   const insertNotification = db.prepare("INSERT INTO notifications (username, ticket_id, kind, text, read, created_at) VALUES (?, ?, 'appointment', ?, 0, ?)");
@@ -479,7 +479,7 @@ function registerAppointmentRoutes(app, deps) {
         `SELECT a.*, tm.name AS team_name, t.number AS ticket_number, t.title AS ticket_title, t.status AS ticket_status,
                 t.priority AS ticket_priority, c.name AS customer_name
            FROM ticket_appointments a
-           JOIN tickets t ON t.id = a.ticket_id
+           JOIN tickets t ON t.id = a.ticket_id AND t.deleted_at IS NULL
            JOIN customers c ON c.id = t.customer_id
            LEFT JOIN teams tm ON tm.id = a.team_id
           WHERE ${where.join(" AND ")}

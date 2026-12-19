@@ -153,9 +153,15 @@ const KIND_BY_PREFIX = [
   [/^\/api\/recurring\//, "recurring"],
 ];
 
+// „Tickets löschen“ (Design-Welle 5) steht noch nicht im zentralen Katalog (Übergabe an
+// packages/stack-core/stack-perms.js); bis dahin filtert stack-perms den Schlüssel aus und nurA bekommt vor
+// der Kundenprüfung 403. Sobald der Katalog ihn kennt, prüft dieser Test die drei Routen von selbst mit.
+const TRASH_ROUTE = /^(DELETE \/api\/tickets\/:id|POST \/api\/tickets\/:id\/(restore|purge))$/;
+const TRASH_IN_CATALOG = require("@emha/stack-core/stack-perms").ALL_KEYS.includes("tickets.loeschen");
+
 function kundeRoutes() {
   const { classified } = kit.checkScopeMap(apiRoutes(), app.scopeGuard, { samples: { id: "1" } });
-  return classified.filter((c) => c.cls === "kunde");
+  return classified.filter((c) => c.cls === "kunde" && (TRASH_IN_CATALOG || !TRASH_ROUTE.test(c.key)));
 }
 
 function pathWith(pattern, id) {

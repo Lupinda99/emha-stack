@@ -187,7 +187,7 @@ function listRow(p, ticketNumber, names) {
 
 // Für GET /api/tickets/:id (Karte „Protokolle") und GET …/protocols.
 function forTicket(db, ticketId, names) {
-  const ticket = db.prepare("SELECT number FROM tickets WHERE id = ?").get(ticketId);
+  const ticket = db.prepare("SELECT number FROM tickets WHERE deleted_at IS NULL AND id = ?").get(ticketId);
   if (!ticket) return [];
   return db
     .prepare(
@@ -211,7 +211,7 @@ function nextNumber(db, ticketId) {
 
 function registerProtocolRoutes(app, deps) {
   const { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin, brandName, todayIso } = deps;
-  const getTicket = db.prepare("SELECT * FROM tickets WHERE id = ?");
+  const getTicket = db.prepare("SELECT * FROM tickets WHERE deleted_at IS NULL AND id = ?");
   const getProtocol = db.prepare("SELECT * FROM ticket_protocols WHERE id = ?");
 
   // Schnappschuss: alles, was im Protokoll stehen soll, in lesbarer Form (Namen, Bezeichnungen der
