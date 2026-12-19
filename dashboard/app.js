@@ -42,7 +42,7 @@
   const AREA_WORDS = { critical: ["Kritisch", "Kritisch"], warning: ["Warnung", "Warnungen"], info: ["Info", "Info"] };
   const AREA_NAMES = { customers: "Kunden" }; // Kundenstamm-Befunde (Abgleich) ohne eigene Katalogkarte
   let category = "all", favorites = [], navAvailable = false, saving = false;
-  let username = "", allowedModules = null; // null = noch unbekannt, alles anbieten
+  let username = "", allowedModules = null, navDone = false; // null = noch unbekannt, alles anbieten; navDone: Rechte-Antwort (auch Fehler) ist da
   let activeCustomer = window.stackShell?.customer || null;
   let attentionStarted = false; // der erste Abruf der Problemübersicht ist gelaufen (siehe firstAttention am Ende)
   const initialCustomerId = new URLSearchParams(location.search).get("customer");
@@ -247,7 +247,8 @@
   // Hauptaktion des Arbeitsplatzes (RA-05): „Ticket anlegen“ nur, wenn die Person den Service Desk nutzen darf;
   // „Suchen oder Befehl“ öffnet die Palette der Kopfleiste (Strg+K) — Hinweis und Knopf in einem.
   function renderHeadActions() {
-    $("dash-new-ticket").hidden = !moduleAllowed("tickets");
+    // Erst nach der Antwort der Rechte zeigen: sonst blitzt der Knopf für Personen ohne Service Desk kurz auf.
+    $("dash-new-ticket").hidden = !navDone || !moduleAllowed("tickets");
   }
   function renderMyTickets() {
     $("mine-panel").hidden = !moduleAllowed("tickets");
@@ -631,6 +632,7 @@
       data.modules.forEach((mod) => { const card = bySlug.get(mod.slug); if (card) card.dataset.allowed = String(mod.allowed !== false); });
       if (!saving) favorites = Array.isArray(data.prefs?.favorites) ? data.prefs.favorites : [];
     } catch { navAvailable = false; }
+    navDone = true;
     placeCards();
     renderFavorites();
     applyFilter();

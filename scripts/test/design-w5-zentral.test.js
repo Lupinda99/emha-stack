@@ -127,7 +127,7 @@ test("RA-05: Arbeitsplatz hat genau eine Hauptaktion „Ticket anlegen“ und de
   assert.doesNotMatch(head[0], /Alle Probleme/);
   const app = read("dashboard", "app.js");
   assert.match(app, /dash-palette[\s\S]{0,120}shell-search/);
-  assert.match(app, /dash-new-ticket"\)\.hidden = !moduleAllowed\("tickets"\)/);
+  assert.match(app, /dash-new-ticket"\)\.hidden = !navDone \|\| !moduleAllowed\("tickets"\)/);
 });
 
 test("RA-07: der Arbeitsplatz bindet kein totes Assistenten-Skript ein (kein Endpunkt, keine Meta-Angabe)", () => {
