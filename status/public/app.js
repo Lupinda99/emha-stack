@@ -402,7 +402,7 @@ function alertCardHtml(alert) {
   const facts = [
     factRowHtml("Alter", `${escapeHtml(fmtAge(alert.since))}${alert.since ? ` <span class="muted">(${escapeHtml(fmtDate(alert.since))})</span>` : ""}`),
     factRowHtml("Letzte erfolgreiche Prüfung", alert.lastOkAt ? escapeHtml(fmtDate(alert.lastOkAt)) : `<span class="muted">nicht bekannt</span>`),
-    factRowHtml("Kunde", alert.customer ? escapeHtml(alert.customer.number ? `${alert.customer.number} – ${alert.customer.name}` : alert.customer.name) : `<span class="muted">stackintern</span>`),
+    factRowHtml("Kunde", alert.customer ? customerNameHtml(alert.customer) : `<span class="muted">stackintern</span>`),
   ];
   // Abhängigkeit nur, wenn der Monitor sie wirklich gepflegt hat — nichts erfinden.
   if (alert.dependsOn) facts.push(factRowHtml("Abhängig von", escapeHtml(alert.dependsOn.name || "?")));
@@ -573,7 +573,7 @@ async function renderOverview() {
               .sort((a, b) => b.critical - a.critical || b.warning - a.warning)
               .map(
                 (e) => `<tr>
-                  <th scope="row" data-label="Kunde">${escapeHtml(e.customer.number ? `${e.customer.number} – ${e.customer.name}` : e.customer.name)}</th>
+                  <th scope="row" data-label="Kunde">${customerNameHtml(e.customer)}</th>
                   <td class="num" data-label="Störungen">${e.critical || 0}</td>
                   <td class="num" data-label="Warnungen">${e.warning || 0}</td>
                   <td data-label="Betroffen">${escapeHtml(e.labels.join(", "))}</td>
@@ -1684,8 +1684,14 @@ async function openHeartbeatUrlDialog(id) {
 
 // Ticketbezug: automatisch gemeldete Tickets haben einen Link (gleicher Tab, Playbook 7a), von Hand
 // eingetragene nur den Text.
+// Kundenname mit Kundennummer als Kennung (ID-R2): „K-1006 – Musterbau GmbH“.
+function customerNameHtml(c) {
+  return c.number ? `${window.stackFormat.ident(c.number)} – ${escapeHtml(c.name)}` : escapeHtml(c.name);
+}
 function ticketRefHtml(ref, url) {
-  return url && /^https?:\/\//.test(url) ? `<a href="${escapeHtml(url)}">${escapeHtml(ref)}</a>` : escapeHtml(ref);
+  // Von Hand eingetragen darf auch eine Adresse oder ein Satz stehen: nur echte Nummern („T-1042“) sind Kennungen.
+  const shown = /^[A-Za-z]{1,4}-\d+$/.test(String(ref).trim()) ? window.stackFormat.ident(ref) : escapeHtml(ref);
+  return url && /^https?:\/\//.test(url) ? `<a href="${escapeHtml(url)}">${shown}</a>` : shown;
 }
 
 // --- Alarme ----------------------------------------------------------------------------------

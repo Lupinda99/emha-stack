@@ -44,7 +44,7 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
 5. Reiter **Handbuch**: Version, „Gültig bis“, „Freigegeben durch“, letzte Prüfung („Heute
    geprüft“), Aufbewahrungsort der gedruckten Fassung, Einleitung für das Deckblatt. Die
    Vollständigkeits-Prüfliste zeigt, was noch fehlt.
-6. „Notfallkarte drucken“ bzw. „Handbuch drucken“ öffnet die Druckansicht; dort „Drucken“ oder
+6. „Ernstfall starten“ (Hauptknopf im Kundenkopf) öffnet die Notfallkarte am Bildschirm mit Fristen und Vorfall-Start, „Handbuch drucken“ (Mehr) die Druckansicht; dort „Drucken“ oder
    Strg+P. Die Karte gibt es als A4 (eine Seite) und DIN lang (Vorderseite Schritte,
    Rückseite Anrufliste — doppelseitig drucken).
 

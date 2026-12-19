@@ -9,6 +9,7 @@
 // sind Unix-Millisekunden, und „im September“ heißt für den Kunden September nach Ortszeit.
 "use strict";
 const { windowCounts } = require("./availability");
+const { monitorDisplayName } = require("./display-name");
 
 const TZ = "Europe/Berlin";
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -103,7 +104,7 @@ function buildMonthlyAvailability(db, customer, monthKey, { now = Date.now() } =
     // pausiert) sagt nichts über diesen Monat und bleibt aus dem Bericht.
     if (c.total === 0 && inc.count === 0) continue;
     monitors.push({
-      id: m.id, name: m.name, kind: m.kind,
+      id: m.id, name: monitorDisplayName(m.kind, m.name), kind: m.kind,
       availabilityPercent: c.total > 0 ? (c.up / c.total) * 100 : null,
       incidents: inc.count, downMinutes: inc.downMinutes, longestMinutes: inc.longestMinutes,
     });

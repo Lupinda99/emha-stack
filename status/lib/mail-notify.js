@@ -1,4 +1,5 @@
 const serviceAuth = require("@emha/stack-core/service-auth");
+const { monitorDisplayName } = require("./display-name");
 const { scopeEnforce } = require("@emha/stack-core/stack-perms");
 // Mail-Benachrichtigungen über den zentralen Dienst `settings` (Vertrag Einstellungen, Abschnitt 4):
 // `status.outage` / `status.recovered` an die Mitglieder der Gruppe tool-status. settings löst die
@@ -76,7 +77,7 @@ function notifyTransition({ monitor, transition, detail, customerName, customerC
   if (transition !== "down" && transition !== "up") return null;
   const event = transition === "down" ? EVENTS.outage : EVENTS.recovered;
   const url = baseUrl ? `${baseUrl}/#/monitors?monitor=${monitor.id}` : null;
-  const msg = buildMessage({ transition, monitorName: monitor.name, customerName, detail, now, since, brandName, url });
+  const msg = buildMessage({ transition, monitorName: monitorDisplayName(monitor.kind, monitor.name), customerName, detail, now, since, brandName, url });
   const payload = {
     app: "status",
     event,

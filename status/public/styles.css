@@ -45,8 +45,8 @@
   background: var(--card);
   padding: var(--space-4);
 }
-.alert-card.alert-critical { border-left-color: var(--danger); }
-.alert-card.alert-warning { border-left-color: var(--warn); }
+.alert-card.alert-critical { border-left-color: var(--danger-fill); }
+.alert-card.alert-warning { border-left-color: var(--warn-fill); }
 .alert-card.alert-info { border-left-color: var(--accent-solid); }
 .alert-card > h3 {
   margin: 0 0 var(--space-2);
