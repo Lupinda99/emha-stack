@@ -1037,6 +1037,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Flexible Assets (2026-09-21): EIN Asset bleibt verlinkbar aus demselben Grund (assets-ui.js).
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
+  // Kunde › Zugänge (Design-Welle 5, DK-09): die Zugangsliste als eigener Reiter; alte Adressen (it-doku?tab=access-credentials …) leitet nav-map.js um.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "zugaenge")
+    return dispatchRoute(withCustomerTabs(parts[1], "zugaenge", renderCustomerAccess(parts[1], query.get("open"))));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
     return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"), query.get("filter"))));
   if (parts[0] === "schrank" && parts.length === 2) {

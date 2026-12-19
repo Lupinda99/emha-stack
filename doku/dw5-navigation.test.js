@@ -66,3 +66,35 @@ test("TX-08/DK-08: zwei verschiedene Ziele heißen verschieden – „RMM für d
   const admin = fs.readFileSync(path.join(__dirname, "public", "rmm-admin-ui.js"), "utf8");
   assert.match(admin, /customerSlotHtml\(\{ title: "RMM für diesen Kunden"/);
 });
+
+test("DK-09: Zugänge sind ein eigener Kundenreiter nach Geräte; jede alte Adresse führt dorthin (nichts geht verloren)", () => {
+  assert.deepEqual(nav.CUSTOMER_TABS.map((t) => t.key).slice(0, 3), ["ueberblick", "geraete", "zugaenge"]);
+  assert.equal(nav.customerTabHref(7, "zugaenge"), "#/kunden/7/zugaenge");
+  assert.ok(!nav.IT_DOKU_SECTIONS.includes("zugaenge"), "kein IT-Doku-Unterreiter mehr");
+  const r = nav.legacyRedirect;
+  assert.equal(r("/kunden/7/it-doku?tab=access-credentials"), "/kunden/7/zugaenge");
+  assert.equal(r("/kunden/7/it-doku?tab=zugaenge"), "/kunden/7/zugaenge");
+  assert.equal(r("/kunden/7/it-doku?tab=providers"), "/kunden/7/zugaenge");
+  assert.equal(r("/kunden/7/it-doku?tab=access-credentials&open=12"), "/kunden/7/zugaenge?open=12", "Deep-Link auf einen Zugang bleibt erhalten");
+  assert.equal(r("/kunden/7/zugangsdaten"), "/kunden/7/zugaenge");
+  assert.equal(r("/kunden/7/zugaenge"), null, "keine Schleife");
+  // andere IT-Doku-Reiter bleiben unberührt
+  assert.equal(r("/kunden/7/it-doku?tab=users"), null);
+  assert.equal(r("/kunden/7/it-doku"), null);
+  // Weiterhin: das Vorbild general-devices
+  assert.equal(r("/kunden/7/it-doku?tab=general-devices&open=4"), "/kunden/7/geraete/4");
+});
+
+test("DK-09: IT-Doku zeigt keinen Zugänge-Unterreiter mehr, die Route und die Verbindung von Reifegrad und Server zeigen auf die neue Adresse", () => {
+  const tabs = fs.readFileSync(path.join(__dirname, "public", "app-itdoku-tabs.js"), "utf8");
+  assert.doesNotMatch(tabs, /key: "access-credentials", label: "Zugänge"/);
+  const it = fs.readFileSync(path.join(__dirname, "public", "app-itdoku.js"), "utf8");
+  assert.match(it, /k !== "general-devices" && k !== "access-credentials"/);
+  assert.match(it, /async function renderCustomerAccess\(customerId, openId\)/);
+  const app = require("./test/app-source").appSource();
+  assert.match(app, /parts\[2\] === "zugaenge"\)\s*return dispatchRoute\(withCustomerTabs\(parts\[1\], "zugaenge", renderCustomerAccess/);
+  const overview = fs.readFileSync(path.join(__dirname, "public", "customer-overview-ui.js"), "utf8");
+  assert.match(overview, /c\.tab === "access-credentials" \? `#\/kunden\/\$\{encodeURIComponent\(customerId\)\}\/zugaenge`/);
+  const assets = require("./assets");
+  assert.equal(assets.relationHref("credential", 5, 2), "#/kunden/2/zugaenge");
+});

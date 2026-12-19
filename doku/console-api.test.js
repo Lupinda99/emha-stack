@@ -109,7 +109,7 @@ test("Console-Suche sperrt Zugänge nach entityType, egal wie die Beschriftung h
     label: "Online-Banking",
     customerId: 1,
     customerName: "Musterfirma",
-    link: "/kunden/1/it-doku?tab=access-credentials",
+    link: "/kunden/1/zugaenge",
   });
   for (const beschriftung of ["Zugang", "Zugangsdaten", "Zugriffsdaten (umbenannt 2027)", ""]) {
     const { results } = redactConsoleSearch([zugang(beschriftung)], "example.test", 20, index);

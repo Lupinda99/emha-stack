@@ -457,13 +457,14 @@ let itDokuOpenRecordId = null;
 // vor Task 4 auf den Lizenzen-Reiter (Migration 021 hatte Assets dort untergebracht) — jetzt gibt es
 // wieder einen eigenen Reiter, der Alias entfällt.
 // Review M4: auch die deutschen Schlüssel aus dokuNav.IT_DOKU_SECTIONS (standorte/benutzer/zugaenge/lizenzen).
-const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", netzwerk: "network-overview", dokumente: "documents", standorte: "racks", benutzer: "users", zugaenge: "access-credentials", lizenzen: "licenses" };
+// Zugänge (providers, zugaenge, access-credentials) sind seit Design-Welle 5 ein eigener Kundenreiter (nav-map.js leitet um).
+const IT_DOKU_TAB_ALIASES = { notes: "documents", netzwerk: "network-overview", dokumente: "documents", standorte: "racks", benutzer: "users", lizenzen: "licenses" };
 // Task 4 (Navigations-Umbau Welle 1, 2026-09-28): Microsoft 365 und Assets waren Unterabschnitte
 // von Benutzer bzw. Lizenzen (Migration 021) — jetzt eigene Reiter (dieselben Bausteine,
 // window.dokuM365.mountUsers/mountLicenses bzw. renderAssetsSection, nur an einem eigenen Ort).
 function itDokuTabKeys() {
   // D2 (Abschluss-Fixrunde): „general-devices" gehört zu Kunde › Geräte (eine Liste mit Anlegen, Import und Sammelaktionen), nicht mehr hierher.
-  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key).filter((k) => k !== "general-devices"), "m365", "assets", "documents", "racks"];
+  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key).filter((k) => k !== "general-devices" && k !== "access-credentials"), "m365", "assets", "documents", "racks"];
 }
 
 async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet, initialFilter) {
@@ -534,12 +535,36 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
   drawItDoku(customerId, locations);
 }
 
+// Kunde › Zugänge (Design-Welle 5, DK-09): die Zugangsliste als eigener Kundenreiter nach Geräte, nicht mehr als vierte Ebene
+// unter IT-Doku. Dieselbe Liste (renderRecordListSection) mit denselben Aktionsplätzen wie im IT-Doku-Rahmen; der Kundenkopf
+// rettet Hauptaktion und Menü von hier in seinen eigenen Kopf. ?open=<id> öffnet einen Zugang (Suche, Verknüpfungen).
+async function renderCustomerAccess(customerId, openId) {
+  view.innerHTML = loadingHtml("Lädt Zugänge …");
+  const { customer } = await api(`/api/customers/${customerId}`);
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Zugänge");
+  setShellCustomer(customer);
+  itDokuOpenRecordId = openId || null;
+  view.innerHTML = `
+    ${customerSlotHtml({ title: "Zugänge", cls: "no-print", actions: `<span id="itdoku-primary"></span>
+        ${toolsMenuHtml([{ label: "Papierkorb", id: "itdoku-trash-btn" }], { id: "itdoku-tools", slotId: "itdoku-tab-menu" })}` })}
+    <div class="no-print" id="itdoku-content"></div>`;
+  wireToolsMenu("itdoku-tools");
+  const draw = () => {
+    setItDokuTabActions(null);
+    const content = document.getElementById("itdoku-content");
+    content.innerHTML = loadingTextHtml();
+    renderRecordListSection(content, customerId, RECORD_TYPES.find((r) => r.key === "access-credentials"), takeItDokuOpenId());
+  };
+  wireItDokuTrashMenu(customerId, [], draw);
+  draw();
+}
+
 // „Papierkorb (n)" im Werkzeuge-Menü (Spec §4.2). Die Zahl wird beim Aufbau der Seite einmal geholt
 // und danach bei JEDEM Öffnen des Menüs erneut: zwischendurch wird gelöscht und wiederhergestellt,
 // ohne dass die Kopfzeile neu gezeichnet würde — eine nur einmal geholte Zahl wäre nach dem ersten
 // Löschen falsch. Scheitert die Abfrage, bleibt schlicht „Papierkorb" stehen; der Eintrag selbst
 // funktioniert weiter (der Dialog sagt dann selbst, was los ist).
-function wireItDokuTrashMenu(customerId, locations) {
+function wireItDokuTrashMenu(customerId, locations, redraw) {
   const entry = document.getElementById("itdoku-trash-btn");
   if (!entry) return;
   async function refreshCount() {
@@ -557,7 +582,8 @@ function wireItDokuTrashMenu(customerId, locations) {
     openTrashDialog(customerId, {
       onRestored: () => {
         refreshCount();
-        drawItDoku(customerId, locations);
+        if (redraw) redraw();
+        else drawItDoku(customerId, locations);
       },
     });
   });

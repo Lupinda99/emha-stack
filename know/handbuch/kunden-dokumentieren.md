@@ -35,6 +35,7 @@ Darunter stehen die Reiter:
 |---|---|
 | Überblick | Geräte, Zustand und Dokumentation in drei Spalten (siehe unten) |
 | Geräte | die Gerätetabelle des Kunden, die Zahl am Reiter zählt die Geräte (siehe [Geräte und Geräteseite](kapitel:kunden-dokumentieren#geraete-und-geraeteseite)) |
+| Zugänge | die Zugangsdaten des Kunden in einer Liste (siehe [Passwörter und Zugänge](kapitel:kunden-dokumentieren#passwoerter-und-zugaenge)) |
 | Patching | die Windows-Updates dieses Kunden, je Gerät und Update |
 | Software | die Programme auf den Geräten dieses Kunden (mit dem Recht „Software-Bestand ansehen“) |
 | Alarme | die Alarme dieses Kunden: Offen · Vorfälle · Erledigt; die Zahl zählt die offenen |
@@ -86,12 +87,11 @@ Die IT-Doku ist unterteilt:
 | Standorte & Schränke | Standorte anlegen und bearbeiten, Schränke |
 | Benutzer | Mitarbeiter des Kunden, mit Off-/Onboarding-Checkliste |
 | Microsoft 365 | synchronisierte Benutzer und Lizenzen |
-| Zugänge | Zugangsdaten und Provider in einer Liste, Kategorie Provider/Anwendung/Portal/Sonstiges |
 | Lizenzen & Verträge | Lizenzen mit Ablaufdatum |
 | Assets | Verträge, Dienste und andere frei definierbare Datensätze |
 | Dokumente | Fließtext wie Netzwerkübersicht, Backup-Konzept, Notizen |
 
-Die Geräte (Server, Clients, Netzwerkgeräte, Drucker …) stehen im eigenen Reiter **Geräte**.
+Die Geräte (Server, Clients, Netzwerkgeräte, Drucker …) stehen im eigenen Reiter **Geräte**, die Zugangsdaten im eigenen Reiter **Zugänge** (Zugangsdaten und Provider in einer Liste, Kategorie Provider/Anwendung/Portal/Sonstiges). Ältere Links auf IT-Doku › Zugänge führen dorthin.
 
 Für alle Datensätze gilt dasselbe: Tags, Datei-Anhänge, Verknüpfungen mit anderen Datensätzen,
 Änderungsverlauf und Papierkorb. Ein gelöschter Datensatz liegt 30 Tage im Papierkorb, bevor er

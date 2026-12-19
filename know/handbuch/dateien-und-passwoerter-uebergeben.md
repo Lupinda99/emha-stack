@@ -25,7 +25,7 @@ ob er schon abgerufen wurde, und kann ihn vorher widerrufen. Wann er abgerufen o
 wurde, bleibt noch 30 Tage als Nachweis sichtbar; ein schon abgerufener Link lässt sich nicht mehr
 widerrufen.
 
-**Aus einem Zugang der Dokumentation heraus:** In der [Dokumentation](app:doku) unter Kunde › IT-Doku ›
+**Aus einem Zugang der Dokumentation heraus:** In der [Dokumentation](app:doku) unter Kunde ›
 Zugänge im Zeilenmenü (⋯ oder Rechtsklick) **Per Einmal-Link teilen** wählen. Der Eintrag steht nur bei
 Zugängen mit hinterlegtem Passwort und nur, wenn du Passwörter aufdecken darfst. Passwörter öffnet sich in
 einem neuen Fenster im Reiter Einmal-Link: das Passwort steht verdeckt im Feld (das Auge deckt es auf), die

@@ -12,7 +12,9 @@ test("Suchtreffer Gerät führt direkt auf die Geräteseite, nicht in die Liste"
 });
 
 test("übrige Treffer: IT-Doku-Reiter bzw. VLANs wie bisher", () => {
-  assert.equal(recordHitLink("access-credentials", 2, 5), "/kunden/2/it-doku?tab=access-credentials");
+  assert.equal(recordHitLink("access-credentials", 2, 5), "/kunden/2/zugaenge");
+  assert.equal(recordHitLink("licenses", 2, 5), "/kunden/2/it-doku?tab=licenses");
+  assert.equal(nav.legacyRedirect("/kunden/2/zugaenge"), null, "die neue Adresse leitet nicht weiter");
   assert.equal(recordHitLink("vlans", 2, 5), "/kunden/2/vlans");
 });
 

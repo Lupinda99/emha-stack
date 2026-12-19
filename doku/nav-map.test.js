@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { CUSTOMER_TABS, CUSTOMER_PAGES, customerTabHref, legacyRedirect, crossAppTarget, customerIdFromHash, pathToHash, rmmLockTitle } = require("./public/nav-map.js");
 
 test("Kundenreiter in fester Reihenfolge (Ninja-Umbau Welle 2)", () => {
-  assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "patching", "software", "alarme", "aktivitaeten", "it-doku", "tickets"]);
+  assert.deepEqual(CUSTOMER_TABS.map((t) => t.key), ["ueberblick", "geraete", "zugaenge", "patching", "software", "alarme", "aktivitaeten", "it-doku", "tickets"]);
   // RMM-Einstellungen ist ein Knopf im Kundenkopf, kein Reiter — die Seite bleibt, CUSTOMER_PAGES kennt sie.
   assert.ok(!CUSTOMER_TABS.some((t) => t.key === "rmm"));
   assert.deepEqual(CUSTOMER_PAGES.map((t) => t.key), [...CUSTOMER_TABS.map((t) => t.key), "rmm"]);
@@ -94,7 +94,7 @@ test("alte Verwaltungsadressen", () => {
 });
 test("IT-Doku-Abschnitte (Task 4) in fester Reihenfolge", () => {
   const { IT_DOKU_SECTIONS } = require("./public/nav-map.js");
-  assert.deepEqual(IT_DOKU_SECTIONS, ["netzwerk", "standorte", "benutzer", "m365", "zugaenge", "lizenzen", "assets", "dokumente"]);
+  assert.deepEqual(IT_DOKU_SECTIONS, ["netzwerk", "standorte", "benutzer", "m365", "lizenzen", "assets", "dokumente"]);
 });
 // Fix-Runde 1 (C1): reine Grundlage für den Beobachter-Schutz in customer-tabs-ui.js.
 test("customerIdFromHash", () => {

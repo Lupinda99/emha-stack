@@ -263,7 +263,7 @@ async function collectAblaufItems(pool, { days, customerId, kind, expiringLicens
       daysLeft,
       word: assets.expiryWord(daysLeft),
       level: assets.expiryLevel(daysLeft),
-      url: `/kunden/${c.customer_id}/it-doku?tab=access-credentials`,
+      url: `/kunden/${c.customer_id}/zugaenge`,
     };
   });
 

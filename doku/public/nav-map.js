@@ -1,14 +1,16 @@
 // Routentabelle der Navigation (Runde 2026-09-28): Kundenreiter + Umleitung alter Adressen.
 // Rein, ohne DOM — getestet in doku/nav-map.test.js.
 (function (root) {
-  // Kundenreiter (Ninja-Umbau Welle 2, 2026-09-30): Überblick · Geräte · Patching · Software · Alarme ·
-  // Aktivitäten · IT-Doku · Tickets. Die Reiter mit RMM-Daten zeigen sich nur mit dem Recht ihrer API
+  // Kundenreiter (Ninja-Umbau Welle 2, 2026-09-30; Zugänge seit Design-Welle 5, DK-09): Überblick · Geräte · Zugänge ·
+  // Patching · Software · Alarme · Aktivitäten · IT-Doku · Tickets. Die Reiter mit RMM-Daten zeigen sich nur mit dem Recht ihrer API
   // (Fix-Runde 1, I2: sonst gäbe es 403 statt eines Reiters). `count` nennt die Zahl am Reiter
   // (/api/customers/:id/tab-counts). RMM-Einstellungen (`/rmm`) ist kein Reiter mehr, sondern ein Knopf im
   // Kundenkopf — die Adresse bleibt; CUSTOMER_PAGES kennt sie für Pfad und Titel.
   const CUSTOMER_TABS = [
     { key: "ueberblick", label: "Überblick" },
     { key: "geraete", label: "Geräte", count: "geraete" },
+    // Zugänge waren der Unterreiter einer vierten Ebene (Kunde › IT-Doku › Zugänge, drei Klicks, vier Leisten); jetzt ein Reiter nach Geräte.
+    { key: "zugaenge", label: "Zugänge" },
     { key: "patching", label: "Patching", perm: "rmm.view" },
     { key: "software", label: "Software", perm: "rmm.software.read" },
     { key: "alarme", label: "Alarme", perm: "rmm.view", count: "alarme" },
@@ -17,7 +19,7 @@
     { key: "tickets", label: "Tickets" },
   ];
   const CUSTOMER_PAGES = [...CUSTOMER_TABS, { key: "rmm", label: "RMM für diesen Kunden", perm: "rmm.view" }];
-  const IT_DOKU_SECTIONS = ["netzwerk", "standorte", "benutzer", "m365", "zugaenge", "lizenzen", "assets", "dokumente"];
+  const IT_DOKU_SECTIONS = ["netzwerk", "standorte", "benutzer", "m365", "lizenzen", "assets", "dokumente"];
   const customerTabHref = (id, tab, query) =>
     `#/kunden/${id}${tab === "ueberblick" ? "" : `/${tab}`}${query ? `?${query}` : ""}`;
   const withQuery = (path, q, extra) => {
@@ -73,6 +75,7 @@
     p.delete("tab");
     return withQuery(`/kunden/${kunde}/geraete/${dev}${reiter ? `/${reiter}` : ""}${unter ? `/${unter}` : ""}`, p.toString());
   }
+  const ACCESS_TABS = new Set(["access-credentials", "zugaenge", "providers"]);
   const RULES = [
     // Alias a<id> → agent-<id>, auch mit Reiter/Unterpunkt dahinter.
     [/^kunden\/(\d+)\/geraete\/a(\d+)((?:\/[a-z-]+){0,2})$/, (m, q) => (m[3]
@@ -117,10 +120,17 @@
     // (?open=<id> → das Gerät). Andere IT-Doku-Reiter bleiben unberührt.
     [/^kunden\/(\d+)\/it-doku$/, (m, q) => {
       const p = new URLSearchParams(q || "");
+      // Design-Welle 5 (DK-09): Zugänge sind ein eigener Kundenreiter; jede alte Form des IT-Doku-Reiters führt dorthin
+      // (access-credentials, zugaenge, providers; open=<id> öffnet den Datensatz).
+      if (ACCESS_TABS.has(p.get("tab"))) {
+        p.delete("tab");
+        return withQuery(`/kunden/${m[1]}/zugaenge`, p.toString());
+      }
       if (p.get("tab") !== "general-devices") return null;
       const open = p.get("open");
       return /^\d+$/.test(open || "") ? `/kunden/${m[1]}/geraete/${open}` : `/kunden/${m[1]}/geraete`;
     }],
+    [/^kunden\/(\d+)\/(?:zugangsdaten|access-credentials)$/, (m, q) => withQuery(`/kunden/${m[1]}/zugaenge`, q)],
     // Geräteakte: g<id> = Geräteseite, r<id> = Schrankgerät ohne Doku-Datensatz (F1: jetzt ebenfalls
     // eine Zeile in Kunde › Geräte).
     [/^kunden\/(\d+)\/geraet\/g(\d+)$/, (m, q) => deviceTarget(m[1], m[2], q)],

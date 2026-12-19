@@ -48,7 +48,7 @@ test("planDeepLink: /zugangsdaten öffnet den vorhandenen Reiter der IT-Dokument
   const plan = planDeepLink("/zugangsdaten", `?customer=${UUID}`, "");
   assert.equal(plan.kind, "resolve");
   // Keine neue Ansicht: der Kundenchip der Console landet auf der Ansicht, die es schon gibt.
-  assert.equal(plan.toHash(7), "/kunden/7/it-doku?tab=access-credentials");
+  assert.equal(plan.toHash(7), "/kunden/7/zugaenge");
 });
 
 test("planDeepLink: /ablauf behält die bestehende kunde=-Form (Z5: `kunde=` bleibt)", () => {

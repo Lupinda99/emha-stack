@@ -86,8 +86,10 @@ export const flows = [
       const name = `${PREFIX}zugang-${stamp()}`;
       const secret = `e2e-Netz-${stamp()}-Geheim`;
       const page = await t.page();
-      await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}/it-doku`, { waitUntil: "domcontentloaded" });
-      await page.locator("#itdoku-tab-access-credentials").click();
+      // Zugänge sind seit Design-Welle 5 ein Kundenreiter nach Geräte (DK-09); die alte IT-Doku-Adresse leitet dorthin um.
+      await page.goto(`${t.origin("doku")}/#/kunden/${customer.id}`, { waitUntil: "domcontentloaded" });
+      await page.locator("nav.customer-tabs").getByRole("link", { name: "Zugänge", exact: true }).click();
+      await page.waitForURL(/\/zugaenge/);
       await page.locator("#rt-filter, h2:has-text('Noch keine Zugänge')").first().waitFor(); // Reiter fertig geladen
       await page.getByRole("button", { name: "Zugang anlegen" }).first().click();
       await page.locator("#rt-anwendung").fill(name);

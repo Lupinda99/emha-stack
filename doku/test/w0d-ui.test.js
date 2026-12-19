@@ -17,7 +17,7 @@ test("Kachel „Offene Alarme“ zeigt auf die Route /alarme, und die gibt es al
 
 test("Kundenkontext-Ziele „Dokumentation“/„Zugangsdaten“ sind echte Kontextrouten", () => {
   assert.equal(deep.CUSTOMER_CONTEXT_ROUTES["/kunde"]("7"), "/kunden/7");
-  assert.equal(deep.CUSTOMER_CONTEXT_ROUTES["/zugangsdaten"]("7"), "/kunden/7/it-doku?tab=access-credentials");
+  assert.equal(deep.CUSTOMER_CONTEXT_ROUTES["/zugangsdaten"]("7"), "/kunden/7/zugaenge");
 });
 
 test("Excel-Import (Einzel und Mappe) nutzt die zentrale Drop-Zone statt eines rohen Dateifelds", () => {

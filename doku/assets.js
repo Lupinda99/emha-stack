@@ -416,7 +416,7 @@ function relationHref(type, id, customerId, rackId) {
     case "device": return rackId ? `#/schrank/${rackId}` : "";
     case "asset": return `#/kunden/${customerId}/assets/${id}`;
     case "document": return `#/kunden/${customerId}/dokumente/${id}`;
-    case "credential": return `#/kunden/${customerId}/it-doku?tab=access-credentials`;
+    case "credential": return `#/kunden/${customerId}/zugaenge`;
     case "license": return `#/kunden/${customerId}/it-doku?tab=licenses`;
     case "it_user": return `#/kunden/${customerId}/it-doku?tab=users`;
     case "location": return `#/kunden/${customerId}/it-doku?tab=network-overview&location=${id}`;

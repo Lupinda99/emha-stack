@@ -126,7 +126,7 @@ function drawItDoku(customerId, locations) {
   const tabsEl = document.getElementById("itdoku-tabs");
   const locationBarEl = document.getElementById("itdoku-location-bar");
   const contentEl = document.getElementById("itdoku-content");
-  // Acht Reiter (Task 4, Navigations-Umbau Welle 1, 2026-09-28 — vorher sieben, „Geräte" ist jetzt
+  // Sieben Reiter (seit Design-Welle 5 ohne Zugänge, die sind ein Kundenreiter; Task 4, Navigations-Umbau Welle 1, 2026-09-28 — „Geräte" ist jetzt
   // Reiter „Geräte" der Kundenseite (Task 3), Microsoft 365 und Assets waren Unterabschnitte von
   // Benutzer/Lizenzen und sind jetzt eigene Reiter, dieselben Bausteine). Reihenfolge wie
   // dokuNav.IT_DOKU_SECTIONS (nav-map.js). Alte Reiterschlüssel leiten weiter
@@ -138,7 +138,6 @@ function drawItDoku(customerId, locations) {
     { key: "racks", label: "Standorte & Schränke" },
     { key: "users", label: "Benutzer" },
     { key: "m365", label: "Microsoft 365" },
-    { key: "access-credentials", label: "Zugänge" },
     { key: "licenses", label: "Lizenzen & Verträge" },
     { key: "assets", label: "Assets" },
     { key: "documents", label: "Dokumente" },

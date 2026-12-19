@@ -220,7 +220,7 @@ async function coMountCompleteness(customerId, token) {
   const summaryText = (isOpen) => (isOpen ? "Prüfungen ausblenden"
     : `Alle ${checks.length} Prüfungen anzeigen${rest ? ` (${rest} weitere ${rest === 1 ? "Lücke" : "Lücken"})` : ""}`);
   const item = (c) => {
-    const href = c.tab ? `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=${encodeURIComponent(c.tab)}` : "";
+    const href = c.tab ? (c.tab === "access-credentials" ? `#/kunden/${encodeURIComponent(customerId)}/zugaenge` : `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=${encodeURIComponent(c.tab)}`) : "";
     const label = escapeHtml(c.label || c.key || "");
     return `<li class="reifegrad-item ${c.ok ? "st-ok" : "is-open"}">
       <span class="reifegrad-mark ${c.ok ? "st-text st-ok" : "st-text st-none"}" aria-hidden="true">${c.ok ? "✓" : "○ offen"}</span>

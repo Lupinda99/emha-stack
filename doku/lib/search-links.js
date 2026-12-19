@@ -11,6 +11,8 @@ function recordHitLink(urlSegment, customerId, id) {
   if (urlSegment === "general-devices") return `/kunden/${customerId}/geraete/${id}`;
   // VLANs sind kein IT-Doku-Reiter, sondern ein Abschnitt im Reiter Netzwerk (nav-map.js).
   if (urlSegment === "vlans") return `/kunden/${customerId}/vlans`;
+  // Zugänge sind seit Design-Welle 5 ein eigener Kundenreiter (DK-09), kein IT-Doku-Reiter mehr.
+  if (urlSegment === "access-credentials") return `/kunden/${customerId}/zugaenge`;
   return `/kunden/${customerId}/it-doku?tab=${urlSegment}`;
 }
 

@@ -40,7 +40,7 @@
     "/it-doku": (id) => `/kunden/${id}/it-doku`,
     // „Zugangsdaten öffnen" aus dem Kundenchip: die vorhandene Ansicht, nicht eine neue. Die
     // Rechteprüfung bleibt serverseitig — dieser Link öffnet nur einen Reiter.
-    "/zugangsdaten": (id) => `/kunden/${id}/it-doku?tab=access-credentials`,
+    "/zugangsdaten": (id) => `/kunden/${id}/zugaenge`,
     "/ablauf": (id) => `/fristen?kunde=${id}`,
     // RMM › Abgleich eines Kunden (Kachel „RMM-Abdeckung“ und Attention „Geräte ohne Agent“, Paket P6).
     "/rmm/abgleich": (id) => `/rmm/abgleich?kunde=${id}`,
