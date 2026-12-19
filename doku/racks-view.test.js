@@ -56,3 +56,14 @@ test("Stromsumme: Summe, ohne Angabe mit Zeichen und Wort, Kreise erst mit Strom
   assert.equal(ctx.rackPowerHtml([], []), "");
   assert.match(read("public/app-racks.js"), /\$\{rackPowerHtml\(devices, connections\)\}/);
 });
+
+test("Live-Prüfung 12-19: Portnamen je Art in Auswahl und Texten, Stromkabel ohne Netzwerkfelder, Fokus nach dem Einbau", () => {
+  const tools = read("public/rack-tools.js");
+  assert.match(tools, /portDisplay\(asPort\(p\)/, "Gegenstellen-Auswahl nennt SFP/Strom je Art ab 1 wie die Ansicht");
+  assert.ok(!tools.includes("Strom Nr."), "nicht mehr die durchlaufende Portnummer der Datenbank");
+  const app = read("public/app-racks.js");
+  assert.match(app, /id="conn-net-fields"\$\{aPower \? " hidden" : ""\}/, "Stromkabel: VLAN, Geschwindigkeit, Kabeltyp ausgeblendet");
+  assert.match(app, /cable_type: aPower \? "" : fd\.get\("cable_type"\)/, "kein Cat7 an einem Stromkabel");
+  assert.ok(!/Port \$\{[a-zA-Z.]*port\.port_number\}/.test(app.replace(/portDisplay/g, "")), "Texte nennen Ports über portDisplay");
+  assert.match(app, /rack-slot\[tabindex="0"\]'\)\?\.focus\(\)/, "nach dem Einbau: Fokus auf die nächste freie HE");
+});

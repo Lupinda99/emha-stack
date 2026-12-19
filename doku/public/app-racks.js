@@ -754,7 +754,12 @@ function renderRackView(rack, devices, connections, templates) {
     openRackQuickAdd(rack, devices, {
       positionU: u,
       side: rackViewSide,
-      onDone: () => renderRackEditor(rack.id),
+      // Nach dem Einbau neu zeichnen und den Fokus auf die nächste freie HE legen (der alte Knopf ist weg,
+      // sonst landet der Fokus auf dem body und die Tastaturbedienung beginnt wieder ganz oben).
+      onDone: async () => {
+        await renderRackEditor(rack.id);
+        document.querySelector('.rack-slot[tabindex="0"]')?.focus();
+      },
     })
   );
 
